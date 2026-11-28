@@ -65,6 +65,17 @@ impl Git {
 
 /// The ledger of one project. ref: docs/tasks.md "Ledger"
 pub fn build(project_name: &str, main: &Path) -> Result<Value> {
+    build_with(project_name, main, true)
+}
+
+/// The ledger without its `usage`, for the TUI, which sums the spend on its own timer: the sum
+/// parses each changed chat log whole, and the TUI's ledger is read again on every change, so a
+/// new message in a 7.5 MiB chat parsed it all (runtime-smoke.py, 2026-11-28).
+pub fn build_without_usage(project_name: &str, main: &Path) -> Result<Value> {
+    build_with(project_name, main, false)
+}
+
+fn build_with(project_name: &str, main: &Path, with_usage: bool) -> Result<Value> {
     let settings = load_task_config(main).map_err(|error| anyhow::anyhow!(error))?;
     let project_id = super::store::project_id(project_name, main);
     let tasks = project_tasks(&project_id)?;
@@ -158,7 +169,7 @@ pub fn build(project_name: &str, main: &Path) -> Result<Value> {
         // ^ Everything that waits for the owner in the project's chats (the TUI's For you list).
         "for_you": super::needs::for_you(&project_id, settings.land_auto),
         // ^ Spend today and in 7 days, workers and lead apart (docs/tasks.md "Usage").
-        "usage": usage::project(&project_id, now),
+        "usage": if with_usage { usage::project(&project_id, now) } else { Value::Null },
         "main": main_checkout,
         "stray_worktrees": strays,
         "stray_worktrees_omitted": stray_omitted,
