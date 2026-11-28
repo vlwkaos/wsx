@@ -1081,10 +1081,11 @@ fn host_pane_live(record: &TaskRecord) -> anyhow::Result<bool> {
 const LEFT_WAIT: std::time::Duration = std::time::Duration::from_secs(8);
 
 /// Close every session `label` whose host has left (no live pane): wsxd keeps a session whose
-/// program exited. A host that is leaving gets `LEFT_WAIT` to end. False when one stays live (a
-/// host still starting, or one that hangs): the caller then starts no second host, which would
-/// only find the socket taken, exit, and leave its session under `<label>-2`.
-fn close_left_session(label: &str, folder: &std::path::Path) -> bool {
+/// program exited, and the next `create_session_launch` under that label would take `<label>-2`.
+/// A host that is leaving gets `LEFT_WAIT` to end. A session that stays live is left alone and
+/// the new host starts beside it under a suffixed label (a program that is no host, or a host
+/// started outside `store::lock_start`, as wsxd restores one).
+fn close_left_session(label: &str, folder: &std::path::Path) {
     let live = || {
         crate::ops::runtime_snapshot(&crate::runtime::Client::local())
             .is_ok_and(|snapshot| session_live(&snapshot, label, folder))
@@ -1094,7 +1095,6 @@ fn close_left_session(label: &str, folder: &std::path::Path) -> bool {
         std::thread::sleep(std::time::Duration::from_millis(100));
     }
     let _ = close_session_where(label, folder, true);
-    !live()
 }
 
 /// Close the sessions `label` of the worktree at `folder`; none is left to close when the

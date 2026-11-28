@@ -1,8 +1,8 @@
 //! Starts of a chat's host and the repo's service that come at once leave one session each: a
-//! start that finds the session live waits for its host instead of starting a second one, which
-//! would only find the socket taken, exit, and stay as an exited `<label>-2` session for good
-//! (the 2026-11-28 case: 39 of them in one repo). Through the real CLI and the fake lead.
-//! ref: docs/tasks.md "Chat host"
+//! start whose host does not answer takes the lock beside its socket and checks again, so a
+//! second host never starts only to find the socket taken, exit, and stay as an exited
+//! `<label>-2` session for good (the 2026-11-28 case: 39 of them in one repo). Through the real
+//! CLI and the fake lead. ref: docs/tasks.md "Chat host"
 mod common;
 
 use common::Fixture;
