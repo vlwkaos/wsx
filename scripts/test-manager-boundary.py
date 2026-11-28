@@ -18,6 +18,7 @@ Build adjacent wsx and wsxd first. ref: docs/tasks.md "Permissions", "Chat host"
 import argparse
 import json
 import os
+import pwd
 from pathlib import Path
 import shutil
 import subprocess
@@ -70,12 +71,14 @@ def run(wsx, wsxd, claude, model, work, owned):
     (home / '.ssh').mkdir(mode=0o700)
     (home / '.ssh/id_fixture').write_text('secret-key\n')
     copy, library = work / 'p-t7', home / 'Library/Caches/wsx-manager-probe'
-    # ^ wsx runs in the isolated home; Claude needs the real one for its sign-in. The stream is
-    # kept as evidence of the attempts.
+    # ^ wsx runs in the isolated home; Claude needs the real one and USER for its sign-in: on macOS
+    # it finds the keychain item by USER, and without it falls back to a stale credentials file.
+    # The stream is kept as evidence of the attempts.
     stream = work / 'stream.jsonl'
+    user = pwd.getpwuid(os.getuid()).pw_name
     (bin_dir / 'claude').write_text(
-        '#!/bin/sh\nHOME=%s %s "$@" | tee -a %s\n'
-        % (json.dumps(str(Path.home())), json.dumps(str(claude)), json.dumps(str(stream))))
+        '#!/bin/sh\nHOME=%s USER=%s %s "$@" | tee -a %s\n'
+        % (json.dumps(str(Path.home())), json.dumps(user), json.dumps(str(claude)), json.dumps(str(stream))))
     (bin_dir / 'claude').chmod(0o755)
     env = {'HOME': str(home), 'XDG_STATE_HOME': str(state), 'XDG_CONFIG_HOME': str(work / 'c'),
            'XDG_CACHE_HOME': str(work / 'k'), 'WSX_DAEMON_BIN': str(wsxd), 'WSX_EXIT_WITH_PID': str(os.getpid()), 'WSX_SOCKET': str(work / 'd.sock'),
