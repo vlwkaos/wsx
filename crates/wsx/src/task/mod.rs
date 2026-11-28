@@ -145,16 +145,9 @@ pub fn run(command: Invocation, common: Common) -> Result<()> {
         Invocation::Chat(ChatGroup::Lead) => lead_command(project, json),
         Invocation::Chat(ChatGroup::Say {
             text,
-            from_chat,
-            uses: Some(dep),
-            ..
-        }) => cmd::chat::mail_command(project, &dep, text, from_chat, json),
-        Invocation::Chat(ChatGroup::Say {
-            text,
             to,
             from_chat,
             reply,
-            uses: None,
         }) => say_command(project, to.as_deref(), text, (from_chat, reply), json),
         Invocation::Chat(ChatGroup::Read {
             after,

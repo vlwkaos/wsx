@@ -40,7 +40,6 @@ chat -> one task per goal (no subagents) -> workbench -> proof card -> inbox: De
 
 - A chat is synchronous while the owner is in it and background when the owner leaves; an add within 24 h reopens it.
 - The lead never watches events; code handles them. It takes a turn only for the owner or another project's lead.
-- A role is a desk profile (path globs, skills, model, memory area); a chat can open at a role.
 - A multi-day goal keeps `plan.md` in the desk record; its parts are tasks in sequence, not child chats.
 - Session mode stays one key away; "take over" attaches to a workbench's session.
 
