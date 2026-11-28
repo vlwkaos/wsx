@@ -56,21 +56,17 @@ pub fn ensure_lead(
     let mut argv = vec![wsx.to_string_lossy().into_owned()];
     argv.extend(dir.host_args());
     let label = format!("task-{}", dir.name());
-    // ^ A live session under the label is a host still starting: wait for it, start no second.
-    let started = super::close_left_session(&label, main);
-    if started {
-        launch(label.clone(), argv)
-            .context("the chat did not start; no session was left running")?;
-    }
+    super::close_left_session(&label, main);
+    launch(label.clone(), argv).context("the chat did not start; no session was left running")?;
     let deadline = Instant::now() + MANAGER_START_WAIT;
     while Instant::now() < deadline {
         if status().is_ok() {
-            return Ok((started, dir));
+            return Ok((true, dir));
         }
         std::thread::sleep(Duration::from_millis(100));
     }
     bail!(
-        "the chat's host does not answer; look at session {label} in {}",
+        "the session started but its host does not answer; look at session {label} in {}",
         main.display()
     )
 }
@@ -125,20 +121,18 @@ pub fn ensure_repo_with(
     }
     let mut argv = vec![wsx.to_string_lossy().into_owned()];
     argv.extend(args.map(String::from));
-    let started = super::close_left_session(&label, main);
-    if started {
-        launch(label.clone(), argv)
-            .context("the repo service did not start; no session was left running")?;
-    }
+    super::close_left_session(&label, main);
+    launch(label.clone(), argv)
+        .context("the repo service did not start; no session was left running")?;
     let deadline = Instant::now() + MANAGER_START_WAIT;
     while Instant::now() < deadline {
         if status() {
-            return Ok(started);
+            return Ok(true);
         }
         std::thread::sleep(Duration::from_millis(100));
     }
     bail!(
-        "the repo service does not answer; look at session {label} in {}",
+        "the session started but the repo service does not answer; look at session {label} in {}",
         main.display()
     )
 }
