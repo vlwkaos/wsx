@@ -990,6 +990,17 @@ pub fn lock_deploys(project_id: &str) -> Result<File> {
     open_locked(&path, OpenOptions::new().write(true).create(true))
 }
 
+/// Held by a start of the host on `socket` until that host answers, so starts that come at once
+/// run one at a time and the later ones find it answering. It lies beside the socket: a caller
+/// takes it only when the host does not answer. ref: docs/tasks.md "Chat host"
+pub fn lock_start(socket: &Path) -> Result<File> {
+    prepare_socket_dir(socket)?;
+    open_locked(
+        &socket.with_extension("lock"),
+        OpenOptions::new().write(true).create(true),
+    )
+}
+
 /// The project's push lock, waited for: approved pushes of one project run one at a time and
 /// each reads origin's tip under it. ref: docs/tasks.md "Push"
 pub fn lock_pushes(project_id: &str) -> Result<File> {
