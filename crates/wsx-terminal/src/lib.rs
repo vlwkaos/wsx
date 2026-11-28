@@ -460,15 +460,6 @@ impl TerminalRuntime {
         self.shared.last_io.load(Ordering::Acquire)
     }
 
-    #[cfg(test)]
-    fn synchronized_output_active(&self) -> bool {
-        let emulator = lock(&self.shared.emulator);
-        emulator
-            .terminal
-            .mode_get(ghostty::MODE_SYNCHRONIZED_OUTPUT)
-            .unwrap_or(false)
-    }
-
     pub fn exited(&self) -> bool {
         self.shared.exited.load(Ordering::Acquire)
     }

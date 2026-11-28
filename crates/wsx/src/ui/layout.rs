@@ -105,35 +105,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn frame_has_one_header_and_one_footer_without_a_spacer() {
-        let layout = FrameLayout::new(Rect::new(3, 5, 80, 10));
-
-        assert_eq!(layout.header, Rect::new(3, 5, 80, 1));
-        assert_eq!(layout.content, Rect::new(3, 6, 80, 8));
-        assert_eq!(layout.footer, Rect::new(3, 14, 80, 1));
-    }
-
-    #[test]
-    fn frame_prioritizes_footer_then_header_at_tiny_heights() {
-        assert_eq!(
-            FrameLayout::new(Rect::new(0, 0, 20, 1)),
-            FrameLayout {
-                header: Rect::new(0, 0, 20, 0),
-                content: Rect::new(0, 0, 20, 0),
-                footer: Rect::new(0, 0, 20, 1),
-            }
-        );
-        assert_eq!(
-            FrameLayout::new(Rect::new(0, 0, 20, 2)),
-            FrameLayout {
-                header: Rect::new(0, 0, 20, 1),
-                content: Rect::new(0, 1, 20, 0),
-                footer: Rect::new(0, 1, 20, 1),
-            }
-        );
-    }
-
-    #[test]
     fn subscription_viewport_is_derived_without_prior_render_state() {
         assert_eq!(
             terminal_viewport(

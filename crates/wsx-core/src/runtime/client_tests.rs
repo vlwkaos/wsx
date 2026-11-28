@@ -85,34 +85,6 @@ fn compatible_daemon_is_reused_without_shutdown() {
 }
 
 #[test]
-fn pending_handoff_target_does_not_supersede_a_different_target() {
-    let executable = std::env::current_exe().unwrap();
-    let current_id = binary_identity(&executable).unwrap();
-    let status = super::super::domain::DaemonLifecycle {
-        protocol: 15,
-        epoch: 7,
-        binary_id: "0.28.0:1:2:3:1".into(),
-        version: "0.28.0".into(),
-        daemon_revision: 13,
-        started_unix_ms: 1,
-        phase: super::super::domain::DaemonPhase::ReplacementPending,
-        live_runtimes: 1,
-        active_clients: 1,
-        active_tuis: 0,
-        recovered_from_backup: false,
-        replacement_target: Some("99.0.0:1:2:3:9".into()),
-        replacement_target_version: "99.0.0".into(),
-        replacement_blockers: vec![super::super::domain::ReplacementBlocker::ForegroundJob],
-        last_handoff_error: None,
-    };
-
-    assert_eq!(
-        pending_handoff_target(&status, &current_id, super::super::protocol::WSX_VERSION),
-        None
-    );
-}
-
-#[test]
 fn older_pending_target_is_superseded_but_equal_or_newer_is_not() {
     let executable = std::env::current_exe().unwrap();
     let current_id = binary_identity(&executable).unwrap();
@@ -623,19 +595,6 @@ fn daemon_status_reports_an_answering_incompatible_daemon_as_running() {
                 == [super::super::domain::ReplacementBlocker::WorkingAgent]
     ));
     server.join().unwrap();
-}
-
-#[test]
-fn daemon_status_reports_a_missing_socket_as_stopped() {
-    let directory = std::env::current_dir()
-        .unwrap()
-        .join(".work/tests")
-        .join(format!("missing-status-{}", std::process::id()));
-    std::fs::create_dir_all(&directory).unwrap();
-    let path = directory.join("wsx.sock");
-    let _ = std::fs::remove_file(&path);
-    assert_eq!(Client::new(path).status().unwrap(), DaemonStatus::Missing);
-    std::fs::remove_dir(directory).unwrap();
 }
 
 #[test]

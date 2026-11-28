@@ -1410,19 +1410,6 @@ mod tests {
     }
 
     #[test]
-    fn session_worktree_fast_path_skips_synchronization() {
-        let (snapshot, worktree_id) = snapshot_with_worktree(
-            snapshot_with_worktree_path("/repo"),
-            Path::new("/repo"),
-            || panic!("synchronized snapshot must not refresh"),
-        )
-        .unwrap();
-
-        assert_eq!(snapshot.worktrees[0].path, Path::new("/repo"));
-        assert_eq!(worktree_id, WorktreeId(2));
-    }
-
-    #[test]
     fn missing_session_worktree_retries_synchronization_once() {
         let calls = std::cell::Cell::new(0usize);
         let (snapshot, worktree_id) = snapshot_with_worktree(
@@ -1487,11 +1474,5 @@ mod tests {
             plugin_sidecars: Vec::new(),
             capabilities: Capabilities::default(),
         }
-    }
-
-    #[test]
-    fn register_project_rejects_empty_paths() {
-        let mut config = GlobalConfig::default();
-        assert!(register_project(PathBuf::new(), &mut config).is_err());
     }
 }

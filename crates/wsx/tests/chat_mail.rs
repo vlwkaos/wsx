@@ -3,28 +3,9 @@
 //! chat. Through the real CLI and the fake lead agent. ref: docs/tasks.md "Mail"
 mod common;
 
-use common::Fixture;
+use common::{until, Fixture};
 use serde_json::Value;
 use std::fs;
-use std::time::{Duration, Instant};
-
-fn entries(fixture: &Fixture, project: &str, chat: &str) -> Vec<Value> {
-    fixture.json(&["chat", "read", "--chat", chat, "-p", project, "--json"])["entries"]
-        .as_array()
-        .cloned()
-        .unwrap_or_default()
-}
-
-fn wait_for<T>(label: &str, mut test: impl FnMut() -> Option<T>) -> T {
-    let deadline = Instant::now() + Duration::from_secs(30);
-    loop {
-        if let Some(found) = test() {
-            return found;
-        }
-        assert!(Instant::now() < deadline, "{label}: timeout");
-        std::thread::sleep(Duration::from_millis(200));
-    }
-}
 
 /// A second registered project `shop`, a git repo whose `Cargo.lock` names `openssl`, with its
 /// main chat `shop-lead`.
@@ -69,8 +50,8 @@ fn shop(fixture: &Fixture) {
 
 /// The messages in `shop-lead` whose text holds `needle`, once its agent replied to one.
 fn heard(fixture: &Fixture, needle: &str) -> Vec<Value> {
-    wait_for(&format!("shop-lead hears {needle}"), || {
-        let log = entries(fixture, "shop", "shop-lead");
+    until(&format!("shop-lead hears {needle}"), || {
+        let log = fixture.chat_entries(Some("shop"), "shop-lead");
         let got: Vec<Value> = log
             .iter()
             .filter(|e| {
@@ -113,7 +94,7 @@ fn mail_reaches_only_the_projects_that_use_the_dependency() {
         .as_str()
         .unwrap()
         .starts_with("To the projects that use openssl (Cargo.lock here):"));
-    let demo = entries(&fixture, "demo", "demo");
+    let demo = fixture.chat_entries(Some("demo"), "demo");
     assert!(
         !demo.iter().any(|e| e["text"]
             .as_str()
@@ -143,8 +124,9 @@ fn mail_reaches_only_the_projects_that_use_the_dependency() {
         "--json",
     ]);
     let id = asked["id"].as_u64().expect("message id");
-    let reply = wait_for("the agent's refused mail", || {
-        entries(&fixture, "demo", "demo")
+    let reply = until("the agent's refused mail", || {
+        fixture
+            .chat_entries(Some("demo"), "demo")
             .into_iter()
             .find(|e| {
                 e["kind"] == "reply" && e["to"].as_array().is_some_and(|to| to.contains(&id.into()))
@@ -152,7 +134,8 @@ fn mail_reaches_only_the_projects_that_use_the_dependency() {
             .map(|e| e["text"].as_str().unwrap_or_default().to_string())
     });
     assert!(reply.contains("passes --from-chat"), "{reply}");
-    assert!(!entries(&fixture, "shop", "shop-lead")
+    assert!(!fixture
+        .chat_entries(Some("shop"), "shop-lead")
         .iter()
         .any(|e| e["text"]
             .as_str()

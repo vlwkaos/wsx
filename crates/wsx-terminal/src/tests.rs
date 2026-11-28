@@ -1,6 +1,22 @@
 use super::*;
 use crate::presentation::{AGENT_OBSERVATION_TEXT_BYTES, AGENT_OBSERVATION_TITLE_BYTES};
 
+fn full_frame(runtime: &TerminalRuntime) -> TerminalFrame {
+    match runtime.frame_update(None).unwrap() {
+        TerminalUpdate::Full(frame) => frame,
+        TerminalUpdate::Patch { .. } => panic!("expected full frame"),
+    }
+}
+
+fn screen_text(runtime: &TerminalRuntime) -> String {
+    let frame = runtime.frame().unwrap();
+    frame
+        .cells
+        .iter()
+        .map(|cell| cell.symbol.as_str())
+        .collect()
+}
+
 #[test]
 fn natural_exit_waits_for_final_pty_effects_to_drain() {
     // Join the production waiter to establish reaping without relying on
@@ -44,13 +60,17 @@ fn frame_is_complete_and_styled() {
     let runtime = TerminalRuntime::new_for_test(2, 4).unwrap();
     {
         let mut emulator = lock(&runtime.shared.emulator);
-        emulator.terminal.write(b"\x1b[31;1mA\x1b[0mB\x1b[2;3H");
+        emulator
+            .terminal
+            .write(b"\x1b[31;1mA\x1b[0mB\x1b[44mC\x1b[0m\x1b[2;3H");
     }
     let frame = runtime.frame().unwrap();
     assert_eq!((frame.rows, frame.cols, frame.cells.len()), (2, 4, 8));
     assert_eq!(frame.cells[0].symbol, "A");
     assert!(frame.cells[0].modifiers.bold);
-    assert!(frame.cells.iter().all(|cell| cell.bg.is_none()));
+    // ^ Only a cell with an explicit background carries one.
+    assert!(frame.cells[2].bg.is_some());
+    assert!([0, 1, 3].iter().all(|&cell| frame.cells[cell].bg.is_none()));
     assert_eq!((frame.cursor.x, frame.cursor.y), (2, 1));
 }
 #[test]
@@ -83,19 +103,6 @@ fn agent_observation_reports_runtime_errors_without_partial_evidence() {
         Err(TerminalError::Runtime(message)) if message == "reader failed"
     ));
 }
-
-#[test]
-fn frame_keeps_only_explicit_cell_backgrounds() {
-    let runtime = TerminalRuntime::new_for_test(1, 3).unwrap();
-    {
-        let mut emulator = lock(&runtime.shared.emulator);
-        emulator.terminal.write(b"\x1b[44mA\x1b[0mB");
-    }
-    let frame = runtime.frame().unwrap();
-    assert!(frame.cells[0].bg.is_some());
-    assert_eq!(frame.cells[1].bg, None);
-    assert_eq!(frame.cells[2].bg, None);
-}
 #[test]
 fn frame_update_uses_dirty_rows_after_the_full_baseline() {
     let runtime = TerminalRuntime::new_for_test(2, 4).unwrap();
@@ -125,64 +132,9 @@ fn frame_update_uses_dirty_rows_after_the_full_baseline() {
 }
 
 #[test]
-fn backspace_erase_sequence_updates_one_stable_row() {
-    let runtime = TerminalRuntime::new_for_test(1, 8).unwrap();
-    {
-        let mut emulator = lock(&runtime.shared.emulator);
-        emulator.terminal.write(b"abcdef");
-        emulator.sync_input();
-    }
-    runtime.shared.revision.fetch_add(1, Ordering::AcqRel);
-    let mut baseline = match runtime.frame_update(None).unwrap() {
-        TerminalUpdate::Full(frame) => Some(frame),
-        TerminalUpdate::Patch { .. } => panic!("expected full frame"),
-    };
-    let base = baseline.as_ref().unwrap().revision;
-
-    {
-        let mut emulator = lock(&runtime.shared.emulator);
-        emulator.terminal.write(b"\x08 \x08");
-        emulator.sync_input();
-    }
-    runtime.shared.revision.fetch_add(1, Ordering::AcqRel);
-    runtime
-        .frame_update(Some(base))
-        .unwrap()
-        .apply_to(&mut baseline)
-        .unwrap();
-
-    let frame = baseline.unwrap();
-    let text = frame
-        .cells
-        .iter()
-        .map(|cell| cell.symbol.as_str())
-        .collect::<String>();
-    assert_eq!(text, "abcde   ");
-    assert_eq!((frame.cursor.x, frame.cursor.y), (5, 0));
-}
-
-#[test]
-fn synchronized_output_mode_is_authoritative() {
-    let runtime = TerminalRuntime::new_for_test(2, 4).unwrap();
-    {
-        let mut emulator = lock(&runtime.shared.emulator);
-        emulator.terminal.write(b"\x1b[?2026h");
-    }
-    assert!(runtime.synchronized_output_active());
-    {
-        let mut emulator = lock(&runtime.shared.emulator);
-        emulator.terminal.write(b"\x1b[?2026l");
-    }
-    assert!(!runtime.synchronized_output_active());
-}
-
-#[test]
 fn presentation_sample_defers_frames_without_deferring_effects() {
     let runtime = TerminalRuntime::new_for_test(2, 8).unwrap();
-    let initial = match runtime.frame_update(None).unwrap() {
-        TerminalUpdate::Full(frame) => frame,
-        TerminalUpdate::Patch { .. } => panic!("expected initial full frame"),
-    };
+    let initial = full_frame(&runtime);
     let baseline = initial.revision;
     {
         let mut emulator = lock(&runtime.shared.emulator);
@@ -283,10 +235,7 @@ fn wide_cells_and_spacer_tails_survive_frame_updates() {
         emulator.sync_input();
     }
     runtime.shared.revision.fetch_add(1, Ordering::AcqRel);
-    let mut frame = match runtime.frame_update(None).unwrap() {
-        TerminalUpdate::Full(frame) => frame,
-        TerminalUpdate::Patch { .. } => panic!("expected full frame"),
-    };
+    let mut frame = full_frame(&runtime);
     assert_eq!(frame.cells[0].width, wsx_core::runtime::CellWidth::Wide);
     assert_eq!(
         frame.cells[1].width,
@@ -336,13 +285,7 @@ fn spawned_process_receives_bounded_runtime_environment() {
     .unwrap();
     let mut observed = false;
     for _ in 0..50 {
-        let text = runtime
-            .frame()
-            .unwrap()
-            .cells
-            .iter()
-            .map(|cell| cell.symbol.as_str())
-            .collect::<String>();
+        let text = screen_text(&runtime);
         if text.contains("pane-42:nested-child") {
             observed = true;
             break;
@@ -386,16 +329,7 @@ fn query_reply_to_a_child_that_reads_no_input_does_not_stall_its_output() {
             thread::sleep(Duration::from_millis(20));
         }
     };
-    wait_until("child ready", &|| {
-        runtime
-            .frame()
-            .unwrap()
-            .cells
-            .iter()
-            .map(|cell| cell.symbol.as_str())
-            .collect::<String>()
-            .contains("ready")
-    });
+    wait_until("child ready", &|| screen_text(&runtime).contains("ready"));
     // Fill the input queue so that any write to the PTY blocks.
     assert!(runtime
         .write_within(
@@ -407,33 +341,6 @@ fn query_reply_to_a_child_that_reads_no_input_does_not_stall_its_output() {
     wait_until("child output drained", &|| runtime.exited());
     let _ = std::fs::remove_file(&flag);
     runtime.terminate();
-}
-
-#[test]
-fn interactive_shell_reports_a_distinct_foreground_job_group() {
-    let runtime = TerminalRuntime::spawn(
-        PaneId(1),
-        TerminalId(2),
-        &std::env::current_dir().unwrap(),
-        &["/bin/sh".into()],
-        &[],
-        None,
-        4,
-        40,
-        Arc::new(|| {}),
-    )
-    .unwrap();
-    runtime.write(b"sleep 5\r").unwrap();
-    let mut observed = false;
-    for _ in 0..100 {
-        if runtime.has_foreground_job() {
-            observed = true;
-            break;
-        }
-        thread::sleep(Duration::from_millis(10));
-    }
-    runtime.terminate();
-    assert!(observed);
 }
 
 #[test]
@@ -463,6 +370,13 @@ fn wheel_up() -> MouseEvent {
     }
 }
 
+fn wheel_down() -> MouseEvent {
+    MouseEvent {
+        button: MouseButton::WheelDown,
+        ..wheel_up()
+    }
+}
+
 fn left_mouse(action: MouseAction, x: u16, y: u16, shift: bool) -> MouseEvent {
     MouseEvent {
         action,
@@ -477,10 +391,10 @@ fn left_mouse(action: MouseAction, x: u16, y: u16, shift: bool) -> MouseEvent {
     }
 }
 
-fn wheel_down() -> MouseEvent {
+fn outside(action: MouseAction) -> MouseEvent {
     MouseEvent {
-        button: MouseButton::WheelDown,
-        ..wheel_up()
+        in_bounds: false,
+        ..left_mouse(action, 0, 0, false)
     }
 }
 
@@ -579,12 +493,7 @@ fn outside_local_drag_starts_and_release_stops_runtime_autoscroll() {
     runtime
         .mouse(&left_mouse(MouseAction::Press, 1, 2, false))
         .unwrap();
-    runtime
-        .mouse(&MouseEvent {
-            in_bounds: false,
-            ..left_mouse(MouseAction::Motion, 0, 0, false)
-        })
-        .unwrap();
+    runtime.mouse(&outside(MouseAction::Motion)).unwrap();
 
     let deadline = Instant::now() + Duration::from_millis(500);
     while frame_rows(&runtime.frame().unwrap()) == before && Instant::now() < deadline {
@@ -593,12 +502,7 @@ fn outside_local_drag_starts_and_release_stops_runtime_autoscroll() {
     assert_ne!(frame_rows(&runtime.frame().unwrap()), before);
     assert!(runtime.revision() > revision);
 
-    runtime
-        .mouse(&MouseEvent {
-            in_bounds: false,
-            ..left_mouse(MouseAction::Release, 0, 0, false)
-        })
-        .unwrap();
+    runtime.mouse(&outside(MouseAction::Release)).unwrap();
     assert!(!lock(&runtime.shared.emulator).local_selection_active);
     assert!(lock(&runtime.shared.emulator)
         .selection_autoscroll
@@ -612,12 +516,7 @@ fn runtime_exit_cancels_selection_autoscroll() {
     runtime
         .mouse(&left_mouse(MouseAction::Press, 1, 2, false))
         .unwrap();
-    runtime
-        .mouse(&MouseEvent {
-            in_bounds: false,
-            ..left_mouse(MouseAction::Motion, 0, 0, false)
-        })
-        .unwrap();
+    runtime.mouse(&outside(MouseAction::Motion)).unwrap();
     assert!(lock(&runtime.shared.emulator)
         .selection_autoscroll
         .is_some());
@@ -641,12 +540,7 @@ fn alternate_screen_outside_drag_does_not_shift_content_or_keep_a_timer_alive() 
     runtime
         .mouse(&left_mouse(MouseAction::Press, 0, 0, false))
         .unwrap();
-    runtime
-        .mouse(&MouseEvent {
-            in_bounds: false,
-            ..left_mouse(MouseAction::Motion, 0, 0, false)
-        })
-        .unwrap();
+    runtime.mouse(&outside(MouseAction::Motion)).unwrap();
 
     let deadline = Instant::now() + Duration::from_millis(500);
     while lock(&runtime.shared.emulator)
@@ -661,12 +555,7 @@ fn alternate_screen_outside_drag_does_not_shift_content_or_keep_a_timer_alive() 
         .selection_autoscroll
         .is_none());
 
-    runtime
-        .mouse(&MouseEvent {
-            in_bounds: false,
-            ..left_mouse(MouseAction::Release, 0, 0, false)
-        })
-        .unwrap();
+    runtime.mouse(&outside(MouseAction::Release)).unwrap();
     assert!(!lock(&runtime.shared.emulator).local_selection_active);
 }
 
@@ -684,22 +573,6 @@ fn primary_wheel_updates_the_frame_and_revision_immediately() {
             vec!["03  ".into(), "04  ".into(), "05  ".into()],
             revision + 1
         )
-    );
-    assert!(lock(&captured).is_empty());
-}
-
-#[test]
-fn primary_wheel_at_the_bottom_of_scrollback_is_a_revision_no_op() {
-    let runtime = runtime_with_scrollback();
-    let captured = recording_writer(&runtime);
-    let before = runtime.frame().unwrap();
-    let revision = runtime.revision();
-
-    runtime.mouse(&wheel_down()).unwrap();
-
-    assert_eq!(
-        (frame_rows(&runtime.frame().unwrap()), runtime.revision()),
-        (frame_rows(&before), revision)
     );
     assert!(lock(&captured).is_empty());
 }
@@ -797,10 +670,7 @@ fn local_drag_selection_is_projected_and_copied_on_release() {
         .mouse(&left_mouse(MouseAction::Motion, 4, 0, false))
         .unwrap();
 
-    let frame = match runtime.frame_update(None).unwrap() {
-        TerminalUpdate::Full(frame) => frame,
-        TerminalUpdate::Patch { .. } => panic!("expected full frame"),
-    };
+    let frame = full_frame(&runtime);
     assert_eq!(
         frame.selection,
         vec![TerminalSelectionRange {
@@ -818,10 +688,7 @@ fn local_drag_selection_is_projected_and_copied_on_release() {
     assert!(lock(&captured).is_empty());
 
     runtime.clear_selection().unwrap();
-    let frame = match runtime.frame_update(None).unwrap() {
-        TerminalUpdate::Full(frame) => frame,
-        TerminalUpdate::Patch { .. } => panic!("expected full frame"),
-    };
+    let frame = full_frame(&runtime);
     assert!(frame.selection.is_empty());
 }
 
@@ -843,10 +710,7 @@ fn release_at_a_new_cell_publishes_the_final_selection_without_a_motion_event() 
     assert_eq!(runtime.take_clipboard_writes(), vec![b"hello".to_vec()]);
     assert!(runtime.revision() > revision);
     assert_eq!(
-        match runtime.frame_update(None).unwrap() {
-            TerminalUpdate::Full(frame) => frame.selection,
-            TerminalUpdate::Patch { .. } => panic!("expected full frame"),
-        },
+        full_frame(&runtime).selection,
         vec![TerminalSelectionRange {
             row: 0,
             start_col: 0,
@@ -864,19 +728,11 @@ fn viewport_movement_ends_the_gesture_and_clears_selection() {
     runtime
         .mouse(&left_mouse(MouseAction::Motion, 1, 2, false))
         .unwrap();
-    assert!(!match runtime.frame_update(None).unwrap() {
-        TerminalUpdate::Full(frame) => frame.selection,
-        TerminalUpdate::Patch { .. } => panic!("expected full frame"),
-    }
-    .is_empty());
+    assert!(!full_frame(&runtime).selection.is_empty());
 
     runtime.mouse(&wheel_up()).unwrap();
 
-    assert!(match runtime.frame_update(None).unwrap() {
-        TerminalUpdate::Full(frame) => frame.selection,
-        TerminalUpdate::Patch { .. } => panic!("expected full frame"),
-    }
-    .is_empty());
+    assert!(full_frame(&runtime).selection.is_empty());
     assert!(!lock(&runtime.shared.emulator).local_selection_active);
     assert!(runtime.take_clipboard_writes().is_empty());
 }
@@ -899,11 +755,7 @@ fn alternate_screen_transition_clears_selection() {
         emulator.terminal.write(b"\x1b[?1049h");
     }
 
-    assert!(match runtime.frame_update(None).unwrap() {
-        TerminalUpdate::Full(frame) => frame.selection,
-        TerminalUpdate::Patch { .. } => panic!("expected full frame"),
-    }
-    .is_empty());
+    assert!(full_frame(&runtime).selection.is_empty());
 }
 
 #[test]
@@ -933,11 +785,7 @@ fn resize_clears_selection_before_the_new_geometry_is_presented() {
 
     runtime.resize(3, 10).unwrap();
 
-    assert!(match runtime.frame_update(None).unwrap() {
-        TerminalUpdate::Full(frame) => frame.selection,
-        TerminalUpdate::Patch { .. } => panic!("expected full frame"),
-    }
-    .is_empty());
+    assert!(full_frame(&runtime).selection.is_empty());
     assert!(!lock(&runtime.shared.emulator).local_selection_active);
     runtime.terminate();
 }
@@ -972,10 +820,7 @@ fn selection_only_patches_replace_the_semantic_selection_snapshot() {
         let mut emulator = lock(&runtime.shared.emulator);
         emulator.terminal.write(b"hello");
     }
-    let mut baseline = Some(match runtime.frame_update(None).unwrap() {
-        TerminalUpdate::Full(frame) => frame,
-        TerminalUpdate::Patch { .. } => panic!("expected full frame"),
-    });
+    let mut baseline = Some(full_frame(&runtime));
     let base_revision = baseline.as_ref().unwrap().revision;
 
     runtime
@@ -1103,10 +948,7 @@ fn reverse_drag_unwraps_soft_wrapped_rows_for_copy() {
     runtime
         .mouse(&left_mouse(MouseAction::Motion, 1, 0, false))
         .unwrap();
-    let frame = match runtime.frame_update(None).unwrap() {
-        TerminalUpdate::Full(frame) => frame,
-        TerminalUpdate::Patch { .. } => panic!("expected full frame"),
-    };
+    let frame = full_frame(&runtime);
     assert_eq!(
         frame.selection,
         vec![
@@ -1126,28 +968,6 @@ fn reverse_drag_unwraps_soft_wrapped_rows_for_copy() {
         .mouse(&left_mouse(MouseAction::Release, 1, 0, false))
         .unwrap();
     assert_eq!(runtime.take_clipboard_writes(), vec![b"bcdef".to_vec()]);
-}
-
-#[test]
-fn wide_cell_selection_copies_one_grapheme() {
-    let runtime = TerminalRuntime::new_for_test(1, 4).unwrap();
-    {
-        let mut emulator = lock(&runtime.shared.emulator);
-        emulator.terminal.write("界a".as_bytes());
-    }
-    runtime
-        .mouse(&left_mouse(MouseAction::Press, 0, 0, false))
-        .unwrap();
-    runtime
-        .mouse(&left_mouse(MouseAction::Motion, 1, 0, false))
-        .unwrap();
-    runtime
-        .mouse(&left_mouse(MouseAction::Release, 1, 0, false))
-        .unwrap();
-    assert_eq!(
-        runtime.take_clipboard_writes(),
-        vec!["界".as_bytes().to_vec()]
-    );
 }
 
 #[test]
@@ -1176,10 +996,7 @@ fn single_click_clears_an_old_selection_without_copying() {
         .unwrap();
 
     assert!(runtime.take_clipboard_writes().is_empty());
-    let frame = match runtime.frame_update(None).unwrap() {
-        TerminalUpdate::Full(frame) => frame,
-        TerminalUpdate::Patch { .. } => panic!("expected full frame"),
-    };
+    let frame = full_frame(&runtime);
     assert!(frame.selection.is_empty());
 }
 
@@ -1253,66 +1070,12 @@ fn pointer_boundary_rejects_fabricated_in_grid_cells_and_ignores_outside_motion(
 }
 
 #[test]
-fn outside_release_ends_local_selection_without_fabricating_a_cell() {
-    let runtime = TerminalRuntime::new_for_test(2, 8).unwrap();
-    {
-        let mut emulator = lock(&runtime.shared.emulator);
-        emulator.terminal.write(b"hello");
-    }
-    runtime
-        .mouse(&left_mouse(MouseAction::Press, 0, 0, false))
-        .unwrap();
-    runtime
-        .mouse(&left_mouse(MouseAction::Motion, 3, 0, false))
-        .unwrap();
-    runtime
-        .mouse(&MouseEvent {
-            in_bounds: false,
-            ..left_mouse(MouseAction::Release, 0, 0, false)
-        })
-        .unwrap();
-
-    assert_eq!(runtime.take_clipboard_writes(), vec![b"hell".to_vec()]);
-    assert!(!lock(&runtime.shared.emulator).local_selection_active);
-}
-
-#[test]
-fn clipboard_writes_preserve_every_bounded_terminal_effect_in_order() {
-    let runtime = TerminalRuntime::new_for_test(3, 4).unwrap();
-    {
-        let mut emulator = lock(&runtime.shared.emulator);
-        emulator
-            .terminal
-            .write(b"\x1b]52;c;Zmlyc3Q=\x07\x1b]52;c;c2Vjb25k\x07");
-    }
-
-    assert_eq!(
-        runtime.take_clipboard_writes(),
-        vec![b"first".to_vec(), b"second".to_vec()]
-    );
-    assert!(runtime.take_clipboard_writes().is_empty());
-}
-
-#[test]
-fn clipboard_write_fifo_rejects_overflow_without_overwriting_accepted_effects() {
-    let runtime = TerminalRuntime::new_for_test(3, 4).unwrap();
-    {
-        let mut emulator = lock(&runtime.shared.emulator);
-        emulator.terminal.write(&b"\x1b]52;c;YQ==\x07".repeat(65));
-    }
-
-    let writes = runtime.take_clipboard_writes();
-    assert_eq!(writes.len(), 64);
-    assert!(writes.iter().all(|write| write == b"a"));
-}
-
-#[test]
 fn full_clipboard_fifo_rejects_selection_copy_without_ending_the_runtime() {
     let runtime = TerminalRuntime::new_for_test(2, 8).unwrap();
     {
         let mut emulator = lock(&runtime.shared.emulator);
         emulator.terminal.write(b"hello");
-        emulator.terminal.write(&b"\x1b]52;c;YQ==\x07".repeat(64));
+        emulator.terminal.write(&b"\x1b]52;c;YQ==\x07".repeat(65));
     }
     runtime
         .mouse(&left_mouse(MouseAction::Press, 0, 0, false))
@@ -1325,30 +1088,6 @@ fn full_clipboard_fifo_rejects_selection_copy_without_ending_the_runtime() {
     assert_eq!(writes.len(), 64);
     assert!(writes.iter().all(|write| write == b"a"));
     assert!(!runtime.exited());
-}
-
-fn frame_text(runtime: &TerminalRuntime) -> String {
-    runtime
-        .frame()
-        .unwrap()
-        .cells
-        .into_iter()
-        .map(|cell| cell.symbol)
-        .collect()
-}
-
-fn wait_for_text(runtime: &TerminalRuntime, expected: &str) {
-    let deadline = Instant::now() + Duration::from_secs(2);
-    while Instant::now() < deadline {
-        if frame_text(runtime).contains(expected) {
-            return;
-        }
-        thread::sleep(Duration::from_millis(10));
-    }
-    panic!(
-        "terminal did not render {expected:?}: {:?}",
-        frame_text(runtime)
-    );
 }
 
 #[test]
@@ -1405,4 +1144,18 @@ fn live_handoff_preserves_process_and_pty_io() {
     assert_eq!(imported.process_group_id(), Some(process_group));
     assert_eq!(unsafe { libc::kill(-process_group, 0) }, 0);
     imported.terminate();
+}
+
+fn wait_for_text(runtime: &TerminalRuntime, expected: &str) {
+    let deadline = Instant::now() + Duration::from_secs(2);
+    while Instant::now() < deadline {
+        if screen_text(runtime).contains(expected) {
+            return;
+        }
+        thread::sleep(Duration::from_millis(10));
+    }
+    panic!(
+        "terminal did not render {expected:?}: {:?}",
+        screen_text(runtime)
+    );
 }

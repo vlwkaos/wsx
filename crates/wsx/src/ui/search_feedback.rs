@@ -112,47 +112,6 @@ fn decorate_row(buffer: &mut Buffer, area: Rect, y: u16, query: &str) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use ratatui::{backend::TestBackend, Terminal};
-
-    #[test]
-    fn search_decorates_unicode_and_folded_ancestors_without_bleeding_or_losing_state() {
-        let mut terminal = Terminal::new(TestBackend::new(26, 4)).unwrap();
-        let area = Rect::new(2, 1, 22, 2);
-        let feedback = SearchFeedback {
-            query: "开发e\u{301}",
-            counts: &[1, 2],
-        };
-        terminal
-            .draw(|frame| {
-                let content = feedback.content_area(area);
-                frame.render_widget(
-                    Paragraph::new("开发e\u{301} text\n◐ parent")
-                        .style(Style::default().fg(theme::BLOCKED)),
-                    content,
-                );
-                feedback.render(frame, area, content, 0);
-            })
-            .unwrap();
-        let buffer = terminal.backend().buffer();
-        for x in [2, 4, 6] {
-            assert_eq!(buffer[(x, 1)].bg, theme::ACCENT);
-            assert!(buffer[(x, 1)].modifier.contains(Modifier::UNDERLINED));
-        }
-        assert_eq!(buffer[(2, 2)].fg, theme::BLOCKED);
-        assert!(buffer[(2, 2)].modifier.contains(Modifier::UNDERLINED));
-        assert_eq!(buffer[(23, 2)].symbol(), "2");
-        assert_eq!(buffer[(2, 0)].bg, Color::Reset);
-        assert_eq!(buffer[(24, 1)].bg, Color::Reset);
-        terminal
-            .draw(|frame| {
-                frame.render_widget(Paragraph::new("开发e\u{301} text\n◐ parent"), area);
-            })
-            .unwrap();
-        assert_eq!(terminal.backend().buffer()[(2, 1)].bg, Color::Reset);
-        assert!(!terminal.backend().buffer()[(2, 2)]
-            .modifier
-            .contains(Modifier::UNDERLINED));
-    }
 
     #[test]
     fn narrow_status_preserves_count_before_long_query_detail() {

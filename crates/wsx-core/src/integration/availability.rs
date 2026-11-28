@@ -79,8 +79,3 @@ pub(crate) fn command_path(target: IntegrationTarget) -> Option<std::path::PathB
 pub(crate) fn is_available(target: IntegrationTarget) -> bool {
     command_path(target).is_some()
 }
-
-#[cfg(test)]
-pub(crate) fn available_on_path_for_test(target: IntegrationTarget, path: &Path) -> bool {
-    command_on_path(target, Some(path.as_os_str().to_owned())).is_some()
-}

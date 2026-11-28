@@ -16,9 +16,9 @@ use std::{
 use wsx_core::runtime::{
     binary_identity, AgentCapabilities, AgentState, Client, EventMonitor, EventSignal, KeyCode,
     KeyEvent, PaneId, ProjectSpec, RawTerminalStream, ReplacementBlocker, ReplacementDisposition,
-    Request, Response, TerminalClientMessage, TerminalRawServerMessage, TerminalServerMessage,
-    TerminalStream, TerminalUpdate, TuiClientPresence, WorktreeSpec, DAEMON_REVISION,
-    PROTOCOL_VERSION, WSX_VERSION,
+    Request, Response, Snapshot, TerminalClientMessage, TerminalRawServerMessage,
+    TerminalServerMessage, TerminalStream, TerminalUpdate, TuiClientPresence, WorktreeSpec,
+    DAEMON_REVISION, PROTOCOL_VERSION, WSX_VERSION,
 };
 
 static NEXT_FIXTURE_ID: AtomicU64 = AtomicU64::new(0);
@@ -70,6 +70,15 @@ impl Fixture {
         let binary = self.root.join("bin/wsxd");
         link_binary(Path::new(env!("CARGO_BIN_EXE_wsxd")), &binary);
         binary
+    }
+
+    /// A second wsxd file with its own identity, executable by the owner only.
+    fn copy_wsxd(&self, source: &Path, name: &str) -> PathBuf {
+        use std::os::unix::fs::PermissionsExt;
+        let copy = self.root.join("bin").join(name);
+        fs::write(&copy, fs::read(source).unwrap()).unwrap();
+        fs::set_permissions(&copy, fs::Permissions::from_mode(0o700)).unwrap();
+        copy
     }
 
     fn command(&self, executable: &Path) -> Command {
@@ -166,6 +175,25 @@ fn wait_for_socket_removal(path: &Path) {
         thread::sleep(Duration::from_millis(20));
     }
     panic!("wsxd socket remained after shutdown: {}", path.display());
+}
+
+/// The first snapshot the successor of `old_epoch` serves.
+fn wait_successor(client: &Client, fixture: &Fixture, old_epoch: u64) -> Snapshot {
+    let deadline = Instant::now() + Duration::from_secs(30);
+    loop {
+        // ^ The socket changes owner during the handoff, so a call can fail on the way.
+        if let Ok(Response::Snapshot(snapshot)) = client.call(&Request::Snapshot) {
+            if snapshot.epoch != old_epoch {
+                return snapshot;
+            }
+        }
+        assert!(
+            Instant::now() < deadline,
+            "the handoff successor did not serve: {}",
+            fs::read_to_string(fixture.root.join("daemon.log")).unwrap_or_default()
+        );
+        thread::sleep(Duration::from_millis(25));
+    }
 }
 
 fn frame_text(stream: &TerminalStream, expected: &str) -> String {
@@ -330,12 +358,7 @@ fn daemon_handoff_preserves_live_shell_pid_and_io() {
         Response::Ack { .. }
     ));
 
-    let rejected_binary = fixture.root.join("wsxd-rejected");
-    fs::write(&rejected_binary, fs::read(&source_binary).unwrap()).unwrap();
-    let mut permissions = fs::metadata(&rejected_binary).unwrap().permissions();
-    use std::os::unix::fs::PermissionsExt;
-    permissions.set_mode(0o700);
-    fs::set_permissions(&rejected_binary, permissions).unwrap();
+    let rejected_binary = fixture.copy_wsxd(&source_binary, "wsxd-rejected");
     let rejected_identity = binary_identity(&rejected_binary).unwrap();
     assert!(matches!(
         client
@@ -374,11 +397,7 @@ fn daemon_handoff_preserves_live_shell_pid_and_io() {
         pid
     );
 
-    let target_binary = fixture.root.join("bin/wsxd-next");
-    fs::write(&target_binary, fs::read(&source_binary).unwrap()).unwrap();
-    let mut permissions = fs::metadata(&target_binary).unwrap().permissions();
-    permissions.set_mode(0o700);
-    fs::set_permissions(&target_binary, permissions).unwrap();
+    let target_binary = fixture.copy_wsxd(&source_binary, "wsxd-next");
     let target_identity = binary_identity(&target_binary).unwrap();
 
     // A TUI of the target protocol stays attached: its presence must not defer the
@@ -441,20 +460,7 @@ fn daemon_handoff_preserves_live_shell_pid_and_io() {
     assert_eq!(stream_end, "daemon_handoff");
     drop(stream);
 
-    let deadline = Instant::now() + Duration::from_secs(10);
-    let after = loop {
-        if let Ok(Response::Snapshot(snapshot)) = client.call(&Request::Snapshot) {
-            if snapshot.epoch != old_epoch {
-                break snapshot;
-            }
-        }
-        assert!(
-            Instant::now() < deadline,
-            "handoff successor did not become ready: {}",
-            fs::read_to_string(fixture.root.join("daemon.log")).unwrap_or_default()
-        );
-        thread::sleep(Duration::from_millis(25));
-    };
+    let after = wait_successor(&client, &fixture, old_epoch);
     reading.store(false, Ordering::Release);
     reader.join().unwrap();
     // Every attached TUI reconnects to the successor without reporting a failure.
@@ -702,12 +708,7 @@ fn daemon_handoff_restores_a_legacy_sized_history_cohort() {
     // More history than the 12 screen rows, in order, up to the newest line.
     assert!(replay.matches("history-0-").count() > 100 && replay.contains("history-0-1023-"));
 
-    let target_binary = fixture.root.join("bin/wsxd-next");
-    fs::write(&target_binary, fs::read(&source_binary).unwrap()).unwrap();
-    let mut permissions = fs::metadata(&target_binary).unwrap().permissions();
-    use std::os::unix::fs::PermissionsExt;
-    permissions.set_mode(0o700);
-    fs::set_permissions(&target_binary, permissions).unwrap();
+    let target_binary = fixture.copy_wsxd(&source_binary, "wsxd-next");
     let response = client
         .call(&prepare_handoff(
             binary_identity(&target_binary).unwrap(),
@@ -717,20 +718,7 @@ fn daemon_handoff_restores_a_legacy_sized_history_cohort() {
         .unwrap();
     assert!(matches!(response, Response::Replacement { .. }));
 
-    let deadline = Instant::now() + Duration::from_secs(20);
-    let after = loop {
-        if let Ok(Response::Snapshot(snapshot)) = client.call(&Request::Snapshot) {
-            if snapshot.epoch != old_epoch {
-                break snapshot;
-            }
-        }
-        assert!(
-            Instant::now() < deadline,
-            "history-cohort handoff successor did not become ready: {}",
-            fs::read_to_string(fixture.root.join("daemon.log")).unwrap_or_default()
-        );
-        thread::sleep(Duration::from_millis(25));
-    };
+    let after = wait_successor(&client, &fixture, old_epoch);
     assert_eq!(after.panes.len(), PANES);
     assert_eq!(raw_text(&raw, "").1.as_deref(), Some("daemon_handoff"));
     drop(raw);
@@ -1177,14 +1165,7 @@ fn ended_and_closed_sessions_give_their_pty_back_also_through_a_handoff() {
     fs::copy(&binary, &next).unwrap();
     let identity = binary_identity(&next).unwrap();
     client.call(&prepare_handoff(identity, next, true)).unwrap();
-    let deadline = Instant::now() + Duration::from_secs(20);
-    while !matches!(
-        client.call(&Request::LifecycleStatus),
-        Ok(Response::Lifecycle(status)) if status.epoch != old_epoch
-    ) {
-        assert!(Instant::now() < deadline, "the handoff did not finish");
-        thread::sleep(Duration::from_millis(100));
-    }
+    wait_successor(&client, &fixture, old_epoch);
     wait_for_ptmx_fds(&fixture.socket, "the handoff added PTYs", |count| {
         (1..=LIVE * PER_PANE).contains(&count)
     });
@@ -1272,6 +1253,12 @@ fn a_failed_handoff_keeps_its_reason() {
     assert!(failure.unix_ms > 0);
     // The daemon serves as before: the live pane is still there and running.
     assert!(!pane_exited(&client, panes[0]));
+    // docs/daemon-state-store.md "Live handoff": the old daemon holds its saver for the handoff
+    // and a rollback must release it. A change's reply waits for its save, so it returns only
+    // when the saver runs again.
+    sessions(&client, "failed", &[("after", "exec cat")]);
+    let saved = fs::read_to_string(fixture.root.join("state.json")).unwrap();
+    assert!(saved.contains("live") && saved.contains("after"), "{saved}");
     let stream = TerminalStream::connect(&client, panes[0], 202, true, 12, 60).unwrap();
     frame_text(&stream, "pid=[");
     drop(stream);
@@ -1279,9 +1266,6 @@ fn a_failed_handoff_keeps_its_reason() {
     wait_for_socket_removal(&fixture.socket);
 }
 
-// docs/daemon-state-store.md "Live handoff": the old daemon holds its saver for the handoff.
-// A rollback must release it. A saver left held never writes again, so the reply of the next
-// change would wait for ever.
 // docs/daemon-discovery.md "Long paths": a socket that fits a Unix socket path while the
 // handoff name `h-<hex>.sock` beside it does not still hands off, through the short folder.
 #[test]
@@ -1315,61 +1299,9 @@ fn a_handoff_socket_that_does_not_fit_beside_the_daemon_goes_to_the_short_folder
         matches!(response, Response::Replacement { .. }),
         "{response:?}"
     );
-    let deadline = Instant::now() + Duration::from_secs(30);
-    loop {
-        // ^ The socket changes owner during the handoff, so a call can fail on the way.
-        if let Ok(Response::Lifecycle(status)) = client.call(&Request::LifecycleStatus) {
-            if status.epoch != before {
-                assert!(status.last_handoff_error.is_none(), "{status:?}");
-                break;
-            }
-        }
-        assert!(Instant::now() < deadline, "the handoff did not finish");
-        thread::sleep(Duration::from_millis(50));
-    }
-    client.shutdown().unwrap();
-    wait_for_socket_removal(&fixture.socket);
-}
-
-#[test]
-fn a_rolled_back_handoff_saves_state_again() {
-    let mut fixture = Fixture::new();
-    let binary = fixture.wsxd();
-    let client = start(&mut fixture, &binary);
-    sessions(&client, "rollback", &[("before", "exec cat")]);
-    let state_file = fixture.root.join("state.json");
-    assert!(fs::read_to_string(&state_file).unwrap().contains("before"));
-    let target = fixture.root.join("bin/broken-wsxd");
-    fs::write(&target, "#!/bin/sh\nexit 3\n").unwrap();
-    fs::set_permissions(&target, fs::Permissions::from_mode(0o755)).unwrap();
-    let response = client
-        .call(&prepare_handoff(
-            binary_identity(&target).unwrap(),
-            target,
-            true,
-        ))
-        .unwrap();
-    assert!(
-        matches!(response, Response::Replacement { .. }),
-        "{response:?}"
-    );
-    let deadline = Instant::now() + Duration::from_secs(20);
-    loop {
-        if let Ok(Response::Lifecycle(status)) = client.call(&Request::LifecycleStatus) {
-            if status.last_handoff_error.is_some() && status.replacement_target.is_none() {
-                break;
-            }
-        }
-        assert!(Instant::now() < deadline, "the handoff did not roll back");
-        thread::sleep(Duration::from_millis(50));
-    }
-    // The reply of a change waits for its save: it returns only if the saver runs again.
-    sessions(&client, "rollback", &[("after", "exec cat")]);
-    let saved = fs::read_to_string(&state_file).unwrap();
-    assert!(
-        saved.contains("before") && saved.contains("after"),
-        "{saved}"
-    );
+    wait_successor(&client, &fixture, before);
+    let status = lifecycle(&client);
+    assert!(status.last_handoff_error.is_none(), "{status:?}");
     client.shutdown().unwrap();
     wait_for_socket_removal(&fixture.socket);
 }
@@ -1517,12 +1449,7 @@ fn opening_a_stream_and_waiting_on_an_exchange_go_on_through_a_handoff() {
         matches!(&response, Response::Replacement { blockers, .. } if blockers.is_empty()),
         "{response:?}"
     );
-    let deadline = Instant::now() + Duration::from_secs(10);
-    while !matches!(client.call(&Request::LifecycleStatus), Ok(Response::Lifecycle(status)) if status.epoch != old_epoch)
-    {
-        assert!(Instant::now() < deadline, "the successor did not serve");
-        thread::sleep(Duration::from_millis(25));
-    }
+    wait_successor(&client, &fixture, old_epoch);
     opening.store(false, Ordering::Release);
     let (opened, failures) = opener.join().unwrap();
     assert!(

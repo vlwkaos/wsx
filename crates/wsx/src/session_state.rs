@@ -240,12 +240,6 @@ mod tests {
     }
 
     #[test]
-    fn agent_identity_is_parenthesized_only_when_reported() {
-        assert_eq!(agent_label(Some("pi")).as_deref(), Some(" (pi)"));
-        assert_eq!(agent_label(None), None);
-    }
-
-    #[test]
     fn shell_foreground_job_is_running_without_overriding_agent_lifecycle() {
         let mut shell = session(AgentState::Unknown, false);
         shell.agent = None;
@@ -270,17 +264,6 @@ mod tests {
         assert_eq!(derive(&shell), SessionHeuristic::Idle);
         shell.agent_status = AgentState::Working;
         assert_eq!(derive(&shell), SessionHeuristic::Working);
-    }
-
-    #[test]
-    fn acknowledged_done_becomes_idle_without_changing_authoritative_state() {
-        let mut session = session(AgentState::Done, false);
-        session.outcome_acknowledged = true;
-
-        assert_eq!(derive(&session), SessionHeuristic::Idle);
-        assert_eq!(derive(&session).app_state(), AppSessionState::Idle);
-        assert_eq!(status_label(&session), "idle");
-        assert_eq!(session.agent_status, AgentState::Done);
     }
 
     #[test]

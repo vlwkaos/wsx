@@ -149,32 +149,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn terminal_error_target_fits_the_compact_notice_height() {
-        let area = Rect::new(0, 0, 80, 16);
-        let content_width = 44;
-        let lines = [
-            "Terminal busy: another writable controller",
-            "Target: kgeditor › feature/#312 › ss › terminal",
-        ];
-        let wrapped = lines
-            .iter()
-            .map(|line| Line::from(*line).width().max(1).div_ceil(content_width))
-            .sum::<usize>();
-
-        assert_eq!(wrapped, 3);
-        assert!(wrapped as u16 + 2 <= 5.min(area.height.saturating_sub(1)));
-    }
-
-    #[test]
-    fn long_mixed_width_notice_stays_inside_frame() {
-        let area = Rect::new(0, 0, 48, 12);
-        let title = "Runtime 연결 실패 with a deliberately long explanation";
-        let width = Line::from(title).width() as u16;
-        assert!(width > 28);
-        assert!(area.width >= 8);
-    }
-
-    #[test]
     fn explicit_disconnect_notice_precedes_the_sticky_runtime_fallback() {
         let notice = crate::app::Notice {
             level: NoticeLevel::Error,

@@ -55,23 +55,6 @@ fn age(lock: &Path, seconds: u64) {
 }
 
 #[test]
-fn a_stale_lock_is_cleared_and_the_land_goes_on() {
-    let (root, tip, commit) = fixture("lock-stale");
-    let lock = root.join(".git/index.lock");
-    let other = root.join(".git/shallow.lock");
-    fs::write(&lock, "").unwrap();
-    fs::write(&other, "").unwrap();
-    age(&lock, 600);
-    let cleared = copy::move_branch(&root, "main", &tip, &commit, false)
-        .unwrap()
-        .expect("the stale lock is reported");
-    assert_eq!(cleared.path, lock);
-    assert!(cleared.age_s >= 600);
-    assert!(!lock.exists() && other.exists(), "only index.lock goes");
-    assert_eq!(git(&root, &["rev-parse", "main"]), commit);
-}
-
-#[test]
 fn a_fresh_lock_refuses_and_stays() {
     let (root, tip, commit) = fixture("lock-fresh");
     let lock = root.join(".git/index.lock");
@@ -130,10 +113,16 @@ fn a_stale_lock_is_cleared_in_a_checkout_with_the_owners_changes() {
     fs::create_dir_all(root.join("scratch")).unwrap();
     fs::write(root.join("scratch/a"), "u\n").unwrap();
     let lock = root.join(".git/index.lock");
+    let other = root.join(".git/shallow.lock");
     fs::write(&lock, "").unwrap();
+    fs::write(&other, "").unwrap();
     age(&lock, 600);
-    let cleared = copy::move_branch(&root, "main", &tip, &commit, false).unwrap();
-    assert!(cleared.is_some() && !lock.exists());
+    let cleared = copy::move_branch(&root, "main", &tip, &commit, false)
+        .unwrap()
+        .expect("the stale lock is reported");
+    assert_eq!(cleared.path, lock);
+    assert!(cleared.age_s >= 600);
+    assert!(!lock.exists() && other.exists(), "only index.lock goes");
     assert_eq!(git(&root, &["rev-parse", "main"]), commit);
 }
 

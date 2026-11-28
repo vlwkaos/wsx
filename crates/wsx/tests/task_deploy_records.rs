@@ -7,12 +7,11 @@
 
 mod common;
 
-use common::Fixture;
+use common::{until, Fixture};
 use serde_json::Value;
 use std::{
     fs,
     path::{Path, PathBuf},
-    time::{Duration, Instant},
 };
 
 /// A deploy that logs its commit and folder beside the project, and a release that fails.
@@ -21,17 +20,6 @@ fn deploy_fixture() -> Fixture {
         "  deploy:\n    command: 'printf \"%s %s\\n\" \"$WSX_DEPLOY_COMMIT\" \"$(pwd)\" >> {root}/deploy.log'\n\
          \x20 release:\n    command: 'seq 1 60; echo \"release broke here: Permission denied (publickey).\" >&2; exit 3'\n",
     )
-}
-
-fn until<T>(label: &str, mut test: impl FnMut() -> Option<T>) -> T {
-    let deadline = Instant::now() + Duration::from_secs(30);
-    loop {
-        if let Some(value) = test() {
-            return value;
-        }
-        assert!(Instant::now() < deadline, "{label} timeout");
-        std::thread::sleep(Duration::from_millis(100));
-    }
 }
 
 /// A task that lands by hand; with `HV` in its prompt it leaves one To check item.

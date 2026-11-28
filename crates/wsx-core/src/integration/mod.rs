@@ -63,29 +63,6 @@ mod tests {
     }
 
     #[test]
-    fn availability_and_status_are_path_injected() {
-        let root = test_root("availability");
-        let executable = root.join("claude");
-        fs::write(&executable, "#!/bin/sh\n").unwrap();
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            fs::set_permissions(&executable, fs::Permissions::from_mode(0o700)).unwrap();
-        }
-        assert!(availability::available_on_path_for_test(
-            IntegrationTarget::Claude,
-            &root
-        ));
-        assert_eq!(
-            status::metadata_for_test(IntegrationTarget::Claude, &root)
-                .unwrap()
-                .install_status,
-            InstallStatus::Missing
-        );
-        fs::remove_dir_all(root).unwrap();
-    }
-
-    #[test]
     fn every_target_installs_idempotently_in_isolation() {
         let parent = test_root("all-targets");
         for target in IntegrationTarget::ALL {

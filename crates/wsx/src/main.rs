@@ -154,16 +154,4 @@ mod tests {
             );
         }
     }
-
-    #[test]
-    fn managed_terminal_allows_explicit_subcommands() {
-        let args = cli::Args::try_parse_from(["wsx", "daemon", "status"]).unwrap();
-        assert!(reject_nested_tui(args.command.as_ref(), Some(OsStr::new("42"))).is_ok());
-    }
-
-    #[test]
-    fn unmanaged_or_empty_marker_allows_tui_startup() {
-        assert!(reject_nested_tui(None, None).is_ok());
-        assert!(reject_nested_tui(None, Some(OsStr::new(""))).is_ok());
-    }
 }

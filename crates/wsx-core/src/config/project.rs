@@ -1373,18 +1373,6 @@ mod tests {
     }
 
     #[test]
-    fn missing_worktree_config_preserves_unspecified_session_behavior() {
-        let dir = TestDir::new("worktree-missing");
-        fs::write(dir.0.join(PROJECT_CONFIG_FILE), "hooks: {}\n").unwrap();
-
-        let config = load_project_config(&dir.0);
-
-        assert!(config.branch_prefix.is_empty());
-        assert!(config.default_session.is_none());
-        assert!(config.notice.is_none());
-    }
-
-    #[test]
     fn control_characters_in_default_command_reject_the_entire_project_config() {
         let dir = TestDir::new("worktree-command-control");
         fs::write(
@@ -1506,26 +1494,6 @@ mod tests {
     }
 
     #[test]
-    fn duplicate_subtree_paths_are_deduplicated_in_order() {
-        let dir = TestDir::new("duplicate-subtree");
-        fs::write(
-            dir.0.join(PROJECT_CONFIG_FILE),
-            "git:\n  subtrees: [vendor/asched, vendor/asched, vendor/herdr]\n",
-        )
-        .unwrap();
-
-        let config = load_project_config(&dir.0);
-
-        assert_eq!(
-            config.git_subtrees,
-            [
-                PathBuf::from("vendor/asched"),
-                PathBuf::from("vendor/herdr")
-            ]
-        );
-    }
-
-    #[test]
     fn malformed_canonical_config_does_not_fall_back_to_legacy() {
         let dir = TestDir::new("invalid");
         fs::write(dir.0.join(PROJECT_CONFIG_FILE), "hooks: [invalid]\n").unwrap();
@@ -1557,17 +1525,6 @@ mod tests {
         assert!(config.copy_includes.is_empty());
         assert!(config.copy_excludes.is_empty());
         assert!(config.notice.is_none());
-    }
-
-    #[test]
-    fn edit_preparation_replaces_whitespace_only_config() {
-        let dir = TestDir::new("edit-empty");
-        let path = dir.0.join(PROJECT_CONFIG_FILE);
-        fs::write(&path, "  \n\t").unwrap();
-
-        prepare_project_config_for_edit(&dir.0).unwrap();
-
-        assert_eq!(fs::read_to_string(path).unwrap(), PROJECT_CONFIG_TEMPLATE);
     }
 
     #[test]

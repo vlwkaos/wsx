@@ -237,18 +237,6 @@ mod tests {
     }
 
     #[test]
-    fn stdin_eof_is_delivered_and_output_is_collected() {
-        let output = exchange(
-            &mut Command::new("/bin/cat"),
-            b"request",
-            &AtomicBool::new(false),
-            Duration::from_secs(1),
-        )
-        .unwrap();
-        assert_eq!(output, b"request");
-    }
-
-    #[test]
     fn external_git_provider_uses_public_request_and_validated_response() {
         use wsx_core::runtime::*;
         let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))

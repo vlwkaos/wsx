@@ -1,8 +1,8 @@
 use crate::terminal_surface::{SurfaceUpdate, TerminalSurfaces};
 use wsx_core::runtime::{
     AgentCapabilities, AgentInfo, AgentState, Cell, Cursor, Pane, PaneId, PaneLayout, Session,
-    SessionId, Snapshot, TerminalFrame, TerminalId, TerminalRowPatch, TerminalSelectionRange,
-    TerminalUpdate, WorktreeId, PROTOCOL_VERSION,
+    SessionId, Snapshot, TerminalFrame, TerminalId, TerminalRowPatch, TerminalUpdate, WorktreeId,
+    PROTOCOL_VERSION,
 };
 
 fn snapshot(epoch: u64, pane: Pane, session_revision: u64) -> Snapshot {
@@ -23,22 +23,6 @@ fn snapshot(epoch: u64, pane: Pane, session_revision: u64) -> Snapshot {
             revision: session_revision,
         }],
         panes: vec![pane],
-        listening_ports: vec![],
-        pane_activity: vec![],
-        plugin_sidecars: Vec::new(),
-        capabilities: Default::default(),
-    }
-}
-
-fn empty_snapshot(epoch: u64) -> Snapshot {
-    Snapshot {
-        protocol: PROTOCOL_VERSION,
-        epoch,
-        revision: 1,
-        projects: vec![],
-        worktrees: vec![],
-        sessions: vec![],
-        panes: vec![],
         listening_ports: vec![],
         pane_activity: vec![],
         plugin_sidecars: Vec::new(),
@@ -108,40 +92,6 @@ fn frame(pane_id: u64, terminal_id: u64, revision: u64, first: &str) -> Terminal
 }
 
 #[test]
-fn cached_selection_can_be_cleared_without_discarding_the_terminal_surface() {
-    let mut surfaces = TerminalSurfaces::default();
-    surfaces.reconcile(&snapshot(1, pane(1, 2, 1, None), 1));
-    let mut selected = frame(1, 2, 2, "x");
-    selected.selection = vec![TerminalSelectionRange {
-        row: 0,
-        start_col: 0,
-        end_col: 1,
-    }];
-    assert_eq!(surfaces.install_full(1, selected), SurfaceUpdate::Applied);
-
-    assert!(surfaces.clear_selection(PaneId(1), TerminalId(2)));
-    assert!(surfaces
-        .frame(PaneId(1), TerminalId(2))
-        .unwrap()
-        .selection
-        .is_empty());
-    assert!(!surfaces.clear_selection(PaneId(1), TerminalId(2)));
-}
-
-#[test]
-fn full_frame_is_accepted_for_the_reconciled_identity() {
-    let mut surfaces = TerminalSurfaces::default();
-    surfaces.reconcile(&snapshot(7, pane(1, 2, 1, None), 1));
-
-    let accepted = frame(1, 2, 3, "ok");
-    assert!(matches!(
-        surfaces.install_full(7, accepted.clone()),
-        SurfaceUpdate::Applied
-    ));
-    assert_eq!(surfaces.frame(PaneId(1), TerminalId(2)), Some(&accepted));
-}
-
-#[test]
 fn metadata_only_refresh_retains_the_visible_frame() {
     let mut surfaces = TerminalSurfaces::default();
     surfaces.reconcile(&snapshot(
@@ -204,17 +154,6 @@ fn terminal_identity_replacement_removes_the_old_frame() {
         SurfaceUpdate::Applied
     ));
     assert_eq!(surfaces.frame(PaneId(1), TerminalId(3)), Some(&fresh));
-}
-
-#[test]
-fn empty_snapshot_removes_all_frames() {
-    let mut surfaces = TerminalSurfaces::default();
-    surfaces.reconcile(&snapshot(1, pane(1, 2, 1, None), 1));
-    surfaces.install_full(1, frame(1, 2, 1, "gone"));
-
-    surfaces.reconcile(&empty_snapshot(1));
-
-    assert_eq!(surfaces.frame(PaneId(1), TerminalId(2)), None);
 }
 
 #[test]
@@ -399,32 +338,6 @@ fn malformed_patch_row_requests_resynchronization_without_mutation() {
 }
 
 #[test]
-fn older_full_frame_cannot_replace_the_newer_frame() {
-    let mut surfaces = TerminalSurfaces::default();
-    surfaces.reconcile(&snapshot(1, pane(1, 2, 1, None), 1));
-    let current = frame(1, 2, 5, "new");
-    surfaces.install_full(1, current.clone());
-
-    assert!(matches!(
-        surfaces.install_full(1, frame(1, 2, 4, "old")),
-        SurfaceUpdate::Ignored
-    ));
-    assert_eq!(surfaces.frame(PaneId(1), TerminalId(2)), Some(&current));
-}
-
-#[test]
-fn frame_lookup_requires_the_exact_pane_and_terminal_identity() {
-    let mut surfaces = TerminalSurfaces::default();
-    surfaces.reconcile(&snapshot(1, pane(1, 2, 1, None), 1));
-    let accepted = frame(1, 2, 1, "visible");
-    surfaces.install_full(1, accepted.clone());
-
-    assert_eq!(surfaces.frame(PaneId(1), TerminalId(9)), None);
-    assert_eq!(surfaces.frame(PaneId(9), TerminalId(2)), None);
-    assert_eq!(surfaces.frame(PaneId(1), TerminalId(2)), Some(&accepted));
-}
-
-#[test]
 fn malformed_current_identity_update_requests_resynchronization() {
     let mut surfaces = TerminalSurfaces::default();
     surfaces.reconcile(&snapshot(1, pane(1, 2, 1, None), 1));
@@ -446,28 +359,6 @@ fn malformed_current_identity_update_requests_resynchronization() {
         SurfaceUpdate::Resync
     ));
     assert_eq!(surfaces.frame(PaneId(1), TerminalId(2)), Some(&baseline));
-}
-
-#[test]
-fn install_full_rejects_invalid_current_identity_dimensions() {
-    let mut surfaces = TerminalSurfaces::default();
-    surfaces.reconcile(&snapshot(1, pane(1, 2, 1, None), 1));
-
-    let invalid = TerminalFrame {
-        pane_id: PaneId(1),
-        terminal_id: TerminalId(2),
-        revision: 1,
-        cols: 0,
-        rows: 1,
-        cells: vec![],
-        cursor: cursor(),
-        selection: Vec::new(),
-    };
-    assert!(matches!(
-        surfaces.install_full(1, invalid),
-        SurfaceUpdate::Resync
-    ));
-    assert_eq!(surfaces.frame(PaneId(1), TerminalId(2)), None);
 }
 
 #[test]

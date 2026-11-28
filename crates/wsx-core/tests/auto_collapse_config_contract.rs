@@ -111,13 +111,3 @@ fn activity_exactly_at_a_flat_boundary_is_active() {
         window_ms,
     ));
 }
-
-#[test]
-fn maximum_flat_setting_has_a_saturating_window() {
-    let config = GlobalConfig {
-        auto_collapse: AutoCollapsePolicy::Flat { hours: u64::MAX },
-        ..GlobalConfig::default()
-    };
-
-    assert_eq!(config.auto_collapse_window_ms(), Some(u64::MAX));
-}

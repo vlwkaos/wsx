@@ -193,6 +193,12 @@ mod tests {
                 state
             );
         }
+        for state in [AgentState::Done, AgentState::Error] {
+            assert_eq!(
+                reconcile(state, settled, Some(TerminalEvidence::Working), false),
+                state
+            );
+        }
         assert_eq!(
             reconcile(AgentState::Working, settled, None, true),
             AgentState::Working

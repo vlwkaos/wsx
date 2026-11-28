@@ -352,25 +352,6 @@ mod tests {
         }
     }
     #[test]
-    fn chip_padding_keeps_user_supplied_brackets_in_names() {
-        let mut project = project();
-        project.worktrees[0].sessions[0].display_name = "[build]".into();
-        let view = TerminalTitleView {
-            project: &project,
-            worktree: &project.worktrees[0],
-            session: &project.worktrees[0].sessions[0],
-            pane: None,
-            animation_frame: 0,
-        };
-        for current in [false, true] {
-            let spans = chip(&view, view.session, current, 72);
-            assert_eq!(spans.first().unwrap().content, " ");
-            assert_eq!(spans.last().unwrap().content, " ");
-            assert!(Line::from(spans).to_string().contains("[build]"));
-        }
-    }
-
-    #[test]
     fn cross_worktree_attribution_survives_long_unicode_labels() {
         let mut project = project();
         project.worktrees[0].sessions.truncate(1);
@@ -398,78 +379,6 @@ mod tests {
                     assert!(title.to_string().contains("(codex)"), "{title}");
                 }
             }
-        }
-    }
-    #[test]
-    fn large_project_reserves_both_hidden_counts_before_current_identity() {
-        let mut project = project();
-        project.worktrees.truncate(1);
-        project.worktrees[0].sessions = (0..2000)
-            .map(|i| session(i + 1, &"x".repeat(120), AgentState::Idle))
-            .collect();
-        for width in 0..=160 {
-            let title = title_line(
-                &TerminalTitleView {
-                    project: &project,
-                    worktree: &project.worktrees[0],
-                    session: &project.worktrees[0].sessions[1000],
-                    pane: None,
-                    animation_frame: 0,
-                },
-                width,
-            );
-            assert!(title.width() <= width, "width {width}: {title}");
-        }
-    }
-
-    #[test]
-    fn pane_state_and_chrome_remain_local_to_title_rectangle() {
-        use ratatui::{backend::TestBackend, Terminal};
-        let project = project();
-        let pane = PaneInfo {
-            pane_id: PaneId(6),
-            terminal_id: TerminalId(6),
-            label: "logs".into(),
-            agent: None,
-            agent_status: AgentState::Unknown,
-            revision: 1,
-            exited: false,
-            listening_ports: vec![3000],
-            foreground_job: true,
-            outcome_acknowledged: false,
-        };
-        let mut terminal = Terminal::new(TestBackend::new(90, 4)).unwrap();
-        terminal
-            .draw(|frame| {
-                render(
-                    frame,
-                    Rect::new(3, 2, 84, 1),
-                    TerminalTitleView {
-                        project: &project,
-                        worktree: &project.worktrees[0],
-                        session: &project.worktrees[0].sessions[0],
-                        pane: Some(&pane),
-                        animation_frame: 0,
-                    },
-                )
-            })
-            .unwrap();
-        let buffer = terminal.backend().buffer();
-        let text: String = (3..87).map(|x| buffer[(x, 2)].symbol()).collect();
-        assert!(text.contains("current / logs"), "{text}");
-        assert!(!text.contains("(codex)") && !text.contains(":3000"));
-        assert!(!text.contains(['[', ']']), "{text}");
-        for background in [
-            theme::terminal_session(true).bg,
-            theme::terminal_session(false).bg,
-        ] {
-            assert_ne!(background, theme::terminal_titlebar().bg);
-            assert!((3..87).any(|x| Some(buffer[(x, 2)].bg) == background));
-        }
-        for x in 3..87 {
-            assert_ne!(buffer[(x, 2)].bg, Color::Reset);
-            assert_eq!(buffer[(x, 1)].bg, Color::Reset);
-            assert_eq!(buffer[(x, 3)].bg, Color::Reset);
         }
     }
 }

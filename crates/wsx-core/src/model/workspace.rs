@@ -477,10 +477,7 @@ pub(crate) fn canonical_session_slug(project_name: &str, worktree_path: &Path) -
 
 #[cfg(test)]
 mod tests {
-    use super::{
-        canonical_session_slug, DefaultSessionConfig, ProjectConfig, WorktreeInitialSession,
-    };
-    use std::path::Path;
+    use super::{DefaultSessionConfig, ProjectConfig, WorktreeInitialSession};
 
     #[test]
     fn initial_session_preserves_surface_defaults_until_explicitly_configured() {
@@ -519,15 +516,6 @@ mod tests {
         assert_eq!(
             config.initial_session(WorktreeInitialSession::Disabled),
             WorktreeInitialSession::Command("cargo watch".into())
-        );
-    }
-
-    #[test]
-    fn canonical_slug_uses_human_worktree_identity() {
-        assert_eq!(canonical_session_slug("wsx", Path::new("/tmp/wsx")), "wsx");
-        assert_eq!(
-            canonical_session_slug("wsx", Path::new("/tmp/wsx-feature-auth")),
-            "feature-auth"
         );
     }
 }

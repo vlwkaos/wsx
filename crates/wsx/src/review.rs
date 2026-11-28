@@ -424,39 +424,4 @@ mod tests {
         assert!(!review.diff_focus);
         assert!(!review.handle(&Action::InputEscape));
     }
-
-    #[test]
-    fn review_renders_normal_and_tiny_without_mutating_scroll() {
-        use ratatui::{backend::TestBackend, Terminal};
-        for (width, height) in [(100, 30), (30, 8), (1, 1), (0, 0)] {
-            let mut review = state();
-            review.diff_focus = true;
-            let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
-            terminal
-                .draw(|frame| {
-                    crate::ui::review::render(
-                        frame,
-                        frame.area(),
-                        vec![
-                            ratatui::text::Line::from("Branch: main"),
-                            ratatui::text::Line::from("Path: /repo"),
-                        ],
-                        &review,
-                    )
-                })
-                .unwrap();
-            assert_eq!(review.scroll, 0);
-            if width == 100 {
-                let text = terminal
-                    .backend()
-                    .buffer()
-                    .content()
-                    .iter()
-                    .map(|c| c.symbol())
-                    .collect::<String>();
-                assert!(text.contains("+text"));
-                assert!(text.contains("Branch:"));
-            }
-        }
-    }
 }

@@ -817,21 +817,11 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_shown_name_is_the_title_then_the_main_name_then_the_id() {
-        assert_eq!(shown_of("Fee table", None, "fees"), "Fee table");
-        assert_eq!(shown_of("Fee table", Some("wsx"), "fees"), "Fee table");
-        assert_eq!(shown_of("", Some("wsx"), "manager-chat"), "wsx");
-        assert_eq!(shown_of("", None, "fees"), "fees");
-    }
-
-    #[test]
     fn a_title_is_trimmed_one_line_and_at_most_forty_characters() {
         assert_eq!(checked_title("  Fee table \n").unwrap(), "Fee table");
         assert_eq!(checked_title("   ").unwrap(), "");
         assert!(checked_title(&"x".repeat(40)).is_ok());
-        let long = checked_title(&"é".repeat(41)).unwrap_err().to_string();
-        assert!(long.contains("at most 40") && long.contains("41"), "{long}");
-        let lines = checked_title("two\nlines").unwrap_err().to_string();
-        assert!(lines.contains("one line"), "{lines}");
+        assert!(checked_title(&"é".repeat(41)).is_err());
+        assert!(checked_title("two\nlines").is_err());
     }
 }

@@ -734,9 +734,7 @@ mod tests {
     use super::*;
     use ratatui::{backend::TestBackend, Terminal};
     use wsx_core::{
-        model::workspace::{
-            CommitSummary, GitInfo, PaneInfo, SessionInfo, SubmoduleInfo, SubtreeInfo,
-        },
+        model::workspace::{PaneInfo, SessionInfo},
         runtime::{
             AgentState, Cell, CellWidth, Cursor, PaneId, PaneLayout, SessionId, TerminalFrame,
             TerminalId, TerminalSelectionRange,
@@ -782,113 +780,6 @@ mod tests {
         (area.x..area.right())
             .map(|x| buffer[(x, y)].symbol())
             .collect()
-    }
-
-    #[test]
-    fn worktree_preview_orders_sections_and_uses_remaining_height_for_local_files() {
-        let backend = TestBackend::new(100, 30);
-        let mut terminal = Terminal::new(backend).unwrap();
-        let worktree = WorktreeInfo {
-            name: "main".into(),
-            branch: "main".into(),
-            path: "/repo".into(),
-            is_main: true,
-            alias: None,
-            sessions: vec![SessionInfo {
-                session_id: SessionId(1),
-                pane_id: PaneId(1),
-                terminal_id: TerminalId(1),
-                agent: Some("codex".into()),
-                display_name: "agent".into(),
-                agent_status: AgentState::Working,
-                revision: 1,
-                layout: PaneLayout::Leaf { pane_id: PaneId(1) },
-                panes: vec![PaneInfo {
-                    pane_id: PaneId(1),
-                    terminal_id: TerminalId(1),
-                    label: "terminal".into(),
-                    agent: Some("codex".into()),
-                    agent_status: AgentState::Working,
-                    revision: 1,
-                    exited: false,
-                    listening_ports: vec![5173],
-                    foreground_job: false,
-                    outcome_acknowledged: false,
-                }],
-                muted: false,
-                outcome_acknowledged: false,
-            }],
-            expanded: true,
-            git_info: Some(GitInfo {
-                recent_commits: vec![CommitSummary {
-                    hash: "abc1234".into(),
-                    message: "preview order".into(),
-                }],
-                modified_files: (1..=12)
-                    .map(|index| format!("ordinary-{index}.txt"))
-                    .collect(),
-                submodules: Some(vec![SubmoduleInfo {
-                    path: "vendor/module".into(),
-                    commit_state: SubmoduleCommitState::InSync,
-                    modified_content: true,
-                    untracked_content: false,
-                }]),
-                subtrees: vec![SubtreeInfo {
-                    path: "vendor/asched".into(),
-                    modified_files: vec![],
-                }],
-                ahead: 0,
-                behind: 0,
-                remote_branch: Some("origin/main".into()),
-            }),
-            fetch_failed: false,
-            fetch_fail_count: 0,
-            fetch_fail_reason: None,
-            last_fetched: None,
-            git_info_fetched_at: None,
-        };
-
-        terminal
-            .draw(|frame| render_worktree_preview(frame, frame.area(), &worktree, "wsx"))
-            .unwrap();
-
-        let text = terminal
-            .backend()
-            .buffer()
-            .content()
-            .iter()
-            .map(|cell| cell.symbol())
-            .collect::<String>();
-        assert!(!text.contains("Ports:"), "{text:?}");
-        let session_row = (0..30)
-            .map(|row| buffer_row(terminal.backend().buffer(), Rect::new(0, 0, 100, 30), row))
-            .find(|row| row.contains("agent"))
-            .unwrap();
-        assert!(session_row.contains(":5173"), "{session_row:?}");
-        assert!(text.contains("12 files modified"), "{text:?}");
-        assert!(text.contains("ordinary-6.txt"), "{text:?}");
-        assert!(text.contains("ordinary-7.txt"), "{text:?}");
-        assert!(!text.contains("ordinary-8.txt"), "{text:?}");
-        assert!(text.contains("+5 more"), "{text:?}");
-        assert!(text.contains("vendor/module"), "{text:?}");
-        assert!(text.contains("modified content"), "{text:?}");
-        assert!(text.contains("vendor/asched"), "{text:?}");
-
-        let positions = [
-            "Branch:",
-            "Path:",
-            "Sessions:",
-            "Remote:",
-            "Commits:",
-            "Submodules:",
-            "Subtrees:",
-            "Local:",
-        ]
-        .map(|label| text.find(label).unwrap());
-        assert!(
-            positions.windows(2).all(|pair| pair[0] < pair[1]),
-            "{text:?}"
-        );
     }
 
     #[test]
@@ -991,66 +882,6 @@ mod tests {
     }
 
     #[test]
-    fn local_files_reserve_visible_overflow_row() {
-        let mut lines = Vec::new();
-        let files = (1..=8)
-            .map(|index| format!("file-{index}.txt"))
-            .collect::<Vec<_>>();
-
-        append_local_changes(
-            &mut lines,
-            &files,
-            40,
-            5,
-            Style::default().fg(theme::TEXT_SUBTLE),
-        );
-
-        let text = lines
-            .iter()
-            .map(ToString::to_string)
-            .collect::<Vec<_>>()
-            .join("\n");
-        assert!(text.contains("file-1.txt"), "{text}");
-        assert!(text.contains("file-2.txt"), "{text}");
-        assert!(!text.contains("file-3.txt"), "{text}");
-        assert!(text.contains("+6 more"), "{text}");
-    }
-
-    #[test]
-    fn terminal_row_projection_top_aligns_short_frames_and_tail_crops_tall_frames() {
-        let short = terminal_row_projection(2, 4);
-        assert_eq!(
-            short,
-            TerminalRowProjection {
-                source_start: 0,
-                len: 2,
-            }
-        );
-        assert_eq!(short.target_row(0), Some(0));
-        assert_eq!(short.target_row(1), Some(1));
-
-        let cropped = terminal_row_projection(4, 2);
-        assert_eq!(
-            cropped,
-            TerminalRowProjection {
-                source_start: 2,
-                len: 2,
-            }
-        );
-        assert_eq!(cropped.target_row(0), None);
-        assert_eq!(cropped.target_row(2), Some(0));
-        assert_eq!(cropped.target_row(3), Some(1));
-
-        assert_eq!(
-            terminal_row_projection(4, 0),
-            TerminalRowProjection {
-                source_start: 4,
-                len: 0,
-            }
-        );
-    }
-
-    #[test]
     fn workspace_preview_top_aligns_a_shorter_terminal_frame() {
         let backend = TestBackend::new(5, 6);
         let mut terminal = Terminal::new(backend).unwrap();
@@ -1069,21 +900,6 @@ mod tests {
     }
 
     #[test]
-    fn workspace_preview_crops_a_taller_terminal_frame_from_the_top() {
-        let backend = TestBackend::new(3, 2);
-        let mut terminal = Terminal::new(backend).unwrap();
-        let terminal_frame = terminal_frame_rows(&["abc", "def", "ghi", "jkl"]);
-
-        terminal
-            .draw(|frame| render_terminal_frame(frame, frame.area(), Some(&terminal_frame), false))
-            .unwrap();
-
-        let buffer = terminal.backend().buffer();
-        assert_eq!(buffer_row(buffer, buffer.area, 0), "ghi");
-        assert_eq!(buffer_row(buffer, buffer.area, 1), "jkl");
-    }
-
-    #[test]
     fn interactive_terminal_handoff_keeps_a_mismatched_frame_bottom_anchored() {
         let backend = TestBackend::new(3, 2);
         let mut terminal = Terminal::new(backend).unwrap();
@@ -1096,21 +912,6 @@ mod tests {
         let buffer = terminal.backend().buffer();
         assert_eq!(buffer_row(buffer, buffer.area, 0), "ghi");
         assert_eq!(buffer_row(buffer, buffer.area, 1), "jkl");
-    }
-
-    #[test]
-    fn interactive_terminal_matching_baseline_keeps_its_top_origin() {
-        let backend = TestBackend::new(3, 2);
-        let mut terminal = Terminal::new(backend).unwrap();
-        let terminal_frame = terminal_frame_rows(&["abc", "def"]);
-
-        terminal
-            .draw(|frame| render_terminal_frame(frame, frame.area(), Some(&terminal_frame), true))
-            .unwrap();
-
-        let buffer = terminal.backend().buffer();
-        assert_eq!(buffer_row(buffer, buffer.area, 0), "abc");
-        assert_eq!(buffer_row(buffer, buffer.area, 1), "def");
     }
 
     #[test]

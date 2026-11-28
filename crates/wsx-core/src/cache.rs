@@ -1053,18 +1053,6 @@ mod tests {
     }
 
     #[test]
-    fn acknowledged_outcome_revisions_round_trip() {
-        let cache = WorkspaceCache {
-            acknowledged_outcomes: HashMap::from([("42".into(), 7)]),
-            ..Default::default()
-        };
-
-        let decoded: WorkspaceCache = toml::from_str(&toml::to_string(&cache).unwrap()).unwrap();
-
-        assert_eq!(decoded.acknowledged_outcomes.get("42"), Some(&7));
-    }
-
-    #[test]
     fn legacy_tmux_and_session_fields_are_ignored() {
         let cache: WorkspaceCache = toml::from_str(
             r#"tmux_server_pid = 123

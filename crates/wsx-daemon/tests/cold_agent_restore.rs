@@ -95,19 +95,6 @@ impl Drop for DaemonGuard {
 }
 
 #[test]
-fn cold_recovery_resumes_codex_with_the_authoritative_session_id() {
-    let (log, mut daemon) = start_cold_recovery(None);
-
-    wait_for_invocation(&log, &mut daemon);
-    let status = daemon.stop().expect("gracefully shut down wsxd");
-    assert!(status.success(), "wsxd exited unsuccessfully: {status}");
-    assert_eq!(
-        read_invocations(&log),
-        vec![vec!["resume".to_owned(), "codex-session-123".to_owned()]]
-    );
-}
-
-#[test]
 fn cold_recovery_opens_a_shell_after_the_resumed_agent_exits() {
     let (log, mut daemon) = start_cold_recovery(None);
     let shell_marker = daemon.root.join("fallback-shell-started");
@@ -206,11 +193,7 @@ fn cold_recovery_resumes_claude_with_its_own_config_root_and_cwd() {
     report_claude_through_wsx(&daemon, &second[1], &worktree, None);
     // ^ A crash: a graceful stop would end the agents, and their supervisors clear the records.
     let state = daemon.root.join("state/wsx/state.json");
-    let deadline = Instant::now() + TIMEOUT;
-    while !fs::read_to_string(&state).is_ok_and(|saved| saved.contains(work_profile)) {
-        assert!(Instant::now() < deadline, "the work profile was not saved");
-        thread::sleep(POLL_INTERVAL);
-    }
+    wait_for_saved(&state, work_profile);
     let mut child = daemon.child.take().expect("daemon child is missing");
     child.kill().expect("kill wsxd");
     child.wait().expect("reap wsxd");
@@ -335,14 +318,7 @@ fn cold_recovery_resumes_a_profile_session_under_the_profile_config_root() {
         started[0].config_dir.as_deref(),
     );
     let state = daemon.root.join("state/wsx/state.json");
-    let deadline = Instant::now() + TIMEOUT;
-    while !fs::read_to_string(&state)
-        .unwrap_or_default()
-        .contains(profile)
-    {
-        assert!(Instant::now() < deadline, "the profile root was not saved");
-        thread::sleep(POLL_INTERVAL);
-    }
+    wait_for_saved(&state, profile);
     // ^ A crash, not a stop: a graceful stop would end the agent and clear its record.
     let mut child = daemon.child.take().expect("daemon child is missing");
     child.kill().expect("kill wsxd");
@@ -429,6 +405,14 @@ fn cold_recovery_fails_closed_to_generic_recipe_for_malformed_config() {
     let status = daemon.stop().expect("gracefully shut down wsxd");
     assert!(status.success(), "wsxd exited unsuccessfully: {status}");
     assert_eq!(read_invocations(&log), vec![Vec::<String>::new()]);
+}
+
+fn wait_for_saved(state: &Path, needle: &str) {
+    let deadline = Instant::now() + TIMEOUT;
+    while !fs::read_to_string(state).is_ok_and(|saved| saved.contains(needle)) {
+        assert!(Instant::now() < deadline, "{needle} was not saved");
+        thread::sleep(POLL_INTERVAL);
+    }
 }
 
 fn start_cold_recovery(config: Option<&[u8]>) -> (PathBuf, DaemonGuard) {

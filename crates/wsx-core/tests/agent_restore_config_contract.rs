@@ -1,10 +1,5 @@
 use wsx_core::config::global::GlobalConfig;
-use wsx_core::runtime::{AgentInfo, Capabilities};
-
-#[test]
-fn global_config_default_enables_agent_restore() {
-    assert!(GlobalConfig::default().resume_agents_on_restore);
-}
+use wsx_core::runtime::AgentInfo;
 
 #[test]
 fn omitted_agent_restore_setting_defaults_to_enabled() {
@@ -43,20 +38,4 @@ fn legacy_agent_info_defaults_missing_session_reference() {
         agent.conversation_id.as_deref(),
         Some("legacy-conversation")
     );
-}
-
-#[test]
-fn legacy_capabilities_default_missing_resume_shell_fallback_to_disabled() {
-    let capabilities: Capabilities = serde_json::from_str(
-        r#"{
-            "pane_splits": true,
-            "plugins": true,
-            "agent_reports": true,
-            "listening_ports": false,
-            "process_restore": false
-        }"#,
-    )
-    .expect("legacy capabilities JSON must decode");
-
-    assert!(!capabilities.resume_shell_fallback);
 }

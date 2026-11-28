@@ -2229,11 +2229,6 @@ fn adjacent_visible_project_index(
     ordered_visible.get(target as usize).copied()
 }
 
-#[cfg(test)]
-fn session_needs_attention(sess: &wsx_core::model::workspace::SessionInfo) -> bool {
-    session_state::derive(sess).app_state() == AppSessionState::NeedsAttention
-}
-
 fn build_worktree_index(
     workspace: &WorkspaceState,
 ) -> std::collections::HashMap<PathBuf, (usize, usize)> {

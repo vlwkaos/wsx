@@ -8,24 +8,8 @@
 
 mod common;
 
-use common::Fixture;
-use std::{
-    fs,
-    process::Command,
-    time::{Duration, Instant},
-};
-
-/// Poll `test` for up to 40 s.
-fn until<T>(label: &str, mut test: impl FnMut() -> Option<T>) -> T {
-    let deadline = Instant::now() + Duration::from_secs(40);
-    loop {
-        if let Some(value) = test() {
-            return value;
-        }
-        assert!(Instant::now() < deadline, "{label} timeout");
-        std::thread::sleep(Duration::from_millis(100));
-    }
-}
+use common::{until, Fixture};
+use std::{fs, process::Command, time::Duration};
 
 /// The texts of the messages the fake Claude received: (a chat's, text).
 fn messages(fixture: &Fixture) -> Vec<(bool, String)> {

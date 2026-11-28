@@ -7,16 +7,6 @@ use common::Fixture;
 use serde_json::Value;
 use std::time::{Duration, Instant};
 
-/// The raw log entries of chat `chat`; none while it does not exist yet (a fork goes on from
-/// its host's own thread).
-fn entries(fixture: &Fixture, chat: &str) -> Vec<Value> {
-    let out = fixture.wsx(&["chat", "read", "--chat", chat, "--json"]);
-    serde_json::from_slice::<Value>(&out.stdout)
-        .ok()
-        .and_then(|v| v["entries"].as_array().cloned())
-        .unwrap_or_default()
-}
-
 fn kinds(entries: &[Value], kind: &str) -> Vec<Value> {
     entries
         .iter()
@@ -29,7 +19,7 @@ fn kinds(entries: &[Value], kind: &str) -> Vec<Value> {
 fn wait_for<T>(fixture: &Fixture, chat: &str, mut test: impl FnMut(&[Value]) -> Option<T>) -> T {
     let deadline = Instant::now() + Duration::from_secs(30);
     loop {
-        let log = entries(fixture, chat);
+        let log = fixture.chat_entries(None, chat);
         if let Some(found) = test(&log) {
             return found;
         }
@@ -70,7 +60,7 @@ fn taken(fixture: &Fixture, chat: &str, text: &str) -> u64 {
 
 /// No reply in chat `chat` answers its message `id`.
 fn untaken(fixture: &Fixture, chat: &str, id: u64) {
-    let log = entries(fixture, chat);
+    let log = fixture.chat_entries(None, chat);
     let answered = log.iter().any(|e| {
         e["kind"] == "reply" && e["to"].as_array().is_some_and(|to| to.contains(&id.into()))
     });
@@ -109,13 +99,13 @@ fn the_router_forks_and_moves_the_owners_message() {
         .cloned()
         .unwrap_or_else(|| panic!("no chat fees-csv: {chats}"));
     assert_eq!(row["goal"], "CSV export for fees", "{row}");
-    let from = kinds(&entries(&fixture, "fees-csv"), "forked_from");
+    let from = kinds(&fixture.chat_entries(None, "fees-csv"), "forked_from");
     assert_eq!(
         (&from[0]["from"], &from[0]["message"]),
         (&"demo".into(), &forked.into())
     );
     untaken(&fixture, "demo", forked);
-    let forks = kinds(&entries(&fixture, "demo"), "forked");
+    let forks = kinds(&fixture.chat_entries(None, "demo"), "forked");
     assert_eq!(
         (&forks[0]["to"], &forks[0]["message"]),
         (&"fees-csv".into(), &forked.into())
@@ -126,12 +116,12 @@ fn the_router_forks_and_moves_the_owners_message() {
     let moved = say(&fixture, None, "@fees-csv add a column for VAT");
     taken(&fixture, "fees-csv", "add a column for VAT");
     untaken(&fixture, "demo", moved);
-    let notes = kinds(&entries(&fixture, "demo"), "moved");
+    let notes = kinds(&fixture.chat_entries(None, "demo"), "moved");
     assert_eq!(
         (&notes[0]["to"], &notes[0]["message"]),
         (&"fees-csv".into(), &moved.into())
     );
-    let back = kinds(&entries(&fixture, "fees-csv"), "moved_from");
+    let back = kinds(&fixture.chat_entries(None, "fees-csv"), "moved_from");
     assert_eq!(
         (&back[0]["from"], &back[0]["message"]),
         (&"demo".into(), &moved.into())
@@ -173,7 +163,7 @@ fn the_router_forks_and_moves_the_owners_message() {
         ("/new empty-one", "write the message after `/new empty-one`"),
         ("@fees-csv", "write the message after `@fees-csv`"),
     ] {
-        let before = kinds(&entries(&fixture, "demo"), "message").len();
+        let before = kinds(&fixture.chat_entries(None, "demo"), "message").len();
         let out = fixture.wsx(&["chat", "say", text, "--json"]);
         let said = format!(
             "{}{}",
@@ -182,7 +172,7 @@ fn the_router_forks_and_moves_the_owners_message() {
         );
         assert!(said.contains(why), "{text}: {said}");
         assert_eq!(
-            kinds(&entries(&fixture, "demo"), "message").len(),
+            kinds(&fixture.chat_entries(None, "demo"), "message").len(),
             before,
             "{text}"
         );

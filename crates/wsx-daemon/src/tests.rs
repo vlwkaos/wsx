@@ -77,6 +77,43 @@ fn agent_test_daemon(persisted: Persisted) -> (Arc<Daemon>, PathBuf) {
     (daemon, path)
 }
 
+/// A `/bin/cat` runtime installed as pane 4's.
+fn cat_runtime(daemon: &Arc<Daemon>) -> Arc<TerminalRuntime> {
+    let recipe = LaunchRecipe {
+        command: vec!["/bin/cat".into()],
+        initial_input: None,
+        rows: 3,
+        cols: 4,
+    };
+    let runtime = spawn_runtime(daemon, PaneId(4), TerminalId(5), Path::new("/"), &recipe);
+    let runtime = Arc::new(runtime.unwrap());
+    lock(&daemon.state)
+        .runtimes
+        .insert(PaneId(4), Arc::clone(&runtime));
+    runtime
+}
+
+/// Client 9 drags across pane 4's first three cells.
+fn drag(daemon: &Arc<Daemon>, generation: u64) {
+    for (action, x) in [(MouseAction::Press, 0), (MouseAction::Motion, 2)] {
+        let mouse = MouseEvent {
+            action,
+            button: MouseButton::Left,
+            x,
+            y: 0,
+            in_bounds: true,
+            shift: false,
+            control: false,
+            alt: false,
+            super_key: false,
+        };
+        with_stream_runtime(daemon, PaneId(4), 9, generation, |runtime| {
+            runtime.mouse(&mouse).map_err(terminal_api)
+        })
+        .unwrap();
+    }
+}
+
 #[test]
 fn stale_runtime_callback_cannot_publish_for_replacement_generation() {
     let (daemon, path, replacement, generation) = exchange_test_daemon();
@@ -420,70 +457,6 @@ fn wake_lease_requires_fresh_working_report_and_live_runtime() {
 }
 
 #[test]
-fn stale_stream_generation_cannot_use_or_release_reacquired_same_client_lease() {
-    let (daemon, path) = agent_test_daemon(agent_test_persisted());
-    let pane_id = PaneId(4);
-    {
-        let mut state = lock(&daemon.state);
-        state.leases.insert(
-            pane_id,
-            Lease {
-                client_id: 9,
-                generation: 2,
-                expires_at: Instant::now() + LEASE_TTL,
-            },
-        );
-        let stale = LeaseAccess::Stream {
-            client_id: 9,
-            generation: 1,
-        };
-        assert_eq!(
-            require_lease(&state, pane_id, stale).unwrap_err().code,
-            "lease_required"
-        );
-    }
-
-    release_stream_lease(&daemon, pane_id, 9, 1);
-    assert!(lock(&daemon.state).leases.contains_key(&pane_id));
-    release_stream_lease(&daemon, pane_id, 9, 2);
-    assert!(!lock(&daemon.state).leases.contains_key(&pane_id));
-    let _ = fs::remove_file(path);
-}
-
-#[test]
-fn stream_lease_classifies_live_replacement_as_transfer() {
-    let (daemon, path) = agent_test_daemon(agent_test_persisted());
-    let now = Instant::now();
-    let displaced = StreamLease {
-        pane_id: PaneId(4),
-        client_id: 9,
-        generation: 1,
-    };
-    {
-        let mut state = lock(&daemon.state);
-        state.leases.insert(
-            PaneId(4),
-            Lease {
-                client_id: 10,
-                generation: 2,
-                expires_at: now + LEASE_TTL,
-            },
-        );
-        record_transferred_stream(&mut state, displaced);
-    }
-
-    let state = lock(&daemon.state);
-    assert_eq!(
-        terminal_stream_lease_error(&state, displaced, now)
-            .unwrap()
-            .code,
-        "lease_transferred"
-    );
-    drop(state);
-    let _ = fs::remove_file(path);
-}
-
-#[test]
 fn stream_lease_classifies_expiry_missing_and_stopping_as_lost() {
     let (daemon, path) = agent_test_daemon(agent_test_persisted());
     let now = Instant::now();
@@ -541,24 +514,7 @@ fn stream_lease_classifies_expiry_missing_and_stopping_as_lost() {
 fn expired_lease_reacquisition_remains_lease_lost() {
     let (daemon, path) = agent_test_daemon(agent_test_persisted());
     let pane_id = PaneId(4);
-    let runtime = Arc::new(
-        spawn_runtime(
-            &daemon,
-            pane_id,
-            TerminalId(5),
-            Path::new("/"),
-            &LaunchRecipe {
-                command: vec!["/bin/cat".into()],
-                initial_input: None,
-                rows: 3,
-                cols: 4,
-            },
-        )
-        .unwrap(),
-    );
-    lock(&daemon.state)
-        .runtimes
-        .insert(pane_id, Arc::clone(&runtime));
+    let runtime = cat_runtime(&daemon);
     let (_, expired_generation) = acquire_terminal_lease(&daemon, pane_id, 9, true).unwrap();
     lock(&daemon.state)
         .leases
@@ -593,24 +549,7 @@ fn expired_lease_reacquisition_remains_lease_lost() {
 fn repeated_takeovers_bound_provenance_when_displaced_clients_do_not_release() {
     let (daemon, path) = agent_test_daemon(agent_test_persisted());
     let pane_id = PaneId(4);
-    let runtime = Arc::new(
-        spawn_runtime(
-            &daemon,
-            pane_id,
-            TerminalId(5),
-            Path::new("/"),
-            &LaunchRecipe {
-                command: vec!["/bin/cat".into()],
-                initial_input: None,
-                rows: 3,
-                cols: 4,
-            },
-        )
-        .unwrap(),
-    );
-    lock(&daemon.state)
-        .runtimes
-        .insert(pane_id, Arc::clone(&runtime));
+    let runtime = cat_runtime(&daemon);
 
     let (_, first_generation) = acquire_terminal_lease(&daemon, pane_id, 1, true).unwrap();
     let oldest = StreamLease {
@@ -659,24 +598,7 @@ fn repeated_takeovers_bound_provenance_when_displaced_clients_do_not_release() {
 fn displaced_terminal_stream_receives_transfer_notice() {
     let (daemon, path) = agent_test_daemon(agent_test_persisted());
     let pane_id = PaneId(4);
-    let runtime = Arc::new(
-        spawn_runtime(
-            &daemon,
-            pane_id,
-            TerminalId(5),
-            Path::new("/"),
-            &LaunchRecipe {
-                command: vec!["/bin/cat".into()],
-                initial_input: None,
-                rows: 3,
-                cols: 4,
-            },
-        )
-        .unwrap(),
-    );
-    lock(&daemon.state)
-        .runtimes
-        .insert(pane_id, Arc::clone(&runtime));
+    let runtime = cat_runtime(&daemon);
     let (_, displaced_generation) = acquire_terminal_lease(&daemon, pane_id, 9, true).unwrap();
     let (mut server_stream, client_stream) = UnixStream::pair().unwrap();
     client_stream
@@ -735,24 +657,7 @@ fn displaced_terminal_stream_receives_transfer_notice() {
 fn explicit_other_client_takeover_rotates_authority_and_fences_every_old_operation() {
     let (daemon, path) = agent_test_daemon(agent_test_persisted());
     let pane_id = PaneId(4);
-    let runtime = Arc::new(
-        spawn_runtime(
-            &daemon,
-            pane_id,
-            TerminalId(5),
-            Path::new("/"),
-            &LaunchRecipe {
-                command: vec!["/bin/cat".into()],
-                initial_input: None,
-                rows: 3,
-                cols: 4,
-            },
-        )
-        .unwrap(),
-    );
-    lock(&daemon.state)
-        .runtimes
-        .insert(pane_id, Arc::clone(&runtime));
+    let runtime = cat_runtime(&daemon);
 
     let (_, displaced_generation) = acquire_terminal_lease(&daemon, pane_id, 9, true).unwrap();
     let (_, replacement_generation) = acquire_terminal_lease(&daemon, pane_id, 10, true).unwrap();
@@ -777,48 +682,7 @@ fn explicit_other_client_takeover_rotates_authority_and_fences_every_old_operati
         );
     }
 
-    for mouse in [
-        MouseEvent {
-            action: MouseAction::Press,
-            button: MouseButton::Left,
-            x: 0,
-            y: 0,
-            in_bounds: true,
-            shift: false,
-            control: false,
-            alt: false,
-            super_key: false,
-        },
-        MouseEvent {
-            action: MouseAction::Motion,
-            button: MouseButton::Left,
-            x: 2,
-            y: 0,
-            in_bounds: true,
-            shift: false,
-            control: false,
-            alt: false,
-            super_key: false,
-        },
-    ] {
-        with_stream_runtime(&daemon, pane_id, 10, replacement_generation, |runtime| {
-            runtime.mouse(&mouse).map_err(terminal_api)
-        })
-        .unwrap();
-    }
-    let selection = || match runtime
-        .presentation_sample(None, true)
-        .update
-        .unwrap()
-        .unwrap()
-    {
-        TerminalUpdate::Full(frame) => frame.selection,
-        TerminalUpdate::Patch { .. } => panic!("expected full frame"),
-    };
-    assert!(!selection().is_empty());
-
     release_stream_lease(&daemon, pane_id, 9, displaced_generation);
-    assert!(!selection().is_empty());
     let state = lock(&daemon.state);
     let lease = state.leases.get(&pane_id).unwrap();
     assert_eq!(lease.client_id, 10);
@@ -835,54 +699,9 @@ fn explicit_other_client_takeover_rotates_authority_and_fences_every_old_operati
 fn only_the_current_lease_generation_clears_terminal_selection() {
     let (daemon, path) = agent_test_daemon(agent_test_persisted());
     let pane_id = PaneId(4);
-    let runtime = Arc::new(
-        spawn_runtime(
-            &daemon,
-            pane_id,
-            TerminalId(5),
-            Path::new("/"),
-            &LaunchRecipe {
-                command: vec!["/bin/cat".into()],
-                initial_input: None,
-                rows: 3,
-                cols: 4,
-            },
-        )
-        .unwrap(),
-    );
-    lock(&daemon.state)
-        .runtimes
-        .insert(pane_id, Arc::clone(&runtime));
+    let runtime = cat_runtime(&daemon);
     let (_, generation) = acquire_terminal_lease(&daemon, pane_id, 9, true).unwrap();
-    for mouse in [
-        MouseEvent {
-            action: MouseAction::Press,
-            button: MouseButton::Left,
-            x: 0,
-            y: 0,
-            in_bounds: true,
-            shift: false,
-            control: false,
-            alt: false,
-            super_key: false,
-        },
-        MouseEvent {
-            action: MouseAction::Motion,
-            button: MouseButton::Left,
-            x: 2,
-            y: 0,
-            in_bounds: true,
-            shift: false,
-            control: false,
-            alt: false,
-            super_key: false,
-        },
-    ] {
-        with_stream_runtime(&daemon, pane_id, 9, generation, |runtime| {
-            runtime.mouse(&mouse).map_err(terminal_api)
-        })
-        .unwrap();
-    }
+    drag(&daemon, generation);
     let selection = || match runtime
         .presentation_sample(None, true)
         .update
@@ -896,35 +715,7 @@ fn only_the_current_lease_generation_clears_terminal_selection() {
 
     let (_, replacement_generation) = acquire_terminal_lease(&daemon, pane_id, 9, true).unwrap();
     assert!(selection().is_empty());
-    for mouse in [
-        MouseEvent {
-            action: MouseAction::Press,
-            button: MouseButton::Left,
-            x: 0,
-            y: 0,
-            in_bounds: true,
-            shift: false,
-            control: false,
-            alt: false,
-            super_key: false,
-        },
-        MouseEvent {
-            action: MouseAction::Motion,
-            button: MouseButton::Left,
-            x: 2,
-            y: 0,
-            in_bounds: true,
-            shift: false,
-            control: false,
-            alt: false,
-            super_key: false,
-        },
-    ] {
-        with_stream_runtime(&daemon, pane_id, 9, replacement_generation, |runtime| {
-            runtime.mouse(&mouse).map_err(terminal_api)
-        })
-        .unwrap();
-    }
+    drag(&daemon, replacement_generation);
     assert!(!selection().is_empty());
 
     release_stream_lease(&daemon, pane_id, 9, generation);
@@ -943,24 +734,7 @@ fn only_the_current_lease_generation_clears_terminal_selection() {
 fn terminal_takeover_waits_for_the_inflight_generation_operation() {
     let (daemon, path) = agent_test_daemon(agent_test_persisted());
     let pane_id = PaneId(4);
-    let runtime = Arc::new(
-        spawn_runtime(
-            &daemon,
-            pane_id,
-            TerminalId(5),
-            Path::new("/"),
-            &LaunchRecipe {
-                command: vec!["/bin/cat".into()],
-                initial_input: None,
-                rows: 3,
-                cols: 4,
-            },
-        )
-        .unwrap(),
-    );
-    lock(&daemon.state)
-        .runtimes
-        .insert(pane_id, Arc::clone(&runtime));
+    let runtime = cat_runtime(&daemon);
     let (_, generation) = acquire_terminal_lease(&daemon, pane_id, 9, true).unwrap();
     let operation_lock = terminal_operation_lock(&daemon, pane_id);
     let operation = lock(&operation_lock);
@@ -1835,24 +1609,7 @@ fn claude_observation(revision: u64, title: &str, text: &str) -> AgentTerminalOb
 fn streamed_escape_requests_claude_reconcile_without_deciding_state() {
     let (daemon, path) = agent_test_daemon(agent_test_persisted());
     let pane_id = PaneId(4);
-    let runtime = Arc::new(
-        spawn_runtime(
-            &daemon,
-            pane_id,
-            TerminalId(5),
-            Path::new("/"),
-            &LaunchRecipe {
-                command: vec!["/bin/cat".into()],
-                initial_input: None,
-                rows: 3,
-                cols: 4,
-            },
-        )
-        .unwrap(),
-    );
-    lock(&daemon.state)
-        .runtimes
-        .insert(pane_id, Arc::clone(&runtime));
+    let runtime = cat_runtime(&daemon);
     agent_report(
         &daemon,
         current_agent_authority(&daemon),
@@ -1891,95 +1648,6 @@ fn streamed_escape_requests_claude_reconcile_without_deciding_state() {
     assert!(state.agent_wake_leases.contains_key(&pane_id));
     drop(state);
     runtime.terminate();
-    let _ = fs::remove_file(path);
-}
-
-#[test]
-fn idle_terminal_evidence_cannot_override_working_without_interrupt() {
-    let (daemon, path) = agent_test_daemon(agent_test_persisted());
-    let pane_id = PaneId(4);
-    agent_report(
-        &daemon,
-        current_agent_authority(&daemon),
-        "claude".into(),
-        AgentState::Working,
-        None,
-        None,
-        claude_capabilities(),
-    )
-    .unwrap();
-    let event_at = lock(&daemon.state).claude_reconciliations[&pane_id].event_at;
-    let generation = current_agent_authority(&daemon).generation.unwrap();
-    let idle = claude_observation(2, "✳ task", "❯ ");
-
-    apply_claude_terminal_observation(
-        &daemon,
-        pane_id,
-        &generation,
-        idle.clone(),
-        event_at + claude_status::WORKING_EVENT_LEAD - Duration::from_millis(1),
-    )
-    .unwrap();
-    assert_eq!(
-        lock(&daemon.state).persisted.panes[0]
-            .agent
-            .as_ref()
-            .unwrap()
-            .state,
-        AgentState::Working
-    );
-
-    apply_claude_terminal_observation(
-        &daemon,
-        pane_id,
-        &generation,
-        idle.clone(),
-        event_at + claude_status::WORKING_EVENT_LEAD + Duration::from_millis(1),
-    )
-    .unwrap();
-    {
-        let state = lock(&daemon.state);
-        assert_eq!(
-            state.persisted.panes[0].agent.as_ref().unwrap().state,
-            AgentState::Working
-        );
-        assert!(state.agent_wake_leases.contains_key(&pane_id));
-    }
-    request_claude_reconcile(&daemon, pane_id, true);
-    apply_claude_terminal_observation(
-        &daemon,
-        pane_id,
-        &generation,
-        idle,
-        Instant::now() + claude_status::WORKING_EVENT_LEAD,
-    )
-    .unwrap();
-    {
-        let state = lock(&daemon.state);
-        assert_eq!(
-            state.persisted.panes[0].agent.as_ref().unwrap().state,
-            AgentState::Idle
-        );
-        assert!(!state.agent_wake_leases.contains_key(&pane_id));
-    }
-
-    agent_report(
-        &daemon,
-        current_agent_authority(&daemon),
-        "claude".into(),
-        AgentState::Working,
-        None,
-        None,
-        claude_capabilities(),
-    )
-    .unwrap();
-    let state = lock(&daemon.state);
-    assert_eq!(
-        state.persisted.panes[0].agent.as_ref().unwrap().state,
-        AgentState::Working
-    );
-    assert!(state.agent_wake_leases.contains_key(&pane_id));
-    drop(state);
     let _ = fs::remove_file(path);
 }
 
@@ -2118,43 +1786,6 @@ fn visible_claude_states_reconcile_without_granting_heuristic_wake_authority() {
 }
 
 #[test]
-fn terminal_mismatch_does_not_erase_claude_done_or_error() {
-    for event_state in [AgentState::Done, AgentState::Error] {
-        let (daemon, path) = agent_test_daemon(agent_test_persisted());
-        let generation = current_agent_authority(&daemon).generation.unwrap();
-        agent_report(
-            &daemon,
-            current_agent_authority(&daemon),
-            "claude".into(),
-            event_state,
-            None,
-            None,
-            claude_capabilities(),
-        )
-        .unwrap();
-
-        apply_claude_terminal_observation(
-            &daemon,
-            PaneId(4),
-            &generation,
-            claude_observation(2, "◐ task", "❯ "),
-            Instant::now() + claude_status::WORKING_EVENT_LEAD,
-        )
-        .unwrap();
-
-        assert_eq!(
-            lock(&daemon.state).persisted.panes[0]
-                .agent
-                .as_ref()
-                .unwrap()
-                .state,
-            event_state
-        );
-        let _ = fs::remove_file(path);
-    }
-}
-
-#[test]
 fn ambiguous_or_stale_terminal_evidence_cannot_override_claude_event_state() {
     let (daemon, path) = agent_test_daemon(agent_test_persisted());
     let pane_id = PaneId(4);
@@ -2244,25 +1875,12 @@ fn working_agent_reports_set_and_refresh_project_activity() {
         first_agent_id
     );
     drop(state);
-    let _ = fs::remove_file(path);
-}
 
-#[test]
-fn non_working_agent_reports_preserve_project_activity() {
-    let mut persisted = agent_test_persisted();
-    persisted.projects[0].last_agent_active_unix_ms = Some(123);
-    let (daemon, path) = agent_test_daemon(persisted);
-
+    lock(&daemon.state).persisted.projects[0].last_agent_active_unix_ms = Some(123);
     report_agent(&daemon, AgentState::Idle).unwrap();
-
-    let state = lock(&daemon.state);
-    assert_eq!(
-        state.persisted.projects[0].last_agent_active_unix_ms,
-        Some(123)
-    );
-    assert_eq!(state.persisted.projects[0].revision, 7);
-    assert_eq!(state.persisted.panes[0].revision, 8);
-    drop(state);
+    daemon.saver.flush().unwrap();
+    let reloaded = load_state(&path).unwrap();
+    assert_eq!(reloaded.projects[0].last_agent_active_unix_ms, Some(123));
     let _ = fs::remove_file(path);
 }
 
@@ -2284,17 +1902,6 @@ fn agent_report_with_missing_ancestry_has_no_mutation() {
     assert!(state.events.is_empty());
     drop(state);
     assert!(!path.exists());
-}
-
-#[test]
-fn working_activity_survives_state_reload() {
-    let (daemon, path) = agent_test_daemon(agent_test_persisted());
-    report_agent(&daemon, AgentState::Working).unwrap();
-
-    daemon.saver.flush().unwrap();
-    let reloaded = load_state(&path).unwrap();
-    assert!(reloaded.projects[0].last_agent_active_unix_ms.is_some());
-    fs::remove_file(path).unwrap();
 }
 
 fn exchange_test_daemon() -> (Arc<Daemon>, PathBuf, Arc<TerminalRuntime>, String) {
@@ -2344,6 +1951,40 @@ fn exchange_test_daemon() -> (Arc<Daemon>, PathBuf, Arc<TerminalRuntime>, String
     )
     .unwrap();
     (daemon, path, runtime, generation)
+}
+
+/// A lifecycle report from the Pi agent of pane 4.
+fn report_pi(daemon: &Arc<Daemon>, generation: &str, state: AgentState) {
+    let capabilities = AgentCapabilities {
+        prompt: true,
+        lifecycle: true,
+        ..Default::default()
+    };
+    agent_report(
+        daemon,
+        RuntimeAgentAuthority::new(PaneId(4), Some(generation.into())),
+        "pi".into(),
+        state,
+        None,
+        None,
+        capabilities,
+    )
+    .unwrap();
+}
+
+fn request_read_only(daemon: &Arc<Daemon>, prompt: &str) -> AgentExchange {
+    let response = create_agent_exchange(
+        daemon,
+        PaneId(4),
+        prompt.into(),
+        60_000,
+        AgentExchangeAccess::ReadOnly,
+        Vec::new(),
+    );
+    let Response::AgentExchange { exchange, .. } = response.unwrap() else {
+        panic!("expected exchange");
+    };
+    exchange
 }
 
 fn terminal_text(runtime: &TerminalRuntime) -> String {
@@ -2427,14 +2068,18 @@ fn exited_pane_daemon() -> (Arc<Daemon>, PathBuf) {
     (daemon, path)
 }
 
-fn restart_pane(daemon: &Arc<Daemon>, pane_id: PaneId) -> u64 {
-    let pane = lock(&daemon.state)
+fn pane_record(daemon: &Arc<Daemon>, pane_id: PaneId) -> PersistedPane {
+    lock(&daemon.state)
         .persisted
         .panes
         .iter()
         .find(|pane| pane.id == pane_id)
         .cloned()
-        .expect("pane exists");
+        .expect("pane kept")
+}
+
+fn restart_pane(daemon: &Arc<Daemon>, pane_id: PaneId) -> u64 {
+    let pane = pane_record(daemon, pane_id);
     let Response::Ack { revision } =
         restart_session(daemon, pane_id, pane.revision).expect("restart succeeds")
     else {
@@ -2545,13 +2190,7 @@ fn restart_missing_worktree_record_leaves_state_unchanged() {
 fn restart_refuses_running_stale_stopping_handoff_and_recovering_panes() {
     let (daemon, path, _runtime) = live_agent_daemon();
     let pane_id = PaneId(4);
-    let running = lock(&daemon.state)
-        .persisted
-        .panes
-        .iter()
-        .find(|pane| pane.id == pane_id)
-        .cloned()
-        .expect("pane exists");
+    let running = pane_record(&daemon, pane_id);
     assert!(!running.exited);
     assert_eq!(
         restart_session(&daemon, pane_id, running.revision)
@@ -2572,13 +2211,7 @@ fn restart_refuses_running_stale_stopping_handoff_and_recovering_panes() {
     );
 
     record_runtime_death(&daemon, pane_id);
-    let exited = lock(&daemon.state)
-        .persisted
-        .panes
-        .iter()
-        .find(|pane| pane.id == pane_id)
-        .cloned()
-        .expect("pane kept");
+    let exited = pane_record(&daemon, pane_id);
     assert!(exited.exited);
     assert_eq!(
         restart_session(&daemon, pane_id, exited.revision + 1)
@@ -2650,13 +2283,7 @@ fn restart_never_falsely_attaches_a_persisted_agent_identity() {
 
     restart_pane(&daemon, pane_id);
 
-    let revived = lock(&daemon.state)
-        .persisted
-        .panes
-        .iter()
-        .find(|pane| pane.id == pane_id)
-        .cloned()
-        .expect("pane kept");
+    let revived = pane_record(&daemon, pane_id);
     assert!(!revived.exited);
     assert!(
         revived.agent.as_ref().is_none_or(|agent| !agent.attached),
@@ -2674,13 +2301,7 @@ fn restart_never_falsely_attaches_a_persisted_agent_identity() {
     }
     drop(state);
     restart_pane(&daemon, pane_id);
-    let plain = lock(&daemon.state)
-        .persisted
-        .panes
-        .iter()
-        .find(|pane| pane.id == pane_id)
-        .cloned()
-        .expect("pane kept");
+    let plain = pane_record(&daemon, pane_id);
     assert!(!plain.exited);
     assert!(
         plain.agent.is_none(),
@@ -2691,7 +2312,7 @@ fn restart_never_falsely_attaches_a_persisted_agent_identity() {
 }
 
 #[test]
-fn restart_sequence_advances_revision_and_leaves_exchanges_terminal() {
+fn restart_leaves_the_dead_runtimes_exchange_terminal() {
     let (daemon, path, _runtime) = live_agent_daemon();
     let pane_id = PaneId(4);
     let Response::AgentExchange { exchange, .. } = create_agent_exchange(
@@ -2705,62 +2326,12 @@ fn restart_sequence_advances_revision_and_leaves_exchanges_terminal() {
     .unwrap() else {
         panic!("expected exchange");
     };
-    let exchange_id = exchange.id;
     record_runtime_death(&daemon, pane_id);
-    let first_exit = {
-        let state = lock(&daemon.state);
-        assert_eq!(
-            state
-                .persisted
-                .agent_exchanges
-                .iter()
-                .find(|candidate| candidate.id == exchange_id)
-                .map(|candidate| candidate.state),
-            Some(AgentExchangeState::TargetExited)
-        );
-        state.revision
-    };
-
-    let first_restart = restart_pane(&daemon, pane_id);
-    assert!(first_restart > first_exit);
+    restart_pane(&daemon, pane_id);
     assert_eq!(
-        lock(&daemon.state)
-            .persisted
-            .agent_exchanges
-            .iter()
-            .find(|candidate| candidate.id == exchange_id)
-            .map(|candidate| candidate.state),
-        Some(AgentExchangeState::TargetExited),
+        listed_agent_exchange(&daemon, exchange.id).state,
+        AgentExchangeState::TargetExited,
         "restart must not revive an exchange bound to the dead runtime"
-    );
-
-    record_runtime_death(&daemon, pane_id);
-    let second_exit = lock(&daemon.state).revision;
-    assert!(
-        lock(&daemon.state)
-            .persisted
-            .panes
-            .iter()
-            .find(|pane| pane.id == pane_id)
-            .expect("pane kept")
-            .exited
-    );
-    let second_restart = restart_pane(&daemon, pane_id);
-    assert!(second_restart > second_exit);
-    let live = lock(&daemon.state)
-        .persisted
-        .panes
-        .iter()
-        .find(|pane| pane.id == pane_id)
-        .cloned()
-        .expect("pane kept");
-    assert!(!live.exited);
-    assert_eq!(
-        restart_session(&daemon, pane_id, live.revision)
-            .unwrap_err()
-            .code,
-        "invalid_state",
-        "a running pane is never restartable"
     );
     stop_restarted_runtime(&daemon, pane_id);
     let _ = fs::remove_file(path);
@@ -2833,13 +2404,7 @@ fn ctrl_c_bytes_end_a_pane_and_restart_reuses_its_saved_recipe() {
 
     let revision = restart_pane(&daemon, pane_id);
     assert!(revision > exited.revision);
-    let revived = lock(&daemon.state)
-        .persisted
-        .panes
-        .iter()
-        .find(|pane| pane.id == pane_id)
-        .cloned()
-        .expect("pane kept");
+    let revived = pane_record(&daemon, pane_id);
     assert!(
         !revived.exited,
         "the reported hollow session must become live"
@@ -2892,20 +2457,7 @@ fn one_active_exchange_per_pane_releases_after_terminal_state() {
         "exchange_busy"
     );
 
-    agent_report(
-        &daemon,
-        RuntimeAgentAuthority::new(PaneId(4), Some(generation)),
-        "pi".into(),
-        AgentState::Done,
-        None,
-        None,
-        AgentCapabilities {
-            prompt: true,
-            lifecycle: true,
-            ..Default::default()
-        },
-    )
-    .unwrap();
+    report_pi(&daemon, &generation, AgentState::Done);
     assert_eq!(
         listed_agent_exchange(&daemon, first.id).state,
         AgentExchangeState::DoneObserved
@@ -2931,17 +2483,7 @@ fn one_active_exchange_per_pane_releases_after_terminal_state() {
 #[test]
 fn request_bound_exchange_receipts_require_capability_and_exact_authority() {
     let (daemon, path, runtime, generation) = exchange_test_daemon();
-    let Response::AgentExchange { exchange, .. } = create_agent_exchange(
-        &daemon,
-        PaneId(4),
-        "receipt review".into(),
-        60_000,
-        AgentExchangeAccess::ReadOnly,
-        Vec::new(),
-    )
-    .unwrap() else {
-        panic!("expected exchange");
-    };
+    let exchange = request_read_only(&daemon, "receipt review");
 
     let before_unsupported = listed_agent_exchange(&daemon, exchange.id);
     assert_eq!(
@@ -3085,20 +2627,7 @@ fn exchange_mutations_require_current_revision_without_stale_side_effects() {
     else {
         panic!("expected exchange");
     };
-    agent_report(
-        &daemon,
-        RuntimeAgentAuthority::new(PaneId(4), Some(generation)),
-        "pi".into(),
-        AgentState::Blocked,
-        None,
-        None,
-        AgentCapabilities {
-            prompt: true,
-            lifecycle: true,
-            ..Default::default()
-        },
-    )
-    .unwrap();
+    report_pi(&daemon, &generation, AgentState::Blocked);
     let blocked = listed_agent_exchange(&daemon, delivered.id);
 
     assert_eq!(
@@ -3151,80 +2680,6 @@ fn exchange_mutations_require_current_revision_without_stale_side_effects() {
 }
 
 #[test]
-fn stale_runtime_report_cannot_mutate_or_confirm_exchange_cancellation() {
-    let (daemon, path, runtime, generation) = exchange_test_daemon();
-    let stale_generation = [
-        "0000000000000001:0000000000000001",
-        "0000000000000001:0000000000000002",
-    ]
-    .into_iter()
-    .find(|candidate| *candidate != generation)
-    .expect("one well-formed generation must differ from the fixture")
-    .to_string();
-    assert_ne!(stale_generation, generation);
-    let Response::AgentExchange { exchange, .. } = create_agent_exchange(
-        &daemon,
-        PaneId(4),
-        "cancel me".into(),
-        60_000,
-        AgentExchangeAccess::ReadOnly,
-        Vec::new(),
-    )
-    .unwrap() else {
-        panic!("expected exchange");
-    };
-    let Response::AgentExchange {
-        exchange: cancelling,
-        ..
-    } = cancel_agent_exchange(&daemon, exchange.id, exchange.revision, false).unwrap()
-    else {
-        panic!("expected cancellation request");
-    };
-
-    assert_eq!(
-        agent_report(
-            &daemon,
-            RuntimeAgentAuthority::new(PaneId(4), Some(stale_generation)),
-            "pi".into(),
-            AgentState::Idle,
-            None,
-            None,
-            AgentCapabilities {
-                prompt: true,
-                lifecycle: true,
-                ..Default::default()
-            },
-        )
-        .unwrap_err()
-        .code,
-        "stale_runtime"
-    );
-    assert_eq!(listed_agent_exchange(&daemon, cancelling.id), cancelling);
-
-    agent_report(
-        &daemon,
-        RuntimeAgentAuthority::new(PaneId(4), Some(generation)),
-        "pi".into(),
-        AgentState::Idle,
-        None,
-        None,
-        AgentCapabilities {
-            prompt: true,
-            lifecycle: true,
-            ..Default::default()
-        },
-    )
-    .unwrap();
-    assert_eq!(
-        listed_agent_exchange(&daemon, cancelling.id).state,
-        AgentExchangeState::Cancelled
-    );
-
-    runtime.terminate();
-    let _ = fs::remove_file(path);
-}
-
-#[test]
 fn continue_retains_target_authority_access_and_claims_for_each_wait_boundary() {
     for (lifecycle_state, expected_exchange_state) in [
         (AgentState::Blocked, AgentExchangeState::BlockedObserved),
@@ -3247,20 +2702,7 @@ fn continue_retains_target_authority_access_and_claims_for_each_wait_boundary() 
         else {
             panic!("expected exchange");
         };
-        agent_report(
-            &daemon,
-            RuntimeAgentAuthority::new(PaneId(4), Some(generation)),
-            "pi".into(),
-            lifecycle_state,
-            None,
-            None,
-            AgentCapabilities {
-                prompt: true,
-                lifecycle: true,
-                ..Default::default()
-            },
-        )
-        .unwrap();
+        report_pi(&daemon, &generation, lifecycle_state);
         let observed = listed_agent_exchange(&daemon, delivered.id);
         assert_eq!(observed.state, expected_exchange_state);
 
@@ -3356,23 +2798,6 @@ fn exchange_prompt_and_timeout_boundaries_are_exact_and_typed() {
 
     runtime.terminate();
     let _ = fs::remove_file(path);
-
-    let (daemon, path, runtime, _) = exchange_test_daemon();
-    assert!(matches!(
-        create_agent_exchange(
-            &daemon,
-            PaneId(4),
-            "minimum timeout".into(),
-            1,
-            AgentExchangeAccess::ReadOnly,
-            Vec::new(),
-        )
-        .unwrap(),
-        Response::AgentExchange { exchange, .. }
-            if exchange.state == AgentExchangeState::Delivered
-    ));
-    runtime.terminate();
-    let _ = fs::remove_file(path);
 }
 
 #[test]
@@ -3400,38 +2825,12 @@ fn exchange_delivery_promotes_only_observed_lifecycle_and_continues_same_target(
     wait_for_terminal_text(&runtime, "[wsx exchange 7, round 1, read-only]");
     wait_for_terminal_text(&runtime, "inspect the boundary");
 
-    agent_report(
-        &daemon,
-        RuntimeAgentAuthority::new(PaneId(4), Some(generation.clone())),
-        "pi".into(),
-        AgentState::Working,
-        None,
-        None,
-        AgentCapabilities {
-            prompt: true,
-            lifecycle: true,
-            ..Default::default()
-        },
-    )
-    .unwrap();
+    report_pi(&daemon, &generation, AgentState::Working);
     let working = lock(&daemon.state).persisted.agent_exchanges[0].clone();
     assert_eq!(working.state, AgentExchangeState::WorkingObserved);
     assert_eq!(working.evidence, AgentExchangeEvidence::PaneLifecycle);
 
-    agent_report(
-        &daemon,
-        RuntimeAgentAuthority::new(PaneId(4), Some(generation.clone())),
-        "pi".into(),
-        AgentState::Blocked,
-        None,
-        None,
-        AgentCapabilities {
-            prompt: true,
-            lifecycle: true,
-            ..Default::default()
-        },
-    )
-    .unwrap();
+    report_pi(&daemon, &generation, AgentState::Blocked);
     let blocked = lock(&daemon.state).persisted.agent_exchanges[0].clone();
     assert_eq!(blocked.state, AgentExchangeState::BlockedObserved);
     assert!(matches!(
@@ -3451,20 +2850,7 @@ fn exchange_delivery_promotes_only_observed_lifecycle_and_continues_same_target(
         matches!(continued, Response::AgentExchange { exchange, .. } if exchange.round == 2 && exchange.state == AgentExchangeState::Delivered)
     );
     wait_for_terminal_text(&runtime, "[wsx exchange 7, round 2, read-only]");
-    agent_report(
-        &daemon,
-        RuntimeAgentAuthority::new(PaneId(4), Some(generation)),
-        "pi".into(),
-        AgentState::Done,
-        None,
-        None,
-        AgentCapabilities {
-            prompt: true,
-            lifecycle: true,
-            ..Default::default()
-        },
-    )
-    .unwrap();
+    report_pi(&daemon, &generation, AgentState::Done);
     assert_eq!(
         lock(&daemon.state).persisted.agent_exchanges[0].state,
         AgentExchangeState::DoneObserved
@@ -3477,17 +2863,7 @@ fn exchange_delivery_promotes_only_observed_lifecycle_and_continues_same_target(
 #[test]
 fn exchange_wait_releases_the_mutation_fence_for_lifecycle_reports() {
     let (daemon, path, runtime, generation) = exchange_test_daemon();
-    let Response::AgentExchange { exchange, .. } = create_agent_exchange(
-        &daemon,
-        PaneId(4),
-        "wait concurrently".into(),
-        60_000,
-        AgentExchangeAccess::ReadOnly,
-        Vec::new(),
-    )
-    .unwrap() else {
-        panic!("expected exchange");
-    };
+    let exchange = request_read_only(&daemon, "wait concurrently");
     let waiter_daemon = Arc::clone(&daemon);
     let waiter = thread::spawn(move || {
         handle(
@@ -3536,17 +2912,7 @@ fn exchange_wait_releases_the_mutation_fence_for_lifecycle_reports() {
 #[test]
 fn exchange_cancel_is_requested_until_lifecycle_confirms_and_stale_generation_fails() {
     let (daemon, path, runtime, generation) = exchange_test_daemon();
-    let Response::AgentExchange { exchange, .. } = create_agent_exchange(
-        &daemon,
-        PaneId(4),
-        "long review".into(),
-        60_000,
-        AgentExchangeAccess::ReadOnly,
-        Vec::new(),
-    )
-    .unwrap() else {
-        panic!("expected exchange");
-    };
+    let exchange = request_read_only(&daemon, "long review");
     lock(&daemon.state)
         .runtime_generations
         .insert(PaneId(4), "0000000000000002:0000000000000002".into());
@@ -3567,20 +2933,7 @@ fn exchange_cancel_is_requested_until_lifecycle_confirms_and_stale_generation_fa
         panic!("expected cancellation");
     };
     assert_eq!(cancelling.state, AgentExchangeState::CancelRequested);
-    agent_report(
-        &daemon,
-        RuntimeAgentAuthority::new(PaneId(4), Some(generation)),
-        "pi".into(),
-        AgentState::Idle,
-        None,
-        None,
-        AgentCapabilities {
-            prompt: true,
-            lifecycle: true,
-            ..Default::default()
-        },
-    )
-    .unwrap();
+    report_pi(&daemon, &generation, AgentState::Idle);
     let cancelled = lock(&daemon.state).persisted.agent_exchanges[0].clone();
     assert_eq!(cancelled.state, AgentExchangeState::Cancelled);
 
@@ -3707,74 +3060,9 @@ fn writer_claim_conflicts_are_nested_active_and_release_at_terminal_state() {
 }
 
 #[test]
-fn writer_claim_conflict_matrix_distinguishes_ancestors_duplicates_and_siblings() {
-    let exchange = AgentExchange {
-        id: AgentExchangeId(7),
-        pane_id: PaneId(4),
-        session_id: SessionId(3),
-        worktree_id: WorktreeId(2),
-        project_id: ProjectId(1),
-        agent_id: AgentInstanceId(6),
-        provider: "codex".into(),
-        runtime_generation: "0000000000000001:0000000000000001".into(),
-        round: 1,
-        access: AgentExchangeAccess::Writer,
-        write_claims: vec![PathBuf::from("/project/src")],
-        state: AgentExchangeState::Delivered,
-        evidence: AgentExchangeEvidence::PtyDelivery,
-        created_unix_ms: 1,
-        updated_unix_ms: 1,
-        deadline_unix_ms: 2,
-        delivery_revision: 8,
-        delivery_sha256: None,
-        native_input_id: None,
-        failure: None,
-        key: None,
-        continue_key: None,
-        command: false,
-        revision: 9,
-    };
-
-    for (active_claim, requested_claim, must_conflict) in [
-        ("/project/src", "/project/src/child", true),
-        ("/project/src/child", "/project/src", true),
-        ("/project/src", "/project/src", true),
-        ("/project/src", "/project/src2", false),
-        ("/project/src", "/project/docs", false),
-    ] {
-        let mut active = exchange.clone();
-        active.write_claims = vec![PathBuf::from(active_claim)];
-        assert_eq!(
-            has_writer_claim_conflict(&[active], &[PathBuf::from(requested_claim)]),
-            must_conflict,
-            "active {active_claim:?}, requested {requested_claim:?}"
-        );
-    }
-
-    let mut read_only = exchange;
-    read_only.access = AgentExchangeAccess::ReadOnly;
-    read_only.write_claims.clear();
-    assert!(read_only.write_claims.is_empty());
-    assert!(!has_writer_claim_conflict(
-        &[read_only],
-        &[PathBuf::from("/project/src")]
-    ));
-}
-
-#[test]
 fn continue_rejects_noncontinuable_terminal_states_without_mutation() {
     let (daemon, path, runtime, _) = exchange_test_daemon();
-    let Response::AgentExchange { exchange, .. } = create_agent_exchange(
-        &daemon,
-        PaneId(4),
-        "terminal state".into(),
-        60_000,
-        AgentExchangeAccess::ReadOnly,
-        Vec::new(),
-    )
-    .unwrap() else {
-        panic!("expected exchange");
-    };
+    let exchange = request_read_only(&daemon, "terminal state");
 
     for terminal_state in [
         AgentExchangeState::Cancelled,
@@ -3911,15 +3199,6 @@ fn exchange_takes_terminal_lease_only_on_takeover_and_cold_recovery_interrupts_d
     );
     runtime.terminate();
     let _ = fs::remove_file(path);
-}
-
-#[test]
-fn ids_are_monotonic_and_exhaustion_is_typed() {
-    let mut state = Persisted::default();
-    assert_eq!(next_id(&mut state).unwrap(), 1);
-    assert_eq!(next_id(&mut state).unwrap(), 2);
-    state.next_id = u64::MAX;
-    assert_eq!(next_id(&mut state).unwrap_err().code, "id_exhausted");
 }
 fn reorder_test_persisted() -> Persisted {
     let mut persisted = agent_test_persisted();

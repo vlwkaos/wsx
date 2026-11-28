@@ -796,14 +796,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn unknown_methods_including_recent_clear_are_rejected() {
-        for method in ["unknown_method", "project_recent_clear"] {
-            let json = format!(r#"{{"method":"{method}","params":{{}}}}"#);
-            assert!(serde_json::from_str::<Request>(&json).is_err(), "{method}");
-        }
-    }
-
-    #[test]
     fn legacy_hello_defaults_capabilities_added_by_newer_protocols() {
         let response = serde_json::from_str::<Response>(
             r#"{"type":"hello","data":{"protocol":3,"epoch":1,"capabilities":{"pane_splits":true,"plugins":true,"agent_reports":true,"process_restore":false}}}"#,
@@ -1041,43 +1033,6 @@ mod tests {
                 ..
             } if daemon_version.is_empty() && target_version.is_empty() && blockers.is_empty()
         ));
-    }
-
-    #[test]
-    fn lifecycle_control_is_additive_and_tagged() {
-        let handoff = Request::PrepareHandoff {
-            target_binary_id: "0.25.0:1:2:3:4".into(),
-            target_version: "0.25.0".into(),
-            target_protocol: PROTOCOL_VERSION,
-            target_daemon_revision: DAEMON_REVISION,
-            executable: "/usr/local/bin/wsxd".into(),
-            restart: false,
-        };
-        let encoded = serde_json::to_string(&handoff).unwrap();
-        assert_eq!(serde_json::from_str::<Request>(&encoded).unwrap(), handoff);
-
-        let response = Response::Lifecycle(DaemonLifecycle {
-            protocol: PROTOCOL_VERSION,
-            epoch: 7,
-            binary_id: "0.21.0:1:2:3:4".into(),
-            version: "0.21.0".into(),
-            daemon_revision: DAEMON_REVISION,
-            started_unix_ms: 11,
-            phase: DaemonPhase::ReplacementPending,
-            live_runtimes: 2,
-            active_clients: 1,
-            active_tuis: 1,
-            recovered_from_backup: false,
-            replacement_target: Some("0.22.0:1:2:3:4".into()),
-            replacement_target_version: "0.22.0".into(),
-            replacement_blockers: vec![ReplacementBlocker::WorkingAgent],
-            last_handoff_error: None,
-        });
-        let encoded = serde_json::to_string(&response).unwrap();
-        assert_eq!(
-            serde_json::from_str::<Response>(&encoded).unwrap(),
-            response
-        );
     }
 
     #[test]

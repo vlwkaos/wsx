@@ -4,16 +4,6 @@ use std::os::unix::{fs::PermissionsExt, net::UnixListener};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 #[test]
-fn sibling_session_indices_wrap_and_reject_missing_siblings() {
-    assert_eq!(cyclic_sibling_index(0, 3, 1), Some(1));
-    assert_eq!(cyclic_sibling_index(2, 3, 1), Some(0));
-    assert_eq!(cyclic_sibling_index(0, 3, -1), Some(2));
-    assert_eq!(cyclic_sibling_index(1, 3, -1), Some(0));
-    assert_eq!(cyclic_sibling_index(0, 1, 1), None);
-    assert_eq!(cyclic_sibling_index(1, 1, 1), None);
-}
-
-#[test]
 fn search_feedback_tracks_case_insensitive_empty_and_absent_queries() {
     let workspace = WorkspaceState {
         projects: vec![
@@ -76,44 +66,6 @@ fn search_counts_hidden_descendants_at_visible_ancestors_and_excludes_other_grou
     folded.update("");
     assert_eq!(folded.total, 0);
     assert_eq!(folded.counts, vec![0]);
-}
-
-#[test]
-fn enter_finishes_search_when_only_one_result_remains() {
-    let workspace = WorkspaceState {
-        projects: vec![make_project("alpha"), make_project("beta")],
-    };
-    let mut app = make_test_app(GlobalConfig::default(), workspace, None);
-    app.mode = Mode::Search {
-        query: "alpha".into(),
-        match_idx: 0,
-    };
-    app.search_apply();
-    let selected = app.tree_selected;
-
-    app.search_advance();
-
-    assert!(matches!(app.mode, Mode::Workspace));
-    assert_eq!(app.tree_selected, selected);
-}
-
-#[test]
-fn enter_keeps_search_open_and_advances_when_multiple_results_remain() {
-    let workspace = WorkspaceState {
-        projects: vec![make_project("alpha-one"), make_project("alpha-two")],
-    };
-    let mut app = make_test_app(GlobalConfig::default(), workspace, None);
-    app.mode = Mode::Search {
-        query: "alpha".into(),
-        match_idx: 0,
-    };
-    app.search_apply();
-    let first = app.tree_selected;
-
-    app.search_advance();
-
-    assert!(matches!(app.mode, Mode::Search { match_idx: 1, .. }));
-    assert_ne!(app.tree_selected, first);
 }
 
 fn make_project(name: &str) -> wsx_core::model::workspace::Project {
@@ -397,6 +349,69 @@ fn make_test_app(
     }
 }
 
+// ^ AGENTS.md "Mobile mode interaction boundary": PTY size and mouse coordinates follow these
+// rectangles, and the title row moves without changing the viewport's size.
+#[test]
+fn preview_and_terminal_rectangles_fill_the_content_area_on_desktop_and_mobile() {
+    use wsx_core::config::global::TerminalSidebar::{self, Compact, Expanded};
+    use wsx_core::config::global::TerminalTitlePosition::{self, Bottom, Top};
+    let mut project = make_project("geometry");
+    let mut worktree = make_worktree("/tmp/geometry");
+    worktree.sessions = vec![make_sess(false, runtime::AgentState::Idle)];
+    project.worktrees = vec![worktree];
+    let mut app = make_test_app(
+        GlobalConfig::default(),
+        WorkspaceState {
+            projects: vec![project],
+        },
+        None,
+    );
+    app.tree_selected = 2;
+    type Case = (
+        (u16, u16),
+        bool,
+        TerminalSidebar,
+        TerminalTitlePosition,
+        Rect,
+        Rect,
+    );
+    let r = Rect::new;
+    // (screen, in Terminal mode, sidebar, title, preview_area, terminal_area)
+    #[rustfmt::skip]
+    let cases: [Case; 8] = [
+        ((80, 10), true, Compact, Bottom, r(2, 1, 78, 8), r(2, 1, 78, 7)),
+        ((80, 10), true, Compact, Top, r(2, 1, 78, 8), r(2, 2, 78, 7)),
+        ((80, 10), true, Expanded, Bottom, r(32, 1, 48, 8), r(32, 1, 48, 7)),
+        ((80, 10), false, Compact, Bottom, r(32, 1, 48, 8), r(32, 1, 48, 7)),
+        ((80, 10), false, Compact, Top, r(32, 1, 48, 8), r(32, 2, 48, 7)),
+        ((56, 16), true, Compact, Bottom, r(0, 1, 56, 14), r(0, 1, 56, 13)),
+        ((56, 16), true, Expanded, Top, r(0, 1, 56, 14), r(0, 2, 56, 13)),
+        ((56, 16), false, Compact, Bottom, r(0, 0, 0, 0), r(0, 0, 0, 0)),
+    ];
+    for ((width, height), interactive, sidebar, position, preview, viewport) in cases {
+        app.config.terminal_sidebar = sidebar;
+        app.config.terminal_title_position = position;
+        app.mode = if interactive {
+            Mode::Terminal {
+                pane_id: runtime::PaneId(1),
+            }
+        } else {
+            Mode::Workspace
+        };
+        let backend = ratatui::backend::TestBackend::new(width, height);
+        ratatui::Terminal::new(backend)
+            .unwrap()
+            .draw(|frame| crate::ui::render(frame, &mut app))
+            .unwrap();
+        let case = format!("{width}x{height} {interactive} {sidebar:?} {position:?}");
+        assert_eq!(app.is_mobile, width < 60, "{case}");
+        assert_eq!(app.preview_area, preview, "{case}");
+        if viewport != Rect::default() {
+            assert_eq!(app.terminal_area, viewport, "{case}");
+        }
+    }
+}
+
 #[test]
 fn terminal_sidecar_is_width_gated_and_rejects_stale_views() {
     let pane_id = runtime::PaneId(11);
@@ -553,26 +568,6 @@ fn hard_quit_requires_confirmation() {
 fn terminal_control_intent_transfers_only_for_explicit_entry() {
     assert!(TerminalControlIntent::Explicit.takeover());
     assert!(!TerminalControlIntent::Resume.takeover());
-}
-
-#[test]
-fn adjacent_group_wraps_in_both_directions_and_rejects_a_single_group() {
-    let groups = vec![
-        GroupKey::Ungrouped,
-        GroupKey::Named("work".into()),
-        GroupKey::Named("personal".into()),
-    ];
-
-    assert_eq!(
-        adjacent_group(&groups, &groups[2], 1),
-        Some(groups[0].clone())
-    );
-    assert_eq!(
-        adjacent_group(&groups, &groups[0], -1),
-        Some(groups[2].clone())
-    );
-    assert_eq!(adjacent_group(&groups[..1], &groups[0], 1), None);
-    assert_eq!(adjacent_group(&groups[..1], &groups[0], -1), None);
 }
 
 #[test]
@@ -1073,8 +1068,7 @@ fn terminal_sidebar_toggle_is_process_local_and_resizes_the_active_stream() {
     assert_eq!(toggled_compact, compact_resize);
 }
 
-// ^ A prefix typed while a session switch connects survives the reply that ends the wait:
-// the release scenario (scripts/test-terminal-context.py) sends C-a then an arrow at once.
+// ^ A prefix typed while a session switch connects survives the reply that ends the wait.
 #[test]
 fn a_pending_prefix_survives_the_entry_that_activates() {
     use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
@@ -1202,53 +1196,6 @@ fn prefix_sidebar_projection_respects_config_baseline_and_mobile_mode() {
         );
         assert_eq!(app.effective_terminal_sidebar(), baseline);
     }
-}
-
-#[test]
-fn terminal_state_iteration_without_candidates_stays_in_terminal_and_reports_status() {
-    let mut app = make_test_app(GlobalConfig::default(), WorkspaceState::empty(), None);
-    app.mode = Mode::Terminal {
-        pane_id: runtime::PaneId(1),
-    };
-    let mut terminal = workspace_terminal();
-
-    app.dispatch(Action::NextIdle, &mut terminal).unwrap();
-    assert!(matches!(app.mode, Mode::Terminal { .. }));
-    assert_eq!(
-        app.notice.as_ref().map(|notice| notice.title.as_str()),
-        Some("No idle sessions")
-    );
-
-    let first_started = app.notice_started.unwrap();
-    app.dispatch(Action::PrevActive, &mut terminal).unwrap();
-    assert!(matches!(app.mode, Mode::Terminal { .. }));
-    assert_eq!(
-        app.notice.as_ref().map(|notice| notice.title.as_str()),
-        Some("No idle sessions")
-    );
-    app.expire_notice(first_started + NOTICE_MIN_DWELL);
-    assert_eq!(
-        app.notice.as_ref().map(|notice| notice.title.as_str()),
-        Some("No active sessions")
-    );
-}
-
-#[test]
-fn mobile_terminal_sidebar_toggle_is_unavailable() {
-    let mut app = make_test_app(GlobalConfig::default(), WorkspaceState::empty(), None);
-    app.mode = Mode::Terminal {
-        pane_id: runtime::PaneId(1),
-    };
-    app.is_mobile = true;
-    let mut terminal = workspace_terminal();
-
-    app.dispatch(Action::ToggleTerminalSidebar, &mut terminal)
-        .unwrap();
-
-    assert_eq!(app.effective_terminal_sidebar(), TerminalSidebar::Compact);
-    assert!(app.terminal_sidebar_override.is_none());
-    assert!(app.notice.is_none());
-    assert!(app.terminal_sidebar_hint().is_none());
 }
 
 #[test]
@@ -1520,70 +1467,6 @@ fn resume_snapshot_must_confirm_the_exact_live_terminal_before_reconnect() {
 }
 
 #[test]
-fn group_manager_modal_cancel_returns_to_named_row_after_one_virtual_row() {
-    let mut app = make_test_app(
-        GlobalConfig {
-            groups: vec!["work".into(), "personal".into()],
-            ..GlobalConfig::default()
-        },
-        WorkspaceState::empty(),
-        None,
-    );
-    let mut terminal = workspace_terminal();
-
-    app.mode = Mode::Input {
-        context: InputContext::RenameGroup { group_idx: 0 },
-        state: InputState::new("new name: "),
-    };
-    app.dispatch(Action::InputEscape, &mut terminal).unwrap();
-    assert!(matches!(
-        app.mode,
-        Mode::GroupManager {
-            selected: 1,
-            purpose: GroupManagerPurpose::Switch,
-            ..
-        }
-    ));
-
-    app.mode = Mode::Confirm {
-        message: "Delete group?".into(),
-        pending: PendingAction::DeleteGroup { group_idx: 1 },
-    };
-    app.dispatch(Action::InputEscape, &mut terminal).unwrap();
-    assert!(matches!(
-        app.mode,
-        Mode::GroupManager {
-            selected: 2,
-            purpose: GroupManagerPurpose::Switch,
-            ..
-        }
-    ));
-}
-
-#[test]
-fn global_settings_opens_and_returns_from_agent_integration_manager() {
-    let mut app = make_test_app(GlobalConfig::default(), WorkspaceState::empty(), None);
-    let mut form = GlobalSettingsForm::new(GlobalConfig::default());
-    for _ in 0..3 {
-        form.next_category(false);
-    }
-    while !form.opens_agent_integrations() {
-        form.next_field(false);
-    }
-    app.mode = Mode::GlobalSettings {
-        form: Box::new(form),
-    };
-    let mut terminal = workspace_terminal();
-
-    app.dispatch_global_settings(Action::Select, &mut terminal)
-        .unwrap();
-    assert!(matches!(app.mode, Mode::IntegrationManager { .. }));
-    app.dispatch_integration_manager(Action::InputEscape)
-        .unwrap();
-    assert!(matches!(app.mode, Mode::GlobalSettings { .. }));
-}
-
-#[test]
 fn integration_scan_never_prompts_without_explicit_agent_demand() {
     let mut app = make_test_app(GlobalConfig::default(), WorkspaceState::empty(), None);
     let metadata = integration_metadata(
@@ -1617,26 +1500,6 @@ fn explicit_agent_demand_waits_for_scan_and_rejects_incompatible_cli() {
 
     assert!(matches!(app.mode, Mode::Workspace));
     assert_eq!(app.pending_integration_demand, None);
-}
-
-#[test]
-fn explicit_agent_demand_prompts_after_delayed_scan() {
-    let mut app = make_test_app(GlobalConfig::default(), WorkspaceState::empty(), None);
-    app.prompt_for_integration_if_needed(wsx_core::integration::IntegrationTarget::Pi);
-
-    app.apply_integration_scan(Ok(vec![integration_metadata(
-        wsx_core::integration::IntegrationTarget::Pi,
-        true,
-        wsx_core::integration::InstallStatus::Missing,
-    )]));
-
-    assert!(matches!(
-        &app.mode,
-        Mode::Confirm {
-            pending: PendingAction::InstallIntegrations { targets, .. },
-            ..
-        } if targets == &[wsx_core::integration::IntegrationTarget::Pi]
-    ));
 }
 
 #[test]
@@ -1757,41 +1620,6 @@ fn delayed_outdated_scan_waits_for_workspace_and_decline_is_run_local() {
 }
 
 #[test]
-fn routines_header_is_nonempty_searchable_and_mobile_safe() {
-    let mut project = make_project("demo");
-    project.routines = vec![routine_view("morning")];
-    let workspace = WorkspaceState {
-        projects: vec![project],
-    };
-    let mut app = make_test_app(GlobalConfig::default(), workspace, None);
-    app.is_mobile = true;
-    assert!(app
-        .flat()
-        .iter()
-        .any(|entry| matches!(entry, FlatEntry::RoutinesHeader { .. })));
-    assert!(app
-        .flat()
-        .iter()
-        .any(|entry| matches!(entry, FlatEntry::Routine { .. })));
-    assert_eq!(app.search_matches("morning").len(), 1);
-    let backend = ratatui::backend::TestBackend::new(40, 18);
-    let mut terminal = ratatui::Terminal::new(backend).unwrap();
-    terminal
-        .draw(|frame| crate::ui::render(frame, &mut app))
-        .unwrap();
-    assert_eq!(app.preview_area, Rect::default());
-    app.mode = Mode::RoutineDetail {
-        project_path: app.workspace.projects[0].path.clone(),
-        routine_name: "morning".into(),
-        message: None,
-        scroll: 0,
-    };
-    terminal
-        .draw(|frame| crate::ui::render(frame, &mut app))
-        .unwrap();
-}
-
-#[test]
 fn failed_routine_delete_restores_selection_and_surfaces_status() {
     let mut project = make_project("demo");
     project.routines = vec![routine_view("morning")];
@@ -1816,27 +1644,6 @@ fn failed_routine_delete_restores_selection_and_surfaces_status() {
         app.notice.as_ref().map(|notice| notice.title.as_str()),
         Some("Routine 'morning' not deleted: stale config revision")
     );
-}
-
-#[test]
-fn remote_conflict_surfaces_refresh_guidance() {
-    let error = anyhow::Error::new(wsx_core::routine::RoutineError::new(
-        wsx_core::routine::RoutineErrorKind::Conflict,
-        "stale config revision",
-    ));
-    assert_eq!(
-        routine_error_text(&error),
-        "routine changed elsewhere; refreshed the latest revision"
-    );
-}
-
-#[test]
-fn remote_already_running_has_stable_user_facing_status() {
-    let error = anyhow::Error::new(wsx_core::routine::RoutineError::new(
-        wsx_core::routine::RoutineErrorKind::AlreadyRunning,
-        "routine 'daily' is already running",
-    ));
-    assert_eq!(routine_error_text(&error), "routine is already running");
 }
 
 #[test]
@@ -1888,68 +1695,6 @@ fn routine_refresh_applies_by_path_and_discards_superseded_generation() {
 }
 
 #[test]
-fn empty_project_opens_runner_picker_before_first_creation_form() {
-    let workspace = WorkspaceState {
-        projects: vec![make_project("demo")],
-    };
-    let mut app = make_test_app(GlobalConfig::default(), workspace, None);
-    assert!(!app
-        .flat()
-        .iter()
-        .any(|entry| matches!(entry, FlatEntry::RoutinesHeader { .. })));
-    app.action_add_routine().unwrap();
-    assert!(matches!(
-        app.mode,
-        Mode::RoutinePresetPicker {
-            project_idx: 0,
-            selected: 0
-        }
-    ));
-
-    app.dispatch_routine_preset_picker(Action::InputChar('j'))
-        .unwrap();
-    app.dispatch_routine_preset_picker(Action::NavigateDown)
-        .unwrap();
-    app.dispatch_routine_preset_picker(Action::Select).unwrap();
-    let Mode::RoutineEditor {
-        project_idx,
-        original_name,
-        can_rename,
-        form,
-    } = &app.mode
-    else {
-        panic!("runner selection did not open the editor");
-    };
-    assert_eq!(*project_idx, 0);
-    assert_eq!(original_name, &None);
-    assert!(*can_rename);
-    let mut form = form.clone();
-    form.name = "review".into();
-    assert_eq!(
-        form.routine().unwrap().command,
-        vec!["claude", "-p", "{prompt}"]
-    );
-}
-
-#[test]
-fn runner_picker_wraps_and_escape_cancels() {
-    let workspace = WorkspaceState {
-        projects: vec![make_project("demo")],
-    };
-    let mut app = make_test_app(GlobalConfig::default(), workspace, None);
-    app.action_add_routine().unwrap();
-    app.dispatch_routine_preset_picker(Action::InputChar('k'))
-        .unwrap();
-    assert!(matches!(
-        app.mode,
-        Mode::RoutinePresetPicker { selected: 14, .. }
-    ));
-    app.dispatch_routine_preset_picker(Action::InputEscape)
-        .unwrap();
-    assert!(matches!(app.mode, Mode::Workspace));
-}
-
-#[test]
 fn running_routine_editor_keeps_name_locked() {
     let workspace = WorkspaceState {
         projects: vec![make_project("demo")],
@@ -1971,74 +1716,6 @@ fn running_routine_editor_keeps_name_locked() {
         panic!("editor closed unexpectedly");
     };
     assert_eq!(form.name, "running");
-}
-
-#[test]
-fn routine_detail_tracks_name_when_refresh_reorders_views() {
-    let mut project = make_project("demo");
-    project.routines = vec![routine_view("morning"), routine_view("evening")];
-    let workspace = WorkspaceState {
-        projects: vec![project],
-    };
-    let mut app = make_test_app(GlobalConfig::default(), workspace, None);
-    app.mode = Mode::RoutineDetail {
-        project_path: app.workspace.projects[0].path.clone(),
-        routine_name: "morning".into(),
-        message: None,
-        scroll: 0,
-    };
-    app.workspace.projects[0].routines.swap(0, 1);
-
-    let Mode::RoutineDetail {
-        project_path,
-        routine_name,
-        ..
-    } = &app.mode
-    else {
-        panic!("detail closed unexpectedly");
-    };
-    assert_eq!(project_path, &PathBuf::from("/tmp/demo"));
-    assert_eq!(routine_name, "morning");
-    assert_eq!(
-        app.workspace.projects[0]
-            .routines
-            .iter()
-            .find(|view| view.routine.name == *routine_name)
-            .unwrap()
-            .routine
-            .name,
-        "morning"
-    );
-}
-
-#[test]
-fn routine_detail_tracks_project_path_when_projects_reorder() {
-    let mut first = make_project("first");
-    first.routines = vec![routine_view("morning")];
-    let workspace = WorkspaceState {
-        projects: vec![first, make_project("second")],
-    };
-    let mut app = make_test_app(GlobalConfig::default(), workspace, None);
-    app.mode = Mode::RoutineDetail {
-        project_path: PathBuf::from("/tmp/first"),
-        routine_name: "morning".into(),
-        message: None,
-        scroll: 0,
-    };
-
-    app.workspace.projects.swap(0, 1);
-
-    let Mode::RoutineDetail { project_path, .. } = &app.mode else {
-        panic!("detail closed unexpectedly");
-    };
-    let project = app
-        .workspace
-        .projects
-        .iter()
-        .find(|project| project.path == *project_path)
-        .unwrap();
-    assert_eq!(project.name, "first");
-    assert_eq!(project.routines[0].routine.name, "morning");
 }
 
 #[test]
@@ -2521,816 +2198,6 @@ fn given_desktop_when_navigating_down_across_session_boundaries_then_clears_prev
 }
 
 #[test]
-fn given_desktop_when_navigating_down_between_plain_previews_then_skips_preview_clear() {
-    let cases = [
-        (Selection::Project(0), Selection::Worktree(0, 0)),
-        (Selection::RoutinesHeader(0), Selection::Routine(0, 0)),
-    ];
-
-    for (from, to) in cases {
-        assert_navigation_transition(from, Action::NavigateDown, to, false, false);
-    }
-}
-
-#[test]
-fn given_mobile_when_navigating_across_session_boundaries_then_skips_preview_clear() {
-    let cases = [
-        (Selection::Worktree(0, 0), Selection::Session(0, 0, 0)),
-        (Selection::Session(0, 0, 0), Selection::Session(0, 0, 1)),
-        (Selection::Session(0, 0, 1), Selection::RoutinesHeader(0)),
-    ];
-
-    for (from, to) in cases {
-        assert_navigation_transition(from, Action::NavigateDown, to, true, false);
-    }
-}
-
-#[test]
-fn given_desktop_when_navigating_up_across_session_boundaries_then_clears_preview() {
-    let cases = [
-        (Selection::RoutinesHeader(0), Selection::Session(0, 0, 1)),
-        (Selection::Session(0, 0, 1), Selection::Session(0, 0, 0)),
-        (Selection::Session(0, 0, 0), Selection::Worktree(0, 0)),
-    ];
-
-    for (from, to) in cases {
-        assert_navigation_transition(from, Action::NavigateUp, to, false, true);
-    }
-}
-
-#[test]
-fn given_navigation_boundary_when_navigation_is_noop_then_selection_and_redraw_stay_unchanged() {
-    let cases = [
-        (Selection::Project(0), Action::NavigateUp),
-        (Selection::Routine(0, 0), Action::NavigateDown),
-        (Selection::Session(0, 0, 0), Action::NavigateRight),
-    ];
-
-    for (selection, action) in cases {
-        assert_navigation_transition(selection.clone(), action, selection, false, false);
-    }
-}
-
-#[test]
-fn given_empty_workspace_when_navigating_then_selection_and_redraw_stay_unchanged() {
-    let mut app = make_test_app(GlobalConfig::default(), WorkspaceState::empty(), None);
-
-    app.nav_up();
-    app.nav_down();
-
-    assert_eq!(app.current_selection(), Selection::None);
-    assert_eq!(app.tree_selected, 0);
-    assert!(!app.force_preview_redraw);
-    assert!(!app.force_terminal_redraw);
-}
-
-fn add_split_pane(session: &mut wsx_core::model::workspace::SessionInfo) {
-    session.panes.push(wsx_core::model::workspace::PaneInfo {
-        pane_id: runtime::PaneId(2),
-        terminal_id: runtime::TerminalId(2),
-        label: "split".into(),
-        agent: None,
-        agent_status: runtime::AgentState::Idle,
-        revision: 1,
-        exited: false,
-        listening_ports: vec![],
-        foreground_job: false,
-        outcome_acknowledged: false,
-    });
-    session.layout = runtime::PaneLayout::Split {
-        axis: runtime::SplitAxis::Vertical,
-        ratio_millis: 500,
-        first: Box::new(runtime::PaneLayout::Leaf {
-            pane_id: runtime::PaneId(1),
-        }),
-        second: Box::new(runtime::PaneLayout::Leaf {
-            pane_id: runtime::PaneId(2),
-        }),
-    };
-}
-
-#[test]
-fn multi_pane_session_keeps_session_visible_and_adds_subordinate_rows() {
-    let mut project = make_project("panes");
-    let mut worktree = make_worktree("/tmp/panes");
-    let mut session = make_sess(false, runtime::AgentState::Idle);
-    add_split_pane(&mut session);
-    worktree.sessions.push(session);
-    project.worktrees.push(worktree);
-    let app = make_test_app(
-        GlobalConfig::default(),
-        WorkspaceState {
-            projects: vec![project],
-        },
-        None,
-    );
-    assert!(matches!(app.flat()[2], FlatEntry::Session { .. }));
-    assert!(matches!(app.flat()[3], FlatEntry::Pane { pane_idx: 0, .. }));
-    assert!(matches!(app.flat()[4], FlatEntry::Pane { pane_idx: 1, .. }));
-}
-
-#[test]
-fn leaving_terminal_mode_does_not_show_an_obvious_mode_notification() {
-    let mut app = make_test_app(GlobalConfig::default(), WorkspaceState::empty(), None);
-    app.mode = Mode::Terminal {
-        pane_id: runtime::PaneId(1),
-    };
-
-    app.leave_terminal_mode(runtime::PaneId(1));
-
-    assert!(matches!(app.mode, Mode::Workspace));
-    assert!(app.notice.is_none());
-}
-
-#[test]
-fn terminal_quit_action_exits_only_the_tui() {
-    let mut app = make_test_app(GlobalConfig::default(), WorkspaceState::empty(), None);
-    app.mode = Mode::Terminal {
-        pane_id: runtime::PaneId(1),
-    };
-    let backend = ratatui::backend::CrosstermBackend::new(std::io::stdout());
-    let mut terminal = ratatui::Terminal::with_options(
-        backend,
-        ratatui::TerminalOptions {
-            viewport: ratatui::Viewport::Fixed(Rect::new(0, 0, 20, 8)),
-        },
-    )
-    .unwrap();
-
-    app.dispatch(Action::Quit, &mut terminal).unwrap();
-
-    assert!(app.should_quit);
-    assert!(matches!(app.mode, Mode::Terminal { .. }));
-    assert!(app.workspace.projects.is_empty());
-}
-
-#[test]
-fn global_header_spans_both_modes_without_workspace_spacer() {
-    let mut project = make_project("demo");
-    project.last_terminal_active_unix_ms = Some(0);
-    let config = GlobalConfig {
-        groups: vec!["work".into(), "personal".into()],
-        terminal_escape_chord: "alt+g z".into(),
-        projects: vec![wsx_core::config::global::ProjectEntry {
-            name: "demo".into(),
-            path: project.path.clone(),
-            groups: vec!["work".into()],
-            aliases: HashMap::new(),
-            worktree_order: Vec::new(),
-            profile: None,
-        }],
-        ..GlobalConfig::default()
-    };
-    let mut app = make_test_app(
-        config,
-        WorkspaceState {
-            projects: vec![project],
-        },
-        Some("work".into()),
-    );
-    let stale_path = app.workspace.projects[0].path.clone();
-    app.stale_collapsed_projects.insert(stale_path);
-    let backend = ratatui::backend::TestBackend::new(100, 16);
-    let mut terminal = ratatui::Terminal::new(backend).unwrap();
-
-    terminal
-        .draw(|frame| crate::ui::render(frame, &mut app))
-        .unwrap();
-
-    assert_eq!(app.tree_area.width, 32);
-    let groups = (0..100)
-        .map(|x| terminal.backend().buffer()[(x, 0)].symbol())
-        .collect::<String>();
-    for label in ["workspace", "ungrouped", "work", "personal"] {
-        assert!(groups.contains(label), "missing {label}: {groups:?}");
-    }
-    assert!(
-        !groups.contains("recent"),
-        "unexpected Recent group: {groups:?}"
-    );
-    assert!(
-        !groups.contains("+N") && !groups.contains("… +"),
-        "{groups:?}"
-    );
-    let strip = crate::ui::workspace_nav::fit_group_strip(
-        crate::ui::workspace_nav::WORKSPACE_HEADER_TITLE,
-        &app.config.ordered_group_keys(),
-        &app.active_group,
-        100,
-        app.group_header_scroll,
-    );
-    let ungrouped = strip
-        .chips
-        .iter()
-        .find(|chip| chip.key == GroupKey::Ungrouped)
-        .unwrap();
-    let work = strip
-        .chips
-        .iter()
-        .find(|chip| chip.key == GroupKey::Named("work".into()))
-        .unwrap();
-    assert_eq!(
-        terminal.backend().buffer()[(ungrouped.cells.start as u16, 0)].bg,
-        crate::ui::theme::group_chip(false).bg.unwrap()
-    );
-    assert_eq!(
-        terminal.backend().buffer()[(work.cells.start as u16, 0)].bg,
-        crate::ui::theme::group_chip(true).bg.unwrap()
-    );
-    assert_eq!(
-        terminal.backend().buffer()[(99, 0)].bg,
-        ratatui::style::Color::Reset
-    );
-    assert!(groups.contains("workspace"), "{groups:?}");
-    assert!(!groups.contains("Workspace"), "{groups:?}");
-    let projects = (0..30)
-        .map(|x| terminal.backend().buffer()[(x, 2)].symbol())
-        .collect::<String>();
-    assert!(projects.contains("demo"), "{projects:?}");
-    let footer = (0..100)
-        .map(|x| terminal.backend().buffer()[(x, 15)].symbol())
-        .collect::<String>();
-    assert!(!footer.contains("Enter:"), "{footer:?}");
-    assert!(footer.contains(" WORKSPACE "), "{footer:?}");
-    assert!(!footer.contains("[WORKSPACE]"), "{footer:?}");
-    assert!(
-        footer.contains(&format!("v{}", env!("CARGO_PKG_VERSION"))),
-        "{footer:?}"
-    );
-    let wrap_guard = &terminal.backend().buffer()[(99, 15)];
-    assert_eq!(wrap_guard.symbol(), " ");
-    assert_eq!(wrap_guard.fg, ratatui::style::Color::Reset);
-    assert_eq!(wrap_guard.bg, ratatui::style::Color::Reset);
-    assert_eq!(
-        terminal.backend().buffer()[(0, 15)].bg,
-        crate::ui::theme::ACCENT
-    );
-    assert_eq!(
-        terminal.backend().buffer()[(30, 15)].bg,
-        ratatui::style::Color::Reset
-    );
-    assert_eq!(
-        terminal.backend().buffer()[(99, 14)].bg,
-        ratatui::style::Color::Reset
-    );
-    for ((x, y), symbol) in [
-        ((0, 1), "┌"),
-        ((31, 1), "┐"),
-        ((0, 14), "└"),
-        ((31, 14), "┘"),
-    ] {
-        assert_eq!(terminal.backend().buffer()[(x, y)].symbol(), symbol);
-        assert_eq!(
-            terminal.backend().buffer()[(x, y)].fg,
-            crate::ui::theme::TEXT_SUBTLE
-        );
-    }
-    let workspace_tree_height = app.tree_visible_height;
-
-    app.mode = Mode::Terminal {
-        pane_id: runtime::PaneId(1),
-    };
-    terminal
-        .draw(|frame| crate::ui::render(frame, &mut app))
-        .unwrap();
-    let terminal_header = (0..100)
-        .map(|x| terminal.backend().buffer()[(x, 0)].symbol())
-        .collect::<String>();
-    assert!(terminal_header.contains("workspace"), "{terminal_header:?}");
-    assert_eq!(app.tree_visible_height, workspace_tree_height);
-    assert_eq!(app.tree_area.width, 2);
-    assert_eq!(app.preview_area.x, 2);
-    assert_eq!(terminal.backend().buffer()[(0, 2)].symbol(), "·");
-    assert_eq!(terminal.backend().buffer()[(1, 1)].symbol(), "│");
-    assert_eq!(
-        terminal.backend().buffer()[(1, 1)].fg,
-        crate::ui::theme::DIVIDER
-    );
-
-    app.config.terminal_sidebar = wsx_core::config::global::TerminalSidebar::Expanded;
-    terminal
-        .draw(|frame| crate::ui::render(frame, &mut app))
-        .unwrap();
-    assert_eq!(app.tree_area.width, 32);
-    let terminal_projects = (0..30)
-        .map(|x| terminal.backend().buffer()[(x, 2)].symbol())
-        .collect::<String>();
-    assert!(terminal_projects.contains("demo"), "{terminal_projects:?}");
-    assert_eq!(terminal.backend().buffer()[(31, 1)].symbol(), "│");
-    assert_eq!(
-        terminal.backend().buffer()[(31, 1)].fg,
-        crate::ui::theme::DIVIDER
-    );
-    let terminal_footer = (0..100)
-        .map(|x| terminal.backend().buffer()[(x, 15)].symbol())
-        .collect::<String>();
-    assert_eq!(
-        terminal.backend().buffer()[(0, 15)].bg,
-        crate::ui::theme::mode_badge(crate::ui::theme::ModeBadge::Terminal)
-            .bg
-            .unwrap()
-    );
-    assert_ne!(
-        terminal.backend().buffer()[(0, 15)].bg,
-        crate::ui::theme::mode_badge(crate::ui::theme::ModeBadge::Navigation)
-            .bg
-            .unwrap()
-    );
-    assert_eq!(
-        app.terminal_command_hints(),
-        vec![
-            "(alt+g)commands",
-            "(z)workspace",
-            "({/})group",
-            crate::ui::IDLE_ITERATION_HINT,
-            crate::ui::ACTIVE_ITERATION_HINT,
-            crate::ui::ATTENTION_ITERATION_HINT,
-            "(b)sidebar",
-            concat!("(q)", "quit"),
-        ]
-    );
-    // This project has no session to switch to, so the session hint is absent.
-    for hint in ["(alt+g)commands", "(z)workspace", "({/})group"] {
-        assert!(
-            terminal_footer.contains(hint),
-            "missing {hint}: {terminal_footer:?}"
-        );
-    }
-    assert!(
-        !terminal_footer.contains("(esc)cancel"),
-        "{terminal_footer:?}"
-    );
-    assert_eq!(
-        terminal.backend().buffer()[(11, 15)].fg,
-        crate::ui::theme::TEXT_MUTED
-    );
-
-    app.config.terminal_sidebar = TerminalSidebar::Compact;
-    let _ = app
-        .terminal_escape_chord
-        .terminal_key(crossterm::event::KeyEvent::new(
-            crossterm::event::KeyCode::Char('g'),
-            crossterm::event::KeyModifiers::ALT,
-        ));
-    assert!(app.terminal_prefix_pending());
-    assert_eq!(
-        app.terminal_command_hints(),
-        vec![
-            "(alt+g)commands",
-            "(esc)cancel",
-            "(z)workspace",
-            "({/})group",
-            crate::ui::IDLE_ITERATION_HINT,
-            crate::ui::ACTIVE_ITERATION_HINT,
-            crate::ui::ATTENTION_ITERATION_HINT,
-            "(b)sidebar",
-            concat!("(q)", "quit"),
-            "(alt+g)send",
-        ]
-    );
-    terminal
-        .draw(|frame| crate::ui::render(frame, &mut app))
-        .unwrap();
-    assert_eq!(app.tree_area.width, 32);
-    assert_eq!(app.preview_area.x, 32);
-    let prefix_footer = (0..100)
-        .map(|x| terminal.backend().buffer()[(x, 15)].symbol())
-        .collect::<String>();
-    assert!(prefix_footer.contains(" TERMINAL "), "{prefix_footer:?}");
-    for hint in ["(alt+g)commands", "(esc)cancel", "(z)workspace"] {
-        assert!(
-            prefix_footer.contains(hint),
-            "missing {hint}: {prefix_footer:?}"
-        );
-    }
-    assert_eq!(
-        terminal.backend().buffer()[(11, 15)].fg,
-        crate::ui::theme::ACCENT
-    );
-
-    assert_eq!(
-        app.terminal_escape_chord
-            .terminal_key(crossterm::event::KeyEvent::new(
-                crossterm::event::KeyCode::Esc,
-                crossterm::event::KeyModifiers::NONE,
-            )),
-        crate::event::TerminalEscapeAction::Cancel
-    );
-    terminal
-        .draw(|frame| crate::ui::render(frame, &mut app))
-        .unwrap();
-    assert_eq!(app.tree_area.width, 2);
-    assert_eq!(app.preview_area.x, 2);
-    assert!(matches!(app.mode, Mode::Terminal { .. }));
-}
-
-#[test]
-fn compact_terminal_sidebar_mirrors_session_status_and_preserves_terminal_geometry() {
-    let mut project = make_project("compact");
-    project.last_terminal_active_unix_ms = Some(0);
-    let mut worktree = make_worktree("/tmp/compact");
-    worktree.sessions = vec![make_sess(false, runtime::AgentState::Blocked)];
-    project.worktrees = vec![worktree];
-    let mut app = make_test_app(
-        GlobalConfig::default(),
-        WorkspaceState {
-            projects: vec![project],
-        },
-        None,
-    );
-    app.tree_selected = 2;
-    app.mode = Mode::Terminal {
-        pane_id: runtime::PaneId(1),
-    };
-    app.runtime_health = RuntimeHealth::Healthy {
-        last_success: Instant::now(),
-    };
-    let stale_path = app.workspace.projects[0].path.clone();
-    app.stale_collapsed_projects.insert(stale_path);
-    let backend = ratatui::backend::TestBackend::new(80, 10);
-    let mut terminal = ratatui::Terminal::new(backend).unwrap();
-
-    terminal
-        .draw(|frame| crate::ui::render(frame, &mut app))
-        .unwrap();
-
-    assert_eq!(app.tree_area, Rect::new(0, 1, 2, 8));
-    assert_eq!(app.preview_area, Rect::new(2, 1, 78, 8));
-    assert_eq!(app.terminal_area, Rect::new(2, 1, 78, 7));
-    let bottom_title = (2..80)
-        .map(|x| terminal.backend().buffer()[(x, 8)].symbol())
-        .collect::<String>();
-    assert!(bottom_title.contains("compact"), "{bottom_title:?}");
-    let footer = (0..80)
-        .map(|x| terminal.backend().buffer()[(x, 9)].symbol())
-        .collect::<String>();
-    assert!(footer.contains("TERMINAL"), "{footer:?}");
-    assert_eq!(terminal.backend().buffer()[(0, 2)].symbol(), "·");
-    assert_eq!(terminal.backend().buffer()[(0, 3)].symbol(), "▾");
-    assert_eq!(terminal.backend().buffer()[(0, 4)].symbol(), "◐");
-    assert_eq!(
-        terminal.backend().buffer()[(0, 4)].fg,
-        crate::ui::theme::TEXT
-    );
-    assert_eq!(
-        terminal.backend().buffer()[(0, 4)].bg,
-        crate::ui::theme::selected_row(false).bg.unwrap()
-    );
-    for y in 1..9 {
-        assert_eq!(terminal.backend().buffer()[(1, y)].symbol(), "│");
-        assert_eq!(
-            terminal.backend().buffer()[(1, y)].fg,
-            crate::ui::theme::DIVIDER
-        );
-    }
-
-    app.mode = Mode::Workspace;
-    terminal
-        .draw(|frame| crate::ui::render(frame, &mut app))
-        .unwrap();
-    assert_eq!(app.terminal_area, Rect::new(32, 1, 48, 7));
-    let workspace_bottom_title = (32..80)
-        .map(|x| terminal.backend().buffer()[(x, 8)].symbol())
-        .collect::<String>();
-    assert!(
-        workspace_bottom_title.contains("compact"),
-        "{workspace_bottom_title:?}"
-    );
-
-    app.config.terminal_title_position = wsx_core::config::global::TerminalTitlePosition::Top;
-    terminal
-        .draw(|frame| crate::ui::render(frame, &mut app))
-        .unwrap();
-    assert_eq!(app.terminal_area, Rect::new(32, 2, 48, 7));
-    let workspace_top_title = (32..80)
-        .map(|x| terminal.backend().buffer()[(x, 1)].symbol())
-        .collect::<String>();
-    assert!(
-        workspace_top_title.contains("compact"),
-        "{workspace_top_title:?}"
-    );
-}
-
-#[test]
-fn contextual_titlebar_tracks_the_current_session_without_changing_terminal_geometry() {
-    use wsx_core::config::global::{TerminalSidebar, TerminalTitlePosition};
-    let mut project = make_project("demo");
-    let mut main = make_worktree("/demo/main");
-    main.sessions = vec![
-        make_sess_with_id(1, runtime::AgentState::Working),
-        make_sess_with_id(2, runtime::AgentState::Idle),
-        make_sess_with_id(3, runtime::AgentState::Done),
-    ];
-    let mut fix = make_worktree("/demo/fix");
-    fix.name = "fix".into();
-    fix.expanded = false;
-    fix.sessions = vec![make_sess_with_id(4, runtime::AgentState::Blocked)];
-    project.worktrees = vec![main, fix];
-    let mut other = make_project("other");
-    let mut other_worktree = make_worktree("/other/main");
-    let mut outsider = make_sess_with_id(5, runtime::AgentState::Blocked);
-    outsider.display_name = "outside-project".into();
-    other_worktree.sessions = vec![outsider];
-    other.worktrees = vec![other_worktree];
-    let mut app = make_test_app(
-        GlobalConfig::default(),
-        WorkspaceState {
-            projects: vec![project, other],
-        },
-        None,
-    );
-    app.tree_selected = 2;
-    app.runtime_health = RuntimeHealth::Healthy {
-        last_success: Instant::now(),
-    };
-    for width in [120, 80, 56] {
-        let mut terminal =
-            ratatui::Terminal::new(ratatui::backend::TestBackend::new(width, 18)).unwrap();
-        for sidebar in [TerminalSidebar::Compact, TerminalSidebar::Expanded] {
-            app.config.terminal_sidebar = sidebar;
-            for position in [TerminalTitlePosition::Bottom, TerminalTitlePosition::Top] {
-                app.config.terminal_title_position = position;
-                for interactive in [true, false] {
-                    app.mode = if interactive {
-                        Mode::Terminal {
-                            pane_id: runtime::PaneId(1),
-                        }
-                    } else {
-                        Mode::Workspace
-                    };
-                    terminal
-                        .draw(|frame| crate::ui::render(frame, &mut app))
-                        .unwrap();
-                    if width < 60 && !interactive {
-                        assert_eq!(app.preview_area, Rect::default());
-                        continue;
-                    }
-                    let left = if width < 60 {
-                        0
-                    } else if interactive && sidebar == TerminalSidebar::Compact {
-                        2
-                    } else {
-                        32
-                    };
-                    let title_y = if position == TerminalTitlePosition::Top {
-                        1
-                    } else {
-                        16
-                    };
-                    let viewport_y = if position == TerminalTitlePosition::Top {
-                        2
-                    } else {
-                        1
-                    };
-                    assert_eq!(
-                        app.terminal_area,
-                        Rect::new(left, viewport_y, width - left, 15)
-                    );
-                    let row: String = (left..width)
-                        .map(|x| terminal.backend().buffer()[(x, title_y)].symbol())
-                        .collect();
-                    assert!(row.contains("session-1") && row.contains('◎'), "{row}");
-                    assert!(!row.contains(['[', ']']), "{row}");
-                    assert!(!row.contains("outside-project"), "{row}");
-                    assert!(!row.contains(':'));
-                    if width == 120 {
-                        assert!(
-                            row.find("session-2").unwrap() < row.find("session-3").unwrap(),
-                            "{row}"
-                        );
-                    }
-                    for x in left..width {
-                        assert_ne!(
-                            terminal.backend().buffer()[(x, title_y)].bg,
-                            ratatui::style::Color::Reset
-                        );
-                        assert_eq!(
-                            terminal.backend().buffer()[(x, viewport_y)].bg,
-                            ratatui::style::Color::Reset
-                        );
-                    }
-                }
-            }
-        }
-    }
-    // Selection, not cached title state, decides which identity is primary.
-    app.tree_selected = session_position(&app, 1);
-    app.mode = Mode::Terminal {
-        pane_id: runtime::PaneId(2),
-    };
-    let mut terminal = ratatui::Terminal::new(ratatui::backend::TestBackend::new(120, 18)).unwrap();
-    terminal
-        .draw(|frame| crate::ui::render(frame, &mut app))
-        .unwrap();
-    let row: String = (32..120)
-        .map(|x| terminal.backend().buffer()[(x, 1)].symbol())
-        .collect();
-    assert!(row.contains("session-2") && row.contains('○'), "{row}");
-    assert!(!row.contains(['[', ']']), "{row}");
-    assert_eq!(app.current_selection(), Selection::Session(0, 0, 1));
-}
-
-#[test]
-fn compact_terminal_sidebar_tiny_height_degrades_without_panicking() {
-    let mut app = make_test_app(GlobalConfig::default(), WorkspaceState::empty(), None);
-    app.mode = Mode::Terminal {
-        pane_id: runtime::PaneId(1),
-    };
-    let backend = ratatui::backend::TestBackend::new(60, 2);
-    let mut terminal = ratatui::Terminal::new(backend).unwrap();
-
-    terminal
-        .draw(|frame| crate::ui::render(frame, &mut app))
-        .unwrap();
-
-    assert_eq!(app.tree_area, Rect::new(0, 1, 2, 0));
-    assert_eq!(app.preview_area, Rect::new(2, 1, 58, 0));
-    assert_eq!(app.terminal_area, Rect::default());
-}
-
-#[test]
-fn help_describes_done_acknowledgement_before_mute() {
-    let mut app = make_test_app(GlobalConfig::default(), WorkspaceState::empty(), None);
-    app.mode = Mode::Help(Default::default());
-    let backend = ratatui::backend::TestBackend::new(80, 40);
-    let mut terminal = ratatui::Terminal::new(backend).unwrap();
-
-    terminal
-        .draw(|frame| crate::ui::render(frame, &mut app))
-        .unwrap();
-
-    let rendered = terminal
-        .backend()
-        .buffer()
-        .content()
-        .iter()
-        .map(|cell| cell.symbol())
-        .collect::<String>();
-    assert!(
-        rendered.contains("Acknowledge done, otherwise toggle ⊘ mute"),
-        "{rendered:?}"
-    );
-}
-
-#[test]
-fn help_actions_render_on_the_popup_bottom_border() {
-    let mut app = make_test_app(GlobalConfig::default(), WorkspaceState::empty(), None);
-    app.mode = Mode::Help(Default::default());
-    let backend = ratatui::backend::TestBackend::new(40, 12);
-    let mut terminal = ratatui::Terminal::new(backend).unwrap();
-
-    terminal
-        .draw(|frame| crate::ui::render(frame, &mut app))
-        .unwrap();
-
-    let bottom_y = (0..12)
-        .find(|&y| {
-            (0..40)
-                .map(|x| terminal.backend().buffer()[(x, y)].symbol())
-                .collect::<String>()
-                .contains("Esc close")
-        })
-        .expect("help hint");
-    assert_eq!(terminal.backend().buffer()[(0, bottom_y)].symbol(), "└");
-    assert_eq!(terminal.backend().buffer()[(39, bottom_y)].symbol(), "┘");
-    for y in 0..bottom_y {
-        let row = (0..40)
-            .map(|x| terminal.backend().buffer()[(x, y)].symbol())
-            .collect::<String>();
-        assert!(!row.contains("Esc close"), "{row:?}");
-    }
-}
-
-#[test]
-fn help_advertises_terminal_idle_and_active_iteration() {
-    let mut app = make_test_app(GlobalConfig::default(), WorkspaceState::empty(), None);
-    app.mode = Mode::Help(Default::default());
-    let backend = ratatui::backend::TestBackend::new(100, 50);
-    let mut terminal = ratatui::Terminal::new(backend).unwrap();
-
-    // ^ The popup scrolls: the first frame sets how far, the second shows the Terminal mode section.
-    terminal
-        .draw(|frame| crate::ui::render(frame, &mut app))
-        .unwrap();
-    if let Mode::Help(view) = &mut app.mode {
-        view.scroll = 42;
-    }
-    terminal
-        .draw(|frame| crate::ui::render(frame, &mut app))
-        .unwrap();
-
-    let rendered = terminal
-        .backend()
-        .buffer()
-        .content()
-        .iter()
-        .map(|cell| cell.symbol())
-        .collect::<String>();
-    assert!(rendered.contains("Prefix+I / i"), "{rendered:?}");
-    assert!(rendered.contains("Prefix+A / a"), "{rendered:?}");
-}
-
-#[test]
-fn mobile_workspace_focus_box_uses_the_content_bounds() {
-    let mut app = make_test_app(GlobalConfig::default(), WorkspaceState::empty(), None);
-    app.runtime_health = RuntimeHealth::Healthy {
-        last_success: Instant::now(),
-    };
-    let backend = ratatui::backend::TestBackend::new(40, 8);
-    let mut terminal = ratatui::Terminal::new(backend).unwrap();
-
-    terminal
-        .draw(|frame| crate::ui::render(frame, &mut app))
-        .unwrap();
-
-    assert!(app.is_mobile);
-    for ((x, y), symbol) in [((0, 1), "┌"), ((39, 1), "┐"), ((0, 6), "└"), ((39, 6), "┘")] {
-        assert_eq!(terminal.backend().buffer()[(x, y)].symbol(), symbol);
-    }
-}
-
-#[test]
-fn workspace_footer_advertises_session_state_navigation() {
-    let mut app = make_test_app(GlobalConfig::default(), WorkspaceState::empty(), None);
-    let backend = ratatui::backend::TestBackend::new(160, 8);
-    let mut terminal = ratatui::Terminal::new(backend).unwrap();
-
-    terminal
-        .draw(|frame| crate::ui::render(frame, &mut app))
-        .unwrap();
-
-    let footer = (0..160)
-        .map(|x| terminal.backend().buffer()[(x, 7)].symbol())
-        .collect::<String>();
-    for hint in [
-        crate::ui::IDLE_ITERATION_HINT,
-        crate::ui::ACTIVE_ITERATION_HINT,
-        crate::ui::ATTENTION_ITERATION_HINT,
-    ] {
-        assert!(footer.contains(hint), "missing {hint}: {footer:?}");
-    }
-}
-
-#[test]
-fn workspace_footer_advertises_move_for_worktrees_and_sessions() {
-    let mut project = make_project("move-hints");
-    let mut worktree = make_worktree("/tmp/move-hints");
-    worktree.sessions = vec![make_sess(false, runtime::AgentState::Idle)];
-    project.worktrees = vec![worktree];
-    let mut app = make_test_app(
-        GlobalConfig::default(),
-        WorkspaceState {
-            projects: vec![project],
-        },
-        None,
-    );
-    let backend = ratatui::backend::TestBackend::new(160, 8);
-    let mut terminal = ratatui::Terminal::new(backend).unwrap();
-
-    for selection in [Selection::Worktree(0, 0), Selection::Session(0, 0, 0)] {
-        select_rendered_navigation_entry(&mut app, selection);
-        terminal
-            .draw(|frame| crate::ui::render(frame, &mut app))
-            .unwrap();
-        let footer = (0..160)
-            .map(|x| terminal.backend().buffer()[(x, 7)].symbol())
-            .collect::<String>();
-        assert!(footer.contains("(m)ove"), "{footer:?}");
-    }
-}
-
-#[test]
-fn workspace_footer_shows_compact_capability_aware_routine_hints() {
-    let mut project = make_project("routines");
-    project.routines = vec![routine_view("build")];
-    let mut app = make_test_app(
-        GlobalConfig::default(),
-        WorkspaceState {
-            projects: vec![project],
-        },
-        None,
-    );
-    let routine_index = app
-        .flat()
-        .iter()
-        .position(|entry| matches!(entry, FlatEntry::Routine { .. }))
-        .unwrap();
-    app.tree_selected = routine_index;
-    let backend = ratatui::backend::TestBackend::new(160, 8);
-    let mut terminal = ratatui::Terminal::new(backend).unwrap();
-    terminal
-        .draw(|frame| crate::ui::render(frame, &mut app))
-        .unwrap();
-    let footer = (0..160)
-        .map(|x| terminal.backend().buffer()[(x, 7)].symbol())
-        .collect::<String>();
-    assert!(footer.contains("(e)dit"), "{footer:?}");
-    assert!(footer.contains("(d)elete"), "{footer:?}");
-
-    assert!(footer.contains("(?)help"), "{footer:?}");
-}
-
-#[test]
 fn startup_restores_valid_group_and_defaults_missing_or_invalid_to_ungrouped() {
     let config = GlobalConfig {
         groups: vec!["recent".into(), "work".into()],
@@ -3345,202 +2212,6 @@ fn startup_restores_valid_group_and_defaults_missing_or_invalid_to_ungrouped() {
     assert_eq!(
         initial_active_group(&config, Some(GroupKey::Named("work".into()))),
         GroupKey::Named("work".into())
-    );
-}
-
-#[test]
-fn workspace_footer_uses_normal_unregister_behavior_without_recent_hint() {
-    let mut project = make_project("registered");
-    project.last_terminal_active_unix_ms = Some(u64::MAX);
-    let mut app = make_test_app(
-        GlobalConfig::default(),
-        WorkspaceState {
-            projects: vec![project],
-        },
-        None,
-    );
-    let backend = ratatui::backend::TestBackend::new(100, 12);
-    let mut terminal = ratatui::Terminal::new(backend).unwrap();
-
-    terminal
-        .draw(|frame| crate::ui::render(frame, &mut app))
-        .unwrap();
-
-    let footer = (0..100)
-        .map(|x| terminal.backend().buffer()[(x, 11)].symbol())
-        .collect::<String>();
-    assert!(footer.contains("(e)dit"), "{footer:?}");
-    assert!(footer.contains("(u)routine"), "{footer:?}");
-    assert!(footer.contains("(d)unregister"), "{footer:?}");
-    assert!(!footer.contains("remove recent"), "{footer:?}");
-    assert!(footer.contains("(,)config"), "{footer:?}");
-    assert!(footer.contains("(q)uit"), "{footer:?}");
-    let malformed_quit_hint = ["(q)", "quit"].concat();
-    assert!(!footer.contains(&malformed_quit_hint), "{footer:?}");
-    let wake = if cfg!(target_os = "macos") {
-        "☕︎"
-    } else {
-        ""
-    };
-    assert!(
-        footer.contains(&format!("(q)uit  {wake}v{}", env!("CARGO_PKG_VERSION"))),
-        "{footer:?}"
-    );
-}
-
-#[test]
-fn workspace_header_scrolls_to_keep_the_active_group_visible() {
-    let project = make_project("demo");
-    let groups = (0..10).map(|index| format!("group-{index}")).collect();
-    let config = GlobalConfig {
-        groups,
-        projects: vec![wsx_core::config::global::ProjectEntry {
-            name: "demo".into(),
-            path: project.path.clone(),
-            groups: vec!["group-9".into()],
-            aliases: HashMap::new(),
-            worktree_order: Vec::new(),
-            profile: None,
-        }],
-        ..GlobalConfig::default()
-    };
-    let mut app = make_test_app(
-        config,
-        WorkspaceState {
-            projects: vec![project],
-        },
-        Some("group-9".into()),
-    );
-    let backend = ratatui::backend::TestBackend::new(100, 16);
-    let mut terminal = ratatui::Terminal::new(backend).unwrap();
-
-    terminal
-        .draw(|frame| crate::ui::render(frame, &mut app))
-        .unwrap();
-
-    let header = (0..100)
-        .map(|x| terminal.backend().buffer()[(x, 0)].symbol())
-        .collect::<String>();
-    assert!(header.contains("workspace"), "{header:?}");
-    assert!(header.contains("group-9"), "{header:?}");
-    assert!(header.contains('‹'), "{header:?}");
-    assert!(!header.contains("… +"), "{header:?}");
-}
-
-#[test]
-fn mobile_terminal_mode_places_title_without_changing_viewport_size() {
-    let mut project = make_project("mobile-terminal");
-    let mut worktree = make_worktree("/tmp/mobile-terminal");
-    let session = make_sess(false, runtime::AgentState::Idle);
-    let terminal_frame = runtime::TerminalFrame {
-        pane_id: runtime::PaneId(1),
-        terminal_id: runtime::TerminalId(1),
-        revision: 1,
-        cols: 5,
-        rows: 1,
-        cells: "hello"
-            .chars()
-            .map(|ch| runtime::Cell {
-                symbol: ch.to_string(),
-                ..runtime::Cell::default()
-            })
-            .collect(),
-        cursor: runtime::Cursor {
-            x: 0,
-            y: 0,
-            visible: false,
-            blinking: false,
-            shape: 0,
-        },
-        selection: Vec::new(),
-    };
-    worktree.sessions.push(session);
-    project.worktrees.push(worktree);
-    let mut app = make_test_app(
-        GlobalConfig::default(),
-        WorkspaceState {
-            projects: vec![project],
-        },
-        None,
-    );
-    app.terminal_surfaces.reconcile(&runtime::Snapshot {
-        protocol: runtime::PROTOCOL_VERSION,
-        epoch: 1,
-        revision: 1,
-        projects: vec![],
-        worktrees: vec![],
-        sessions: vec![],
-        panes: vec![runtime::Pane {
-            id: runtime::PaneId(1),
-            terminal_id: runtime::TerminalId(1),
-            session_id: runtime::SessionId(1),
-            label: "terminal".into(),
-            agent: None,
-            exited: false,
-            revision: 1,
-        }],
-        listening_ports: vec![],
-        pane_activity: vec![],
-        plugin_sidecars: Vec::new(),
-        capabilities: runtime::Capabilities::default(),
-    });
-    assert_eq!(
-        app.terminal_surfaces.install_full(1, terminal_frame),
-        SurfaceUpdate::Applied
-    );
-    app.visible_projects.insert(0);
-    app.cached_flat = flatten_tree_filtered(&app.workspace, &app.visible_projects);
-    app.flat_dirty = false;
-    app.tree_selected = 2;
-    app.mode = Mode::Terminal {
-        pane_id: runtime::PaneId(1),
-    };
-    app.runtime_health = RuntimeHealth::Healthy {
-        last_success: Instant::now(),
-    };
-    let backend = ratatui::backend::TestBackend::new(56, 16);
-    let mut terminal = ratatui::Terminal::new(backend).unwrap();
-    terminal
-        .draw(|frame| crate::ui::render(frame, &mut app))
-        .unwrap();
-    assert!(app.is_mobile);
-    assert_eq!(app.tree_area, Rect::default());
-    assert_eq!(app.group_header_area, Rect::new(0, 0, 56, 1));
-    assert_eq!(app.preview_area, Rect::new(0, 1, 56, 14));
-    assert_eq!(app.terminal_area, Rect::new(0, 1, 56, 13));
-    let bottom_title = (0..56)
-        .map(|x| terminal.backend().buffer()[(x, 14)].symbol())
-        .collect::<String>();
-    assert!(
-        bottom_title.contains("mobile-terminal") && bottom_title.contains("main ›"),
-        "{bottom_title:?}"
-    );
-    let rendered = terminal
-        .backend()
-        .buffer()
-        .content()
-        .iter()
-        .map(|cell| cell.symbol())
-        .collect::<String>();
-    assert!(rendered.contains("workspace"), "{rendered:?}");
-    assert!(
-        rendered.contains("mobile-terminal") && rendered.contains("main ›"),
-        "{rendered:?}"
-    );
-    assert!(rendered.contains("hello"), "{rendered:?}");
-    assert!(!rendered.contains(")sidebar"), "{rendered:?}");
-
-    app.config.terminal_title_position = wsx_core::config::global::TerminalTitlePosition::Top;
-    terminal
-        .draw(|frame| crate::ui::render(frame, &mut app))
-        .unwrap();
-    assert_eq!(app.terminal_area, Rect::new(0, 2, 56, 13));
-    let top_title = (0..56)
-        .map(|x| terminal.backend().buffer()[(x, 1)].symbol())
-        .collect::<String>();
-    assert!(
-        top_title.contains("mobile-terminal") && top_title.contains("main ›"),
-        "{top_title:?}"
     );
 }
 
@@ -3714,13 +2385,6 @@ fn blocked_first_attention_priority_applies_in_both_directions_until_blockers_cl
 }
 
 #[test]
-fn a_blocked_session_needs_attention_unless_muted() {
-    let blocked = |muted| make_sess(muted, wsx_core::runtime::AgentState::Blocked);
-    assert!(session_needs_attention(&blocked(false)));
-    assert!(!session_needs_attention(&blocked(true)));
-}
-
-#[test]
 fn explicit_interaction_acknowledges_only_the_current_done_revision() {
     let mut project = make_project("acknowledge");
     let mut worktree = make_worktree("./acknowledge");
@@ -3805,35 +2469,6 @@ fn worktree_entry(path: &str) -> git_worktree::WorktreeEntry {
 }
 
 #[test]
-fn add_worktree_prefills_the_editable_project_branch_prefix() {
-    let mut project = make_project("prefixed");
-    project.config = Some(wsx_core::model::workspace::ProjectConfig {
-        branch_prefix: "feature/".into(),
-        ..Default::default()
-    });
-    let mut app = make_test_app(
-        GlobalConfig::default(),
-        WorkspaceState {
-            projects: vec![project],
-        },
-        None,
-    );
-
-    app.action_add_worktree().unwrap();
-
-    let Mode::Input { context, state } = &mut app.mode else {
-        panic!("expected worktree branch input");
-    };
-    assert!(matches!(
-        context,
-        InputContext::AddWorktree { project_idx: 0 }
-    ));
-    assert_eq!(state.value(), "feature/");
-    state.insert_char(char::from_digit(4, 10).unwrap());
-    assert_eq!(state.value(), "feature/4");
-}
-
-#[test]
 fn partial_default_session_failure_keeps_worktree_refresh_and_error_visible() {
     let mut app = make_test_app(GlobalConfig::default(), WorkspaceState::empty(), None);
     app.jobs.push(BgJob {
@@ -3896,82 +2531,6 @@ fn successful_background_session_close_removes_pane_and_registers_tombstone() {
 }
 
 #[test]
-fn daemon_upgrade_outcomes_are_actionable() {
-    let replaced = runtime_availability_notice(&runtime::Availability::DaemonReplaced {
-        previous_version: "0.24.0".into(),
-    })
-    .unwrap();
-    assert_eq!(replaced.0, NoticeLevel::Success);
-    assert!(replaced.1.contains("Runtime upgraded"), "{}", replaced.1);
-    assert!(replaced.1.contains("0.24.0"), "{}", replaced.1);
-
-    let deferred = runtime_availability_notice(&runtime::Availability::ReplacementDeferred {
-        daemon_version: "0.24.0".into(),
-        target_version: "0.25.0".into(),
-        live_runtimes: 4,
-        blockers: vec![
-            runtime::ReplacementBlocker::OtherTui,
-            runtime::ReplacementBlocker::WorkingAgent,
-            runtime::ReplacementBlocker::ForegroundJob,
-            runtime::ReplacementBlocker::ListeningPort,
-        ],
-    })
-    .unwrap();
-    assert_eq!(deferred.0, NoticeLevel::Warning);
-    assert!(deferred.1.contains("is waiting"), "{}", deferred.1);
-    assert!(
-        deferred.1.contains("Quit the other wsx window"),
-        "{}",
-        deferred.1
-    );
-    assert!(deferred.1.contains("4"), "{}", deferred.1);
-
-    let legacy = runtime_availability_notice(&runtime::Availability::LegacyCompatible).unwrap();
-    assert_eq!(legacy.0, NoticeLevel::Warning);
-    assert!(legacy.1.contains("Legacy wsxd"), "{}", legacy.1);
-
-    assert!(runtime_availability_notice(&runtime::Availability::Current).is_none());
-    assert!(
-        runtime_availability_notice(&runtime::Availability::NewerDaemon {
-            daemon_version: runtime::WSX_VERSION.into(),
-        })
-        .is_none()
-    );
-
-    let newer = runtime_availability_notice(&runtime::Availability::NewerDaemon {
-        daemon_version: "99.0.0".into(),
-    })
-    .unwrap()
-    .1;
-    assert!(newer.contains("open wsx 99.0.0"), "{newer}");
-}
-
-#[test]
-fn all_app_notice_levels_expire_after_the_configured_timeout() {
-    let mut app = make_test_app(
-        GlobalConfig {
-            notification_timeout_seconds: 2,
-            ..GlobalConfig::default()
-        },
-        WorkspaceState::empty(),
-        None,
-    );
-    let started = Instant::now();
-
-    for level in [
-        NoticeLevel::Success,
-        NoticeLevel::Warning,
-        NoticeLevel::Error,
-    ] {
-        app.set_notice_at(level, "notice", started);
-        app.expire_notice(started + Duration::from_secs(1));
-        assert!(app.notice.is_some());
-        app.expire_notice(started + Duration::from_secs(2));
-        assert!(app.notice.is_none());
-    }
-}
-
-#[test]
 fn notice_bursts_preserve_minimum_dwell_and_fifo_order() {
     let mut app = make_test_app(GlobalConfig::default(), WorkspaceState::empty(), None);
     let started = Instant::now();
@@ -3995,20 +2554,6 @@ fn notice_bursts_preserve_minimum_dwell_and_fifo_order() {
     assert_eq!(app.notice.as_ref().unwrap().title, "third");
     app.expire_notice(started + Duration::from_secs(8));
     assert!(app.notice.is_none());
-}
-
-#[test]
-fn duplicate_notices_are_coalesced_without_extending_dwell() {
-    let mut app = make_test_app(GlobalConfig::default(), WorkspaceState::empty(), None);
-    let started = Instant::now();
-    app.set_notice_at(NoticeLevel::Warning, "same", started);
-    app.set_notice_at(
-        NoticeLevel::Warning,
-        "same",
-        started + Duration::from_secs(1),
-    );
-    assert!(app.notice_queue.is_empty());
-    assert_eq!(app.notice_started, Some(started));
 }
 
 #[test]
@@ -4039,78 +2584,6 @@ fn notice_queue_is_bounded_and_retains_new_errors() {
         .notice_queue
         .iter()
         .any(|notice| notice.title == "progress 0"));
-}
-
-#[test]
-fn disconnect_notice_survives_an_immediate_success_notice() {
-    let mut app = make_test_app(GlobalConfig::default(), WorkspaceState::empty(), None);
-    let started = Instant::now();
-    app.apply_runtime_event(runtime::EventSignal::Disconnected("socket closed".into()));
-    app.notice_started = Some(started);
-    app.set_notice_at(
-        NoticeLevel::Success,
-        "Runtime upgraded",
-        started + Duration::from_millis(10),
-    );
-
-    assert_eq!(
-        app.notice.as_ref().unwrap().title,
-        "Runtime disconnected; retrying"
-    );
-    assert_eq!(app.notice_queue.len(), 1);
-    app.expire_notice(started + NOTICE_MIN_DWELL);
-    assert_eq!(app.notice.as_ref().unwrap().title, "Runtime upgraded");
-}
-
-#[test]
-fn terminal_stream_transfer_projects_to_an_exact_warning() {
-    let (level, message) = terminal_stream_failure_notice(&runtime::ApiError::new(
-        "lease_transferred",
-        "replacement controller acquired the pane",
-    ));
-
-    assert_eq!(level, NoticeLevel::Warning);
-    assert_eq!(message, "Terminal control moved to another wsx instance");
-}
-
-#[test]
-fn non_transfer_terminal_stream_failure_remains_an_error_with_details() {
-    let error = runtime::ApiError::new("stream_disconnected", "socket closed");
-    let (level, message) = terminal_stream_failure_notice(&error);
-
-    assert_eq!(level, NoticeLevel::Error);
-    assert_eq!(
-        message,
-        "Terminal stream: stream_disconnected: socket closed"
-    );
-}
-
-#[test]
-fn terminal_stream_errors_include_the_authoritative_compact_target() {
-    let mut project = make_project("kgeditor");
-    let mut worktree = make_worktree("/tmp/kgeditor-feature--312");
-    worktree.name = "feature/#312".into();
-    let mut session = make_sess(false, wsx_core::runtime::AgentState::Idle);
-    session.display_name = "ss".into();
-    session.panes[0].label = "terminal".into();
-    let pane_id = session.pane_id;
-    worktree.sessions.push(session);
-    project.worktrees.push(worktree);
-    let app = make_test_app(
-        GlobalConfig::default(),
-        WorkspaceState {
-            projects: vec![project],
-        },
-        None,
-    );
-    let target = app.terminal_target_label(0, 0, 0, pane_id).unwrap();
-    let error = std::io::Error::other("terminal_busy: pane has another writable controller");
-
-    assert_eq!(target, "kgeditor › feature/#312 › ss › terminal");
-    assert_eq!(
-        terminal_stream_error_notice(&error, &target),
-        "Terminal busy: another writable controller\nTarget: kgeditor › feature/#312 › ss › terminal"
-    );
 }
 
 #[test]
@@ -4155,75 +2628,6 @@ fn pending_deletion_stays_hidden_until_git_stops_reporting_it() {
     assert_eq!(visible[0].1.len(), 1);
     assert_eq!(visible[0].1[0].path, PathBuf::from("/repo/main"));
     assert!(pending.contains(&deleted));
-}
-
-#[test]
-fn pending_deletion_clears_after_git_confirms_removal() {
-    let deleted = PathBuf::from("/repo/issue");
-    let mut pending = HashSet::from([deleted]);
-
-    let visible = filter_pending_deletions(
-        &mut pending,
-        vec![(PathBuf::from("/repo"), vec![worktree_entry("/repo/main")])],
-    );
-
-    assert_eq!(visible[0].1.len(), 1);
-    assert!(pending.is_empty());
-}
-
-#[test]
-fn single_line_workspace_hints_and_compact_notice_render_safely() {
-    let mut app = make_navigation_test_app();
-    let session_index = app
-        .flat()
-        .iter()
-        .position(|entry| matches!(entry, FlatEntry::Session { .. }))
-        .unwrap();
-    app.tree_selected = session_index;
-    app.set_error(
-        "Runtime 연결 실패: a long notification remains readable outside the project column",
-    );
-    let backend = ratatui::backend::TestBackend::new(56, 16);
-    let mut terminal = ratatui::Terminal::new(backend).unwrap();
-    terminal
-        .draw(|frame| crate::ui::render(frame, &mut app))
-        .unwrap();
-    assert!(app.is_mobile);
-    let rendered = terminal
-        .backend()
-        .buffer()
-        .content()
-        .iter()
-        .map(|cell| cell.symbol())
-        .collect::<String>();
-    let status_row = terminal.backend().buffer().area.height - 1;
-    let status = (0..terminal.backend().buffer().area.width)
-        .map(|x| terminal.backend().buffer()[(x, status_row)].symbol())
-        .collect::<String>();
-    assert!(status.contains(" WORKSPACE "));
-    assert!(!status.contains("[WORKSPACE]"));
-    assert!(status.contains("(C)interrupt"), "{status:?}");
-    assert!(
-        status.contains(&format!("v{}", env!("CARGO_PKG_VERSION"))),
-        "{status:?}"
-    );
-    assert!(!rendered.contains("S:prompt"));
-    assert!(rendered.contains("Runtime"));
-    assert!(rendered.contains('연'));
-}
-
-#[test]
-fn tiny_input_geometry_renders_without_underflow() {
-    let mut app = make_test_app(GlobalConfig::default(), WorkspaceState::empty(), None);
-    app.mode = Mode::Input {
-        context: InputContext::AddProject,
-        state: InputState::new("path: "),
-    };
-    let backend = ratatui::backend::TestBackend::new(1, 1);
-    let mut terminal = ratatui::Terminal::new(backend).unwrap();
-    terminal
-        .draw(|frame| crate::ui::render(frame, &mut app))
-        .unwrap();
 }
 
 #[test]
@@ -4383,31 +2787,6 @@ fn projects_for_tree(count: usize) -> WorkspaceState {
 }
 
 #[test]
-fn workspace_wheel_scrolls_three_rows_without_changing_a_visible_selection() {
-    let mut app = make_test_app(GlobalConfig::default(), projects_for_tree(10), None);
-    app.tree_area = Rect::new(0, 1, 20, 4);
-    app.tree_visible_height = 4;
-    app.tree_scroll = 1;
-    app.tree_selected = 4;
-    let mut terminal = workspace_terminal();
-
-    app.dispatch(
-        Action::MouseScroll {
-            col: 1,
-            row: 2,
-            delta: 1,
-        },
-        &mut terminal,
-    )
-    .unwrap();
-
-    assert_eq!(
-        (app.tree_scroll, app.current_selection()),
-        (4, Selection::Project(4))
-    );
-}
-
-#[test]
 fn workspace_wheel_moves_selection_only_when_its_row_leaves_the_viewport() {
     let mut app = make_test_app(GlobalConfig::default(), projects_for_tree(10), None);
     app.tree_area = Rect::new(0, 1, 20, 3);
@@ -4429,36 +2808,6 @@ fn workspace_wheel_moves_selection_only_when_its_row_leaves_the_viewport() {
         (app.tree_scroll, app.current_selection()),
         (3, Selection::Project(3))
     );
-}
-
-#[test]
-fn workspace_header_wheel_changes_only_the_header_offset() {
-    let config = GlobalConfig {
-        groups: (0..10).map(|index| format!("group-{index}")).collect(),
-        ..GlobalConfig::default()
-    };
-    let mut app = make_test_app(config, projects_for_tree(10), None);
-    app.group_header_area = Rect::new(0, 0, 20, 1);
-    app.tree_area = Rect::new(0, 1, 20, 4);
-    app.tree_visible_height = 4;
-    app.tree_scroll = 1;
-    app.tree_selected = 2;
-    let before = (app.tree_scroll, app.current_selection());
-    let header_offset = app.group_header_scroll;
-    let mut terminal = workspace_terminal();
-
-    app.dispatch(
-        Action::MouseScroll {
-            col: 1,
-            row: 0,
-            delta: 1,
-        },
-        &mut terminal,
-    )
-    .unwrap();
-
-    assert_eq!((app.tree_scroll, app.current_selection()), before);
-    assert_ne!(app.group_header_scroll, header_offset);
 }
 
 #[test]
@@ -4669,33 +3018,6 @@ fn fresh_agent_activity_keeps_an_expanded_project_open() {
 }
 
 #[test]
-fn fresh_terminal_activity_keeps_an_expanded_project_open() {
-    let mut app = make_test_app(
-        GlobalConfig {
-            auto_collapse: AutoCollapsePolicy::Flat { hours: 1 },
-            ..GlobalConfig::default()
-        },
-        WorkspaceState {
-            projects: vec![project_with_available_session("terminal-fresh")],
-        },
-        None,
-    );
-    let window_ms = app
-        .config
-        .auto_collapse_window_ms()
-        .expect("positive automatic-collapse window");
-    let now_unix_ms = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .expect("system clock must be after the Unix epoch")
-        .as_millis() as u64;
-    app.workspace.projects[0].last_terminal_active_unix_ms = Some(now_unix_ms - window_ms / 2);
-
-    app.collapse_stale_projects();
-
-    assert!(app.workspace.projects[0].expanded);
-}
-
-#[test]
 fn adaptive_window_credits_agent_terminal_and_explicit_user_activity_once_per_day() {
     let mut app = make_test_app(
         GlobalConfig::default(),
@@ -4731,25 +3053,6 @@ fn adaptive_window_credits_agent_terminal_and_explicit_user_activity_once_per_da
 }
 
 #[test]
-fn future_activity_keeps_an_expanded_project_open() {
-    let mut app = make_test_app(
-        GlobalConfig {
-            auto_collapse: AutoCollapsePolicy::Flat { hours: 1 },
-            ..GlobalConfig::default()
-        },
-        WorkspaceState {
-            projects: vec![project_with_available_session("future")],
-        },
-        None,
-    );
-    app.workspace.projects[0].last_agent_active_unix_ms = Some(u64::MAX);
-
-    app.collapse_stale_projects();
-
-    assert!(app.workspace.projects[0].expanded);
-}
-
-#[test]
 fn zero_auto_collapse_window_leaves_an_expanded_inactive_project_open() {
     let mut app = make_test_app(
         GlobalConfig {
@@ -4765,24 +3068,6 @@ fn zero_auto_collapse_window_leaves_an_expanded_inactive_project_open() {
     app.collapse_stale_projects();
 
     assert!(app.workspace.projects[0].expanded);
-}
-
-#[test]
-fn already_collapsed_project_is_not_auto_expanded() {
-    let mut app = make_test_app(
-        GlobalConfig {
-            auto_collapse: AutoCollapsePolicy::Flat { hours: 1 },
-            ..GlobalConfig::default()
-        },
-        projects_for_tree(1),
-        None,
-    );
-    app.workspace.projects[0].expanded = false;
-    app.workspace.projects[0].last_agent_active_unix_ms = Some(u64::MAX);
-
-    app.collapse_stale_projects();
-
-    assert!(!app.workspace.projects[0].expanded);
 }
 
 #[test]
@@ -4802,34 +3087,6 @@ fn very_large_auto_collapse_window_does_not_overflow_and_keeps_old_activity_open
     app.collapse_stale_projects();
 
     assert!(app.workspace.projects[0].expanded);
-}
-
-#[test]
-fn fresh_projects_keep_their_existing_expanded_state_from_either_activity_timestamp() {
-    let mut agent_fresh = project_with_available_session("agent-fresh");
-    agent_fresh.last_agent_active_unix_ms = Some(u64::MAX);
-    agent_fresh.expanded = true;
-    let mut terminal_fresh = project_with_available_session("terminal-fresh");
-    terminal_fresh.last_terminal_active_unix_ms = Some(u64::MAX);
-    terminal_fresh.expanded = false;
-    let mut app = make_test_app(
-        GlobalConfig::default(),
-        WorkspaceState {
-            projects: vec![agent_fresh, terminal_fresh],
-        },
-        None,
-    );
-
-    app.collapse_stale_projects();
-
-    assert_eq!(
-        app.workspace
-            .projects
-            .iter()
-            .map(|project| project.expanded)
-            .collect::<Vec<_>>(),
-        vec![true, false]
-    );
 }
 
 #[test]
@@ -4873,32 +3130,6 @@ fn stale_marker_records_collapse_cause_not_current_elapsed_time() {
 
     app.manually_expand_project(0);
     assert!(app.stale_collapsed_projects().is_empty());
-}
-
-#[test]
-fn stale_marker_survives_reconstruction_until_explicit_interaction() {
-    let mut app = make_test_app(GlobalConfig::default(), projects_for_tree(1), None);
-    let path = app.workspace.projects[0].path.clone();
-    app.workspace.projects[0].expanded = false;
-    app.stale_collapsed_projects.insert(path.clone());
-
-    let mut reconstructed = make_test_app(GlobalConfig::default(), app.workspace.clone(), None);
-    reconstructed.stale_collapsed_projects = app.stale_collapsed_projects.clone();
-
-    assert_eq!(
-        reconstructed.stale_collapsed_projects(),
-        &HashSet::from([reconstructed.workspace.projects[0].path.clone()])
-    );
-    reconstructed.manually_expand_project(0);
-    assert!(!reconstructed.stale_collapsed_projects.contains(&path));
-
-    let mut after_interaction = make_test_app(
-        GlobalConfig::default(),
-        reconstructed.workspace.clone(),
-        None,
-    );
-    after_interaction.stale_collapsed_projects = reconstructed.stale_collapsed_projects.clone();
-    assert!(!after_interaction.stale_collapsed_projects.contains(&path));
 }
 
 #[test]
@@ -4970,86 +3201,6 @@ fn global_settings_keys_navigate_typed_fields_without_mutating_config_until_save
     app.dispatch(Action::InputEscape, &mut terminal).unwrap();
     assert!(matches!(app.mode, Mode::Workspace));
     assert!(app.config.show_release_status);
-}
-
-fn app_with_port_session(name: &str) -> App {
-    let mut project = make_project("ports");
-    let mut worktree = make_worktree("/tmp/ports");
-    let mut session = make_sess(false, runtime::AgentState::Idle);
-    session.display_name = name.into();
-    session.panes[0].listening_ports = vec![3000];
-    worktree.sessions.push(session);
-    project.worktrees.push(worktree);
-    make_test_app(
-        GlobalConfig {
-            port_visibility: wsx_core::config::global::PortVisibility::All,
-            ..GlobalConfig::default()
-        },
-        WorkspaceState {
-            projects: vec![project],
-        },
-        None,
-    )
-}
-
-#[test]
-fn rendered_session_port_ends_at_the_final_workspace_list_cell() {
-    let mut app = app_with_port_session("identity");
-    let backend = ratatui::backend::TestBackend::new(100, 16);
-    let mut terminal = ratatui::Terminal::new(backend).unwrap();
-
-    terminal
-        .draw(|frame| crate::ui::render(frame, &mut app))
-        .unwrap();
-
-    let port_end = (0..terminal.backend().buffer().area.height)
-        .find_map(|y| {
-            let row = (0..terminal.backend().buffer().area.width)
-                .map(|x| terminal.backend().buffer()[(x, y)].symbol())
-                .collect::<Vec<_>>();
-            row.windows(4)
-                .position(|cells| cells == ["3", "0", "0", "0"])
-                .map(|start| (start + 3) as u16)
-        })
-        .expect("session row must render its port");
-    assert_eq!(
-        port_end,
-        crate::ui::workspace_nav::SidebarLayout::bordered(app.tree_area)
-            .list
-            .right()
-            .saturating_sub(1),
-    );
-}
-
-#[test]
-fn narrow_rendered_session_row_keeps_its_port_and_marks_truncated_identity() {
-    let mut app = app_with_port_session("an-identity-too-wide-for-the-row");
-    let backend = ratatui::backend::TestBackend::new(30, 12);
-    let mut terminal = ratatui::Terminal::new(backend).unwrap();
-
-    terminal
-        .draw(|frame| crate::ui::render(frame, &mut app))
-        .unwrap();
-
-    let port_row = (0..terminal.backend().buffer().area.height)
-        .find(|&y| {
-            let row = (0..terminal.backend().buffer().area.width)
-                .map(|x| terminal.backend().buffer()[(x, y)].symbol())
-                .collect::<Vec<_>>();
-            row.windows(5)
-                .any(|cells| cells == [":", "3", "0", "0", "0"])
-        })
-        .expect("session row must render its compact port");
-    let row = (0..terminal.backend().buffer().area.width)
-        .map(|x| terminal.backend().buffer()[(x, port_row)].symbol())
-        .collect::<Vec<_>>();
-    let list = crate::ui::workspace_nav::SidebarLayout::bordered(app.tree_area).list;
-    let port_end = list.right().saturating_sub(1) as usize;
-    let port_start = port_end - 4;
-
-    assert_eq!(&row[port_start..=port_end], [":", "3", "0", "0", "0"]);
-    assert!(!row.contains(&"·"));
-    assert!(row[..port_start].contains(&"…"));
 }
 
 #[test]

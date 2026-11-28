@@ -177,6 +177,19 @@ impl Fixture {
     }
 
     /// `wsx task new <prompt>`: the new task's id.
+    /// The raw log entries of chat `chat`, of project `project` (none: the fixture's own);
+    /// none while the chat does not exist yet.
+    pub fn chat_entries(&self, project: Option<&str>, chat: &str) -> Vec<Value> {
+        let mut args = vec!["chat", "read", "--chat", chat, "--json"];
+        if let Some(project) = project {
+            args.extend(["-p", project]);
+        }
+        serde_json::from_slice::<Value>(&self.wsx(&args).stdout)
+            .ok()
+            .and_then(|read| read["entries"].as_array().cloned())
+            .unwrap_or_default()
+    }
+
     pub fn new_task(&self, prompt: &str) -> String {
         self.json(&["task", "new", prompt, "--json"])["id"]
             .as_u64()
@@ -222,6 +235,18 @@ impl Fixture {
             );
             std::thread::sleep(Duration::from_millis(100));
         }
+    }
+}
+
+/// Poll `test` for up to 40 s.
+pub fn until<T>(label: &str, mut test: impl FnMut() -> Option<T>) -> T {
+    let deadline = Instant::now() + Duration::from_secs(40);
+    loop {
+        if let Some(value) = test() {
+            return value;
+        }
+        assert!(Instant::now() < deadline, "{label} timeout");
+        std::thread::sleep(Duration::from_millis(100));
     }
 }
 

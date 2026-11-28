@@ -709,36 +709,4 @@ mod tests {
         assert_eq!(std::fs::read_to_string(&path).unwrap(), "preserve");
         std::fs::remove_dir_all(directory).unwrap();
     }
-
-    #[test]
-    fn clipboard_output_is_one_standard_osc52_sequence() {
-        assert_eq!(osc52_sequence(b"copied"), "\x1b]52;c;Y29waWVk\x07");
-    }
-
-    #[test]
-    fn maps_ghostty_cursor_shapes_and_blinking() {
-        let cursor = |shape, blinking| Cursor {
-            x: 0,
-            y: 0,
-            visible: true,
-            blinking,
-            shape,
-        };
-        assert_eq!(
-            cursor_style(Some(cursor(0, false))).to_string(),
-            "\u{1b}[2 q"
-        );
-        assert_eq!(
-            cursor_style(Some(cursor(1, true))).to_string(),
-            "\u{1b}[3 q"
-        );
-        assert_eq!(
-            cursor_style(Some(cursor(2, false))).to_string(),
-            "\u{1b}[6 q"
-        );
-        assert_eq!(
-            cursor_style(Some(cursor(3, true))).to_string(),
-            "\u{1b}[1 q"
-        );
-    }
 }

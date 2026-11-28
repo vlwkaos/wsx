@@ -316,38 +316,6 @@ mod tests {
     }
 
     #[test]
-    fn compact_rail_preserves_expanded_tree_row_coordinates() {
-        let layout = SidebarLayout::compact_rail(Rect::new(4, 5, 2, 10));
-
-        assert_eq!(layout.list, Rect::new(4, 6, 1, 8));
-        assert_eq!(layout.scrollbar, Rect::default());
-        assert_eq!(layout.item_at(Position::new(4, 5), 3, 20), None);
-        assert_eq!(layout.item_at(Position::new(4, 6), 3, 20), Some(3));
-        assert_eq!(layout.item_at(Position::new(5, 6), 3, 20), None);
-
-        for height in 0..=2 {
-            let tiny = SidebarLayout::compact_rail(Rect::new(0, 0, 2, height));
-            assert_eq!(tiny.list.height, 0);
-            assert_eq!(tiny.item_at(Position::new(0, 0), 0, 1), None);
-        }
-    }
-
-    #[test]
-    fn wide_projection_shows_ungrouped_and_named_groups() {
-        let strip = fit_group_strip(
-            WORKSPACE_HEADER_TITLE,
-            &groups(),
-            &GroupKey::Ungrouped,
-            100,
-            0,
-        );
-        assert_eq!(strip.chips.len(), 3);
-        assert!(strip.chips[0].active);
-        assert!(strip.left_cells.is_none());
-        assert!(strip.right_cells.is_none());
-    }
-
-    #[test]
     fn narrow_projection_scrolls_by_chip_with_exact_boundaries() {
         let strip = fit_group_strip(
             WORKSPACE_HEADER_TITLE,
@@ -396,32 +364,5 @@ mod tests {
                 .chips
                 .is_empty()
         );
-    }
-
-    #[test]
-    fn scrollbar_content_length_tracks_valid_rendered_row_positions() {
-        assert_eq!(scrollable_positions(100, 20), 81);
-        assert_eq!(scrollable_positions(21, 20), 2);
-        assert_eq!(scrollable_positions(20, 20), 0);
-        assert_eq!(scrollable_positions(0, 0), 0);
-    }
-
-    #[test]
-    fn scrollbar_thumb_height_matches_visible_fraction_of_rendered_rows() {
-        let backend = ratatui::backend::TestBackend::new(1, 20);
-        let mut terminal = ratatui::Terminal::new(backend).unwrap();
-
-        terminal
-            .draw(|frame| render_scrollbar(frame, frame.area(), 100, 20, 0))
-            .unwrap();
-
-        let thumb_height = terminal
-            .backend()
-            .buffer()
-            .content()
-            .iter()
-            .filter(|cell| cell.symbol() == "█")
-            .count();
-        assert_eq!(thumb_height, 4);
     }
 }

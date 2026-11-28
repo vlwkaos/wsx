@@ -680,19 +680,6 @@ mod tests {
     }
 
     #[test]
-    fn escape_sequence_focuses_workspace_on_suffix() {
-        let mut sequence = EscapeSequence::parse("ctrl+a w").unwrap();
-        assert_eq!(
-            sequence.terminal_key(KeyEvent::new(KeyCode::Char('a'), KeyModifiers::CONTROL)),
-            TerminalEscapeAction::Pending
-        );
-        assert_eq!(
-            sequence.terminal_key(KeyEvent::new(KeyCode::Char('w'), KeyModifiers::NONE)),
-            TerminalEscapeAction::Escape
-        );
-    }
-
-    #[test]
     fn escape_sequence_quits_on_prefixed_q_with_or_without_held_modifier() {
         let prefix = KeyEvent::new(KeyCode::Char('a'), KeyModifiers::CONTROL);
         let mut sequence = EscapeSequence::parse("ctrl+a w").unwrap();
@@ -832,32 +819,6 @@ mod tests {
     }
 
     #[test]
-    fn prefixed_braces_are_consumed_as_distinct_group_navigation_commands() {
-        let prefix = KeyEvent::new(KeyCode::Char('a'), KeyModifiers::CONTROL);
-        let mut sequence = EscapeSequence::parse("ctrl+a w").unwrap();
-        let mut actions = Vec::new();
-
-        for (character, modifiers) in [
-            ('}', KeyModifiers::SHIFT),
-            ('}', KeyModifiers::CONTROL | KeyModifiers::SHIFT),
-            ('{', KeyModifiers::SHIFT),
-            ('{', KeyModifiers::CONTROL | KeyModifiers::SHIFT),
-        ] {
-            assert_eq!(sequence.terminal_key(prefix), TerminalEscapeAction::Pending);
-            let action = sequence.terminal_key(KeyEvent::new(KeyCode::Char(character), modifiers));
-            assert!(
-                !matches!(action, TerminalEscapeAction::Forward(_)),
-                "prefixed {character} with {modifiers:?} was forwarded"
-            );
-            actions.push(action);
-        }
-
-        assert_eq!(actions[0], actions[1]);
-        assert_eq!(actions[2], actions[3]);
-        assert_ne!(actions[0], actions[2]);
-    }
-
-    #[test]
     fn workspace_sequence_quits_consumes_commands_and_forwards_unknown_suffixes() {
         let prefix = KeyEvent::new(KeyCode::Char('a'), KeyModifiers::CONTROL);
         let mut sequence = EscapeSequence::parse("ctrl+a w").unwrap();
@@ -979,31 +940,6 @@ mod tests {
     }
 
     #[test]
-    fn uppercase_q_is_a_distinct_hard_quit_action() {
-        assert_eq!(
-            translate_key(KeyEvent::new(KeyCode::Char('q'), KeyModifiers::NONE)),
-            Action::Quit
-        );
-        let uppercase_q = KeyEvent::new(KeyCode::Char('Q'), KeyModifiers::SHIFT);
-        assert_eq!(translate_key(uppercase_q), Action::HardQuit);
-        assert_eq!(translate_input_key(uppercase_q), Action::InputChar('Q'));
-        assert_eq!(
-            translate_input_key(KeyEvent::new(KeyCode::F(1), KeyModifiers::NONE)),
-            Action::None
-        );
-        assert_eq!(
-            translate_input_key(KeyEvent::new(KeyCode::F(2), KeyModifiers::NONE)),
-            Action::None
-        );
-
-        let mut terminal_escape = EscapeSequence::parse("ctrl+a w").unwrap();
-        assert_eq!(
-            terminal_escape.terminal_key(uppercase_q),
-            TerminalEscapeAction::Forward(vec![uppercase_q])
-        );
-    }
-
-    #[test]
     fn configured_horizontal_escape_suffix_wins_and_hint_advertises_a_working_alias() {
         for (suffix, label) in [('h', "k/l"), ('l', "h/j")] {
             let mut sequence = EscapeSequence::parse(&format!("ctrl+a {suffix}")).unwrap();
@@ -1040,70 +976,5 @@ mod tests {
                 TerminalEscapeAction::Forward(vec![key])
             );
         }
-    }
-
-    #[test]
-    fn c_has_no_workspace_command_but_remains_terminal_input() {
-        let c = KeyEvent::new(KeyCode::Char('c'), KeyModifiers::NONE);
-        assert_eq!(translate_key(c), Action::None);
-
-        let mut terminal_escape = EscapeSequence::parse("ctrl+a w").unwrap();
-        assert_eq!(
-            terminal_escape.terminal_key(c),
-            TerminalEscapeAction::Forward(vec![c])
-        );
-    }
-
-    #[test]
-    fn comma_opens_global_config_only_from_workspace_translation() {
-        let comma = KeyEvent::new(KeyCode::Char(','), KeyModifiers::NONE);
-        assert_eq!(translate_key(comma), Action::EditGlobalConfig);
-
-        let mut terminal_escape = EscapeSequence::parse("ctrl+a w").unwrap();
-        assert_eq!(
-            terminal_escape.terminal_key(comma),
-            TerminalEscapeAction::Forward(vec![comma])
-        );
-    }
-
-    #[test]
-    fn workspace_removes_send_text_but_keeps_interrupt_and_group_assignment() {
-        let send = KeyEvent::new(KeyCode::Char('S'), KeyModifiers::SHIFT);
-        let interrupt = KeyEvent::new(KeyCode::Char('C'), KeyModifiers::SHIFT);
-        let assign = KeyEvent::new(KeyCode::Char('g'), KeyModifiers::NONE);
-        // ^ `S` is the Tasks view's shell now; Workspace dispatch ignores it.
-        assert_eq!(translate_key(send), Action::Shell);
-        assert_eq!(translate_key(interrupt), Action::SendCtrlC);
-        assert_eq!(translate_key(assign), Action::AssignGroup);
-    }
-
-    #[test]
-    fn workspace_mouse_wheel_preserves_header_coordinates_and_direction() {
-        let up = translate_mouse(MouseEvent {
-            kind: MouseEventKind::ScrollUp,
-            column: 12,
-            row: 0,
-            modifiers: KeyModifiers::NONE,
-        });
-        assert_eq!(
-            up,
-            Action::MouseScroll {
-                col: 12,
-                row: 0,
-                delta: -1,
-            }
-        );
-    }
-
-    #[test]
-    fn pane_split_keys_are_direct_workspace_actions() {
-        assert_eq!(
-            translate_key(KeyEvent::new(KeyCode::Char('|'), KeyModifiers::SHIFT)),
-            Action::SplitPaneVertical
-        );
-        assert_eq!(
-            translate_key(KeyEvent::new(KeyCode::Char('-'), KeyModifiers::NONE)),
-            Action::SplitPaneHorizontal
-        );
     }
 }

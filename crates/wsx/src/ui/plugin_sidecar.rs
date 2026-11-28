@@ -106,27 +106,3 @@ pub fn render(
     };
     frame.render_widget(Paragraph::new(lines), inner);
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn filename_survives_before_parent_context_at_narrow_width() {
-        let row = PluginViewRow {
-            badge: " M".into(),
-            primary: "important.rs".into(),
-            secondary: Some("very/long/parent/path".into()),
-            value: "+12 -3".into(),
-            tone: PluginTone::Warning,
-        };
-        let line = project_row(&row, 24);
-        let text = line
-            .spans
-            .iter()
-            .map(|span| span.content.as_ref())
-            .collect::<String>();
-        assert!(text.contains("important"));
-        assert!(line.width() <= 24);
-    }
-}

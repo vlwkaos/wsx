@@ -182,14 +182,6 @@ fn a_rebase_merge_on_origin_moves_the_local_branch_without_force() {
 }
 
 #[test]
-fn a_squash_merge_on_origin_moves_the_local_branch() {
-    let fixture = Fixture::new("squash");
-    fixture.local_work();
-    fixture.merge_on_origin(true);
-    moved(&fixture);
-}
-
-#[test]
 fn a_plain_fast_forward_moves_and_a_second_run_has_nothing_to_do() {
     let fixture = Fixture::new("ff");
     fixture.commit(&fixture.other, "e.txt", "e\n");

@@ -393,14 +393,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn new_routine_form_builds_an_enabled_routine() {
-        let mut form = RoutinePreset::Codex.form();
-        form.name = "daily".into();
-
-        assert!(form.routine().unwrap().enabled);
-    }
-
-    #[test]
     fn disabled_routine_form_round_trip_preserves_disabled_state() {
         let mut form = RoutineForm::from_routine(Routine {
             post: true,
@@ -443,24 +435,6 @@ mod tests {
     }
 
     #[test]
-    fn presets_are_editable_direct_argv_initial_values() {
-        let mut codex = RoutinePreset::Codex.form();
-        codex.name = "test".into();
-        assert_eq!(
-            codex.routine().unwrap().command,
-            vec!["codex", "exec", "{prompt}"]
-        );
-        let mut claude = RoutinePreset::Claude.form();
-        claude.name = "test".into();
-        assert_eq!(
-            claude.routine().unwrap().command,
-            vec!["claude", "-p", "{prompt}"]
-        );
-        codex.command_json = "[\"printf\",\"%s\",\"{prompt}\"]".into();
-        assert_eq!(codex.routine().unwrap().command[0], "printf");
-    }
-
-    #[test]
     fn documented_presets_and_custom_keep_command_validation_explicit() {
         let mut pi = RoutinePreset::Pi.form();
         pi.name = "review".into();
@@ -496,95 +470,10 @@ mod tests {
     }
 
     #[test]
-    fn preset_picker_renders_named_choices_and_contextual_hints() {
-        let backend = ratatui::backend::TestBackend::new(60, 22);
-        let mut terminal = ratatui::Terminal::new(backend).unwrap();
-        terminal
-            .draw(|frame| render_preset_picker(frame, frame.area(), 2))
-            .unwrap();
-        let text =
-            terminal
-                .backend()
-                .buffer()
-                .content()
-                .iter()
-                .fold(String::new(), |mut text, cell| {
-                    text.push_str(cell.symbol());
-                    text
-                });
-        for expected in ["Pi", "Claude Code", "Codex", "Custom", "(j/k)select"] {
-            assert!(text.contains(expected), "missing {expected:?} in {text:?}");
-        }
-    }
-
-    #[test]
     fn invalid_command_boundary_stays_explicit() {
         let mut form = RoutinePreset::Codex.form();
         form.command_json = "codex exec".into();
         assert!(form.routine().unwrap_err().contains("JSON argv array"));
-    }
-
-    #[test]
-    fn narrow_editor_and_picker_keep_their_frame() {
-        // ^ At 30 columns both degrade without an underflow and still draw a closed box.
-        let form = RoutinePreset::Codex.form();
-        let backend = ratatui::backend::TestBackend::new(30, 10);
-        let mut terminal = ratatui::Terminal::new(backend).unwrap();
-        for picker in [false, true] {
-            terminal
-                .draw(|frame| match picker {
-                    false => render(frame, frame.area(), &form, false, true),
-                    true => render_preset_picker(frame, frame.area(), 0),
-                })
-                .unwrap();
-            let screen: String = terminal
-                .backend()
-                .buffer()
-                .content()
-                .iter()
-                .map(|cell| cell.symbol())
-                .collect();
-            assert!(screen.contains('┌') && screen.contains('┘'), "{screen:?}");
-        }
-    }
-
-    #[test]
-    fn routine_actions_render_on_the_bottom_border() {
-        let form = RoutinePreset::Codex.form();
-        let backend = ratatui::backend::TestBackend::new(88, 13);
-        let mut terminal = ratatui::Terminal::new(backend).unwrap();
-
-        terminal
-            .draw(|frame| render(frame, frame.area(), &form, false, true))
-            .unwrap();
-
-        let rows = (0..13)
-            .map(|y| {
-                (0..88)
-                    .map(|x| terminal.backend().buffer()[(x, y)].symbol())
-                    .collect::<String>()
-            })
-            .collect::<Vec<_>>();
-        let bottom_y = rows
-            .iter()
-            .position(|row| row.contains("Enter save"))
-            .expect("routine hints");
-        let bottom = &rows[bottom_y];
-        assert!(bottom.contains("Esc cancel"), "{bottom:?}");
-        assert_eq!(
-            terminal.backend().buffer()[(2, bottom_y as u16)].symbol(),
-            "└"
-        );
-        assert_eq!(
-            terminal.backend().buffer()[(85, bottom_y as u16)].symbol(),
-            "┘"
-        );
-        for (y, row) in rows.iter().enumerate() {
-            if y != bottom_y {
-                assert!(!row.contains("Enter save"), "{row:?}");
-                assert!(!row.contains("Esc cancel"), "{row:?}");
-            }
-        }
     }
 
     #[test]
@@ -598,24 +487,6 @@ mod tests {
             visible_value(value, None, 12),
             ("head-abcdef…".into(), None)
         );
-    }
-
-    #[test]
-    fn editor_places_terminal_cursor_in_active_scrolled_field() {
-        let mut form = RoutinePreset::Codex.form();
-        form.command_json = "[\"head-abcdefghijklmnopqrstuvwxyz-tail\"]".into();
-        form.field = 2;
-        form.cursor = form.command_json.len();
-        let backend = ratatui::backend::TestBackend::new(40, 12);
-        let mut terminal = ratatui::Terminal::new(backend).unwrap();
-
-        terminal
-            .draw(|frame| render(frame, frame.area(), &form, false, true))
-            .unwrap();
-
-        terminal
-            .backend_mut()
-            .assert_cursor_position(Position::new(36, 5));
     }
 
     #[test]

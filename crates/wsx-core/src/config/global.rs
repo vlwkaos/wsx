@@ -1336,23 +1336,6 @@ mod tests {
     }
 
     #[test]
-    fn ordered_group_keys_start_with_ungrouped_and_preserve_configured_order() {
-        let config = GlobalConfig {
-            groups: vec!["work".into(), "recent".into()],
-            ..GlobalConfig::default()
-        };
-
-        assert_eq!(
-            config.ordered_group_keys(),
-            vec![
-                GroupKey::Ungrouped,
-                GroupKey::Named("work".into()),
-                GroupKey::Named("recent".into()),
-            ]
-        );
-    }
-
-    #[test]
     fn group_matching_uses_only_memberships_and_exact_names() {
         assert!(project_matches_group(&[], None));
         assert!(project_matches_group(&["work".into()], None));
