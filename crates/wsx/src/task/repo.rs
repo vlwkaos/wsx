@@ -1117,7 +1117,7 @@ impl Repo {
             let client = wsx_core::runtime::Client::new(wsx_core::runtime::default_socket_path());
             let leaked = stale::stop_leaked(&project_id, &main);
             let trimmed = build::trim(&project_id, warm, drop_after);
-            let cleaned = build::reclaim(&project_id, None, build::RECLAIM_BELOW_MB, || {
+            let cleaned = build::reclaim(&project_id, None, build::reclaim_below_mb(), || {
                 store::free_mb(&main)
             });
             let swept = if rules.off() {
