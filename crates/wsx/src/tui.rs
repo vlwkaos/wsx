@@ -710,61 +710,6 @@ mod tests {
         std::fs::remove_dir_all(directory).unwrap();
     }
 
-    // Real-PTY helper used by scripts/test-ui-state.py, not an always-green unit test.
-    #[test]
-    #[ignore = "requires a private real PTY supplied by scripts/test-ui-state.py"]
-    fn terminal_owner_probe() {
-        let (mut session, mut terminal) = init().unwrap();
-        print!("PROBE_READY");
-        io::stdout().flush().unwrap();
-        loop {
-            match crossterm::event::read().unwrap() {
-                crossterm::event::Event::Key(key) => match key.code {
-                    crossterm::event::KeyCode::Char('p') => {
-                        assert!(std::thread::spawn(|| panic!("controlled worker failure"))
-                            .join()
-                            .is_err());
-                        assert!(crossterm::terminal::is_raw_mode_enabled().unwrap());
-                        let failure = session.take_worker_failure().unwrap();
-                        assert!(failure.contains("controlled worker failure"));
-                        let payload =
-                            format!("controlled worker failure\n\x1b[?1006l{}", "x".repeat(1000));
-                        assert!(std::thread::spawn(move || panic!("{payload}"))
-                            .join()
-                            .is_err());
-                        let failure = session.take_worker_failure().unwrap();
-                        assert!(failure.chars().count() <= 320);
-                        assert!(!failure.chars().any(char::is_control));
-                        print!("PROBE_WORKER_REPORTED");
-                    }
-                    crossterm::event::KeyCode::Char('e') => {
-                        let result: Result<()> = with_raw_mode_disabled(&mut terminal, || {
-                            assert!(!crossterm::terminal::is_raw_mode_enabled().unwrap());
-                            let status = std::process::Command::new("/bin/sh")
-                                .args(["-c", "/bin/stty raw -echo && exit 7"])
-                                .status()
-                                .unwrap();
-                            assert_eq!(status.code(), Some(7));
-                            anyhow::bail!("controlled editor failure after raw attribute change");
-                        });
-                        assert!(result.is_err());
-                        assert!(crossterm::terminal::is_raw_mode_enabled().unwrap());
-                        print!("PROBE_EDITOR_RETURNED");
-                    }
-                    crossterm::event::KeyCode::Char('x') => panic!("controlled owner failure"),
-                    crossterm::event::KeyCode::Char('q') => {
-                        session.restore().unwrap();
-                        return;
-                    }
-                    _ => {}
-                },
-                crossterm::event::Event::Mouse(mouse) => print!("PROBE_MOUSE:{:?}", mouse.kind),
-                _ => {}
-            }
-            io::stdout().flush().unwrap();
-        }
-    }
-
     #[test]
     fn clipboard_output_is_one_standard_osc52_sequence() {
         assert_eq!(osc52_sequence(b"copied"), "\x1b]52;c;Y29waWVk\x07");

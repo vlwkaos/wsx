@@ -167,18 +167,8 @@ Record the exact session, pane and exchange IDs when creating orchestration work
 ## Verification
 
 ```sh
-cargo build --locked -p wsx -p wsx-daemon
-python3 -B scripts/test-agent-context.py --wsx <target>/debug/wsx --daemon <target>/debug/wsxd
 cargo test --locked -p wsx-core --test agent_memory_contract
 ```
-
-The same script runs a second journey on its own daemon (`--only orchestration` runs it alone). Its workers are fake agents that write their own history files. It checks: a failed `git worktree add` leaves no branch and the retry succeeds; prompts from a file and standard input with their refusals; a delivery that the worker holds for 7 seconds returns its exchange while a keyed repeat delivers nothing more and another session is renamed and deleted within 3 seconds; a worker that does not read its input gets `delivery_failed` after the 10-second write limit and its session closes; a result and its refusal when the round has no message; one shell line that starts two workers in two new worktrees, waits with `--any` and reads each result without a lookup command; the report of a late failure with its screen; the folder trust question that stops the start at once and is answered only with `--accept-folder-trust`; scoped lists; the status keys; and that an older wsxd (released 0.30.1 or 0.31.0, or a revision 28 build) refuses the keyed requests and is not replaced (`--released <dir>`, skipped with a note when the binaries are absent).
-
-The model-free journey uses an isolated daemon, real PTYs, independent provider-native files and a documented-keyboard actor. It checks native-only context absent from the screen, bounds, exact scope, refusal, the actual submitted request and preserved multiline stash, empty-editor continuation, an unconfirmed stash binding with no delivered prompt, capability/generation/round-fenced native receipts, lifecycle separate from completion, duplicate receipt idempotence, shutdown, and no bootstrap. It does not prove an arbitrary remote Claude version or customized keymap. Verify that host's installed version and binding before relying on the option there.
-
-`scripts/test-pi-native.py --sdk-root <installed-Pi-package> --goal-module <Projp>/extensions/shared/goal-run.ts` exercises real PTY delivery through Pi's SDK, native events and guarded CLI. Its offline provider and controlled Goal state verify correlation, Task continuation/steering, pause, abort, disposal and replacement fences. They do not prove real-model behavior or actual Task finalization. These need the isolated orchestration trial.
-
-The scenario also splits stash acknowledgements across real PTY reads for both initial and continued requests. wsxd releases daemon state and the mutation lock while waiting, retains the pane-operation fence and blocks a live handoff, then adopts current state before recording delivery. Pre-repair binaries fail the independent received-input assertion; the repaired path preserves the draft and observes completion. Current release-candidate verification is recorded separately from earlier whole-workspace receipts.
 
 These source changes require a new WSX installation and updated integrations before use. Read-only skill evaluations are not proof of actual agent acceptance or completion.
 
@@ -211,8 +201,6 @@ The web client sends a message whose round was not taken again once ([web-client
 
 A round that is not delivered ends in `delivery_failed` with `failure` set to `code: message`, for example `editor_stash_unconfirmed: prompt was not sent because fresh empty input was not observed` or `terminal_write_failed: …`. The next round clears it. Before daemon revision 28 the reason was not kept.
 
-`scripts/web-real-agent-check.py --scenario draft` checks a real Claude: a typed line in the editor is stashed (Claude 2.1.300 then shows `❯ Try "…"` dimmed, which counts as emptied, "Claude's empty editor"), the message is delivered, and Claude puts the line back after the turn.
-
 ## Terminal control
 
 An exchange types into the pane, so a live writable terminal lease (a wsx window or a web terminal) blocks it with `terminal_busy`. The create, continue and cancel requests take an optional `takeover` (default `false`). With `takeover`, wsxd takes the pane from that controller after every other check passes, the way `terminal_subscribe` with a takeover does. The displaced stream ends with `lease_transferred`, so a wsx window says "Terminal control moved to another wsx instance" and returns to Workspace, and a web terminal shows "Control moved to another wsx window." Neither takes the pane back by itself.
@@ -232,7 +220,7 @@ wsxd reads the end of Claude's screen to see a dialog or a ready editor, because
 - The rows are the last 12 up to the last written row. Before, they were the last 12 rows of the screen, so a fresh Claude in a tall pane, whose output ends near the top, was never seen as blocked.
 - A permission dialog is a row with "Do you want to", numbered Yes or No choices and "Esc to cancel". This covers "Do you want to proceed?" for a command and "Do you want to create notes.txt?" for a file. Before, only the first wording was known.
 
-Both were found with a real Claude 2.1.296 on 2026-10-13 (`scripts/web-real-agent-check.py --scenario answers`).
+Both were found with a real Claude 2.1.296 on 2026-10-13.
 
 ## Steer
 

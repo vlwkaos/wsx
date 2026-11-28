@@ -60,6 +60,11 @@ jobs:
         if: matrix.os == 'ubuntu-24.04'
         run: python3 scripts/validate-release-workflow.py
 
+      # ^ release.yml calls this workflow on the v* tag: the tag-move rule is proved before publishing.
+      - name: Check the release rerun rule
+        if: matrix.os == 'macos-15' && github.ref_type == 'tag'
+        run: sh scripts/test-release-rerun.sh
+
       - name: Check workspace
         run: cargo check --workspace --all-targets --locked
 

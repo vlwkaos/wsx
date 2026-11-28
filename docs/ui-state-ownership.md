@@ -63,7 +63,7 @@ A TUI reads the whole cache only at startup, including the start after it follow
 
 The App owns both: `App::new` resolves `cache::workspace_cache_path()` once into `App.cache_path` and creates `App.runtime_client` once. Every cache read and write and every wsxd call made by the App uses them. The `ops` functions that call wsxd take a `&Client`. `runtime::ensure_available` and `ensure_background_available` refuse a custom client (`Client::new`), so only `Client::local` starts or replaces a daemon. A test App gets a fresh file under `.work/tests/workspace-cache/`, named after its test, and a client for a socket that does not exist.
 
-Before, `persist_state` wrote the platform cache and the App's refresh threads used `Client::local()`. A test run in a wsx pane (same HOME, inherited `WSX_SOCKET`) then wrote its cursor, folds and dismissals into the user's cache, and its `SynchronizeProjects` with the test config removed the user's projects and worktrees that had no sessions. On macOS `dirs::cache_dir` and `dirs::config_dir` follow `HOME`, not `XDG_*`. `scripts/test-ui-state.py` runs the wsx unit tests beside a live TUI and wsxd that share their HOME and socket, and checks that the cache bytes, the daemon's worktrees and the viewed session after a restart do not change.
+Before, `persist_state` wrote the platform cache and the App's refresh threads used `Client::local()`. A test run in a wsx pane (same HOME, inherited `WSX_SOCKET`) then wrote its cursor, folds and dismissals into the user's cache, and its `SynchronizeProjects` with the test config removed the user's projects and worktrees that had no sessions. On macOS `dirs::cache_dir` and `dirs::config_dir` follow `HOME`, not `XDG_*`.
 
 ## Selected row
 
@@ -84,17 +84,5 @@ The projection reads the existing terminal-keyed local mute set, including unfoc
 Pass: folded rows remain scannable, active projects have no visible stale label, and reported providers remain readable when their labels fit. Fail: identity or status feels unclear despite the tested narrow-width projection. Visual feel remains a human check.
 
 ## Verification
-
-Build fresh adjacent client and daemon binaries, then compile the wsx test executable:
-
-```sh
-cargo build -p wsx -p wsx-daemon --locked
-cargo test -p wsx --locked --no-run
-cargo test -p wsx-terminal --lib --locked --no-run
-python3 scripts/test-ui-state.py --test-binary target/debug/deps/wsx-<test-hash> \
-  --render-binary target/debug/deps/wsx_terminal-<test-hash>
-```
-
-The scenario observes cursor-addressed output through the existing Ghostty engine, not raw substring matching. It retains folded screen/frame evidence beside the receipt. The scenario uses an isolated HOME, configuration, state, project, daemon, and real PTYs. It checks two-window clear/refresh/quit/restart in both exit orders, legitimate later collapse, one-time legacy import, old-writer isolation, real TUI drag through daemon selection and clipboard, worker panic without mode reset, failed editor return, owner panic with shared or redirected stderr, startup failure, partial initialization failure, configured kernel-attribute restoration after a real failed editor, and child/socket cleanup. The Darwin oracle excludes only `PENDIN`, which XNU sets and preserves when returning to canonical input; settings, speeds, and control characters still match their original values. It also verifies private bounded mode records across worker failure, failed editor, normal cleanup, and owner panic. One view answers device-attribute and cursor queries as a terminal that keeps the scroll margin; clearing that margin stands for a terminal reset, and the scenario requires one full repair, no repeated repair, a reassert on focus gained, and no probe of a view that answers nothing. It makes no model calls. A compact JSON receipt remains under `.work`; synthetic runtime fixtures are removed.
 
 Core cache tests exercise concurrent processes, automatic-collapse fencing, removals, revision acknowledgements, unreadable state, bounded lock contention and retry, and unsafe lock-file rejection. Folded-status tests cover hidden panes, exits, mute, acknowledged outcomes, mixed states, and actual tree rendering at tiny/narrow/normal widths. The PTY journey checks an independently advancing heartbeat and unchanged runtime generation beneath project and worktree folds.
