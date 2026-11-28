@@ -170,7 +170,7 @@ pub enum Closed {
 /// as one message of wsx, which the main chat reads with no turn. The open tasks are the main
 /// chat's from then on (`chats::owner`). Closing the main chat leaves the repo with none, and
 /// its open tasks have no chat (`NoMain`). A fork that owned no task is undone instead
-/// (`ForkUndone`). ref: docs/tasks.md "Chats", "Lead and forks"
+/// (`ForkUndone`). ref: docs/tasks.md "Chats", "Lead"
 pub fn close_chat(
     project: (&str, &Path),
     wsx: &Path,
@@ -357,7 +357,7 @@ pub fn fork_goal(text: &str) -> String {
 /// refused and two forks at once cannot share one; `origin` notes the fork before the message
 /// goes. When the message does not reach the new chat, its host stops, it closes and both logs
 /// say the fork is undone. Returns the new chat's goal and the message's id there.
-/// The one fork of `chat new --brief` and the router's `/new`. ref: docs/tasks.md "Lead and forks"
+/// The one fork: the owner's `/new` through the router. ref: docs/tasks.md "Lead"
 #[allow(clippy::too_many_arguments)]
 pub fn fork(
     project: (&str, &Path),

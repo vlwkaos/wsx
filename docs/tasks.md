@@ -11,6 +11,7 @@ wsx task review <n> --json                       # its prompt, adds and steers, 
 wsx task add <n> --now "<text>" --json            # into the running turn (no --files or --title; with no turn running it is a plain add)
 wsx task add <n> "<text>" [--files <glob>]... [--title <words>] --json   # after the turn (queued while one runs); --title renames the task to what it now carries
 wsx task stop <n> --json                         # interrupt, and nothing else wakes it (see Host, Stop); the next add resumes the conversation
+wsx project stop -p <project> [--off] --json     # every chat turn and running task of the project at once (see Stop all)
 wsx task land <n> [--owner-said <id> [--after <m>]] --json   # rebase, check, fast-forward (see Landing)
 wsx task hold <n> "<why>" | --off --json         # the owner decides when it lands; see Hold
 wsx task after <n> <m> "<then>" --because needs|files|check | <n> --off --json   # park <n> until <m> lands, then add <then>; see After another task
@@ -133,6 +134,16 @@ A host restarted by a cold daemon start or `wsx session restart task-<n>` (an ex
 **A host that is gone** holds no turn, check or wait, so that restart loses nothing.
 
 **A host hung in a turn.** A host that runs an older wsx and whose turn shows no output past `stall::turn_quiet_ms` is replaced (`wsx_core::task::replace`) after a `wsx project deploy` or `release`, when a chat's host starts, before a task request and by `ensure_lead`. The caller closes its session, stops processes with its `WSX_AGENT_TREE` mark (macOS) and logs `stopped`; the turn is handed to the new host. A stale host still writing output follows at its next turn.
+
+## Stop all
+
+`wsx project stop -p <project> [--off] --json`: the owner's, or the lead's agent on the owner's word, in one call and no model turn (`cmd/work.rs` `stop_all`).
+
+1. It writes `tasks/<project-id>/stopped.json` (`store::set_project_stopped`) first, so a turn that ends now starts no other.
+2. Each chat of the project whose host runs gets `ChatRequest::Stop`: its running turn and any limit or error hold end with no retry and no reply, `stopped{reason: "the owner stopped the project"}` is logged, and its queued events and chats' messages go; queued owner messages stay. That entry is a cut a restarted host keeps: before it, only owner messages never delivered queue again. The asking chat's own turn goes on to its reply.
+3. Each open task that runs or would go on by itself (working, checking, waiting on disk, load, a slot, a limit or its check-run) gets the task `stop` (Host, Stop) from its running host; a gone host runs nothing and no new one starts. A task at rest (ready, failed, waiting on the owner, a plan or hands) stays as it is.
+
+While the file is there: no chat takes a turn (events, check-ins, routine ends, chats' messages and owner messages from before the stop wait in its queue); an agent's `task new`, `add` and `land` are refused ("the owner stopped this project"); no review job or auto land starts; the repo service starts no idle task. The owner's next message in any chat of the project removes it as it comes in, so its turn takes what waited; `--off` (owner only) removes it too. A message the owner types in one chat while the stop reaches the others ends the stop early, and that chat's turn may be the one the stop then ends. `crates/wsx/tests/project_stop.rs` replays the 2026-11-28 case, where a chat still in its turn restarted a task the lead had stopped.
 
 ## Agents
 
@@ -555,7 +566,6 @@ A chat has a name, a goal, its own log and notes; the project (files, tasks, the
 
 ```sh
 wsx chat new <name> [--goal <file>] [--agent <entry>] [--owner-said <id>] -p <project> --json   # --goal - reads stdin
-wsx chat new <name> --brief --owner-said <id> -p <project> --json   # fork ("Lead and forks")
 wsx chat list -p <project> --json          # open and closed chats: shown, title, projects, agent, adapter, model, main, running, busy
 wsx chat close <name> [--owner-said <id>] -p <project> --json  # notes and log stay
 wsx chat goal <name> [--goal <file>|-] [--owner-said <id>] -p <project> --json  # no --goal shows it; an empty one clears it
@@ -585,22 +595,20 @@ wsx chat read [--chat <name>] -p <project> --json
 - Folder: the owner (only) puts a chat in one Home folder from the web (`POST api/tasks/<project>/chats/<name>/folder {folder}`): file `folder`, 1 to 24 characters (`chats_home::set_folder`/`folder`), shown as `folder` in the ledger's rows. A folder exists while a chat names it. `chats_home::sections` orders them (folders where their first chat is, unfiled last); the TUI only shows them.
 - Flat: a chat has one purpose and no sub-chat.
 
-## Lead and forks
+## Lead
 
-The project's main chat with no goal is its **lead** ([design/orchestration.md](design/orchestration.md)). It answers questions, status asks and quick decisions itself and forks every message that asks for work into a new chat holding that one goal. Its instructions open with this rule (`chat_preamble`, `crates/wsx/src/task/chat_runner.rs`); a main chat with a goal, and every other chat, keep the plain lead instructions.
+The project's main chat with no goal is its **lead** ([design/orchestration.md](design/orchestration.md)). It answers questions, status asks and quick decisions itself, and runs the work as tasks like any chat: one goal is one task, also a broad one, never split into a task per area or run side by side unless the owner asks (`instructions.rs`). Its agent opens a chat only when the owner's message asks for one (`chat new --owner-said`); a second long goal gets its own chat when the owner opens it (`/new`, "Router"), which the lead may suggest. Measured on 2026-11-28: the lead's forks and their per-area audits made 4 chats and 7 tasks in an hour for one landed task.
 
-- **Fork.** `wsx chat new <name> --brief --owner-said <id>`, run by the lead's agent on the owner's message `<id>` of its turn. wsx opens the chat with the message's first line (200 characters) as goal, logs `forked_from {from, message}` there and `forked {to, message}` in the lead, and sends it the message as the owner's own words, so its first turn may act on it. Text and goal come from the lead's log (`--goal` is refused). Refused with nothing done: the owner's own `--brief`, a chat that is not the lead, a message forked already, a name any chat or folder has had. If the message does not arrive, the new host stops, the chat closes, the name stays used and both logs get `fork_undone`.
-- **Shown.** Both logs show the note ("⑂ Forked to <name>", "⑂ Forked from <lead>").
+- **Fork.** The owner's `/new <name> <words>` (`owner::fork`) opens the chat with the words' first line (200 characters) as goal, logs `forked_from {from, message}` there and `forked {to, message}` here, and sends it the words as the owner's own, so its first turn may act on them. If they do not arrive, the new host stops, the chat closes, the name stays used and both logs get `fork_undone`. Both logs show the note ("⑂ Forked to <name>", "⑂ Forked from <lead>").
 - **Undo.** Closing the new chat before it owns a task (in any repo it names; an unreadable record counts as owned) undoes the fork: `fork_undone {to}` in both, no hand-back. A chat reopened by name, or one that owned a task, closes normally.
 - **Cost.** The lead runs lighter: `tasks.lead.model` (unset: `sonnet` on Claude, `tasks.chats.model` elsewhere; `same` is `tasks.chats.model` on any) and rotation past `tasks.lead.rotateTokens` (unset: 120000, or the adapter's default chat limit if lower). A chat with a goal or its own `[[agents]]` entry keeps its settings.
-- **Turns.** The lead takes a turn for the owner's message and another project's chat. Task events, shared check failures and hand-backs start none; adds dropped at a land go to the task's chat. A check-in the chat set, approval decisions, approved runs, failed deploys, releases, routine ends and an enabled recap start one as for any chat.
-- **Search.** A forked message is in both logs.
+- **Turns.** As any chat ("Chat host", Which events wake a turn).
 
 ## Router
 
 An owner message can name where it goes ([design/orchestration.md](design/orchestration.md)). The chat it is written in reads it first (`accept`), from the CLI, web and TUI alike:
 
-- `/new <name> <words>`: the words fork into the new chat `<name>` as above (`owner::fork`).
+- `/new <name> <words>`: the words fork into the new chat `<name>` ("Lead", Fork).
 - `@<chat> <words>`: the words go to the open chat `<chat>` of any registered project; it logs `moved_from {from, message}` ("⑂ From <chat>"), this one `moved {to, message}` ("⑂ Moved to <chat>").
 - This chat logs `routed {message, to}` and the whole message, and takes no turn on it. A failure notes `move_failed` ("⑂ Not moved to <chat>: <why>; say it again") or `fork_undone`, also at the next start of a host that stopped midway.
 - Only what the owner types is routed; handed-on words, mail and chats' messages are not.

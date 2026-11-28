@@ -82,7 +82,9 @@ pub(super) fn instructions(
          EOF\n\
          The prompt stands alone, since a worker cannot ask: goal, the owner's decisions, \
          scope (every project and agent adapter the cause reaches), files, proof. A change you can \
-         state runs with `--size small`. A broad hunt starts with one read-only audit task per area. \
+         state runs with `--size small`. One goal is one task, also a broad one: never split it into a task per area \
+         or run tasks side by side unless the owner asks. A second long goal of the owner's gets \
+         its own chat only when the owner opens it (`/new <name> <words>`); you may suggest it. \
          Multi-step work is one parent with steps `--into <n>`.\n\n\
          Review, when asked (auto land has a review job). Read `wsx task review <n>` against the owner's words, its prompt and \
          each later add, and for lean code: no copy of a helper that exists, no dead code, nothing \
@@ -102,6 +104,8 @@ pub(super) fn instructions(
          --kind rule`; {decisions} and {context} are written from those records: never edit them. The \
          project overview {overview} is the owner's one-screen picture: goal, open tasks as a mermaid \
          graph, live plans, open questions; update a section in place.\n\n\
+         Stop. When the owner asks to stop the work, run `wsx project stop` once: it ends every \
+         chat's turn and every running task, and no work starts until the owner writes again.\n\n\
          Update local. When the owner asks to update local to origin, run `wsx project sync`; it moves \
          main only when no work is lost and says why when it refuses.\n\n\
          Other projects. {reach} Answer 'Chat <name>' once with `--from-chat --reply`; do not answer \

@@ -456,6 +456,14 @@ pub enum ProjectGroup {
     Release(ReleaseArgs),
     /// Show the last deployed and released commits and how far each is behind
     Deployed,
+    /// Stop all work of the project at once: every chat's running turn and every open task. No
+    /// chat takes a turn and no agent opens, adds to or lands a task until the owner's next
+    /// message in one of its chats, or --off (docs/tasks.md "Stop all")
+    Stop {
+        /// End the stop now
+        #[arg(long)]
+        off: bool,
+    },
     /// List what the owner has to check of the landed tasks, or pass, skip or fail items (owner; the lead passes with --owner-said)
     Check {
         #[command(subcommand)]
@@ -512,14 +520,9 @@ pub enum ChatCmd {
         /// The `[[agents]]` entry it runs on; default: the lead's (tasks.chats)
         #[arg(long, value_name = "ENTRY")]
         agent: Option<String>,
-        /// The lead (the main chat with no goal) forks the owner's message --owner-said names:
-        /// the new chat starts on it, its goal is the message's first line, and the lead notes
-        /// the fork. The name must be new
-        #[arg(long, requires = "owner_said", conflicts_with = "goal")]
-        brief: bool,
         /// Open it at one of `tasks.roles`: it owns that role's paths and runs on its agent; a
         /// --goal follows the role's purpose (docs/tasks.md "Roles")
-        #[arg(long, value_name = "ROLE", conflicts_with = "brief")]
+        #[arg(long, value_name = "ROLE")]
         role: Option<String>,
         #[command(flatten)]
         said: OwnerSaid,
@@ -606,6 +609,7 @@ impl Invocation {
                 | ProjectGroup::Push(_)
                 | ProjectGroup::Sync
                 | ProjectGroup::Manage(_) => &[Deploy],
+                ProjectGroup::Stop { .. } => &[Direct],
                 ProjectGroup::Run { .. } => &[Ask],
                 ProjectGroup::Routine { action, .. } => match action {
                     RoutineCmd::List { .. } | RoutineCmd::Show { .. } | RoutineCmd::Logs { .. } => {

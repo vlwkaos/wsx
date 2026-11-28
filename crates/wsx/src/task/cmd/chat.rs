@@ -14,9 +14,7 @@ use std::time::{Duration, Instant};
 use wsx_core::config::project::load_task_config;
 use wsx_core::memory::{backend, index::Target};
 use wsx_core::task::chat::{self, Reading, Window};
-use wsx_core::task::chat_host::{
-    pending_approvals, Author, ChatEvent, ChatRequest, ChatResponse, Party,
-};
+use wsx_core::task::chat_host::{pending_approvals, Author, ChatRequest, ChatResponse, Party};
 use wsx_core::task::chats;
 use wsx_core::task::owner::{self};
 use wsx_core::task::store::ChatDir;
@@ -39,8 +37,8 @@ pub(crate) fn ensure_repo(project: Option<&str>) -> Result<bool> {
 
 /// `wsx chat say --uses <dep>`: one message to the main chat of every registered project whose
 /// lockfile or manifest names `dep` (`deps::uses`), from the owner, or with `from_chat` from the
-/// acting chat, which it does not reach itself. Each lead answers it or forks what it asks of its
-/// project ("Lead and forks"). `-p` names none: every project is looked at.
+/// acting chat, which it does not reach itself. Each lead answers it or opens a task in its
+/// project ("Lead"). `-p` names none: every project is looked at.
 /// ref: docs/tasks.md "Mail"
 pub(crate) fn mail_command(
     project: Option<&str>,
@@ -399,26 +397,12 @@ pub(crate) fn chat_command(action: ChatCmd, project: Option<&str>, json: bool) -
             name,
             goal,
             agent,
-            brief,
             role,
             said,
         } => {
-            // ^ Only a chat forks: the owner's own --brief is refused before anything is read.
-            if brief && !acting_as_chat() {
-                bail!("--brief forks the owner's message of the lead's turn: the lead's agent passes it with --owner-said; nothing was done");
-            }
             let (project, main) = lifecycle("chat new", project, said.owner_said)?;
             let project_id = store::project_id(&project, &main);
             let goal = goal.as_deref().map(read_goal).transpose()?;
-            if brief {
-                return fork(
-                    &project,
-                    &main,
-                    (&name, agent.as_deref()),
-                    said.owner_said,
-                    json,
-                );
-            }
             // ^ A role is a profile: its purpose and paths open the chat's goal, its agent is the
             // chat's unless --agent names one.
             let (goal, agent) = match role {
@@ -568,68 +552,6 @@ pub(crate) fn chat_command(action: ChatCmd, project: Option<&str>, json: bool) -
             Ok(())
         }
     }
-}
-
-/// `chat new --brief`: the lead (the main chat with no goal) forks the owner's message `said` of
-/// its turn into the new chat `name`, which starts on it as the owner's own message (its first
-/// turn may act on it). The text and the goal (its first line) come from the lead's log, never
-/// from the agent. A name used before is refused: it would reopen that chat's log. A message
-/// forks once. ref: docs/tasks.md "Lead and forks"
-fn fork(
-    project: &str,
-    main: &Path,
-    (name, agent): (&str, Option<&str>),
-    said: Option<u64>,
-    json: bool,
-) -> Result<()> {
-    let asker = actor().chat().map(str::to_string);
-    let (Some(asker), Some(said)) = (asker, said) else {
-        bail!("--brief forks the owner's message of the lead's turn; nothing was done");
-    };
-    let origin = ChatDir::existing(&asker)?.context("the asking chat has no folder")?;
-    if !chats::is_lead(&origin) {
-        bail!("only the lead forks: the project's main chat with no goal; nothing was done");
-    }
-    let name = chats::checked_name(name)?;
-    let log = origin.read_log()?;
-    if log
-        .iter()
-        .any(|entry| matches!(&entry.event, ChatEvent::Forked { message, .. } if *message == said))
-    {
-        bail!("message {said} was forked already; nothing was done");
-    }
-    let text = log
-        .into_iter()
-        .find_map(|entry| match entry.event {
-            ChatEvent::Message {
-                id,
-                from: Author::Owner,
-                text,
-                ..
-            } if id == said => Some(text),
-            _ => None,
-        })
-        .with_context(|| format!("there is no owner message {said}; nothing was done"))?;
-    let exe = std::env::current_exe().context("cannot find the wsx binary")?;
-    let (goal, brief_id) = owner::fork(
-        (project, main),
-        &exe,
-        launch_chat(main),
-        &origin,
-        said,
-        text,
-        name,
-        agent,
-    )?;
-    let message = format!("forked message {said} to chat {name}; it starts on it");
-    if json {
-        return print_json(&json!({
-            "chat": name, "state": "open", "forked_from": asker, "message_id": said,
-            "brief_id": brief_id, "goal": goal, "message": message,
-        }));
-    }
-    println!("{message}");
-    Ok(())
 }
 
 /// The repo of a chat lifecycle command: the owner's own `-p`; a chat's agent acts in its own

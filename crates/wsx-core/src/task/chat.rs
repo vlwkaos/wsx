@@ -1237,7 +1237,7 @@ fn note_row(entry: &ChatEntry, names: &Names) -> Option<ChatRow> {
             )
         }),
         // ^ A fork as one note in each chat; closing the new chat before it owns a task undoes
-        // it (docs/tasks.md "Lead and forks").
+        // it (docs/tasks.md "Lead").
         ChatEvent::Forked { to, .. } => Some(ChatRow::new(
             RowKind::Note,
             row_key(entry, &format!("forked-{to}")),

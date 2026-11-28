@@ -7,7 +7,7 @@ built is the contract in [tasks.md](../tasks.md); a built part leaves this file.
 ## 1. Why
 
 The gate was the bottleneck, not the hierarchy: waits for checks and event-only lead turns cost more than the work,
-and concepts grew while the owner's messages did not. Continue a line of work; fork only a new goal.
+and concepts grew while the owner's messages did not. Continue a line of work; only the owner opens a new chat.
 
 ## 2. Goal and judge
 
@@ -22,7 +22,7 @@ and concepts grew while the owner's messages did not. Continue a line of work; f
 | Name | Meaning | Code |
 |---|---|---|
 | chat | one goal, one agent conversation, as capable as a single session | `wsx_core::task::chats` |
-| lead | the project's main chat with no goal: takes project messages, forks every goal | `chats::runs_on` |
+| lead | the project's main chat with no goal: takes project messages, runs one task per goal | `chats::runs_on` |
 | workbench | a chat's or task's working copy: a worktree cloned copy-on-write with its `target/` | `copy::create` |
 | desk | the project's code side: memory scope, mailbox, policy, events, workbench cap | grows from `wsx task repo-host` |
 | slot | the machine's check lane, only that | `crates/wsx/src/task/slot.rs` |
@@ -32,21 +32,22 @@ and concepts grew while the owner's messages did not. Continue a line of work; f
 
 ```
 owner message -> router: rules (/new, @chat, reply-quote), then a small model (stay | chat | new)
-  same goal   -> current chat
-  new goal    -> fork: a new chat; an aside's brief is the message, a part's brief is written by the current chat
-  other project or mail -> that project's lead -> fork
-chat -> workers (subagents and tasks) -> workbench -> proof card -> inbox: Decide | Review | FYI
+  same goal or a new one -> current chat: one task per goal, in sequence
+  /new <name>  -> the owner's fork: a new chat for a second long goal
+  other project or mail -> that project's lead
+chat -> one task per goal (no subagents) -> workbench -> proof card -> inbox: Decide | Review | FYI
 ```
 
 - A chat is synchronous while the owner is in it and background when the owner leaves; an add within 24 h reopens it.
 - The lead never watches events; code handles them. It takes a turn only for the owner or another project's lead.
 - A role is a desk profile (path globs, skills, model, memory area); a chat can open at a role.
-- A multi-day goal keeps `plan.md` in the desk record and forks a child chat per part.
+- A multi-day goal keeps `plan.md` in the desk record; its parts are tasks in sequence, not child chats.
 - Session mode stays one key away; "take over" attaches to a workbench's session.
 
 ## 5. Owner's decisions
 
-1. **Lead: yes.** One always-open lead per project; it forks every goal. It runs on its own lighter model and context
+1. **Lead: yes.** One always-open lead per project. Since 2026-11-28 it forks nothing: one goal is one task, and
+   only the owner opens another chat (`/new`); its forks fanned out to 4 chats and 7 tasks in an hour for one land. It runs on its own lighter model and context
    limit (`tasks.lead.model`, `tasks.lead.rotateTokens`); "lead" is the name everywhere (stored values stay).
 2. **Router: automatic with undo.** Rules first, then Haiku (or the local model while Claude is limited) reading only
    the message and the open chats' goal lines. A moved message dims in place under "⑂ moved to *name* · undo · open";

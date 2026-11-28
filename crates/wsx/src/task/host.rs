@@ -4084,9 +4084,10 @@ impl Host {
         self.notices.clear();
     }
 
-    /// Whether the project lands ready tasks by itself (`tasks.land.auto`).
+    /// Whether the project lands ready tasks by itself (`tasks.land.auto`), and is not stopped:
+    /// a stop starts no review job. ref: docs/tasks.md "Stop all"
     fn auto_land(&self) -> bool {
-        status::land_auto(&self.record)
+        status::land_auto(&self.record) && !store::project_stopped(&self.dir.project_id)
     }
 
     /// Say what a landing did, or log why it stopped and settle the task in `state`.

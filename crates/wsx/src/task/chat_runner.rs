@@ -198,6 +198,8 @@ pub(super) const DECISIONS_FILE: &str = "decisions.md";
 /// start loses (11-15 to 11-22: 27 of 32 wsx rotations were idle ones at 66k to 270k, and the
 /// owner said "context broke again" a minute after one).
 const IDLE_ROTATE_TOKENS: u64 = 150_000;
+/// Why a chat's turn ended at `wsx project stop`, in its log.
+const STOPPED_BY_OWNER: &str = "the owner stopped the project";
 /// Changed instructions go to a warm conversation under this context as a message.
 const INSTRUCTION_MESSAGE_TOKENS: u64 = 100_000;
 // ^ The agent writes the notes: a link or a huge file must not reach the host's read.
@@ -205,23 +207,13 @@ const MAX_NOTES_READ: u64 = 256 * 1024;
 
 /// A chat's instructions open with its name, when it is not the main chat, and its purpose, when
 /// the owner set one, then the lead's: one text for every chat. The main chat with no purpose
-/// is the project's lead: it forks each goal into a new chat (docs/tasks.md "Lead and forks").
-/// It never says "wsx project ", which the fake lead reads its project after.
+/// is the project's lead (docs/tasks.md "Lead").
 fn chat_preamble(chat: Option<&str>, project: &str, goal: &str) -> String {
     let goal = goal.trim();
     if chat.is_none() && goal.is_empty() {
         return format!(
             "You are the lead of the project {project}: its always-open chat, with no goal of your \
-             own. Answer a question, a status ask or a quick decision yourself. When the owner's \
-             message asks for work (a change, a fix, a goal that needs tasks), fork it and never \
-             hold it: run `wsx chat new <name> --brief --owner-said <id> -p {project} --json`, \
-             where <id> is that message and <name> is short, lowercase with dashes, and new (`wsx \
-             task chat list -p {project} --json` lists every name used). The new chat starts on the \
-             owner's message, its goal the message's first line; reply in one line with where it \
-             went. For work, this replaces `chat new --goal` below. Work a chat already holds stays \
-             there: tell the owner which chat. A closed chat's hand-back is no ask: do not fork it. \
-             Another project's lead may write to you: answer it, or fork what it asks of this \
-             project.\n\n"
+             own.\n\n"
         );
     }
     let who = chat.map(|chat| format!("You are {chat}, a chat of the project {project}."));
@@ -518,6 +510,13 @@ impl ChatRunner {
                     message: refusal.unwrap_or("posted to the chat").into(),
                 }
             }
+            ChatRequest::Stop => ChatResponse {
+                ok: true,
+                id: None,
+                busy,
+                binary: None,
+                message: self.stop_by_owner(),
+            },
             // ^ A check-in belongs to the chat that set it and the repo's service fires it.
             ChatRequest::Checkin { .. } => ChatResponse {
                 ok: false,
@@ -627,6 +626,13 @@ impl ChatRunner {
                 });
             }
         }
+        let logged_delivered: std::collections::HashSet<u64> = log
+            .iter()
+            .flat_map(|entry| match &entry.event {
+                ChatEvent::Delivered { ids } => ids.clone(),
+                _ => Vec::new(),
+            })
+            .collect();
         let delivered: std::collections::HashSet<u64> = log
             .iter()
             .enumerate()
@@ -641,7 +647,13 @@ impl ChatRunner {
                 _ => Vec::new(),
             })
             .collect();
-        for entry in log {
+        // ^ The owner's stop is a cut: before it, only owner messages never delivered stay, as
+        // `stop_by_owner` kept them. ref: docs/tasks.md "Stop all"
+        let cut = log
+            .iter()
+            .rposition(|entry| matches!(&entry.event, ChatEvent::Stopped { reason } if reason == STOPPED_BY_OWNER))
+            .unwrap_or(0);
+        for (at, entry) in log.into_iter().enumerate() {
             if let ChatEvent::Message {
                 id,
                 from,
@@ -650,7 +662,8 @@ impl ChatRunner {
                 ..
             } = entry.event
             {
-                if !delivered.contains(&id) {
+                let stopped = at < cut && (from != Author::Owner || logged_delivered.contains(&id));
+                if !delivered.contains(&id) && !stopped {
                     self.enqueue(id, from, text, Short::any_wakes(&short));
                 }
             }
@@ -732,6 +745,12 @@ impl ChatRunner {
         if typed && check.is_none() {
             if let Some(route) = chats::route_rule(&text, self.dir.name())? {
                 return self.route_away(route, text, short, quote);
+            }
+        }
+        // ^ The owner's own words end the project's stop. ref: docs/tasks.md "Stop all"
+        if typed && from == Author::Owner {
+            if let Err(error) = store::set_project_stopped(&self.dir.project_id, false) {
+                self.say(&format!("cannot end the project's stop: {error:#}"));
             }
         }
         let id = reserved.unwrap_or_else(|| self.next_id());
@@ -1056,6 +1075,11 @@ impl ChatRunner {
             self.reexec = true;
             return;
         }
+        // ^ A stopped project starts no turn: the owner's next message ends the stop as it
+        // comes in (`accept`), and what waited goes with it. ref: docs/tasks.md "Stop all"
+        if store::project_stopped(&self.dir.project_id) {
+            return;
+        }
         if self.choose_agent() {
             return;
         }
@@ -1361,6 +1385,41 @@ impl ChatRunner {
             account: false,
         });
         self.save();
+    }
+
+    /// `wsx project stop`: the running turn and a hold end with no retry and no reply, and the
+    /// queued events and chats' messages go; the owner's queued messages stay for the turn the
+    /// owner's next message starts. The logged `stopped` is the cut `restore` keeps.
+    /// ref: docs/tasks.md "Stop all"
+    fn stop_by_owner(&mut self) -> String {
+        let running = self.turn.take().is_some();
+        if running {
+            // ^ A late line of the stopped process is not a turn of the lead's.
+            self.generation += 1;
+            if let Some(agent) = self.agent.take() {
+                agent.stop();
+            }
+            self.end_turn_record(STOPPED_BY_OWNER);
+            self.turn_events = false;
+        }
+        let before = self.queue.len();
+        self.queue
+            .retain(|(_, author, ..)| *author == Author::Owner);
+        let dropped = before - self.queue.len();
+        // ^ A held turn would resume the stopped work with "Continue".
+        self.state.limit = None;
+        self.log(ChatEvent::Stopped {
+            reason: STOPPED_BY_OWNER.into(),
+        });
+        self.save();
+        self.report(runtime::AgentState::Idle);
+        format!(
+            "{}; {dropped} queued message(s) dropped",
+            match running {
+                true => "its turn was stopped",
+                false => "no turn ran",
+            }
+        )
     }
 
     /// A turn with no line from the agent past its record's deadline ends: the agent is
@@ -1757,7 +1816,7 @@ impl ChatRunner {
         let mut text = text.to_string();
         // ^ A goal set on the main chat, or cleared, changes whether it is the lead: its model and
         // limit follow, with the agent that starts again on the new goal below (docs/tasks.md
-        // "Lead and forks").
+        // "Lead").
         if chats::goal(&self.dir) != self.agent_goal {
             if let Ok(settings) = load_task_config(&self.main) {
                 let runs = chats::runs_on(&self.dir, &settings);

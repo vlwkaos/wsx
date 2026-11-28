@@ -218,7 +218,7 @@ struct TaskChatsFile {
     stand_ins: Option<Vec<String>>,
 }
 
-/// `tasks.lead`: the project's main chat with no goal. ref: docs/tasks.md "Lead and forks"
+/// `tasks.lead`: the project's main chat with no goal. ref: docs/tasks.md "Lead"
 #[derive(Debug, Default, Deserialize, Serialize)]
 #[serde(default)]
 struct TaskLeadFile {

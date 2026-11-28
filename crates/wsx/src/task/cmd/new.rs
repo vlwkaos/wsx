@@ -261,6 +261,7 @@ pub(crate) fn create(task: NewTask) -> Result<(TaskDir, TaskRecord, Option<TaskS
         ),
     };
     let project_id = store::project_id(&project.name, &project.path);
+    crate::task::refuse_stopped(&project_id, "new task")?;
     let parent = into
         .map(|parent| -> Result<(TaskDir, TaskRecord)> {
             let parent_dir = TaskDir::open(&project_id, parent)?;

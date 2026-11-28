@@ -3743,7 +3743,7 @@ def task_journey(args):
                                          capture_output=True, text=True, timeout=20).stdout.strip()
                     assert os.path.realpath(top) == os.path.realpath(folder), ('fixture git escaped', folder, top)
                     # ^ ui's lead has a name (docs/tasks.md "Config"); the others read as their project.
-                    # ui's lead runs on the default lead model, sonnet (docs/tasks.md "Lead and forks").
+                    # ui's lead runs on the default lead model, sonnet (docs/tasks.md "Lead").
                     (folder / 'wsx.config.yml').write_text(
                         TASK_CONFIG.replace('  lead: { model: same,', '  lead: { name: Atlas,') if folder == other
                         else TASK_CONFIG + PANEL_CONFIG if folder == calm else TASK_CONFIG)
