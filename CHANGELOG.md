@@ -11,24 +11,24 @@ Releases before 0.43.0 are on [GitHub Releases](https://github.com/vlwkaos/wsx/r
 - Memory: `memory.engine = "ir"` ranks `wsx memory search|recall`, `wsx chat search` and the records an owner message gets with the `ir` command; without `ir` the built-in answers with a notice.
 - Tasks: `tasks.router.model` (off by default) lets a small model add `@<chat>` or `/new <name>` to an owner message that has neither. A message that starts with `/new <name>` forks into a new chat, one that starts with `@<chat>` goes to that open chat of any project.
 - Tasks: `tasks.roles` names the areas of a large repo; `wsx chat new <name> --role <role>` opens a chat that owns the role's paths and runs on its agent.
-- Tasks: `tasks.contracts` names the files of decided behavior; a land that changes one of their lines needs the owner.
+- Tasks: `tasks.contracts` names the files of decided behavior; a land that changes one of their lines needs the owner, and one that only adds lines lands with a note.
 - Tasks: `wsx chat say --uses <dependency>` sends one message to the lead of every registered project that names that dependency.
 - Tasks: `tasks.land.mode: pr` lands a task by pushing its branch and opening its pull request with `gh`.
 - TUI: from 130 columns the chat has a rail of chats (`^g` gives it the keys); a `#N` in a message opens that task beside the chat; `⌥Enter` starts a new line; a mermaid block is drawn as a Unicode diagram when it fits.
 
 ### Changed
 
-- Names: the main chat's agent is the **lead** on every screen, help line and doc. The `--to manager` alias and the `task manager-host` argv keep their names.
+- Names: the main chat's agent is the **lead** on every screen, help line and doc. This includes "Lead chat" on `m` and the notification switch "A chat needs me". The `--to manager` alias and the `task manager-host` argv keep their names.
 - CLI: `wsx task` splits by what a command acts on. `wsx chat` talks and decides, `wsx task` keeps one task's life, `wsx project` holds the code side. An old form such as `wsx task say` is refused with its new one.
 - Config: `tasks.manager` is split into `tasks.chats` and `tasks.lead`; a project that still has `tasks.manager` is refused with the new keys named.
-- Tasks: wsx no longer makes a chat named after each repo; a chat comes only from `wsx chat new`. The main chat (`wsx chat main <chat>`) hears routine results and tasks no open chat owns.
-- Tasks: a project's lead forks every message that asks for work into a new chat.
+- Tasks: wsx no longer makes a chat named after each repo; a repo gets a chat only when one is asked for (`wsx chat new`, the web's New chat, `/new`, the lead's fork). The main chat (`wsx chat main <chat>`) hears routine results and tasks no open chat owns.
+- Tasks: a project's lead forks every message that asks for work into a new chat; closing that chat before it owns a task undoes the fork.
 - Tasks: the lead runs on `tasks.lead.model` (default `sonnet` on Claude) and rotates past `tasks.lead.rotateTokens`.
-- Tasks: a task or chat keeps its own agent for life; a usage limit or failed sign-in is waited out on it. `tasks.agent.fallback` and `tasks.agent.maxWaitMinutes` are refused; `tasks.chats.standIns` names the stand-in agents.
+- Tasks: a task or chat keeps its own agent for life; a usage limit or failed sign-in is waited out on it, and one already on a fallback returns to its own agent. A failed sign-in pushes once, not on each retry. `tasks.agent.fallback` and `tasks.agent.maxWaitMinutes` are refused; `tasks.chats.standIns` names the stand-in agents.
 - Tasks: every chat has the same capabilities, from one table that the broker and the agents' instructions are built from.
-- Tasks: a task's events reach the chat at once without starting a turn. A worker that is blocked or asks on a chat's task wakes that chat, which answers or asks you; from the third stop you decide. A plan waits under *For you*.
-- Tasks: a worker that needs its own `check-run`'s answer returns `waits_on` (was `paused`); a wait whose run is gone is logged as an `orphan` and waits on you. The "Paused" status is gone.
-- Tasks: a ready task under auto land with checks gets a review job (a fresh read-only agent) instead of the lead's review; after 2 rounds of changes the owner lands it.
+- Tasks: a task's events reach the chat at once without starting a turn. A worker that is blocked or asks on a chat's task wakes that chat, which answers or asks you; from the third stop you decide. A plan waits under *For you*, pushes and reminds after 4 h. A run the worker's boundary refuses is no reason to block: it uses `check-run` or names what is unproved.
+- Tasks: a worker that needs its own `check-run`'s answer returns `waits_on` (was `paused`); a wait whose run is gone is logged as an `orphan` and waits on you. The "Paused" status is gone; a task that was paused reads as waiting for your answer.
+- Tasks: a ready task under auto land with checks gets a review job (a fresh read-only agent) instead of the lead's review; after 2 rounds of changes, or with no verdict, the owner lands it. A task with no checks, or with `land.auto: false`, waits for the owner, also one the lead created.
 - Tasks: a chat's fresh conversation after a rotation gets the owner's answers to its questions (newest 30, within 8 KiB).
 - Tasks: one scheduler (`docs/design/scheduler.md`) starts heavy runs and worker turns by load, RAM, disk and PTYs, with up to 3 scenario rounds at once. Scenarios run on this machine, and go to GitHub Actions only when it cannot run them or an urgent run would wait longer than a CI round. `wsx task slot <command>` replaces `scripts/check-slot.py`.
 - Tasks: a task whose checks wait in a queue shows as *Waiting* (`queued 12 min`).
@@ -38,14 +38,14 @@ Releases before 0.43.0 are on [GitHub Releases](https://github.com/vlwkaos/wsx/r
 - Release: `scripts/release.sh` refuses a version whose CHANGELOG.md section is over 20000 bytes.
 - CI: the `web` scenario's `chat` part runs on Ubuntu, its `tasks` part on macOS.
 - Web: on a phone the chat's top row is back, the name and ⋯, which holds Find in chat, Overview, Panels and Shell.
-- Web: screens are built from one set of components and one button system (36 px drawn, 44 px hit box); the lead reads "<project> lead".
+- Web: screens are built from one set of components and one button system (36 px drawn, 44 px hit box); the lead reads "<project> lead"; the `@` list shows each chat's goal.
 - Web: Add project lists the git repositories under the host's home and says what a folder is before Add.
 - Web: a click outside a chat's folder sheet closes it.
-- Search: `wsx chat search` and `wsx memory search` answer with one hit type and rank with one routine; an owner message gets the top 5 `rule` and `fact` records of the project's memory.
+- Search: `wsx chat search` and `wsx memory search` answer with one hit type and rank with one routine; an owner message gets the top 5 `rule` and `fact` records of the project's memory. `chat search --json` hits also carry `slug`, `scope`, `path`, `status` and `excerpt`, and `memory search` transcript hits `line`.
 
 ### Removed
 
-- Tasks: `wsx task preview` and `tasks.preview`, with the web's *Try* and the TUI's `T`. A preview is designed again in `docs/design/orchestration.md`.
+- Tasks: `wsx task preview` and `tasks.preview`, with the web's *Try* and the TUI's `T`; a config that still sets `tasks.preview` loads with an "unknown keys ignored" warning. A preview is designed again in `docs/design/orchestration.md`.
 - Tasks: the hidden `wsx task handback <n>`; run `wsx task hand <n> --back`.
 - Tasks: `tasks.manager.reviewMinutes` and the "waits on the manager" stall.
 
@@ -53,6 +53,7 @@ Releases before 0.43.0 are on [GitHub Releases](https://github.com/vlwkaos/wsx/r
 
 - Tasks: a task host that restarted while its task waited for disk or load left the task stuck; it is now an orphan the owning chat hears.
 - Tasks: `wsx task hand` during a step with checks of an earlier result still running no longer lets them end the hand.
+- A chat's `wsx memory add --source msg:<id>` reads that chat's own log, not the first chat's.
 - Landing: two tasks that land at once no longer leave one stopped with "Not possible to fast-forward".
 - Context rotation: a worker conversation rotates only between turns, so a fresh conversation never gets an earlier rotation's notes as current.
 - Web chat: the reader's place holds when rows leave the top of a long chat or when a row changes before the scroll event.

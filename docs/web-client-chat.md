@@ -148,7 +148,7 @@ Both chats, the session's and a project chat's, share it (`web/chat.js`).
 - While the composer has the focus every other form field on the page is out of the tab order, so iOS's previous and next arrows go nowhere (the bar itself belongs to WebKit). Enter sends on a hardware keyboard and is a newline on a touch device; nothing is sent during IME composition.
 - Attach uploads at once ([web-client.md](web-client.md) "Media"), and so does a file pasted into the field (`pasteFiles`); a pasted image named `image.png` or unnamed becomes `pasted-<time>.<type>`. Images show as thumbnails, other files as name and size, each with × (`FileChips`). Send waits for uploads, and the message carries the paths under the attachment header.
 - A text paste over 2,000 characters or 30 lines (at most 1 MiB) is attached as `pasted-<time>.txt` through the same route; its chip reads `Pasted text · <n> lines · <first line>` and has *Paste as text*, which puts the stored text back at the caret. A shorter paste, and every paste on a site without `media_upload`, is the browser's own. The TUI chat has no file form: its one-line field takes a bracketed paste as typed text.
-- A draft and its attachments survive a route change and a reload; waiting, sent and failed messages are kept by the server ("Queue and Stop").
+- A draft's text survives a route change and a reload. The session chat also keeps its attachments, and the server keeps its waiting, sent and failed messages ("Queue and Stop"); a project chat loses attached files on leaving the project.
 
 # Queue and Stop
 
