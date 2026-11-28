@@ -45,7 +45,6 @@ model = "llama-wsx/lfm3-1.7b"
 # The lean runner (projp): loaded as Pi's -e, it gates Pi's file tools by the policy file wsx
 # writes for each launch (docs/tasks.md "Pi adapter"). Without this line the entry is a plain Pi.
 extension = "/Users/<you>/ws/tui_cli/projp/runner/index.ts"
-# Roles come with the evaluation (design section 3).
 ```
 
 The runner needs Pi on `PATH` and no setup beyond that path: wsx hands it `PROJP_POLICY` and `PROJP_POLICY_SHA256` itself. When it refuses a tool call, the task's log shows `runner denied write <path>: <reason>` as progress.

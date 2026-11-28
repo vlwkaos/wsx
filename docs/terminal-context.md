@@ -32,8 +32,6 @@ Bare keys always reach the terminal application. An explicitly configured `h` or
 
 Terminal mode uses the configured prefix, `Ctrl+A` by default. Other prefixed commands are `{`/`}` for the previous or next group, `i/I` for idle, `a/A` for active, `n/N` for attention, `B` to toggle the desktop sidebar, `W` for Workspace, or `Q` to quit only the TUI. While wsx waits for the next key after the prefix, it can temporarily show the expanded sidebar without leaving Terminal mode. Attention navigation defaults to Blocked sessions before other attention states and can restore Workspace order in Global Settings. Group navigation keeps Workspace order, selecting the first session needing attention and then the first idle agent session; if neither exists, the current terminal stays active. `Ctrl+A Ctrl+A` sends a literal prefix.
 
-`Prefix+n/N` attention navigation and its preference remain separate and unchanged. Workspace `j/k`, `h/l`, Enter, group navigation and file/diff review keep their existing behavior.
-
 ## Workspace search
 
 `/` searches logical entries in the selected group, including folded worktrees, sessions, panes and routines. Search never unfolds a node or changes activity provenance. Hidden matches map to the highest visible ancestor, with a count on that row. The footer reports the total logical match count separately from visible navigation anchors.
@@ -44,7 +42,7 @@ Matching visible text is highlighted on complete terminal cells. Matching ancest
 
 Worktree previews show each session's sorted, deduplicated pane listener ports on its session row. Narrow rows compact the port list with overflow. The preview detail always shows ports independently of the Workspace session-row visibility setting.
 
-`TerminalLayout` still owns title/content rectangles. Top/bottom title placement, compact/expanded sidebars, mobile layout, cursor projection and mouse coordinates retain the existing contract. The title background never paints terminal content. Session and pane previews share this projection. No daemon revision, wire field or lease behavior changes.
+`TerminalLayout` owns the title and content rectangles. The title background never paints terminal content. Session and pane previews share this projection.
 
 ## Claude in a pane
 
@@ -58,14 +56,7 @@ What changes: the conversation scrolls inside Claude (wheel, PgUp/PgDn; a drag i
 
 ```sh
 cargo build --locked -p wsx -p wsx-daemon
-cargo nextest run -p wsx --locked
 python3 -B scripts/test-terminal-context.py --keep
 ```
 
-The tmux journey creates owner-only repository-local HOME/config/state, a real Git-owned second worktree and synthetic generation-authorized agents. It observes the active PTY's actor marker independently of title formatting. It verifies normal/mobile captures, every overflow target, cross-worktree navigation, h/l and j/k aliases, wrap, state changes without reorder, attention jumps, bare input, viewport dimensions, sidebar peek, both title positions, and folded search counts through query clearing and exit. The first TUI stays alive across captures. Only its private tmux server, daemon and actors are stopped. No model calls or installed agents are required.
-
-Default scratch cleanup covers failed preparation and runtime exits; `--keep` retains review captures. Existing fixtures are refused without deletion.
-
-## Human Verify
-
-Pass if current identity is easy to find, the strip reads in switching order, and overflow counts do not resemble dead controls. Fail if highlighting is hard to distinguish, peers look clickable, or the title competes with terminal content. Inspect matching narrow/wide captures; automated geometry checks do not prove visual comfort.
+The tmux journey uses a repository-local HOME and synthetic agents, makes no model calls, and `--keep` retains its review captures. Whether the strip reads well is a human check.

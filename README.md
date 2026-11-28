@@ -4,7 +4,7 @@
 
 Project-first terminal workspace manager for Git worktrees, with a lead agent that runs coding tasks for you.
 
-![wsx Workspace with a running agent and terminal preview](docs/screenshots/01-workspace-overview.png)
+![wsx Workspace with a running agent and terminal preview](docs/screenshots/01-workspace-overview.webp)
 
 ## Features
 
@@ -39,17 +39,17 @@ More work at once: `wsx chat new <name> --goal <file>` opens a **chat** with its
 
 The commands follow the same model: `wsx chat` talks and decides, `wsx task` handles one task, `wsx project` handles the repository (add, push, deploy, check, routine).
 
-Details: [tasks](docs/tasks.md), [orchestration](docs/agent-orchestration.md), [memory](docs/memory.md).
+Details: [tasks](docs/tasks.md), [agent exchanges](docs/agent-orchestration.md), [memory](docs/memory.md).
 
 ## Product tour
 
 | Workflow | Guide |
 |---|---|
-| **Iterate attention**<br>`a/A` visits active sessions. `n/N` visits sessions that need attention, and projects with a need (`!` waiting for you, `✓` to check). | ![Blocked Codex session selected by attention iteration](docs/screenshots/02-attention-iteration.png) |
-| **Group work**<br>Persistent groups filter projects. Inactive projects remain visible as stale. | ![A group filtered to a stale project](docs/screenshots/03-groups-and-stale.png) |
-| **Use split terminals**<br>Terminal mode shows pane state and foreground jobs. Worktree previews show each session's detected ports. | ![Terminal mode with a split server session](docs/screenshots/04-terminal-and-panes.png) |
-| **Schedule routines**<br>Select an agent template, then edit its visible argv, schedule, and prompt. | ![Pi routine editor](docs/screenshots/05-routine-editor.png) |
-| **Configure wsx**<br>Typed settings cover workspace, view, terminal, runtime, and agent integrations. | ![Global settings](docs/screenshots/06-global-settings.png) |
+| **Iterate attention**<br>`a/A` visits active sessions. `n/N` visits sessions that need attention, and projects with a need (`!` waiting for you, `✓` to check). | ![Blocked Codex session selected by attention iteration](docs/screenshots/02-attention-iteration.webp) |
+| **Group work**<br>Persistent groups filter projects. Inactive projects remain visible as stale. | ![A group filtered to a stale project](docs/screenshots/03-groups-and-stale.webp) |
+| **Use split terminals**<br>Terminal mode shows pane state and foreground jobs. Worktree previews show each session's detected ports. | ![Terminal mode with a split server session](docs/screenshots/04-terminal-and-panes.webp) |
+| **Schedule routines**<br>Select an agent template, then edit its visible argv, schedule, and prompt. | ![Pi routine editor](docs/screenshots/05-routine-editor.webp) |
+| **Configure wsx**<br>Typed settings cover workspace, view, terminal, runtime, and agent integrations. | ![Global settings](docs/screenshots/06-global-settings.webp) |
 
 ## Install
 
@@ -85,7 +85,7 @@ In a terminal, the prefix is `Ctrl+A`. Prefix then `h/l` moves between the proje
 ## CLI
 
 ```text
-wsx status | worktree | session | group | routine | memory | plugin | runtime | daemon
+wsx status | worktree | session | group | routine | memory | plugin | daemon
 wsx agent install|context|start|request|wait|...     # docs/agent-orchestration.md
 wsx chat say|read|new|approve|...                     # docs/tasks.md
 wsx task new|list|show|land|stop|...

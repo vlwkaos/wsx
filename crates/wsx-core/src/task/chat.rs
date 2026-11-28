@@ -1015,7 +1015,7 @@ fn message_row(entry: &ChatEntry, from: &Author, text: &str) -> Option<ChatRow> 
 
 /// The row of what another chat and the lead said to each other: the muted line `Talked to
 /// <name>` that opens to the words (`push_row` joins a run with one chat). Empty words (`-`) show
-/// nothing. ref: docs/transcript.md
+/// nothing. ref: docs/tasks.md "Chat host"
 fn talk(
     key: String,
     entry: &ChatEntry,
@@ -1103,7 +1103,7 @@ fn event_rows(rows: &mut Vec<ChatRow>, entry: &ChatEntry, text: &str, short: &[S
 /// owner message or a recap (or none the window knows), asks, carries an approval or is a post.
 /// Any other reply, one to events or to another chat, is a muted line (`Quiet`) with the marks of
 /// the events it answers; its words open under it. A reply that says nothing (`-`) has no row.
-/// ref: docs/transcript.md
+/// ref: docs/tasks.md "Chat host"
 fn reply_row(
     entry: &ChatEntry,
     approvals: Vec<String>,

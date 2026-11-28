@@ -1,11 +1,10 @@
 # The machine's scheduler
 
 One owner decides when a heavy run starts on this Mac: `wsx_core::task::schedule` (plain rules over plain
-facts, unit tested) and `crates/wsx/src/task/slot.rs` (the `flock` files and tickets that hold the runs).
-Heavy runs are: a task's checks (lane `checks`, one at a time), a scenario round (`task`, `web`; lane
-`scenarios`, several at once), and the deploy's smoke test and the release handoff (`wsx task slot <cmd>`,
-which replaced `scripts/check-slot.py`). Owner words, wsx 5441 and 5461: watch the disk, schedule well,
-go to the slow external CI only when there is nothing else.
+facts) and `crates/wsx/src/task/slot.rs` (the `flock` files and tickets that hold the runs). Heavy runs are: a
+task's checks (lane `checks`, one at a time), a scenario round (`task`, `web`; lane `scenarios`, several at once),
+and the deploy's smoke test and the release handoff (`wsx task slot <cmd>`). The scheduler watches the disk and
+goes to the slow external CI only when there is nothing else.
 
 ## Flow
 
@@ -50,38 +49,16 @@ The status and the log say why: `queued for the scenario slot behind <holder>; <
 
 ## Not done
 
-- A turn that runs cannot be throttled: the gate holds only the start of a turn. Load comes from what the
-  agent builds during a turn, so the gate lowers the number of turns that start at once, not their size.
-  The gate has no setting. Fixtures set `WSX_SCENARIO_SLOTS`, which turns the machine rules off, so their turns
-  start first come, first served.
-- The constants are first guesses. At 10 cores and 24 GiB with agents building, load sits near 18, so the
-  lane stays at width 1 until load drops; the check-queue research's rank 7 (N slots) was
-  rejected because timed tests fail under load, so the width follows load, not a fixed N.
+- A turn that runs cannot be throttled: the gate holds only the start of a turn. Fixtures set `WSX_SCENARIO_SLOTS`,
+  which turns the machine rules off, so their turns start first come, first served.
+- The load limits are first guesses: on a busy 10-core Mac the scenarios lane stays at width 1. Whether a wider lane
+  fails more often is not measured.
 
 ## Measured
 
-Source: the host's check-run on head 259a89ed (`check-run-8.log`, `check-run-9.log` of task #522), 10 cores,
-24 GiB, other tasks building at the same time.
+The basis of the constants in `schedule.rs`, on a 10-core, 24 GiB Mac with `kern.tty.ptmx_max` 511:
 
-- `task`: 7 parts as 7 processes at once, 653 s for the slowest (`core`); `web`: `chat` 431 s, `tasks` 675 s.
-  The `wsxd watch` samples in the web log show load 35 to 60 during the round.
-- Free disk of the working copy's volume: 16 GiB at the end (`df`); it was about 11 GiB at the start of the task.
-- Section `32v2` (disk low, scenario-only run goes to CI with `went to CI: ... GB free of the 100000 GB`) passed in part `deploy`.
-- Not measured: two tasks' rounds at once at width 1 against a wider lane. Load stayed over 1.5 per core on
-  this Mac all through the task, so the rule kept the lane at width 1 and a wider lane never ran here.
-  The failure counts at width 1 against width 2 or 3 are open.
-- PTYs: `kern.tty.ptmx_max` is 511. Source: the `PTYS in use: <start> at start, peak <n>` line that
-  `scripts/scenario.py` prints, in the two check-runs of this task on c42ff1c7: 114 at start, peak 336 and 114 at
-  start, peak 388, so a round adds 222 and 274 PTYs. Which is which is not read from the logs (they are not readable
-  from the working copy): the lines came in the order of the checks, `task` then `web`, so `task` 222 and `web` 274
-  [unverified]. With 511 in the pool and the live wsxd holding ~144, 367 are free: one round starts; a second
-  starts when the first has settled (90 s) and 222 or 274 are still free (unit test
-  `a_run_waits_for_the_ptys_its_round_needs`).
-  `runtime-smoke.py` adds 71: `/dev/ttysNNN` count every 0.2 s while it ran (119 at start, peak 190; others'
-  runs included, so an upper bound). The deploy of ef4f396d waited 7200 s with 421 free because every holder
-  counted twice and the smoke test took a round's 274.
-  The checks' 60 is the rise of `cargo nextest run --workspace` (460 to 513 in `/dev/ttysNNN` while other
-  runs were on the Mac, so at most 53, rounded up). While other tasks held 476 to 515 of the 511, every PTY test
-  failed with `failed to openpty`; a run now waits with `waiting for PTYs` instead.
-- Turn gate: not measured. The gate adds a wait only above `START_LOAD` per core, and the first turn after 60 s
-  settles; whether it lowers the load of a day with seven tasks building is open.
+- PTYs a run adds at its peak (the `PTYS in use` line of `scripts/scenario.py`): `task` 222 and `web` 274 (which is
+  which is inferred from the order of the runs), `runtime-smoke.py` 71, `cargo nextest run --workspace` about 53
+  (`CHECK_PTYS` 60). A run that finds none fails with `failed to openpty`; it waits with `waiting for PTYs` instead.
+- A local scenario round is about 11 min at width 1 (load 35 to 60 during it); a CI round 25 min (p50 of 40 runs).
