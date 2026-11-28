@@ -4,6 +4,7 @@
 # the site CSP has no 'unsafe-inline' for styles, and the xterm.js DOM renderer
 # writes <style> elements and style attributes. The patch moves both to CSSOM
 # calls, which the CSP allows. Nothing else in the file changes.
+# License texts: THIRD-PARTY-NOTICES.md (change them there with a version bump).
 set -eu
 
 XTERM_VERSION=5.5.0
@@ -57,6 +58,5 @@ if 'createElement("style")' in source or 'setAttribute("style"' in source:
 fit = (work / "fit/package/lib/addon-fit.js").read_text()
 (out / "addon-fit.js").write_text(fit.replace("\n//# sourceMappingURL=addon-fit.js.map", "\n"))
 (out / "xterm.css").write_text((work / "xterm/package/css/xterm.css").read_text())
-(out / "xterm.LICENSE").write_text((work / "xterm/package/LICENSE").read_text())
 PY
 echo "vendor-xterm: wrote @xterm/xterm $XTERM_VERSION and @xterm/addon-fit $FIT_VERSION to $out"

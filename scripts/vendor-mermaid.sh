@@ -11,6 +11,7 @@
 #   4. The last DOMPurify pass over the finished SVG is left out. It parses every style
 #      attribute, which the CSP reports, and the page shows the SVG only as an image
 #      (no script, no link, no request), never as markup. Labels are still sanitized.
+# License texts: THIRD-PARTY-NOTICES.md (change them there with a version bump).
 set -eu
 
 MERMAID_VERSION=11.17.2
@@ -55,7 +56,6 @@ if f'"./mermaid-{version}.js"' not in page:
     sys.exit(f"vendor-mermaid: web/diagram.js does not import ./mermaid-{version}.js")
 # mtime 0 keeps the file the same for the same input.
 (out / "mermaid.js.gz").write_bytes(gzip.compress(source.encode(), 9, mtime=0))
-(out / "mermaid.LICENSE").write_text((work / "package/LICENSE").read_text())
 print(f"vendor-mermaid: {len(source.encode())} bytes, {(out / 'mermaid.js.gz').stat().st_size} gzip")
 PY
 echo "vendor-mermaid: wrote mermaid $MERMAID_VERSION to $out"

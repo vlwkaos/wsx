@@ -3,6 +3,7 @@
 # npm tarballs. They are plain ES modules: the page has no build step.
 # The only change is the import of "preact" in the hooks module, which becomes the
 # relative file the page serves, because a browser cannot resolve a bare name.
+# License texts: THIRD-PARTY-NOTICES.md (change them there with a version bump).
 set -eu
 
 PREACT_VERSION=10.29.7
@@ -40,7 +41,5 @@ if hooks.count('from"preact"') != 1:
 (out / "preact.js").write_text(module("preact/package/dist/preact.module.js"))
 (out / "preact-hooks.js").write_text(hooks.replace('from"preact"', 'from"./preact.js"'))
 (out / "htm.js").write_text(module("htm/package/dist/htm.module.js"))
-(out / "preact.LICENSE").write_text((work / "preact/package/LICENSE").read_text())
-(out / "htm.LICENSE").write_text((work / "htm/package/LICENSE").read_text())
 PY
 echo "vendor-preact: wrote preact $PREACT_VERSION and htm $HTM_VERSION to $out"

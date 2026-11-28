@@ -52,10 +52,6 @@ pub use cmdbuilder::CommandBuilder;
 
 #[cfg(unix)]
 pub mod unix;
-#[cfg(windows)]
-pub mod win;
-
-pub mod serial;
 
 /// Represents the size of the visible display area in the pty
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -403,5 +399,3 @@ pub fn native_pty_system() -> Box<dyn PtySystem + Send> {
 
 #[cfg(unix)]
 pub type NativePtySystem = unix::UnixPtySystem;
-#[cfg(windows)]
-pub type NativePtySystem = win::conpty::ConPtySystem;

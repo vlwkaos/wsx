@@ -53,7 +53,7 @@ const FILES: &[(&str, &str, &str)] = &[
     ("files.js", JS, include_str!("../web/files.js")),
     ("settings.js", JS, include_str!("../web/settings.js")),
     ("terminal.js", JS, include_str!("../web/terminal.js")),
-    // Pinned by scripts/vendor-preact.sh; licenses in web/vendor/preact.LICENSE and htm.LICENSE.
+    // Pinned by scripts/vendor-preact.sh. Every license text of web/vendor: THIRD-PARTY-NOTICES.md.
     ("preact.js", JS, include_str!("../web/vendor/preact.js")),
     (
         "preact-hooks.js",
@@ -61,7 +61,7 @@ const FILES: &[(&str, &str, &str)] = &[
         include_str!("../web/vendor/preact-hooks.js"),
     ),
     ("htm.js", JS, include_str!("../web/vendor/htm.js")),
-    // Pinned by scripts/vendor-markdown.sh; licenses in web/vendor/markdown-it.LICENSE and highlight.LICENSE.
+    // Pinned by scripts/vendor-markdown.sh.
     (
         "markdown-it.js",
         JS,
@@ -72,7 +72,7 @@ const FILES: &[(&str, &str, &str)] = &[
         JS,
         include_str!("../web/vendor/highlight.js"),
     ),
-    // Pinned and patched by scripts/vendor-xterm.sh; license in web/vendor/xterm.LICENSE.
+    // Pinned and patched by scripts/vendor-xterm.sh.
     ("xterm.js", JS, include_str!("../web/vendor/xterm.js")),
     (
         "xterm-addon-fit.js",
@@ -86,39 +86,29 @@ const FILES: &[(&str, &str, &str)] = &[
     ),
 ];
 
-// ^ docs/web-client-terminal.md "Terminal fonts": pinned by scripts/vendor-fonts.sh, licenses
-// beside them. The names carry the upstream version; they are not part of the offline shell.
-const WOFF2: &str = "font/woff2";
-const FONTS: &[(&str, &str, &[u8])] = &[
+// ^ docs/web-client-terminal.md "Terminal fonts": pinned by scripts/vendor-fonts.sh. The names
+// carry the upstream version; they are not part of the offline shell.
+const FONTS: &[(&str, &[u8])] = &[
     (
         "JetBrainsMono-2.304-Regular.woff2",
-        WOFF2,
         include_bytes!("../web/vendor/fonts/JetBrainsMono-Regular.woff2"),
     ),
     (
         "JetBrainsMono-2.304-Bold.woff2",
-        WOFF2,
         include_bytes!("../web/vendor/fonts/JetBrainsMono-Bold.woff2"),
     ),
     (
         "JetBrainsMono-2.304-Italic.woff2",
-        WOFF2,
         include_bytes!("../web/vendor/fonts/JetBrainsMono-Italic.woff2"),
     ),
     (
         "SymbolsNerdFontMono-3.4.0.woff2",
-        WOFF2,
         include_bytes!("../web/vendor/fonts/SymbolsNerdFontMono-Regular.woff2"),
-    ),
-    (
-        "SymbolsNerdFontMono-3.4.0.ttf",
-        "font/ttf",
-        include_bytes!("../web/vendor/fonts/SymbolsNerdFontMono-Regular.ttf"),
     ),
 ];
 
-// ^ docs/web-client-chat.md "Diagrams": pinned and patched by scripts/vendor-mermaid.sh, license
-// in web/vendor/mermaid.LICENSE. Stored gzip-compressed and served that way. The page
+// ^ docs/web-client-chat.md "Diagrams": pinned and patched by scripts/vendor-mermaid.sh.
+// Stored gzip-compressed and served that way. The page
 // asks for it when a message holds a diagram; it is not part of the offline shell.
 pub const MERMAID: &str = "mermaid-11.17.2.js";
 const MERMAID_GZIP: &[u8] = include_bytes!("../web/vendor/mermaid.js.gz");
@@ -149,8 +139,8 @@ pub fn find(name: &str) -> Option<Asset> {
     text.or_else(|| {
         FONTS
             .iter()
-            .find(|(file, _, _)| *file == name)
-            .map(|(_, content_type, body)| asset(content_type, body, true, false))
+            .find(|(file, _)| *file == name)
+            .map(|(_, body)| asset("font/woff2", body, true, false))
     })
 }
 

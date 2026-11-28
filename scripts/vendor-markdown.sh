@@ -3,6 +3,7 @@
 # from the pinned npm tarballs. The page has no build step.
 # markdown-it: the published browser file, unchanged. It sets globalThis.markdownit.
 # highlight.js: the core and a fixed language list, joined into one ES module.
+# License texts: THIRD-PARTY-NOTICES.md (change them there with a version bump).
 set -eu
 
 MARKDOWN_IT_VERSION=14.3.2
@@ -46,7 +47,6 @@ markdown = (work / "markdown-it/package/dist/markdown-it.min.js").read_text()
 if "globalThis:t||self).markdownit=" not in markdown:
     sys.exit("vendor-markdown: markdown-it no longer sets globalThis.markdownit")
 (out / "markdown-it.js").write_text(markdown)
-(out / "markdown-it.LICENSE").write_text((work / "markdown-it/package/LICENSE").read_text())
 
 es = work / "highlight/package/es"
 core = once((es / "core.min.js").read_text(), "export{te as default};", "const hljs=te;\n", "default export in the highlight.js core")
@@ -63,6 +63,5 @@ for name in languages:
     parts.append(grammar)
 parts.append("export default hljs;\n")
 (out / "highlight.js").write_text("".join(parts))
-(out / "highlight.LICENSE").write_text((work / "highlight/package/LICENSE").read_text())
 PY
 echo "vendor-markdown: wrote markdown-it $MARKDOWN_IT_VERSION and highlight.js $HIGHLIGHT_VERSION ($LANGUAGES) to $out"
