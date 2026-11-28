@@ -1648,7 +1648,7 @@ SWITCH_SETTINGS = {
     # ^ The same keys as the manager's `--settings` in claude.rs `claude_args`.
     'memory': {'claudeMdExcludes': ['**/CLAUDE.md', '**/CLAUDE.local.md', '**/AGENTS.md'], 'autoMemoryEnabled': False}}
 # ^ The tools no wsx agent calls, as claude.rs NEVER_TOOLS: without it the flag grows the Workflow tool by 17 KB.
-NEVER = ['--disallowedTools', 'Workflow,ScheduleWakeup,ReportFindings']
+NEVER = ['--disallowedTools', 'Agent,Workflow,ScheduleWakeup,ReportFindings']
 PROOF_PROMPT = ("Which owner skill is named `simplify`? Use whatever way your instructions give to open it "
                 "and tell me its description line, in one sentence.")
 

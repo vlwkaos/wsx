@@ -853,7 +853,7 @@ def manager_up(created):
     # ^ It uses the owner's skills (docs/tasks.md "Chat host"); no allow list: nothing prompts. Only
     # the tools no wsx agent calls leave its request, and Bash output is capped.
     assert '--allowedTools' not in launch['argv'], launch['argv']
-    assert launch['argv'][launch['argv'].index('--disallowedTools') + 1] == 'Workflow,ScheduleWakeup,ReportFindings', launch['argv']
+    assert launch['argv'][launch['argv'].index('--disallowedTools') + 1] == 'Agent,Workflow,ScheduleWakeup,ReportFindings', launch['argv']
     assert launch['bash_max_output'] == '8000', launch
     # ^ A claude manager takes no plugin and no Skill tool: it reads SKILL.md by path;
     # the link in its folder stays the path.
@@ -1552,7 +1552,7 @@ def part_core(created=None):
     assert launch['wsx_env'] == ['WSX_AGENT_TREE', 'WSX_TASK_BROKER'] and launch['schema']
     assert launch['model'] == 'fake-model' and not launch['resume'] and launch['mode'] == 'bypassPermissions'
     assert '--allowedTools' not in launch['argv'], launch['argv']
-    assert launch['argv'][launch['argv'].index('--disallowedTools') + 1] == 'Workflow,ScheduleWakeup,ReportFindings', launch['argv']
+    assert launch['argv'][launch['argv'].index('--disallowedTools') + 1] == 'Agent,Workflow,ScheduleWakeup,ReportFindings', launch['argv']
     assert launch['bash_max_output'] == '8000', launch
     assert "put in the result's memo a short, lean memo of durable" in launch['instructions'], launch['instructions']
     assert 'memo' in launch['schema_required'], launch['schema_required']
