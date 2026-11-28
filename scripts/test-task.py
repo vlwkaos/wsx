@@ -5849,9 +5849,9 @@ def part_host(created=None):
         probe_up(created)
         # ^ `tasks.env` reaches the worker's launch: the wrapper runs the real claude, signed in
         # through the real home, for this task alone.
-        # ^ The real claude signs in through the real home, not demo's fixture profile root.
-        (bin_dir / 'claude').write_text('#!/bin/sh\nif [ -n "$REAL_CLAUDE" ]; then HOME=%s exec env -u CLAUDE_CONFIG_DIR %s "$@"; fi\n%s'
-                                        % (json.dumps(str(Path.home())), json.dumps(os.path.realpath(real)),
+        # ^ The real claude signs in through the real home and USER (its keychain account).
+        (bin_dir / 'claude').write_text('#!/bin/sh\nif [ -n "$REAL_CLAUDE" ]; then HOME=%s USER=%s exec env -u CLAUDE_CONFIG_DIR %s "$@"; fi\n%s'
+                                        % (json.dumps(str(Path.home())), json.dumps(pwd.getpwuid(os.getuid()).pw_name), json.dumps(os.path.realpath(real)),
                                            fake.read_text().split('\n', 1)[1]))
         configure(LAND_CONFIG + '  env: { REAL_CLAUDE: "1" }\n', 'real claude')
         (base / 'project-t998').mkdir()
