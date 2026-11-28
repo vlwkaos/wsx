@@ -2856,8 +2856,7 @@ capabilities = ["terminal_view"]
         status, headers, font = owner.request('GET', '/assets/JetBrainsMono-2.304-Regular.woff2', raw=True)
         assert status == 200 and font[:4] == b'wOF2' and headers['content-type'] == 'font/woff2' and 'immutable' in headers['cache-control']
         status, headers, font = owner.request('GET', '/assets/SymbolsNerdFontMono-3.4.0.woff2', raw=True)
-        assert status == 200 and font[:4] == b'wOF2' and len(font) < 1500000
-        assert owner.request('GET', '/assets/SymbolsNerdFontMono-3.4.0.ttf', raw=True)[2][:4] == b'\x00\x01\x00\x00'
+        assert status == 200 and font[:4] == b'wOF2' and len(font) < 1500000 and len(font) % 4 == 0  # CoreText refuses an unpadded one
         assert b'woff2' not in owner.request('GET', '/sw.js')[1] and b'terminal-fonts.css' in owner.request('GET', '/sw.js')[1]
         ok('watch-only terminal: host size, no resize, no input, no clipboard; projects = "all" reaches every project; terminal fonts served')
 

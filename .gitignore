@@ -195,3 +195,6 @@ wsx-0.15.6-darwin-universal.tar.gz.sha256
 /.skiller/
 # skiller:end
 __pycache__/
+# Zig output of the libghostty-vt build (crates/wsx-terminal/build.rs).
+vendor/libghostty-vt/.zig-cache/
+vendor/libghostty-vt/zig-out/

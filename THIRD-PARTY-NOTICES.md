@@ -7,6 +7,7 @@ Release archives include their license files beside the executables.
 
 - Source: Ghostty terminal core, commit `c5a21edfcbc2d5b46540ad91b7980aca31f5f1f3`
 - Version metadata: `vendor/libghostty-vt/VERSION`
+- Vendored files: only what the build reads (`scripts/vendor-ghostty.sh`); none is changed
 - License: MIT
 - Release license file: `LICENSE-libghostty-vt`
 
@@ -19,7 +20,8 @@ wsx builds the pinned C API behind the private `wsx-terminal` Rust boundary.
 - License: MIT
 - Release license file: `LICENSE-portable-pty.md`
 
-The vendored package contains the audited PTY backend used by wsxd.
+The vendored package contains the audited PTY backend used by wsxd. wsx added
+`unix::master_from_raw_fd` and removed the Windows and serial backends and the examples.
 
 ## YAML project configuration
 
@@ -33,8 +35,8 @@ These crates parse and write the bounded `wsx.config.yml` project format.
 ## Web client browser files
 
 The `wsx` executable embeds these files and `wsx web serve` sends them to the browser.
-They are pinned by `scripts/vendor-*.sh`. Their license texts are in
-`crates/wsx-web/web/vendor/` and are reproduced at the end of this file.
+They are pinned by `scripts/vendor-*.sh`. Their license texts are at the end of
+this file, their only copy in the repository.
 
 - Preact: `preact` 10.29.7 (with `preact/hooks`), https://github.com/preactjs/preact, MIT
 - htm: `htm` 3.1.1, https://github.com/developit/htm, Apache-2.0

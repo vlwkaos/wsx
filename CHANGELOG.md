@@ -69,6 +69,14 @@ Releases before 0.43.0 are on [GitHub Releases](https://github.com/vlwkaos/wsx/r
 - Web chat: the reader's place holds when rows leave the top of a long chat or when a row changes before the scroll event.
 - Tasks: stopping an agent also stops its descendant processes.
 - Tasks: `wsx task -p <project> host ...` from an agent is refused like `wsx task host ...`.
+- Web terminal: the symbols font's woff2 has its 4-byte padding; without it CoreText, Apple's font reader, refused the file. The 2.4 MB ttf fallback is gone. The repository's vendored Ghostty and `portable-pty` trees keep only what the build reads.
+- Tasks: a task host that restarted while its task waited for disk space or the load kept the wait with nothing to end it, so the task never moved again. It is now an orphan: the chat that owns it hears it, then it waits on you.
+- Tasks: `wsx task hand` during a step that started while an earlier result's checks still ran: those checks could end the owner's hand by making the task ready or failed. A hand now ends every source of work as a stop does, and `--back` runs the checks again.
+- Landing: two tasks that land at once no longer leave one stopped with "Not possible to fast-forward". A task whose fast-forward fails because another task landed first rebases onto the new tip and checks again, as docs/tasks.md "Landing" step 3 says.
+- Context rotation: a worker conversation past `rotateTokens` rotates only between turns, and the notes a fresh conversation gets are from that rotation or none. A handoff request sent into a running turn raced the turn's end: the turn's own result could be taken as the notes, and with no new notes the fresh conversation got an earlier rotation's notes as current, which were also stored in memory again.
+- Web chat: a reader at the end of a chat longer than 60 rows stays at the end when a reply comes. The oldest shown rows that left the top moved the log up by their height when the rows that came in had the same height.
+- Web chat: a reader who scrolls up while a row changes, before the scroll event comes, keeps the place; the hold at the end no longer pulls them back (one test of who moved the log, `readerMoved` in lib.js).
+- Tasks: an agent's `wsx task -p <project> host ...` (a flag before the hidden host command) is refused like `wsx task host ...`.
 
 ## [0.43.0] - 2026-11-16
 

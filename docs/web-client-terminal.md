@@ -20,7 +20,7 @@ The terminal panel is xterm.js on the pane's raw byte stream. One WebSocket (`ap
 - **Frame.** The session's top row gains the size toggle as an icon button. The terminal uses the theme's dark tokens in either scheme ([web-themes.md](web-themes.md)).
 - **Font and color.** 11 px on touch devices, 14 px otherwise, in the theme's `font-terminal`. The screen takes `color-bg`, `color-text`, `color-accent` (cursor) and the 16 `color-ansi-*` tokens from the dark tokens.
 
-xterm.js 5.5.0 and its fit addon 0.10.0 are vendored in `crates/wsx-web/web/vendor/` and loaded only when a terminal opens. `scripts/vendor-xterm.sh` rebuilds them from the npm tarballs, checks their SHA-512, and applies one patch: the DOM renderer's `<style>` elements and `style` attributes become CSSOM calls, because the CSP has no `'unsafe-inline'`. License: `web/vendor/xterm.LICENSE` (MIT).
+xterm.js 5.5.0 and its fit addon 0.10.0 are vendored in `crates/wsx-web/web/vendor/` and loaded only when a terminal opens. `scripts/vendor-xterm.sh` rebuilds them from the npm tarballs, checks their SHA-512, and applies one patch: the DOM renderer's `<style>` elements and `style` attributes become CSSOM calls, because the CSP has no `'unsafe-inline'`. License: MIT (`THIRD-PARTY-NOTICES.md`).
 
 # Terminal fonts
 
@@ -28,10 +28,10 @@ The terminal ships its own fonts, so Powerline separators, Nerd Font icons and l
 
 | Font | Version | Files | Bytes | License |
 |---|---|---|---|---|
-| JetBrains Mono | 2.304 | Regular, Bold, Italic woff2 | 92,164 + 94,588 + 95,864 | SIL OFL 1.1 (`web/vendor/fonts/JetBrainsMono.OFL.txt`) |
-| Symbols Nerd Font Mono | 3.4.0 | woff2, and the upstream ttf as a fallback | 1,340,674 (ttf 2,507,556) | MIT for the patcher, per-icon-set licenses (`NerdFonts.LICENSE`) |
+| JetBrains Mono | 2.304 | Regular, Bold, Italic woff2 | 92,164 + 94,588 + 95,864 | SIL OFL 1.1 |
+| Symbols Nerd Font Mono | 3.4.0 | woff2 | 1,282,872 | MIT for the patcher, per-icon-set licenses |
 
-- `scripts/vendor-fonts.sh` downloads the pinned releases, checks their SHA-256 and writes `web/vendor/fonts/`. Nerd Fonts publishes no woff2, so the script wraps the upstream ttf in a WOFF2 container with Node's built-in Brotli (tables unchanged). A browser that refuses that file takes the ttf. The symbols font is not subset.
+- `scripts/vendor-fonts.sh` downloads the pinned releases, checks their SHA-256 and writes `web/vendor/fonts/`. Nerd Fonts publishes no woff2, so the script wraps the upstream ttf in a WOFF2 container with Node's built-in Brotli and drops only the glyph names (`post` 3.0). The file is padded to 4 bytes: CoreText (Apple's font reader) refuses an unpadded one. The symbols font is not subset, since a terminal draws any program's icons. License texts: `THIRD-PARTY-NOTICES.md`.
 - The files are served as `assets/<name>-<version>.<ext>` with `Cache-Control: immutable`. `terminal-fonts.css` declares them and is loaded only when a terminal opens; the service worker does not precache them. A browser downloads about 1.6 MB once, when the first terminal opens.
 - Stack (`font-terminal`): JetBrains Mono, Symbols Nerd Font Mono (limited by `unicode-range` to the private-use areas and five symbols), then the system mono fonts, which keep supplying Korean and other wide characters.
 - The page loads the faces before it opens xterm.js, so the cell grid is measured with the real font. When a face arrives later, the page measures again.
