@@ -70,7 +70,14 @@ pub fn prune(copy: &Path, since: SystemTime) -> u64 {
 
 /// Free disk (MiB) under which the build folders of idle copies go: the cleaner starts below
 /// this and stops once it is free again. `tasks.minFreeGb` (the refusal) is lower.
-pub const RECLAIM_BELOW_MB: u64 = 15 * 1024;
+/// `WSX_TEST_RECLAIM_BELOW_MB` is the task scenario's: its warm-copy sections failed on a Mac
+/// with 10 GB free, where the real cleaner took the copies they keep (2026-11-28).
+pub fn reclaim_below_mb() -> u64 {
+    std::env::var("WSX_TEST_RECLAIM_BELOW_MB")
+        .ok()
+        .and_then(|mb| mb.parse().ok())
+        .unwrap_or(15 * 1024)
+}
 /// A copy whose build folder nothing touched this long counts as idle.
 const IDLE_FOR: Duration = Duration::from_secs(30 * 60);
 

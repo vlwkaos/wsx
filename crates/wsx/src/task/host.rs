@@ -2912,7 +2912,7 @@ impl Host {
         let free = || store::free_mb(&self.record.working_copy);
         if free().is_some_and(|free_mb| free_mb < min_gb * 1024) {
             // ^ Before a task waits, the idle copies of the project give their build folders back.
-            let goal = (min_gb * 1024).max(build::RECLAIM_BELOW_MB);
+            let goal = (min_gb * 1024).max(build::reclaim_below_mb());
             build::reclaim(
                 &self.record.project_id,
                 Some(&self.record.working_copy),
