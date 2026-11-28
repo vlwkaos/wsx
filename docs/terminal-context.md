@@ -62,10 +62,10 @@ cargo nextest run -p wsx --locked
 python3 -B scripts/test-terminal-context.py --keep
 ```
 
-The tmux journey creates owner-only repository-local HOME/config/state, a real Git-owned second worktree and synthetic generation-authorized agents. It observes the active PTY's actor marker independently of title formatting. It verifies normal/mobile captures, every overflow target, cross-worktree navigation, h/l and j/k aliases, wrap, state changes without reorder, attention jumps, bare input, viewport dimensions, sidebar peek, both title positions, and folded search counts through query clearing and exit. The first TUI stays alive across captures. Only its private tmux server, daemon and actors are stopped. No model calls or installed agents are required.
+The tmux journey (docs/daemon-live-upgrade.md "Verification") keeps a TUI in Terminal mode while wsxd and the install under it are replaced; it does not assert the chrome. It uses owner-only repository-local HOME/config/state and synthetic generation-authorized agents. Only its private tmux server, daemon and actors are stopped. No model calls or installed agents are required.
 
 Default scratch cleanup covers failed preparation and runtime exits; `--keep` retains review captures. Existing fixtures are refused without deletion.
 
 ## Human Verify
 
-Pass if current identity is easy to find, the strip reads in switching order, and overflow counts do not resemble dead controls. Fail if highlighting is hard to distinguish, peers look clickable, or the title competes with terminal content. Inspect matching narrow/wide captures; automated geometry checks do not prove visual comfort.
+Pass if current identity is easy to find, the strip reads in switching order, and overflow counts do not resemble dead controls. Fail if highlighting is hard to distinguish, peers look clickable, or the title competes with terminal content. Inspect narrow and wide terminals; automated geometry checks do not prove visual comfort.

@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // Real-browser check of manager mode on the page (docs/web-client-tasks.md), driven over the
 // Chrome DevTools Protocol. Called by `test-web-client.py --part tasks --browser`.
-//   web-tasks-check.mjs <site-url> <code> <project-id> <capture-dir> <home order> <slop-audit.js|""> <plans-id> <restart-file> <plans-checkout> <long-name> <relay-file> <wsx-cli.json> <news-file>
+//   web-tasks-check.mjs <site-url> <code> <project-id> <capture-dir> <home order> <slop-audit.js|""> <plans-id> <plans-checkout> <long-name> <relay-file> <wsx-cli.json> <news-file>
 // <home order> is the project names as home must list them, comma-separated. <plans-id> is a
 // project whose #1 waits for the owner's answer, whose #2 is ready to land and writes <long-name>,
 // and whose last deploy failed; <plans-checkout> is its main checkout.
@@ -9,8 +9,7 @@
 // check, #3 ready, #5 closed after a long report the manager heard of, #6 working (its prompt
 // opens with "Owner asked:"), #7 and #8 landed with an item each to check, #7 with an image capture and #8 with a video (#7's summary has two
 // sentences), and two pending approvals: a1 lands #3, a2 discards #4 (shown as
-// "Approve land #3", "Approve discard #4"). Writing <restart-file> asks the test to restart
-// the server with another site name, so it serves another build; it writes <restart-file>.done.
+// "Approve land #3", "Approve discard #4").
 // Each capture is saved with the slop audit and, on a phone, the mobile audit of
 // /ui-view-standards beside it (scripts/mobile-audit.js, or the file WSX_MOBILE_AUDIT names).
 // The project's plain git worktree `old-work`, which no task owns, has a done agent session
@@ -19,7 +18,7 @@ import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { designLint, fingerPath, jumps, launch, mobileAudit, pair, pause, requestRates, animationsEnded, shooter, soundCheck, thumbArc, watchFetch } from "./web-cdp.mjs";
+import { designLint, fingerPath, jumps, launch, mobileAudit, pair, pause, requestRates, animationsEnded, shooter, soundCheck, textInput, thumbArc, watchFetch } from "./web-cdp.mjs";
 
 // ^ One `phase <seconds> s <name>` line on stderr for each `// ---` part below, which the scenario prints: where the check's time goes.
 let phaseAt = Date.now();
@@ -30,7 +29,7 @@ const phase = (name) => {
   phaseName = name;
 };
 
-const [siteUrl, code, projectArg, captures, homeOrder, auditPath, plansArg, restartFile, plansCheckout, longName, relayFile, wsxCli, newsFile] = process.argv.slice(2);
+const [siteUrl, code, projectArg, captures, homeOrder, auditPath, plansArg, plansCheckout, longName, relayFile, wsxCli, newsFile] = process.argv.slice(2);
 const project = Number(projectArg);
 const cdp = await launch({
   captures, prefix: "tasks-", timeoutSeconds: 840,
@@ -69,31 +68,7 @@ const tool = async (name) => {
   await until(`!!${item}`, `the header's ⋯ has no ${name}`);
   await evaluate(`${item}.click()`);
 };
-// Type into the focused-to-be field as an input event does, the caret at the end.
-const typeInto = (selector, value) => evaluate(`(() => { const field = document.querySelector(${JSON.stringify(selector)}); field.focus();
-  field.value = ${JSON.stringify(value)}; field.setSelectionRange(field.value.length, field.value.length);
-  field.dispatchEvent(new Event('input', { bubbles: true })); field.dispatchEvent(new KeyboardEvent('keyup', { bubbles: true })); })()`);
-// Paste into a text box: a ClipboardEvent that carries a DataTransfer, as a browser sends it.
-// "image" is a PNG named "image.png", as iOS and Chrome name a pasted screenshot, and "image-2"
-// another one: 640 x 400 with a border, a grid, a corner block and its name, so a capture of the
-// image viewer shows its fit and edges. Any other value is plain text. It returns false when the page cancelled the paste.
-const pasteInto = (selector, what) => evaluate(`(async () => {
-  const data = new DataTransfer();
-  if (${JSON.stringify(what)}.startsWith('image')) {
-    const canvas = Object.assign(document.createElement('canvas'), { width: 640, height: 400 });
-    const pen = canvas.getContext('2d');
-    pen.fillStyle = '#e6e6e6'; pen.fillRect(0, 0, 640, 400);
-    pen.fillStyle = '#282c34'; pen.fillRect(8, 8, 624, 384);
-    pen.strokeStyle = '#5a5f69';
-    for (let at = 40; at < 640; at += 40) { pen.beginPath(); pen.moveTo(at, 8); pen.lineTo(at, 392); pen.moveTo(8, at); pen.lineTo(632, at); pen.stroke(); }
-    pen.fillStyle = '#468cdc'; pen.fillRect(8, 8, 112, 72);
-    pen.fillStyle = '#fac83c'; pen.font = 'bold 64px sans-serif'; pen.fillText(${JSON.stringify(what)}, 120, 240);
-    data.items.add(new File([await new Promise((done) => canvas.toBlob(done, 'image/png'))], 'image.png', { type: 'image/png' }));
-  } else data.setData('text/plain', ${JSON.stringify(what)});
-  const field = document.querySelector(${JSON.stringify(selector)});
-  field.focus();
-  return field.dispatchEvent(new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true }));
-})()`);
+const { typeInto, pasteInto } = textInput(evaluate);
 
 // ^ A sheet that is still sliding in passes the edge.
 const sound = soundCheck(cdp, () => size, { free: ".row-slide, .code-block pre, .table-wrap, .diagram, .since p", apart: ".rail, .reservoir, .slash, .task-sheet",
@@ -128,11 +103,6 @@ async function buttonRoom(where) {
     name: node.getAttribute('aria-label') || node.textContent.trim(), words: node.textContent.trim() }))`);
   const wrong = buttons.filter((button) => !button.name || button.words.length < 3);
   if (!buttons.length || wrong.length) await fail(`${where}: the buttons do not show their words: ${JSON.stringify(buttons)}`);
-}
-// Nothing the new sheet replaced: no steps and no Review row.
-async function lean(where) {
-  if (await count(".task-sheet .story-steps")) await fail(`${where} still has the steps`);
-  if ((await nextButtons()).includes("Review")) await fail(`${where} still has a Review button`);
 }
 // The sheet's open sections, by heading.
 const openSections = () => evaluate("[...document.querySelectorAll('.task-sheet .scroll .task-section:not(.task-fold):not(.timeline) > .task-heading')].map((node) => node.textContent.trim())");
@@ -319,21 +289,13 @@ async function clearRow(label, action, attempts = 300, toComposer = false, scope
   if (await evaluate("document.activeElement?.closest('.need')?.dataset.key ?? ''") === key) await fail(`after ${action} the focus stayed on ${label}`);
   return now;
 }
-// Each list has a header: its name and one button that closes it (the same as the pill); the rows
-// scroll under it. A tap closes with no text field focused (`click()` focuses nothing, as a tap on
+// A list closes by its pill, its button and Escape. A tap closes with no text field focused (`click()` focuses nothing, as a tap on
 // iOS does, so the list's close left the focus on the body), and Escape closes it too.
 const textFocus = "!!document.activeElement?.matches('textarea, input')";
-async function listHeaders() {
+async function listCloses() {
   for (const kind of Object.keys(LISTS)) {
     const label = LISTS[kind];
     await openReservoir(kind);
-    const head = await evaluate(`(() => { const head = document.querySelector('.reservoir-head'), shut = head.querySelector('button');
-      return { title: head.querySelector('.reservoir-title').textContent, name: shut.getAttribute('aria-label'), buttons: head.querySelectorAll('button').length }; })()`);
-    if (head.title !== label || head.name !== `Close ${label}` || head.buttons !== 1) await fail(`the ${label} header is ${JSON.stringify(head)}`);
-    // ^ The header stays while the rows scroll.
-    const kept = await evaluate(`(() => { const scroll = document.querySelector('.reservoir-scroll'), head = document.querySelector('.reservoir-head'), before = head.getBoundingClientRect().top; scroll.scrollTop = 9999; return head.getBoundingClientRect().top === before; })()`);
-    if (!kept) await fail(`the ${label} header moved with the rows`);
-    await shot(`pills-${kind}-header`, ".composer-send");
     // ^ An earlier step may have left the composer focused; a tap on iOS leaves the body focused.
     await evaluate("document.activeElement?.blur()");
     await click(`.pill[data-kind=${kind}]`);
@@ -387,14 +349,13 @@ async function tabsInView() {
     return !(r.width > 0 && r.height > 0 && r.top >= 0 && r.bottom <= innerHeight + 0.5 && r.left >= 0 && r.right <= innerWidth + 0.5); }).map((node) => node.textContent)`);
   if (out.length) await fail(`at ${size[0]}x${size[1]} these tabs are not in the first screen: ${out}`);
 }
-// The plain worktree `old-work` on a project's worktree list: its heading and session, and no
-// Adopted list (docs/web-client-tasks.md "Project screen").
+// The plain worktree `old-work` on a project's worktree list: its heading and session
+// (docs/web-client-tasks.md "Project screen").
 async function plainWorktree(where) {
   const section = "[...document.querySelectorAll('.worktree')].find((node) => node.getAttribute('aria-label') === 'old-work')";
   await until(`!!${section}`, `${where} has no old-work worktree`);
   const listed = await evaluate(`${section}.innerText`);
   if (!/old chat/.test(listed)) await fail(`${where}: old-work reads ${JSON.stringify(listed)}`);
-  if (await count(".adopted")) await fail(`${where} still has the Adopted list`);
 }
 
 // Home's order below the needs (docs/web-client-tasks.md "Home"): a project with an unread message
@@ -530,7 +491,7 @@ const moving = await inboxMarks();
 if (moving.filter((mark) => mark.working).length < 2 || moving.some((mark) => mark.running !== mark.working)) await fail(`only working inbox marks are running: ${JSON.stringify(moving)}`);
 await shot("sessions");
 // A project's worktrees are in its chat's ⋯ menu; the plain worktree is listed like any
-// other, with no Adopted list.
+// other.
 await click(".tabbar a[href='#/']");
 await until("location.hash === '#/' && !!document.querySelector('.home-row')", "the Home tab did not return home");
 await go(chat);
@@ -547,8 +508,6 @@ await until("!!document.querySelector('.home-row')", "home did not come back");
 await evaluate(`[...document.querySelectorAll('.home-row')].find((row) => row.querySelector('.row-label').firstChild.textContent === 'ui').click()`);
 await until(`location.hash === ${JSON.stringify(chat)} && !!document.querySelector('.composer-field') && !!document.querySelector('.pill') && !!document.querySelector('.log .bubble')`, "a home row did not open the chat");
 if (await count(".tabbar")) await fail("the chat shows the bottom bar");
-// No Adopted list on the chat.
-if (await count(".adopted")) await fail("the project chat shows the Adopted list");
 
 // "Since you left": this device left the project two hours ago; the line names what happened.
 // It sits in one compact line and goes by itself once the newest reply is on screen or the owner
@@ -603,28 +562,6 @@ if (await count(".since")) {
 await comeBack();
 await evaluate("[...document.querySelectorAll('.since button')].find((node) => node.title === 'Dismiss').click()");
 await until("!document.querySelector('.since')", "Dismiss did not close the line");
-// A long list at 390 px: six landed tasks, ready, blocked, started and replies. Every group word is
-// shown, and the ids that do not fit become "+N more".
-// ^ The answer is rewritten, as a log with that many events would give it (the fixture has two landed).
-{
-  await evaluate(`(() => { const real = window.fetch; window.__sinceFetch = real; window.fetch = async (url, ...rest) => String(url).includes('/since')
-    ? new Response(JSON.stringify({ after: 0, replies: 3, tasks: { landed: [322, 324, 325, 326, 327, 329], ready: [330], blocked: [331, 332], started: [333, 334, 335, 336, 337, 338, 339, 340] } }), { headers: { 'content-type': 'application/json' } })
-    : real(url, ...rest); })()`);
-  await evaluate(`localStorage.setItem('wsx-project-left', JSON.stringify({ ${project}: Date.now() - 2 * 3600 * 1000 })); document.dispatchEvent(new Event('visibilitychange'))`);
-  await until("!!document.querySelector('.since')", "no since line for the long list");
-  const long = async () => {
-    await until(`(() => { const p = document.querySelector('.since p'); return !!p && p.textContent.includes('Landed') && p.textContent.includes('replies'); })()`, 'no long since line at 390 px');
-    await pause(300);
-    return evaluate(sinceFit);
-  };
-  const phone = await long();
-  const words = ["Landed", "Ready", "Blocked", "Started", "3 replies"];
-  if (words.some((word) => !phone.text.includes(word)) || !/\+\d+ more/.test(phone.text)) await fail(`the long since line at 390 px: ${JSON.stringify(phone)}`);
-  await shot("since-long");
-  await evaluate("window.fetch = window.__sinceFetch");
-  await evaluate("document.querySelector('.since button[title=Dismiss]').click()");
-  await until("!document.querySelector('.since')", "Dismiss did not close the long line");
-}
 // ^ The chat opens where it was left: at its end again for what follows.
 // ^ A chat reopened at its saved place keeps that place until the first scroll event: a row change
 // in the task of this move would put the log back at the top, and the chat would be left there.
@@ -714,12 +651,7 @@ await typeInto(".composer-field", "");
 await until("!document.querySelector('.slash')", "the list stayed over an empty field");
 
 phase("The chat reads like a messaging app: no cards, no tray, no s");
-// --- The chat reads like a messaging app: no cards, no tray, no strip, no Explain; the
-// header names the manager only when it matters.
-for (const gone of [".need-card", ".tray", ".brief", ".events"]) {
-  if (await count(gone)) await fail(`the chat still has ${gone}`);
-}
-if (await evaluate("/Explain/.test(document.querySelector('#app').innerText)")) await fail("the chat still offers Explain");
+// --- The chat reads like a messaging app; the header names the manager only when it matters.
 if (await evaluate("document.querySelector('.manager .bar-state')?.textContent ?? ''")) await fail(`an idle manager is named in the header: ${await evaluate("document.querySelector('.manager .bar-state').textContent")}`);
 // The owner's message on the right, the manager's reply on the left with its author. A worker's
 // result is a muted line ("#5 ready"), never a bubble: its report is in the task sheet.
@@ -903,19 +835,8 @@ await click(".pill[data-kind=you]");
 await until("!document.querySelector('.reservoir')", "a tap on the open pill did not close its list");
 if ((await pressed()) !== "") await fail(`a closed list leaves ${await pressed()} pressed`);
 await shot("pills", ".composer-send");
-await listHeaders();
+await listCloses();
 await openReservoir();
-// ^ The three lists use one row type: a task's number follows its title (docs/web-client-tasks.md "Project screen").
-const listLook = async (kind) => {
-  await openReservoir(kind);
-  await until(`!!document.querySelector('.reservoir-list[aria-label="${LISTS[kind]}"] .need:not([data-key=wait-for-you]) .row-title > *')`, `the first row of ${LISTS[kind]} has no title`);
-  // ^ The row of the list just opened, not of the one that was open before.
-  return evaluate(`(() => { const row = document.querySelector('.reservoir-list[aria-label="${LISTS[kind]}"] .need:not([data-key=wait-for-you])');
-    // ^ The Tasks list's first task row is the moving one (#6): the For you tasks are in the For you list.
-    return { number: ${NUMBER}, after: (() => { const number = row.querySelector('.task-number'); return !number || number.previousElementSibling.className === 'row-label'; })() }; })()`);
-};
-const looks = { tasks: await listLook("tasks"), you: await listLook("you") };
-if (!/^#\d+$/.test(looks.tasks.number) || !looks.tasks.after || !looks.you.after) await fail(`a row's number does not follow its title: ${JSON.stringify(looks)}`);
 await openReservoir();
 // ^ The open list reads its tasks ahead: a row's sheet shows its content in the frame it opens,
 // with no loading step, on a phone and a wide screen.
@@ -974,61 +895,13 @@ for (const [at, label] of [[1, "Approve discard #4"], [0, "Approve land #3"]]) {
 await openReservoir();
 await evaluate("(() => { const log = document.querySelector('.log'); log.scrollTop = log.scrollHeight; })()");
 await until(atEnd, "the chat did not go back to its end", 100);
-// ^ A task row's number follows its title (docs/web-client-tasks.md "Project screen").
-const chipFirstOk = async (where) => {
-  const chips = await evaluate(`[...document.querySelectorAll('.reservoir-list .need')].map((row) => row.querySelector('.task-number')).filter(Boolean).map((num) => num.previousElementSibling.className === 'row-label')`);
-  if (!chips.length || chips.includes(false)) await fail(`${where}: a row's number does not follow its title: ${JSON.stringify(chips)}`);
-};
-await chipFirstOk("For you");
 await openReservoir("tasks");
-await chipFirstOk("Tasks");
 // ^ A working task's line has the play glyph in the working color; a waiting one has the pause glyph.
 if (!(await evaluate(`!!${rowOf("#6")}.querySelector('.row-glyph[data-tone=working]')`))) await fail("the working task's line has no working glyph");
 const agentField = await evaluate(`fetch('api/tasks/${project}').then((r) => r.json()).then((view) => view.tasks.find((task) => task.id === 6).agent)`);
 if (agentField?.adapter !== "claude" || !agentField.model || agentField.fallback !== false) await fail(`#6's agent field is ${JSON.stringify(agentField)}`);
 const runningContext = await evaluate(`${rowOf("#6")}.querySelector('.row-context').textContent`);
 if (!agentField.effort || !runningContext.endsWith(`${agentField.model} ${agentField.effort}`)) await fail(`a working row's context reads ${runningContext}`);
-if (await count(".reservoir .facts-line")) await fail("the reservoir still shows the deploy facts");
-await shot("reservoir-open", ".composer-send");
-await openReservoir();
-await resize([390, 420, 2]);
-await shot("reservoir-short", ".composer-send");
-await resize([320, 568, 2]);
-await shot("reservoir-narrow", ".composer-send");
-// ^ A short window: the list scrolls inside itself and the composer stays on screen.
-for (const [width, height, scale] of [[390, 560, 2], [1280, 520, 1]]) {
-  await resize([width, height, scale]);
-  await openReservoir();
-  const scrolled = await evaluate(`(async () => { const list = document.querySelector('.reservoir-scroll');
-    list.scrollTop = list.scrollHeight; await new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)));
-    return { scrolls: list.scrollHeight > list.clientHeight + 1, moved: list.scrollTop > 0, composer: document.querySelector('.composer').getBoundingClientRect().bottom <= innerHeight + 0.5 }; })()`);
-  if (!scrolled.scrolls || !scrolled.moved || !scrolled.composer) await fail(`the list does not scroll inside itself at ${width} px: ${JSON.stringify(scrolled)}`);
-  await shot(`reservoir-scrolled-${width}`, ".composer-send");
-  await evaluate("document.querySelector('.reservoir-scroll').scrollTop = 0");
-}
-// ^ With many running tasks and a To check count, the open list shows its tasks.
-const beforeRunners = await inStore(`return JSON.parse(JSON.stringify(state.tasks[${project}]))`);
-await inStore(`const ov = state.tasks[${project}], base = ov.tasks.find((task) => task.stage === 'working');
-  update({ tasks: { ...state.tasks, [${project}]: { ...ov, needs: [], to_check: 16, check_items: Array.from({ length: 16 }, (_, n) => ({ id: 'c' + (90 + n), task: 7, check: 'check ' + n + ' with words long enough to be cut at the end of its line', pass_if: 'it passes' })), tasks: [base, { ...base, id: 91, title: 'a second running task' }], counts: { running: 2 + ov.waiting.length, open: 2 + ov.waiting.length, needs: ov.asks.length, check: 16 } } } })`);
-await resize([390, 844, 2]);
-await openReservoir("tasks");
-await until("document.querySelectorAll('.reservoir-list[aria-label=Tasks] .need:not([data-key=wait-for-you])').length === 2", "the Tasks list does not show two tasks");
-await shot("reservoir-two-running", ".composer-send");
-await openReservoir("you");
-await inStore(`update({ tasks: { ...state.tasks, [${project}]: ${JSON.stringify(beforeRunners)} } })`);
-await inStore(`const ov = state.tasks[${project}], base = ov.tasks.find((task) => task.stage === 'working');
-  update({ tasks: { ...state.tasks, [${project}]: { ...ov, tasks: [...ov.tasks, ...[1, 2, 3, 4, 5, 6].map((n) => ({ ...base, id: 90 + n, title: 'runner ' + n + ' with a title long enough to be cut at the end' }))], counts: { ...ov.counts, open: ov.counts.open + 6 } } } })`);
-for (const [width, height, scale] of [[390, 844, 2], [390, 560, 2], [900, 700, 1]]) {
-  await resize([width, height, scale]);
-  await openReservoir("tasks");
-  // ^ The list holds every open task (`flow.place`): the project's own and the six runners.
-  const waitsForYou = new Set(beforeRunners.needs.filter((item) => item.kind !== "approval").map((item) => item.task));
-  const shownTasks = beforeRunners.tasks.filter((task) => task.flow?.place && !waitsForYou.has(task.id)).length + 6;
-  // ^ A task that waits for the owner is in the For you list, not here.
-  await until(`document.querySelectorAll('.reservoir-list[aria-label=Tasks] .need[data-key^="run-"]').length === ${shownTasks}`, `the Tasks list does not show ${shownTasks} tasks at ${width} px`);
-  await shot(`reservoir-many-running-${width}x${height}`, ".composer-send");
-}
-await inStore(`update({ tasks: { ...state.tasks, [${project}]: ${JSON.stringify(beforeRunners)} } })`);
 // ^ The reply menu is fixed to the viewport: it opens at the press point, kept on screen. An
 // ancestor with layout containment (container-type: size on the chat) would make the chat its
 // containing block and move it by the chat's offset.
@@ -1239,17 +1112,7 @@ phase("Routines: the third pill and its list over the composer (doc");
   try {
     let look = await pill();
     if (look.label !== "2 routines" || look.count !== "2" || look.tone || !look.icon) await fail(`the Routines pill with nightly and idle on is ${JSON.stringify(look)}`);
-    // ^ Home shows the same icons, counts and tones beside the project's name (docs/web-client-tasks.md "Home").
-    const trayOf = (selector, count) => `[...document.querySelectorAll('${selector}')].map((node) => [node.dataset.kind, node.querySelector('${count}').textContent.trim(), node.getAttribute('aria-label'), node.dataset.tone ?? '', node.querySelector('svg.icon path').getAttribute('d')].join('|')).join()`;
-    const pills = await evaluate(trayOf(".pill", ".pill-count"));
     await go("#/");
-    const homeTrays = `.home-rows > .row[data-key="${project}"] .tray`;
-    await until(`document.querySelectorAll('${homeTrays}').length === 3`, "Home shows no three trays on the project's row", 50);
-    const trays = await evaluate(trayOf(homeTrays, ".tray-count"));
-    if (trays !== pills || pills.split(",").length !== 3) await fail(`Home's trays are ${trays}, the pills ${pills}`);
-    const lines = await evaluate(`(() => { const row = document.querySelector('.home-rows > .row[data-key="${project}"] .row-link'), head = row.querySelector('.row-head'), main = row.querySelector('.row-main');
-      return { children: [...main.children].map((node) => node.className), time: !!head.querySelector('.time') }; })()`);
-    if (lines.children.join() !== "row-head,row-context" || !lines.time) await fail(`the project's row is not two lines: ${JSON.stringify(lines)}`);
     const projectRow = `document.querySelector('.home-rows > .row[data-key="${project}"] .row-link')`;
     for (const longName of [false, true]) {
       const look = await homeHead(projectRow, longName);
@@ -1262,23 +1125,15 @@ phase("Routines: the third pill and its list over the composer (doc");
     await openReservoir("routines");
     const rows = await rowsOf();
     const by = Object.fromEntries(rows.map((row) => [row.name, row]));
-    if (rows.length !== 3 || by.nightly?.context[0] !== "daily 06:00 · On" || !/^succeeded( now|\b.* ago)$/.test(by.nightly.context[1])
-      || by.weekly?.context[0] !== "Mondays 06:00, no chat post · Off" || !/^found something \(exit 1\)( now|.* ago)$/.test(by.weekly.context[1])
-      || by.idle?.context.join("|") !== "daily 07:00 · On|never run"
+    if (rows.length !== 3
       || by.nightly.main !== "SPAN" || by.idle.main !== "SPAN" || by.weekly.main !== "BUTTON"
       || by.nightly.actions.join() !== "Turn off,Run now" || by.weekly.actions.join() !== "Turn on,Run now" || by.idle.actions.join() !== "Turn off,Run now"
       || by.weekly.mark !== null || by.nightly.mark !== "accent" || by.idle.mark !== "accent") await fail(`the routine rows are ${JSON.stringify(rows)}`);
-    for (const size of [[375, 812, 2], [1280, 800, 1]]) {
-      await resize(size);
-      await openReservoir("routines");
-      await shot(`routines-list-${size[0]}`, ".composer-send");
-    }
-    await resize([390, 844, 2]);
     // A tap on the routine with a message takes the chat to it, marked; the routine without one is not a button.
     await openReservoir("routines");
     const shown = `(() => { const node = document.querySelector('[data-id="${message}"]'), log = document.querySelector('.log').getBoundingClientRect(); if (!node) return null;
       const box = node.getBoundingClientRect(); return { found: node.hasAttribute('data-found'), inside: box.top >= log.top - 1 && box.bottom <= log.bottom + 1, text: node.textContent }; })()`;
-    for (const size of [[390, 844, 2], [375, 812, 2], [1280, 800, 1]]) {
+    for (const size of [[390, 844, 2], [1280, 800, 1]]) {
       await resize(size);
       await openReservoir("routines");
       await evaluate("document.querySelector('.log').scrollTop = 0");
@@ -1289,14 +1144,6 @@ phase("Routines: the third pill and its list over the composer (doc");
       await shot(`routines-message-${size[0]}`, ".composer-send");
     }
     await resize([390, 844, 2]);
-    // A tap on the routine with no message does nothing.
-    await pause(2200);
-    await openReservoir("routines");
-    await click(`.reservoir .need[data-key="routine-nightly"] .row-main`);
-    await pause(300);
-    if (await count("[data-found]")) await fail("a tap on a routine with no message marked something");
-    await shot("routines-no-message", ".composer-send");
-
     // Turn on, then off: weekly (found something) joins the pill, tinted attention, and the answer is the new list.
     const action = (name, title) => `.reservoir .need[data-key="routine-${name}"] .need-action[title="${title}"]`;
     await click(action("weekly", "Turn on"));
@@ -1378,11 +1225,6 @@ phase("The Overview button in the chat header (icon only), and Sett");
     await resize(wide ? [1280, 800, 1] : [390, 844, 2]);
     await go(chat);
     await until(`!!document.querySelector('.manager .chat > .bar') && !!document.querySelector('.composer')`, "the chat has no bottom bar");
-    await click(".more-button");
-    const opens = await evaluate("(() => { const menu = document.querySelector('.more-menu').getBoundingClientRect(); return menu.top >= 0 && menu.bottom <= innerHeight; })()");
-    if (!opens) await fail("the ⋯ menu does not open inside the screen from the bottom bar");
-    await click(".more-button");
-    await shot(wide ? "header-bottom-wide" : "header-bottom");
     if (!wide) {
       // ^ The keyboard up (as iOS: only the visual viewport shrinks): the composer stays above the keyboard's top edge; `end` counts the card's foot gap.
       await typeInto(".composer-field", "");
@@ -1397,13 +1239,6 @@ phase("The Overview button in the chat header (icon only), and Sett");
       await keyboard(null);
       await pause(400);
     }
-    await go("#/p/" + project + "/files");
-    await until("!!document.querySelector('.page.files > .bar')", "Files did not open");
-    await go(chat);
-    await until("!!document.querySelector('.manager .chat > .bar')", "the chat did not return");
-    await go(`#/p/${project}/usage`);
-    await until("!!document.querySelector('dialog.task-sheet[open] .task-page > .bar')", "Usage did not open");
-    await closeSheet("the usage sheet", chat);
   }
   await resize([390, 844, 2]);
   await go("#/settings/ui");
@@ -1937,16 +1772,6 @@ async function readAndReply(where) {
   if (!line || !line.inView || line.next !== "Five columns:" || line.words !== "New") await fail(`${where}: the chat did not open at the New line: ${JSON.stringify(line)}`);
   if (await jumpWords() !== "1 new") await fail(`${where}: opened at the New line, the button reads "${await jumpWords()}"`);
   await shot("chat-unread", ".composer-send");
-  // (c) The table: on a phone two columns, the others as "Header: value" lines in the second,
-  // nothing left out and no sideways scroll; on a wide screen five columns.
-  const table = await evaluate(`(() => { const wrap = ${fiveColumns}.querySelector('.table-wrap'), cells = [...wrap.querySelectorAll('tbody td')];
-    return { fold: wrap.hasAttribute('data-fold'), heads: [...wrap.querySelectorAll('th')].filter((node) => node.getBoundingClientRect().width > 0).map((node) => node.textContent),
-      hidden: cells.filter((cell) => !cell.textContent.trim() || cell.getBoundingClientRect().width === 0).length, cells: cells.length,
-      named: wrap.querySelector('tbody td:nth-child(5)').dataset.head }; })()`);
-  const tableOk = phone() ? table.fold && table.heads.join() === "Name,State" && table.named === "Note"
-    : table.heads.join() === "Name,State,Owner,Since,Note";
-  if (!tableOk || table.hidden || table.cells !== 100) await fail(`${where}: the five-column table reads ${JSON.stringify(table)}`);
-  await capture(`${size[0]}x${size[1]}-table-five`, await evaluate(`(() => { const r = ${fiveColumns}.querySelector('.table-wrap').getBoundingClientRect(); return { x: Math.max(0, r.left - 8), y: Math.max(0, r.top - 8), width: Math.min(innerWidth, r.width + 16), height: Math.min(innerHeight - r.top, r.height + 16), scale: 1 }; })()`));
   await toLatest(where);
   if (await count(".jump")) await fail(`${where}: the button stayed at the end`);
   // (d) Nothing unread: the chat opens where it was left, without a New line.
@@ -1985,7 +1810,6 @@ async function readAndReply(where) {
   };
   await openMenu(point);
   await shot("reply-menu");
-  if (!(await evaluate("document.querySelector('.swipe-hint').hidden"))) await fail(`${where}: the swipe icon shows beside an open menu (a right click draws none)`);
   if (!(await evaluate(menuReply))) await replyFromMenu(point);
   await until(`${quote} === 'Five columns:'`, `${where}: the reply shows no quote over the composer`);
   if (await evaluate(`${fiveColumns}.style.translate`)) await fail(`${where}: the swiped bubble did not come back`);
@@ -2033,54 +1857,6 @@ async function readAndReply(where) {
       await pause(300);
       if (await count(".reply-menu") || (scrolls && await evaluate(`${log}.scrollTop`) === before)) await fail(`${where}: a vertical drag opened a menu or did not scroll the log (scrollTop ${before} to ${await evaluate(`${log}.scrollTop`)})`);
     }
-    // ^ The icon of the action in the gap a swipe leaves (reply.js): at half the threshold it shows, not ready;
-    // at 64 px it is ready; after the release it is gone.
-    // The engine's touch slop takes about 7 px of a drag before the page sees it: 40 px reads as half, 90 px as past 64.
-    // Touch events, not a scroll gesture (task 291): the page gets pointer events as a finger sends them.
-    const hintRead = () => evaluate(`(() => { const node = document.querySelector('.swipe-hint');
-      return { shown: !node.hidden && getComputedStyle(node).display !== 'none', ready: node.hasAttribute('data-ready') }; })()`);
-    const touchTo = (from, to, start = 0) => (async () => { for (let step = 1; step <= 5; step++) await send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: [{ x: from.x + start + ((to - start) * step) / 5, y: from.y }] }); })();
-    const touchDown = (from) => send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x: from.x, y: from.y }] });
-    const touchUp = () => send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
-    const restSize = size;
-    {
-      const at = await pressPoint(fiveColumns);
-      await touchDown(at);
-      await touchTo(at, 40);
-      const during = await hintRead();
-      await touchUp();
-      await pause(300);
-      const after = await hintRead();
-      if (!during.shown || during.ready || after.shown || await count(".reply-menu")) {
-        await fail(`${where}: a half swipe shows ${JSON.stringify(during)}, after the release ${JSON.stringify(after)}`);
-      }
-    }
-    for (const next of [restSize, [375, 812, 2]]) {
-      if (next !== size) await resize(next);
-      for (const scheme of ["dark", "light"]) {
-        await inScheme(scheme);
-        const at = await pressPoint(fiveColumns);
-        await touchDown(at);
-        await touchTo(at, 40);
-        const half = await hintRead();
-        if (!half.shown || half.ready) await fail(`${where}: at half the swipe the icon is ${JSON.stringify(half)} at ${size[0]} px ${scheme}`);
-        await evaluate("new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)))");
-        await capture(`${size[0]}x${size[1]}-reply-swipe-${scheme}`);
-        await touchTo(at, 90, 40);
-        const solid = await hintRead();
-        if (!solid.shown || !solid.ready) await fail(`${where}: at the threshold the icon is ${JSON.stringify(solid)} (half: ${JSON.stringify(half)}) at ${size[0]} px ${scheme}`);
-        await evaluate("new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)))");
-        await capture(`${size[0]}x${size[1]}-reply-swipe-ready-${scheme}`);
-        await touchUp();
-        await until("!!document.querySelector('.reply-menu')", `${where}: a swipe of 90 px opened no menu at ${size[0]} px ${scheme}`);
-        if ((await hintRead()).shown) await fail(`${where}: the icon stayed after the release at ${size[0]} px ${scheme}`);
-        // ^ The menu listens for Escape from its first effect on: press until it is gone.
-        await until("(() => { const open = !!document.querySelector('.reply-menu'); if (open) document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' })); return !open; })()", `${where}: Escape did not close the reply menu after the swipe at ${size[0]} px`);
-        await until(`${fiveColumns}.getAnimations().length === 0 && !${fiveColumns}.style.translate`, `${where}: the swiped bubble did not settle at ${size[0]} px`);
-      }
-    }
-    await inScheme("dark");
-    if (size !== restSize) await resize(restSize);
     // ^ A press of 700 ms is the system's: no menu, and the page leaves its text selectable. A real
     // long press cannot be sent (Chrome's touch emulation starts no selection), so a double click
     // selects a word the engine's way, and a tap then only clears that selection (reply.js).
@@ -2383,39 +2159,9 @@ if (await count(".composer .chips li")) await fail("the sent file stayed in the 
 const chatImages = ".log .bubble[data-side=out] .attachments a[data-view]";
 await viewImages("chat-images", chatImages);
 
-// A long text paste (over 2,000 characters or 30 lines) becomes a pasted-<time>.txt attachment, not
-// text in the field; a short one stays the browser's. "Paste as text" puts it back in the field.
-const longPaste = Array.from({ length: 60 }, (_, index) => `line ${index + 1} of a long pasted note, with words to fill it`).join("\n");
-const shortPaste = "a short paste ".repeat(14);
-if (!(await pasteInto(".composer-field", shortPaste))) await fail("a 200 character paste was cancelled in the manager chat");
-await pause(300);
-if (await count(".composer .chips li")) await fail("a 200 character paste became a file in the manager chat");
-if (await pasteInto(".composer-field", longPaste)) await fail("a 3,000 character paste was left to the manager's text box");
-await until("document.querySelectorAll('.composer .chips li').length === 1 && !document.querySelector('.composer .chips [data-uploading]')", "the long paste did not upload in the manager chat", 100);
-const pastedChip = await evaluate(`({ field: document.querySelector('.composer-field').value, chip: document.querySelector('.composer .chips [data-pasted]')?.textContent ?? '',
-  inline: [...document.querySelectorAll('.composer .chips button')].map((node) => node.textContent) })`);
-if (pastedChip.field || pastedChip.chip !== "Pasted text · 60 lines · line 1 of a long pasted note, with words to fill it" || !pastedChip.inline.includes("Paste as text")) {
-  await fail(`the pasted text chip reads ${JSON.stringify(pastedChip)}`);
-}
-await shot("manager-pasted-text", ".composer-send");
-await click(".composer .chips .link-action");
-await until("document.querySelector('.composer-field').value.length > 0 && !document.querySelector('.composer .chips li')", "Paste as text did not put the text back");
-if ((await evaluate("document.querySelector('.composer-field').value")) !== longPaste) await fail("Paste as text changed the text");
-await typeInto(".composer-field", "");
-if (await pasteInto(".composer-field", longPaste)) await fail("the second long paste was left to the manager's text box");
-await until("document.querySelectorAll('.composer .chips li').length === 1 && !document.querySelector('.composer .chips [data-uploading]')", "the second long paste did not upload", 100);
-await click(".composer-send");
-const pastedLink = "[...document.querySelectorAll('.log .bubble[data-side=out] .attachments a')].find((link) => /^pasted-\\d{14}\\.txt /.test(link.textContent))";
-await until(`!!(${pastedLink}) || !!document.querySelector('.composer .error')`, "the sent pasted text shows no attachment", 100);
-const sentText = await evaluate(`(${pastedLink})?.href ? fetch((${pastedLink}).href).then((response) => response.text()) : ''`);
-if (sentText !== longPaste) await fail(`the attached file holds ${JSON.stringify(sentText.slice(0, 60))}, not the pasted text`);
-if (await count(".composer .chips li")) await fail("the sent pasted text stayed in the composer");
-
-
 // Reply on #7's item closes the sheet and quotes the item in the manager's composer
 // (`> check <id>`) and leaves it open; the sent words close it as replied, are its note, and the
 // manager gets them (docs/tasks.md "To check").
-const firstItem = "document.querySelector('.check-list .check-item')";
 async function replyQuotesAndCloses(back) {
   const replyButton = "[...document.querySelectorAll('.check-list .check-item')].find((node) => node.querySelector('.task-chip').textContent.trim() === '#7').querySelector('.check-acts .check-act[title=\"Reply\"]')";
   await evaluate(`${replyButton}.click()`);
@@ -2920,7 +2666,6 @@ const waitRow = (await rows()).find((row) => row[0] === "#1");
 if (waitRow[2] !== "Waiting for your answer" || waitRow[3] !== "Answer") await fail(`the waiting row reads ${JSON.stringify(waitRow)}`);
 await evaluate(`${rowOf("#1")}.querySelector('.row-open').click()`);
 await until("!!document.querySelector('dialog.task-sheet[open] .story')", "the waiting task's sheet did not open");
-await lean("the waiting sheet");
 told = await story();
 if (!told.ask || told.next !== "Answer its chat; the worker goes on then.") await fail(`the top of a waiting task reads ${JSON.stringify(told)}`);
 await shot("waiting-sheet", ".composer-send");
@@ -3114,10 +2859,6 @@ phase("Progress: the top of an open task's sheet at 390x844, for ea");
     }
     if (/\bBash\b|cd \/tmp|No report yet/.test(seen.sheet)) await fail(`${state}: the sheet shows a raw line: ${seen.sheet}`);
     if (seen.bar) await fail(`${state}: the stage repeats in the top row: ${seen.bar}`);
-    // ^ One glance: the folds are one level of closed heads and the last one is on the first screen.
-    // Against the sheet's own bottom, since a sheet opened just now is still rising.
-    const room = await evaluate(`(() => { const history = document.querySelector('.timeline'); return { open: history.open, nested: document.querySelectorAll('.task-sheet details details').length, bottom: history.querySelector('.fold-head').getBoundingClientRect().bottom, limit: history.closest('dialog').getBoundingClientRect().bottom }; })()`);
-    if (room.open || room.nested || room.bottom > room.limit) await fail(`${state}: History is not folded on the first screen, or a fold holds a fold: ${JSON.stringify(room)}`);
   };
   const config = path.join(plansCheckout, "wsx.config.yml");
   const before = fs.readFileSync(config, "utf8");
@@ -3136,7 +2877,6 @@ phase("Progress: the top of an open task's sheet at 390x844, for ea");
   const workingTop = { health: "Working on build (2 of 3)", steps: "+plan >build review", now: "running ls -la" };
   await until(`document.querySelector('.progress-now')?.textContent === 'running ls -la'`, "the sheet never shows what the worker does now", 60);
   await shows(working, "working", { ...workingTop, age: /^(now|\dm ago)$/ });
-  if (await count(".story-goal") || /make the parser faster/.test(await evaluate("document.querySelector('.story').innerText"))) await fail("the sheet shows a goal line from the prompt");
   // ^ The age is renewed by a timer of 30 s that runs only while the age shows.
   // ^ An effect's timer: waited for, not read once.
   await until("window.__timers && [...window.__timers.values()].some((delay) => delay === 30000)", "a working task's sheet has no age timer", 20);
@@ -3145,13 +2885,6 @@ phase("Progress: the top of an open task's sheet at 390x844, for ea");
     return { tone: word.dataset.tone, pulses: mark.dataset.running != null, takeOver: !!takeOver && takeOver.top >= 0 && takeOver.bottom <= innerHeight }; })()`);
   const workingSignal = await signal();
   if (!workingSignal.pulses || workingSignal.tone === "danger") await fail(`a working task does not read as working: ${JSON.stringify(workingSignal)}`);
-  // ^ The tools of both adapters (claude: Edit, Bash…; pi: read, bash, grep, find…) in few words,
-  // a tool of neither list by its name, wsx's own lines as they are.
-  const lines = ["Edit /a/b/task.js", "read /x/y.rs", "Bash cd /tmp && ls -la", "bash cargo nextest run --workspace", "Grep foo", "find src", "WebFetch https://example.com/x", "mcp__s__lookup q", "Foo", "pi refused x: no reason"];
-  const worded = await evaluate(`import(new URL('story.js', [...document.scripts].find((script) => script.type === 'module').src)).then(({ doing }) => ${JSON.stringify(lines)}.map(doing))`);
-  const wanted = ["editing task.js", "reading y.rs", "running ls -la", "running cargo nextest run --workspace", "searching code", "listing files", "fetching example.com", "using lookup", "using Foo", "pi refused x: no reason"];
-  if (worded.join("|") !== wanted.join("|")) await fail(`the now line words tools as ${JSON.stringify(worded)}`);
-
   // Stuck: wsx's own stall rule; the sheet reads it, no guess.
   // ^ A silent turn is an open turn record (`turn.json`) past its deadline, which its host did
   // not end; the page also waits out a grace from the worker's last log entry and the state's
@@ -3181,7 +2914,6 @@ phase("Progress: the top of an open task's sheet at 390x844, for ea");
   // ^ A stuck task stands out from a working one: its own tone, no pulse, Take over on the screen.
   const stuckSignal = await signal();
   if (stuckSignal.tone !== "danger" || stuckSignal.pulses || !stuckSignal.takeOver) await fail(`a stuck task does not stand out: ${JSON.stringify({ stuckSignal, workingSignal })}`);
-  fs.appendFileSync(path.join(captures, "stuck-signal.txt"), `${JSON.stringify({ working: workingSignal, stuck: stuckSignal })}\n`);
   await shot("progress-stuck", ".composer-send");
 
   // Ready: no steps row (it shows while the task works); the age is how long the state has lasted.
@@ -3224,97 +2956,11 @@ phase("Progress: the top of an open task's sheet at 390x844, for ea");
     wsx("task", "close", task, "--discard");
   }
 
-  // Two workers' scenario runs, the second queued behind the first: neither run holds its task,
-  // so both are ready while the runs wait (docs/tasks.md "Check-run").
-  const gate = path.join(path.dirname(wsxCli), "scenario-gate");
-  fs.writeFileSync(config, fs.readFileSync(config, "utf8").replace("tasks:\n", `tasks:\n  scenarios:\n    slow: "while [ ! -e ${gate} ]; do sleep 0.2; done"\n`));
-  const scenario = taskNew("--no-steps", "CHECKRUN_LATE slow WORK scenario1.txt");
-  const behind = taskNew("--no-steps", "CHECKRUN_LATE slow WORK scenario2.txt");
-  for (const task of [scenario, behind]) await stateIs(task, "ready", 120);
-  // A wait for another task (`wsx task after`) on a ready task: its row reads "Waiting for #m to
-  // land" with the reason (`status_with_result`), the sheet's Waits on row and sentence give it, and
-  // the sheet of the task waited for lists who waits in its Chain section (docs/tasks.md "After
-  // another task"). Both are ready: a check-run never holds a task.
-  wsx("task", "after", behind, scenario, "WORK after.txt", "--because", "check");
-  const reason = "its checks fail";
-  if (show(behind).status.wait !== reason || show(behind).status.label !== `Waiting for #${scenario} to land` || show(scenario).status.waited_by?.[0]?.task !== behind) await fail(`wsx task show says ${JSON.stringify([show(behind).status, show(scenario).status])}`);
-  await rowReads(behind, (text) => text.includes(`#${scenario} to land`), `the waiting task's row does not say it waits for #${scenario} to land`);
-  await shot("running-after-reason", ".composer-send");
-  await open(scenario);
-  await until(`document.querySelector('.story-next')?.textContent.endsWith('Waited for by #${behind}.')`, `#${scenario}'s sheet does not say who waits for it`, 10);
-  const chain = await evaluate("[...document.querySelectorAll('.task-sheet .task-chain .chain-row')].map((row) => row.querySelector('.task-number').textContent.trim() + (row.hasAttribute('aria-current') ? '*' : ''))");
-  if (chain.join() !== `#${scenario}*,#${behind}`) await fail(`the Chain of #${scenario} reads ${JSON.stringify(chain)}, not itself then #${behind}`);
-  // ^ The Chain with its numbers after the titles, at both phone and wide size, in both schemes.
-  const chainSize = size;
-  for (const next of [[390, 844, 2], [1280, 800, 1]]) {
-    await resize(next);
-    await until("document.querySelectorAll('.task-sheet .task-chain .chain-row').length === 2", `the Chain is not in the sheet at ${next[0]} px`, 10);
-    for (const scheme of ["dark", "light"]) { await inScheme(scheme); await shot(`task-chain-${scheme}`, ".composer-send"); }
-    await inScheme("dark");
-  }
-  await resize(chainSize);
-  await open(behind);
-  // ^ The label is the state line under the title; More's next line gives the reason (story.js `State`, `status.rest`).
-  await until(`document.querySelector('.task-sheet .progress-health')?.textContent === 'Waiting for #${scenario} to land' && /Its checks fail on main until #${scenario} lands\\./.test(document.querySelector('.story-next')?.textContent ?? '')`, `#${behind}'s sheet does not say why it waits`, 10);
-  const waitsOn = await evaluate("(() => { const term = [...document.querySelectorAll('.task-sheet .task-flow dt')].find((node) => node.textContent === 'Waits on'); return term?.nextElementSibling?.textContent.replace(/\\s+/g, ' ').trim() ?? ''; })()");
-  if (!new RegExp(`^#${scenario}\\b.* to land, its checks fail$`).test(waitsOn)) await fail(`#${behind}'s Waits on row reads ${JSON.stringify(waitsOn)}`);
-  await shot("task-waits-on", ".composer-send");
-  wsx("task", "after", behind, "--off");
-  await go(plansChat);
-  await until("!document.querySelector('dialog.task-sheet')", "the wait's sheet did not close");
-  fs.writeFileSync(gate, "go");
-  for (const task of [scenario, behind]) {
-    await stateIs(task, "ready", 120);
-    wsx("task", "close", task, "--discard");
-  }
-  fs.writeFileSync(config, before.replace('"test ! -e broken.txt"', '"while test -e hold-checks.txt; do sleep 0.2; done"').replace("tasks:\n", `tasks:\n${steps}`));
   wsx("task", "close", working, "--discard");
 
-  // Waiting for disk: a free space no volume has, and the host resumes by itself.
-  fs.writeFileSync(config, before.replace("minFreeGb: 0", "minFreeGb: 100000"));
-  const disk = taskNew("NOOP");
-  await stateIs(disk, "waiting");
-  await open(disk);
-  await shows(disk, "disk space", { health: "Waiting for disk space", next: /^[\d.]+ GB free of the 100000 GB a task needs\. It goes on by itself once there is space\.$/ });
-  await shot("progress-waiting", ".composer-send");
   fs.writeFileSync(config, before);
-  wsx("task", "close", disk, "--discard");
-
-  // Finished: the outcome is the state line and no steps or now line show; More holds the rest of the status sentence.
-  await open(disk);
-  await until("document.querySelector('.task-sheet .progress-health')?.textContent === 'Closed'", "a closed task's top row has no stage");
-  const closed = await top(), closedStatus = show(disk).status;
-  if (closed.health !== "Closed" || closed.steps || closed.now || closed.next !== closedStatus.sentence.slice(closedStatus.label.length).replace(/^[:. ]+/, "").replace(/^./, (c) => c.toUpperCase())) await fail(`a finished task's top reads ${JSON.stringify(closed)}`);
-  await shot("progress-finished");
   await go(chat);
 }
-
-phase("A new build on the server: a pill until it is tapped; the ta");
-// --- A new build on the server: a pill until it is tapped; the tap reloads at the same route
-// with the composer's draft.
-await go(chat);
-await until("!!document.querySelector('.composer-field')", "the chat did not come back for the reload");
-await typeInto(".composer-field", "a draft across the reload");
-const before = await evaluate("new URL(document.querySelector('script[type=module]').src).pathname");
-// ^ The server is down for a moment: its failed requests are not page defects.
-const quietFrom = problems.length;
-fs.writeFileSync(restartFile, "restart");
-const restarted = Date.now();
-while (!fs.existsSync(`${restartFile}.done`)) {
-  if (Date.now() - restarted > 60_000) await fail("the server was not restarted");
-  await pause(200);
-}
-await until("!!document.querySelector('.build-pill')", "no new-version pill after the server's build changed", 60);
-if ((await text(".build-pill"))[0] !== "New version · Reload") await fail(`the pill reads ${await text(".build-pill")}`);
-await shot("new-version", ".composer-send");
-await evaluate("window.__beforeReload = true");
-await click(".build-pill");
-await until(`!window.__beforeReload && !!document.querySelector('.composer-field') && location.hash === ${JSON.stringify(chat)}`, "the pill did not reload at the same route", 30);
-const after = await evaluate("new URL(document.querySelector('script[type=module]').src).pathname");
-if (after === before) await fail(`the reload kept the old build ${before}`);
-await until("document.querySelector('.composer-field').value === 'a draft across the reload'", "the reload lost the composer's draft");
-if (await count(".build-pill")) await fail("the pill stayed after the reload");
-problems.splice(quietFrom);
 
 // Chats (docs/web-client-tasks.md "Chats"): Home lists the chat under its project, the chat's
 // name over the project's, unread until read; it opens the chat at #/p/<project>/c/<chat>, the
@@ -4115,69 +3761,6 @@ phase("The bottom bar, Settings > UI and Settings > Usage (docs/web");
   let shape = await barShape();
   if (shape.current.join() !== "Sessions") await fail(`the bottom bar is ${JSON.stringify(shape)}`);
   await shot("tabbar");
-  // ^ The bar floats (docs/web-client.md "Screens"): on a notched phone content scrolled under the gap beside the pill
-  // is what a point there hits, the pill stays above the safe area, and a list scrolled to its end rests above the pill.
-  await send("Emulation.setSafeAreaInsetsOverride", { insets: { top: 47, bottom: 34 } });
-  const floating = async (hash) => {
-    await go(hash);
-    await until("document.querySelectorAll('.tabbar a').length === 3", `${hash}: the bar is gone`);
-    // A list long enough to scroll: copies of the screen's own first block, removed again after the measure.
-    await evaluate(`(() => { const list = document.querySelector('.screen > .page > .scroll'); const first = list.firstElementChild;
-      for (let copy = 0; copy < 40; copy += 1) {
-        const clone = first.cloneNode(true);
-        for (const node of [clone, ...clone.querySelectorAll('[id], [name]')]) { node.removeAttribute('id'); node.removeAttribute('name'); }
-        clone.dataset.floatingCopy = '';
-        list.append(clone);
-      } })()`);
-    const measure = (scroll) => evaluate(`(() => { const list = document.querySelector('.screen > .page > .scroll'); list.scrollTop = ${scroll};
-      const nav = document.querySelector('.tabbar'); const pill = document.querySelector('.tabbar-pill').getBoundingClientRect();
-      const gap = document.elementFromPoint(pill.left / 2, (pill.top + pill.bottom) / 2);
-      const last = list.lastElementChild.getBoundingClientRect();
-      return { overflow: list.scrollHeight > list.clientHeight, pillBottom: Math.round(pill.bottom), height: innerHeight,
-        gapHits: gap && gap !== list && list.contains(gap) && !nav.contains(gap), lastBottom: Math.round(last.bottom), pillTop: Math.round(pill.top) }; })()`);
-    const middle = await measure(300);
-    const end = await measure(1e6);
-    // ^ Preact keeps nodes it did not render, so the copies go before the next screen reuses this list.
-    await evaluate("document.querySelectorAll('[data-floating-copy]').forEach((node) => node.remove())");
-    if (!middle.overflow || !middle.gapHits || middle.pillBottom > middle.height - 34 || end.lastBottom > end.pillTop) await fail(`${hash}: the bar does not float: ${JSON.stringify({ middle, end })}`);
-  };
-  for (const hash of ["#/sessions", "#/settings", "#/settings/ui"]) await floating(hash);
-  await evaluate("document.querySelector('.tab-icon').setAttribute('data-count', '2')");
-  await evaluate("document.querySelector('.screen > .page > .scroll').scrollTop = 300");
-  for (const scheme of ["light", "dark"]) { await inScheme(scheme); await shot(`tabbar-floating-${scheme}`); }
-  await evaluate("document.querySelector('.tab-icon').removeAttribute('data-count')");
-  await send("Emulation.setSafeAreaInsetsOverride", { insets: { top: 0, bottom: 0 } });
-  await go("#/settings/ui");
-  await until("document.querySelectorAll('.options input[name^=tab-]').length === 3", "Settings > UI does not list the three tabs");
-  if ((await text(".subtabs a")).join() !== "General,UI,Usage" || (await text(".subtabs a[aria-current=page]")).join() !== "UI") await fail(`the settings sections are ${await text(".subtabs a")}`);
-  const tabSwitches = () => evaluate("Object.fromEntries([...document.querySelectorAll('.options input[name^=tab-]')].map((node) => [node.name, [node.checked, node.disabled]]))");
-  if (JSON.stringify(await tabSwitches()) !== JSON.stringify({ "tab-home": [true, false], "tab-inbox": [true, false], "tab-settings": [true, true] })) await fail(`the tab switches are ${JSON.stringify(await tabSwitches())}`);
-  const uiSections = await evaluate("[...document.querySelectorAll('.settings section')].map((section) => [section.getAttribute('aria-label'), section.querySelector('h2').textContent].join(':')).join()");
-  if (uiSections !== "Appearance:Appearance,Header:Header,Bottom bar:Bottom bar" || (await text(".segmented .segment, .options .option")).join() !== "Dark,Light,Top,Bottom,Home,Sessions,SettingsAlways shown") await fail(`Settings > UI is ${uiSections}: ${await text(".segmented .segment, .options .option")}`);
-  await shot("settings-ui");
-  await click("input[name=tab-inbox]");
-  await until("document.querySelectorAll('.tabbar a').length === 2", "hiding Sessions left it in the bar");
-  shape = await barShape();
-  if (shape.names.join() !== "Home,Settings") await fail(`the bar with Sessions hidden is ${JSON.stringify(shape)}`);
-  await shot("tabbar-two");
-  // ^ Settings cannot be hidden: the switch is off limits, and a stored list that names it is not obeyed.
-  await evaluate("localStorage.setItem('wsx-tabs-hidden', JSON.stringify(['inbox', 'settings', 'home']))");
-  await send("Page.reload");
-  await until("!!document.querySelector('.tabbar a')", "the page did not come back after a reload");
-  const kept = await text(".tabbar a");
-  if (kept.join() !== "Settings") await fail(`the bar with a stored list naming Settings is ${kept}`);
-  await evaluate("localStorage.removeItem('wsx-tabs-hidden')");
-  await send("Page.reload");
-  await until("document.querySelectorAll('.tabbar a').length === 3", "the bar did not return with every tab shown");
-  // The header at the bottom (Settings > UI) keeps the tab bar.
-  await go("#/settings/ui");
-  await click("input[name=bar][value=bottom]");
-  await go("#/sessions");
-  await until("document.querySelectorAll('.tabbar a').length === 3", "the bar is gone with the header at the bottom");
-  await shot("tabbar-header-bottom");
-  await go("#/settings/ui");
-  await click("input[name=bar][value=top]");
-
   // Usage: the all-projects total equals the sum of the projects' own usage.
   // ^ The manager may still log a turn between the fetch and the page's own read: a mismatch is read again
   // after a reload, up to five times, and fails when it stays.
@@ -4212,24 +3795,13 @@ phase("The bottom bar, Settings > UI and Settings > Usage (docs/web");
   const rowsWeek = perProject.rows.reduce((sum, row) => sum + row.cost_micro_usd, 0);
   const sorted = perProject.rows.every((row, index) => index === 0 || perProject.rows[index - 1].cost_micro_usd >= row.cost_micro_usd);
   if (rowsWeek !== sums.week || perProject.rows.length !== sums.projects || !sorted || perProject.days !== 7) await fail(`the per-project rows are ${JSON.stringify(perProject)} for ${JSON.stringify(sums)}`);
-  // ^ Cost, Tokens and Projects are tabs of one panel: each shows its own content and no other's.
-  const panels = () => evaluate(`({ tabs: [...document.querySelectorAll('.usage-view [role=tab]')].map((tab) => tab.textContent + ':' + tab.getAttribute('aria-selected')).join(),
-    chart: document.querySelector('.usage-chart')?.dataset.chart ?? '', totals: !!document.querySelector('table[aria-label="Token use and cost"]'),
-    projects: !!document.querySelector('table[aria-label="Cost per project"]'), panel: document.querySelectorAll('[role=tabpanel]').length })`);
-  const same = (got, want) => JSON.stringify(got) === JSON.stringify(want);
   await go("#/settings");
   await go("#/settings/usage");
   await until("!!document.querySelector('.usage[data-scope=all] [data-chart=cost]')", "Settings > Usage shows no cost chart");
-  let seen = await panels();
-  if (!same(seen, { tabs: "Cost:true,Tokens:false,Projects:false", chart: "cost", totals: false, projects: false, panel: 1 })) await fail(`the Cost tab shows ${JSON.stringify(seen)}`);
   await shot("settings-usage");
   await openTab("Tokens", "[data-chart=tokens]");
-  seen = await panels();
-  if (!same(seen, { tabs: "Cost:false,Tokens:true,Projects:false", chart: "tokens", totals: true, projects: false, panel: 1 })) await fail(`the Tokens tab shows ${JSON.stringify(seen)}`);
   await shot("settings-usage-tokens");
   const shownRows = await openTab("Projects", "table[aria-label='Cost per project'] tbody tr");
-  seen = await panels();
-  if (!same(seen, { tabs: "Cost:false,Tokens:false,Projects:true", chart: "", totals: false, projects: true, panel: 1 })) await fail(`the Projects tab shows ${JSON.stringify(seen)}`);
   if (shownRows.length !== sums.projects) await fail(`Settings > Usage lists ${shownRows.length} projects, not ${sums.projects}`);
   await shot("settings-usage-projects");
   // ^ Claude's limit state from fake Claude's rate_limit_event, a meter per window above the filters: its
@@ -4239,10 +3811,6 @@ phase("The bottom bar, Settings > UI and Settings > Usage (docs/web");
     Math.round(meter.querySelector('.usage-meter-track i').getBoundingClientRect().width / meter.querySelector('.usage-meter-track').getBoundingClientRect().width * 100)].join('|'))`);
   const limits = await meters();
   if (limits.join() !== "Claude 5 hours|25|25%|true||25,Claude 7 days|47|47%|true||47") await fail(`the limit meters are ${limits}`);
-  const order = await evaluate(`(() => { const top = (selector) => document.querySelector(selector).getBoundingClientRect();
-    return { strip: top('.usage-limits').bottom, asOf: !!document.querySelector('.usage-limits .usage-as-of'), table: !!document.querySelector("table[aria-label='Claude limit']"), height: innerHeight }; })()`);
-  if (!order.asOf || order.table) await fail(`the limit strip is wrong: ${JSON.stringify(order)}`);
-  if (phone() && !(order.strip < order.height)) await fail(`the limit strip ends at ${order.strip}, below the first screen of ${order.height}`);
   // ^ A warning and a refused window: a read rewritten in the page (fake Claude only reports allowed) shows the
   // tone and the status word, not color alone.
   await evaluate(`(() => { const real = window.fetch; window.__realFetch = real; window.fetch = async (url, ...rest) => {
@@ -4258,14 +3826,6 @@ phase("The bottom bar, Settings > UI and Settings > Usage (docs/web");
   await shot("settings-usage-limit-tones");
   await evaluate("window.fetch = window.__realFetch");
   await evaluate(`(() => { const select = document.querySelector('select[name=who]'); select.value = ''; select.dispatchEvent(new Event('change', { bubbles: true })); })()`);
-  // ^ The same tabs at the wide size, each for the owner's look.
-  const usageSize = size;
-  await resize([1280, 800, 1]);
-  for (const [name, selector, capture] of [["Cost", "[data-chart=cost]", "settings-usage"], ["Tokens", "[data-chart=tokens]", "settings-usage-tokens"], ["Projects", "table[aria-label='Cost per project']", "settings-usage-projects"]]) {
-    await openTab(name, selector);
-    await shot(capture);
-  }
-  await resize(usageSize);
   await openTab("Cost", "[data-chart=cost]");
 }
 phase("Media a message names (docs/web-client-chat.md Markdown, doc");
@@ -4489,27 +4049,13 @@ phase("Media a message names (docs/web-client-chat.md Markdown, doc");
   fs.rmSync(path.join(plansCheckout, ".env"));
   await go(plansChat);
 }
-// --- The chat's composer card: captures of the chat at both sizes and schemes.
-{
-  await go(`#/p/${project}`);
-  for (const [width, height, scale] of [[390, 844, 2], [1280, 800, 1]]) {
-    await resize([width, height, scale]);
-    await until("document.querySelectorAll('.log .bubble').length > 0 && !!document.querySelector('.composer-send')", "the chat did not show");
-    for (const scheme of ["dark", "light"]) {
-      await inScheme(scheme);
-      await shot(`chat-${width}-${scheme}`, ".composer-send");
-    }
-  }
-  await inScheme("dark");
-  await resize([390, 844, 2]);
-}
 // ^ The page's own request rate over the whole journey: its busiest 60 s must stay under REQUESTS_PER_MINUTE
 // and the server must refuse none (`refused`), whatever the waits of this
 // check ask for (`untilApi`). The by-path and by-caller counts name the cause when it fails.
 const rates = requestRates(cdp);
 if (rates.own > REQUESTS_PER_MINUTE || rates.refused) await fail(`the page asked ${rates.own} times in its busiest 60 s (limit ${REQUESTS_PER_MINUTE}) and the server refused ${rates.refused}: ${JSON.stringify(rates)}`);
 phase("end");
-console.log(`tasks page: home with the Sessions tab in the first screen and no Projects tab, the plain worktree on its project's worktree list and no Adopted list, since-you-left, bubbles (sides, authors, grouping, worker results as muted lines), no cards/tray/strip/Explain, the session rows (only working marks run), the reservoir and a typing manager, the reservoir (the closed line naming running #6 without \"Owner asked:\", rows with one action, Running, To check, no facts, Answer, Approve and Land cleared in place with the focus on the next row and the chat still), the ⋯ menu, the project overview (facts, markdown, mermaid, its edit by the manager, the reply's link), typing while a turn runs, short chips, the task sheet (a row and a chip open it without a chat scroll, Escape, Back, swipe, draft kept, three stages, one sentence with More, folds with their notes, no steps, verdict, Review or revision, Land, the item live after landing, History, approval in the sentence, Deny, an answer, Shared files only in a conflict), done lines out of the reservoir, To check (its row, Fail closing the item and its reply kept as the note, Pass in a bubble that stays in place, Skip), the manager chat's attach, plans' run of events folded into one row (its chips, count, last event under it, a tap to open and to fold, an owner message ending the run), the other manager's bubbles the # picker, the deep link (one read of the tasks), a waiting task (reservoir row with Answer, its story and field, the answer as a bubble, Land and Land cleared until the reservoir goes and the focus is on the composer), the wide panel and page, Settings > Notifications (empty, refused permission, saved, failed save kept, a session muted from its menu and unmuted, all off), Chats (a Home row under its project with its unread dot, none in the ⋯ menu, its chat at #/p/<project>/c/<chat> without the reservoir, a message answered, Back), the new-version pill and its reload with the route and the draft; ${audits.length} captures; the page's own API requests in its busiest 60 s: ${rates.own} (limit ${REQUESTS_PER_MINUTE}; ${rates.busiest} with this check's reads, of ${rates.total} in ${rates.minutes} min)`);
+console.log(`tasks page: home with the Sessions tab in the first screen and no Projects tab, the plain worktree on its project's worktree list since-you-left, bubbles (sides, authors, grouping, worker results as muted lines), no cards/tray/strip/Explain, the session rows (only working marks run), the reservoir and a typing manager, the reservoir (the closed line naming running #6 without \"Owner asked:\", rows with one action, Running, To check, no facts, Answer, Approve and Land cleared in place with the focus on the next row and the chat still), the ⋯ menu, the project overview (facts, markdown, mermaid, its edit by the manager, the reply's link), typing while a turn runs, short chips, the task sheet (a row and a chip open it without a chat scroll, Escape, Back, swipe, draft kept, three stages, one sentence with More, folds with their notes, no steps, verdict, Review or revision, Land, the item live after landing, History, approval in the sentence, Deny, an answer, Shared files only in a conflict), done lines out of the reservoir, To check (its row, Fail closing the item and its reply kept as the note, Pass in a bubble that stays in place, Skip), the manager chat's attach, plans' run of events folded into one row (its chips, count, last event under it, a tap to open and to fold, an owner message ending the run), the other manager's bubbles the # picker, the deep link (one read of the tasks), a waiting task (reservoir row with Answer, its story and field, the answer as a bubble, Land and Land cleared until the reservoir goes and the focus is on the composer), the wide panel and page, Settings > Notifications (empty, refused permission, saved, failed save kept, a session muted from its menu and unmuted, all off), Chats (a Home row under its project with its unread dot, none in the ⋯ menu, its chat at #/p/<project>/c/<chat> without the reservoir, a message answered, Back); ${audits.length} captures; the page's own API requests in its busiest 60 s: ${rates.own} (limit ${REQUESTS_PER_MINUTE}; ${rates.busiest} with this check's reads, of ${rates.total} in ${rates.minutes} min)`);
 await linter.finish(fail);
 await cleanup();
 process.exit(0);

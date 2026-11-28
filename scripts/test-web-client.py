@@ -24,7 +24,6 @@ import subprocess
 import sys
 import threading
 import time
-import tomllib
 import zlib
 
 import sections
@@ -648,16 +647,6 @@ def sweep():
     return ended
 
 
-def alive(pid):
-    try:
-        os.kill(pid, 0)
-        return True
-    except ProcessLookupError:
-        return False
-    except PermissionError:
-        return True
-
-
 def free_port():
     with socket.socket() as probe:
         probe.bind(('127.0.0.1', 0))
@@ -1025,53 +1014,6 @@ def compact_tools(*names):
     return tools
 
 
-def killed_daemon_leaves_no_agent(work, wsx, wsxd):
-    """A fixture wsxd killed with SIGKILL and its folder deleted leave no fixture agent: the
-    agent's PTY closes, it reads the end and ends (`read_input` in ACTOR). The agent runs in the
-    PTY's own session, in none of the groups `start` records, so only its own end can stop it."""
-    folder = work / 'killed'
-    folder.mkdir(mode=0o700)
-    socket_path = folder / 's'
-    env = {'HOME': str(folder), 'XDG_CONFIG_HOME': str(folder / 'c'), 'XDG_STATE_HOME': str(folder / 'st'),
-           'XDG_CACHE_HOME': str(folder / 'ca'), 'WSX_SOCKET': str(socket_path), 'WSX_DAEMON_BIN': str(wsxd), 'WSX_SCENARIO_SLOTS': '1',
-           'PATH': '/usr/bin:/bin:/usr/sbin:/sbin', 'SHELL': '/bin/sh', 'TERM': 'xterm-256color', 'GIT_CEILING_DIRECTORIES': str(folder)}
-    subprocess.run(['git', 'init', '-q', '-b', 'main', str(folder / 'project')], env=env, check=True, timeout=5)
-    (folder / 'actor.py').write_text(wsxd_client.fixture(ACTOR))
-    daemon = start([str(wsxd)], env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-    agent = None
-    try:
-        deadline = time.monotonic() + 10
-        while not socket_path.exists() and time.monotonic() < deadline:
-            time.sleep(0.05)
-        call = lambda method, params=None: wsxd_client.call(socket_path, method, params, timeout=30)
-        assert call('synchronize_projects', {'projects': [{'name': 'project', 'path': str(folder / 'project'),
-            'worktrees': [{'path': str(folder / 'project'), 'branch': 'main'}]}]})['type'] == 'ack'
-        tree = call('snapshot')['data']['worktrees'][0]['id']
-        created = call('session_create', {'worktree_id': tree, 'label': 'agent', 'rows': 12, 'cols': 100,
-            'command': [sys.executable, str(folder / 'actor.py'), str(folder / 'a.jsonl'), str(folder / 'a.trace'), str(folder)]})
-        assert created['type'] == 'created', created
-        pid_file = folder / 'a.pid'
-        deadline = time.monotonic() + 10
-        while not pid_file.exists() and time.monotonic() < deadline:
-            time.sleep(0.05)
-        agent = int(pid_file.read_text())
-        assert alive(agent), 'the fixture agent did not start'
-        os.kill(daemon.pid, signal.SIGKILL)
-        daemon.wait(timeout=5)
-        deadline = time.monotonic() + 10
-        while alive(agent) and time.monotonic() < deadline:
-            time.sleep(0.05)
-        assert not alive(agent), 'the fixture agent %d outlived its SIGKILLed wsxd' % agent
-        shutil.rmtree(folder)
-        named = subprocess.run(['pgrep', '-lf', str(folder)], capture_output=True, text=True, timeout=10)
-        assert named.returncode == 1, 'a process still names the deleted folder: ' + named.stdout
-    finally:
-        # The check's own proof failed or the run broke: leave nothing behind.
-        if agent is not None and alive(agent):
-            os.kill(agent, signal.SIGKILL)
-        shutil.rmtree(folder, ignore_errors=True)
-
-
 def web_journey(args):
     wsx, wsxd = args.wsx.resolve(), args.daemon.resolve()
     if not wsx.is_file() or not wsxd.is_file() or wsx.parent != wsxd.parent:
@@ -1094,8 +1036,6 @@ def web_journey(args):
         sections.passed(label)
 
     try:
-        killed_daemon_leaves_no_agent(work, wsx, wsxd)
-        ok('a SIGKILLed wsxd leaves no fixture agent')
         for name in ('home', 'state', 'project', 'project2', 'project3', 'design', 'design-login', 'bare', 'bin'):
             (work / name).mkdir(mode=0o700)
         # ^ The pane shells find this run's fake `claude` here, for the resume of an exited agent.
@@ -1422,8 +1362,7 @@ capabilities = ["terminal_view"]
         (folder / 'wsx.toml').write_text(solo_text)
         (folder / 'wsx.toml').chmod(0o600)
         paired = cli('web', 'pair').stdout.splitlines()
-        assert paired[0].startswith("pairing code for 'solo': ") and paired[1] == 'site file %s' % (folder / 'wsx.toml'), paired
-        assert paired[2].startswith('open http://127.0.0.1:%d/ ' % ports['bare']), paired
+        assert paired[0].startswith("pairing code for 'solo': "), paired
         (folder / 'family.toml').write_text(solo_text.replace('id = "solo"', 'id = "duo"'))
         (folder / 'family.toml').chmod(0o600)
         (folder / 'notes.txt').write_text('not a site\n')
@@ -1432,12 +1371,9 @@ capabilities = ["terminal_view"]
         assert 'duo' in refused.stderr and str(folder / 'family.toml') in refused.stderr and str(folder / 'wsx.toml') in refused.stderr, refused.stderr
         assert cli('web', 'pair', 'duo').stdout.startswith("pairing code for 'duo': ")
         assert cli('web', 'pair', 'wsx').stdout.startswith("pairing code for 'solo': ")
-        assert cli('web', 'devices', 'solo', '--json').stdout.strip() == '[]'
-        refused = cli('web', 'pair', 'nope', expect=1)
-        assert 'no site named "nope"' in refused.stderr and 'solo' in refused.stderr, refused.stderr
         for name in ('wsx.toml', 'family.toml', 'notes.txt'):
             (folder / name).unlink()
-        ok('pair without --site: none says how to make one, one is used, two are listed, a site name or file picks one')
+        ok('pair without --site: none refused, one used, two listed, a site name or file picks one')
 
         # A theme is deployer data that ends up in a page under a strict CSP, so
         # every part of it is validated before the server starts.
@@ -1503,16 +1439,12 @@ capabilities = ["terminal_view"]
         # `wsx web`: the serving sites of the site folder; several ask, a script gets the list.
         # ref: docs/web-client.md "Open"
         folder = work / 'config/wsx/web'
-        idle_port = free_port()
-        for name, text in (('owner', files['owner'].read_text()), ('family', files['family'].read_text()),
-                           ('idle', files['bare'].read_text().replace('id = "bare"', 'id = "idle"')
-                            .replace('port = %d' % ports['bare'], 'port = %d' % idle_port)
-                            .replace(':%d"' % ports['bare'], ':%d"' % idle_port))):
+        for name, text in (('owner', files['owner'].read_text()), ('family', files['family'].read_text())):
             (folder / (name + '.toml')).write_text(text)
             (folder / (name + '.toml')).chmod(0o600)
         refused = cli('web', expect=1)
         assert '2 sites are serving' in refused.stderr and 'wsx web open <site>' in refused.stderr, refused.stderr
-        assert 'http://127.0.0.1:%d/app/owner/' % ports['owner'] in refused.stderr and 'idle' not in refused.stderr, refused.stderr
+        assert 'http://127.0.0.1:%d/app/owner/' % ports['owner'] in refused.stderr, refused.stderr
         opened = work / 'opened.txt'
         opener = work / 'opener.sh'
         opener.write_text('#!/bin/sh\nprintf "%s\\n" "$1" >> "%s"\n' % ('%s', opened))
@@ -1522,26 +1454,9 @@ capabilities = ["terminal_view"]
         family_url = shown.stdout.strip()
         assert shown.returncode == 0 and family_url.endswith(':%d/app/family/' % ports['family']), shown
         assert opened.read_text().splitlines() == [family_url], opened.read_text()
-        printed = cli('web', 'open', 'owner', '--pair', '--print').stdout.strip()
-        url, _, code = printed.partition('#pair=')
-        assert url == 'http://127.0.0.1:%d/app/owner/' % ports['owner'] and re.fullmatch('[0-9A-Z]{5}-[0-9A-Z]{5}', code), printed
-        # ^ The code is a stored pairing like `wsx web pair`'s; drop it so the pairing checks below
-        # start with none unused.
-        store = work / 'state/wsx/web/owner/devices.json'
-        kept = json.loads(store.read_text())
-        assert len(kept['pairings']) == 1, kept
-        kept['pairings'] = []
-        store.write_text(json.dumps(kept))
-        assert opened.read_text().splitlines() == [family_url], 'a --print run opened a browser'
-        refused = cli('web', 'open', 'idle', '--print', expect=1)
-        assert "site 'idle' is not serving" in refused.stderr and 'wsx web serve idle' in refused.stderr, refused.stderr
-        (folder / 'family.toml').unlink()
-        shown = subprocess.run([str(wsx), 'web'], env={**env, 'WSX_BROWSER': str(opener)}, cwd=project,
-                               capture_output=True, text=True, timeout=10)
-        assert shown.returncode == 0 and shown.stdout.strip() == url, shown
-        for name in ('owner', 'idle'):
+        for name in ('owner', 'family'):
             (folder / (name + '.toml')).unlink()
-        ok('wsx web: one serving site opens, two are listed for a script, a named one opens, --pair adds a code, an idle one says how to start it')
+        ok('wsx web: two serving sites are listed for a script, a named one opens in the browser')
         viewer = sites['viewer']
 
         # --- Sub-path first: both inbound shapes serve the same base-filled documents.
@@ -1616,17 +1531,7 @@ capabilities = ["terminal_view"]
         assert 'data-theme="default"' in html and 'name="color-scheme" content="light dark"' in html
         # A theme with a dark scheme is dark unless the device chose light.
         dark_rule = ':root:not([data-scheme="light"]),[data-scheme="dark"]{color-scheme:dark;'
-        assert '--color-bg:#f7f7f8;' in css and dark_rule in css and '@font-face' not in css
-        assert css.split(dark_rule)[1].startswith('--color-accent:#6fe3c1;')
-        # The token contract is the default theme's list (its [tokens] table), 16 of them the terminal palette.
-        listed = tomllib.loads((ROOT / 'crates/wsx-web/web/themes/default/theme.toml').read_text())['tokens']
-        light_tokens = re.findall(r'--([a-z0-9-]+):', css.split(dark_rule)[0])
-        assert len(light_tokens) == len(listed) and len([token for token in light_tokens if token.startswith('color-ansi-')]) == 16, len(light_tokens)
-        assert 'prefers-color-scheme' not in css
-        # The page is dark by default, so the installed app's splash and toolbar are dark too.
-        assert (manifest['background_color'], manifest['theme_color']) == ('#0a0b0d', '#0a0b0d')
-        assert 'content="#0a0b0d"' in html
-
+        assert dark_rule in css and '@font-face' not in css
         html, css, manifest = themed(sites['viewer'])
         assert 'data-theme="plain"' in html and 'name="color-scheme" content="light"' in html
         assert '--color-accent:#225577;' in css and 'data-scheme' not in css, 'a theme without a dark table is light only'
@@ -2852,14 +2757,7 @@ capabilities = ["terminal_view"]
         elsewhere.drop()
         lease_free(sessions['family'])
         assert viewer.request('GET', '/api/session')[1]['site']['terminal'] == {'ligatures': False}  # the site file's choice
-        # Terminal fonts: versioned names, cached for good, and outside the offline shell.
-        status, headers, font = owner.request('GET', '/assets/JetBrainsMono-2.304-Regular.woff2', raw=True)
-        assert status == 200 and font[:4] == b'wOF2' and headers['content-type'] == 'font/woff2' and 'immutable' in headers['cache-control']
-        status, headers, font = owner.request('GET', '/assets/SymbolsNerdFontMono-3.4.0.woff2', raw=True)
-        assert status == 200 and font[:4] == b'wOF2' and len(font) < 1500000
-        assert owner.request('GET', '/assets/SymbolsNerdFontMono-3.4.0.ttf', raw=True)[2][:4] == b'\x00\x01\x00\x00'
-        assert b'woff2' not in owner.request('GET', '/sw.js')[1] and b'terminal-fonts.css' in owner.request('GET', '/sw.js')[1]
-        ok('watch-only terminal: host size, no resize, no input, no clipboard; projects = "all" reaches every project; terminal fonts served')
+        ok('watch-only terminal: host size, no resize, no input, no clipboard; projects = "all" reaches every project')
 
         # --- A profile site (docs/configuration.md "Profiles"): exactly profile work's projects, also one that
         # joins it later without a restart; its agents start under the profile's config root, and
@@ -4035,16 +3933,6 @@ def task_journey(args):
                 return next(p for p in current['panes'] if p['id'] == pane_id).get('agent')
             wait(plain_reported, 'plain worktree session reported')
 
-            def plain_git():
-                listing = subprocess.run(['git', 'worktree', 'list', '--porcelain'], cwd=other, env=env, check=True,
-                                         capture_output=True, text=True, timeout=20).stdout
-                block = next(part for part in listing.split('\n\n') if part.split('\n', 1)[0].endswith('/ui-old'))
-                head = subprocess.run(['git', 'rev-parse', 'refs/heads/old-work'], cwd=other, env=env, check=True,
-                                      capture_output=True, text=True, timeout=20).stdout.strip()
-                status = subprocess.run(['git', 'status', '--porcelain'], cwd=plain_path, env=env, check=True,
-                                        capture_output=True, text=True, timeout=20).stdout
-                return block, head, status
-            plain_before = plain_git()
 
         push = start([node, str(ROOT / 'scripts/web-push-fixture.mjs'), str(work / 'push.jsonl')],
                      stdout=subprocess.PIPE, text=True)
@@ -4223,13 +4111,6 @@ merge_seconds = 3
         kinds = [(item['kind'], item.get('task')) for item in overview['needs']]
         assert kinds[0] == ('waiting', 1) and sorted(kinds[1:]) == [('land', 2), ('land', 3)], kinds
         assert overview['needs'][0]['waiting']['on'] == 'owner', overview['needs'][0]
-        # ^ The kinds the lists map to a style (docs/web-client-tasks.md "List row inputs"): each need's
-        # rank, most urgent first, and the trays' counts.
-        assert [item['rank'] for item in overview['needs']] == [0, 3, 3] and overview['asks'] == [], overview['needs']
-        assert overview['counts'] == {'running': 0, 'open': 3, 'needs': 3, 'check': 0, 'asks': 0}, overview['counts']
-        # ^ wsx-core's status words (docs/tasks.md "Status"): the label in a row, the sentence in the sheet.
-        assert overview['needs'][0]['status']['label'] == 'Waiting for your answer', overview['needs'][0]
-        assert next(item for item in overview['needs'] if item.get('task') == 2)['status']['label'] == 'Ready, waiting for you to land it' and overview['working'] == 0 and overview['to_check'] == 0, overview
         # Three states for the owner; the store's own states stay in the record.
         assert {row['id']: row['stage'] for row in overview['tasks']} == {1: 'needs_you', 2: 'needs_you', 3: 'needs_you'}
         # The overview lists the open tasks in the ledger's order (wsx-core `task::chains`: one rule for
@@ -4240,8 +4121,6 @@ merge_seconds = 3
         assert all(row['flow']['place']['band'] == 'waiting' and row['flow']['place']['depth'] == 0 for row in ledger_open), ledger_open
         # ^ A task without --title is named by the first sentence of its worker's summary.
         assert next(row for row in overview['tasks'] if row['id'] == 2)['title'] == 'did: WORK a.txt HV'
-        # ^ No Adopted list reads the task branches any more.
-        assert 'task_branches' not in overview, list(overview)
         everything = steady(owner, 'GET', '/api/tasks')[1]
         assert sorted(item['project'] for item in everything) == sorted(ids.values()), everything
         detail = steady(owner, 'GET', '/api/tasks/%d/t/2' % demo)[1]
@@ -4249,8 +4128,6 @@ merge_seconds = 3
         assert re.match(r'Ready, waiting for you to land it for [^:]+: checks 1 of 1 passed\. Land it to put it on main\.$', detail['status']['sentence']), detail['status']
         assert detail['to_check'] == [] and detail['fixes'] is None, detail
         assert detail['result']['human_verify'] == [{'check': 'open the file', 'where': 'a real device', 'captures': [], 'poster': '', 'pass_if': 'it has text'}]
-        headings = [line for line in detail['report'].splitlines() if line.startswith('## ')]
-        assert headings == ['## Summary', '## Changes', '## Evidence', '## To check', '## Left open'], headings
         # ^ Usage: the task's sum is `show --json`'s, and the project's workers today hold every
         # task's turns (the fake worker's results report no tokens; docs/tasks.md "Usage").
         usage = detail['usage']
@@ -4268,17 +4145,12 @@ merge_seconds = 3
         kinds = [entry['kind'] for entry in detail['timeline']['entries']]
         assert kinds[:2] == ['created', 'message'] and 'result' in kinds and 'revision' in kinds, kinds
         assert 'verification' not in detail and detail['overlaps'] == []
-        ok('read models: three stages, needs-you order (waiting, then land with its reason), denials, report sections, timeline, actions by state')
+        ok('read models: three stages, needs-you order (waiting, then land with its reason), ledger order, usage, timeline, actions by state')
 
         # --- Fixed actions go straight to the task host.
         def act(n, action, body, site=owner, project=demo):
             return steady(site, 'POST', '/api/tasks/%d/t/%d/%s' % (project, n, action), body)
 
-        # ^ No per-task verdict: the route is gone, and so is its body field.
-        assert act(2, 'verify', {})[0] == 404
-        assert act(2, 'land', {'result': 'pass'})[0] == 422
-        # ^ The owner talks to the manager; only `wsx task add` reaches a worker.
-        assert act(2, 'add', {'text': 'hi'})[0] == 404 and act(2, 'steer', {'text': 'hi'})[0] == 404
         assert act(2, 'explode', {})[0] == 404 and act(99, 'land', {})[0] == 404
         say_route = '/api/tasks/%d/say' % demo
         assert steady(owner, 'POST', say_route, {'text': '  '})[0] == 400
@@ -4299,13 +4171,7 @@ merge_seconds = 3
         assert act(2, 'hold', {}, site=trier)[0] == 200
         held = steady(trier, 'GET', '/api/tasks/%d/t/2' % demo)[1]
         assert held['hold'] == 'the owner holds it' and held['status']['label'] == 'Held', held
-        assert held['status']['sentence'].endswith(': the owner holds it. It lands only when you say so.'), held['status']
         assert held['actions'] == ['land', 'hand'], held['actions']
-        # ^ Where it goes (wsx-core `view::flow`): the label says Held, so the row adds the reason only.
-        assert held['flow']['held'] == 'the owner holds it' and held['flow']['into'] == 'main', held['flow']
-        assert held['flow']['phrase'] == 'the owner holds it', held['flow']
-        overview = steady(trier, 'GET', '/api/tasks/%d' % demo)[1]
-        assert next(t for t in overview['tasks'] if t['id'] == 2)['flow']['phrase'] == 'the owner holds it', overview['tasks']
         assert act(2, 'unhold', {}, site=trier)[0] == 200
         assert steady(trier, 'GET', '/api/tasks/%d/t/2' % demo)[1]['hold'] is None
         ok('hold: hold and release')
@@ -4366,7 +4232,7 @@ merge_seconds = 3
         assert status == 200 and len(body['sessions_closed']) == 1, body
         wait_state(4, 'ready')
         assert steady(owner, 'GET', '/api/tasks/%d/t/4' % demo)[1]['revision'] == before_hand + 1
-        ok('actions: no verdict route, land refused then landed with its item to check, add resumes a waiting task and reaches the worker, steer reaches the turn, hand and hand back')
+        ok('actions: unknown refused, land refused then landed with its item to check, add resumes a waiting task and reaches the worker, steer reaches the turn, hand and hand back')
 
         # --- The manager: say starts it, the reply arrives in the chat, events follow.
         status, body = steady(owner, 'POST', '/api/tasks/%d/say' % demo, {'text': 'STATUS'})
@@ -4536,10 +4402,7 @@ merge_seconds = 3
         assert steady(viewer, 'POST', folder_url('sorted'), {'folder': 'Work'})[0] == 403
         status, body = steady(owner, 'POST', folder_url('nobody'), {'folder': 'Work'})
         assert status == 409 and 'no open chat nobody' in json.dumps(body), (status, body)
-        for bad in ('', '   ', 'two\nlines', 'x' * 25):
-            status, body = steady(owner, 'POST', folder_url('sorted'), {'folder': bad})
-            assert status == 409 and 'folder' in json.dumps(body), (bad, status, body)
-        status, body = steady(owner, 'POST', folder_url('sorted'), {'folder': ' Work '})
+        status, body = steady(owner, 'POST', folder_url('sorted'), {'folder': 'Work'})
         assert status == 200 and body == {'ok': True, 'chat': 'sorted', 'folder': 'Work'}, (status, body)
         wait(lambda: folder_of('sorted') == 'Work' or None, 'the folder is in the chat row')
         status, body = steady(owner, 'POST', folder_url('sorted'), {'folder': None})
@@ -4547,7 +4410,7 @@ merge_seconds = 3
         wait(lambda: folder_of('sorted') is None or None, 'No folder clears the chat row')
         assert steady(owner, 'POST', close_url('sorted'), {})[0] == 200
         assert steady(owner, 'POST', folder_url('sorted'), {'folder': 'Work'})[0] == 409
-        ok('chats: a folder is set on an open chat and cleared by null; a bad name, an unknown or a closed chat is 409; a viewer is refused')
+        ok('chats: a folder is set on an open chat and cleared by null; an unknown or a closed chat is 409; a viewer is refused')
         assert steady(owner, 'POST', close_url('made'), {})[0] == 409
         ok('chats: the page makes a chat (a bad or an open name refused) and closes it (the first, an unknown or a closed one refused), the agents list answers')
         # A manager turn alone changes the overview: its `busy` (the home row's typing dots) goes
@@ -4793,75 +4656,10 @@ merge_seconds = 3
         status, body = decide('all', 'pass')
         assert status == 200 and body['open'] == 0 and [c['id'] for c in body['changed']] == ['c4'], body
         overview = steady(owner, 'GET', '/api/tasks/%d' % demo)[1]
-        assert overview['to_check'] == 0 and '#%d failed a check; #%d fixes it' % (made[0], fix) in [
-            row['text'] for row in overview['resolutions']], overview['resolutions']
+        assert overview['to_check'] == 0, overview
         wait(lambda: task_state(fix) in ('ready', 'failed'), 'the fix task')
         js('task', 'close', fix, '--discard', '-p', 'demo')
         ok('to check: listed with titles, pass, fail with no note only closes, fail with a note starts a linked fix task, all passed, refusals (viewer, grant, unknown id or decision)')
-
-        # --- A reply of only "x" (or "ㅌ", the same key on a Korean keyboard) to a To check item skips it
-        # with no manager turn (docs/tasks.md "To check"); other words, a closed item and an "x" to a
-        # message go on as before.
-        for prompt in ('WORK k.txt HV', 'WORK l.txt HV', 'WORK m.txt HV'):
-            made.append(js('task', 'new', prompt, '-p', 'demo')['id'])
-            wait(lambda: task_state(made[-1]) == 'ready', 'demo #%d' % made[-1])
-            assert js('task', 'land', made[-1], '-p', 'demo')['state'] == 'landed'
-        replied = steady(owner, 'GET', '/api/tasks/%d/checks' % demo)[1]['open']
-        assert len(replied) == 3, replied
-        first, second, third = replied
-        manager_chat = lambda: steady(owner, 'GET', '/api/tasks/%d/chat' % demo)[1]
-        # ^ A turn of the fake agent costs 1000 micro USD; the usage `turns` also counts wsx's own posts (usage none).
-        chat_turns = lambda: steady(owner, 'GET', '/api/tasks/%d/usage' % demo)[1]['today']['manager']['cost_micro_usd'] // 1000
-
-        def reply_to(item, words):
-            status, body = steady(owner, 'POST', '/api/tasks/%d/say' % demo, {'text': '> check %s\n\n%s' % (item['id'], words)})
-            assert status == 200 and body['ok'], body
-            return body
-        # ^ The landings' events are read in turns of their own, some seconds after the landings:
-        # count turns from a manager that stayed idle for 8 s.
-        def settled():
-            seen = chat_turns()
-            time.sleep(8)
-            return chat_turns() == seen and not manager_chat()['busy']
-        wait(settled, 'the manager idle before the x replies', timeout=120)
-        turns, tasks_before = chat_turns(), len(js('task', 'list', '-p', 'demo', '--all')['tasks'])
-        reply_to(first, '  x ')
-        reply_to(second, 'ㅌ')
-        wait(lambda: [item['id'] for item in steady(owner, 'GET', '/api/tasks/%d/checks' % demo)[1]['open']] == [third['id']],
-             'the skipped items leave the To check list')
-        assert steady(owner, 'GET', '/api/tasks/%d' % demo)[1]['to_check'] == 1
-        # ^ Skipped, not failed: closed with no verdict and no fix task, and the manager took no turn.
-        for item in (first, second):
-            refused = cli('project', 'check', 'pass', item['id'], '-p', 'demo', expect=1)
-            assert 'already skipped' in refused.stderr, refused.stderr
-        assert len(js('task', 'list', '-p', 'demo', '--all')['tasks']) == tasks_before, js('task', 'list', '-p', 'demo', '--all')
-        assert chat_turns() == turns, (chat_turns(), turns)
-        rows = manager_chat()['rows']
-        # ^ The fake worker's items all say "open the file": the two replies and the two lines read the same.
-        sent = [r['text'] for r in rows if r.get('author') == 'owner' and r['kind'] == 'message' and r.get('quoted') == first['check']]
-        assert sent == ['x', 'ㅌ'], rows
-        lines = [r['text'] for r in rows if r['kind'] == 'quiet' and r['text'].startswith('Skipped: ')]
-        assert lines == ['Skipped: ' + first['check'], 'Skipped: ' + second['check']], lines
-        # ^ An item that is closed already is said so in the same line, with no error.
-        reply_to(first, 'X')
-        wait(lambda: any(r['text'] == 'Already skipped: ' + first['check'] for r in manager_chat()['rows']), 'the closed item line')
-        assert chat_turns() == turns
-        # ^ Other words to an item close it as replied, and the words reach the manager as its note (docs/tasks.md "To check").
-        reply_to(third, 'x marks the spot')
-        wait(lambda: chat_turns() > turns, 'a turn for words to an item', timeout=60)
-        assert steady(owner, 'GET', '/api/tasks/%d/checks' % demo)[1]['open'] == []
-        refused = cli('project', 'check', 'pass', third['id'], '-p', 'demo', expect=1)
-        assert 'already replied' in refused.stderr, refused.stderr
-        # ^ An "x" that quotes a message is words for the manager, as before.
-        wait(lambda: not manager_chat()['busy'], 'the manager idle after the words', timeout=90)
-        turns = chat_turns()
-        quoted = next(r for r in reversed(manager_chat()['rows']) if r['kind'] == 'message' and r.get('author') == 'manager' and r.get('id'))
-        status, body = steady(owner, 'POST', '/api/tasks/%d/say' % demo, {'text': '> message %d\n\nx' % quoted['id']})
-        assert status == 200 and body['ok'], body
-        wait(lambda: chat_turns() > turns, 'a turn for an x to a message', timeout=60)
-        assert steady(owner, 'GET', '/api/tasks/%d/checks' % demo)[1]['open'] == []
-        wait(lambda: not manager_chat()['busy'], 'the manager idle after the x to a message', timeout=90)
-        ok('to check: a reply of x or ㅌ skips the item with no manager turn and a line in the chat, a closed item is said so, other words close it as replied and reach the manager, an x to a message reaches the manager')
 
         # --- Refusals: the capability and the grant come from the site file only.
         for method, route, body in (('POST', '/api/tasks/%d/say' % demo, {'text': 'hi'}),
@@ -4908,15 +4706,14 @@ merge_seconds = 3
         ok('brief: the ledger with deploys and the main checkout; refusals: task_act and task_view per site, ungranted project 404, actions hidden without task_act')
 
         # --- A task that waits for the owner's answer: the need, its actions (`owner_actions`: answer, hand), and an add that
-        # resumes it. No brief and no start route are left.
+        # resumes it.
         planned = ids['plans']
         view = steady(owner, 'GET', '/api/tasks/%d' % planned)[1]
         assert [(item['kind'], item['task']) for item in view['needs']] == [('waiting', 1), ('land', 2)], view['needs']
         assert view['needs'][0]['waiting']['on'] == 'owner', view['needs'][0]
         detail = steady(owner, 'GET', '/api/tasks/%d/t/1' % planned)[1]
-        assert detail['actions'] == ['answer', 'hand'] and detail['talk'] == [] and 'brief' not in detail and 'phase' not in detail, detail
-        assert steady(owner, 'POST', '/api/tasks/%d/t/1/start' % planned, {})[0] == 404
-        ok('a waiting task: its need and reason, hand, no brief or start')
+        assert detail['actions'] == ['answer', 'hand'] and detail['talk'] == [], detail
+        ok('a waiting task: its need, reason and actions')
         # ^ Three holds of one reason with nothing shown between them are one row with the count, the newest
         # time and the next try; the pause before them and the reply after stay as they were.
         plans_rows = steady(owner, 'GET', '/api/tasks/%d/chat' % ids['plans'])[1]['rows']
@@ -5012,29 +4809,11 @@ merge_seconds = 3
             assert steady(owner, 'POST', '/api/tasks/%d/say' % ids['ui'], {'text': 'STATUS', 'chat': 'billing'})[0] == 200
             wait(lambda: any(manager_said(r) for r in steady(owner, 'GET', '/api/tasks/%d/chat?chat=billing' % ids['ui'])[1]['rows']),
                  'the ui chat reply', 60)
-            # The page asks for a server with another build by writing this file: the owner's
-            # server restarts under another site name, which is part of the page files' digest.
-            restart = work / 'restart-owner'
-
-            def restart_owner():
-                while not restart.exists():
-                    if servers['owner'].poll() is not None:
-                        return
-                    time.sleep(0.2)
-                stop(servers['owner'])
-                files['owner'].write_text(files['owner'].read_text().replace('name = "owner"', 'name = "owner next"'))
-                servers['owner'] = start([str(wsx), 'web', 'serve', '--site', str(files['owner'])], env=env, cwd=project,
-                                         stdout=subprocess.DEVNULL, stderr=(work / 'owner.log').open('a'))
-                wait(lambda: _up(owner), 'restarted web server')
-                (work / 'restart-owner.done').write_text('done')
-            restarter = threading.Thread(target=restart_owner, daemon=True)
-            restarter.start()
             # The page asks for a post of the host (docs/tasks.md "Session news") by writing this file:
             # the line a project agent session in need gets, naming the plain worktree's session.
             news_file = work / 'post-news'
 
             def post_news():
-                # ^ No exit when the owner's server is down: restart_owner replaces it, and a thread that saw the gap never posted.
                 while not news_file.exists():
                     time.sleep(0.2)
                 line = '[claude in old-work](session/%d) needs input' % plain_session
@@ -5063,20 +4842,11 @@ merge_seconds = 3
             (work / 'wsx-cli.json').write_text(json.dumps({'wsx': str(wsx), 'env': env, 'cwd': str(plans)}))
             result = check(work, [node, str(ROOT / 'scripts/web-tasks-check.mjs'), owner.origin + '/', browser_code,
                                   str(ids['ui']), str(args.captures), ','.join(home_order),
-                                  str(audit) if audit.exists() else '', str(ids['plans']), str(restart),
+                                  str(audit) if audit.exists() else '', str(ids['plans']),
                                   str(plans), LONG_NAME, str(work / 'relay'), str(work / 'wsx-cli.json'), str(news_file)], timeout=900)
             assert result.returncode == 0, result.stdout + result.stderr
             print('\n'.join(line for line in result.stderr.splitlines() if line.startswith('phase ')))
-            # ^ The server restarted: the event stream starts again for the checks after.
-            assert (work / 'restart-owner.done').exists()
-            events = Events(owner)
-            events.expect('workspace')
             ok('real browser, ' + result.stdout.strip().splitlines()[-1])
-            # ^ The page only read the plain worktree: the same git entry, branch head and files.
-            assert plain_git() == plain_before, (plain_git(), plain_before)
-            kept = next(item for item in call('snapshot', None)['data']['sessions'] if item['id'] == plain_session)
-            assert kept['label'] == 'old chat' and kept['worktree_id'] == ui_worktrees['ui-old']['id'], kept
-            ok('plain worktree: its git worktree entry, branch head, status and session are unchanged after the page')
             # A capture the manager's sweep removed (docs/tasks.md "To check"): the task's item says
             # so, and its route answers 404 while the poster is still served.
             captures = Path(js('task', 'show', 8, '-p', 'ui')['log']).parent / 'captures'

@@ -192,6 +192,36 @@ export function soundCheck({ evaluate, fail }, size, { free, apart, settle }) {
 // a row or a count that pops in is at low opacity until it ends, and a capture or a lint would read it dim.
 export const animationsEnded = (until) => until("document.getAnimations().every((animation) => animation.effect?.getTiming().iterations === Infinity || (animation.playState !== 'running' && animation.playState !== 'pending'))", "the page kept moving");
 
+// Typing and pasting into a page's text box, for the checks.
+export function textInput(evaluate) {
+  // Type into the focused-to-be field as an input event does, the caret at the end.
+  const typeInto = (selector, value) => evaluate(`(() => { const field = document.querySelector(${JSON.stringify(selector)}); field.focus();
+    field.value = ${JSON.stringify(value)}; field.setSelectionRange(field.value.length, field.value.length);
+    field.dispatchEvent(new Event('input', { bubbles: true })); field.dispatchEvent(new KeyboardEvent('keyup', { bubbles: true })); })()`);
+  // Paste into a text box: a ClipboardEvent that carries a DataTransfer, as a browser sends it.
+  // "image" is a PNG named "image.png", as iOS and Chrome name a pasted screenshot, and "image-2"
+  // another one: 640 x 400 with a border, a grid, a corner block and its name, so a capture of the
+  // image viewer shows its fit and edges. Any other value is plain text. It returns false when the page cancelled the paste.
+  const pasteInto = (selector, what) => evaluate(`(async () => {
+    const data = new DataTransfer();
+    if (${JSON.stringify(what)}.startsWith('image')) {
+      const canvas = Object.assign(document.createElement('canvas'), { width: 640, height: 400 });
+      const pen = canvas.getContext('2d');
+      pen.fillStyle = '#e6e6e6'; pen.fillRect(0, 0, 640, 400);
+      pen.fillStyle = '#282c34'; pen.fillRect(8, 8, 624, 384);
+      pen.strokeStyle = '#5a5f69';
+      for (let at = 40; at < 640; at += 40) { pen.beginPath(); pen.moveTo(at, 8); pen.lineTo(at, 392); pen.moveTo(8, at); pen.lineTo(632, at); pen.stroke(); }
+      pen.fillStyle = '#468cdc'; pen.fillRect(8, 8, 112, 72);
+      pen.fillStyle = '#fac83c'; pen.font = 'bold 64px sans-serif'; pen.fillText(${JSON.stringify(what)}, 120, 240);
+      data.items.add(new File([await new Promise((done) => canvas.toBlob(done, 'image/png'))], 'image.png', { type: 'image/png' }));
+    } else data.setData('text/plain', ${JSON.stringify(what)});
+    const field = document.querySelector(${JSON.stringify(selector)});
+    field.focus();
+    return field.dispatchEvent(new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true }));
+  })()`);
+  return { typeInto, pasteInto };
+}
+
 // One capture with its audits. At most one filled accent control, no sideways scroll, no zooming
 // field, and no other field in the way of the composer's iOS arrows. `size()` is the viewport as
 // [width, height]; `fileOf(name)` is the capture's name; `before(name)` runs first; `record(file,

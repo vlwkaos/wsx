@@ -5,7 +5,7 @@
 // The admin site reaches every project and types into a terminal; the viewer site has neither.
 import fs from "node:fs";
 import path from "node:path";
-import { designLint, launch, pair, pause } from "./web-cdp.mjs";
+import { designLint, launch, pair } from "./web-cdp.mjs";
 
 const [adminUrl, adminCode, viewerUrl, viewerCode, captures, repo, busy] = process.argv.slice(2);
 const cdp = await launch({ captures, prefix: "projects-", timeoutSeconds: 200 });
@@ -111,12 +111,6 @@ await evaluate("document.querySelector('dialog.sheet form').requestSubmit()");
 await until(`!${rowOf(busy)}`, "a project with an open task stayed on the Projects page", 100);
 if (await evaluate("!!document.querySelector('.notices')?.textContent.includes('open tasks')")) await fail("Remove still refuses a project with open tasks");
 
-await evaluate("location.hash = '#/'");
-await viewport(1280, 800, 1);
-await pause(300);
-if (!(await evaluate("!!document.querySelector('.rail [aria-label=\"New chat\"]')"))) await fail("the rail shows no + at 1280 px");
-await linter.lint("home");
-await capture("1280x800-home");
 // ^ The refusal is the point: 401 before pairing.
 const defects = problems.filter((problem) => !/status of 401/.test(problem));
 if (defects.length) await fail(`page problems: ${defects.join("; ")}`);

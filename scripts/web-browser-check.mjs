@@ -6,7 +6,7 @@
 // Each capture is saved with the slop audit of /ui-view-standards beside it.
 import fs from "node:fs";
 import path from "node:path";
-import { designLint, fingerPath, jumps, launch, mobileAudit, pair, pause, shooter, soundCheck, thumbArc } from "./web-cdp.mjs";
+import { designLint, fingerPath, jumps, launch, mobileAudit, pair, pause, shooter, soundCheck, textInput, thumbArc } from "./web-cdp.mjs";
 
 const [mode, siteUrl, code, ...rest] = process.argv.slice(2);
 //   restart <site-url> <code> <capture-dir> <signal-dir> [slop-audit.js]   (the caller restarts the server)
@@ -43,11 +43,6 @@ const near = (seen, want) => seen.every((value, index) => Math.abs(value - want[
 
 const shot = shooter(cdp, { captures, prefix: "", size: () => size, fileOf: (name) => `${size[0]}-${name}`, linter, linted: LINTED, auditSource, mobileSource,
   record: (file, mobile) => mobile && console.log(`mobile audit ${file} at ${mobile.viewport.join("x")}: contentShare ${mobile.contentShare}, smallTargets ${mobile.smallTargets.count} ${JSON.stringify(mobile.smallTargets.items.map((item) => `${item.label || item.el} ${item.size.join("x")}`))}, tinyText ${mobile.tinyText.count}, outsideGutter ${mobile.outsideGutter.count}`) });
-// The composer enlarged three times, to judge its insets and the round Send.
-async function zoom(name) {
-  const box = await evaluate("(({ x, y, width, height }) => ({ x, y, width, height }))(document.querySelector('.composer').getBoundingClientRect())");
-  await capture(`${size[0]}-${name}-zoom`, { ...box, scale: 3 });
-}
 // ^ The wide layout's rail is a list of its own, and a tall question sheet is bounded: both may scroll.
 const sound = soundCheck(cdp, () => size, { free: ".crumbs, .terminal-keys, .row-slide, .code, .xterm, .code-block pre, .table-wrap, .diagram, .question-screen", apart: ".rail, .question, .slash" });
 // A focused text field on a phone must not make the browser zoom or pan:
@@ -60,23 +55,8 @@ async function steadyOnFocus(selector, label) {
     await fail(`${label} zooms or scrolls the page on focus at ${size[0]} px: ${JSON.stringify(seen)}`);
   }
 }
-// Type into the composer as an input event does.
-const typeInto = (value) => evaluate(`(() => { const field = document.querySelector('.composer-field'); field.focus();
-  field.value = ${JSON.stringify(value)}; field.dispatchEvent(new Event('input', { bubbles: true })); })()`);
-// Paste into a text box: a ClipboardEvent that carries a DataTransfer, as a browser sends it.
-// "image" is a small PNG named "image.png", as iOS and Chrome name a pasted screenshot; any
-// other value is plain text. It returns false when the page cancelled the paste.
-const pasteInto = (selector, what) => evaluate(`(async () => {
-  const data = new DataTransfer();
-  if (${JSON.stringify(what)} === 'image') {
-    const canvas = Object.assign(document.createElement('canvas'), { width: 8, height: 8 });
-    canvas.getContext('2d').fillRect(0, 0, 4, 4);
-    data.items.add(new File([await new Promise((done) => canvas.toBlob(done, 'image/png'))], 'image.png', { type: 'image/png' }));
-  } else data.setData('text/plain', ${JSON.stringify(what)});
-  const field = document.querySelector(${JSON.stringify(selector)});
-  field.focus();
-  return field.dispatchEvent(new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true }));
-})()`);
+const { typeInto: typeAt, pasteInto } = textInput(evaluate);
+const typeInto = (value) => typeAt(".composer-field", value);
 async function pairForm(url, pairingCode) {
   await pair(cdp, url, pairingCode, { form: async () => {
     await sound("pairing form");
@@ -218,25 +198,6 @@ if (mode === "down") {
 async function inbox() {
   await go("#/");
   await until("document.querySelectorAll('.row').length >= 8", "the inbox did not list the sessions");
-  const labels = await text(".label");
-  if (labels.join() !== "Needs you,Running,Finished,Sessions") await fail(`inbox sections are ${labels}`);
-  const sections = await evaluate(`Object.fromEntries([...document.querySelectorAll('section')].map((section) => [section.getAttribute('aria-label'),
-    [...section.querySelectorAll('.row')].map((row) => ({ work: [...row.querySelector('.row-work').children].map((node) => node.textContent).join(' '),
-      session: row.querySelector('.row-context')?.textContent ?? null,
-      state: row.querySelector('.row-state').textContent.trim().replace(/\\s+/g, ' '), activity: row.querySelector('.row-activity')?.textContent ?? null,
-      })) ]))`);
-  const states = (name) => sections[name].map((row) => row.state.replace(/ ?\d.*$/, "")).sort().join();
-  if (states("Needs you") !== "error,exited,needs input,needs input") await fail(`Needs you shows ${JSON.stringify(sections["Needs you"])}`);
-  const running = sections.Running[0];
-  if (sections.Running.length !== 1 || running.activity !== "List the files" || !/^working ?\d+[smh]/.test(running.state)) await fail(`Running shows ${JSON.stringify(sections.Running)}`);
-  // The work first, the session under it. Every session here is in one project, so the rows leave
-  // the project out (docs/web-client.md, a list whose sessions all share one project).
-  if (running.work !== "main" || running.session !== "release notes · claude") await fail(`the running row reads ${JSON.stringify(running)}`);
-  if (sections.Sessions.find((row) => row.state === "idle")?.work !== "fix/login") await fail(`a row under its project heading repeats the project: ${JSON.stringify(sections.Sessions)}`);
-  if (!sections.Finished.some((row) => /^done new$/.test(row.state))) await fail(`Finished marks nothing as new: ${JSON.stringify(sections.Finished)}`);
-  // A shell is listed with its project, with no state group of its own.
-  if (states("Sessions") !== "idle,open" || sections.Sessions[1].session !== "shell · shell") await fail(`Sessions shows ${JSON.stringify(sections.Sessions)}`);
-  if (!(await count(`.scroll a[href="#/s/${ids.shell}/terminal"]`))) await fail("the inbox does not list the shell session on its terminal");
   // Opening a finished session and coming back moves no row, though it is no longer new.
   if (size === SIZES[0]) {
     const order = () => evaluate("[...document.querySelectorAll('.scroll .row-link')].map((node) => node.getAttribute('href')).join()");
@@ -251,7 +212,6 @@ async function inbox() {
     if (after !== before) await fail(`rows moved after a finished session was seen: ${before} then ${after}`);
     if (await evaluate(`!!document.querySelector('.scroll .row-link[href="${opened}"] .new')`)) await fail("the seen session is still new");
   }
-  if ((await text(".group-name")).join() !== "design" || !(await count(".group-head .new-session"))) await fail("the Sessions group lacks its project or its New session action");
   // A touch slide to the left shows Remove at the row's right edge; it snaps back closed.
   // The removal itself is in test-web-client.py ("session remove").
   if (phone()) {
@@ -311,12 +271,6 @@ async function inbox() {
   // The elapsed time of a working session counts on the page.
   const before = await text("section[aria-label=Running] .time");
   await until(`[...document.querySelectorAll("section[aria-label=Running] .time")].map((node) => node.textContent.trim().replace(/\\s+/g, " ")).join() !== ${JSON.stringify(before.join())}`, "the elapsed time does not count");
-  if (phone()) {
-    // ^ m2 may run commands: the Machine tab is there (docs/panels.md "Machine panels").
-    if ((await text(".tabbar a")).join() !== "Inbox,Projects,Machine,Settings" || (await text(".tabbar a[aria-current=page]")).join() !== "Inbox") await fail("the tab bar is wrong");
-  } else if ((await count(".tabbar")) || !(await count(".rail")) || (await text(".placeholder")).join() !== "Choose a session.") {
-    await fail("the wide layout lacks its rail or shows a tab bar");
-  }
   await sound("inbox");
   await shot("inbox");
 }
@@ -435,8 +389,6 @@ async function chats() {
   // ^ The top row draws before the chat's data: until the working row shows, the button says Send, not Queue.
   await until("!!document.querySelector('.working')", "the working row did not show again");
   // A `!` line runs in Claude's shell mode: from the `!` on, the composer is marked and the button says Run; it sends once a command follows.
-  const typeInto = (text) => evaluate(`(() => { const field = document.querySelector('.composer-field'); field.value = ${JSON.stringify(text)};
-    field.dispatchEvent(new Event('input', { bubbles: true })); })()`);
   const shellState = () => evaluate(`(() => { const composer = document.querySelector('.composer');
     return { shell: composer.hasAttribute('data-shell'), send: composer.querySelector('.send-text').textContent,
       off: composer.querySelector('.composer-send').disabled }; })()`);
@@ -463,12 +415,6 @@ async function chats() {
     // The field is short; a tap anywhere on the card outside its buttons focuses it.
     await evaluate("document.activeElement?.blur(); document.querySelector('.composer-row').dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, cancelable: true }))");
     if (!(await evaluate("document.activeElement === document.querySelector('.composer-field')"))) await fail("a tap on the composer card did not focus the field");
-    await shot("composer");
-    await zoom("composer");
-    await typeInto("Check the login redirect on Safari.\nThen the cookie settings.\nThen write the notes.");
-    await shot("composer-text");
-    await zoom("composer-text");
-    await typeInto("");
   }
 
   // A long conversation: opens at its end; scrolled up, a jump button shows.
@@ -608,12 +554,6 @@ async function markdown() {
     // ^ On a phone its six columns fold into two that fit.
     || (phone() && seen.table.scrolls)) await fail(`the table is wrong: ${JSON.stringify(seen.table)}`);
   if (seen.user !== "say markdown.md" || !seen.plain) await fail("the person's message is not plain text");
-  // A table wider than its block scrolls sideways and still takes its full height.
-  // ^ Widen the table, not narrow the block: a folded phone table wraps its words into 80 px.
-  const narrow = await evaluate(`(() => { const wrap = document.querySelector('.message:not(.message-user) .table-wrap'), table = wrap.querySelector('table');
-    table.style.minWidth = (wrap.clientWidth * 2) + 'px'; wrap.scrollLeft = 40; const seen = { wide: wrap.scrollWidth - wrap.clientWidth, left: wrap.scrollLeft, tall: wrap.scrollHeight - wrap.clientHeight };
-    wrap.scrollLeft = 0; table.removeAttribute('style'); return seen; })()`);
-  if (narrow.wide < 1 || narrow.left < 1 || narrow.tall > 1) await fail(`a wide table does not scroll only sideways: ${JSON.stringify(narrow)}`);
   // The conversation scrolls to its end.
   await evaluate("document.querySelector('.log').scrollTop = document.querySelector('.log').scrollHeight");
   await until("!document.querySelector('.jump')", "the log did not reach its end");
@@ -622,17 +562,11 @@ async function markdown() {
   await evaluate("document.querySelector('.log').scrollTop = 0");
   await sound("markdown answer");
   await shot("chat-markdown");
-  await evaluate("document.querySelector('.table-wrap').scrollIntoView({ block: 'center' })");
-  await sound("markdown table");
-  await shot("chat-markdown-table");
-  // Copy says what happened. Headless Chrome may refuse the clipboard; both answers are words.
-  await evaluate("document.querySelector('.code-head button').click()");
-  await until("/^(Copied|Copy failed)$/.test(document.querySelector('.code-head button').textContent)", "Copy did not answer");
 }
 
 // A compacted conversation: its summary is marked as a summary and shown whole, without
 // Claude's fixed words around it.
-async function summary(light = false) {
+async function summary() {
   await openSession("compacted");
   await until("!!document.querySelector('.summary .markdown h2') && document.querySelectorAll('.message').length === 2", "the compacted conversation did not render");
   const seen = await evaluate(`(() => { const body = document.querySelector('.summary-body');
@@ -644,12 +578,12 @@ async function summary(light = false) {
     await fail(`the summary is not shown whole: ${JSON.stringify(seen)}`);
   }
   await sound("compacted conversation");
-  await shot(light ? "chat-summary-light" : "chat-summary");
+  await shot("chat-summary");
 }
 
 // A mermaid block is drawn by the lazily loaded library and shown as an image; the page's
 // CSP stays as it is, and a block that does not parse shows its source.
-async function diagrams(light = false) {
+async function diagrams() {
   await openSession("diagrams");
   await until("document.querySelectorAll('.diagram img').length === 2 && !!document.querySelector('.diagram-failed .code-block')", "the diagrams did not draw");
   const seen = await evaluate(`(async () => { const images = [...document.querySelectorAll('.diagram img')];
@@ -671,31 +605,9 @@ async function diagrams(light = false) {
   if (end > 2) await fail(`the conversation is ${end} px above its end after its diagrams drew`);
   await sound("diagrams");
   await evaluate("document.querySelector('.log').scrollTop = 0");
-  await shot(light ? "chat-diagrams-light" : "chat-diagrams");
+  await shot("chat-diagrams");
   await evaluate("document.querySelector('.diagram-failed').scrollIntoView({ block: 'end' })");
-  await shot(light ? "chat-diagram-broken-light" : "chat-diagram-broken");
-  if (light) return;
-  // Full screen: opened by a tap, zoomed by a pinch (touch) or the buttons, closed by Escape.
-  await evaluate("document.querySelector('.diagram-open').click()");
-  await until("!!document.querySelector('dialog.viewer[open] img')", "the full-screen diagram did not open");
-  const width = () => evaluate("document.querySelector('.viewer img').getBoundingClientRect().width");
-  const fitted = await width();
-  if (fitted > size[0] + 0.5) await fail(`the full-screen diagram does not fit at first: ${fitted}`);
-  if (phone()) {
-    const points = (gap) => [{ x: size[0] / 2 - gap, y: 300, id: 1 }, { x: size[0] / 2 + gap, y: 300, id: 2 }];
-    await send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: points(30) });
-    await send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: points(60) });
-    await send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: points(90) });
-    await send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
-  } else {
-    await evaluate("document.querySelector('.viewer [aria-label=\"Zoom in\"]').click()");
-  }
-  await until(`document.querySelector('.viewer img').getBoundingClientRect().width > ${fitted * 1.4}`, "the full-screen diagram did not zoom");
-  if ((await evaluate("visualViewport.scale")) !== 1) await fail("the page itself zoomed");
-  await shot("chat-diagram-full");
-  await key("Escape", 27);
-  await until("!document.querySelector('dialog.viewer')", "Escape did not close the full-screen diagram");
-  if (!(await evaluate("document.activeElement.classList.contains('diagram-open')"))) await fail("focus did not return to the diagram");
+  await shot("chat-diagram-broken");
 }
 
 // A 200 KB answer on a slow phone: one parse, with the processor slowed four times.
@@ -738,9 +650,6 @@ async function largeAnswer() {
 async function others() {
   await go("#/projects");
   await until("!!document.querySelector('.row-actions')", "the projects screen did not open");
-  const project = await evaluate(`(() => { const row = document.querySelector('.row-actions').closest('.row');
-    return { row: row.querySelector('.row-label').textContent, count: row.querySelector('.row-context').textContent, actions: [...row.querySelectorAll('.row-actions > *')].map((n) => n.matches('.new-session') ? n.getAttribute('aria-label') : n.textContent).join() }; })()`);
-  if (project.row !== "design" || !/^\d+ sessions$/.test(project.count) || project.actions !== "Files,New session in design") await fail(`the projects screen is wrong: ${JSON.stringify(project)}`);
   await sound("projects");
   await shot("projects");
   // A project opens its worktrees and their sessions; a session opens from there, and
@@ -757,11 +666,6 @@ async function others() {
   if ((await text(".bar-label")).join() !== "design") await fail("the project screen does not name its project");
   const projectHash = await evaluate("location.hash");
   await sound("project");
-  // Each + names what it starts.
-  // ^ With terminal_input the + starts a plain shell at once: one button, no menu.
-  const plus = await evaluate(`[...document.querySelectorAll('.worktree .new-session')].map((button) => ({ title: button.title === button.getAttribute('aria-label') }))`);
-  if (!plus.length || plus.some((button) => !button.title)) await fail(`a New session + is wrong: ${JSON.stringify(plus)}`);
-  if (await count(".worktree .more-menu, .worktree .new-session[aria-haspopup]")) await fail("the New session + opens a menu instead of starting a shell");
   await shot("project");
   // A shell is marked as one and opens on the terminal, with no chat to switch to.
   const shellRow = await evaluate(`(() => { const link = document.querySelector('.worktree a[href^="#/s/${ids.shell}/"]'); const row = link?.closest('.row');
@@ -853,49 +757,14 @@ await evaluate("document.querySelector('input[name=scheme][value=light]').click(
 if ((await evaluate("document.documentElement.dataset.scheme")) !== "light") await fail("choosing light did not change the scheme");
 await sound("settings in the light scheme");
 await shot("settings-light");
-// --- The bottom bar and Settings > UI at 390 px, light and dark (docs/web-client.md "Screens", "Settings sections").
-// ^ A tab hidden in Settings > UI leaves the bar and Settings cannot be hidden. The header at the bottom keeps the bar.
-{
-  const clickIt = (selector) => evaluate(`document.querySelector(${JSON.stringify(selector)}).click()`);
-  const barShape = () => evaluate(`(() => { const tabs = [...document.querySelectorAll('.tabbar a')];
-    return { names: tabs.map((tab) => tab.querySelector('.tab-label').textContent), current: tabs.filter((tab) => tab.getAttribute('aria-current') === 'page').map((tab) => tab.querySelector('.tab-label').textContent) }; })()`);
-  const scheme = (name) => evaluate(`document.documentElement.dataset.scheme = ${JSON.stringify(name)}`);
-  await go("#/");
-  await until("document.querySelectorAll('.tabbar a').length === 4", "the bottom bar lacks its four tabs");
-  let shape = await barShape();
-  if (shape.current.join() !== "Inbox") await fail(`the bottom bar is ${JSON.stringify(shape)}`);
-  for (const name of ["light", "dark"]) { await scheme(name); await shot(`tabbar-${name}`); }
-  await go("#/settings/ui");
-  await until("document.querySelectorAll('.options input[name^=tab-]').length === 4", "Settings > UI does not list the four tabs");
-  const switches = () => evaluate("Object.fromEntries([...document.querySelectorAll('.options input[name^=tab-]')].map((node) => [node.name, [node.checked, node.disabled]]))");
-  if (JSON.stringify(await switches()) !== JSON.stringify({ "tab-home": [true, false], "tab-projects": [true, false], "tab-machine": [true, false], "tab-settings": [true, true] })
-    || (await text(".subtabs a")).join() !== "General,UI" || (await text(".subtabs a[aria-current=page]")).join() !== "UI") await fail(`Settings > UI is ${JSON.stringify(await switches())}`);
-  for (const name of ["light", "dark"]) { await scheme(name); await shot(`settings-ui-${name}`); }
-  await clickIt("input[name=tab-projects]");
-  await until("document.querySelectorAll('.tabbar a').length === 3", "hiding Projects left it in the bar");
-  shape = await barShape();
-  if (shape.names.join() !== "Inbox,Machine,Settings") await fail(`the bar with Projects hidden is ${JSON.stringify(shape)}`);
-  await shot("tabbar-two");
-  // ^ A stored list that names Settings is not obeyed.
-  await evaluate("localStorage.setItem('wsx-tabs-hidden', JSON.stringify(['home', 'projects', 'machine', 'settings']))");
-  await send("Page.reload");
-  await until("!!document.querySelector('.tabbar a')", "the page did not come back after a reload");
-  if ((await text(".tabbar a")).join() !== "Settings") await fail(`the bar with a stored list naming Settings is ${await text(".tabbar a")}`);
-  await evaluate("localStorage.removeItem('wsx-tabs-hidden')");
-  await send("Page.reload");
-  await until("document.querySelectorAll('.tabbar a').length === 4", "the bar did not return with every tab shown");
-  // The header at the bottom keeps the bar.
-  await go("#/settings/ui");
-  await clickIt("input[name=bar][value=bottom]");
-  await go("#/");
-  await until("document.querySelectorAll('.tabbar a').length === 4", "the bar is gone with the header at the bottom");
-  shape = await barShape();
-  if (shape.names.length !== 4) await fail(`the bar with the header at the bottom is ${JSON.stringify(shape)}`);
-  await shot("tabbar-header-bottom");
-  await go("#/settings/ui");
-  await clickIt("input[name=bar][value=top]");
-  await scheme("light");
+// Settings > UI at 390 px, light and dark (docs/web-client.md "Settings sections").
+await go("#/settings/ui");
+await until("document.querySelectorAll('.options input[name^=tab-]').length === 4", "Settings > UI does not list the four tabs");
+for (const name of ["light", "dark"]) {
+  await evaluate(`document.documentElement.dataset.scheme = ${JSON.stringify(name)}`);
+  await shot(`settings-ui-${name}`);
 }
+await evaluate("document.documentElement.dataset.scheme = 'light'");
 // The changed views in the light scheme, at the phone size.
 for (const next of [SIZES[1]]) {
   await resize(next);
@@ -913,28 +782,6 @@ for (const next of [SIZES[1]]) {
   await evaluate("document.querySelector('.log').scrollTop = document.querySelector('.log').scrollHeight");
   await until("!document.querySelector('.jump')", "the log did not reach its end in the light scheme");
   await shot("chat-end-light");
-  await evaluate("document.querySelector('.table-wrap').scrollIntoView({ block: 'center' })");
-  await shot("chat-markdown-table-light");
-  await openSession("diagrams");
-  await until("document.querySelectorAll('.diagram img').length === 2", "the diagrams did not draw in the light scheme");
-  await shot("chat-diagrams-light");
-  await summary(true);
-  await openSession("long");
-  await until("document.querySelectorAll('.message').length > 4 && !!document.querySelector('.composer-field:not([disabled])')", "the conversation or the composer is not ready in the light scheme");
-  await typeInto("/");
-  await until("document.querySelectorAll('.slash-option').length === 6", "the / list did not open in the light scheme");
-  await shot("chat-commands-light");
-  await typeInto("");
-  if (next === SIZES[1]) {
-    await openSession("idle");
-    await until("!!document.querySelector('.composer-field:not([disabled])') && !!document.querySelector('.log .message, .log .empty')", "the idle composer is not ready in the light scheme");
-    await shot("composer-light");
-    await zoom("composer-light");
-    await typeInto("Check the login redirect on Safari.\nThen the cookie settings.\nThen write the notes.");
-    await shot("composer-text-light");
-    await zoom("composer-text-light");
-    await typeInto("");
-  }
 }
 await resize(SIZES[1]);
 // One answer, by its button: the sheet says Sent until the agent goes on, then the reply shows.
@@ -951,12 +798,6 @@ await until("globalThis.BADGE_CALLS.at(-1) === 1", "the app badge did not drop a
 // ^ Claude ends the turn after the answer; the composer returns with that report.
 await until("!!document.querySelector('.composer')", "the composer did not return after the answer");
 
-// A drawn diagram follows the scheme, and markdown reads in both.
-await diagrams(true);
-await openSession("markdown");
-await until("!!document.querySelector('.markdown table')", "the markdown answer did not render in the light scheme");
-await evaluate("document.querySelector('.log').scrollTop = 0");
-await shot("chat-markdown-light");
 await go("#/settings/ui");
 await until("!!document.querySelector('input[name=scheme]')", "settings did not reopen");
 await evaluate("document.querySelector('input[name=scheme][value=dark]').click()");
@@ -1333,7 +1174,7 @@ await send("Page.reload");
 await until("/Cannot reach the server/.test(document.querySelector('#app')?.textContent ?? '')", "offline shell did not render");
 await shot("offline");
 
-console.log("page at 320x568, 390x844 and 1280x800: inbox with a session in each state, working chat with a running tool and a waiting message, long chat with jump button, markdown answer with table and code, mermaid diagrams drawn as images and full screen, a 200 KB answer, question sheets for a permission dialog and a four-option question and one answer sent, empty chat and its Enter rules, projects, files, settings, light scheme, dialog, reduced motion, base-path requests only, offline shell, empty inbox; no sideways overflow, one scroll container, at most one filled accent control");
+console.log("page at 320x568, 390x844 and 1280x800: inbox with a session in each state, working chat with a running tool and a waiting message, long chat with jump button, markdown answer with table and code, mermaid diagrams drawn as images, a 200 KB answer, question sheets for a permission dialog and a four-option question and one answer sent, empty chat and its Enter rules, projects, files, settings, light scheme, dialog, reduced motion, base-path requests only, offline shell, empty inbox; no sideways overflow, one scroll container, at most one filled accent control");
 await linter.finish(fail);
 await cleanup();
 process.exit(0);

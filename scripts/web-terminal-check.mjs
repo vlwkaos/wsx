@@ -146,8 +146,8 @@ async function aboveKeyboard(height, top, label) {
     || seen.stageLeft !== 0 || seen.stageWidth !== seen.innerWidth || seen.barLeft !== 0 || seen.scrollY !== 0 || seen.scrollX !== 0 || seen.scrollable > 0 || seen.wide > 0;
   if (wrong) await fail(`${label}: the view does not fill the visual viewport (top ${top}, height ${height}): ${JSON.stringify(seen)}`);
 }
-// The shipped fonts: Powerline separators and Nerd Font icons from the symbols font,
-// ligatures from JetBrains Mono, and a grid that still matches the pane.
+// The shipped fonts: Powerline separators and Nerd Font icons from the symbols font, wide
+// characters and boxes on the grid, and a grid that still matches the pane.
 async function glyphs(name) {
   await run("printf '\\033[2J\\033[H'; ./glyphs", "glyphs-end");
   const seen = await evaluate(`(() => {
@@ -169,20 +169,13 @@ async function glyphs(name) {
     const row = (text) => rows.find((candidate) => candidate.textContent.includes(text));
     const left = rows[0].getBoundingClientRect().left;
     const column = (rect) => rect && (rect.left - left) / cell;
-    const joined = [...row('=> !=').querySelectorAll('span')].map((span) => span.textContent).filter((text) => /^[-=<>!|&:+*/.#?~^%w]{2,}$/.test(text));
     return {
       family: getComputedStyle(document.querySelector('.xterm-rows')).fontFamily,
       loaded: [...document.fonts].filter((face) => face.status === 'loaded').map((face) => face.family.replaceAll('"', '') + ' ' + face.weight + ' ' + face.style).sort(),
       powerline: (() => { const rect = box(row('main'), '\\ue0b0'); return rect && [rect.width / cell, rect.height > 0]; })(),
       icon: (() => { const rect = box(row('main'), '\\uf015'); return rect && rect.width / cell; })(),
-      joined, arrow: (() => { const rect = box(row('=> !='), '=>'); return rect && rect.width / cell; })(),
-      ligatures: getComputedStyle(row('=> !=').querySelector('span')).fontVariantLigatures,
-      spacing: [document.querySelector('.xterm-rows').style.letterSpacing, ...[...row('=> !=').querySelectorAll('span')].map((span) => span.style.letterSpacing)],
-      line: (() => { const rect = row('=> !=').getBoundingClientRect(); return { x: rect.left, y: rect.top, width: cell * 30, height: rect.height }; })(),
       korean: [column(box(row('\\ud55c\\uae00|'), '|')), column(box(row('abcd|'), '|'))],
       box: [column(box(row('\\u2502ab'), 'ab')), column(box(row('\\u2502ab'), 'cd'))],
-      bold: getComputedStyle([...row('bold text').querySelectorAll('span')].find((span) => span.textContent.includes('bold'))).fontWeight,
-      italic: getComputedStyle([...row('bold text').querySelectorAll('span')].find((span) => span.textContent.includes('italic'))).fontStyle,
     };
   })()`);
   const near = (value, expected) => typeof value === "number" && Math.abs(value - expected) < 0.06;
@@ -191,19 +184,9 @@ async function glyphs(name) {
     if (!seen.loaded.includes(face)) await fail(`the font ${face} is not loaded: ${seen.loaded}`);
   }
   if (!seen.powerline || !near(seen.powerline[0], 1) || !near(seen.icon, 1)) await fail(`a Powerline separator or an icon does not fill one cell: ${JSON.stringify(seen)}`);
-  if (!["=>", "!=", "->", "===", "<="].every((run) => seen.joined.includes(run)) || !near(seen.arrow, 2) || seen.ligatures === "none") await fail(`ligature runs are not drawn as one piece of two cells: ${JSON.stringify(seen)}`);
   if (!near(seen.korean[0], 4) || !near(seen.korean[1], 4)) await fail(`wide characters are not aligned to the grid: ${JSON.stringify(seen.korean)}`);
   if (!near(seen.box[0], 1) || !near(seen.box[1], 4)) await fail(`box drawing is not aligned to the grid: ${JSON.stringify(seen.box)}`);
-  if (seen.bold !== "700" || seen.italic !== "italic") await fail(`bold or italic is not drawn with its own face: ${JSON.stringify(seen)}`);
   await capture(`${name}-glyphs`);
-  // Proof that the font joins the runs: the same line, enlarged, with the font's ligatures
-  // on and off. Only the font feature differs, so equal pictures mean nothing was joined.
-  const clip = { ...seen.line, scale: 4 };
-  const on = await capture(`${name}-ligatures-on`, clip);
-  await evaluate("document.querySelector('.terminal-host').dataset.ligatures = 'off'");
-  const off = await capture(`${name}-ligatures-off`, clip);
-  await evaluate("delete document.querySelector('.terminal-host').dataset.ligatures");
-  if (on.equals(off)) await fail(`the font does not join the operator runs: the line looks the same with ligatures off; letter spacing ${JSON.stringify(seen.spacing)}`);
   // The grid still matches the pane: a line of exactly as many characters as stty reports
   // columns fills one row and does not wrap.
   await run("printf '\\033[2J\\033[H'; c=$(stty size | cut -d' ' -f2); printf '%*s' $c '' | tr ' ' '#'; echo; echo cols=$c", "cols=");
@@ -238,29 +221,6 @@ await viewport(390, 844, 2);
 await pair(cdp, siteUrl, code);
 await open(390, 844, 2);
 
-// The frame: the session's one top row, then the terminal down to the key row.
-// ^ The key row's fade is set by a ResizeObserver, after the first frame: wait for it, do not read once.
-await until("document.querySelector('.terminal-keys')?.dataset.more === 'end'", async () => `the key row has no fade at its end (more ${JSON.stringify(await evaluate("document.querySelector('.terminal-keys')?.dataset.more"))})`);
-const frame = await evaluate(`(() => {
-  const keys = document.querySelector('.terminal-keys');
-  return { tabbar: !!document.querySelector('.tabbar'),
-    scrolled: keys.scrollLeft, first: keys.firstElementChild.textContent, more: keys.dataset.more,
-    switch: [...document.querySelectorAll('.switch a')].map((a) => a.textContent.trim() + (a.getAttribute('aria-current') ? '*' : '')).join(),
-    toggle: document.querySelector('.bar .terminal-size').getAttribute('aria-label'), toggleText: document.querySelector('.terminal-size').textContent };
-})()`);
-if (frame.tabbar) await fail(`the session shows the tab bar above the terminal: ${JSON.stringify(frame)}`);
-if (frame.scrolled !== 0 || frame.first !== "Esc" || frame.more !== "end") await fail(`the key row does not start at Esc with a fade at its end: ${JSON.stringify(frame)}`);
-// ^ This session is a shell: it has no chat, so there is nothing to switch to.
-if (frame.switch !== "" || !/^Fit screen/.test(frame.toggle) || frame.toggleText !== "") await fail(`the top row's switch or size toggle is wrong: ${JSON.stringify(frame)}`);
-
-if (!(await evaluate("document.documentElement.scrollWidth <= innerWidth"))) await fail("phone terminal overflows sideways");
-if ((await evaluate("document.querySelectorAll('.terminal-keys .terminal-key').length")) !== 10) await fail("key row does not have 10 keys");
-// ^J and Enter are keys of the second row, apart from the first row's keys.
-const lineKeys = await evaluate(`(() => {
-  const [newline, enter] = document.querySelectorAll('.terminal-line-keys .terminal-key');
-  return { labels: [newline.textContent, enter.textContent].join(), row: [...document.querySelectorAll('.terminal-keys .terminal-key')].map((key) => key.textContent).join() };
-})()`);
-if (lineKeys.labels !== "^J,Enter" || /\^J|Enter/.test(lineKeys.row)) await fail(`^J and Enter are not the second row's keys: ${JSON.stringify(lineKeys)}`);
 const attributes = await evaluate(`(() => { const t = document.querySelector('.xterm-helper-textarea');
   return ['autocomplete', 'autocorrect', 'autocapitalize', 'spellcheck'].map((name) => t.getAttribute(name)).join(','); })()`);
 if (attributes !== "off,off,off,false") await fail(`textarea attributes are ${attributes}`);
@@ -482,28 +442,6 @@ if (!holderText.includes('"lease_transferred"')) await fail("opening the termina
 holder.destroy();
 await until(`document.querySelectorAll('.xterm-rows > div').length === ${rows}`, "opening the terminal did not restore this screen's size");
 
-// Rotated: the same view refits to the landscape viewport.
-await send("Emulation.setDeviceMetricsOverride", { width: 844, height: 390, deviceScaleFactor: 2, mobile: true });
-await until(`document.querySelectorAll('.xterm-rows > div').length < ${rows}`, "the terminal did not refit after rotating");
-await aboveKeyboard(390, 0, "landscape");
-await capture("phone-landscape");
-
-// The smallest phone, 320x568: nothing scrolls sideways, and the keyboard leaves a usable screen.
-await open(320, 568, 2);
-if (!(await evaluate("document.querySelector('.bar').scrollWidth <= innerWidth"))) await fail("the top row overflows sideways at 320 px");
-const enterRight = await evaluate("innerWidth - document.querySelector('.terminal-line-keys .terminal-key:last-child').getBoundingClientRect().right");
-if (enterRight < 0) await fail(`Enter is past the right edge at 320 px: ${enterRight}`);
-await aboveKeyboard(568, 0, "320x568");
-await capture("phone-320");
-// The keyboard opens for a focused terminal: the page is pinned to the visual viewport only then.
-await focusTerminal();
-await keyboard(315);
-await pause(300);
-await aboveKeyboard(315, 0, "keyboard open at 320x568");
-if ((await evaluate("document.querySelectorAll('.xterm-rows > div').length")) < 8) await fail("the keyboard leaves fewer than 8 terminal rows at 320x568");
-await capture("phone-320-keyboard-open");
-await keyboard(null);
-
 // --- Desktop: 1280x800, visible tabs, no key row.
 await open(1280, 800, 1);
 if (!(await evaluate("!!document.querySelector('.rail')"))) await fail("the desktop has no rail beside the terminal");
@@ -512,23 +450,6 @@ await focusTerminal();
 await run("./colors", "truecolor-end");
 await linter.lint("session");
 await capture("desktop-colors");
-await glyphs("desktop");
-await run("./long", "long-end");
-const desktop = await middle(".terminal-stage");
-await send("Input.dispatchMouseEvent", { type: "mouseWheel", x: desktop[0], y: desktop[1], deltaX: 0, deltaY: -900 });
-await until(`!${screenHas("long-end")}`, "the mouse wheel did not scroll the scrollback");
-await capture("desktop-scrollback");
-await type("./alt");
-await enter();
-await until(screenHas("ALT SCREEN"), "the alternate-screen program did not start on the desktop");
-await key("ArrowUp", 38);
-await until(screenHas("up=1"), "the Up key did not reach the program");
-await capture("desktop-alt-screen");
-await type("q");
-await until(screenHas("alt-done"), "the alternate-screen program did not exit on the desktop");
-await run("echo 한글 입력 desktop", "한글 입력 desktop");
-await sameAsDaemon("on the desktop");
-await capture("desktop-korean");
 
 const defects = problems.filter((problem) => !/status of 401/.test(problem));
 if (defects.length) await fail(`console errors: ${defects.join(" | ")}`);

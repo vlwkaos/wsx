@@ -2,8 +2,7 @@
 """Model-free stand-in for `pi --mode rpc`, used by test-task.py as a fallback agent.
 
 Each `prompt` command is one run. `PIREFUSE <file>` refuses the prompt command itself with the words
-of <file>, as Pi does without an API key: no run follows. `PIHANG <file>` starts a run that writes nothing
-until <file> exists. `PIERROR <file>` ends the run as a provider's refusal, with the
+of <file>, as Pi does without an API key: no run follows. `PIERROR <file>` ends the run as a provider's refusal, with the
 words of <file> as the error; `PICOST <usd>` reports that cost for the run; `PICTX <n>` reports a context of n tokens. A worker (its instructions name a task worker) does
 `WORK <file>` (writes and commits it), `ASKRUN <pid>` (asks the owner to run `kill <pid>`, `wsx project run`) and sends its result to `wsx task result -`, as the
 Pi adapter's instructions ask; a manager answers "pi answers: <first line>". The run then
@@ -23,33 +22,14 @@ import hashlib
 import json
 import os
 import re
+import runpy
 import subprocess
 import sys
-import time
 
+# ^ Its neighbour owns what both fakes do alike (the `wsx memory` probe).
+CLAUDE_FAKE = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'fake-claude-stream.py')
 TRACE = os.environ.get('FAKE_CLAUDE_TRACE') or os.path.join(os.getcwd(), '..', 'fake-claude.trace')
 
-
-def memory_probe():
-    """What a worker's `wsx memory` calls answer through its host's broker: the exit code and the
-    first words of each answer, for scenario 27m of test-task.py."""
-    calls = [
-        ('search', ['wsx', 'memory', 'search', 'seed', '--json'], None),
-        ('add_episode', ['wsx', 'memory', 'add', '--kind', 'episode', '--slug', 'worker-note', '--text-file', '-',
-                         '--source', 'task:1', '--json'], 'The worker learned a thing.'),
-        ('add_rule', ['wsx', 'memory', 'add', '--kind', 'rule', '--slug', 'worker-rule', '--text-file', '-',
-                      '--source', 'task:1', '--verified-by', 'owner:1', '--json'], 'A rule by a worker.'),
-        ('update_rule', ['wsx', 'memory', 'update', '--slug', 'seed-rule', '--text-file', '-', '--source', 'task:1'],
-         'Changed by a worker.'),
-        ('supersede_rule', ['wsx', 'memory', 'supersede', 'seed-rule', 'worker-note', '--source', 'task:1'], None),
-        ('other_scope', ['wsx', 'memory', 'add', '--scope', 'default', '--kind', 'episode', '--slug', 'elsewhere',
-                         '--text-file', '-', '--source', 'task:1'], 'Not in its own project.'),
-    ]
-    answers = {}
-    for name, argv, text in calls:
-        done = subprocess.run(argv, input=text, capture_output=True, text=True)
-        answers[name] = [done.returncode, (done.stdout + done.stderr).strip()[:1500]]
-    return answers
 
 def trace(record):
     with open(TRACE, 'a') as out:
@@ -97,7 +77,7 @@ def option(argv, name):
 
 
 def argv_shown(argv):
-    # ^ The instruction texts are long; their own words are checked as `worker` and `talk_rule`.
+    # ^ The instruction texts are long; their own words are checked as `worker`.
     return [('<text>' if before in ('--append-system-prompt', '--system-prompt') and not os.path.isfile(value) else value)
             for before, value in zip([''] + argv, argv)]
 
@@ -147,7 +127,7 @@ def main():
     worker = 'You are a task worker' in instructions
     runner = runner_policy() if option(argv, '-e') else None
     trace({'launch': True, 'session': session, 'model': option(argv, '--model'), 'cwd': os.getcwd(),
-           'worker': worker, 'talk_rule': "Judge from the owner's words" in instructions, 'rpc': '--mode' in argv and option(argv, '--mode') == 'rpc',
+           'worker': worker,
            'no_tools': '--no-tools' in argv, 'no_session': '--no-session' in argv,
            'thinking': option(argv, '--thinking'), 'argv': argv_shown(argv),
            'agent_dir': agent_dir, 'agent_dir_files': sorted(os.listdir(agent_dir)) if agent_dir else None,
@@ -182,11 +162,6 @@ def main():
               'data': {'disposition': 'started'}})
         emit({'type': 'agent_start'})
         words = text.split()
-        if 'PIHANG' in own and not os.path.exists(own[own.index('PIHANG') + 1]):
-            # ^ A run that writes nothing until the file exists: the host ends it by its quiet bound.
-            trace({'session': session, 'hang': own[own.index('PIHANG') + 1]})
-            while not os.path.exists(own[own.index('PIHANG') + 1]):
-                time.sleep(0.5)
         if 'PIERROR' in own:
             with open(own[own.index('PIERROR') + 1]) as refusal:
                 error = refusal.read().strip()
@@ -214,7 +189,7 @@ def main():
                         trace({'session': session, 'git_failed': git[-3:], 'error': done.stderr[-800:]})
                         sys.exit(1)
             if 'MEMORY' in words:
-                trace({'session': session, 'memory': memory_probe()})
+                trace({'session': session, 'memory': runpy.run_path(CLAUDE_FAKE)['memory_probe']()})
             if 'ASKRUN' in words:
                 # ^ As fake-claude-stream.py: ask the owner for `kill <pid>` through the broker.
                 pid = words[words.index('ASKRUN') + 1]
@@ -253,9 +228,7 @@ def main():
         emit({'type': 'tool_execution_start', 'toolCallId': 't1', 'toolName': 'bash', 'args': {'command': 'git status'}})
         emit({'type': 'message_end', 'message': {
             'role': 'assistant', 'model': option(argv, '--model') or 'fake', 'stopReason': 'stop',
-            # ^ PITHINK: a long thinking block ahead of the short answer, as Pi's `thinking` content has.
-            'content': ([{'type': 'thinking', 'thinking': 'the whole answer, in prose. ' * 8}] if 'PITHINK' in own else [])
-            + [{'type': 'text', 'text': answer}],
+            'content': [{'type': 'text', 'text': answer}],
             'usage': {'input': context, 'output': 10, 'cacheRead': 0, 'cacheWrite': 0, 'totalTokens': context + 10,
                       'cost': {'input': 0, 'output': 0, 'cacheRead': 0, 'cacheWrite': 0, 'total': cost}}}})
         emit({'type': 'agent_end', 'messages': [], 'willRetry': False})

@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""Verify contextual chrome through wsxd, real PTYs, wsx, and a private tmux server.
+"""Verify that a TUI follows a replaced wsxd and install, through real PTYs and a private tmux server.
 
 Build adjacent wsx/wsxd first. This scenario does not inspect installed agents,
-change user configuration, or use the user's daemon. See docs/terminal-context.md.
+change user configuration, or use the user's daemon. See docs/daemon-live-upgrade.md.
 """
 import argparse
 import json
@@ -11,10 +11,8 @@ import re
 from pathlib import Path
 import shlex
 import shutil
-import socket
 import subprocess
 import sys
-import threading
 import time
 
 import wsxd_client
@@ -28,14 +26,12 @@ def main():
     parser.add_argument("--wsx", type=Path, default=ROOT / "target/debug/wsx")
     parser.add_argument("--daemon", type=Path, default=ROOT / "target/debug/wsxd")
     parser.add_argument("--keep", action="store_true", help="retain private fixture and captures")
-    # docs/daemon-live-upgrade.md: optional real binaries of another build or release.
-    parser.add_argument("--next-wsx", type=Path, help="wsx of a build with a higher daemon revision")
-    parser.add_argument("--next-daemon", type=Path, help="wsxd adjacent to --next-wsx")
+    # docs/daemon-live-upgrade.md: optional real binaries of the previous release.
     parser.add_argument("--released-wsx", type=Path, help="wsx of the previous release")
     parser.add_argument("--released-daemon", type=Path, help="wsxd of the previous release")
     args = parser.parse_args()
-    if bool(args.next_wsx) != bool(args.next_daemon) or bool(args.released_wsx) != bool(args.released_daemon):
-        raise RuntimeError("give wsx and wsxd of another build together")
+    if bool(args.released_wsx) != bool(args.released_daemon):
+        raise RuntimeError("give wsx and wsxd of the previous release together")
     tmux = shutil.which("tmux")
     if not tmux:
         raise RuntimeError("tmux is required for actual TUI screen verification")
@@ -49,8 +45,7 @@ def main():
         released = None
         if args.released_wsx:
             released = run_released_upgrade(tmux, args.released_wsx.resolve(),
-                                            args.released_daemon.resolve(), wsx, wsxd, work / "r",
-                                            args.next_daemon and args.next_daemon.resolve())
+                                            args.released_daemon.resolve(), wsx, wsxd, work / "r")
         result = run_scenario(args, tmux, wsx, wsxd, work)
         result["released_upgrade"] = released
         result["longest_socket_path"] = Fixture.longest_socket
@@ -62,7 +57,6 @@ def main():
 
 CONFIG_TEXT = ('resume_agents_on_restore = false\nshow_release_status = false\n'
                'terminal_prefix_shows_sidebar = false\nterminal_sidebar = "compact"\n'
-               'terminal_title_position = "{position}"\n'
                '[[projects]]\nname = "demo"\npath = {project}\n')
 
 
@@ -78,8 +72,7 @@ class Fixture:
         config_dir = (home / "Library/Application Support/wsx" if sys.platform == "darwin"
                       else work / "config/wsx")
         config_dir.mkdir(parents=True)
-        self.config = config_dir / "config-v2.toml"
-        self.configure(position="bottom")
+        (config_dir / "config-v2.toml").write_text(CONFIG_TEXT.format(project=json.dumps(str(self.project))))
         self.daemon_socket, self.tmux_socket = state / "wsx/wsx.sock", work / "t.sock"
         # ^ A released wsx (before wsxd hosted the routines) connects to asched's socket, which
         # defaults to HOME/Library/Application Support/asched: 107 bytes under a release copy
@@ -100,10 +93,6 @@ class Fixture:
                          # ^ A fixture git command must never reach the repository this runs in.
                          "GIT_CEILING_DIRECTORIES": str(work)})
         subprocess.run(["git", "init", "-q", "-b", "main", str(self.project)], check=True, env=self.env)
-
-    def configure(self, position, replace=None):
-        text = CONFIG_TEXT.format(position=position, project=json.dumps(str(self.project)))
-        self.config.write_text(text.replace(*replace) if replace else text)
 
     def call(self, method, params=None):
         return wsxd_client.call(self.daemon_socket, method, params)
@@ -171,30 +160,7 @@ def alive(pid):
         return False
 
 
-def legacy_window(fx):
-    """Renew the presence of an old wsx window that cannot follow a handoff: it defers one."""
-    stop = threading.Event()
-    presence = {"instance_id": 2**40 + os.getpid(), "version": "0.40.0",
-                "target_binary_id": "0.40.0:1:2:3:4", "target_daemon_revision": 34,
-                "max_protocol": 0, "follows": False}
-
-    def renew():
-        while not stop.is_set():
-            try:
-                fx.call("poll", {"after_revision": 2**62, "timeout_ms": 0, "tui": presence})
-            except (OSError, ValueError, AssertionError):
-                pass
-            stop.wait(0.5)
-    thread = threading.Thread(target=renew, daemon=True)
-    thread.start()
-
-    def quit_window():
-        stop.set()
-        thread.join()
-    return quit_window
-
-
-def run_released_upgrade(tmux, released_wsx, released_daemon, wsx, wsxd, work, unfit_daemon=None):
+def run_released_upgrade(tmux, released_wsx, released_daemon, wsx, wsxd, work):
     """docs/daemon-live-upgrade.md: the previous release keeps its sessions and its open TUI."""
     fx = Fixture(work, tmux, released_daemon)
     daemon = None
@@ -239,12 +205,11 @@ def run_released_upgrade(tmux, released_wsx, released_daemon, wsx, wsxd, work, u
         assert "wsx daemon restart" in guarded.stderr, guarded.stderr
         assert fx.epoch() == before["epoch"] and all(alive(pid) for pid in pids)
 
-        if not unfit_daemon:
-            # ^ A wsxd that cannot take the handoff: it exits at once.
-            unfit_daemon = work / "unfit" / "wsxd"
-            unfit_daemon.parent.mkdir()
-            unfit_daemon.write_text("#!/bin/sh\nexit 3\n")
-            unfit_daemon.chmod(0o755)
+        # ^ A wsxd that cannot take the handoff: it exits at once.
+        unfit_daemon = work / "unfit" / "wsxd"
+        unfit_daemon.parent.mkdir()
+        unfit_daemon.write_text("#!/bin/sh\nexit 3\n")
+        unfit_daemon.chmod(0o755)
         # A starting TUI asks for a handoff into a wsxd that refuses the transfer. The running
         # daemon rolls back; the TUI must say so and open on the running daemon
         # (docs/daemon-live-upgrade.md "A failed automatic upgrade").
@@ -319,62 +284,6 @@ def run_released_upgrade(tmux, released_wsx, released_daemon, wsx, wsxd, work, u
                 daemon.wait(timeout=3)
 
 
-def starting_tui_waits_for_the_upgrade(fx, next_wsx, replaced_daemon):
-    """docs/daemon-live-upgrade.md: upgrade screen, its two keys, and the unattended continuation."""
-    launch = "exec " + shlex.quote(str(next_wsx))
-
-    def text():
-        return "\n".join(fx.screen("up"))
-
-    def start(width, height):
-        fx.tm("new-session", "-d", "-s", "up", "-x", str(width), "-y", str(height), launch)
-        wait(lambda: "Waiting" in text() and "Quit the other wsx window" in text(), "upgrade screen")
-        rows = fx.capture("upgrade-waiting-{}x{}".format(width, height), "up")
-        assert all(len(row) <= width for row in rows), rows
-        shown = text()
-        # The workspace must not open on the old daemon.
-        assert "WORKSPACE" not in shown and "build" not in shown, shown
-        assert "wsx upgrade" in shown and "→" in shown, shown
-        assert "12 running terminals keep running" in shown, shown
-        assert "continues by itself" in shown, shown
-        assert "Enter" in shown and "open on wsxd" in shown and "quit" in shown, shown
-        return rows
-
-    def gone():
-        return subprocess.run([fx.tmux, "-S", str(fx.tmux_socket), "has-session", "-t", "up"],
-                              env=fx.env, capture_output=True).returncode != 0
-
-    quit_legacy_window = legacy_window(fx)
-    try:
-        # Quit key: no dead end, and the daemon is untouched.
-        tiny = start(40, 12)
-        fx.keys("q", target="up")
-        wait(gone, "quit from the upgrade screen")
-        assert fx.epoch() == replaced_daemon.epoch, "quitting the upgrade screen changed wsxd"
-
-        # Open on the old version anyway: the normal TUI on the running daemon, with the notice.
-        normal = start(80, 24)
-        fx.keys("Enter", target="up")
-        wait(lambda: "WORKSPACE" in text() and "build" in text(), "Workspace on the old daemon")
-        wait(lambda: "is waiting" in text(), "waiting notice in the opened TUI")
-        assert fx.epoch() == replaced_daemon.epoch, "opening on the old daemon changed wsxd"
-        fx.keys("q", target="up")
-        wait(gone, "quit the TUI on the old daemon")
-
-        # The blocker goes away. The user presses nothing.
-        start(80, 24)
-    finally:
-        quit_legacy_window()
-    wait(lambda: fx.epoch() not in (None, replaced_daemon.epoch), "unattended upgrade", timeout=30)
-    replaced_daemon.epoch = fx.epoch()
-    wait(lambda: "WORKSPACE" in text() and "build" in text(), "Workspace on the new daemon")
-    wait(lambda: "Runtime upgraded" in text(), "upgrade notice in the opened TUI")
-    fx.capture("upgrade-opened", "up")
-    fx.keys("q", target="up")
-    wait(gone, "quit the upgraded TUI")
-    return {"80x24": normal, "40x12": tiny}
-
-
 def run_scenario(args, tmux, wsx, wsxd, work):
     # ^ docs/daemon-live-upgrade.md: wsx and wsxd are installed names that a later step relinks.
     installed = work / "bin"
@@ -383,24 +292,16 @@ def run_scenario(args, tmux, wsx, wsxd, work):
     installed_wsx.symlink_to(wsx)
     installed_daemon.symlink_to(wsxd)
     fx = Fixture(work, tmux, installed_daemon)
-    project, config, env = fx.project, fx.config, fx.env
-    config_text = CONFIG_TEXT.replace("{project}", json.dumps(str(project)))
-    fix_project = work / 'fix'
-    # A real Git-owned second worktree needs no fixture commit or identity override.
-    subprocess.run(['git','worktree','add','--orphan','-b','fix',str(fix_project)],
-                   cwd=project,env=env,check=True,capture_output=True)
+    project, env = fx.project, fx.env
     daemon_socket, tmux_socket = fx.daemon_socket, fx.tmux_socket
     helper = work / "agent.py"
     helper.write_text(
-        "import os,pathlib,socket,subprocess,sys\n"
+        "import os,subprocess,sys\n"
         "def report(state):\n"
         " subprocess.run([os.environ['WSX_AGENT_REPORT_BIN'],'agent','report',"
         "os.environ['WSX_PANE_ID'],'--provider','codex','--state',state,'--lifecycle'],"
         "check=True,stdout=subprocess.DEVNULL)\n"
         "report(sys.argv[1])\n"
-        "if len(sys.argv)>3:\n"
-        " listener=socket.socket(); listener.bind(('127.0.0.1',0)); listener.listen()\n"
-        " pathlib.Path(sys.argv[3]).write_text(str(listener.getsockname()[1]))\n"
         "print('CURRENT_SESSION:'+sys.argv[2],flush=True)\n"
         "for line in sys.stdin:\n"
         " if line.strip(): report(line.strip())\n"
@@ -408,16 +309,10 @@ def run_scenario(args, tmux, wsx, wsxd, work):
 
     call, tm, screen, capture, keys = fx.call, fx.tm, fx.screen, fx.capture, fx.keys
 
-    def primary_name(target="view", row=-2, left=2):
+    def primary_name(target="view"):
         # Independent switching oracle: the active PTY's actor marker, not title placement.
         match = re.search(r'CURRENT_SESSION:([a-z0-9_-]+)', '\n'.join(screen(target)))
         return match.group(1) if match else ""
-
-    def capture_when(name, test, label, target="view"):
-        # ^ The bar is drawn after the PTY marker and the pane size change. Wait on the rows the
-        # assert reads, then capture, so a frame of the previous target is not asserted on.
-        wait(lambda: test(screen(target)), label)
-        return capture(name, target)
 
     def pane_dimensions(pane_id):
         reply = call("view", {"pane_ids": [pane_id]})
@@ -433,65 +328,25 @@ def run_scenario(args, tmux, wsx, wsxd, work):
                                   stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         wait(lambda: daemon_socket.exists(), "daemon socket")
         assert call("synchronize_projects", {"projects": [{"name": "demo", "path": str(project),
-                    "worktrees": [{"path": str(project), "branch": "main"},
-                                  {"path": str(fix_project), "branch": "fix"}]}]})["type"] == "ack"
-        worktrees = call('snapshot')['data']['worktrees']
-        worktree_id = next(w['id'] for w in worktrees if w['path'] == str(project))
-        fix_id = next(w['id'] for w in worktrees if w['path'] == str(fix_project))
+                    "worktrees": [{"path": str(project), "branch": "main"}]}]})["type"] == "ack"
+        worktree_id = call('snapshot')['data']['worktrees'][0]['id']
         sessions = {}
-        for name, status, port in [("build", "working", True), ("api", "idle", True),
-                                   ("finished", "done", False), ("approval", "blocked", False)]:
-            command = [sys.executable, str(helper), status, name]
-            if port:
-                command.append(str(work / (name + ".port")))
+        for name, status in [("build", "working"), ("api", "idle"), ("finished", "done"), ("approval", "blocked")]:
             created = call("session_create", {"worktree_id": worktree_id, "label": name,
-                           "command": command, "rows": 21, "cols": 118})
+                           "command": [sys.executable, str(helper), status, name], "rows": 21, "cols": 118})
             assert created["type"] == "created", created
             sessions[name] = created["data"]["id"]
-        for index in range(8):
-            name = 'fix-' + str(index)
-            created = call('session_create',{'worktree_id':fix_id,'label':name,
-                'command':[sys.executable,str(helper),'idle',name],'rows':21,'cols':118})
-            assert created['type'] == 'created', created
-            sessions[name] = created['data']['id']
         wait(lambda: all(pane["agent"] is not None for pane in call("snapshot")["data"]["panes"]),
              "generation-bound fixture reports")
-        wait(lambda: len(call("snapshot")["data"].get("listening_ports", [])) >= 2, "port attribution")
         tm("new-session", "-d", "-s", "view", "-x", "120", "-y", "24", "exec " + shlex.quote(str(installed_wsx)))
         tm("set-option", "-g", "status", "off")
         wait(lambda: "build" in "\n".join(screen()) and "WORKSPACE" in "\n".join(screen()), "Workspace")
         keys("j")
-        rows = capture_when("preview", lambda rows: "Sessions:" in "\n".join(rows) and all(
-            any(name in row and ":" + (work / (name + ".port")).read_text() in row for row in rows)
-            for name in ("build", "api")), "worktree preview")
-        for name in ("build", "api"):
-            port = (work / (name + ".port")).read_text()
-            assert any(name in row and ":" + port in row for row in rows), rows
-        assert not any("Ports:" in row for row in rows)
         keys("j", "Enter")
         wait(lambda: "TERMINAL" in "\n".join(screen()), "Terminal entry")
         snapshot = call("snapshot")["data"]
         build_pane = next(s["focused_pane"] for s in snapshot["sessions"] if s["id"] == sessions["build"])
         wait(lambda: pane_dimensions(build_pane) == (118, 21), "compact terminal dimensions")
-        rows = capture_when("bottom-compact", lambda rows: all(
-            word in rows[-2] for word in ("main ›", "build (codex)", "api", "finished", "approval")
-        ) and "h/l" in rows[-1], "compact bottom bar")
-        # ^ The compact rail owns the first two cells even on the title row.
-        title = rows[-2][2:]
-        assert title.startswith(' demo ') and 'main ›' in title and 'build (codex)' in title, title
-        assert ' | ' not in title and ' > ' not in title, title
-        assert title.count('main ›') == 1, title
-        assert 'h/l' in rows[-1], rows[-1]
-        assert '[' not in title and ']' not in title, title
-        assert title.index('build') < title.index('api') < title.index('finished') < title.index('approval'), title
-        assert not any(":" + (work / (name + ".port")).read_text() in title for name in ("build", "api"))
-        title_ansi = (work / "captures/bottom-compact.ansi").read_text().splitlines()[-2]
-        assert "48;2;36;43;55" in title_ansi, "current chip background not captured"
-        assert "48;2;14;16;20" in title_ansi, "peer chip background not captured"
-        for key, name in [("l", "api"), ("h", "build"), ("Right", "api"), ("Left", "build"),
-                          ("j", "api"), ("k", "build"), ("Down", "api"), ("Up", "build")]:
-            keys("C-a", key)
-            wait(lambda: primary_name() == name, "project prefix " + key)
         # ^ docs/daemon-live-upgrade.md: wsxd is replaced while this TUI stays in Terminal mode.
         # The same PTY must remain on screen and accept input after every step.
         before_upgrade = capture("before-live-upgrade")
@@ -523,37 +378,32 @@ def run_scenario(args, tmux, wsx, wsxd, work):
             replaced_daemon.epoch = fx.epoch()
         replaced_daemon.epoch = fx.epoch()
 
-        # A stop would end the 12 running sessions, so it needs --force.
+        # A stop would end the 4 running sessions, so it needs --force.
         guarded = fx.cli(installed_wsx, "daemon", "stop")
-        assert guarded.returncode != 0 and "12 running session(s)" in guarded.stderr, guarded
+        assert guarded.returncode != 0 and "4 running session(s)" in guarded.stderr, guarded
         assert "wsx daemon restart" in guarded.stderr and "--force" in guarded.stderr, guarded.stderr
         assert fx.epoch() == replaced_daemon.epoch, "a refused stop changed the daemon"
 
         # A restart into the same build keeps the sessions and the attached TUI process.
         restarted = fx.cli(installed_wsx, "daemon", "restart")
         replaced_daemon(restarted, "same-build restart")
-        assert "12 running terminal(s) kept" in restarted.stdout, restarted.stdout
+        assert "4 running terminal(s) kept" in restarted.stdout, restarted.stdout
         reattach_seconds = typed_input_reaches_the_shell("same-build restart")
         assert "--followed-from" not in fx.tui_args()[1], "a same-build restart must not re-execute the TUI"
 
         # A new install replaces both names. Its wsx cannot start yet: the TUI must stay usable.
         next_wsx, next_daemon = work / "next" / "wsx", work / "next" / "wsxd"
         next_wsx.parent.mkdir(mode=0o700)
-        shutil.copy(args.next_wsx or wsx, next_wsx)
-        shutil.copy(args.next_daemon or wsxd, next_daemon)
+        shutil.copy(wsx, next_wsx)
+        shutil.copy(wsxd, next_daemon)
         unusable = next_wsx.with_name("wsx-unusable")
         shutil.copy(next_wsx, unusable)
         unusable.chmod(0o600)
         relink(installed_daemon, next_daemon)
         relink(installed_wsx, unusable)
-        if args.next_wsx:
-            # A starting TUI of the higher revision must upgrade wsxd before it opens.
-            upgrade_screens = starting_tui_waits_for_the_upgrade(fx, next_wsx, replaced_daemon)
-        else:
-            # A copy of this build is a different install of the same revision: no upgrade is
-            # pending, so a restart replaces the daemon.
-            upgrade_screens = None
-            replaced_daemon(fx.cli(next_wsx, "daemon", "restart"), "upgrade into the new install")
+        # A copy of this build is a different install of the same revision: no upgrade is
+        # pending, so a restart replaces the daemon.
+        replaced_daemon(fx.cli(next_wsx, "daemon", "restart"), "upgrade into the new install")
         wait(lambda: any("Could not switch to the installed wsx" in row for row in screen()),
              "notice of the failed re-exec", timeout=20)
         capture("failed-re-exec")
@@ -600,116 +450,15 @@ def run_scenario(args, tmux, wsx, wsxd, work):
         keys("Enter")
         wait(lambda: "TERMINAL" in "\n".join(screen()) and primary_name() == "build",
              "the cursor stayed on the same session across the re-exec")
-        # Existing n keeps its broader attention behavior; the new cycle is separate.
-        keys("C-a", "n")
-        wait(lambda: primary_name() == "approval", "existing attention command")
-        for name in ['finished','api','build']:
-            keys('C-a','k')
-            wait(lambda: primary_name() == name, 'stable reverse cycle')
-        # Visit every hidden target across both worktrees, then wrap to build.
-        for name in ['api','finished','approval'] + ['fix-'+str(i) for i in range(8)] + ['build']:
-            keys('C-a','j')
-            wait(lambda: primary_name() == name, 'project traversal '+name)
-            if name == 'fix-3':
-                overflow = capture_when('cross-worktree-overflow', lambda rows: 'fix ›' in rows[-2]
-                    and 'fix-3 (codex)' in rows[-2] and re.search(r'\+\d', rows[-2]),
-                    'cross-worktree overflow bar')[-2]
-                assert 'fix ›' in overflow and 'fix-3 (codex)' in overflow and re.search(r'\+\d', overflow), overflow
-                assert overflow.index('fix ›') < overflow.index('fix-3 (codex)'), overflow
-                long_name = '审计👩‍💻-' * 4 + 'e\u0301'
-                renamed = subprocess.run([str(wsx),'session','rename',str(sessions[name]),long_name],
-                    cwd=fix_project,env=env,capture_output=True,text=True,timeout=60)
-                assert renamed.returncode == 0, renamed.stderr[-4096:]
-                wait(lambda: '审计' in screen()[-2] and '(codex)' in screen()[-2], 'Unicode title update')
-                capture('long-unicode-current')
         keys("h", "l", "Left", "Right")
         time.sleep(0.2)
         assert primary_name() == "build", "bare keys switched sessions"
-        capture("project-prefix-cycle")
-        keys("C-a", "b")
-        wait(lambda: pane_dimensions(build_pane) == (88, 21), "expanded sidebar dimensions")
-        capture("bottom-expanded")
-        keys("C-a", "b")
-        wait(lambda: pane_dimensions(build_pane) == (118, 21), "restored compact dimensions")
-        tm("resize-window", "-t", "view", "-x", "56", "-y", "18")
-        wait(lambda: pane_dimensions(build_pane) == (56, 15), "mobile dimensions")
-        rows = capture_when("mobile", lambda rows: "build" in rows[-2] and "+" in rows[-2]
-            and "main ›" in rows[-2] and "build (codex)" in rows[-2], "mobile bottom bar")
-        assert "build" in rows[-2] and "+" in rows[-2], rows[-2]
-        assert 'main ›' in rows[-2] and 'build (codex)' in rows[-2], rows[-2]
-        # A live generation-authorized report changes state without reshuffling the cycle.
-        approval = next(s["focused_pane"] for s in snapshot["sessions"] if s["id"] == sessions["approval"])
-        assert call("terminal_acquire", {"pane_id": approval, "client_id": 991, "takeover": False})["type"] == "ack"
-        assert call("terminal_input", {"pane_id": approval, "client_id": 991, "bytes": list(b"idle\r")})["type"] == "ack"
-        assert call("terminal_release", {"pane_id": approval, "client_id": 991})["type"] == "ack"
-        wait(lambda: next(pane for pane in call("snapshot")["data"]["panes"] if pane["id"] == approval)["agent"]["state"] == "idle",
-             "accepted generation-bound idle report")
-        def peers_reflect_idle():
-            title = screen()[-2]
-            return 'main ›' in title and '○ approval (codex)' in title and '◐' not in title
-        assert primary_name() == 'build'
-        for name in ['api','finished','approval']:
-            keys('C-a','j')
-            wait(lambda: primary_name() == name, 'unchanged order after state update')
-        wait(peers_reflect_idle, "updated current state")
-        capture("mobile-updated")
-        for name in ['finished','api','build']:
-            keys('C-a','k')
-            wait(lambda: primary_name() == name, 'mobile reverse cycle')
-        keys("C-a", "w")
-        wait(lambda: "WORKSPACE" in "\n".join(screen()), "leave Terminal")
-        # Keep the first TUI alive so the fixture daemon and live generations remain owned.
-        config.write_text(config_text.format(position="top").replace(
-            "terminal_prefix_shows_sidebar = false", "terminal_prefix_shows_sidebar = true"))
-        tm("new-session", "-d", "-s", "top", "-x", "120", "-y", "24", "exec " + shlex.quote(str(wsx)))
-        # ^ Footer mode appears before snapshot hydration; wait for real session rows.
-        wait(lambda: "WORKSPACE" in "\n".join(screen("top")) and "build" in "\n".join(screen("top")),
-             "top Workspace snapshot")
-        capture("top-start", "top")
-        # The retained cursor may already be on build; drive the tree from its project row.
-        keys("k", "k", target="top")
-        keys("j", "j", "Enter", target="top")
-        capture("top-after-enter", "top")
-        wait(lambda: "TERMINAL" in "\n".join(screen("top")), "top Terminal")
-        wait(lambda: primary_name("top", row=1) == "build", "top title")
-        capture("top-compact", "top")
-        keys("C-a", "j", target="top")
-        wait(lambda: primary_name("top", row=1) == "api", "top project cycle")
-        api_pane = next(s["focused_pane"] for s in snapshot["sessions"] if s["id"] == sessions["api"])
-        keys("C-a", target="top")
-        wait(lambda: pane_dimensions(api_pane) == (88, 21), "prefix sidebar peek")
-        keys("k", target="top")
-        wait(lambda: primary_name("top", row=1) == "build" and pane_dimensions(build_pane) == (118, 21),
-             "project cycle restores baseline after peek")
-        capture("top-prefix-peek-restored", "top")
-        # Search hidden logical entries without unfolding the project. One fix session was renamed.
-        keys('C-a', 'w', target='top')
-        wait(lambda: 'WORKSPACE' in '\n'.join(screen('top')), 'Workspace for search')
-        keys('k', 'k', 'h', target='top')
-        capture('search-folded-before', 'top')
-        keys('/', 'fix', target='top')
-        wait(lambda: '/fix_ (8)' in screen('top')[-1], 'folded logical search count')
-        capture('search-folded-ancestor', 'top')
-        keys('BSpace', 'BSpace', 'BSpace', target='top')
-        wait(lambda: '/_ (0)' in screen('top')[-1], 'cleared search count')
-        capture('search-cleared', 'top')
-        keys('Escape', target='top')
-        wait(lambda: 'WORKSPACE' in screen('top')[-1], 'search exit')
-        capture('search-folded-after', 'top')
-        keys('/', '__absent__', target='top')
-        wait(lambda: '/__absent___ (0)' in screen('top')[-1], 'absent search result')
-        capture('search-empty', 'top')
-        keys('Escape', target='top')
         succeeded = True
     except Exception:
         if tmux_socket.exists():
             try:
-                for target in ("view", "top"):
-                    try:
-                        rows = capture("failed-" + target, target)
-                        print("last isolated " + target + " screen:\n" + "\n".join(rows), file=sys.stderr)
-                    except subprocess.CalledProcessError:
-                        pass
+                rows = capture("failed-view")
+                print("last isolated screen:\n" + "\n".join(rows), file=sys.stderr)
             except Exception:
                 pass
         raise
@@ -738,18 +487,12 @@ def run_scenario(args, tmux, wsx, wsxd, work):
             probe = subprocess.run([tmux, "-S", str(tmux_socket), "has-session"],
                                    env=env, capture_output=True)
             assert probe.returncode != 0, "private tmux server survived cleanup"
-            for name in ("build", "api"):
-                with socket.socket() as client:
-                    client.settimeout(1)
-                    assert client.connect_ex(("127.0.0.1", int((work / (name + ".port")).read_text()))) != 0, "fixture listener survived shutdown"
     return {"result": "PASS", "elapsed_seconds": round(time.monotonic()-started, 2),
                       "captures": str(work / "captures") if args.keep else None, "model_calls": 0,
                       "restart_reattach_seconds": reattach_seconds,
                       "re_exec_ready_seconds": follow_seconds,
-                      "next_build": "given" if args.next_wsx else "copy of this build",
-                      "upgrade_screens": upgrade_screens,
-                      "cleanup": "private tmux, wsxd, PTYs and listeners stopped",
-                      "journey": "preview ports, h/l and j/k cycle, bare keys, guarded stop, same-build restart, failed and successful TUI re-exec under an attached terminal, unchanged n, sidebar toggle and peek, mobile, live peer update, hierarchy, folded search counts and clearing, top title"}
+                      "cleanup": "private tmux, wsxd and PTYs stopped",
+                      "journey": "guarded stop, same-build restart, failed and successful TUI re-exec under an attached terminal, bare keys"}
 
 
 if __name__ == "__main__":

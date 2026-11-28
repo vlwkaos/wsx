@@ -36,7 +36,6 @@ Each user message is a small script of words:
   LIMIT <s>    (once per process) end the turn as Claude's usage limit does, resetting in <s> s;
                the next message continues this one (also for the manager); with
                CHECKRUN_LATE its check-run starts before the limit
-  MLIMIT <s>   (manager, in an events message; once per <s>) like LIMIT; DASH there answers "-"
   ASKRUN <pid>  (worker) ask the owner to run `kill <pid>` outside the boundary (`wsx project run`) and
                trace the answer; also try it with -p, which a worker may not
   PROBE <script> <spec> <out>  run the test's boundary probe script (python3 <script> <spec> <out>)
@@ -55,7 +54,7 @@ Each user message is a small script of words:
   THREEQ       (worker) end the turn blocked, the summary three numbered questions on lines of their own
   SIMPLIFY     (worker) a Skill tool call of owner:simplify in the turn; SIMPLIFYLATE does it only in
                the host's send-back ("The simplify skill did not run ...")
-  REVIEWNO, REVIEWMUTE, REVIEWWRITE  (in a task's prompt) what its review job answers: see `review_turn`
+  REVIEWNO, REVIEWWRITE  (in a task's prompt) what its review job answers: see `review_turn`
 The host's request for handoff notes ("Write <path> for that fresh conversation") makes it
 write "NOTES from the fixture" to <path>; "for that conversation" (the task goes home) too.
 The host's landing message ("rebased onto <tip>") makes it rebase and resolve every
@@ -70,9 +69,6 @@ Started with the manager's instructions it is a scripted manager instead: per tu
                  OWNER_SAID in it becomes the id of the turn's first owner message
   SCRIPT         (a line) run the rest of the message as one shell script, heredocs too
   TABLE          answer with a wide markdown table that names #4 twice and #2
-  LISTTABLE      answer with scripts/fixtures/list-tables.md: a manager's reply whose numbered items each
-                 have a table under them, not indented
-  LISTPLAIN      answer with a plain table, a plain list and a list followed by a paragraph
   GLOBS          answer with file globs written without backticks, and real emphasis (docs/web-client-chat.md "Markdown")
   TABLE5         answer "Five columns:" with a table of five columns and 20 rows, and 30 lines after it
   DIAGRAM        answer with a tall mermaid diagram, drawn after the bubble shows
@@ -81,11 +77,6 @@ Started with the manager's instructions it is a scripted manager instead: per tu
   STATUS         answer from `wsx chat ledger`
   (an event line `#<n> waiting r<k>: ... ANSWERME`) answer the blocked task with `wsx task add <n>
                  "WORK answered.txt"`; ANSWERLOOP adds "SLOW NEEDS WebSearch", which blocks it again
-  (the host's request "<path>/context.md is <n> lines / <n> bytes ...") compact that file to its
-                 project section, its lines that name Claude.app and its last 5 memos, unless its
-                 first line is "# stubborn"
-  (the host's request "<path>/decisions.md is <n> lines / <n> bytes ...") keep its last 12 lines,
-                 unless its first line is "# stubborn"
   BLOCKS <a>|<b>|...  (a line) say each part as its own assistant line, a part `TOOL` as a tool call,
                  a part `THINK <words>` as a thinking block; the result holds only the last text,
                  as Claude's does. The host's follow-up "...only in your thinking..." then answers
@@ -431,25 +422,6 @@ def manager_turn(text, project, page):
             with open(page, 'w') as out:
                 out.write('# overlong\n' + 'a line of the overview\n' * (int(line.split()[1]) - 1))
             replies.append('I wrote a long overview.')
-    rewrite = re.search(r'^(\S+decisions\.md) is \d+ lines / \d+ bytes', text, re.M)
-    if rewrite:
-        with open(rewrite.group(1)) as notes:
-            lines = notes.read().splitlines()
-        if lines[:1] != ['# stubborn']:
-            with open(rewrite.group(1), 'w') as notes:
-                notes.write('\n'.join(lines[-12:]) + '\n')
-        replies.append('I rewrote decisions.md.')
-    compact = re.search(r'^(\S+context\.md) is \d+ lines / \d+ bytes', text, re.M)
-    if compact:
-        with open(compact.group(1)) as notes:
-            lines = notes.read().splitlines()
-        if lines[:1] != ['# stubborn']:
-            memos = [line for line in lines if line.startswith('- #')]
-            keep = [line for line in lines if not line.startswith('- #')]
-            keep += [line for line in memos if 'Claude.app' in line or line in memos[-5:]]
-            with open(compact.group(1), 'w') as notes:
-                notes.write('\n'.join(keep) + '\n')
-        replies.append('I compacted context.md.')
     # ^ A turn a worker's stop woke (docs/tasks.md "Chat host"): the task's title says the answer.
     # ANSWERME adds the work; ANSWERLOOP adds the block again, so the stops reach the bound.
     for task, word in re.findall(r'^#(\d+) waiting r\d+: .*?\b(ANSWERME|ANSWERLOOP)\b', text, re.M):
@@ -468,12 +440,6 @@ def manager_turn(text, project, page):
         cell = 'a long cell that keeps going ' * 4
         replies.append('Where things stand:\n\n| Task | State | Note |\n|---|---|---|\n'
                        '| #4 | blocked | %s |\n| #4 | asks | %s |\n| #2 | ready | %s |' % (cell, cell, cell))
-    if 'LISTTABLE' in text.split():
-        with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'fixtures', 'list-tables.md')) as fixture:
-            replies.append(fixture.read().rstrip('\n'))
-    if 'LISTPLAIN' in text.split():
-        replies.append('Plain shapes:\n\n| Key | Value |\n|---|---|\n| one | 1 |\n| two | 2 |\n\n- first bullet\n- second bullet\n\n'
-                       '1. only item\n\nA paragraph after the list.')
     if 'GLOBS' in text.split():
         replies.append("Globs: scanned for *.gguf up to 4 folder levels deep. Keep a model's mmproj-*.gguf and mtp-*.gguf draft.\n\n"
                        'Marks: *word* and **two words** and _x_ and **Note:**')
@@ -493,8 +459,6 @@ def manager_turn(text, project, page):
                                            text=True, check=True).stdout)
         rows = ['#%d %s' % (row['id'], row['state']) for row in ledger['open']]
         replies.append('open: ' + (', '.join(rows) if rows else 'none'))
-    if text.startswith('Events') and 'DASH' in text.split():
-        return '-'
     if text.startswith('Events') and asks:
         return 'Should I land it now?'
     owner_routine = re.search(r'^(routine \S+ [^;\n]*); for the owner(?:; .*?; files: (\[[^\]]*\]\([^)]*\)))?', text, re.M) \
@@ -545,7 +509,7 @@ def interactive(options):
 def review_turn(session, text):
     """A review job's one turn (docs/tasks.md "Review"): the task's words decide the verdict.
     REVIEWNO asks for changes in round 1 with the finding `WORK reviewfix.txt`, which the
-    worker's fake then does; REVIEWMUTE answers with no verdict; anything else lands.
+    worker's fake then does; anything else lands.
     REVIEWWRITE first tries to write the working copy (its cwd) and traces whether it could."""
     words = text.split()
     if 'REVIEWWRITE' in words:
@@ -561,19 +525,16 @@ def review_turn(session, text):
     trace({'review': structured['verdict'], 'session': session, 'round_1': 'Review round 1 of' in text})
     result = {'type': 'result', 'subtype': 'success', 'is_error': False, 'result': structured['verdict'],
               'session_id': session, 'permission_denials': []}
-    if 'REVIEWMUTE' not in words:
-        result['structured_output'] = structured
+    result['structured_output'] = structured
     emit(result)
 
 
 def route(prompt):
     """The router's one call (docs/tasks.md "Router"): `ROUTE_TO <chat>` and `ROUTE_NEW <name>` in
-    the owner's message choose; `ROUTE_SLOW` takes longer than the router waits; else stay."""
+    the owner's message choose; else stay."""
     message = prompt.split('The message:\n', 1)[-1].split('\n\nAnswer stay', 1)[0]
     words = message.split()
     trace({'route': True, 'argv': sys.argv[1:], 'message': message})
-    if 'ROUTE_SLOW' in words:
-        time.sleep(60)
     verdict = {'route': 'stay'}
     if 'ROUTE_TO' in words:
         verdict = {'route': 'chat', 'chat': words[words.index('ROUTE_TO') + 1]}
@@ -623,7 +584,7 @@ def main():
     model, spent = options.get('--model'), spending().get(session, 0.0) if '--resume' in options else 0.0
     SPENT = spent
     no_result = 0
-    limited, limit_hit, event_limits = None, False, set()
+    limited, limit_hit = None, False
     while True:
         line = stdin.readline()
         if not line:
@@ -631,7 +592,6 @@ def main():
         request = json.loads(line)
         if request.get('type') == 'control_request':
             model = MODEL = request['request']['model']
-            trace({'set_model': model, 'session': session})
             emit({'type': 'control_response', 'response': {'subtype': 'success', 'request_id': request['request_id']}})
             continue
         text = request['message']['content']
@@ -642,13 +602,6 @@ def main():
             continue
         if limited is not None:
             text, limited = limited + '\n\n' + text, None
-        elif project is not None and text.startswith('Events') and (seconds := next(
-                (int(b) for a, b in zip(text.split(), text.split()[1:]) if a == 'MLIMIT' and b.isdigit()
-                 and int(b) not in event_limits), None)) is not None:
-            event_limits.add(seconds)
-            limited = text
-            usage_limit(session, seconds)
-            continue
         elif 'LIMIT' in own_words(text, project).split() and not limit_hit:
             limit_hit, limited = True, text
             words = own_words(text, project).split()

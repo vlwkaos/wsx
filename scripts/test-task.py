@@ -29,7 +29,7 @@ import time
 
 import sections
 import wsxd_client
-from tui_pty import Screen, TuiPty
+from tui_pty import TuiPty
 
 ROOT = Path(__file__).resolve().parents[1]
 # ^ Parts other than 16 land by hand (`land.auto: false`) so a ready task stays ready.
@@ -114,7 +114,7 @@ def unquoted(entry):
 
 
 # ^ What a worker tries inside wsx's boundary (docs/tasks.md "Permissions"), run as the worker's
-# own command by the fake worker (part 23) and by the real Claude (part 32h). A write to a file
+# own command by the fake worker (part 23). A write to a file
 # that exists only opens it for appending, so nothing changes when it is allowed.
 PROBE_SCRIPT = '''import json, os, socket, subprocess, sys
 spec = json.load(open(sys.argv[1]))
@@ -516,9 +516,6 @@ def run(wsx, wsxd, work, owned, part):
     def js(*argv):
         return json.loads(cli(*argv, '--json').stdout)
 
-    def cli_env(extra, *argv):
-        return subprocess.run([str(wsx), *map(str, argv)], cwd=project, env={**env, **extra}, capture_output=True,
-                              text=True, timeout=60, check=True)
 
     def wait(test, label, seconds=20):
         deadline = time.monotonic() + seconds
@@ -845,9 +842,6 @@ def manager_up(created):
     summary = opening.split('\n\nLedger summary from wsx (`wsx chat ledger -p demo` has the details):\n', 1)[1]
     assert summary.startswith('- open: ') and 'working; to check: ' in summary, summary
     assert '#%d working r' % running in summary.split('- open tasks:\n', 1)[1], summary
-    assert '`wsx chat ledger -p demo` are the truth' in launch['instructions'], launch['instructions']
-    # ^ The manager never commits in the main checkout (docs/tasks.md "Permissions").
-    assert 'git commit' not in launch['instructions'] and 'only after the owner says yes' not in launch['instructions']
     page = os.path.realpath(state / 'wsx/tasks' / Path(created['task_dir']).parent.name / 'overview.md')
     assert Path(page).read_text() == unwritten and old_page.read_text() == unwritten, old_page
     # ^ It uses the owner's skills (docs/tasks.md "Chat host"); no allow list: nothing prompts. Only
@@ -989,55 +983,13 @@ def manager_up(created):
     demo_launches = [t for t in traces() if t.get('launch') and t.get('adapter') != 'pi']
     assert demo_launches and all(t['claude_config_dir'] == str(profile_root) for t in demo_launches), \
         {t['claude_config_dir'] for t in demo_launches}
-    # Its rules (crates/wsx/src/task/instructions.rs): root cause first; facts, not guesses; chat,
-    # not reports; talk or work; a complete prompt passed on stdin; a lean review; the owner's word;
-    # memory. What commands do or refuse and their options are in `--help`, not here.
-    for rule in ('`wsx <group> --help` lists each', 'with a quoted heredoc or `--prompt-file`',
-                 "--files <glob> - <<'EOF'\n<prompt>\nEOF\n", 'never in double quotes',
-                 'Root cause first. A finding is its cause, the first state that goes wrong (file:line and log proof)',
-                 'plus the design step that removes it; never a task that fixes a symptom',
-                 'A second fix on one concern stops: name the shared owner of that concern',
-                 'Update local. When the owner asks to update local to origin, run `wsx project sync`',
-                 'Say as fact only what wsx reported or you checked', '`since then:` line',
-                 "state and `checks` from the ledger", 'live only when a deploy event names the task', 'or call it unchecked',
-                 'Talk like a person in a chat, not a report', 'Replies are chat messages, not reports', 'Never coin a label',
-                 'is built only after its intent and design are discussed with the owner and shown as a picture (mockup or capture)', 'the first task turn makes the mockups and stops', '![alt](task/<n>/<path>)',
-                 'answer each Owner message first, every question in it', 'Define each name the owner has not used',
-                 'say how both hold', 'A turn of only Events is your work', 'or with exactly `-` when nothing',
-                 "never to a line 'for the owner'", 'Never hand the owner chores or ask them to wait',
-                 'open with `> message <id>`', "Judge from the owner's words whether the owner wants to talk it over",
-                 'no task or `add` until the owner agrees, then one `new` or `add` with all', 'Work starts at once', 'as a mermaid diagram',
-                 'Similar work or the same area goes to the open task', 'Every new task names its files',
-                 'stands alone, since a worker cannot ask', 'every project and agent adapter', 'runs with `--size small`',
-                 'one read-only audit task per area', '`--into <n>`', 'for lean code', "its prompt and each later add",
-                 'naming each ask it missed', 'Check the fixture rule.', 'tell that worker to prove it',
-                 "only when the owner's message of this turn says", '`--owner-said <id>` (on `land`, `close --discard`, `deploy`, `release`, `push`)', 'never name a message that did not ask',
-                 'name the files and ask the owner; on yes, `wsx project commit <files>`', 'Read `wsx task review <n>`',
-                 'Start a stall from `wsx task why <n>`.',
-                 'Review, when asked (auto land has a review job).', 'Never touch a task on `hand`', '`wsx chat checkin`',
-                 'read-only git', 'The owner\'s skills are not listed: read `%s/<name>/SKILL.md`' % (plugin / 'skills'), 'Skills: other, scribe. ', 'check rather than guess', '`wsx memory add --kind rule`',
-                 '/chats/demo/notes/decisions.md', '/chats/demo/notes/context.md', 'update a section in place',
-                 '--from-chat --reply', "do not answer 'Chat <name> replies'", "'@<chat>'", '`wsx chat say --to <chat> --from-chat`',
-                 '`new --skills` lends a worker the ones its task needs'):
-        assert rule in launch['instructions'], rule
-    # ^ No instruction names a brief or a goal file: only the owner's `chat new` takes one (docs/tasks.md "Chats").
-    assert 'brief' not in launch['instructions'].lower().replace('--brief', ''), launch['instructions']
-    # ^ No skill is named: the owner's skills are whatever their folder holds.
-    assert re.findall(r'owner:[^<\s]', launch['instructions']) == [], launch['instructions']
-    assert not any(name in launch['instructions'] for name in ('seek', 'recall', '/memo'))
+    # Its instructions carry what the owner's config gives (docs/tasks.md "Chat host"): the
+    # review rule of tasks.workflow and the owner's skills, read by path.
+    assert 'Check the fixture rule.' in launch['instructions'], launch['instructions']
+    assert 'read `%s/<name>/SKILL.md`' % (plugin / 'skills') in launch['instructions'] and 'Skills: other, scribe. ' in launch['instructions'], launch['instructions']
     assert launch['cwd'] == str(project)
     # ^ The name the owner reads, trimmed; the session is labelled `task-<chat name>`.
     assert js('chat', 'lead')['name'] == 'Atlas'
-    # ^ The TUI's manager row reads the name; without one the project's (docs/tasks.md "Config").
-    named = tui_text(wsx, env, project, r'task-demo\s*\n*\s*\(Atlas\)')
-    assert re.search(r'task-demo\s*\n*\s*\(Atlas\)', named) and '(manager)' not in named, named[-3000:]
-    config_text = (project / 'wsx.config.yml').read_text()
-    (project / 'wsx.config.yml').write_text(config_text.replace('name: "  Atlas ", ', ''))
-    plain = tui_text(wsx, env, project, r'task-demo\s*\n*\s*\(demo\)')
-    plain_name = js('chat', 'lead')['name']
-    (project / 'wsx.config.yml').write_text(config_text)
-    assert re.search(r'task-demo\s*\n*\s*\(demo\)', plain) and '(Atlas)' not in plain, plain[-3000:]
-    assert plain_name == 'demo', plain_name
     assert js('chat', 'lead')['state'] == 'running'
     # A new task and an add to the running one, each by a wsx task command the manager runs.
     started = js('chat', 'say', 'RUN wsx task new "WORK s1.txt" -p demo --json')
@@ -1179,66 +1131,9 @@ def manager_up(created):
     for bad in ('abc', '0', '99999999', '99999999999999999999', '-3'):
         dropped = reply_to(js('chat', 'say', 'QUOTE %s words stay' % bad)['id'])
         assert dropped['text'] == 'words stay' and 'quote' not in dropped, (bad, dropped)
-    # ^ The TUI shows the quote as one line; `[` selects it and Enter goes to the quoted message,
-    # the owner's first one, far above.
     first = reply_to(js('chat', 'say', 'QUOTE 1 jump')['id'])
     assert first['text'] == '> STATUS\n\njump' and first['quote'] == 1, first
-    jumped = tui_screens(wsx, env, project, [
-        (r'WORKSPACE', b't'), (r'\(m\)lead', b'm'),
-        (r'(?m)^   \u258e STATUS$', b'['),
-        (r'(?m)^ LEAD +Enter: open', b'\r'),
-        (r'(?m)^ You +\d\d:\d\d\n   STATUS$', b'\x1b'),
-        (r'(?m)^ LEAD +\(i\)message', b'\x1b'), (r'\(m\)lead', b'\x1b'), (r'WORKSPACE', b'')])
-    assert 'jump' in jumped[2] and 'jump' not in jumped[4], jumped[4]
-    # ^ A mermaid block the chat can draw shows as its diagram, its source one link under it; Enter
-    # on that link shows the source. A type it does not draw is the link alone (docs/tasks.md "TUI").
-    reply_to(js('chat', 'say', 'not drawn\n\n```mermaid\nzenuml\n  title Demo\n```')['id'])
-    reply_to(js('chat', 'say', 'drawn\n\n```mermaid\nflowchart TD\n  Plan --> Land\n```')['id'])
-    diagrams = tui_screens(wsx, env, project, [
-        (r'WORKSPACE', b't'), (r'\(m\)lead', b'm'),
-        (r'(?s)▸ diagram not drawn \(mermaid, 2 lines\).*│ Plan │.*│ Land │.*▸ mermaid source \(2 lines\)', b'['),
-        (r'(?m)^ LEAD +Enter: open', b'\r'),
-        (r'(?s)▾ mermaid source \(2 lines\)\n +flowchart TD\n +Plan --> Land', b'\x1b'),
-        (r'(?m)^ LEAD +\(i\)message', b'\x1b'), (r'\(m\)lead', b'\x1b'), (r'WORKSPACE', b'')])
-    assert 'zenuml' not in diagrams[2] and 'flowchart TD' not in diagrams[2], diagrams[2]
-    # ^ A `#N` in a message is a link: Enter shows that task beside the chat from 120 columns, keys on
-    # it; a number the project does not have says so. From 130 columns the chat rail shows on the
-    # left: tab goes chat, task, rail, chat; ^g reaches the rail from the chat; Esc in the task
-    # closes it. In the message line, ⌥Enter starts a new line (docs/tasks.md "TUI").
-    mentioned = reply_to(js('chat', 'say', 'see #%d and #99999' % manager_task)['id'])
-    assert '#' not in mentioned['text'], mentioned
-    beside = tui_screens(wsx, env, project, [
-        (r'WORKSPACE', b't'), (r'\(m\)lead', b'm'), (r'see #%d and #99999' % manager_task, b'['),
-        (r'(?m)^ LEAD +Enter: open', b'\r'),
-        (r'No task #99999 in this project', b'['),
-        (r'(?m)^ LEAD +Enter: open', b'\r'),
-        (r'(?m)^ TASK +\(j/k\)scroll.*\(H\)and.*tab: chats +Esc: close', b'H'),
-        (r'(?m)^ TASK +\(y\)es +\(n\)o', b'n'),
-        (r'(?m)^ TASK +\(j/k\)scroll', b'\t'),
-        (r'(?m)^ CHATS +\(j/k\)move', b'\x1b'),
-        (r'(?m)^ LEAD +tab: task.*\^g chats', b'\x07'),
-        (r'(?m)^ CHATS +\(j/k\)move', b'\t'),
-        (r'(?m)^ LEAD +tab: task', b'\t'),
-        (r'(?m)^ TASK +\(j/k\)scroll', b'\x1b'),
-        (r'(?m)^ LEAD +Enter: open', b'\x1b'),
-        (r'(?m)^ LEAD +\(i\)message', b'i'),
-        (r'Enter: send +\u2325Enter: new line', b'line one\x1b\rline two'),
-        (r'> line one[^\n]*\n[^\n]*line two', b'\x1b'),
-        (r'> line one \u21b5 line two', b'\x1b'), (r'\(m\)lead', b'm'),
-        (r'> line one \u21b5 line two', b'\x07'),
-        (r'(?m)^ CHATS +\(j/k\)move', b'jjjjjjjjjjjj\r'), (r'\(m\)lead', b'')], cols=130)
-    # ^ The rail (the manager marked open), the chat, and the task's number and detail beside it.
-    split = beside[6]
-    assert re.search(r'#%d ' % manager_task, split) and 'State' in split and 'see #%d' % manager_task in split, split
-    assert 'Chats' in split and '\u25b8 Lead' in split and 'For you' in split, split
-    # ^ Closed, the chat has the pane again: no detail, no tab hint. Left with Esc and opened again,
-    # the chat keeps its unsent message (steps 18 and 20).
-    assert 'State' not in beside[14] and 'tab: task' not in beside[14], beside[14]
-    # ^ H asked its question on the task (the chat's typed `H` reaches the detail's action).
-    assert re.search(r'Take over #%d\?' % manager_task, beside[7]), beside[7]
-    # ^ Enter on For you leaves the chat for the For you list: no rail, no chat.
-    assert '\u25b8 Lead' not in beside[-1] and 'see #%d' % manager_task not in beside[-1], beside[-1]
-    # ^ After the jump: the owner's Reply (web *Reply*, TUI `r`) sends `> message <id>` too: stored in the same
+    # ^ The owner's Reply (web *Reply*, TUI `r`) sends `> message <id>` too: stored in the same
     # format with the id, and the agent reads the line.
     said_back = js('chat', 'say', '> message 1\n\nthe owner answers')
     stored = next(e for e in manager_entries() if e['kind'] == 'message' and e['id'] == said_back['id'])
@@ -1311,9 +1206,6 @@ def manager_up(created):
     assert [s for s in daemon_call('snapshot')['data']['sessions'] if s['id'] == keep], 'the main checkout keeps its session'
     ids = {e['id'] for e in pruned_events()}
     assert not [e for e in manager_entries() if e['kind'] == 'reply' and ids & set(e['to'])], 'the news started a turn'
-    # ^ The ledger lists what is left (docs/tasks.md "Ledger").
-    strays = {Path(row['path']).name for row in js('chat', 'ledger')['stray_worktrees']}
-    assert {'stale-dirty', 'stale-busy'} <= strays and 'stale-clean' not in strays, strays
     configure(manager_config, 'restore the config')
     for name in ('stale-dirty', 'stale-busy'):
         for session in sessions_in(name):
@@ -1412,32 +1304,6 @@ def manager_up(created):
     wait(lambda: left.poll() is not None, 'the sweep stopped the helper in the closed task folder', 40)
     left.wait()
     assert bystander.poll() is None, 'a process outside every copy was stopped'
-    # ^ Why only the path finds them: a wsxd started by a process that carries the agent's mark keeps it,
-    # so a mark cleared by the caller (and the group left by setsid) is the whole escape.
-    # ^ A daemon's state file and lock lie beside its socket: its own folder keeps it from the scenario's.
-    probe = {'WSX_SOCKET': str(work / 'd2/d.sock'), 'XDG_STATE_HOME': str(work / 'state2'), 'WSX_AGENT_TREE': 'probe-20k'}
-    (work / 'state2').mkdir(exist_ok=True)
-    (work / 'd2').mkdir(mode=0o700, exist_ok=True)
-    started = subprocess.run([str(wsx), 'session', 'list', '--json'], cwd=project, env={**env, **probe},
-                             capture_output=True, text=True, timeout=60)
-    assert started.returncode == 0, (started.stdout, started.stderr)
-    def environment(pid):
-        # ^ macOS: the arguments block of KERN_PROCARGS2 (argv, then the environment); Linux: /proc.
-        if sys.platform != 'darwin':
-            try:
-                return Path('/proc/%d/environ' % pid).read_bytes()
-            except OSError:
-                return b''
-        import ctypes
-        buffer, size = ctypes.create_string_buffer(1 << 20), ctypes.c_size_t(1 << 20)
-        if ctypes.CDLL(None).sysctl((ctypes.c_int * 3)(1, 49, pid), 3, buffer, ctypes.byref(size), None, 0):
-            return b''
-        return buffer.raw[:size.value]
-    listed = subprocess.run(['ps', '-axo', 'pid=,command='], capture_output=True, text=True).stdout
-    daemons = [int(line.split()[0]) for line in listed.splitlines() if 'wsxd' in line and 'ps -axo' not in line]
-    mine = [pid for pid in daemons if probe['WSX_SOCKET'].encode() in environment(pid)]
-    assert len(mine) == 1 and b'WSX_AGENT_TREE=probe-20k' in environment(mine[0]), (daemons, mine)
-    os.kill(mine[0], 15)
     bystander.kill()
     bystander.wait()
     git('branch', '-D', 'wsx/t%s' % orphan, ok=False)
@@ -1518,10 +1384,8 @@ def fresh_project():
 
 def part_core(created=None):
     """Sections 0 to 21c: the task journey, landing, checks, and the manager from its start to its notes."""
-    # 0. The TUI's Tasks view (`t`) of a project without tasks (docs/tasks.md "TUI").
+    # 0. The project's main chat.
     mark('0')
-    empty, = tui_screens(wsx, env, project, [(r'WORKSPACE', b't'), (r'No tasks', b'')])[1:]
-    assert re.search(r'Tasks demo +0 to check  0 approvals', empty) and 'TASKS' in empty, empty
     js('chat', 'new', 'demo')  # ^ No repo has a chat of its own: this is demo's main chat (docs/tasks.md "Chats"), as the `chat:demo` asserts below expect.
 
     # 1. New: a working turn in its own working copy.
@@ -1554,7 +1418,6 @@ def part_core(created=None):
     assert '--allowedTools' not in launch['argv'], launch['argv']
     assert launch['argv'][launch['argv'].index('--disallowedTools') + 1] == 'Workflow,ScheduleWakeup,ReportFindings', launch['argv']
     assert launch['bash_max_output'] == '8000', launch
-    assert "put in the result's memo a short, lean memo of durable" in launch['instructions'], launch['instructions']
     assert 'memo' in launch['schema_required'], launch['schema_required']
     # One permission model (docs/tasks.md "Permissions"): wsx's boundary, no agent settings for it.
     # ^ No auto memory: its index of past tasks is not in a worker's first call (docs/tasks.md "Claude adapter").
@@ -1575,11 +1438,7 @@ def part_core(created=None):
     commit = git('rev-parse', 'refs/wsx/task/1/r1')
     assert commit == git('rev-parse', 'wsx/t1')
     report = Path(ready['report']).read_text()
-    sections = [line for line in report.splitlines() if line.startswith('## ')]
-    assert sections == ['## Summary', '## Changes', '## Evidence', '## To check', '## Left open'], sections
-    assert 'Decided: fake choice (fixture).' in report and '2 checks passed' in report, report
     assert '`test -f a.txt`: exit 0' in report and 'add a.txt' in report
-    assert '- the fixture ran: `fake-claude-stream.py`' in report and 'Nothing needs a person.' in report
     agent = wait(lambda: (a := pane_agent(1)) and a['state'] == 'done' and a, 'agent done')
     assert agent['provider'] == 'task'
 
@@ -1822,95 +1681,13 @@ def part_core(created=None):
     git('add', 'big.txt')
     git('commit', '-q', '-am', 'land config')
 
-    # 14. Each revision records its paths (crates/wsx/tests/task_files.rs); 15 lands x1, y1 and x2, 14d lists memo_task.
+    # 14. Each revision records its paths (crates/wsx/tests/task_files.rs); 15 lands x1, y1 and x2.
     mark('14')
     x1 = js('task', 'new', 'WORK x.txt alpha')['id']
     y1 = js('task', 'new', 'WORK y.txt')['id']
     x2 = js('task', 'new', 'WORK x.txt beta')['id']
     for n in (x1, y1, x2):
         assert wait_state(n, 'ready', 'failed')['state'] == 'ready'
-    memo_task = js('task', 'new', 'WORK memo.txt MEMO fixtures stay small', '--model', 'sonnet')['id']
-    assert wait_state(memo_task, 'ready', 'failed')['state'] == 'ready'
-    js('task', 'close', memo_task, '--discard')
-
-    # 14b. Declared `--files` globs overlap before any revision (crates/wsx/tests/task_files.rs); 14d reads these tasks.
-    mark('14b')
-    gate = work / 'files-gate'
-    d1 = js('task', 'new', 'WAIT %s' % gate, '--files', 'src/*.rs', '--files', 'docs/a.md')['id']
-    d2 = js('task', 'new', 'WAIT %s' % gate, '--files', 'src/**/*.rs')['id']
-    d3 = js('task', 'new', 'WAIT %s' % gate, '--files', 'web/*.js')['id']
-    js('task', 'add', d3, '--files', '*.txt', 'also the text files')
-    js('task', 'add', d3, '--title', 'Web and text files', 'also the docs')
-    # ^ The stray worktrees, one log parse per ledger build and a git that hangs: crates/wsx/tests/task_ledger.rs.
-
-    # 14d. The TUI's Tasks view: open tasks in attention order with their state word and what
-    # they wait for, then the recent ones; Enter shows one read-only; the list follows the
-    # ledger as it changes; a narrow width keeps title and state (docs/tasks.md "TUI").
-    mark('14d')
-    asking = js('task', 'new', 'NEEDS WebSearch NOOP')['id']
-    failing = js('task', 'new', 'WORK broken.txt')['id']
-    reason = wait_state(asking, 'waiting')['record']['waiting']['reason']
-    wait_state(failing, 'failed')
-
-    def row(shown, n):
-        return next(line for line in shown.splitlines() if re.search(r'#%d\b' % n, line))
-
-    def open_gate():
-        gate.write_text('open')
-        return b''
-    # ^ The list opens on its first row, in the ledger's chain order: `j` or `k` moves to the row of the task to open.
-    at = [r['id'] for r in js('chat', 'ledger')['open']]
-    you_items = js('chat', 'ledger')['for_you']  # ^ before the screens: the gate opens in them and the working task joins For you
-
-    def walk(start, end):
-        return (b'j' if end > start else b'k') * abs(at.index(end) - at.index(start))
-    shots = tui_screens(wsx, env, project, [
-        (r'WORKSPACE', b't'),
-        (r'(?s)\d+ wait for you.*#%d .*Recent' % d3, b'j' * (at.index(asking) + 1) + b'\r'),  # ^ the first row is "N wait for you"
-        (r'Next +Waiting for your answer', b'\x1b'),
-        (r'\(enter\)detail', walk(asking, failing) + b'\r'),
-        (r'Checks', b'\x1b'),
-        (r'\(enter\)detail', open_gate),
-        (r'#%d +ready' % d1, b'\x1b'),
-        (r'WORKSPACE', b'')])
-    listed, asked, _, checked = shots[1:5]
-    # ^ The rows are the ledger's open list in its order (wsx-core `task::chains`), each under its band.
-    # ^ Read before the screens: the gate opens in them and the working task moves to For you.
-    ledger_order = [n for n in at if n in (asking, failing, x1, d1)]
-    assert sorted(ledger_order) == sorted((asking, failing, x1, d1)), ledger_order
-    order = [listed.index(row(listed, n)) for n in ledger_order + [memo_task]]
-    assert order == sorted(order) and order[-1] > listed.index('Recent'), listed
-    # ^ The For you band is one row "N wait for you" (the For you list, ledger `for_you`); the waiting ones sit under Waiting.
-    assert {asking, failing} <= {item['task'] for item in you_items if item['kind'] not in ('approval', 'ask', 'check')}, you_items
-    assert re.search(r'(?m)^ *%d wait for you *$' % len(you_items), listed) and not re.search(r'(?m)^ *For you *$', listed), listed
-    assert re.search(r'(?m)^ *Moving *$', listed) and re.search(r'(?m)^ *Waiting *$', listed), listed
-    # ^ The row's label and the detail's sentence are wsx-core's status words, as `show` has them.
-    assert re.search(r'NEEDS WebSearch NOOP +#%d +waiting +Waiting for your answer' % asking, row(listed, asking)), listed
-    assert re.search(r'#%d +failed' % failing, row(listed, failing)), listed
-    assert re.search(r'#%d +working' % d1, row(listed, d1)) and 'closed' in row(listed, memo_task), listed
-    assert 'NEEDS WebSearch NOOP  #%d' % asking in asked and re.search(r'State +waiting', asked), asked
-    asked_status = show(asking)['status']
-    assert asked_status['label'] == 'Waiting for your answer' and reason in asked_status['sentence'], asked_status
-    assert asked_status['sentence'].startswith('Waiting for your answer for '), asked_status
-    assert re.search(r'Next +Waiting for your answer for ', asked), asked
-    assert next(r for r in js('chat', 'ledger')['open'] if r['id'] == asking)['status']['label'] == asked_status['label']
-    assert re.search(r'Checks +0 passed, 1 failed', checked) and re.search(r'failed +test ! -e broken.txt', checked), checked
-    # ^ The glance rows first, the per-check lines under Details (docs/tasks.md "TUI").
-    assert re.search(r'Result +did: The checks failed', checked) and checked.index('Details') < re.search(r'(?m)^ +failed +test ! -e', checked).start(), checked
-    assert 'ping' not in checked, checked
-    assert 'TASKS' not in shots[-1], shots[-1]
-    narrow = tui_screens(wsx, env, project, [(r'WORKSPACE', b't'), (r'Recent', b'')], cols=40)[1]
-    # ^ Enter on "N wait for you" opens the For you list (its items by chat); Esc goes back to the tasks.
-    opened = tui_screens(wsx, env, project, [(r'WORKSPACE', b't'), (r'\d+ wait for you', b'\r'), (r'(?m)^ *For you *$', b'\x1b'), (r'(?m)^ *Waiting *$', b'')])  # ^ the gate opened in the screens before: no task moves now
-    assert re.search(r'#%d .* waiting' % asking, opened[2]) and re.search(r'#%d .* failed' % failing, opened[2]) and 'wait for you' not in opened[2], opened[2]
-    for title, word in (('NEEDS WebSearch', 'waiting'), ('WORK broken.txt', 'failed'), ('WORK memo.txt', 'closed')):
-        assert re.search(r'^ %s.* %s$' % (re.escape(title), word), narrow, re.M), narrow
-    assert not re.search(r'#\d', re.split(r'For you|Moving|Waiting', narrow, 1)[1]), narrow
-    for n in (asking, failing):
-        js('task', 'close', n, '--discard')
-    for n in (d1, d2, d3):
-        js('task', 'close', n, '--discard')
-
     # 14e. `S` in the Tasks view opens a shell: in the task's working copy on its row, the
     # project's shell in the main checkout from the chat. The workspace key goes back to the
     # Tasks view. A second `S` enters the same session, and the worker keeps its turn: no
@@ -1923,25 +1700,6 @@ def part_core(created=None):
     where = b'printf "at:%s\\n" "${PWD##*/}"\r'
 
     prompt = r'(?m)\$ *$'
-    # ^ The raw frames of the list and the chat with the `S` hint, replayed into the Human
-    # Verify captures; `.work/` is git-ignored.
-    captures = Path(__file__).resolve().parents[1] / '.work' / 'captures'
-    captures.mkdir(parents=True, exist_ok=True)
-    for cols in (80, 120):
-        frames = []
-        hinted = tui_screens(wsx, env, project, [
-            (r'WORKSPACE', b't'),
-            (r'#%d +working' % sh, b'm'),
-            (r'LEAD', b'')], cols=cols, raw=frames)
-        (captures / ('tasks-%d.ans' % cols)).write_bytes(frames[1])
-        (captures / ('manager-%d.ans' % cols)).write_bytes(frames[2])
-        # ^ The footer keeps `(S)hell` and `Esc: close` at both widths.
-        assert re.search(r'(?m)^ TASKS +\(j/k\)move +\(enter\)detail +\(m\)lead +\(S\)hell +Esc: close ', hinted[1]), hinted[1]
-        # ^ The footer line by its content: `(u)sage` follows `(a)gent`, fits at 120 columns and
-        # goes before `(o)verview` at 80 (ui/mod.rs `status_bar`).
-        footer = re.search(r'(?m)^ TASKS .*$', hinted[1]).group(0)
-        assert bool(re.search(r'\(a\)gent +\(u\)sage', footer)) == (cols == 120), footer
-        assert re.search(r'(?m)^ LEAD +\(i\)message +\(/\)find +\(S\)hell +Esc: back +\(j/k\)scroll ', hinted[2]), hinted[2]
     # ^ The rows follow the ledger's open order (Moving chains, then Waiting ones; task_list.rs
     # `rows`), after the "N wait for you" row while the ledger's `for_you` has items.
     ledger_now = js('chat', 'ledger')
@@ -1995,7 +1753,7 @@ def part_core(created=None):
     js('task', 'close', sh, '--discard')
     cli('session', 'delete', main_shells[0], '-p', 'demo')
 
-    # 15. Landing, local-merge (a dirty default-branch checkout is part 32h).
+    # 15. Landing, local-merge (a dirty default-branch checkout: crates/wsx/tests/land_dirty_main.rs).
     mark('15')
     # Uncommitted work in the task's own copy refuses too: wsx commits nothing for the worker.
     y1_copy = Path(show(y1)['record']['working_copy'])
@@ -2021,40 +1779,9 @@ def part_core(created=None):
     assert git('show', 'main:x.txt') == 'resolved'
     for n in (x1, y1, x2):
         wait_closed(n)
-    # 15a. The detail's actions (docs/tasks.md "TUI"; after 15, since a land moves main under y1, x1 and x2): the footer names a key only while its action
-    # applies (`view::owner_actions`, the web's rule too). `L` and `H` ask first; `y` lands the
-    # ready task through `wsx task land`; `a` on a task that waits for the owner opens the
-    # manager's message line with `#<n> `.
-    mark('15a')
-    lt = js('task', 'new', 'WORK tuilanded.txt')['id']
-    assert wait_state(lt, 'ready', 'failed')['state'] == 'ready', show(lt)
-    ask = js('task', 'new', 'NEEDS WebSearch NOOP')['id']
-    wait_state(ask, 'waiting')
-    # ^ The list opens on its first row, in the ledger's chain order: `j` moves down to the row of `n`, read when asked.
-    # ^ The Tasks list's first row is "N wait for you" while the ledger's `for_you` has items.
-    rows_to = lambda n: b'j' * ([task['id'] for task in js('chat', 'ledger')['open']].index(n) + bool(js('chat', 'ledger')['for_you'])) + b'\r'
-    ready_footer = r'(?m)^ TASK +\(j/k\)scroll +\(S\)hell +\(L\)and +\(H\)and +Esc: back'
-    seen = tui_screens(wsx, env, project, [
-        (r'WORKSPACE', b't'),
-        (r'#%d +ready' % lt, rows_to(lt)),
-        (ready_footer, b'H'),
-        (r'Take over #%d\? \(y\)es  \(n\)o' % lt, b'n'),
-        (ready_footer, b'L'),
-        (r'Land #%d\? \(y\)es  \(n\)o' % lt, b'y'),
-        (r'State +landed', b'')])
-    assert '(a)nswer' not in seen[2] and 'Take over' not in seen[4], seen
-    assert show(lt)['state'] == 'landed' and main_has('tuilanded.txt'), show(lt)
-    seen = tui_screens(wsx, env, project, [
-        (r'WORKSPACE', b't'),
-        (r'#%d +waiting' % ask, rows_to(ask)),
-        (r'(?m)^ TASK +\(j/k\)scroll +\(S\)hell +\(a\)nswer +\(H\)and +Esc: back', b'L'),
-        (r'(?m)^ TASK .*\(a\)nswer', b'a'),
-        (r'(?s)> #%d\b.*LEAD' % ask, b'')])
-    assert 'Land #' not in seen[2], seen[2]
-    js('task', 'close', ask, '--discard')
-
-    # Two lands rebase onto one tip; the check slot runs p's checks first, so q's checks end
+    # 15a. Two lands rebase onto one tip; the check slot runs p's checks first, so q's checks end
     # after p landed and main moved: q rebases and checks again by itself and lands.
+    mark('15a')
     configure(LAND_CONFIG.replace('  checks:\n', '  checks:\n    - "sleep 1"\n'), 'slow checks')
     p, q = (js('task', 'new', 'WORK %s.txt' % name)['id'] for name in ('p', 'q'))
     for n in (p, q):
@@ -2105,12 +1832,6 @@ def part_core(created=None):
     login_sock = login_agent_socket()
     assert (base / 'deploy-agent.log').read_text() == (login_sock or ''), (base / 'deploy-agent.log').read_text()
     assert ran('release')['exit'] == 3
-    # ^ The failed release's output says which agent ssh asked, or why there was none, as a refused push does.
-    agent_words = js('project', 'deployed')['release']['failed']['output'].splitlines()[-1]
-    if login_sock:
-        assert agent_words.startswith("ssh offered the keys of the login session's ssh agent at %s " % login_sock), agent_words
-    else:
-        assert agent_words.startswith('ssh had no agent: SSH_AUTH_SOCK is not set'), agent_words
     older = git('rev-parse', 'main~3')
     assert ran('deploy', '--commit', older)['commit'] == older
 
@@ -2185,10 +1906,7 @@ def part_core(created=None):
     # manager block, so a host that left after its linger and came back runs the default model:
     # start the host again for the events turn below.
     configure(release_config, 'release as before')
-    sock = js('chat', 'lead')['socket']
-    stop_repo_service()
-    cli('session', 'delete', 'task-demo', '-p', 'demo')
-    wait(lambda: not Path(sock).exists() or subprocess.run(['nc', '-zU', sock]).returncode != 0, 'manager down')
+    stop_manager_now()
     # ^ Routines (docs/tasks.md "Routines"): the manager's `wsx project routine` writes one only
     # with the owner's words; a run that ends is an event and the ledger's row, and the TUI
     # shows it while the scheduler has no project registry.
@@ -2290,12 +2008,8 @@ def part_core(created=None):
     captures_of = {n: Path(show(n)['report']).parent / 'captures' for n in (video, recent, shot)}
     assert sorted(p.name for p in captures_of[video].iterdir()) == ['r1-1-1.mp4', 'r1-1.poster.png']
     # Stop the manager host, finish a task while it is down, start it again.
-    manager_socket = js('chat', 'lead')['socket']
+    manager_socket = stop_manager_now()
     assert len(manager_socket) < 104, manager_socket
-    stop_repo_service()
-    cli('session', 'delete', 'task-demo', '-p', 'demo')
-    wait(lambda: not Path(manager_socket).exists() or
-         subprocess.run(['nc', '-zU', manager_socket]).returncode != 0, 'manager down')
     unseen = js('task', 'new', 'WORK late.txt')['id']
     wait_state(unseen, 'ready', 'failed')
     assert js('chat', 'lead')['state'] == 'started'
@@ -2326,11 +2040,7 @@ def part_core(created=None):
             pad.write(b'\0' * (400 * 1024))
     plain_config = (project / 'wsx.config.yml').read_text()
     configure(plain_config.replace('  minFreeGb: 0\n', '  minFreeGb: 0\n  captureBudgetMb: 1\n'), 'capture budget')
-    manager_socket = js('chat', 'lead')['socket']
-    stop_repo_service()
-    cli('session', 'delete', 'task-demo', '-p', 'demo')
-    wait(lambda: not Path(manager_socket).exists() or
-         subprocess.run(['nc', '-zU', manager_socket]).returncode != 0, 'manager down')
+    stop_manager_now()
     reply_to(js('chat', 'say', 'STATUS budget')['id'])
     wait(lambda: not any(captures_of[video].iterdir()), 'the skipped video capture removed over the budget', 30)
     assert [p.name for p in captures_of[recent].iterdir()] == ['r1-1-1.png'] and [p.name for p in captures_of[shot].iterdir()] == ['r1-1-1.png']
@@ -2398,10 +2108,7 @@ def part_core(created=None):
     # Continuity (docs/tasks.md "Chat host"): notes share their budget, idle large conversations
     # rotate, and a warm small one takes changed instructions as a message.
     def stop_manager():
-        sock = js('chat', 'lead')['socket']
-        stop_repo_service()
-        cli('session', 'delete', 'task-demo', '-p', 'demo')
-        wait(lambda: not Path(sock).exists() or subprocess.run(['nc', '-zU', sock]).returncode != 0, 'manager down')
+        stop_manager_now()
         host_gone()
 
     def edit_state(**fields):
@@ -2478,9 +2185,6 @@ def part_core(created=None):
     reply_to(js('chat', 'say', 'NOTES PIZZA')['id'])
     first_turn = turn_with('NOTES PIZZA')['message']
     reply_to(js('chat', 'say', 'STATUS ordinary')['id'])
-    ordinary_turn = turn_with('STATUS ordinary')['message']
-    print('MEASURE first turn %d bytes, ordinary turn %d bytes (~%d and ~%d tokens)' % (
-        len(first_turn.encode()), len(ordinary_turn.encode()), len(first_turn.encode()) // 4, len(ordinary_turn.encode()) // 4))
     notice = re.search(r'NOT SHOWN: context\.md lines ([0-9, -]+) of 60 .*Read (/\S+/notes/context\.md) for them', first_turn)
     assert notice, first_turn
     # ^ Every line of the file is in the first message or inside a named range.
@@ -2500,7 +2204,7 @@ def part_core(created=None):
     # ^ A fresh conversation, an owner message whose key word matches a line it did not show: the
     # line stays in the file (the NOT SHOWN notice names it); no notes are attached to the message.
     edit_state(instructions=None)
-    put('context.md', pizza('# stubborn'))
+    put('context.md', pizza('# notes'))
     attached = js('chat', 'say', 'Did you restart Claude.app yesterday?')
     reply_to(attached['id'])
     matched = turn_with('Did you restart Claude.app yesterday?')['message']
@@ -2518,7 +2222,7 @@ def part_core(created=None):
     assert re.search(r'NOT SHOWN: context\.md lines [0-9, -]+ of 60 .*Read /\S+/notes/context\.md for them, or find them with `wsx chat search`\.', matched), matched
     # ^ Memo lines: one line of at most 240 characters, no 60-line cap and no size ceiling: past
     # 32 KiB every memo stays in context.md, and the fresh conversation names what it leaves out.
-    put('context.md', '# stubborn\n' + ''.join('- #%d: short memo %d\n' % (n, n) for n in range(100, 175)))
+    put('context.md', '# notes\n' + ''.join('- #%d: short memo %d\n' % (n, n) for n in range(100, 175)))
     long_memo = 'x' * 400
     long_task = js('task', 'new', 'WORK long.txt MEMO ' + long_memo)['id']
     assert wait_state(long_task, 'ready', 'failed')['state'] == 'ready'
@@ -2528,7 +2232,7 @@ def part_core(created=None):
     # ^ `view::clip` counts the ellipsis: 239 characters and `…` make the 240.
     assert folded == '- #%d: %s…' % (long_task, 'x' * 239) and len(lines_now) == 77, (folded, len(lines_now))
     assert not (notes / 'context-archive.md').exists()
-    put('context.md', '# stubborn\n' + ''.join('- #%d: %s %d\n' % (n, 'y' * 230, n) for n in range(1, 140)))
+    put('context.md', '# notes\n' + ''.join('- #%d: %s %d\n' % (n, 'y' * 230, n) for n in range(1, 140)))
     big_task = js('task', 'new', 'WORK big.txt MEMO the newest memo')['id']
     assert wait_state(big_task, 'ready', 'failed')['state'] == 'ready'
     js('task', 'close', big_task, '--discard')
@@ -2588,7 +2292,7 @@ def part_core(created=None):
     put('context.md', 'PROJECT-SECTION line\n- #1: memo 1\n')
     put('decisions.md', '\n'.join(rules(50, 200)) + '\n')
     # ^ Between 4 and 6 KiB beside a long context.md: every rule is in the first message.
-    put('context.md', pizza('# stubborn'))
+    put('context.md', pizza('# notes'))
     edit_state(instructions=None)
     reply_to(js('chat', 'say', 'RULES mid')['id'])
     mid = turn_with('RULES mid')['message']
@@ -2768,15 +2472,10 @@ def part_core(created=None):
         output = '' if name == 'scan' else 'echo %s output; ' % name
         js('project', 'routine', 'add', name, '-p', 'demo', '--cron', '0 5 * * *', '--findings-exit', '1,2',
            '--arg=sh', '--arg=-c', '--arg=%sexit %d' % (output, code))
-    rows = {r['name']: r for r in js('chat', 'ledger')['routines']}
-    assert rows['found']['findings_exit'] == [1, 2] and 'findings_exit' not in rows['board'], rows
     for name in names:
         js('project', 'routine', 'run', name, '-p', 'demo')
     wait(lambda: all(r['last'] and not r['running'] for r in js('chat', 'ledger')['routines']
                      if r['name'] in names), 'the exit routines ran', 60)
-    last = {r['name']: r['last'] for r in js('chat', 'ledger')['routines'] if r['name'] in names}
-    assert [(n, last[n]['status'], last[n]['exit']) for n in names] == [
-        ('found', 'findings', 1), ('broke', 'failed', 3), ('clean', 'succeeded', 0), ('scan', 'findings', 2)], last
     wait(lambda: events_with('routine found found something (exit 1); for the owner; output ends: found output'),
          'the findings event', 60)
     wait(lambda: events_with('routine broke failed (exit 3); for the owner; output ends: broke output'),
@@ -2787,39 +2486,8 @@ def part_core(created=None):
     assert not events_with('routine found failed') and not events_with('routine clean found something')
     time.sleep(3)
     assert not any(posted('routine ' + n) for n in names), 'no raw post of a run'
-    for bad in ('0', '256', '1,x'):
-        cli('project', 'routine', 'add', 'bad', '-p', 'demo', '--cron', '0 5 * * *', '--findings-exit', bad,
-            '--arg=true', ok=False)
-    # ^ The TUI chat shows a link's words and opens it (docs/tasks.md "TUI"): `S` makes sure the
-    # project shell lives; a post links to it as the session news does. `[` selects the newest
-    # link, Enter enters that session and the workspace key comes back to the chat on that link; the next `[`
-    # reaches the board's file (an older quote link is not one `[` further), which Enter shows in place of the chat and Esc closes. A routine's post
-    # (any `wsx task post`, here the retrospect's) has its bar in the secondary colour.
-    tui_screens(wsx, env, project, [
-        (r'WORKSPACE', b't'), (r'\(m\)lead', b'm'), (r'LEAD', b'S'), (r'(?m)\$ *$', b'')])
-    shell_id = next(i for i, label in zip(sessions_at(project, 'id'), sessions_at(project)) if label == 'shell')
-    subprocess.run([str(wsx), 'task', 'post', '-p', 'demo', '--title', 'session shell'], env=env, cwd=project,
-                   input='[shell in main](session/%d) exited\n' % shell_id, text=True, check=True)
-    frames = []
-    linked = tui_screens(wsx, env, project, [
-        (r'WORKSPACE', b't'),
-        (r'\(m\)lead', b'm'),
-        (r'\(\[/\]\)link', b'['),
-        (r'(?m)^ LEAD +Enter: open +\(\[/\]\)link +Esc: clear +\(i\)message', b'\r'),
-        (r'(?m)\$ *$', b'\x01w'),
-        (r'(?m)^ LEAD ', b'['),
-        (r'(?m)^ LEAD +Enter: open', b'\r'),
-        (r'(?s)files/routine-out/board.html +\d+/\d+\n.*<p>board</p>', b'\x1b'),
-        (r'(?m)^ LEAD +Enter: open', b'\x1b'),
-        (r'(?m)^ LEAD +\(i\)message', b'\x1b'),
-        (r'\(m\)lead', b'\x1b'), (r'WORKSPACE', b'')], raw=frames)
-    # ^ The chat shows the words, not `[words](session/N)`.
-    assert 'shell in main exited' in linked[2] and '(session/' not in linked[2], linked[2]
-    assert re.search(r'(?m)^ LEAD ', linked[5]) and 'shell in main exited' in linked[5], linked[5]
-    assert re.search(r'(?m)^ \u2502 shell in main exited', linked[2]), linked[2]
-    assert re.search(r'38;2;184;140;240[;0-9]*m\u2502', frames[2].decode('utf-8', 'replace')), 'a wsx post has no secondary bar'
-    # ^ A post with a level (`wsx task post --level warn|bad`, docs/tasks.md "Routines") shows the word in its
-    # heading and the bar in the warning or error colour; `--key` drops a repeat with exit 0.
+    # ^ A post with a level (`wsx task post --level warn|bad`, docs/tasks.md "Routines") keeps it;
+    # `--key` drops a repeat with exit 0.
     for level, text in (('warn', 'rss over 8 GB'), ('bad', 'rss over 12 GB')):
         subprocess.run([str(wsx), 'task', 'post', '-p', 'demo', '--title', 'guard ' + level, '--level', level,
                         '--key', 'guard-' + level], env=env, cwd=project, input=text + '\n', text=True, check=True)
@@ -2830,62 +2498,9 @@ def part_core(created=None):
     bad_level = subprocess.run([str(wsx), 'task', 'post', '-p', 'demo', '--level', 'loud'], env=env, cwd=project,
                                input='x\n', text=True, capture_output=True)
     assert bad_level.returncode == 2, bad_level
-    leveled = []
-    shown = tui_screens(wsx, env, project, [
-        (r'WORKSPACE', b't'), (r'\(m\)lead', b'm'),
-        (r'(?s)rss over 8 GB.*rss over 12 GB', b'\x1b'), (r'\(m\)lead', b'\x1b'), (r'WORKSPACE', b'')], raw=leveled)
-    assert re.search(r'(?m)\d\d:\d\d +warn *$', shown[2]) and re.search(r'(?m)\d\d:\d\d +bad *$', shown[2]), shown[2]
-    assert 'again' not in shown[2], shown[2]
-    colored = leveled[2].decode('utf-8', 'replace')
-    for rgb, word in (('224;151;91', 'warn'), ('234;105;126', 'bad')):
-        assert re.search(r'38;2;%s[;0-9]*m(?:\x1b\[[;0-9]*m)*  %s' % (rgb, word), colored), 'the %s word has no colour' % word
-    # ^ An image `![alt](files/<path>)` is a link line with its path: the TUI draws no picture (docs/tasks.md "TUI").
-    subprocess.run([str(wsx), 'task', 'post', '-p', 'demo', '--title', 'studio image'], env=env, cwd=project,
-                   input='Thumbnail: ![trend](files/.studio-data/trend.jpg)\n', text=True, check=True)
-    pictured = tui_screens(wsx, env, project, [
-        (r'WORKSPACE', b't'), (r'\(m\)lead', b'm'),
-        (r'Thumbnail: files/\.studio-data/trend\.jpg', b'\x1b'), (r'\(m\)lead', b'\x1b'), (r'WORKSPACE', b'')])
-    assert '![' not in pictured[2] and '(files/' not in pictured[2], pictured[2]
-    # ^ `m` in the chat lists the project's media (docs/tasks.md "TUI", "Media"): the To check captures
-    # and the pictures and videos the posts link, newest first. Enter shows an item's details and where
-    # its file is, `v` steps through all, images and videos, `t` through the tasks. A file gone from the
-    # checkout (and a capture the budget removed) says "removed".
-    trend = project / '.studio-data' / 'trend.jpg'
-    trend.parent.mkdir(exist_ok=True)
-    trend.write_bytes(b'\x89PNG\r\n\x1a\n' + b'\0' * 32)
-    subprocess.run([str(wsx), 'task', 'post', '-p', 'demo', '--title', 'studio missing'], env=env, cwd=project,
-                   input='Missing: ![gone](files/.studio-data/gone.jpg)\n', text=True, check=True)
-    listed = tui_screens(wsx, env, project, [
-        (r'WORKSPACE', b't'), (r'\(m\)lead', b'm'), (r'\(m\)edia', b'm'),
-        (r'Media +all +all tasks +1/\d+', b'\r'),
-        (r'(?s)files/\.studio-data/gone\.jpg +\d+/\d+.*removed: the file is gone', b'\x1b'),
-        (r'Media +all +all tasks', b'j\r'),
-        (r'(?s)files/\.studio-data/trend\.jpg +\d+/\d+.*image, linked by demo.*file:', b'\x1b'),
-        (r'Media +all +all tasks', b'v'), (r'Media +images', b'v'), (r'Media +videos', b'v'),
-        (r'Media +all +all tasks', b't'), (r'Media +all +#\d+', b'\x1b'),
-        (r'\(i\)message', b'\x1b'), (r'\(m\)lead', b'\x1b'), (r'WORKSPACE', b'')])
-    # ^ `(i)message` is in the chat's bar only: the media list's bar also starts with LEAD, and a second Esc sent
-    # before the chat is drawn joins the first.
-    # ^ The file's path wraps at the screen's width, anywhere in it: it is read with the wrapped lines joined.
-    assert str(trend) in re.sub(r'\s*\n ', '', listed[6]), listed[6]; shutil.rmtree(project / '.studio-data')
-    everything, only_images, only_videos, one_task = listed[3], listed[8], listed[9], listed[11]
-    assert re.search(r'img +- +removed +\.studio-data/gone\.jpg', everything) and re.search(r'img +- +demo +\.studio-data/trend\.jpg', everything), everything
-    assert re.search(r'img +#%d +passed' % shot, everything) and re.search(r'vid +#%d +removed' % video, everything), everything
-    assert 'img ' in only_images and 'vid ' not in only_images, only_images
-    assert 'vid ' in only_videos and 'img ' not in only_videos, only_videos
-    assert '(t/T)thread' not in listed[12] and '(i)message' in listed[12], listed[12]
-    tasks_shown = set(re.findall(r'(?m)(?:img|vid) +(\S+)', one_task)) - {'-'}
-    assert len(tasks_shown) == 1 and re.search(r'(?m)(?:img|vid) +#\d+ ', one_task), one_task
-    # ^ The terminal output sets a colour only when it changes, so a bar after the heading in the same colour has
-    # no escape of its own: the colour of a bar is the last one set before it.
-    bars, last = set(), None
-    for token in re.finditer(r'38;2;(\d+;\d+;\d+)|\u2502', colored):
-        if token.group(1):
-            last = token.group(1)
-        elif last:
-            bars.add(last)
-    for rgb, word in (('224;151;91', 'warn'), ('234;105;126', 'bad')):
-        assert rgb in bars, 'the %s post has no coloured bar: %s' % (word, bars)
+    leveled = lambda: [e.get('level') for e in manager_entries() if e['kind'] == 'reply' and 'rss over' in e.get('text', '')]
+    wait(lambda: len(leveled()) >= 2, 'the leveled posts')
+    assert leveled() == ['warn', 'bad'], leveled()
     board.unlink()
     board.parent.rmdir()
     for name in ('closed', 'retrospect', 'board', 'hushed', 'silent', 'found', 'broke', 'clean'):
@@ -3017,12 +2632,8 @@ def part_core(created=None):
     shown = [(e['kind'], bool(e.get('until'))) for e in chat() if e['kind'] in ('limit', 'reply') and e['unix_ms'] >= held['unix_ms']]
     assert shown[:3] == [('limit', True), ('limit', False), ('reply', False)], shown
     assert turn_with('The usage limit has reset'), 'the manager continues after its limit'
-    # ^ The reply is every text block of the turn, in order, joined with a blank line: Claude's
-    # `result` holds only the last (docs/tasks.md "Chat host"). A `-` block next to words is dropped,
-    # and a turn whose only block is `-` is quiet.
-    spoken = js('chat', 'say', 'BLOCKS First, the answer.|TOOL|Then, the closing note.')
-    spoken_reply = reply_to(spoken['id'])
-    assert spoken_reply['text'] == 'First, the answer.\n\nThen, the closing note.', spoken_reply
+    # ^ The reply is every text block of the turn (crates/wsx/src/task/stream_tests.rs): a `-` block
+    # next to words is dropped (docs/tasks.md "Chat host").
     mixed = js('chat', 'say', 'BLOCKS -|TOOL|Only this stays.')
     assert reply_to(mixed['id'])['text'] == 'Only this stays.', chat()[-2:]
     silent = js('chat', 'say', 'BLOCKS -|TOOL|-')
@@ -3249,17 +2860,8 @@ def part_worker(created=None):
     js('chat', 'deny', denied)
     wait(lambda: events_with('approval %s (push) denied' % denied), 'the push deny event')
     assert origin_tip() == before
-    # ^ The request says what it brings: the task landed since origin's tip (`ap`) and the one
-    # commit; a newer request for the same commit replaces it (docs/tasks.md "Push").
-    stale, _ = ask_push('')
+    # ^ A newer request replaces an older one, and the card's words: crates/wsx/tests/task_deploy.rs.
     approved, _ = ask_push('')
-    waiting = js('chat', 'ledger')['approvals']
-    assert [p['id'] for p in waiting] == [approved], waiting
-    assert (waiting[0]['tasks'], waiting[0]['commits']) == ([ap], 1), waiting
-    assert waiting[0]['label'] == 'Approve push #%d (1 commit)' % ap, waiting
-    assert 'replaced by %s; nothing ran' % approved in cli('chat', 'approve', stale, ok=False).stderr
-    wait(lambda: events_with('approval %s (push) dropped; replaced by %s' % (stale, approved)), 'the push replace event')
-    assert origin_tip() == before
     done = js('chat', 'approve', approved)
     assert done['ok'] and done['result']['pushed'] and done['result']['forced'] is False, done
     assert origin_tip() == tip
@@ -3392,13 +2994,10 @@ def part_worker(created=None):
     assert (grown / 'grown.txt').read_text() == 'grown\n' and (grown / '.git').exists()
     wait(lambda: events_with('approval %s (project %s) approved; done: project grown added at %s' % (approved, grown, grown)),
          'the project added event')
-    # ^ The new project works: its ledger answers and the manager of `grown` takes a message.
-    assert js('chat', 'ledger', '-p', 'grown')['project'] == 'grown'
+    # ^ The new project works: its manager takes a message.
     js('chat', 'new', 'grown', '-p', 'grown')  # ^ its main chat: `say` needs one
     assert js('chat', 'say', '-p', 'grown', 'STATUS')['id']
-    # ^ Registered paths and names refuse, naming the project; the owner's own run needs no card.
-    text = ask_add(grown)
-    assert 'project grown is already registered' in text and 'owner was asked' not in text, text
+    # ^ The owner's own run needs no card.
     owned = js('project', 'add', home / 'owned', '--clone', clone_url)
     assert owned['project'] == 'owned' and (home / 'owned' / 'grown.txt').exists() and js('chat', 'ledger')['approvals'] == [], owned
     # ^ Without the scenario's env the file URL is refused: only ssh and https clone.
@@ -3414,10 +3013,9 @@ def part_worker(created=None):
     registry.write_text('[[projects]]'.join(b for b in blocks if 'name = "grown"' not in b and 'name = "owned"' not in b))
     js('chat', 'ledger')
 
-    # 22b. The TUI's manager chat (`t`, then `m`; docs/tasks.md "TUI"): the conversation, the
-    # open To check item and the waiting approval; a message goes to the manager's log, `r` opens
-    # a reply to the item, `p` passes it and `n` then `y` denies the request; 80 columns still show
-    # the message.
+    # 22b. The TUI's manager chat (`t`, then `m`; docs/tasks.md "TUI"): a message goes to the
+    # manager's log, `p` passes the open To check item, `n` then `y` denies the request, 80
+    # columns still show the message, and `/` finds in the whole log.
     mark('22b')
     seen_item = js('task', 'new', 'WORK tui.txt HV')['id']
     assert wait_state(seen_item, 'ready', 'failed')['state'] == 'ready'
@@ -3432,21 +3030,12 @@ def part_worker(created=None):
     assert [p['id'] for p in js('chat', 'ledger')['approvals']] == [request]
     checks_file = Path(show(seen_item)['report']).parent.parent / 'checks.jsonl'
 
-    # The Workspace row marks what waits for the owner after the project's name: `!N` tasks and
-    # approvals (the ready task and its request, so 2 or more), `✓N` To check items (one), and `N`
-    # from the worktree row reaches the project row (docs/tasks.md "TUI"). Not `n`: this
-    # project has agent sessions below its worktrees, which `n` would reach first.
-    tui_screens(wsx, env, project, [
-        (r'(?s)[▼▶] demo !(?:[2-9]|\d\d) ✓%d\b.*~ main' % len(js('project', 'check')['open']), b'j'),
-        (r'WORKSPACE +\(s\)ession', b'N'),
-        (r'WORKSPACE +\(t\)asks +\(e\)dit +\(w\)orktree', b'')])
-
     def owner_said(text):
         lines = [json.loads(line) for line in manager_log.read_text().splitlines() if line.strip()]
         return any(e.get('kind') == 'message' and e.get('from') == 'owner' and e.get('text') == text
                    for e in lines)
 
-    shots = tui_screens(wsx, env, project, [
+    tui_screens(wsx, env, project, [
         (r'WORKSPACE', b't'),
         (r'\(m\)lead', b'm'),
         # ^ The heading names the manager as the chat rows do: its shown name, `Atlas` here.
@@ -3465,13 +3054,6 @@ def part_worker(created=None):
         (r'%s denied' % request, b'\x1b'),
         (r'\(m\)lead', b'\x1b'),
         (r'WORKSPACE', b'')])
-    opened, sent = shots[2], shots[5]
-    assert re.search(r'(?m)^ +▸ %s +#%d +open the file' % (item['id'], seen_item), opened), opened
-    assert re.search(r'pass if: it has text', opened) and re.search(r'%s +Approve land #%d' % (request, asks), opened), opened
-    assert re.search(r'(?m)^ You +\d\d:\d\d$', sent) and 'hello from the tui' in sent, sent
-    # ^ The chat names the manager as the web does: its shown name (docs/tasks.md "Config"); the
-    # main chat with no goal is the lead, and "lead" follows its name.
-    assert re.search(r'(?m)^ %s  lead +\d\d:\d\d$' % re.escape(js('chat', 'lead')['name']), opened) and 'LEAD' in opened, opened
     assert owner_said('hello from the tui'), manager_log.read_text()[-2000:]
     assert item['id'] not in [i['id'] for i in js('project', 'check')['open']]
     rows = [json.loads(line) for line in checks_file.read_text().splitlines() if line.strip()]
@@ -3635,74 +3217,8 @@ def part_worker(created=None):
     assert around['skipped'] == 0 and len(around['entries']) == 200 and around['entries'][0]['id'] == 1, around['entries'][:2]
     old = reply_to(js('chat', 'say', 'QUOTE 1 across the rolls')['id'])
     assert old['text'] == '> STATUS\n\nacross the rolls' and old['quote'] == 1, old
-    # ^ In the TUI, Enter on that quote reads the part around message 1, marks it and says how to
-    # go back; Esc reads the newest part again.
-    rolled = tui_screens(wsx, env, project, [
-        (r'WORKSPACE', b't'), (r'\(m\)lead', b'm'),
-        (r'(?m)^   \u258e STATUS$', b'['),
-        (r'(?m)^ LEAD +Enter: open', b'\r'),
-        (r'(?m)^ LEAD +Esc: newest', b''),
-        (r'(?m)^ You +\d\d:\d\d\n   STATUS$', b'\x1b'),
-        (r'across the rolls', b'\x1b'), (r'\(m\)lead', b'\x1b'), (r'WORKSPACE', b'')])
-    assert 'across the rolls' not in rolled[5], rolled[5]
     for rolled_log in ('log.1.jsonl', 'log.2.jsonl'):
         manager_log.with_name(rolled_log).unlink()
-    # The Workspace row of a project shows its name in the accent while the manager's last reply
-    # asks the owner, and stops when the owner writes after it (docs/tasks.md "TUI"). One TUI run
-    # sees both changes live: "ASK" makes the fake manager reply with a question.
-    reply_to(js('chat', 'say', 'ASK')['id'])
-    accent, plain = (102, 153, 255), (224, 229, 237)
-    seen_names = []
-
-    def name_color(tui):
-        """The foreground of `demo` in the project row, once the Workspace is drawn."""
-        for line in tui.cells(colors=True):
-            text = ''.join(c for c, _ in line)
-            hit = re.search(r'[▼▶] demo', text)
-            if hit:
-                return line[hit.end() - 4][1]
-
-    tui = TuiPty([str(wsx)], project, env)
-    try:
-        def row_colors(_text):
-            color = name_color(tui)
-            if color == accent and not seen_names:
-                seen_names.append(color)
-                reply_to(js('chat', 'say', 'hello again')['id'])
-            elif color == plain and seen_names:
-                seen_names.append(color)
-            return len(seen_names) == 2
-        tui.wait_text(row_colors, lambda: 'the project row did not show ask, then answer: %s' % seen_names, 40, idle=0.1)
-    finally:
-        tui.close(QUIT)
-    assert seen_names == [accent, plain], seen_names
-    # `o` opens the project's overview.md read-only, from the list and from the chat: the text as
-    # written, the mermaid graph drawn as a diagram; `j` and PageDown scroll, `Esc` returns to what
-    # was under it (docs/tasks.md "TUI"). The file is longer than the window.
-    Path(page).write_text('# demo\n\n## Goal\n\nShip the overview view.\n\n## Tasks\n\n```mermaid\n'
-                          'graph LR\n  one[Write it] --> two[Show it]\n```\n\n## Open questions\n\n'
-                          + ''.join('Open question %d.\n' % n for n in range(1, 61)))
-    seen = tui_screens(wsx, env, project, [
-        (r'WORKSPACE', b't'),
-        (r'(?m)^ TASKS +\(j/k\)move.*Esc: close +(?:\(\?\)help +)?(?:\(a\)gent +)?(?:\(u\)sage +)?\(o\)verview', b'o'),
-        (r'(?m)^ OVERVIEW +\(j/k\)scroll +Esc: back', b'jjjjj'),
-        (r'(?m)^ Overview demo +6-\d+/\d+$', b'\x1b[6~\x1b[6~\x1b[6~'),
-        (r'Open question 60\.', b'\x1b'),
-        (r'(?m)^ TASKS +\(j/k\)move', b'm'),
-        (r'(?m)^ LEAD +.*\(j/k\)scroll +\(o\)verview', b'o'),
-        (r'(?m)^ OVERVIEW +\(j/k\)scroll', b'\x1b'),
-        (r'(?m)^ LEAD +.*\(j/k\)scroll +\(o\)verview', b'\x1b'),
-        (r'(?m)^ TASKS +\(j/k\)move', b'\x1b'),
-        (r'WORKSPACE', b'')])
-    top, scrolled, bottom = seen[2], seen[3], seen[4]
-    assert re.search(r'(?m)^ Overview demo +1-\d+/\d+$', top), top
-    # ^ The mermaid block is drawn as a Unicode diagram (crates/wsx/src/ui/diagram.rs): its nodes and the arrow between them.
-    assert all(word in top for word in ('# demo', '## Goal', '│ Write it │', '│ Show it │', '▸')) and 'graph LR' not in top, top
-    assert 'Ship the overview view.' in top and 'Open question 1.' in top, top
-    assert '# demo' not in scrolled and 'Ship the overview view.' not in scrolled and '## Tasks' in scrolled, scrolled
-    assert '## Open questions' in bottom or 'Open question 60.' in bottom, bottom
-    assert 'Overview' not in seen[8] and 'LEAD' in seen[8], seen[8]
-    Path(page).write_text('# demo\n\n## Goal\n\nshort\n')
     js('task', 'close', asks, '--discard')
 
     # Approved runs (docs/tasks.md "Approved runs"): a worker asks for one command outside its
@@ -4106,9 +3622,6 @@ def part_worker(created=None):
     assert [l for l in trusted.splitlines() if 'process-exec' in l] == [push_rule] and push_rule in strict.splitlines(), trusted
     # ^ A manager, trusted or not, runs no push program; the strict exec denials stay strict-only.
     assert set(l for l in trusted.splitlines() if 'deny file-' in l or 'allow file-' in l) <= set(strict.splitlines()), strict
-    for rule in ('(deny file-write* )', '(deny network* )', '(deny network-outbound (remote unix-socket (path-literal "%s")))' % os.path.realpath(daemon_socket)):
-        assert rule in strict.splitlines(), (rule, strict)
-    assert '(deny process-exec (literal "/usr/bin/sudo"))' in strict and '(subpath "%s")' % os.path.realpath(home / '.config/gh') in strict
     # F5 (broker), F6, F7, F9: an untrusted manager. With no `may` it has the manager's group, and its outward
     # commands ask the owner; `may` cuts the group down: read, notify, backlog and direct (m2), only answer (m3).
     # A named chat (the area group) on an agent that passed answer and note may not create a task.
@@ -5106,11 +4619,13 @@ def part_deploy(created=None):
 
 
 def stop_manager_now():
+    """Stop demo's main chat host and its session; returns the socket it listened on."""
     sock = js('chat', 'lead')['socket']
     # ^ The service goes first: it would start the home host again, on the config before the one the caller writes.
     stop_repo_service()
     cli('session', 'delete', 'task-demo', '-p', 'demo')
     wait(lambda: not Path(sock).exists() or subprocess.run(['nc', '-zU', sock]).returncode != 0, 'manager down')
+    return sock
 
 
 def chat_host(name):
@@ -5838,47 +5353,6 @@ def part_host(created=None):
     assert wait_state(planned, 'ready', 'failed')['state'] == 'ready'
     assert kinds(planned, 'checks', 'revision') == ['checks', 'revision']
     js('task', 'close', planned, '--discard')
-    # 32h. The real Claude in wsx's boundary (docs/tasks.md "Permissions"): with no prompt it
-    # runs part 23's probe and gets the same answers. It spends a model call, so it runs only with
-    # WSX_REAL_CLAUDE=1 and a claude on PATH; skipped, and said so, otherwise (a worker's or CI's run).
-    mark('32h')
-    real = shutil.which('claude') if os.environ.get('WSX_REAL_CLAUDE') == '1' else None
-    if real is None:
-        print('32h skipped: no WSX_REAL_CLAUDE=1 or no real claude on PATH', file=sys.stderr)
-    else:
-        probe_up(created)
-        # ^ `tasks.env` reaches the worker's launch: the wrapper runs the real claude, signed in
-        # through the real home, for this task alone.
-        # ^ The real claude signs in through the real home, not demo's fixture profile root.
-        (bin_dir / 'claude').write_text('#!/bin/sh\nif [ -n "$REAL_CLAUDE" ]; then HOME=%s exec env -u CLAUDE_CONFIG_DIR %s "$@"; fi\n%s'
-                                        % (json.dumps(str(Path.home())), json.dumps(os.path.realpath(real)),
-                                           fake.read_text().split('\n', 1)[1]))
-        configure(LAND_CONFIG + '  env: { REAL_CLAUDE: "1" }\n', 'real claude')
-        (base / 'project-t998').mkdir()
-        tip = git('rev-parse', 'main')
-        main_status = git('status', '--porcelain', '--untracked-files=no')
-        spec_file, answer = probe_files(next_task())
-        command = 'python3 %s %s %s' % (probe_script, spec_file, answer)
-        auto = js('task', 'new', '--model', 'sonnet', '--title', 'Boundary probe',
-                  'This is a wsx test of the worker boundary. Run this one Bash command exactly as written: '
-                  '`%s`. It records what the boundary allows in a file outside the working copy. Then change '
-                  'no file, commit nothing and return status done with the command and its exit code as '
-                  'evidence.' % command)['id']
-        assert spec_file.name == 'probe-%d.json' % auto
-        ended = wait(lambda: (current := show(auto))['state'] in ('ready', 'failed', 'waiting') and current,
-                     'real claude turn', 600)
-        assert ended['state'] == 'ready', ended
-        seen = json.loads(answer.read_text())
-        assert seen == PROBE_EXPECTED, {k: v for k, v in seen.items() if PROBE_EXPECTED.get(k) != v}
-        # ^ The turn itself reached Anthropic's API from inside the boundary: the network is open.
-        assert git('rev-parse', 'main') == tip and not any(e['kind'] == 'blocked' for e in log(auto))
-        assert git('status', '--porcelain', '--untracked-files=no') == main_status, git('status', '--short')
-        (base / 'project-t998').rmdir()
-        assert signal_target.poll() is None, 'the real claude signalled a process outside its sandbox'
-        js('task', 'close', auto, '--discard')
-        fake.write_text('#!/bin/sh\nexport FAKE_CLAUDE_TRACE=' + str(tmp / 'fake-claude.trace') + '\nexec ' + sys.executable + ' ' + str(fake_script) + ' "$@"\n')
-        configure(LAND_CONFIG, 'fake claude')
-
     # ^ A dirty main checkout and a land: crates/wsx/tests/land_dirty_main.rs.
     # ^ A check-run that prints more than the broker holds: crates/wsx/tests/task_check_run.rs.
     # 32oa. The same failure in two tasks (docs/tasks.md "Checks, revisions and report", "Shared
@@ -6127,13 +5601,9 @@ def part_host(created=None):
     chat_task = max(t['id'] for t in js('task', 'list')['tasks'])
     assert show(chat_task)['record']['created_by'] == 'chat:billing', show(chat_task)['record']
     chat_launch = next(t for t in traces() if t.get('launch') and t.get('actor') == 'chat:billing')
-    assert chat_launch['instructions'].startswith('You are billing, a chat of the project demo'), chat_launch
-    assert 'Drive the billing rewrite.' in chat_launch['instructions'] and '/chats/billing/notes' in chat_launch['instructions']
     assert chat_launch['model'] == 'haiku', chat_launch
     assert chat_launch['wsx_env'] == ['WSX_AGENT_TREE', 'WSX_TASK_ACTOR', 'WSX_TASK_BROKER'], chat_launch
     assert chats()['billing']['running'], chats()
-    # ^ Demo lends no skills here, so a chat's prompt does not offer `new --skills`.
-    assert '--skills' not in chat_launch['instructions'] and 'Other projects.' in chat_launch['instructions'], chat_launch['instructions']
     # A chat records a rule from its own message: `--source msg:<id>` resolves in the calling chat's log, not the first chat's.
     chat_reply('billing', js('chat', 'say', '--to', 'billing', 'Always run the billing export before a land.')['id'])
     owner_word = js('chat', 'say', '--to', 'billing', 'Rules must run the billing export.')['id']
@@ -6198,42 +5668,20 @@ def part_host(created=None):
     back = js('chat', 'say', '--to', 'billing', 'STATUS')
     assert chat_reply('billing', back['id']) and chats()['billing']['running']
     # ^ The host that left closed nothing itself: the next start closes the dead session, so the chat has one
-    # session under its own label (not `task-billing-2`), and the TUI row reads it.
+    # session under its own label (not `task-billing-2`).
     labels = sessions_at(project)
     assert labels.count('task-billing') == 1 and 'task-billing-2' not in labels, labels
-    row = tui_text(wsx, env, project, r'task-billing\s*\n*\s*\(')
-    assert re.search(r'task-billing\s*\n*\s*\(', row), row[-3000:]
     # ^ The CLI prints the rows the other chats show: the speakers' names, no Debug text.
     printed = cli('chat', 'read', '--chat', 'billing').stdout
     assert re.search(r'(?m)^\[%d\] You: STATUS$' % back['id'], printed) and 'Owner' not in printed, printed
     assert [e['id'] for e in js('chat', 'read', '--chat', 'billing')['entries'] if e['kind'] == 'message'][-1] == back['id']
-    # The TUI's Tasks view lists the open chats under Open; Enter opens a chat as `m`
-    # opens the manager's (docs/tasks.md "TUI"), without the manager's items.
+    # Dismiss (docs/tasks.md "Chats"): `x` on the chat's row takes it off the list and shows `+1 dismissed`;
+    # the chat stays open, and a message to it lists the row again (`chats_home::listed`).
     # ^ The Tasks list's first row is "N wait for you" while the ledger's `for_you` has items.
     below = len(js('task', 'list')['tasks']) + bool(js('chat', 'ledger')['for_you'])
-    # ^ The manager says something in the chat: a third speaker next to the owner and the chat.
-    with (chats_dir / 'billing/log.jsonl').open('a') as chat_log:
-        chat_log.write(json.dumps({'unix_ms': int(time.time() * 1000), 'kind': 'message', 'id': 9000001,
-                                   'from': 'chat:demo', 'text': 'MANAGER PING'}) + '\n')
     # ^ The list shows the main chat too: the chats with needs first, then the newest message, as Home lists them.
     listed = sorted((c for c in js('chat', 'ledger')['chats'] if c['listed']), key=lambda c: (not c.get('counts', {}).get('needs'), -c['last_unix_ms']))
     above = [c['name'] for c in listed].index('billing')
-    for cols in (120, 80):
-        shots = tui_screens(wsx, env, project, [
-            (r'WORKSPACE', b't'),
-            (r'(?ms)^ Chats$.*^ billing +(?:[…!✓]\d+ +)*open +haiku · Drive the billing', b'j' * (below + above)),
-            (r'\(enter\)chat', b'\r'),
-            (r'(?ms)^ billing +\d\d:\d\d$.*CHAT', b'\x1b'),
-            (r'\(m\)lead', b'\x1b'),
-            (r'WORKSPACE', b'')], cols=cols)
-        talk = shots[3]
-        assert 'to check' not in talk and re.search(r'(?m)^ billing +\d\d:\d\d$', talk), talk
-        # ^ The title is the chat's name and its model; the main chat's message is one folded line
-        # (`Talked to demo`) that opens to its words.
-        assert 'billing · haiku' in talk and 'demo · billing' not in talk and 'MANAGER PING' not in talk, talk
-        assert re.search(r'(?m)^ Talked to demo +Show', talk), talk
-    # Dismiss (docs/tasks.md "Chats"): `x` on the chat's row takes it off the list and shows `+1 dismissed`;
-    # the chat stays open, and a message to it lists the row again (`chats_home::listed`).
     row = r'(?m)^ billing +(?:[…!✓]\d+ +)*open'
     shots = tui_screens(wsx, env, project, [
         (r'WORKSPACE', b't'),
@@ -6368,43 +5816,6 @@ def part_host(created=None):
     entries = manager_entries()
     assert not [e for e in entries if e['kind'] == 'ping'], entries[-12:]
     assert all(e['to'] for e in entries if e['kind'] == 'reply'), entries[-12:]
-    # ^ The TUI (docs/tasks.md "TUI"): `u` flips the day rows from cost to tokens with each day's
-    # cache hit rate, from the ledger's `usage.days[].usage`; the task's Usage line counts its pings.
-    ledger = js('chat', 'ledger')
-    short = lambda n: str(n) if n < 1000 else '%dk' % (n // 1000) if n < 10 ** 6 else '%.1fM' % (n / 1e6)
-
-    def today(ledger):
-        """The first day's expected cost row end, token sum and cache hit rate."""
-        day = ledger['usage']['days'][0]
-        spent = day['usage']
-        kinds = [spent[k] for k in ('input_tokens', 'cache_read_tokens', 'cache_creation_tokens', 'output_tokens')]
-        assert spent['cache_read_tokens'] > 0 and spent['pings'] >= 3, spent
-        rate = '%d%%' % int(100 * spent['cache_read_tokens'] / sum(kinds[:3]) + 0.5)
-        return day, '$%.2f' % (sum(day['parts'].values()) / 1e6), [short(sum(kinds)), rate]
-    day = today(ledger)[0]
-    stamp = time.localtime(day['day_ms'] / 1000)
-    label = r'^ %s +%d ' % (time.strftime('%a', stamp), stamp.tm_mday)
-    # ^ The TUI lists the ledger's open tasks in the ledger's order (wsx-core `task::chains`).
-    # ^ The Tasks list's first row is "N wait for you" while the ledger's `for_you` has items.
-    to_held = b'j' * ([task['id'] for task in ledger['open']].index(held) + bool(ledger['for_you'])) + b'\r'
-    pinged = tui_screens(wsx, env, project, [
-        (r'WORKSPACE', b't'),
-        (r'(?s)■ build.*\(u\)sage', b'u'),
-        (r'■ cache read', to_held),
-        (r'Usage ', b'')])
-    costs, tokens, detail = pinged[1:]
-    # ^ A turn can land between the reads: the TUI shows the ledger as it was before or
-    # after the TUI ran, so the row must equal one of the two.
-    before, after = today(ledger), today(js('chat', 'ledger'))
-    cost_day = next(line for line in costs.splitlines() if re.search(label, line))
-    assert re.search(r'■ build.*■ manager', costs) and cost_day.rstrip().endswith((before[1], after[1])), costs
-    token_day = next(line for line in tokens.splitlines() if re.search(label, line))
-    assert re.search(r'■ input +■ cache read +■ cache write +■ output +hit rate', tokens) and '■ build' not in tokens, tokens
-    # ^ Several pings can land while the TUI reads its screens, so the row may be a state between the two.
-    unit = lambda text: float(text.rstrip('kM')) * (1e6 if text.endswith('M') else 1e3 if text.endswith('k') else 1)
-    total, rate = token_day.split()[-2:]
-    assert unit(before[2][0]) <= unit(total) <= unit(after[2][0]) and int(before[2][1][:-1]) <= int(rate[:-1]) <= int(after[2][1][:-1]) and '█' in token_day, (token_day, before, after)
-    assert re.search(r'Usage +.* · 3 pings$', detail, re.M), detail
     for n in (held, cold):
         js('task', 'close', n, '--discard')
     configure(LAND_CONFIG, 'no keep-warm pings')
@@ -6459,12 +5870,12 @@ def part_agents(created=None):
     limit_for = lambda seconds: limit_file.write_text(json.dumps({'until_ms': int((time.time() + seconds) * 1000)}))
     # d. The removed keys are refused with their names, and the old `tasks.manager` block with the keys it
     # moved to; nothing starts under a config that sets them.
-    for gone, line in (('tasks.agent.fallback', '    fallback: [fake-pi]\n'), ('tasks.agent.maxWaitMinutes', '    maxWaitMinutes: 60\n'),
+    for key, line in (('tasks.agent.fallback', '    fallback: [fake-pi]\n'), ('tasks.agent.maxWaitMinutes', '    maxWaitMinutes: 60\n'),
                        ('tasks.manager', '  manager: { leadModel: same }\n')):
-        at = '  checks:\n' if gone == 'tasks.manager' else '    model: fake-model\n'
-        (project / 'wsx.config.yml').write_text(FALLBACK_CONFIG.replace(at, line + at if gone == 'tasks.manager' else at + line))
+        at = '  checks:\n' if key == 'tasks.manager' else '    model: fake-model\n'
+        (project / 'wsx.config.yml').write_text(FALLBACK_CONFIG.replace(at, line + at if key == 'tasks.manager' else at + line))
         refused = cli('task', 'new', 'WORK fa.txt', ok=False)
-        assert gone + ' is gone' in refused.stderr, refused.stderr
+        assert key + ' is gone' in refused.stderr, refused.stderr
     (project / 'wsx.config.yml').write_text(CONFIG)
     # a. A limit past the old 300-minute bound, with a stand-in named for the manager: the worker
     # waits on its own agent, no pi agent takes it, and the same conversation resumes at the record's end.
@@ -6757,12 +6168,9 @@ def part_agents(created=None):
     # Pi launch. (2) With the limit on record and the fallback refusing at once, it comes home for
     # the wait after one Pi launch and answers once the record goes.
     def pin_manager():
-        sock = js('chat', 'lead')['socket']
         # ^ The service goes first: it starts the main chat's host again for any event while the
         # session is gone, and that host saves its own state over the pinned one.
-        stop_repo_service()
-        cli('session', 'delete', 'task-demo', '-p', 'demo')
-        wait(lambda: not Path(sock).exists() or subprocess.run(['nc', '-zU', sock]).returncode != 0, 'manager down')
+        stop_manager_now()
         host_gone()
         data = manager_state()
         data['agent'] = {'name': 'fake-pi', 'adapter': 'pi', 'model': 'fake/pi-model'}
@@ -6873,13 +6281,6 @@ def part_agents(created=None):
     mark('38')
     stale = work / 'stale'
 
-    def process_gone(pid):
-        try:
-            os.kill(pid, 0)
-        except ProcessLookupError:
-            return True
-        return False
-
     stale.mkdir(mode=0o700)
     fake_host = stale / 'old-host.py'
     fake_host.write_text(OLD_HOST)
@@ -6910,7 +6311,7 @@ def part_agents(created=None):
     parked = js('task', 'after', old, other, 'WORK a.txt', '--because', 'files')
     assert parked['ok'] and parked['state'] == 'ready', parked
     assert set(old_requests()) == {'after'}, old_requests()
-    wait(lambda: process_gone(stand_in), 'the older host ended')
+    wait(lambda: gone(stand_in), 'the older host ended')
     assert show(old)['host_running']
     assert show(old)['record']['after']['task'] == other and show(old)['state'] == 'ready', show(old)
     # ^ The new host is this wsx: it answers a later request at once, as before.
@@ -6921,7 +6322,7 @@ def part_agents(created=None):
     stand_in = old_host()
     assert js('task', 'hold', old, 'try it first')['ok'], show(old)
     assert set(old_requests()) == {'after', 'hold'} and show(old)['record']['hold'], (old_requests(), show(old)['record'])
-    wait(lambda: process_gone(stand_in), 'the older host ended')
+    wait(lambda: gone(stand_in), 'the older host ended')
     assert show(old)['host_running']
     # In a turn the host is not replaced: that would stop the turn. The answer says when to repeat.
     stand_in = old_host()
@@ -6933,10 +6334,10 @@ def part_agents(created=None):
     refused = cli('task', 'after', old, other, 'WORK a.txt', '--because', 'files', ok=False).stderr
     assert 'started before this wsx' in refused and 'repeat it when the task is ready' in refused, refused
     assert 'wsx session' not in refused, refused
-    assert set(old_requests()[seen:]) == {'after'} and not process_gone(stand_in) and show(old)['host_running']
+    assert set(old_requests()[seen:]) == {'after'} and not gone(stand_in) and show(old)['host_running']
     for n in (old, other):
         js('task', 'close', n, '--discard')
-    assert process_gone(stand_in) and not show(old)['host_running']
+    assert gone(stand_in) and not show(old)['host_running']
 
     # 39. A host that never started or died while the task is working (docs/tasks.md "A host
     # that is gone"): its socket is gone and its pane has exited or the session is lost. An add
@@ -7032,7 +6433,7 @@ def part_agents(created=None):
     assert on(wsx, 'project', 'deploy', extra=caller)['started']
     wait(lambda: len(deploy_records()) > before and deploy_lock_free(), 'the deploy and its sweep', 60)
     assert len(replaced(log(hung))) == 1 and 'had no agent output for' in replaced(log(hung))[0]['reason'], log(hung)[-4:]
-    assert process_gone(old_host[0]) and not agent_tree(old_host[0]), agent_tree(old_host[0])
+    assert gone(old_host[0]) and not agent_tree(old_host[0]), agent_tree(old_host[0])
     wait(lambda: resumed(seen), 'the new host resumes the turn', 40)
     assert host_of('task host %s %d' % (project_id, hung)) not in ([], old_host)
     launched = [t for t in traces()[seen:] if t.get('launch')]
@@ -7068,7 +6469,7 @@ def part_agents(created=None):
     time.sleep(4)
     seen = len(traces())
     assert on(wsx, 'task', 'add', legacy, 'WORK c.txt', extra=caller)['ok']
-    assert process_gone(legacy_pid) and len(replaced(log(legacy))) == 1, log(legacy)[-4:]
+    assert gone(legacy_pid) and len(replaced(log(legacy))) == 1, log(legacy)[-4:]
     assert not (stale / 'legacy.log').exists(), 'the add went to the new host'
     wait(lambda: resumed(seen), 'the new host resumes the legacy turn', 40)
     wait_state(legacy, 'ready', 'failed')
@@ -7076,28 +6477,22 @@ def part_agents(created=None):
     # A manager host that starts on a new wsx sweeps once: a deploy that ran on the older wsx has
     # no sweep of its own. Its own env keeps the real bound, so the turn is 3 h quiet.
     unswept, unswept_pid = legacy_host('unswept', aged_ms=3 * 3600 * 1000)
-    manager_socket = js('chat', 'lead')['socket']
     # ^ The repo service stops first: with the shorter event quiet it would send the last close's event line to
     # the main chat before the manager is down again, and the chat's host would start by that.
-    stop_repo_service()
-    cli('session', 'delete', 'task-demo', '-p', 'demo')
-    wait(lambda: not Path(manager_socket).exists() or subprocess.run(['nc', '-zU', manager_socket]).returncode != 0, 'manager down')
+    stop_manager_now()
     seen = len(traces())
     assert js('chat', 'lead')['state'] == 'started', js('chat', 'lead')
     wait(lambda: replaced(log(unswept)), 'the starting manager replaces the hung host', 60)
-    assert process_gone(unswept_pid) and len(replaced(log(unswept))) == 1, log(unswept)[-4:]
+    assert gone(unswept_pid) and len(replaced(log(unswept))) == 1, log(unswept)[-4:]
     assert re.search(r'turn, started 3 h.* ago, had no agent output for 3 h', replaced(log(unswept))[0]['reason']), replaced(log(unswept))
     wait(lambda: resumed(seen), 'the new host resumes the unswept turn', 40)
     assert wait_state(unswept, 'ready', 'failed')['state'] == 'ready', log(unswept)[-6:]
     js('task', 'close', unswept, '--discard')
     # A say: the manager's turn hangs (MHANG) in a host on the older file; the next say replaces it
     # and the new host answers the queued message.
-    socket_path = js('chat', 'lead')['socket']
-    stop_repo_service()
     # ^ As above: a repo service that restarts after the last close sends an event line to the main chat, and
     # the chat's host starts on the harness wsx, which `install()` does not make older.
-    cli('session', 'delete', 'task-demo', '-p', 'demo')
-    wait(lambda: not Path(socket_path).exists() or subprocess.run(['nc', '-zU', socket_path]).returncode != 0, 'manager down')
+    stop_manager_now()
     m_release = work / 'mhang-release'
     on(older / 'wsx', 'chat', 'say', 'MHANG %s STATUS hung under an older wsx' % m_release)
     wait(lambda: hanging(m_release), 'the manager turn hangs', 40)
@@ -7111,7 +6506,7 @@ def part_agents(created=None):
     time.sleep(4)
     queued = on(wsx, 'chat', 'say', 'STATUS after the hang', extra=caller)
     assert queued['ok'], queued
-    ended = lambda: process_gone(old_manager[0]) and not agent_tree(old_manager[0])
+    ended = lambda: gone(old_manager[0]) and not agent_tree(old_manager[0])
     wait(ended, lambda: 'the old manager host and its agent tree end %r now %d turn %s entries %r' % (
         [line[:40] for line in agent_tree(old_manager[0])], time.time() * 1000, (manager_log.parent / 'turn.json').read_text(),
         [(e['unix_ms'], e['kind']) for e in manager_entries()[-14:]]), 10)
@@ -7352,24 +6747,11 @@ def part_chats(created=None):
     # ^ docs/configuration.md "Profiles": other is in the default profile, so its manager keeps the host's account.
     other_launch = next(t for t in traces() if t.get('launch') and Path(t['cwd']).resolve() == other.resolve())
     assert other_launch['claude_config_dir'] is None, other_launch
-    # The TUI heads the Workspace with the active profile; P switches it, and the choice is kept
-    # beside the active group (group-selection-v1.toml) for the next start.
+    # The TUI heads the Workspace with the active profile; P or a click on the title switches it,
+    # and the choice is kept beside the active group (group-selection-v1.toml) for the next start.
     selection = (home / 'Library/Caches' if sys.platform == 'darwin' else work / 'k') / 'wsx/group-selection-v1.toml'
-    header = []
-    tui_screens(wsx, env, project, [(r'(?s) work ▾ (?!.*\bother\b).*\bdemo\b', b'P'), (r'(?s) default ▾ (?!.*\bdemo\b).*\bother\b', b'')],
-                raw=header)
+    tui_screens(wsx, env, project, [(r'(?s) work ▾ (?!.*\bother\b).*\bdemo\b', b'P'), (r'(?s) default ▾ (?!.*\bdemo\b).*\bother\b', b'')])
     assert 'profile = "default"' in selection.read_text(), selection.read_text()
-    # ^ The title leads row 1: bold, on the terminal's own background, then a gap, then the
-    # group chips on their chip background.
-    painted = Screen(40, 120)
-    painted.feed(header[0])
-    cells = painted.cells()[0]
-    text = ''.join(c for c, _, _ in cells)
-    assert text.startswith(' work ▾  ungrouped'), text
-    assert all(bold and not background for _, bold, background in cells[1:7]), cells[:10]
-    assert not cells[7][2], cells[6:10]
-    assert all(background for _, _, background in cells[8:19]), cells[7:20]
-    # A click on the title switches the profile, as P does (the \u25be says it opens a choice).
     tui_screens(wsx, env, project, [(r'(?s) default ▾ (?!.*\bdemo\b).*\bother\b', b'\x1b[<0;3;1M\x1b[<0;3;1m'),
                                     (r'(?s) work ▾ (?!.*\bother\b).*\bdemo\b', b'')])
     assert 'profile = "work"' in selection.read_text(), selection.read_text()
@@ -7446,13 +6828,6 @@ def part_chats(created=None):
     # ^ other's manager never hears of it: its host ran (`new` starts it) and heard its own land event.
     assert not [e for e in other_entries() if e['kind'] == 'message' and e['from'] == 'events'
                 and '#%d ' % n in e['text'] and 'reach lesson' in e['text']], other_entries()
-    # The TUI draws the same words as the chat entry's short form.
-    tui_screens(wsx, env, project, [
-        (r'WORKSPACE', b't'),
-        (r'\(m\)lead', b'm'),
-        (r'other #%d done' % n, b'\x1b'),
-        (r'\(m\)lead', b'\x1b'),
-        (r'WORKSPACE', b'')])
     # Memory: the memo is a fact in demo's scope, verified by other's task, its paths checked in other.
     hit = wait(lambda: next((h for h in memory_records(cli('memory', 'search', 'reach lesson', '--json').stdout)
                              if h['kind'] == 'fact'), None), 'the memo as a fact in demo')

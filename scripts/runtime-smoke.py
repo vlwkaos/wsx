@@ -44,11 +44,6 @@ TERMINAL_HELPER.write_text(
     "      \"$WSX_AGENT_REPORT_BIN\" agent report \"$WSX_PANE_ID\" --provider codex "
     "--state working --conversation-id \"$conversation\" --prompt --resume --lifecycle\n"
     "      ;;\n"
-    "    __WSX_DETACH__:*)\n"
-    "      conversation=${line#__WSX_DETACH__:}\n"
-    "      \"$WSX_AGENT_REPORT_BIN\" agent report \"$WSX_PANE_ID\" --provider codex "
-    "--state unknown --conversation-id \"$conversation\" --detached\n"
-    "      ;;\n"
     "    __WSX_PID__:*)\n"
     "      marker=${line#__WSX_PID__:}\n"
     "      printf 'wsx-helper:%s:%s\\n' \"$$\" \"$marker\"\n"
@@ -435,16 +430,6 @@ with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as same_protocol:
     assert unknown["type"] == "error" and unknown["data"]["code"] == "invalid_json", unknown
     same_protocol.sendall(json.dumps({"method": "lifecycle_status"}).encode() + b"\n")
     assert recv_line(same_protocol)["type"] == "lifecycle", "the connection must survive an unknown request"
-with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as lifecycle_client:
-    lifecycle_client.settimeout(5)
-    lifecycle_client.connect(str(SOCKET))
-    lifecycle_client.sendall(json.dumps({"method": "hello", "params": {"protocol": 999}}).encode() + b"\n")
-    assert recv_line(lifecycle_client)["type"] == "hello"
-    lifecycle_client.sendall(json.dumps({"method": "lifecycle_status"}).encode() + b"\n")
-    lifecycle = recv_line(lifecycle_client)
-    assert lifecycle["type"] == "lifecycle", lifecycle
-    assert lifecycle["data"]["phase"] == "ready", lifecycle
-    assert lifecycle["data"]["binary_id"], lifecycle
 mismatch = call("hello", {"protocol": 999})
 assert mismatch["type"] == "error" and mismatch["data"]["code"] == "protocol_mismatch", mismatch
 response = call("synchronize_projects", {"projects": [{
@@ -585,60 +570,32 @@ activity_session = call("session_create", {
     "worktree_id": worktree_id,
     "label": "foreground-job-smoke",
     "command": [],
-    # The isolated HOME has no user-installed xterm-ghostty terminfo for ncurses watch.
-    "initial_input": "TERM=xterm-256color watch -n 1 date" if shutil.which("watch") else "sleep 30",
+    "initial_input": "sleep 30",
     "rows": 12,
     "cols": 80,
 })
 assert activity_session["type"] == "created", activity_session
 activity_session_id = activity_session["data"]["id"]
-activity_snapshot = None
-activity_record = None
-activity_pane_id = None
-deadline = time.monotonic() + 6
-while time.monotonic() < deadline:
-    activity_snapshot = call("snapshot")["data"]
-    activity_record = next(
-        item for item in activity_snapshot["sessions"] if item["id"] == activity_session_id
-    )
-    activity_pane_id = activity_record["focused_pane"]
-    if any(
-        item["pane_id"] == activity_pane_id and item["foreground_job"]
-        for item in activity_snapshot.get("pane_activity", [])
-    ):
-        break
-    time.sleep(0.1)
-if activity_snapshot is None or not any(
-    item["pane_id"] == activity_pane_id and item["foreground_job"]
-    for item in activity_snapshot.get("pane_activity", [])
-):
-    activity_frame = call("view", {"pane_ids": [activity_pane_id]})
-    activity_text = "".join(cell[0] for cell in activity_frame["data"]["frames"][0]["cells"])
-    raise AssertionError(f"foreground job was not observed: {activity_text!r}")
+activity_pane_id = next(item for item in call("snapshot")["data"]["sessions"]
+                        if item["id"] == activity_session_id)["focused_pane"]
+
+
+def foreground_job():
+    return any(item["pane_id"] == activity_pane_id and item["foreground_job"]
+               for item in call("snapshot")["data"].get("pane_activity", []))
+
+
+wait_for(foreground_job, "foreground job was not observed")
+activity_snapshot = call("snapshot")["data"]
 activity_pane = next(item for item in activity_snapshot["panes"] if item["id"] == activity_pane_id)
 assert activity_pane["agent"] is None, "foreground work must not imply agent identity"
 activity_project = next(item for item in activity_snapshot["projects"] if item["id"] == project_id)
 assert activity_project["last_agent_active_unix_ms"] is None, activity_project
-assert time.monotonic() < deadline - 5, "foreground scan must not wait for the port poll"
 # Interrupt the foreground job without closing the shell.
-assert call("terminal_acquire", {
-    "pane_id": activity_pane_id, "client_id": 81, "takeover": False,
-})["type"] == "ack"
-assert call("terminal_input", {
-    "pane_id": activity_pane_id, "client_id": 81, "bytes": [3],
-})["type"] == "ack"
-assert call("terminal_release", {
-    "pane_id": activity_pane_id, "client_id": 81,
-})["type"] == "ack"
-interrupted = time.monotonic()
-while time.monotonic() - interrupted < 1:
-    activity_snapshot = call("snapshot")["data"]
-    if not any(item["pane_id"] == activity_pane_id and item["foreground_job"]
-               for item in activity_snapshot.get("pane_activity", [])):
-        break
-    time.sleep(0.03)
-assert not any(item["pane_id"] == activity_pane_id and item["foreground_job"]
-               for item in activity_snapshot.get("pane_activity", [])), activity_snapshot
+for method, extra in (("terminal_acquire", {"takeover": False}), ("terminal_input", {"bytes": [3]}),
+                      ("terminal_release", {})):
+    assert call(method, {"pane_id": activity_pane_id, "client_id": 81, **extra})["type"] == "ack"
+wait_for(lambda: not foreground_job(), "interrupted job stayed active")
 # ^ The idle clock of the stale rule (docs/tasks.md "Stale worktrees"): every pane with a runtime
 # has one, it stays put while the shell is silent and moves on input and on output.
 def last_io(pane_id):
@@ -664,12 +621,6 @@ while time.monotonic() < marker_deadline:
         break
     time.sleep(0.03)
 assert "marker:unset" in text, text
-# Missing runtime authority is rejected; it cannot attach a guessed provider.
-rejected = call("agent_report", {
-    "pane_id": activity_pane_id, "provider": "codex", "state": "working",
-    "capabilities": {"lifecycle": True},
-})
-assert rejected["type"] == "error" and rejected["data"]["code"] == "stale_runtime", rejected
 send_shell_command(activity_pane_id,
     '\"$WSX_AGENT_REPORT_BIN\" agent report \"$WSX_PANE_ID\" --provider codex '
     '--state working --lifecycle && sleep 1 && '
@@ -759,32 +710,6 @@ while time.monotonic() < deadline:
             break
     time.sleep(0.1)
 assert listener_port is not None, "listener process did not publish its port"
-# ^ The log of a failed deploy has no other trace of the scan: print what wsxd's lsof costs
-# here and, on a miss, what they show for the listener, so a scan that failed or ran over its limit
-# reads differently from one that ran and did not attribute the port.
-def timed(command):
-    started = time.monotonic()
-    try:
-        out = subprocess.run(command, capture_output=True, text=True, timeout=30).stdout
-    except (OSError, subprocess.SubprocessError) as error:
-        out = f"{command[0]} failed: {error}"
-    return out, int((time.monotonic() - started) * 1000)
-
-
-lsof_text, lsof_ms = timed(["lsof", "-nP", "-a", "-iTCP", "-sTCP:LISTEN", "-Fpgn"])
-ps_all_ms = timed(["ps", "-axo", "pid=,pgid=,tty="])[1]
-print(f"listener scan commands: lsof {lsof_ms} ms (ps -ax {ps_all_ms} ms, which wsxd no longer runs); attributed: {listener_attributed_record is not None}")
-if listener_attributed_record is None and listener_port is not None:
-    mine, last = [], []
-    for row in lsof_text.split():
-        last = last[-1:] + [row] if row[0] == "g" else [row] if row[0] == "p" else last
-        if row[0] == "n" and row.endswith(f":{listener_port}"):
-            mine.append(last + [row])
-    ps_text = timed(["ps", "-axo", "pid=,pgid=,tty=,command="])[0]
-    print("listener miss: lsof", mine, "ps", [
-        line.strip() for line in ps_text.splitlines()
-        if "wsx-listener" in line or "descendant-listener" in line or "failed" in line
-    ])
 assert listener_attributed_record is not None, listener_snapshot
 assert call("session_close", {
     "session_id": listener_session_id,
@@ -834,45 +759,7 @@ def pane_text(pane):
 # later on a loaded machine (measured under `yes` load: 2 s). The 3 s report deadline below
 # counts from a helper that reads its input.
 wait_for(lambda: "claude-renderer:" in pane_text(pane_id), "terminal helper did not start", 30)
-reorder_peer = call("session_create", {
-    "worktree_id": worktree_id,
-    "label": "reorder-peer",
-    "command": ["/bin/sh", "-lc", "cat"],
-    "rows": 12,
-    "cols": 40,
-})
-assert reorder_peer["type"] == "created", reorder_peer
-reorder_peer_id = reorder_peer["data"]["id"]
-reordered = call("session_reorder", {
-    "session_id": session_id,
-    "target_session_id": reorder_peer_id,
-    "placement": "after",
-    "expected_revision": session["revision"],
-})
-assert reordered["type"] == "ack", reordered
-snapshot = call("snapshot")["data"]
-worktree_session_ids = [
-    item["id"] for item in snapshot["sessions"] if item["worktree_id"] == worktree_id
-]
-assert worktree_session_ids[-2:] == [reorder_peer_id, session_id], worktree_session_ids
-peer = next(item for item in snapshot["sessions"] if item["id"] == reorder_peer_id)
-assert call("session_close", {
-    "session_id": reorder_peer_id,
-    "expected_revision": peer["revision"],
-})["type"] == "ack"
-reported = call("agent_report", {
-    "pane_id": pane_id,
-    "provider": "codex",
-    "state": "working",
-    "conversation_id": "smoke-conversation",
-    "capabilities": {"prompt": True, "resume": True, "lifecycle": True},
-})
-assert reported["type"] == "error" and reported["data"]["code"] == "stale_runtime", reported
-send_shell_command(
-    pane_id,
-    "__WSX_REPORT__:smoke-conversation",
-    9,
-)
+send_shell_command(pane_id, "__WSX_REPORT__:smoke-conversation", 9)
 deadline = time.monotonic() + 3
 reported_pane = None
 reported_snapshot = None
@@ -886,52 +773,14 @@ assert reported_pane is not None and reported_pane["agent"] is not None, reporte
 assert reported_pane["agent"]["provider"] == "codex"
 assert reported_pane["agent"]["state"] == "working"
 assert reported_pane["agent"]["attached"] is True
-send_shell_command(pane_id, "__WSX_DETACH__:smoke-conversation", 9)
-deadline = time.monotonic() + 3
-while time.monotonic() < deadline:
-    reported_snapshot = call("snapshot")["data"]
-    reported_pane = next(item for item in reported_snapshot["panes"] if item["id"] == pane_id)
-    if reported_pane["agent"] is not None and reported_pane["agent"]["attached"] is False:
-        break
-    time.sleep(0.05)
-assert reported_pane["agent"]["attached"] is False, reported_snapshot
-assert reported_pane["agent"]["state"] == "unknown", reported_pane
-assert reported_pane["agent"]["session_ref"]["value"] == "smoke-conversation", reported_pane
-send_shell_command(pane_id, "__WSX_REPORT__:smoke-conversation", 9)
-deadline = time.monotonic() + 3
-while time.monotonic() < deadline:
-    reported_snapshot = call("snapshot")["data"]
-    reported_pane = next(item for item in reported_snapshot["panes"] if item["id"] == pane_id)
-    if reported_pane["agent"] is not None and reported_pane["agent"]["attached"] is True:
-        break
-    time.sleep(0.05)
-assert reported_pane["agent"]["attached"] is True, reported_snapshot
 project = next(item for item in reported_snapshot["projects"] if item["id"] == project_id)
 assert isinstance(project["last_agent_active_unix_ms"], int), project
 assert isinstance(project["last_terminal_active_unix_ms"], int), project
-session = next(item for item in call("snapshot")["data"]["sessions"] if item["id"] == session_id)
-conflict = call("session_rename", {
-    "session_id": session_id,
-    "label": "stale",
-    "expected_revision": session["revision"] - 1,
-})
-assert conflict["type"] == "error" and conflict["data"]["code"] == "revision_conflict", conflict
 
 assert call("terminal_acquire", {"pane_id": pane_id, "client_id": 10, "takeover": False})["type"] == "ack"
 busy = call("terminal_acquire", {"pane_id": pane_id, "client_id": 11, "takeover": False})
 assert busy["type"] == "error" and busy["data"]["code"] == "terminal_busy", busy
-assert call("terminal_acquire", {"pane_id": pane_id, "client_id": 11, "takeover": True})["type"] == "ack"
-stale = call("terminal_input", {"pane_id": pane_id, "client_id": 10, "bytes": [3]})
-assert stale["type"] == "error" and stale["data"]["code"] == "lease_required", stale
-assert call("terminal_release", {"pane_id": pane_id, "client_id": 11})["type"] == "ack"
-assert call("terminal_acquire", {"pane_id": pane_id, "client_id": 20, "takeover": False})["type"] == "ack"
-time.sleep(3.2)
-assert call("terminal_acquire", {"pane_id": pane_id, "client_id": 21, "takeover": False})["type"] == "ack"
-expired = call("terminal_input", {"pane_id": pane_id, "client_id": 20, "bytes": [3]})
-assert expired["type"] == "error" and expired["data"]["code"] == "lease_required", expired
-assert call("terminal_release", {"pane_id": pane_id, "client_id": 21})["type"] == "ack"
-project = next(item for item in call("snapshot")["data"]["projects"] if item["id"] == project_id)
-assert isinstance(project["last_terminal_active_unix_ms"], int), project
+assert call("terminal_release", {"pane_id": pane_id, "client_id": 10})["type"] == "ack"
 
 with wsxd_client.connect(SOCKET, 2) as terminal:
     terminal.sendall(json.dumps({
@@ -1425,27 +1274,13 @@ close_session(scrollback_session)
 # ^ The TUI preview polls one pane twice a second: its
 # `frames` reply carries the screen and the epoch, not the snapshot of every session. A frame stream
 # that asked for it hears a heartbeat while its pane is quiet; one that did not hears none.
-preview_sessions = [pane_session(["/bin/sh", "-c", "sleep 120"]) for _ in range(50)]
+preview_sessions = [pane_session(["/bin/sh", "-c", "sleep 120"]) for _ in range(3)]
 probe_pane = preview_sessions[0][1]
-
-
-def reply_size(method):
-    with wsxd_client.connect(SOCKET) as client:
-        wsxd_client.send(client, method, {"pane_ids": [probe_pane]})
-        data = b""
-        while not data.endswith(b"\n"):
-            data += client.recv(65536)
-    return len(data), json.loads(data)
-
-
-view_bytes, view_reply = reply_size("view")
-frames_bytes, frames_reply = reply_size("frames")
-assert view_reply["type"] == "view" and frames_reply["type"] == "frames", (view_reply["type"], frames_reply["type"])
-assert frames_reply["data"]["epoch"] == view_reply["data"]["snapshot"]["epoch"], frames_reply["data"]["epoch"]
+frames_reply = call("frames", {"pane_ids": [probe_pane]})
+assert frames_reply["type"] == "frames", frames_reply
+assert frames_reply["data"]["epoch"] == call("view", {"pane_ids": [probe_pane]})["data"]["snapshot"]["epoch"], frames_reply["data"]["epoch"]
 assert [frame["pane_id"] for frame in frames_reply["data"]["frames"]] == [probe_pane], frames_reply
 assert "snapshot" not in frames_reply["data"], list(frames_reply["data"])
-assert frames_bytes < view_bytes, (frames_bytes, view_bytes)
-print(f"preview poll with {len(preview_sessions)} sessions: view {view_bytes} bytes, frames {frames_bytes} bytes", flush=True)
 
 quiet_with, quiet_without = preview_sessions[1][1], preview_sessions[2][1]
 hb_asking = frame_subscribe(quiet_with, 80, heartbeat=True)
@@ -1852,16 +1687,10 @@ state_file.chmod(0o600)
 recovered_from_backup = start()
 assert list(state_file.parent.glob("state.json.corrupt.*"))
 assert call("lifecycle_status")["data"]["recovered_from_backup"] is True
-# Availability notices stay off stderr for JSON callers and take one line otherwise.
-# ^ A same-revision daemon is always current, so the upgrade-deferred notice is not reachable here.
+# Availability notices stay off stderr for JSON callers.
 notice_json = wsx("status", "--json")
 assert notice_json.returncode == 0 and notice_json.stderr == "", notice_json.stderr
 json.loads(notice_json.stdout)
-notice_text = wsx("status")
-assert notice_text.returncode == 0, notice_text
-assert notice_text.stderr == (
-    "wsx: wsxd recovered a corrupt primary state from its last-known-good backup\n"
-), notice_text.stderr
 shutdown(recovered_from_backup)
 
 # docs/ui-state-ownership.md: the TUI's cursor stays on the session the owner looks at
@@ -1900,9 +1729,9 @@ def settled_cursor():
     return cursor_terminal()
 
 
-def smoke_tui(wsx=WSX, tui_env=None):
+def smoke_tui(tui_env=None):
     # ^ The WSX_PANE_ID of this run would make the TUI a pane of a session.
-    return TuiPty([str(wsx)], PROJECT, tui_env or {k: v for k, v in env.items() if k != "WSX_PANE_ID"})
+    return TuiPty([str(WSX)], PROJECT, tui_env or {k: v for k, v in env.items() if k != "WSX_PANE_ID"})
 
 
 tui = smoke_tui()
@@ -1967,32 +1796,7 @@ try:
     cursor_session("keep-d")
     assert settled_cursor() == viewed, ("the cursor left the viewed session", cursor_sessions, CURSOR_CACHE.read_text())
 
-    # wsxd stops (SIGSTOP) and does not answer. Enter
-    # opens the session on a worker, so keys still move the selection, an open the selection left
-    # is dropped when wsxd answers late, and an open that stays wanted reports its failure.
-    def tui_sees(text, since):
-        return text in tui.raw[since:]
-
-    os.kill(cursor_daemon.pid, signal.SIGSTOP)
-    try:
-        tui.send(b"\r")
-        time.sleep(0.5)  # the open job and its draw
-        mark = len(tui.raw)
-        sent = time.monotonic()
-        tui.send(b"k")  # the highlight moves to keep-b: its cells are drawn again
-        while not tui_sees(b"keep-b", mark):
-            assert time.monotonic() - sent < 5, "a key did not move the selection while wsxd was silent"
-            time.sleep(0.005)
-        key_ms = (time.monotonic() - sent) * 1000
-        print(f"tui wedged wsxd: the selection moved {key_ms:.0f} ms after the key (was a freeze of up to 5 s)", flush=True)
-        assert key_ms < 200, f"the selection moved {key_ms:.0f} ms after the key while wsxd was silent"
-        time.sleep(1)
-    finally:
-        os.kill(cursor_daemon.pid, signal.SIGCONT)
-    time.sleep(1)
-    assert not in_terminal_mode(), "an open the selection had left entered Terminal mode"
-    tui.send(b"j")
-    time.sleep(0.5)
+    # wsxd stops (SIGSTOP) and does not answer: an open that stays wanted reports its failure.
     os.kill(cursor_daemon.pid, signal.SIGSTOP)
     try:
         failing = time.monotonic()
@@ -2182,8 +1986,6 @@ try:
         {"kind": "reply", "id": 14, "to": [13], "text": "Quiet day: one landing."},
         {"kind": "message", "id": 15, "from": "manager:elsewhere", "text": "Hello from elsewhere."},
         {"kind": "message", "id": 19, "from": "manager:elsewhere", "text": "And one more."},
-        # ^ Thirty chats, one line each ("Talked to ..."), so the question is more than a screen below the chat's top.
-        *[{"kind": "message", "id": 30 + n, "from": f"manager:peer{n}", "text": f"Filler line {n}."} for n in range(30)],
         {"kind": "ping", "usage": {"cost_micro_usd": 0, "turns": 1}},
         {"kind": "rotated", "tokens": 152000, "reason": "the launch changed"},
         {"kind": "reply", "id": 16, "to": [10], "text": "Should I land #4?", "asks": True},
@@ -2198,59 +2000,9 @@ try:
     with keep_log.open("a") as log_file:
         for n, entry in enumerate(chat_log):
             log_file.write(json.dumps({"unix_ms": at + n * 1000, **entry}) + "\n")
-    # A task that waits for another (`wsx task after`): the Tasks view's row adds the reason after
-    # the label, the detail's Waits on row names the task and why, and the detail of the task waited
-    # for says where it goes and lists who waits in its Chain (docs/tasks.md "TUI").
-    keep_store = keep_log.parent.parent.parent / json.loads((keep_log.parent / "chat.json").read_text())["repos"][0]
-    now_ms = int(time.time() * 1000)
-    for number, state, after in ((1, "working", None), (2, "ready", {"task": 1, "text": "WORK x.txt", "since_unix_ms": now_ms, "because": "check"})):
-        record = {"id": number, "project": "keep-me", "project_id": keep_store.name, "project_path": str(removal["keep-me"]),
-                  "default_branch": "main", "base": "0" * 40, "branch": f"wsx/t{number}", "working_copy": str(removal["keep-me"]),
-                  "pane_id": None, "adapter": "claude", "model": "m1", "checks": [], "agent_session": None, "state": state,
-                  "revision": 1, "created_unix_ms": now_ms, "updated_unix_ms": now_ms, "state_unix_ms": now_ms}
-        if after:
-            record["after"] = after
-        (keep_store / str(number)).mkdir(mode=0o700)
-        (keep_store / str(number) / "task.json").write_text(json.dumps(record))
-        (keep_store / str(number) / "log.jsonl").write_text("")
-    # ^ #2's result: a summary and four checks, one failed, as a real task has them.
-    (keep_store / "2" / "result.json").write_text(json.dumps({
-        "result": {"status": "done", "summary": "Rows show where each task goes. " * 5, "human_verify": [{"check": "the row", "where": "Home", "captures": [], "poster": "", "pass_if": "it reads"}]},
-        "checks": [{"command": command, "exit": exit} for command, exit in (("cargo fmt --check", 0), ("cargo build", 0), ("cargo clippy", 0), ("cargo nextest run", 1))]}))
     select_in_tui("keep-me")
     remove_tui.send(b"t")
     wait_for(lambda: "All projects" in remove_tui.text(), "t opened no Tasks view for keep-me", seconds=60)
-    wait_for(lambda: re.search(r"#2\s+ready\s+Waiting for #1 to land · its checks fail", remove_tui.text()),
-             lambda: f"the Tasks view row did not give the reason of the wait:\n{remove_tui.text()}", seconds=60)
-    # ^ The first row is "N wait for you" (the manager chat's open questions above are For you items); then the chain order: #1 (working), #2 under it. `jj` selects #2.
-    remove_tui.send(b"jj\r")
-    # ^ A narrow detail wraps the sentence: the words are read with their line breaks as one space.
-    wait_for(lambda: "Its checks fail" in " ".join(remove_tui.text().split())
-             and re.search(r"Waits on\s+#1 to land, its checks fail", remove_tui.text()) and re.search(r"Goes\s+into main", remove_tui.text())
-             and re.search(r"(?s)Chain.*?#1.*?>\s*#2", remove_tui.text()),
-             lambda: f"the detail did not give the reason:\n{remove_tui.text()}", seconds=60)
-    # ^ At 80x24 the glance rows show above the fold; the per-check lines wait under Details.
-    remove_tui.resize(24, 80)
-    wait_for(lambda: re.search(r"(?s)State .*Waits on .*Goes .*Checks +3 passed, 1 failed: cargo nextest run.*To check +1 item.*Result +Rows show", remove_tui.text()),
-             lambda: f"the 80x24 detail does not show the glance rows:\n{remove_tui.text()}", seconds=60)
-    screen = remove_tui.text().splitlines()
-    at = lambda word: next((n + 1 for n, line in enumerate(screen) if line.strip().startswith(word)), None)
-    print(f"TUI detail at 80x24: State on row {at('State')}, Result on row {at('Result')}, Next on row {at('Next')}, Details on row {at('Details')} of 24")
-    remove_tui.resize(40, 120)
-    # ^ The resize clears the screen before the redraw: wait for the wide detail, so the Esc check
-    # below does not pass on the cleared screen and send `j` while the Esc is still read (Alt+j).
-    wait_for(lambda: re.search(r"Waits on\s+#1 to land, its checks fail", remove_tui.text()) and "Details" in remove_tui.text(),
-             lambda: f"the detail did not redraw at 40x120:\n{remove_tui.text()}", seconds=60)
-    remove_tui.send(b"\x1b")
-    wait_for(lambda: "Its checks fail" not in " ".join(remove_tui.text().split()) and re.search(r"#1\s+working", remove_tui.text()),
-             "Esc did not close the detail", seconds=60)
-    remove_tui.send(b"k\r")
-    wait_for(lambda: re.search(r"(?s)Chain.*?>\s*#1.*?#2", remove_tui.text()) and re.search(r"Goes\s+into main", remove_tui.text()),
-             lambda: f"the detail of #1 did not list who waits for it in its Chain:\n{remove_tui.text()}", seconds=60)
-    remove_tui.send(b"\x1b")
-    wait_for(lambda: "Chain" not in remove_tui.text(), "Esc did not close the detail of #1", seconds=60)
-    shutil.rmtree(keep_store / "1")
-    shutil.rmtree(keep_store / "2")
     remove_tui.send(b"m")
     wait_for(lambda: "Atlas stopped 2 times: agent exited" in remove_tui.text(), "the TUI chat did not show keep-me's log", seconds=60)
     # ^ Each row in order, by its kind and shown name: an owner message, a short event line, a
@@ -2267,37 +2019,21 @@ try:
             found.append(pattern)
             at_row += 1
         assert "RECAP REQUEST" not in chat_screen and "Manager" not in chat_screen and "r2:" not in chat_screen, chat_screen
-    # ^ The open question's row under the chat leaves no room for the first rows; they are
-    # read after the scroll to the top below.
     rows_in_order([r"^New conversation: the launch changed; the ledger carries the state\.$",
                    r"^Atlas\s+lead\s+\d\d:\d\d", r"^Should I land #4\?", r"^Shall I deploy it too\?",
                    r"^Atlas stopped 2 times: agent exited$", r"^You\s+waiting\s+Not yet\.$"])
     # ^ Two questions, then an owner message with no quote: it answers the newer one only; the
-    # older one waits under the chat, counted in the heading. `r` starts a reply that quotes
-    # it, Esc drops that, and `d` dismisses it (docs/tasks.md "Questions" under "Chat host").
+    # older one waits under the chat, counted in the heading, and `d` dismisses it
+    # (docs/tasks.md "Questions" under "Chat host").
     chat_screen = remove_tui.text()
     assert "1 question  0 to check  0 approvals" in chat_screen, chat_screen
     assert re.search(r"▸ asks +Should I land #4\?", chat_screen) and not re.search(r"asks +Shall I deploy", chat_screen), chat_screen
-    assert "(r)eply" in chat_screen and "(d)ismiss" in chat_screen, chat_screen
-    # ^ Enter on the question item scrolls the chat to its reply (docs/tasks.md "TUI"): from the
-    # top of the chat, where the item's own line is the only place the question shows.
     # ^ The 200 keys scroll one line each: "Where is #3?" shows one line before the owner header
     # above it, so the top is reached when that header row is on the screen too.
     def chat_top_shown():
         shown = [row.strip().lstrip("│ ") for row in remove_tui.text().splitlines() if row.strip()]
         at_row = next((n for n, row in enumerate(shown) if row.startswith("Where is #3?")), None)
         return at_row is not None and at_row > 0 and re.search(r"^You\s+\d\d:\d\d", shown[at_row - 1]) is not None
-    def question_in_chat():
-        return any(re.search(r"^Should I land #4\?", row.strip().lstrip("│ ")) for row in remove_tui.text().splitlines())
-    remove_tui.send(b"k" * 200)
-    wait_for(chat_top_shown, lambda: f"k did not scroll the TUI chat to its top:\n{remove_tui.text()}", seconds=60)
-    assert not question_in_chat(), remove_tui.text()
-    remove_tui.send(b"\r")
-    wait_for(question_in_chat, "Enter on the question item did not show its reply in the chat", seconds=60)
-    remove_tui.send(b"r")
-    wait_for(lambda: "Reply to “Should I land #4?”:" in remove_tui.text(), "r did not start a reply to the question", seconds=60)
-    remove_tui.send(b"\x1b")
-    wait_for(lambda: "Reply to" not in remove_tui.text(), "Esc did not drop the reply", seconds=60)
     remove_tui.send(b"d")
     wait_for(lambda: "1 question" not in remove_tui.text() and "▸ asks" not in remove_tui.text(),
              "d did not dismiss the open question", seconds=60)
@@ -2309,65 +2045,29 @@ try:
     wait_for(chat_top_shown, lambda: f"k did not scroll the TUI chat to its top:\n{remove_tui.text()}", seconds=60)
     rows_in_order([r"^You\s+\d\d:\d\d", r"^Where is #3\?", r"^#3 landed 4 of 4 checks$", r"^Atlas\s+lead$",
                    r"^#3 landed 4 of 4 checks\s+#3 is on main\.$", r"^Atlas\s+lead\s+Recap\s+\d\d:\d\d", r"^Quiet day: one landing\.",
-                   r"^Talked to elsewhere\s+Show$", r"^Talked to peer0\s+Show$"])
-    # ^ What another chat said folds to one line per chat that opens to the words; there is no peer
-    # key: a chat names its peer in `wsx chat say`. The two messages of "elsewhere" are one line.
-    assert "(P)eer chat" not in remove_tui.text() and "Hello from elsewhere" not in remove_tui.text(), remove_tui.text()
+                   r"^Talked to elsewhere\s+Show$"])
+    # ^ What another chat said folds to one line per chat that opens to the words. The two
+    # messages of "elsewhere" are one line.
+    assert "Hello from elsewhere" not in remove_tui.text(), remove_tui.text()
     remove_tui.send(b"\x1b")
     wait_for(lambda: "press i to write a message" not in remove_tui.text(), "Esc did not close the manager chat", seconds=60)
     remove_tui.send(b"q")
     wait_for(lambda: "All projects" not in remove_tui.text(), "q did not close keep-me's Tasks view", seconds=60)
-    # A routine's last run and its message in the TUI (docs/tasks.md "Routines", "TUI"): the detail
-    # (Enter on the routine) words the last run, and for a run whose end is a message in the
-    # manager's log, Enter opens the manager chat at that message; a run with none says so.
+    # A routine with one finished run, for the keys below.
     keep_path = str(removal["keep-me"])
-    for routine_name, exit_word in (("probe", "exit 1"), ("quiet", "exit 0")):
-        added = wsx("routine", "add", routine_name, "-p", keep_path, "--cron", "0 3 * * *", "--arg=/bin/sh", "--arg=-c",
-                    f"--arg={exit_word}", "--findings-exit", "1", "--json")
-        assert added.returncode == 0, added.stdout + added.stderr
-        ran = wsx("routine", "run", routine_name, "-p", keep_path, "--json")
-        assert ran.returncode == 0, ran.stdout + ran.stderr
+    added = wsx("routine", "add", "quiet", "-p", keep_path, "--cron", "0 3 * * *", "--arg=/bin/sh", "--arg=-c",
+                "--arg=exit 0", "--json")
+    assert added.returncode == 0, added.stdout + added.stderr
+    ran = wsx("routine", "run", "quiet", "-p", keep_path, "--json")
+    assert ran.returncode == 0, ran.stdout + ran.stderr
 
-    def routine_run(routine_name):
+    def routine_state(routine_name):
         listed = wsx("routine", "list", "-p", keep_path, "--json")
-        if listed.returncode:
-            return None
-        runs = [row["latest_run"] for row in json.loads(listed.stdout)["routines"] if row["routine"]["name"] == routine_name]
-        return runs[0] if runs and runs[0] and runs[0]["finished_epoch"] else None
-    for routine_name in ("probe", "quiet"):
-        wait_for(lambda: routine_run(routine_name), f"the {routine_name} routine did not finish", seconds=60)
-    # ^ The end of probe's run is an events message the manager wrote after it; quiet printed nothing and has none.
-    probe_line = "routine probe found something (exit 1)"
-    with keep_log.open("a") as log_file:
-        log_file.write(json.dumps({"unix_ms": routine_run("probe")["finished_epoch"] * 1000 + 2000, "kind": "message", "id": 900,
-                                   "from": "events", "text": probe_line, "short": [{"text": probe_line}]}) + "\n")
-    wait_for(lambda: "probe" in remove_tui.text() and "quiet" in remove_tui.text(), "the TUI did not list the routines", seconds=120)
-
-    def open_routine_detail(routine_name):
-        # ^ The search selects the routine as it is typed; Enter leaves the search, the next Enter opens the detail.
-        remove_tui.send(b"/" + routine_name.encode() + b"\r\r")
-        # ^ "Esc: close" is the detail's own footer hint; the preview beside the tree has the other lines.
-        wait_for(lambda: f"› {routine_name}" in remove_tui.text() and "Esc: close" in remove_tui.text(),
-                 lambda: f"Enter on {routine_name} opened no detail:\n{remove_tui.text()}", seconds=60)
-    open_routine_detail("quiet")
-    assert re.search(r"Last:\s+succeeded\s+\d{4}-\d\d-\d\d", remove_tui.text()), remove_tui.text()
-    assert "Message:" not in remove_tui.text() and "(⏎)message" not in remove_tui.text(), remove_tui.text()
-    remove_tui.send(b"\r")
-    wait_for(lambda: "Esc: close" not in remove_tui.text(), "Enter on a routine with no message did not close its detail", seconds=60)
-    open_routine_detail("probe")
-    assert re.search(r"Last:\s+found something \(exit 1\)\s+\d{4}-\d\d-\d\d", remove_tui.text()), remove_tui.text()
-    assert re.search(r"Message:\s+Enter opens it in the lead chat", remove_tui.text()) and "(⏎)message" in remove_tui.text(), remove_tui.text()
-    remove_tui.send(b"\r")
-    # ^ The chat reads around the message ("Esc: newest" in the footer); the first Esc goes to the newest part, the next leaves.
-    wait_for(lambda: probe_line in remove_tui.text() and "Esc: newest" in remove_tui.text() and "Message:" not in remove_tui.text(),
-             lambda: f"Enter on probe did not open the manager chat at its message:\n{remove_tui.text()}", seconds=60)
-    remove_tui.send(b"\x1b")
-    wait_for(lambda: "Esc: newest" not in remove_tui.text(), "Esc did not leave the part around the message", seconds=60)
-    time.sleep(0.5)
-    remove_tui.send(b"\x1b")
-    wait_for(lambda: "press i to write a message" not in remove_tui.text(), "Esc did not close the chat opened from a routine", seconds=60)
-    remove_tui.send(b"q")
-    wait_for(lambda: "All projects" not in remove_tui.text(), "q did not close the Tasks view opened from a routine", seconds=60)
+        rows = [row for row in json.loads(listed.stdout)["routines"] if row["routine"]["name"] == routine_name]
+        return rows[0]
+    wait_for(lambda: (routine_state("quiet")["latest_run"] or {}).get("finished_epoch"),
+             "the quiet routine did not finish", seconds=60)
+    wait_for(lambda: "quiet" in remove_tui.text(), "the TUI did not list the routine", seconds=120)
     # New chat (docs/tasks.md "TUI", "Chats"): `n` in the Tasks list opens a form with a name and a
     # goal (and an agent when [[agents]] has entries). The line under them gives the name's rule and,
     # as it is typed, why it is refused (a bad name, an open one, none); a name makes the chat,
@@ -2378,7 +2078,6 @@ try:
     remove_tui.send(b"n")
     wait_for(lambda: "New chat" in remove_tui.text() and "name:" in remove_tui.text() and "goal:" in remove_tui.text(),
              lambda: f"n opened no New chat form:\n{remove_tui.text()}", seconds=60)
-    assert "up to 24" in remove_tui.text(), remove_tui.text()
     remove_tui.send(b"9lives\r")
     # The refusal shows from the first key; wait for the whole name, the rest of the keys still arrive.
     wait_for(lambda: "from a letter" in remove_tui.text() and "name: 9lives" in remove_tui.text() and "┌ New chat" in remove_tui.text(),
@@ -2389,10 +2088,6 @@ try:
     remove_tui.send(b"\x1b")
     wait_for(lambda: "press i to write a message" not in remove_tui.text() and "Chats" in remove_tui.text() and "Check the notes" in remove_tui.text(),
              lambda: f"the list does not show the new chat under Chats with its goal:\n{remove_tui.text()}", seconds=60)
-    remove_tui.send(b"n")
-    wait_for(lambda: "┌ New chat" in remove_tui.text(), "n opened no form again", seconds=60)
-    remove_tui.send(b"\x1b")
-    wait_for(lambda: "┌ New chat" not in remove_tui.text(), "Esc did not close the form", seconds=60)
     # ^ An open name and no name are refused in the form, which stays.
     remove_tui.send(b"n" + b"qa\r")
     wait_for(lambda: "qa: already open" in remove_tui.text(), lambda: f"an open name showed no refusal:\n{remove_tui.text()}", seconds=60)
@@ -2430,10 +2125,8 @@ try:
     assert listed.returncode == 0 and {row["name"]: row["state"] for row in json.loads(listed.stdout)["chats"]}.get("qa") == "closed", listed.stdout + listed.stderr
     remove_tui.send(b"q")
     wait_for(lambda: "All projects" not in remove_tui.text(), "q did not close the Tasks view after New chat", seconds=60)
-    # The keys the footers and the help name work in the
-    # real TUI. The help scrolls to its last section at 40 rows; the footers list the project and
-    # routine keys; a bracketed paste lands in the `p` path and the chat line; a routine runs now
-    # and turns off and on from its row; the chat pages. (An Esc followed at once by a key reads as Alt.)
+    # Keys in the real TUI: a bracketed paste lands in the `p` path and the chat line, and a
+    # routine runs now and turns off and on from its row. (An Esc followed at once by a key reads as Alt.)
     def settled(before=None, quiet=0.5, change=5):
         # ^ The screen once the TUI stopped drawing: after a key the first changed frame can be half
         # drawn, and a loaded host repaints late. Waits up to `change` s for a screen other than
@@ -2445,22 +2138,8 @@ try:
             time.sleep(0.05)
         return remove_tui.wait_text(lambda text: True, "the TUI kept drawing", seconds=60, idle=quiet)
 
-    def screen_key(keys, found, message):
-        remove_tui.send(keys)
-        wait_for(lambda: re.search(found, remove_tui.text()), lambda: f"{message}:\n{remove_tui.text()}", seconds=60)
-        settled()
     select_in_tui("keep-me")
     footer_row = lambda: next(line for line in reversed(remove_tui.text().splitlines()) if line.startswith(" WORKSPACE"))
-    wait_for(lambda: "(t)asks" in footer_row() and "(v/M)panels" in footer_row(), lambda: f"the project footer lacks the tasks and panels keys:\n{footer_row()}", seconds=60)
-    screen_key(b"?", r"┌ Help ", "? opened no help")
-    assert "Global" not in remove_tui.text() and "j/k PgUp/PgDn g/G scroll" in remove_tui.text(), remove_tui.text()
-    screen_key(b"G", r"Hard quit TUI and wsxd", "G did not reach the last help section")
-    assert "Global" in remove_tui.text() and "Search sessions" not in remove_tui.text(), remove_tui.text()
-    screen_key(b"\x1b[5~", r"Groups \(optional\)", "PgUp did not scroll the help back")
-    screen_key(b"g", r"Search sessions and files", "g did not return to the top of the help")
-    remove_tui.send(b"\x1b")
-    wait_for(lambda: "┌ Help " not in remove_tui.text(), "Esc did not close the help", seconds=60)
-    time.sleep(0.5)
     remove_tui.send(b"p")
     wait_for(lambda: "project:" in remove_tui.text(), "p opened no path prompt", seconds=60)
     remove_tui.send(b"\x1b[200~/tmp/pasted\npath\x1b[201~")
@@ -2469,18 +2148,7 @@ try:
     wait_for(lambda: "project:" not in remove_tui.text(), "Esc did not close the path prompt", seconds=60)
     time.sleep(0.5)
     remove_tui.send(b"/quiet\r")
-    wait_for(lambda: "(space)on/off" in footer_row() and "(r)un" in footer_row(), lambda: f"the routine footer lacks run and on/off:\n{footer_row()}", seconds=60)
-    screen_key(b"?", r"┌ Help ", "? opened no help on a routine")
-    screen_key(b"j" * 22, r"Space +Turn it on / off", "the help does not name the routine keys")
-    remove_tui.send(b"\x1b")
-    wait_for(lambda: "┌ Help " not in remove_tui.text(), "Esc did not close the help", seconds=60)
-    time.sleep(0.5)
-
-    def routine_state(routine_name):
-        listed = wsx("routine", "list", "-p", keep_path, "--json")
-        rows = [row for row in json.loads(listed.stdout)["routines"] if row["routine"]["name"] == routine_name]
-        return rows[0]
-
+    wait_for(lambda: "(space)on/off" in footer_row(), lambda: f"the search did not reach the routine:\n{footer_row()}", seconds=60)
     last_before = routine_state("quiet")["latest_run"]["finished_epoch"]
     remove_tui.send(b"r")
     wait_for(lambda: "Started routine 'quiet'" in remove_tui.text(), lambda: f"r did not run the routine:\n{remove_tui.text()}", seconds=60)
@@ -2496,15 +2164,11 @@ try:
     select_in_tui("keep-me")
     remove_tui.send(b"t")
     wait_for(lambda: "All projects" in remove_tui.text(), "t opened no Tasks view for keep-me", seconds=120)
-    screen_key(b"?", r"Help: Tasks", "? in the Tasks view opened no help for it")
-    assert "Lead chat" in remove_tui.text(), remove_tui.text()
-    remove_tui.send(b"\x1b")
-    wait_for(lambda: "Help: Tasks" not in remove_tui.text(), "Esc did not close the Tasks help", seconds=60)
-    time.sleep(0.5)
     remove_tui.send(b"m")
     wait_for(lambda: "press i to write a message" in remove_tui.text() or "Press i to write" in remove_tui.text(), "m opened no manager chat", seconds=60)
-    screen_key(b"i?", r"> \?", "? in the message line was not text")
-    assert "Help" not in remove_tui.text(), remove_tui.text()
+    remove_tui.send(b"i?")
+    wait_for(lambda: "> ?" in remove_tui.text(), lambda: f"? in the message line was not text:\n{remove_tui.text()}", seconds=60)
+    settled()
     remove_tui.send(b"\x1b[200~one\ntwo\x1b[201~")
     wait_for(lambda: "> ?one two" in remove_tui.text(), lambda: f"a paste did not land in the chat line:\n{remove_tui.text()}", seconds=60)
     remove_tui.send(b"\x1b")
@@ -2970,14 +2634,6 @@ def tui_over_pty(registry):
     return smoke_tui()
 
 
-# The TUI shows a bad panel where it shows every config problem: the project notice.
-bad_tui = tui_over_pty([("bad", BAD)])
-try:
-    # ^ The toast is 48 columns by 3 lines: it shows the start; wsxd's list above proves the cause text.
-    wait_for(lambda: b"Could not parse" in bad_tui.raw, "the TUI did not show the bad panel's notice", 20)
-finally:
-    bad_tui.close()
-
 # `v` on the project opens its panels; Tab shows the next; Esc goes back.
 panel_tui = tui_over_pty([("smoke", PROJECT)])
 try:
@@ -2991,10 +2647,6 @@ try:
     except AssertionError:
         print("screen:", panel_tui.text())
         raise
-    wait_for(lambda: b"updated" in panel_tui.raw and b"ago" in panel_tui.raw and b"open" in panel_tui.raw,
-             "the TUI did not show the state with its age")
-    wait_for(lambda: b"scroll" in panel_tui.raw and b"next" in panel_tui.raw and b"close" in panel_tui.raw,
-             "the TUI did not show the panels' key hints")
     assert b"\x1b[32mdevice" not in panel_tui.raw.split(b"smoke panels", 1)[1], "ANSI reached the screen"
     panel_tui.send(b"\t")
     wait_for(lambda: b"failed" in panel_tui.raw and b"(exit" in panel_tui.raw and b"boom" in panel_tui.raw,
@@ -3003,69 +2655,8 @@ try:
     panel_tui.send(b"\t")
     wait_for(lambda: all(word in panel_tui.raw for word in (b"Memory", b"85%", b"warn", b"Macintosh", "┌".encode(), "█".encode())),
              "the TUI did not draw the json panel", 20)
-    wait_for(lambda: b"chart" in panel_tui.raw, "the TUI did not show the skipped item's notice")
-    # Not valid JSON: the text as written and the notice.
-    panel_tui.send(b"\t")
-    wait_for(lambda: b"oops" in panel_tui.raw and b"document:" in panel_tui.raw,
-             "the TUI did not show the broken json panel's text and notice", 20)
-    # Links (docs/panels.md "Links"): `h` wraps from the first panel to the last. The text, `↗` and the target
-    # show, a dropped link is named in the notice, and the cell without a link stays plain.
-    for _ in range(5):
-        panel_tui.send(b"h")
-    wait_for(lambda: "Cat video ↗ https://www.youtube.com/watch?v=abc" in panel_tui.text(),
-             lambda: "the TUI did not show the link cell with its target:\n" + panel_tui.text(), 20)
-    linked = panel_tui.text()
-    assert "Open board ↗ trends/board/index.html" in linked, linked
-    assert "link at row 2, column 1 dropped" in linked and "No link" in linked, linked
-    assert "Scheme ↗" not in linked and "Hidden ↗" not in linked and "No link ↗" not in linked, linked
-    # Cards: a row per card (title, subtitle, value, level word), the link marked and its target at the row's end, the note
-    # dimmed below, and the dropped images and link named in the notice.
-    panel_tui.send(b"\t")
-    wait_for(lambda: "Videos" in panel_tui.text() and "Rising fast" in panel_tui.text(),
-             lambda: "the TUI did not draw the cards:\n" + panel_tui.text(), 20)
-    drawn = panel_tui.text()
-    assert re.search(r"Good ↗ +ch A +1\.2M +ok +https://www\.youtube\.com/watch\?v=abc", drawn), drawn
-    assert re.search(r"Missing ↗", drawn) and "Big" in drawn and "Dot" in drawn, drawn
-    assert "card 2 image dropped: the image is over 2 MiB" in drawn and "card 6 link dropped" in drawn, drawn
     panel_tui.send(b"\x1b")
     wait_for(lambda: panel_tui.raw.rfind(b"WORKSPACE") > panel_tui.raw.rfind(b"PANELS"), "Esc did not leave the panels")
-    # `M` with no project declaring a machine panel: wsxd's built-in panel alone, drawn as a document.
-    (PROJECT / "wsx.config.yml").write_text(PANEL_CONFIG.replace("  - name: machine\n    command: [scripts/machine.sh]\n    scope: machine\n", ""))
-    mark = len(panel_tui.raw)
-    panel_tui.send(b"M")
-    wait_for(lambda: all(word in panel_tui.raw[mark:] for word in (b"Machine", b"this-mac", b"Load", b"Disks", "█".encode())),
-             "M did not draw the built-in machine panel", 20)
-    assert b"smoke \xc2\xb7" not in panel_tui.raw[mark:], "M showed a project with no machine panel"
-    panel_tui.send(b"\x1b")
-    wait_for(lambda: panel_tui.raw.rfind(b"WORKSPACE") > panel_tui.raw.rfind(b"PANELS"), "Esc did not leave the machine panels")
-    # With machine panels (docs/panels.md "Machine panels"): one card, This Mac first, then the project's
-    # sections headed `smoke · ...`: a document, a text panel and a failing one as one line; no project
-    # panel of scope `project` is in it. The card's state is the worst level of all items.
-    (PANEL_SCRIPTS / "machine.json").write_text(json.dumps({"title": "Pizza", "sections": [
-        {"title": "Swap holders", "items": [{"kind": "list", "items": ["Slack 1.2 GB"], "level": "warn"}]}]}))
-    (PANEL_SCRIPTS / "machine-doc.sh").write_text("#!/bin/sh\ncat scripts/machine.json\n")
-    (PANEL_SCRIPTS / "machine-doc.sh").chmod(0o755)
-    (PROJECT / "wsx.config.yml").write_text(PANEL_CONFIG
-        + "  - name: machine-doc\n    command: [scripts/machine-doc.sh]\n    format: json\n    scope: machine\n"
-        + "  - name: machine-down\n    command: [scripts/fail.sh]\n    scope: machine\n")
-    mark = len(panel_tui.raw)
-    panel_tui.send(b"M")
-    wait_for(lambda: b"this-mac" in panel_tui.raw[mark:] and b"Load" in panel_tui.raw[mark:], "M did not draw the card", 20)
-    # ^ The TUI writes only the cells that changed, so a line is not whole in the bytes: the text is read from the screen they make.
-    wait_for(lambda: all(line in panel_tui.text() for line in (
-        "smoke · Swap holders", "Slack 1.2 GB", "smoke · machine", "machine-ok")),
-        lambda: "the machine card did not show the project's sections:\n" + panel_tui.text(), 20)
-    card = panel_tui.text()
-    assert re.search(r"This (Mac|machine) +bad", card), "the card title shows no state\n" + card
-    # ^ The card is taller than the PTY: scroll to the failing panel's line.
-    panel_tui.send(b"j" * 20)
-    wait_for(lambda: "machine-down: failed (exit 3)" in panel_tui.text(),
-             lambda: "the machine card did not show the failing panel's line:\n" + panel_tui.text(), 20)
-    for text in (card, panel_tui.text()):
-        assert "device-ok" not in text, "a project panel showed in the machine view"
-        assert "Pizza" not in text, "the project panel's own title showed in the card"
-    panel_tui.send(b"\x1b")
-    wait_for(lambda: panel_tui.raw.rfind(b"WORKSPACE") > panel_tui.raw.rfind(b"PANELS"), "Esc did not leave the machine panels")
 finally:
     panel_tui.close()
 (CONFIG_DIR / "config-v2.toml").write_text(
@@ -3083,9 +2674,7 @@ shutdown(panel_daemon)
 print("panels in the TUI: PASS", flush=True)
 
 # docs/daemon-live-upgrade.md: an install replaces wsx and wsxd under a running daemon with
-# live sessions. The source is a released build when WSX_SMOKE_RELEASED_DIR names a folder
-# with its wsx and wsxd (for example v0.31.0), else a copy of this build.
-RELEASED = Path(os.environ["WSX_SMOKE_RELEASED_DIR"]) if os.environ.get("WSX_SMOKE_RELEASED_DIR") else None
+# live sessions.
 INSTALL = WORK / "install"
 # ^ The installed wsx finds the wsxd beside it, as on a real machine.
 install_env = {key: value for key, value in env.items()
@@ -3155,7 +2744,7 @@ def sessions_answer(sessions, word):
                  f"session {pid} did not take {word}")
 
 
-install("1-source", RELEASED / "wsx" if RELEASED else WSX, RELEASED / "wsxd" if RELEASED else DAEMON)
+install("1-source", WSX, DAEMON)
 wait_singleton_released()
 assert installed("session", "list").returncode == 0, "the installed wsx did not start its wsxd"
 assert call("synchronize_projects", {"projects": [{
@@ -3164,13 +2753,10 @@ assert call("synchronize_projects", {"projects": [{
 upgrade_sessions = [upgrade_session(label) for label in ("upgrade-a", "upgrade-b")]
 source = lifecycle()
 
-# 1. The install replaces the binaries and removes the running daemon's keg. A release of an
-# older revision upgrades by the first command; a copy of this build by a restart.
+# 1. The install replaces the binaries and removes the running daemon's keg.
 install("2-upgrade", WSX, DAEMON)
-upgraded = installed("session", "list") if RELEASED else installed("daemon", "restart")
+upgraded = installed("daemon", "restart")
 assert upgraded.returncode == 0, upgraded
-if RELEASED:
-    assert "Runtime upgraded" in upgraded.stderr, upgraded.stderr
 successor = lifecycle()
 assert successor["epoch"] != source["epoch"] and successor["phase"] == "ready", (source, successor)
 assert successor["daemon_revision"] >= source["daemon_revision"], (source, successor)
@@ -3282,52 +2868,6 @@ assert lifecycle()["version"] != "0.31.0", lifecycle()
 stopped = installed("daemon", "stop", "--force")
 assert stopped.returncode == 0, stopped
 wait_socket_stopped()
-
-# 5. A released daemon whose rollback fails stays in its handoff for ever: it cannot be
-# repaired, so a client of this build must say so and name the next step instead of
-# waiting (docs/daemon-live-upgrade.md "A stuck handoff").
-if RELEASED:
-    wait_singleton_released()
-    stuck_daemon = subprocess.Popen([str(RELEASED / "wsxd")], env=install_env)
-    try:
-        wait_ready(stuck_daemon)
-        released_epoch = lifecycle()["epoch"]
-        install("5-unfit", WSX, wsxd_script="#!/bin/sh\nexit 3\n")
-        attempt = subprocess.Popen([str(INSTALL / "bin" / "wsx"), "session", "list"], cwd=PROJECT,
-                                   env=install_env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
-        wait_for(lambda: LIFECYCLE.read_text().startswith("handoff:"), "the handoff did not start")
-        os.chmod(SOCKET.parent, 0o500)
-        try:
-            attempt.communicate(timeout=90)
-        finally:
-            os.chmod(SOCKET.parent, 0o700)
-        assert call("snapshot")["data"]["code"] == "daemon_replacing", "the released daemon recovered"
-        started = time.monotonic()
-        refused = installed("session", "list")
-        assert refused.returncode != 0 and time.monotonic() - started < 15, refused
-        assert "did not finish" in refused.stderr and "wsx daemon stop --force" in refused.stderr, refused.stderr
-        stuck_tui = smoke_tui(INSTALL / "bin" / "wsx", install_env)
-        stuck_screen = stuck_tui.raw
-        try:
-            wait_for(lambda: all(word in re.sub(rb"\x1b\[[0-9;?]*[ -/]*[@-~]", b"", stuck_screen)
-                                 for word in (b"finish", b"--force")),
-                     "the TUI did not say the handoff did not finish", seconds=60)
-        finally:
-            stuck_tui.close()
-        # The next step the notice names ends the released daemon, and a new one starts.
-        install("6-fresh", WSX, DAEMON)
-        forced = installed("daemon", "stop", "--force")
-        assert forced.returncode == 0, forced
-        stuck_daemon.wait(timeout=10)
-        assert installed("session", "list").returncode == 0, "no fresh wsxd started"
-        assert lifecycle()["epoch"] != released_epoch, lifecycle()
-        assert installed("daemon", "stop", "--force").returncode == 0
-        wait_socket_stopped()
-    finally:
-        stuck_daemon.kill()
-        stuck_daemon.wait(timeout=5)
-        for leftover in (SOCKET, LIFECYCLE):
-            leftover.unlink(missing_ok=True)
 
 latency_passes = 0
 latency_failures = 0

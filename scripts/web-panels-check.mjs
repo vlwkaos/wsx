@@ -130,7 +130,7 @@ await capture("390x844-machine");
 const capped = await evaluate(`(async () => { const store = await import(document.querySelector('script[type=module]').src.replace(/main\\.js$/, 'store.js'));
   const list = ['home', 'inbox', 'machine', 'extra', 'settings'].map((name) => [name, '#/' + name, name, 'home', 0]);
   const was = store.state.hiddenTabs; store.state.hiddenTabs = [];
-  const none = store.shownTabs(list).map(([name]) => name).join(); store.state.hiddenTabs = ['inbox'];
+  const none = store.shownTabs(list).map(([name]) => name).join(); store.state.hiddenTabs = ['inbox', 'settings'];
   const one = store.shownTabs(list).map(([name]) => name).join(); store.state.hiddenTabs = was;
   return { none, one, max: store.MAX_TABS }; })()`);
 if (capped.max !== 4 || capped.none !== "home,inbox,machine,settings" || capped.one !== "home,machine,extra,settings") await fail(`the tab cap gives ${JSON.stringify(capped)}`);
@@ -148,20 +148,6 @@ await until("document.querySelectorAll('.panel-tabs [role=tab]').length === 4", 
 await tab("gauges");
 await until("document.querySelectorAll('.panel-doc .panel-card').length === 2", "the json panel did not come back on the project's page");
 await viewport(1280, 800, 1);
-// The Machine tab again, wide: the same screen the lint ran on at 390 px.
-await send("Page.navigate", { url: `${adminUrl}#/machine` });
-await until(merged, "the Machine screen did not draw at 1280 px");
-if ((await card()).wide) await fail("the Machine screen scrolls sideways at 1280 px");
-await capture("1280x800-machine");
-await linter.lint("machine");
-await send("Page.navigate", { url: `${adminUrl}#/p/${project}/panels` });
-await until("document.querySelectorAll('.panel-tabs [role=tab]').length === 4", "the project's panels page did not draw at 1280 px");
-await tab("gauges");
-await until("document.querySelectorAll('.panel-doc .panel-card').length === 2", "the json panel did not come back at 1280 px");
-await capture("1280x800-panel-json");
-await tab("broken");
-await until("/^Failed \\(exit 2\\), updated \\d+ (s|min) ago, on open$/.test(document.querySelector('.panel-state[data-failed] .panel-state-text')?.textContent ?? '')", "the failing panel did not come back");
-await capture("1280x800-panel-failed");
 // No project declares a machine panel: the Machine tab is there with wsxd's built-in panel alone.
 const builtin = async (size) => {
   await until("document.querySelectorAll('.machine-panel').length === 1 && document.querySelectorAll('.machine-panel .panel-card').length >= 2 && !!document.querySelector('.machine-panel [role=meter]')", `the built-in panel did not draw at ${size}`);

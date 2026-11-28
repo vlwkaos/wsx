@@ -151,8 +151,6 @@ A source daemon before revision 32 cannot do this, so its upgrade fails while it
 - `scripts/test-terminal-context.py` keeps a real TUI in Terminal mode through a refused stop, a same-build restart, a new install whose `wsx` cannot start, and the re-exec into the repaired install. After each step the PTY row must be unchanged, the mode line must still be Terminal, and typed input must reach the same shell. The re-exec must keep the process ID.
 
 ```bash
-# A build with a higher daemon revision upgrades by running once; without it the script copies this build.
-python3 scripts/test-terminal-context.py --next-wsx <dir>/wsx --next-daemon <dir>/wsxd
 # The previous release: its daemon and its open TUI keep two sessions through the upgrade.
 python3 scripts/test-terminal-context.py --released-wsx <path>/wsx --released-daemon <path>/wsxd
 ```
@@ -161,14 +159,12 @@ python3 scripts/test-terminal-context.py --released-wsx <path>/wsx --released-da
 
 A released `wsx` computes its own socket paths: before 0.42 the TUI connects to asched's `daemon-v1.sock`, in `ASCHED_ROOT` or `HOME/Library/Application Support/asched`. That is 107 bytes under a release copy (`wsx-release-<pid>`), so the script gives the released leg a short `ASCHED_ROOT` and checks the length of every socket it makes.
 
-- With `--next-wsx`, the same script starts a TUI of the higher revision while an older window blocks the handoff. The upgrade screen must appear at 80x24 and 40x12 without the workspace, `q` must quit, `Enter` must open the old daemon, and the TUI must open on the new daemon by itself when the blocking window quits. With `--released-wsx` it also starts a TUI whose handoff target refuses the transfer (`--next-daemon`, or a script that exits at once): the released daemon rolls back, the TUI opens on it with "wsxd upgrade failed", and a CLI command of this build then answers with the same notice, at once, without a new handoff and with the same daemon epoch.
+- With `--released-wsx` the same script also starts a TUI whose handoff target refuses the transfer (a script that exits at once): the released daemon rolls back, the TUI opens on it with "wsxd upgrade failed", and a CLI command of this build then answers with the same notice, at once, without a new handoff and with the same daemon epoch.
 - `scripts/runtime-smoke.py` installs as a package manager does (a new keg, `bin/wsx` and `bin/wsxd` relinked, the old keg removed) under a daemon with two live sessions. Each session must take input after each step:
   1. the upgrade hands the sessions over;
   2. a successor that exits after the commit (`WSX_HANDOFF_FAULT`) gives them back;
   3. a successor and a rollback that cannot bind the socket (a folder at `wsx.sock~`) end the handoff, and the daemon binds again once it can.
   4. a stand-in for a pre-35 daemon stuck in its handoff (it answers only Hello and LifecycleStatus and ignores SIGTERM) stays after a plain stop and after `--force` with a fresh marker, and `--force` with a 14 h old marker ends it; the next command starts a new wsxd.
-
-  With `WSX_SMOKE_RELEASED_DIR=<folder with wsx and wsxd of a release>` the source is that release, and a fifth step makes that release's rollback fail (its state folder read-only). The CLI and the TUI of this build must then say that the handoff did not finish and name `wsx daemon stop --force`, and that stop must end the released daemon so that the next command starts a new wsxd.
 - `scripts/runtime-smoke.py` sends a request of a later release on a matching and on a mismatched connection, and stops a daemon with live sessions only with `--force`.
 
 ## Not covered yet
