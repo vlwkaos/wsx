@@ -49,20 +49,28 @@ pub fn ensure_lead(
             return Ok((false, dir));
         }
     }
+    let _start = store::lock_start(&dir.socket_path())?;
+    if status().is_ok() {
+        return Ok((false, dir));
+    }
     let mut argv = vec![wsx.to_string_lossy().into_owned()];
     argv.extend(dir.host_args());
     let label = format!("task-{}", dir.name());
-    super::close_left_session(&label, main);
-    launch(label.clone(), argv).context("the chat did not start; no session was left running")?;
+    // ^ A live session under the label is a host still starting: wait for it, start no second.
+    let started = super::close_left_session(&label, main);
+    if started {
+        launch(label.clone(), argv)
+            .context("the chat did not start; no session was left running")?;
+    }
     let deadline = Instant::now() + MANAGER_START_WAIT;
     while Instant::now() < deadline {
         if status().is_ok() {
-            return Ok((true, dir));
+            return Ok((started, dir));
         }
         std::thread::sleep(Duration::from_millis(100));
     }
     bail!(
-        "the session started but its host does not answer; look at session {label} in {}",
+        "the chat's host does not answer; look at session {label} in {}",
         main.display()
     )
 }
@@ -98,6 +106,11 @@ pub fn ensure_repo_with(
     if status() {
         return Ok(false);
     }
+    // ^ Another start may have won the lock: its host answers now.
+    let _start = store::lock_start(&socket)?;
+    if status() {
+        return Ok(false);
+    }
     let args = ["task", "repo-host", project_id.as_str()];
     let label = repo_label(&project_id);
     if let Some(pid) = super::replace::host_pid(&args) {
@@ -112,18 +125,20 @@ pub fn ensure_repo_with(
     }
     let mut argv = vec![wsx.to_string_lossy().into_owned()];
     argv.extend(args.map(String::from));
-    super::close_left_session(&label, main);
-    launch(label.clone(), argv)
-        .context("the repo service did not start; no session was left running")?;
+    let started = super::close_left_session(&label, main);
+    if started {
+        launch(label.clone(), argv)
+            .context("the repo service did not start; no session was left running")?;
+    }
     let deadline = Instant::now() + MANAGER_START_WAIT;
     while Instant::now() < deadline {
         if status() {
-            return Ok(true);
+            return Ok(started);
         }
         std::thread::sleep(Duration::from_millis(100));
     }
     bail!(
-        "the session started but the repo service does not answer; look at session {label} in {}",
+        "the repo service does not answer; look at session {label} in {}",
         main.display()
     )
 }

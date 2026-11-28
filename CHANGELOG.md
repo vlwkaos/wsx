@@ -51,6 +51,7 @@ Releases before 0.43.0 are on [GitHub Releases](https://github.com/vlwkaos/wsx/r
 
 ### Fixed
 
+- Tasks: starts of a chat's host or a repo's service that come at once start one host. Before, each extra one lost the socket, exited, and stayed as a dead `task-repo-<id>-N` session that no cleanup found (39 in one repo).
 - Tasks: a task host that restarted while its task waited for disk or load left the task stuck; it is now an orphan the owning chat hears.
 - Tasks: `wsx task hand` during a step with checks of an earlier result still running no longer lets them end the hand.
 - A chat's `wsx memory add --source msg:<id>` reads that chat's own log, not the first chat's.

@@ -1034,13 +1034,13 @@ pub fn call_task_host(
     .with_context(|| format!("the host of task t{} was restarted on this wsx", record.id))
 }
 
-/// The session `label` of the worktree at `folder`, if the daemon has one.
-fn session_in<'a>(
+/// The sessions `label` of the worktree at `folder`; two starts at once can leave more than one.
+fn sessions_in<'a>(
     snapshot: &'a crate::runtime::Snapshot,
-    label: &str,
-    folder: &std::path::Path,
-) -> Option<&'a crate::runtime::Session> {
-    snapshot.sessions.iter().find(|session| {
+    label: &'a str,
+    folder: &'a std::path::Path,
+) -> impl Iterator<Item = &'a crate::runtime::Session> {
+    snapshot.sessions.iter().filter(move |session| {
         session.label == label
             && snapshot.worktrees.iter().any(|worktree| {
                 worktree.id == session.worktree_id
@@ -1049,19 +1049,21 @@ fn session_in<'a>(
     })
 }
 
-/// True when the session `label` of the worktree at `folder` has a pane whose program has not
+fn pane_live(snapshot: &crate::runtime::Snapshot, session: &crate::runtime::Session) -> bool {
+    snapshot
+        .panes
+        .iter()
+        .any(|pane| pane.session_id == session.id && !pane.exited)
+}
+
+/// True when a session `label` of the worktree at `folder` has a pane whose program has not
 /// exited.
 fn session_live(
     snapshot: &crate::runtime::Snapshot,
     label: &str,
     folder: &std::path::Path,
 ) -> bool {
-    session_in(snapshot, label, folder).is_some_and(|session| {
-        snapshot
-            .panes
-            .iter()
-            .any(|pane| pane.session_id == session.id && !pane.exited)
-    })
+    sessions_in(snapshot, label, folder).any(|session| pane_live(snapshot, session))
 }
 
 /// True when the host session has a pane whose program has not exited.
@@ -1078,11 +1080,11 @@ fn host_pane_live(record: &TaskRecord) -> anyhow::Result<bool> {
 /// sockets first, then stops its agent (up to 5 s), so a `say` in between finds the pane live.
 const LEFT_WAIT: std::time::Duration = std::time::Duration::from_secs(8);
 
-/// Close the session `label` when its host has left (no live pane): wsxd keeps a session whose
-/// program exited, and the next `create_session_launch` under that label would take `<label>-2`.
-/// A host that is leaving gets `LEFT_WAIT` to end; one that stays live (a host still starting)
-/// is left alone. Best effort: a host that starts anyway takes a suffixed label.
-fn close_left_session(label: &str, folder: &std::path::Path) {
+/// Close every session `label` whose host has left (no live pane): wsxd keeps a session whose
+/// program exited. A host that is leaving gets `LEFT_WAIT` to end. False when one stays live (a
+/// host still starting, or one that hangs): the caller then starts no second host, which would
+/// only find the socket taken, exit, and leave its session under `<label>-2`.
+fn close_left_session(label: &str, folder: &std::path::Path) -> bool {
     let live = || {
         crate::ops::runtime_snapshot(&crate::runtime::Client::local())
             .is_ok_and(|snapshot| session_live(&snapshot, label, folder))
@@ -1092,15 +1094,16 @@ fn close_left_session(label: &str, folder: &std::path::Path) {
         std::thread::sleep(std::time::Duration::from_millis(100));
     }
     let _ = close_session_where(label, folder, true);
+    !live()
 }
 
-/// Close the session `label` of the worktree at `folder`; none is left to close when the
-/// daemon lost it. A live pane cannot be restarted (wsxd restarts only an exited one).
+/// Close the sessions `label` of the worktree at `folder`; none is left to close when the
+/// daemon lost them. A live pane cannot be restarted (wsxd restarts only an exited one).
 fn close_session(label: &str, folder: &std::path::Path) -> anyhow::Result<()> {
     close_session_where(label, folder, false)
 }
 
-/// The one path that finds and kills a host session; `only_left` spares one with a live pane.
+/// The one path that finds and kills host sessions; `only_left` spares those with a live pane.
 fn close_session_where(
     label: &str,
     folder: &std::path::Path,
@@ -1109,10 +1112,10 @@ fn close_session_where(
     use anyhow::Context;
     let client = crate::runtime::Client::local();
     let snapshot = crate::ops::runtime_snapshot(&client)?;
-    if only_left && session_live(&snapshot, label, folder) {
-        return Ok(());
-    }
-    if let Some(session) = session_in(&snapshot, label, folder) {
+    for session in sessions_in(&snapshot, label, folder) {
+        if only_left && pane_live(&snapshot, session) {
+            continue;
+        }
         crate::ops::kill_session(&client, session.id)
             .with_context(|| format!("cannot close the host session {label}"))?;
     }
