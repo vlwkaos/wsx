@@ -25,16 +25,11 @@ impl Fixture {
     fn path(&self) -> PathBuf {
         self.0.join("workspace-v3.toml")
     }
-    fn legacy(&self) -> PathBuf {
-        self.0.join("workspace.toml")
-    }
     fn read(&self) -> WorkspaceCache {
-        WorkspaceCache::load_from_paths(&self.path(), &self.legacy()).unwrap()
+        WorkspaceCache::load(&self.path()).unwrap()
     }
     fn save(&self, changes: &WorkspaceCacheChanges) -> anyhow::Result<()> {
-        changes
-            .save_to(&self.path(), &self.legacy(), true)
-            .map(|_| ())
+        changes.save(&self.path(), true).map(|_| ())
     }
 }
 impl Drop for Fixture {
@@ -161,9 +156,7 @@ fn fresh_activity_from_an_old_window_preserves_earned_adaptive_credit() {
         .get_mut(Path::new("/project"))
         .unwrap()
         .adaptive = Some(Some(old_view.into()));
-    let committed = fresh
-        .save_to(&fixture.path(), &fixture.legacy(), true)
-        .unwrap();
+    let committed = fresh.save(&fixture.path(), true).unwrap();
     assert_eq!(
         committed[Path::new("/project")]
             .adaptive
@@ -203,9 +196,7 @@ fn an_old_window_cannot_collapse_an_unexpired_durable_adaptive_window() {
         )]),
         ..Default::default()
     };
-    let committed = automatic
-        .save_to(&fixture.path(), &fixture.legacy(), true)
-        .unwrap();
+    let committed = automatic.save(&fixture.path(), true).unwrap();
     let state = &committed[Path::new("/project")];
     assert_eq!(state.expanded, Some(true));
     assert!(!state.stale);
@@ -370,7 +361,7 @@ fn cache_process_writer() {
     // ^ Match the app's retained-intent retry contract, not an unbounded lock acquisition.
     let deadline = Instant::now() + Duration::from_secs(2);
     loop {
-        match changes.save_to(&path, &path.with_file_name("workspace.toml"), true) {
+        match changes.save(&path, true) {
             Ok(_) => return,
             Err(error)
                 if error.to_string() == "workspace cache is busy; retry pending intent"

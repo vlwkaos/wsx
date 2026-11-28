@@ -25,16 +25,6 @@ const MAX_ENDPOINT_BYTES: usize = 2048;
 // Push services reject bodies above 4096 bytes; keep one aes128gcm record.
 const MAX_PAYLOAD_BYTES: usize = 3000;
 
-/// The topics of earlier versions. Read once from `push.json` and mapped to the switches; never written.
-#[derive(Clone, Copy, PartialEq, Eq, Deserialize)]
-#[serde(rename_all = "snake_case")]
-enum OldTopic {
-    Blocked,
-    Done,
-    Error,
-    Tasks,
-}
-
 /// The two switches (docs/web-client.md "Notifications").
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Switch {
@@ -43,8 +33,7 @@ pub enum Switch {
 }
 
 /// What a device chose: the API's body and part of its stored subscription.
-/// ^ No `deny_unknown_fields`: `open` drops every device when `push.json` does not parse, and
-/// a file or an open page of an earlier version still has `digest`.
+/// ^ No `deny_unknown_fields`: `open` drops every device when `push.json` does not parse.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Choices {
     #[serde(default)]
@@ -86,9 +75,6 @@ pub struct Subscription {
     /// Sessions this device hears nothing about.
     #[serde(default)]
     pub muted: Vec<u64>,
-    #[serde(default, skip_serializing)]
-    topics: Vec<OldTopic>,
-    created_unix: u64,
 }
 
 impl Subscription {
@@ -97,15 +83,6 @@ impl Subscription {
             Switch::Needs => self.choices.manager,
             Switch::Agents => self.choices.agents,
         }
-    }
-
-    /// Earlier topics as switches: blocked and error are "An agent needs me", tasks is
-    /// "A chat needs me", and done maps to nothing.
-    fn migrate(&mut self) {
-        let topics = std::mem::take(&mut self.topics);
-        let choices = &mut self.choices;
-        choices.agents |= topics.contains(&OldTopic::Blocked) || topics.contains(&OldTopic::Error);
-        choices.manager |= topics.contains(&OldTopic::Tasks);
     }
 }
 
@@ -147,19 +124,11 @@ impl Push {
         let public_key =
             URL_SAFE_NO_PAD.encode(key.verifying_key().to_encoded_point(false).as_bytes());
         let file = state_dir.join("push.json");
-        let mut subscriptions: Vec<Subscription> = fs::read(&file)
+        let subscriptions: Vec<Subscription> = fs::read(&file)
             .ok()
             .and_then(|bytes| serde_json::from_slice(&bytes).ok())
             .unwrap_or_default();
-        let old = subscriptions
-            .iter()
-            .any(|subscription| !subscription.topics.is_empty());
-        for subscription in &mut subscriptions {
-            subscription.migrate();
-        }
-        // ^ A device whose topics map to no switch has nothing left to receive.
-        subscriptions.retain(|subscription| subscription.choices.any());
-        let push = Self {
+        Ok(Self {
             file,
             subject: settings.subject.clone(),
             origins: settings.service_origins.clone(),
@@ -173,11 +142,7 @@ impl Push {
                 .http_status_as_error(false)
                 .build()
                 .into(),
-        };
-        if old {
-            push.save(&crate::locked(&push.subscriptions));
-        }
-        Ok(push)
+        })
     }
 
     pub fn public_key(&self) -> &str {
@@ -223,7 +188,6 @@ impl Push {
             .position(|subscription| subscription.device_id == device_id)
             .map(|index| subscriptions.remove(index));
         if choices.any() {
-            let now = now_unix();
             subscriptions.push(Subscription {
                 device_id: device_id.to_owned(),
                 endpoint: input.endpoint,
@@ -233,8 +197,6 @@ impl Push {
                     .as_ref()
                     .map(|before| before.muted.clone())
                     .unwrap_or_default(),
-                topics: Vec::new(),
-                created_unix: before.map_or(now, |before| before.created_unix),
             });
         }
         self.save(&subscriptions);

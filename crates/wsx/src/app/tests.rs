@@ -4655,7 +4655,8 @@ fn fresh_agent_activity_keeps_an_expanded_project_open() {
     );
     let window_ms = app
         .config
-        .auto_collapse_window_ms()
+        .auto_collapse
+        .flat_window_ms()
         .expect("positive automatic-collapse window");
     let now_unix_ms = SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -4682,7 +4683,8 @@ fn fresh_terminal_activity_keeps_an_expanded_project_open() {
     );
     let window_ms = app
         .config
-        .auto_collapse_window_ms()
+        .auto_collapse
+        .flat_window_ms()
         .expect("positive automatic-collapse window");
     let now_unix_ms = SystemTime::now()
         .duration_since(UNIX_EPOCH)

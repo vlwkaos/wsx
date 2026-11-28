@@ -40,7 +40,7 @@ impl Fixture {
             root,
         };
         fs::write(
-            config.join("config.toml"),
+            config.join("config-v2.toml"),
             format!(
                 "[[projects]]\nname = \"demo\"\npath = {:?}\n",
                 fixture.project.to_str().expect("UTF-8 path")

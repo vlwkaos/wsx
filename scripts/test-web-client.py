@@ -1576,7 +1576,7 @@ capabilities = ["terminal_view"]
             assert status == 200 and headers['content-encoding'] == 'gzip' and 'immutable' in headers['cache-control'], headers
             assert zlib.decompress(body, 31)[:12] == b'"use strict"', body[:20]
             assert owner.request('GET', '/' + lazy[0], shape=shape)[1]['error']['code'] == 'gzip_required'
-            for asset, kind in (('/assets/main.js', 'text/javascript'), ('/assets/app.css', 'text/css'),
+            for asset, kind in (('/assets/%s/main.js' % build, 'text/javascript'), ('/assets/%s/app.css' % build, 'text/css'),
                                 ('/' + re.search(r'href="(theme/[0-9a-f]{16}\.css)"', html.decode()).group(1), 'text/css'),
                                 ('/' + manifest['icons'][0]['src'], 'image/png'), ('/' + manifest['icons'][1]['src'], 'image/png')):
                 status, headers, body = owner.request('GET', asset, shape=shape, raw=True)
@@ -1768,7 +1768,7 @@ capabilities = ["terminal_view"]
         exchange = sent['exchange']
         # Truthful evidence: a PTY write is reported as a PTY write, never as acceptance.
         # ^ The answer is read after the delivery: the agent may already have taken the round.
-        assert exchange['evidence'] in ('pty_delivery', 'pane_lifecycle') and 'not confirmed' in exchange['delivery'], exchange
+        assert exchange['evidence'] in ('pty_delivery', 'pane_lifecycle'), exchange
         assert exchange['access'] == 'writer'
         received = wait(lambda: traces('owner'), 'PTY delivery')[0]
         assert received == '[wsx exchange %d, round 1, writer]\nhello from the phone\nsecond line' % exchange['id'], received
@@ -1787,7 +1787,7 @@ capabilities = ["terminal_view"]
             ('user', 'hello from the phone\nsecond line'), ('assistant', 'echo: hello from the phone')]
         assert history['model'] == 'claude-opus-5-5', history.get('model')
         # A done pane is lifecycle evidence only; it must not be shown as confirmed.
-        assert history['exchange']['evidence'] == 'pane_lifecycle' and 'not confirmed' in history['exchange']['delivery']
+        assert history['exchange']['evidence'] == 'pane_lifecycle'
         # The reply exists only in the native transcript, never on the fixture's screen.
         assert 'echo:' not in cli('session', 'peek', sessions['owner'], '--trim').stdout
         settle('owner')
@@ -2853,11 +2853,11 @@ capabilities = ["terminal_view"]
         lease_free(sessions['family'])
         assert viewer.request('GET', '/api/session')[1]['site']['terminal'] == {'ligatures': False}  # the site file's choice
         # Terminal fonts: versioned names, cached for good, and outside the offline shell.
-        status, headers, font = owner.request('GET', '/assets/JetBrainsMono-2.304-Regular.woff2', raw=True)
+        status, headers, font = owner.request('GET', '/assets/000000000000/JetBrainsMono-2.304-Regular.woff2', raw=True)
         assert status == 200 and font[:4] == b'wOF2' and headers['content-type'] == 'font/woff2' and 'immutable' in headers['cache-control']
-        status, headers, font = owner.request('GET', '/assets/SymbolsNerdFontMono-3.4.0.woff2', raw=True)
+        status, headers, font = owner.request('GET', '/assets/000000000000/SymbolsNerdFontMono-3.4.0.woff2', raw=True)
         assert status == 200 and font[:4] == b'wOF2' and len(font) < 1500000
-        assert owner.request('GET', '/assets/SymbolsNerdFontMono-3.4.0.ttf', raw=True)[2][:4] == b'\x00\x01\x00\x00'
+        assert owner.request('GET', '/assets/000000000000/SymbolsNerdFontMono-3.4.0.ttf', raw=True)[2][:4] == b'\x00\x01\x00\x00'
         assert b'woff2' not in owner.request('GET', '/sw.js')[1] and b'terminal-fonts.css' in owner.request('GET', '/sw.js')[1]
         ok('watch-only terminal: host size, no resize, no input, no clipboard; projects = "all" reaches every project; terminal fonts served')
 
@@ -4447,7 +4447,7 @@ merge_seconds = 3
         role_chat = wait(lambda: (lambda data: data if any(manager_said(r) for r in data['rows']) else None)(
             steady(owner, 'GET', '/api/tasks/%d/chat?chat=notes' % demo)[1]), 'chat reply')
         # ^ A chat with no agent of its own shows the manager's agent.
-        assert role_chat['manager'] == {'name': 'notes', 'id': 'notes', 'goal': 'Keep the notes.\n', 'lead': False, 'projects': ['demo'], 'agent': {'adapter': 'claude', 'model': 'fake-manager', 'effort': 'high', 'fallback': False}} and 'chats' not in role_chat and role_chat['running'], role_chat
+        assert role_chat['manager'] == {'name': 'notes', 'id': 'notes', 'goal': 'Keep the notes.\n', 'lead': False, 'projects': ['demo'], 'agent': {'adapter': 'claude', 'model': 'fake-manager', 'effort': 'high'}} and 'chats' not in role_chat and role_chat['running'], role_chat
         # ^ The overview is the observer's: it follows the chat's files within a poll.
         # ^ The chats besides the main chat, which is a row of Home as the others are (`main`).
         overview_chats = lambda count: wait(lambda: (lambda chats: chats if len(chats) == count and all(c['news'] for c in chats if c['name'] == 'notes') else None)(
@@ -4938,7 +4938,7 @@ merge_seconds = 3
             # "Find"): every match the whole log has, as `all=true` sent before.
             whole = steady(owner, 'GET', '/api/tasks/%d/chat?find=QUASAR' % ids['plans'])[1]
             peer = lambda chat, key: {r['name'] for r in chat['rows'] if r.get('author') == 'peer:chat:' + key}
-            assert ui_chat['manager'] == {'name': 'Atlas', 'id': 'ui', 'goal': '', 'lead': True, 'agent': {'adapter': 'claude', 'model': 'sonnet', 'effort': 'high', 'fallback': False}} and peer(ui_chat, 'plans') == {'plans'}, (ui_chat['manager'], peer(ui_chat, 'plans'))
+            assert ui_chat['manager'] == {'name': 'Atlas', 'id': 'ui', 'goal': '', 'lead': True, 'agent': {'adapter': 'claude', 'model': 'sonnet', 'effort': 'high'}} and peer(ui_chat, 'plans') == {'plans'}, (ui_chat['manager'], peer(ui_chat, 'plans'))
             assert plans_chat['manager']['name'] == 'plans' and peer(whole, 'ui') == {'ui'}, (plans_chat['manager'], peer(whole, 'ui'))
             # ^ The window is 200 log entries; a ping, a recap request or a repeat shows no row.
             assert plans_chat['skipped'] > 0 and 0 < len(plans_chat['rows']) <= 200, (plans_chat['skipped'], len(plans_chat['rows']))
@@ -5376,40 +5376,7 @@ merge_seconds = 3
         assert digests('ui') == []
         ok('a digest with no manager host fails its run, and the manager hears of it')
 
-        # Web fields of earlier versions: a push.json with a digest time and a last digest loads, and
-        # a device with only the digest on has nothing left.
-        viewer_device = steady(viewer, 'GET', '/api/session')[1]['device']['id']
-        stop(servers['viewer'])
-        stored = state / 'wsx/web/viewer/push.json'
-        old_digest = {'minute': 540, 'utc_offset_minutes': 0}
-        stored.write_text(json.dumps([
-            {'device_id': viewer_device, 'endpoint': push_origin + '/push/old', 'keys': keys, 'created_unix': int(time.time()),
-             'choices': {'manager': False, 'agents': True, 'digest': old_digest}, 'muted': [], 'digest_sent': [20000, 1700000000]},
-            {'device_id': 'digest-only', 'endpoint': push_origin + '/push/old2', 'keys': keys, 'created_unix': int(time.time()),
-             'choices': {'manager': False, 'agents': False, 'digest': old_digest}, 'digest_sent': [20000, 1700000000]}]))
-        servers['viewer'] = start([str(wsx), 'web', 'serve', '--site', str(files['viewer'])], env=env, cwd=project,
-                                  stdout=subprocess.DEVNULL, stderr=(work / 'viewer.log').open('a'))
-        wait(lambda: _up(viewer), 'restarted viewer server')
-        assert steady(viewer, 'GET', '/api/push')[1]['choices'] == {'manager': False, 'agents': True}
-        saved = steady(viewer, 'POST', '/api/push', {'subscription': {'endpoint': push_origin + '/push/old', 'keys': keys}, 'choices': {'manager': False, 'agents': True}})
-        assert saved[0] == 200, saved
-        rewritten = json.loads(stored.read_text())
-        assert [device['device_id'] for device in rewritten] == [viewer_device] and 'digest' not in json.dumps(rewritten), rewritten
-        ok('an old push.json with digest fields loads; a digest-only device is dropped; the next save writes no digest')
-
-        # Earlier topics are read once and map to the switches; the server keeps no topic list.
-        stop(servers['viewer'])
-        stored.write_text(json.dumps([{'device_id': viewer_device, 'endpoint': push_origin + '/push/old', 'keys': keys,
-                                       'topics': ['blocked', 'done', 'tasks'], 'created_unix': int(time.time())}]))
-        servers['viewer'] = start([str(wsx), 'web', 'serve', '--site', str(files['viewer'])], env=env, cwd=project,
-                                  stdout=subprocess.DEVNULL, stderr=(work / 'viewer.log').open('a'))
-        wait(lambda: _up(viewer), 'restarted viewer server')
-        migrated = steady(viewer, 'GET', '/api/push')[1]
-        assert migrated['choices'] == {'manager': True, 'agents': True}, migrated
-        assert 'topics' not in stored.read_text() and json.loads(stored.read_text())[0]['choices']['manager'] is True
-        assert steady(viewer, 'DELETE', '/api/push', {})[1]['choices'] == {'manager': False, 'agents': False}
-        assert json.loads(stored.read_text()) == []
-        ok('old topics: blocked and error read as an agent needs me, tasks as manager needs me; stored without topics')
+        steady(viewer, 'DELETE', '/api/push', {})
 
         # Two chains on the overview, after the sessions of the journey and before the Projects section removes `demo` from the page (the ids above are fixed): R1 then A then B, R2 then C. The
         # overview carries each task's `place` (the order is wsx-core's, drawn as is) and the Tasks tray counts them all.

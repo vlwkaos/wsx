@@ -73,7 +73,7 @@ pub const WSX_VERSION: &str = env!("CARGO_PKG_VERSION");
 // Revision 40 runs a routine with an `at` trigger once at its minute, also a missed one (revision 50
 // removed it), and stores a routine's `post` (docs/tasks.md "Routines").
 // Revision 41 runs the routine scheduler inside wsxd (the `routine` request) in place of the
-// separate asched process, and imports asched's store once (docs/tasks.md "Routines").
+// separate asched process (docs/tasks.md "Routines").
 // Revision 42 stores a routine's `findings_exit` codes and gives a run that exits with one the
 // status `findings` (docs/tasks.md "Routines").
 // Revision 43 runs a project's panels (the `panel` request) and keeps their last output

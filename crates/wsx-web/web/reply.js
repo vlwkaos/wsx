@@ -70,11 +70,11 @@ export function Quote({ quote, id = null, check = null, project = null }) {
 }
 
 // A sent message: its quote, then its words.
-export function Quoted({ text, words }) {
+export function Quoted({ text }) {
   const [quote, rest] = splitQuote(text);
   return html`
     ${quote != null && html`<${Quote} quote=${quote} />`}
-    ${rest && html`<p class="prose">${words ? words(rest) : rest}</p>`}`;
+    ${rest && html`<p class="prose">${rest}</p>`}`;
 }
 
 // The quote inside the composer box, over the field: a reply mark, the quoted line, its remove (×).

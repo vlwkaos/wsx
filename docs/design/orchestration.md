@@ -113,8 +113,7 @@ run as its own role with its own permissions, for basic operations and lookups.
 
 Built: `[[agents]]` with `may`; `Policy::of(trust, role, agent)`; trusted and untrusted Seatbelt profiles; a limit
 record per account; the stand-in (`organizer` role); the local floor (`floor.rs`); no switching (2026-11-24: a limit
-or a failed sign-in is waited out on the own agent, a sign-in wait pushes; `Next::Home` stays only for records an
-earlier wsx left away).
+or a failed sign-in is waited out on the own agent, a sign-in wait pushes).
 
 | Part | Rule |
 |---|---|

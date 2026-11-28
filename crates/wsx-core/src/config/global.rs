@@ -15,7 +15,6 @@ pub const ADAPTIVE_COLLAPSE_MIN_HOURS: u64 = 24;
 pub(crate) const ADAPTIVE_COLLAPSE_STEP_HOURS: u64 = 12;
 pub const ADAPTIVE_COLLAPSE_MAX_HOURS: u64 = 24 * 28;
 const CONFIG_V2_FILE: &str = "config-v2.toml";
-const LEGACY_CONFIG_FILE: &str = "config.toml";
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum GroupKey {
@@ -153,7 +152,7 @@ impl AutoCollapsePolicy {
         }
     }
 
-    pub(crate) fn flat_window_ms(self) -> Option<u64> {
+    pub fn flat_window_ms(self) -> Option<u64> {
         match self {
             Self::Flat { hours } => Some(hours.saturating_mul(MILLIS_PER_HOUR)),
             Self::Disabled | Self::Adaptive { .. } => None,
@@ -328,10 +327,11 @@ impl Default for GlobalConfig {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ProjectEntry {
     pub name: String,
     pub path: PathBuf,
+    #[serde(default)]
     pub groups: Vec<String>,
     #[serde(default)]
     pub aliases: HashMap<String, String>,
@@ -501,17 +501,13 @@ impl StringList {
 #[derive(Deserialize)]
 struct GlobalConfigWire {
     #[serde(default)]
-    groups: Option<StringList>,
-    #[serde(default)]
-    group: Option<String>,
-    #[serde(default)]
-    tabs: Option<StringList>,
+    groups: Vec<String>,
     #[serde(default)]
     profiles: Vec<ProfileEntry>,
     #[serde(default)]
     agents: Vec<AgentEntry>,
     #[serde(default)]
-    projects: Vec<ProjectEntryWire>,
+    projects: Vec<ProjectEntry>,
     #[serde(default = "default_exclude_worktree_paths")]
     exclude_worktree_paths: Vec<String>,
     #[serde(default = "default_terminal_escape_chord")]
@@ -523,9 +519,7 @@ struct GlobalConfigWire {
     #[serde(default = "default_wake_mode")]
     wake_mode: bool,
     #[serde(default)]
-    auto_collapse: Option<AutoCollapsePolicy>,
-    #[serde(default)]
-    auto_collapse_after_hours: Option<u64>,
+    auto_collapse: AutoCollapsePolicy,
     #[serde(default = "default_notification_timeout_seconds")]
     notification_timeout_seconds: u64,
     #[serde(default = "default_show_release_status")]
@@ -542,25 +536,6 @@ struct GlobalConfigWire {
     memory: MemoryWire,
 }
 
-#[derive(Deserialize)]
-struct ProjectEntryWire {
-    name: String,
-    path: PathBuf,
-    #[serde(default)]
-    groups: Option<StringList>,
-    #[serde(default)]
-    group: Option<String>,
-    #[serde(default)]
-    tab: Option<String>,
-    #[serde(default)]
-    aliases: HashMap<String, String>,
-    #[serde(default)]
-    worktree_order: Vec<PathBuf>,
-    #[serde(default)]
-    profile: Option<String>,
-}
-
-/// `~/` expands to the home folder; any other relative path is refused.
 fn profile_dir(name: &str, dir: &Path) -> std::result::Result<PathBuf, String> {
     let dir = match dir.strip_prefix("~") {
         Ok(rest) => dirs::home_dir()
@@ -609,12 +584,10 @@ fn validate_profiles(
     Ok(())
 }
 
-fn append_unique(target: &mut Vec<String>, values: impl IntoIterator<Item = String>) {
-    for value in values {
-        if !target.contains(&value) {
-            target.push(value);
-        }
-    }
+/// Group names once each, without a reserved one: `default` is no group.
+fn clean_groups(groups: &mut Vec<String>) {
+    let mut seen = HashSet::new();
+    groups.retain(|name| !is_reserved_group_name(name) && seen.insert(name.clone()));
 }
 
 impl<'de> Deserialize<'de> for GlobalConfig {
@@ -622,38 +595,12 @@ impl<'de> Deserialize<'de> for GlobalConfig {
     where
         D: Deserializer<'de>,
     {
-        let wire = GlobalConfigWire::deserialize(deserializer)?;
-        let mut groups = Vec::new();
-        if let Some(canonical) = wire.groups {
-            append_unique(&mut groups, canonical.into_vec());
-        }
-        if let Some(group) = wire.group {
-            append_unique(&mut groups, [group]);
-        }
-        if let Some(tabs) = wire.tabs {
-            append_unique(&mut groups, tabs.into_vec());
-        }
-
-        let mut projects = Vec::with_capacity(wire.projects.len());
-        for project in wire.projects {
-            let mut project_groups = Vec::new();
-            if let Some(canonical) = project.groups {
-                append_unique(&mut project_groups, canonical.into_vec());
-            }
-            if let Some(group) = project.group {
-                append_unique(&mut project_groups, [group]);
-            }
-            if let Some(tab) = project.tab {
-                append_unique(&mut project_groups, [tab]);
-            }
-            projects.push(ProjectEntry {
-                name: project.name,
-                path: normalize_project_path(&project.path),
-                groups: project_groups,
-                aliases: project.aliases,
-                worktree_order: project.worktree_order,
-                profile: project.profile,
-            });
+        let mut wire = GlobalConfigWire::deserialize(deserializer)?;
+        clean_groups(&mut wire.groups);
+        let mut projects = wire.projects;
+        for project in &mut projects {
+            project.path = normalize_project_path(&project.path);
+            clean_groups(&mut project.groups);
         }
         validate_profiles(&wire.profiles, &projects).map_err(D::Error::custom)?;
         validate_agents(&wire.agents).map_err(D::Error::custom)?;
@@ -663,20 +610,7 @@ impl<'de> Deserialize<'de> for GlobalConfig {
                 "notification_timeout_seconds must be at least 1",
             ));
         }
-        if wire.auto_collapse.is_some() && wire.auto_collapse_after_hours.is_some() {
-            return Err(D::Error::custom(
-                "configure only auto_collapse or legacy auto_collapse_after_hours",
-            ));
-        }
-        let auto_collapse = match (wire.auto_collapse, wire.auto_collapse_after_hours) {
-            (Some(policy), None) => policy,
-            (None, Some(0)) => AutoCollapsePolicy::Disabled,
-            (None, Some(hours)) => AutoCollapsePolicy::Flat { hours },
-            (None, None) => AutoCollapsePolicy::default(),
-            (Some(_), Some(_)) => unreachable!("conflict rejected above"),
-        }
-        .validate()
-        .map_err(D::Error::custom)?;
+        let auto_collapse = wire.auto_collapse.validate().map_err(D::Error::custom)?;
         let backend = wire
             .memory
             .backend
@@ -688,8 +622,8 @@ impl<'de> Deserialize<'de> for GlobalConfig {
         {
             return Err(D::Error::custom("memory.backend: the program is empty"));
         }
-        let mut config = Self {
-            groups,
+        Ok(Self {
+            groups: wire.groups,
             profiles: wire.profiles,
             agents: wire.agents,
             projects,
@@ -709,151 +643,36 @@ impl<'de> Deserialize<'de> for GlobalConfig {
                 backend,
                 engine: wire.memory.engine.unwrap_or_default(),
             },
-        };
-        config.migrate_reserved_names();
-        Ok(config)
-    }
-}
-
-fn stored_data_needs_migration(text: &str) -> bool {
-    fn contains_reserved(value: Option<&toml::Value>) -> bool {
-        match value {
-            Some(toml::Value::Array(values)) => values
-                .iter()
-                .any(|value| value.as_str().is_some_and(is_reserved_group_name)),
-            Some(toml::Value::String(value)) => is_reserved_group_name(value),
-            _ => false,
-        }
-    }
-
-    let Ok(toml::Value::Table(root)) = text.parse::<toml::Value>() else {
-        return false;
-    };
-    if root.contains_key("tabs")
-        || root.contains_key("group")
-        || root.contains_key("auto_collapse_after_hours")
-        || root.get("groups").is_some_and(|value| !value.is_array())
-        || contains_reserved(root.get("groups"))
-    {
-        return true;
-    }
-    root.get("projects")
-        .and_then(toml::Value::as_array)
-        .is_some_and(|projects| {
-            projects.iter().any(|project| {
-                project.as_table().is_some_and(|project| {
-                    project.contains_key("tab")
-                        || project.contains_key("group")
-                        || project.get("groups").is_some_and(|value| !value.is_array())
-                        || contains_reserved(project.get("groups"))
-                })
-            })
         })
+    }
 }
 
 impl GlobalConfig {
-    fn migrate_reserved_names(&mut self) {
-        let mut occupied: HashSet<String> = self
-            .groups
-            .iter()
-            .chain(self.projects.iter().flat_map(|project| &project.groups))
-            .filter(|name| !is_reserved_group_name(name))
-            .map(|name| name.to_ascii_lowercase())
-            .collect();
-        let mut replacements = HashMap::<String, String>::new();
-        for name in self
-            .groups
-            .iter()
-            .chain(self.projects.iter().flat_map(|project| &project.groups))
-        {
-            if !is_reserved_group_name(name) || replacements.contains_key(name) {
-                continue;
-            }
-            let mut suffix = 2;
-            let replacement = loop {
-                let candidate = format!("{name}-{suffix}");
-                if !occupied.contains(&candidate.to_ascii_lowercase()) {
-                    occupied.insert(candidate.to_ascii_lowercase());
-                    break candidate;
-                }
-                suffix += 1;
-            };
-            replacements.insert(name.clone(), replacement);
-        }
-        if !replacements.is_empty() {
-            for name in &mut self.groups {
-                if let Some(replacement) = replacements.get(name) {
-                    *name = replacement.clone();
-                }
-            }
-            for project in &mut self.projects {
-                for name in &mut project.groups {
-                    if let Some(replacement) = replacements.get(name) {
-                        *name = replacement.clone();
-                    }
-                }
-            }
-        }
-        let mut seen = HashSet::new();
-        self.groups.retain(|name| seen.insert(name.clone()));
-        for project in &mut self.projects {
-            let mut seen = HashSet::new();
-            project.groups.retain(|name| seen.insert(name.clone()));
-        }
-    }
-
     pub(crate) fn config_path() -> Option<PathBuf> {
         crate::folders::config_dir().map(|directory| directory.join(CONFIG_V2_FILE))
     }
 
-    fn legacy_config_path() -> Option<PathBuf> {
-        crate::folders::config_dir().map(|directory| directory.join(LEGACY_CONFIG_FILE))
-    }
-
-    /// Returns `(config, warning)`. The v2 path isolates wsx 0.20 from older
-    /// whole-file serializers; first load copies either legacy tabs or current
-    /// group data without modifying the old path.
+    /// Returns `(config, warning)`. A file that does not parse gives defaults and a warning,
+    /// never an error.
     pub fn load() -> Result<(Self, Option<String>)> {
-        let canonical = Self::config_path().context("no config dir")?;
-        let legacy = Self::legacy_config_path().context("no config dir")?;
-        Self::load_from_paths(&canonical, &legacy)
+        Self::load_from(&Self::config_path().context("no config dir")?)
     }
 
-    fn load_from_paths(canonical: &Path, legacy: &Path) -> Result<(Self, Option<String>)> {
-        // A file that does not parse gives defaults and a warning, never an error.
-        let parse = |text: &str| {
-            toml::from_str::<Self>(text)
-                .map_err(|error| format!("config parse error (using defaults): {error}"))
-        };
-        if canonical.exists() {
-            let text = std::fs::read_to_string(canonical)
-                .with_context(|| format!("reading {}", canonical.display()))?;
-            let config = match parse(&text) {
-                Ok(config) => config,
-                Err(warning) => return Ok((Self::default(), Some(warning))),
-            };
-            if stored_data_needs_migration(&text) {
-                config.save_to(canonical)?;
+    fn load_from(path: &Path) -> Result<(Self, Option<String>)> {
+        let text = match std::fs::read_to_string(path) {
+            Ok(text) => text,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {
+                return Ok((Self::default(), None))
             }
-            return Ok((config, None));
-        }
-        if !legacy.exists() {
-            return Ok((Self::default(), None));
-        }
-        let text = std::fs::read_to_string(legacy)
-            .with_context(|| format!("reading {}", legacy.display()))?;
-        let config = match parse(&text) {
-            Ok(config) => config,
-            Err(warning) => return Ok((Self::default(), Some(warning))),
+            Err(error) => return Err(error).with_context(|| format!("reading {}", path.display())),
         };
-        let encoded = toml::to_string_pretty(&config)?;
-        match atomic_create_private(canonical, encoded.as_bytes(), true) {
-            Ok(()) => Ok((config, None)),
-            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {
-                Self::load_from_paths(canonical, legacy)
-            }
-            Err(error) => Err(error).with_context(|| format!("writing {}", canonical.display())),
-        }
+        Ok(match toml::from_str(&text) {
+            Ok(config) => (config, None),
+            Err(error) => (
+                Self::default(),
+                Some(format!("config parse error (using defaults): {error}")),
+            ),
+        })
     }
 
     pub fn save(&self) -> Result<()> {
@@ -875,10 +694,6 @@ impl GlobalConfig {
         prepare_private_file_for_edit(&path, text.as_bytes())
             .with_context(|| format!("preparing {}", path.display()))?;
         Ok(path)
-    }
-
-    pub fn auto_collapse_window_ms(&self) -> Option<u64> {
-        self.auto_collapse.flat_window_ms()
     }
 
     pub(crate) fn is_worktree_excluded(&self, path: &Path) -> bool {
@@ -1135,55 +950,12 @@ mod tests {
     }
 
     #[test]
-    fn first_v2_load_migrates_legacy_tabs_without_rewriting_legacy_file() {
-        let dir = TestDir::new("v2-migration");
+    fn a_malformed_config_gives_defaults_with_a_warning_and_is_kept() {
+        let dir = TestDir::new("malformed");
         let canonical = dir.0.join(CONFIG_V2_FILE);
-        let legacy = dir.0.join(LEGACY_CONFIG_FILE);
-        let legacy_text = "tabs = [\"personal\"]\n[[projects]]\nname = \"p\"\npath = \"/p\"\ntab = \"personal\"\n";
-        std::fs::write(&legacy, legacy_text).unwrap();
-
-        let (config, warning) = GlobalConfig::load_from_paths(&canonical, &legacy).unwrap();
-
-        assert!(warning.is_none());
-        assert_eq!(config.groups, ["personal"]);
-        assert_eq!(config.projects[0].groups, ["personal"]);
-        assert_eq!(std::fs::read_to_string(&legacy).unwrap(), legacy_text);
-        let canonical_text = std::fs::read_to_string(&canonical).unwrap();
-        assert!(canonical_text.contains("groups = [\"personal\"]"));
-        assert!(!canonical_text.contains("tabs"));
-        assert!(!canonical_text.contains("tab ="));
-    }
-
-    #[test]
-    fn first_v2_load_copies_existing_group_format_without_rewriting_source() {
-        let dir = TestDir::new("v2-current-copy");
-        let canonical = dir.0.join(CONFIG_V2_FILE);
-        let legacy = dir.0.join(LEGACY_CONFIG_FILE);
-        let source = "groups = [\"personal\"]\n[[projects]]\nname = \"p\"\npath = \"/p\"\ngroups = [\"personal\"]\n";
-        std::fs::write(&legacy, source).unwrap();
-
-        let (config, warning) = GlobalConfig::load_from_paths(&canonical, &legacy).unwrap();
-
-        assert!(warning.is_none());
-        assert_eq!(config.groups, ["personal"]);
-        assert_eq!(std::fs::read_to_string(&legacy).unwrap(), source);
-        assert_eq!(
-            toml::from_str::<GlobalConfig>(&std::fs::read_to_string(canonical).unwrap())
-                .unwrap()
-                .groups,
-            ["personal"]
-        );
-    }
-
-    #[test]
-    fn existing_v2_config_wins_even_when_malformed() {
-        let dir = TestDir::new("v2-wins");
-        let canonical = dir.0.join(CONFIG_V2_FILE);
-        let legacy = dir.0.join(LEGACY_CONFIG_FILE);
         std::fs::write(&canonical, "groups = [\n").unwrap();
-        std::fs::write(&legacy, "tabs = [\"personal\"]\n").unwrap();
 
-        let (config, warning) = GlobalConfig::load_from_paths(&canonical, &legacy).unwrap();
+        let (config, warning) = GlobalConfig::load_from(&canonical).unwrap();
 
         assert!(config.groups.is_empty());
         assert!(warning.is_some_and(|warning| warning.contains("config parse error")));
@@ -1272,29 +1044,6 @@ mod tests {
     }
 
     #[test]
-    fn legacy_tabs_and_project_tab_migrate() {
-        let config: GlobalConfig = toml::from_str(
-            "tabs = [\"work\"]\n[[projects]]\nname = \"p\"\npath = \"/p\"\ntab = \"work\"\n",
-        )
-        .unwrap();
-        assert_eq!(config.groups, ["work"]);
-        assert_eq!(config.projects[0].groups, ["work"]);
-        assert!(stored_data_needs_migration(
-            "tabs = [\"work\"]\n[[projects]]\nname = \"p\"\npath = \"/p\"\ntab = \"work\"\n"
-        ));
-    }
-
-    #[test]
-    fn mixed_canonical_and_legacy_values_merge_canonical_first() {
-        let config: GlobalConfig = toml::from_str(
-            "groups = [\"new\", \"shared\"]\ntabs = [\"old\", \"shared\"]\n[[projects]]\nname = \"p\"\npath = \"/p\"\ngroups = [\"new\"]\ntab = \"old\"\n",
-        )
-        .unwrap();
-        assert_eq!(config.groups, ["new", "shared", "old"]);
-        assert_eq!(config.projects[0].groups, ["new", "old"]);
-    }
-
-    #[test]
     fn recent_is_a_normal_named_group_but_reserved_names_remain_rejected() {
         assert_eq!(
             GroupKey::named("recent").unwrap(),
@@ -1318,21 +1067,6 @@ mod tests {
             GroupKey::Named("recent".into())
         );
         assert!(serde_json::from_str::<GroupKey>(r#""default""#).is_err());
-    }
-
-    #[test]
-    fn legacy_recent_group_stays_named_while_default_is_migrated() {
-        let config: GlobalConfig = toml::from_str(
-            "tabs = [\"recent\", \"Default\"]\n[[projects]]\nname = \"p\"\npath = \"/p\"\ntab = \"recent\"\n",
-        )
-        .unwrap();
-
-        assert!(config.groups.iter().any(|group| group == "recent"));
-        assert!(!config
-            .groups
-            .iter()
-            .any(|group| group.eq_ignore_ascii_case("default")));
-        assert_eq!(config.projects[0].groups, ["recent"]);
     }
 
     #[test]

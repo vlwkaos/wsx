@@ -29,7 +29,6 @@ const FINAL_OUTPUT_BYTES: usize = 16 * 1024;
 const OWNERSHIP_WAIT: Duration = Duration::from_secs(10);
 /// A routine's group gets SIGTERM, and SIGKILL after this.
 const GROUP_GRACE: Duration = Duration::from_secs(2);
-const UPGRADE_NOTE: &str = "interrupted by the upgrade from asched to wsxd's scheduler";
 
 static SCHEDULER: OnceLock<Scheduler> = OnceLock::new();
 
@@ -52,7 +51,6 @@ struct Scheduler {
 /// lock, which a live handoff's source keeps until it exits.
 pub(crate) fn start(socket: &Path) {
     let root = store::root_for(socket);
-    let asched = asched_root(socket);
     let scheduler = SCHEDULER.get_or_init(|| Scheduler {
         root,
         owned: Mutex::new(None),
@@ -63,7 +61,7 @@ pub(crate) fn start(socket: &Path) {
         children: Mutex::new(Vec::new()),
         thread: Mutex::new(None),
     });
-    let handle = thread::spawn(move || scheduler.run(asched));
+    let handle = thread::spawn(move || scheduler.run());
     *lock(&scheduler.thread) = Some(handle);
 }
 
@@ -97,24 +95,12 @@ pub(crate) fn handle(project: &Path, action: Action) -> Response {
     result.unwrap_or_else(Response::Error)
 }
 
-/// asched's store to import: `ASCHED_ROOT`, else its default folder for the owner's own
-/// daemon only, so a test daemon never takes the owner's routines.
-fn asched_root(socket: &Path) -> Option<PathBuf> {
-    if let Some(root) = std::env::var_os("ASCHED_ROOT").filter(|root| !root.is_empty()) {
-        return Some(PathBuf::from(root));
-    }
-    (socket == wsx_core::runtime::state_dir().join("wsx.sock"))
-        .then(dirs::config_dir)
-        .flatten()
-        .map(|dir| dir.join("asched"))
-}
-
 impl Scheduler {
-    fn run(&self, asched: Option<PathBuf>) {
+    fn run(&self) {
         let mut last_minute = None;
         while !self.stopping.load(Ordering::Acquire) {
             if lock(&self.owned).is_none() && lock(&self.failed).is_none() {
-                match self.take_ownership(asched.as_deref()) {
+                match self.take_ownership() {
                     Ok(true) => self.owned_changed.notify_all(),
                     Ok(false) => {}
                     // ^ No retry each second: requests name the error until a restart.
@@ -142,19 +128,15 @@ impl Scheduler {
         }
     }
 
-    fn take_ownership(&self, asched: Option<&Path>) -> io::Result<bool> {
+    fn take_ownership(&self) -> io::Result<bool> {
         private_dir(self.root.parent().unwrap_or(Path::new("/")))?;
         let lock_path = self.root.with_file_name("routines.lock");
         let Some(file) = try_lock_file(&lock_path)? else {
             return Ok(false);
         };
         if !self.root.exists() {
-            match asched.filter(|root| root.join("projects").is_dir()) {
-                Some(asched) => import_asched(asched, &self.root, &self.stopping)?,
-                None => private_dir(&self.root)?,
-            }
+            private_dir(&self.root)?;
         }
-        self.drop_one_shots();
         let running = |data: &ProjectRoutines| has_running(data).then(|| data.project_path.clone());
         *lock(&self.active) = self.projects().iter().filter_map(running).collect();
         *lock(&self.owned) = Some(file);
@@ -398,37 +380,6 @@ impl Scheduler {
                     break;
                 }
             }
-        }
-    }
-
-    /// Remove the one-shot routines (an `at` trigger, which routines no longer have) of every
-    /// project, with their runs and output, and say so once per project: the file is clean after.
-    fn drop_one_shots(&self) {
-        let Ok(entries) = fs::read_dir(self.root.join("projects")) else {
-            return;
-        };
-        for path in entries.flatten().map(|entry| entry.path()) {
-            let Ok(Some((mut data, dropped))) = store::read_dropping(&path) else {
-                continue;
-            };
-            if dropped.is_empty() {
-                continue;
-            }
-            for name in &dropped {
-                cancel(&mut data, name);
-                data.claims.remove(name);
-                for run in data.runs.remove(name).unwrap_or_default() {
-                    remove_run_dir(&self.root, &data.project_path, &run);
-                }
-            }
-            data.revision += 1;
-            save_or_report(&self.root, &data);
-            eprintln!(
-                "wsxd routines: dropped {} one-shot routine(s) of {}: {}",
-                dropped.len(),
-                data.project_path.display(),
-                dropped.join(", ")
-            );
         }
     }
 
@@ -908,206 +859,4 @@ fn file_tail(path: &Path) -> String {
     let mut bytes = Vec::new();
     let _ = file.read_to_end(&mut bytes);
     String::from_utf8_lossy(&bytes).trim_end().to_string()
-}
-
-// ---- The one-time import of asched's store. ----
-
-#[derive(Deserialize)]
-struct AschedProject {
-    project_path: PathBuf,
-    revision: u64,
-    #[serde(default, deserialize_with = "recurring")]
-    routines: Vec<Routine>,
-}
-
-/// asched's routines without its one-shots (an `at` trigger), which routines no longer have.
-fn recurring<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<Vec<Routine>, D::Error> {
-    use serde::de::Error;
-    Vec::<toml::Value>::deserialize(deserializer)?
-        .into_iter()
-        .filter(|routine| {
-            routine
-                .get("trigger")
-                .is_none_or(|trigger| trigger.get("at").is_none())
-        })
-        .map(|routine| routine.try_into().map_err(D::Error::custom))
-        .collect()
-}
-
-#[derive(Deserialize, Default)]
-struct AschedRuntime {
-    #[serde(default)]
-    claims: std::collections::BTreeMap<String, i64>,
-    #[serde(default)]
-    runs: std::collections::BTreeMap<String, Vec<RunRecord>>,
-    #[serde(default)]
-    event_receipts: Vec<store::EventReceipt>,
-}
-
-/// Copy asched's routines, claims, runs and their output into `root`, after asking a still
-/// running asched daemon to stop. A run asched had running is recorded as interrupted by the
-/// upgrade. An entry that cannot be read is left out with a warning; asched's files stay as
-/// they are. `root` appears whole or not at all.
-fn import_asched(asched: &Path, root: &Path, stopping: &AtomicBool) -> io::Result<()> {
-    let warn = |what: &dyn std::fmt::Display| eprintln!("wsxd routines: import skips {what}");
-    let read_toml = |path: &Path| -> Result<Option<String>, String> {
-        let bytes =
-            store::read_bounded(path).map_err(|error| format!("{}: {error}", path.display()))?;
-        bytes
-            .map(|bytes| {
-                String::from_utf8(bytes).map_err(|error| format!("{}: {error}", path.display()))
-            })
-            .transpose()
-    };
-    let runtime_of = |key: &str| -> Result<AschedRuntime, String> {
-        let path = asched.join("runtime").join(format!("{key}.toml"));
-        match read_toml(&path)? {
-            Some(text) => {
-                toml::from_str(&text).map_err(|error| format!("{}: {error}", path.display()))
-            }
-            None => Ok(AschedRuntime::default()),
-        }
-    };
-    let mut keys = Vec::new();
-    for entry in fs::read_dir(asched.join("projects"))?.flatten() {
-        let path = entry.path();
-        if let (Some(key), Some("toml")) = (
-            path.file_stem().and_then(|stem| stem.to_str()),
-            path.extension().and_then(|ext| ext.to_str()),
-        ) {
-            keys.push(key.to_string());
-        }
-    }
-    // ^ asched's stop cancels its running runs: note them first, to say why they ended.
-    let mut in_flight = HashSet::new();
-    for key in &keys {
-        for run in runtime_of(key)
-            .unwrap_or_default()
-            .runs
-            .into_values()
-            .flatten()
-        {
-            if run.status == RunStatus::Running {
-                in_flight.insert(run.id);
-            }
-        }
-    }
-    retire_asched(asched, stopping)?;
-    let staging = root.with_file_name(format!("routines.import-{}", std::process::id()));
-    let _ = fs::remove_dir_all(&staging);
-    let imported = (|| {
-        private_dir(&staging.join("projects"))?;
-        for key in &keys {
-            let path = asched.join("projects").join(format!("{key}.toml"));
-            let project: AschedProject = match read_toml(&path).and_then(|text| {
-                toml::from_str(&text.unwrap_or_default())
-                    .map_err(|error| format!("{}: {error}", path.display()))
-            }) {
-                Ok(project) => project,
-                Err(error) => {
-                    warn(&error);
-                    continue;
-                }
-            };
-            let runtime = runtime_of(key).unwrap_or_else(|error| {
-                warn(&format!("the run history in {error}"));
-                AschedRuntime::default()
-            });
-            let mut runs = runtime.runs;
-            runs.values_mut()
-                .for_each(|runs| runs.retain(|run| is_run_id(&run.id)));
-            for run in runs.values_mut().flatten() {
-                if run.status == RunStatus::Running || in_flight.contains(&run.id) {
-                    run.status = RunStatus::Interrupted;
-                    run.finished_epoch = Some(now_epoch());
-                    run.final_output = match run.final_output.trim() {
-                        "" => UPGRADE_NOTE.to_string(),
-                        output => format!("{output}\n{UPGRADE_NOTE}"),
-                    };
-                }
-                run.pid = None;
-                run.process_start = None;
-                let dir = store::run_dir(root, &project.project_path, &run.id);
-                let staged = store::run_dir(&staging, &project.project_path, &run.id);
-                private_dir(&staged)?;
-                for (old, name) in [
-                    (&mut run.stdout_path, "stdout.log"),
-                    (&mut run.stderr_path, "stderr.log"),
-                ] {
-                    // ^ Only a regular file: a stored path never makes wsxd read a link or a device.
-                    let regular = fs::symlink_metadata(&*old).is_ok_and(|meta| meta.is_file());
-                    if regular {
-                        if let Err(error) = fs::copy(&*old, staged.join(name)) {
-                            warn(&format!("{}: {error}", old.display()));
-                        }
-                    }
-                    *old = dir.join(name);
-                }
-            }
-            let data = ProjectRoutines {
-                project_path: project.project_path,
-                revision: project.revision,
-                routines: project.routines,
-                claims: runtime.claims,
-                runs,
-                event_receipts: runtime.event_receipts,
-            };
-            store::save(&staging, &data).map_err(io::Error::other)?;
-        }
-        fs::rename(&staging, root)
-    })();
-    if imported.is_err() {
-        let _ = fs::remove_dir_all(&staging);
-    }
-    imported
-}
-
-/// Ask asched's daemon (`wsxd __wsx_routine_daemon` before revision 41) to stop, and wait
-/// until its lock is free. One that does not stop in 30 s gets a warning: its routines are
-/// imported anyway and may run twice until it ends.
-fn retire_asched(asched: &Path, stopping: &AtomicBool) -> io::Result<()> {
-    let lock_path = asched.join("daemon-v1.lock");
-    if !lock_path.exists() || try_lock_file(&lock_path)?.is_some() {
-        return Ok(());
-    }
-    let mut protocol = 5;
-    for _ in 0..2 {
-        let answer = (|| {
-            let mut stream = UnixStream::connect(asched.join("daemon-v1.sock"))?;
-            stream.set_read_timeout(Some(Duration::from_secs(5)))?;
-            let request = format!(
-                "{{\"protocol\":{protocol},\"project\":\"\",\"action\":{{\"action\":\"shutdown\"}}}}\n"
-            );
-            stream.write_all(request.as_bytes())?;
-            let mut answer = String::new();
-            BufReader::new(stream).read_line(&mut answer)?;
-            Ok::<_, io::Error>(answer)
-        })()
-        .unwrap_or_default();
-        // ^ An older asched answers its own protocol: "client 5, daemon 4".
-        match answer.split("daemon ").nth(1).and_then(|rest| {
-            rest.split(|c: char| !c.is_ascii_digit())
-                .next()?
-                .parse()
-                .ok()
-        }) {
-            Some(theirs) if answer.contains("protocol_mismatch") => protocol = theirs,
-            _ => break,
-        }
-    }
-    let deadline = Instant::now() + Duration::from_secs(30);
-    while Instant::now() < deadline {
-        if stopping.load(Ordering::Acquire) {
-            return Err(io::Error::new(io::ErrorKind::Interrupted, "wsxd stops"));
-        }
-        if try_lock_file(&lock_path)?.is_some() {
-            return Ok(());
-        }
-        thread::sleep(Duration::from_millis(200));
-    }
-    eprintln!(
-        "wsxd routines: asched's daemon at {} did not stop; stop it, or its routines run twice",
-        asched.display()
-    );
-    Ok(())
 }

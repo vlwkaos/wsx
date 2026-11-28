@@ -47,7 +47,7 @@ Groups are ordered project filters. The default **ungrouped** anti-group matches
 
 Trusted agent work, terminal activity, session entry, and expansion changes update each project's inactivity window. The default adaptive policy starts at 24 hours, adds 12 hours on the first trusted activity of each new UTC day, and stops growing at 28 days. If inactivity exceeds the earned window, the next active period starts again at the configured base. When the timer auto-collapses an open project, wsx marks the project `stale` as the cause of its last collapse. The marker survives restart but clears as soon as you interact with the project. wsx never infers agent identity or state from process trees. For an adapter-identified Claude session only, bounded live terminal evidence may reconcile incomplete lifecycle events.
 
-Set `auto_collapse` to `{ mode = "disabled" }` to turn automatic collapse off, or `{ mode = "flat", hours = 72 }` for a fixed window. Legacy numeric `auto_collapse_after_hours` values remain compatible and migrate to flat mode; zero migrates to disabled.
+Set `auto_collapse` to `{ mode = "disabled" }` to turn automatic collapse off, or `{ mode = "flat", hours = 72 }` for a fixed window.
 
 Project interaction clears the persisted `stale` marker and restarts its inactivity window. Other wsx windows cannot reverse that change by refreshing or quitting. Repaired clients import existing UI state once into `workspace-v3.toml`; older clients keep their separate cache. Open windows do not automatically synchronize their presentation. Folded projects and worktrees retain dominant descendant status and an active-session count; `stale` is separate stored provenance, not a pause command. Active projects hide that marker and do not auto-collapse; manual folds remain unchanged. Session rows reserve reported provider labels before truncating long names. See [UI state ownership](ui-state-ownership.md).
 
@@ -76,4 +76,4 @@ worktree:
 
 `branchPrefix` preloads the editable TUI branch prompt; CLI branch arguments remain exact. An explicit `defaultSession` controls both TUI and CLI worktree creation. Omit `command` to open a shell. When the block is absent, existing behavior remains: TUI creates only the worktree and CLI also creates a shell session. The command is entered into the new shell automatically, so review project configuration before creating a worktree from an untrusted repository.
 
-wsx validates files, rejects wrong types and values, oversized worktree defaults, and unsafe subtree paths, and migrates legacy `.gtrconfig` only when no canonical YAML exists. Unknown keys are ignored with a warning that names them, so an older wsx still reads a file that a newer one extended.
+wsx validates files, rejects wrong types and values, oversized worktree defaults, and unsafe subtree paths. Unknown keys are ignored with a warning that names them, so an older wsx still reads a file that a newer one extended.

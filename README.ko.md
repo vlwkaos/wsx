@@ -104,7 +104,7 @@ attention_priority = "blocked_first"
 
 macOS에서 `wake_mode`를 켜면 현재 runtime generation에서 권한을 받은 Working report가 제한된 idle sleep 방지 assertion을 유지합니다. Claude는 prompt마다 비동기 heartbeat를 시작하므로 긴 streaming response도 기본 30분 lease를 넘어 보호됩니다. Heartbeat는 정확한 prompt와 runtime generation에 묶이고 5초마다 갱신합니다. 완료, blocked 상태, error, detach, runtime 교체, 다음 prompt, pane 종료 또는 wsxd 중지가 발생하면 몇 초 안에 heartbeat가 끝납니다.
 
-자동 collapse를 끄려면 `auto_collapse`를 `{ mode = "disabled" }`로 설정하고, 고정 window를 사용하려면 `{ mode = "flat", hours = 72 }`로 설정합니다. 기존 numeric `auto_collapse_after_hours`는 flat mode로 호환되며, 0은 disabled로 migration됩니다.
+자동 collapse를 끄려면 `auto_collapse`를 `{ mode = "disabled" }`로 설정하고, 고정 window를 사용하려면 `{ mode = "flat", hours = 72 }`로 설정합니다.
 
 Project를 직접 조작하면 저장된 `stale` 표시를 지우고 비활동 시간을 다시 계산합니다. 다른 wsx 창의 refresh나 종료는 이 변경을 되돌리지 않습니다. 수정된 client는 기존 UI 상태를 `workspace-v3.toml`로 한 번 가져오며 이전 client는 별도 cache를 계속 사용합니다. 이미 열린 창의 화면 상태는 자동으로 동기화하지 않습니다. 접힌 project와 worktree에도 하위 session의 우선 상태와 active session 수를 표시합니다. `stale`은 비활동으로 접힌 이력이며 background 작업을 멈추지 않습니다. 작업 중인 project는 이 표시를 숨기고 자동으로 접히지 않지만 직접 접은 상태는 유지합니다. Session 이름이 길면 이름을 줄여 보고된 agent 이름의 표시 공간을 확보합니다. 자세한 내용은 [UI 상태 소유권](docs/ui-state-ownership.md)을 참고합니다.
 
@@ -129,7 +129,7 @@ worktree:
 
 `branchPrefix`는 편집 가능한 TUI branch 입력란을 미리 채우며 CLI branch 인자는 그대로 사용합니다. 명시적인 `defaultSession`은 TUI와 CLI worktree 생성에 모두 적용됩니다. `command`를 생략하면 shell session을 엽니다. 이 block이 없으면 기존 동작을 유지합니다. TUI는 worktree만 만들고 CLI는 shell session도 만듭니다. Command는 새 shell에 자동으로 입력되므로 신뢰하지 않는 repository에서 worktree를 만들기 전에 project config를 확인합니다.
 
-wsx는 file을 검증하고 unknown field, 크기 제한을 벗어난 worktree default, unsafe subtree path를 거부합니다. Canonical YAML이 없을 때만 legacy `.gtrconfig`를 migration합니다.
+wsx는 file을 검증하고 unknown field, 크기 제한을 벗어난 worktree default, unsafe subtree path를 거부합니다.
 
 ## CLI
 

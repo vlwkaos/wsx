@@ -1,19 +1,17 @@
-// Canonical per-project configuration and legacy .gtrconfig migration.
+// Canonical per-project configuration.
 // ref: docs/configuration.md "Project configuration"
 
 use crate::fs_util::{write_atomic, AtomicWrite, Publish};
 use crate::model::workspace::{DefaultSessionConfig, ProjectConfig, Scenario, TaskConfig};
-use serde::{Deserialize, Serialize};
+use serde::Deserialize;
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::process::Command;
 
 pub(crate) const MAX_MIN_FREE_GB: u64 = 100_000;
 const MAX_CAPTURE_BUDGET_MB: u64 = 1_048_576;
 
 const PROJECT_CONFIG_FILE: &str = "wsx.config.yml";
-const LEGACY_CONFIG_FILE: &str = ".gtrconfig";
 const MAX_CONFIG_BYTES: u64 = 64 * 1024;
 const MAX_BRANCH_PREFIX_BYTES: usize = 256;
 const MAX_DEFAULT_COMMAND_BYTES: usize = 16 * 1024;
@@ -34,35 +32,25 @@ const MAX_KEEP_WARM_SECS: u64 = 3_599;
 use super::global::{is_agent_name, TASK_ADAPTERS};
 const PROJECT_CONFIG_TEMPLATE: &str = "hooks:\n  postCreate:\ncopy:\n  include: []\n  exclude: []\ngit:\n  subtrees: []\nworktree:\n  branchPrefix:\n  # defaultSession:\n  #   enabled: true\n  #   command:\n";
 
-#[derive(Debug, Default, Deserialize, Serialize)]
+#[derive(Debug, Default, Deserialize)]
 #[serde(default)]
 struct ProjectConfigFile {
     hooks: HookConfig,
     copy: CopyConfig,
     git: GitConfig,
-    #[serde(skip_serializing_if = "WorktreeConfig::is_empty")]
     worktree: WorktreeConfig,
-    #[serde(skip_serializing_if = "Option::is_none")]
     tasks: Option<TasksFile>,
-    #[serde(skip_serializing_if = "Vec::is_empty")]
     panels: Vec<crate::panel::PanelFile>,
-    #[serde(skip_serializing_if = "MemoryFile::is_empty")]
     memory: MemoryFile,
 }
 
 /// `memory:` of `wsx.config.yml`. ref: docs/memory.md "Start set"
-#[derive(Debug, Default, Deserialize, Serialize)]
+#[derive(Debug, Default, Deserialize)]
 #[serde(default)]
 struct MemoryFile {
     /// A glob of the files a task works on, and the brief file (relative to the project) that
     /// its first prompt holds.
     areas: BTreeMap<String, String>,
-}
-
-impl MemoryFile {
-    fn is_empty(&self) -> bool {
-        self.areas.is_empty()
-    }
 }
 
 /// Most areas a project declares.
@@ -107,89 +95,64 @@ fn memory_areas(file: MemoryFile) -> Result<Vec<(String, String)>, String> {
 }
 
 /// `tasks.boundary` (docs/tasks.md "Permissions").
-#[derive(Debug, Default, Deserialize, Serialize)]
+#[derive(Debug, Default, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 struct TaskBoundaryFile {
-    #[serde(skip_serializing_if = "Vec::is_empty")]
     writable: Vec<String>,
 }
 
 const MAX_WRITABLE: usize = 32;
 
-#[derive(Debug, Default, Deserialize, Serialize)]
+#[derive(Debug, Default, Deserialize)]
 #[serde(default)]
 struct TasksFile {
-    #[serde(skip_serializing_if = "Option::is_none")]
     agent: Option<TaskAgentFile>,
-    #[serde(skip_serializing_if = "Vec::is_empty")]
     checks: Vec<String>,
-    #[serde(
-        rename = "checkTimeoutSeconds",
-        skip_serializing_if = "Option::is_none"
-    )]
+    #[serde(rename = "checkTimeoutSeconds")]
     check_timeout_seconds: Option<u64>,
-    #[serde(rename = "minFreeGb", skip_serializing_if = "Option::is_none")]
+    #[serde(rename = "minFreeGb")]
     min_free_gb: Option<u64>,
-    #[serde(rename = "warmCopies", skip_serializing_if = "Option::is_none")]
+    #[serde(rename = "warmCopies")]
     warm_copies: Option<usize>,
-    #[serde(rename = "dropIdleHours", skip_serializing_if = "Option::is_none")]
+    #[serde(rename = "dropIdleHours")]
     drop_idle_hours: Option<u64>,
     /// Read from the owner config only (`owner_writable`).
-    #[serde(skip_serializing_if = "Option::is_none")]
     boundary: Option<TaskBoundaryFile>,
-    #[serde(rename = "captureBudgetMb", skip_serializing_if = "Option::is_none")]
+    #[serde(rename = "captureBudgetMb")]
     capture_budget_mb: Option<u64>,
-    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     scenarios: BTreeMap<String, String>,
     /// Kept beside `scenarios`, not in it, so an older wsx reads this config (it ignores an
     /// unknown key but refuses a map where it reads a command).
-    #[serde(rename = "scenarioPaths", skip_serializing_if = "BTreeMap::is_empty")]
+    #[serde(rename = "scenarioPaths")]
     scenario_paths: BTreeMap<String, Vec<String>>,
-    #[serde(rename = "scenarioFree", skip_serializing_if = "Vec::is_empty")]
+    #[serde(rename = "scenarioFree")]
     scenario_free: Vec<String>,
-    #[serde(skip_serializing_if = "Vec::is_empty")]
     contracts: Vec<String>,
-    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     roles: BTreeMap<String, TaskRoleFile>,
-    #[serde(skip_serializing_if = "Option::is_none")]
     router: Option<TaskRouterFile>,
-    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     env: BTreeMap<String, String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
     land: Option<TaskLandFile>,
-    #[serde(skip_serializing_if = "Option::is_none")]
     deploy: Option<TaskCommandFile>,
-    #[serde(skip_serializing_if = "Option::is_none")]
     release: Option<TaskCommandFile>,
-    #[serde(skip_serializing_if = "Option::is_none")]
     chats: Option<TaskChatsFile>,
-    #[serde(skip_serializing_if = "Option::is_none")]
     lead: Option<TaskLeadFile>,
     /// Gone: its keys moved to `chats` and `lead`; a project that still has it is refused.
-    #[serde(skip_serializing_if = "Option::is_none")]
     manager: Option<yaml_serde::Value>,
-    #[serde(skip_serializing_if = "Option::is_none")]
     prune: Option<TaskPruneFile>,
     /// `owner` or `none`.
-    #[serde(skip_serializing_if = "Option::is_none")]
     skills: Option<String>,
     /// Names of the owner's skills a worker gets; empty = all.
-    #[serde(rename = "skillsOnly", skip_serializing_if = "Vec::is_empty")]
+    #[serde(rename = "skillsOnly")]
     skills_only: Vec<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
     workflow: Option<TaskWorkflowFile>,
 }
 
-#[derive(Debug, Default, Deserialize, Serialize)]
+#[derive(Debug, Default, Deserialize)]
 #[serde(default)]
 struct TaskWorkflowFile {
-    #[serde(skip_serializing_if = "Option::is_none")]
     build: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
     review: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
     idle: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
     steps: Option<Vec<crate::model::workspace::WorkflowStep>>,
 }
 
@@ -197,195 +160,146 @@ struct TaskWorkflowFile {
 const MAX_WORKFLOW_STEPS: usize = 12;
 
 /// `tasks.chats`: the agent every chat runs on (the lead's model and limit are `tasks.lead`'s).
-#[derive(Debug, Default, Deserialize, Serialize)]
+#[derive(Debug, Default, Deserialize)]
 #[serde(default)]
 struct TaskChatsFile {
-    #[serde(skip_serializing_if = "Option::is_none")]
     adapter: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
     model: Option<String>,
-    #[serde(rename = "eventModel", skip_serializing_if = "Option::is_none")]
+    #[serde(rename = "eventModel")]
     event_model: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
     effort: Option<String>,
-    #[serde(rename = "rotateTokens", skip_serializing_if = "Option::is_none")]
+    #[serde(rename = "rotateTokens")]
     rotate_tokens: Option<u64>,
-    #[serde(rename = "recapMinutes", skip_serializing_if = "Option::is_none")]
+    #[serde(rename = "recapMinutes")]
     recap_minutes: Option<f64>,
     /// Agents of the global `[[agents]]` that answer lookups in a side lane while a chat's own
     /// agent is held, in order. ref: docs/tasks.md "Agents"
-    #[serde(rename = "standIns", skip_serializing_if = "Option::is_none")]
+    #[serde(rename = "standIns")]
     stand_ins: Option<Vec<String>>,
 }
 
 /// `tasks.lead`: the project's main chat with no goal. ref: docs/tasks.md "Lead and forks"
-#[derive(Debug, Default, Deserialize, Serialize)]
+#[derive(Debug, Default, Deserialize)]
 #[serde(default)]
 struct TaskLeadFile {
-    #[serde(skip_serializing_if = "Option::is_none")]
     name: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
     model: Option<String>,
-    #[serde(rename = "rotateTokens", skip_serializing_if = "Option::is_none")]
+    #[serde(rename = "rotateTokens")]
     rotate_tokens: Option<u64>,
 }
 
 /// `[tasks.prune]`: days a session or a worktree stands idle before the chat host acts;
 /// 0 is off. ref: docs/tasks.md "Stale worktrees"
-#[derive(Debug, Default, Deserialize, Serialize)]
+#[derive(Debug, Default, Deserialize)]
 #[serde(default)]
 struct TaskPruneFile {
-    #[serde(rename = "idleDays", skip_serializing_if = "Option::is_none")]
+    #[serde(rename = "idleDays")]
     idle_days: Option<f64>,
-    #[serde(rename = "removeDays", skip_serializing_if = "Option::is_none")]
+    #[serde(rename = "removeDays")]
     remove_days: Option<f64>,
 }
 
 const MAX_PRUNE_DAYS: f64 = 3650.0;
 
-#[derive(Debug, Default, Deserialize, Serialize)]
+#[derive(Debug, Default, Deserialize)]
 #[serde(default)]
 struct TaskCommandFile {
     command: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
     approve: Option<bool>,
     /// Deploy only: the deployed site is public, so open "To check" items stop it.
-    #[serde(skip_serializing_if = "Option::is_none")]
     public: Option<bool>,
     /// Deploy only: run after each land of the default branch.
-    #[serde(skip_serializing_if = "Option::is_none")]
     auto: Option<bool>,
     /// Deploy only: minutes the default branch stays unchanged before the deploy after a land
     /// runs; 0 deploys at each land. A fraction is allowed.
-    #[serde(rename = "quietMinutes", skip_serializing_if = "Option::is_none")]
+    #[serde(rename = "quietMinutes")]
     quiet_minutes: Option<f64>,
 }
 
-#[derive(Debug, Default, Deserialize, Serialize)]
+#[derive(Debug, Default, Deserialize)]
 #[serde(default)]
 struct TaskLandFile {
-    #[serde(skip_serializing_if = "Option::is_none")]
     approve: Option<bool>,
-    #[serde(skip_serializing_if = "Option::is_none")]
     auto: Option<bool>,
-    #[serde(skip_serializing_if = "Option::is_none")]
     mode: Option<String>,
 }
 
-#[derive(Debug, Default, Deserialize, Serialize)]
+#[derive(Debug, Default, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 struct TaskRouterFile {
-    #[serde(skip_serializing_if = "Option::is_none")]
     model: Option<String>,
 }
 
-#[derive(Debug, Default, Deserialize, Serialize)]
+#[derive(Debug, Default, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 struct TaskRoleFile {
     paths: Vec<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
     agent: Option<String>,
-    #[serde(skip_serializing_if = "String::is_empty")]
     purpose: String,
 }
 
-#[derive(Debug, Default, Deserialize, Serialize)]
+#[derive(Debug, Default, Deserialize)]
 #[serde(default)]
 struct TaskAgentFile {
-    #[serde(skip_serializing_if = "Option::is_none")]
     adapter: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
     model: Option<String>,
-    #[serde(rename = "smallModel", skip_serializing_if = "Option::is_none")]
+    #[serde(rename = "smallModel")]
     small_model: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
     effort: Option<String>,
-    #[serde(rename = "rotateTokens", skip_serializing_if = "Option::is_none")]
+    #[serde(rename = "rotateTokens")]
     rotate_tokens: Option<u64>,
-    #[serde(rename = "rotateIdleSeconds", skip_serializing_if = "Option::is_none")]
+    #[serde(rename = "rotateIdleSeconds")]
     rotate_idle_seconds: Option<u64>,
-    #[serde(rename = "keepWarmSeconds", skip_serializing_if = "Option::is_none")]
+    #[serde(rename = "keepWarmSeconds")]
     keep_warm_seconds: Option<u64>,
     /// Gone: a task keeps its own agent (`validate_task_agent` refuses them with the reason).
-    #[serde(skip_serializing_if = "Option::is_none")]
     fallback: Option<yaml_serde::Value>,
-    #[serde(rename = "maxWaitMinutes", skip_serializing_if = "Option::is_none")]
+    #[serde(rename = "maxWaitMinutes")]
     max_wait_minutes: Option<yaml_serde::Value>,
 }
 
-#[derive(Debug, Default, Deserialize, Serialize)]
+#[derive(Debug, Default, Deserialize)]
 #[serde(default)]
 struct HookConfig {
-    #[serde(rename = "postCreate", skip_serializing_if = "Option::is_none")]
+    #[serde(rename = "postCreate")]
     post_create: Option<String>,
 }
 
-#[derive(Debug, Default, Deserialize, Serialize)]
+#[derive(Debug, Default, Deserialize)]
 #[serde(default)]
 struct CopyConfig {
-    #[serde(skip_serializing_if = "Vec::is_empty")]
     include: Vec<String>,
-    #[serde(skip_serializing_if = "Vec::is_empty")]
     exclude: Vec<String>,
 }
 
-#[derive(Debug, Default, Deserialize, Serialize)]
+#[derive(Debug, Default, Deserialize)]
 #[serde(default)]
 struct GitConfig {
-    #[serde(skip_serializing_if = "Vec::is_empty")]
     subtrees: Vec<PathBuf>,
 }
 
-#[derive(Debug, Default, Deserialize, Serialize)]
+#[derive(Debug, Default, Deserialize)]
 #[serde(default)]
 struct WorktreeConfig {
-    #[serde(rename = "branchPrefix", skip_serializing_if = "Option::is_none")]
+    #[serde(rename = "branchPrefix")]
     branch_prefix: Option<String>,
-    #[serde(rename = "defaultSession", skip_serializing_if = "Option::is_none")]
+    #[serde(rename = "defaultSession")]
     default_session: Option<DefaultSessionFile>,
 }
 
-impl WorktreeConfig {
-    fn is_empty(&self) -> bool {
-        self.branch_prefix.is_none() && self.default_session.is_none()
-    }
-}
-
-#[derive(Debug, Default, Deserialize, Serialize)]
+#[derive(Debug, Default, Deserialize)]
 #[serde(default)]
 struct DefaultSessionFile {
     enabled: bool,
-    #[serde(skip_serializing_if = "Option::is_none")]
     command: Option<String>,
 }
 
 pub fn load_project_config(repo_path: &Path) -> ProjectConfig {
     let canonical = repo_path.join(PROJECT_CONFIG_FILE);
-    if canonical.exists() {
-        return load_yaml(&canonical);
+    match canonical.exists() {
+        true => load_yaml(&canonical),
+        false => ProjectConfig::default(),
     }
-
-    let legacy = repo_path.join(LEGACY_CONFIG_FILE);
-    if !legacy.exists() {
-        return ProjectConfig::default();
-    }
-    if let Err(error) = read_bounded(&legacy) {
-        return ProjectConfig {
-            notice: Some(format!("Could not read {}: {error}", legacy.display())),
-            ..ProjectConfig::default()
-        };
-    }
-
-    let mut config = load_legacy(&legacy);
-    config.notice = Some(match write_yaml(&canonical, &config) {
-        Ok(()) => format!(
-            "Created {PROJECT_CONFIG_FILE} from {LEGACY_CONFIG_FILE}; remove the legacy file when ready"
-        ),
-        Err(error) => format!(
-            "Using {LEGACY_CONFIG_FILE}; could not create {PROJECT_CONFIG_FILE}: {error}"
-        ),
-    });
-    config
 }
 
 /// Creates a useful canonical template only when editing begins. Existing
@@ -405,17 +319,6 @@ pub fn prepare_project_config_for_edit(repo_path: &Path) -> Result<PathBuf, Stri
         }
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
         Err(error) => return Err(error.to_string()),
-    }
-
-    let legacy = repo_path.join(LEGACY_CONFIG_FILE);
-    if legacy.exists() {
-        let migrated = load_project_config(repo_path);
-        if canonical.exists() {
-            return Ok(canonical);
-        }
-        return Err(migrated.notice.unwrap_or_else(|| {
-            format!("could not create {PROJECT_CONFIG_FILE} from {LEGACY_CONFIG_FILE}")
-        }));
     }
 
     write_text_atomic(&canonical, PROJECT_CONFIG_TEMPLATE, Publish::Create)?;
@@ -1220,82 +1123,12 @@ fn read_bounded(path: &Path) -> Result<String, String> {
     fs::read_to_string(path).map_err(|error| error.to_string())
 }
 
-fn write_yaml(path: &Path, config: &ProjectConfig) -> Result<(), String> {
-    let document = ProjectConfigFile {
-        hooks: HookConfig {
-            post_create: config.post_create.clone(),
-        },
-        copy: CopyConfig {
-            include: config.copy_includes.clone(),
-            exclude: config.copy_excludes.clone(),
-        },
-        git: GitConfig {
-            subtrees: config.git_subtrees.clone(),
-        },
-        worktree: WorktreeConfig {
-            branch_prefix: (!config.branch_prefix.is_empty()).then(|| config.branch_prefix.clone()),
-            default_session: config
-                .default_session
-                .as_ref()
-                .map(|session| DefaultSessionFile {
-                    enabled: session.enabled,
-                    command: session.command.clone(),
-                }),
-        },
-        tasks: None,
-        panels: Vec::new(),
-        memory: MemoryFile::default(),
-    };
-    let text = yaml_serde::to_string(&document).map_err(|error| error.to_string())?;
-    write_text_atomic(path, &text, Publish::Create)
-}
-
 fn write_text_atomic(path: &Path, text: &str, publish: Publish) -> Result<(), String> {
     let options = AtomicWrite {
         publish,
         ..AtomicWrite::replace()
     };
     write_atomic(path, text.as_bytes(), options).map_err(|error| error.to_string())
-}
-
-fn load_legacy(config_path: &Path) -> ProjectConfig {
-    let path = config_path.to_string_lossy();
-    ProjectConfig {
-        post_create: git_config_get(&path, "hooks.postCreate"),
-        copy_includes: git_config_get_all(&path, "copy.include"),
-        copy_excludes: git_config_get_all(&path, "copy.exclude"),
-        git_subtrees: Vec::new(),
-        ..ProjectConfig::default()
-    }
-}
-
-fn git_config_get(config_path: &str, key: &str) -> Option<String> {
-    let output = Command::new("git")
-        .args(["config", "-f", config_path, "--get", key])
-        .output()
-        .ok()?;
-    output
-        .status
-        .success()
-        .then(|| String::from_utf8_lossy(&output.stdout).trim().to_string())
-}
-
-fn git_config_get_all(config_path: &str, key: &str) -> Vec<String> {
-    let Ok(output) = Command::new("git")
-        .args(["config", "-f", config_path, "--get-all", key])
-        .output()
-    else {
-        return Vec::new();
-    };
-    if !output.status.success() {
-        return Vec::new();
-    }
-    String::from_utf8_lossy(&output.stdout)
-        .lines()
-        .map(str::trim)
-        .filter(|line| !line.is_empty())
-        .map(str::to_string)
-        .collect()
 }
 
 #[cfg(test)]
@@ -1441,53 +1274,6 @@ mod tests {
     }
 
     #[test]
-    fn migrates_legacy_config_without_deleting_it() {
-        let dir = TestDir::new("legacy");
-        let legacy = dir.0.join(LEGACY_CONFIG_FILE);
-        fs::write(
-            &legacy,
-            "[hooks]\n\tpostCreate = cargo build\n[copy]\n\tinclude = .env\n\tinclude = .tool-versions\n\texclude = target\n",
-        )
-        .unwrap();
-
-        let config = load_project_config(&dir.0);
-
-        assert_eq!(config.post_create.as_deref(), Some("cargo build"));
-        assert_eq!(config.copy_includes, [".env", ".tool-versions"]);
-        assert_eq!(config.copy_excludes, ["target"]);
-        assert!(legacy.exists());
-        assert!(dir.0.join(PROJECT_CONFIG_FILE).exists());
-        assert!(config
-            .notice
-            .as_deref()
-            .is_some_and(|notice| notice.contains("Created")));
-
-        let canonical = load_project_config(&dir.0);
-        assert_eq!(canonical.post_create, config.post_create);
-        assert_eq!(canonical.copy_includes, config.copy_includes);
-        assert_eq!(canonical.copy_excludes, config.copy_excludes);
-        assert!(canonical.notice.is_none());
-    }
-
-    #[test]
-    fn oversized_legacy_config_is_not_parsed_or_migrated() {
-        let dir = TestDir::new("oversized-legacy");
-        fs::File::create(dir.0.join(LEGACY_CONFIG_FILE))
-            .unwrap()
-            .set_len(MAX_CONFIG_BYTES + 1)
-            .unwrap();
-
-        let config = load_project_config(&dir.0);
-
-        assert!(config.post_create.is_none());
-        assert!(config
-            .notice
-            .as_deref()
-            .is_some_and(|notice| notice.contains("maximum")));
-        assert!(!dir.0.join(PROJECT_CONFIG_FILE).exists());
-    }
-
-    #[test]
     fn invalid_subtree_path_fails_the_strict_project_config() {
         let dir = TestDir::new("invalid-subtree");
         fs::write(
@@ -1526,25 +1312,6 @@ mod tests {
     }
 
     #[test]
-    fn malformed_canonical_config_does_not_fall_back_to_legacy() {
-        let dir = TestDir::new("invalid");
-        fs::write(dir.0.join(PROJECT_CONFIG_FILE), "hooks: [invalid]\n").unwrap();
-        fs::write(
-            dir.0.join(LEGACY_CONFIG_FILE),
-            "[hooks]\n\tpostCreate = should-not-run\n",
-        )
-        .unwrap();
-
-        let config = load_project_config(&dir.0);
-
-        assert!(config.post_create.is_none());
-        assert!(config
-            .notice
-            .as_deref()
-            .is_some_and(|notice| notice.contains("Could not parse")));
-    }
-
-    #[test]
     fn edit_preparation_creates_a_valid_template_only_when_missing() {
         let dir = TestDir::new("edit-missing");
 
@@ -1580,28 +1347,6 @@ mod tests {
         prepare_project_config_for_edit(&dir.0).unwrap();
 
         assert_eq!(fs::read_to_string(path).unwrap(), malformed);
-    }
-
-    #[test]
-    fn edit_preparation_migrates_legacy_content_before_editing() {
-        let dir = TestDir::new("edit-legacy");
-        fs::write(
-            dir.0.join(LEGACY_CONFIG_FILE),
-            "[hooks]\n\tpostCreate = cargo check\n",
-        )
-        .unwrap();
-
-        let path = prepare_project_config_for_edit(&dir.0).unwrap();
-        let config = load_project_config(&dir.0);
-
-        assert_eq!(path, dir.0.join(PROJECT_CONFIG_FILE));
-        assert!(path.is_file());
-        assert_eq!(config.post_create.as_deref(), Some("cargo check"));
-        let serialized = fs::read_to_string(&path).unwrap();
-        assert!(
-            serialized.contains("postCreate: cargo check"),
-            "{serialized}"
-        );
     }
 
     #[test]

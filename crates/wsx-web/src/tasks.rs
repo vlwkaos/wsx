@@ -534,26 +534,18 @@ pub fn brief(scope: &Scope) -> Outcome<Value> {
     ledger::build(&scope.name, &scope.path).map_err(internal)
 }
 
-/// Whether the project deploys, and for a landed task whether the last deploy has its
-/// commit, so the task story can end at Deployed. `null` when the config does not parse.
-fn deployed(scope: &Scope, landed: Option<&str>) -> Value {
-    let Ok(settings) = load_task_config(&scope.path) else {
-        return Value::Null;
-    };
-    if settings.deploy_command.is_none() {
-        return json!({ "configured": false });
-    }
-    let Ok(status) = ledger::deploy_status(&scope.name, &scope.path, &settings) else {
-        return json!({ "configured": true });
-    };
-    let deploy = &status["deploy"];
-    let has_landed = match (landed, deploy["commit"].as_str()) {
+/// For a project that deploys, whether the last deploy has the task's landed commit, so its
+/// status can say Deployed. `None` without a deploy command or when that cannot be read.
+fn deployed(scope: &Scope, landed: Option<&str>) -> Option<bool> {
+    let settings = load_task_config(&scope.path).ok()?;
+    settings.deploy_command.as_ref()?;
+    let status = ledger::deploy_status(&scope.name, &scope.path, &settings).ok()?;
+    match (landed, status["deploy"]["commit"].as_str()) {
         (Some(landed), Some(commit)) => copy::unlanded_commits(&scope.path, landed, commit)
             .ok()
             .map(|count| count == 0),
         _ => Some(false),
-    };
-    json!({ "configured": true, "deployed": has_landed, "behind": deploy["behind"] })
+    }
 }
 
 /// One task: its report, talk, timeline (the History fold), overlaps and the actions
@@ -581,12 +573,9 @@ pub fn detail(scope: &Scope, task: u32, can_act: bool) -> Outcome<Value> {
     let mut summary = view::task_summary(&dir, &record);
     summary["title"] = json!(view::readable_title(&dir, &record));
     summary["project"] = json!(scope.project);
-    summary["created_unix_ms"] = json!(record.created_unix_ms);
     summary["default_branch"] = json!(record.default_branch);
     summary["result"] = result["result"].clone();
-    summary["denials"] = result["denials"].clone();
     summary["waiting"] = json!(record.waiting);
-    summary["checks"] = result["checks"].clone();
     summary["report"] = json!(report);
     summary["talk"] = talk(&log);
     summary["timeline"] = json!(task::history::timeline(&log, TIMELINE_ENTRIES));
@@ -619,13 +608,12 @@ pub fn detail(scope: &Scope, task: u32, can_act: bool) -> Outcome<Value> {
         LogEvent::Landed { commit } => Some(commit.clone()),
         _ => None,
     });
-    summary["deploy"] = deployed(scope, landed.as_deref());
     // ^ One task, so it knows whether it is stuck and deployed (docs/tasks.md "Status").
     let waiters = status::waiters(records.iter().copied(), task);
     let facts = status::Facts {
         approvals: &approvals,
         stuck: stuck.as_deref(),
-        deployed: summary["deploy"]["deployed"].as_bool(),
+        deployed: deployed(scope, landed.as_deref()),
         waiters: &waiters,
     };
     let status = status::status(&dir, &record, &facts, now);
@@ -635,7 +623,6 @@ pub fn detail(scope: &Scope, task: u32, can_act: bool) -> Outcome<Value> {
     summary["status"]["rest"] = json!(status.rest());
     summary["status"]["ask"] = json!(status.ask());
     summary["hold"] = json!(record.hold);
-    summary["landed_commit"] = json!(landed);
     summary["approvals"] = approval_rows(&approvals);
     summary["actions"] = if can_act {
         let on = record.waiting.as_ref().map(|waiting| waiting.on);

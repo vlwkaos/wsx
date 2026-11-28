@@ -35,7 +35,7 @@ impl Fixture {
         fs::create_dir_all(&config).expect("create the config folder");
         fs::create_dir_all(&project).expect("create the project");
         fs::write(
-            config.join("config.toml"),
+            config.join("config-v2.toml"),
             format!(
                 "[[projects]]\nname = \"demo\"\npath = {:?}\n",
                 project.to_str().expect("UTF-8 path")

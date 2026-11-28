@@ -57,7 +57,6 @@ pub fn router(app: Shared) -> Router {
             .route("/manifest.webmanifest", get(manifest))
             .route("/sw.js", get(service_worker))
             .route("/theme/{file}", get(theme_file))
-            .route("/assets/{name}", get(asset))
             .route("/assets/{build}/{name}", get(built_asset))
             .route("/media/{file}", get(media_get))
             .route("/view/{token}/{*path}", get(view_get))
@@ -383,17 +382,6 @@ async fn theme_file(State(app): State<Shared>, UrlPath(file): UrlPath<String>) -
         None => Fault::not_found().into_response(),
     }
 }
-/// `assets/<name>`: what a page of a build before the build path asks for.
-async fn asset(UrlPath(name): UrlPath<String>, headers: HeaderMap) -> Response {
-    let Some(asset) = assets::find(&name) else {
-        return Fault::not_found().into_response();
-    };
-    if !asset.pinned {
-        return typed(asset.content_type, asset.body);
-    }
-    immutable(asset, &headers)
-}
-
 /// `assets/<build>/<name>`: the files of this build, which never change under that path,
 /// and the pinned files under any build. An open page of an older build gets 404 for a
 /// module it loads late: its "New version" control reloads it (docs/web-client.md "Build").

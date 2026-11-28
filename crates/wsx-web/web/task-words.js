@@ -76,10 +76,9 @@ function StateMark({ task }) {
   return html`<span class="mark" data-tone=${taskStage(task)[1]} data-running=${pulse ? "" : null} data-settle=${settle ? "" : null} aria-hidden="true"></span>`;
 }
 
-// A task in a list: its title first, then its number, small and muted, never cut. `state` is
-// for a screen reader, where the row's dot shows it.
-export const TaskTitle = ({ title, id, state }) => html`
-  <span class="row-title"><span class="row-label">${title}</span><span class="task-number">#${id}</span>${state && html`<span class="visually-hidden">, ${state}</span>`}</span>`;
+// A task in a list: its title first, then its number, small and muted, never cut.
+export const TaskTitle = ({ title, id }) => html`
+  <span class="row-title"><span class="row-label">${title}</span><span class="task-number">#${id}</span></span>`;
 
 // One text-to-nodes function per project and sender, so the markdown of a message is parsed
 // once: `#n` becomes a chip, "<project> #n" a chip of that granted project's task, and "project
@@ -138,7 +137,7 @@ export const needTone = (item) => KIND_TONE[item.kind];
 const STATUS_TONE = { approval: "attention", owner: "attention", stopped: "attention", interrupted: "attention", failed: "danger", stuck: "danger" };
 export const statusTone = (task) => STATUS_TONE[task.status?.kind] ?? taskStage(task)[1];
 
-// The agent in use now, in few words: "sonnet high", "pi/qwen high", "fallback pi/qwen": the
+// The agent in use now, in few words: "sonnet high", "pi/qwen high": the
 // effort wsx passes follows the model (docs/web-client-tasks.md "Agent"; view.rs `agent_label`).
 export const agentWords = (agent) => !agent?.model ? ""
-  : `${agent.fallback ? "fallback " : ""}${agent.adapter === "claude" && !agent.fallback ? "" : `${agent.adapter}/`}${agent.model}${agent.effort ? ` ${agent.effort}` : ""}`;
+  : `${agent.adapter === "claude" ? "" : `${agent.adapter}/`}${agent.model}${agent.effort ? ` ${agent.effort}` : ""}`;

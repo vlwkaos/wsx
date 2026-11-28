@@ -109,7 +109,7 @@ export function Fold({ project, row, render, all = false, want = null }) {
   return html`
     <div class="fold" data-key=${row.key} data-at=${row.at}>
       <button class="fold-toggle" type="button" aria-expanded=${open} onClick=${() => setOpen(!open)}>
-        ${row.chips.map(([task, rest]) => html`<span class="fold-chip" key=${task}><${TaskChip} project=${project} id=${Number(task)} plain />${rest}</span>`)}
+        ${row.chips.map(([task, rest]) => html`<span class="fold-chip" key=${task}><${TaskChip} project=${project} id=${Number(task)} />${rest}</span>`)}
         <span class="fold-count">${open ? "Hide " : ""}${row.rows.length} updates</span>
       </button>
       ${open && row.rows.map(render)}

@@ -1,7 +1,7 @@
 //! Files of one task under `$XDG_STATE_HOME/wsx/tasks/<project-id>/<n>/`.
 //! ref: docs/tasks.md "Store"
 
-use super::{now_unix_ms, text, LogEntry, LogEvent, MessageKind, TaskRecord, WaitOn};
+use super::{now_unix_ms, LogEntry, LogEvent, MessageKind, TaskRecord};
 use crate::config::global::is_agent_name;
 use anyhow::{anyhow, bail, Context, Result};
 use sha2::{Digest, Sha256};
@@ -723,55 +723,11 @@ impl TaskDir {
     pub fn read_record(&self) -> Result<TaskRecord> {
         let bytes = read_bounded(&self.file(RECORD_FILE), MAX_RECORD_BYTES)?;
         let record: TaskRecord = serde_json::from_slice(&bytes)
-            .or_else(|error| self.legacy_record(&bytes).ok_or(error))
             .with_context(|| format!("cannot parse {}", self.file(RECORD_FILE).display()))?;
         if record.id != self.id || record.project_id != self.project_id {
             bail!("{} names another task", self.file(RECORD_FILE).display());
         }
         Ok(record)
-    }
-
-    /// The record an older wsx wrote after the store move, with its creator named as now.
-    /// ^ A host that lived through the move writes `created_by: "manager"` once more at its
-    /// exec handoff. Remove this one release after 0.43 (added 2026-11-16, task 478).
-    fn legacy_record(&self, bytes: &[u8]) -> Option<TaskRecord> {
-        let mut value: serde_json::Value = serde_json::from_slice(bytes).ok()?;
-        let by = value.get("created_by")?.as_str()?;
-        // ^ `manager` is the repo's main chat, `manager@<repo>` the chat named for that repo.
-        let renamed = match by.strip_prefix("manager@") {
-            Some(repo) => format!("chat:{}", super::chats::slug_name(repo)),
-            None if by == "manager" => format!("chat:{}", main_chat(&self.project_id)?),
-            None => return None,
-        };
-        value["created_by"] = renamed.into();
-        serde_json::from_value(value).ok()
-    }
-
-    /// A wait on the owner that an older host recorded as the first line of the
-    /// worker's summary gets the whole summary again, taken from the newest `result` event. A
-    /// reason that is not that first line (a stop, a disk wait) or already whole stays.
-    /// Returns whether `record` changed.
-    pub fn restore_question(&self, record: &mut TaskRecord) -> bool {
-        let Some(waiting) = record
-            .waiting
-            .as_mut()
-            .filter(|waiting| waiting.on == WaitOn::Owner)
-        else {
-            return false;
-        };
-        let newest = self.last_event(|event| match event {
-            LogEvent::Result { summary, .. } => Some(summary.clone()),
-            _ => None,
-        });
-        let Ok(Some(summary)) = newest else {
-            return false;
-        };
-        let whole = text::question(&summary);
-        if whole == waiting.reason || waiting.reason != text::first_line(&summary) {
-            return false;
-        }
-        waiting.reason = whole;
-        true
     }
 
     pub fn write_record(&self, record: &TaskRecord) -> Result<()> {

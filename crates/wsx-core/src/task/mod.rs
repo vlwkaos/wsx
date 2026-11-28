@@ -123,10 +123,6 @@ impl TaskState {
 pub enum WaitOn {
     /// An answer: the worker asked, was stopped, or its host restarted during a turn, or a wait
     /// lost its mover (an orphan, `LogEvent::Orphan`).
-    /// ^ `permission` is a record from before wsx's own boundary replaced the grants; `paused`
-    /// one from before `CheckRun`, which the owner continued. Each goes once no stored task
-    /// record has it (an owner's open tasks of wsx 0.43 or older).
-    #[serde(alias = "permission", alias = "paused")]
     Owner,
     /// `tasks.minFreeGb` of free disk; the host resumes by itself.
     Disk,
@@ -292,20 +288,6 @@ impl Actor {
     }
 }
 
-/// A task's own agent, and while the task is away on a fallback, the conversation and the turn
-/// its return resumes. ref: docs/tasks.md "Agents"
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Home {
-    pub adapter: String,
-    pub model: String,
-    /// The own conversation, kept while the task is away; none when it had not started one.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub session: Option<String>,
-    /// The turn the own agent could not finish, which the return continues; empty at home.
-    #[serde(default, skip_serializing_if = "String::is_empty")]
-    pub turn: String,
-}
-
 /// `task.json`: what the task is and where it runs.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TaskRecord {
@@ -324,15 +306,6 @@ pub struct TaskRecord {
     /// ref: docs/tasks.md "Agents"
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub effort: String,
-    /// The task runs on a fallback agent an earlier wsx switched it to (`LogEvent::AgentSwitch`);
-    /// it goes home once its own account is free. Not set on a record from before it. ref: docs/tasks.md "Agents"
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub fallback: bool,
-    /// The agent the task was made for, where it returns once that agent's limit or failed
-    /// sign-in is over. Absent on a record from before it: the host fills it in.
-    /// ref: docs/tasks.md "Agents"
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub home: Option<Home>,
     pub checks: Vec<String>,
     /// `tasks.workflow.steps` as they were when the task was created, and the index of the
     /// step the worker is on. ref: docs/tasks.md "Workflow"
@@ -572,9 +545,7 @@ pub enum LogEvent {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         reason: Option<String>,
     },
-    /// The task moved back to its own agent (`adapter`/`model`); an earlier wsx also logged a
-    /// move to a fallback.
-    /// ref: docs/tasks.md "Agents"
+    /// A move to another agent that an earlier wsx logged. Nothing writes it; old logs hold it.
     AgentSwitch {
         from: String,
         to: String,

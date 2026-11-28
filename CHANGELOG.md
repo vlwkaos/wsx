@@ -56,6 +56,7 @@ Releases 0.40.4 and older are in [docs/changelog-archive.md](docs/changelog-arch
 
 ### Removed
 
+- Upgrading from 0.42 or older goes through 0.43.0 first: this release no longer imports the older config, cache, `.gtrconfig`, asched or push formats.
 - Tasks: `wsx task preview` and `tasks.preview` (a tailnet link to try a task, unused in 30 days), with the web's *Try* and the TUI's `T` in a task's detail. A config that still sets `tasks.preview` loads with an "unknown keys ignored" warning. A preview is designed again for the orchestration's workbenches (`docs/design/orchestration.md`).
 - Tasks: the hidden `wsx task handback <n>`; run `wsx task hand <n> --back`.
 - Tasks: `wsx task widths` and the lane width that check-run records carried (both unreleased); old log lines with `width` still load.

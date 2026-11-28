@@ -20,9 +20,8 @@ use std::{
 use wsx_core::{
     integration::memory::{Item, ItemKind, Reader, ToolStatus},
     runtime::{
-        AgentExchange, AgentExchangeAccess, AgentExchangeEvidence, AgentExchangeState,
-        AgentSessionRefKind, AgentState, Client, Pane, PaneId, Project, Request, Response,
-        SessionId, Snapshot, WorktreeId,
+        AgentExchange, AgentExchangeAccess, AgentExchangeState, AgentSessionRefKind, AgentState,
+        Client, Pane, PaneId, Project, Request, Response, SessionId, Snapshot, WorktreeId,
     },
     task::{media::ATTACHMENT_HEADER, now_unix_ms},
 };
@@ -201,18 +200,7 @@ pub fn session_view(target: &Target) -> Value {
     })
 }
 
-/// Plain words for each evidence level, so the page never overstates delivery.
 pub fn exchange_view(exchange: &AgentExchange) -> Value {
-    let delivery = match exchange.evidence {
-        AgentExchangeEvidence::IntentPersisted => "saved, not delivered to the agent",
-        AgentExchangeEvidence::PtyDelivery => {
-            "typed into the agent's terminal; the agent has not confirmed it"
-        }
-        AgentExchangeEvidence::PaneLifecycle => {
-            "the agent changed state after delivery; not confirmed for this message"
-        }
-        AgentExchangeEvidence::RequestBound => "the agent confirmed this message",
-    };
     json!({
         "id": exchange.id,
         "pane_id": exchange.pane_id,
@@ -220,7 +208,6 @@ pub fn exchange_view(exchange: &AgentExchange) -> Value {
         "round": exchange.round,
         "state": exchange.state,
         "evidence": exchange.evidence,
-        "delivery": delivery,
         "access": exchange.access,
         "active": !exchange.is_terminal(),
         "failure": exchange.failure,

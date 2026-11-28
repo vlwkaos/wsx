@@ -518,7 +518,7 @@ fn start_cold_recovery_with_seed(
     if let Some(config) = config {
         let wsx_config = effective_config_dir(&home, &config_home);
         private_dir(&wsx_config);
-        private_file(&wsx_config.join("config.toml"), config, 0o600);
+        private_file(&wsx_config.join("config-v2.toml"), config, 0o600);
     }
 
     let log = root.join("codex-invocations.jsonl");

@@ -1,18 +1,10 @@
 //! Routines end to end through the shipped binaries: `wsx routine` against the wsxd it starts,
-//! a run that outlives a live handoff, and the one-time import of a real asched store
-//! (`tests/fixtures/asched-store`, written by asched 0.2.0's daemon). ref: docs/tasks.md "Routines"
+//! and a run that outlives a live handoff. ref: docs/tasks.md "Routines"
 
 use serde_json::Value;
 use std::{
     fs,
-    io::{BufRead, BufReader, Write},
-    os::{
-        fd::AsRawFd,
-        unix::{
-            fs::{OpenOptionsExt, PermissionsExt},
-            net::UnixListener,
-        },
-    },
+    os::unix::fs::PermissionsExt,
     path::{Path, PathBuf},
     process::{Command, Output},
     sync::atomic::{AtomicU64, Ordering},
@@ -29,7 +21,6 @@ const NEVER_DUE: &str = "0 0 29 2 *";
 struct Install {
     root: PathBuf,
     project: PathBuf,
-    asched: PathBuf,
 }
 
 impl Install {
@@ -55,11 +46,7 @@ impl Install {
         // ^ wsxd refuses a socket folder that others may write.
         fs::set_permissions(root.join("state"), fs::Permissions::from_mode(0o700)).unwrap();
         let project = root.join("project").canonicalize().unwrap();
-        Self {
-            asched: root.join("a"),
-            root,
-            project,
-        }
+        Self { root, project }
     }
 
     /// A git project `p` with one commit, registered in wsx's config.
@@ -107,7 +94,6 @@ impl Install {
             .current_dir(&self.project)
             .env_remove("WSX_TASK_BROKER")
             .env_remove("WSX_TASK_ACTOR")
-            .env("ASCHED_ROOT", &self.asched)
             .env("HOME", self.root.join("home"))
             .env("XDG_CONFIG_HOME", self.root.join("home/config"))
             .env("WSX_SOCKET", self.root.join("state/w.sock"))
@@ -381,151 +367,6 @@ fn a_run_outlives_a_live_handoff_and_records_its_exit() {
     assert_eq!(run["final_output"], "done");
 }
 
-/// asched's daemon as far as the import meets it: it holds its lock and answers `shutdown`.
-fn old_scheduler(asched: &Path) -> thread::JoinHandle<String> {
-    let lock = fs::OpenOptions::new()
-        .create(true)
-        .truncate(false)
-        .write(true)
-        .mode(0o600)
-        .open(asched.join("daemon-v1.lock"))
-        .unwrap();
-    assert_eq!(
-        unsafe { libc::flock(lock.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) },
-        0
-    );
-    let listener = UnixListener::bind(asched.join("daemon-v1.sock")).unwrap();
-    thread::spawn(move || {
-        let (stream, _) = listener.accept().unwrap();
-        let mut request = String::new();
-        BufReader::new(&stream).read_line(&mut request).unwrap();
-        (&stream)
-            .write_all(b"{\"result\":\"ok\",\"revision\":null}\n")
-            .unwrap();
-        drop(lock);
-        request
-    })
-}
-
-#[test]
-fn the_first_start_imports_asched_routines_and_history() {
-    let install = Install::new();
-    // ^ The fixture names its root, project and project key with placeholders.
-    let key = wsx_core::routine::store::project_key(&install.project);
-    let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/asched-store");
-    for file in ["projects/@KEY@.toml", "runtime/@KEY@.toml"] {
-        let text = fs::read_to_string(fixture.join(file))
-            .unwrap()
-            .replace("@ASCHED@", install.asched.to_str().unwrap())
-            .replace("@PROJECT@", install.project.to_str().unwrap())
-            .replace("@KEY@", &key);
-        let target = install.asched.join(file.replace("@KEY@", &key));
-        fs::create_dir_all(target.parent().unwrap()).unwrap();
-        fs::write(target, text).unwrap();
-    }
-    let logs = fixture.join("logs/@KEY@");
-    for routine in fs::read_dir(&logs).unwrap().flatten() {
-        for run in fs::read_dir(routine.path()).unwrap().flatten() {
-            let target = install
-                .asched
-                .join("logs")
-                .join(&key)
-                .join(routine.file_name())
-                .join(run.file_name());
-            fs::create_dir_all(&target).unwrap();
-            for file in fs::read_dir(run.path()).unwrap().flatten() {
-                fs::copy(file.path(), target.join(file.file_name())).unwrap();
-            }
-        }
-    }
-    // ^ One project asched left unreadable: the import leaves it out and takes the rest.
-    let broken = install
-        .asched
-        .join(format!("projects/{}.toml", "0".repeat(32)));
-    fs::write(&broken, "project_path = [not toml").unwrap();
-    let runtime_file = install.asched.join(format!("runtime/{key}.toml"));
-    let before = fs::read(&runtime_file).unwrap();
-    let old = old_scheduler(&install.asched);
-
-    let list = install.routine(&["list"]);
-    let request: Value = serde_json::from_str(&old.join().unwrap()).unwrap();
-    assert_eq!(request["action"], serde_json::json!({"action": "shutdown"}));
-    assert_eq!(list["revision"], 4, "{list}");
-    let names: Vec<&str> = list["routines"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|view| view["routine"]["name"].as_str().unwrap())
-        .collect();
-    // ^ asched's `later` has an `at` trigger, which routines no longer have: it is left out.
-    assert_eq!(names, ["closed", "nightly", "slow"]);
-
-    // Finished runs keep their result and output, now in wsxd's store.
-    let nightly = install.view("nightly")["latest_run"].clone();
-    assert_eq!(
-        (&nightly["status"], &nightly["final_output"]),
-        (&"succeeded".into(), &"imported-output".into())
-    );
-    let stdout = nightly["stdout_path"].as_str().unwrap();
-    assert!(
-        stdout.starts_with(install.root.join("state/routines").to_str().unwrap()),
-        "{stdout}"
-    );
-    assert_eq!(fs::read_to_string(stdout).unwrap(), "imported-output\n");
-    let closed = install.view("closed")["latest_run"].clone();
-    assert_eq!(
-        closed["cause"],
-        serde_json::json!({"event": {"kind": "task.closed", "event_id": "e1"}})
-    );
-    // The receipt came along: the same event does not run again.
-    let fire = [
-        "fire",
-        "--kind",
-        "task.closed",
-        "--event-id",
-        "e1",
-        "--payload",
-        "{}",
-    ];
-    assert_eq!(install.routine(&fire), Value::from("deduplicated"));
-
-    // The run asched had in flight is not lost: it is recorded as ended by the upgrade.
-    let slow = install.view("slow");
-    assert_eq!(
-        (&slow["running"], &slow["latest_run"]["status"]),
-        (&false.into(), &"interrupted".into())
-    );
-    assert!(slow["latest_run"]["final_output"]
-        .as_str()
-        .unwrap()
-        .contains("interrupted by the upgrade from asched"));
-
-    // asched's files stay as a backup, and the imported routines run.
-    assert_eq!(fs::read(&runtime_file).unwrap(), before);
-    assert_eq!(
-        fs::read_dir(install.root.join("state/routines/projects"))
-            .unwrap()
-            .count(),
-        1,
-        "only the readable project is imported"
-    );
-    install.routine(&["run", "nightly"]);
-    let run = install.finished_run("nightly");
-    assert_eq!(
-        (&run["status"], &run["final_output"]),
-        (&"succeeded".into(), &"imported-output".into())
-    );
-    assert_eq!(
-        install.routine(&["logs", "nightly"])["runs"]
-            .as_array()
-            .unwrap()
-            .len(),
-        2
-    );
-}
-
-/// A cancel can come at any moment of a run's start, also before its command has written
-/// `pid`: the command never goes on without a record. A run starts only once its record is stored.
 #[test]
 fn a_cancel_right_after_the_start_stops_the_command() {
     let install = Install::new();
@@ -578,60 +419,6 @@ fn a_cancel_right_after_the_start_stops_the_command() {
     );
     let runs = install.routine(&["logs", "hold"]);
     assert_eq!(runs["runs"].as_array().unwrap().len(), 8, "{runs}");
-}
-
-#[test]
-fn a_stored_one_shot_routine_is_dropped_and_no_new_one_is_taken() {
-    let install = Install::new();
-    install.routine(&["add", "keep", "--cron", NEVER_DUE, "--arg=true"]);
-    // ^ Routines recur: `--at` is not a trigger any more (docs/tasks.md "Routines").
-    let refused = install.wsx(&[
-        "routine",
-        "add",
-        "once",
-        "--at",
-        "23:59",
-        "--arg=true",
-        "--project",
-        install.project.to_str().unwrap(),
-    ]);
-    assert!(!refused.status.success(), "--at was accepted");
-    // ^ A store an older wsxd wrote, with a one-shot routine and its claim.
-    let projects = install.root.join("state/routines/projects");
-    let file = fs::read_dir(&projects)
-        .unwrap()
-        .next()
-        .unwrap()
-        .unwrap()
-        .path();
-    let mut stored: Value = serde_json::from_slice(&fs::read(&file).unwrap()).unwrap();
-    let revision = stored["revision"].as_u64().unwrap();
-    stored["routines"].as_array_mut().unwrap().push(serde_json::json!({
-        "name": "once", "trigger": {"at": {"epoch_minute": 1}}, "command": ["true"], "prompt": ""
-    }));
-    stored["claims"]["once"] = 1.into();
-    fs::write(&file, serde_json::to_vec(&stored).unwrap()).unwrap();
-    let names = |list: Value| -> Vec<String> {
-        list["routines"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .map(|view| view["routine"]["name"].as_str().unwrap().to_string())
-            .collect()
-    };
-    // ^ A reader sees no one-shot, also before wsxd takes the store again.
-    assert_eq!(names(install.routine(&["list"])), ["keep"]);
-    let restarted = install.wsx(&["daemon", "restart", "--json"]);
-    let answer: Value = serde_json::from_slice(&restarted.stdout).unwrap_or_default();
-    assert_eq!(answer["state"], "restarted", "{restarted:?}");
-    assert_eq!(names(install.routine(&["list"])), ["keep"]);
-    let cleaned = fs::read_to_string(&file).unwrap();
-    assert!(
-        !cleaned.contains("\"at\"") && !cleaned.contains("\"once\""),
-        "the file still holds the one-shot: {cleaned}"
-    );
-    let after: Value = serde_json::from_str(&cleaned).unwrap();
-    assert!(after["revision"].as_u64().unwrap() > revision);
 }
 
 #[test]
