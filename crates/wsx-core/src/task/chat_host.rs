@@ -214,12 +214,7 @@ pub enum ChatEvent {
     /// The owner closed the chat `to`, forked from this one, before it owned a task: the fork is
     /// undone, and nothing was handed back. No turn reads it.
     ForkUndone { to: String },
-    /// The owner's message `message` here went to the open chat `to` by the router (`@<chat>`,
-    /// docs/tasks.md "Router"): that chat takes it, this one takes no turn on it.
-    Moved { to: String, message: u64 },
-    /// The owner's message that follows came from chat `from` by the router.
-    MovedFrom { from: String, message: u64 },
-    /// The router could not give the owner's message `message` to chat `to`; the owner says it
+    /// The router could not fork the owner's message `message` into chat `to`; the owner says it
     /// again.
     MoveFailed {
         to: String,

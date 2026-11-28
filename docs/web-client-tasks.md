@@ -115,7 +115,7 @@ The chat window is one screen: `#/c/<chat>[/<sheet>]`; a sheet is `task/<n>`, `p
 
 - The owner talks only to the lead, which relays to a worker with `wsx task add`; to work by hand the owner uses *Take over*. *Answer* and *Fail: tell the chat* focus the lead's composer with `#<n> ` after the draft; a draft that already names the task gets no second mention.
 - `#` at the start of a word opens the task picker: open tasks in attention order, then the rest; digits or words filter. Tasks done or closed over a day ago show only when typed, with a note counting the hidden ones.
-- `@` lists *Chats*: the open chats of every granted project but this one; a pick puts `@<chat id> `. At the start of the message the router moves the words to that chat and this one takes no turn ([tasks.md](tasks.md) "Router"); later it is a mention the agent consults with `wsx chat say --to <chat> --from-chat`.
+- `@` lists *Chats*: the open chats of every granted project but this one; a pick puts `@<chat id> `: a mention the agent consults with `wsx chat say --to <chat> --from-chat` ([tasks.md](tasks.md) "Router").
 - `/` lists the owner's skills (`GET api/tasks/<project>/mentions`); a pick puts `Use owner:<name>: ` at the start, or `owner:<name> ` after other words. A failed read shows the error and Retry. Arrows, Tab or Enter pick, Escape closes; a pick sends nothing.
 
 # Chats
