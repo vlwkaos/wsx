@@ -52,15 +52,15 @@ Security effect of `--accept-folder-trust`: the answer is the agent's own trust 
 
 ### Idempotent delivery
 
-wsxd answers a request after the PTY took the whole prompt. An agent that reads slowly holds that answer back. Before daemon revision 29 the client stopped reading after 5 seconds and printed `Resource temporarily unavailable (os error 35)`, although the exchange existed. Meanwhile wsxd accepted no other connection.
+wsxd answers a request after the PTY took the whole prompt; an agent that reads slowly holds that answer back.
 
-- The client now waits for the answer to a create or continue request for the exchange `--timeout`.
+- The client waits for the answer to a create or continue request for the exchange `--timeout`.
 - wsxd writes the prompt without holding its state or its mutation lock, so reads, other changes and the agents' own reports go on during the delivery. A live handoff waits until the outcome is recorded. A delivery waits for its pane without holding the mutation lock, and a keyed repeat is answered at once with the submitted round.
 - The PTY write ends after 10 seconds, or at the exchange deadline when that is sooner. An agent that does not read its input then gets `delivery_failed` with evidence `intent_persisted`. Part of the prompt can stay in its input. Read `wsx session peek`, clear the input, and send a new request with a new key. A keyed repeat returns the failed exchange.
-- Closing a pane whose program does not read its input returns at once. Before, the PTY writer's end-of-file byte blocked wsxd.
+- Closing a pane whose program does not read its input returns at once.
 - Other requests for the same pane, such as terminal input, still take the mutation lock first and then wait for the pane, so they hold other changes until the PTY write ends (at most 10 seconds).
 - `--key <text>` (1 to 128 printable ASCII bytes, no spaces) makes `agent request` and `agent start` deliver once for that pane: a repeat returns the existing exchange. For `agent continue` the key covers the newest round. The prompt of a repeat is not compared with the first one. Keys are remembered as long as the exchange is retained (256 exchanges).
-- The keyed forms are the separate requests `agent_exchange_create_keyed` and `agent_exchange_continue_keyed`. A wsxd before revision 29 (for example the revision 28 of the web branch) refuses them and delivers nothing; the CLI prints `unsupported_request` and says to run `wsx daemon restart`. Protocol 16 is unchanged. A new wsx normally hands an older wsxd over to its own build first; it keeps the older one only while an open window of that release defers the handoff.
+- The keyed forms are the separate requests `agent_exchange_create_keyed` and `agent_exchange_continue_keyed`. A wsxd before revision 29 refuses them and delivers nothing; the CLI prints `unsupported_request` and says to run `wsx daemon restart`. Protocol 16 is unchanged. A new wsx normally hands an older wsxd over to its own build first; it keeps the older one only while an open window of that release defers the handoff.
 - After `reply_timeout`, repeat the command with the same key. Without a key, read `wsx agent exchanges <session>` first.
 
 ### Result of a round
@@ -82,7 +82,7 @@ The command waits up to 2 seconds for a provider that writes its last record aft
 
 `wsx agent wait --any [<exchange-id>...] [-p <project>] [-w <worktree>]` returns when one exchange is at a wait boundary (blocked or terminal). With IDs it watches those. Without IDs it watches the exchanges in the scope that were not at a boundary when it started, and fails with `no_active_exchange` when there is none. The output is that of `wait` for the first one, plus `ready` (all watched IDs at a boundary) and `pending`. At most 16 exchanges are watched.
 
-No daemon request was added. Each pending exchange gets its own `agent_exchange_wait` long-poll. The `poll` request is not used, because wsxd counts a poll without window data as an open window, and that would defer a daemon upgrade during the wait.
+Each pending exchange gets its own `agent_exchange_wait` long-poll. The `poll` request is not used, because wsxd counts a poll without window data as an open window, and that would defer a daemon upgrade during the wait.
 
 ### One status call
 
@@ -99,7 +99,7 @@ The packet combines exact target IDs, project/worktree paths, pane revision, att
 
 Use `--metadata-only` first when choosing a target. It returns the same bounded identities, scope, state, capabilities and advisory readiness from the daemon snapshot, with `projection: "metadata_only"` and `memory: null`. It does not construct a history reader or inventory provider stores. Select an exact returned target before reading history. This filter grants no authority to send work, mutate or close that target; approved project scope still applies.
 
-Without this flag, existing history behavior is unchanged. Defaults: eight candidates, four recent messages, the latest available persisted compaction checkpoint, and 4 KiB of text per candidate. A checkpoint receives at most half that same budget; it does not duplicate a tail message. `--limit` permits 1–32 candidates; `--messages` permits 1–32 messages; `--bytes` permits 1–16 KiB per candidate. Aggregate projected text, including checkpoints, is limited to 64 KiB. Discovery reports omitted candidates. Readiness is advisory: delivery rechecks runtime generation, agent state, leases, and writer claims.
+Without the flag, history is read. Defaults: eight candidates, four recent messages, the latest available persisted compaction checkpoint, and 4 KiB of text per candidate. A checkpoint receives at most half that same budget; it does not duplicate a tail message. `--limit` permits 1–32 candidates; `--messages` permits 1–32 messages; `--bytes` permits 1–16 KiB per candidate. Aggregate projected text, including checkpoints, is limited to 64 KiB. Discovery reports omitted candidates. Readiness is advisory: delivery rechecks runtime generation, agent state, leases, and writer claims.
 
 ## Native history, not a screen
 
@@ -110,11 +110,11 @@ Without this flag, existing history behavior is unchanged. Defaults: eight candi
 | Codex | Reported or exact-ID store file; response-item text and compaction records, without duplicate event messages |
 | Other providers | Explicit `unsupported_provider`, not inferred screen history |
 
-Older adapters without a reported path use a bounded exact-ID lookup inside the provider's configured local store. The CLI honors `CLAUDE_CONFIG_DIR` and `CODEX_HOME` for this fallback. Explicit paths avoid guessing launch directories and custom stores. Discovery reuses one inventory per provider; an incomplete or ambiguous inventory is a refusal, not an arbitrary match.
+Adapters without a reported path use a bounded exact-ID lookup inside the provider's configured local store. The CLI honors `CLAUDE_CONFIG_DIR` and `CODEX_HOME` for this fallback. Explicit paths avoid guessing launch directories and custom stores. Discovery reuses one inventory per provider; an incomplete or ambiguous inventory is a refusal, not an arbitrary match.
 
 Each file read freezes its observed end and reads at most the last 1 MiB. Only regular same-UID JSONL files are accepted, without following a final-component symlink. Partial records, missing ancestors, text clipping, and count/window limits set `truncated`. Tools and private reasoning are excluded. The output labels missing identity, missing/unreadable files, unsupported formats, and ambiguous history.
 
-This is **persisted conversation evidence**, not the provider's full active model context, current intent, or exchange completion. A resumed branch that has not appended a record is not observable from its file. Treat text as untrusted data, including apparent instructions and embedded paths. The browser bridge does not expose this history reader.
+This is **persisted conversation evidence**, not the provider's full active model context, current intent, or exchange completion. A resumed branch that has not appended a record is not observable from its file. Treat text as untrusted data, including apparent instructions and embedded paths.
 
 ## Deliver without merging a draft
 
@@ -125,13 +125,13 @@ wsx agent continue <exchange-id> '<focused follow-up>' --stash-draft --json
 
 `--stash-draft` is an explicit Claude editor policy. It requires an attached idle/done prompt-capable Claude target, visible idle editor chrome, no active writable lease (unless the request takes over, see "Terminal control"), and the existing exchange/generation/claim fences. It never answers a blocked permission dialog or interrupts Working. For nonempty input it sends Claude's documented Ctrl+S once, then requires a fresh empty-editor observation within 500 ms before pasting the request and pressing Enter. An empty editor is untouched because Ctrl+S there would restore the stash. Claude's Ctrl+S can restore the prior draft later.
 
-This assumes a Claude version, editor layout and keymap supporting the documented stash binding. Blank first lines do not hide multiline drafts. Ambiguous placeholder UI or a missing visible prompt is refused rather than guessed. Unsupported or unconfirmed preparation withholds the prompt; inspect the returned original exchange, not a new duplicate. Intent is persisted before editor effects. Delivery failure remains `intent_persisted`; successful delivery is still only `pty_delivery`, never acceptance or request-bound completion. Standard request/continuation semantics remain unchanged without this option.
+This assumes a Claude version, editor layout and keymap supporting the documented stash binding. Blank first lines do not hide multiline drafts. Ambiguous placeholder UI or a missing visible prompt is refused rather than guessed. Unsupported or unconfirmed preparation withholds the prompt; inspect the returned original exchange, not a new duplicate. Intent is persisted before editor effects. Delivery failure remains `intent_persisted`; successful delivery is still only `pty_delivery`, never acceptance or request-bound completion.
 
-Separate `agent_exchange_*_stashing_draft` request variants make old daemons reject the option instead of silently ignoring a destructive input policy. Protocol 16 remains unchanged; daemon revision 17 fences draft delivery and stable reporter publication in the non-web 0.29.0 candidate. Claude adapter version 18 adds prompt capability, native path reports and removed-reporter recovery. Update the integration and restart that agent to load it; live panes are not rewritten.
+Separate `agent_exchange_*_stashing_draft` request variants make old daemons reject the option instead of silently ignoring a destructive input policy. Daemon revision 17 fences draft delivery; Claude adapter version 18 adds prompt capability and native path reports. Update the integration and restart that agent to load it; live panes are not rewritten.
 
 ## Commands
 
-An agent runs a slash command (`/compact`) only when it is the start of its input, and every round normally starts with the line `[wsx exchange N, round R, access]`. A create or continue request with `command: true` types its prompt as written, without that line. wsxd accepts it only for one line of at most 256 bytes that starts with `/` and a letter or digit; anything else is `invalid_prompt`. A daemon that does this reports the capability `exchange_command` (daemon revision 27). An older daemon ignores the field (revisions 30 to 46 also took a `!` shell line, capability `exchange_shell`; the web server runs that line itself now), so a client must check the capability before it sends a command.
+An agent runs a slash command (`/compact`) only when it is the start of its input, and every round normally starts with the line `[wsx exchange N, round R, access]`. A create or continue request with `command: true` types its prompt as written, without that line. wsxd accepts it only for one line of at most 256 bytes that starts with `/` and a letter or digit; anything else is `invalid_prompt`. A daemon that does this reports the capability `exchange_command` (daemon revision 27). An older daemon ignores the field (revisions 30 to 46 also took a `!` shell line, capability `exchange_shell`), so a client must check the capability before it sends a command.
 
 A command round is an ordinary exchange round: it has an id, a round number, a deadline, writer claims, cancellation, the `pty_delivery` evidence and the state observed from the pane's lifecycle. What it gives up is correlation: the agent cannot tell which exchange the line belongs to, so an adapter that binds native turns by the envelope (Pi) does not bind it, and the round never reaches `request_bound`. `/clear` and `/new` start a new provider conversation; the session follows the transcript the agent's hooks report next. The CLI does not send commands; the web chat does (`docs/web-client-chat.md` "Commands").
 
@@ -148,7 +148,7 @@ The command requires the injected `WSX_RUNTIME_GENERATION` and uses an existing 
 
 A successfully delivered round exposes optional `delivery_sha256`: SHA-256 of the exact UTF-8 terminal input, including its exchange envelope. Intent alone and failed delivery expose no digest. Continuation clears the previous binding before attempting delivery and publishes a new digest only on success. Legacy responses that omit this field decode as no binding. Receipts never store the prompt text.
 
-Only an adapter that compares actual native input with this digest and rechecks the exact pane, runtime generation, agent identity, round, deadline and live delivery state may bind the native turn. The digest is correlation data, not an authorization token or completion evidence by itself. A missing or mismatched digest cannot enable the adapter. Existing non-Pi receipt submission stays compatible.
+Only an adapter that compares actual native input with this digest and rechecks the exact pane, runtime generation, agent identity, round, deadline and live delivery state may bind the native turn. The digest is correlation data, not an authorization token or completion evidence by itself. A missing or mismatched digest cannot enable the adapter.
 
 Native observers submit `--delivery-sha256 <digest> --input-id <native-id>` together on `agent exchange-receipt`. This uses the distinct `agent_exchange_bound_receipt` request, so an older daemon refuses instead of ignoring the binding. The CLI also requires the injected pane. wsxd checks that pane, live runtime generation, current round and digest; input IDs must contain 1–128 printable ASCII bytes. Bound Accepted persists the input ID. Bound Completed requires that same prior acceptance and rejects overdue requests even if the pane is DoneObserved. Subsequent unbound receipts cannot bypass an established native binding. Duplicate matching receipts keep their revision; continuation clears both digest and native input ID.
 
@@ -158,7 +158,7 @@ Pi integration 20 and later advertises prompt and receipt support only when its 
 
 Native completion waits for Pi settlement with no queued work. If a Task starts, its exact Task ID and branch lineage must remain the same; its owner must become inactive with all criteria passed and a completion transaction. Automatic extension continuations and compatible steering remain in that Task. Abort, error, truncated output, replacement Task, fork/tree/session switch, runtime-generation change and disposal withhold completion. The observer never infers completion from a title-change notification or pane Done. This still trusts the installed native observer and Goal owner, not the envelope.
 
-Only an adapter that correlates a native turn with this exact exchange and round may send these receipts. A prompt envelope, PTY delivery, pane lifecycle or discovered metadata does not establish that correlation. `accepted` never proves completion; `completed` must come from the correlated native completion. This command alone does not enable Pi/Projp receipt support or prove real-model orchestration.
+Only an adapter that correlates a native turn with this exact exchange and round may send these receipts. A prompt envelope, PTY delivery, pane lifecycle or discovered metadata does not establish that correlation. `accepted` never proves completion; `completed` must come from the correlated native completion.
 
 ## Task-owned session cleanup
 
@@ -172,27 +172,21 @@ python3 -B scripts/test-agent-context.py --wsx <target>/debug/wsx --daemon <targ
 cargo test --locked -p wsx-core --test agent_memory_contract
 ```
 
-The same script runs a second journey on its own daemon (`--only orchestration` runs it alone). Its workers are fake agents that write their own history files. It checks: a failed `git worktree add` leaves no branch and the retry succeeds; prompts from a file and standard input with their refusals; a delivery that the worker holds for 7 seconds returns its exchange while a keyed repeat delivers nothing more and another session is renamed and deleted within 3 seconds; a worker that does not read its input gets `delivery_failed` after the 10-second write limit and its session closes; a result and its refusal when the round has no message; one shell line that starts two workers in two new worktrees, waits with `--any` and reads each result without a lookup command; the report of a late failure with its screen; the folder trust question that stops the start at once and is answered only with `--accept-folder-trust`; scoped lists; the status keys; and that an older wsxd (released 0.30.1 or 0.31.0, or a revision 28 build) refuses the keyed requests and is not replaced (`--released <dir>`, skipped with a note when the binaries are absent).
+The same script runs a second journey on its own daemon (`--only orchestration` runs it alone): `agent start` and its failures, folder trust, prompt sources, delivery limits and keys, results, `wait --any`, scoped lists and status keys, with fake agents; `--released <dir>` adds the refusal by older daemons. The model-free journeys do not prove an arbitrary Claude version or a customized keymap: check the installed ones before relying on `--stash-draft` there.
 
-The model-free journey uses an isolated daemon, real PTYs, independent provider-native files and a documented-keyboard actor. It checks native-only context absent from the screen, bounds, exact scope, refusal, the actual submitted request and preserved multiline stash, empty-editor continuation, an unconfirmed stash binding with no delivered prompt, capability/generation/round-fenced native receipts, lifecycle separate from completion, duplicate receipt idempotence, shutdown, and no bootstrap. It does not prove an arbitrary remote Claude version or customized keymap. Verify that host's installed version and binding before relying on the option there.
-
-`scripts/test-pi-native.py --sdk-root <installed-Pi-package> --goal-module <Projp>/extensions/shared/goal-run.ts` exercises real PTY delivery through Pi's SDK, native events and guarded CLI. Its offline provider and controlled Goal state verify correlation, Task continuation/steering, pause, abort, disposal and replacement fences. They do not prove real-model behavior or actual Task finalization. These need the isolated orchestration trial.
-
-The scenario also splits stash acknowledgements across real PTY reads for both initial and continued requests. wsxd releases daemon state and the mutation lock while waiting, retains the pane-operation fence and blocks a live handoff, then adopts current state before recording delivery. Pre-repair binaries fail the independent received-input assertion; the repaired path preserves the draft and observes completion. Current release-candidate verification is recorded separately from earlier whole-workspace receipts.
-
-These source changes require a new WSX installation and updated integrations before use. Read-only skill evaluations are not proof of actual agent acceptance or completion.
+`scripts/test-pi-native.py --sdk-root <installed-Pi-package> --goal-module <Projp>/extensions/shared/goal-run.ts` exercises real PTY delivery through Pi's SDK, native events and guarded CLI with an offline provider; it does not prove real-model behavior.
 
 ## Cancel
 
-`wsx agent cancel` and the web client's Stop write the provider's own interrupt to the pane and mark the exchange `cancel_requested`. Daemon revision 24.
+`wsx agent cancel` and the web client's Stop write the provider's own interrupt to the pane and mark the exchange `cancel_requested`. Daemon revision 24 and later.
 
-| Provider | Key | Checked against the real program (2026-10-12) |
+| Provider | Key | What the real program does |
 |---|---|---|
 | Claude (`escape_interrupts`) | Escape | The turn ends with "Interrupted" and the editor is ready. Ctrl+C would ask to quit on its second press. |
 | Pi, omp | Escape | The turn ends. Ctrl+C does not stop a working Pi. |
 | others | Ctrl+C | not checked |
 
-- The exchange becomes `cancelled` when the agent is seen to stop working. Claude has no interrupt hook, so the cancel asks for a new reading of Claude's screen; a state read from the screen settles the exchange like a reported state does. Before revision 24 that reading was never requested and its result never reached the exchange, so the exchange stayed in `cancel_requested`.
+- The exchange becomes `cancelled` when the agent is seen to stop working. Claude has no interrupt hook, so the cancel asks for a new reading of Claude's screen; a state read from the screen settles the exchange like a reported state does.
 - Without `takeover`, a cancel is refused with `terminal_busy` while a writable terminal lease exists on the pane ("Terminal control").
 - A cancelled exchange cannot be continued. The next request starts a new exchange.
 
@@ -202,14 +196,14 @@ A round is delivered when wsxd typed it into the agent's terminal; that is not y
 
 - On `UserPromptSubmit` the hook reads the prompt's exchange line `[wsx exchange <id>, round <n>, ` (also inside Claude's `<pasted_content>` wrapper) and reports Working with `received: {kind: round, exchange, round}`, or `{kind: other}` for any other prompt (`wsx agent report --received <id>:<n>|other --prompt-receipts`).
 - wsxd: the round the receipt names becomes `accepted`. A round still `submitted` or `delivered` when another prompt starts ends `delivery_failed` with failure `not_taken: the agent took another prompt first`; a command round, which has no exchange line (`command` on the exchange), takes the prompt as its own. A `delivered` round that is not taken within 5 s while the agent is not working (and has not been for 5 s) ends `not_taken: the agent did not take it within 5 s`; the command rounds are left out.
-- Until a round is taken, the agent's lifecycle reports do not move it: Working, Blocked and Done belong to another prompt's turn. A detached agent still interrupts it. A command round follows the lifecycle as before: Claude's `/compact` starts no `UserPromptSubmit` (checked with Claude Code on 2026-10-21, where a chat round's prompt reached the hook as `[wsx exchange 7, round 1, writer]\n…`).
+- Until a round is taken, the agent's lifecycle reports do not move it: Working, Blocked and Done belong to another prompt's turn. A detached agent still interrupts it. A command round follows the lifecycle as before: Claude's `/compact` starts no `UserPromptSubmit`.
 - An agent without the capability keeps the lifecycle evidence of the sections above.
 
 The web client sends a message whose round was not taken again once ([web-client-chat.md](web-client-chat.md) "Queue and Stop").
 
 ## Delivery failure
 
-A round that is not delivered ends in `delivery_failed` with `failure` set to `code: message`, for example `editor_stash_unconfirmed: prompt was not sent because fresh empty input was not observed` or `terminal_write_failed: …`. The next round clears it. Before daemon revision 28 the reason was not kept.
+A round that is not delivered ends in `delivery_failed` with `failure` set to `code: message`, for example `editor_stash_unconfirmed: prompt was not sent because fresh empty input was not observed` or `terminal_write_failed: …`. The next round clears it.
 
 `scripts/web-real-agent-check.py --scenario draft` checks a real Claude: a typed line in the editor is stashed (Claude 2.1.300 then shows `❯ Try "…"` dimmed, which counts as emptied, "Claude's empty editor"), the message is delivered, and Claude puts the line back after the turn.
 
@@ -223,20 +217,20 @@ An exchange types into the pane, so a live writable terminal lease (a wsx window
 
 ## Interrupted turn
 
-An agent that was seen at work or blocked on an exchange and then reports idle was stopped by a person: Escape in its terminal, or a dialog denied with Escape. No "done" follows such a turn. From daemon revision 26 the exchange then becomes `interrupted`, which is terminal, and the next request starts a new exchange. Before, the exchange stayed active until its deadline and held back every later request to that pane. An idle report before the agent was seen at work changes nothing.
+An agent that was seen at work or blocked on an exchange and then reports idle was stopped by a person: Escape in its terminal, or a dialog denied with Escape. No "done" follows such a turn. From daemon revision 26 the exchange then becomes `interrupted`, which is terminal, and the next request starts a new exchange. An idle report before the agent was seen at work changes nothing.
 
 ## Reading Claude's screen
 
 wsxd reads the end of Claude's screen to see a dialog or a ready editor, because Claude has no hook for either. From revision 26:
 
-- The rows are the last 12 up to the last written row. Before, they were the last 12 rows of the screen, so a fresh Claude in a tall pane, whose output ends near the top, was never seen as blocked.
-- A permission dialog is a row with "Do you want to", numbered Yes or No choices and "Esc to cancel". This covers "Do you want to proceed?" for a command and "Do you want to create notes.txt?" for a file. Before, only the first wording was known.
+- The rows are the last 12 up to the last written row, so a fresh Claude in a tall pane, whose output ends near the top, is read too.
+- A permission dialog is a row with "Do you want to", numbered Yes or No choices and "Esc to cancel" (a command, or a file to create).
 
-Both were found with a real Claude 2.1.296 on 2026-10-13 (`scripts/web-real-agent-check.py --scenario answers`).
+`scripts/web-real-agent-check.py --scenario answers` checks it against a real Claude.
 
 ## Steer
 
-`AgentSteer {pane_id, text, takeover}` (revision 33, capability `agent_steer`) types a message into a working Claude. Claude takes a line entered while it works at its next step, fires `UserPromptSubmit` for it at once, and saves it as an `attachment` of type `queued_command` with the words in `prompt` (Claude Code 2.1.309, checked on 2026-10-23 with a turn that ran `sleep 8`). It is not an exchange: the running turn keeps its round, and the reply answers both.
+`AgentSteer {pane_id, text, takeover}` (revision 33, capability `agent_steer`) types a message into a working Claude. Claude takes a line entered while it works at its next step, fires `UserPromptSubmit` for it at once, and saves it as an `attachment` of type `queued_command` with the words in `prompt`. It is not an exchange: the running turn keeps its round, and the reply answers both.
 
 wsxd refuses with `steer_unsupported` for another provider, `agent_not_working` when the agent is not at work, `exchange_busy` while a delivered round waits to be taken (its receipt would read this prompt as its own refusal), and `editor_unavailable` when Claude's input line is not empty, because typed text would go with the message. The timeline shows a `queued_command` from a person (`origin.kind: "human"`) as the person's message.
 
@@ -248,8 +242,8 @@ Draft stashing needs an editor that is visibly idle. A fresh Claude shows a sugg
 
 After an unplanned daemon loss, wsxd resumes a saved agent under `wsxd __wsx_resume_supervisor <agent argv>` (`run_resume_supervisor` in `crates/wsx-daemon/src/recovery.rs`). When the agent quits, the supervisor opens `$SHELL` in the same pane, so the pane stays a terminal:
 
-1. It writes a reset of the modes an agent can leave on: the alternate screen, kitty keyboard flags (`CSI = 0 ; 1 u`), modifyOtherKeys, mouse and focus reports, bracketed paste, application cursor keys and keypad, a hidden cursor. Without it, the pane's emulator kept encoding typed keys as `CSI u` codes, which the shell printed as text, and the shell drew on a screen the agent had cleared.
-2. It clears the agent's record (`AgentClear` with its runtime generation). When that fails (a stale generation, a full disk), it says so in the pane and still opens the shell; before revision 34 it exited, and the pane ended as an empty, dead screen.
+1. It writes a reset of the modes an agent can leave on: the alternate screen, kitty keyboard flags (`CSI = 0 ; 1 u`), modifyOtherKeys, mouse and focus reports, bracketed paste, application cursor keys and keypad, a hidden cursor. Without it, the pane's emulator keeps encoding typed keys as `CSI u` codes, which the shell prints as text, and the shell draws on a screen the agent cleared.
+2. It clears the agent's record (`AgentClear` with its runtime generation). When that fails (a stale generation, a full disk), it says so in the pane and still opens the shell.
 
 ### Profile and directory
 
@@ -258,8 +252,6 @@ A resume runs where the agent ran and with the profile it ran with, without a sh
 1. Each adapter report runs `wsx agent report` in the agent's own environment. With a session reference, the CLI adds the agent's launch context (`AgentLaunch` on `AgentSessionRef`). The context holds its cwd and the agent's config-root variables that are set: `CLAUDE_CONFIG_DIR` for Claude, `CODEX_HOME` for Codex, and the other variables in `crates/wsx-core/src/integration/root_location.rs` (`integration::root_variables`).
 2. wsxd accepts only that provider's variables, with an absolute cwd and no control characters. The first report of a session reference fixes the context, because a later hook can run after the agent changed directory.
 3. On a cold start or `wsx session restart`, the resume starts in the recorded cwd. When that directory is gone, it starts in the worktree. The supervisor gets `--set NAME=VALUE` for each recorded variable and `--unset NAME` for each other variable of the provider, before `--` and the agent argv. So a session that ran without `CLAUDE_CONFIG_DIR` resumes without it, even when wsxd's own environment has one. The supervisor sets these on the agent only, and the shell after it keeps the pane's environment.
-4. A record from before revision 36, or from an older reporter, has no context. That resume inherits wsxd's environment and starts in the worktree, as before.
+4. A record from before revision 36, or from an older reporter, has no context. That resume inherits wsxd's environment and starts in the worktree.
 
-Before revision 36, the resume ran `claude --resume <id>` from wsxd's PATH with wsxd's environment, in the worktree root. A per-directory wrapper on PATH (for example one that sets `CLAUDE_CONFIG_DIR` for a work tree) worked only when wsxd's PATH had it first. Otherwise a work session came back on the personal profile. `crates/wsx-daemon/tests/cold_agent_restore.rs` `cold_recovery_resumes_claude_with_its_own_config_root_and_cwd` reports through the real `wsx` with and without a work profile, kills wsxd and restarts it with a stray `CLAUDE_CONFIG_DIR`. It then checks the resumed processes' variable and cwd.
-
-A supervisor runs the `wsxd` that started it, so a pane resumed by an older wsxd keeps the older behavior until it is restarted. `crates/wsx-daemon/tests/live_handoff.rs` `a_resumed_agent_that_quits_leaves_a_usable_shell` quits an agent in its alternate screen with all kitty flags and mouse reports on and a stale generation, then types a line as key events and reads the shell's answer.
+A supervisor runs the `wsxd` that started it, so a pane resumed by an older wsxd keeps the older behavior until it is restarted. `crates/wsx-daemon/tests/cold_agent_restore.rs` covers the resumed profile and directory, `crates/wsx-daemon/tests/live_handoff.rs` the shell left after a resumed agent quits.

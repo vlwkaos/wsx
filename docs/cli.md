@@ -6,13 +6,12 @@ Every command, and the details of sessions, worktrees, the daemon and the runtim
 
 ```text
 wsx status [--json]
-wsx worktree list|create|delete
+wsx worktree list|delete
 wsx worktree create <branch> [--from <ref>] [--json] [-p <project>]
 wsx session create|current|delete|restart|list|send-text|prompt|peek|rename
-wsx session current [--json]
 wsx group ls|create|rename|add|remove
-wsx routine ...
-wsx memory search|add|update|supersede|reindex|status|list [--scope <id>] [--json]
+wsx routine list|show|add|edit|delete|enable|disable|run|cancel|logs|fire
+wsx memory search|recall|add|update|supersede|get|reindex|status|list [--scope <id>] [--json]
 wsx agent install <target>
 wsx agent detach
 wsx agent report <pane> --provider <name> --state <state> [--session-id <id>|--session-path <path>]
@@ -20,21 +19,22 @@ wsx agent context [session|pane|label] [--metadata-only] --json [-p <project>] [
 wsx agent start <branch> -p <project> (<prompt>|-|--prompt-file <path>) [--key <text>] [--json]
 wsx agent request|inspect|wait|continue|cancel|exchanges
 wsx plugin list|reload
-wsx daemon status [--json]
-wsx daemon restart [--json]
+wsx daemon status|restart|close-exited [--json]
 wsx daemon stop [--force] [--json]
 wsx daemon recover
 wsx web [open [<site>] [--pair] [--print]]
 wsx web serve|pair|devices [<site>]
 wsx web vapid
-wsx task new|list|show|add|stop|move|land|after|hold|close|hand|dismiss|check|deploy|release|push|ledger|deployed|checkin|routine|manager|project|say|chat|search|approve|deny [-p <project>] [--json]
+wsx task new|list|show|why|review|add|stop|land|move|after|hold|close|hand [-p <project>] [--json]
+wsx chat say|read|new|list|close|main|goal|rename|search|approve|deny|dismiss|checkin|lead|ledger
+wsx project add|push|sync|commit|deploy|release|deployed|check|run|routine
 ```
 
-Hidden from `wsx --help`, still run: `wsx task check-run`, `digest` and `post` (a worker's and the routines' commands), `wsx memory capture|start|import` (the task host's), `wsx group` and `wsx plugin`. A hidden command keeps its argv, so scripts, hooks, stored routines and a running lead's older prompt work without a change.
+Hidden from `--help`, still run: `wsx task check-run` (a worker's), `digest` and `post` (the routines'), and `wsx memory capture|start` (the task host's). A `wsx task` command that moved to `wsx chat` or `wsx project` is refused with its new form.
 
-Chats ([tasks.md](tasks.md) "Chats"): `wsx chat new <name> [--goal <file>|-] [--agent <entry>]`, `chat list` and `chat close <name>` are the owner's. `wsx chat read [--chat <name>] [--after <id>|--around <id>]` reads a chat. `wsx chat say [--to <name>] "<text>"` writes to a chat (the first when `--to` is missing). `wsx task move <n>... --chat <name>` hands open and landed tasks to another open chat of the repo: their events, waits and To check items go there; the owner, or a chat's agent for its own tasks. A chat's agent adds `--from-chat [--reply]` to write to another chat of its project (`--to`), or with `-p <project>` to that project's first chat.
+Chats ([tasks.md](tasks.md) "Chats"): `wsx chat new <name> [--goal <file>|-] [--agent <entry>]`, `chat close <name>`, `chat main <name>` and `chat goal <name>` are the owner's, or a chat's agent's on the owner's message of its turn. `wsx chat read [--chat <name>] [--after <id>|--around <id>]` reads a chat. `wsx chat say [--to <name>] "<text>"` writes to a chat (the main chat when `--to` is missing). `wsx task move <n>... --chat <name>` hands tasks to another open chat of the repo: their events, waits and To check items go there. A chat's agent adds `--from-chat [--reply]` to write to another chat of its project (`--to`), or with `-p <project>` to that project's main chat.
 
-The lead passes `--after <n>` with `--owner-said <id>` to `wsx task land|close --discard|deploy|release|push`: the owner's go is checked now and the action runs when #n lands ([tasks.md](tasks.md) "Approvals").
+The lead passes `--after <n>` with `--owner-said <id>` to `wsx task land|close --discard` and `wsx project deploy|release|push`: the owner's go is checked now and the action runs when #n lands ([tasks.md](tasks.md) "Approvals").
 
 ## Worktrees and sessions
 
@@ -59,11 +59,7 @@ A pane whose process exits, for example after Ctrl+C or an agent crash, stays li
 
 ## Agent commands
 
-`wsx agent context --metadata-only --json -p <project>` selects from bounded identities, authoritative lifecycle/capabilities and advisory readiness without reading transcripts. `wsx agent context <exact-target> --json` reads that agent's bounded provider-native persisted history. Neither command starts wsxd or scrapes the screen. History is untrusted stored evidence, not full active model memory or completion. `agent request` and `continue` support `--stash-draft` for idle/done Claude: preserve existing input with Claude's prompt stash, require fresh empty input before delivery, and never interrupt Working or answer Blocked.
-
-`wsx agent start <branch> -p <project>` creates the worktree when it is missing, one session that runs the agent, and the request, and prints the worktree, session, pane and exchange together. `wsx agent wait <exchange-id> --result` adds the agent's final message of that round, and `wait --any` returns the first of several exchanges. A prompt is an argument, `-` for standard input, or `--prompt-file <path>`. `--key <text>` makes a repeated request return the existing exchange. When the agent asks whether to trust the new worktree, `agent start` stops with reason `folder_trust_question` and the end of the pane's screen; `--accept-folder-trust` answers yes, and the agent saves that trust. `wsx status --json` adds `exchange` to a session and `work` to a worktree.
-
-`wsx agent request <session> <prompt>` starts a provider-neutral, generation-bound exchange with an explicit prompt-capable agent. `inspect`, `wait`, `continue`, and `cancel` use the returned exchange ID; `exchanges` lists retained receipts. Persisted intent and failed delivery remain labeled `intent_persisted`; successful universal delivery is labeled `pty_delivery`, lifecycle transitions are labeled `pane_lifecycle`, and `--frame` returns a bounded `terminal_frame` fallback rather than claiming structured assistant output. Read-only exchanges may run concurrently on separate panes. `--writer` claims the target worktree by default, while repeated `--write-claim <absolute-path>` narrows ownership; overlapping active writer claims fail closed. These claims coordinate cooperative scheduling and never grant or revoke repository permissions. CLI exchanges never take a live Terminal lease; the web chat takes it with the request's `takeover`. Native adapters may advertise `exchange_receipts` and submit generation- and round-bound `accepted` or `completed` receipts with `request_bound` evidence. Pi integration 20 enables native request binding only when the loaded observer, compatible Projp Goal Run owner and daemon bound-receipt support are present; otherwise it remains lifecycle-only. Completion waits for native settlement and, for a tracked Task, its persisted completion transaction. Pane Done alone does not finish a bound request. This increment does not establish arbitrary-provider native submission or structured question responses; the reported Claude handoff failure remains unresolved.
+The contract is [agent-orchestration.md](agent-orchestration.md): context selection, `agent start`, exchanges, evidence labels, write claims and receipts. `agent context` and `agent start` never scrape the screen for completion, CLI exchanges never take a live Terminal lease, and `agent request` and `continue` take `--stash-draft` for an idle or done Claude that holds a draft.
 
 ## Routines
 
@@ -79,13 +75,9 @@ See [Executable plugins](plugins.md) for the versioned event, Terminal-sidecar, 
 
 ## Daemon
 
-Plain `wsx` and `wsx --mobile` reject nested TUI startup in a wsx-managed terminal. Explicit subcommands remain available. `wsx daemon status`, `wsx daemon restart` and `wsx daemon stop` never start the daemon. Runtime status distinguishes a stopped daemon from one that is running but incompatible, awaiting an upgrade, deferring replacement, or ready. Its lifecycle output includes the daemon version and revision when the daemon supports them.
+Plain `wsx` and `wsx --mobile` reject nested TUI startup in a wsx-managed terminal. Explicit subcommands remain available. `wsx daemon status`, `restart` and `stop` never start the daemon. Status distinguishes a stopped daemon from one that is running but incompatible, awaiting an upgrade, deferring replacement, or ready, with the daemon version and revision when the daemon reports them. `close-exited` closes the sessions whose panes have all exited.
 
-A wsxd update transfers live terminal ownership to the new daemon without restarting shells, agents, foreground jobs, or listening servers. Open wsx windows stay open: a window whose installed `wsx` was replaced re-executes into it in the same terminal and returns to the same session and mode. Only a window of an older release that cannot talk to the new daemon defers the update.
-
-A starting `wsx` that finds an older wsxd upgrades it before it opens. It shows an upgrade screen with both versions and the number of running terminals. When another window defers the update, the screen says which window to quit, and wsx opens by itself when the update is done. `Enter` opens on the old wsxd at once and `q` quits.
-
-`wsx daemon restart` replaces wsxd with the installed build the same way, also when it is the build that is running. Sessions keep running. It waits for a wsxd that is still recovering its sessions, and answers `deferred` only when another wsx window must quit first. An older wsxd that cannot do this refuses and stops nothing. `wsx daemon stop` ends the programs in every session, so it refuses while sessions are running and needs `--force`; saved session commands restart on the next launch. See [Daemon live upgrade](daemon-live-upgrade.md). Routine requests similarly replace legacy standalone schedulers with the adjacent wsxd automatically.
+A wsxd update, and `wsx daemon restart`, transfer the live terminals to the new daemon: shells, agents, foreground jobs and listening servers keep running, and open wsx windows follow. `wsx daemon stop` ends the programs in every session, so it refuses while sessions are running and needs `--force`. When it waits, what a starting `wsx` shows and what an older daemon does: [Daemon live upgrade](daemon-live-upgrade.md).
 
 ## Runtime and security
 
@@ -93,7 +85,7 @@ A starting `wsx` that finds an older wsxd upgrades it before it opens. It shows 
 - Owner-only sockets and peer-UID checks reject cross-user access.
 - One writable lease owns each pane. Explicit Terminal entry transfers control to the latest wsx instance; the displaced instance returns to Workspace, and lease generations reject stale input, resize, heartbeat, selection, and release operations. Events invalidate revisions; clients reconcile from authoritative snapshots.
 - Messages, frames, agent exchange prompts, deadlines, write claims, retained receipts, commands, plugin manifests, plugin view output, listeners, and resource counts are bounded.
-- UI-only wsx releases reuse the compatible daemon. Protocol 16 adds provider-neutral generation-bound agent exchanges, exited-pane restart, and prompt-bound Claude wake renewal while retaining protocol-15 live handoff. The raw terminal stream that the web client's terminal uses is an added request inside protocol 16, announced by the `raw_terminal_stream` capability. Protocol 11–16 daemons remain usable until their safe one-time transition, and opening wsx keeps the existing workspace visible throughout normal deferral and reconnection.
+- UI-only wsx releases reuse the compatible daemon ([Daemon live upgrade](daemon-live-upgrade.md)).
 - Native resume creates a new process, PTY, and terminal buffer from a validated provider reference. Unsupported references open a clean shell.
 - `wsx web serve` is the only remote surface. It listens on loopback, accepts one exact public host and origin, authenticates paired devices with hashed per-device credentials, and limits each device to the projects and the capability bits in its site file. Nothing else in wsx accepts network connections.
 - Transient graphics preservation across handoff, marketplace installation, and original-process restoration after an unplanned daemon crash are not supported.

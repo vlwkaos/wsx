@@ -1,11 +1,7 @@
 {
   "version": 1,
   "skills": {
-    "pyg/agentic-dev-guide": "enable",
-    "pyg/headless-terminal": "enable",
-    "pyg/release": "enable",
-    "pyg/rust-release": "enable",
-    "pyg/terminal-capture": "enable"
+    "pyg/ko-reader-brief": "enable"
   },
   "agents": [
     "universal",

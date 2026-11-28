@@ -169,7 +169,7 @@ pub(super) fn preamble(notes: &Path) -> String {
 pub(super) fn matching(store: Store, said: &str) -> String {
     let store = [store.without_transcripts()];
     // ^ The configured engine, as `wsx memory search` has it: the seam where the owner's engine
-    // reaches a prompt (docs/design/seams.md "Memory").
+    // reaches a prompt (docs/design/orchestration.md "Seams").
     let engines = Engines::configured();
     let mut hits = Vec::new();
     for kind in ["rule", "fact"] {
