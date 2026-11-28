@@ -9,10 +9,9 @@ Releases before 0.43.0 are on [GitHub Releases](https://github.com/vlwkaos/wsx/r
 - `wsx project add <git url>` clones and registers a project without a folder named: into the current project's folder, else the folder that holds the most projects, else `~/ws`.
 - `WSX_HOME` holds all of wsx's own folders (config, web sites, plugins, state, cache) for a second wsx on one machine; `scripts/dev.sh` sets only it.
 - Memory: `memory.engine = "ir"` ranks `wsx memory search|recall`, `wsx chat search` and the records an owner message gets with the `ir` command; without `ir` the built-in answers with a notice.
-- Tasks: `tasks.router.model` (off by default) lets a small model add `@<chat>` or `/new <name>` to an owner message that has neither. A message that starts with `/new <name>` forks into a new chat, one that starts with `@<chat>` goes to that open chat of any project.
-- Tasks: `tasks.roles` names the areas of a large repo; `wsx chat new <name> --role <role>` opens a chat that owns the role's paths and runs on its agent.
+- Tasks: an owner message that starts with `/new <name>` forks into a new chat.
+- Tasks: `wsx project stop` stops every chat turn and running task of a project in one call, with no model turn; no chat takes a turn and no agent opens, adds to or lands a task until the owner's next message.
 - Tasks: `tasks.contracts` names the files of decided behavior; a land that changes one of their lines needs the owner, and one that only adds lines lands with a note.
-- Tasks: `wsx chat say --uses <dependency>` sends one message to the lead of every registered project that names that dependency.
 - Tasks: `tasks.land.mode: pr` lands a task by pushing its branch and opening its pull request with `gh`.
 - TUI: from 130 columns the chat has a rail of chats (`^g` gives it the keys); a `#N` in a message opens that task beside the chat; `⌥Enter` starts a new line; a mermaid block is drawn as a Unicode diagram when it fits.
 
@@ -21,8 +20,9 @@ Releases before 0.43.0 are on [GitHub Releases](https://github.com/vlwkaos/wsx/r
 - Names: the main chat's agent is the **lead** on every screen, help line and doc. This includes "Lead chat" on `m` and the notification switch "A chat needs me". The `--to manager` alias and the `task manager-host` argv keep their names.
 - CLI: `wsx task` splits by what a command acts on. `wsx chat` talks and decides, `wsx task` keeps one task's life, `wsx project` holds the code side. An old form such as `wsx task say` is refused with its new one.
 - Config: `tasks.manager` is split into `tasks.chats` and `tasks.lead`; a project that still has `tasks.manager` is refused with the new keys named.
-- Tasks: wsx no longer makes a chat named after each repo; a repo gets a chat only when one is asked for (`wsx chat new`, the web's New chat, `/new`, the lead's fork). The main chat (`wsx chat main <chat>`) hears routine results and tasks no open chat owns.
-- Tasks: a project's lead forks every message that asks for work into a new chat; closing that chat before it owns a task undoes the fork.
+- Tasks: wsx no longer makes a chat named after each repo; a repo gets a chat only when one is asked for (`wsx chat new`, the web's New chat, `/new`). The main chat (`wsx chat main <chat>`) hears routine results and tasks no open chat owns.
+- Tasks: a project's lead runs one task per goal and opens no chat on its own; closing a chat the owner's `/new` opened before it owns a task undoes the fork. Chats no longer split a goal into a task per area.
+- Tasks: wsx's Claude agents start no subagents (`Agent` is a disallowed tool); on 2026-11-28 subagents were 80% of the workers' tokens.
 - Tasks: the lead runs on `tasks.lead.model` (default `sonnet` on Claude) and rotates past `tasks.lead.rotateTokens`.
 - Tasks: a task or chat keeps its own agent for life; a usage limit or failed sign-in is waited out on it, and one already on a fallback returns to its own agent. A failed sign-in pushes once, not on each retry. `tasks.agent.fallback` and `tasks.agent.maxWaitMinutes` are refused; `tasks.chats.standIns` names the stand-in agents.
 - Tasks: every chat has the same capabilities, from one table that the broker and the agents' instructions are built from.

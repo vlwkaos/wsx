@@ -31,7 +31,7 @@ and concepts grew while the owner's messages did not. Continue a line of work; o
 ## 4. The design
 
 ```
-owner message -> router: rules (/new, @chat, reply-quote), then a small model (stay | chat | new)
+owner message -> router: rules (/new, reply-quote)
   same goal or a new one -> current chat: one task per goal, in sequence
   /new <name>  -> the owner's fork: a new chat for a second long goal
   other project or mail -> that project's lead
@@ -48,9 +48,8 @@ chat -> one task per goal (no subagents) -> workbench -> proof card -> inbox: De
 1. **Lead: yes.** One always-open lead per project. Since 2026-11-28 it forks nothing: one goal is one task, and
    only the owner opens another chat (`/new`); its forks fanned out to 4 chats and 7 tasks in an hour for one land. It runs on its own lighter model and context
    limit (`tasks.lead.model`, `tasks.lead.rotateTokens`); "lead" is the name everywhere (stored values stay).
-2. **Router: automatic with undo.** Rules first, then Haiku (or the local model while Claude is limited) reading only
-   the message and the open chats' goal lines. A moved message dims in place under "⑂ moved to *name* · undo · open";
-   focus stays; a long press moves any message by hand.
+2. **Router: `/new` only.** Decided 2026-11-23 as rules then a small model with undo; on 2026-11-28 the model and
+   `@<chat>` moves went, with no use on record. The owner's `/new` and its undo stay.
 3. **Landing:** `local` or `pr` per project.
 4. **Ask items, closed by code only.** Every suggestion, question or approval is one inbox item with a basis (subject,
    commit, files); prose cannot ask. Code closes it when a newer item of the same chat and subject replaces it, when a
@@ -88,7 +87,7 @@ Built: workbenches warm by copy-on-write (step 2), mail between desks (step 6).
 | 1 | Gate: contract files, scenarios by path, triage | a nightly full run on main that starts a fix task, then a single task's red judged against main's last result; a failed part reruns once and is counted flaky; later: web parts by area, results keyed by input hash |
 | 2 | Workbenches | the cap per machine |
 | 3 | Chat engine on one phase table; desk as code; no event turns | [engine.md](engine.md); approvals, deploys, routine ends and recaps still start lead turns; one test `Fixture` and the no-screen scenario sections moved into nextest; browser checks opt-in |
-| 4 | Router and fork with brief | the model move's undo; a part's brief written by the current chat; replay accuracy 90% on hand labels |
+| 4 | Router and fork with brief | removed 2026-11-28: only the owner's `/new` forks |
 | 5 | Proof card, preview on a leased port, inbox | all of it, mockups first; the inbox projection (`inbox`, `chat_rows`) in wsx-core, checked against a replayed day before any screen |
 | — | Agents (section 8) | re-dispatch to a peer as a Decide item (needs the inbox); tiers; circuit breaker; provenance |
 | — | Deletions (decision 7) | `manager-host` and `run_old`, `.gtrconfig` and old `config.toml` imports, old web `#/p/...` bookmarks; merge `wsx routine` into `wsx project routine`; one way to add a project (`ops::add_project`) |
