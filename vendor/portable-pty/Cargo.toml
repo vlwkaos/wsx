@@ -61,18 +61,3 @@ serde_support = [
     "serde",
     "serde_derive",
 ]
-
-[target."cfg(windows)".dependencies.winapi]
-version = "0.3"
-features = [
-    "winuser",
-    "consoleapi",
-    "handleapi",
-    "fileapi",
-    "libloaderapi",
-    "namedpipeapi",
-    "synchapi",
-]
-
-[target."cfg(windows)".dependencies.winreg]
-version = "0.10"

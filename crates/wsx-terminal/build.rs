@@ -1,5 +1,6 @@
 use std::{env, fs, path::PathBuf, process::Command};
 
+// scripts/vendor-ghostty.sh reads the targets from this match and repeats the Zig arguments below.
 fn zig_target(target: &str) -> &str {
     match target {
         "x86_64-unknown-linux-gnu" => "x86_64-linux-gnu",
