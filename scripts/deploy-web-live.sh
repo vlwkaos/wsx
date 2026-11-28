@@ -30,7 +30,7 @@ trap 'code=$?; [ $code -eq 0 ] || echo "deploy failed at step: $step (exit $code
 step "debug build"
 cargo build --locked -p wsx -p wsx-daemon
 here=$(pwd)
-since=$(cd "$main" && "$here/target/debug/wsx" task deployed --json \
+since=$(cd "$main" && "$here/target/debug/wsx" project deployed --json \
   | python3 -c 'import json, sys; print((json.load(sys.stdin).get("deploy") or {}).get("commit") or "")')
 # ^ An assignment keeps its command's exit, so a failed listing stops the deploy (set -e).
 touched=$("$here/target/debug/wsx" task touched-scenarios --since "$since")
