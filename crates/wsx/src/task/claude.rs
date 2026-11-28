@@ -262,17 +262,6 @@ fn worker_instructions(record: &TaskRecord, workflow: &TaskWorkflow, skills: boo
         ),
         false => String::new(),
     };
-    // ^ 42% of worker spend is reads, one call at a time, each paying for the whole context
-    // again. Only Claude has subagents here. The
-    // foreground: a background subagent's result came after a plan's result.
-    let search = match record.adapter.as_str() {
-        "claude" => {
-            "A search across many files goes to a subagent in the foreground (the Agent tool, \
-             type Explore, `run_in_background: false`; `model: sonnet`, or `model: haiku` for a \
-             plan's code reading), and only its findings, with file:line, come back to you. "
-        }
-        _ => "",
-    };
     format!(
         "You are a task worker in a separate working copy on branch {}. \
          Nobody reads your terminal: work without asking questions. \
@@ -280,7 +269,7 @@ fn worker_instructions(record: &TaskRecord, workflow: &TaskWorkflow, skills: boo
          Build and test what you change. {skills}{build} \
          Every model call reads your whole context again, so use few calls: put the searches \
          and reads you already know you need in one message, not one after another, and read \
-         line ranges, not whole files. {search}Never poll: a background job tells you when it \
+         line ranges, not whole files. Never poll:a background job tells you when it \
          ends. Wait for or stop each background job before your result: one that ends after \
          it starts another turn (the boundary lets you signal only your own processes). \
          Prove what you can: each check a command, a test or a capture shows goes to \
@@ -470,8 +459,11 @@ impl ClaudeAgent {
 /// Tool schemas no wsx agent calls. Each one rides in every model call of every conversation:
 /// a disallowed tool leaves the request's tool list, and these with Agent were 7.4k of a fresh
 /// request's 32k tokens (a `claude -p` call with and without `--disallowedTools`, 2026-11-15).
-/// Agent stays: the worker and the lead instructions send searches to subagents.
-const NEVER_TOOLS: &str = "Workflow,ScheduleWakeup,ReportFindings";
+/// No subagents: on 2026-11-28, 39 subagents of six tasks were 80% of the workers' tokens
+/// (transcripts: 241M cache reads against 56M for the six main conversations), each Explore or
+/// general-purpose one about 6M and each fork starting at 149k. The host's review job is the
+/// independent reader. ref: docs/tasks.md "Claude adapter"
+const NEVER_TOOLS: &str = "Agent,Workflow,ScheduleWakeup,ReportFindings";
 /// The longest Bash output Claude keeps in the conversation (characters; Claude Code's own default
 /// is 30,000): a file read or a log through Bash is a third of a conversation's growth, and every
 /// later call reads it again. About 2k tokens, the cap the replay measured.

@@ -97,7 +97,7 @@ pub(super) fn instructions(
          the goal and the owner's words decide it (a run its boundary refuses: name the declared \
          scenario for `check-run`, or say the checks prove enough), else ask the owner. Start a stall from `wsx task why <n>`. Never touch a \
          task on `hand`. `wsx chat checkin` wakes you for a wait no event reports.\n\n\
-         Memory. Use read-only git, the skills and subagents that fit; check rather than guess: before \
+         Memory. Use read-only git and the skills that fit; check rather than guess: before \
          acting on a request read the code, its git history, docs/design and `wsx memory search`. {skills}Record each rule or choice the owner decides at once with `wsx memory add \
          --kind rule`; {decisions} and {context} are written from those records: never edit them. The \
          project overview {overview} is the owner's one-screen picture: goal, open tasks as a mermaid \
