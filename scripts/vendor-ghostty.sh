@@ -3,8 +3,10 @@
 # libghostty-vt build reads. The pin is in vendor/libghostty-vt.vendor.json.
 #   scripts/vendor-ghostty.sh <unpacked-source-dir>
 # Kept: every source file Zig lists as an input in its cache manifests, for each target of
-# crates/wsx-terminal/build.rs, plus include/ (installed headers), LICENSE, VERSION and the
-# pkg/ build.zig and build.zig.zon files (Zig loads those path packages before it builds).
+# crates/wsx-terminal/build.rs, plus include/ (installed headers), VERSION, every LICENSE
+# file, pkg/README.md (the license of pkg/) and the pkg/ build.zig and build.zig.zon files
+# (Zig loads those path packages before it builds). The source's VERSION must match the pin.
+# The inputs are those a macOS host reads; CI's Linux job is the check for a Linux host.
 # The pruned tree is built for every target before it replaces the vendored one.
 # Needs macOS (for the macOS targets) and Zig; ZIG names another zig.
 set -eu
@@ -15,12 +17,15 @@ work=$(mktemp -d "${TMPDIR:-/tmp}/vendor-ghostty.XXXXXX")
 trap 'rm -rf "$work"' EXIT
 
 python3 -I - "$root" "$source" "$work" <<'PY'
-import os, pathlib, re, shutil, subprocess, sys
+import json, os, pathlib, re, shutil, subprocess, sys
 
 root, source, work = (pathlib.Path(arg).resolve() for arg in sys.argv[1:])
 targets = re.findall(r'=> "([\w-]+)",', (root / "crates/wsx-terminal/build.rs").read_text())
 if not targets:
     sys.exit("vendor-ghostty: no targets found in build.rs")
+pin = json.loads((root / "vendor/libghostty-vt.vendor.json").read_text())["extracted_dir"]
+if pin != f"libghostty-vt-{(source / 'VERSION').read_text().strip()}":
+    sys.exit(f"vendor-ghostty: the source is not {pin}; change the pin in vendor/libghostty-vt.vendor.json first")
 full, pruned = work / "full", work / "pruned"
 shutil.copytree(source, full, ignore=shutil.ignore_patterns(".zig-cache", "zig-out"))
 
@@ -36,8 +41,8 @@ def build(tree, target):
     return cache
 
 
-keep = {"LICENSE", "VERSION", "build.zig", "build.zig.zon"}
-for path in [*(full / "include").rglob("*"), *(full / "pkg").rglob("build.zig"), *(full / "pkg").rglob("build.zig.zon")]:
+keep = {"VERSION", "build.zig", "build.zig.zon", "pkg/README.md"}
+for path in [*(full / "include").rglob("*"), *full.rglob("LICENSE*"), *(full / "pkg").rglob("build.zig"), *(full / "pkg").rglob("build.zig.zon")]:
     if path.is_file():
         keep.add(str(path.relative_to(full)))
 for target in targets:
@@ -63,7 +68,8 @@ assemble(pruned)
 for target in targets:
     shutil.rmtree(build(pruned, target))
 vendored = root / "vendor/libghostty-vt"
-shutil.rmtree(vendored, ignore_errors=True)
+if vendored.exists():
+    shutil.rmtree(vendored)
 assemble(vendored)
 size = sum((vendored / name).stat().st_size for name in keep)
 print(f"vendor-ghostty: wrote {len(keep)} files, {size} bytes to {vendored}")

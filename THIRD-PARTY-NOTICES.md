@@ -21,7 +21,7 @@ wsx builds the pinned C API behind the private `wsx-terminal` Rust boundary.
 - Release license file: `LICENSE-portable-pty.md`
 
 The vendored package contains the audited PTY backend used by wsxd. wsx added
-`unix::master_from_raw_fd` and removed the Windows and serial backends and the examples.
+`unix::master_from_raw_fd` and removed the Windows code, the serial backend and the examples.
 
 ## YAML project configuration
 
@@ -45,7 +45,7 @@ this file, their only copy in the repository.
 - highlight.js: `highlight.js` 11.11.1 (core and 13 grammars), https://github.com/highlightjs/highlight.js, BSD-3-Clause
 - Mermaid: `mermaid` 11.17.2, https://github.com/mermaid-js/mermaid, MIT
 - JetBrains Mono: JetBrains Mono 2.304, https://github.com/JetBrains/JetBrainsMono, SIL Open Font License 1.1
-- Symbols Nerd Font Mono: Symbols Nerd Font Mono 3.4.0, https://github.com/ryanoasis/nerd-fonts, MIT
+- Symbols Nerd Font Mono: Symbols Nerd Font Mono 3.4.0, https://github.com/ryanoasis/nerd-fonts, MIT (glyph names removed)
 
 ## License texts of the web client browser files
 

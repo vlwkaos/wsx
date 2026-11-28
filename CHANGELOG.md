@@ -53,6 +53,9 @@ Releases before 0.43.0 are on [GitHub Releases](https://github.com/vlwkaos/wsx/r
 - Tasks: `wsx task preview` and `tasks.preview`, with the web's *Try* and the TUI's `T`; a config that still sets `tasks.preview` loads with an "unknown keys ignored" warning. A preview is designed again in `docs/design/orchestration.md`.
 - Tasks: the hidden `wsx task handback <n>`; run `wsx task hand <n> --back`.
 - Tasks: `tasks.manager.reviewMinutes` and the "waits on the manager" stall.
+- Tasks: `wsx task widths` and the lane width that check-run records carried (both unreleased); old log lines with `width` still load.
+- Tasks: `tasks.manager.reviewMinutes` and the "waits on the manager" stall, which the review job replaces. A config that still sets it loads with an "unknown keys ignored" warning.
+- Web terminal: the 2.4 MB ttf fallback of the symbols font; the page loads only the woff2.
 
 ### Fixed
 
@@ -70,6 +73,7 @@ Releases before 0.43.0 are on [GitHub Releases](https://github.com/vlwkaos/wsx/r
 - Tasks: stopping an agent also stops its descendant processes.
 - Tasks: `wsx task -p <project> host ...` from an agent is refused like `wsx task host ...`.
 - Web terminal: the symbols font's woff2 has its 4-byte padding; without it CoreText, Apple's font reader, refused the file. The 2.4 MB ttf fallback is gone. The repository's vendored Ghostty and `portable-pty` trees keep only what the build reads.
+- Web terminal: the symbols font's woff2 has its 4-byte padding; without it CoreText, Apple's font reader, refused the file.
 - Tasks: a task host that restarted while its task waited for disk space or the load kept the wait with nothing to end it, so the task never moved again. It is now an orphan: the chat that owns it hears it, then it waits on you.
 - Tasks: `wsx task hand` during a step that started while an earlier result's checks still ran: those checks could end the owner's hand by making the task ready or failed. A hand now ends every source of work as a stop does, and `--back` runs the checks again.
 - Landing: two tasks that land at once no longer leave one stopped with "Not possible to fast-forward". A task whose fast-forward fails because another task landed first rebases onto the new tip and checks again, as docs/tasks.md "Landing" step 3 says.
