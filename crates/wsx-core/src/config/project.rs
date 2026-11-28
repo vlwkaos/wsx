@@ -149,8 +149,6 @@ struct TasksFile {
     scenario_free: Vec<String>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     contracts: Vec<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    router: Option<TaskRouterFile>,
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     env: BTreeMap<String, String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -268,13 +266,6 @@ struct TaskLandFile {
     auto: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     mode: Option<String>,
-}
-
-#[derive(Debug, Default, Deserialize, Serialize)]
-#[serde(default, deny_unknown_fields)]
-struct TaskRouterFile {
-    #[serde(skip_serializing_if = "Option::is_none")]
-    model: Option<String>,
 }
 
 #[derive(Debug, Default, Deserialize, Serialize)]
@@ -666,18 +657,6 @@ fn validate_tasks(file: Option<TasksFile>) -> Result<TaskConfig, String> {
     config.scenarios = validate_scenarios(file.scenarios, file.scenario_paths)?;
     config.scenario_free = validate_globs(file.scenario_free, "tasks.scenarioFree")?;
     config.contracts = validate_globs(file.contracts, "tasks.contracts")?;
-    config.router_model = file
-        .router
-        .and_then(|router| router.model)
-        .map(|model| model.trim().to_string())
-        .filter(|model| !model.is_empty());
-    if config
-        .router_model
-        .as_deref()
-        .is_some_and(|model| model.len() > 64 || model.contains(char::is_whitespace))
-    {
-        return Err("tasks.router.model must be one model name".into());
-    }
     config.env = validate_env(file.env)?;
     config.writable = match file.boundary {
         Some(boundary) => validate_writable(boundary.writable)?,

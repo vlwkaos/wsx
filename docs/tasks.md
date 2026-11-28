@@ -606,15 +606,12 @@ The project's main chat with no goal is its **lead** ([design/orchestration.md](
 
 ## Router
 
-An owner message can name where it goes ([design/orchestration.md](design/orchestration.md)). The chat it is written in reads it first (`accept`), from the CLI, web and TUI alike:
+One owner prefix names where a message goes. The chat it is written in reads it first (`accept`), from the CLI, web and TUI alike:
 
-- `/new <name> <words>`: the words fork into the new chat `<name>` ("Lead", Fork).
-- `@<chat> <words>`: the words go to the open chat `<chat>` of any registered project; it logs `moved_from {from, message}` ("⑂ From <chat>"), this one `moved {to, message}` ("⑂ Moved to <chat>").
-- This chat logs `routed {message, to}` and the whole message, and takes no turn on it. A failure notes `move_failed` ("⑂ Not moved to <chat>: <why>; say it again") or `fork_undone`, also at the next start of a host that stopped midway.
-- Only what the owner types is routed; handed-on words, mail and chats' messages are not.
-- Refused with nothing logged: `/new` with a used name or no words, `@<chat>` with no words. An `@word` naming no open chat or itself, or a later prefix, is just text.
-
-**The model** (`tasks.router.model`, e.g. `haiku`; off by default): before an unprefixed owner message goes in, `owner::say` asks it once (`claude -p`, no tools, 20 s) with the message and each open chat's name and goal, answering `stay`, `chat <name>` or `new <name>`, which add the matching prefix. Any failure or invalid answer leaves the message where it was; quoted replies, mail and chat messages ask no model. A model move has no undo.
+- `/new <name> <words>`: the words fork into the new chat `<name>` ("Lead", Fork). This chat logs `routed {message, to}` and the whole message, and takes no turn on it. A failure notes `move_failed` ("⑂ Not forked to <chat>: <why>; say it again") or `fork_undone`, also at the next start of a host that stopped midway.
+- Only what the owner types is routed; handed-on words and chats' messages are not.
+- Refused with nothing logged: `/new` with a used name or no words. Any other text, `@<chat>` too, stays in the chat as words.
+- Removed on 2026-11-28 with no use on record: `@<chat>` moves and the router model (`tasks.router.model`); a config that still sets `tasks.router` is refused.
 
 ## Recap
 

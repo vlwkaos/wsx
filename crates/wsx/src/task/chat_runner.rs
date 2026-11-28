@@ -612,9 +612,9 @@ impl ChatRunner {
                 continue;
             };
             let settled = log[at..].iter().any(|later| match &later.event {
-                ChatEvent::Moved { message: m, .. }
-                | ChatEvent::Forked { message: m, .. }
-                | ChatEvent::MoveFailed { message: m, .. } => m == message,
+                ChatEvent::Forked { message: m, .. } | ChatEvent::MoveFailed { message: m, .. } => {
+                    m == message
+                }
                 ChatEvent::ForkUndone { to: undone } => undone == to,
                 _ => false,
             });
@@ -740,10 +740,10 @@ impl ChatRunner {
         if text.len() > MAX_MESSAGE_BYTES {
             anyhow::bail!("the message is larger than the limit of {MAX_MESSAGE_BYTES} bytes");
         }
-        // ^ The router: `/new <name>` and `@<chat>` send the owner's message on; this chat logs it
+        // ^ The router: `/new <name>` sends the owner's message on; this chat logs it
         // as delivered and takes no turn on it (docs/tasks.md "Router").
         if typed && check.is_none() {
-            if let Some(route) = chats::route_rule(&text, self.dir.name())? {
+            if let Some(route) = chats::route_rule(&text)? {
                 return self.route_away(route, text, short, quote);
             }
         }
@@ -788,17 +788,14 @@ impl ChatRunner {
         short: Vec<Short>,
         quote: Option<u64>,
     ) -> Result<u64> {
-        if let chats::Route::New { name, .. } = &route {
-            if store::chats_root().join(name).exists() {
-                anyhow::bail!("chat {name} was opened before: a fork needs a new name");
-            }
+        let chats::Route::New { name, .. } = &route;
+        if store::chats_root().join(name).exists() {
+            anyhow::bail!("chat {name} was opened before: a fork needs a new name");
         }
         let id = self.next_id();
         // ^ `Routed` first: a restart between the two finds no message to take.
-        let to = match &route {
-            chats::Route::New { name, .. } => name.clone(),
-            chats::Route::To { chat, .. } => chat.clone(),
-        };
+        let chats::Route::New { name: to, .. } = &route;
+        let to = to.clone();
         self.dir.append(ChatEvent::Routed { message: id, to })?;
         self.dir.append(ChatEvent::Message {
             id,
@@ -827,27 +824,6 @@ impl ChatRunner {
                         None,
                     );
                     (name, sent.map(|_| ()))
-                }
-                chats::Route::To { chat, text } => {
-                    // ^ The chat's own project: an `@` reaches a chat of any registered project.
-                    // `move_message` notes the move, or its own failure.
-                    match chats::open_chat(&chat)
-                        .and_then(|dir| super::project_by_id(&dir.project_id))
-                    {
-                        Ok((project, main)) => {
-                            let _ = owner::move_message(
-                                (&project, &main),
-                                &exe,
-                                super::launch_chat(&main),
-                                &origin,
-                                id,
-                                text,
-                                &chat,
-                            );
-                            return;
-                        }
-                        Err(error) => (chat, Err(error)),
-                    }
                 }
             };
             // ^ A fork that failed after its start notes `fork_undone` itself; any other failure is

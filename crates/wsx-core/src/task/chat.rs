@@ -1256,23 +1256,11 @@ fn note_row(entry: &ChatEntry, names: &Names) -> Option<ChatRow> {
             entry,
             format!("\u{2442} Fork to {to} undone"),
         )),
-        ChatEvent::Moved { to, .. } => Some(ChatRow::new(
-            RowKind::Note,
-            row_key(entry, &format!("moved-{to}")),
-            entry,
-            format!("\u{2442} Moved to {to}"),
-        )),
-        ChatEvent::MovedFrom { from, .. } => Some(ChatRow::new(
-            RowKind::Note,
-            row_key(entry, &format!("moved-from-{from}")),
-            entry,
-            format!("\u{2442} From {from}"),
-        )),
         ChatEvent::MoveFailed { to, reason, .. } => Some(ChatRow::new(
             RowKind::Note,
             row_key(entry, &format!("move-failed-{to}")),
             entry,
-            format!("\u{2442} Not moved to {to}: {reason}; say it again"),
+            format!("\u{2442} Not forked to {to}: {reason}; say it again"),
         )),
         _ => None,
     }

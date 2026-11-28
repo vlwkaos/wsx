@@ -1,5 +1,5 @@
-//! The router: `/new <name>` forks the owner's message into a new chat and `@<chat>` gives it to
-//! an open chat; the chat it was written in takes no turn on it. Through the real CLI and the
+//! The router: `/new <name>` forks the owner's message into a new chat; the chat it was written
+//! in takes no turn on it. Through the real CLI and the
 //! fake lead agent. ref: docs/tasks.md "Router"
 mod common;
 
@@ -91,7 +91,7 @@ fn untaken(fixture: &Fixture, chat: &str, id: u64) {
 }
 
 #[test]
-fn the_router_forks_and_moves_the_owners_message() {
+fn the_router_forks_the_owners_message_into_a_new_chat() {
     let fixture = Fixture::new();
 
     // ^ `/new`: the new chat starts on the words after the name, its goal their first line; the
@@ -122,26 +122,6 @@ fn the_router_forks_and_moves_the_owners_message() {
     );
     assert!(brief > 0);
 
-    // ^ `@<chat>`: the open chat takes the words after it; the chat it was written in does not.
-    let moved = say(&fixture, None, "@fees-csv add a column for VAT");
-    taken(&fixture, "fees-csv", "add a column for VAT");
-    untaken(&fixture, "demo", moved);
-    let notes = kinds(&entries(&fixture, "demo"), "moved");
-    assert_eq!(
-        (&notes[0]["to"], &notes[0]["message"]),
-        (&"fees-csv".into(), &moved.into())
-    );
-    let back = kinds(&entries(&fixture, "fees-csv"), "moved_from");
-    assert_eq!(
-        (&back[0]["from"], &back[0]["message"]),
-        (&"demo".into(), &moved.into())
-    );
-
-    // ^ It works from any chat, to any open chat, the main chat too.
-    let home = say(&fixture, Some("fees-csv"), "@demo what else is open?");
-    taken(&fixture, "demo", "what else is open?");
-    untaken(&fixture, "fees-csv", home);
-
     // ^ A restart of the main chat's host takes none of the routed messages.
     let socket = fixture.json(&["chat", "lead", "--json"])["socket"]
         .as_str()
@@ -158,20 +138,17 @@ fn the_router_forks_and_moves_the_owners_message() {
         std::thread::sleep(Duration::from_millis(200));
     }
     taken_here(&fixture, "after the restart");
-    for id in [forked, moved] {
-        untaken(&fixture, "demo", id);
-    }
+    untaken(&fixture, "demo", forked);
 
-    // ^ Stays: an `@` that names no open chat is only text, and a message with no prefix is the
-    // chat's own; both are taken here.
-    taken_here(&fixture, "@nobody hello");
+    // ^ Stays: an `@<chat>` is only text, and a message with no prefix is the chat's own; both
+    // are taken here.
+    taken_here(&fixture, "@fees-csv hello");
     taken_here(&fixture, "plain words");
 
     // ^ Refused, nothing logged: a used name, a prefix with no words after it.
     for (text, why) in [
         ("/new fees-csv again", "a fork needs a new name"),
         ("/new empty-one", "write the message after `/new empty-one`"),
-        ("@fees-csv", "write the message after `@fees-csv`"),
     ] {
         let before = kinds(&entries(&fixture, "demo"), "message").len();
         let out = fixture.wsx(&["chat", "say", text, "--json"]);
@@ -197,69 +174,4 @@ fn the_router_forks_and_moves_the_owners_message() {
 fn taken_here(fixture: &Fixture, text: &str) {
     say(fixture, None, text);
     taken(fixture, "demo", text);
-}
-
-/// The router's calls: it runs in the state folder, so the fake traces one folder up from it.
-fn router_traces(fixture: &Fixture) -> Vec<Value> {
-    std::fs::read_to_string(fixture.root.join("state/fake-claude.trace"))
-        .unwrap_or_default()
-        .lines()
-        .filter_map(|line| serde_json::from_str::<Value>(line).ok())
-        .filter(|t| t["route"] == true)
-        .collect()
-}
-
-/// How many times the router's model was asked.
-fn router_calls(fixture: &Fixture) -> usize {
-    router_traces(fixture).len()
-}
-
-#[test]
-fn the_router_model_picks_a_prefix_and_stays_when_unsure() {
-    let fixture = Fixture::with_tasks_config("  router: { model: fake-router }\n");
-    let goal = fixture.root.join("goal.md");
-    std::fs::write(&goal, "Invoices and VAT\n").unwrap();
-    let made = fixture.wsx(&["chat", "new", "billing", "--goal", goal.to_str().unwrap()]);
-    assert!(made.status.success(), "{made:?}");
-
-    // ^ The model names an open chat: the message goes there, as `@billing` would send it.
-    let moved = say(&fixture, None, "ROUTE_TO billing add VAT to the export");
-    taken(
-        &fixture,
-        "billing",
-        "ROUTE_TO billing add VAT to the export",
-    );
-    untaken(&fixture, "demo", moved);
-    let asked = router_traces(&fixture)
-        .into_iter()
-        .next()
-        .expect("a router call");
-    assert!(asked["argv"].to_string().contains("fake-router"), "{asked}");
-    assert!(
-        asked["argv"]
-            .to_string()
-            .contains("billing: Invoices and VAT"),
-        "{asked}"
-    );
-
-    // ^ A goal no open chat has: a new chat, as `/new refunds` would make it.
-    let forked = say(&fixture, None, "ROUTE_NEW refunds handle refunds by card");
-    taken(
-        &fixture,
-        "refunds",
-        "ROUTE_NEW refunds handle refunds by card",
-    );
-    untaken(&fixture, "demo", forked);
-
-    // ^ Stays: the model unsure, or naming a chat that is not open.
-    for text in ["just a question", "ROUTE_TO ghost hello"] {
-        say(&fixture, None, text);
-        taken(&fixture, "demo", text);
-    }
-
-    // ^ A message with its own prefix asks no model.
-    let before = router_calls(&fixture);
-    say(&fixture, None, "@billing and the totals");
-    taken(&fixture, "billing", "and the totals");
-    assert_eq!(router_calls(&fixture), before);
 }
