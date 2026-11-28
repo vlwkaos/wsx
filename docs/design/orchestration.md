@@ -47,7 +47,7 @@ chat -> workers (subagents and tasks) -> workbench -> proof card -> inbox: Decid
 ## 5. Owner's decisions
 
 1. **Lead: yes.** One always-open lead per project; it forks every goal. It runs on its own lighter model and context
-   limit (`tasks.lead.model`, `leadRotateTokens`); "lead" is the name everywhere (stored values stay).
+   limit (`tasks.lead.model`, `tasks.lead.rotateTokens`); "lead" is the name everywhere (stored values stay).
 2. **Router: automatic with undo.** Rules first, then Haiku (or the local model while Claude is limited) reading only
    the message and the open chats' goal lines. A moved message dims in place under "⑂ moved to *name* · undo · open";
    focus stays; a long press moves any message by hand.
@@ -86,7 +86,7 @@ Built: workbenches warm by copy-on-write (step 2), mail between desks (step 6).
 | # | Step | Open |
 |---|---|---|
 | 1 | Gate: contract files, scenarios by path, triage | a nightly full run on main that starts a fix task, then a single task's red judged against main's last result; a failed part reruns once and is counted flaky; later: web parts by area, results keyed by input hash |
-| 2 | Workbenches | the cap per machine and the idle drop of `target/` |
+| 2 | Workbenches | the cap per machine |
 | 3 | Chat engine on one phase table; desk as code; no event turns | [engine.md](engine.md); approvals, deploys, routine ends and recaps still start lead turns; one test `Fixture` and the no-screen scenario sections moved into nextest; browser checks opt-in |
 | 4 | Router and fork with brief | the model move's undo; a part's brief written by the current chat; replay accuracy 90% on hand labels |
 | 5 | Proof card, preview on a leased port, inbox | all of it, mockups first; the inbox projection (`inbox`, `chat_rows`) in wsx-core, checked against a replayed day before any screen |
@@ -123,7 +123,7 @@ Open fixes, in the order of what breaks long work:
 3. A restarted task host resumes the turn it lost ("the host restarted; continue") instead of waiting on the owner.
 4. A worker's first prompt carries the owner's decisions and answers that the brief names, or the brief format
    requires them (step 4).
-5. `tasks.chats.eventModel` is removed: no weaker model in a running conversation (section 8).
+5. Remove `tasks.chats.eventModel`: no weaker model in a running conversation (section 8).
 
 ## Evaluation
 

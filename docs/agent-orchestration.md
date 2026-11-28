@@ -88,6 +88,14 @@ Each pending exchange gets its own `agent_exchange_wait` long-poll. The `poll` r
 
 `wsx status --json` keeps its keys and adds two. A session row has `exchange`: its active exchange, or else the one that changed last (`id`, `pane_id`, `state`, `evidence`, `round`, `access`, `key`, `updated_unix_ms`, `deadline_unix_ms`), or `null`. A worktree row has `work`: `uncommitted` (changed and untracked paths) and `unmerged_commits` (commits that the project's default branch does not have); a value is `null` when git could not answer. `agent_status` on the session row is the agent state. `session create --json` also returns `pane_id` and `agent`, and `session list --json` rows have `project`, `branch` and `worktree`. `agent exchanges -p/-w` lists only that scope.
 
+## Exchanges, evidence and write claims
+
+`wsx agent request <session> <prompt>` starts a provider-neutral, generation-bound exchange with an explicit prompt-capable agent. `inspect`, `wait`, `continue` and `cancel` take the returned exchange id; `exchanges` lists the retained receipts.
+
+- Evidence says only what was seen: `intent_persisted` (stored, or delivery failed), `pty_delivery` (written to the terminal), `pane_lifecycle` (a lifecycle transition). `--frame` returns a bounded `terminal_frame` fallback and never claims structured assistant output.
+- Read-only exchanges may run at once on separate panes. `--writer` claims the target worktree; a repeated `--write-claim <absolute-path>` narrows the claim. Overlapping active writer claims fail closed. Claims coordinate cooperating agents and never grant or revoke a repository permission.
+- A CLI exchange never takes a live Terminal lease; the web chat takes it with the request's `takeover`.
+
 ## One context call
 
 ```sh
