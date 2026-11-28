@@ -616,28 +616,6 @@ An owner message can name where it goes ([design/orchestration.md](design/orches
 
 **The model** (`tasks.router.model`, e.g. `haiku`; off by default): before an unprefixed owner message goes in, `owner::say` asks it once (`claude -p`, no tools, 20 s) with the message and each open chat's name and goal, answering `stay`, `chat <name>` or `new <name>`, which add the matching prefix. Any failure or invalid answer leaves the message where it was; quoted replies, mail and chat messages ask no model. A model move has no undo.
 
-## Mail
-
-One message to every project that uses a dependency:
-
-```sh
-wsx chat say --uses <dependency> <text> [--from-chat] --json   # no -p, --to or --reply
-```
-
-wsx reads the lockfiles and manifests at each registered project's root (`task::deps::FILES`, 8 MiB each) and picks those naming the dependency as a whole word (`openssl` does not match `openssl-sys`). Each picked project's main chat gets `To the projects that use <dependency> (<file> here):` plus the text, not read for a router prefix. An agent must pass `--from-chat`. The answer lists `projects: [{project, file, chat, id}]` and `skipped` with why. A name is 1 to 214 of letters, digits and `@ / . _ -`, starting with a letter, digit or `@`.
-
-## Roles
-
-A large repo has areas ([design/orchestration.md](design/orchestration.md) "Role"):
-
-```yaml
-tasks:
-  roles:
-    web: { paths: ["crates/wsx-web/**", "docs/web*.md"], agent: fast, purpose: "Keep the page fast." }
-```
-
-`wsx chat new <name> --role <role> [--goal <file>]` opens an ordinary chat whose goal starts `Role <role>: you own <paths>. Pass them as --files to the tasks you open; send work outside them to the project's lead.`, then the purpose and the owner's goal; it runs the role's agent unless `--agent` names one. An unknown role is refused with the names. At most 32 roles; names are 1 to 32 of `a-z`, `0-9`, `-`; each needs a path.
-
 ## Recap
 
 After `tasks.chats.recapMinutes` (default `0`, off; at most 1440, fractions allowed) of quiet, the repo service looks once. It may start the idle task ("Workflow"), and asks for a recap (a message from `recap`) only when something changed since the last one: a land, close, new wait, stall, approval decision or request, or To check item. The fixed text asks for at most 8 lines from the ledger (what landed and is live, what runs, what waits for the owner) with no task started, and ends with the token cost since the last recap. The web hides the request and tags the answer "Recap" ("Asks you" while it asks). A quiet project gets one recap.

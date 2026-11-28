@@ -76,15 +76,6 @@ pub struct Scenario {
     pub paths: Vec<String>,
 }
 
-/// One of `tasks.roles`: an area of a large repo that a chat can open at (`chat new --role`),
-/// with the paths it owns, its agent entry and its purpose (docs/tasks.md "Roles").
-#[derive(Debug, Clone, PartialEq, Eq, Default)]
-pub struct Role {
-    pub paths: Vec<String>,
-    pub agent: Option<String>,
-    pub purpose: String,
-}
-
 /// The `tasks:` section of `wsx.config.yml` (docs/tasks.md).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TaskConfig {
@@ -127,8 +118,6 @@ pub struct TaskConfig {
     /// `tasks.contracts`: globs of the files that hold decided behavior (scenario asserts). A
     /// land that changes a line of one needs the owner (docs/tasks.md "Contracts").
     pub contracts: Vec<String>,
-    /// `tasks.roles`, by name.
-    pub roles: std::collections::BTreeMap<String, Role>,
     /// `tasks.router.model`: the Claude model that routes an owner message with no prefix
     /// (docs/tasks.md "Router"); none: no model routes.
     pub router_model: Option<String>,
@@ -307,7 +296,6 @@ impl Default for TaskConfig {
             scenarios: Default::default(),
             scenario_free: Vec::new(),
             contracts: Vec::new(),
-            roles: Default::default(),
             router_model: None,
             env: Default::default(),
             check_timeout_secs: DEFAULT_CHECK_TIMEOUT_SECS,

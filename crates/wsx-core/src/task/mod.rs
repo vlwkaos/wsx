@@ -12,7 +12,6 @@ pub mod chats;
 pub mod chats_home;
 pub mod checks;
 pub mod copy;
-pub mod deps;
 
 /// The environment a Claude process keeps from wsx's own: the account, the shell basics, and the
 /// network and toolchain setup (a proxy, CA files) its calls and commands need.

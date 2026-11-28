@@ -122,7 +122,7 @@ pub(super) enum Event {
 
 /// Answers this lead owes other projects' chats: one per message from one of them
 /// that a turn delivered. A `say --from-chat --reply` spends one, so a reply is never
-/// answered and a message is answered once. ref: docs/tasks.md "Mail"
+/// answered and a message is answered once. ref: docs/tasks.md "Chats"
 type Owed = std::sync::Arc<std::sync::Mutex<BTreeMap<String, u32>>>;
 
 /// `url.<base>.pushInsteadOf` with an empty prefix rewrites every push URL to `<base><url>`:
@@ -404,7 +404,7 @@ fn author_heading(author: &Author) -> String {
         Author::Events => "Events".to_string(),
         Author::Recap => "Recap request from wsx".to_string(),
         // ^ A chat's, this project's lead's or another project's message is answered once
-        // (docs/tasks.md "Chats", "Mail").
+        // (docs/tasks.md "Chats").
         Author::Peer { from, reply } => {
             let who = match from {
                 Party::Chat(name) => format!("Chat {name}"),

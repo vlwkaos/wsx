@@ -356,10 +356,6 @@ pub enum ChatGroup {
         /// With --from-chat: this answers a message it sent
         #[arg(long)]
         reply: bool,
-        /// To the main chat of every registered project whose lockfile or manifest names this
-        /// dependency, instead of one project (docs/tasks.md "Mail")
-        #[arg(long, value_name = "DEPENDENCY", conflicts_with_all = ["to", "reply"])]
-        uses: Option<String>,
     },
     /// Read a chat's conversation, the main chat's when no --chat, after a message id or around
     /// one (docs/tasks.md "Chats")
@@ -520,10 +516,6 @@ pub enum ChatCmd {
         /// The `[[agents]]` entry it runs on; default: the lead's (tasks.chats)
         #[arg(long, value_name = "ENTRY")]
         agent: Option<String>,
-        /// Open it at one of `tasks.roles`: it owns that role's paths and runs on its agent; a
-        /// --goal follows the role's purpose (docs/tasks.md "Roles")
-        #[arg(long, value_name = "ROLE")]
-        role: Option<String>,
         #[command(flatten)]
         said: OwnerSaid,
     },

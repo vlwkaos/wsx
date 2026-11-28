@@ -202,7 +202,7 @@ pub struct ChatBroker {
 /// `chat:<name>`). Another project is reached only by `ledger` and `say --from-chat -p`, a
 /// chat of this one by `say --from-chat`; a `--reply` spends an answer the
 /// host owes (`owed`), and `sent` hears each message that went out.
-/// ref: docs/tasks.md "Mail", "Chats"
+/// ref: docs/tasks.md "Chats"
 pub fn serve_chat(
     listener: UnixListener,
     broker: ChatBroker,
@@ -316,7 +316,7 @@ fn memory_pin(argv: &[String], own_id: &str, policy: Policy) -> Result<bool> {
 /// lives in that project's store, as the owner's `-p` makes it; every chat is a chat) and
 /// `say --from-chat`, which reaches that project's main chat; any role only reads `ledger`.
 /// A `say --from-chat` without `-p` reaches a chat of its own (`manager` without `--to`);
-/// `None` for anything else of its own. ref: docs/tasks.md "Mail"; policy.rs
+/// `None` for anything else of its own. ref: docs/tasks.md "Chats"; policy.rs
 fn reach(argv: &[String], own: &str, project_id: &str, role: Role) -> Result<Option<Party>> {
     let project = argv
         .iter()
@@ -340,23 +340,6 @@ fn reach(argv: &[String], own: &str, project_id: &str, role: Role) -> Result<Opt
             argv.iter()
                 .find_map(|arg| arg.strip_prefix("--to=").map(str::to_string))
         });
-    // ^ `say --uses` reaches the main chat of every project that uses a dependency: a role that
-    // reaches other projects sends it, and each message is its own (`mail_command`).
-    if sub == "say"
-        && argv
-            .iter()
-            .any(|arg| arg == "--uses" || arg.starts_with("--uses="))
-    {
-        if role.info().reach.is_empty() {
-            bail!("{}", role.reach_refusal("every project that uses it"));
-        }
-        // ^ An agent's mail is its chat's, never the owner's: without --from-chat it would
-        // reach every project as the owner.
-        if !from_chat {
-            bail!("an agent's `say --uses` passes --from-chat: it is sent as this chat; nothing was sent");
-        }
-        return Ok(None);
-    }
     // ^ `manager` is the repo's main chat, as another chat names it.
     match project.filter(|project| project != own) {
         None if sub == "say" && from_chat => {

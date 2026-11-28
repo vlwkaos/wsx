@@ -7315,7 +7315,7 @@ def part_chats(created=None):
     m2_goal = base / 'm2-goal.md'
     m2_goal.write_text('Talk, nothing else.\n')
 
-    # 33. Managers talk (docs/tasks.md "Mail"): a manager reads another project's
+    # 33. Managers talk (docs/tasks.md "Chats"): a manager reads another project's
     mark('33')
     # ledger and messages its manager, which answers once; nothing else crosses projects.
     # ^ Its folder is a link to the real one, as a project kept behind a symlink: wsxd stores the
@@ -7396,7 +7396,7 @@ def part_chats(created=None):
         js('task', 'land', other_land, '-p', 'other')
     wait(lambda: any(e['kind'] == 'message' and e['from'] == 'events' and '#%d landed' % other_land in e['text']
                      and 'memo: other lesson' in e['text'] for e in other_entries()), 'the other land event', 60)
-    # 33r. A manager works in another project (docs/tasks.md "Mail"): demo's manager creates
+    # 33r. A manager works in another project (docs/tasks.md "Chats"): demo's manager creates
     mark('33r')
     # a task in `other`. It runs and lands in other's repo and store, its events reach demo's chat as
     # `other #<n>` and not other's manager, its memo is a fact in demo's memory whose paths are
