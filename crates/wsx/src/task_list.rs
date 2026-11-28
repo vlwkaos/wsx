@@ -284,8 +284,9 @@ impl TaskList {
         std::thread::spawn(move || {
             let now = store::stamp(&store);
             let changed = last.as_ref() != Some(&now);
-            let ledger = changed
-                .then(|| ledger::build(&project, &main).map_err(|error| format!("{error:#}")));
+            let ledger = changed.then(|| {
+                ledger::build_without_usage(&project, &main).map_err(|error| format!("{error:#}"))
+            });
             // ^ Every project's spend summed: the slowest part of a read, so on its own timer.
             // It counts the chosen agent's turns. ref: docs/tasks.md "TUI"
             let usage = usage_due.then(|| {
