@@ -189,7 +189,7 @@ pub(super) fn close_hung_chat(
 }
 
 /// Close the chat's host session and stop its agent's tree: a hung host, or a fork whose first
-/// message did not reach it (`chat new --brief`).
+/// message did not reach it (the owner's `/new`).
 pub fn stop_host(dir: &ChatDir, main: &Path) -> anyhow::Result<()> {
     // ^ A host of the release before runs as `manager-host`; either hands over or is replaced.
     let (args, old) = (dir.host_args(), dir.old_host_args());

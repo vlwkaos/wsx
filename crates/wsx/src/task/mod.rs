@@ -37,7 +37,8 @@ use cmd::new::new;
 use cmd::project::project;
 use cmd::routine::{checkin, digest, post, routine_command};
 use cmd::work::{
-    add_command, close_command, hand, handback, list, move_command, review, show, stop_command, why,
+    add_command, close_command, hand, handback, list, move_command, review, show, stop_all,
+    stop_command, why,
 };
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
@@ -120,6 +121,7 @@ pub fn run(command: Invocation, common: Common) -> Result<()> {
         Invocation::Project(ProjectGroup::Push(args)) => push(args, project, json),
         Invocation::Project(ProjectGroup::Sync) => sync(project, json),
         Invocation::Project(ProjectGroup::Deployed) => deployed(project, json),
+        Invocation::Project(ProjectGroup::Stop { off }) => stop_all(project, off, json),
         Invocation::Task(TaskCmd::Digest { since }) => digest(project, since),
         Invocation::Task(TaskCmd::Post { title, level, key }) => {
             post(project, &title, &level, key.as_deref())
@@ -345,6 +347,15 @@ pub(crate) fn launch_chat(main: &Path) -> impl Fn(String, Vec<String>) -> Result
 /// commands as the owner can unset it (docs/tasks.md "Approvals").
 fn acting_as_chat() -> bool {
     actor() != Actor::Owner
+}
+
+/// An agent opens, adds to or lands no task while the owner's stop holds the project.
+/// ref: docs/tasks.md "Stop all"
+fn refuse_stopped(project_id: &str, what: &str) -> Result<()> {
+    if acting_as_chat() && wsx_core::task::store::project_stopped(project_id) {
+        bail!("the owner stopped this project: no {what} until the owner's next message; nothing was done");
+    }
+    Ok(())
 }
 
 fn actor() -> Actor {

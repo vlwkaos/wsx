@@ -55,6 +55,7 @@ pub(crate) fn land_command(
 ) -> Result<()> {
     let (said, after) = outward_said(&said)?;
     let dir = open(project, &task)?;
+    crate::task::refuse_stopped(&dir.project_id, "land")?;
     let record = dir.read_record()?;
     let settings = load_task_config(&record.project_path)
         .map_err(|error| anyhow::anyhow!("{error}; nothing was landed"))?;

@@ -691,6 +691,7 @@ pub(crate) fn add_command(
     json: bool,
 ) -> Result<()> {
     let dir = open(project, task)?;
+    crate::task::refuse_stopped(&dir.project_id, "add")?;
     let text = text.read(MAX_MESSAGE_BYTES)?;
     if now {
         return send(&dir, HostRequest::Steer { text }, json);
@@ -703,6 +704,99 @@ pub(crate) fn add_command(
 /// `wsx task stop`: interrupt the worker.
 pub(crate) fn stop_command(task: &str, project: Option<&str>, json: bool) -> Result<()> {
     send(&open(project, task)?, HostRequest::Stop, json)
+}
+
+/// `wsx project stop`: the stop file first, so a turn that ends now starts no other; then each
+/// chat of the project whose host runs, and each open task that runs or would go on by itself
+/// (working, checking, or waiting on disk, load, a slot, a limit or its check-run). A task at rest
+/// (ready, failed, waiting on the owner, a plan or hands) is left as it is. The asking chat's own
+/// turn goes on to its reply. One call, no model turn. ref: docs/tasks.md "Stop all"
+pub(crate) fn stop_all(project: Option<&str>, off: bool, json: bool) -> Result<()> {
+    use wsx_core::task::chat_host::{ChatRequest, ChatResponse};
+    use wsx_core::task::{call_socket, WaitOn};
+    let (name, main) = project_entry(project)?;
+    let project_id = store::project_id(&name, &main);
+    if off {
+        owner_only("project stop --off")?;
+        store::set_project_stopped(&project_id, false)?;
+        let message = format!("the stop of {name} ended");
+        if json {
+            return print_json(&json!({ "project": name, "stopped": false, "message": message }));
+        }
+        println!("{message}");
+        return Ok(());
+    }
+    store::set_project_stopped(&project_id, true)?;
+    let asker = actor().chat().map(str::to_string);
+    let mut chats_stopped = Vec::new();
+    for dir in chats::open_chats(&project_id) {
+        if asker.as_deref() == Some(dir.name()) {
+            continue;
+        }
+        // ^ Only a running host: a socket with no host fails at once and starts none.
+        let answer =
+            call_socket::<_, ChatResponse>(&dir.socket_path(), &ChatRequest::Stop, HOST_TIMEOUT);
+        // ^ `busy`: a turn ran when the stop came, so it was stopped.
+        if answer.is_ok_and(|answer| answer.ok && answer.busy) {
+            chats_stopped.push(dir.name().to_string());
+        }
+    }
+    let goes_on = |record: &TaskRecord| match record.state {
+        TaskState::Working | TaskState::Checking => true,
+        TaskState::Waiting => ![WaitOn::Owner, WaitOn::Plan, WaitOn::Hand]
+            .into_iter()
+            .any(|on| record.waits_on(on)),
+        _ => false,
+    };
+    let (mut tasks_stopped, mut refused) = (Vec::new(), Vec::new());
+    for (dir, record) in project_tasks(&project_id)? {
+        if !record.as_ref().is_ok_and(goes_on) {
+            continue;
+        }
+        // ^ The running host only: `ask_host` would start a new one for a gone host, and a new
+        // host of a working task starts its turn again. A gone host runs nothing.
+        let answer = call_socket::<_, wsx_core::task::HostResponse>(
+            &dir.socket_path(),
+            &HostRequest::Stop,
+            HOST_TIMEOUT,
+        );
+        match answer {
+            Ok(answer) if answer.ok => tasks_stopped.push(dir.id),
+            Ok(answer) => refused.push(format!("#{}: {}", dir.id, answer.message)),
+            Err(error) => refused.push(format!("#{}: {error:#}", dir.id)),
+        }
+    }
+    let list = |ids: &[u32]| {
+        ids.iter()
+            .map(|id| format!("#{id}"))
+            .collect::<Vec<_>>()
+            .join(", ")
+    };
+    let mut message = format!(
+        "{name} is stopped: {} chat turn(s) and {} task(s) stopped{}{}; no chat takes a turn and \
+         no agent opens, adds to or lands a task until the owner's next message",
+        chats_stopped.len(),
+        tasks_stopped.len(),
+        match chats_stopped.is_empty() {
+            true => String::new(),
+            false => format!(" (chats {})", chats_stopped.join(", ")),
+        },
+        match tasks_stopped.is_empty() {
+            true => String::new(),
+            false => format!(" ({})", list(&tasks_stopped)),
+        },
+    );
+    if !refused.is_empty() {
+        message.push_str(&format!("; not stopped: {}", refused.join("; ")));
+    }
+    if json {
+        return print_json(&json!({
+            "project": name, "stopped": true, "chats": chats_stopped, "tasks": tasks_stopped,
+            "refused": refused, "message": message,
+        }));
+    }
+    println!("{message}");
+    Ok(())
 }
 
 /// `wsx task move`: the open chat `chat` of this repo owns the tasks from now on, open and landed

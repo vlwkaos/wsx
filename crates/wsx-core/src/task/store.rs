@@ -1180,6 +1180,31 @@ pub fn set_main_chat(project_id: &str, chat: &str) -> Result<()> {
     )
 }
 
+const STOPPED_FILE: &str = "stopped.json";
+
+/// The owner stopped the project (`wsx project stop`): while `stopped.json` is there, a chat of it
+/// takes a turn only for an owner message, and no agent opens, adds to or lands a task. The
+/// owner's next message in any of its chats, or `stop --off`, ends it. ref: docs/tasks.md "Stop all"
+pub fn project_stopped(project_id: &str) -> bool {
+    project_dir(project_id).is_ok_and(|dir| dir.join(STOPPED_FILE).exists())
+}
+
+pub fn set_project_stopped(project_id: &str, stopped: bool) -> Result<()> {
+    if stopped {
+        let since = serde_json::json!({ "since_ms": super::now_unix_ms() });
+        return write_atomic(
+            &ensure_project_dir(project_id)?.join(STOPPED_FILE),
+            &serde_json::to_vec(&since)?,
+        );
+    }
+    match fs::remove_file(project_dir(project_id)?.join(STOPPED_FILE)) {
+        Err(error) if error.kind() != std::io::ErrorKind::NotFound => {
+            Err(error).context("cannot end the project's stop")
+        }
+        _ => Ok(()),
+    }
+}
+
 /// The repo has no main chat after this.
 pub fn clear_main_chat(project_id: &str) -> Result<()> {
     match fs::remove_file(project_dir(project_id)?.join(MAIN_FILE)) {

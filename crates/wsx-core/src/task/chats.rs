@@ -525,7 +525,7 @@ pub struct Runs {
     pub model: String,
     /// `tasks.chats.eventModel`; none for a chat with its own agent.
     pub event_model: Option<String>,
-    /// The project's main chat with no goal: it answers and forks goals.
+    /// The project's main chat with no goal: it answers and runs the project's tasks.
     pub lead: bool,
     /// The owner's limit: `leadRotateTokens` for the lead (`lead_rotate_limit`), else
     /// `rotateTokens` (`chats_rotate_limit`).
@@ -533,13 +533,13 @@ pub struct Runs {
 }
 
 /// Whether the chat is its project's lead: the main chat, with no goal. The chat screens tag
-/// its replies with it. ref: docs/tasks.md "Lead and forks"
+/// its replies with it. ref: docs/tasks.md "Lead"
 pub fn is_lead(dir: &ChatDir) -> bool {
     dir.is_main() && goal(dir).trim().is_empty()
 }
 
 /// The chat's own agent; else, for the lead, `tasks.lead.model` and its shorter context;
-/// else `tasks.chats`'s. ref: docs/tasks.md "Lead and forks"
+/// else `tasks.chats`'s. ref: docs/tasks.md "Lead"
 pub fn runs_on(dir: &ChatDir, settings: &crate::model::workspace::TaskConfig) -> Runs {
     if let Some(own) = agent(dir) {
         return Runs {
@@ -668,7 +668,7 @@ pub fn set_main(name: &str, project_id: &str) -> Result<()> {
 
 /// The chat that `dir` was forked from (`ForkedFrom`), while `dir` has never owned a task (open
 /// or ended) and its fork was not undone before (a fork reopened by name and closed again is
-/// only closed): closing it then undoes the fork. ref: docs/tasks.md "Lead and forks"
+/// only closed): closing it then undoes the fork. ref: docs/tasks.md "Lead"
 pub fn unstarted_fork(dir: &ChatDir) -> Result<Option<String>> {
     use super::chat_host::ChatEvent;
     let mut from = None;

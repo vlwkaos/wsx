@@ -205,8 +205,8 @@ pub enum ChatEvent {
     /// The owner dismissed the question of reply `id` (`wsx chat dismiss`): it asks no more.
     /// No turn reads it. ref: docs/tasks.md "Chat host"
     Answered { id: u64 },
-    /// This chat forked the owner's message `message` into the new chat `to` (`chat new
-    /// --brief`): that chat starts on it. No turn reads it. ref: docs/tasks.md "Lead and forks"
+    /// This chat forked the owner's message `message` into the new chat `to` (the owner's
+    /// `/new`): that chat starts on it. No turn reads it. ref: docs/tasks.md "Lead"
     Forked { to: String, message: u64 },
     /// This chat was forked from chat `from`: the owner's message `message` there is its first
     /// message. No turn reads it.
@@ -853,6 +853,9 @@ pub enum ChatRequest {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         level: Option<Level>,
     },
+    /// The owner stopped the project (`wsx project stop`): the running turn ends and the queued
+    /// events and chats' messages are dropped; queued owner messages stay. ref: docs/tasks.md "Stop all"
+    Stop,
     /// Set the one pending check-in, replacing the last; accepted also while a turn runs.
     Checkin {
         at_ms: u64,

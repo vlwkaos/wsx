@@ -1009,7 +1009,7 @@ def manager_up(created):
                  'no task or `add` until the owner agrees, then one `new` or `add` with all', 'Work starts at once', 'as a mermaid diagram',
                  'Similar work or the same area goes to the open task', 'Every new task names its files',
                  'stands alone, since a worker cannot ask', 'every project and agent adapter', 'runs with `--size small`',
-                 'one read-only audit task per area', '`--into <n>`', 'for lean code', "its prompt and each later add",
+                 'One goal is one task', 'run `wsx project stop` once', '`--into <n>`', 'for lean code', "its prompt and each later add",
                  'naming each ask it missed', 'Check the fixture rule.', 'tell that worker to prove it',
                  "only when the owner's message of this turn says", '`--owner-said <id>` (on `land`, `close --discard`, `deploy`, `release`, `push`)', 'never name a message that did not ask',
                  'name the files and ask the owner; on yes, `wsx project commit <files>`', 'Read `wsx task review <n>`',
@@ -1020,8 +1020,8 @@ def manager_up(created):
                  '--from-chat --reply', "do not answer 'Chat <name> replies'", "'@<chat>'", '`wsx chat say --to <chat> --from-chat`',
                  '`new --skills` lends a worker the ones its task needs'):
         assert rule in launch['instructions'], rule
-    # ^ No instruction names a brief or a goal file: only the owner's `chat new` takes one (docs/tasks.md "Chats").
-    assert 'brief' not in launch['instructions'].lower().replace('--brief', ''), launch['instructions']
+    # ^ No brief or goal file (only the owner's `chat new` takes one); no fork, no task per area (tasks.md "Lead").
+    assert 'brief' not in launch['instructions'].lower(), launch['instructions']
     # ^ No skill is named: the owner's skills are whatever their folder holds.
     assert re.findall(r'owner:[^<\s]', launch['instructions']) == [], launch['instructions']
     assert not any(name in launch['instructions'] for name in ('seek', 'recall', '/memo'))
@@ -2613,7 +2613,7 @@ def part_core(created=None):
     assert [h['kind'] for h in kept if h['by'] == 'notes'] == ['decision'], kept
     put('decisions.md', '- 2026-10-22 keep the store in sqlite\n')
     put('context.md', 'PROJECT-SECTION line\n' + ''.join('- #%d: memo %d\n' % (n, n) for n in range(1, 31)))
-    # ^ The size limit by adapter (docs/tasks.md "Lead and forks"): with no tasks.lead.rotateTokens the
+    # ^ The size limit by adapter (docs/tasks.md "Lead"): with no tasks.lead.rotateTokens the
     # lead keeps its conversation to 120000 (less when the adapter's manager limit is lower); a set value wins.
     # The config is read at the host's start, so each case stops the manager first.
     def rotated_entries():
@@ -2642,7 +2642,7 @@ def part_core(created=None):
     manager_line_now = chats_now + '\n' + lead_now
     assert 'rotateTokens: 100000' in chats_now and ', rotateTokens: 100000' in lead_now, manager_line_now
     # ^ The main chat is the lead: `tasks.lead.rotateTokens` decides, unset 120000 or the adapter's chat
-    # limit when lower (docs/tasks.md "Lead and forks"); `tasks.chats.rotateTokens: 100000`, a goal chat's, stays set.
+    # limit when lower (docs/tasks.md "Lead"); `tasks.chats.rotateTokens: 100000`, a goal chat's, stays set.
     lead_plain = lead_now.replace(', rotateTokens: 100000', '')
     plain = chats_now + '\n' + lead_plain
     # ^ Claude, not set: 110000 is past rotateTokens and under 120000, so no rotation; 150000 rotates.

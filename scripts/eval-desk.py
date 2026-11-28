@@ -469,7 +469,7 @@ def arm_desk(case, arm_dir, args, evidence, arm='desk'):
     STOPS.append(stop_daemon)
 
     run([wsx, 'chat', 'new', 'lead', '-p', 'eval'], cwd=arm_dir, env=env)
-    # ^ The project's first chat is its main chat: the lead (docs/tasks.md "Lead and forks").
+    # ^ The project's first chat is its main chat: the lead (docs/tasks.md "Lead").
     request = args.dry_request if args.dry_run else case['request']
     asked = wsx_json(wsx, env, arm_dir, 'chat', 'say', request, '-p', 'eval')
     deadline = time.monotonic() + args.minutes * 60
@@ -542,13 +542,13 @@ OWNER_GO = 'Yes, go ahead: do it as you proposed, and decide the open points you
 
 
 def goal_chats(wsx, env, cwd):
-    """The open chats besides the lead's (`chat list`): a goal chat the lead forked works on its own."""
+    """The open chats besides the lead's (`chat list`): a goal chat (the owner's `/new`) works on its own."""
     rows = wsx_json(wsx, env, cwd, 'chat', 'list', '-p', 'eval').get('chats', [])
     return [row for row in rows if row.get('state') == 'open' and not row.get('main')]
 
 
 def goal_chat_working(wsx, env, cwd, row):
-    """A goal chat in a turn, or one that has not answered yet: a chat just forked is neither busy nor done."""
+    """A goal chat in a turn, or one that has not answered yet: a chat just opened is neither busy nor done."""
     if row.get('busy'):
         return True
     entries = wsx_json(wsx, env, cwd, 'chat', 'read', '--chat', row['name']).get('entries', [])
@@ -567,7 +567,7 @@ def owner_should_answer(wsx, env, cwd):
         chats = goal_chats(wsx, env, cwd)
     except (RuntimeError, ValueError, subprocess.TimeoutExpired):
         return False
-    # ^ A lead that forked the work to a goal chat started it: no second go.
+    # ^ Work a goal chat holds was started: no second go.
     return None if chat.get('asks') or not (tasks or chats) else False
 
 

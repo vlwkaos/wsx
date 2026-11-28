@@ -125,7 +125,7 @@ fn a_chats_purpose_reaches_its_instructions_and_only_the_owner_changes_it() {
         "{instructions}"
     );
 
-    // ^ The main chat has none by default: it opens as the lead (docs/tasks.md "Lead and forks");
+    // ^ The main chat has none by default: it opens as the lead (docs/tasks.md "Lead");
     // with one, its instructions open with the purpose and no lead preamble.
     say(&fixture, "demo", "HOME TURN 0");
     let lead = last_instructions(&fixture, "demo");

@@ -308,7 +308,7 @@ impl Repo {
                 self.save();
                 answer(true, "check-in set")
             }
-            ChatRequest::Say { .. } | ChatRequest::Post { .. } => answer(
+            ChatRequest::Say { .. } | ChatRequest::Post { .. } | ChatRequest::Stop => answer(
                 false,
                 "the repo's service takes no message: say it to a chat",
             ),
@@ -1694,9 +1694,11 @@ impl Repo {
             .state
             .idle_ms
             .is_some_and(|ms| now_unix_ms().saturating_sub(ms) < IDLE_EVERY_MS);
+        // ^ A stopped project starts no work by itself. ref: docs/tasks.md "Stop all"
         if recent
             || prompt.is_empty()
             || open
+            || store::project_stopped(&self.project_id)
             || notes.is_none_or(|ms| ms <= self.state.idle_ms.unwrap_or(0))
         {
             return;
