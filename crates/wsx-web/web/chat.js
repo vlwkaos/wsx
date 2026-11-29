@@ -1,12 +1,13 @@
 // Chat: the agent's own saved conversation as a typed timeline, what the agent does
 // now, the messages that wait for it, and the composer (docs/web-client-chat.md).
 import { api, resolve } from "./api.js";
-import { bytes, elapsed, html, Icon, keepIn, plural, readMap, useCoalescedLoad, useEffect, useExit, useFollowEnd, useLayoutEffect, useNow, useRef, useState } from "./lib.js";
+import { bytes, clock, elapsed, html, Icon, keepIn, plural, readMap, useCoalescedLoad, useEffect, useExit, useFollowEnd, useLayoutEffect, useNow, useRef, useState } from "./lib.js";
 import { can, replaceRoute, shows, stateOf, state, touch, useEventLoad } from "./store.js";
 import { Markdown } from "./markdown.js";
 import { Capture, useDuration } from "./viewer.js";
 import { FindBar } from "./find.js";
 import { QuoteChip, Quoted, useReply, withQuote } from "./reply.js";
+import { Frame, runs } from "./bubbles.js";
 
 // The chat's way to the session's terminal: a switch of the same screen, so no history entry.
 const openTerminal = (id) => {
@@ -302,7 +303,11 @@ function Summary({ id, text }) {
     </section>`;
 }
 
-// Messages as they are, with each run of steps between them as one block.
+const said = (block) => block.kind === "user" || block.kind === "assistant";
+
+// Messages as they are, with each run of steps between them as one block. A message is a bubble
+// of the project chat's kind: the person's on the right, the agent's on the left, runs marked
+// as there (bubbles.js `runs`).
 function blocks(items) {
   const result = [];
   for (const item of items) {
@@ -311,10 +316,10 @@ function blocks(items) {
       if (last?.steps) last.steps.push(item);
       else result.push({ id: `steps-${item.id}`, steps: [item] });
     } else if (item.text || item.attachments?.length) {
-      result.push(item);
+      result.push(said(item) ? { ...item, author: item.kind === "user" ? "owner" : "manager", at: item.at_unix_ms } : item);
     }
   }
-  return result;
+  return runs(result, said);
 }
 
 // The agent's commands for the `/` list, read once per session while the page is open.
@@ -797,22 +802,25 @@ export function Chat({ session, onModel, finding = false, onFindClose }) {
           : block.kind === "summary" ? html`<${Summary} key=${block.id} id=${`summary-${block.id}`} text=${block.text} />`
           : block.kind === "notice" ? html`<p key=${block.id} class="note chat-notice" role="status">${block.text}</p>`
           : html`
-            <article key=${block.id} class=${block.kind === "user" ? "message message-user" : "message"} data-kind=${block.kind}
-              data-key=${block.id} data-at=${block.at_unix_ms} data-in=${block.kind === "assistant" ? "" : null} data-quote=${block.quote ?? null}>
-              ${block.text && (block.kind === "user" ? html`<${Quoted} text=${block.text} />`
-                : html`<${Markdown} text=${block.text} files=${block.attachments} />`)}
+            <${Frame} key=${block.id} side=${block.kind === "user" ? "out" : "in"} speaker=${block.author} first=${block.first} last=${block.last}
+              time=${block.at != null ? clock(block.at) : null} attrs=${{ "data-kind": block.kind, "data-key": block.id, "data-at": block.at,
+                "data-in": block.kind === "assistant" ? "" : null, "data-quote": block.quote ?? null,
+                "aria-label": [block.kind === "user" ? "You" : "Agent", block.at != null && clock(block.at)].filter(Boolean).join(", ") }}
+              after=${block === lastUserBlock && delivery && !sent.length ? html`<p class="note" role="status">${delivery}</p>` : null}>
+              <div class="bubble-body">${block.text && (block.kind === "user" ? html`<${Quoted} text=${block.text} />`
+                : html`<${Markdown} text=${block.text} files=${block.attachments} />`)}</div>
               <${Attachments} files=${block.attachments} />
-              ${block === lastUserBlock && delivery && !sent.length ? html`<p class="note" role="status">${delivery}</p>` : null}
-            </article>`)}
+            <//>`)}
         ${sent.map((queued) => html`
-          <article key=${`sent-${queued.id}`} class="message message-user" data-pending data-key=${`sent-${queued.id}`} data-quote=${queued.quote ?? null}>
-            ${queued.text && html`<${Quoted} text=${queued.text} />`}
-            <${Attachments} files=${queued.attachments} />
-            <div class="message-actions">
+          <${Frame} key=${`sent-${queued.id}`} side="out" speaker="owner" first last
+            attrs=${{ "data-kind": "user", "data-pending": "", "data-key": `sent-${queued.id}`, "data-quote": queued.quote ?? null }}
+            after=${html`<div class="bubble-actions">
               ${queued.text && html`<${CopyText} text=${queued.text} label="Copy the sent message" />`}
               ${can("chat_send") && html`<button class="link-action" type="button" onClick=${() => act(`queue/${queued.id}/retry`)}>Send again</button>`}
-            </div>
-          </article>`)}
+            </div>`}>
+            <div class="bubble-body">${queued.text && html`<${Quoted} text=${queued.text} />`}</div>
+            <${Attachments} files=${queued.attachments} />
+          <//>`)}
         ${status.key === "error" && html`<p class="note chat-notice" role="status">The agent stopped with an error.</p>`}
         ${working && html`
           <div class="working" role="status">

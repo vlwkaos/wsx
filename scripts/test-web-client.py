@@ -1651,7 +1651,7 @@ capabilities = ["terminal_view"]
         literals = re.findall(r'#[0-9a-fA-F]{3,8}\b|\b\d*\.?\d+(?:px|rem|em|ms|s|pt)\b|\brgba?\(', core)
         assert literals == [], literals
         for hook in ('app', 'rail', 'tabbar', 'title', 'label', 'rows', 'row', 'button', 'input', 'bar', 'switch',
-                     'chat', 'message', 'steps', 'working', 'composer', 'queue', 'code', 'sheet', 'notice',
+                     'chat', 'bubble', 'steps', 'working', 'composer', 'queue', 'code', 'sheet', 'notice',
                      'terminal', 'terminal-key'):
             assert re.search(r'\.%s[\s,.:{\[]' % hook, core), hook
         ok('themes: built-in default, a light-only custom theme, custom directory with font and icons, hash URLs, manifest follows theme, CSP strict, token-only core CSS')
