@@ -41,26 +41,45 @@ export function conversation(entries, resolutions, approvals = [], checks = [], 
   });
   for (const item of checks) rows.push({ kind: "check", at: item.added_unix_ms, key: `check-${item.id}`, item });
   rows.sort((left, right) => left.at - right.at);
-  // ^ Adjacent bubbles of one author group (author once); quiet replies in a row name the manager
-  // once. A time shows once per run of one author's bubbles in the same minute, under its last,
-  // whatever lines lie between them.
+  // ^ Quiet replies in a row name the manager once.
   rows.forEach((row, index) => {
     const before = rows[index - 1];
     if (row.kind === "quiet") row.first = !(before?.kind === "quiet" && row.at - before.at < GROUP_MS);
-    if (row.kind !== "message") return;
-    const same = (other, gap) => other?.kind === "message" && other.author === row.author && gap < GROUP_MS;
-    row.first = !same(before, row.at - (before?.at ?? 0));
+  });
+  runs(rows, (row) => row.kind === "message");
+  return folded(rows);
+}
+
+// Mark the bubbles of `rows` (those `bubble` picks; each has `author` and `at`) for both chats:
+// adjacent bubbles of one author group (`first`: the author once), and a time shows once per run
+// of one author's bubbles in the same minute, under its `last`, whatever lies between them.
+export function runs(rows, bubble) {
+  rows.forEach((row, index) => {
+    if (!bubble(row)) return;
+    const before = rows[index - 1];
+    row.first = !(before && bubble(before) && before.author === row.author && row.at - before.at < GROUP_MS);
   });
   // ^ From the end, so each bubble meets the next one of the chat once.
   let next = null;
   for (let at = rows.length - 1; at >= 0; at--) {
     const row = rows[at];
-    if (row.kind !== "message") continue;
+    if (!bubble(row)) continue;
     row.last = !(next?.author === row.author && Math.floor(next.at / 60_000) === Math.floor(row.at / 60_000));
     next = row;
   }
-  return folded(rows);
+  return rows;
 }
+
+// The bubble a message of either chat sits in: its side and speaker, its place in a run, the
+// author line above the box, `head` (tags) and the body in the box, `after` under it and the time
+// under the last of a run. `attrs`: the article's other attributes.
+export const Frame = ({ side, speaker, first, last, time, author, head, after, attrs, children }) => html`
+  <article class="bubble" data-side=${side} data-speaker=${speaker} data-first=${first ? "" : null} data-last=${last ? "" : null} ...${attrs}>
+    ${author}
+    <div class="bubble-box">${head}${children}</div>
+    ${after}
+    ${last && time && html`<p class="bubble-time" aria-hidden="true">${time}</p>`}
+  </article>`;
 
 // The muted rows: a task change, a reply to events and what the chats said to each other.
 const MUTED = new Set(["line", "quiet", "talk"]);
@@ -192,31 +211,34 @@ export function Bubble({ project, row, words: home, fresh, onNeed, plain, lead }
     : html`<div class="bubble-body" id=${id}>${quoted}<${Markdown} text=${row.text} files=${row.attachments} words=${words} relative=${relativeOf(project)} prose /></div>
       <${Attachments} files=${row.attachments} />
       ${onNeed && row.approvals?.length > 0 && html`<${NeedTags} items=${row.approvals} onShow=${onNeed} />`}`;
+  const attrs = {
+    "data-peer": peer == null ? null : peerColor(peer), "data-fresh": fresh ? "" : null,
+    "data-at": row.pending ? null : row.at, "data-key": row.key, "data-in": out || row.pending ? null : "",
+    "data-quote": row.quote ?? null, "data-id": row.quote != null ? row.id ?? null : null,
+    "data-pending": row.pending ? "" : null, "data-asks": row.asks ? "" : null, "data-routine": row.post ? "" : null, "data-level": row.level ?? null,
+    "aria-label": `${row.name}${role ? ", lead" : ""}, ${clock(row.at)}${row.asks ? ", Asks you" : row.level ? `, ${tag}` : row.post ? ", Routine" : ""}`,
+  };
   return html`
-    <article class="bubble" data-side=${out ? "out" : "in"} data-speaker=${peer == null ? row.author : "peer"}
-      data-peer=${peer == null ? null : peerColor(peer)} data-first=${row.first ? "" : null} data-last=${row.last ? "" : null} data-fresh=${fresh ? "" : null}
-      data-at=${row.pending ? null : row.at} data-key=${row.key} data-in=${out || row.pending ? null : ""}
-      data-quote=${row.quote ?? null} data-id=${row.quote != null ? row.id ?? null : null}
-      data-pending=${row.pending ? "" : null} data-asks=${row.asks ? "" : null} data-routine=${row.post ? "" : null} data-level=${row.level ?? null}
-      aria-label=${`${row.name}${role ? ", lead" : ""}, ${clock(row.at)}${row.asks ? ", Asks you" : row.level ? `, ${tag}` : row.post ? ", Routine" : ""}`}>
-      ${!out && (row.first || target) && (!(plain && own) || role) && html`<${Author} name=${plain && own ? null : row.name} target=${target} lead=${role} />`}
-      <div class="bubble-box">${mark && html`<p class="bubble-tag" role="img" aria-label=${mark[1]} title=${mark[1]}><${Icon} name=${mark[0]} /></p>`}${tag && html`<p class="bubble-tag">${tag}</p>`}${body}</div>
-      ${row.last && html`<p class="bubble-time" aria-hidden="true">${row.pending ? "Sending…" : clock(row.at)}</p>`}
-    </article>`;
+    <${Frame} side=${out ? "out" : "in"} speaker=${peer == null ? row.author : "peer"} first=${row.first} last=${row.last}
+      time=${row.pending ? "Sending…" : clock(row.at)} attrs=${attrs}
+      author=${!out && (row.first || target) && (!(plain && own) || role) && html`<${Author} name=${plain && own ? null : row.name} target=${target} lead=${role} />`}
+      head=${html`${mark && html`<p class="bubble-tag" role="img" aria-label=${mark[1]} title=${mark[1]}><${Icon} name=${mark[0]} /></p>`}${tag && html`<p class="bubble-tag">${tag}</p>`}`}>
+      ${body}
+    <//>`;
 }
 
 // A To check item in the chat: from the manager, with what to check, its capture and Try, Fail,
 // Skip and Pass, or its result once decided (checks.js `CheckRow`). It counts as a new message.
 export function CheckBubble({ project, row, names, fresh, onReply, plain }) {
+  const attrs = {
+    class: "bubble check-bubble", "data-fresh": fresh ? "" : null, "data-at": row.at, "data-key": row.key, "data-in": "",
+    "data-quote": checkQuote(row.item), "data-id": row.item.id, "aria-label": `${names.manager}, to check, ${clock(row.at)}`,
+  };
   return html`
-    <article class="bubble check-bubble" data-side="in" data-speaker="manager" data-first="" data-last=""
-      data-fresh=${fresh ? "" : null} data-at=${row.at} data-key=${row.key} data-in=""
-      data-quote=${checkQuote(row.item)} data-id=${row.item.id}
-      aria-label=${`${names.manager}, to check, ${clock(row.at)}`}>
-      ${!plain && html`<p class="bubble-author" aria-hidden="true">${names.manager}</p>`}
-      <div class="bubble-box"><p class="bubble-tag">To check</p><${CheckRow} project=${project} item=${row.item} onReply=${onReply} tag="div" /></div>
-      <p class="bubble-time" aria-hidden="true">${clock(row.at)}</p>
-    </article>`;
+    <${Frame} side="in" speaker="manager" first last time=${clock(row.at)} attrs=${attrs}
+      author=${!plain && html`<p class="bubble-author" aria-hidden="true">${names.manager}</p>`} head=${html`<p class="bubble-tag">To check</p>`}>
+      <${CheckRow} project=${project} item=${row.item} onReply=${onReply} tag="div" />
+    <//>`;
 }
 
 // The manager writes: three dots, still where the user asked for less motion.

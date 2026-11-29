@@ -17,6 +17,7 @@ Releases before 0.43.0 are on [GitHub Releases](https://github.com/vlwkaos/wsx/r
 
 ### Changed
 
+- Web: a session's chat draws its messages as the project chat's bubbles: yours on the right, the agent's in a box on the left, the time under each run. Themes style `.bubble` (was `.message`).
 - Names: the main chat's agent is the **lead** on every screen, help line and doc. This includes "Lead chat" on `m` and the notification switch "A chat needs me". The `--to manager` alias and the `task manager-host` argv keep their names.
 - CLI: `wsx task` splits by what a command acts on. `wsx chat` talks and decides, `wsx task` keeps one task's life, `wsx project` holds the code side. An old form such as `wsx task say` is refused with its new one.
 - Config: `tasks.manager` is split into `tasks.chats` and `tasks.lead`; a project that still has `tasks.manager` is refused with the new keys named.

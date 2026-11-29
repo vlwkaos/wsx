@@ -340,7 +340,7 @@ async function steadySession() {
   await evaluate("document.querySelector('.log').scrollTop = document.querySelector('.log').scrollHeight");
   await pause(200);
   await watch(end);
-  await evaluate(`new Promise((done) => { const message = document.querySelector('.log > .message:last-of-type'); let left = 12;
+  await evaluate(`new Promise((done) => { const message = document.querySelector('.log > .bubble:last-of-type'); let left = 12;
     const grow = () => { message.append(Object.assign(document.createElement('p'), { textContent: 'A line that the agent writes while the reader is at the end.', className: 'grown' }));
       if (--left) requestAnimationFrame(grow); else done(); };
     requestAnimationFrame(grow); })`);
@@ -375,7 +375,7 @@ async function steadySession() {
   const probe = "(() => { const log = document.querySelector('.log'); return document.querySelector('[data-follow-probe]').offsetTop - log.scrollTop; })()";
   const markProbe = `(() => { const log = document.querySelector('.log'), top = log.getBoundingClientRect().top;
     document.querySelector('[data-follow-probe]')?.removeAttribute('data-follow-probe');
-    [...log.querySelectorAll(':scope > .message')].find((node) => node.getBoundingClientRect().top > top + 20).setAttribute('data-follow-probe', ''); })()`;
+    [...log.querySelectorAll(':scope > .bubble')].find((node) => node.getBoundingClientRect().top > top + 20).setAttribute('data-follow-probe', ''); })()`;
   await evaluate("(() => { const log = document.querySelector('.log'); log.scrollTop = log.scrollHeight - log.clientHeight * 2; log.dispatchEvent(new Event('scroll')); })()");
   await pause(200);
   await evaluate(markProbe);
@@ -459,7 +459,7 @@ async function chats() {
 
   if (size === SIZES[1]) {
     await openSession("idle");
-    await until("!!document.querySelector('.composer-field:not([disabled])') && !!document.querySelector('.log .message, .log .empty')", "the idle composer is not ready");
+    await until("!!document.querySelector('.composer-field:not([disabled])') && !!document.querySelector('.log .bubble, .log .empty')", "the idle composer is not ready");
     // The field is short; a tap anywhere on the card outside its buttons focuses it.
     await evaluate("document.activeElement?.blur(); document.querySelector('.composer-row').dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, cancelable: true }))");
     if (!(await evaluate("document.activeElement === document.querySelector('.composer-field')"))) await fail("a tap on the composer card did not focus the field");
@@ -474,9 +474,9 @@ async function chats() {
   // A long conversation: opens at its end; scrolled up, a jump button shows.
   await openSession("long");
   // ^ A long log renders its newest 60 rows (chat.js RECENT_ROWS) under a "Show N earlier" button.
-  await until("(document.querySelector('.log > .message:last-of-type')?.textContent ?? '').includes('Step 24 covers')", "the long conversation did not load");
-  const recent = await evaluate(`({ rows: document.querySelectorAll('.log > :is(.message, details.steps)').length,
-    earlier: document.querySelector('.log > .log-earlier')?.textContent.trim() ?? '', first: document.querySelector('.log > .message-user')?.textContent.trim() ?? '' })`);
+  await until("(document.querySelector('.log > .bubble:last-of-type')?.textContent ?? '').includes('Step 24 covers')", "the long conversation did not load");
+  const recent = await evaluate(`({ rows: document.querySelectorAll('.log > :is(.bubble, details.steps)').length,
+    earlier: document.querySelector('.log > .log-earlier')?.textContent.trim() ?? '', first: document.querySelector('.log > .bubble[data-side=out]')?.textContent.trim() ?? '' })`);
   if (recent.rows !== 60 || !/^Show [1-9]\d* earlier$/.test(recent.earlier) || recent.first.startsWith('Question 1:')) await fail(`the long chat does not render its newest 60 rows under Show earlier: ${JSON.stringify(recent)}`);
   const long = await evaluate(`(() => { const log = document.querySelector('.log');
     return { end: log.scrollHeight - log.scrollTop - log.clientHeight, wide: log.scrollWidth - log.clientWidth,
@@ -549,7 +549,7 @@ async function chats() {
   // Empty: one sentence, and the composer ready.
   await openSession("idle");
   await until("!!document.querySelector('.composer-field')", "the idle chat did not show");
-  if (size !== SIZES[2] || !(await count(".message"))) {
+  if (size !== SIZES[2] || !(await count(".bubble"))) {
     await until("!!document.querySelector('.log .empty')", "the empty chat does not say so");
     if (!(await text(".log .empty")).join().startsWith("No messages yet")) await fail("the empty chat does not say so");
   }
@@ -562,7 +562,7 @@ async function chats() {
   if (phone()) {
     // A touch keyboard's Enter is a newline; nothing is sent.
     await key("Enter", 13, { text: "\r" });
-    if ((await value()) !== "line one\n" || (await count(".message"))) await fail(`Enter on a touch device did not add a newline: ${JSON.stringify(await value())}`);
+    if ((await value()) !== "line one\n" || (await count(".bubble"))) await fail(`Enter on a touch device did not add a newline: ${JSON.stringify(await value())}`);
     await evaluate("(() => { const field = document.querySelector('.composer-field'); field.value = ''; field.dispatchEvent(new Event('input', { bubbles: true })); })()");
   } else {
     // A hardware keyboard: Shift+Enter is a newline, a key of an IME composition never sends, Enter sends.
@@ -571,9 +571,9 @@ async function chats() {
     await key("Backspace", 8);
     await evaluate("document.querySelector('.composer-field').dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', isComposing: true, bubbles: true, cancelable: true }))");
     await pause(200);
-    if ((await value()) !== "line one" || (await count(".message"))) await fail("Enter during an IME composition sent the message");
+    if ((await value()) !== "line one" || (await count(".bubble"))) await fail("Enter during an IME composition sent the message");
     await key("Enter", 13, { text: "\r" });
-    await until("[...document.querySelectorAll('.message:not(.message-user) .markdown')].some((node) => node.textContent === 'echo: line one')", "Enter did not send, or the reply did not arrive");
+    await until("[...document.querySelectorAll('.bubble[data-side=in] .markdown')].some((node) => node.textContent === 'echo: line one')", "Enter did not send, or the reply did not arrive");
     if ((await value()) !== "") await fail("the field kept its text after sending");
   }
 }
@@ -582,7 +582,7 @@ async function chats() {
 async function markdown() {
   await openSession("markdown");
   await until("!!document.querySelector('.markdown table') && !!document.querySelector('.code-block .tok-keyword')", "the markdown answer did not render");
-  const seen = await evaluate(`(() => { const root = document.querySelector('.message:not(.message-user) .markdown');
+  const seen = await evaluate(`(() => { const root = document.querySelector('.bubble[data-side=in] .markdown');
     const all = (selector) => [...root.querySelectorAll(selector)];
     const pre = root.querySelector('.code-block pre'); const wrap = root.querySelector('.table-wrap');
     return { h1: root.querySelector('h1').textContent,
@@ -595,7 +595,7 @@ async function markdown() {
         copy: all('.code-head button').map((button) => button.textContent).join() },
       table: { head: all('th').map((cell) => cell.textContent).join(), scrolls: wrap.scrollWidth > wrap.clientWidth + 1,
         fold: wrap.hasAttribute('data-fold') },
-      user: document.querySelector('.message-user .prose').textContent, plain: !document.querySelector('.message-user .markdown'),
+      user: document.querySelector('.bubble[data-side=out] .prose').textContent, plain: !document.querySelector('.bubble[data-side=out] .markdown'),
       remote: performance.getEntriesByType('resource').filter((entry) => !entry.name.startsWith(location.origin)).map((entry) => entry.name) }; })()`);
   if (seen.h1 !== "Release plan" || seen.marks.some((count) => !count)) await fail(`markdown headings or marks are wrong: ${JSON.stringify(seen)}`);
   if (seen.starts.join() !== "1,1,1" && seen.starts.join() !== "1,1") await fail(`ordered lists start at ${seen.starts}`);
@@ -610,7 +610,7 @@ async function markdown() {
   if (seen.user !== "say markdown.md" || !seen.plain) await fail("the person's message is not plain text");
   // A table wider than its block scrolls sideways and still takes its full height.
   // ^ Widen the table, not narrow the block: a folded phone table wraps its words into 80 px.
-  const narrow = await evaluate(`(() => { const wrap = document.querySelector('.message:not(.message-user) .table-wrap'), table = wrap.querySelector('table');
+  const narrow = await evaluate(`(() => { const wrap = document.querySelector('.bubble[data-side=in] .table-wrap'), table = wrap.querySelector('table');
     table.style.minWidth = (wrap.clientWidth * 2) + 'px'; wrap.scrollLeft = 40; const seen = { wide: wrap.scrollWidth - wrap.clientWidth, left: wrap.scrollLeft, tall: wrap.scrollHeight - wrap.clientHeight };
     wrap.scrollLeft = 0; table.removeAttribute('style'); return seen; })()`);
   if (narrow.wide < 1 || narrow.left < 1 || narrow.tall > 1) await fail(`a wide table does not scroll only sideways: ${JSON.stringify(narrow)}`);
@@ -634,7 +634,7 @@ async function markdown() {
 // Claude's fixed words around it.
 async function summary(light = false) {
   await openSession("compacted");
-  await until("!!document.querySelector('.summary .markdown h2') && document.querySelectorAll('.message').length === 2", "the compacted conversation did not render");
+  await until("!!document.querySelector('.summary .markdown h2') && document.querySelectorAll('.bubble').length === 2", "the compacted conversation did not render");
   const seen = await evaluate(`(() => { const body = document.querySelector('.summary-body');
     return { first: document.querySelector('.log > :not(.note)').className, label: document.querySelector('.summary-label').textContent,
       heading: body.querySelector('h2').textContent, last: [...body.querySelectorAll('li')].at(-1)?.textContent,
@@ -920,14 +920,14 @@ for (const next of [SIZES[1]]) {
   await shot("chat-diagrams-light");
   await summary(true);
   await openSession("long");
-  await until("document.querySelectorAll('.message').length > 4 && !!document.querySelector('.composer-field:not([disabled])')", "the conversation or the composer is not ready in the light scheme");
+  await until("document.querySelectorAll('.bubble').length > 4 && !!document.querySelector('.composer-field:not([disabled])')", "the conversation or the composer is not ready in the light scheme");
   await typeInto("/");
   await until("document.querySelectorAll('.slash-option').length === 6", "the / list did not open in the light scheme");
   await shot("chat-commands-light");
   await typeInto("");
   if (next === SIZES[1]) {
     await openSession("idle");
-    await until("!!document.querySelector('.composer-field:not([disabled])') && !!document.querySelector('.log .message, .log .empty')", "the idle composer is not ready in the light scheme");
+    await until("!!document.querySelector('.composer-field:not([disabled])') && !!document.querySelector('.log .bubble, .log .empty')", "the idle composer is not ready in the light scheme");
     await shot("composer-light");
     await zoom("composer-light");
     await typeInto("Check the login redirect on Safari.\nThen the cookie settings.\nThen write the notes.");
@@ -945,7 +945,7 @@ await until("document.querySelector('.question-keys .note')?.textContent === 'Se
 if (!(await evaluate("[...document.querySelectorAll('.question-option, .question-keycap')].every((button) => button.disabled)"))) await fail("an answered question still takes answers");
 await sound("answered question");
 await shot("chat-question-sent");
-await until("!document.querySelector('.question') && [...document.querySelectorAll('.message:not(.message-user) .markdown')].some((node) => node.textContent === 'You chose: Use a bearer token')", "the answer did not reach the agent, or the sheet stayed");
+await until("!document.querySelector('.question') && [...document.querySelectorAll('.bubble[data-side=in] .markdown')].some((node) => node.textContent === 'You chose: Use a bearer token')", "the answer did not reach the agent, or the sheet stayed");
 // The answered session no longer needs the owner: the badge drops to 1.
 await until("globalThis.BADGE_CALLS.at(-1) === 1", "the app badge did not drop after the answer");
 // ^ Claude ends the turn after the answer; the composer returns with that report.
@@ -1006,7 +1006,7 @@ console.log("pairing: General shows a code and a link at 390 px; a fresh browser
 for (const next of [SIZES[1], SIZES[2]]) {
   await resize(next);
   await openSession("long");
-  await until("document.querySelectorAll('.message').length > 1 && !!document.querySelector('.composer-field:not([disabled])')", "the conversation or the composer is not ready for a command");
+  await until("document.querySelectorAll('.bubble').length > 1 && !!document.querySelector('.composer-field:not([disabled])')", "the conversation or the composer is not ready for a command");
   await typeInto("/");
   await until("document.querySelectorAll('.slash-option').length === 6", "the / list did not open");
   const names = await text(".slash-name");
@@ -1050,7 +1050,7 @@ for (const next of [SIZES[1], SIZES[2]]) {
   if (phone()) {
     await evaluate("document.querySelector('.composer .button-primary').click()");
     // The fixture compacts as Claude 2.1.300 does: the summary, then the command as typed.
-    await until("[...document.querySelectorAll('.message-user:not([data-pending]) .prose')].at(-1)?.textContent === '/compact'"
+    await until("[...document.querySelectorAll('.bubble[data-side=out]:not([data-pending]) .prose')].at(-1)?.textContent === '/compact'"
       + " && [...document.querySelectorAll('.summary-body')].some((node) => node.textContent.includes('Run the tests.'))", "the agent did not compact on /compact");
   } else {
     await typeInto("");
@@ -1061,7 +1061,7 @@ for (const next of [SIZES[1], SIZES[2]]) {
 // and on a short screen: the composer stays at the bottom of what is visible and the page does not scroll.
 async function commandsAbove(label, tag) {
   await openSession("long");
-  await until("document.querySelectorAll('.message').length > 1 && !!document.querySelector('.composer-field:not([disabled])')", `${label}: the composer is not ready`);
+  await until("document.querySelectorAll('.bubble').length > 1 && !!document.querySelector('.composer-field:not([disabled])')", `${label}: the composer is not ready`);
   // The conversation with the keyboard up and nothing typed yet.
   await typeInto("");
   await shot(`chat-typing-${tag}`);
@@ -1137,7 +1137,7 @@ const busyBefore = await metric("TaskDuration");
 const started = Date.now();
 await evaluate(`fetch(new URL('api/chat/${ids.large}/send', document.baseURI), { method: 'POST', headers: { 'content-type': 'application/json' },
   body: JSON.stringify({ text: 'stream 80' }) }).then((r) => r.status)`);
-await until("[...document.querySelectorAll('.message .markdown')].some((node) => node.textContent === 'The stream is done.')", "the streamed turn did not finish on the page", 900);
+await until("[...document.querySelectorAll('.bubble .markdown')].some((node) => node.textContent === 'The stream is done.')", "the streamed turn did not finish on the page", 900);
 const seconds = (Date.now() - started) / 1000;
 const busy = (await metric("TaskDuration")) - busyBefore;
 const stream = await evaluate(`(() => {
@@ -1164,7 +1164,7 @@ await until("!!document.querySelector('.queued[data-failed] .queued-reason')", "
 const stuck = await evaluate(`(() => { const row = document.querySelector('.queued[data-failed]'); const reason = row.querySelector('.queued-reason');
   return { reason: reason.textContent, actions: [...row.querySelectorAll('button')].map((button) => button.title).join() }; })()`);
 // A delivered message of the conversation never reads as not delivered.
-if (await evaluate("[...document.querySelectorAll('.log .message-user:not([data-pending]) .note')].some((note) => note.textContent.includes('Not delivered'))")) await fail("a delivered message says it was not delivered");
+if (await evaluate("[...document.querySelectorAll('.log .bubble[data-side=out]:not([data-pending]) .note')].some((note) => note.textContent.includes('Not delivered'))")) await fail("a delivered message says it was not delivered");
 if (stuck.reason !== "Not delivered to the agent: prompt was not sent because fresh empty input was not observed" || stuck.actions !== "Copy,Send again,Remove") await fail(`the failed waiting message is wrong: ${JSON.stringify(stuck)}`);
 await shot("chat-queue-failed");
 await evaluate("document.documentElement.dataset.scheme = 'light'");
@@ -1272,7 +1272,7 @@ await typeInto("");
 await send("Network.setBlockedURLs", { urls: ["*/timeline*"] });
 await typeInto("shown before the next read");
 await evaluate("document.querySelector('.composer .button-primary').click()");
-await until("[...document.querySelectorAll('.chat .queued-text, .chat .message-user')].some((row) => row.textContent.includes('shown before the next read'))",
+await until("[...document.querySelectorAll('.chat .queued-text, .chat .bubble[data-side=out]')].some((row) => row.textContent.includes('shown before the next read'))",
   "the sent message did not show from its answer");
 await until("!!document.querySelector('.chat-error')", "a failed read did not say so");
 await send("Network.setBlockedURLs", { urls: [] });
@@ -1281,12 +1281,12 @@ await until("!document.querySelector('.chat-error')", "a failed read was not tri
 // A delivered message the conversation does not show yet (the timeline read is blocked): it offers Copy and Send again.
 await openSession("idle");
 await send("Network.setBlockedURLs", { urls: ["*/timeline*"] });
-const sentActions = ".message-user[data-pending] .message-actions";
+const sentActions = ".bubble[data-side=out][data-pending] .bubble-actions";
 if (!(await count(`${sentActions} button + button`))) {
   // ^ The mounted-again chat has no data while the timeline is blocked, and a send's answer only adds to data it has:
   // read the chat once, then block the timeline and send.
   await send("Network.setBlockedURLs", { urls: [] });
-  await until("!!document.querySelector('.chat .message, .chat .empty') && !document.querySelector('.chat-error')", "the idle session chat did not load again");
+  await until("!!document.querySelector('.chat .bubble, .chat .empty') && !document.querySelector('.chat-error')", "the idle session chat did not load again");
   await send("Network.setBlockedURLs", { urls: ["*/timeline*"] });
   await typeInto("sent and not shown yet");
   await evaluate("document.querySelector('.composer .button-primary').click()");
