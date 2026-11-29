@@ -81,8 +81,9 @@ export const Frame = ({ side, speaker, first, last, time, author, head, after, a
     ${last && time && html`<p class="bubble-time" aria-hidden="true">${time}</p>`}
   </article>`;
 
-// The muted rows: a task change, a reply to events and what the chats said to each other.
-const MUTED = new Set(["line", "quiet", "talk"]);
+// The muted rows: a task change and a reply to events. What the chats said to each other is a
+// card of its own (TalkLine), never folded with them.
+const MUTED = new Set(["line", "quiet"]);
 
 // ^ Event lines and quiet replies in a row, three or more, fold into one row: each task of the
 // rows it hides once with its newest words, and how many rows a tap shows. The run's last event
@@ -286,15 +287,18 @@ export function QuietReply({ project, row, words, fresh, plain, lead }) {
     </article>`;
 }
 
-// What the manager and another chat said to each other, folded: "Talked to <chat>", one tap shows
-// each message under its writer's name (`row.said`), another folds them.
+// What the lead and another chat said to each other: a card under the bubbles and over the muted
+// lines, edged in the other chat's color, "Talked to <chat>" and the newest message's first line;
+// a tap anywhere on it shows each message under its writer's name (`row.said`), another closes them.
 export function TalkLine({ project, row, words: home, all = false }) {
   const [opened, setOpen] = useState(false);
   const open = opened || all;
+  const newest = row.said.at(-1);
   return html`
-    <div class="fold" data-talk data-key=${row.key} data-at=${row.at}>
+    <div class="fold talk" data-talk data-peer=${row.author?.startsWith("peer:") ? peerColor(row.author.slice(5)) : null} data-key=${row.key} data-at=${row.at}>
       <button class="fold-toggle" type="button" aria-expanded=${open} onClick=${() => setOpen(!open)}>
-        <span class="fold-count">${row.tag}</span><span>${open ? "Hide" : "Show"}</span>
+        <span class="fold-count">${row.tag}</span><span class="talk-time">${clock(row.at)}</span><span>${open ? "Hide" : row.said.length > 1 ? `Show ${row.said.length}` : "Show"}</span>
+        ${!open && html`<span class="talk-preview"><span class="talk-name">${newest.name}</span> ${newest.text.split("\n").find((line) => line.trim())}</span>`}
       </button>
       ${open && row.said.map((said, index) => {
         const { words, target } = speakerWords(project, said.peer, home);

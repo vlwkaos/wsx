@@ -419,7 +419,7 @@ async function chats() {
     live: [...document.querySelectorAll('.steps[data-live] .step')].map((step) => step.textContent.trim().replace(/\\s+/g, ' ')),
     send: document.querySelector('.composer .button-primary').textContent, stop: [...document.querySelectorAll('.working button')].map((b) => b.textContent).join(),
     queued: document.querySelector('.queued-text').textContent, switch: [...document.querySelectorAll('.switch a')].map((a) => a.textContent.trim() + (a.getAttribute('aria-current') ? '*' : '')).join() })`);
-  if (working.state !== "working" || working.model !== " · claude-opus-5-5" || working.activity !== "List the files" || working.send !== "Queue" || working.stop !== "Stop"
+  if (working.state !== "working" || working.model !== "claude-opus-5-5" || working.activity !== "List the files" || working.send !== "Queue" || working.stop !== "Stop"
     || working.queued !== "Also mention the new terminal in the notes" || working.switch !== "Chat*,Terminal"
     || working.live.join() !== "Thinking") {
     await fail(`the working chat is wrong: ${JSON.stringify(working)}`);

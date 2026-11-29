@@ -6,10 +6,10 @@ import { api } from "./api.js";
 import { html, Icon, keepIn, plural, readMap, useCoalescedLoad, useEffect, useFollowEnd, useLayoutEffect, useNow, useRef, useState } from "./lib.js";
 import { can, chatHash, goBack, leaveFor, sheetHash, shows, state, touch, update, useEventLoad, useStore } from "./store.js";
 import { Back, confirmDialog, MoreMenu, toast, useWide } from "./ui.js";
-import { AttachButton, FileChips, grow, isolate, JumpButton, pasteFiles, release, Suggestions, useDraft, useListKeys, useRecent, withNewLine } from "./chat.js";
+import { ComposerBox, grow, JumpButton, Suggestions, useDraft, useListKeys, useRecent, withNewLine } from "./chat.js";
 import { Bubble, CheckBubble, conversation, Dots, Fold, QuietReply, StatusLine, TalkLine, Typing } from "./bubbles.js";
 import { FindBar, FindButton } from "./find.js";
-import { markFound, QuoteChip, quoteSplit, useReply, withQuote } from "./reply.js";
+import { markFound, quoteSplit, useReply, withQuote } from "./reply.js";
 import { readTaskAhead, TaskPage } from "./task.js";
 import { ProjectOverview } from "./overview.js";
 import { checkQuote, ChecksPage, decideCheck } from "./checks.js";
@@ -441,7 +441,8 @@ function ManagerComposer({ project, room, busy: thinking, reply, onReply, onSent
     keepIn(DRAFTS_KEY, draft, node.value);
     grow(node);
   };
-  const { error, setError, upload, inline, remove, focusField } = useDraft(field, files, { text, key: project, filesChanged, inlined: () => { changed(); filesChanged(); } });
+  const drafting = useDraft(field, files, { text, key: project, filesChanged, inlined: () => { changed(); filesChanged(); } });
+  const { setError } = drafting;
   const pick = ({ insert }) => {
     const node = field.current;
     node.value = text.slice(0, typed.start) + insert + text.slice(caret);
@@ -479,29 +480,16 @@ function ManagerComposer({ project, room, busy: thinking, reply, onReply, onSent
     send();
   };
   return html`
-    <div class="composer">
-      <${FileChips} files=${files} onInline=${inline} onRemove=${remove} />
-      ${error && html`<p class="error" role="alert">${error}</p>`}
-      ${listOpen && html`<${Suggestions} label=${LIST_LABELS[mark]} active=${active} onHover=${setActive} onPick=${pick}
+    <${ComposerBox} files=${files} draft=${drafting} quote=${reply?.line} onQuote=${() => onReply(null)} pills=${pills} inputRef=${field}
+      list=${listOpen && html`<${Suggestions} label=${LIST_LABELS[mark]} active=${active} onHover=${setActive} onPick=${pick}
         options=${options}
         notes=${[!options.length && emptyNote(mark, tasks, mentions, failed, () => setAttempt((count) => count + 1)), mark === "#" && foldedNote(tasks, typed.query)]} />`}
-      <div class="composer-row" onPointerDown=${focusField}>
-        <${QuoteChip} quote=${reply?.line} onRemove=${() => onReply(null)} />
-        <${AttachButton} onFiles=${upload} />
-        ${pills}
-        <div class="composer-input">
-          <textarea class="composer-field" ref=${field} rows="1" aria-label=${`Message to ${room ?? "the lead"}`}
-            placeholder="Message · # task @ chat / skill" role="combobox" aria-autocomplete="list" aria-expanded=${listOpen}
-            aria-controls=${listOpen ? "slash-list" : null} aria-activedescendant=${listOpen && options.length ? `slash-${active}` : null}
-            onInput=${changed} onKeyDown=${keydown} onPaste=${pasteFiles(upload)} onKeyUp=${() => setCaret(field.current.selectionStart)}
-            onClick=${() => setCaret(field.current.selectionStart)} onFocus=${isolate} onBlur=${release}></textarea>
-        </div>
-        <button class="button button-primary composer-send" type="button" aria-label=${thinking ? "Queue" : "Send"}
-          disabled=${busy || files.uploads.length > 0} onClick=${send}>
-          <span class="send-mark" aria-hidden="true"><${Icon} name="send" /></span><span class="send-text">${thinking ? "Queue" : "Send"}</span>
-        </button>
-      </div>
-    </div>`;
+      active=${listOpen && options.length ? `slash-${active}` : null}
+      field=${{
+        "aria-label": `Message to ${room ?? "the lead"}`, placeholder: "Message · # task @ chat / skill",
+        onInput: changed, onKeyDown: keydown, onKeyUp: () => setCaret(field.current.selectionStart), onClick: () => setCaret(field.current.selectionStart),
+      }}
+      send=${thinking ? "Queue" : "Send"} disabled=${busy || files.uploads.length > 0} onSend=${send} />`;
 }
 
 // When this device last left each project's screen, for "since you left".
