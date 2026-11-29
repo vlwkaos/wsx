@@ -462,6 +462,31 @@ export function useDraft(field, files, { text, key, ready = true, filesChanged, 
   };
 }
 
+// ^ The one composer of a session's chat and a project's chat (docs/web-client-chat.md "Composer"):
+// the files, an error, the open suggestion list, then the card: a quote, attach, the pills, the field
+// and Send. `draft` is what useDraft gives; `list` the open list or nothing, `active` its active
+// option's id; `mirror` the overlay that draws a command token; `field` the rest of the textarea's props.
+export const ComposerBox = ({ shell, files, draft, list, active, quote, onQuote, pills, mirror, inputRef, field, send, sendLabel, disabled, onSend }) => html`
+  <div class="composer" data-shell=${shell ? "" : null}>
+    <${FileChips} files=${files} onInline=${draft.inline} onRemove=${draft.remove} />
+    ${draft.error && html`<p class="error" role="alert">${draft.error}</p>`}
+    ${list}
+    <div class="composer-row" onPointerDown=${draft.focusField}>
+      <${QuoteChip} quote=${quote} onRemove=${onQuote} />
+      <${AttachButton} onFiles=${draft.upload} />
+      ${pills}
+      <div class="composer-input" data-token=${mirror ? "" : null}>
+        ${mirror}
+        <textarea class="composer-field" ref=${inputRef} rows="1" role="combobox" aria-autocomplete="list" aria-expanded=${Boolean(list)}
+          aria-controls=${list ? "slash-list" : null} aria-activedescendant=${active} onPaste=${pasteFiles(draft.upload)} onFocus=${isolate} onBlur=${release}
+          ...${field}></textarea>
+      </div>
+      <button class="button button-primary composer-send" type="button" aria-label=${sendLabel ?? send} disabled=${disabled} onClick=${onSend}>
+        <span class="send-mark" aria-hidden="true"><${Icon} name="send" /></span><span class="send-text">${send}</span>
+      </button>
+    </div>
+  </div>`;
+
 function Composer({ session, working, reply, onReply, onSent }) {
   const draft = draftFor(session.id);
   const [, renew] = useState(0);
@@ -508,10 +533,11 @@ function Composer({ session, working, reply, onReply, onSent }) {
     field.current.setSelectionRange(text.length, text.length);
   };
 
-  const { error, setError, upload, inline, remove, focusField } = useDraft(field, draft, {
+  const drafting = useDraft(field, draft, {
     text: draft.text, key: session.id, ready, filesChanged: () => { keepDraft(session.id); renew((count) => count + 1); },
     inlined: () => changed(field.current.value),
   });
+  const { setError } = drafting;
 
   const send = async () => {
     const body = field.current.value.trim();
@@ -554,30 +580,18 @@ function Composer({ session, working, reply, onReply, onSent }) {
     send();
   };
   return html`
-    <div class="composer" data-shell=${shellMode ? "" : null}>
-      <${FileChips} files=${draft} onInline=${inline}
-        onRemove=${remove} />
-      ${error && html`<p class="error" role="alert">${error}</p>`}
-      ${listOpen && html`<${CommandList} listing=${listing} matches=${matches} active=${active} onPick=${pick} onHover=${setActive} />`}
-      <div class="composer-row" onPointerDown=${focusField}>
-        <${QuoteChip} quote=${reply} onRemove=${() => onReply(null)} />
-        <${AttachButton} onFiles=${upload} />
-        <div class="composer-input" data-token=${token ? "" : null}>
-        ${token && html`<div class="composer-mirror" ref=${mirror} aria-hidden="true"><span class="composer-token">${token}</span>${draft.text.slice(token.length)}${"\u200b"}</div>`}
-        <textarea class="composer-field" ref=${field} rows="1" aria-label="Message"
-          onScroll=${() => { if (mirror.current) mirror.current.scrollTop = field.current.scrollTop; }}
-          placeholder=${!ready ? "Cannot receive messages" : resumes ? "Message · resumes the conversation" : "Message"}
-          disabled=${!ready} role="combobox" aria-autocomplete="list" aria-expanded=${listOpen}
-          aria-controls=${listOpen ? "slash-list" : null} aria-activedescendant=${listOpen && matches.length ? `slash-${active}` : null}
-          onInput=${() => { changed(field.current.value); grow(field.current); }} onKeyDown=${keydown}
-          onPaste=${pasteFiles(upload)} onFocus=${isolate} onBlur=${release}></textarea>
-        </div>
-        <button class="button button-primary composer-send" type="button" aria-label=${shellMode ? "Run in the shell" : sendWord}
-          disabled=${busy || !ready || draft.uploads.length > 0 || shellMode && !shell} onClick=${send}>
-          <span class="send-mark" aria-hidden="true"><${Icon} name="send" /></span><span class="send-text">${sendWord}</span>
-        </button>
-      </div>
-    </div>`;
+    <${ComposerBox} shell=${shellMode} files=${draft} draft=${drafting} quote=${reply} onQuote=${() => onReply(null)} inputRef=${field}
+      list=${listOpen && html`<${CommandList} listing=${listing} matches=${matches} active=${active} onPick=${pick} onHover=${setActive} />`}
+      active=${listOpen && matches.length ? `slash-${active}` : null}
+      mirror=${token && html`<div class="composer-mirror" ref=${mirror} aria-hidden="true"><span class="composer-token">${token}</span>${draft.text.slice(token.length)}${"​"}</div>`}
+      field=${{
+        "aria-label": "Message", disabled: !ready, onKeyDown: keydown,
+        placeholder: !ready ? "Cannot receive messages" : resumes ? "Message · resumes the conversation" : "Message",
+        onScroll: () => { if (mirror.current) mirror.current.scrollTop = field.current.scrollTop; },
+        onInput: () => { changed(field.current.value); grow(field.current); },
+      }}
+      send=${sendWord} sendLabel=${shellMode ? "Run in the shell" : null}
+      disabled=${busy || !ready || draft.uploads.length > 0 || shellMode && !shell} onSend=${send} />`;
 }
 
 const ANSWER_KEYS = [["enter", "Enter", "Enter"], ["escape", "Esc", "Escape"], ["up", "↑", "Up"], ["down", "↓", "Down"]];

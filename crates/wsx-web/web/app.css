@@ -355,8 +355,8 @@ textarea.input { padding: var(--space-2) var(--space-3); resize: vertical; }
 .bar-title .bar-model, .bar-title .bar-projects { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--font-size-sm); }
 /* Without the rail the label keeps the row's free width and the state word goes under it. */
 .app:not([data-wide]) .bar-title { flex-direction: column; align-items: stretch; gap: 0; }
-/* A session's model shows in the wide layout only: on a phone it cuts the state row and its label. */
-.app:not([data-wide]) .bar-state .bar-model { display: none; }
+/* A session's model shows in the wide layout only, as the project chat's tag: on a phone the switch leaves no room for it. */
+.app:not([data-wide]) .session .bar-model { display: none; }
 .bar-tools { flex: 0 0 auto; display: flex; }
 /* Header: bottom (settings.js). One switch: every bar moves to the foot of its column, under the
    content and above the composer, with its rule on top. The page's own bottom inset and the
@@ -722,20 +722,18 @@ div.steps .steps-summary { cursor: default; }
    ^ `.app` ahead of each selector keeps these ahead of the plain rules further down the file.
    One inner inset (space-2) on every side: the field's text, the paperclip, and the circle's
    right and bottom gaps. Each hit area reaches past the inset into the padding. */
-.app .composer { flex: 0 0 auto; padding: var(--space-1) var(--column-inset); }
-.app .composer-row {
-  flex-wrap: wrap; align-items: flex-end; row-gap: 0; padding: var(--space-2);
-  background: var(--color-surface); border: var(--border-width) solid var(--color-hairline); border-radius: var(--radius-sheet);
-}
-.app .composer:focus-within .composer-row { border-color: var(--color-accent); }
-/* ^ The chat's composer is a card like the Home tab bar's pill, on no band: the page shows around it and the
-   box inside rests on the raised surface. Its foot gap is the bar's (--space-2) so the whole box is in the window. */
-.app .manager .composer {
-  margin: 0 var(--column-inset) var(--space-2); padding: var(--space-1);
+/* ^ The same card in a session's chat and a project's chat, like the Home tab bar's pill, on no band: the page shows
+   around it and the box inside rests on the raised surface. Its foot gap is the bar's (--space-2) so the whole box is in the window. */
+.app .composer {
+  flex: 0 0 auto; margin: 0 var(--column-inset) var(--space-2); padding: var(--space-1);
   border: var(--border-width) solid var(--color-hairline); border-radius: calc(var(--radius-sheet) * 2); background: var(--color-surface);
   box-shadow: 0 var(--space-1) var(--space-4) color-mix(in srgb, var(--color-overlay) 40%, transparent);
 }
-.app .manager .composer-row { background: var(--color-raised); border-color: transparent; border-radius: calc(var(--radius-sheet) * 2 - var(--space-1)); }
+.app .composer-row {
+  flex-wrap: wrap; align-items: flex-end; row-gap: 0; padding: var(--space-2);
+  background: var(--color-raised); border: var(--border-width) solid transparent; border-radius: calc(var(--radius-sheet) * 2 - var(--space-1));
+}
+.app .composer:focus-within .composer-row { border-color: var(--color-accent); }
 /* A `!` line runs in Claude's shell mode: the input box takes the shell colour, as Claude's own does. */
 .app .composer[data-shell] .composer-row { border-color: var(--color-attention); background: var(--shell-tint); }
 .app .composer-input { order: -1; flex-basis: 100%; }
@@ -892,11 +890,12 @@ a.bubble-author { align-self: flex-start; display: flex; align-items: center; mi
 .bubble[data-pending] .bubble-box { color: var(--color-muted); }
 /* An approval the reply asked for: one small tag under the text that opens it in the Needs you list. */
 .bubble-need {
-  position: relative; display: flex; max-width: 100%; margin-top: var(--space-2); padding: 0 var(--space-2);
+  position: relative; display: flex; align-items: center; max-width: 100%; min-height: calc(var(--size-control) - 2 * var(--space-2)); margin-top: var(--space-2); padding: 0 var(--space-2);
   border: var(--border-width) solid var(--color-hairline); border-radius: var(--radius-key); background: none;
   color: var(--color-attention); font: inherit; font-size: var(--font-size-sm); font-weight: var(--font-weight-medium); text-align: left; cursor: pointer;
 }
 .bubble-need > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* ^ Drawn 28 px like a pill; its ::after reaches the 44 px control size. */
 .bubble-need::after { content: ""; position: absolute; inset: calc(var(--space-2) * -1) 0; }
 /* Wide content scrolls inside its bubble, never the page. */
 .bubble .markdown > :is(.code-block, .table-wrap, .diagram-failed) { align-self: stretch; width: auto; min-width: 0; max-width: 100%; }
@@ -928,8 +927,30 @@ a.bubble-author { align-self: flex-start; display: flex; align-items: center; mi
 /* ^ One quiet set with the lines and the times: the same size and tone; the count only a little heavier. */
 .fold-count { font-weight: var(--font-weight-medium); }
 /* Lines of that set that follow each other sit close, as bubbles of one author do; a bubble keeps the log's gap. */
-:is(.status-line, .reply-line, .fold) + :is(.status-line, .reply-line, .fold) { margin-top: calc(var(--space-1) - var(--space-3)); }
+:is(.status-line, .reply-line, .fold:not(.talk)) + :is(.status-line, .reply-line, .fold:not(.talk)) { margin-top: calc(var(--space-1) - var(--space-3)); }
 @media (hover: hover) { .fold-toggle:hover { background: var(--color-raised); } }
+/* Talk with another lead or chat: a card between a bubble and a muted line. A hairline box edged in the other chat's
+   color (`data-peer`, as its bubbles), its tag in the text color, the newest message's first line under it (TalkLine in bubbles.js). */
+.fold.talk {
+  --speaker: var(--color-muted); align-self: flex-start; gap: 0; max-width: var(--size-prose); box-sizing: border-box;
+  padding: var(--space-1) var(--space-3) var(--space-2); border: var(--border-width) solid var(--color-hairline);
+  border-left: calc(var(--border-width) * 3) solid var(--speaker); border-radius: var(--radius-key);
+}
+.fold.talk[data-peer="1"] { --speaker: var(--color-peer-1); }
+.fold.talk[data-peer="2"] { --speaker: var(--color-peer-2); }
+.fold.talk[data-peer="3"] { --speaker: var(--color-peer-3); }
+.fold.talk[data-peer="4"] { --speaker: var(--color-peer-4); }
+/* ^ The tag and the preview are one button: a tap anywhere on the card opens it. */
+.fold.talk > .fold-toggle { margin-block: 0; padding-inline: 0; }
+.fold.talk > .reply-open { margin-top: var(--space-2); }
+.fold.talk .fold-count { color: var(--color-text); }
+.talk-time { margin-left: auto; font-variant-numeric: tabular-nums; }
+.talk-preview {
+  flex-basis: 100%; margin: 0; font-size: var(--font-size-sm); color: var(--color-text); overflow-wrap: anywhere;
+  display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden;
+}
+.talk-name { font-weight: var(--font-weight-medium); color: var(--speaker); }
+.fold.talk > .reply-open { padding-inline: 0; color: var(--color-text); }
 .page-link { color: var(--color-accent); }
 /* The open list over the composer: Running, Needs you or To check, one at a time, opened by
    the pills in the composer row. */

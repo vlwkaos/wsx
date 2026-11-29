@@ -143,7 +143,7 @@ The chat belongs to the session, not to one agent process.
 
 # Composer
 
-Both chats, the session's and a project chat's, share it (`web/chat.js`).
+Both chats, the session's and a project chat's, draw it with one component, `ComposerBox` (`web/chat.js`), as one card: a raised box inside a bordered pill with a shadow. Only what fills it differs: a session's chat has the agent's `/` commands and `!` shell lines; a project chat has the `#`, `@` and `/` lists and its pills.
 
 - On a phone (below 900 px) the composer is one rounded card inset by the gutter: a one-line field that grows to six lines, then a row with attach at the left and a round Send at the right. The row draws 36 px and every control's hit area is 44 × 44; a tap elsewhere on the card puts the caret in the field. A wide window keeps one line with a text Send. A project chat adds its pills between the two ([web-client-tasks.md](web-client-tasks.md) "Project screen").
 - While the composer has the focus every other form field on the page is out of the tab order, so iOS's previous and next arrows go nowhere (the bar itself belongs to WebKit). Enter sends on a hardware keyboard and is a newline on a touch device; nothing is sent during IME composition.
