@@ -34,7 +34,7 @@ and concepts grew while the owner's messages did not. Continue a line of work; o
 owner message -> router: rules (/new, reply-quote)
   same goal or a new one -> current chat: one task per goal, in sequence
   /new <name>  -> the owner's fork: a new chat for a second long goal
-  other project or mail -> that project's lead
+  other project -> that project's lead
 chat -> one task per goal (no subagents) -> workbench -> proof card -> inbox: Decide | Review | FYI
 ```
 
@@ -74,13 +74,12 @@ chat -> one task per goal (no subagents) -> workbench -> proof card -> inbox: De
 | 7 | Options are choices: captures side by side, or a trade-off table; a pick is a message | picks made without typing |
 | 8 | A preview is a link with a state (live, starting, stopped) while the workbench runs | opens on the first tap |
 | 9 | Coming back: Decide, then Review, then one FYI line per changed chat | taps to clear after 8 h |
-| 10 | A fan-out is one row: one origin, N child chats, counts per state | one row per origin |
 
 Push timing: by urgency, never on a fixed schedule; Decide at once within its batch, everything else in the digest.
 
 ## 7. Steps
 
-Built: workbenches warm by copy-on-write (step 2), mail between desks (step 6).
+Built: workbenches warm by copy-on-write (step 2).
 
 | # | Step | Open |
 |---|---|---|

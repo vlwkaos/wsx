@@ -699,8 +699,8 @@ impl ChatRunner {
     }
 
     /// Log a message and queue it; owner messages go before events.
-    /// `typed`: the owner wrote it in this chat, so the router's rules apply; words a fork, a
-    /// move or mail forwards are not routed again.
+    /// `typed`: the owner wrote it in this chat, so the router's rules apply; words a fork or a
+    /// move forwards are not routed again.
     fn accept(
         &mut self,
         from: Author,
