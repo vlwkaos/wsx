@@ -1267,7 +1267,6 @@ body[data-keyboard] .task-sheet { padding-bottom: 0; }
 .story { display: flex; flex-direction: column; gap: var(--space-2); padding: var(--space-3) var(--column-inset, var(--space-4)); border-bottom: var(--border-width) solid var(--color-hairline); overflow-wrap: anywhere; }
 .story .link-action { align-self: flex-start; }
 /* How an open task is doing: its word and age, what it is about, its workflow steps, what it does now. */
-.progress { display: flex; flex-direction: column; gap: var(--space-2); }
 .story-state { margin: 0; }
 .story-state .mark { display: inline-block; margin-inline-end: var(--space-2); vertical-align: middle; }
 .story-state .progress-age { margin: 0; white-space: nowrap; }
@@ -1487,8 +1486,7 @@ a.panel-tile .panel-tile-title { color: var(--color-accent); text-decoration: un
 .media-page { padding: var(--space-3) var(--space-4) var(--space-4); }
 .media-filters { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); margin-bottom: var(--space-3); }
 .media-kinds { display: flex; flex-wrap: wrap; gap: var(--space-2); }
-.media-task select { min-height: var(--size-control); padding: 0 var(--space-3); border: var(--border-width) solid var(--color-hairline); border-radius: var(--radius-control); background: none; color: var(--color-text); }
-.media-task select { background: var(--color-surface); }
+.media-task select { min-height: var(--size-control); padding: 0 var(--space-3); border: var(--border-width) solid var(--color-hairline); border-radius: var(--radius-control); background: var(--color-surface); color: var(--color-text); }
 .media-grid { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(calc(var(--size-rail) * 0.45), 1fr)); gap: var(--space-3); }
 .media-tile { min-width: 0; display: flex; flex-direction: column; gap: var(--space-1); }
 .media-tile .check-capture, .media-gap { width: 100%; aspect-ratio: 1; }

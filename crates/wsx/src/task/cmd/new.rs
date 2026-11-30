@@ -13,8 +13,7 @@ use wsx_core::task::view::checked_files;
 use wsx_core::task::{
     copy, now_unix_ms,
     store::{self, TaskDir},
-    After, AfterKind, Home, HostRequest, LogEvent, MessageKind, TaskRecord, TaskState,
-    MAX_MESSAGE_BYTES,
+    After, AfterKind, HostRequest, LogEvent, MessageKind, TaskRecord, TaskState, MAX_MESSAGE_BYTES,
 };
 use wsx_core::{ops, runtime};
 
@@ -327,13 +326,7 @@ pub(crate) fn create(task: NewTask) -> Result<(TaskDir, TaskRecord, Option<TaskS
     // ^ A task runs on its own agent for life: one whose account is limited waits for it at
     // its first turn (docs/design/orchestration.md section 8). `--model` names the configured
     // agent's model. ref: docs/tasks.md "Agents"
-    let home = Home {
-        adapter: settings.adapter,
-        model: model.unwrap_or(settings.model),
-        session: None,
-        turn: String::new(),
-    };
-    let (adapter, model) = (home.adapter.clone(), home.model.clone());
+    let (adapter, model) = (settings.adapter, model.unwrap_or(settings.model));
     let record = TaskRecord {
         id,
         project: project.name.clone(),
@@ -347,8 +340,6 @@ pub(crate) fn create(task: NewTask) -> Result<(TaskDir, TaskRecord, Option<TaskS
         adapter,
         model,
         effort,
-        fallback: false,
-        home: Some(home),
         checks: settings.checks,
         steps,
         step: 0,

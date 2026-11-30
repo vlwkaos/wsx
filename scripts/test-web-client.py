@@ -4446,7 +4446,7 @@ merge_seconds = 3
         role_chat = wait(lambda: (lambda data: data if any(manager_said(r) for r in data['rows']) else None)(
             steady(owner, 'GET', '/api/tasks/%d/chat?chat=notes' % demo)[1]), 'chat reply')
         # ^ A chat with no agent of its own shows the manager's agent.
-        assert role_chat['manager'] == {'name': 'notes', 'id': 'notes', 'goal': 'Keep the notes.\n', 'lead': False, 'projects': ['demo'], 'agent': {'adapter': 'claude', 'model': 'fake-manager', 'effort': 'high', 'fallback': False}} and 'chats' not in role_chat and role_chat['running'], role_chat
+        assert role_chat['manager'] == {'name': 'notes', 'id': 'notes', 'goal': 'Keep the notes.\n', 'lead': False, 'projects': ['demo'], 'agent': {'adapter': 'claude', 'model': 'fake-manager', 'effort': 'high'}} and 'chats' not in role_chat and role_chat['running'], role_chat
         # ^ The overview is the observer's: it follows the chat's files within a poll.
         # ^ The chats besides the main chat, which is a row of Home as the others are (`main`).
         overview_chats = lambda count: wait(lambda: (lambda chats: chats if len(chats) == count and all(c['news'] for c in chats if c['name'] == 'notes') else None)(
@@ -4937,7 +4937,7 @@ merge_seconds = 3
             # "Find"): every match the whole log has, as `all=true` sent before.
             whole = steady(owner, 'GET', '/api/tasks/%d/chat?find=QUASAR' % ids['plans'])[1]
             peer = lambda chat, key: {r['name'] for r in chat['rows'] if r.get('author') == 'peer:chat:' + key}
-            assert ui_chat['manager'] == {'name': 'Atlas', 'id': 'ui', 'goal': '', 'lead': True, 'agent': {'adapter': 'claude', 'model': 'sonnet', 'effort': 'high', 'fallback': False}} and peer(ui_chat, 'plans') == {'plans'}, (ui_chat['manager'], peer(ui_chat, 'plans'))
+            assert ui_chat['manager'] == {'name': 'Atlas', 'id': 'ui', 'goal': '', 'lead': True, 'agent': {'adapter': 'claude', 'model': 'sonnet', 'effort': 'high'}} and peer(ui_chat, 'plans') == {'plans'}, (ui_chat['manager'], peer(ui_chat, 'plans'))
             assert plans_chat['manager']['name'] == 'plans' and peer(whole, 'ui') == {'ui'}, (plans_chat['manager'], peer(whole, 'ui'))
             # ^ The window is 200 log entries; a ping, a recap request or a repeat shows no row.
             assert plans_chat['skipped'] > 0 and 0 < len(plans_chat['rows']) <= 200, (plans_chat['skipped'], len(plans_chat['rows']))
@@ -5374,9 +5374,9 @@ merge_seconds = 3
         stored = state / 'wsx/web/viewer/push.json'
         old_digest = {'minute': 540, 'utc_offset_minutes': 0}
         stored.write_text(json.dumps([
-            {'device_id': viewer_device, 'endpoint': push_origin + '/push/old', 'keys': keys, 'created_unix': int(time.time()),
+            {'device_id': viewer_device, 'endpoint': push_origin + '/push/old', 'keys': keys,
              'choices': {'manager': False, 'agents': True, 'digest': old_digest}, 'muted': [], 'digest_sent': [20000, 1700000000]},
-            {'device_id': 'digest-only', 'endpoint': push_origin + '/push/old2', 'keys': keys, 'created_unix': int(time.time()),
+            {'device_id': 'digest-only', 'endpoint': push_origin + '/push/old2', 'keys': keys,
              'choices': {'manager': False, 'agents': False, 'digest': old_digest}, 'digest_sent': [20000, 1700000000]}]))
         servers['viewer'] = start([str(wsx), 'web', 'serve', '--site', str(files['viewer'])], env=env, cwd=project,
                                   stdout=subprocess.DEVNULL, stderr=(work / 'viewer.log').open('a'))
@@ -5391,7 +5391,7 @@ merge_seconds = 3
         # Earlier topics are read once and map to the switches; the server keeps no topic list.
         stop(servers['viewer'])
         stored.write_text(json.dumps([{'device_id': viewer_device, 'endpoint': push_origin + '/push/old', 'keys': keys,
-                                       'topics': ['blocked', 'done', 'tasks'], 'created_unix': int(time.time())}]))
+                                       'topics': ['blocked', 'done', 'tasks']}]))
         servers['viewer'] = start([str(wsx), 'web', 'serve', '--site', str(files['viewer'])], env=env, cwd=project,
                                   stdout=subprocess.DEVNULL, stderr=(work / 'viewer.log').open('a'))
         wait(lambda: _up(viewer), 'restarted viewer server')

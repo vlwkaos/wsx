@@ -505,7 +505,7 @@ pub fn agent(dir: &ChatDir) -> Option<ChatAgent> {
     entry_agent(&chat_file(dir).agent?)
 }
 
-/// What a chat's turns run on unless a fallback holds them.
+/// What a chat's turns run on.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Runs {
     pub adapter: String,

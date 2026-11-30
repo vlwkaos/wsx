@@ -191,15 +191,11 @@ fn declared_files_overlap_before_any_revision() {
         .as_array()
         .unwrap()
         .contains(&declared(d3)));
-    // The ledger names the agent in use now (docs/tasks.md "Agents"); no effort.
+    // The ledger names the agent the task runs on (docs/tasks.md "Agents").
     let agent = &d3_row["agent"];
     assert_eq!(
-        (
-            agent["adapter"].clone(),
-            agent["effort"].clone(),
-            agent["fallback"].clone()
-        ),
-        (json!("claude"), json!("high"), json!(false)),
+        (agent["adapter"].clone(), agent["effort"].clone()),
+        (json!("claude"), json!("high")),
         "{agent}"
     );
     std::fs::write(&gate, "open").expect("open the gate");

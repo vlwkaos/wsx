@@ -68,8 +68,7 @@ that got no reply yet, then any below.";
 const AUTH_CONTINUE: &str = "The sign-in works again. These messages got no answer because the \
 sign-in had failed (one may already be above, if the sign-in failed during its turn); answer each \
 once, then any below.";
-/// The first turn of a new conversation that takes over a held turn (errors in a row, or a move
-/// an earlier wsx made).
+/// The first turn of a new conversation that takes over a held turn (errors in a row).
 const SWITCH_CONTINUE: &str = "The earlier conversation stopped before it answered these \
 messages; you continue in a new conversation. Answer them, then any below.";
 /// What a stand-in is told. ref: docs/tasks.md "Agents"
@@ -1190,11 +1189,6 @@ impl ChatRunner {
     /// The model of a turn: `eventModel` for one with only events, else the lead's.
     /// ref: docs/tasks.md "Chat host"
     fn turn_model(&self, events_only: bool) -> String {
-        // ^ A chat still on a fallback from an earlier wsx runs that agent's model: the event
-        // model names one of the own agent's.
-        if let Some(agent) = &self.state.agent {
-            return agent.model.clone();
-        }
         match &self.event_model {
             Some(model) if events_only => model.clone(),
             _ => self.model.clone(),
@@ -1209,11 +1203,9 @@ impl ChatRunner {
 
     /// Before every turn, the one rule of where the lead goes (`agent::next`): a hold on the
     /// own account's record while it refuses turns (a limit or a failed sign-in), which ends
-    /// when the record does; a chat an earlier wsx left on a fallback goes back on its own agent
-    /// as soon as that is free, in a fresh conversation that opens with the handover and the
-    /// held messages in full. Only with a turn to run. True while the turn waits: a hold on an error's
-    /// backoff waits on its time, one on the account on its record, and the stand-in answers
-    /// the owner meanwhile. ref: docs/tasks.md "Agents"
+    /// when the record does. Only with a turn to run. True while the turn waits: a hold on an
+    /// error's backoff waits on its time, one on the account on its record, and the stand-in
+    /// answers the owner meanwhile. ref: docs/tasks.md "Agents"
     fn choose_agent(&mut self) -> bool {
         let now = now_unix_ms();
         // ^ The own account's probe, whatever agent runs now.
@@ -1239,94 +1231,53 @@ impl ChatRunner {
                 }
                 false
             }
-            Next::Home => {
-                self.go_home(ids, events, None);
-                false
-            }
             Next::Wait(until_ms) => {
                 let announce = self.state.limit.is_none();
-                self.hold_on_account(until_ms, 0, ids, events, false, announce, now);
+                self.hold_on_account(until_ms, 0, ids, events, announce, now);
                 self.stand_in();
                 true
             }
         }
     }
 
-    /// Where the lead goes (`agent::next`): its own agent is `tasks.chats.adapter` and
-    /// `model`, the current one `state.agent` when set.
+    /// Where the lead goes (`agent::next`): its own agent is `tasks.chats.adapter` and `model`.
     fn next(&self, ask: Ask, now: u64) -> Next {
-        let current = self.current_agent();
-        agent::next(
-            (&self.adapter, &self.model),
-            (&current.0, &current.1),
-            ask,
-            now,
-        )
+        agent::next((&self.adapter, &self.model), ask, now)
     }
 
-    /// The (adapter, model) that runs now: a fallback's, else the own.
-    fn current_agent(&self) -> (String, String) {
-        match &self.state.agent {
-            Some(agent) => (agent.adapter.clone(), agent.model.clone()),
-            None => (self.adapter.clone(), self.model.clone()),
-        }
-    }
-
-    /// The current account refused the turn (a usage limit or a failed sign-in, on record
-    /// until `until_ms`, the `attempt`-th in a row), with `why` its words; the turn's `ids`
-    /// are held. `agent::next` says where: a hold on the own account; a chat still away on a
-    /// fallback from an earlier wsx goes home, for the turn or for the hold.
+    /// The account refused the turn (a usage limit or a failed sign-in, on record until
+    /// `until_ms`, the `attempt`-th in a row); the turn's `ids` are held.
     /// ref: docs/tasks.md "Agents"
-    fn refused(&mut self, until_ms: u64, attempt: u32, ids: Vec<u64>, why: &str, now: u64) {
+    fn refused(&mut self, until_ms: u64, attempt: u32, ids: Vec<u64>, now: u64) {
         let events = self.turn_events;
-        let until_ms = match self.next(Ask::Refused(until_ms), now) {
-            Next::Home => return self.go_home(ids, events, Some(why)),
-            Next::Wait(until_ms) => until_ms,
-            Next::Stay => until_ms,
-        };
-        let away = self.state.agent.is_some();
-        if away {
-            let reason = format!(
-                "back on {}: {} was refused: {why}; waits for it",
-                self.adapter,
-                self.current_adapter()
-            );
-            self.say(&reason);
-            self.rotate(0, Some(reason));
-            self.state.agent = None;
-        } else {
-            self.say(&limit::wait_reason(
-                &self.adapter,
-                &self.current_account(),
-                until_ms,
-                now,
-            ));
-        }
-        self.hold_on_account(until_ms, attempt, ids, events, away, true, now);
+        self.say(&limit::wait_reason(
+            &self.adapter,
+            &self.account(),
+            until_ms,
+            now,
+        ));
+        self.hold_on_account(until_ms, attempt, ids, events, true, now);
     }
 
     /// Hold the turn `ids` on the own account until its record ends (`until_ms` as it reads
-    /// now); `switched` when a new conversation must see the messages in full, as when the
-    /// hold before was; `announce` logs the hold's `limit` entry. ref: docs/tasks.md "Agents"
-    #[allow(clippy::too_many_arguments)]
+    /// now); `announce` logs the hold's `limit` entry. ref: docs/tasks.md "Agents"
     fn hold_on_account(
         &mut self,
         until_ms: u64,
         attempt: u32,
         ids: Vec<u64>,
         events: bool,
-        switched: bool,
         announce: bool,
         now: u64,
     ) {
-        let auth = store::sign_in_failed_until(&self.current_account(), now).is_some();
+        let auth = store::sign_in_failed_until(&self.account(), now).is_some();
         let before = self.state.limit.as_ref();
         self.state.limit = Some(LimitHold {
             until_ms,
             attempt,
             ids,
             events,
-            switched: switched || before.is_some_and(|hold| hold.switched),
+            switched: before.is_some_and(|hold| hold.switched),
             auth,
             account: true,
         });
@@ -1339,28 +1290,6 @@ impl ChatRunner {
                 until: Some(self.held_until(until_ms, now)),
             });
         }
-    }
-
-    /// Back on the own agent in a fresh conversation that opens with the handover and the
-    /// held `ids` in full; `refused` names what the fallback answered, when it was refused.
-    fn go_home(&mut self, ids: Vec<u64>, events: bool, refused: Option<&str>) {
-        let reason = format!("back on {}", self.adapter);
-        self.say(&match refused {
-            Some(why) => format!("{reason}: {} was refused: {why}", self.current_adapter()),
-            None => reason.clone(),
-        });
-        self.rotate(0, Some(reason));
-        self.state.agent = None;
-        self.state.limit = Some(LimitHold {
-            until_ms: now_unix_ms(),
-            attempt: 0,
-            ids,
-            events,
-            switched: true,
-            auth: false,
-            account: false,
-        });
-        self.save();
     }
 
     /// `wsx project stop`: the running turn and a hold end with no retry and no reply, and the
@@ -1399,8 +1328,7 @@ impl ChatRunner {
     }
 
     /// A turn with no line from the agent past its record's deadline ends: the agent is
-    /// stopped and the turn is its error, which holds and retries; on a fallback it counts as
-    /// a refusal with no reset, so the lead moves on (`refused`).
+    /// stopped and the turn is its error, which holds and retries.
     /// ref: docs/tasks.md "Agents"
     fn end_hung_turn(&mut self) {
         if self.turn.is_none() || self.stand_in.is_some() {
@@ -1414,7 +1342,7 @@ impl ChatRunner {
         else {
             return;
         };
-        let turn = agent::hung_turn(quiet, self.state.agent.is_some());
+        let turn = agent::hung_turn(quiet);
         self.say(&turn.text);
         // ^ A late line of the stopped process is not a turn of the lead's.
         self.generation += 1;
@@ -1494,7 +1422,7 @@ impl ChatRunner {
         let seen = self.state.turn_seen.clone();
         let ledger = self.ledger_summary();
         self.state.turn_seen = seen;
-        let away = match store::limited_until(&self.current_account(), now) {
+        let away = match store::limited_until(&self.account(), now) {
             Some(until_ms) => format!(
                 "{} is limited until {}: say so in your reply.\n\n",
                 self.adapter,
@@ -1632,30 +1560,18 @@ impl ChatRunner {
         )
     }
 
-    /// The account the lead's turns run on now.
-    fn current_account(&self) -> String {
-        match &self.state.agent {
-            Some(agent) => agent::account(&agent.adapter, &agent.model),
-            None => agent::account(&self.adapter, &self.model),
-        }
-    }
-
-    /// The adapter the lead runs on now: a fallback's, else `tasks.chats.adapter`.
-    fn current_adapter(&self) -> String {
-        self.state
-            .agent
-            .as_ref()
-            .map_or_else(|| self.adapter.clone(), |agent| agent.adapter.clone())
+    /// The account the lead's turns run on.
+    fn account(&self) -> String {
+        agent::account(&self.adapter, &self.model)
     }
 
     /// The context size past which the next turn starts a fresh conversation, for the adapter
-    /// that runs now (a fallback's, not only `tasks.chats.adapter`).
+    /// that runs.
     fn rotate_limit(&self) -> u64 {
-        let adapter = self.current_adapter();
         if self.lead {
-            lead_rotate_limit(self.rotate_tokens, &adapter)
+            lead_rotate_limit(self.rotate_tokens, &self.adapter)
         } else {
-            chats_rotate_limit(self.rotate_tokens, &adapter)
+            chats_rotate_limit(self.rotate_tokens, &self.adapter)
         }
     }
 
@@ -1831,7 +1747,7 @@ impl ChatRunner {
                     .or_else(|| new_goal().then(|| "starts again with the chat's new goal".into()))
             });
             if let Some(change) = change {
-                self.say(&format!("agent {} {change}", self.current_adapter()));
+                self.say(&format!("agent {} {change}", self.adapter));
                 self.generation += 1;
                 self.agent = None;
             }
@@ -1885,7 +1801,7 @@ impl ChatRunner {
             };
             self.agent_model = model.clone();
             self.agent = Some(Agent::spawn(
-                &self.current_adapter(),
+                &self.adapter,
                 &launch,
                 &session,
                 resume,
@@ -1912,7 +1828,7 @@ impl ChatRunner {
 
     /// Start the record of the turn just sent (`stall::Turn`).
     fn start_turn_record(&mut self) {
-        let (adapter, _) = self.current_agent();
+        let adapter = &self.adapter;
         let model = &self.agent_model;
         let settings = load_task_config(&self.main).unwrap_or_default();
         let quiet_ms = stall::turn_quiet_ms(settings.check_timeout_secs);
@@ -1932,11 +1848,7 @@ impl ChatRunner {
 
     /// The launch of the agent that runs now; its policy is the broker's from here on.
     fn launch(&self) -> Result<Launch> {
-        let (adapter, model) = match &self.state.agent {
-            Some(agent) => (agent.adapter.clone(), agent.model.clone()),
-            None => (self.adapter.clone(), self.model.clone()),
-        };
-        let launch = self.launch_for(&adapter, &model)?;
+        let launch = self.launch_for(&self.adapter, &self.model)?;
         self.policy.set(launch.boundary.policy());
         Ok(launch)
     }
@@ -2065,10 +1977,7 @@ impl ChatRunner {
         }
         self.end_turn_record(&result.ended());
         let to = self.turn.take().unwrap_or_default();
-        let (adapter, model) = match &self.state.agent {
-            Some(agent) => (agent.adapter.clone(), agent.model.clone()),
-            None => (self.adapter.clone(), self.model.clone()),
-        };
+        let (adapter, model) = (self.adapter.clone(), self.model.clone());
         let now = now_unix_ms();
         self.spend(&adapter, &model, result.usage.cost_micro_usd, now);
         // ^ A usage limit is no reply: its messages are answered once it resets.
@@ -2079,8 +1988,7 @@ impl ChatRunner {
             if let Some(message) = problem {
                 self.say(&message);
             }
-            let why = clip(result.text.lines().next().unwrap_or_default(), 200);
-            self.refused(until_ms, attempt, to, &why, now);
+            self.refused(until_ms, attempt, to, now);
             self.save();
             self.report(runtime::AgentState::Idle);
             return;
@@ -2107,8 +2015,7 @@ impl ChatRunner {
                     agent.stop();
                 }
                 let was_auth = self.state.limit.as_ref().is_some_and(|hold| hold.auth);
-                self.refused(until_ms, attempt, to, &reason, now);
-                // ^ A move to a fallback answers the owner; a hold for the sign-in does not.
+                self.refused(until_ms, attempt, to, now);
                 if self.state.limit.as_ref().is_some_and(|hold| hold.auth) && !was_auth {
                     self.log(ChatEvent::Stopped {
                         reason: format!(

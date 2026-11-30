@@ -4653,10 +4653,7 @@ fn fresh_agent_activity_keeps_an_expanded_project_open() {
         },
         None,
     );
-    let window_ms = app
-        .config
-        .auto_collapse_window_ms()
-        .expect("positive automatic-collapse window");
+    let window_ms = 3_600_000; // Flat { hours: 1 }
     let now_unix_ms = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .expect("system clock must be after the Unix epoch")
@@ -4680,10 +4677,7 @@ fn fresh_terminal_activity_keeps_an_expanded_project_open() {
         },
         None,
     );
-    let window_ms = app
-        .config
-        .auto_collapse_window_ms()
-        .expect("positive automatic-collapse window");
+    let window_ms = 3_600_000; // Flat { hours: 1 }
     let now_unix_ms = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .expect("system clock must be after the Unix epoch")

@@ -152,13 +152,6 @@ impl AutoCollapsePolicy {
             Self::Adaptive { base_hours } => Some(base_hours),
         }
     }
-
-    pub(crate) fn flat_window_ms(self) -> Option<u64> {
-        match self {
-            Self::Flat { hours } => Some(hours.saturating_mul(MILLIS_PER_HOUR)),
-            Self::Disabled | Self::Adaptive { .. } => None,
-        }
-    }
 }
 
 fn default_notification_timeout_seconds() -> u64 {
@@ -875,10 +868,6 @@ impl GlobalConfig {
         prepare_private_file_for_edit(&path, text.as_bytes())
             .with_context(|| format!("preparing {}", path.display()))?;
         Ok(path)
-    }
-
-    pub fn auto_collapse_window_ms(&self) -> Option<u64> {
-        self.auto_collapse.flat_window_ms()
     }
 
     pub(crate) fn is_worktree_excluded(&self, path: &Path) -> bool {

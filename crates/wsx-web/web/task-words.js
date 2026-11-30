@@ -138,7 +138,7 @@ export const needTone = (item) => KIND_TONE[item.kind];
 const STATUS_TONE = { approval: "attention", owner: "attention", stopped: "attention", interrupted: "attention", failed: "danger", stuck: "danger" };
 export const statusTone = (task) => STATUS_TONE[task.status?.kind] ?? taskStage(task)[1];
 
-// The agent in use now, in few words: "sonnet high", "pi/qwen high", "fallback pi/qwen": the
+// The agent in few words: "sonnet high", "pi/qwen high": the
 // effort wsx passes follows the model (docs/web-client-tasks.md "Agent"; view.rs `agent_label`).
 export const agentWords = (agent) => !agent?.model ? ""
-  : `${agent.fallback ? "fallback " : ""}${agent.adapter === "claude" && !agent.fallback ? "" : `${agent.adapter}/`}${agent.model}${agent.effort ? ` ${agent.effort}` : ""}`;
+  : `${agent.adapter === "claude" ? "" : `${agent.adapter}/`}${agent.model}${agent.effort ? ` ${agent.effort}` : ""}`;

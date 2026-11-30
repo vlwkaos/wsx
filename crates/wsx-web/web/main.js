@@ -3,7 +3,7 @@
 // Wide (900 px and more): a left rail with the home list (the inbox or the projects without
 // task_view), the rest beside it.
 import { api, openEvents, pageId, QUIET_MS } from "./api.js";
-import { html, Icon, render, useEffect, useLayoutEffect, useRef, useState } from "./lib.js";
+import { html, Icon, render, useEffect, useLayoutEffect, useRef } from "./lib.js";
 import { can, chatHash, events, leaveFor, noteBuild, parseRoute, replaceRoute, restorePlace, shownTabs, shows, sheetSuffix, stackUnder, state, tabs, trackHistory, update, useRoute, useStore } from "./store.js";
 import { Home } from "./home.js";
 import { ForYou } from "./foryou.js";
