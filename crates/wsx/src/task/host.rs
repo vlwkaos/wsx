@@ -41,9 +41,9 @@ use wsx_core::task::{
     owner::HOST_TIMEOUT,
     report, stall,
     store::{self, TaskDir, RECORD_FILE, REPORT_FILE, RESULT_FILE},
-    view, Actor, After, AfterKind, CheckResult, Evidence, Home, HostRequest, HostResponse,
-    HumanVerify, LogEvent, MessageKind, TaskRecord, TaskState, TurnTrigger, WaitOn, Waiting,
-    WorkerResult, MAX_MESSAGE_BYTES,
+    view, Actor, After, AfterKind, CheckResult, Evidence, HostRequest, HostResponse, HumanVerify,
+    LogEvent, MessageKind, TaskRecord, TaskState, TurnTrigger, WaitOn, Waiting, WorkerResult,
+    MAX_MESSAGE_BYTES,
 };
 use wsx_core::task::{ReviewVerdict, TurnUsage};
 
@@ -129,8 +129,6 @@ enum Handoff {
     Size,
     /// Idle past `tasks.agent.rotateIdleSeconds` (the words): the prompt cache is gone.
     Idle(String),
-    /// The task goes home: its own conversation continues with the fallback's notes.
-    Home,
 }
 
 /// A turn without a result that ended while background jobs ran: Claude starts its own turn
@@ -145,7 +143,7 @@ struct BackgroundWait {
 const LIMIT_CONTINUE: &str = "The usage limit has reset. Continue the task where it stopped.";
 /// How often a resumable task behind another in the limit queue looks again.
 const LIMIT_POLL_MS: u64 = 2_000;
-/// How often a wait on a fallback looks for the task's own agent coming free.
+/// How often a limit wait looks for the account's record ending.
 const HOME_POLL_MS: u64 = 10_000;
 /// How often a task that waits for disk looks again (30 s).
 fn disk_poll() -> Duration {
@@ -448,22 +446,6 @@ pub fn run(project_id: &str, id: u32) -> Result<()> {
     };
     (host.context_tokens, host.answered_ms) = host.last_context();
     if host.dir.restore_question(&mut host.record) {
-        host.save();
-    }
-    // ^ A record from before `home`: its own agent is the one in use, or when a switch is on
-    // record, the project's configured one.
-    if host.record.home.is_none() {
-        let settings = load_task_config(&host.record.project_path).unwrap_or_default();
-        let (adapter, model) = match host.record.fallback {
-            true => (settings.adapter, settings.model),
-            false => (host.record.adapter.clone(), host.record.model.clone()),
-        };
-        host.record.home = Some(Home {
-            adapter,
-            model,
-            session: None,
-            turn: String::new(),
-        });
         host.save();
     }
     let to_host = events.clone();
@@ -1618,25 +1600,14 @@ impl Host {
             wait.text = format!("{}\n\n{text}", wait.text);
             return Ok(());
         }
-        // ^ Before a turn, the one rule of where the task goes (`agent::next`): home once its
-        // own agent is free, or a wait while its account refuses turns. A steer into a running
-        // turn goes to that turn. ref: docs/tasks.md "Agents"
-        let mut home = false;
+        // ^ Before a turn, the one rule of where the task goes (`agent::next`): a wait while its
+        // account refuses turns. A steer into a running turn goes to that turn.
+        // ref: docs/tasks.md "Agents"
         if self.turn.is_none() {
             let now = now_unix_ms();
-            match self.ask(Ask::Turn, now) {
-                Next::Stay => {}
-                Next::Home => home = true,
-                Next::Wait(until_ms) => {
-                    // ^ Away, the wait is on the own account: the record goes home first.
-                    if self.away() {
-                        let did = "could not take the turn: its account is limited";
-                        self.wait_away(did, text, until_ms, now);
-                    } else {
-                        self.wait_at_home(text.to_string(), until_ms, now);
-                    }
-                    return Ok(());
-                }
+            if let Next::Wait(until_ms) = self.ask(Ask::Turn, now) {
+                self.wait_at_home(text.to_string(), until_ms, now);
+                return Ok(());
             }
         }
         // ^ A message during a disk wait joins the held turn, or follows the held checks: it
@@ -1674,20 +1645,8 @@ impl Host {
         {
             return Ok(());
         }
-        // ^ Going home: a fallback whose conversation answered writes its handoff notes first
-        // (`Handoff::Home`); else the own agent takes the turn now. ref: docs/tasks.md "Agents"
-        if home && !(self.record.agent_session.is_some() && self.context_tokens > 0) {
-            // ^ No request went: a notes file here is an earlier rotation's.
-            self.clear_notes();
-            self.return_home(text.to_string(), None);
-            return Ok(());
-        }
         let handoff;
-        let why = match home {
-            true => Some(Handoff::Home),
-            false => self.rotation_due(trigger),
-        };
-        let (sent, rotating) = match why {
+        let (sent, rotating) = match self.rotation_due(trigger) {
             Some(why) => {
                 // ^ The notes the next conversation gets are this request's or none.
                 self.clear_notes();
@@ -1934,7 +1893,7 @@ impl Host {
             // ^ The agent has the turn in its history: the resume continues it.
             let mut text = vec![LIMIT_CONTINUE.to_string()];
             text.extend(self.pending.drain(..));
-            self.refused(text.join("\n\n"), &turn.text, until_ms, now);
+            self.wait_at_home(text.join("\n\n"), until_ms, now);
             return;
         }
         // ^ A failed sign-in: the running process keeps its old credentials, so the turn is
@@ -1949,11 +1908,10 @@ impl Host {
             self.stop_agent();
             let mut text = vec![std::mem::take(&mut self.turn_text)];
             text.extend(self.pending.drain(..));
-            self.refused(text.join("\n\n"), &turn.text, until_ms, now);
+            self.wait_at_home(text.join("\n\n"), until_ms, now);
             return;
         }
         self.limit_attempt = 0;
-        // ^ The turn ended: nothing of it is unfinished (`come_home`).
         self.turn_text.clear();
         self.spend(turn.usage.cost_micro_usd, now_unix_ms());
         if !turn.is_error {
@@ -1965,7 +1923,6 @@ impl Host {
                 text: format!("handoff notes: {}", first_line(&turn.text)),
             });
             match why {
-                Handoff::Home => self.return_home(waiting, None),
                 Handoff::Size => self.rotate(waiting, None),
                 Handoff::Idle(idle) => self.rotate(waiting, Some(idle)),
             }
@@ -2339,11 +2296,6 @@ impl Host {
                     .to_string(),
                 "a fresh one",
             ),
-            Handoff::Home => (
-                "its own agent is free again".to_string(),
-                "and this task's own agent is free again".to_string(),
-                "its own conversation",
-            ),
         };
         self.say(&format!(
             "{said}: the worker writes handoff notes, then {next} continues"
@@ -2633,31 +2585,10 @@ impl Host {
         load_task_config(&self.record.project_path).unwrap_or_default()
     }
 
-    /// The task's own agent, filled in at the host's start.
-    fn home(&self) -> &Home {
-        self.record
-            .home
-            .as_ref()
-            .expect("the host fills in the record's home")
-    }
-
-    /// The task runs on a fallback.
-    fn away(&self) -> bool {
-        let home = self.home();
-        (home.adapter.as_str(), home.model.as_str())
-            != (self.record.adapter.as_str(), self.record.model.as_str())
-    }
-
     /// Where the task goes (`agent::next`, the one rule): asked before every turn and at every
     /// look of a wait. ref: docs/tasks.md "Agents"
     fn ask(&self, ask: Ask, now: u64) -> Next {
-        let home = self.home();
-        agent::next(
-            (&home.adapter, &home.model),
-            (&self.record.adapter, &self.record.model),
-            ask,
-            now,
-        )
+        agent::next((&self.record.adapter, &self.record.model), ask, now)
     }
 
     /// Stop the agent process; its end is no lost turn.
@@ -2666,136 +2597,6 @@ impl Host {
             self.stop_requested = true;
             agent.stop();
         }
-    }
-
-    /// The current account refused the turn (a usage limit or a failed sign-in, on record
-    /// until `until_ms`), with `why` its words: `text` continues the task where `agent::next`
-    /// says: a wait on the own agent; a task still away from an earlier wsx goes home, for the
-    /// turn or for the wait. ref: docs/tasks.md "Agents"
-    fn refused(&mut self, text: String, why: &str, until_ms: u64, now: u64) {
-        let did = format!("was refused: {}", first_line(why));
-        let until_ms = match self.ask(Ask::Refused(until_ms), now) {
-            Next::Home => return self.return_home(text, Some(did)),
-            Next::Wait(until_ms) => until_ms,
-            Next::Stay => until_ms,
-        };
-        if !self.away() {
-            return self.wait_at_home(text, until_ms, now);
-        }
-        self.wait_away(&did, "", until_ms, now);
-    }
-
-    /// A task on a fallback (from an earlier wsx) that was refused goes home for the wait on the
-    /// own account: `did` is what the fallback did, `text` the message the turn adds.
-    fn wait_away(&mut self, did: &str, text: &str, until_ms: u64, now: u64) {
-        let reason = format!("back on {}: {did}; waits for it", self.home().adapter);
-        match self.come_home(did, reason.clone()) {
-            Some(opening) => self.wait_at_home(join_turn(opening, text), until_ms, now),
-            None => self.rotate(self.fresh_turn(did, text), Some(reason)),
-        }
-    }
-
-    /// Back on the own agent with `text` as the turn that starts now, and `did` what the
-    /// fallback answered when it was refused, else what its handoff notes say.
-    /// ref: docs/tasks.md "Agents"
-    fn return_home(&mut self, text: String, did: Option<String>) {
-        let reason = format!("back on {}", self.home().adapter);
-        let did = did.unwrap_or_else(|| self.notes_did());
-        match self.come_home(&did, reason.clone()) {
-            Some(opening) => {
-                // ^ `did` carries the notes on.
-                self.clear_notes();
-                self.start_turn(&join_turn(opening, &text), TurnTrigger::Limit)
-            }
-            None => self.rotate(self.fresh_turn(&did, &text), Some(reason)),
-        }
-    }
-
-    /// What the fallback did, from its handoff notes.
-    fn notes_did(&self) -> String {
-        match self.dir.read_file(ROTATE_NOTES, MAX_ROTATE_NOTES_BYTES) {
-            Ok(Some(bytes)) if !bytes.trim_ascii().is_empty() => format!(
-                "worked on the task; its handoff notes:\n{}",
-                String::from_utf8_lossy(&bytes)
-            ),
-            _ => "worked on the task and wrote no handoff notes".into(),
-        }
-    }
-
-    /// The record goes back to the own agent and the fallback's process ends, logged as the
-    /// switch `reason`. With the own conversation kept, returns the opening of the turn that
-    /// resumes it: the turn the own agent could not finish, what the fallback `did`, and the
-    /// turn the fallback could not finish when it had answered before. None when the task
-    /// had no own conversation: a fresh one starts (`fresh_turn`, `rotate`).
-    fn come_home(&mut self, did: &str, reason: String) -> Option<String> {
-        self.stop_agent();
-        let fallback = format!("{}/{}", self.record.adapter, self.record.model);
-        // ^ The fallback's turn is lost only when its conversation had answered before; its
-        // first turn is the one the own agent left, which that agent has. A turn that waited
-        // on its handoff notes is the lost one.
-        let unfinished = match self.rotating.take() {
-            Some((waiting, _)) => waiting,
-            None if self.context_tokens > 0 => std::mem::take(&mut self.turn_text),
-            None => String::new(),
-        };
-        let home = self
-            .record
-            .home
-            .as_mut()
-            .expect("the host fills in the record's home");
-        let to = format!("{} ({}/{})", home.adapter, home.adapter, home.model);
-        self.record.adapter = home.adapter.clone();
-        self.record.model = home.model.clone();
-        self.record.agent_session = home.session.take();
-        let turn = std::mem::take(&mut home.turn);
-        self.record.fallback = false;
-        self.context_tokens = 0;
-        self.limit_attempt = 0;
-        // ^ What a fresh own conversation continues (`fresh_turn`).
-        self.turn_text = [turn.as_str(), unfinished.as_str()]
-            .into_iter()
-            .filter(|part| !part.is_empty())
-            .collect::<Vec<_>>()
-            .join("\n\n");
-        self.save();
-        self.say(&format!("{reason}: {fallback} leaves"));
-        self.log(LogEvent::AgentSwitch {
-            from: fallback.clone(),
-            to,
-            reason,
-        });
-        self.record.agent_session.is_some().then(|| {
-            let turn = match turn.is_empty() {
-                true => LIMIT_CONTINUE.to_string(),
-                false => turn,
-            };
-            let lost = match unfinished.is_empty() {
-                true => String::new(),
-                false => format!("; the turn it could not finish:\n{unfinished}"),
-            };
-            format!(
-                "{turn}\n\nWhile your agent was unavailable, {fallback} {did}{lost}\nCheck what \
-                 the working copy already holds (git status, git log, git diff) before you \
-                 continue."
-            )
-        })
-    }
-
-    /// The turn a fresh own conversation starts with after `come_home` (the rotation text
-    /// carries the task's prompt and the fallback's notes): what the fallback `did` when it
-    /// was refused, the turn the own agent could not finish, and `text`.
-    fn fresh_turn(&self, did: &str, text: &str) -> String {
-        let mut turn = Vec::new();
-        if did.starts_with("was refused") {
-            turn.push(format!("The earlier conversation's agent {did}."));
-        }
-        if !self.turn_text.is_empty() {
-            turn.push(self.turn_text.clone());
-        }
-        if !text.is_empty() && !self.turn_text.contains(text) {
-            turn.push(text.to_string());
-        }
-        turn.join("\n\n")
     }
 
     /// Wait at home for the own account until `until_ms` (as the record names it now) with
@@ -2838,15 +2639,13 @@ impl Host {
     }
 
     /// A turn with no line from the agent past its record's deadline ends: the agent is stopped and
-    /// the turn is its error. On a fallback it counts as a refusal with no reset, so the task
-    /// moves on (`refused`); on the own agent it is the turn's failed result.
-    /// ref: docs/tasks.md "Agents"
+    /// the turn is its failed result. ref: docs/tasks.md "Agents"
     fn turn_hung(&mut self) {
         let quiet = self
             .turn
             .as_ref()
             .map_or(Duration::ZERO, stall::Turn::quiet);
-        let turn = agent::hung_turn(quiet, self.away());
+        let turn = agent::hung_turn(quiet);
         self.say(&turn.text);
         self.stop_agent();
         self.on_result(turn);
@@ -2864,8 +2663,7 @@ impl Host {
             return;
         };
         let shown_ms = wait.until_ms;
-        // ^ The own account's probe, whatever agent the task is on now.
-        if self.home().adapter == "claude" {
+        if self.record.adapter == "claude" {
             super::claude::probe_limit();
         }
         match self.ask(Ask::Look, now) {
@@ -2880,7 +2678,7 @@ impl Host {
                 }
                 return;
             }
-            Next::Home | Next::Stay => {}
+            Next::Stay => {}
         }
         if let Some(queue) = &self.limit_queue {
             let label = format!("{} t{}", self.record.project, self.record.id);
@@ -4930,14 +4728,6 @@ fn check_message(text: &str) -> Result<()> {
         bail!("the message is larger than the limit of {MAX_MESSAGE_BYTES} bytes");
     }
     Ok(())
-}
-
-/// The turn that opens a conversation, then `text` unless it says nothing new.
-fn join_turn(opening: String, text: &str) -> String {
-    match text.is_empty() || opening.contains(text) {
-        true => opening,
-        false => format!("{opening}\n\n{text}"),
-    }
 }
 
 fn first_line(text: &str) -> &str {

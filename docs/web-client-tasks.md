@@ -167,7 +167,7 @@ One column at every width. Text is markdown read as prose ([web-client-chat.md](
 
 ## Agent
 
-The agent in use, `agent: {adapter, model, effort, fallback}` ([tasks.md](tasks.md) "Agents"), is on each open task of `GET api/tasks/<project>` (`null` once closed), on the task read, and as `manager.agent` (with `manager.lead`, `chats::is_lead`) of the chat read. `agentWords` (`web/task-words.js`) words it: `sonnet high`, `pi/qwen high`, `fallback pi/qwen high`. It shows on a working task's row, beside the health on an open task's sheet, and muted by the lead's name in the top row (hidden while typing or stopped).
+The agent a task or chat runs on, `agent: {adapter, model, effort}` ([tasks.md](tasks.md) "Agents"), is on each open task of `GET api/tasks/<project>` (`null` once closed), on the task read, and as `manager.agent` (with `manager.lead`, `chats::is_lead`) of the chat read. `agentWords` (`web/task-words.js`) words it: `sonnet high`, `pi/qwen high`. It shows on a working task's row, beside the health on an open task's sheet, and muted by the lead's name in the top row (hidden while typing or stopped).
 
 # All sessions
 

@@ -88,7 +88,6 @@ pub struct Subscription {
     pub muted: Vec<u64>,
     #[serde(default, skip_serializing)]
     topics: Vec<OldTopic>,
-    created_unix: u64,
 }
 
 impl Subscription {
@@ -223,7 +222,6 @@ impl Push {
             .position(|subscription| subscription.device_id == device_id)
             .map(|index| subscriptions.remove(index));
         if choices.any() {
-            let now = now_unix();
             subscriptions.push(Subscription {
                 device_id: device_id.to_owned(),
                 endpoint: input.endpoint,
@@ -234,7 +232,6 @@ impl Push {
                     .map(|before| before.muted.clone())
                     .unwrap_or_default(),
                 topics: Vec::new(),
-                created_unix: before.map_or(now, |before| before.created_unix),
             });
         }
         self.save(&subscriptions);

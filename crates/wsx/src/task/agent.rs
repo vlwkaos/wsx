@@ -78,9 +78,8 @@ pub struct UsageLimit {
 }
 
 /// A turn with no line from the agent for `quiet`, ended by its host: the agent is stopped
-/// and this is the turn's error, said as its text. On a fallback (`refusal`) it counts as a
-/// refusal with no reset, so `next` moves on. ref: docs/tasks.md "Agents"
-pub fn hung_turn(quiet: Duration, refusal: bool) -> TurnResult {
+/// and this is the turn's error, said as its text. ref: docs/tasks.md "Agents"
+pub fn hung_turn(quiet: Duration) -> TurnResult {
     TurnResult {
         is_error: true,
         subtype: "error".into(),
@@ -91,10 +90,7 @@ pub fn hung_turn(quiet: Duration, refusal: bool) -> TurnResult {
         structured: None,
         denials: Vec::new(),
         usage: TurnUsage::default(),
-        limit: refusal.then_some(UsageLimit {
-            resets_at: None,
-            window: None,
-        }),
+        limit: None,
         background: 0,
         thought: 0,
         simplified: false,
@@ -397,9 +393,6 @@ pub enum Ask {
     /// A turn is about to start. A Claude limit on record does not stop it: the refusal costs
     /// nothing, and the limit queue orders the resumes.
     Turn,
-    /// The current account refused the turn just now, until (unix ms), and its record is
-    /// written.
-    Refused(u64),
     /// A wait on the own agent looks again: its record decides.
     Look,
 }
@@ -409,43 +402,29 @@ pub enum Ask {
 /// ref: docs/tasks.md "Agents"
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Next {
-    /// Back on the own agent: a record an earlier wsx moved to a fallback, now that the own
-    /// account's record is gone. Nothing moves a host away any more; this is the way back for a
-    /// task or chat that was away when wsx was upgraded.
-    Home,
-    /// On the own agent until (unix ms), looking again. A host still away goes back to its own
-    /// agent for the wait.
+    /// On the own agent until (unix ms), looking again.
     Wait(u64),
-    /// The current agent takes the turn.
+    /// The own agent takes the turn.
     Stay,
 }
 
 /// The one rule of where a host goes, asked before every turn and at every look of a wait by
-/// the task host and the chat host: `home` is the own (adapter, model), `current` the pair
-/// in use. ref: docs/tasks.md "Agents"
-pub fn next(home: (&str, &str), current: (&str, &str), ask: Ask, now_ms: u64) -> Next {
-    let own = account(home.0, home.1);
-    let here = account(current.0, current.1);
-    let away = home != current;
-    if away && blocked_until(&own, now_ms).is_none() {
-        return Next::Home;
-    }
+/// the task host and the chat host: `own` is the (adapter, model) the host runs on.
+/// ref: docs/tasks.md "Agents"
+pub fn next(own: (&str, &str), ask: Ask, now_ms: u64) -> Next {
+    let account = account(own.0, own.1);
     let blocked = match ask {
-        Ask::Refused(until_ms) => Some(until_ms),
-        Ask::Look => blocked_until(&here, now_ms),
-        Ask::Turn => store::sign_in_failed_until(&here, now_ms).or_else(|| {
-            (current.0 != "claude")
-                .then(|| store::limited_until(&here, now_ms))
+        Ask::Look => blocked_until(&account, now_ms),
+        Ask::Turn => store::sign_in_failed_until(&account, now_ms).or_else(|| {
+            (own.0 != "claude")
+                .then(|| store::limited_until(&account, now_ms))
                 .flatten()
         }),
     };
-    let Some(until_ms) = blocked else {
-        return Next::Stay;
-    };
-    Next::Wait(match away {
-        true => blocked_until(&own, now_ms).unwrap_or(until_ms),
-        false => until_ms,
-    })
+    match blocked {
+        Some(until_ms) => Next::Wait(until_ms),
+        None => Next::Stay,
+    }
 }
 
 /// The budget of an agent that has none set.

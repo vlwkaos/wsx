@@ -6663,21 +6663,10 @@ def part_agents(created=None):
     js('task', 'close', si_alone, '--discard')
     configure(CONFIG, 'no stand-in')
 
-    # 37c. A record an earlier wsx left away on a fallback goes home (docs/tasks.md "Agents"):
-    # `agent::next` is the one rule of where a host goes, asked before every turn, and answers
-    # `Home` once the own account's record is gone. A task with no own conversation starts a fresh
-    # one with its prompt; a task that kept one (`home.session`) resumes it, with its own model.
-    # Then: a hung turn ends by its own host, a 403 block page is no sign-in failure, a limit's
-    # reset is the rejected window's, and a manager an older host pinned goes home.
+    # 37c. A hung turn ends by its own host, a 403 block page is no sign-in failure, and a limit's
+    # reset is the rejected window's.
     mark('37c')
-    no_key = work / 'pi-no-key.txt'
-    no_key.write_text('No API key found for anthropic.\n\nUse /login to log into a provider via OAuth or API key.\n')
     configure(FALLBACK_CONFIG, 'stored away')
-    lc_home = lambda n: show(n)['record'].get('home')
-    lc_switches = lambda n: [(e['to'].split(' ')[0], e['reason']) for e in log(n) if e['kind'] == 'agent_switch']
-    lc_claude_launches = lambda since: [t for t in traces()[since:] if t.get('launch') and not t.get('manager') and t.get('adapter') != 'pi']
-    lc_claude_turn = lambda since, words: next(t for t in traces()[since:] if 'message' in t and t.get('adapter') != 'pi'
-                                               and not t.get('manager') and words in t['message'])
     lc_turn = lambda folder: json.loads((Path(folder) / 'turn.json').read_text())
     # ^ The alerts of failed turns posted after message `since` (docs/tasks.md "Chat host").
     lc_alerts = lambda since, entries=None: [e for e in (entries or manager_entries()) if e['kind'] == 'reply' and e.get('post')
@@ -6686,57 +6675,6 @@ def part_agents(created=None):
         (agents / name).unlink(missing_ok=True)
     limit_file.unlink(missing_ok=True)
 
-    def store_away(n, session):
-        """Leave task `n` as an earlier wsx left a task it moved: on fake-pi, `fallback` set, its own agent and conversation in `home`."""
-        project_id = show(n)['record']['project_id']
-        for line in leftovers('task host %s %d' % (project_id, n)):
-            if line.endswith('task host %s %d' % (project_id, n)):
-                os.kill(int(line.split()[0]), 9)
-        wait(lambda: not show(n)['host_running'], 'the host ended')
-        record_file = Path(show(n)['log']).parent / 'task.json'
-        record = json.loads(record_file.read_text())
-        record.update(adapter='pi', model='fake/pi-model', fallback=True, agent_session=None,
-                      home={**record['home'], 'session': session, 'turn': ''})
-        record_file.write_text(json.dumps(record))
-        assert show(n)['record']['adapter'] == 'pi' and show(n)['record']['fallback'] is True, show(n)['record']
-
-    # c1. No own conversation yet: the next turn starts a fresh own one with the task's prompt.
-    c1 = js('task', 'new', 'stored away before its own conversation')['id']
-    assert wait_state(c1, 'ready', 'failed')['record']['adapter'] == 'claude', show(c1)
-    store_away(c1, None)
-    c1_before = len(traces())
-    js('task', 'add', c1, 'WORK s2b.txt')
-    wait(lambda: show(c1)['record']['adapter'] == 'claude', lambda: 'the stored-away task goes home: %s' % log(c1)[-3:], 40)
-    assert wait_state(c1, 'ready', 'failed')['state'] == 'ready', show(c1)
-    assert not show(c1)['record'].get('fallback') and lc_home(c1) == {'adapter': 'claude', 'model': 'fake-model'}, show(c1)['record']
-    assert lc_switches(c1) == [('claude', 'back on claude')], lc_switches(c1)
-    assert [e.get('reason') for e in log(c1) if e['kind'] == 'rotated'] == ['back on claude'], log(c1)
-    assert len(lc_claude_launches(c1_before)) == 1 and not lc_claude_launches(c1_before)[0]['resume'], lc_claude_launches(c1_before)
-    assert 'The task as it was asked' in lc_claude_turn(c1_before, 'WORK s2b.txt')['message']
-    assert (Path(show(c1)['record']['working_copy']) / 's2b.txt').exists()
-    assert not any(t.get('adapter') == 'pi' and 'message' in t and 'WORK s2b.txt' in t['message'] for t in traces()[c1_before:])
-    # c2. A kept conversation, on the task's own model (`--model`, never the project's): the return
-    # resumes it and the turn opens with what the fallback did.
-    c2 = js('task', 'new', '--model', 'sonnet', 'stored away with its own conversation')['id']
-    assert wait_state(c2, 'ready', 'failed')['record']['adapter'] == 'claude', show(c2)
-    c2_session = show(c2)['record']['agent_session']
-    assert c2_session and lc_home(c2) == {'adapter': 'claude', 'model': 'sonnet'}, show(c2)['record']
-    store_away(c2, c2_session)
-    c2_before = len(traces())
-    js('task', 'add', c2, 'WORK s2e.txt')
-    wait(lambda: show(c2)['record']['adapter'] == 'claude', lambda: 'the stored-away task goes home: %s' % log(c2)[-3:], 40)
-    assert wait_state(c2, 'ready', 'failed')['state'] == 'ready', show(c2)
-    c2_record = show(c2)['record']
-    assert (c2_record['adapter'], c2_record['model']) == ('claude', 'sonnet') and c2_record['agent_session'] == c2_session, c2_record
-    assert not c2_record.get('fallback') and lc_home(c2) == {'adapter': 'claude', 'model': 'sonnet'}, c2_record
-    launch = lc_claude_launches(c2_before)
-    assert len(launch) == 1 and launch[0]['resume'] and launch[0]['session'] == c2_session and launch[0]['model'] == 'sonnet', launch
-    c2_turn = lc_claude_turn(c2_before, 'WORK s2e.txt')['message']
-    assert c2_turn.startswith('The usage limit has reset') and 'While your agent was unavailable, pi/fake/pi-model worked on the task' in c2_turn, c2_turn[:400]
-    assert lc_switches(c2) == [('claude', 'back on claude')] and not any(e['kind'] == 'rotated' for e in log(c2)), log(c2)
-    assert (Path(show(c2)['record']['working_copy']) / 's2e.txt').exists()
-    for n in (c1, c2):
-        js('task', 'close', n, '--discard')
     # S3, the worker: a turn with no output past the bound ends as the turn's failed result.
     turn_quiet = work / 'turn-quiet'
     turn_quiet.write_text(str(TURN_QUIET))
@@ -6772,47 +6710,6 @@ def part_agents(created=None):
     limit_file.unlink()
     assert wait_state(s7, 'ready', 'failed')['state'] == 'ready' and (Path(show(s7)['record']['working_copy']) / 's7.txt').exists(), show(s7)
     js('task', 'close', s7, '--discard')
-    # S8: a manager an older host pinned to a fallback (state.json `agent`, and a `limit` with
-    # `switched` whose time is long past and no `account`), as the ir project's was. (1) With the
-    # own record gone it goes home at the next host start and answers the waiting message with no
-    # Pi launch. (2) With the limit on record and the fallback refusing at once, it comes home for
-    # the wait after one Pi launch and answers once the record goes.
-    def pin_manager():
-        sock = js('chat', 'lead')['socket']
-        # ^ The service goes first: it starts the main chat's host again for any event while the
-        # session is gone, and that host saves its own state over the pinned one.
-        stop_repo_service()
-        cli('session', 'delete', 'task-demo', '-p', 'demo')
-        wait(lambda: not Path(sock).exists() or subprocess.run(['nc', '-zU', sock]).returncode != 0, 'manager down')
-        host_gone()
-        data = manager_state()
-        data['agent'] = {'name': 'fake-pi', 'adapter': 'pi', 'model': 'fake/pi-model'}
-        data['limit'] = {'until_ms': int(time.time() * 1000) - 3600_000, 'attempt': 0, 'ids': [], 'events': True, 'switched': True}
-        (manager_log.parent / 'state.json').write_text(json.dumps(data))
-        # ^ Nothing started the host or the service again before the write: the pinned state is the one it reads.
-        started = leftovers('task chat-host ' + manager_log.parent.name) + leftovers('task repo-host ' + Path(created['task_dir']).parent.name)
-        assert not started, started
-        return len(traces()), int(time.time() * 1000)
-    lc_pi_manager = lambda since: [t for t in traces()[since:] if t.get('adapter') == 'pi' and t.get('launch') and not t.get('worker')]
-    lc_rotated_since = lambda at, words: any(e['kind'] == 'rotated' and e.get('reason', '').startswith(words) and e['unix_ms'] >= at for e in manager_entries())
-    (agents / 'pi-fake.json').unlink(missing_ok=True)
-    limit_file.unlink(missing_ok=True)
-    s8_before, s8_at = pin_manager()
-    pinned = js('chat', 'say', 'STATUS pinned by an older host')
-    assert reply_to(pinned['id'], 40)['text'].startswith('open: '), chat()[-3:]
-    assert 'agent' not in manager_state() and lc_rotated_since(s8_at, 'back on claude'), (manager_state(), manager_entries()[-6:])
-    assert not lc_pi_manager(s8_before), lc_pi_manager(s8_before)
-    s8_before, s8_at = pin_manager()
-    limit_for(600)
-    pinned_refused = js('chat', 'say', 'PIREFUSE %s STATUS pinned, the fallback refuses' % no_key)
-    wait(lambda: lc_rotated_since(s8_at, 'back on claude: pi was refused: No API key found'), 'the pinned manager back home for the wait', 40)
-    # ^ The rotated entry is in the log before the state saver writes state.json: wait for the write.
-    wait(lambda: 'agent' not in manager_state() and manager_state().get('limit', {}).get('account') is True, lambda: manager_state())
-    assert len(lc_pi_manager(s8_before)) == 1, lc_pi_manager(s8_before)
-    assert not any(e['kind'] == 'reply' and pinned_refused['id'] in e['to'] for e in chat()), chat()[-3:]
-    limit_file.unlink()
-    assert reply_to(pinned_refused['id'], 40)['text'].startswith('open: '), chat()[-3:]
-    (agents / 'pi-fake.json').unlink(missing_ok=True)
     configure(CONFIG, 'no fallback')
     norate.unlink()
     # 37f. The local floor is a stand-in with no entry or list (docs/tasks.md "Agents", docs/local-model.md):

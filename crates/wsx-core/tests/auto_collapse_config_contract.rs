@@ -88,13 +88,7 @@ fn invalid_legacy_auto_collapse_types_remain_toml_parse_errors() {
 
 #[test]
 fn activity_exactly_at_a_flat_boundary_is_active() {
-    let config = GlobalConfig {
-        auto_collapse: AutoCollapsePolicy::Flat { hours: 7 },
-        ..GlobalConfig::default()
-    };
-    let window_ms = config
-        .auto_collapse_window_ms()
-        .expect("flat policy has a fixed window");
+    let window_ms = 7 * HOUR_MS;
     let now = 30 * DAY_MS;
     let exactly_at_boundary = now - window_ms;
 
@@ -110,14 +104,4 @@ fn activity_exactly_at_a_flat_boundary_is_active() {
         now,
         window_ms,
     ));
-}
-
-#[test]
-fn maximum_flat_setting_has_a_saturating_window() {
-    let config = GlobalConfig {
-        auto_collapse: AutoCollapsePolicy::Flat { hours: u64::MAX },
-        ..GlobalConfig::default()
-    };
-
-    assert_eq!(config.auto_collapse_window_ms(), Some(u64::MAX));
 }

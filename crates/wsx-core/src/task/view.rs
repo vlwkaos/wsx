@@ -327,32 +327,19 @@ fn bracketed(lead: &str) -> Option<&str> {
     (!inner.is_empty()).then_some(inner)
 }
 
-/// The agent a task runs on now, not the configured one: its record follows a switch to a
-/// fallback.
-/// ref: docs/tasks.md "Agents"
+/// The agent a task runs on. ref: docs/tasks.md "Agents"
 pub fn task_agent(record: &TaskRecord) -> Value {
     json!({
         "adapter": record.adapter, "model": record.model, "effort": record.effort,
-        "fallback": record.fallback,
     })
 }
 
-/// The agent the lead's turns run on now: a fallback in its state, else `chats::runs_on`.
-/// ref: docs/tasks.md "Agents"
+/// The agent the lead's turns run on: `chats::runs_on`. ref: docs/tasks.md "Agents"
 pub fn chat_agent(dir: &store::ChatDir, settings: &TaskConfig) -> Value {
-    match dir.read_state().ok().and_then(|state| state.agent) {
-        Some(agent) => json!({
-            "adapter": agent.adapter, "model": agent.model, "effort": settings.chats_effort,
-            "fallback": true,
-        }),
-        None => {
-            let runs = super::chats::runs_on(dir, settings);
-            json!({
-                "adapter": runs.adapter, "model": runs.model,
-                "effort": settings.chats_effort, "fallback": false,
-            })
-        }
-    }
+    let runs = super::chats::runs_on(dir, settings);
+    json!({
+        "adapter": runs.adapter, "model": runs.model, "effort": settings.chats_effort,
+    })
 }
 
 /// The agent a project's chats run on unless they name their own: the lead's, as the
@@ -360,20 +347,18 @@ pub fn chat_agent(dir: &store::ChatDir, settings: &TaskConfig) -> Value {
 pub fn default_agent(settings: &TaskConfig) -> Value {
     json!({
         "adapter": settings.chats_adapter, "model": settings.chats_model,
-        "effort": settings.chats_effort, "fallback": false,
+        "effort": settings.chats_effort,
     })
 }
 
-/// An `agent` field in few words: `sonnet high`, `pi/qwen high`, `fallback pi/qwen`. The
-/// web client writes the same (`agentWords` in `web/tasks.js`).
+/// An `agent` field in few words: `sonnet high`, `pi/qwen high`. The web client writes the
+/// same (`agentWords` in `web/task-words.js`).
 pub fn agent_label(agent: &Value) -> Option<String> {
     let model = agent["model"].as_str().filter(|model| !model.is_empty())?;
-    let fallback = agent["fallback"].as_bool().unwrap_or(false);
     let adapter = agent["adapter"].as_str().unwrap_or_default();
-    let label = match (fallback, adapter) {
-        (false, "claude") => model.to_string(),
-        (false, _) => format!("{adapter}/{model}"),
-        (true, _) => format!("fallback {adapter}/{model}"),
+    let label = match adapter {
+        "claude" => model.to_string(),
+        _ => format!("{adapter}/{model}"),
     };
     Some(
         match agent["effort"].as_str().filter(|effort| !effort.is_empty()) {
