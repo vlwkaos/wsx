@@ -376,55 +376,35 @@ async function steadySession() {
   const markProbe = `(() => { const log = document.querySelector('.log'), top = log.getBoundingClientRect().top;
     document.querySelector('[data-follow-probe]')?.removeAttribute('data-follow-probe');
     [...log.querySelectorAll(':scope > .bubble')].find((node) => node.getBoundingClientRect().top > top + 20).setAttribute('data-follow-probe', ''); })()`;
-  await evaluate("(() => { const log = document.querySelector('.log'); log.scrollTop = log.scrollHeight - log.clientHeight * 2; log.dispatchEvent(new Event('scroll')); })()");
-  await pause(200);
-  await evaluate(markProbe);
-  await watch(probe);
+  await evaluate("(() => { const log = document.querySelector('.log'); log.scrollTop = log.scrollHeight - log.clientHeight * 2; log.dispatchEvent(new Event('scroll')); })()"); await pause(200);
+  await evaluate(markProbe); await watch(probe);
   // A refresh: a history event reads the same timeline again and renders it.
   await evaluate(`import(new URL('store.js', document.querySelector('script[type=module]').src)).then(({ events }) => {
-    events.dispatchEvent(new CustomEvent('history', { detail: {} })); })`);
-  await pause(600);
+    events.dispatchEvent(new CustomEvent('history', { detail: {} })); })`); await pause(600);
   // The keyboard as an iPhone 13 shows it: 508 px left, the visual viewport 336 px down the page.
-  await evaluate("document.querySelector('.composer-field').focus({ preventScroll: true })");
-  await keyboard(508, 336);
-  await pause(400);
-  await evaluate("document.activeElement.blur()");
-  await keyboard(null);
-  await pause(700);
+  await evaluate("document.querySelector('.composer-field').focus({ preventScroll: true })"); await keyboard(508, 336); await pause(400);
+  await evaluate("document.activeElement.blur()"); await keyboard(null); await pause(700);
   const read = await watched();
   const frames = jumps(read);
   if (frames.length || Math.abs(read.at(-1) - read[0]) > 3) moves.push(`scrolled up, a refresh and the keyboard moved the text in frames ${JSON.stringify(frames)}, from ${Math.round(read[0])} to ${Math.round(read.at(-1))} px`);
   // Show N earlier: the rows go in above, the message read stays where it is on the screen.
-  await evaluate("document.querySelector('.log').scrollTop = 0");
-  await pause(200);
-  await evaluate(markProbe);
-  const onScreen = "document.querySelector('[data-follow-probe]').getBoundingClientRect().top";
-  await watch(onScreen);
-  await evaluate("document.querySelector('.log-earlier').click()");
-  await pause(400);
+  await evaluate("document.querySelector('.log').scrollTop = 0"); await pause(200); await evaluate(markProbe);
+  const onScreen = "document.querySelector('[data-follow-probe]').getBoundingClientRect().top"; await watch(onScreen);
+  await evaluate("document.querySelector('.log-earlier').click()"); await pause(400);
   const earlier = jumps(await watched());
   if (earlier.length) moves.push(`Show earlier moved the message in view in frames ${JSON.stringify(earlier)}`);
-  // At the end with the keyboard up, each new line in the composer keeps the last row its gap above
-  // the composer: the field measured at one line had left the log short of its end (task 570).
-  await evaluate("document.querySelector('.log').style.overflowAnchor = ''");
-  await evaluate("document.querySelector('.composer-field').focus({ preventScroll: true })");
-  await keyboard(508, 336);
-  await evaluate("(() => { const log = document.querySelector('.log'); log.scrollTop = log.scrollHeight; log.dispatchEvent(new Event('scroll')); })()");
-  await pause(400);
+  // ^ With the keyboard up at the end, a new line keeps the last row's gap above the composer (task 570).
+  await evaluate("document.querySelector('.log').style.overflowAnchor = ''; document.querySelector('.composer-field').focus({ preventScroll: true })"); await keyboard(508, 336);
+  await evaluate("(() => { const log = document.querySelector('.log'); log.scrollTop = log.scrollHeight; log.dispatchEvent(new Event('scroll')); })()"); await pause(400);
   const lines = [];
   for (const value of ["one line", "one line\ntwo lines", "one line\ntwo lines\n", "one line\ntwo lines\n\n", ""]) {
-    await evaluate(`(() => { const field = document.querySelector('.composer-field'); field.value = ${JSON.stringify(value)}; field.dispatchEvent(new Event('input', { bubbles: true })); })()`);
-    await pause(300);
-    lines.push(await evaluate(`(() => { const log = document.querySelector('.log');
-      return { last: Math.round(log.querySelector(':scope > .message:last-of-type').getBoundingClientRect().bottom),
-        composer: Math.round(document.querySelector('.composer').getBoundingClientRect().top), top: Math.round(log.scrollTop),
-        end: Math.round(log.scrollHeight - log.scrollTop - log.clientHeight) }; })()`));
+    await typeInto(value); await pause(300);
+    lines.push(await evaluate(`(() => { const log = document.querySelector('.log'); return { last: Math.round(log.querySelector(':scope > .message:last-of-type').getBoundingClientRect().bottom),
+      composer: Math.round(document.querySelector('.composer').getBoundingClientRect().top), end: Math.round(log.scrollHeight - log.scrollTop - log.clientHeight) }; })()`));
     if (value.endsWith("\n\n")) await shot("chat-composer-new-lines");
   }
-  if (lines.some((line) => line.end > 1 || Math.abs(line.composer - line.last - (lines[0].composer - lines[0].last)) > 1)
-    || lines.at(-1).composer !== lines[0].composer) moves.push(`a new line in the composer moved the end of the chat: ${JSON.stringify(lines)}`);
-  await evaluate("document.activeElement.blur()");
-  await keyboard(null);
+  if (lines.some((line) => line.end > 1 || Math.abs(line.composer - line.last - (lines[0].composer - lines[0].last)) > 1) || lines.at(-1).composer !== lines[0].composer) moves.push(`a new line in the composer moved the end of the chat: ${JSON.stringify(lines)}`);
+  await evaluate("document.activeElement.blur()"); await keyboard(null);
   await evaluate("document.querySelector('.log').scrollTop = document.querySelector('.log').scrollHeight");
   if (moves.length) await fail(`the session's chat moved without the reader: ${moves.join("; ")}`);
 }
