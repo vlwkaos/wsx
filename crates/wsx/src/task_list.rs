@@ -936,15 +936,10 @@ pub fn rows(ledger: &Value) -> Vec<TaskRow> {
         root: 0,
         depth: 0,
     };
-    // ^ The chats as Home lists them: those with something for the owner first, then the newest
-    // message; the dismissed ones (`listed`, `chats_home::listed`) are one `+N dismissed` row.
+    // ^ The chats as Home lists them: the newest message first; the dismissed ones (`listed`,
+    // `chats_home::listed`) are one `+N dismissed` row.
     let mut chats = list("chats");
-    chats.sort_by_key(|chat| {
-        (
-            chat["counts"]["needs"].as_u64().unwrap_or(0) == 0,
-            std::cmp::Reverse(chat["last_unix_ms"].as_u64().unwrap_or(0)),
-        )
-    });
+    chats.sort_by_key(|chat| std::cmp::Reverse(chat["last_unix_ms"].as_u64().unwrap_or(0)));
     let (listed, dismissed): (Vec<_>, Vec<_>) = chats
         .iter()
         .partition(|chat| chat["listed"].as_bool().unwrap_or(true));

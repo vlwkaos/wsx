@@ -396,44 +396,45 @@ pub fn quote_of(text: &str) -> String {
 /// and a tap finds the message at any age. A chat's quote means "this answers that message",
 /// so it names only the owner's or another chat's message (`by_owner` false): its own replies and
 /// events drop the line like a bad or unknown id. The owner's Reply (`by_owner`) may also name a
-/// reply that says something. The message still stands, and the note says why. Returns the text,
-/// the quoted id and the note.
+/// reply that says something. The message still stands, and the note says why. A later line that
+/// is only `> message <id>` (a reply that answers several messages) becomes that message's quote
+/// line, or goes the same way (`marker_ids`; task 572). Returns the text, the quoted id and the note.
 pub fn resolve_quote(
     text: &str,
     log: &[ChatEntry],
     by_owner: bool,
 ) -> (String, Option<u64>, Option<String>) {
+    let quote = |id: u64| {
+        log.iter()
+            .find_map(|entry| match &entry.event {
+                ChatEvent::Message {
+                    id: found,
+                    from: Author::Owner | Author::Peer { .. },
+                    text,
+                    ..
+                } if *found == id => Some(text),
+                ChatEvent::Reply {
+                    id: found,
+                    text,
+                    quiet: false,
+                    ..
+                } if by_owner && *found == id && !says_nothing(text) => Some(text),
+                _ => None,
+            })
+            .map(|said| quote_of(said))
+            .filter(|quote| !quote.is_empty())
+    };
     let text = text.trim_start();
     let Some(line) = text.strip_prefix(QUOTE_REF) else {
-        return (text.to_string(), None, None);
+        return (inline_quotes(text, &quote), None, None);
     };
     let (line, rest) = line.split_once('\n').unwrap_or((line, ""));
-    let rest = rest.trim_start_matches('\n');
+    let rest = inline_quotes(rest.trim_start_matches('\n'), &quote);
     let id = quoted_id(text);
-    let said = id.and_then(|id| {
-        log.iter().find_map(|entry| match &entry.event {
-            ChatEvent::Message {
-                id: found,
-                from: Author::Owner | Author::Peer { .. },
-                text,
-                ..
-            } if *found == id => Some(text),
-            ChatEvent::Reply {
-                id: found,
-                text,
-                quiet: false,
-                ..
-            } if by_owner && *found == id && !says_nothing(text) => Some(text),
-            _ => None,
-        })
-    });
-    match said
-        .map(|said| quote_of(said))
-        .filter(|quote| !quote.is_empty())
-    {
+    match id.and_then(&quote) {
         Some(quote) => (format!("> {quote}\n\n{rest}"), id, None),
         None => (
-            rest.to_string(),
+            rest,
             None,
             Some(format!(
                 "no owner or chat message {} to quote: line dropped",
@@ -441,6 +442,41 @@ pub fn resolve_quote(
             )),
         ),
     }
+}
+
+/// The ids of the lines of `text` that are only `> message <id>`, from the first column and
+/// outside a code fence: the leading one and any later.
+pub fn marker_ids(text: &str) -> Vec<u64> {
+    markers(text).filter_map(|(_, id)| id).collect()
+}
+
+/// Each line of `text` split on `\n`, with its id when it is a marker (`marker_ids`).
+fn markers(text: &str) -> impl Iterator<Item = (&str, Option<u64>)> {
+    let mut fenced = false;
+    text.split('\n').map(move |line| {
+        if line.trim_start().starts_with("```") {
+            fenced = !fenced;
+        }
+        let id = (!fenced)
+            .then(|| line.trim_end().strip_prefix(QUOTE_REF)?.parse().ok())
+            .flatten();
+        (line, id)
+    })
+}
+
+/// `text` with each marker line (`marker_ids`) made that message's quote line
+/// (`> <its first line>`), or dropped when `quote` finds none. Any other line stays.
+fn inline_quotes(text: &str, quote: &impl Fn(u64) -> Option<String>) -> String {
+    if marker_ids(text).is_empty() {
+        return text.to_string();
+    }
+    markers(text)
+        .filter_map(|(line, id)| match id {
+            None => Some(line.to_string()),
+            Some(id) => quote(id).map(|quote| format!("> {quote}")),
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
 }
 
 impl ChatEntry {

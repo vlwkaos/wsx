@@ -18,6 +18,7 @@ Releases before 0.43.0 are on [GitHub Releases](https://github.com/vlwkaos/wsx/r
 
 ### Changed
 
+- Home (web and TUI) lists chats newest message first; a need no longer lifts a row. The For you row on top and each row's count still show the needs.
 - Web: a session's chat draws its messages as the project chat's bubbles: yours on the right, the agent's in a box on the left, the time under each run. Themes style `.bubble` (was `.message`).
 - Web: a session's chat has the project chat's composer: the same card, drawn by one component (`ComposerBox`).
 - Web: talk with another lead or chat is a card edged in that chat's color, with its newest message's first line, instead of a grey `Talked to` line folded among the event lines. A session's model shows as the project chat's tag.
@@ -55,6 +56,9 @@ Releases before 0.43.0 are on [GitHub Releases](https://github.com/vlwkaos/wsx/r
 
 ### Fixed
 
+- Web: a new line in a chat's composer no longer moves the conversation. At the end of the chat with the keyboard up, the last message stays its normal gap above the composer.
+- Web: a long quoted line over the composer ends in an ellipsis inside the card; its × stays inside the border.
+- Tasks: a chat's reply that answered several messages showed a raw `> message <id>` line for each answer after the first; each is now that message's quote line.
 - Web: a quiet reply that came while the page was open showed as a message carrying another reply's Needs you tags; a pending approval now tags only the reply that asked it.
 - Tasks: starts of a chat's host or a repo's service that come at once start one host. Before, each extra one lost the socket, exited, and stayed as a dead `task-repo-<id>-N` session that no cleanup found (39 in one repo).
 - Tasks: a task host that restarted while its task waited for disk or load left the task stuck; it is now an orphan the owning chat hears.

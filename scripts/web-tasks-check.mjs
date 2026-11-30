@@ -397,9 +397,8 @@ async function plainWorktree(where) {
   if (await count(".adopted")) await fail(`${where} still has the Adopted list`);
 }
 
-// Home's order below the needs (docs/web-client-tasks.md "Home"): a project with an unread message
-// sorts above a read one that is newer by activity, and a message arriving while its chat is open
-// leaves it read. The page's own store is driven through its modules.
+// Home's order (docs/web-client-tasks.md "Home"): newest first by the last or unread message; a need
+// does not move a row up; a message arriving while its chat is open leaves it read. The page's own store is driven through its modules.
 // The page's repeating timers up to 30 s, by delay, from here on: the ones a component has
 // started and not cleared. A timer made before this call is not counted.
 const trackTimers = () => evaluate(`(() => {
@@ -445,7 +444,8 @@ async function homeUnread() {
     const [calm, gone, quiet] = ['calm', 'gone', 'quiet'].map(by);
     const kept = { tasks: state.tasks, read: localStorage.getItem('wsx-read') };
     const T = Date.now() + 2e7;
-    // ^ calm has a message nobody read here; gone and quiet are read, and gone is newer by activity.
+    // ^ calm has a message nobody read here; gone and quiet are read, gone the newest, quiet the oldest
+    // with a need: the need leaves it last.
     localStorage.setItem('wsx-read', JSON.stringify(Object.fromEntries([calm, gone, quiet].map((project) => ['project-' + project.id, { read: T - 1000, place: null }]))));
     // ^ Home reads each chat's own row: news and the newest time are staged on the main chat's row.
     const overview = (project, extra) => ({ ...state.tasks[project.id], chats: state.tasks[project.id].chats.map((chat) => chat.main ? { ...chat, ...extra } : chat) });
@@ -454,7 +454,7 @@ async function homeUnread() {
     update({ tasks: { ...state.tasks,
       [calm.id]: overview(calm, { news: { unix_ms: T, text: 'new' }, last_unix_ms: T - 9e6 }),
       [gone.id]: overview(gone, { news: null, last_unix_ms: T + 9e6 }),
-      [quiet.id]: overview(quiet, { news: null, last_unix_ms: T - 5e6 }) } });
+      [quiet.id]: overview(quiet, { news: null, last_unix_ms: T - 5e6, first: { kind: 'waiting', rank: 0, task: 1, unix_ms: T - 5e6, status: { label: 'Waiting for your answer' } }, counts: { ...state.tasks[quiet.id].chats.find((chat) => chat.main).counts, needs: 1 } }) } });
     dispatchEvent(new Event('wsx-read'));
     await frames();
     const unread = { order: names(), calm: marked(calm) };
@@ -469,12 +469,12 @@ async function homeUnread() {
     location.hash = '#/';
     return { unread, open };
   })()`);
-  if (result.unread.order.join() !== "calm,gone,quiet" || !result.unread.calm) await fail(`an unread project does not sort first: ${JSON.stringify(result.unread)}`);
-  if (result.open.order.join() !== "calm,gone,quiet" || result.open.quiet) await fail(`a message in an open chat marks it unread: ${JSON.stringify(result.open)}`);
+  if (result.unread.order.join() !== "gone,calm,quiet" || !result.unread.calm) await fail(`Home is not newest first, or a need moved a row up: ${JSON.stringify(result.unread)}`);
+  if (result.open.order.join() !== "gone,calm,quiet" || result.open.quiet) await fail(`a message in an open chat marks it unread or moves it: ${JSON.stringify(result.open)}`);
 }
 
-phase("Home: one row per project, needs first, then by activity; th");
-// --- Home: one row per project, needs first, then by activity; the bottom bar is Home, Sessions and Settings.
+phase("Home: one row per project, newest first; the bottom bar is H");
+// --- Home: one row per project, newest first; the bottom bar is Home, Sessions and Settings.
 await go("#/");
 await until("document.querySelectorAll('.home-row').length >= 3", "home does not list the projects");
 // ^ The task summaries load after the projects; the order settles when they are in.
@@ -1991,6 +1991,14 @@ async function readAndReply(where) {
   if (!(await evaluate("document.querySelector('.swipe-hint').hidden"))) await fail(`${where}: the swipe icon shows beside an open menu (a right click draws none)`);
   if (!(await evaluate(menuReply))) await replyFromMenu(point);
   await until(`${quote} === 'Five columns:'`, `${where}: the reply shows no quote over the composer`);
+  // ^ A quote longer than the card ends in an ellipsis inside it, its × inside the border (task 570).
+  await evaluate(`document.querySelector('.composer .reply-quote-text').lastChild.textContent = '${'Assuming "that 10" means the 15 GB disk limit. '.repeat(3)}'`);
+  await shot("reply-quote-long");
+  const long = await evaluate(`(() => { const text = document.querySelector('.composer .reply-quote-text'), row = text.closest('.composer-row').getBoundingClientRect();
+    const remove = text.parentElement.querySelector('button').getBoundingClientRect();
+    const read = { row: Math.round(row.right), remove: Math.round(remove.right), cut: text.scrollWidth > text.clientWidth };
+    text.lastChild.textContent = 'Five columns:'; return read; })()`);
+  if (long.remove > long.row || !long.cut) await fail(`${where}: a long quote runs past the composer card: ${JSON.stringify(long)}`);
   if (await evaluate(`${fiveColumns}.style.translate`)) await fail(`${where}: the swiped bubble did not come back`);
   await evaluate("document.querySelector('.composer .reply-quote button').click()");
   await until("!document.querySelector('.composer .reply-quote')", `${where}: × did not remove the quote`);
