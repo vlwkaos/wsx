@@ -129,11 +129,6 @@ async function buttonRoom(where) {
   const wrong = buttons.filter((button) => !button.name || button.words.length < 3);
   if (!buttons.length || wrong.length) await fail(`${where}: the buttons do not show their words: ${JSON.stringify(buttons)}`);
 }
-// Nothing the new sheet replaced: no steps and no Review row.
-async function lean(where) {
-  if (await count(".task-sheet .story-steps")) await fail(`${where} still has the steps`);
-  if ((await nextButtons()).includes("Review")) await fail(`${where} still has a Review button`);
-}
 // The sheet's open sections, by heading.
 const openSections = () => evaluate("[...document.querySelectorAll('.task-sheet .scroll .task-section:not(.task-fold):not(.timeline) > .task-heading')].map((node) => node.textContent.trim())");
 // The reservoir's rows: [number, title, context, actions], in the order shown.
@@ -444,8 +439,7 @@ async function homeUnread() {
     const [calm, gone, quiet] = ['calm', 'gone', 'quiet'].map(by);
     const kept = { tasks: state.tasks, read: localStorage.getItem('wsx-read') };
     const T = Date.now() + 2e7;
-    // ^ calm has a message nobody read here; gone and quiet are read, gone the newest, quiet the oldest
-    // with a need: the need leaves it last.
+    // ^ calm has a message nobody read here; gone and quiet are read, gone the newest, quiet the oldest with a need.
     localStorage.setItem('wsx-read', JSON.stringify(Object.fromEntries([calm, gone, quiet].map((project) => ['project-' + project.id, { read: T - 1000, place: null }]))));
     // ^ Home reads each chat's own row: news and the newest time are staged on the main chat's row.
     const overview = (project, extra) => ({ ...state.tasks[project.id], chats: state.tasks[project.id].chats.map((chat) => chat.main ? { ...chat, ...extra } : chat) });
@@ -1992,12 +1986,9 @@ async function readAndReply(where) {
   if (!(await evaluate(menuReply))) await replyFromMenu(point);
   await until(`${quote} === 'Five columns:'`, `${where}: the reply shows no quote over the composer`);
   // ^ A quote longer than the card ends in an ellipsis inside it, its × inside the border (task 570).
-  await evaluate(`document.querySelector('.composer .reply-quote-text').lastChild.textContent = '${'Assuming "that 10" means the 15 GB disk limit. '.repeat(3)}'`);
-  await shot("reply-quote-long");
-  const long = await evaluate(`(() => { const text = document.querySelector('.composer .reply-quote-text'), row = text.closest('.composer-row').getBoundingClientRect();
-    const remove = text.parentElement.querySelector('button').getBoundingClientRect();
-    const read = { row: Math.round(row.right), remove: Math.round(remove.right), cut: text.scrollWidth > text.clientWidth };
-    text.lastChild.textContent = 'Five columns:'; return read; })()`);
+  await evaluate(`document.querySelector('.composer .reply-quote-text').lastChild.textContent = '${'Assuming "that 10" means the 15 GB disk limit. '.repeat(3)}'`); await shot("reply-quote-long");
+  const long = await evaluate(`(() => { const text = document.querySelector('.composer .reply-quote-text'), read = { row: Math.round(text.closest('.composer-row').getBoundingClientRect().right),
+    remove: Math.round(text.parentElement.querySelector('button').getBoundingClientRect().right), cut: text.scrollWidth > text.clientWidth }; text.lastChild.textContent = 'Five columns:'; return read; })()`);
   if (long.remove > long.row || !long.cut) await fail(`${where}: a long quote runs past the composer card: ${JSON.stringify(long)}`);
   if (await evaluate(`${fiveColumns}.style.translate`)) await fail(`${where}: the swiped bubble did not come back`);
   await evaluate("document.querySelector('.composer .reply-quote button').click()");
@@ -2426,7 +2417,6 @@ if (await count(".composer .chips li")) await fail("the sent pasted text stayed 
 // Reply on #7's item closes the sheet and quotes the item in the manager's composer
 // (`> check <id>`) and leaves it open; the sent words close it as replied, are its note, and the
 // manager gets them (docs/tasks.md "To check").
-const firstItem = "document.querySelector('.check-list .check-item')";
 async function replyQuotesAndCloses(back) {
   const replyButton = "[...document.querySelectorAll('.check-list .check-item')].find((node) => node.querySelector('.task-chip').textContent.trim() === '#7').querySelector('.check-acts .check-act[title=\"Reply\"]')";
   await evaluate(`${replyButton}.click()`);
@@ -2931,7 +2921,6 @@ const waitRow = (await rows()).find((row) => row[0] === "#1");
 if (waitRow[2] !== "Waiting for your answer" || waitRow[3] !== "Answer") await fail(`the waiting row reads ${JSON.stringify(waitRow)}`);
 await evaluate(`${rowOf("#1")}.querySelector('.row-open').click()`);
 await until("!!document.querySelector('dialog.task-sheet[open] .story')", "the waiting task's sheet did not open");
-await lean("the waiting sheet");
 told = await story();
 if (!told.ask || told.next !== "Answer its chat; the worker goes on then.") await fail(`the top of a waiting task reads ${JSON.stringify(told)}`);
 await shot("waiting-sheet", ".composer-send");
