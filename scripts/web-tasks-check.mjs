@@ -727,7 +727,7 @@ if (await evaluate("/line 30 of the report/.test(document.querySelector('.log').
 // ^ The manager's agent in use sits by its name, from the chat's `manager.agent` (docs/web-client-tasks.md "Agent").
 const managerAgent = await evaluate(`fetch('api/tasks/${project}/chat').then((r) => r.json()).then((view) => view.manager.agent)`);
 // ^ ui's main chat has no goal: it is the lead, on the default lead model (docs/tasks.md "Lead").
-if (managerAgent?.adapter !== "claude" || managerAgent.model !== "sonnet" || managerAgent.fallback !== false) await fail(`the manager's agent field is ${JSON.stringify(managerAgent)}`);
+if (managerAgent?.adapter !== "claude" || managerAgent.model !== "sonnet" || "fallback" in managerAgent) await fail(`the manager's agent field is ${JSON.stringify(managerAgent)}`);
 if ((await text(".bar-title .bar-model"))[0] !== `${managerAgent.model} ${managerAgent.effort}`) await fail("the manager chat's top row does not name the model and effort");
 await shot("project", ".composer-send");
 // The chat opens at its newest message; scrolled up, it shows Jump to latest.
@@ -982,7 +982,7 @@ await chipFirstOk("Tasks");
 // ^ A working task's line has the play glyph in the working color; a waiting one has the pause glyph.
 if (!(await evaluate(`!!${rowOf("#6")}.querySelector('.row-glyph[data-tone=working]')`))) await fail("the working task's line has no working glyph");
 const agentField = await evaluate(`fetch('api/tasks/${project}').then((r) => r.json()).then((view) => view.tasks.find((task) => task.id === 6).agent)`);
-if (agentField?.adapter !== "claude" || !agentField.model || agentField.fallback !== false) await fail(`#6's agent field is ${JSON.stringify(agentField)}`);
+if (agentField?.adapter !== "claude" || !agentField.model || "fallback" in agentField) await fail(`#6's agent field is ${JSON.stringify(agentField)}`);
 const runningContext = await evaluate(`${rowOf("#6")}.querySelector('.row-context').textContent`);
 if (!agentField.effort || !runningContext.endsWith(`${agentField.model} ${agentField.effort}`)) await fail(`a working row's context reads ${runningContext}`);
 if (await count(".reservoir .facts-line")) await fail("the reservoir still shows the deploy facts");
@@ -1576,7 +1576,7 @@ await evaluate(`${rowOf("#2")}.querySelector('.row-open').click()`);
 await until(`location.hash === '${chat}/task/2' && !!document.querySelector('dialog.task-sheet[open] .story')`, "a reservoir row did not open the task sheet");
 // ^ The sheet's agent: the detail's `agent` field and its words beside the health.
 const sheetAgent = await evaluate(`fetch('api/tasks/${project}/t/2').then((r) => r.json()).then((view) => view.agent)`);
-if (!sheetAgent?.model || sheetAgent.fallback !== false) await fail(`the task detail's agent is ${JSON.stringify(sheetAgent)}`);
+if (!sheetAgent?.model || "fallback" in sheetAgent) await fail(`the task detail's agent is ${JSON.stringify(sheetAgent)}`);
 if (!sheetAgent.effort || (await text(".task-sheet .progress-model"))[0] !== `${sheetAgent.model} ${sheetAgent.effort}`) await fail("the open sheet does not show the model and effort");
 // ^ The task's usage line (docs/web-client-tasks.md "Task sheet").
 const usageLine = (await text(".task-sheet .task-usage"))[0] ?? "";
