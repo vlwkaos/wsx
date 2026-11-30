@@ -63,7 +63,7 @@ A TUI reads the whole cache only at startup, including the start after it follow
 
 The App owns both: `App::new` resolves `cache::workspace_cache_path()` once into `App.cache_path` and creates `App.runtime_client` once. Every cache read and write and every wsxd call made by the App uses them. The `ops` functions that call wsxd take a `&Client`. `runtime::ensure_available` and `ensure_background_available` refuse a custom client (`Client::new`), so only `Client::local` starts or replaces a daemon. A test App gets a fresh file under `.work/tests/workspace-cache/`, named after its test, and a client for a socket that does not exist.
 
-On macOS `dirs::cache_dir` and `dirs::config_dir` follow `HOME`, not `XDG_*`, so a test that only sets `XDG_*` still reads the user's files. `scripts/test-ui-state.py` runs the wsx unit tests beside a live TUI and wsxd that share their HOME and socket, and checks that the cache bytes, the daemon's worktrees and the viewed session after a restart do not change.
+On macOS `dirs::cache_dir` and `dirs::config_dir` follow `HOME`, not `XDG_*`, so a test that only sets `XDG_*` still reads the user's files.
 
 ## Selected row
 
@@ -81,16 +81,8 @@ The projection reads the existing terminal-keyed local mute set, including unfoc
 
 ## Verification
 
-Build fresh adjacent client and daemon binaries, then compile the wsx test executable:
-
 ```sh
-cargo build -p wsx -p wsx-daemon --locked
-cargo test -p wsx --locked --no-run
-cargo test -p wsx-terminal --lib --locked --no-run
-python3 scripts/test-ui-state.py --test-binary target/debug/deps/wsx-<test-hash> \
-  --render-binary target/debug/deps/wsx_terminal-<test-hash>
+cargo nextest run --workspace --locked
 ```
-
-The scenario observes cursor-addressed output through the Ghostty engine, with an isolated HOME, daemon and real PTYs, and makes no model calls. It covers two windows writing the cache, legacy import and old writers, selection and clipboard, every path that restores the outer terminal (worker panic, failed editor, owner panic, startup failure), the mode probe and the private mode records. A JSON receipt remains under `.work`. The Darwin oracle excludes only `PENDIN`, which XNU sets when returning to canonical input.
 
 Core cache tests cover concurrent processes, collapse fencing, removals, acknowledgements, unreadable state, lock contention and unsafe lock files; folded-status tests cover the tree projection.

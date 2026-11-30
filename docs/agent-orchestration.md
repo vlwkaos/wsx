@@ -176,13 +176,8 @@ Record the exact session, pane and exchange IDs when creating orchestration work
 
 ```sh
 cargo build --locked -p wsx -p wsx-daemon
-python3 -B scripts/test-agent-context.py --wsx <target>/debug/wsx --daemon <target>/debug/wsxd
 cargo test --locked -p wsx-core --test agent_memory_contract
 ```
-
-The same script runs a second journey on its own daemon (`--only orchestration` runs it alone): `agent start` and its failures, folder trust, prompt sources, delivery limits and keys, results, `wait --any`, scoped lists and status keys, with fake agents; `--released <dir>` adds the refusal by older daemons. The model-free journeys do not prove an arbitrary Claude version or a customized keymap: check the installed ones before relying on `--stash-draft` there.
-
-`scripts/test-pi-native.py --sdk-root <installed-Pi-package> --goal-module <Projp>/extensions/shared/goal-run.ts` exercises real PTY delivery through Pi's SDK, native events and guarded CLI with an offline provider; it does not prove real-model behavior.
 
 ## Cancel
 
@@ -213,7 +208,7 @@ The web client sends a message whose round was not taken again once ([web-client
 
 A round that is not delivered ends in `delivery_failed` with `failure` set to `code: message`, for example `editor_stash_unconfirmed: prompt was not sent because fresh empty input was not observed` or `terminal_write_failed: …`. The next round clears it.
 
-`scripts/web-real-agent-check.py --scenario draft` checks a real Claude: a typed line in the editor is stashed (Claude 2.1.300 then shows `❯ Try "…"` dimmed, which counts as emptied, "Claude's empty editor"), the message is delivered, and Claude puts the line back after the turn.
+With a real Claude, a typed line in the editor is stashed (Claude 2.1.300 then shows `❯ Try "…"` dimmed, which counts as emptied, "Claude's empty editor"), the message is delivered, and Claude puts the line back after the turn.
 
 ## Terminal control
 
@@ -234,7 +229,6 @@ wsxd reads the end of Claude's screen to see a dialog or a ready editor, because
 - The rows are the last 12 up to the last written row, so a fresh Claude in a tall pane, whose output ends near the top, is read too.
 - A permission dialog is a row with "Do you want to", numbered Yes or No choices and "Esc to cancel" (a command, or a file to create).
 
-`scripts/web-real-agent-check.py --scenario answers` checks it against a real Claude.
 
 ## Steer
 
