@@ -51,6 +51,8 @@ Releases before 0.43.0 are on [GitHub Releases](https://github.com/vlwkaos/wsx/r
 ### Removed
 
 - Tasks: `wsx task preview` and `tasks.preview`, with the web's *Try* and the TUI's `T`; a config that still sets `tasks.preview` loads with an "unknown keys ignored" warning. A preview is designed again in `docs/design/orchestration.md`.
+- Scripts nothing ran (no CI job, config, release or scenario script called them): `bench-manager.py`, `test-agent-context.py`, `test-ui-state.py` with its `rendered_output_probe` and `terminal_owner_probe` helpers, `web-real-agent-check.py`, `test-pi-native.py`, `pi-native-fixture.mjs`, `test-agent-reporter.py`, `test-agent-reporter.mjs`, `test-pi-agent-status.mjs`, `runner-proof.py`, `local-model-proof.py`, `local-model.sh` and `render-ansi.mjs` (with its capture calls in `runtime-smoke.py`).
+- Tasks: `wsx task preview` and `tasks.preview` (a tailnet link to try a task, unused in 30 days), with the web's *Try* and the TUI's `T` in a task's detail. A config that still sets `tasks.preview` loads with an "unknown keys ignored" warning. A preview is designed again for the orchestration's workbenches (`docs/design/orchestration.md`).
 - Tasks: the hidden `wsx task handback <n>`; run `wsx task hand <n> --back`.
 - Tasks: `tasks.manager.reviewMinutes` and the "waits on the manager" stall.
 - Tasks: `wsx task widths` and the lane width that check-run records carried (both unreleased); old log lines with `width` still load.

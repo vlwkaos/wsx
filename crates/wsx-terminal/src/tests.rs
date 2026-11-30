@@ -1,58 +1,6 @@
 use super::*;
 use crate::presentation::{AGENT_OBSERVATION_TEXT_BYTES, AGENT_OBSERVATION_TITLE_BYTES};
 
-// ^ docs/ui-state-ownership.md: observe final VT cells, not contiguous output bytes.
-#[test]
-#[ignore = "replays private PTY output supplied by scripts/test-ui-state.py"]
-fn rendered_output_probe() {
-    let path = std::path::PathBuf::from(std::env::var_os("WSX_RENDER_REPLAY").unwrap());
-    let expected = std::env::var("WSX_RENDER_EXPECTED").unwrap();
-    let rows = std::env::var("WSX_RENDER_ROWS")
-        .map(|value| value.parse::<u16>().unwrap())
-        .unwrap_or(24);
-    let cols = std::env::var("WSX_RENDER_COLS")
-        .map(|value| value.parse::<u16>().unwrap())
-        .unwrap_or(100);
-    // One guard row prevents bottom-right painting from scrolling the captured app.
-    let runtime = TerminalRuntime::spawn(
-        PaneId(1),
-        TerminalId(1),
-        path.parent().unwrap(),
-        &["/bin/cat".into(), path.to_string_lossy().into_owned()],
-        &[],
-        None,
-        rows.checked_add(1).unwrap(),
-        cols,
-        Arc::new(|| {}),
-    )
-    .unwrap();
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
-    loop {
-        let frame = runtime.frame().unwrap();
-        let text = frame
-            .cells
-            .chunks(usize::from(frame.cols))
-            .map(|row| {
-                row.iter()
-                    .map(|cell| cell.symbol.as_str())
-                    .collect::<String>()
-            })
-            .collect::<Vec<_>>()
-            .join("\n");
-        if text.contains(&expected) {
-            std::fs::write(path.with_extension("screen.txt"), text).unwrap();
-            std::fs::write(path.with_extension("frame.txt"), format!("{frame:#?}")).unwrap();
-            break;
-        }
-        assert!(
-            std::time::Instant::now() < deadline,
-            "rendered marker missing: {text:?}"
-        );
-        std::thread::sleep(std::time::Duration::from_millis(10));
-    }
-    drop(runtime);
-}
-
 #[test]
 fn natural_exit_waits_for_final_pty_effects_to_drain() {
     // Join the production waiter to establish reaping without relying on

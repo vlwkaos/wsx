@@ -2996,13 +2996,6 @@ try:
     wait_for(lambda: b"scroll" in panel_tui.raw and b"next" in panel_tui.raw and b"close" in panel_tui.raw,
              "the TUI did not show the panels' key hints")
     assert b"\x1b[32mdevice" not in panel_tui.raw.split(b"smoke panels", 1)[1], "ANSI reached the screen"
-    # ^ The capture of this screen for the review: its bytes drawn by the web client's xterm.js.
-    CAPTURES = ROOT / ".work" / "web-captures"
-    (WORK / "panels-tui.bytes").write_bytes(bytes(panel_tui.raw))
-    if shutil.which("node"):
-        drawn = subprocess.run(["node", str(ROOT / "scripts/render-ansi.mjs"), str(WORK / "panels-tui.bytes"), str(CAPTURES),
-                                "panels-tui", "120", "40"], capture_output=True, text=True, timeout=90)
-        print("panels TUI capture:", "written" if drawn.returncode == 0 else "not drawn: " + drawn.stderr.strip()[-300:], flush=True)
     panel_tui.send(b"\t")
     wait_for(lambda: b"failed" in panel_tui.raw and b"(exit" in panel_tui.raw and b"boom" in panel_tui.raw,
              "the TUI did not show the failing panel with its exit code", 20)
@@ -3011,11 +3004,6 @@ try:
     wait_for(lambda: all(word in panel_tui.raw for word in (b"Memory", b"85%", b"warn", b"Macintosh", "┌".encode(), "█".encode())),
              "the TUI did not draw the json panel", 20)
     wait_for(lambda: b"chart" in panel_tui.raw, "the TUI did not show the skipped item's notice")
-    (WORK / "panels-tui-json.bytes").write_bytes(bytes(panel_tui.raw))
-    if shutil.which("node"):
-        drawn = subprocess.run(["node", str(ROOT / "scripts/render-ansi.mjs"), str(WORK / "panels-tui-json.bytes"), str(CAPTURES),
-                                "panels-tui-json", "120", "40"], capture_output=True, text=True, timeout=90)
-        print("panels TUI json capture:", "written" if drawn.returncode == 0 else "not drawn: " + drawn.stderr.strip()[-300:], flush=True)
     # Not valid JSON: the text as written and the notice.
     panel_tui.send(b"\t")
     wait_for(lambda: b"oops" in panel_tui.raw and b"document:" in panel_tui.raw,

@@ -39,7 +39,7 @@ fn main() -> Result<()> {
         std::env::var_os(wsx_core::runtime::WSX_PANE_ID_ENV).as_deref(),
     )?;
     // ^ Observation/report handlers must bypass this eager bootstrap AND use
-    // a non-starting Client. See scripts/test-agent-context.py for the lifecycle oracle.
+    // a non-starting Client.
     if matches!(
         args.command,
         Some(

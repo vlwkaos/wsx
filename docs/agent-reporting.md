@@ -119,10 +119,5 @@ Claude's `UserPromptSubmit` hook starts `wsx.reporter agent wake-heartbeat <pane
 
 ## Verification
 
-- The reporter scenario: `python3 -B scripts/test-agent-reporter.py` runs the shell and Hermes reporters' removed-path recovery and refusal and the Claude hook's prompt receipts, and `node scripts/test-agent-reporter.mjs` checks the JS adapters' removed-path recovery and no rejection replay.
-- `node scripts/test-pi-agent-status.mjs` exercises Pi lifecycle events with a removed legacy path.
 - The daemon reporter test checks publication, aborted handoff, old-target removal and unsafe targets.
 - Isolated runtime scenarios verify actual reporting and live handoff without replacing pane processes.
-- `scripts/test-agent-context.py` runs the installed Claude hooks for a compaction inside a turn, a `/compact`, an idle compaction (a stashed delivery is refused while it runs) and a session start against a real wsxd.
-- `scripts/web-real-agent-check.py --scenario compact` runs a real Claude with this build's hooks: `/compact`, and a message sent while it compacts.
-- `python3 -B scripts/test-agent-context.py --only context` starts the installed heartbeat hook in a detached shell and checks that it ends after a finished prompt, a replaced prompt, a deleted pane and a stopped wsxd, and that it starts no wsxd.

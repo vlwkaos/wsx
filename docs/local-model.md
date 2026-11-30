@@ -13,7 +13,7 @@ Serving and model management belong to projk, not wsx. wsx starts no server and 
 | Model id | `lfm3-1.7b` |
 | Needs from the server | tool calls (`llama-server --jinja`), thinking off (`--reasoning off`, or `reasoning_effort: "none"` per request), a context window of at least 32768 |
 
-`scripts/local-model.sh health` checks it: exit 0 only when `/health` answers, `/v1/models` lists a model with the key and answers 401 without it. A sleeping `llama-server` answers `/health` and loads the model on the next call. Other URL or key file: set `LOCAL_MODEL_URL` and `LOCAL_MODEL_KEY_FILE`.
+The endpoint is healthy when `/health` answers, `/v1/models` lists a model with the key and answers 401 without it. A sleeping `llama-server` answers `/health` and loads the model on the next call. Other URL or key file: set `LOCAL_MODEL_URL` and `LOCAL_MODEL_KEY_FILE`.
 
 ## Own entry (optional)
 
@@ -49,8 +49,3 @@ extension = "/Users/<you>/ws/tui_cli/projp/runner/index.ts"
 
 The runner needs Pi on `PATH` and no setup beyond that path: wsx hands it `PROJP_POLICY` and `PROJP_POLICY_SHA256` itself. When it refuses a tool call, the task's log shows `runner denied write <path>: <reason>` as progress.
 
-## Check it
-
-`python3 -I scripts/local-model-proof.py` runs against the endpoint (same `LOCAL_MODEL_URL` and `LOCAL_MODEL_KEY_FILE`; `LOCAL_MODEL_ID` names the model, else the first one `/v1/models` lists): `/v1/models` with and without the key, one tool call, decode speed, a 4K prompt cold and cached, and one `pi --mode rpc` round trip (bash tool). It writes `proof.json` and `pi-rpc.jsonl` to `.work/local-model/`, or to the folder given as its argument. It starts and stops no server.
-
-`python3 -B scripts/runner-proof.py` runs the real Pi with the real lean runner through wsx (isolated wsxd, inside the Seatbelt boundary, so not inside another sandbox; build `wsx` and `wsxd` first; `--runner` and `--pi` name the files). Its provider is a scripted server on loopback, so it needs no key and no model: one worker writes outside and inside its working copy (the runner denies the first, with a `runner denied` line in the task log), and one runs on a policy file changed after wsx wrote it (the runner denies every call). It writes `.work/runner-proof/report.json`.
