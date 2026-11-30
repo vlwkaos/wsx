@@ -1283,7 +1283,16 @@ def manager_up(created):
     # session stay; the news start no turn. Idle is 3 s and removal 6 s (the config says days).
     mark('20s')
     manager_config = (project / 'wsx.config.yml').read_text()
-    configure(manager_config + '  prune: { idleDays: 0.00003, removeDays: 0.00007 }\n', 'a quick prune')
+    # ^ The main checkout's `.work`: an entry nothing changed for 10 days goes, a fresh one and a
+    # hidden one stay (scratchDays 1).
+    scratch = project / '.work'
+    for name in ('old-run', 'new-run', '.kept'):
+        (scratch / name).mkdir(parents=True)
+        (scratch / name / 'mock.png').write_bytes(b'png')
+    ten_days = time.time() - 10 * 86400
+    for path in (scratch / 'old-run' / 'mock.png', scratch / 'old-run', scratch / '.kept' / 'mock.png', scratch / '.kept'):
+        os.utime(path, (ten_days, ten_days))
+    configure(manager_config + '  prune: { idleDays: 0.00003, removeDays: 0.00007, scratchDays: 1 }\n', 'a quick prune')
     for name in ('stale-clean', 'stale-dirty', 'stale-busy'):
         git('worktree', 'add', '-q', '-b', name, str(base / name))
     (base / 'stale-dirty/edited.txt').write_text('mine\n')
@@ -1298,6 +1307,11 @@ def manager_up(created):
     pruned_events = lambda: [e for e in manager_entries() if e['kind'] == 'message' and e['from'] == 'events'
                              and any(line.startswith('pruned: ') for line in e['text'].split('\n'))]
     wait(lambda: not (base / 'stale-clean').exists(), 'the idle clean merged worktree is removed', 60)
+    wait(lambda: not (scratch / 'old-run').exists(), 'the old .work entry is removed', 30)
+    assert (scratch / 'new-run/mock.png').exists() and (scratch / '.kept/mock.png').exists(), sorted(p.name for p in scratch.iterdir())
+    scratched = wait(lambda: [e for e in pruned_events() if 'removed .work/old-run in %s (unchanged 10 days' % project in e['text']],
+                     lambda: 'the .work removal is posted %r' % [e['text'][:200] for e in pruned_events()], 30)
+    assert not any(short['wakes'] for short in scratched[0]['short']), scratched
     removed = wait(lambda: [e for e in pruned_events() if 'removed worktree stale-clean' in e['text']], 'the removal is posted', 30)
     assert len(removed) == 1 and not any(short['wakes'] for short in removed[0]['short']), pruned_events()
     assert not sessions_in('stale-clean'), 'the removed worktree keeps no session'
@@ -1315,6 +1329,7 @@ def manager_up(created):
     strays = {Path(row['path']).name for row in js('chat', 'ledger')['stray_worktrees']}
     assert {'stale-dirty', 'stale-busy'} <= strays and 'stale-clean' not in strays, strays
     configure(manager_config, 'restore the config')
+    shutil.rmtree(scratch)
     for name in ('stale-dirty', 'stale-busy'):
         for session in sessions_in(name):
             cli('session', 'delete', name, '-p', 'demo')

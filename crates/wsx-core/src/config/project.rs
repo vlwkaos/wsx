@@ -226,8 +226,8 @@ struct TaskLeadFile {
     rotate_tokens: Option<u64>,
 }
 
-/// `[tasks.prune]`: days a session or a worktree stands idle before the chat host acts;
-/// 0 is off. ref: docs/tasks.md "Stale worktrees"
+/// `[tasks.prune]`: days a session, a worktree or a `.work` entry stands idle before the
+/// chat host acts; 0 is off. ref: docs/tasks.md "Stale worktrees"
 #[derive(Debug, Default, Deserialize, Serialize)]
 #[serde(default)]
 struct TaskPruneFile {
@@ -235,6 +235,8 @@ struct TaskPruneFile {
     idle_days: Option<f64>,
     #[serde(rename = "removeDays", skip_serializing_if = "Option::is_none")]
     remove_days: Option<f64>,
+    #[serde(rename = "scratchDays", skip_serializing_if = "Option::is_none")]
+    scratch_days: Option<f64>,
 }
 
 const MAX_PRUNE_DAYS: f64 = 3650.0;
@@ -778,6 +780,11 @@ fn validate_tasks(file: Option<TasksFile>) -> Result<TaskConfig, String> {
                 prune.remove_days,
                 "removeDays",
                 &mut config.prune_remove_secs,
+            ),
+            (
+                prune.scratch_days,
+                "scratchDays",
+                &mut config.prune_scratch_secs,
             ),
         ] {
             let Some(days) = days else { continue };

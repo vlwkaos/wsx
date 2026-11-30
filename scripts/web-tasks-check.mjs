@@ -755,7 +755,8 @@ await until(`${closeLines}.length === 1`, async () => `#5's close shows as ${awa
 // ^ The manager's reply to a turn of only events (the fake says "noted events") is a muted line
 // under the manager's name, never a bubble and never joined to an event.
 await until("[...document.querySelectorAll('.reply-line .reply-text')].some((node) => node.textContent.includes('noted events'))", "a reply to events is not a muted line", 60);
-// ^ On a failure it names what drew the reply: the node's classes, data-key and text (it failed twice, 2026-11-28 and 11-29, with no trace).
+// ^ On a failure it names what drew the reply: the node's classes, data-key and text. It failed when a poll after an id hung the
+// pending approvals a1 and a2 on this reply (`chat::page` now tags only their carrier).
 const eventReplyNodes = await evaluate("JSON.stringify([...document.querySelectorAll('.bubble, .status-line')].filter((node) => node.textContent.includes('noted events')).map((node) => ({ class: node.className, key: node.dataset.key ?? null, kind: node.dataset.kind ?? null, text: node.textContent.trim().slice(0, 160) })))");
 if (eventReplyNodes !== "[]") await fail(`a reply to events is a bubble or joined to an event: ${eventReplyNodes}`);
 if (await evaluate("document.querySelector('.reply-line')?.firstElementChild?.textContent !== 'Atlas'")) await fail("the first reply to events is not under the manager's name");

@@ -13,6 +13,7 @@ Releases before 0.43.0 are on [GitHub Releases](https://github.com/vlwkaos/wsx/r
 - Tasks: `wsx project stop` stops every chat turn and running task of a project in one call, with no model turn; no chat takes a turn and no agent opens, adds to or lands a task until the owner's next message.
 - Tasks: `tasks.contracts` names the files of decided behavior; a land that changes one of their lines needs the owner, and one that only adds lines lands with a note.
 - Tasks: `tasks.land.mode: pr` lands a task by pushing its branch and opening its pull request with `gh`.
+- Tasks: the hourly prune removes an entry of a checkout's `.work` that nothing changed for `tasks.prune.scratchDays` (default 3, 0 off), such as mock images and old run folders, and posts a `pruned:` line.
 - TUI: from 130 columns the chat has a rail of chats (`^g` gives it the keys); a `#N` in a message opens that task beside the chat; `⌥Enter` starts a new line; a mermaid block is drawn as a Unicode diagram when it fits.
 
 ### Changed
@@ -54,6 +55,7 @@ Releases before 0.43.0 are on [GitHub Releases](https://github.com/vlwkaos/wsx/r
 
 ### Fixed
 
+- Web: a quiet reply that came while the page was open showed as a message carrying another reply's Needs you tags; a pending approval now tags only the reply that asked it.
 - Tasks: starts of a chat's host or a repo's service that come at once start one host. Before, each extra one lost the socket, exited, and stayed as a dead `task-repo-<id>-N` session that no cleanup found (39 in one repo).
 - Tasks: a task host that restarted while its task waited for disk or load left the task stuck; it is now an orphan the owning chat hears.
 - Tasks: `wsx task hand` during a step with checks of an earlier result still running no longer lets them end the hand.

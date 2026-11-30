@@ -1107,6 +1107,7 @@ impl Repo {
             Duration::from_secs(settings.drop_idle_hours * 3600),
         );
         let copies = stale::open_copies(&self.project_id);
+        let scratch_ms = settings.prune_scratch_secs * 1000;
         self.pruning = true;
         let (main, project_id, events) = (
             self.main.clone(),
@@ -1131,6 +1132,7 @@ impl Repo {
             };
             {
                 notes.extend(leaked);
+                notes.extend(stale::sweep_scratch(&main, &copies, scratch_ms));
                 notes.extend(cleaned.into_iter().map(|path| stale::Note {
                     text: "the free disk is under 15 GB: its build folder is removed, the next check builds again".into(),
                     path,
