@@ -399,7 +399,7 @@ async function steadySession() {
   const lines = [];
   for (const value of ["one line", "one line\ntwo lines", "one line\ntwo lines\n", "one line\ntwo lines\n\n", ""]) {
     await typeInto(value); await pause(300);
-    lines.push(await evaluate(`(() => { const log = document.querySelector('.log'); return { last: Math.round(log.querySelector(':scope > .message:last-of-type').getBoundingClientRect().bottom),
+    lines.push(await evaluate(`(() => { const log = document.querySelector('.log'); return { last: Math.round([...log.querySelectorAll(':scope > .bubble')].at(-1).getBoundingClientRect().bottom),
       composer: Math.round(document.querySelector('.composer').getBoundingClientRect().top), end: Math.round(log.scrollHeight - log.scrollTop - log.clientHeight) }; })()`));
     if (value.endsWith("\n\n")) await shot("chat-composer-new-lines");
   }
