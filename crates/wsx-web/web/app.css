@@ -641,7 +641,7 @@ div.steps .steps-summary { cursor: default; }
   font-size: var(--font-size-sm); color: var(--color-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
 .quote { width: 100%; margin-bottom: var(--space-1); border-block: 0; border-right: 0; background: none; text-align: left; cursor: pointer; font-family: inherit; }
-.reply-quote { display: flex; align-items: center; gap: var(--space-2); margin-bottom: var(--space-1); }
+.reply-quote { display: flex; min-width: 0; align-items: center; gap: var(--space-2); margin-bottom: var(--space-1); }
 /* ^ Inside the composer box: a row of its own over the field, on the box's raised ground. */
 .app .composer-row > .reply-quote {
   order: -2; flex-basis: 100%; margin: 0 0 var(--space-2); padding-left: var(--space-2);

@@ -403,12 +403,23 @@ const CommandList = ({ listing, matches, active, onPick, onHover }) => html`
       !listing.runs && "Upgrade wsx on the host to run commands from here."]} />`;
 
 // A composer field grows with its text, up to six lines.
+// ^ The composer keeps its height while the field is measured at one line: it shrank for that
+// layout, the log above grew, its scroll came back from the end, and stayed there when the field
+// took its height again (task 570). Held on the field's own box instead, the field stretched to
+// it and never shrank.
 export function grow(node) {
-  node.style.height = "auto";
-  // ^ A sheet read before its dialog opens lays nothing out: 0 px would hide the field.
-  if (!node.offsetHeight) return;
-  const line = parseFloat(getComputedStyle(node).lineHeight);
-  node.style.height = `${Math.min(node.scrollHeight, line * 6 + (node.offsetHeight - node.clientHeight))}px`;
+  const box = node.closest(".composer");
+  if (box) box.style.minHeight = `${box.offsetHeight}px`;
+  try {
+    node.style.height = "auto";
+    // ^ A sheet read before its dialog opens lays nothing out: 0 px would hide the field.
+    if (node.offsetHeight) {
+      const line = parseFloat(getComputedStyle(node).lineHeight);
+      node.style.height = `${Math.min(node.scrollHeight, line * 6 + (node.offsetHeight - node.clientHeight))}px`;
+    }
+  } finally {
+    if (box) box.style.minHeight = "";
+  }
 }
 
 // ^ The suggestion list of a composer: the active row, Escape closing the list until the text

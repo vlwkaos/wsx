@@ -4985,21 +4985,13 @@ merge_seconds = 3
             assert {r['id'] for r in whole['rows'] if r.get('asks')} == {ask[0] for ask in expected}, [r for r in whole['rows'] if r.get('asks')]
             audit = Path.home() / '.claude/skills/ui-view-standards/scripts/slop-audit.js'
             browser_code = cli('web', 'pair', '--site', files['owner']).stdout.splitlines()[0].rsplit(' ', 1)[1]
-            # Home's order by its rule, as read for each project's main chat: needs first (most urgent
-            # kind, then the oldest need of it), then the chat's newest message, newest first
-            # (docs/web-client-tasks.md "Home"; no fixture project has a message this device read to,
-            # so none is unread).
-            urgency = {'waiting': 0, 'failed': 1, 'approval': 2, 'land': 3}
+            # Home's order by its rule, as read for each project's main chat: its newest message first,
+            # needs or not (docs/web-client-tasks.md "Home"; no fixture project has a message this
+            # device read to, so none is unread; a chat with no message goes by its file's age).
             def home_key(name):
                 view = steady(owner, 'GET', '/api/tasks/%d' % ids[name])[1]
-                if not view['needs']:
-                    return (1, -next(chat['last_unix_ms'] for chat in view['chats'] if chat['main']), 0)
-                rank = min(urgency[item['kind']] for item in view['needs'])
-                return (0, rank, min(item['unix_ms'] for item in view['needs'] if urgency[item['kind']] == rank))
+                return -next(chat['last_unix_ms'] for chat in view['chats'] if chat['main'])
             home_order = sorted((name for name in ids if name in ('ui', 'demo', 'plans', 'calm', 'busy', 'quiet', 'gone')), key=home_key)
-            # ^ ui and plans have a waiting task, demo only tasks to land; the rest follow by their chat's newest message
-            # (a chat with none, by its file's age).
-            assert sorted(home_order[:2]) == ['plans', 'ui'] and home_order[2] == 'demo' and sorted(home_order[3:]) == sorted(set(ids) & {'calm', 'busy', 'quiet', 'gone'}), home_order
             # ^ The page's list read (`GET /api/tasks`) names a main chat for each of them, as the one read above does.
             listed_rows = {row['project']: row for row in steady(owner, 'GET', '/api/tasks')[1]}
             assert all(name in ids and listed_rows[ids[name]]['main_chat'] for name in home_order if name in ids), listed_rows

@@ -25,8 +25,8 @@ use wsx_core::routine::RunRecord;
 use wsx_core::runtime;
 use wsx_core::task::chat;
 use wsx_core::task::chat_host::{
-    answering, asks_owner, instructions_digest, pending_approvals, quiet_reply, quoted_id,
-    resolve_quote, says_nothing, split_quote, Answers, ApprovalLine, QUOTE_REF,
+    answering, asks_owner, instructions_digest, marker_ids, pending_approvals, quiet_reply,
+    quoted_id, resolve_quote, says_nothing, split_quote, Answers, ApprovalLine, QUOTE_REF,
 };
 use wsx_core::task::chat_host::{
     Author, ChatEntry, ChatEvent, ChatRequest, ChatResponse, ChatState, Level, LimitHold, Party,
@@ -2213,15 +2213,22 @@ impl ChatRunner {
     /// own message (`to` empty) only its explicit quote. ref: docs/tasks.md "A quote"
     fn quoted(&self, text: String, to: &[u64], by_owner: bool) -> (String, Option<u64>) {
         let explicit = text.trim_start().starts_with(QUOTE_REF);
-        if !explicit && (to.is_empty() || says_nothing(&text)) {
+        let markers = marker_ids(&text);
+        // ^ wsx adds a quote only to a reply that says something and answers an owner message.
+        let auto = !explicit && !to.is_empty() && !says_nothing(&text);
+        if !explicit && !auto && markers.is_empty() {
             return (text, None);
         }
         // ^ The log back to the oldest id wanted, not all of it: ids grow (docs/tasks.md
         // "Log window").
         let oldest = match explicit {
             true => quoted_id(&text),
-            false => to.iter().min().copied(),
-        };
+            false if auto => to.iter().min().copied(),
+            false => None,
+        }
+        .into_iter()
+        .chain(markers.iter().copied())
+        .min();
         let log = match oldest {
             Some(id) => self
                 .dir
@@ -2232,12 +2239,10 @@ impl ChatRunner {
                 .unwrap_or_default(),
             None => Vec::new(),
         };
-        let text = match explicit {
-            true => text,
-            false => match chat::quoted_message(&log, to) {
-                Some(id) => answering(&text, Some(&Answers::Message(id))),
-                None => return (text, None),
-            },
+        let text = match auto.then(|| chat::quoted_message(&log, to)).flatten() {
+            Some(id) => answering(&text, Some(&Answers::Message(id))),
+            None if !explicit && markers.is_empty() => return (text, None),
+            None => text,
         };
         let (text, quote, note) = resolve_quote(&text, &log, by_owner);
         if let Some(note) = note.filter(|_| explicit) {

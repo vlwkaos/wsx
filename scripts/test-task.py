@@ -1179,6 +1179,12 @@ def manager_up(created):
     for bad in ('abc', '0', '99999999', '99999999999999999999', '-3'):
         dropped = reply_to(js('chat', 'say', 'QUOTE %s words stay' % bad)['id'])
         assert dropped['text'] == 'words stay' and 'quote' not in dropped, (bad, dropped)
+    # ^ A reply that answers several messages writes a marker for each: a later `> message <id>` line
+    # becomes that message's quote line and an unknown one goes; a line with no id stays; the first
+    # stays the reply's quote (task 572).
+    several = raw_reply(js('chat', 'say', 'QUOTE abc kept\nQUOTE 99999999 gone\nQUOTE %d second answer\nQUOTE %d first answer' % (one['id'], asked_promise['id']))['id'])
+    assert several['text'] == '> STATUS promise\n\nfirst answer\n> STATUS one owner message\n\nsecond answer\n\ngone\n> message abc\n\nkept', several
+    assert several['quote'] == asked_promise['id'], several
     # ^ The TUI shows the quote as one line; `[` selects it and Enter goes to the quoted message,
     # the owner's first one, far above.
     first = reply_to(js('chat', 'say', 'QUOTE 1 jump')['id'])
@@ -6230,8 +6236,8 @@ def part_host(created=None):
     with (chats_dir / 'billing/log.jsonl').open('a') as chat_log:
         chat_log.write(json.dumps({'unix_ms': int(time.time() * 1000), 'kind': 'message', 'id': 9000001,
                                    'from': 'chat:demo', 'text': 'MANAGER PING'}) + '\n')
-    # ^ The list shows the main chat too: the chats with needs first, then the newest message, as Home lists them.
-    listed = sorted((c for c in js('chat', 'ledger')['chats'] if c['listed']), key=lambda c: (not c.get('counts', {}).get('needs'), -c['last_unix_ms']))
+    # ^ The list shows the main chat too: the newest message first, as Home lists them.
+    listed = sorted((c for c in js('chat', 'ledger')['chats'] if c['listed']), key=lambda c: -c['last_unix_ms'])
     above = [c['name'] for c in listed].index('billing')
     for cols in (120, 80):
         shots = tui_screens(wsx, env, project, [

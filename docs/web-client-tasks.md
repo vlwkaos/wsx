@@ -58,7 +58,7 @@ The web side of lead mode ([tasks.md](tasks.md)). The server reads the task stor
 - `busy` shows typing dots with the typing name. While `asks` holds, the name is in the accent ("Asks you" for a screen reader).
 - Tray icons are the composer's pills without the button (`trays.js`, `TrayIcons`): *For you*, *Tasks*, *Routines*, from `counts` and `routines`, with the words in the `aria-label`; a count of 0 shows nothing, Routines shows while the project has any routine. Only the main chat's row shows the routines tray.
 - Unread: `news` newer than what this device marked read gives an accent mark before the name and the message's first line in bold. A chat never opened on the device has nothing new; the chat the device shows counts as read at once.
-- Order: chats with needs first, by the `rank` of the first need then its age, chats with only a count after those; then unread, newest first; then the rest by newest message.
+- Order: newest first, by the newest of the chat's `last_unix_ms` and its unread message. A need does not move a row: the tray count shows it, and the For you row on top holds every need.
 - A chat that is not a project's first has three lines: its shown name (`shown`, `chats::shown_name`: the `title`, else the id), the projects it runs in (its own first), then its message alone; its `aria-label` is "Chat <shown name> of <projects>". A chat that runs in several projects is one row, under its own.
 - Home's top row has one *+* (with `task_act`), *New chat*. The Sessions tab beside Home opens `#/sessions`, which links to the Projects page ([web-client.md](web-client.md) "Screens", *Projects*).
 

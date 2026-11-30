@@ -12,11 +12,9 @@ import { slide } from "./swipe.js";
 import { AddProject } from "./projects.js";
 
 // The listed chats (`listed`: wsx-core `chats_home::listed`, the owner's Dismiss and a new
-// message decide it) with needs first, by their most urgent kind and then their oldest need of
-// that kind (a chat's `first` is its most urgent need, with its kind's `rank`; a chat with only a
-// count of needs, a question, comes after those); then those with a message this
-// device has not read, newest first; then the rest by their newest message (`last_unix_ms`).
-// `viewing` is the chat this device shows, `{project, room}`: read at once.
+// message decide it), newest first: by the newest of the chat's last message (`last_unix_ms`) and
+// its unread one. A need does not move a row: its tray count shows it, and the For you row on top
+// holds every need. `viewing` is the chat this device shows, `{project, room}`: read at once.
 function homeOrder(projects, tasks, viewing) {
   const rows = [];
   for (const project of projects) {
@@ -28,19 +26,11 @@ function homeOrder(projects, tasks, viewing) {
       const watched = viewing?.project === project.id && (viewing.room ?? overview.main_chat) === chat.name;
       // ^ One rule for every chat: its own row says what is new, what it needs and whether it works.
       const news = watched ? null : unreadNews(main ? `project-${project.id}` : `project-${project.id}-c-${chat.name}`, chat.news);
-      const first = chat.first ?? null;
-      const rank = first ? first.rank : chat.counts?.needs > 0 ? Infinity : null;
-      rows.push({ project, overview, chat, main, first, rank, news, last: chat.last_unix_ms || 0 });
+      const waits = chat.first != null || chat.counts?.needs > 0;
+      rows.push({ project, overview, chat, main, waits, news, last: Math.max(chat.last_unix_ms || 0, news?.unix_ms || 0) });
     }
   }
-  const apart = (left, right) => (left > right) - (left < right);
-  return rows.sort((left, right) => {
-    if ((left.rank === null) !== (right.rank === null)) return left.rank === null ? 1 : -1;
-    if (left.rank !== null) return apart(left.rank, right.rank) || (left.first?.unix_ms ?? 0) - (right.first?.unix_ms ?? 0) || right.last - left.last;
-    if ((left.news === null) !== (right.news === null)) return left.news === null ? 1 : -1;
-    if (left.news) return right.news.unix_ms - left.news.unix_ms;
-    return right.last - left.last;
-  });
+  return rows.sort((left, right) => right.last - left.last);
 }
 
 // Home's folders (`chat.folder`, wsx-core `chats_home::sections`, the owner's, set in the ⋯ menu): the
@@ -365,7 +355,7 @@ export function Home({ rail }) {
     const viewing = rail && open != null && document.visibilityState === "visible" ? { project: open, room: inChat } : null;
     const rows = homeOrder(store.projects, store.tasks, viewing);
     if (rows.length || forYou?.length) {
-      const waiting = (row) => row.news || row.rank !== null || row.chat.counts?.check > 0;
+      const waiting = (row) => row.news || row.waits || row.chat.counts?.check > 0;
       const chatRow = (row) => html`<${ChatRow} key=${`${row.project.id}/${row.chat.name}`} row=${row} now=${now} onDismiss=${dismiss} onFolder=${setMoving}
         current=${rail && open === row.project.id && (inChat ?? row.overview.main_chat) === row.chat.name} />`;
       const sections = folderSections(rows);
