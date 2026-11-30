@@ -641,7 +641,7 @@ Approvals are only for what goes public or is lost. `tasks.land.approve` and `ta
 - **Project add.** `wsx project add <path> [--clone <url>]`, or `wsx project add <url>` into `<root>/<repo>` (`ops::clone_place`: the folder holding the current project, else the one holding most projects, else `~/ws`). An agent's run is a request ("Approve project add <path>"). The host runs it outside the boundary and refuses a path outside the owner's home (or home itself, or `..`), an existing non-git folder, a missing folder without a clone URL, a URL that is not `ssh://`, `https://` or `user@host:path` (`file://` only with `WSX_TEST_ALLOW_FILE_CLONE`), and a registered path or name; these are checked before asking. Registration is `ops::register_project`. A new request for a path replaces the waiting one.
 - **One request per item.** A new request replaces each waiting one it covers: a push, deploy or release whose commit contains it (a `--force` push covers a plain one, not the reverse), a discard of the same task: `decision{approved: false, outcome: "dropped; replaced by a170"}`, and approving the old id refuses. A `land` is never replaced.
 - **Dropped.** A pending request whose task closed or moved past the requested revision is dropped with an event and a chat line ("Dropped discard #42: #42 is closed").
-- **One row for an ask.** A request shows once, as a tag under the first lead reply at or after it, until decided (the TUI: "Needs you: a3").
+- **One row for an ask.** A request shows once, as a tag under the first lead reply at or after it, until decided (the TUI: "Needs you: a3"), found in the whole log: a read of only the newest entries (the web's poll after an id) tags none of them unless that reply is among them, and a read that starts after the request tags none (`chat::page`).
 - **One item.** A turn that made a request with a card asks no question ("Questions"): the card is the item (`chat::open_asks` links them by the turn's span in the log). A request with `said` does not count.
 - **In the chat.** The web shows Deny and Approve inside that reply ([web-client-tasks.md](web-client-tasks.md)).
 
@@ -735,6 +735,7 @@ One rule, `wsx_core::stale`, decides what is stale for the repo service's sweep,
 | Close | idle sessions of worktrees other than the main checkout are closed |
 | Remove | a worktree idle for `tasks.prune.removeDays` (default 30, 0 off, at least `idleDays`) that is clean and merged into the default branch or on a remote is removed (`ops::delete_worktree`, no force) |
 | Flag | an idle worktree with uncommitted files or unpushed, unmerged commits stays; the chat names them once |
+| Scratch | an entry of the `.work` folder of the main checkout, a worktree or an open task's copy that nothing under it changed for `tasks.prune.scratchDays` (default 3, 0 off) and no process runs from is removed; a hidden entry stays (`stale::sweep_scratch`) |
 | Leaked processes | the owner's processes whose executable lies in a closed or landed task's copy, or a vanished open task's, are stopped ("Close"), also when pruning is off |
 
 The sweep runs at the service's start and hourly (`WSX_TEST_PRUNE_SWEEP_SECS`) and posts `pruned: ...` event lines that start no turn.
@@ -830,7 +831,7 @@ tasks:
   release: { command: "sh release.sh", approve: true }
   chats: { adapter: claude, model: opus, effort: high, eventModel: off, recapMinutes: 0, standIns: [] }   # every chat's agent
   lead: { name: Atlas, model: sonnet, rotateTokens: 120000 }        # the main chat with no goal; model: same takes tasks.chats.model
-  prune: { idleDays: 14, removeDays: 30 }                        # see Stale worktrees; 0 is off
+  prune: { idleDays: 14, removeDays: 30, scratchDays: 3 }        # see Stale worktrees; 0 is off
 memory:
   areas: { "web/**": "docs/web-brief.md" }                       # the brief joins the first prompt of a task whose --files meet the glob (memory.md "Start set")
 ```

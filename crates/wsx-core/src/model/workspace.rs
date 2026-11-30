@@ -184,6 +184,9 @@ pub struct TaskConfig {
     /// `tasks.prune.removeDays` in seconds: an idle, clean, merged or pushed worktree is
     /// removed; 0 is off.
     pub prune_remove_secs: u64,
+    /// `tasks.prune.scratchDays` in seconds: an entry of a checkout's `.work` that nothing
+    /// changed this long is removed; 0 is off.
+    pub prune_scratch_secs: u64,
 }
 
 /// `tasks.workflow`: the project's own words for each fixed stage; wsx's defaults name no
@@ -322,6 +325,7 @@ impl Default for TaskConfig {
             chats_recap_secs: 0,
             prune_idle_secs: 14 * 24 * 60 * 60,
             prune_remove_secs: 30 * 24 * 60 * 60,
+            prune_scratch_secs: 3 * 24 * 60 * 60,
         }
     }
 }

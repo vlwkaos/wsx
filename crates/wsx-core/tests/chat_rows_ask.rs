@@ -1,10 +1,12 @@
 //! An approval the lead asked shows once in a chat: as the tag of the lead's reply
 //! (`chat_rows`), never as a second row. A log from a host that also posted "Asked you: ..." after
-//! the turn shows no extra row either. ref: docs/tasks.md "Approvals"
+//! the turn shows no extra row either. A read of the entries after an id (the open page's
+//! poll) hangs it on no later reply. ref: docs/tasks.md "Approvals"
 
 use serde_json::json;
-use wsx_core::task::chat::{chat_rows, Names};
+use wsx_core::task::chat::{chat_rows, page, Names, RowKind, Window};
 use wsx_core::task::chat_host::{ApprovalLine, ChatEntry};
+use wsx_core::task::store::ChatDir;
 
 fn entries(lines: &[serde_json::Value]) -> Vec<ChatEntry> {
     lines
@@ -50,4 +52,59 @@ fn an_asked_approval_is_one_row_with_one_tag() {
             "{what}: {rows:?}"
         );
     }
+}
+
+#[test]
+fn a_read_after_an_id_hangs_no_approval_on_a_later_quiet_reply() {
+    let path = std::env::temp_dir().join(format!("wsx-chat-after-{}", std::process::id()));
+    std::fs::create_dir_all(&path).unwrap();
+    // ^ The owner asks, the turn asks a3 and replies; then an events turn answers quietly.
+    let log = [
+        json!({ "unix_ms": 100, "kind": "message", "id": 1, "from": "owner", "text": "land it" }),
+        json!({ "unix_ms": 300, "kind": "reply", "id": 2, "to": [1], "text": "Asked: land #3." }),
+        json!({ "unix_ms": 400, "kind": "message", "id": 3, "from": "events", "text": "#7 landed r1" }),
+        json!({ "unix_ms": 500, "kind": "reply", "id": 4, "to": [3], "quiet": true, "text": "noted events" }),
+    ];
+    let lines: String = log.iter().map(|line| format!("{line}\n")).collect();
+    std::fs::write(path.join("log.jsonl"), lines).unwrap();
+    let dir = ChatDir {
+        project_id: "p".into(),
+        path: path.clone(),
+        chat: "manager".into(),
+    };
+    let request: ApprovalLine = serde_json::from_value(
+        json!({ "kind": "request", "id": "a3", "action": "land", "task": 3, "unix_ms": 250 }),
+    )
+    .unwrap();
+    let names = Names {
+        own: "manager",
+        manager: "manager",
+    };
+    let read = |window: &Window| {
+        page(&dir, window, &names, &[&request], 600, |_| {})
+            .unwrap()
+            .rows
+            .into_iter()
+            .map(|row| (row.key, row.kind, row.approvals))
+            .collect::<Vec<_>>()
+    };
+    let quiet = ("reply-4".to_string(), RowKind::Quiet, Vec::<String>::new());
+    // ^ The whole chat: the asking reply carries a3, the reply to events is a muted line.
+    let tail = read(&Window::Tail);
+    assert_eq!(tail.last(), Some(&quiet), "{tail:?}");
+    assert!(
+        tail.iter().any(|row| row.0 == "reply-2" && row.2 == ["a3"]),
+        "{tail:?}"
+    );
+    // ^ The page's poll after the events message: the same muted line, no tag.
+    assert_eq!(read(&Window::After(3)), [quiet]);
+    // ^ A poll that holds the asking reply still tags it.
+    let after_owner = read(&Window::After(1));
+    assert!(
+        after_owner
+            .iter()
+            .any(|row| row.0 == "reply-2" && row.2 == ["a3"]),
+        "{after_owner:?}"
+    );
+    std::fs::remove_dir_all(&path).unwrap();
 }

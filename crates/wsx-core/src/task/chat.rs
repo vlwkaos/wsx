@@ -738,11 +738,29 @@ pub fn page(
     let log = read_chat(dir, window)?;
     let asks = asking(dir, now)?;
     let (entries, skipped) = chat_window(&log, window, names);
+    // ^ An approval shows on a row of the window only when its carrier (`carrier`) is in it: a
+    // read after an id (`Window::After`) would else hang it on the window's first reply. A log
+    // read that starts after the request cannot name the carrier, so none carries it; Needs you
+    // still shows the approval.
+    let shown: HashSet<u64> = entries.iter().filter_map(|entry| entry.id()).collect();
+    let approvals: Vec<&ApprovalLine> = approvals
+        .iter()
+        .copied()
+        .filter(|line| match line {
+            ApprovalLine::Request { unix_ms: at, .. } => {
+                log.first().is_some_and(|first| first.unix_ms <= *at)
+                    && carrier(&log, *at)
+                        .and_then(|index| log[index].id())
+                        .is_none_or(|id| shown.contains(&id))
+            }
+            _ => true,
+        })
+        .collect();
     let mut entries: Vec<ChatEntry> = entries.into_iter().cloned().collect();
     entries.iter_mut().for_each(&mut edit);
     let rows = chat_rows(
         &entries.iter().collect::<Vec<_>>(),
-        approvals,
+        &approvals,
         &asks,
         &waiting_ids(&log),
         names,
@@ -796,6 +814,15 @@ pub fn waiting_ids(log: &[ChatEntry]) -> Vec<u64> {
         .collect()
 }
 
+/// The index in `entries` of the reply that carries an approval requested at `at`: the first
+/// agent reply at or after it. A post (`wsx task post`, the digest, the session news) is wsx's
+/// own line, written with no turn, and asks for nothing.
+fn carrier<'a>(entries: impl IntoIterator<Item = &'a ChatEntry>, at: u64) -> Option<usize> {
+    entries.into_iter().position(|entry| {
+        matches!(entry.event, ChatEvent::Reply { post: false, .. }) && entry.unix_ms >= at
+    })
+}
+
 /// The chat window's entries (`chat_window`) as rows. `approvals`: the pending approvals
 /// (`pending_approvals`); a quiet reply that carries one is a message. `asks`: the open
 /// questions (`open_asks`), whose rows ask. `waiting`: the owner messages not taken into a
@@ -847,12 +874,7 @@ pub fn chat_rows(
         else {
             continue;
         };
-        // ^ An agent's reply carries it; a post (`wsx task post`, the digest, the session news) is
-        // wsx's own line, written with no turn, and asks for nothing.
-        let reply = entries.iter().position(|entry| {
-            matches!(entry.event, ChatEvent::Reply { post: false, .. }) && entry.unix_ms >= *at
-        });
-        if let Some(index) = reply {
+        if let Some(index) = carrier(entries.iter().copied(), *at) {
             carried[index].push(id.to_string());
         }
     }

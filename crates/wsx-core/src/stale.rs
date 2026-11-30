@@ -436,6 +436,103 @@ pub fn sweep(client: &Client, main: &Path, copies: &[PathBuf], rules: &Rules) ->
     Ok(notes)
 }
 
+/// The scratch folder of a checkout (the owner's convention for temp and generated files).
+const SCRATCH_DIR: &str = ".work";
+
+/// Remove each entry of the `.work` folder of the main checkout, its worktrees and the open
+/// task copies `copies` that nothing changed for `keep_ms` (its newest file, folder or link)
+/// and under which no process runs. A hidden entry stays. 0 is off. One note per entry.
+/// ref: docs/tasks.md "Stale worktrees"
+pub fn sweep_scratch(main: &Path, copies: &[PathBuf], keep_ms: u64) -> Vec<Note> {
+    if keep_ms == 0 {
+        return Vec::new();
+    }
+    let mut checkouts = vec![main.to_path_buf()];
+    let worktrees = crate::git::worktree::list_worktrees(main).unwrap_or_default();
+    for path in worktrees
+        .into_iter()
+        .map(|entry| entry.path)
+        .chain(copies.iter().cloned())
+    {
+        if !checkouts.iter().any(|known| same_folder(known, &path)) {
+            checkouts.push(path);
+        }
+    }
+    let now = now_unix_ms();
+    let mut notes = Vec::new();
+    for checkout in checkouts {
+        // ^ A linked `.work` is not the checkout's own: its target is left alone.
+        let scratch = checkout.join(SCRATCH_DIR);
+        if !std::fs::symlink_metadata(&scratch).is_ok_and(|meta| meta.is_dir()) {
+            continue;
+        }
+        let Ok(read) = std::fs::read_dir(&scratch) else {
+            continue;
+        };
+        for entry in read.flatten() {
+            let path = entry.path();
+            let name = entry.file_name().to_string_lossy().into_owned();
+            if name.starts_with('.') {
+                continue;
+            }
+            let Some((newest, bytes)) = walk(&path, now.saturating_sub(keep_ms)) else {
+                continue;
+            };
+            if !crate::process::under(std::slice::from_ref(&path)).is_empty() {
+                continue;
+            }
+            let removed = match entry.file_type() {
+                Ok(kind) if kind.is_dir() => std::fs::remove_dir_all(&path),
+                _ => std::fs::remove_file(&path),
+            };
+            let shown = format!("{SCRATCH_DIR}/{name} in {}", checkout.display());
+            notes.push(match removed {
+                Ok(()) => Note {
+                    text: format!(
+                        "removed {shown} (unchanged {} days, {} MB)",
+                        now.saturating_sub(newest) / DAY_MS,
+                        bytes.div_ceil(1 << 20)
+                    ),
+                    path,
+                    flag: false,
+                },
+                Err(error) => Note {
+                    text: format!("could not remove {shown}: {error}"),
+                    path,
+                    flag: true,
+                },
+            });
+        }
+    }
+    notes
+}
+
+/// The newest change under `path` (its own, a file's, a folder's or a link's, unix ms) and the
+/// bytes of its files, or none as soon as something changed at or after `since`: that entry
+/// stays, and the walk stops there. Links are not followed; an entry that cannot be read counts
+/// as changed.
+fn walk(path: &Path, since: u64) -> Option<(u64, u64)> {
+    let meta = std::fs::symlink_metadata(path).ok()?;
+    let at = meta
+        .modified()
+        .ok()?
+        .duration_since(UNIX_EPOCH)
+        .ok()?
+        .as_millis() as u64;
+    if at >= since {
+        return None;
+    }
+    if !meta.is_dir() {
+        return Some((at, meta.len()));
+    }
+    let mut found = (at, 0);
+    for entry in std::fs::read_dir(path).ok()? {
+        let (newest, bytes) = walk(&entry.ok()?.path(), since)?;
+        found = (found.0.max(newest), found.1 + bytes);
+    }
+    Some(found)
+}
+
 /// `Rules` from the project's task settings.
 pub fn rules(settings: &crate::model::workspace::TaskConfig) -> Rules {
     Rules {
