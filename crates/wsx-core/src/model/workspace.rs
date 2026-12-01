@@ -173,7 +173,7 @@ pub struct TaskConfig {
     /// `tasks.lead.model`: the lead's model (the main chat with no goal), `same` for
     /// `chats_model`; `None` takes `lead_model`'s default. ref: docs/tasks.md "Lead"
     pub lead_model: Option<String>,
-    /// `tasks.lead.rotateTokens`; `None` takes `lead_rotate_limit`'s default.
+    /// `tasks.lead.rotateTokens`; `None` takes `chats_rotate_limit`'s default.
     pub lead_rotate_tokens: Option<u64>,
     /// Quiet seconds after which the lead writes the owner a recap; 0 is off. The config
     /// says minutes (`recapMinutes`, a fraction allowed). ref: docs/tasks.md "Recap"
@@ -241,22 +241,13 @@ pub fn chats_rotate_limit(explicit: Option<u64>, adapter: &str) -> u64 {
     })
 }
 
-/// The lead's context limit: it answers and follows its tasks, so what it carries is the ledger,
-/// the notes and the handover, not a task's work. Unset: 120000, or the adapter's lead limit when
-/// that is lower. ref: docs/tasks.md "Lead"
-pub fn lead_rotate_limit(explicit: Option<u64>, adapter: &str) -> u64 {
-    explicit.unwrap_or_else(|| chats_rotate_limit(None, adapter).min(120_000))
-}
-
 impl TaskConfig {
-    /// The lead's model: `leadModel` (`same`: the lead's); unset, `sonnet` on Claude and the
-    /// lead's on any other adapter. ref: docs/tasks.md "Lead"
+    /// The lead's model: `leadModel`; unset or `same`, `tasks.chats.model`, as every chat's.
+    /// ref: docs/tasks.md "Lead"
     pub fn lead_model(&self) -> &str {
         match self.lead_model.as_deref() {
-            Some("same") => &self.chats_model,
+            Some("same") | None => &self.chats_model,
             Some(model) => model,
-            None if self.chats_adapter == "claude" => "sonnet",
-            None => &self.chats_model,
         }
     }
 

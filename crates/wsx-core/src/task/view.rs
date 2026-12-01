@@ -684,6 +684,12 @@ pub fn overlaps(record: &TaskRecord, others: &[&TaskRecord], with_paths: bool) -
     json!(rows)
 }
 
+/// The globs of `files`, a task not made yet, that meet `other`'s files or changed paths, by
+/// the rule of `overlaps`. ref: docs/tasks.md "Lead"
+pub fn meetings<'a>(files: &'a [String], other: &TaskRecord) -> Vec<&'a str> {
+    declared_meetings(files, &[], other)
+}
+
 /// The globs `files` and paths `paths` of a task that meet one of `other`'s through a
 /// declared glob.
 fn declared_meetings<'a>(
@@ -710,7 +716,7 @@ fn declared_meetings<'a>(
 /// Whether two path globs can name a common path. A literal also covers what is under it
 /// (`docs` meets `docs/tasks.md`); two wildcard globs meet when their literal heads and
 /// tails agree, which can report a meeting that no real path makes.
-pub(crate) fn meet(a: &str, b: &str) -> bool {
+pub fn meet(a: &str, b: &str) -> bool {
     const WILD: [char; 3] = ['*', '?', '['];
     let under = |path: &str, dir: &str| {
         path == dir

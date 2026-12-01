@@ -2,8 +2,9 @@
 //! chat host to the whole agent process tree (Bash, file tools, MCP servers, hooks), so any
 //! adapter runs in its own no-prompt mode inside it. A deny-list: reads and writes are open
 //! except what other tasks, wsx and the owner's secrets own; network, loopback and PTYs stay
-//! open. A signal reaches only a process of the same sandbox, so one agent's `pkill` cannot
-//! end another agent, the lead, wsxd or the owner's processes. An untrusted agent (Pi with
+//! open. A signal reaches only a process of the same sandbox, so one worker's `pkill` cannot
+//! end another agent, the lead, wsxd or the owner's processes; the trusted lead works as a
+//! plain session does (main checkout, any signal). An untrusted agent (Pi with
 //! any model, Claude on another endpoint) gets the strict profile of `wsx_core::task::policy`
 //! instead: the same denials plus writes only in its own folders, the network only to the
 //! loopback (its provider through the egress proxy of `egress.rs`) and no privilege tools.
@@ -80,6 +81,9 @@ pub struct Boundary {
     provider_key: Option<&'static str>,
     /// A built-in Pi provider signs in with the adapter's credential file: it stays readable.
     credential_open: bool,
+    /// The project's trusted lead: it works in the main checkout as a plain session does,
+    /// and its signals reach any process. ref: docs/tasks.md "Permissions"
+    lead: bool,
 }
 
 /// Where macOS mounts other volumes.
@@ -130,16 +134,31 @@ impl Boundary {
         Ok(boundary)
     }
 
-    /// The lead: its folder and the project overview; never the main checkout or its git
-    /// folder. Its `wsx task` commands run in its host through the broker, outside this
-    /// boundary: `land` and `wsx project commit` write main, `wsx project push` the remote.
+    /// A chat: its folder and the project overview. The trusted `lead` also works in the main
+    /// checkout and its git folder and signals any process, as a plain session does; any other
+    /// chat never writes them, and its `wsx task` commands run in its host through the broker:
+    /// `land` and `wsx project commit` write main. No chat pushes: `wsx project push` does.
     /// ref: docs/tasks.md "Permissions"
-    pub fn manager(main: &Path, own: &Path, overview: &Path, policy: Policy) -> Result<Self> {
+    pub fn manager(
+        main: &Path,
+        own: &Path,
+        overview: &Path,
+        policy: Policy,
+        lead: bool,
+    ) -> Result<Self> {
         let mut boundary = Self::new(main, own, policy)?;
-        let common = boundary.common.clone();
-        boundary.deny_write.extend([real(main), common]);
+        boundary.lead = lead && !policy.strict();
+        if !boundary.lead {
+            let common = boundary.common.clone();
+            boundary.deny_write.extend([real(main), common]);
+        }
         boundary.own_prefix.push(real(overview));
         Ok(boundary)
+    }
+
+    /// Whether this is the trusted lead's boundary (`manager`).
+    pub fn lead(&self) -> bool {
+        self.lead
     }
 
     fn new(main: &Path, own: &Path, policy: Policy) -> Result<Self> {
@@ -197,6 +216,7 @@ impl Boundary {
             remote: Vec::new(),
             provider_key: None,
             credential_open: false,
+            lead: false,
         })
     }
 
@@ -349,9 +369,10 @@ impl Boundary {
     // its own tree (daemonised children included) though every worker shares this text.
     // Incident 2026-11-05: one worker's `pkill -f` ended three other workers.
     pub(super) fn profile(&self) -> String {
-        let mut profile = String::from(
-            "(version 1)\n(allow default)\n(deny signal)\n(allow signal (target same-sandbox))\n",
-        );
+        let mut profile = String::from("(version 1)\n(allow default)\n");
+        if !self.lead {
+            profile += "(deny signal)\n(allow signal (target same-sandbox))\n";
+        }
         let strict = self.policy.strict();
         let mut rule = |verb: &str, filter: String| profile += &format!("({verb} {filter})\n");
         if strict {

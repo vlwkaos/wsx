@@ -539,6 +539,21 @@ fn checkout_of(main: &Path, branch: &str) -> Result<Option<PathBuf>> {
         .map(|worktree| worktree.path))
 }
 
+/// The files `checkout` has changed: tracked ones that differ from its HEAD, then new ones
+/// git does not ignore, as paths from its top. ref: docs/tasks.md "Landing", "Lead"
+pub fn uncommitted(checkout: &Path) -> Result<Vec<String>> {
+    let tracked = read(checkout, &["diff", "--name-only", "--no-renames", "HEAD"])?;
+    let new = read(
+        checkout,
+        &["ls-files", "--others", "--exclude-standard", "--full-name"],
+    )?;
+    Ok(tracked
+        .lines()
+        .chain(new.lines())
+        .map(str::to_string)
+        .collect())
+}
+
 /// Files `checkout` has changed (tracked or new) that `landing` (a `git diff` range from its
 /// HEAD) changes too, as (those the move would overwrite, those that already have `commit`'s
 /// content). Other changes stay as they are. ref: docs/tasks.md "Landing"
@@ -549,13 +564,10 @@ fn overlapping_changes(
 ) -> Result<(Vec<String>, Vec<String>)> {
     let landing = read(checkout, &["diff", "--name-only", "--no-renames", landing])?;
     let landing: std::collections::HashSet<&str> = landing.lines().collect();
-    let tracked = read(checkout, &["diff", "--name-only", "--no-renames", "HEAD"])?;
-    let new = read(checkout, &["ls-files", "--others", "--exclude-standard"])?;
     let (mut blocked, mut same) = (Vec::new(), Vec::new());
-    for path in tracked
-        .lines()
-        .chain(new.lines())
-        .filter(|p| landing.contains(p))
+    for path in uncommitted(checkout)?
+        .iter()
+        .filter(|p| landing.contains(p.as_str()))
     {
         let list = if same_as_commit(checkout, commit, path)? {
             &mut same

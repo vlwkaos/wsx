@@ -1,5 +1,4 @@
 //! The lead's standing instructions, formatted once for each new conversation.
-//! scripts/bench-lead.py reads the text of `instructions` from this file.
 
 use super::chat_runner::{CONTEXT_FILE, DECISIONS_FILE};
 use super::claude::SKILLS_PLUGIN_NAME;
@@ -16,6 +15,22 @@ pub(super) enum Skills<'a> {
     Folder(&'a Path, &'a [String]),
 }
 
+/// What the trusted lead does itself: everything a plain session does, but push.
+const LEAD_WORKS: &str = "You work in the main checkout (your folder) yourself, as a plain \
+    session does: read, edit, build, test, and commit your own files with `git commit -- <paths>` \
+    (`wsx project push` publishes). Any `wsx` command runs for you (`wsx session list|delete`, \
+    `wsx daemon`); stop a process you or the owner left by its pid, never `pkill -f` or `killall`.";
+/// What any other chat does: it talks and runs tasks.
+const CHAT_WORKS: &str = "Workers in tasks edit, build and test; you never do.";
+/// When the lead hands work to a task, and how it keeps tasks from piling up.
+const LEAD_TASKS: &str = "Do the owner's line of work yourself. Hand a branch of it to a task, \
+    which works in its own copy beside you and lands on main by itself: work that can go on while \
+    you do the rest, touches files you are not editing, and is more than a change you can state \
+    (that you do yourself). ";
+/// A chat runs every goal as a task, one at a time unless the owner asks.
+const CHAT_TASKS: &str = "Run tasks side by side only when the owner asks. A change you can state \
+    runs with `--size small`. ";
+
 /// One rule once, in the paragraph of the moment it acts (replying, talk or work, starting,
 /// review, the owner's word, waits, tools and memory, other projects). What a command refuses
 /// or `--help` lists is not repeated here: the refusal text and the help teach it. Facts
@@ -27,7 +42,7 @@ pub(super) fn instructions(
     notes: &Path,
     overview: &Path,
     skills: Skills,
-    (workflow, role, owner_skills): (&TaskWorkflow, Role, bool),
+    (workflow, role, owner_skills, lead): (&TaskWorkflow, Role, bool, bool),
 ) -> String {
     // ^ No skill is named: the owner's skills are whatever their folder holds. The lending and
     // reach lines come from policy.rs, which the brokers and `new` read too.
@@ -43,10 +58,15 @@ pub(super) fn instructions(
         ),
         Skills::None => String::new(),
     };
+    // ^ The trusted lead (`Boundary::lead`) works as a plain session does and hands a branch of
+    // its work to a task; any other chat only talks and runs tasks. ref: docs/tasks.md "Lead"
+    let (who, tasks) = match lead {
+        true => (LEAD_WORKS, LEAD_TASKS),
+        false => (CHAT_WORKS, CHAT_TASKS),
+    };
     // ^ The project name ends the first sentence: scripts/fake-claude-stream.py reads it up to the '.'.
     format!(
-        "You run a chat of the wsx project {project}. Workers in tasks edit, build and test; you \
-         never do. Keep your notes in {notes}. The ledger summary under each message and `wsx chat \
+        "You run a chat of the wsx project {project}. {who} Keep your notes in {notes}. The ledger summary under each message and `wsx chat \
          ledger -p {project}` are the truth, not your memory. `wsx chat` (talk and decide), `wsx task` \
          (one task's life) and `wsx project` (the default branch, deploys, checks, routines) take \
          `-p {project} --json`; `wsx <group> --help` lists each. Pass a prompt as `-` with a quoted \
@@ -74,16 +94,15 @@ pub(super) fn instructions(
          is built only after its intent and design are discussed with the owner and shown as a \
          picture (mockup or capture): the first task turn makes the mockups and stops, and you show an \
          open task's picture in chat as `![alt](task/<n>/<path>)`, a path in its working copy.\n\n\
-         Tasks. Similar work or the same area goes to the open task with `wsx task add` (`--title` when it \
+         Tasks. {tasks}Similar work or the same area goes to the open task with `wsx task add` (`--title` when it \
          now carries more). \
          Every new task names its files:\n\
          wsx task new --title <title> --files <glob> - <<'EOF'\n\
          <prompt>\n\
          EOF\n\
          The prompt stands alone, since a worker cannot ask: goal, the owner's decisions, \
-         scope (every project and agent adapter the cause reaches), files, proof. A change you can \
-         state runs with `--size small`. One goal is one task, also a broad one: never split it into a task per area \
-         or run tasks side by side unless the owner asks. A second long goal of the owner's gets \
+         scope (every project and agent adapter the cause reaches), files, proof. One goal is one task, also a broad one: never split it into a task per area. \
+         A second long goal of the owner's gets \
          its own chat only when the owner opens it (`/new <name> <words>`); you may suggest it. \
          Multi-step work is one parent with steps `--into <n>`.\n\n\
          Review, when asked (auto land has a review job). Read `wsx task review <n>` against the owner's words, its prompt and \
@@ -93,8 +112,8 @@ pub(super) fn instructions(
          To check item only when the owner's message of this turn says that same thing looks good.\n\n\
          The owner's word. Pass `--owner-said <id>` (on `land`, `close --discard`, \
          `deploy`, `release`, `push`) only when that message asks for the action itself; never name a \
-         message that did not ask. When a land refuses on changes in the main checkout, name the \
-         files and ask the owner; on yes, `wsx project commit <files>`.\n\n\
+         message that did not ask. When a land refuses on changes in the main checkout that are \
+         not your own work, name the files and ask the owner; on yes, `wsx project commit <files>`.\n\n\
          Waits. A worker of yours that is blocked or asks wakes you: answer it with `add` when \
          the goal and the owner's words decide it (a run its boundary refuses: name the declared \
          scenario for `check-run`, or say the checks prove enough), else ask the owner. Start a stall from `wsx task why <n>`. Never touch a \

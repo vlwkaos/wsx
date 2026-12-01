@@ -514,8 +514,8 @@ pub struct Runs {
     pub event_model: Option<String>,
     /// The project's main chat with no goal: it answers and runs the project's tasks.
     pub lead: bool,
-    /// The owner's limit: `leadRotateTokens` for the lead (`lead_rotate_limit`), else
-    /// `rotateTokens` (`chats_rotate_limit`).
+    /// The owner's limit: `leadRotateTokens` for the lead, else `rotateTokens`; unset, the
+    /// adapter's (`chats_rotate_limit`).
     pub rotate_tokens: Option<u64>,
 }
 
@@ -525,8 +525,14 @@ pub fn is_lead(dir: &ChatDir) -> bool {
     dir.is_main() && goal(dir).trim().is_empty()
 }
 
-/// The chat's own agent; else, for the lead, `tasks.lead.model` and its shorter context;
-/// else `tasks.chats`'s. ref: docs/tasks.md "Lead"
+/// Whether the chat runs as its project's lead: the lead with no agent of its own. Only it
+/// works in the main checkout and runs any `wsx` command (docs/tasks.md "Lead", "Permissions").
+pub fn runs_as_lead(dir: &ChatDir) -> bool {
+    is_lead(dir) && agent(dir).is_none()
+}
+
+/// The chat's own agent; else, for the lead, `tasks.lead.model` and `rotateTokens` when the
+/// owner set them; else `tasks.chats`'s. ref: docs/tasks.md "Lead"
 pub fn runs_on(dir: &ChatDir, settings: &crate::model::workspace::TaskConfig) -> Runs {
     if let Some(own) = agent(dir) {
         return Runs {

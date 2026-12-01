@@ -210,7 +210,7 @@ pub enum TaskCmd {
     /// "Scenarios").
     #[command(hide = true)]
     Reap { folder: PathBuf },
-    /// Prints the lead's Seatbelt profile; scripts/test-lead-boundary.py starts a second
+    /// Prints the lead's Seatbelt profile; scripts/test-manager-boundary.py starts a second
     /// sandbox with it.
     #[command(hide = true)]
     BoundaryProfile {
