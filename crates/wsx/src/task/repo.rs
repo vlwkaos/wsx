@@ -347,7 +347,7 @@ impl Repo {
 
     /// Send the queued lines once they have been quiet for a while, one message per chat. A
     /// chat that is not open, or the empty name, is the main chat; with none the lines are dropped
-    /// (they stay in the ledger). `owner::say` starts a host that is not running; the lines count as taken only
+    /// and the service's screen names them. `owner::say` starts a host that is not running; the lines count as taken only
     /// when it answers `ok` (`delivered`).
     fn flush_events(&mut self) {
         let quiet = self
@@ -367,6 +367,9 @@ impl Repo {
                 .filter(|to| open.contains(to))
                 .or_else(|| main.clone())
             else {
+                for (line, _) in &lines {
+                    self.say(&format!("no chat to tell, dropped: {line}"));
+                }
                 continue;
             };
             target.entry(to).or_default().extend(lines);
