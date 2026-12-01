@@ -53,12 +53,35 @@ pub fn classify(title: &str, text: &str) -> Option<TerminalEvidence> {
         return Some(TerminalEvidence::Idle);
     }
 
-    recent
-        .iter()
-        .rev()
-        .take(3)
-        .any(|line| line.trim_start().starts_with('❯'))
-        .then_some(TerminalEvidence::Idle)
+    // ^ No title (a live handoff before it kept one, or none set yet): the editor's prompt. Claude
+    // 2.1.3xx draws it between two borders with up to seven footer rows below, so the prompt is
+    // either among the last three rows or right under a border with another border below it; an
+    // old prompt in the scrollback has neither.
+    let border = |line: &&str| {
+        let line = line.trim();
+        !line.is_empty() && line.chars().all(|c| matches!(c, '─' | '━'))
+    };
+    // ^ A menu's choice (`❯ 1. Default` in /model) is no editor.
+    let choice = |rest: &str| {
+        let rest = rest.trim_start();
+        let digits = rest.trim_start_matches(|c: char| c.is_ascii_digit());
+        digits.len() < rest.len() && digits.starts_with('.')
+    };
+    let editor = recent.iter().enumerate().rev().any(|(at, line)| {
+        line.trim_start()
+            .strip_prefix('❯')
+            .is_some_and(|rest| !choice(rest))
+            && at > 0
+            && border(&recent[at - 1])
+            && recent[at + 1..].iter().any(border)
+    });
+    (editor
+        || recent
+            .iter()
+            .rev()
+            .take(3)
+            .any(|line| line.trim_start().starts_with('❯')))
+    .then_some(TerminalEvidence::Idle)
 }
 
 pub fn reconcile(
@@ -135,6 +158,24 @@ mod tests {
         );
         assert_eq!(
             classify("project", "previous output said esc to cancel yesterday"),
+            None
+        );
+        // ^ Claude 2.1.3xx after a live handoff that lost its title: a draft in the editor,
+        // three footer rows below it.
+        let footer = "✻ Worked for 14m 33s · done 7:55 AM\n──────\n❯ build both\n──────\n  [S] pyt>main\n  Opus 5.5 high\n  ⏵⏵ auto mode on";
+        assert_eq!(classify("", footer), Some(TerminalEvidence::Idle));
+        assert_eq!(
+            classify(
+                "",
+                "❯ old prompt\nassistant output\n──────\nrunning tool\nstatus\nmore"
+            ),
+            None
+        );
+        assert_eq!(
+            classify(
+                "",
+                "Select model\n──────\n❯ 1. Default\n  2. Opus\n──────\nEsc to exit\nfooter"
+            ),
             None
         );
     }

@@ -294,13 +294,13 @@ function Steps({ items, live }) {
 }
 
 // A compaction summary, where the conversation was compacted, so a session continued after
-// a compaction still says what it is about.
+// a compaction still says what it is about. Closed: it is long, and the messages after it matter.
 function Summary({ id, text }) {
   return html`
-    <section class="summary" aria-labelledby=${`${id}-label`}>
-      <p class="summary-label" id=${`${id}-label`}>Summary of the earlier conversation</p>
+    <details class="summary">
+      <summary class="summary-label" id=${`${id}-label`}><${Icon} name="chevron" />Summary of the earlier conversation</summary>
       <div class="summary-body" id=${`${id}-body`}><${Markdown} text=${text} /></div>
-    </section>`;
+    </details>`;
 }
 
 const said = (block) => block.kind === "user" || block.kind === "assistant";

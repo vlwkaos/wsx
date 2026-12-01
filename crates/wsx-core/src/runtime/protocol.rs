@@ -95,7 +95,10 @@ pub const WSX_VERSION: &str = env!("CARGO_PKG_VERSION");
 // cannot decode a document with one (docs/panels.md "Cards").
 // Revision 52 stores a routine's `to` chat; a daemon before it drops the field, so its runs go
 // to the project's main chat (docs/tasks.md "Routines").
-pub const DAEMON_REVISION: u32 = 52;
+// Revision 53 keeps a terminal's title through a live handoff and finds Claude's editor under its
+// footer rows when there is no title, so a chat message reaches an idle Claude after an update
+// (docs/daemon-live-upgrade.md "Restored screen").
+pub const DAEMON_REVISION: u32 = 53;
 
 /// Most live panes one live handoff carries (exited panes go as screens and do not count). More defer a handoff for good (`HandoffUnavailable`),
 /// so `wsx daemon restart` does not wait for it. ref: docs/daemon-live-upgrade.md "Restart and stop"

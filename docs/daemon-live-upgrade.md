@@ -132,6 +132,8 @@ A stream that ends without notice (`stream_disconnected`) reattaches the same wa
 
 The keyboard-state dump from libghostty also contains the visible screen. `TerminalRuntime::from_handoff_fd` applies it first, erases the text, and then writes the bounded history, so the screen is not doubled.
 
+The window title (OSC 2) goes with it and is set again after the history. An idle program does not set its title again, and Claude's idle `✳` is only there: without it, a chat message to an idle Claude was refused (`editor_unavailable`) until its next turn.
+
 ## Exited panes
 
 A pane whose program exited keeps its runtime: its last screen and its exit. It has no PTY reader and no process group. The source sends it (one that has exited, or that exits while the readers pause) in the manifest's `exited_panes`: its handoff state without a PTY descriptor. It takes no part in the pause, the ownership transfer or the rollback. The successor rebuilds it with `TerminalRuntime::exited_from_handoff`: the same screen and history, no process, still exited. A successor that does not know `exited_panes` ignores the field and keeps the pane's record, which already says it exited, without a screen.

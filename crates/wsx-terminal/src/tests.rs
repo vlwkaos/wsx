@@ -1370,7 +1370,7 @@ fn live_handoff_preserves_process_and_pty_io() {
     let command = vec![
         "/bin/sh".to_string(),
         "-c".to_string(),
-        "printf 'ready\\n'; while IFS= read -r line; do printf 'echo:%s\\n' \"$line\"; done"
+        "printf '\\033]2;✳ idle\\007ready\\n'; while IFS= read -r line; do printf 'echo:%s\\n' \"$line\"; done"
             .to_string(),
     ];
     let source = TerminalRuntime::spawn(
@@ -1392,6 +1392,8 @@ fn live_handoff_preserves_process_and_pty_io() {
     let state = source.handoff_state().unwrap();
     let fd = source.duplicate_handoff_fd().unwrap();
     let imported = unsafe { TerminalRuntime::from_handoff_fd(fd, state, Arc::new(|| {})).unwrap() };
+    // ^ An idle program sets its title once: the successor keeps it (Claude's idle `✳`).
+    assert_eq!(imported.agent_observation().unwrap().title, "✳ idle");
     let source_group = source.prepare_source_handoff().unwrap();
     assert_eq!(source.process_group_id(), None);
     source.rollback_source_handoff(source_group);
