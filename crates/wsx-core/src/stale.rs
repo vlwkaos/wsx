@@ -354,8 +354,8 @@ pub fn stop_leaked(project_id: &str, main: &Path, tell: &mut dyn FnMut(Note)) {
 }
 
 /// One line for the lead's chat and whether it needs the owner. The sweep's functions `tell`
-/// each one as soon as its action ends: a later step that stalls, or a host that ends, must not
-/// lose what was already done.
+/// each one as soon as its action ends: a later step that stalls must not hold back what was
+/// already done.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Note {
     pub path: PathBuf,
