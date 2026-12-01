@@ -5524,6 +5524,8 @@ merge_seconds = 3
         ok('projects: a project with an open task is removed with a 200 and leaves Home and the workspace event')
         success = not sections.failed
     finally:
+        if env is not None and not success:
+            wsxd_client.host_screens(env['WSX_SOCKET'])
         for process in reversed(STARTED):
             stop(process)
         if env is not None:
@@ -5532,6 +5534,7 @@ merge_seconds = 3
         if success:
             shutil.rmtree(work, ignore_errors=True)
         else:
+            sections.agent_crashes(work / 'fake-claude.trace')
             print('diagnostics retained at ' + str(work), file=sys.stderr)
     print(json.dumps({'result': 'FAIL' if sections.failed else 'PASS', 'part': 'tasks', 'seconds': round(time.monotonic() - started, 2),
                       'model_calls': 0, 'slowest': slowest(), 'checks': checks}, indent=1))

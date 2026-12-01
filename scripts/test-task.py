@@ -353,18 +353,26 @@ def main():
     owned = {}
     # ^ A failed section is reported and the part goes on with the next one (scripts/sections.py).
     sections.sectioned(globals(), __file__, ('part_core', 'part_worker', 'part_deploy', 'part_host', 'part_agents', 'part_chats'), start='mark')
+    passed = False
     try:
         run(wsx, wsxd, work, owned, args.part)
-        print(json.dumps({'ok': not sections.failed, 'seconds': round(time.monotonic() - started, 1), 'slowest': slowest(), 'part': args.part, 'parts': dict(spans())}))
+        passed = not sections.failed
+        print(json.dumps({'ok': passed, 'seconds': round(time.monotonic() - started, 1), 'slowest': slowest(), 'part': args.part, 'parts': dict(spans())}))
     finally:
         sections.report()
         # ^ Stop the isolated wsxd also after a failure: its hosts and fake agents end with it.
+        if 'env' in owned and not passed:
+            wsxd_client.host_screens(owned['env']['WSX_SOCKET'])
         if 'env' in owned:
             subprocess.run([str(wsx), 'daemon', 'stop', '--force'], env=owned['env'],
                            capture_output=True, timeout=20)
         wsxd_client.reap(work, wsx)
-        if not args.keep:
+        # ^ A failed run keeps its hosts' logs and the fake agents' trace, as test-web-client.py does.
+        if passed and not args.keep:
             shutil.rmtree(work, ignore_errors=True)
+        elif not passed:
+            sections.agent_crashes(work / 't' / 'fake-claude.trace')
+            print('diagnostics retained at ' + str(work), file=sys.stderr)
     if sections.failed:
         sys.exit(1)
 
@@ -1422,7 +1430,7 @@ def manager_up(created):
     git('worktree', 'prune')
     wait(lambda: gone(second['escape']), 'the sweep stopped the helper of the removed copy', 40)
     stopped = wait(lambda: [e for e in pruned_events() if 'task #%s' % orphan in e['text'] and re.search(r'stopped \d+ process(es)? that outlived', e['text'])],
-                   lambda: 'the stop is posted %r' % [e['text'][:160] for e in pruned_events()], 60)
+                   lambda: 'the stop is posted %r' % [line for e in pruned_events() for line in e['text'].split('\n') if line.startswith('pruned: ')], 60)
     # ^ The message may also carry the stop's own event lines, which wake: only the pruned line is quiet.
     quiet = [short for short in stopped[0]['short'] if short['text'].startswith('pruned: stopped')]
     assert len(stopped) == 1 and quiet and not any(short.get('wakes', True) for short in quiet), pruned_events()
