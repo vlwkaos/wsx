@@ -1436,6 +1436,8 @@ def manager_up(created):
     second = wait(lambda: escaped(seen), 't%s escaped' % orphan)[0]
     copy_b = Path(show(orphan)['record']['working_copy'])
     js('task', 'stop', orphan)
+    # ^ A helper that ended on its own leaves the sweep nothing to stop, and so no line to post.
+    assert not gone(second['escape']), 'the escaped helper ended before its copy was removed'
     shutil.rmtree(copy_b)
     git('worktree', 'prune')
     wait(lambda: gone(second['escape']), 'the sweep stopped the helper of the removed copy', 40)
