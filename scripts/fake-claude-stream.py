@@ -573,6 +573,8 @@ def main():
         return interactive(options)
     if 'Reply with the word ok.' in sys.argv[1:]:
         return limit_probe()
+    # ^ The host stops an agent with SIGTERM to its process group; set first, so an early stop is traced too.
+    signal.signal(signal.SIGTERM, lambda *_: (trace({'interrupted': True, 'pid': os.getpid()}), sys.exit(143)))
     instructions = options.get('--append-system-prompt', '')
     project = instructions.split('wsx project ')[1].split('.')[0] if 'You run a chat of the wsx project' in instructions else None
     session = options.get('--resume') or options.get('--session-id')
@@ -593,21 +595,22 @@ def main():
            'cwd': os.getcwd()})
     # ^ A review job's launch asks for a verdict (docs/tasks.md "Review").
     review_schema = 'verdict' in (json.loads(options['--json-schema']).get('required') or []) if '--json-schema' in options else False
-    # ^ The host stops an agent with SIGTERM to its process group.
-    signal.signal(signal.SIGTERM, lambda *_: (trace({'interrupted': True}), sys.exit(143)))
     SESSION, MODEL = session, options.get('--model')
     emit({'type': 'system', 'subtype': 'init', 'session_id': session})
     stdin = sys.stdin.buffer
-    # ^ A resumed session restores its earlier spend into total_cost_usd, as Claude Code does.
-    spent_file = TRACE + '.spent'
-    spending = lambda: json.load(open(spent_file)) if os.path.exists(spent_file) else {}
-    model, spent = options.get('--model'), spending().get(session, 0.0) if '--resume' in options else 0.0
+    # ^ A resumed session restores its earlier spend into total_cost_usd, as Claude Code does. One file per
+    # session, replaced whole: a file all agents shared, read while another agent rewrote it, ended the reader.
+    spent_file = '%s.spent.%s' % (TRACE, session)
+    model, spent = options.get('--model'), 0.0
+    if '--resume' in options and os.path.exists(spent_file):
+        spent = float(open(spent_file).read())
     SPENT = spent
     no_result = 0
     limited, limit_hit, event_limits = None, False, set()
     while True:
         line = stdin.readline()
         if not line:
+            trace({'agent_exit': 'stdin closed', 'pid': os.getpid(), 'session': session})
             return
         request = json.loads(line)
         if request.get('type') == 'control_request':
@@ -689,9 +692,9 @@ def main():
                       'usage': {'input_tokens': 0, 'output_tokens': 0}})
             spent += 0.001
             SPENT = spent
-            saved = spending() | {session: spent}
-            with open(spent_file, 'w') as out:
-                json.dump(saved, out)
+            with open('%s.%d' % (spent_file, os.getpid()), 'w') as out:
+                out.write(repr(spent))
+            os.replace('%s.%d' % (spent_file, os.getpid()), spent_file)
             emit({'type': 'result', 'subtype': 'success', 'is_error': False, 'result': answer,
                   'session_id': session, 'permission_denials': [],
                   'usage': {'input_tokens': 10 * len(calls), 'cache_read_input_tokens': sum(calls) - 10 * len(calls),
@@ -1045,4 +1048,10 @@ def end_without_result(session, left):
 
 
 if __name__ == '__main__':
-    main()
+    # ^ How a stream agent ended goes to the trace: the host only says it "ended during a turn".
+    try:
+        main()
+    except Exception:
+        import traceback
+        trace({'agent_crash': traceback.format_exc()[-1500:], 'pid': os.getpid(), 'session': SESSION})
+        raise

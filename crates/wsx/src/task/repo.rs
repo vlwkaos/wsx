@@ -1151,6 +1151,14 @@ impl Repo {
     /// What a sweep did goes to the chat as events that start no turn, listed with the next one.
     fn pruned_done(&mut self, notes: Vec<stale::Note>, error: Option<String>) {
         self.pruning = false;
+        // ^ Its notes go out only at its end: a slow sweep is why one comes late.
+        if let Some(took) = self
+            .pruned
+            .map(|began| began.elapsed())
+            .filter(|took| took.as_secs() >= 10)
+        {
+            self.say(&format!("the sweep took {} s", took.as_secs()));
+        }
         if let Some(error) = &error {
             self.say(&format!("cannot sweep stale worktrees: {error}"));
         }

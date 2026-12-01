@@ -126,9 +126,12 @@ function App() {
   const lastList = useRef("home");
   // ^ An old bookmark, #/p/<id>/c/<chat> or the project's #/p/<id>, is replaced by its chat's own route.
   useEffect(() => {
-    const tasks = route.screen === "project" && can("task_view") ? state.tasks[route.id] : null;
+    // ^ The hash now, not the one drawn: a Back between the render and this effect left that entry,
+    // and its replacement would put the deep link's sheet back over the chat beneath.
+    const now = parseRoute(location.hash);
+    const tasks = now.screen === "project" && can("task_view") ? state.tasks[now.id] : null;
     // ^ A project with no main chat (the owner set none) has no screen of its own: Home lists its chats.
-    const to = route.old ? chatHash(route.chat) : tasks ? (tasks.main_chat ? chatHash(tasks.main_chat) + sheetSuffix(route) : "#/") : null;
+    const to = now.old ? chatHash(now.chat) : tasks ? (tasks.main_chat ? chatHash(tasks.main_chat) + sheetSuffix(now) : "#/") : null;
     if (to) leaveFor(to);
   });
   // ^ A link to #/machine keeps the bar on a device without the tab (no right to read panels), so the way out stays.

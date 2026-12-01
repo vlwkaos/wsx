@@ -104,6 +104,7 @@ Releases before 0.43.0 are on [GitHub Releases](https://github.com/vlwkaos/wsx/r
 
 ### Fixed
 
+- Web: Back right after a task link (a notification) opened its sheet could put the sheet back over the chat; it now closes it.
 - Web: a new line in a chat's composer no longer moves the conversation. At the end of the chat with the keyboard up, the last message stays its normal gap above the composer.
 - Web: a long quoted line over the composer ends in an ellipsis inside the card; its × stays inside the border.
 - Tasks: a chat's reply that answered several messages showed a raw `> message <id>` line for each answer after the first; each is now that message's quote line.

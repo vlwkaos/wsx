@@ -40,6 +40,28 @@ def reap(folder, wsx=ROOT / "target" / "debug" / "wsx"):
         print("reap %s: %s" % (folder, done.stderr.strip()), file=sys.stderr)
 
 
+def host_screens(path):
+    """Print the screens of the hidden host sessions (`task-...`, not a task's own `task-<n>`): a host
+    writes its progress there, and a failed run's wsxd stops after it (and a deploy removes its copy)."""
+    try:
+        snapshot = call(path, "snapshot")["data"]
+        hosts = {session["id"]: session["label"] for session in snapshot["sessions"]
+                 if session["label"].startswith("task-") and not re.fullmatch(r"task-\d+(-hand)?", session["label"])}
+        labels = {pane["id"]: hosts[pane["session_id"]] for pane in snapshot["panes"] if pane["session_id"] in hosts}
+        frames = call(path, "frames", {"pane_ids": sorted(labels)})["data"]["frames"] if labels else []
+    except (OSError, RuntimeError, KeyError, ValueError) as error:
+        print("host screens: %s" % error, file=sys.stderr)
+        return
+    for frame in frames:
+        cols = frame["cols"]
+        rows = ["".join(cell[0] for cell in frame["cells"][row * cols:(row + 1) * cols]).rstrip() for row in range(frame["rows"])]
+        print("== host screen %s" % labels.get(frame["pane_id"], frame["pane_id"]), file=sys.stderr)
+        for row in rows:
+            if row:
+                print("   " + row, file=sys.stderr)
+    sys.stderr.flush()
+
+
 def fixture(source):
     """A fixture program's source with `PROTOCOL` set: it runs on its own and cannot import this."""
     return source.replace("@PROTOCOL@", str(PROTOCOL))

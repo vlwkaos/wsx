@@ -2628,7 +2628,7 @@ await until("!!document.querySelector('dialog.task-sheet[open] .story') && !!doc
 // ^ A done task's top row holds its title and stage word, not its model too.
 if (await count("dialog.task-sheet .bar .bar-model")) await fail("a done task's top row shows its model");
 await evaluate("history.back()");
-await until(`location.hash === ${JSON.stringify(chat)} && !document.querySelector('dialog.task-sheet')`, "history.back() after the deep link did not close the sheet");
+await until(`location.hash === ${JSON.stringify(chat)} && !document.querySelector('dialog.task-sheet')`, async () => `history.back() after the deep link did not close the sheet: ${await evaluate("JSON.stringify({ hash: location.hash, state: history.state, sheets: document.querySelectorAll('dialog.task-sheet').length })")}`);
 await evaluate("setTimeout(() => history.back())");
 await until("location.href === 'about:blank'", "a second history.back() after the deep link did not leave the page");
 await send("Page.navigate", { url: `${siteUrl}#/` });
@@ -4050,9 +4050,9 @@ phase("A task mention of another project (docs/web-client-tasks.md ");
   const chipsIn = (needle) => evaluate(`(() => { const bubble = ${findSaid(needle)};
     return bubble && { text: bubble.textContent.trim().replace(/\\s+/g, ' '),
       chips: [...bubble.querySelectorAll('a.task-chip')].map((chip) => ({ href: chip.getAttribute('href'), text: chip.textContent.trim(), label: chip.getAttribute('aria-label') })) }; })()`);
+  const billingRows = () => evaluate(`fetch('api/tasks/${project}/chat?chat=billing').then((r) => r.json()).then((data) => JSON.stringify(data.rows.slice(-3)).slice(0, 1500))`).catch((error) => String(error));
   for (const [what, needle] of [["the post of wsx task post", plansMark], ["plans' manager's note", peerWords], ["the billing chat's note", fromBilling]]) {
-    await until(`!!${findSaid(needle)}`, `${what} did not reach ui's chat`, 1200);
-  }
+    await until(`!!${findSaid(needle)}`, async () => `${what} did not reach ui's chat; billing's last rows: ${await billingRows()}`, 1200); }
   const own = await chipsIn(plansMark);
   if (own.chips.length !== 2 || own.chips[0].href !== `#/p/${plansArg}/t/1` || !/^plans #1$/.test(own.chips[0].text)
     || own.chips[1].href !== `${chat}/task/1` || own.chips[1].text !== "#1") await fail(`ui's own reply reads ${JSON.stringify(own)}`);

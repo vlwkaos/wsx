@@ -199,6 +199,18 @@ def fail(index, error):
     print(line, file=sys.stderr, flush=True)
 
 
+def agent_crashes(trace):
+    """Print the tracebacks of the fake agents that crashed (`agent_crash`, traced by
+    scripts/fake-claude-stream.py): a failed run's output is what a deploy keeps once it removes its copy."""
+    try:
+        lines = open(trace).read().splitlines()
+    except OSError:
+        return
+    for line in [line for line in lines if '"agent_crash"' in line][-12:]:
+        print('agent crash: ' + line, file=sys.stderr)
+    sys.stderr.flush()
+
+
 def report():
     """Print every failed and skipped section once more; True when any section failed."""
     if failed or skipped:
