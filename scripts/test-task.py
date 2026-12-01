@@ -535,6 +535,8 @@ def run(wsx, wsxd, work, owned, part):
             if value:
                 return value
             time.sleep(0.1)
+        # ^ The hosts' screens at the moment it went wrong: by the end of the part their lines have scrolled off.
+        wsxd_client.host_screens(str(daemon_socket))
         raise RuntimeError((label() if callable(label) else label) + ' timeout')
 
     def stays(positive, absent, label, seconds=60):
