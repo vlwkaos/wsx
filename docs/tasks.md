@@ -741,7 +741,7 @@ One rule, `wsx_core::stale`, decides what is stale for the repo service's sweep,
 | Scratch | an entry of the `.work` folder of the main checkout, a worktree or an open task's copy that nothing under it changed for `tasks.prune.scratchDays` (default 3, 0 off) and no process runs from is removed; a hidden entry stays (`stale::sweep_scratch`) |
 | Leaked processes | the owner's processes whose executable lies in a closed or landed task's copy, or a vanished open task's, are stopped ("Close"), also when pruning is off |
 
-The sweep runs at the service's start and hourly (`WSX_TEST_PRUNE_SWEEP_SECS`) and posts `pruned: ...` event lines that start no turn.
+The sweep runs at the service's start and hourly (`WSX_TEST_PRUNE_SWEEP_SECS`) and posts `pruned: ...` event lines that start no turn, each as its action ends, not when the whole sweep ends. A service on a replaced binary restarts only after a running sweep.
 
 By hand: the web's Sessions tab (`GET`/`DELETE api/worktrees/<id>[?confirm=true]`, rights `session_start` and `files_write`) and the TUI's `d`. A clean merged or pushed worktree goes after one confirm; otherwise `needs_confirm` until the confirm names the loss, then the removal is forced and the branch deleted. The main checkout and task copies are refused (409 `main_checkout`, `task_session`). `wsx worktree delete` still refuses uncommitted work and keeps an unmerged branch. The ledger's `stray_worktrees` lists them.
 

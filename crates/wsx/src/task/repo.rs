@@ -78,10 +78,10 @@ enum Event {
     Unreminded(String),
     Request(ChatRequest, Sender<ChatResponse>),
     Tick,
-    /// A sweep of stale worktrees and sessions ended: its notes, or why it failed.
-    /// What a sweep did, and the stale sweep's error: the build folders it removed are told
-    /// either way.
-    Pruned(Vec<stale::Note>, Option<String>),
+    /// The running sweep of stale worktrees and sessions did or flagged this.
+    Pruned(stale::Note),
+    /// That sweep ended: the text it flagged for each path, or why the worktrees' part failed.
+    Swept(Result<BTreeMap<PathBuf, String>, String>),
     /// `wsx task new` with `tasks.workflow.idle` ended: when it began, and the task number or
     /// the error.
     IdleStarted(u64, Result<u32, String>),
@@ -254,7 +254,8 @@ impl Repo {
                     let _ = reply.send(self.handle(request));
                 }
                 Event::Tick => self.tick(),
-                Event::Pruned(notes, error) => self.pruned_done(notes, error),
+                Event::Pruned(note) => self.pruned_note(note),
+                Event::Swept(flags) => self.swept(flags),
                 Event::IdleStarted(began, Ok(id)) => {
                     self.say(&format!("started idle task #{id}"));
                     self.state.idle_task = Some(id);
@@ -277,7 +278,9 @@ impl Repo {
                 }
             }
             // ^ A replaced binary: exec it once nothing is on its way, so a new service follows.
-            if self.in_flight == 0
+            // A running sweep ends first: an exec would end it between a stop and its note.
+            if !self.pruning
+                && self.in_flight == 0
                 && self.outbox.is_empty()
                 && self.binary.as_ref().is_some_and(Binary::replaced)
             {
@@ -1116,67 +1119,56 @@ impl Repo {
         );
         std::thread::spawn(move || {
             let client = wsx_core::runtime::Client::new(wsx_core::runtime::default_socket_path());
-            let leaked = stale::stop_leaked(&project_id, &main);
-            let trimmed = build::trim(&project_id, warm, drop_after);
-            let cleaned = build::reclaim(&project_id, None, build::reclaim_below_mb(), || {
-                store::free_mb(&main)
-            });
-            let swept = if rules.off() {
-                Ok(Vec::new())
-            } else {
-                stale::sweep(&client, &main, &copies, &rules).map_err(|e| format!("{e:#}"))
+            let mut flags = BTreeMap::new();
+            let mut tell = |note: stale::Note| {
+                if note.flag {
+                    flags.insert(note.path.clone(), note.text.clone());
+                }
+                let _ = events.send(Event::Pruned(note));
             };
-            let (mut notes, error) = match swept {
-                Ok(notes) => (notes, None),
-                Err(error) => (Vec::new(), Some(error)),
+            let removed_build = |path, why: String| stale::Note {
+                text: format!("{why}: its build folder is removed, the next check builds again"),
+                path,
+                flag: false,
             };
-            {
-                notes.extend(leaked);
-                notes.extend(stale::sweep_scratch(&main, &copies, scratch_ms));
-                notes.extend(cleaned.into_iter().map(|path| stale::Note {
-                    text: "the free disk is under 15 GB: its build folder is removed, the next check builds again".into(),
-                    path,
-                    flag: false,
-                }));
-                notes.extend(trimmed.into_iter().map(|path| stale::Note {
-                    text: format!("idle past tasks.warmCopies ({warm}) or tasks.dropIdleHours: its build folder is removed, the next check builds again"),
-                    path,
-                    flag: false,
-                }));
+            stale::stop_leaked(&project_id, &main, &mut tell);
+            for path in build::trim(&project_id, warm, drop_after) {
+                let why = format!("idle past tasks.warmCopies ({warm}) or tasks.dropIdleHours");
+                tell(removed_build(path, why));
             }
-            let _ = events.send(Event::Pruned(notes, error));
+            for path in build::reclaim(&project_id, None, build::reclaim_below_mb(), || {
+                store::free_mb(&main)
+            }) {
+                tell(removed_build(path, "the free disk is under 15 GB".into()));
+            }
+            let swept = if rules.off() {
+                Ok(())
+            } else {
+                stale::sweep(&client, &main, &copies, &rules, &mut tell)
+            };
+            stale::sweep_scratch(&main, &copies, scratch_ms, &mut tell);
+            let _ = events.send(Event::Swept(
+                swept.map(|()| flags).map_err(|e| format!("{e:#}")),
+            ));
         });
     }
 
     /// What a sweep did goes to the chat as events that start no turn, listed with the next one.
-    fn pruned_done(&mut self, notes: Vec<stale::Note>, error: Option<String>) {
+    /// A flag already told with the same text is not told again.
+    fn pruned_note(&mut self, note: stale::Note) {
+        if note.flag && self.flagged.get(&note.path) == Some(&note.text) {
+            return;
+        }
+        let (line, short) = plain_event(format!("pruned: {}", note.text));
+        self.emit("", (line, short.quiet()));
+    }
+
+    fn swept(&mut self, flags: Result<BTreeMap<PathBuf, String>, String>) {
         self.pruning = false;
-        // ^ Its notes go out only at its end: a slow sweep is why one comes late.
-        if let Some(took) = self
-            .pruned
-            .map(|began| began.elapsed())
-            .filter(|took| took.as_secs() >= 10)
-        {
-            self.say(&format!("the sweep took {} s", took.as_secs()));
-        }
-        if let Some(error) = &error {
-            self.say(&format!("cannot sweep stale worktrees: {error}"));
-        }
-        let left: BTreeMap<PathBuf, String> = notes
-            .iter()
-            .filter(|note| note.flag)
-            .map(|note| (note.path.clone(), note.text.clone()))
-            .collect();
-        for note in notes {
-            if note.flag && self.flagged.get(&note.path) == Some(&note.text) {
-                continue;
-            }
-            let (line, short) = plain_event(format!("pruned: {}", note.text));
-            self.emit("", (line, short.quiet()));
-        }
-        // ^ A failed sweep found no flags: the ones on record stay, so none is told twice.
-        if error.is_none() {
-            self.flagged = left;
+        match flags {
+            Ok(flags) => self.flagged = flags,
+            // ^ A failed sweep found no flags: the ones on record stay, so none is told twice.
+            Err(error) => self.say(&format!("cannot sweep stale worktrees: {error}")),
         }
     }
 
