@@ -322,9 +322,8 @@ pub fn open_copies(project_id: &str) -> Vec<PathBuf> {
 /// closed or landed, or whose folder is gone: they outlived the task (a daemon that left its
 /// group and cleared its environment). An open task's copy is never touched, nor a folder that
 /// holds the main checkout. One note per task. ref: docs/tasks.md "Stale worktrees"
-pub fn stop_leaked(project_id: &str, main: &Path) -> Vec<Note> {
+pub fn stop_leaked(project_id: &str, main: &Path, tell: &mut dyn FnMut(Note)) {
     let tasks = crate::task::view::project_tasks(project_id).unwrap_or_default();
-    let mut notes = Vec::new();
     for record in tasks.into_iter().filter_map(|(_, record)| record.ok()) {
         let copy = record.working_copy;
         if (record.state.is_open() && copy.exists()) || main.starts_with(&copy) {
@@ -333,7 +332,7 @@ pub fn stop_leaked(project_id: &str, main: &Path) -> Vec<Note> {
         let stopped =
             crate::process::stop_under(std::slice::from_ref(&copy), crate::process::STOP_GRACE);
         if !stopped.is_empty() {
-            notes.push(Note {
+            tell(Note {
                 text: format!(
                     "stopped {} {} that outlived task #{} ({}, {}): {}",
                     stopped.len(),
@@ -352,10 +351,11 @@ pub fn stop_leaked(project_id: &str, main: &Path) -> Vec<Note> {
             });
         }
     }
-    notes
 }
 
-/// One line for the lead's chat and whether it needs the owner.
+/// One line for the lead's chat and whether it needs the owner. The sweep's functions `tell`
+/// each one as soon as its action ends: a later step that stalls, or a host that ends, must not
+/// lose what was already done.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Note {
     pub path: PathBuf,
@@ -366,13 +366,18 @@ pub struct Note {
 
 /// Apply the safe actions to the project's worktrees other than its main checkout and the
 /// open task copies `copies`: close idle sessions, remove a clean merged or pushed worktree,
-/// flag the rest. Nothing is forced. Empty without wsxd.
-pub fn sweep(client: &Client, main: &Path, copies: &[PathBuf], rules: &Rules) -> Result<Vec<Note>> {
+/// flag the rest. Nothing is forced, and nothing is done without wsxd.
+pub fn sweep(
+    client: &Client,
+    main: &Path,
+    copies: &[PathBuf],
+    rules: &Rules,
+    tell: &mut dyn FnMut(Note),
+) -> Result<()> {
     let Ok(snapshot) = ops::runtime_snapshot(client) else {
-        return Ok(Vec::new());
+        return Ok(());
     };
     let now = now_unix_ms();
-    let mut notes = Vec::new();
     for entry in crate::git::worktree::list_worktrees(main)? {
         if entry.is_main
             || same_folder(&entry.path, main)
@@ -390,14 +395,14 @@ pub fn sweep(client: &Client, main: &Path, copies: &[PathBuf], rules: &Rules) ->
         let idle_days = worktree_idle(&facts).map_or(0, |idle| idle / DAY_MS);
         if verdict == End::Remove {
             match ops::delete_worktree(client, main, &entry.path, &entry.branch, false) {
-                Ok(_) => notes.push(Note {
+                Ok(_) => tell(Note {
                     path: entry.path,
                     text: format!(
                         "removed worktree {name} (clean, merged or pushed, idle {idle_days} days)"
                     ),
                     flag: false,
                 }),
-                Err(error) => notes.push(Note {
+                Err(error) => tell(Note {
                     path: entry.path,
                     text: format!("could not remove worktree {name}: {error:#}"),
                     flag: true,
@@ -416,14 +421,14 @@ pub fn sweep(client: &Client, main: &Path, copies: &[PathBuf], rules: &Rules) ->
             closed += usize::from(matches!(sent, Ok(Response::Ack { .. })));
         }
         if closed > 0 {
-            notes.push(Note {
+            tell(Note {
                 path: entry.path.clone(),
                 text: format!("closed {closed} idle session{} in {name}", plural(closed)),
                 flag: false,
             });
         }
         if let End::Flag(loss) = verdict {
-            notes.push(Note {
+            tell(Note {
                 path: entry.path,
                 text: format!(
                     "worktree {name} is idle and kept: it has {}. Delete it in the web Sessions tab or the TUI if it is not needed",
@@ -433,7 +438,7 @@ pub fn sweep(client: &Client, main: &Path, copies: &[PathBuf], rules: &Rules) ->
             });
         }
     }
-    Ok(notes)
+    Ok(())
 }
 
 /// The scratch folder of a checkout (the owner's convention for temp and generated files).
@@ -443,9 +448,9 @@ const SCRATCH_DIR: &str = ".work";
 /// task copies `copies` that nothing changed for `keep_ms` (its newest file, folder or link)
 /// and under which no process runs. A hidden entry stays. 0 is off. One note per entry.
 /// ref: docs/tasks.md "Stale worktrees"
-pub fn sweep_scratch(main: &Path, copies: &[PathBuf], keep_ms: u64) -> Vec<Note> {
+pub fn sweep_scratch(main: &Path, copies: &[PathBuf], keep_ms: u64, tell: &mut dyn FnMut(Note)) {
     if keep_ms == 0 {
-        return Vec::new();
+        return;
     }
     let mut checkouts = vec![main.to_path_buf()];
     let worktrees = crate::git::worktree::list_worktrees(main).unwrap_or_default();
@@ -459,7 +464,6 @@ pub fn sweep_scratch(main: &Path, copies: &[PathBuf], keep_ms: u64) -> Vec<Note>
         }
     }
     let now = now_unix_ms();
-    let mut notes = Vec::new();
     for checkout in checkouts {
         // ^ A linked `.work` is not the checkout's own: its target is left alone.
         let scratch = checkout.join(SCRATCH_DIR);
@@ -486,7 +490,7 @@ pub fn sweep_scratch(main: &Path, copies: &[PathBuf], keep_ms: u64) -> Vec<Note>
                 _ => std::fs::remove_file(&path),
             };
             let shown = format!("{SCRATCH_DIR}/{name} in {}", checkout.display());
-            notes.push(match removed {
+            tell(match removed {
                 Ok(()) => Note {
                     text: format!(
                         "removed {shown} (unchanged {} days, {} MB)",
@@ -504,7 +508,6 @@ pub fn sweep_scratch(main: &Path, copies: &[PathBuf], keep_ms: u64) -> Vec<Note>
             });
         }
     }
-    notes
 }
 
 /// The newest change under `path` (its own, a file's, a folder's or a link's, unix ms) and the

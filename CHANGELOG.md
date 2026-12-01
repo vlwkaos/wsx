@@ -106,6 +106,7 @@ Releases before 0.43.0 are on [GitHub Releases](https://github.com/vlwkaos/wsx/r
 
 ### Fixed
 
+- Tasks: the prune posts each `pruned:` line when its action ends, not when the whole sweep ends, so a later step that stalls or a service that ends no longer loses what was already done.
 - Web: a session chat shows a skill's slash command (`/develop`) as typed; Claude Code 2.1.331 saves its tags in the other order, which the chat did not read as a command.
 - Web: a session chat's message to an idle Claude no longer waits and fails with "editor_unavailable" after a wsx update: wsxd keeps the terminal title through a live handoff, and finds Claude's editor under its footer rows when there is no title.
 - Web: Back right after a task link (a notification) opened its sheet could put the sheet back over the chat; it now closes it.
