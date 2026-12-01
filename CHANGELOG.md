@@ -106,6 +106,7 @@ Releases before 0.43.0 are on [GitHub Releases](https://github.com/vlwkaos/wsx/r
 
 ### Fixed
 
+- Web: Send now was refused with "Claude's input line is not empty" when the line showed only Claude's grey suggestion, or text a person typed. Now the suggestion counts as empty, and typed text is stashed with Ctrl+S and comes back after the message is sent.
 - Tasks: the prune posts each `pruned:` line when its action ends, not when the whole sweep ends, so a later step that stalls no longer holds back what was already done; a wsx update restarts the service only after a running sweep.
 - Web: a session chat shows a skill's slash command (`/develop`) as typed; Claude Code 2.1.331 saves its tags in the other order, which the chat did not read as a command.
 - Web: a session chat's message to an idle Claude no longer waits and fails with "editor_unavailable" after a wsx update: wsxd keeps the terminal title through a live handoff, and finds Claude's editor under its footer rows when there is no title.

@@ -55,6 +55,7 @@ cooked = termios.tcgetattr(0)
 tty.setraw(0)
 # A test that writes an older transcript first names its newest record, so the agent goes on from it.
 draft, pending, leaf, sequence, dialog, taken, working = '', b'', os.environ.get('WSX_FIXTURE_LEAF'), 0, None, None, False
+stash = ''
 def report(state, attached=True, compacting=False):
  # ^ As Claude's hook does, the first Working report of a turn says which prompt it took.
  global taken, working
@@ -153,7 +154,7 @@ def gate(name):
  # The test opens each gate, so it can read the timeline between two records.
  # Ctrl+C while the turn waits here ends the turn, as an interrupt does in a real agent.
  # Other keys go into the editor, as a person types the next line while Claude works.
- global draft
+ global draft, stash
  while not trace.with_suffix('.'+name).exists():
   if select.select([0],[],[],0.02)[0]:
    data = read_input(4096)
@@ -162,10 +163,16 @@ def gate(name):
    # ^ Claude takes a line entered while it works at its next step and saves it as a
    # queued_command, after UserPromptSubmit (Claude Code 2.1.309, a real capture).
    typed = data.decode(errors='replace').replace('\x1b[200~', '').replace('\x1b[201~', '')
+   # ^ Ctrl+S stashes the line, or puts an empty editor's stash back; Claude puts the stash back
+   # once the next line is sent. Ctrl+U clears the line (Claude Code 2.1.331, mid-turn, 2026-12-02).
+   if typed == '\x13' and provider == 'claude':
+    draft, stash = (stash, '') if not draft else ('', draft); paint(); continue
+   if typed == '\x15':
+    draft = ''; paint(); continue
    if '\r' in typed and provider == 'claude':
     draft += typed.split('\r')[0]
     if draft.strip(): steered(draft)
-    draft = ''; paint(); continue
+    draft, stash = stash, ''; paint(); continue
    draft += typed; paint()
  trace.with_suffix('.'+name).unlink()
 def turn(text):
@@ -2239,6 +2246,11 @@ capabilities = ["terminal_view"]
         # wsxd says when the turn began, not this server.
         began = timeline()['working']['since_unix_ms']
         owner_pane = next(s['focused_pane'] for s in call('snapshot')['data']['sessions'] if s['id'] == sessions['owner'])
+        # Keys a person types in the agent's terminal.
+        def type_in_pane(data):
+            assert call('terminal_acquire', {'pane_id': owner_pane, 'client_id': 6, 'takeover': False})['type'] == 'ack'
+            assert call('terminal_input', {'pane_id': owner_pane, 'client_id': 6, 'bytes': list(data)})['type'] == 'ack'
+            assert call('terminal_release', {'pane_id': owner_pane, 'client_id': 6})['type'] == 'ack'
         assert began == next(p for p in call('snapshot')['data']['panes'] if p['id'] == owner_pane)['agent']['state_since_unix_ms']
         del events.seen[:]
         status, first = send('queued one')
@@ -2292,10 +2304,15 @@ capabilities = ["terminal_view"]
         wait(lambda: timeline()['working'], 'working turn for a steer')
         steer = send('steer this turn')[1]['queued']['id']
         assert [item['text'] for item in timeline()['queue']] == ['steer this turn']
+        # A line the person left half typed in the editor does not go with it: wsxd stashes it
+        # with Ctrl+S, and Claude puts it back once the message is sent.
+        type_in_pane(b'half typed')
         assert steady(owner, 'POST', chat + '/queue/%d/steer' % steer, {})[0] == 200
         wait(lambda: any(item['kind'] == 'user' and item['text'] == 'steer this turn' for item in timeline()['items']), 'steered message in the conversation')
         wait(lambda: timeline()['queue'] == [], 'steered message left the queue')
         assert steady(owner, 'POST', chat + '/queue/%d/steer' % steer, {})[0] == 404
+        wait(lambda: '❯ half typed' in cli('session', 'peek', sessions['owner'], '--trim').stdout, 'the half typed line back in the editor')
+        type_in_pane(b'\x15')
         open_gate('result')
         open_gate('answer')
         wait(lambda: timeline()['working'] is None, 'steered turn ended')
@@ -2470,15 +2487,11 @@ capabilities = ["terminal_view"]
         wait(lambda: timeline()['queue'] == [] and timeline()['working'] is None, 'queue drained')
         settle('owner')
         # A delivery that fails is kept with wsxd's reason, never dropped. The person typed a
-        # line in the agent's editor while it worked; this fixture, unlike Claude, cannot stash it.
+        # line in the agent's editor while it worked; this fixture, unlike Claude, cannot stash it once idle.
         assert send('use tool')[0] == 200
         wait(lambda: timeline()['working'], 'working turn')
         stuck = send('after the typed line')[1]['queued']['id']
 
-        def type_in_pane(data):
-            assert call('terminal_acquire', {'pane_id': owner_pane, 'client_id': 6, 'takeover': False})['type'] == 'ack'
-            assert call('terminal_input', {'pane_id': owner_pane, 'client_id': 6, 'bytes': list(data)})['type'] == 'ack'
-            assert call('terminal_release', {'pane_id': owner_pane, 'client_id': 6})['type'] == 'ack'
         type_in_pane(b'unsent line')
         open_gate('result')
         open_gate('answer')
@@ -3250,7 +3263,7 @@ capabilities = ["terminal_view"]
             queued = steady(m2, 'POST', '/api/chat/%d/send' % shown['working'], {'text': 'Also mention the new terminal in the notes'})
             assert 'queued' in queued[1], queued
             # The done agent: a message waits while it works, and a person types a line in its
-            # editor meanwhile. This fixture cannot stash the line, so the waiting message and
+            # editor meanwhile. This fixture cannot stash the line once idle, so the waiting message and
             # a later one from the page are not delivered, and the page says why.
             done_chat = '/api/chat/%d' % shown['done']
             assert steady(m2, 'POST', done_chat + '/send', {'text': 'use tool'})[0] == 200
