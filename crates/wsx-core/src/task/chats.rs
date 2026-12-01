@@ -525,8 +525,8 @@ pub fn is_lead(dir: &ChatDir) -> bool {
     dir.is_main() && goal(dir).trim().is_empty()
 }
 
-/// Whether the chat runs as its project's lead: the lead with no agent of its own. Only it
-/// works in the main checkout and runs any `wsx` command (docs/tasks.md "Lead", "Permissions").
+/// Whether the chat runs as its project's lead: the lead with no agent of its own. Its host
+/// launches it as `policy::Role::Lead` (docs/tasks.md "Lead", "Permissions").
 pub fn runs_as_lead(dir: &ChatDir) -> bool {
     is_lead(dir) && agent(dir).is_none()
 }

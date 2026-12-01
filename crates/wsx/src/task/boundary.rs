@@ -81,9 +81,6 @@ pub struct Boundary {
     provider_key: Option<&'static str>,
     /// A built-in Pi provider signs in with the adapter's credential file: it stays readable.
     credential_open: bool,
-    /// The project's trusted lead: it works in the main checkout as a plain session does,
-    /// and its signals reach any process. ref: docs/tasks.md "Permissions"
-    lead: bool,
 }
 
 /// Where macOS mounts other volumes.
@@ -134,31 +131,19 @@ impl Boundary {
         Ok(boundary)
     }
 
-    /// A chat: its folder and the project overview. The trusted `lead` also works in the main
-    /// checkout and its git folder and signals any process, as a plain session does; any other
-    /// chat never writes them, and its `wsx task` commands run in its host through the broker:
-    /// `land` and `wsx project commit` write main. No chat pushes: `wsx project push` does.
-    /// ref: docs/tasks.md "Permissions"
-    pub fn manager(
-        main: &Path,
-        own: &Path,
-        overview: &Path,
-        policy: Policy,
-        lead: bool,
-    ) -> Result<Self> {
+    /// A chat: its folder and the project overview. The lead (`Role::Lead`) also works in the
+    /// main checkout and its git folder and signals any process, as a plain session does; any
+    /// other chat never writes them, and its `wsx task` commands run in its host through the
+    /// broker: `land` and `wsx project commit` write main. No chat pushes: `wsx project push`
+    /// does. ref: docs/tasks.md "Permissions"
+    pub fn manager(main: &Path, own: &Path, overview: &Path, policy: Policy) -> Result<Self> {
         let mut boundary = Self::new(main, own, policy)?;
-        boundary.lead = lead && !policy.strict();
-        if !boundary.lead {
+        if policy.role != Role::Lead {
             let common = boundary.common.clone();
             boundary.deny_write.extend([real(main), common]);
         }
         boundary.own_prefix.push(real(overview));
         Ok(boundary)
-    }
-
-    /// Whether this is the trusted lead's boundary (`manager`).
-    pub fn lead(&self) -> bool {
-        self.lead
     }
 
     fn new(main: &Path, own: &Path, policy: Policy) -> Result<Self> {
@@ -216,7 +201,6 @@ impl Boundary {
             remote: Vec::new(),
             provider_key: None,
             credential_open: false,
-            lead: false,
         })
     }
 
@@ -370,7 +354,7 @@ impl Boundary {
     // Incident 2026-11-05: one worker's `pkill -f` ended three other workers.
     pub(super) fn profile(&self) -> String {
         let mut profile = String::from("(version 1)\n(allow default)\n");
-        if !self.lead {
+        if self.policy.role != Role::Lead {
             profile += "(deny signal)\n(allow signal (target same-sandbox))\n";
         }
         let strict = self.policy.strict();
@@ -430,7 +414,7 @@ impl Boundary {
         for path in &self.own_prefix {
             rule("allow file-write*", regex(&format!("^{}", escape(path))));
         }
-        if self.policy.role == Role::Chat {
+        if self.policy.role.chat() {
             // ^ No push by hand: git reaches a remote through these programs, and the owner's
             // approved `wsx project push` runs in the host.
             rule("deny process-exec", regex(MANAGER_DENIED_EXEC));

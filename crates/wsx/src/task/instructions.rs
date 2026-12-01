@@ -42,7 +42,7 @@ pub(super) fn instructions(
     notes: &Path,
     overview: &Path,
     skills: Skills,
-    (workflow, role, owner_skills, lead): (&TaskWorkflow, Role, bool, bool),
+    (workflow, role, owner_skills): (&TaskWorkflow, Role, bool),
 ) -> String {
     // ^ No skill is named: the owner's skills are whatever their folder holds. The lending and
     // reach lines come from policy.rs, which the brokers and `new` read too.
@@ -58,9 +58,9 @@ pub(super) fn instructions(
         ),
         Skills::None => String::new(),
     };
-    // ^ The trusted lead (`Boundary::lead`) works as a plain session does and hands a branch of
-    // its work to a task; any other chat only talks and runs tasks. ref: docs/tasks.md "Lead"
-    let (who, tasks) = match lead {
+    // ^ The lead (`Role::Lead`) works as a plain session does and hands a branch of its work to
+    // a task; any other chat only talks and runs tasks. ref: docs/tasks.md "Lead"
+    let (who, tasks) = match role == Role::Lead {
         true => (LEAD_WORKS, LEAD_TASKS),
         false => (CHAT_WORKS, CHAT_TASKS),
     };

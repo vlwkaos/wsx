@@ -479,8 +479,9 @@ fn claude_args(launch: &Launch, session: &str, resume: bool) -> Vec<std::ffi::Os
     // ^ No agent loads Claude's auto memory: its index of past tasks was 27% of a worker's first
     // call, and 7 of 20 workers read one of its files (measured 2026-11; docs/tasks.md "Agents").
     settings["autoMemoryEnabled"] = json!(false);
-    let chat = launch.boundary.policy().role == Role::Chat;
-    if chat && !launch.boundary.lead() {
+    let role = launch.boundary.policy().role;
+    let chat = role.chat();
+    if chat && role != Role::Lead {
         // ^ The owner's CLAUDE.md files (user, project and the folders above it) are 7K to 14K
         // tokens at the start of every fresh conversation; the instructions carry the rules a
         // chat that only talks and runs tasks needs. A 12-turn blind replay judged its decisions

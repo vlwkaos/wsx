@@ -163,6 +163,11 @@ const MANAGER_REACH: [&str; 8] = [
 /// The one role enum: a launch site's role, and the job a stand-in fills (`filled_by`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Role {
+    /// The project's lead: its main chat with no goal and no agent of its own (`chats::runs_as_lead`),
+    /// on a trusted agent. A chat's powers, and it works as a plain session does: the main
+    /// checkout, any signal, any `wsx` command; only a push goes through `wsx project push`.
+    /// ref: docs/tasks.md "Lead", "Permissions"
+    Lead,
     Chat,
     Organizer,
     Worker,
@@ -173,9 +178,17 @@ pub enum Role {
 
 use Capability::*;
 
-/// The one table of roles. Every chat of docs/tasks.md "Chats" runs as the lead; the organizer
-/// is the stand-in's job.
-pub const ROLES: [(Role, RoleInfo); 4] = [
+/// The one table of roles. Every chat of docs/tasks.md "Chats" has the lead's capabilities; the
+/// organizer is the stand-in's job.
+pub const ROLES: [(Role, RoleInfo); 5] = [
+    (
+        Role::Lead,
+        RoleInfo {
+            name: "lead",
+            caps: &ALL,
+            reach: &MANAGER_REACH,
+        },
+    ),
     (
         Role::Chat,
         RoleInfo {
@@ -221,6 +234,11 @@ impl Role {
 
     pub fn caps(self) -> Caps {
         Caps::of(self.info().caps)
+    }
+
+    /// A chat's host runs it: the lead or another chat.
+    pub fn chat(self) -> bool {
+        matches!(self, Self::Lead | Self::Chat)
     }
 
     /// Whether the role runs `sub` (a `wsx task` subcommand, not `--discard`) in another project.
@@ -328,6 +346,11 @@ impl Policy {
     /// role's. (Rust's `for` is a keyword: this is the design's `Policy::for`.) Reading memory
     /// needs no `may`, and an untrusted agent writes none. ref: docs/memory.md "Agents"
     pub fn of(trust: Trust, role: Role, may: Option<&[Capability]>) -> Self {
+        // ^ Only a trusted agent works as a plain session: an untrusted lead is a chat.
+        let role = match (role, trust) {
+            (Role::Lead, Trust::Untrusted) => Role::Chat,
+            _ => role,
+        };
         let passed = role.caps().and(may.map_or(Caps::ALL, Caps::of));
         // ^ `recall` reads and `ask` only asks the owner, who decides: an agent's `may` list,
         // which predates both, never takes them away.

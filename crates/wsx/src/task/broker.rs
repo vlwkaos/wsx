@@ -240,7 +240,7 @@ pub fn serve_chat(
                     Command::Chat { .. } | Command::Task { .. } | Command::Project { .. }
                 ) =>
             {
-                if policy.strict() || !runs_as_lead(&actor) {
+                if policy.role != Role::Lead {
                     return refused(
                         "only the trusted lead runs other `wsx` commands; a chat runs `wsx chat`, `wsx task`, `wsx project` and `wsx memory`"
                             .into(),
@@ -291,14 +291,6 @@ pub fn serve_chat(
         }
         response
     });
-}
-
-/// Whether the actor `chat:<name>` is an open chat that runs as its project's lead.
-fn runs_as_lead(actor: &str) -> bool {
-    actor
-        .strip_prefix("chat:")
-        .and_then(|name| chats::open_chat(name).ok())
-        .is_some_and(|dir| chats::runs_as_lead(&dir))
 }
 
 /// An agent's `wsx memory` call, run for it by its host: refused unless its policy grants the
