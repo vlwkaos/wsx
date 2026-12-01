@@ -890,7 +890,8 @@ fn node(provider: &str, record: &Value) -> Option<Node> {
 }
 
 /// `/name args` from Claude's saved form of a slash command:
-/// `<command-name>/name</command-name> <command-message>…</command-message> <command-args>args</command-args>`,
+/// `<command-name>/name</command-name> <command-message>…</command-message> <command-args>args</command-args>`
+/// (the first two in either order),
 /// and `! command` from a shell line, `<bash-input> command</bash-input>` (Claude Code 2.1.304).
 fn command_line(provider: &str, role: &str, text: &str) -> Option<String> {
     if provider != "claude" || role != "user" {
@@ -908,8 +909,8 @@ fn command_line(provider: &str, role: &str, text: &str) -> Option<String> {
         let end = start + text[start..].find(&format!("</{tag}>"))?;
         Some(text[start..end].trim())
     };
-    let name = text
-        .starts_with("<command-name>")
+    // ^ Claude Code 2.1.331 saves a skill's command with `<command-message>` first.
+    let name = (text.starts_with("<command-name>") || text.starts_with("<command-message>"))
         .then(|| inner("command-name"))??;
     Some(
         match inner("command-args").filter(|args| !args.is_empty()) {
