@@ -79,7 +79,7 @@ STARTED = []  # Popen objects of this run
 CLEANUPS = []  # removals, newest last; skipped with --keep
 STOPS = []  # daemon stops, always run
 KEEP = False
-DRY_REQUEST = 'RUN wsx task new "WORK eval-dry.txt" --title eval-dry --json'
+DRY_REQUEST = 'RUN wsx task new "WORK eval-dry.txt" --files eval-dry.txt --title eval-dry --json'
 
 
 def log(*parts):
@@ -359,8 +359,8 @@ def diff_size(tree, parent, tip=None):
     return {'files': files, 'added': added, 'deleted': deleted}
 
 
-# ^ The desk arms differ only in models: `desk` keeps each agent's default (docs/tasks.md "Cost": a sonnet lead,
-# workers on the chats' model); `desk-opus-lead` puts the lead on opus and the workers on sonnet.
+# ^ The desk arms differ only in models: `desk` keeps each agent's default (docs/tasks.md "Lead": the lead on the
+# chats' model); `desk-opus-lead` puts the lead on opus and the workers on sonnet.
 DESK_ARMS = {'desk': None, 'desk-opus-lead': ('opus', 'sonnet')}
 
 

@@ -3742,7 +3742,7 @@ def task_journey(args):
                                          capture_output=True, text=True, timeout=20).stdout.strip()
                     assert os.path.realpath(top) == os.path.realpath(folder), ('fixture git escaped', folder, top)
                     # ^ ui's lead has a name (docs/tasks.md "Config"); the others read as their project.
-                    # ui's lead runs on the default lead model, sonnet (docs/tasks.md "Lead").
+                    # ui's lead sets no model: it runs on tasks.chats.model, as every chat (docs/tasks.md "Lead").
                     (folder / 'wsx.config.yml').write_text(
                         TASK_CONFIG.replace('  lead: { model: same,', '  lead: { name: Atlas,') if folder == other
                         else TASK_CONFIG + PANEL_CONFIG if folder == calm else TASK_CONFIG)
@@ -4937,7 +4937,7 @@ merge_seconds = 3
             # "Find"): every match the whole log has, as `all=true` sent before.
             whole = steady(owner, 'GET', '/api/tasks/%d/chat?find=QUASAR' % ids['plans'])[1]
             peer = lambda chat, key: {r['name'] for r in chat['rows'] if r.get('author') == 'peer:chat:' + key}
-            assert ui_chat['manager'] == {'name': 'Atlas', 'id': 'ui', 'goal': '', 'lead': True, 'agent': {'adapter': 'claude', 'model': 'sonnet', 'effort': 'high'}} and peer(ui_chat, 'plans') == {'plans'}, (ui_chat['manager'], peer(ui_chat, 'plans'))
+            assert ui_chat['manager'] == {'name': 'Atlas', 'id': 'ui', 'goal': '', 'lead': True, 'agent': {'adapter': 'claude', 'model': 'fake-manager', 'effort': 'high'}} and peer(ui_chat, 'plans') == {'plans'}, (ui_chat['manager'], peer(ui_chat, 'plans'))
             assert plans_chat['manager']['name'] == 'plans' and peer(whole, 'ui') == {'ui'}, (plans_chat['manager'], peer(whole, 'ui'))
             # ^ The window is 200 log entries; a ping, a recap request or a repeat shows no row.
             assert plans_chat['skipped'] > 0 and 0 < len(plans_chat['rows']) <= 200, (plans_chat['skipped'], len(plans_chat['rows']))

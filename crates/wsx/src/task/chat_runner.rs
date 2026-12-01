@@ -20,7 +20,7 @@ use std::path::{Path, PathBuf};
 use std::sync::mpsc::{channel, Receiver, Sender};
 use std::time::{Duration, Instant};
 use wsx_core::config::project::load_task_config;
-use wsx_core::model::workspace::{chats_rotate_limit, lead_rotate_limit};
+use wsx_core::model::workspace::chats_rotate_limit;
 use wsx_core::routine::RunRecord;
 use wsx_core::runtime;
 use wsx_core::task::chat;
@@ -224,7 +224,7 @@ fn chat_preamble(chat: Option<&str>, project: &str, goal: &str) -> String {
     }
 }
 
-/// The lead's boundary profile as text. ref: scripts/test-lead-boundary.py
+/// The lead's boundary profile as text. ref: scripts/test-manager-boundary.py
 pub fn print_profile(project: &str, main: &Path, untrusted: bool) -> Result<()> {
     let project_id = store::project_id(project, main);
     let dir = chats::open_main(&project_id)?;
@@ -236,7 +236,7 @@ pub fn print_profile(project: &str, main: &Path, untrusted: bool) -> Result<()> 
     let policy = policy::Policy::of(trust, policy::Role::Chat, None);
     print!(
         "{}",
-        Boundary::manager(main, &dir.path, &overview, policy)?
+        Boundary::manager(main, &dir.path, &overview, policy, true)?
             .adapter(adapter, None)
             .broker(&dir.broker_path())
             .profile()
@@ -1568,11 +1568,7 @@ impl ChatRunner {
     /// The context size past which the next turn starts a fresh conversation, for the adapter
     /// that runs.
     fn rotate_limit(&self) -> u64 {
-        if self.lead {
-            lead_rotate_limit(self.rotate_tokens, &self.adapter)
-        } else {
-            chats_rotate_limit(self.rotate_tokens, &self.adapter)
-        }
+        chats_rotate_limit(self.rotate_tokens, &self.adapter)
     }
 
     /// The held turn of a switch in full: a new conversation never saw its messages.
@@ -1878,7 +1874,9 @@ impl ChatRunner {
         .chain(account_env(root.clone()))
         .collect();
         let policy = agent::policy(policy::Role::Chat, adapter, model, &env);
-        let boundary = Boundary::manager(&self.main, &self.dir.path, &overview, policy)?
+        // ^ Read at each launch, not the cached `lead`: a goal set meanwhile ends the role.
+        let lead = chats::runs_as_lead(&self.dir);
+        let boundary = Boundary::manager(&self.main, &self.dir.path, &overview, policy, lead)?
             .adapter(adapter, root.as_deref())
             .reach(adapter, model, &env)
             .broker(&broker_socket);
@@ -1898,7 +1896,7 @@ impl ChatRunner {
             &notes,
             &overview,
             listed,
-            (&workflow, policy.role, owner_skills),
+            (&workflow, policy.role, owner_skills, boundary.lead()),
         );
         text = chat_preamble(self.dir.named(), &self.project, &chats::goal(&self.dir)) + &text;
         // ^ Other adapters list lent skills themselves (pi.rs `--skill`).

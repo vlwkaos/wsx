@@ -856,8 +856,10 @@ def manager_up(created):
     assert summary.startswith('- open: ') and 'working; to check: ' in summary, summary
     assert '#%d working r' % running in summary.split('- open tasks:\n', 1)[1], summary
     assert '`wsx chat ledger -p demo` are the truth' in launch['instructions'], launch['instructions']
-    # ^ The manager never commits in the main checkout (docs/tasks.md "Permissions").
-    assert 'git commit' not in launch['instructions'] and 'only after the owner says yes' not in launch['instructions']
+    # ^ The trusted lead works in the main checkout as a plain session does and publishes through
+    # `wsx project push` (docs/tasks.md "Lead", "Permissions").
+    assert 'git commit -- <paths>' in launch['instructions'] and 'you never do' not in launch['instructions'], launch['instructions']
+    assert '`wsx project push` publishes' in launch['instructions'] and 'only after the owner says yes' not in launch['instructions']
     page = os.path.realpath(state / 'wsx/tasks' / Path(created['task_dir']).parent.name / 'overview.md')
     assert Path(page).read_text() == unwritten and old_page.read_text() == unwritten, old_page
     # ^ It uses the owner's skills (docs/tasks.md "Chat host"); no allow list: nothing prompts. Only
@@ -1050,7 +1052,7 @@ def manager_up(created):
     assert plain_name == 'demo', plain_name
     assert js('chat', 'lead')['state'] == 'running'
     # A new task and an add to the running one, each by a wsx task command the manager runs.
-    started = js('chat', 'say', 'RUN wsx task new "WORK s1.txt" -p demo --json')
+    started = js('chat', 'say', 'RUN wsx task new "WORK s1.txt" --files s1.txt -p demo --json')
     assert 'ran: wsx task new' in reply_to(started['id'])['text']
     manager_task = max(row['id'] for row in js('task', 'list')['tasks'])
     assert wait_state(manager_task, 'ready', 'failed')['state'] == 'ready'
@@ -2645,7 +2647,7 @@ def part_core(created=None):
     put('decisions.md', '- 2026-10-22 keep the store in sqlite\n')
     put('context.md', 'PROJECT-SECTION line\n' + ''.join('- #%d: memo %d\n' % (n, n) for n in range(1, 31)))
     # ^ The size limit by adapter (docs/tasks.md "Lead"): with no tasks.lead.rotateTokens the
-    # lead keeps its conversation to 120000 (less when the adapter's manager limit is lower); a set value wins.
+    # lead keeps its conversation to the adapter's chat limit (Claude 400000, Pi 150000); a set value wins.
     # The config is read at the host's start, so each case stops the manager first.
     def rotated_entries():
         return [e for e in manager_entries() if e['kind'] == 'rotated']
@@ -2672,15 +2674,15 @@ def part_core(created=None):
     lead_now = next(line for line in limit_config.splitlines() if line.startswith('  lead:'))
     manager_line_now = chats_now + '\n' + lead_now
     assert 'rotateTokens: 100000' in chats_now and ', rotateTokens: 100000' in lead_now, manager_line_now
-    # ^ The main chat is the lead: `tasks.lead.rotateTokens` decides, unset 120000 or the adapter's chat
-    # limit when lower (docs/tasks.md "Lead"); `tasks.chats.rotateTokens: 100000`, a goal chat's, stays set.
+    # ^ The main chat is the lead: `tasks.lead.rotateTokens` decides, unset the adapter's chat limit
+    # (docs/tasks.md "Lead"); `tasks.chats.rotateTokens: 100000`, a goal chat's, stays set.
     lead_plain = lead_now.replace(', rotateTokens: 100000', '')
     plain = chats_now + '\n' + lead_plain
-    # ^ Claude, not set: 110000 is past rotateTokens and under 120000, so no rotation; 150000 rotates.
-    rotates_at(plain, 'claude', [110000], 150000, 150000)
+    # ^ Claude, not set: 300000 is past rotateTokens and under 400000, so no rotation; 450000 rotates.
+    rotates_at(plain, 'claude', [300000], 450000, 450000)
     # ^ Claude, set to 100000: it rotates at 200000.
     rotates_at(manager_line_now, 'claude', [], 200000, 200000)
-    # ^ Pi, not set: 110000 stays, 200000 rotates (120000, under Pi's 150000).
+    # ^ Pi, not set: 110000 stays, 200000 rotates (Pi's 150000).
     pi_plain = plain.replace('{ ', '{ adapter: pi, model: fake/pi-model, ', 1).replace('eventModel: fake-events', 'eventModel: off')
     rotates_at(pi_plain, 'pi', [110000], 200000, 200000)
     # ^ Pi, set to 250000: 200000 stays.
@@ -4133,6 +4135,9 @@ def part_worker(created=None):
     trusted = cli('task', 'boundary-profile', '-p', 'demo').stdout
     strict = cli('task', 'boundary-profile', '-p', 'demo', '--untrusted').stdout
     assert '(deny file-write* )' not in trusted and 'network' not in trusted, trusted
+    # ^ The trusted lead signals any process and writes the main checkout, as a plain session does.
+    assert '(deny signal)' not in trusted and '(deny signal)' in strict.splitlines(), trusted
+    assert '(deny file-write* (subpath "%s"))' % os.path.realpath(project) not in trusted.splitlines(), trusted
     push_rule = '(deny process-exec (regex #"(/git-(remote-[a-z0-9]+|receive-pack)|^/usr/bin/ssh)$"))'
     assert [l for l in trusted.splitlines() if 'process-exec' in l] == [push_rule] and push_rule in strict.splitlines(), trusted
     # ^ A manager, trusted or not, runs no push program; the strict exec denials stay strict-only.
@@ -6150,7 +6155,7 @@ def part_host(created=None):
     # does not run in another project are refused to it.
     manager_task = js('task', 'new', 'WORK owner-chat.txt')['id']
     talk = js('chat', 'say', '--to', 'billing',
-              'RUN wsx task new "WORK chat.txt" -p demo --json\n'
+              'RUN wsx task new "WORK chat.txt" --files chat.txt -p demo --json\n'
               'RUN wsx chat new more --goal %s -p demo --json\n'
               'RUN wsx project routine list -p other --json' % goal)
     text = chat_reply('billing', talk['id'])['text']
@@ -6177,7 +6182,7 @@ def part_host(created=None):
     # A chat lends a worker the owner's skills where the project lends them, as the manager does.
     configure(LAND_CONFIG + '  skills: owner\n', 'a project that lends skills')
     lent = chat_reply('billing', js('chat', 'say', '--to', 'billing',
-                                    'RUN wsx task new "WORK chat-lent.txt" -p demo --skills owner:other --json')['id'])['text']
+                                    'RUN wsx task new "WORK chat-lent.txt" --files chat-lent.txt -p demo --skills owner:other --json')['id'])['text']
     assert '-> 0 ' in lent, lent
     lent_id = max(t['id'] for t in js('task', 'list')['tasks'])
     assert show(lent_id)['record']['skills'] == ['other'] and show(lent_id)['record']['created_by'] == 'chat:billing', show(lent_id)['record']
@@ -7135,7 +7140,7 @@ def part_agents(created=None):
     # ^ A task event goes to the chat that owns the task, though that chat's host has left: the service
     # starts it, and saves the task as seen only after the host took the line.
     gate = base / 'm2-gate'
-    made = js('chat', 'say', '--to', 'm2n', 'RUN wsx task new "WAIT %s WORK a.txt" -p demo --json' % gate)
+    made = js('chat', 'say', '--to', 'm2n', 'RUN wsx task new "WAIT %s WORK a.txt" --files a.txt -p demo --json' % gate)
     chat_reply('m2n', made['id'])
     m2_task = max(t['id'] for t in js('task', 'list')['tasks'])
     assert show(m2_task)['record']['created_by'] == 'chat:m2n', show(m2_task)['record']
@@ -7339,7 +7344,7 @@ def part_chats(created=None):
         return [e for e in manager_entries() if e['kind'] == 'message' and e['from'] == 'events']
 
     seen_ids = other_ids()
-    said = js('chat', 'say', 'RUN wsx task new "WORK b.txt MEMO reach lesson" -p other --json')
+    said = js('chat', 'say', 'RUN wsx task new "WORK b.txt MEMO reach lesson" --files b.txt -p other --json')
     assert '"id"' in reply_to(said['id'], 60)['text']
     reached = wait(lambda: other_ids() - seen_ids, 'the task in other', 60)
     n = reached.pop()
@@ -7409,7 +7414,7 @@ def part_chats(created=None):
     assert text.count('a chat acts in another project only with') == 2 and "project 'ghost' not found" in text, text
     assert other_ids() == before
     # A task of demo's own by its main chat records the same `chat:demo`.
-    mine = js('chat', 'say', 'RUN wsx task new "WORK own.txt" -p demo --json')
+    mine = js('chat', 'say', 'RUN wsx task new "WORK own.txt" --files own.txt -p demo --json')
     reply_to(mine['id'], 60)
     own_task = max(t['id'] for t in js('task', 'list', '--all')['tasks'])
     assert show(own_task)['record']['created_by'] == 'chat:demo', show(own_task)['record']
@@ -7442,7 +7447,7 @@ def part_chats(created=None):
     (chats_dir / 'qa/chat.json').write_text(json.dumps(old_meta))
     assert chats()['qa']['state'] == 'open', chats()
     # The chat's task is the main chat's to see; its events go to the chat that made it.
-    made = js('chat', 'say', '--to', 'qa', 'RUN wsx task new "WORK qa.txt" -p demo --json')
+    made = js('chat', 'say', '--to', 'qa', 'RUN wsx task new "WORK qa.txt" --files qa.txt -p demo --json')
     chat_reply('qa', made['id'])
     qa_task = max(t['id'] for t in js('task', 'list')['tasks'])
     assert show(qa_task)['record']['created_by'] == 'chat:qa', show(qa_task)['record']
@@ -7710,7 +7715,10 @@ def part_chats(created=None):
         return [e['text'] for e in log(n) if e['kind'] == 'message' and e['mode'] == 'add']
 
     def lead_task(prompt, to=None):
-        made = js('chat', 'say', *(['--to', to] if to else []), 'RUN wsx task new "%s" -p demo --json' % prompt)
+        # ^ A chat's task names its files, and its own so it meets no open task (docs/tasks.md "Lead").
+        lead_task.made = getattr(lead_task, 'made', 0) + 1
+        made = js('chat', 'say', *(['--to', to] if to else []),
+                  'RUN wsx task new "%s" --files lead-%d.txt -p demo --json' % (prompt, lead_task.made))
         (chat_reply(to, made['id']) if to else reply_to(made['id'], 60))
         n = max(t['id'] for t in js('task', 'list', '--all')['tasks'])
         assert show(n)['record']['created_by'] == 'chat:%s' % (to or 'demo'), show(n)['record']

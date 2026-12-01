@@ -45,9 +45,10 @@ chat -> one task per goal (no subagents) -> workbench -> proof card -> inbox: De
 
 ## 5. Owner's decisions
 
-1. **Lead: yes.** One always-open lead per project. Since 2026-11-28 it forks nothing: one goal is one task, and
-   only the owner opens another chat (`/new`); its forks fanned out to 4 chats and 7 tasks in an hour for one land. It runs on its own lighter model and context
-   limit (`tasks.lead.model`, `tasks.lead.rotateTokens`); "lead" is the name everywhere (stored values stay).
+1. **Lead: yes.** One always-open lead per project. Since 2026-11-28 it forks nothing: only the owner opens another
+   chat (`/new`); its forks fanned out to 4 chats and 7 tasks in an hour for one land. Since 2026-12-01 the trusted
+   lead is a plain session and more: it does the owner's line of work itself in the main checkout and hands a branch
+   of it to a task, on the chats' model and size; "lead" is the name everywhere (stored values stay).
 2. **Router: `/new` only.** Decided 2026-11-23 as rules then a small model with undo; on 2026-11-28 the model and
    `@<chat>` moves went, with no use on record. The owner's `/new` and its undo stay.
 3. **Landing:** `local` or `pr` per project.

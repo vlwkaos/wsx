@@ -9,7 +9,7 @@ use anyhow::{bail, Context, Result};
 use serde_json::json;
 use wsx_core::config::project::load_task_config;
 use wsx_core::task::policy;
-use wsx_core::task::view::checked_files;
+use wsx_core::task::view::{self, checked_files};
 use wsx_core::task::{
     copy, now_unix_ms,
     store::{self, TaskDir},
@@ -288,6 +288,13 @@ pub(crate) fn create(task: NewTask) -> Result<(TaskDir, TaskRecord, Option<TaskS
             })
         })
         .transpose()?;
+    // ^ A chat's agent hands a task only work that meets no one's: not the main checkout's
+    // uncommitted files (the lead's own edits, or the owner's), nor an open task's files. A wait
+    // (`--after`) or a child (`--into`) is ordered already; the owner's own `new` is not judged.
+    // ref: docs/tasks.md "Lead"
+    if crate::task::acting_as_chat() && wait.is_none() && parent.is_none() {
+        refuse_meetings(&project.path, &project_id, &files)?;
+    }
     let dir = TaskDir::allocate(&project_id)?;
     let id = dir.id;
     // ^ A child starts from its parent's tip and lands on its branch; the parent is held so
@@ -447,4 +454,39 @@ pub(crate) fn create(task: NewTask) -> Result<(TaskDir, TaskRecord, Option<TaskS
         .or_else(|| ask_host(&dir, &HostRequest::Status).ok())
         .map(|response| response.state);
     Ok((dir, record, state))
+}
+
+/// Refuse a new task that names no `files`, or whose `files` meet the uncommitted files of the
+/// main checkout `main` or an open task's files, naming them and what to do instead.
+fn refuse_meetings(main: &std::path::Path, project_id: &str, files: &[String]) -> Result<()> {
+    if files.is_empty() {
+        bail!("name the files the task changes with --files <glob>, so tasks side by side stay apart; no task was created");
+    }
+    let dirty: Vec<String> = copy::uncommitted(main)?
+        .into_iter()
+        .filter(|path| files.iter().any(|glob| view::meet(glob, path)))
+        .take(10)
+        .collect();
+    if !dirty.is_empty() {
+        bail!(
+            "--files meets uncommitted changes in the main checkout ({}): do that work there, or name files it leaves alone; no task was created",
+            dirty.join(", ")
+        );
+    }
+    let open: Vec<String> = view::project_tasks(project_id)?
+        .into_iter()
+        .filter_map(|(_, record)| record.ok())
+        .filter(|record| record.state.is_open())
+        .filter_map(|record| {
+            let met = view::meetings(files, &record);
+            (!met.is_empty()).then(|| format!("#{} ({})", record.id, met.join(", ")))
+        })
+        .collect();
+    if !open.is_empty() {
+        bail!(
+            "--files meets open {}: add the work to that task with `wsx task add <n>`, or wait for it with `--after <n> --because files`; no task was created",
+            open.join(", ")
+        );
+    }
+    Ok(())
 }

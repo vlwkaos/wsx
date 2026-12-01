@@ -137,7 +137,7 @@ fn closing_a_fork_before_it_owns_a_task_undoes_it_and_no_later() {
         "say",
         "--to",
         "worker-fork",
-        "RUN wsx task new 'NOOP the work' -p demo --json",
+        "RUN wsx task new 'NOOP the work' --files work.txt -p demo --json",
         "--json",
     ])["id"]
         .as_u64()
@@ -161,39 +161,39 @@ fn launched_models(fixture: &Fixture) -> Vec<String> {
         .collect()
 }
 
-/// The lead answers and runs the project's tasks, so it runs on `tasks.lead.model` (unset on Claude:
-/// sonnet) while a chat with a goal keeps the lead's model (opus); `tasks.lead.model: same` gives
-/// the lead the lead's model again. ref: docs/tasks.md "Lead"
+/// The lead runs on `tasks.chats.model` (opus here) as every chat does; `tasks.lead.model` gives
+/// it its own (sonnet), which a chat with a goal never takes, and a goal set on the main chat
+/// ends its lead role. ref: docs/tasks.md "Lead"
 #[test]
-fn the_lead_runs_on_its_own_model_and_goal_chats_on_the_chats_model() {
+fn the_lead_runs_on_the_chats_model_unless_its_own_is_set() {
     let fixture = Fixture::new();
     let id = fixture.json(&["chat", "say", "hello", "--json"])["id"]
         .as_u64()
         .unwrap();
     reply_to(&fixture, "demo", id);
-    assert_eq!(launched_models(&fixture), ["sonnet"]);
-    let goal = fixture.root.join("goal.md");
-    std::fs::write(&goal, "Invoices and VAT\n").unwrap();
-    let made = fixture.wsx(&["chat", "new", "billing", "--goal", goal.to_str().unwrap()]);
-    assert!(made.status.success(), "{made:?}");
-    let id = fixture.json(&["chat", "say", "--to", "billing", "hi", "--json"])["id"]
-        .as_u64()
-        .unwrap();
-    reply_to(&fixture, "billing", id);
-    assert_eq!(launched_models(&fixture), ["sonnet", "opus"]);
-    // ^ A goal set on the main chat ends its lead role: its agent starts again on the lead's model.
-    let set = fixture.wsx(&["chat", "goal", "demo", "--goal", goal.to_str().unwrap()]);
-    assert!(set.status.success(), "{set:?}");
-    let id = fixture.json(&["chat", "say", "again", "--json"])["id"]
-        .as_u64()
-        .unwrap();
-    reply_to(&fixture, "demo", id);
-    assert_eq!(launched_models(&fixture), ["sonnet", "opus", "opus"]);
+    assert_eq!(launched_models(&fixture), ["opus"]);
 
-    let same = Fixture::with_tasks_config("  lead:\n    model: same\n");
-    let id = same.json(&["chat", "say", "hello", "--json"])["id"]
+    let own = Fixture::with_tasks_config("  lead:\n    model: sonnet\n");
+    let id = own.json(&["chat", "say", "hello", "--json"])["id"]
         .as_u64()
         .unwrap();
-    reply_to(&same, "demo", id);
-    assert_eq!(launched_models(&same), ["opus"]);
+    reply_to(&own, "demo", id);
+    assert_eq!(launched_models(&own), ["sonnet"]);
+    let goal = own.root.join("goal.md");
+    std::fs::write(&goal, "Invoices and VAT\n").unwrap();
+    let made = own.wsx(&["chat", "new", "billing", "--goal", goal.to_str().unwrap()]);
+    assert!(made.status.success(), "{made:?}");
+    let id = own.json(&["chat", "say", "--to", "billing", "hi", "--json"])["id"]
+        .as_u64()
+        .unwrap();
+    reply_to(&own, "billing", id);
+    assert_eq!(launched_models(&own), ["sonnet", "opus"]);
+    // ^ A goal set on the main chat ends its lead role: its agent starts again on the chats' model.
+    let set = own.wsx(&["chat", "goal", "demo", "--goal", goal.to_str().unwrap()]);
+    assert!(set.status.success(), "{set:?}");
+    let id = own.json(&["chat", "say", "again", "--json"])["id"]
+        .as_u64()
+        .unwrap();
+    reply_to(&own, "demo", id);
+    assert_eq!(launched_models(&own), ["sonnet", "opus", "opus"]);
 }

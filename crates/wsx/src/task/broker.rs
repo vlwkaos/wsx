@@ -1,5 +1,5 @@
 //! A host runs its agent's `wsx chat`, `wsx task` and `wsx project` commands: the chat host every
-//! one of its agent, a task host the worker's `check-run`, whatever the command's shape (heredoc,
+//! one of its agent (and, for the trusted lead, any other `wsx` command), a task host the worker's `check-run`, whatever the command's shape (heredoc,
 //! `;`, `&&`, a pipe), so the host keeps the actor and the check slot; under `WSX_TASK_BROKER` the CLI
 //! sends such a command's argv, stdin and folder to the host's socket and prints the host's
 //! answer. ref: docs/tasks.md "Permissions"
@@ -143,11 +143,13 @@ pub fn forward_if_brokered() {
 }
 
 fn forward(socket: &Path, argv: Vec<String>) -> Result<i32> {
-    if !matches!(
-        argv.first().map(String::as_str),
-        Some("chat" | "task" | "project" | "memory")
-    ) {
-        bail!("only `wsx chat`, `wsx task`, `wsx project` and `wsx memory` commands run here");
+    // ^ A chat's agent (`WSX_TASK_ACTOR` set) sends every command and its host judges it
+    // (`serve_chat`); a worker sends only these. Never the TUI: a command names its group.
+    let chat = std::env::var_os(ACTOR_ENV).is_some_and(|actor| !actor.is_empty());
+    match argv.first().map(String::as_str) {
+        Some("chat" | "task" | "project" | "memory") => {}
+        Some(group) if chat && !group.starts_with('-') => {}
+        _ => bail!("only `wsx chat`, `wsx task`, `wsx project` and `wsx memory` commands run here"),
     }
     // ^ Only `-` reads standard input (docs/tasks.md); an agent's stdin may never close.
     let stdin = if argv.iter().any(|arg| arg == "-") {
@@ -219,8 +221,37 @@ pub fn serve_chat(
     } = broker;
     serve(listener, move |request: Request| {
         let policy = policy.get();
-        if request.argv.first().is_some_and(|first| first == "memory") {
-            return run_memory(&exe, request, &fallback_cwd, (&project_id, &actor), policy);
+        // ^ By the parsed command, not the first word: a flag may come before the group.
+        let parsed = <crate::cli::Args as clap::Parser>::try_parse_from(
+            std::iter::once("wsx").chain(request.argv.iter().map(String::as_str)),
+        )
+        .ok()
+        .map(|args| args.command);
+        use crate::cli::Command;
+        match parsed {
+            Some(Some(Command::Memory { .. })) => {
+                return run_memory(&exe, request, &fallback_cwd, (&project_id, &actor), policy)
+            }
+            // ^ Any other wsx command (sessions, the daemon, routines, the web) runs as the
+            // owner's CLI would, for the trusted lead only: it works as a plain session does.
+            Some(Some(command))
+                if !matches!(
+                    command,
+                    Command::Chat { .. } | Command::Task { .. } | Command::Project { .. }
+                ) =>
+            {
+                if policy.strict() || !runs_as_lead(&actor) {
+                    return refused(
+                        "only the trusted lead runs other `wsx` commands; a chat runs `wsx chat`, `wsx task`, `wsx project` and `wsx memory`"
+                            .into(),
+                    );
+                }
+                return run(&exe, request, &fallback_cwd, &own, &actor, policy)
+                    .unwrap_or_else(|error| refused(format!("{error:#}")));
+            }
+            Some(None) => return refused("the wsx screen does not run for an agent".into()),
+            // ^ `chat`, `task` and `project`, or an argv that does not parse: the checks below.
+            _ => {}
         }
         let target = match allowed(&request.argv, policy)
             .and_then(|()| reach(&request.argv, &own, &project_id, policy.role))
@@ -260,6 +291,14 @@ pub fn serve_chat(
         }
         response
     });
+}
+
+/// Whether the actor `chat:<name>` is an open chat that runs as its project's lead.
+fn runs_as_lead(actor: &str) -> bool {
+    actor
+        .strip_prefix("chat:")
+        .and_then(|name| chats::open_chat(name).ok())
+        .is_some_and(|dir| chats::runs_as_lead(&dir))
 }
 
 /// An agent's `wsx memory` call, run for it by its host: refused unless its policy grants the

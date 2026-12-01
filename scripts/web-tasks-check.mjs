@@ -726,8 +726,8 @@ await until(statusSays(5, "ready"), "#5's result left no muted line");
 if (await evaluate("/line 30 of the report/.test(document.querySelector('.log').textContent) || [...document.querySelectorAll('.bubble-author')].some((node) => / worker$/.test(node.textContent))")) await fail("a worker's report is in the chat");
 // ^ The manager's agent in use sits by its name, from the chat's `manager.agent` (docs/web-client-tasks.md "Agent").
 const managerAgent = await evaluate(`fetch('api/tasks/${project}/chat').then((r) => r.json()).then((view) => view.manager.agent)`);
-// ^ ui's main chat has no goal: it is the lead, on the default lead model (docs/tasks.md "Lead").
-if (managerAgent?.adapter !== "claude" || managerAgent.model !== "sonnet" || "fallback" in managerAgent) await fail(`the manager's agent field is ${JSON.stringify(managerAgent)}`);
+// ^ ui's main chat has no goal: it is the lead, on the chats' model as it sets none (docs/tasks.md "Lead").
+if (managerAgent?.adapter !== "claude" || managerAgent.model !== "fake-manager" || "fallback" in managerAgent) await fail(`the manager's agent field is ${JSON.stringify(managerAgent)}`);
 if ((await text(".bar-title .bar-model"))[0] !== `${managerAgent.model} ${managerAgent.effort}`) await fail("the manager chat's top row does not name the model and effort");
 await shot("project", ".composer-send");
 // The chat opens at its newest message; scrolled up, it shows Jump to latest.
@@ -3993,7 +3993,7 @@ phase("A * next to punctuation is no emphasis (docs/web-client-chat");
 await toLatest("390 px");
 // A ready task the manager created, in a project that does not land by itself, is the owner's to land: under For
 // you with wsx-core's words, as any ready task (docs/tasks.md "Review": only auto land with checks has a review job).
-const asked = await say('RUN wsx task new "WORK z.txt" -p ui');
+const asked = await say('RUN wsx task new "WORK z.txt" --files z.txt -p ui');
 if (asked !== 200) await fail(`the manager was not asked for a task: ${asked}`);
 await openReservoir("you");
 await until(`!![...document.querySelectorAll('.reservoir-list[aria-label="For you"] .need')].find((row) => /z\\.txt/.test(row.textContent) && /waiting for you to land it/.test(row.textContent))`, "a manager-created ready task is not under For you with the land words", 900);

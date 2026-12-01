@@ -480,10 +480,12 @@ fn claude_args(launch: &Launch, session: &str, resume: bool) -> Vec<std::ffi::Os
     // call, and 7 of 20 workers read one of its files (measured 2026-11; docs/tasks.md "Agents").
     settings["autoMemoryEnabled"] = json!(false);
     let chat = launch.boundary.policy().role == Role::Chat;
-    if chat {
+    if chat && !launch.boundary.lead() {
         // ^ The owner's CLAUDE.md files (user, project and the folders above it) are 7K to 14K
         // tokens at the start of every fresh conversation; the instructions carry the rules a
-        // lead needs. A 12-turn blind replay judged its decisions no worse.
+        // chat that only talks and runs tasks needs. A 12-turn blind replay judged its decisions
+        // no worse. The trusted lead edits the main checkout itself, so it reads them as a plain
+        // session does (docs/tasks.md "Lead").
         settings["claudeMdExcludes"] =
             json!(["**/CLAUDE.md", "**/CLAUDE.local.md", "**/AGENTS.md"]);
     }
