@@ -233,10 +233,10 @@ pub fn print_profile(project: &str, main: &Path, untrusted: bool) -> Result<()> 
         true => (policy::Trust::Untrusted, "pi"),
         false => (policy::Trust::Trusted, "claude"),
     };
-    let policy = policy::Policy::of(trust, policy::Role::Chat, None);
+    let policy = policy::Policy::of(trust, policy::Role::Lead, None);
     print!(
         "{}",
-        Boundary::manager(main, &dir.path, &overview, policy, true)?
+        Boundary::manager(main, &dir.path, &overview, policy)?
             .adapter(adapter, None)
             .broker(&dir.broker_path())
             .profile()
@@ -1873,10 +1873,13 @@ impl ChatRunner {
         .into_iter()
         .chain(account_env(root.clone()))
         .collect();
-        let policy = agent::policy(policy::Role::Chat, adapter, model, &env);
-        // ^ Read at each launch, not the cached `lead`: a goal set meanwhile ends the role.
-        let lead = chats::runs_as_lead(&self.dir);
-        let boundary = Boundary::manager(&self.main, &self.dir.path, &overview, policy, lead)?
+        // ^ The role is read at each launch: a goal set meanwhile ends the lead's (docs/tasks.md "Lead").
+        let role = match chats::runs_as_lead(&self.dir) {
+            true => policy::Role::Lead,
+            false => policy::Role::Chat,
+        };
+        let policy = agent::policy(role, adapter, model, &env);
+        let boundary = Boundary::manager(&self.main, &self.dir.path, &overview, policy)?
             .adapter(adapter, root.as_deref())
             .reach(adapter, model, &env)
             .broker(&broker_socket);
@@ -1896,7 +1899,7 @@ impl ChatRunner {
             &notes,
             &overview,
             listed,
-            (&workflow, policy.role, owner_skills, boundary.lead()),
+            (&workflow, policy.role, owner_skills),
         );
         text = chat_preamble(self.dir.named(), &self.project, &chats::goal(&self.dir)) + &text;
         // ^ Other adapters list lent skills themselves (pi.rs `--skill`).

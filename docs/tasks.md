@@ -223,7 +223,8 @@ Everything else is open: writes in home, any host, loopback listen, PTYs and Chr
 
 | Role | Capabilities | Runs as |
 |---|---|---|
-| lead (`manager`) | all | every chat's host (`WSX_TASK_ACTOR=chat:<name>`) |
+| lead (`Role::Lead`) | all, and it works as a plain session ("Lead") | the main chat's host when that chat has no goal and no agent of its own (`chats::runs_as_lead`) and its agent is trusted; `Policy::of` makes an untrusted lead a chat |
+| chat (`manager`) | all | every other chat's host (`WSX_TASK_ACTOR=chat:<name>`) |
 | organizer | `read`, `answer`, `backlog`, `note`, `recall` | the stand-in during a hold |
 | worker | `result`, `recall`, `remember`, `ask` | the task host |
 | reviewer | `read`, `recall` | the review job (see Review) |

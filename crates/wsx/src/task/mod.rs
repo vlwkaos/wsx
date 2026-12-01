@@ -342,6 +342,13 @@ fn acting_as_chat() -> bool {
     actor() != Actor::Owner
 }
 
+/// True when a chat's host runs this command for its agent: it acts as the chat and carries
+/// `WSX_TASK_FROM`, which only the broker sets. wsx's own commands as a chat (the repo service's
+/// idle task) and the owner's are not. ref: docs/tasks.md "Lead"
+fn agent_command() -> bool {
+    acting_as_chat() && std::env::var_os(broker::FROM_ENV).is_some_and(|from| !from.is_empty())
+}
+
 /// An agent opens, adds to or lands no task while the owner's stop holds the project.
 /// ref: docs/tasks.md "Stop all"
 fn refuse_stopped(project_id: &str, what: &str) -> Result<()> {
