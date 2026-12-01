@@ -153,21 +153,21 @@ fn a_check_run_that_exits_75_is_never_kept_and_one_that_exits_1_is() {
     let runs = |name: &str| {
         fs::read_to_string(fixture.root.join(name)).map_or(0, |text| text.matches("run").count())
     };
-    let flaky = fixture.json(&["task", "new", "CHECKRUN_REPEAT tempfail", "--json"])["id"]
-        .as_u64()
-        .unwrap()
-        .to_string();
-    let hard = fixture.json(&["task", "new", "CHECKRUN_REPEAT hardfail", "--json"])["id"]
-        .as_u64()
-        .unwrap()
-        .to_string();
-    for id in [&flaky, &hard] {
+    // ^ One task after the other: the fixture has one scenario slot, and a `check-run` that finds
+    // it taken answers `queued` instead of how it ended.
+    let repeated = |name: &str| {
+        let task = format!("CHECKRUN_REPEAT {name}");
+        let id = fixture.json(&["task", "new", &task, "--json"])["id"]
+            .as_u64()
+            .unwrap()
+            .to_string();
         assert_eq!(
-            settled(&fixture, id, &["ready", "failed"])["state"],
+            settled(&fixture, &id, &["ready", "failed"])["state"],
             "ready"
         );
-    }
-    let pair = trace_pair(&fixture, "tempfail");
+        trace_pair(&fixture, name)
+    };
+    let pair = repeated("tempfail");
     assert!(pair[0].0 == 1 && pair[1].0 == 1, "{pair:?}");
     assert!(
         !pair[0].1.contains("stored") && !pair[1].1.contains("stored"),
@@ -180,7 +180,7 @@ fn a_check_run_that_exits_75_is_never_kept_and_one_that_exits_1_is() {
         "{pair:?}"
     );
     assert_eq!(runs("tempfail.log"), 2);
-    let pair = trace_pair(&fixture, "hardfail");
+    let pair = repeated("hardfail");
     assert!(
         pair[0].0 == 1 && pair[0].1.contains("exit 1") && !pair[0].1.contains("stored"),
         "{pair:?}"
