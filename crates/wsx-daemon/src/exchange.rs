@@ -380,15 +380,11 @@ impl ExchangeInput {
 }
 
 // ^ Provider-specific editor protocol, never agent identity or completion.
-// Documented Ctrl+S stashes idle Claude input; fresh empty chrome is the ACK.
+// Documented Ctrl+S stashes Claude input, idle or at work; fresh empty chrome is the ACK.
 // See docs/agent-orchestration.md and Claude's interactive-mode documentation.
-pub(crate) fn claude_editor(observation: &AgentTerminalObservation) -> Option<&str> {
-    if claude_status::classify(&observation.title, &observation.text)
-        != Some(claude_status::TerminalEvidence::Idle)
-    {
-        return None;
-    }
-    claude_input(observation)
+/// Whether Claude's editor holds no typed text: empty, or only its dimmed suggestion.
+fn claude_editor_empty(runtime: &TerminalRuntime, observation: &AgentTerminalObservation) -> bool {
+    claude_input(observation) == Some("") || claude_suggestion(runtime)
 }
 
 /// The text of Claude's input line, at work or idle; `Some("")` when it is empty.
@@ -439,15 +435,7 @@ pub(crate) fn claude_input(observation: &AgentTerminalObservation) -> Option<&st
 // `❯ Try "fix typecheck errors"` or, after a turn, a next prompt in plain words
 // (Claude 2.1.300). Claude draws it dimmed; text a person typed is not. Only the
 // editor line of the frame, dimmed as a whole, counts as empty, whatever its words.
-pub(crate) fn claude_suggestion(
-    runtime: &TerminalRuntime,
-    observation: &AgentTerminalObservation,
-) -> bool {
-    if claude_status::classify(&observation.title, &observation.text)
-        != Some(claude_status::TerminalEvidence::Idle)
-    {
-        return false;
-    }
+fn claude_suggestion(runtime: &TerminalRuntime) -> bool {
     let Ok(frame) = runtime.frame() else {
         return false;
     };
@@ -494,7 +482,10 @@ pub(crate) fn validate_draft_target(
     let observation = runtime
         .agent_observation()
         .map_err(|_| api("editor_unavailable", "cannot read current Claude editor"))?;
-    if claude_editor(&observation).is_none() && !claude_suggestion(runtime, &observation) {
+    if claude_status::classify(&observation.title, &observation.text)
+        != Some(claude_status::TerminalEvidence::Idle)
+        || (claude_input(&observation).is_none() && !claude_suggestion(runtime))
+    {
         return Err(api(
             "editor_unavailable",
             "Claude input editor is not visibly idle",
@@ -511,7 +502,7 @@ pub(crate) fn stash_claude_draft(
         .agent_observation()
         .map_err(|_| api("editor_unavailable", "cannot observe Claude editor"))?;
     // An empty editor needs no key: Ctrl+S would restore the existing stash.
-    if claude_editor(&before) == Some("") || claude_suggestion(runtime, &before) {
+    if claude_editor_empty(runtime, &before) {
         return Ok(());
     }
     runtime
@@ -523,9 +514,7 @@ pub(crate) fn stash_claude_draft(
             .agent_observation()
             .map_err(|_| api("editor_unavailable", "cannot observe stashed Claude editor"))?;
         // ^ The emptied editor may show Claude's dimmed suggestion again.
-        if after.revision > before.revision
-            && (claude_editor(&after) == Some("") || claude_suggestion(runtime, &after))
-        {
+        if after.revision > before.revision && claude_editor_empty(runtime, &after) {
             return Ok(());
         }
         std::thread::sleep(Duration::from_millis(10));
@@ -1486,18 +1475,21 @@ pub(crate) fn steer_agent(
         let observation = runtime
             .agent_observation()
             .map_err(|_| api("editor_unavailable", "cannot observe Claude's input line"))?;
-        // ^ Typed text in the input line would be sent with this message.
-        if claude_input(&observation) != Some("") {
+        // ^ Ambiguous placeholder UI or no editor on the screen (a dialog): nothing to type into.
+        if claude_input(&observation).is_none() && !claude_suggestion(&runtime) {
             return Err(api(
                 "editor_unavailable",
-                "Claude's input line is not empty",
+                "Claude's input line is not shown",
             ));
         }
         take_terminal_lease(&mut state, pane_id, takeover)?;
         runtime
     };
-    deliver_agent_exchange(&runtime, text, Instant::now() + AGENT_EXCHANGE_WRITE_LIMIT)
-        .map_err(terminal_api)?;
+    let deadline = Instant::now() + AGENT_EXCHANGE_WRITE_LIMIT;
+    // ^ Text a person typed in the input line would go with this message: Ctrl+S stashes it
+    // and Claude puts it back once the message is sent (Claude Code 2.1.331, mid-turn).
+    stash_claude_draft(&runtime, deadline)?;
+    deliver_agent_exchange(&runtime, text, deadline).map_err(terminal_api)?;
     let revision = lock(&daemon.state).revision;
     Ok(Response::Ack { revision })
 }
