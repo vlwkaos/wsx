@@ -1,7 +1,6 @@
 //! The repo service's sweep of stale worktrees tells each thing it did when it did it, not when
-//! the whole sweep ends. The 2026-12-01 case: a leftover process was stopped and the chat never
-//! heard of it. Here a later step of the same sweep is held by git. ref: docs/tasks.md "Stale
-//! worktrees"
+//! the whole sweep ends, and a replaced wsx binary does not restart the service in the middle of
+//! it. Here a later step of the sweep is held by git. ref: docs/tasks.md "Stale worktrees"
 mod common;
 
 use common::Fixture;
@@ -10,7 +9,7 @@ use std::{
     fs,
     os::unix::fs::PermissionsExt,
     process::{Command, Stdio},
-    time::{Duration, Instant},
+    time::{Duration, Instant, SystemTime},
 };
 
 /// Held worktrees: the sweep gives each one's `git status` 10 s, so it stays held this many
@@ -18,7 +17,7 @@ use std::{
 const HELD: usize = 4;
 
 #[test]
-fn a_stop_is_told_while_a_later_step_of_the_sweep_is_held() {
+fn a_held_sweep_has_told_its_stop_and_a_replaced_binary_waits_for_it() {
     let fixture = Fixture::with_tasks_config(
         "  prune: { idleDays: 0.00002, removeDays: 0.00002, scratchDays: 0 }\n",
     );
@@ -70,7 +69,16 @@ fn a_stop_is_told_while_a_later_step_of_the_sweep_is_held() {
     // ^ The worktrees are idle after 1 s (the config says days).
     std::thread::sleep(Duration::from_secs(2));
     // ^ Starts the repo's service, whose first tick sweeps; no message, so no turn reads git.
-    let started = fixture.wsx(&["chat", "lead"]);
+    // It runs from its own wsx, which the test replaces below.
+    let installed = fixture.root.join("installed");
+    fs::create_dir_all(&installed).expect("the install folder");
+    let wsx = installed.join("wsx");
+    fs::copy(env!("CARGO_BIN_EXE_wsx"), &wsx).expect("install wsx");
+    let started = fixture
+        .command(&wsx)
+        .args(["chat", "lead"])
+        .output()
+        .expect("run the installed wsx");
     assert!(started.status.success(), "{started:?}");
 
     let wanted = format!("pruned: stopped 1 process that outlived task #{task} ");
@@ -84,19 +92,63 @@ fn a_stop_is_told_while_a_later_step_of_the_sweep_is_held() {
                 e["from"] == "events" && e["text"].as_str().is_some_and(|t| t.contains(&wanted))
             })
     };
-    // ^ Well under the `HELD` x 10 s the sweep is held for.
-    let deadline = Instant::now() + Duration::from_secs(25);
-    while !told() && Instant::now() < deadline {
-        std::thread::sleep(Duration::from_millis(200));
-    }
-    let (heard, stopped) = (told(), reaped.is_finished());
-    fs::write(fixture.root.join("release"), "").expect("release the hook");
-    assert!(stopped, "the sweep did not stop the leftover process");
+    // ^ Well under the `HELD` x 10 s the sweep is held for. A failed assert leaves no hook
+    // behind: it ends once the fixture's folder is gone.
+    let heard = within(Duration::from_secs(25), told);
+    assert!(
+        reaped.is_finished(),
+        "the sweep did not stop the leftover process"
+    );
     assert!(
         heard,
         "the chat heard nothing of the stop while the sweep was held: {}",
         fs::read_to_string(&log).unwrap_or_default()
     );
+
+    let sessions = fixture.json(&["session", "list", "--json"]);
+    let service = sessions
+        .as_array()
+        .expect("a session list")
+        .iter()
+        .filter_map(|session| session["display_name"].as_str())
+        .find(|label| label.starts_with("task-repo-"))
+        .expect("the repo service's session");
+    let restarts = || {
+        let screen = fixture.wsx(&["session", "peek", service, "--trim"]);
+        assert!(screen.status.success(), "{screen:?}");
+        String::from_utf8_lossy(&screen.stdout).contains("binary was replaced")
+    };
+    // ^ As an install does: another file takes the name.
+    let new = installed.join("wsx.new");
+    fs::copy(&wsx, &new).expect("copy wsx");
+    fs::File::options()
+        .write(true)
+        .open(&new)
+        .and_then(|file| file.set_modified(SystemTime::now()))
+        .expect("date the new wsx");
+    fs::rename(&new, &wsx).expect("replace wsx");
+    // ^ Several of the service's 1 s ticks.
+    assert!(
+        !within(Duration::from_secs(4), restarts),
+        "the service restarted in the middle of its sweep"
+    );
+    fs::write(fixture.root.join("release"), "").expect("release the hook");
+    assert!(
+        within(Duration::from_secs(30), restarts),
+        "the service did not restart after its sweep"
+    );
+}
+
+/// Whether `done` came true before `limit` passed.
+fn within(limit: Duration, done: impl Fn() -> bool) -> bool {
+    let deadline = Instant::now() + limit;
+    while !done() {
+        if Instant::now() >= deadline {
+            return false;
+        }
+        std::thread::sleep(Duration::from_millis(200));
+    }
+    true
 }
 
 /// The leftover process: this test binary, run from the closed task's folder.

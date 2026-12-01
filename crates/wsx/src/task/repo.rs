@@ -278,8 +278,11 @@ impl Repo {
                 }
             }
             // ^ A replaced binary: exec it once nothing is on its way, so a new service follows.
-            // A running sweep ends first: an exec would end it between a stop and its note.
-            if !self.pruning
+            // A running sweep ends first: an exec would end it between an action and its note.
+            // One still running a sweep interval later hangs, and the restart is the way out.
+            let sweeping =
+                self.pruning && self.pruned.is_some_and(|at| at.elapsed() < prune_sweep());
+            if !sweeping
                 && self.in_flight == 0
                 && self.outbox.is_empty()
                 && self.binary.as_ref().is_some_and(Binary::replaced)
