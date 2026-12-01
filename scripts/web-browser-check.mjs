@@ -630,18 +630,18 @@ async function markdown() {
   await until("/^(Copied|Copy failed)$/.test(document.querySelector('.code-head button').textContent)", "Copy did not answer");
 }
 
-// A compacted conversation: its summary is marked as a summary and shown whole, without
-// Claude's fixed words around it.
+// A compacted conversation: its summary is marked as a summary, closed to its label, and whole
+// once opened, without Claude's fixed words around it.
 async function summary(light = false) {
   await openSession("compacted");
   await until("!!document.querySelector('.summary .markdown h2') && document.querySelectorAll('.bubble').length === 2", "the compacted conversation did not render");
-  const seen = await evaluate(`(() => { const body = document.querySelector('.summary-body');
-    return { first: document.querySelector('.log > :not(.note)').className, label: document.querySelector('.summary-label').textContent,
-      heading: body.querySelector('h2').textContent, last: [...body.querySelectorAll('li')].at(-1)?.textContent,
+  const seen = await evaluate(`(() => { const body = document.querySelector('.summary-body'), closed = window.summaryOpened || (!document.querySelector('.summary').open && !body.checkVisibility()); window.summaryOpened = true;
+    if (!document.querySelector('.summary').open) document.querySelector('.summary-label').click(); return { closed, first: document.querySelector('.log > :not(.note)').className, label: document.querySelector('.summary-label').textContent,
+      heading: body.querySelector('h2').textContent, last: [...body.querySelectorAll('li')].at(-1)?.textContent, shown: body.checkVisibility(),
       buttons: document.querySelectorAll('.summary button').length, text: body.textContent }; })()`);
-  if (seen.first !== "summary" || seen.label !== "Summary of the earlier conversation" || seen.heading !== "Goal"
+  if (!seen.closed || !seen.shown || seen.first !== "summary" || seen.label !== "Summary of the earlier conversation" || seen.heading !== "Goal"
     || seen.last !== "Step 12 of the fix is done." || seen.buttons || /continued from a previous|If you need specific/.test(seen.text)) {
-    await fail(`the summary is not shown whole: ${JSON.stringify(seen)}`);
+    await fail(`the summary is not closed, then whole once opened: ${JSON.stringify(seen)}`);
   }
   await sound("compacted conversation");
   await shot(light ? "chat-summary-light" : "chat-summary");

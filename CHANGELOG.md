@@ -20,6 +20,7 @@ Releases before 0.43.0 are on [GitHub Releases](https://github.com/vlwkaos/wsx/r
 
 - Home (web and TUI) lists chats newest message first; a need no longer lifts a row. The For you row on top and each row's count still show the needs.
 - Web: a session's chat draws its messages as the project chat's bubbles: yours on the right, the agent's in a box on the left, the time under each run. Themes style `.bubble` (was `.message`).
+- Web: a session's chat shows a compaction summary closed to its label; a tap opens it.
 - Web: a session's chat has the project chat's composer: the same card, drawn by one component (`ComposerBox`).
 - Web: talk with another lead or chat is a card edged in that chat's color, with its newest message's first line, instead of a grey `Talked to` line folded among the event lines. A session's model shows as the project chat's tag.
 - Names: the main chat's agent is the **lead** on every screen, help line and doc. This includes "Lead chat" on `m` and the notification switch "A chat needs me". The `--to manager` alias and the `task manager-host` argv keep their names.
@@ -104,6 +105,7 @@ Releases before 0.43.0 are on [GitHub Releases](https://github.com/vlwkaos/wsx/r
 
 ### Fixed
 
+- Web: a session chat's message to an idle Claude no longer waits and fails with "editor_unavailable" after a wsx update: wsxd keeps the terminal title through a live handoff, and finds Claude's editor under its footer rows when there is no title.
 - Web: Back right after a task link (a notification) opened its sheet could put the sheet back over the chat; it now closes it.
 - Web: a new line in a chat's composer no longer moves the conversation. At the end of the chat with the keyboard up, the last message stays its normal gap above the composer.
 - Web: a long quoted line over the composer ends in an ellipsis inside the card; its × stays inside the border.

@@ -36,6 +36,10 @@ pub struct TerminalHandoffState {
     #[serde(default)]
     pub keyboard_state_ansi: String,
     pub alternate_screen: bool,
+    /// The program's window title (OSC 2): Claude's idle `✳` lives only there, and an idle
+    /// program does not set it again. Empty from a predecessor that did not send it.
+    #[serde(default)]
+    pub title: String,
 }
 
 pub(super) fn set_reader_paused(
@@ -100,6 +104,13 @@ pub(super) fn restored_emulator(
     }
     let cursor = format!("\x1b[{};{}H", state.cursor_y + 1, state.cursor_x + 1);
     emulator.terminal.write(cursor.as_bytes());
+    // ^ Control characters would end the OSC early and reach the screen.
+    let title: String = state.title.chars().filter(|c| !c.is_control()).collect();
+    if !title.is_empty() {
+        emulator
+            .terminal
+            .write(format!("\x1b]2;{title}\x07").as_bytes());
+    }
     emulator.sync_input();
     Ok(emulator)
 }
@@ -205,6 +216,7 @@ impl TerminalRuntime {
             kitty_keyboard_flags: terminal.kitty_keyboard_flags()?,
             keyboard_state_ansi: terminal.keyboard_state_ansi()?,
             alternate_screen: terminal.active_screen()? == ghostty::ActiveScreen::Alternate,
+            title: terminal.title()?,
         })
     }
 
