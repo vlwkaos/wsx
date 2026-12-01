@@ -290,9 +290,12 @@ pub(crate) fn create(task: NewTask) -> Result<(TaskDir, TaskRecord, Option<TaskS
         .transpose()?;
     // ^ A chat's agent hands a task only work that meets no one's: not the main checkout's
     // uncommitted files (the lead's own edits, or the owner's), nor an open task's files. A wait
-    // (`--after`) or a child (`--into`) is ordered already; the owner's own `new` is not judged.
-    // ref: docs/tasks.md "Lead"
-    if crate::task::acting_as_chat() && wait.is_none() && parent.is_none() {
+    // (`--after`) or a child (`--into`) is ordered already; the owner's own `new`, and wsx's own
+    // (the repo service's idle task, as the main chat), are not judged: only a command the chat
+    // host runs for its agent carries `WSX_TASK_FROM`. ref: docs/tasks.md "Lead"
+    let agent = crate::task::acting_as_chat()
+        && std::env::var_os(crate::task::broker::FROM_ENV).is_some_and(|from| !from.is_empty());
+    if agent && wait.is_none() && parent.is_none() {
         refuse_meetings(&project.path, &project_id, &files)?;
     }
     let dir = TaskDir::allocate(&project_id)?;
