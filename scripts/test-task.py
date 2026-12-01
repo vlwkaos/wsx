@@ -876,8 +876,9 @@ def manager_up(created):
     assert os.readlink(plugin / 'skills') == str(owner_skills), os.readlink(plugin / 'skills')
     # ^ No prompts inside wsx's boundary (docs/tasks.md "Permissions").
     assert launch['mode'] == 'bypassPermissions' and 'permissions' not in launch['settings'], launch['settings']
-    # ^ A manager leaves out the owner's CLAUDE.md files (context-split option 2) and, as a worker, the auto memory.
-    assert launch['settings']['autoMemoryEnabled'] is False and '**/CLAUDE.md' in launch['settings']['claudeMdExcludes'], launch['settings']
+    # ^ The trusted lead reads the owner's CLAUDE.md files as a plain session does; as a worker, no auto
+    # memory (docs/tasks.md "Lead"). A chat with a goal leaves them out (context-split option 2).
+    assert launch['settings']['autoMemoryEnabled'] is False and 'claudeMdExcludes' not in launch['settings'], launch['settings']
     assert launch['model'] == 'fake-manager' and Path(page).read_text().startswith('# demo\n\n## Goal')
     # ^ A manager turn that leaves the overview over the cap (60 lines, 4,000 characters) gets one
     # follow-up turn that names the sizes; the second over-cap result gets no third
@@ -1020,7 +1021,7 @@ def manager_up(created):
                  'open with `> message <id>`', "Judge from the owner's words whether the owner wants to talk it over",
                  'no task or `add` until the owner agrees, then one `new` or `add` with all', 'Work starts at once', 'as a mermaid diagram',
                  'Similar work or the same area goes to the open task', 'Every new task names its files',
-                 'stands alone, since a worker cannot ask', 'every project and agent adapter', 'runs with `--size small`',
+                 'stands alone, since a worker cannot ask', 'every project and agent adapter', 'Hand a branch of it to a task',
                  'One goal is one task', 'run `wsx project stop` once', '`--into <n>`', 'for lean code', "its prompt and each later add",
                  'naming each ask it missed', 'Check the fixture rule.', 'tell that worker to prove it',
                  "only when the owner's message of this turn says", '`--owner-said <id>` (on `land`, `close --discard`, `deploy`, `release`, `push`)', 'never name a message that did not ask',
@@ -1083,7 +1084,7 @@ def manager_up(created):
     added = js('chat', 'say', 'RUN wsx task add %d "WORK s2.txt" -p demo --json' % running)
     assert '-> 0' in reply_to(added['id'])['text']
     # Any command shape reaches the broker: `;`, a heredoc with a multi-line prompt, a pipe.
-    script = js('chat', 'say', "SCRIPT\nwsx chat ledger -p demo --json >/dev/null; wsx task new -p demo --json - <<'EOF'\n"
+    script = js('chat', 'say', "SCRIPT\nwsx chat ledger -p demo --json >/dev/null; wsx task new --files h1.txt -p demo --json - <<'EOF'\n"
                 "WORK h1.txt\nsecond line of the prompt\nEOF\nwsx task list -p demo --json | grep -c '\"id\"' >/dev/null && echo piped")
     answer = reply_to(script['id'])['text']
     assert answer.startswith('script -> 0') and answer.rstrip().endswith('piped'), answer
@@ -1091,7 +1092,8 @@ def manager_up(created):
     first = next(e for e in log(heredoc_task) if e['kind'] == 'message')
     assert first['text'] == 'WORK h1.txt\nsecond line of the prompt', first
     assert wait_state(heredoc_task, 'ready', 'failed')['state'] == 'ready'
-    # Under the broker no other command runs, neither in the CLI nor at the host.
+    # Under the broker a bare flag (the TUI's argv) never runs, in the CLI or at the host; the trusted lead
+    # runs any other `wsx` command at its host (docs/tasks.md "Permissions").
     refused = js('chat', 'say', 'RUN wsx --version\nRUN wsx task host %s 1' % launch['cwd'])
     text = reply_to(refused['id'])['text']
     assert 'ran: wsx --version -> 2 wsx: only `wsx chat`, `wsx task`, `wsx project` and `wsx memory` commands run here' in text, text
@@ -1102,15 +1104,19 @@ def manager_up(created):
                        '--verified-by owner:1 --json' % (work / 'manager-rule.txt'))['id'])['text']
     assert '-> 0 {"slug":"manager-rule","kind":"rule"' in text, text
     assert [h['slug'] for h in memory_records(cli('memory', 'search', 'rules', '--json').stdout)] == ['manager-rule']
-    with socket.socket(socket.AF_UNIX) as raw:
-        raw.connect(launch['broker'])
-        raw.sendall(json.dumps({'argv': ['daemon', 'stop'], 'stdin': None, 'cwd': str(project)}).encode())
-        try:
-            raw.shutdown(socket.SHUT_WR)
-        except OSError:
-            pass  # ^ The broker refuses at the first line and may close before this half-close (macOS: ENOTCONN).
-        direct = json.loads(raw.makefile().read())
-    assert direct['code'] == 2 and 'only `wsx chat`, `wsx task` and `wsx project` commands' in direct['stderr'], direct
+    def broker_runs(argv):
+        with socket.socket(socket.AF_UNIX) as raw:
+            raw.connect(launch['broker'])
+            raw.sendall(json.dumps({'argv': argv, 'stdin': None, 'cwd': str(project)}).encode())
+            try:
+                raw.shutdown(socket.SHUT_WR)
+            except OSError:
+                pass  # ^ The broker refuses at the first line and may close before this half-close (macOS: ENOTCONN).
+            return json.loads(raw.makefile().read())
+    direct = broker_runs(['session', 'list', '--json'])
+    assert direct['code'] == 0 and isinstance(json.loads(direct['stdout']), list), direct
+    direct = broker_runs([])
+    assert direct['code'] == 2 and 'the wsx screen does not run for an agent' in direct['stderr'], direct
     assert wait_state(running, 'ready', 'failed')['state'] == 'ready'
     assert [e['mode'] for e in log(running) if e['kind'] == 'message'] == ['prompt', 'add']
     manager_log = home_dir(Path(created['task_dir']).parent) / 'log.jsonl'
@@ -3832,8 +3838,8 @@ def part_worker(created=None):
     stopped = js('chat', 'say', 'RUN wsx task stop %d -p demo --json' % held)
     assert 'ran: wsx task stop %d -p demo --json -> 0' % held in reply_to(stopped['id'])['text']
     assert wait_state(held, 'waiting')['record']['waiting']['on'] == 'owner'
-    # The manager's boundary denies the main checkout, its git folder and a push (docs/tasks.md
-    # "Permissions"): a write, its own commit and a push from inside it fail and change nothing.
+    # The trusted lead writes the main checkout as a plain session does; a push from inside its
+    # boundary still fails (docs/tasks.md "Permissions").
     shared = project / 'shared.txt'
     shared.write_text('one\ntwo\nthree\nfour\nfive\n')
     git('add', 'shared.txt')
@@ -3842,10 +3848,10 @@ def part_worker(created=None):
     main_tip = git('rev-parse', 'main')
     denied = reply_to(js('chat', 'say', '\n'.join((
         'RUN echo x > manager-wrote.txt',
-        'RUN git -c user.name=o -c user.email=o@example.invalid commit -q -m "owner edit: shared.txt" -- shared.txt',
         'RUN git push %s HEAD:refs/heads/manager-pushed' % origin)))['id'])['text']
-    assert denied.count('-> 0') == 0 and "'remote-wsx-task-push' is not a git command" in denied, denied
-    assert not (project / 'manager-wrote.txt').exists() and git('rev-parse', 'main') == main_tip
+    assert denied.count('-> 0') == 1 and "'remote-wsx-task-push' is not a git command" in denied, denied
+    assert (project / 'manager-wrote.txt').read_text() == 'x\n' and git('rev-parse', 'main') == main_tip
+    (project / 'manager-wrote.txt').unlink()
     assert git('--git-dir', str(origin), 'for-each-ref', 'refs/heads/manager-pushed') == ''
     assert git('status', '--porcelain', 'shared.txt') == 'M shared.txt'
     # A land refused on the owner's uncommitted change on main that the task's change overlaps: on
@@ -3890,17 +3896,16 @@ def part_worker(created=None):
     for n in (probed, held):
         js('task', 'close', n, '--discard')
 
-    # 23g. The manager's new task may name files an open task names or changes (docs/tasks.md
-    # "Store"): it is made, and its land rebases it; one parked after that task keeps the wait.
+    # 23g. The lead's new task that names files an open task names is refused, with the task it meets;
+    # one parked after that task is made and keeps the wait (docs/tasks.md "Lead").
     # `why` and `review` read a task for the manager, through its broker as for the owner
     # (docs/tasks.md "Chat host").
     mark('23g')
     ov_gate = work / 'release-23g'
     ov_first = js('task', 'new', '--files', 'ov*.txt', '--title', 'Overlap first', 'WAIT %s WORK ov-a.txt' % ov_gate)['id']
     ov_new = 'RUN wsx task new --files "ov*.txt" -p demo --json%s NOOP'
-    ov_beside = next_task()
     made = reply_to(js('chat', 'say', ov_new % '')['id'])['text']
-    assert '-> 0' in made, made
+    assert '-> 1' in made and 'meets open #%d (ov*.txt)' % ov_first in made, made
     ov_after = next_task()
     assert '-> 0' in reply_to(js('chat', 'say', ov_new % (' --after %d --because files' % ov_first))['id'])['text']
     why = js('task', 'why', ov_after)
@@ -3916,7 +3921,7 @@ def part_worker(created=None):
     assert 'ov-a.txt' in review['stat'] and '+++ b/ov-a.txt' in review['diff'], review
     said_review = reply_to(js('chat', 'say', 'RUN wsx task review %d -p demo' % ov_first)['id'])['text']
     assert '-> 0' in said_review and '== prompt ' in said_review, said_review
-    for n in (ov_first, ov_beside, ov_after):
+    for n in (ov_first, ov_after):
         js('task', 'close', n, '--discard')
 
     # 23s. An untrusted agent (Pi with any model) runs under the strict profile and the broker's
