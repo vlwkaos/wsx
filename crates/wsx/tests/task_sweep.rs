@@ -115,49 +115,46 @@ fn a_held_sweep_has_told_its_stop_and_a_replaced_binary_waits_for_it() {
 
 /// The service that stopped a leftover process ends before it sends the line, as a kill, a crash
 /// or a replaced service does: the next service tells the stop from its record in the task's
-/// log, once. The line waits `EVENT_QUIET` (3 s) before it goes, and the kill comes at once.
+/// log, once. The first service is this test's child with a 60 s event quiet, so its line cannot
+/// go before the kill; the next one is started as usual, with the 3 s quiet.
 /// ref: docs/tasks.md "Stale worktrees"
 #[test]
 fn a_stop_is_told_once_when_its_service_ends_before_telling() {
     let fixture = Fixture::new();
     let task = fixture.new_task("NOOP");
-    let copy = fixture.settled(&task)["record"]["working_copy"]
+    let record = fixture.settled(&task)["record"].clone();
+    let copy = record["working_copy"]
         .as_str()
         .expect("a working copy")
         .to_string();
+    let project_id = record["project_id"].as_str().expect("a project id");
     let closed = fixture.wsx(&["task", "close", &task, "--discard"]);
     assert!(closed.status.success(), "{closed:?}");
     let (_, reaped) = leftover(&copy);
-    let lead = || {
-        let started = fixture.wsx(&["chat", "lead"]);
-        assert!(started.status.success(), "{started:?}");
-    };
-    // ^ Starts the repo's service, whose first tick sweeps.
-    lead();
-    let deadline = Instant::now() + Duration::from_secs(30);
-    while !reaped.is_finished() {
-        assert!(
-            Instant::now() < deadline,
-            "the sweep did not stop the leftover process"
-        );
-        std::thread::sleep(Duration::from_millis(10));
+    // ^ The repo's service, whose first tick sweeps.
+    let mut service = fixture
+        .command(std::path::Path::new(env!("CARGO_BIN_EXE_wsx")))
+        .args(["task", "repo-host", project_id])
+        .env("WSX_TEST_EVENT_QUIET_SECS", "60")
+        .stdout(Stdio::null())
+        .spawn()
+        .expect("start the repo's service");
+    if !within(Duration::from_secs(30), || reaped.is_finished()) {
+        let _ = service.kill();
+        panic!("the sweep did not stop the leftover process");
     }
-    let id = service_label(&fixture)
-        .strip_prefix("task-repo-")
-        .expect("a service label")
-        .to_string();
-    let service = wsx_core::process::find(|argv, _| {
-        argv.len() == 4 && argv[1..] == [&b"task"[..], b"repo-host", id.as_bytes()]
-    });
-    assert_eq!(service.len(), 1, "the service's process: {service:?}");
-    // SAFETY: a signal to the service this test started.
-    assert_eq!(unsafe { libc::kill(service[0], libc::SIGKILL) }, 0);
+    // ^ The record is written before the signal: once the line is queued, the kill.
+    std::thread::sleep(Duration::from_secs(2));
+    service.kill().expect("kill the service");
+    let ended = service.wait().expect("reap the service");
+    assert!(!ended.success(), "the service ended by itself: {ended:?}");
     assert_eq!(
         told(&fixture, &task),
         0,
         "the line went before the kill; the test proves nothing"
     );
-    lead();
+    let lead = fixture.wsx(&["chat", "lead"]);
+    assert!(lead.status.success(), "{lead:?}");
     assert!(
         within(Duration::from_secs(20), || told(&fixture, &task) > 0),
         "the stop was never told: {}",

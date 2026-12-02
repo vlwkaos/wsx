@@ -1094,11 +1094,17 @@ impl Repo {
                 continue;
             }
             let length = std::fs::metadata(dir.file(store::LOG_FILE)).map_or(0, |meta| meta.len());
-            if self.stop_logs.insert(record.id, length) == Some(length) {
+            if self.stop_logs.get(&record.id) == Some(&length) {
                 continue;
             }
+            // ^ A log that did not read is read again on the next tick: its length is kept
+            // only once its records were seen.
+            let Ok(entries) = dir.read_log_tail(ENDED_LOG_BYTES) else {
+                continue;
+            };
+            self.stop_logs.insert(record.id, length);
             let told = self.observed_stops.get(&record.id).copied().unwrap_or(0);
-            for entry in dir.read_log_tail(ENDED_LOG_BYTES).unwrap_or_default() {
+            for entry in entries {
                 let LogEvent::ProcessesStopped { by, processes } = entry.event else {
                     continue;
                 };
