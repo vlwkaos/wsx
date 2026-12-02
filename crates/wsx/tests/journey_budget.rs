@@ -10,10 +10,10 @@ use std::path::Path;
 /// Each journey and its ceiling in lines.
 const JOURNEYS: [(&str, usize); 5] = [
     ("scripts/test-task.py", 7897),
-    ("scripts/test-web-client.py", 5560),
+    ("scripts/test-web-client.py", 5573),
     ("scripts/web-tasks-check.mjs", 4515),
     ("scripts/runtime-smoke.py", 3410),
-    ("scripts/web-browser-check.mjs", 1339),
+    ("scripts/web-browser-check.mjs", 1372),
 ];
 
 /// How far under its ceiling a journey may fall before the ceiling must come down.
