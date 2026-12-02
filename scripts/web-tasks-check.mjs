@@ -4289,7 +4289,7 @@ phase("Media a message names (docs/web-client-chat.md Markdown, doc");
     pen.fillStyle = '#7a3d8c'; pen.fillRect(0, 0, 240, 320); pen.fillStyle = '#ffffff'; pen.fillRect(120, 220, 120, 100); return canvas.toDataURL('image/png'); })()`);
   fs.writeFileSync(path.join(kept, "r1-4.png"), Buffer.from(tall.split(",")[1], "base64"));
   const now = Date.now();
-  const item = (id, check, state, capture, poster, at) => JSON.stringify({ id, task: 1, revision: 1, commit: "0".repeat(40), check, pass_if: "it reads well", state, capture, ...(poster && { poster }), unix_ms: at });
+  const item = (id, check, state, capture, poster, at) => JSON.stringify({ id, task: 1, revision: 1, commit: "0".repeat(40), check, pass_if: "it reads well", state, captures: [capture], ...(poster && { poster }), unix_ms: at });
   fs.appendFileSync(checksFile, [item("c900", "the chart reads", "passed", "captures/r1-1.png", null, now - 5000), item("c901", "the clip plays", "skipped", "captures/r1-2.mp4", "captures/r1-2.poster.png", now - 4000),
     item("c902", "the old shot", "failed", "captures/r1-3.png", null, now - 3000), item("c903", "the tall shot", "passed", "captures/r1-4.png", null, now - 2000)].join("\n") + "\n");
   fs.copyFileSync(path.join(folder, "clip.mp4"), path.join(folder, "bare.mp4"));
