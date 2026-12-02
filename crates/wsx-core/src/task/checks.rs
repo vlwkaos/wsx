@@ -1,5 +1,5 @@
-//! The project's "To check" list: the Human Verify items of landed tasks, which the owner
-//! checks at their own time and before a public release.
+//! The project's "To check" list: the Human Verify items of ready and landed tasks, which the
+//! owner checks at their own time and before a public release.
 //! ref: docs/tasks.md "To check"
 
 use super::store::{
@@ -32,6 +32,9 @@ pub enum CheckState {
     /// Closed by the owner's reply: between passed and failed, its words are the `note` the
     /// lead gets, as a fail's note is. ref: docs/tasks.md "To check"
     Replied,
+    /// Taken off the list without the owner: a newer revision replaced it, or the task was
+    /// closed before it landed. `read` hides it; its id is never reused.
+    Withdrawn,
 }
 
 /// One line of `checks.jsonl`. The file only grows: a later line with the same id is the
@@ -81,13 +84,15 @@ pub struct CheckItem {
     pub added_unix_ms: u64,
 }
 
-/// Every item in its current row, in the order collected.
+/// Every item in its current row, in the order collected, but the withdrawn.
 pub fn read(project_id: &str) -> Result<Vec<CheckItem>> {
     let path = project_dir(project_id)?.join(CHECKS_FILE);
     if !path.exists() {
         return Ok(Vec::new());
     }
-    Ok(fold(&read_bounded(&path, MAX_CHECKS_BYTES)?))
+    let mut items = fold(&read_bounded(&path, MAX_CHECKS_BYTES)?);
+    items.retain(|item| item.state != CheckState::Withdrawn);
+    Ok(items)
 }
 
 pub fn open_items(project_id: &str) -> Result<Vec<CheckItem>> {
@@ -151,8 +156,10 @@ pub fn change(
     Ok(rows)
 }
 
-/// Add the Human Verify items of a landed revision as open items, once per task and revision.
+/// Add the Human Verify items of a ready revision as open items, once per task and revision, and
+/// withdraw the open items of its task's older revisions: the newest revision is the one to check.
 /// Each of `captures` and the `poster` is already the name kept in the task folder, or empty.
+/// ref: docs/tasks.md "To check"
 pub fn collect(
     project_id: &str,
     task: u32,
@@ -160,10 +167,7 @@ pub fn collect(
     commit: &str,
     verify: &[HumanVerify],
 ) -> Result<Vec<CheckItem>> {
-    if verify.is_empty() {
-        return Ok(Vec::new());
-    }
-    change(project_id, |items| {
+    let rows = change(project_id, |items| {
         if items
             .iter()
             .any(|item| item.task == task && item.revision == revision)
@@ -171,28 +175,75 @@ pub fn collect(
             return Ok(Vec::new());
         }
         let now = now_unix_ms();
-        Ok(verify
+        let mut rows = withdrawn(items, now, |item| {
+            item.task == task && item.revision < revision
+        });
+        rows.extend(verify.iter().map(|item| CheckItem {
+            id: String::new(),
+            task,
+            revision,
+            commit: commit.to_string(),
+            check: item.check.clone(),
+            place: item.place.clone(),
+            captures: item.captures.clone(),
+            poster: Some(item.poster.clone()).filter(|name| !name.is_empty()),
+            pass_if: item.pass_if.clone(),
+            state: CheckState::Open,
+            note: None,
+            fix_task: None,
+            owner_said: None,
+            note_said: None,
+            unix_ms: now,
+            added_unix_ms: now,
+        }));
+        Ok(rows)
+    })?;
+    Ok(rows
+        .into_iter()
+        .filter(|item| item.state == CheckState::Open)
+        .collect())
+}
+
+/// The rows that withdraw the open items `which` picks.
+fn withdrawn(items: &[CheckItem], now: u64, which: impl Fn(&CheckItem) -> bool) -> Vec<CheckItem> {
+    items
+        .iter()
+        .filter(|item| item.state == CheckState::Open && which(item))
+        .map(|item| CheckItem {
+            state: CheckState::Withdrawn,
+            unix_ms: now,
+            ..item.clone()
+        })
+        .collect()
+}
+
+/// The task closed before it landed: its open items leave the list.
+pub fn withdraw_open(project_id: &str, task: u32) -> Result<()> {
+    change(project_id, |items| {
+        Ok(withdrawn(items, now_unix_ms(), |item| item.task == task))
+    })
+    .map(drop)
+}
+
+/// The revision landed at `commit`: its items, answered or not, name that commit. Nothing is
+/// added, and no row changes but the commit.
+pub fn landed(project_id: &str, task: u32, revision: u32, commit: &str) -> Result<()> {
+    change(project_id, |items| {
+        Ok(items
             .iter()
+            .filter(|item| {
+                item.task == task
+                    && item.revision == revision
+                    && item.state != CheckState::Withdrawn
+                    && item.commit != commit
+            })
             .map(|item| CheckItem {
-                id: String::new(),
-                task,
-                revision,
                 commit: commit.to_string(),
-                check: item.check.clone(),
-                place: item.place.clone(),
-                captures: item.captures.clone(),
-                poster: Some(item.poster.clone()).filter(|name| !name.is_empty()),
-                pass_if: item.pass_if.clone(),
-                state: CheckState::Open,
-                note: None,
-                fix_task: None,
-                owner_said: None,
-                note_said: None,
-                unix_ms: now,
-                added_unix_ms: now,
+                ..item.clone()
             })
             .collect())
     })
+    .map(drop)
 }
 
 /// Close open items as `state` (passed, failed or skipped; replied is `item_reply`'s): the named ones, or every open one when
@@ -412,6 +463,7 @@ pub fn state_name(state: CheckState) -> &'static str {
         CheckState::Failed => "failed",
         CheckState::Skipped => "skipped",
         CheckState::Replied => "replied",
+        CheckState::Withdrawn => "withdrawn",
     }
 }
 

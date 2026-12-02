@@ -1121,7 +1121,15 @@ impl Host {
                 self.end_turn("the task closed");
                 self.record.after = None;
                 self.log(LogEvent::Closed { discarded: discard });
-                // ^ A landed task keeps `landed`: its work is on the default branch.
+                // ^ A landed task keeps `landed`: its work is on the default branch. One that
+                // never landed takes its open To check items with it.
+                if self.record.state != TaskState::Landed {
+                    if let Err(error) =
+                        checks::withdraw_open(&self.record.project_id, self.record.id)
+                    {
+                        self.say(&format!("cannot withdraw the items to check: {error:#}"));
+                    }
+                }
                 if self.record.state != TaskState::Landed || discard {
                     self.set_state(TaskState::Closed);
                 }
@@ -3560,6 +3568,9 @@ impl Host {
         // ^ Readers act on the state: the result and report must be complete before it.
         self.write_result(result, results);
         self.write_report(state);
+        if state == TaskState::Ready {
+            self.collect_verify(commit);
+        }
         self.say(&format!("revision r{revision} at {commit:.12}"));
         // ^ A landing goes from checking straight to landed, or to ready with
         // land_stopped: readers never see a ready task that is still landing.
@@ -4291,9 +4302,10 @@ impl Host {
         }
     }
 
-    /// The revision is on the default branch: its Human Verify items join the project's
-    /// "To check" list before readers see `landed` (docs/tasks.md "To check"). A child's items
-    /// wait in its `result.json`, its captures kept, until its parent lands.
+    /// The revision is on the default branch: its Human Verify items, on the project's "To check"
+    /// list since it was ready, name the commit before readers see `landed` (docs/tasks.md
+    /// "To check"). A child's items wait in its `result.json`, its captures kept, until its
+    /// parent lands.
     fn landed(&mut self, commit: &str) {
         self.settle_landed(commit, true);
     }
@@ -4305,6 +4317,17 @@ impl Host {
             self.keep_verify_for_parent();
         } else {
             self.collect_verify(commit);
+            self.collect_children_verify(commit);
+            if let Err(error) = checks::landed(
+                &self.record.project_id,
+                self.record.id,
+                self.record.revision,
+                commit,
+            ) {
+                self.say(&format!(
+                    "cannot name the commit on the items to check: {error:#}"
+                ));
+            }
         }
         self.log(LogEvent::Landed {
             commit: commit.to_string(),
@@ -4365,11 +4388,32 @@ impl Host {
         );
     }
 
-    /// Add the revision's Human Verify items, with their captures, to "To check", then those
-    /// of the children that landed on this task. ref: docs/tasks.md "Parent tasks"
+    /// Add the ready revision's Human Verify items, with their captures, to "To check", once per
+    /// revision; a newer revision replaces the open items of the older one. A task that landed
+    /// without them (it was ready before they were added at ready) gets them at its land.
     fn collect_verify(&mut self, commit: &str) {
+        let (project, task, revision) = (
+            self.record.project_id.clone(),
+            self.record.id,
+            self.record.revision,
+        );
+        let known = checks::read(&project).is_ok_and(|items| {
+            items
+                .iter()
+                .any(|item| item.task == task && item.revision == revision)
+        });
+        if known {
+            return;
+        }
         let verify = self.kept_verify();
-        let mut items = vec![(self.record.id, self.record.revision, verify)];
+        if let Err(error) = checks::collect(&project, task, revision, commit, &verify) {
+            self.say(&format!("cannot add the items to check: {error:#}"));
+        }
+    }
+
+    /// The items of the children that landed on this task join "To check" under their own
+    /// numbers. ref: docs/tasks.md "Parent tasks"
+    fn collect_children_verify(&mut self, commit: &str) {
         for (dir, child) in
             view::children(&self.record.project_id, self.record.id).unwrap_or_default()
         {
@@ -4382,12 +4426,13 @@ impl Host {
                 })
                 .unwrap_or_default()
                 .human_verify;
-            items.push((child.id, child.revision, verify));
-        }
-        for (task, revision, verify) in items {
-            if let Err(error) =
-                checks::collect(&self.record.project_id, task, revision, commit, &verify)
-            {
+            if let Err(error) = checks::collect(
+                &self.record.project_id,
+                child.id,
+                child.revision,
+                commit,
+                &verify,
+            ) {
                 self.say(&format!("cannot add the items to check: {error:#}"));
             }
         }

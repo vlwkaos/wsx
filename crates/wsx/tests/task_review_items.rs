@@ -307,6 +307,47 @@ fn a_project_with_no_checks_leaves_a_ready_task_for_a_land_by_hand() {
 
 // ref: docs/tasks.md "To check"
 #[test]
+fn a_ready_tasks_items_are_listed_before_the_land_and_stay_answered_after_it() {
+    // ^ No checks, so nothing lands the task: it waits ready with its items already listed.
+    let fixture = auto_land("");
+    let id = fixture.new_task("WORK n.txt HV");
+    fixture.wait_task(&id, "ready", |task| {
+        (task["state"] == "ready").then_some(())
+    });
+    let before = items_of(&fixture, &id);
+    assert_eq!(before.len(), 1, "{before:?}");
+    assert_eq!(before[0]["check"], "open the file");
+    assert_eq!(before[0]["revision"], 1);
+    // ^ Passed before the land; the land names its commit and adds nothing.
+    fixture.json(&["project", "check", "pass", "c1", "--json"]);
+    assert!(items_of(&fixture, &id).is_empty());
+    fixture.json(&["task", "land", &id, "--json"]);
+    let shown = fixture.json(&["task", "show", &id, "--json"]);
+    let items = shown["to_check"].as_array().expect("to_check");
+    assert_eq!(items.len(), 1, "{items:?}");
+    assert_eq!(items[0]["state"], "passed");
+    assert_eq!(
+        items[0]["commit"],
+        fixture.git(&["rev-parse", "main"]).as_str()
+    );
+    assert!(open_items(&fixture).is_empty());
+}
+
+// ref: docs/tasks.md "To check"
+#[test]
+fn a_task_discarded_before_it_lands_takes_its_open_items_with_it() {
+    let fixture = auto_land("");
+    let id = fixture.new_task("WORK d.txt HV");
+    fixture.wait_task(&id, "ready", |task| {
+        (task["state"] == "ready").then_some(())
+    });
+    assert_eq!(items_of(&fixture, &id).len(), 1);
+    fixture.json(&["task", "close", &id, "--discard", "--json"]);
+    assert!(items_of(&fixture, &id).is_empty());
+}
+
+// ref: docs/tasks.md "To check"
+#[test]
 fn the_owner_passes_and_fails_items_and_a_fail_starts_a_linked_fix_task() {
     let fixture = auto_land("");
     // ^ Landed by hand one after the other, so the items are c1, c2 and c3.

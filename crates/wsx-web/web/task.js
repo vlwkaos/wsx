@@ -66,21 +66,23 @@ function sections(report) {
 // (Asked, Decisions, Human Verify) are not shown. They are headings in the one Report fold.
 const PARTS = ["Changes", "Evidence", "To check", "Left open"];
 const items = (body) => body.split("\n").filter((line) => line.startsWith("- ")).length;
-// A part's text: Evidence without its first line (the fold's head says it); To check items before
-// the landing as plain items, not checkboxes nobody can tick.
+// A part's text: Evidence without its first line (the fold's head says it); To check items with
+// no row of their own (a child's, before its parent lands) as plain items, not checkboxes nobody can tick.
 const partBody = (title, body) => title === "Evidence" ? body.split("\n").slice(1).join("\n").trim()
   : title === "To check" ? body.replace(/^- \[ \] /gm, "- ") : body;
-// What To check says beside its heading: "2 open", "all checked", "1 after it lands".
+// What To check says beside its heading: "2 open", "all checked", "1 item".
 function checkNote(body, detail) {
   const open = detail.to_check.filter((item) => item.state === "open").length;
   if (detail.to_check.length) return open ? `${open} open` : "all checked";
-  return items(body) ? `${items(body)} after it lands` : "nothing";
+  return plural(items(body), "item");
 }
-// The Report fold's head: the checks' line and the open items left: "4 checks passed · 2 left open".
-function reportNote(report) {
+// The Report fold's head: the checks' line, the To check items it holds and the open items left:
+// "4 checks passed · all checked · 2 left open". Open To check items are above the fold, not in it.
+function reportNote(report, detail, toCheckAbove) {
   const checks = report.Evidence?.split("\n")[0].replace(/\.$/, "").replace(/ \(`tasks.checks`\)$/, "");
+  const check = report["To check"] != null && !toCheckAbove && checkNote(report["To check"], detail);
   const left = report["Left open"] ? items(report["Left open"]) : 0;
-  return [checks, left && `${left} left open`].filter(Boolean).join(" · ");
+  return [checks, check && `To check: ${check}`, left && `${left} left open`].filter(Boolean).join(" · ");
 }
 
 // An action's error, kept while the page re-renders.
@@ -204,7 +206,7 @@ export function TaskPage({ project, task, onClose, onMention, onReply, grip }) {
   // ^ Open items are the owner's to act on, so they stay outside the folds.
   const toCheck = detail.to_check.some((item) => item.state === "open");
   const parts = PARTS.filter((title) => report[title] != null && !(toCheck && title === "To check"));
-  const reportNoted = reportNote(report);
+  const reportNoted = reportNote(report, detail, toCheck);
   const checkRows = html`
     <ul class="check-list">${detail.to_check.map((item) => html`
       <${CheckRow} key=${item.id} project=${project} item=${item} revision=${detail.revision} onChanged=${load} onReply=${onReply} />`)}
@@ -239,7 +241,7 @@ export function TaskPage({ project, task, onClose, onMention, onReply, grip }) {
           <details class="task-section task-fold">
             <summary class="task-heading fold-head"><${Icon} name="chevron" />Report${reportNoted && html`<span class="fold-note"> · ${reportNoted}</span>`}</summary>
             ${parts.map((title) => {
-              // ^ Landed items are live: Pass and Fail act on the project's list.
+              // ^ Items on the project's list are live: Pass and Fail act on it, landed or not.
               const live = title === "To check" && detail.to_check.length;
               return html`
                 <section class="task-part" key=${title} aria-label=${title}>
