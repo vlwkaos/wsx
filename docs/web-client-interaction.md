@@ -14,7 +14,7 @@ each event to the closest element that declared that gesture.
 | `drag: { move(dy), end(dy) }` | a vertical drag, with the pointer captured | a sheet's top and bar: a drag down past 80 px closes it |
 | `pointers: { down, move, up }` | each pointer event as it comes | the image viewer (pinch, pan, swipe, double tap zoom), the composer row |
 | `wheel(event)` | the wheel (the listener is not passive) | the image viewer's ctrl+wheel zoom |
-| `click(event, press)` | a click, with the press that started it (`null` when it moved) | a sheet's tap beside it; `a[data-view]` opens the viewer |
+| `click(event, press)` | a click, with the press that started it (`null` when it moved); each element up from the click that takes it gets it | a sheet's tap beside it; `a[data-view]` opens the viewer |
 
 - **Declaring.** `useGesture(spec, ref)` returns the element's ref (and fills `ref` too); `attach(element, spec)` declares on an element no component renders; `slideRow` is the ref of a sliding row in a list.
 - **Closing what floats.** `useDismiss(open, node, close, { scroll })`: a press outside `node`, Escape, and with `scroll` any scroll close it. Open ones stack; Escape closes the top one only and is then the page's no more. `useKey(active, fn)` takes the other keys while `active`.

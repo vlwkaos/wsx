@@ -46,10 +46,11 @@ export function speedAt(trail, time) {
 // --- Declarations. An element's spec (any of):
 // `doubleTap(row, point)` with `over`: a double tap on a child of the element matching `over`.
 // `press(point)`: a touch held `pressMs` without moving; the click that ends it does nothing.
-// `drag: { move(dy), end(dy, event) }`: a vertical drag that does not start on `OWN`.
+// `drag: { move(dy), end(dy) }`: a vertical drag that does not start on `OWN`.
 // `slide: true`: the row slides left to show its Remove (.row-slide), docs/web-client.md "Screens".
 // `pointers: { down, move, up }`: each pointer event as it comes (the image viewer's pinch and pan).
-// `wheel(event)`, `click(event, down)`: the wheel, and a click with the press that started it.
+// `wheel(event)`, `click(event, down)`: the wheel, and a click with the press that started it
+// (`null` when it moved); every element up from the click that takes it gets it.
 const specs = new WeakMap(); // element -> { current: spec }
 
 // The spec for `element`, as a ref; `ref` (an object or a function) gets the element too.
@@ -72,14 +73,15 @@ export function attach(element, spec) {
 // The ref of a row that slides left to show its Remove (a row in a list, where a hook cannot be).
 export const slideRow = (element) => { if (element) attach(element, { slide: true }); };
 
-// The closest element from `target` up whose spec takes `kind`: [element, spec].
-function declared(target, kind) {
+// Each element from `target` up whose spec takes `kind`, as [element, spec], the closest first.
+function* chain(target, kind) {
   for (let node = target instanceof Element ? target : target?.parentElement; node; node = node.parentElement) {
     const spec = specs.get(node)?.current;
-    if (spec?.[kind]) return [node, spec];
+    if (spec?.[kind]) yield [node, spec];
   }
-  return [null, null];
 }
+// The closest one: a gesture belongs to one element.
+const declared = (target, kind) => chain(target, kind).next().value ?? [null, null];
 
 // A floating thing (a menu) that a press outside `node`, Escape, or (with `scroll`) a scroll
 // closes. Open ones stack: Escape closes the top one only.
@@ -159,7 +161,7 @@ function arrived(row) {
 let down = null; // the last press: { id, x, y, target, mouse, moved }
 let press = null; // a touch being held: { id, x, y, timer, done }
 let lastTap = null; // the first tap of a double tap
-const drags = new Map(); // pointerId -> { element, spec, y }
+const drags = new Map(); // pointerId -> { spec, y }
 
 const handlers = {
   pointerdown(event) {
@@ -178,7 +180,7 @@ const handlers = {
     if (row && event.pointerType === "touch") slideDown(row);
     const [grip, gripSpec] = declared(event.target, "drag");
     if (grip && event.button === 0 && !startsOn(event.target)) {
-      drags.set(event.pointerId, { element: grip, spec: gripSpec, y: event.clientY });
+      drags.set(event.pointerId, { spec: gripSpec, y: event.clientY });
       grip.setPointerCapture(event.pointerId);
     }
     declared(event.target, "pointers")[1]?.pointers.down?.(event);
@@ -194,7 +196,7 @@ const handlers = {
     if (press?.id === event.pointerId) clearTimeout(press.timer);
     const drag = drags.get(event.pointerId);
     drags.delete(event.pointerId);
-    if (drag) drag.spec.drag.end(event.clientY - drag.y, event);
+    if (drag) drag.spec.drag.end(event.clientY - drag.y);
     declared(event.target, "pointers")[1]?.pointers.up?.(event);
   },
   pointercancel(event) {
@@ -217,7 +219,8 @@ const handlers = {
       return;
     }
     const tapped = down && !down.moved ? down : null;
-    declared(event.target, "click")[1]?.click(event, tapped);
+    // ^ A click reaches every element that takes it, as a click bubbles: the page's image links too.
+    for (const [, spec] of chain(event.target, "click")) spec.click(event, tapped);
     // ^ A double tap is read from clicks: a scroll or a drag makes none, a link or a control acts
     // on its own click at once, and the menu it opens comes after the second click, not under it.
     const [element, spec] = declared(event.target, "doubleTap");
