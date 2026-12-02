@@ -1317,8 +1317,10 @@ impl Repo {
                         .into_iter()
                         .filter(|item| item.task == record.id)
                         .collect();
-                    if !open.is_empty() && record.state == TaskState::Landed {
-                        summary.push_str(&format!("; {} to check", open.len()));
+                    if record.state == TaskState::Landed {
+                        if !open.is_empty() {
+                            summary.push_str(&format!("; {} to check", open.len()));
+                        }
                     } else if !open.is_empty() {
                         let items: Vec<String> = open
                             .iter()
