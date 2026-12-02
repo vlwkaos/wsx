@@ -4,7 +4,7 @@ Design only (task 580, owner wsx 6325 and 6345). Nothing is built.
 
 | Part | Measured before any build | Result |
 |---|---|---|
-| To check after live | 24 items of the last 30 landed tasks: 0 answered before their land, 8 between land and live, 16 after | no pre-land answer is lost |
+| To check after live | 24 items of the last 30 landed tasks: 0 answered before their land, 8 between land and live, 16 after | 8 answers would have waited for the deploy; none of the 24 was asked early enough to be answered before its land |
 | Task thread | 7 days of the `wsx` chat: rows drawn 216 → 182–189; lead tokens 6.2 → 5.7–6.2 M a day | rows drop; tokens are not proven to drop |
 
 ## To check
@@ -165,7 +165,7 @@ Rule set before measuring: the thread form wins only if the lead chat's rows and
 
 - The 3: c157 (the capture hid what was asked about), c165 (the capture was not the changed screen), c166 (a real iPhone). The two answered before live got a reply, not a verdict; c166 passed after live.
 - Land to live took a median 24 min: what asking after live adds before the ask.
-- Items asked at `ready` (#574) are newer than these lands. Over all 170 items ever (`--tasks 2000`), 39 were asked more than a minute before their land and none was answered before it.
+- **The 0 before the land says nothing about early asking:** none of the 170 items ever (`--tasks 2000`) was added more than a minute before its land, also none since #574 (ask at `ready`) landed.
 
 ## Mockups
 

@@ -180,6 +180,9 @@ class State:
         for row in lines(os.path.join(self.root, self.project, "checks.jsonl")):
             if row["unix_ms"] > self.until:
                 continue
+            # ^ As wsx-core `checks::fold`: an item was added at its first row's time.
+            known = self.items.get(row["id"])
+            row["added_unix_ms"] = known["added_unix_ms"] if known else row["unix_ms"]
             self.items[row["id"]] = row
             if row["state"] in DECIDED:
                 self.decided.setdefault(row["id"], row["unix_ms"])
