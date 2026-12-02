@@ -6116,7 +6116,8 @@ def part_host(created=None):
     for n in (first, second):
         wait_closed(n)
     ours = lambda: [i for i in js('project', 'check')['open'] if i['task'] in (parent, first, second)]
-    assert ours() == [], ours()
+    # ^ The ready parent's item is open before its land; the children's wait for it.
+    assert [i['task'] for i in ours()] == [parent], ours()
     assert land(parent)['state'] == 'landed'
     assert all(main_has(name) for name in ('parent.txt', 'child1.txt', 'child2.txt'))
     items = ours()
