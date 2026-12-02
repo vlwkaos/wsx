@@ -1129,6 +1129,15 @@ pub fn read_repo_state(project_id: &str) -> Result<Option<super::chat_host::Repo
     }
 }
 
+/// When `repo.json` was last written (unix ms), or 0 before the first start.
+pub fn repo_state_saved_ms(project_id: &str) -> u64 {
+    project_dir(project_id)
+        .ok()
+        .and_then(|dir| fs::metadata(dir.join(REPO_STATE)).ok()?.modified().ok())
+        .and_then(|at| at.duration_since(std::time::UNIX_EPOCH).ok())
+        .map_or(0, |since| since.as_millis() as u64)
+}
+
 pub fn write_repo_state(project_id: &str, state: &super::chat_host::RepoState) -> Result<()> {
     write_atomic(
         &ensure_project_dir(project_id)?.join(REPO_STATE),

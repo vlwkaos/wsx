@@ -133,6 +133,10 @@ struct Repo {
     /// The file this host runs from, and whether it must exec its replacement.
     binary: Option<Binary>,
     reexec: bool,
+    /// When `repo.json` was last written before this start: a task that ended before it was
+    /// seen then and is not reported again; one that ended after it, while the service was
+    /// down, is.
+    saved_ms: u64,
 }
 
 pub fn run(project_id: &str) -> Result<()> {
@@ -171,6 +175,7 @@ pub fn run(project_id: &str) -> Result<()> {
         running_waits: Default::default(),
         binary: Binary::capture(),
         reexec: false,
+        saved_ms: 0,
     };
     repo.restore()?;
     // ^ What a task's end or an older release left in the memory goes once at the start; a store
@@ -386,10 +391,15 @@ impl Repo {
         if !self.outbox.is_empty() || self.in_flight > 0 {
             return;
         }
-        // ^ Only an open task's state is kept: a landed or closed one is never reported again.
-        self.observed.retain(|_, seen| seen.state.is_open());
+        // ^ Only an open task's state is saved: a landed or closed one was reported by now.
+        let open = self
+            .observed
+            .iter()
+            .filter(|(_, seen)| seen.state.is_open())
+            .map(|(id, seen)| (*id, *seen))
+            .collect();
         let seen = RepoState {
-            seen: Some(self.observed.clone()),
+            seen: Some(open),
             decisions_seen: self.observed_decisions,
             runs_seen: Some(self.observed_runs),
             deploys_seen_ms: Some(self.observed_deploys_ms),
@@ -415,6 +425,7 @@ impl Repo {
 
     /// Restore what was seen from `repo.json`, else the baseline of a first start.
     fn restore(&mut self) -> Result<()> {
+        self.saved_ms = store::repo_state_saved_ms(&self.project_id);
         self.state = store::read_repo_state(&self.project_id)?.unwrap_or_default();
         self.restore_seen();
         self.save();
@@ -1095,9 +1106,7 @@ impl Repo {
         for (dir, record) in tasks {
             let Ok(record) = record else { continue };
             let now = Seen::of(&dir, &record);
-            if self.observed.get(&record.id) == Some(&now)
-                || (!record.state.is_open() && !self.observed.contains_key(&record.id))
-            {
+            if already_seen(&self.observed, &record, &now, self.saved_ms) {
                 continue;
             }
             self.observed.insert(record.id, now);
@@ -1542,6 +1551,21 @@ impl Repo {
     }
 }
 
+/// Whether the service has reported this state of the task: it is as observed, or the task is
+/// closed or landed, was never observed and ended before `saved_ms` (its open state was saved
+/// then and is pruned since). A task that ended while the service was down is not.
+fn already_seen(
+    observed: &BTreeMap<u32, Seen>,
+    record: &TaskRecord,
+    now: &Seen,
+    saved_ms: u64,
+) -> bool {
+    match observed.get(&record.id) {
+        Some(seen) => seen == now,
+        None => !record.state.is_open() && record.updated_unix_ms <= saved_ms,
+    }
+}
+
 /// Give chat `to` `lines` as one message from `author`, starting its host when it is not
 /// running. A chat of another repo hears the lines with this repo's name and no task chip,
 /// which would link into that repo's tasks. True when the chat took the message.
@@ -1728,4 +1752,67 @@ pub(super) fn memory_store(
     main: &Path,
 ) -> anyhow::Result<wsx_core::memory::Store> {
     Ok(wsx_core::memory::Store::project(project_id, project, main)?)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    fn record(state: &str, updated: u64) -> TaskRecord {
+        serde_json::from_value(json!({
+            "id": 7, "project": "demo", "project_id": "demo-0a1b2c3d", "project_path": "/p",
+            "default_branch": "main", "base": "abc", "branch": "wsx/t7", "working_copy": "/p-t",
+            "pane_id": null, "adapter": "claude", "model": "m", "checks": [],
+            "agent_session": null, "state": state, "revision": 0, "created_by": "owner",
+            "created_unix_ms": 1, "updated_unix_ms": updated,
+        }))
+        .unwrap()
+    }
+
+    fn seen_of(record: &TaskRecord) -> Seen {
+        Seen {
+            state: record.state,
+            revision: record.revision,
+            answered: false,
+        }
+    }
+
+    /// A closed task the service never saw open is reported when it ended after the last save
+    /// (the service was down), and skipped when it ended before it (pruned from `seen` since).
+    #[test]
+    fn a_task_that_ends_while_the_service_is_down_is_reported() {
+        let saved = 1_000;
+        let open = record("working", 500);
+        let (landed_down, landed_old) = (record("landed", 2_000), record("landed", 900));
+        let mut observed = BTreeMap::new();
+        assert!(!already_seen(&observed, &open, &seen_of(&open), saved));
+        assert!(!already_seen(
+            &observed,
+            &landed_down,
+            &seen_of(&landed_down),
+            saved
+        ));
+        assert!(already_seen(
+            &observed,
+            &landed_old,
+            &seen_of(&landed_old),
+            saved
+        ));
+        // ^ Once observed, only a change is news; the pruned file has no say in the same run.
+        observed.insert(7, seen_of(&landed_down));
+        assert!(already_seen(
+            &observed,
+            &landed_down,
+            &seen_of(&landed_down),
+            saved
+        ));
+        observed.insert(7, seen_of(&open));
+        assert!(!already_seen(
+            &observed,
+            &landed_old,
+            &seen_of(&landed_old),
+            saved
+        ));
+    }
 }
