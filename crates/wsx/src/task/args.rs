@@ -109,9 +109,9 @@ pub enum TaskCmd {
         /// The task whose land ends the wait
         #[arg(required_unless_present = "off", conflicts_with = "off")]
         on: Option<String>,
-        /// What the task does then; it comes as a message
-        #[arg(required_unless_present = "off", conflicts_with = "off")]
-        then: Option<String>,
+        /// What the task does then, as a message: the text, `-` for standard input, or --prompt-file
+        #[command(flatten)]
+        then: PromptSource,
         /// Why it waits: needs (builds on #m's change), files (changes the same files, lands
         /// after it), check (its checks fail on main until #m lands)
         #[arg(

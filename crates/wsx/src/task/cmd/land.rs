@@ -1,12 +1,13 @@
 //! `wsx task land`, `after` and `hold` (docs/tasks.md "Landing").
 
 use super::approve::{after_landing, ask_owner, request_of};
+use crate::cli::PromptSource;
 use crate::task::args::OwnerSaidAfter;
 use crate::task::{actor, asks_owner, open, outward_said, send};
 use anyhow::{bail, Result};
 use wsx_core::config::project::load_task_config;
 use wsx_core::task::chat_host::ApprovalAction;
-use wsx_core::task::{AfterKind, HostRequest};
+use wsx_core::task::{AfterKind, HostRequest, MAX_MESSAGE_BYTES};
 
 /// `wsx task after <n> <m> "<then>"`, or `<n> --off`: task `n` waits for task `m` to land,
 /// then gets `then` as an add. ref: docs/tasks.md "After another task"
@@ -14,7 +15,7 @@ pub(crate) fn after_command(
     project: Option<&str>,
     task: &str,
     on: Option<String>,
-    then: Option<String>,
+    then: PromptSource,
     because: Option<AfterKind>,
     json: bool,
 ) -> Result<()> {
@@ -38,7 +39,10 @@ pub(crate) fn after_command(
         .transpose()?;
     let request = HostRequest::After {
         task: target,
-        text: then.unwrap_or_default(),
+        text: match target {
+            Some(_) => then.read(MAX_MESSAGE_BYTES)?,
+            None => String::new(),
+        },
         because,
         by: actor(),
     };
