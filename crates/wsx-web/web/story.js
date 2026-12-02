@@ -207,16 +207,25 @@ function Flow({ project, detail }) {
 }
 
 // The top of the task sheet, under the title: the state in one line, the question when the task
-// asks the owner, the actions (`children`) and More with the rest: the model, where it goes, what
-// comes next and the worker's summary with its decisions (docs/web-client-tasks.md "Task sheet").
+// asks the owner, the worker's summary with its decisions when the task waits for the owner's land
+// (else in More), the actions (`children`) and More with the rest: the model, where it goes and
+// what comes next (docs/web-client-tasks.md "Task sheet").
 export function TaskStory({ project, detail, words, children }) {
   const summary = summaryIsCurrent(detail) ? (detail.result?.summary ?? "").trim() : "";
   const decisions = detail.result?.decisions ?? [];
   const model = agentWords(detail.agent);
   const rest = detail.status.rest;
+  const text = summary && html`
+    <div class="story-summary">
+      <${Markdown} text=${summary} words=${words} />
+      ${decisions.length ? html`<p>Decided: ${decisions.map((entry) => `${entry.choice} (${entry.reason})`).join("; ")}.</p>` : null}
+    </div>`;
+  // ^ A ready task (held too) waits for the owner: what the worker did is what to read before Land.
+  const waits = detail.state === "ready";
   return html`
     <section class="story" aria-label="Where this task stands">
       <${State} detail=${detail} words=${words} />
+      ${waits && text}
       ${children}
       <details class="task-fold story-fold">
         <summary class="fold-head"><${Icon} name="chevron" />More</summary>
@@ -224,11 +233,7 @@ export function TaskStory({ project, detail, words, children }) {
           ${model && html`<p class="progress-model" title="Model">${model}</p>`}
           <${Flow} project=${project} detail=${detail} />
           ${rest && html`<p class="story-next">${rest}</p>`}
-          ${summary && html`
-            <div class="story-summary">
-              <${Markdown} text=${summary} words=${words} />
-              ${decisions.length ? html`<p>Decided: ${decisions.map((entry) => `${entry.choice} (${entry.reason})`).join("; ")}.</p>` : null}
-            </div>`}
+          ${!waits && text}
         </div>
       </details>
     </section>`;
