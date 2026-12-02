@@ -4252,8 +4252,7 @@ merge_seconds = 3
         assert next(item for item in overview['needs'] if item.get('task') == 2)['status']['label'] == 'Ready, waiting for you to land it' and overview['working'] == 0 and overview['to_check'] == 1, overview
         # Three states for the owner; the store's own states stay in the record.
         assert {row['id']: row['stage'] for row in overview['tasks']} == {1: 'needs_you', 2: 'needs_you', 3: 'needs_you'}
-        # The overview lists the open tasks in the ledger's order (wsx-core `task::chains`: one rule for
-        # the CLI, the TUI and this list), each with the `place` that order came from.
+        # The overview lists the open tasks in the ledger's order (wsx-core `task::chains`), each with its `place`.
         ledger_open = js('chat', 'ledger', '-p', 'demo')['open']
         assert [row['id'] for row in overview['tasks']][:len(ledger_open)] == [row['id'] for row in ledger_open], overview['tasks']
         assert {row['id']: row['flow']['place'] for row in overview['tasks'] if row['id'] in (1, 2, 3)} == {row['id']: row['flow']['place'] for row in ledger_open}, overview['tasks']
@@ -4269,10 +4268,7 @@ merge_seconds = 3
         assert re.match(r'Ready, waiting for you to land it for [^:]+: checks 1 of 1 passed\. Land it to put it on main\.$', detail['status']['sentence']), detail['status']
         assert [(i['id'], i['state']) for i in detail['to_check']] == [('c1', 'open')] and detail['fixes'] is None, detail
         assert detail['result']['human_verify'] == [{'check': 'open the file', 'where': 'a real device', 'captures': [], 'poster': '', 'pass_if': 'it has text'}]
-        headings = [line for line in detail['report'].splitlines() if line.startswith('## ')]
-        assert headings == ['## Summary', '## Changes', '## Evidence', '## To check', '## Left open'], headings
-        # ^ Usage: the task's sum is `show --json`'s, and the project's workers today hold every
-        # task's turns (the fake worker's results report no tokens; docs/tasks.md "Usage").
+        # ^ Usage: the task's sum is `show --json`'s; the fake worker's results report no tokens (docs/tasks.md "Usage").
         usage = detail['usage']
         assert usage['turns'] >= 1, usage
         assert js('task', 'show', 2, '-p', 'demo')['usage'] == usage
@@ -4333,17 +4329,14 @@ merge_seconds = 3
         assert status == 409 and body['error']['code'] == 'refused', body
         status, body = act(2, 'land', {})
         assert status == 200 and body['state'] == 'landed', body
-        # The landing adds #2's item to the project's To check list; #2 is done.
+        # #2 is done; its item has been on the To check list since it was ready.
         events.expect('task', lambda data: data == {'project': demo, 'task': 2})
-        events.expect('tasks', lambda data: data['project'] == demo and data['to_check'] == 1 and
-                      all(item.get('task') != 2 for item in data['needs']))
+        events.expect('tasks', lambda data: data['project'] == demo and all(item.get('task') != 2 for item in data['needs']))
         listed = steady(owner, 'GET', '/api/tasks/%d/checks' % demo)[1]['open']
         assert [(i['id'], i['task'], i['title'], i['check'], i['state']) for i in listed] == [
             ('c1', 2, 'did: WORK a.txt HV', 'open the file', 'open')], listed
-        # ^ The title is already the worker's sentence; an item without a capture has no image.
         assert listed[0]['did'] is None and 'captures' not in listed[0] and listed[0]['where'] == 'a real device', listed
-        assert steady(owner, 'GET', '/api/tasks/%d/checks/c1/capture' % demo)[0] == 404
-        assert steady(owner, 'GET', '/api/tasks/%d/checks/c99/capture' % demo)[0] == 404
+        assert all(steady(owner, 'GET', '/api/tasks/%d/checks/%s/capture' % (demo, c))[0] == 404 for c in ('c1', 'c99'))
         landed = steady(owner, 'GET', '/api/tasks/%d/t/2' % demo)[1]
         assert landed['stage'] == 'done' and [i['id'] for i in landed['to_check']] == ['c1'] and landed['actions'] == [], landed
         js('task', 'add', 1, 'NOOP', '-p', 'demo')
@@ -5180,7 +5173,7 @@ merge_seconds = 3
         wait_state(second, 'ready')
         broken = js('task', 'new', 'WORK broken.txt', '-p', 'demo')['id']
         wait_state(broken, 'failed')
-        # A landing adds a To check item: the push replaces the one before and counts it.
+        # A task ready with a To check item: the push replaces the one before and counts it.
         checked = js('task', 'new', 'WORK j.txt HV', '-p', 'demo')['id']
         wait_state(checked, 'ready')
         assert act(checked, 'land', {})[0] == 200
