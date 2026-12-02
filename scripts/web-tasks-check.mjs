@@ -479,7 +479,7 @@ const homeRows = await evaluate(`[...document.querySelectorAll('.home-row')].map
   status: row.querySelector('.row-context').textContent, state: row.querySelector('.time')?.textContent ?? '' }))`);
 const uiRow = homeRows.find((row) => row.name === "ui");
 // ^ The tray icons are the pills' (trays.js): the For you tray reads needs plus to check, and a row with nothing to count shows none.
-if (!uiRow.trays.split(",").includes("you:8:true") || homeRows.find((row) => row.name === "calm").trays) await fail(`the Home trays read ${JSON.stringify(homeRows.map((row) => [row.name, row.trays]))}`);
+if (!uiRow.trays.split(",").includes("you:9:true") || homeRows.find((row) => row.name === "calm").trays) await fail(`the Home trays read ${JSON.stringify(homeRows.map((row) => [row.name, row.trays]))}`);
 if (uiRow.count !== "8" || uiRow.status !== "#1 Waiting for your answer" || !/ago|now/.test(uiRow.state)) await fail(`the ui row reads ${JSON.stringify(uiRow)}`);
 const calmRow = homeRows.find((row) => row.name === "calm");
 // ^ A chat with no message shows when it was made (the age of its chat.json).
@@ -806,7 +806,7 @@ const expectPills = async (who) => {
 await expectPills("the pills");
 const pillLook = await evaluate(`[...document.querySelectorAll('.pill')].map((node) => ({ kind: node.dataset.kind, count: node.querySelector('.pill-count').textContent.trim(), icon: !!node.querySelector('svg.icon'),
   label: getComputedStyle(node.querySelector('.pill-label')).display, pressed: node.getAttribute('aria-pressed') }))`);
-if (pillLook.map((pill) => `${pill.kind}:${pill.count}`).join() !== "you:8,tasks:5,routines:2" || pillLook.some((pill) => !pill.icon || pill.label !== "none" || pill.pressed !== "false")) {
+if (pillLook.map((pill) => `${pill.kind}:${pill.count}`).join() !== "you:9,tasks:5,routines:2" || pillLook.some((pill) => !pill.icon || pill.label !== "none" || pill.pressed !== "false")) {
   await fail(`the pills are not an icon and a count at 390 px: ${JSON.stringify(pillLook)}`);
 }
 if (await count(".reservoir-list") || await count(".reservoir")) await fail("a list is open before a tap");
