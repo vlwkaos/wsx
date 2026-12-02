@@ -2388,7 +2388,9 @@ await closeSheet("the To check list on a slow network", chat);
 await resize([1280, 800, 1]);
 await sheetOpens("To check on a wide screen", () => go(`#/p/${project}/checks`));
 await shot("to-check", ".composer-send");
-await viewImages("to-check", ".check-list .check-item:first-child .check-capture", 1, true);
+// ^ #7's item holds the image capture; it is found by its task chip, as the list's order follows the tasks.
+const captureOf = async (task) => `.check-list .check-item[data-check=${JSON.stringify(await evaluate(`[...document.querySelectorAll('.check-list .check-item')].find((node) => node.querySelector('.task-chip')?.textContent.trim() === '#${task}')?.dataset.check ?? ''`))}] .check-capture`;
+await viewImages("to-check", await captureOf(7), 1, true);
 for (const href of await evaluate("[...document.querySelectorAll('.check-list .check-capture[data-video]')].map((link) => link.dataset.download)")) await savedCopy("the To check video", href);
 await closeSheet("the wide To check list", chat);
 await resize([390, 844, 2]);
@@ -2432,7 +2434,7 @@ await capture("to-check-video");
 await key("Escape", 27);
 await until("!document.querySelector('dialog.viewer') && !!document.querySelector('dialog.task-sheet[open]')", "Escape did not close the video viewer alone");
 await shot("to-check", ".composer-send");
-await viewImages("to-check", ".check-list .check-item:first-child .check-capture", 1, true);
+await viewImages("to-check", await captureOf(7), 1, true);
 await replyQuotesAndCloses(`#/p/${project}/checks`);
 await closeSheet("the To check list after a reply", chat);
 // ^ Each To check item is also a bubble in the chat at the time it was added: its words, its
