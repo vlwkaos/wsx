@@ -492,6 +492,13 @@ html[data-bar="bottom"] .more-menu { top: auto; bottom: 100%; }
 .viewer-stage[data-video] { touch-action: auto; cursor: auto; }
 /* An image link opens the viewer: the pointer says so. */
 a[data-view] { cursor: zoom-in; }
+/* Hook: .reader — a text file full screen (reader.js): its name in the bar, then markdown or one
+   code block whose lines wrap, so a phone never scrolls sideways; a measure on a wide screen. */
+.reader-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--font-size-sm); }
+.reader-body { flex: 1; min-height: 0; overflow: auto; overscroll-behavior: contain; padding: var(--space-4); }
+.reader-body > * { max-width: var(--size-prose); margin-inline: auto; }
+.reader-body > * + * { margin-top: var(--space-3); }
+.reader .code-block pre, .file-markdown .code-block pre { white-space: pre-wrap; overflow-wrap: anywhere; }
 /* A table takes its full height in the message; only a table wider than its block scrolls, sideways. */
 .table-wrap { overflow-x: auto; overflow-y: hidden; border: var(--border-width) solid var(--color-hairline); border-radius: var(--radius-control); scrollbar-width: thin; scrollbar-color: var(--color-raised) transparent; }
 .table-wrap table { width: max-content; min-width: 100%; border-collapse: separate; border-spacing: 0; font-size: var(--font-size-sm); overflow-wrap: normal; }
@@ -522,6 +529,9 @@ a[data-view] { cursor: zoom-in; }
 /* The controls under a message: Copy, Send again. A control never touches its neighbour (space-3, as .actions and .row-actions). */
 .bubble-actions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-3); }
 .attachments { list-style: none; margin: var(--space-2) 0 0; padding: 0; display: flex; flex-wrap: wrap; gap: var(--space-2); font-size: var(--font-size-sm); }
+/* A file that is not a picture: its name and size, a whole control tall so a finger finds it. */
+.attachments a[download] { display: inline-flex; align-items: center; min-height: var(--size-control); padding-inline: var(--space-3);
+  border: var(--border-width) solid var(--color-hairline); border-radius: var(--radius-control); color: var(--color-text); text-decoration: none; overflow-wrap: anywhere; }
 .attachments img { display: block; max-width: 100%; max-height: calc(var(--size-rail) * 0.8); border-radius: var(--radius-key); }
 /* ^ Two or more pictures and videos: a grid of square tiles, as a chat app lays them out. */
 .attachments[data-grid] { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }

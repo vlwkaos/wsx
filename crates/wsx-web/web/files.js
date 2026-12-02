@@ -1,7 +1,7 @@
 // Files: browse one granted project; edit text when the site allows it.
 import { api } from "./api.js";
 import { html, Loading, useEffect, useState } from "./lib.js";
-import { Markdown } from "./markdown.js";
+import { FileText, isMarkdown } from "./reader.js";
 import { can, useStore } from "./store.js";
 import { Back, toast } from "./ui.js";
 
@@ -33,12 +33,12 @@ function Editor({ project, path, text, onSaved }) {
     </div>`;
 }
 
-const isMarkdown = (path) => /\.(md|markdown)$/i.test(path);
 const isPage = (path) => /\.html?$/i.test(path);
 
-// A markdown or HTML file opens rendered; Source shows the text and the editor, which stays
-// mounted so a draft survives the switch (docs/web-client.md "Files"). An HTML file is a page
-// in a frame with no script and an opaque origin, so it never reaches the site or its API.
+// A file opens to read: markdown rendered, an HTML file as a page, any other text as colored
+// code (reader.js `FileText`). Source (Edit for code) shows the text and the editor, which stays
+// mounted so a draft survives the switch (docs/web-client.md "Files"). An HTML page is in a
+// frame with no script and an opaque origin, so it never reaches the site or its API.
 function FileView({ project, path, text, pageToken, sourceError, source }) {
   const [saved, setSaved] = useState(text);
   const name = path.split("/").pop();
@@ -46,7 +46,7 @@ function FileView({ project, path, text, pageToken, sourceError, source }) {
     ${!source && (pageToken
       ? html`<iframe class="file-page" src=${`view/${pageToken}/${encodeURIComponent(name)}`} title=${name}
           sandbox="allow-popups allow-popups-to-escape-sandbox" referrerpolicy="no-referrer"></iframe>`
-      : html`<div class="file-markdown"><${Markdown} text=${saved} /></div>`)}
+      : html`<div class="file-markdown"><${FileText} name=${name} text=${saved} /></div>`)}
     <div class="file-source" hidden=${!source}>${sourceError ? html`<p class="error" role="alert">${sourceError}</p>`
       : html`<${Editor} project=${project} path=${path} text=${text} onSaved=${setSaved} />`}</div>`;
 }
@@ -80,11 +80,13 @@ export function Files({ project, file: linked }) {
 
   const parts = path ? path.split("/") : [];
   let body = html`<${Loading} />`;
-  const rendering = Boolean(view?.file && !view.binary && (isMarkdown(path) || view.pageToken));
+  // ^ Code has no rendered form: its toggle exists only where the editor does.
+  const prose = isMarkdown(path) || Boolean(view?.pageToken);
+  const rendering = Boolean(view?.file && !view.binary && (prose || can("files_write")));
   if (view?.error) body = html`<p class="error" role="alert">${view.error}</p>`;
   else if (view?.file) {
     body = view.binary ? html`<p class="empty">This file is not text and cannot be shown here.</p>`
-      : html`<${FileView} key=${path} project=${project} path=${path} text=${view.text} pageToken=${view.pageToken} sourceError=${view.sourceError} source=${!(rendering && rendered)} />`;
+      : html`<${FileView} key=${path} project=${project} path=${path} text=${view.text} pageToken=${view.pageToken} sourceError=${view.sourceError} source=${rendering && !rendered} />`;
   } else if (view) {
     body = html`
       ${view.entries.length ? html`
@@ -114,7 +116,7 @@ export function Files({ project, file: linked }) {
                 : html`<button class="link-action path" type="button" onClick=${() => open(parts.slice(0, index + 1).join("/"), false)}>${part}</button>`}`;
           })}
         </nav>
-        ${rendering && html`<button class="link-action" type="button" onClick=${() => setRendered(!rendered)}>${rendered ? "Source" : "Rendered"}</button>`}
+        ${rendering && html`<button class="link-action" type="button" onClick=${() => setRendered(!rendered)}>${prose ? (rendered ? "Source" : "Rendered") : (rendered ? "Edit" : "Read")}</button>`}
       </header>
       <div class="scroll file-body">${body}</div>
     </div>`;

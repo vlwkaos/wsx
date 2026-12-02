@@ -180,8 +180,16 @@ The bar (Previous, count, Next, zoom, Share, Close) is at the top; on a touch sc
 - The image fits the screen on a dark backdrop (a diagram keeps the page's scheme); the `<img>` is the original URL.
 - Zoom: pinch, a double tap on the image (2.5×, at that point, and back), ctrl+wheel, or − and + in the bar. A drag moves a zoomed image. The page itself never zooms.
 - The set is the other `data-view` links of the closest `data-gallery`: the captures of one To check item, the images of one message. A swipe at 1× or ArrowLeft and ArrowRight go to the previous and next; the bar shows "1 of 2" with Previous and Next. A set of one image has no count and nowhere to go.
-- × (Close), Escape, a tap beside the image at 1× and Back close it. The viewer pushes a history entry with the same URL when it opens and goes Back when it closes, so the phone's back gesture closes it and the page and its scroll stay where they were. The focus goes back to the link.
+- × (Close), Escape, a tap beside the image at 1× and Back close it. The viewer pushes a history entry with the same URL when it opens (`history.state.overlay`, one level deeper than an overlay under it) and goes Back when it closes, so the phone's back gesture closes it and the page and its scroll stay where they were. The focus goes back to the link.
 - Share (Download on a screen that is not touch), on a To check capture: a link to `?download=1`, which the server answers as an attachment `task-<n>-<id>.<ext>`. A touch screen that can share files offers the share sheet first. Other images have no download.
+
+## Text reader
+
+A text file a message carries (a `text/` type in its attachment, [web-client-chat.md](web-client-chat.md) "Markdown") opens full screen over the chat (`web/reader.js`), never as a page of its own: on an iPhone home-screen app a link to the file left wsx for a page with no way back.
+
+- A `.md` or `.markdown` file is rendered as an answer is, with **Source** for its text. Any other file is one code block colored by its extension with the chat's highlight.js grammars (an `.html` file is code, never a page). Lines wrap, so nothing scrolls sideways; there are no line numbers. Above 400,000 characters the block has no colors and the reader says so.
+- The bar: the file name, Share (a touch screen: the share sheet with the text already read) or Download, and Close. It closes and keeps its place as the image viewer does ("Image viewer"); an image or diagram opened from it closes alone.
+- The files page reads with the same parts ("Files").
 
 ## Notices
 
@@ -262,7 +270,7 @@ The files panel covers each granted project's main checkout only, not its other 
 
 `#/p/<project>/files/<path>` opens that file; a `files/<path>` link in a chat reply (the session news, a chat's message about a routine, [tasks.md](tasks.md) "Routines") leads there for a site with `files_read`, and is text elsewhere; so is a project page link in a JSON panel's table or list ([panels.md](panels.md) "Links"). A `session/<id>` link (a session that needs the owner, [tasks.md](tasks.md) "Session news") opens that session's chat.
 
-A `.md` or `.markdown` file opens rendered, as the chat renders an answer ([web-client-chat.md](web-client-chat.md) "Markdown"), with **Source** to show the text and, with `files_write`, the editor. The editor stays loaded while the rendered view shows, so an unsaved edit is kept; the rendered view shows the text as last read or saved.
+A `.md` or `.markdown` file opens rendered, as the chat renders an answer ([web-client-chat.md](web-client-chat.md) "Markdown"), with **Source** to show the text and, with `files_write`, the editor. Any other text file opens as the text reader shows it ("Text reader"), colored code with wrapped lines; with `files_write`, **Edit** shows the editor and **Read** goes back. The editor stays loaded while the rendered view shows, so an unsaved edit is kept; the rendered view shows the text as last read or saved.
 
 An `.html` or `.htm` file opens as a page, with the same **Source** (the text and, with `files_write`, the editor; a page over the 1 MiB text limit still shows, and its Source says why it cannot). The page is an iframe with `sandbox="allow-popups allow-popups-to-escape-sandbox"`: no script runs, and its origin is opaque, so it cannot read the site's cookie, storage or API. A link with `target=_blank` opens a normal tab; other links navigate inside the frame.
 

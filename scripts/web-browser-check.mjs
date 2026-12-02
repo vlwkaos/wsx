@@ -625,6 +625,37 @@ async function markdown() {
   // Copy says what happened. Headless Chrome may refuse the clipboard; both answers are words.
   await evaluate("document.querySelector('.code-head button').click()");
   await until("/^(Copied|Copy failed)$/.test(document.querySelector('.code-head button').textContent)", "Copy did not answer");
+  await reader();
+}
+
+// A text file a message names opens in the reader over the chat, never as a page of its own
+// (docs/web-client.md "Text reader"): markdown rendered, code colored; Back and × leave the chat
+// where it was.
+async function reader() {
+  const link = (name) => `[...document.querySelectorAll('.bubble[data-side=in] .attachments a[data-text]')].find((node) => node.dataset.text === '${name}')`;
+  await until(`!!${link("notes.md")} && !!${link("tool.rs")}`, "the answer's text files are not attachments");
+  await evaluate(`${link("notes.md")}.scrollIntoView({ block: 'center' })`);
+  const where = "JSON.stringify({ hash: location.hash, top: Math.round(document.querySelector('.log').scrollTop) })";
+  const before = JSON.parse(await evaluate(where));
+  await evaluate(`${link("notes.md")}.click()`);
+  await until("document.querySelector('dialog.reader[open] .reader-markdown h1')?.textContent === 'Notes' && !!document.querySelector('dialog.reader .code-block .tok-keyword')", "the markdown file did not open rendered in the reader");
+  if (await evaluate("location.hash") !== before.hash || await evaluate("history.state?.overlay") !== 1) await fail(`the reader left the chat: ${await evaluate("JSON.stringify({ hash: location.hash, state: history.state })")}`);
+  await evaluate("[...document.querySelectorAll('dialog.reader .viewer-bar button')].find((node) => node.textContent === 'Source').click()");
+  await until("document.querySelector('dialog.reader .code-block pre')?.textContent.startsWith('# Notes')", "Source did not show the markdown text");
+  await sound("reader markdown");
+  await shot("reader-markdown");
+  // The phone's back gesture closes the reader alone.
+  await evaluate("history.back()");
+  await until(`!document.querySelector('dialog.reader') && ${where} === ${JSON.stringify(JSON.stringify(before))}`, async () => `Back did not return to the chat as it was: ${await evaluate(where)}, not ${JSON.stringify(before)}`);
+  const started = Date.now();
+  await evaluate(`${link("tool.rs")}.click()`);
+  await until("document.querySelectorAll('dialog.reader[open] .code-block .tok-keyword').length > 1000 && document.querySelector('dialog.reader .code-language')?.textContent === 'rs'", "the source file did not open colored in the reader");
+  console.log(`reader: a 290 KB Rust file colored in ${Date.now() - started} ms at ${size[0]} px`);
+  if (await evaluate("document.querySelector('dialog.reader .reader-body').scrollWidth > document.querySelector('dialog.reader .reader-body').clientWidth + 1")) await fail("the reader's code scrolls sideways; it wraps");
+  await sound("reader code");
+  await shot("reader-code");
+  await evaluate("document.querySelector('dialog.reader [aria-label=Close]').click()");
+  await until(`!document.querySelector('dialog.reader') && ${where} === ${JSON.stringify(JSON.stringify(before))}`, async () => `× did not return to the chat as it was: ${await evaluate(where)}`);
 }
 
 // A compacted conversation: its summary is marked as a summary, closed to its label, and whole
@@ -796,6 +827,11 @@ async function others() {
   // ^ `#/p/<project>/files/<path>`, the address of a routine post's file link, opens that file.
   await evaluate("location.hash = location.hash.replace(/\\/files.*$/, '/files/README.md')");
   await until("/\\/files\\/README\\.md$/.test(location.hash) && document.querySelector('.file-markdown h1')?.textContent === 'design'", "a file link did not open the file");
+  // Source code reads colored; Edit shows the editor (docs/web-client.md "Files").
+  await evaluate("location.hash = location.hash.replace(/\\/files.*$/, '/files/src/main.rs')");
+  await until("!!document.querySelector('.file-markdown .code-block .tok-keyword') && !!document.querySelector('.file-source[hidden] textarea.code')", "a source file did not open colored");
+  await evaluate("[...document.querySelectorAll('.files .bar button')].find((node) => node.textContent === 'Edit').click()");
+  await until("!document.querySelector('.file-markdown') && document.querySelector('textarea.code')?.value.startsWith('fn main()')", "Edit did not show the editor");
   // An HTML file opens as a page in a sandboxed frame (docs/web-client.md "Files"): its relative
   // image shows, and its script, which would paint the page red and call the API, never runs.
   await evaluate("location.hash = location.hash.replace(/\\/files.*$/, '/files/report/board.html')");

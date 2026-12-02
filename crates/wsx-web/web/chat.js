@@ -5,6 +5,7 @@ import { bytes, clock, elapsed, html, Icon, keepIn, plural, readMap, useCoalesce
 import { can, replaceRoute, shows, stateOf, state, touch, useEventLoad } from "./store.js";
 import { Markdown } from "./markdown.js";
 import { Capture, useDuration } from "./viewer.js";
+import { openTextLink } from "./reader.js";
 import { FindBar } from "./find.js";
 import { QuoteChip, Quoted, useReply, withQuote } from "./reply.js";
 import { Frame, runs } from "./bubbles.js";
@@ -127,7 +128,7 @@ const VideoTile = ({ file }) => {
 };
 
 // A message's files, as a chat app shows them: one picture large, several in a grid (`data-grid`),
-// each opening the viewer with the others of the message. The owner's uploads, the files an
+// each opening the viewer with the others of the message; a text file opens its reader (reader.js). The owner's uploads, the files an
 // agent produced and the files a manager's message names (docs/web-client.md "Media") use it.
 export const Attachments = ({ files }) => files?.length ? html`
   <ul class="attachments" data-gallery data-grid=${files.filter((file) => file.image || file.mime?.startsWith("video/")).length > 1 ? "" : null}>
@@ -136,6 +137,8 @@ export const Attachments = ({ files }) => files?.length ? html`
         ${file.image
           ? html`<a href=${resolve(file.url)} data-view><img src=${resolve(file.url)} alt=${file.name} loading="lazy" /></a>`
           : file.mime?.startsWith("video/") ? html`<${VideoTile} file=${file} />`
+          : file.mime?.startsWith("text/") ? html`<a href=${resolve(file.url)} download=${file.name} data-text=${file.name}
+              onClick=${(event) => openTextLink(event, { src: resolve(file.url), name: file.name })}>${file.name} (${bytes(file.size)})</a>`
           : html`<a href=${resolve(file.url)} download=${file.name}>${file.name} (${bytes(file.size)})</a>`}
       </li>`)}
   </ul>` : null;

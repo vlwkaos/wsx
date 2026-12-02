@@ -209,10 +209,10 @@ async function viewImages(name, links, many = 2, saves = false) {
     const aimed = await evaluate("globalThis.wsxAim");
     before = aimed.place;
     await press(aimed.at.map(Math.round));
-    await until(`!!${shown} && history.state?.viewer === true`, `${what}: the image did not open full screen`);
+    await until(`!!${shown} && history.state?.overlay === 1`, `${what}: the image did not open full screen`);
   };
   const closed = async (how) => {
-    await until(`!document.querySelector('dialog.viewer') && !history.state?.viewer`, `${what}: ${how} did not close the viewer`);
+    await until(`!document.querySelector('dialog.viewer') && !history.state?.overlay`, `${what}: ${how} did not close the viewer`);
     const after = await evaluate(place);
     if (after !== before) await fail(`${what}: after ${how} the page is not where it was: ${after}, was ${before}`);
   };

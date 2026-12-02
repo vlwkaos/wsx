@@ -12,7 +12,7 @@ const TAP_ZOOM = 2.5;
 const TAP_MS = 300;
 const TAP_PX = 10;
 const SWIPE_PX = 50;
-const coarse = () => matchMedia("(pointer: coarse)").matches;
+export const coarse = () => matchMedia("(pointer: coarse)").matches;
 
 // Show `images` ([{ src, alt, width?, height?, video?, poster?, download? }]) from `index`; the focus goes
 // back to `opener`.
@@ -71,6 +71,39 @@ export function viewImageLinks() {
   });
 }
 
+// A full-screen dialog with its own history entry: Back, the phone's back gesture, × and Escape
+// close it, and the page under it keeps its place. Each open one is a level deeper
+// (`history.state.overlay`), so an image opened from a text file (reader.js) closes alone.
+export function useOverlay(dialog, onClosed) {
+  const done = useRef(false);
+  const depth = useRef(0);
+  const closing = useRef(false);
+  const finish = () => {
+    if (done.current) return;
+    done.current = true;
+    if (dialog.current.open) dialog.current.close();
+    onClosed();
+  };
+  // ^ Back reports its popstate later: a second × or Escape meanwhile must not go Back again.
+  const close = () => {
+    if (closing.current) return;
+    closing.current = true;
+    if (depth.current && history.state?.overlay === depth.current) history.back(); else finish();
+  };
+  useEffect(() => {
+    dialog.current.showModal();
+    depth.current = (history.state?.overlay ?? 0) + 1;
+    history.pushState({ ...history.state, overlay: depth.current }, "");
+    const popped = () => { if ((history.state?.overlay ?? 0) < depth.current) finish(); };
+    addEventListener("popstate", popped);
+    return () => removeEventListener("popstate", popped);
+  }, []);
+  // ^ The dialog's own close event (a closed dialog) goes Back the same way, once.
+  const closed = () => { if (!done.current) close(); };
+  const cancel = (event) => { event.preventDefault(); close(); };
+  return { close, closed, cancel };
+}
+
 function Viewer({ images, start, dark, onClosed }) {
   const dialog = useRef();
   const stage = useRef();
@@ -87,30 +120,15 @@ function Viewer({ images, start, dark, onClosed }) {
   const swipe = useRef(null);
   const lastTap = useRef(null);
   const beside = useRef(false);
-  const done = useRef(false);
   const [broken, setBroken] = useState(false);
   // ^ The image point under a zoom's center, kept there after the zoom (see the layout effect).
   const anchor = useRef(null);
 
-  const finish = () => {
-    if (done.current) return;
-    done.current = true;
-    if (dialog.current.open) dialog.current.close();
-    onClosed();
-  };
-  // Back leaves the viewer's entry: the viewer closes. × and Escape go Back the same way.
-  const close = () => { if (history.state?.viewer) history.back(); else finish(); };
+  const { close, closed, cancel } = useOverlay(dialog, onClosed);
   useEffect(() => {
-    dialog.current.showModal();
-    history.pushState({ ...history.state, viewer: true }, "");
-    const popped = () => { if (!history.state?.viewer) finish(); };
-    addEventListener("popstate", popped);
     const observer = new ResizeObserver(() => setRoom({ width: stage.current.clientWidth, height: stage.current.clientHeight }));
     observer.observe(stage.current);
-    return () => {
-      removeEventListener("popstate", popped);
-      observer.disconnect();
-    };
+    return () => observer.disconnect();
   }, []);
 
   const go = (step) => {
@@ -241,7 +259,6 @@ function Viewer({ images, start, dark, onClosed }) {
       if (error?.name !== "AbortError") location.href = image.download;
     }
   };
-  const cancel = (event) => { event.preventDefault(); close(); };
   const clicked = () => {
     if (beside.current) close();
     beside.current = false;
@@ -252,7 +269,7 @@ function Viewer({ images, start, dark, onClosed }) {
   const scale = (fit ?? 1) * zoom;
   return html`
     <dialog class="viewer" ref=${dialog} data-scheme=${dark ? "dark" : undefined}
-      aria-label=${image.alt || (image.video ? "Video" : "Image")} onCancel=${cancel} onClose=${() => { if (!done.current) close(); }} onKeyDown=${keys}>
+      aria-label=${image.alt || (image.video ? "Video" : "Image")} onCancel=${cancel} onClose=${closed} onKeyDown=${keys}>
       <div class="viewer-bar">
         ${many && html`
           <button class="icon-button" type="button" aria-label="Previous image" disabled=${at === 0} onClick=${() => go(-1)}><${Icon} name="back" /></button>

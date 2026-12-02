@@ -379,6 +379,8 @@ plain block without a language
 
 #### Small heading
 
+The notes are in `out/notes.md` and the tool in `out/tool.rs`.
+
 WWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWW
 '''
 
@@ -3235,6 +3237,11 @@ capabilities = ["terminal_view"]
                 frames = call('view', {'pane_ids': [pane]})['data']['frames']
                 return bool(frames) and '❯' in ''.join(cell[0] for cell in frames[0]['cells'])
             (work / 'markdown.md').write_text(MARKDOWN_SAMPLE)
+            # The text files the markdown answer names: they open in the reader, not as a download
+            # (docs/web-client.md "Text reader"). The tool is about 200 KB, as a long source file is.
+            (design / 'out').mkdir(exist_ok=True)
+            (design / 'out/notes.md').write_text('# Notes\n\nThe reader shows **markdown** rendered.\n\n```rust\nfn main() {}\n```\n')
+            (design / 'out/tool.rs').write_text(''.join('/// Step %d of the tool.\npub fn step_%d(input: &str) -> Option<usize> {\n    let count = input.len() * %d;\n    if count > 10 { Some(count) } else { None }\n}\n\n' % (n, n, n) for n in range(1800)))
             (work / 'diagrams.md').write_text(DIAGRAM_SAMPLE)
             (work / 'large.md').write_text(('Paragraph with **bold**, `code` and a [link](https://example.com). ' * 20
                                            + '\n\n- item one\n- item two\n\n```rust\nfn main() { println!("x"); }\n```\n\n') * 145)

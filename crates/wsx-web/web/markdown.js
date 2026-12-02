@@ -102,27 +102,31 @@ const LANGUAGES = {
   rust: "rust", rs: "rust", typescript: "typescript", ts: "typescript", tsx: "typescript",
   javascript: "javascript", js: "javascript", jsx: "javascript", mjs: "javascript",
   python: "python", py: "python", bash: "bash", sh: "bash", shell: "bash", zsh: "bash", console: "bash",
-  json: "json", jsonc: "json", toml: "ini", ini: "ini", yaml: "yaml", yml: "yaml",
-  diff: "diff", patch: "diff", html: "xml", xml: "xml", svg: "xml", css: "css", sql: "sql", go: "go", golang: "go",
+  json: "json", jsonc: "json", jsonl: "json", toml: "ini", ini: "ini", yaml: "yaml", yml: "yaml",
+  diff: "diff", patch: "diff", html: "xml", htm: "xml", xml: "xml", svg: "xml", css: "css", sql: "sql", go: "go", golang: "go",
+  cjs: "javascript", mts: "typescript", cts: "typescript",
 };
-// Larger blocks stay uncolored: the grammar pass is the slow part of a long message.
+// Larger blocks stay uncolored: a long message draws many blocks, and each colored one adds
+// a node per token.
 const MAX_HIGHLIGHT_CHARS = 40_000;
 
 // The highlight.js token tree as nodes. A scope such as `title.function` uses its first word.
 const colored = (node) => node.children.map((child) => typeof child === "string" ? child
   : html`<span class=${child.scope ? `tok-${child.scope.split(".")[0]}` : null}>${colored(child)}</span>`);
 
-function Code({ source, language }) {
+// A code block with Copy; a file's reader (reader.js `FileText`, files.js) passes the file's
+// extension as `language` and its own `limit`.
+export function Code({ source, language, limit = MAX_HIGHLIGHT_CHARS }) {
   const [copied, setCopied] = useState("");
   const grammar = LANGUAGES[language.toLowerCase()];
   const body = useMemo(() => {
-    if (!grammar || source.length > MAX_HIGHLIGHT_CHARS) return source;
+    if (!grammar || source.length > limit) return source;
     try {
       return colored(hljs.highlight(source, { language: grammar, ignoreIllegals: true })._emitter.rootNode);
     } catch {
       return source;
     }
-  }, [source, grammar]);
+  }, [source, grammar, limit]);
   const copy = async () => {
     try {
       await navigator.clipboard.writeText(source);
