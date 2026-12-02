@@ -974,8 +974,10 @@ a.bubble-author { align-self: flex-start; display: flex; align-items: center; mi
   margin: 0; color: var(--color-text); overflow-wrap: anywhere;
   display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden;
 }
-/* ^ The padding widens the name's tap area for a thumb and moves nothing. */
-.talk-name { position: relative; z-index: 1; margin-inline: calc(-1 * var(--space-1)); padding: var(--space-2) var(--space-1); font-weight: var(--font-weight-medium); color: var(--speaker, var(--color-accent)); text-decoration: none; }
+.talk-name { position: relative; z-index: 1; padding-block: var(--space-2); font-weight: var(--font-weight-medium); color: var(--speaker, var(--color-accent)); text-decoration: none; }
+/* ^ The name's tap area is a control's size however short the name, and moves nothing: from just under its text up
+   into the gap over the card, so the preview under it still opens the messages. */
+a.talk-name::after { content: ""; position: absolute; bottom: 0; left: 50%; translate: -50% 0; width: max(100%, var(--size-control)); height: var(--size-control); }
 .talk-writer { font-weight: var(--font-weight-medium); }
 .fold.talk > .reply-open { padding: 0 var(--space-3) var(--space-2); color: var(--color-text); }
 .page-link { color: var(--color-accent); }
