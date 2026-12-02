@@ -2400,7 +2400,7 @@ if (JSON.stringify(listed) !== JSON.stringify([["#2", "open the file", "it has t
 if (await sheetState() !== "3 open") await fail(`the list's top row reads ${await sheetState()}`);
 // ^ Each item says what its task did and where to look; #7's and #8's show their captures.
 const context = await evaluate("[...document.querySelectorAll('.check-list .check-item')].map((node) => [(node.querySelector('.check-task')?.textContent ?? '').replace(node.querySelector('.task-chip').textContent, '').trim(), [...node.querySelectorAll('.check-facts > *')].map((line) => line.textContent).join('|')])");
-if (!context.every(([did]) => did.startsWith("did: WORK")) || context.slice(0, 2).some(([, facts]) => facts !== "Check|open the file|Look at|/#/x|Passes if|it has text") || context[2][1] !== "Check|open the file|Look at|a real device|Passes if|it has text") await fail(`the items' context reads ${JSON.stringify(context)}`);
+if (!context.every(([did]) => did.startsWith("did: WORK")) || context.slice(1).some(([, facts]) => facts !== "Check|open the file|Look at|/#/x|Passes if|it has text") || context[0][1] !== "Check|open the file|Look at|a real device|Passes if|it has text") await fail(`the items' context reads ${JSON.stringify(context)}`);
 await until("[...document.querySelectorAll('.check-list .check-capture img')].map((image) => image.naturalWidth).join() === '480,480'", "#7's and #8's captures did not load");
 if (await count(".check-list .check-capture") !== 2) await fail("an item without a capture shows one");
 await until("document.querySelector('dialog.task-sheet')?.getAnimations().length === 0", "the sheet kept moving");
