@@ -4242,7 +4242,7 @@ merge_seconds = 3
         assert overview['counts'] == {'running': 0, 'open': 3, 'needs': 3, 'check': 0, 'asks': 0}, overview['counts']
         # ^ wsx-core's status words (docs/tasks.md "Status"): the label in a row, the sentence in the sheet.
         assert overview['needs'][0]['status']['label'] == 'Waiting for your answer', overview['needs'][0]
-        assert next(item for item in overview['needs'] if item.get('task') == 2)['status']['label'] == 'Ready, waiting for you to land it' and overview['working'] == 0 and overview['to_check'] == 0, overview
+        assert next(item for item in overview['needs'] if item.get('task') == 2)['status']['label'] == 'Ready, waiting for you to land it' and overview['working'] == 0 and overview['to_check'] == 1, overview
         # Three states for the owner; the store's own states stay in the record.
         assert {row['id']: row['stage'] for row in overview['tasks']} == {1: 'needs_you', 2: 'needs_you', 3: 'needs_you'}
         # The overview lists the open tasks in the ledger's order (wsx-core `task::chains`: one rule for
@@ -4260,7 +4260,7 @@ merge_seconds = 3
         detail = steady(owner, 'GET', '/api/tasks/%d/t/2' % demo)[1]
         assert detail['state'] == 'ready' and detail['stage'] == 'needs_you' and detail['actions'] == ['land', 'hand'], detail['actions']
         assert re.match(r'Ready, waiting for you to land it for [^:]+: checks 1 of 1 passed\. Land it to put it on main\.$', detail['status']['sentence']), detail['status']
-        assert detail['to_check'] == [] and detail['fixes'] is None, detail
+        assert [(i['id'], i['state']) for i in detail['to_check']] == [('c1', 'open')] and detail['fixes'] is None, detail
         assert detail['result']['human_verify'] == [{'check': 'open the file', 'where': 'a real device', 'captures': [], 'poster': '', 'pass_if': 'it has text'}]
         headings = [line for line in detail['report'].splitlines() if line.startswith('## ')]
         assert headings == ['## Summary', '## Changes', '## Evidence', '## To check', '## Left open'], headings

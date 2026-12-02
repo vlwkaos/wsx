@@ -1207,7 +1207,7 @@ pub struct HumanVerify {
     #[serde(rename = "where")]
     pub place: String,
     /// Captures of it: the path of each image or short MP4 video in the working copy, kept with
-    /// the task at the land. A stored result may still have the one `capture` string.
+    /// the task when the items are added. A stored result may still have the one `capture` string.
     #[serde(alias = "capture", deserialize_with = "one_or_many")]
     pub captures: Vec<String>,
     /// The thumbnail image of the first video capture in the working copy, or empty.

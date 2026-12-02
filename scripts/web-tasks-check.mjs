@@ -2162,7 +2162,7 @@ const folds = await text(".task-sheet .scroll > details > .fold-head");
 if (folds.join("|") !== "Report · 1 check passed · 1 left open|History") await fail(`the folds read ${JSON.stringify(folds)}`);
 if (await count(".task-sheet details details")) await fail("a fold holds a fold");
 const parts = await text(".task-sheet .task-part > .task-heading");
-if (parts.join("|") !== "Changes|Evidence|To check · 1 after it lands|Left open") await fail(`the report's parts read ${JSON.stringify(parts)}`);
+if (parts.join("|") !== "Changes|Evidence|Left open") await fail(`the report's parts read ${JSON.stringify(parts)}`);
 const sheetWords = await evaluate("document.querySelector('dialog.task-sheet').innerText");
 if (/Asked|Human Verify|Decisions|Review|Pass r\d|Verified/.test(sheetWords)) await fail(`the sheet still shows the verdict or old sections: ${sheetWords}`);
 if (await count(".task-sheet .label, .task-sheet .story-explain, .verify, .verify-note")) await fail("the sheet still has labels, Explain or the Verify panel");
@@ -2200,12 +2200,12 @@ for (const scheme of ["dark", "light"]) {
 }
 await inScheme("dark");
 await shot("task-sheet", ".composer-send");
-// ^ The worker's summary, with its decisions, and the Flow facts are folded behind More.
+// ^ A ready task waits for the owner's Land: its summary, with the decisions, and its open To check
+// item show with no fold opened; More keeps the Flow facts.
 const decided = "/Decided: fake choice \\(fixture\\)\\./.test(document.querySelector('.story').textContent)";
-if ((await count(".story .story-fold:not([open])")) !== 1 || !(await evaluate(decided))) await fail("the sheet has no closed More with the decisions in it");
-if (await evaluate("document.querySelector('.story-summary').checkVisibility()")) await fail("the worker's summary shows before More is opened");
-await click(".story .story-fold > summary");
-await until("document.querySelector('.story-fold[open] .story-summary')?.checkVisibility()", "More did not show the summary");
+if (!(await evaluate(decided)) || !(await evaluate("document.querySelector('.story-summary')?.checkVisibility()"))) await fail("a ready task's sheet does not show the summary with its decisions");
+if ((await count(".story .story-fold:not([open])")) !== 1 || (await count(".story-fold .story-summary"))) await fail("More is open or holds the summary of a ready task");
+if (!(await openSections()).includes("To check · 1 open") || (await count(".task-sheet .scroll > .task-section .check-item")) !== 1) await fail(`a ready task's To check item is not shown before the land: ${await openSections()}`);
 console.log(`task sheet above the fold at 390x844: ${glance.lines} lines, state and actions in view, More closed`);
 await shot("task-sheet-summary", ".composer-send");
 // Evidence opens to the checks and what the worker showed.

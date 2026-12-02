@@ -1309,13 +1309,32 @@ impl Repo {
                         summary.push_str(&format!("; memo: {memo}"));
                     }
                 }
-                // ^ A landing adds its Human Verify items to the project's To check list.
-                if record.state == TaskState::Landed {
-                    let open = checks::open_items(&self.project_id).map_or(0, |items| {
-                        items.iter().filter(|item| item.task == record.id).count()
-                    });
-                    if open > 0 {
-                        summary.push_str(&format!("; {open} to check"));
+                // ^ The To check items exist from ready: the ready event names them, so the owner
+                // reads them in the chat before the land; the landed one counts those still open.
+                if matches!(record.state, TaskState::Ready | TaskState::Landed) {
+                    let open: Vec<_> = checks::open_items(&self.project_id)
+                        .unwrap_or_default()
+                        .into_iter()
+                        .filter(|item| item.task == record.id)
+                        .collect();
+                    if !open.is_empty() && record.state == TaskState::Landed {
+                        summary.push_str(&format!("; {} to check", open.len()));
+                    } else if !open.is_empty() {
+                        let items: Vec<String> = open
+                            .iter()
+                            .map(|item| {
+                                format!(
+                                    "{} (passes if {})",
+                                    wsx_core::task::text::first_line(&item.check),
+                                    wsx_core::task::text::first_line(&item.pass_if)
+                                )
+                            })
+                            .collect();
+                        summary.push_str(&format!(
+                            "; {} to check: {}",
+                            open.len(),
+                            items.join("; ")
+                        ));
                     }
                 }
                 summary
