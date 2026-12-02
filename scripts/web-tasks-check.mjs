@@ -798,7 +798,7 @@ phase("The pills: the composer row holds one pill for each of For y");
 const pillWords = () => evaluate("[...document.querySelectorAll('.pill')].map((node) => node.getAttribute('aria-label')).join(' | ')");
 const pressed = () => evaluate("[...document.querySelectorAll('.pill[aria-pressed=true]')].map((node) => node.dataset.kind).join()");
 // ^ Routines is the third pill: nightly and idle are on (weekly is off), and its list is read after the chat.
-const PILLS = "8 for you | 5 tasks | 2 routines";
+const PILLS = "9 for you | 5 tasks | 2 routines";
 const expectPills = async (who) => {
   for (let attempt = 0; attempt < 100 && (await pillWords()) !== PILLS; attempt++) await pause(100);
   if ((await pillWords()) !== PILLS) await fail(`${who} read ${await pillWords()}`);
@@ -821,7 +821,7 @@ await until("!document.querySelector('.composer-field') && document.querySelecto
 if (!(await evaluate("!!document.querySelector('.pills.pill-bar') && !document.querySelector('.composer-send') && !document.querySelector('.composer-row .pill')"))) await fail("the pills of a device without task_act are not in a bar of their own");
 await expectPills("the pills of a device without task_act");
 await openReservoir();
-if ((await rows()).length !== 8 || (await rows()).some((row) => row[3] !== "")) await fail(`a device without task_act has actions in the For you list: ${JSON.stringify(await rows())}`);
+if ((await rows()).length !== 9 || (await rows()).some((row) => row[3] !== "")) await fail(`a device without task_act has actions in the For you list: ${JSON.stringify(await rows())}`);
 await shot("pills-view-only", ".pill-bar");
 await openReservoir("tasks");
 // ^ The tasks that wait for the owner are the For you list's: the Tasks list has the row "N wait for you", then #6.
@@ -946,7 +946,7 @@ await resize([1280, 800, 1]);
 await until("document.querySelectorAll('.pill').length === 3", "the pills are not in the wide chat");
 const wide = await evaluate(`(() => ({ labels: [...document.querySelectorAll('.pill')].map((node) => getComputedStyle(node.querySelector('.pill-label')).display === 'none' ? '' : node.querySelector('.pill-label').textContent.trim()).join('|'),
   names: [...document.querySelectorAll('.pill')].map((node) => node.getAttribute('aria-label')).join('|') }))()`);
-if (wide.labels !== "For you|Tasks|Routines" || wide.names !== "8 for you|5 tasks|2 routines") await fail(`the wide pills read ${JSON.stringify(wide)}`);
+if (wide.labels !== "For you|Tasks|Routines" || wide.names !== "9 for you|5 tasks|2 routines") await fail(`the wide pills read ${JSON.stringify(wide)}`);
 await shot("pills-wide", ".composer-send");
 await resize([390, 844, 2]);
 await openReservoir();
