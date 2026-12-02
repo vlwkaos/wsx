@@ -480,7 +480,7 @@ const homeRows = await evaluate(`[...document.querySelectorAll('.home-row')].map
 const uiRow = homeRows.find((row) => row.name === "ui");
 // ^ The tray icons are the pills' (trays.js): the For you tray reads needs plus to check, and a row with nothing to count shows none.
 if (!uiRow.trays.split(",").includes("you:9:true") || homeRows.find((row) => row.name === "calm").trays) await fail(`the Home trays read ${JSON.stringify(homeRows.map((row) => [row.name, row.trays]))}`);
-if (uiRow.count !== "8" || uiRow.status !== "#1 Waiting for your answer" || !/ago|now/.test(uiRow.state)) await fail(`the ui row reads ${JSON.stringify(uiRow)}`);
+if (uiRow.count !== "9" || uiRow.status !== "#1 Waiting for your answer" || !/ago|now/.test(uiRow.state)) await fail(`the ui row reads ${JSON.stringify(uiRow)}`);
 const calmRow = homeRows.find((row) => row.name === "calm");
 // ^ A chat with no message shows when it was made (the age of its chat.json).
 if (!calmRow || calmRow.count || calmRow.status !== "No tasks yet" || !/ago|now/.test(calmRow.state)) await fail(`the calm row reads ${JSON.stringify(calmRow)}`);
