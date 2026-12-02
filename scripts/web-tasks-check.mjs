@@ -2317,19 +2317,27 @@ const chips = await evaluate(`[...document.querySelectorAll('.composer .chips li
 if (chips.length !== 3 || !chips[0].name.startsWith("notes.txt") || chips[0].image || chips[0].remove !== "Remove notes.txt"
   || chips.slice(1).some((chip) => !chip.image || chip.name || !/^Remove pasted-\d{14}/.test(chip.remove)) || chips.some((chip) => chip.link)) await fail(`the composer's file chips read ${JSON.stringify(chips)}`);
 await shot("manager-attach", ".composer-send");
-// ^ The same card focused, at both widths and in both schemes (docs/design/web-polish.md).
-for (const [width, height, scale] of [[390, 844, 2], [1280, 800, 1]]) {
-  await resize([width, height, scale]);
+// ^ The same card focused in both schemes (docs/design/web-polish.md); 1280 px follows the send: the files are the
+// composer's own, so a change of layout drops them.
+const attachShots = async (width) => {
   for (const scheme of ["dark", "light"]) { await inScheme(scheme); await evaluate("document.querySelector('.composer-field').focus()"); await shot(`manager-attach-${width}-${scheme}`, ".composer-send"); }
-}
-await inScheme("dark");
-await resize([390, 844, 2]);
+  await inScheme("dark");
+};
+await attachShots(390);
 await typeInto(".composer-field", "Here are the notes");
 await click(".composer-send");
 const sentWithFile = "[...document.querySelectorAll('.log .bubble[data-side=out]')].some((node) => /Here are the notes/.test(node.textContent) && [...node.querySelectorAll('.attachments a')].some((link) => link.textContent.startsWith('notes.txt')) && [...node.querySelectorAll('.attachments img')].some((image) => /^pasted-\\d{14}\\.(png|jpg)$/.test(image.alt)))";
 await until(`${sentWithFile} || !!document.querySelector('.composer .error')`, "the sent message shows no attachment", 100);
 if (!(await evaluate(sentWithFile))) await fail(`the message with a file was not sent: ${await evaluate("document.querySelector('.composer .error')?.textContent ?? ''")}; bubbles ${JSON.stringify(await bubbles())}`);
 if (await count(".composer .chips li")) await fail("the sent file stayed in the composer");
+await resize([1280, 800, 1]);
+await evaluate(`(() => { const input = document.querySelector('.composer input[type=file]'); const files = new DataTransfer();
+  files.items.add(new File(['notes for the manager'], 'notes.txt', { type: 'text/plain' })); input.files = files.files;
+  input.dispatchEvent(new Event('change', { bubbles: true })); })()`);
+await pasteInto(".composer-field", "image");
+await until("document.querySelectorAll('.composer .chips li').length === 2 && !document.querySelector('.composer .chips [data-uploading]')", "the files did not upload at 1280 px", 100);
+await attachShots(1280);
+await resize([390, 844, 2]);
 
 const chatImages = ".log .bubble[data-side=out] .attachments a[data-view]";
 await viewImages("chat-images", chatImages);
