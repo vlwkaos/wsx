@@ -1535,7 +1535,9 @@ for (const [width, height, scale] of [[390, 844, 2], [1280, 800, 1]]) {
   await pause(400);
   const dots = await count(".log .typing .typing-dot");
   if (dots !== 3) await fail(`the typing bubble has ${dots} dots at ${width} px`);
-  await shot(`typing-bubble-${width}`, ".composer-send");
+  // ^ In both schemes: the top row shows the dots beside the lead's name while the bubble shows them too.
+  for (const scheme of ["dark", "light"]) { await inScheme(scheme); await shot(`typing-bubble-${width}-${scheme}`, ".composer-send"); }
+  await inScheme("dark");
 }
 await resize([390, 844, 2]);
 // The dots loop after a step back in history and after a return from the back-forward cache,
@@ -2284,6 +2286,10 @@ for (const scheme of ["dark", "light"]) {
   // ^ The latest-rows window above dropped the older "Talked to" row: load it again.
   await evaluate("document.querySelector('.log [data-talk]').scrollIntoView({ block: 'center' })");
   await shot(`speakers-${scheme}`);
+  await resize([1280, 800, 1]);
+  await evaluate("document.querySelector('.log [data-talk]').scrollIntoView({ block: 'center' })");
+  await shot(`speakers-1280-${scheme}`);
+  await resize([390, 844, 2]);
   // ^ The owner's bubbles beside the manager's, with no tint on their right edge.
   await evaluate("[...document.querySelectorAll('.log .bubble[data-side=\"out\"]')].at(-1).scrollIntoView({ block: 'center' })");
   await shot(`owner-${scheme}`);
@@ -2311,6 +2317,13 @@ const chips = await evaluate(`[...document.querySelectorAll('.composer .chips li
 if (chips.length !== 3 || !chips[0].name.startsWith("notes.txt") || chips[0].image || chips[0].remove !== "Remove notes.txt"
   || chips.slice(1).some((chip) => !chip.image || chip.name || !/^Remove pasted-\d{14}/.test(chip.remove)) || chips.some((chip) => chip.link)) await fail(`the composer's file chips read ${JSON.stringify(chips)}`);
 await shot("manager-attach", ".composer-send");
+// ^ The same card focused, at both widths and in both schemes (docs/design/web-polish.md).
+for (const [width, height, scale] of [[390, 844, 2], [1280, 800, 1]]) {
+  await resize([width, height, scale]);
+  for (const scheme of ["dark", "light"]) { await inScheme(scheme); await evaluate("document.querySelector('.composer-field').focus()"); await shot(`manager-attach-${width}-${scheme}`, ".composer-send"); }
+}
+await inScheme("dark");
+await resize([390, 844, 2]);
 await typeInto(".composer-field", "Here are the notes");
 await click(".composer-send");
 const sentWithFile = "[...document.querySelectorAll('.log .bubble[data-side=out]')].some((node) => /Here are the notes/.test(node.textContent) && [...node.querySelectorAll('.attachments a')].some((link) => link.textContent.startsWith('notes.txt')) && [...node.querySelectorAll('.attachments img')].some((image) => /^pasted-\\d{14}\\.(png|jpg)$/.test(image.alt)))";

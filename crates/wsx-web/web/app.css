@@ -322,7 +322,7 @@ button.row-open { padding: var(--space-2) 0; border: 0; background: none; text-a
 .segmented-fill { display: flex; }
 .segmented-fill > * { flex: 1 1 0; min-width: 0; }
 /* Hook: .list, .list-row, .list-box — rows of one kind: rounded, 44 px at least, the active, chosen or open one raised, no
-   hairline between them. .list-box puts a list in a box on the surface, inset 4 px (a picker, the list over the composer). */
+   hairline between them. .list-box puts a list in a box on the surface, inset 4 px (a picker: the `/` list). */
 .list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: calc(var(--space-1) / 2); }
 .list > .row + .row::before { display: none; }
 .list-row { box-sizing: border-box; min-height: var(--size-control); padding-inline: var(--space-2); border-radius: var(--radius-key); }
