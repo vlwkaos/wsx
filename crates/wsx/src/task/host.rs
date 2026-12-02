@@ -3565,11 +3565,15 @@ impl Host {
             TaskState::Failed
         };
         let after_rebase = self.after_rebase.take();
+        // ^ A revision the land's rebase made or a conflict's resolution made is the ready one
+        // again: its items move on with their answers (`checks::collect`).
+        let carries = after_rebase.is_some() || !self.carried_verify.is_empty();
         // ^ Readers act on the state: the result and report must be complete before it.
         self.write_result(result, results);
         self.write_report(state);
-        if state == TaskState::Ready {
-            self.collect_verify(commit);
+        // ^ A child's items wait in its `result.json` until its parent lands.
+        if state == TaskState::Ready && self.record.parent.is_none() {
+            self.collect_verify(commit, carries);
         }
         self.say(&format!("revision r{revision} at {commit:.12}"));
         // ^ A landing goes from checking straight to landed, or to ready with
@@ -4316,7 +4320,7 @@ impl Host {
         if self.record.parent.is_some() {
             self.keep_verify_for_parent();
         } else {
-            self.collect_verify(commit);
+            self.collect_verify(commit, false);
             self.collect_children_verify(commit);
             if let Err(error) = checks::landed(
                 &self.record.project_id,
@@ -4391,7 +4395,7 @@ impl Host {
     /// Add the ready revision's Human Verify items, with their captures, to "To check", once per
     /// revision; a newer revision replaces the open items of the older one. A task that landed
     /// without them (it was ready before they were added at ready) gets them at its land.
-    fn collect_verify(&mut self, commit: &str) {
+    fn collect_verify(&mut self, commit: &str, carry: bool) {
         let (project, task, revision) = (
             self.record.project_id.clone(),
             self.record.id,
@@ -4405,8 +4409,8 @@ impl Host {
         if known {
             return;
         }
-        let verify = self.kept_verify();
-        if let Err(error) = checks::collect(&project, task, revision, commit, &verify) {
+        let verify = self.kept_verify(carry);
+        if let Err(error) = checks::collect(&project, task, revision, commit, &verify, carry) {
             self.say(&format!("cannot add the items to check: {error:#}"));
         }
     }
@@ -4432,6 +4436,7 @@ impl Host {
                 child.revision,
                 commit,
                 &verify,
+                false,
             ) {
                 self.say(&format!("cannot add the items to check: {error:#}"));
             }
@@ -4442,7 +4447,7 @@ impl Host {
     /// `result.json`: its working copy goes before the parent lands.
     fn keep_verify_for_parent(&mut self) {
         let mut result = self.current_result();
-        result.human_verify = self.kept_verify();
+        result.human_verify = self.kept_verify(false);
         let checks: Vec<CheckResult> = view::read_result(&self.dir)
             .and_then(|stored| serde_json::from_value(stored["checks"].clone()).ok())
             .unwrap_or_default();
@@ -4451,14 +4456,23 @@ impl Host {
     }
 
     /// The revision's Human Verify items with their captures copied into the task folder.
-    fn kept_verify(&mut self) -> Vec<HumanVerify> {
+    fn kept_verify(&mut self, carrying: bool) -> Vec<HumanVerify> {
         let mut verify = self.current_result().human_verify;
         for item in std::mem::take(&mut self.carried_verify) {
             if !verify.iter().any(|known| known.check == item.check) {
                 verify.push(item);
             }
         }
+        // ^ An item that moves on from an earlier revision keeps that revision's files.
+        let earlier = if carrying {
+            checks::read(&self.record.project_id).unwrap_or_default()
+        } else {
+            Vec::new()
+        };
         for (index, item) in verify.iter_mut().enumerate() {
+            if checks::earlier(&earlier, self.record.id, self.record.revision, item).is_some() {
+                continue;
+            }
             for (k, path) in std::mem::take(&mut item.captures).iter().enumerate() {
                 let kept = checks::keep_capture(
                     &self.dir,

@@ -156,16 +156,35 @@ pub fn change(
     Ok(rows)
 }
 
+/// The item of `task`'s earlier revisions that `verify` is the same check as, the newest one.
+pub fn earlier<'a>(
+    items: &'a [CheckItem],
+    task: u32,
+    revision: u32,
+    verify: &HumanVerify,
+) -> Option<&'a CheckItem> {
+    items.iter().rev().find(|item| {
+        item.task == task
+            && item.revision < revision
+            && item.state != CheckState::Withdrawn
+            && item.check == verify.check
+            && item.pass_if == verify.pass_if
+    })
+}
+
 /// Add the Human Verify items of a ready revision as open items, once per task and revision, and
 /// withdraw the open items of its task's older revisions: the newest revision is the one to check.
-/// Each of `captures` and the `poster` is already the name kept in the task folder, or empty.
-/// ref: docs/tasks.md "To check"
+/// With `carry` (the revision a land's rebase made, or a turn that resolved a conflict) an item
+/// that is the same check as one of the older revisions moves to this revision and `commit`, its
+/// answer kept, and is not withdrawn nor added again. Each of `captures` and the `poster` is
+/// already the name kept in the task folder, or empty. ref: docs/tasks.md "To check"
 pub fn collect(
     project_id: &str,
     task: u32,
     revision: u32,
     commit: &str,
     verify: &[HumanVerify],
+    carry: bool,
 ) -> Result<Vec<CheckItem>> {
     let rows = change(project_id, |items| {
         if items
@@ -175,27 +194,45 @@ pub fn collect(
             return Ok(Vec::new());
         }
         let now = now_unix_ms();
+        let mut moved: Vec<CheckItem> = Vec::new();
+        let mut added: Vec<CheckItem> = Vec::new();
+        for item in verify {
+            let same = earlier(items, task, revision, item)
+                .filter(|_| carry)
+                .filter(|old| !moved.iter().any(|known| known.id == old.id));
+            match same {
+                Some(old) => moved.push(CheckItem {
+                    revision,
+                    commit: commit.to_string(),
+                    ..old.clone()
+                }),
+                None => added.push(CheckItem {
+                    id: String::new(),
+                    task,
+                    revision,
+                    commit: commit.to_string(),
+                    check: item.check.clone(),
+                    place: item.place.clone(),
+                    captures: item.captures.clone(),
+                    poster: Some(item.poster.clone()).filter(|name| !name.is_empty()),
+                    pass_if: item.pass_if.clone(),
+                    state: CheckState::Open,
+                    note: None,
+                    fix_task: None,
+                    owner_said: None,
+                    note_said: None,
+                    unix_ms: now,
+                    added_unix_ms: now,
+                }),
+            }
+        }
         let mut rows = withdrawn(items, now, |item| {
-            item.task == task && item.revision < revision
+            item.task == task
+                && item.revision < revision
+                && !moved.iter().any(|known| known.id == item.id)
         });
-        rows.extend(verify.iter().map(|item| CheckItem {
-            id: String::new(),
-            task,
-            revision,
-            commit: commit.to_string(),
-            check: item.check.clone(),
-            place: item.place.clone(),
-            captures: item.captures.clone(),
-            poster: Some(item.poster.clone()).filter(|name| !name.is_empty()),
-            pass_if: item.pass_if.clone(),
-            state: CheckState::Open,
-            note: None,
-            fix_task: None,
-            owner_said: None,
-            note_said: None,
-            unix_ms: now,
-            added_unix_ms: now,
-        }));
+        rows.extend(moved);
+        rows.extend(added);
         Ok(rows)
     })?;
     Ok(rows

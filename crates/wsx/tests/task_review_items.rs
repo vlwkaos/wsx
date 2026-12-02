@@ -335,6 +335,33 @@ fn a_ready_tasks_items_are_listed_before_the_land_and_stay_answered_after_it() {
 
 // ref: docs/tasks.md "To check"
 #[test]
+fn a_land_that_rebases_keeps_the_items_and_their_answers() {
+    let fixture = auto_land("");
+    let id = fixture.new_task("WORK n.txt HV");
+    fixture.wait_task(&id, "ready", |task| {
+        (task["state"] == "ready").then_some(())
+    });
+    fixture.json(&["project", "check", "pass", "c1", "--json"]);
+    // ^ Main moves after the pass: the land rebases and checks a new revision.
+    fs::write(fixture.root.join("project/moved.txt"), "moved\n").expect("write");
+    fixture.git(&["add", "moved.txt"]);
+    fixture.git(&["commit", "-qm", "main moves"]);
+    fixture.json(&["task", "land", &id, "--json"]);
+    let shown = fixture.json(&["task", "show", &id, "--json"]);
+    assert!(shown["revision"].as_u64() > Some(1), "{shown}");
+    let items = shown["to_check"].as_array().expect("to_check");
+    assert_eq!(items.len(), 1, "{items:?}");
+    assert_eq!(items[0]["state"], "passed");
+    assert_eq!(items[0]["revision"], shown["revision"]);
+    assert_eq!(
+        items[0]["commit"],
+        fixture.git(&["rev-parse", "main"]).as_str()
+    );
+    assert!(open_items(&fixture).is_empty());
+}
+
+// ref: docs/tasks.md "To check"
+#[test]
 fn a_task_discarded_before_it_lands_takes_its_open_items_with_it() {
     let fixture = auto_land("");
     let id = fixture.new_task("WORK d.txt HV");
