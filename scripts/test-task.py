@@ -7200,7 +7200,7 @@ def part_agents(created=None):
     limit_file.unlink(missing_ok=True)
     norate.unlink()
     configure(CONFIG, 'm2 done')
-    for name in ('m2n', 'm2idle', 'm2o'):
+    for name in ('m2n', 'm2idle'):
         js('chat', 'close', name, '-p', 'demo')
     wait(lambda: not chat_host('twin') and not chat_host('m2n'), 'the chat hosts leave', 60)
     m2_config.write_text(m2_registry)
