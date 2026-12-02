@@ -171,35 +171,34 @@ pub struct Attention {
     pub items: Vec<YouItem>,
     /// The counts of every open chat, by name.
     pub counts: HashMap<String, ChatCounts>,
+    /// What no open chat owns (a project whose main chat is closed or unset): in the project's
+    /// total, in no chat's row and in no For you item.
+    pub unowned: ChatCounts,
 }
 
 impl Attention {
     pub fn read(project_id: &str, land_auto: bool) -> Self {
         let mut attention = Self::default();
         let dirs = chats::open_chats(project_id);
-        if dirs.is_empty() {
-            return attention;
-        }
         let open = chats::open_names();
         let main = store::main_chat(project_id);
         for (dir, record) in view::project_tasks(project_id).unwrap_or_default() {
             let Ok(record) = record else { continue };
-            // ^ A task no chat owns (no open main chat) is nobody's item; the ledger still has it.
-            let Some(owner) = chats::owner(record.owner_chat(), &open, main.as_deref()) else {
-                continue;
-            };
-            if !dirs.iter().any(|dir| dir.chat == owner) {
-                continue;
-            }
+            // ^ A task no open chat owns is nobody's item, but the project's marks count it.
+            let owner = chats::owner(record.owner_chat(), &open, main.as_deref())
+                .filter(|owner| dirs.iter().any(|dir| dir.chat == *owner));
             let stage = stage(&dir, &record, land_auto);
-            let counts = attention.counts.entry(owner.to_string()).or_default();
+            let counts = match owner {
+                Some(owner) => attention.counts.entry(owner.to_string()).or_default(),
+                None => &mut attention.unowned,
+            };
             match stage {
                 Stage::Working => counts.running += 1,
                 Stage::NeedsYou(_) => counts.needs += 1,
                 Stage::Done | Stage::Closed => continue,
             }
             counts.open += 1;
-            if let Some(kind) = stage.need() {
+            if let (Some(owner), Some(kind)) = (owner, stage.need()) {
                 let title = view::readable_title(&dir, &record).unwrap_or_default();
                 attention.items.push(YouItem {
                     chat: owner.to_string(),
@@ -214,6 +213,13 @@ impl Attention {
         let approvals = store::read_approvals(project_id).unwrap_or_default();
         let checked = checks::open_items(project_id).unwrap_or_default();
         let now = super::now_unix_ms();
+        let requests = |lines: Vec<&ApprovalLine>| {
+            lines
+                .into_iter()
+                .filter(|line| matches!(line, ApprovalLine::Request { .. }))
+                .count()
+        };
+        let (mut owned_pending, mut owned_waiting, mut owned_checks) = (0, 0, 0);
         for dir in &dirs {
             let viewer = chats::Viewer::named(&dir.chat, open.clone(), main.as_deref());
             let own = chats::approvals_of(approvals.clone(), &viewer);
@@ -235,6 +241,8 @@ impl Attention {
                     source,
                 });
             };
+            owned_pending += requests(pending_approvals(&own));
+            owned_waiting += requests(waiting_approvals(&own));
             for line in pending_approvals(&own) {
                 let label = super::owner::approval_label(line);
                 let source = YouSource::Approval(line.id().to_string());
@@ -243,7 +251,9 @@ impl Attention {
             for ask in chat::asking(dir, now).unwrap_or_default() {
                 push("ask", 0, None, ask.quote.clone(), YouSource::Ask(ask));
             }
-            for item in chats::checks_of(project_id, checked.clone(), &viewer) {
+            let mine = chats::checks_of(project_id, checked.clone(), &viewer);
+            owned_checks += mine.len();
+            for item in mine {
                 let source = YouSource::Check(item.id);
                 push("check", 4, Some(item.task), item.check, source);
             }
@@ -255,16 +265,25 @@ impl Attention {
                 }
             }
         }
+        // ^ What no open chat owns still counts in the project's marks.
+        let loose = requests(pending_approvals(&approvals)).saturating_sub(owned_pending);
+        let waiting = requests(waiting_approvals(&approvals)).saturating_sub(owned_waiting);
+        attention.unowned.needs += loose;
+        attention.unowned.running += waiting;
+        attention.unowned.open += waiting;
+        attention.unowned.check += checked.len().saturating_sub(owned_checks);
         attention
             .items
             .sort_by_key(|item| (item.rank, item.kind == "check"));
         attention
     }
 
-    /// The counts of all the project's open chats together: the Workspace row's marks.
+    /// The counts of all the project's open chats and what none owns, together: the Workspace
+    /// row's marks.
     pub fn total(&self) -> ChatCounts {
         self.counts
             .values()
+            .chain([&self.unowned])
             .fold(ChatCounts::default(), |all, own| ChatCounts {
                 running: all.running + own.running,
                 open: all.open + own.open,

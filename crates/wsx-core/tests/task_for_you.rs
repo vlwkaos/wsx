@@ -95,5 +95,27 @@ fn the_list_and_the_counts_of_a_chat_agree() {
         "{own:?} {you:?}"
     );
     assert_eq!((own.needs, own.check, own.open), (3, 1, 1), "{own:?}");
+
+    // ^ A project with no open chat (its tasks come from the CLI): no chat row and no For you
+    // item, but its marks still count a failed task, a task at work and a pending approval.
+    let other = "other-1b2c3d4e";
+    for (state, extra) in [("failed", json!({})), ("working", json!({}))] {
+        let dir = TaskDir::allocate(other).unwrap();
+        let mut body = record(dir.id, state, extra);
+        body["project_id"] = json!(other);
+        fs::write(dir.file(RECORD_FILE), serde_json::to_vec(&body).unwrap()).unwrap();
+    }
+    let request: ApprovalLine = serde_json::from_value(
+        json!({ "kind": "request", "id": "", "action": "deploy", "unix_ms": 6 }),
+    )
+    .unwrap();
+    store::append_approval(other, request).unwrap();
+    let loose = needs::Attention::read(other, false);
+    assert!(
+        loose.items.is_empty() && loose.counts.is_empty(),
+        "{loose:?}"
+    );
+    let all = loose.total();
+    assert_eq!((all.needs, all.running), (2, 1), "{all:?}");
     let _ = fs::remove_dir_all(&state);
 }
