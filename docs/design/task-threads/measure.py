@@ -43,6 +43,8 @@ def rolled(folder, stem):
 
 
 # --- today's rows: a copy of wsx-core `task::chat::chat_rows` (what draws no row is left out) ---
+# ^ A copy because no wsx command replays a past window. It leaves out approvals, open asks and
+# the entry cap: compare with `chat_rows` again before trusting another window.
 
 def says_nothing(text):
     return text.strip() in ("", "-")
@@ -350,7 +352,7 @@ def chat_measure(state, only_rows):
         "Today": lambda e: False,
         "Threads, strict": lambda e: e["kind"] == "reply" and strict_only(e, False),
         "Threads, loose": lambda e: e["kind"] == "reply" and loose_only(e, False),
-        "Loose, and the lead no longer answers a stopped worker": lambda e: e["kind"] == "reply" and loose_only(e, True),
+        "Loose, and the lead takes no turn on a task event": lambda e: e["kind"] == "reply" and loose_only(e, True),
     }
     days = (state.until - state.since) / DAY
     print("\n| Lead usage | Turns | Tokens, M/day | Cost, $/day | Tokens vs today |")

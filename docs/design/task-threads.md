@@ -27,7 +27,7 @@ stateDiagram-v2
   failed --> Add: held, not landed
 ```
 
-- **Asked is not stored.** wsx-core derives it from the open item's `commit` and `deploys.jsonl` (the rule `made_live` applies), or from a held task's running preview. With no `tasks.deploy`, the land is live. For you (`needs::Attention`), the ledger, `check` and the release gate read that one function.
+- **Asked is not stored.** wsx-core derives it from the open item's `commit` and `deploys.jsonl` (a successful deploy holds the commit, the test `made_live` applies), or from a held task's running preview. With no `tasks.deploy`, the land is live. For you (`needs::Attention`), the ledger, `check` and the release gate read that one function.
 - **Before the land** a ready task's sheet shows the captures: no Pass or Fail, no For you item, no count. `check pass|fail` refuses an item that is not asked.
 - **Events.** The ready event names no items. `deploy of <sha> succeeded: #579 live; 1 to check` is pushed to the owner, also for an auto deploy.
 - **Fail** on a live item always starts the fix task (today only with `--note`). On a held task it goes to that task as an add, and its next revision asks again.
@@ -124,7 +124,7 @@ stateDiagram-v2
 python3 -I docs/design/task-threads/measure.py --until 1796202156253
 ```
 
-It reads the chat log, task logs, `checks.jsonl` and `deploys.jsonl`, writes nothing and prints counts. `--days`, `--tasks`, `--rows` and `--items` vary it.
+It reads the chat log, task logs, `checks.jsonl` and `deploys.jsonl`, writes nothing and prints counts. Tokens are input, output and cache tokens together. `--days`, `--tasks`, `--rows` and `--items` vary it.
 
 ### Thread: the last 7 days of the `wsx` chat, replayed
 
@@ -145,12 +145,12 @@ Rule set before measuring: the thread form wins only if the lead chat's rows and
 | Rows drawn | 907 | 741 (−18%) | 638 (−30%) |
 | Lead tokens, M a day | 17.1 | 16.6 (−3%) | 15.7 (−8%) |
 
-**Result: rows drop; the token half of the rule fails in the strict 7-day reading and passes narrowly in the others.** The saving is only as large as what the owner writes in threads instead of to the lead. If the lead also stopped answering stopped workers, loose would reach −14% (7 days) and −35% (14 days).
+**Result: rows drop; the token half of the rule fails in the strict 7-day reading and passes narrowly in the others.** The saving is only as large as what the owner writes in threads instead of to the lead. If the lead also took no turn on a task event, loose would reach −14% in 7 days; the one more turn that goes answered a stopped worker.
 
 - Not modelled: the lead's smaller context on the turns that remain (favours threads).
 - Workers of these tasks use 21.7 M tokens a day either way. A thread adds a worker turn for a message the lead would have answered alone: 1 in 7 days, median turn $0.37.
 - Uneven week: one day (12-02) holds 87 of the 216 rows and 33 of the 44 M lead tokens.
-- Method: the script's copy of `chat_rows` gave the same rows by kind as wsx-core's for the 7 and 14 days.
+- Method: the script's copy of `chat_rows` gave the same rows by kind as wsx-core's for the 7 and 14 days (compared once, with a test that was not kept).
 - After a build: 7 days of real use must show fewer rows and fewer lead tokens a day than today's column, per owner message.
 
 ### To check: the last 30 landed tasks (#510 to #579)
@@ -169,7 +169,7 @@ Rule set before measuring: the thread form wins only if the lead chat's rows and
 
 ## Mockups
 
-`node docs/design/task-threads/render.mjs` draws them with the client's own `app.css` and components; the new styles are the task row and the place of the actions ([mock.css](task-threads/mock.css)).
+`node docs/design/task-threads/render.mjs` draws them with the client's `app.css` and its bubbles, composer, For you rows and To check item; [mock.js](task-threads/mock.js) composes the screens. The new styles are the task row and the place of the actions ([mock.css](task-threads/mock.css)).
 
 | Screen | 390 px | 1280 px |
 |---|---|---|
@@ -182,6 +182,6 @@ Rule set before measuring: the thread form wins only if the lead chat's rows and
 
 | | Question | Recommendation |
 |---|---|---|
-| 1 | The token half of the rule is not proven. Build the thread anyway? | Yes, for the cleaner chat (muted rows nearly halve); count no token saving. |
-| 2 | A worker stops on a question: does the lead still try to answer first? | Yes, as today. It gives up the larger token saving, but tasks move without you. |
+| 1 | The strict reading fails the token half of the rule (0% in 7 days). Build the thread anyway? | Yes, for the cleaner chat (muted rows nearly halve); count no token saving. |
+| 2 | A worker stops on a question: does the lead still try to answer first? | Yes, as today. It gives up about 5 points of lead tokens (one turn in 7 days), but tasks move without you. |
 | 3 | A project with `tasks.deploy.public: true`: an item cannot be asked before the deploy that publishes it. What does that deploy wait for? | Only items already live and unanswered. A change that must be checked first is held and tried in its preview. |
