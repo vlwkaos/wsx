@@ -366,12 +366,10 @@ fn reach(argv: &[String], own: &str, project_id: &str, role: Role) -> Result<Opt
                 .find_map(|arg| arg.strip_prefix("--to=").map(str::to_string))
         });
     match project.filter(|project| project != own) {
-        None if sub == "say" && from_chat => {
-            Ok(Some(Party::Chat(match to {
-                Some(to) => to,
-                None => chats::open_main(project_id)?.chat,
-            })))
-        }
+        None if sub == "say" && from_chat => Ok(Some(Party::Chat(match to {
+            Some(to) => to,
+            None => chats::open_main(project_id)?.chat,
+        }))),
         None => Ok(None),
         // ^ Reading another ledger is not a message; only a sent message is logged.
         Some(_) if sub == "ledger" => Ok(None),

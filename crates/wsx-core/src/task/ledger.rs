@@ -156,7 +156,8 @@ fn build_with(project_name: &str, main: &Path, with_usage: bool) -> Result<Value
     // ^ Open chats with their pill counts (`chats::open_rows`), the main chat is marked (`main`): the
     // TUI's chat rows mark them as the web's Home rows do. A closed chat is history
     // (docs/tasks.md "Chats").
-    let chats: Vec<Value> = super::chats::open_rows(&project_id, settings.land_auto)
+    let attention = super::needs::Attention::read(&project_id, settings.land_auto);
+    let chats: Vec<Value> = super::chats::open_rows(&project_id, &attention)
         .into_iter()
         .map(|(_, row)| row)
         .collect();
@@ -167,7 +168,7 @@ fn build_with(project_name: &str, main: &Path, with_usage: bool) -> Result<Value
         // ^ Open "To check" items: a release waits for them (docs/tasks.md "To check").
         "to_check": checks::open_items(&project_id).map_or(0, |items| items.len()),
         // ^ Everything that waits for the owner in the project's chats (the TUI's For you list).
-        "for_you": super::needs::for_you(&project_id, settings.land_auto),
+        "for_you": attention.items,
         // ^ Spend today and in 7 days, workers and lead apart (docs/tasks.md "Usage").
         "usage": if with_usage { usage::project(&project_id, now) } else { Value::Null },
         "main": main_checkout,

@@ -41,7 +41,7 @@ use wsx_core::{
         flatten_tree_filtered, FlatEntry, GitInfo, Project, Selection, WorkspaceState,
     },
     ops, runtime, stale,
-    task::{needs::Needs, store},
+    task::{needs::ChatCounts, store},
 };
 
 use git_info::FetchOutcome;
@@ -322,22 +322,11 @@ const SLOW_INTERVAL_MS: u64 = 30_000;
 const MANAGER_ASKS_INTERVAL_MS: u64 = 2_000;
 
 /// The need counts by project with the store stamp and `land.auto` they were read at.
-pub(crate) type NeedsCache = HashMap<PathBuf, (store::Stamp, bool, Needs)>;
+pub(crate) type NeedsCache = HashMap<PathBuf, (store::Stamp, bool, ChatCounts)>;
 
-/// What a project asks of the owner: the Workspace row's accent and marks.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct ProjectAttention {
-    /// Its lead has an open question.
-    pub asks: bool,
-    pub needs: Needs,
-}
+/// What a project asks of the owner: the Workspace row's accent and marks (`Attention::total`).
+pub(crate) type ProjectAttention = ChatCounts;
 
-impl ProjectAttention {
-    /// Whether the project is a stop of `n`/`N`.
-    pub fn any(&self) -> bool {
-        self.asks || self.needs.any()
-    }
-}
 const WORKSPACE_SCROLL_LINES: isize = 3;
 const NOTICE_MIN_DWELL: Duration = Duration::from_secs(2);
 const STREAM_REATTACH_WINDOW: Duration = Duration::from_secs(5);

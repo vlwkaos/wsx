@@ -5,7 +5,7 @@
 use serde_json::{json, Value};
 use std::fs;
 use wsx_core::task::chains::{Band, Chains};
-use wsx_core::task::needs::{self, NeedKind, Needs, Stage};
+use wsx_core::task::needs::{self, NeedKind};
 use wsx_core::task::stall;
 use wsx_core::task::store::{self, TaskDir, RECORD_FILE};
 use wsx_core::task::view;
@@ -182,18 +182,12 @@ fn one_rule_decides_the_stage_the_counts_the_push_and_the_band() {
 
     let tasks = view::project_tasks(PROJECT).unwrap();
     let chains = Chains::of(&tasks, false);
-    let (mut owner, mut working) = (0, 0);
     for ((name, _, _, _, kind, pushes), id) in cases.iter().zip(&ids) {
         let (dir, record) = tasks.iter().find(|(dir, _)| dir.id == *id).unwrap();
         let record = record.as_ref().unwrap();
         let stage = needs::stage(dir, record, false);
         assert_eq!(stage.need(), *kind, "{name}: {stage:?}");
         assert_eq!(needs::pushes(stage, record), *pushes, "{name}");
-        match stage {
-            Stage::Working => working += 1,
-            Stage::NeedsYou(_) => owner += 1,
-            Stage::Done | Stage::Closed => {}
-        }
         if record.state.is_open() {
             let band = chains.place(*id).unwrap().band;
             // ^ A chain that waits for the owner is Waiting: the For you list holds it.
@@ -238,12 +232,5 @@ fn one_rule_decides_the_stage_the_counts_the_push_and_the_band() {
     assert_eq!(needs::sign_in_failed_since(record), Some(1_000));
     store::clear_sign_in_failed("claude");
     assert!(!pushes() && needs::sign_in_failed_since(record).is_none());
-    let counted = Needs::read(PROJECT, false).unwrap();
-    assert_eq!(
-        (counted.owner, counted.working),
-        (owner, working),
-        "{counted:?}"
-    );
-    assert_eq!(owner, cases.iter().filter(|case| case.4.is_some()).count());
     let _ = fs::remove_dir_all(&state);
 }

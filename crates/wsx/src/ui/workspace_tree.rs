@@ -219,7 +219,7 @@ fn project_style(asks: bool) -> Style {
 }
 
 fn asks(attention: &HashMap<PathBuf, ProjectAttention>, path: &PathBuf) -> bool {
-    attention.get(path).is_some_and(|project| project.asks)
+    attention.get(path).is_some_and(|project| project.asks > 0)
 }
 
 /// The marks of the first three trays, each with its count and a space before, a zero count
@@ -248,17 +248,14 @@ fn need_marks(
     path: &PathBuf,
     routines: &[wsx_core::routine::RoutineView],
 ) -> Vec<Span<'static>> {
-    let needs = attention
-        .get(path)
-        .map(|project| project.needs)
-        .unwrap_or_default();
+    let needs = attention.get(path).copied().unwrap_or_default();
     let counts = wsx_core::routine::Counts::of(routines);
     let routine_color = match (counts.failed, counts.found) {
         (0, 0) => theme::TEXT_SUBTLE,
         (0, _) => theme::WARNING,
         _ => theme::ERROR,
     };
-    let mut marks = tray_marks(needs.running(), needs.owner, needs.to_check);
+    let mut marks = tray_marks(needs.running, needs.needs, needs.check);
     if counts.total > 0 {
         marks.push(Span::styled(
             format!(" ◈{}", counts.on),

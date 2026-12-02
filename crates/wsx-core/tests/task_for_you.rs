@@ -1,6 +1,6 @@
-//! The For you list and the chat's pill counts are one answer (`needs::for_you`, `needs::chat_counts`):
+//! The For you list and the chat's pill counts are one answer (`needs::Attention`):
 //! a chat with one task that waits for an answer, one approval, one open question and one To check
-//! item has four items, three of them needs and one check, and the counts say the same. Real files
+//! item has four items, three of them needs and one check, and the counts say the same, also summed for the project (the TUI's Workspace marks, the web's Home). Real files
 //! in a temp state folder, read through the store. ref: docs/web-client-tasks.md "Home"
 
 use serde_json::json;
@@ -70,7 +70,8 @@ fn the_list_and_the_counts_of_a_chat_agree() {
     .unwrap();
     home.append(ask).unwrap();
 
-    let you = needs::for_you(PROJECT, false);
+    let attention = needs::Attention::read(PROJECT, false);
+    let you = attention.items.clone();
     let mut kinds: Vec<&str> = you.iter().map(|item| item.kind).collect();
     kinds.sort_unstable();
     assert_eq!(kinds, ["approval", "ask", "check", "waiting"], "{you:?}");
@@ -79,8 +80,12 @@ fn the_list_and_the_counts_of_a_chat_agree() {
         .iter()
         .any(|item| item.source == YouSource::Task(waits.id)));
 
-    let counts = needs::chat_counts(PROJECT, false);
-    let own = counts[home.name()];
+    let own = attention.counts[home.name()];
+    assert_eq!(
+        attention.total(),
+        own,
+        "one open chat: the project's marks are its pills"
+    );
     assert_eq!(
         (own.needs, own.check),
         (

@@ -4989,7 +4989,7 @@ merge_seconds = 3
             expected = open_questions()
             plans_view = steady(owner, 'GET', '/api/tasks/%d' % ids['plans'])[1]
             overview_asks = plans_view['asks']
-            # ^ The Home row counts the chat's open questions as its own pill does (`needs::chat_counts`).
+            # ^ The Home row counts the chat's open questions as its own pill does (`Attention::counts`).
             home_counts = next(chat for chat in plans_view['chats'] if chat['main'])['counts']
             assert home_counts == plans_view['counts'] and home_counts['needs'] >= len(overview_asks) > 0, (home_counts, plans_view['counts'])
             assert [(ask['id'], ask['quote']) for ask in overview_asks] == expected and expected, (overview_asks, expected)

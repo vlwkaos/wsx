@@ -1195,7 +1195,7 @@ impl App {
                 let path = &self.workspace.projects[*idx].path;
                 self.chat_asks
                     .get(path)
-                    .is_some_and(ProjectAttention::any)
+                    .is_some_and(ProjectAttention::waits)
                     .then_some(index)
             })
             .collect()

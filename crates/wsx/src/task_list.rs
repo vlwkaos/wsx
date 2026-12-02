@@ -999,7 +999,7 @@ pub fn rows(ledger: &Value) -> Vec<TaskRow> {
         .collect()
 }
 
-/// The For you list (`ledger.for_you`, wsx-core `needs::for_you`): the items that wait for the
+/// The For you list (`ledger.for_you`, wsx-core `Attention::items`): the items that wait for the
 /// owner across the open chats, by chat; a task item keeps its number, the rest open their chat.
 pub fn rows_you(ledger: &Value) -> Vec<TaskRow> {
     let mut items = ledger["for_you"].as_array().cloned().unwrap_or_default();

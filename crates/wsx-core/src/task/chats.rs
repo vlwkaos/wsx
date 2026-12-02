@@ -767,10 +767,10 @@ pub fn rows(project_id: &str) -> Vec<Value> {
         .collect()
 }
 
-/// The open chats with their row (`rows`) and pill counts (`counts`, `needs::chat_counts`): the
-/// ledger and the web's Home rows read the same row. A closed chat is history.
-pub fn open_rows(project_id: &str, land_auto: bool) -> Vec<(ChatDir, Value)> {
-    let counts = super::needs::chat_counts(project_id, land_auto);
+/// The open chats with their row (`rows`) and pill counts (`Attention::counts`): the ledger and
+/// the web's Home rows read the same row. A closed chat is history.
+pub fn open_rows(project_id: &str, attention: &super::needs::Attention) -> Vec<(ChatDir, Value)> {
+    let counts = &attention.counts;
     let (main, registered) = (store::main_chat(project_id), Registered::load());
     open_chats(project_id)
         .into_iter()

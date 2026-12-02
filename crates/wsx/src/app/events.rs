@@ -303,7 +303,7 @@ impl App {
         }
     }
 
-    /// Read each project's open questions and need counts off the UI thread, every few
+    /// Read each project's attention counts (`Attention::total`) off the UI thread, every few
     /// seconds, for the Workspace row's accent and marks (docs/tasks.md "TUI"). The counts are
     /// read again only when the project's store changed (`store::stamp`, which stats files
     /// and parses none) or its `land.auto` did.
@@ -324,32 +324,28 @@ impl App {
             let mut cache = cache
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
-            let now = wsx_core::task::now_unix_ms();
             cache.retain(|path, _| projects.iter().any(|(_, kept)| kept == path));
             let attention: HashMap<PathBuf, ProjectAttention> = projects
                 .into_iter()
                 .map(|(name, path)| {
                     let id = wsx_core::task::store::project_id(&name, &path);
-                    let asks = wsx_core::task::store::ChatDir::main(&id)
-                        .ok()
-                        .flatten()
-                        .and_then(|dir| wsx_core::task::chat::asking(&dir, now).ok())
-                        .is_some_and(|asks| !asks.is_empty());
                     let land_auto = wsx_core::config::project::load_task_config(&path)
                         .is_ok_and(|config| config.land_auto);
                     let stamp = wsx_core::task::store::stamp(&id);
-                    let needs = match cache.get(&path) {
-                        Some((kept, auto, needs)) if *kept == stamp && *auto == land_auto => *needs,
+                    let counts = match cache.get(&path) {
+                        Some((kept, auto, counts)) if *kept == stamp && *auto == land_auto => {
+                            *counts
+                        }
                         _ => {
-                            let needs = wsx_core::task::needs::Needs::read(&id, land_auto)
-                                .unwrap_or_default();
-                            cache.insert(path.clone(), (stamp, land_auto, needs));
-                            needs
+                            let counts =
+                                wsx_core::task::needs::Attention::read(&id, land_auto).total();
+                            cache.insert(path.clone(), (stamp, land_auto, counts));
+                            counts
                         }
                     };
-                    (path, ProjectAttention { asks, needs })
+                    (path, counts)
                 })
-                .filter(|(_, attention)| attention.asks || attention.needs != Default::default())
+                .filter(|(_, counts)| *counts != Default::default())
                 .collect();
             let _ = tx.send(attention);
         });

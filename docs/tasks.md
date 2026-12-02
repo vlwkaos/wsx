@@ -431,7 +431,7 @@ Open tasks form a forest: a task sits under the task it waits for (`after`), els
 
 `wsx chat ledger -p <project>` prints JSON of at most 16 KiB, the lead's source of truth:
 
-- `auto_land`, `to_check` (open count), `for_you` (`needs::for_you`: `{chat, kind, rank, task, label}` of needs, approvals, open questions and To check items).
+- `auto_land`, `to_check` (open count), `for_you` (`needs::Attention::items`: `{chat, kind, rank, task, label}` of needs, approvals, open questions and To check items).
 - `open`: number, title, state, revision, `parent`, `children`, overlaps, To check count, last summary, `checks`, `waiting`, `land_blocked_by`, `usage`, in the order of "Where a task goes".
 - `recent`: the last 10 landed or closed tasks with `usage` and `memo` (600 chars); `history` names the older read, `wsx chat search --task <n>`.
 - `usage`, `deploys`, `routines` (at most 20), `main` (path, branch, changed files).
@@ -475,7 +475,7 @@ The view reads the ledger again when a store file changed (`store::watched_files
 
 **Routines** are in the Workspace tree: the preview and detail show `Last:` and the run's `Message:`; `Enter` on a routine with a message opens the chat at it.
 
-**Workspace tree marks.** A project's name is in the accent while its lead has an open question (`chat::asking`). After it: `…N` tasks at work and approved actions waiting for a landing, `!N` waiting, failed and ready tasks and pending approvals, `✓N` open To check items, `◈N` enabled routines (warning or error color after such a run). The counts are `task::needs::Needs`, the web's Home rule, read every 2 s and again only when `store::stamp` or `land.auto` changed. `n`/`N` stop at sessions and projects that need attention (a blocked session first under `blocked_first`); the tree is not reordered by need. The Terminal prefix `n`/`N` visits sessions only.
+**Workspace tree marks.** A project's name is in the accent while any of its open chats has an open question (`chat::asking`). After it: `…N` tasks at work and approved actions waiting for a landing, `!N` waiting, failed and ready tasks and pending approvals, `✓N` open To check items, `◈N` enabled routines (warning or error color after such a run). The counts are `task::needs::Attention::total`, the sum of the chat pills the web's Home and the ledger read, read every 2 s and again only when `store::stamp` or `land.auto` changed. `n`/`N` stop at sessions and projects that need attention (a blocked session first under `blocked_first`); the tree is not reordered by need. The Terminal prefix `n`/`N` visits sessions only.
 
 ## Log window
 

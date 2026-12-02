@@ -26,7 +26,7 @@ use wsx_core::task::{
         ChatEntry, ChatEvent, ChatRequest, ChatResponse,
     },
     checks, copy, ledger,
-    needs::{self, ChatCounts, Stage, YouSource, APPROVAL_RANK},
+    needs::{self, Attention, Stage, YouSource, APPROVAL_RANK},
     owner, stall, status,
     store::{self, ChatDir, TaskDir, REPORT_FILE},
     view, HostRequest, LogEvent, MessageKind, TaskRecord, TaskState, MAX_MESSAGE_BYTES,
@@ -161,7 +161,7 @@ fn overview_in(
     app: &App,
     scope: &Scope,
     chat: Option<&str>,
-    shared: &OnceCell<Vec<needs::YouItem>>,
+    shared: &OnceCell<Attention>,
 ) -> Value {
     let settings = load_task_config(&scope.path).ok();
     // ^ The stamp comes before the build: a file that changes during it makes the next call build again.
@@ -183,7 +183,7 @@ fn overview_in(
         .map(|(_, _, body)| body.clone());
     let mut body = cached.unwrap_or_else(|| {
         let land_auto = settings.as_ref().is_some_and(|settings| settings.land_auto);
-        let you = shared.get_or_init(|| needs::for_you(&scope.store, land_auto));
+        let you = shared.get_or_init(|| Attention::read(&scope.store, land_auto));
         let mut body = build_overview(scope, settings.as_ref(), &viewer, you);
         // ^ The main chat's overview (`chat` none) carries the rows of Home: one per open chat (`chat_contacts`).
         if chat.is_none() {
@@ -209,10 +209,11 @@ fn build_overview(
     scope: &Scope,
     settings: Option<&wsx_core::model::workspace::TaskConfig>,
     viewer: &task::chats::Viewer,
-    you: &[needs::YouItem],
+    you: &Attention,
 ) -> Value {
     // ^ What waits for the owner in this chat is its For you items; the rows below add the web's fields.
     let mine: Vec<&needs::YouItem> = you
+        .items
         .iter()
         .filter(|item| item.chat == viewer.name())
         .collect();
@@ -222,7 +223,6 @@ fn build_overview(
     let mut needs: Vec<(u8, u64, Value)> = Vec::new();
     let mut listed: Vec<(usize, u64, Value)> = Vec::new();
     let mut working = 0;
-    let mut open_tasks = 0;
     let mut titles: HashMap<u32, String> = HashMap::new();
     let land_auto = settings.is_some_and(|settings| settings.land_auto);
     let chains = Chains::of(&tasks, land_auto);
@@ -255,7 +255,6 @@ fn build_overview(
             .iter()
             .position(|id| *id == record.id)
             .unwrap_or(usize::MAX);
-        open_tasks += usize::from(record.state.is_open());
         listed.push((
             order,
             u64::MAX - record.updated_unix_ms,
@@ -360,13 +359,7 @@ fn build_overview(
         .chain(news.as_ref().and_then(|news| news["unix_ms"].as_u64()))
         .max();
     // ^ The Running, Needs you and To check trays, as a chat row counts its own (`ChatCounts`).
-    let counts = ChatCounts {
-        running: working + waiting_approvals(&approvals).len(),
-        open: open_tasks + waiting_approvals(&approvals).len(),
-        needs: mine.iter().filter(|item| item.kind != "check").count(),
-        check: mine.iter().filter(|item| item.kind == "check").count(),
-        asks: asks.len(),
-    };
+    let counts = you.counts.get(viewer.name()).copied().unwrap_or_default();
     json!({
         "project": scope.project,
         "manager": settings.map_or(scope.name.as_str(), |settings| settings.lead_shown_name(&scope.name)),
@@ -903,44 +896,47 @@ fn chat_contacts(
     scope: &Scope,
     settings: Option<&wsx_core::model::workspace::TaskConfig>,
     main_body: &Value,
-    you: &OnceCell<Vec<needs::YouItem>>,
+    you: &OnceCell<Attention>,
 ) -> Vec<Value> {
     let land_auto = settings.is_some_and(|settings| settings.land_auto);
-    task::chats::open_rows(&scope.store, land_auto)
-        .into_iter()
-        .map(|(dir, mut row)| {
-            let own = match row["main"] == true {
-                true => main_body.clone(),
-                false => overview_in(app, scope, Some(dir.name()), you),
-            };
-            row["news"] = own["news"].clone();
-            row["asks"] = json!(own["asks"].as_array().map_or(0, Vec::len));
-            row["first"] = own["needs"].get(0).cloned().unwrap_or(Value::Null);
-            row["busy"] = json!(false);
-            // ^ The name that types while `busy`: the project's lead name, else the chat's own.
-            row["manager"] = match row["main"] == true {
-                true => main_body["manager"].clone(),
-                false => row["shown"].clone(),
-            };
-            let tail = dir.read_tail(MANAGER_TAIL_BYTES).unwrap_or_default();
-            row["last_reply"] = tail
-                .into_iter()
-                .rev()
-                .find_map(|entry| match entry.event {
-                    ChatEvent::Reply { text, .. } => Some(view::clip(
-                        task::chat_host::split_quote(&text)
-                            .1
-                            .lines()
-                            .next()
-                            .unwrap_or_default(),
-                        LAST_REPLY_CHARS,
-                    )),
-                    _ => None,
-                })
-                .into();
-            row
-        })
-        .collect()
+    task::chats::open_rows(
+        &scope.store,
+        you.get_or_init(|| Attention::read(&scope.store, land_auto)),
+    )
+    .into_iter()
+    .map(|(dir, mut row)| {
+        let own = match row["main"] == true {
+            true => main_body.clone(),
+            false => overview_in(app, scope, Some(dir.name()), you),
+        };
+        row["news"] = own["news"].clone();
+        row["asks"] = json!(own["asks"].as_array().map_or(0, Vec::len));
+        row["first"] = own["needs"].get(0).cloned().unwrap_or(Value::Null);
+        row["busy"] = json!(false);
+        // ^ The name that types while `busy`: the project's lead name, else the chat's own.
+        row["manager"] = match row["main"] == true {
+            true => main_body["manager"].clone(),
+            false => row["shown"].clone(),
+        };
+        let tail = dir.read_tail(MANAGER_TAIL_BYTES).unwrap_or_default();
+        row["last_reply"] = tail
+            .into_iter()
+            .rev()
+            .find_map(|entry| match entry.event {
+                ChatEvent::Reply { text, .. } => Some(view::clip(
+                    task::chat_host::split_quote(&text)
+                        .1
+                        .lines()
+                        .next()
+                        .unwrap_or_default(),
+                    LAST_REPLY_CHARS,
+                )),
+                _ => None,
+            })
+            .into();
+        row
+    })
+    .collect()
 }
 
 /// A new chat of the project, opened for the owner: its name, an optional goal and an
@@ -1123,7 +1119,7 @@ pub fn mentions(app: &App, scope: &Scope, chat: Option<&str>) -> Outcome<Value> 
         .iter()
         .flat_map(|other| {
             // ^ Only the names: not `chat_contacts`, which reads every chat's overview.
-            task::chats::open_rows(&other.store, false)
+            task::chats::open_rows(&other.store, &Attention::default())
                 .into_iter()
                 .filter(|(_, row)| row["listed"] == true)
                 .map(|(_, row)| (row["name"].clone(), row["shown"].clone(), row["goal"].clone()))
