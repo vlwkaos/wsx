@@ -1,6 +1,7 @@
 //! The repo service's sweep of stale worktrees tells each thing it did when it did it, not when
 //! the whole sweep ends, and a replaced wsx binary does not restart the service in the middle of
-//! it. Here a later step of the sweep is held by git. ref: docs/tasks.md "Stale worktrees"
+//! it. A stop of a process that outlived its task is told once from its record, also by the next
+//! service when the one that stopped it ended first. ref: docs/tasks.md "Stale worktrees"
 mod common;
 
 use common::Fixture;
@@ -53,18 +54,8 @@ fn a_held_sweep_has_told_its_stop_and_a_replaced_binary_waits_for_it() {
     }
     fixture.git(&["config", "core.fsmonitor", hook.to_str().unwrap()]);
 
-    // ^ What outlived the closed task: a program that runs from its copy's folder.
-    fs::create_dir_all(&copy).expect("the copy's folder");
-    let left = std::path::Path::new(&copy).join("left-behind");
-    fs::copy(std::env::current_exe().expect("this test"), &left).expect("copy a program");
-    let mut child = Command::new(&left)
-        .args(["sleeper", "--exact", "--ignored"])
-        .stdout(Stdio::null())
-        .spawn()
-        .expect("start the leftover");
-    fs::write(fixture.root.join("pid"), child.id().to_string()).expect("name the process");
-    // ^ Reaped as it ends: an unreaped child still answers `kill -0`.
-    let reaped = std::thread::spawn(move || child.wait());
+    let (pid, reaped) = leftover(&copy);
+    fs::write(fixture.root.join("pid"), pid.to_string()).expect("name the process");
 
     // ^ The worktrees are idle after 1 s (the config says days).
     std::thread::sleep(Duration::from_secs(2));
@@ -81,20 +72,9 @@ fn a_held_sweep_has_told_its_stop_and_a_replaced_binary_waits_for_it() {
         .expect("run the installed wsx");
     assert!(started.status.success(), "{started:?}");
 
-    let wanted = format!("pruned: stopped 1 process that outlived task #{task} ");
-    let log = fixture.root.join("state/wsx/tasks/chats/demo/log.jsonl");
-    let told = || {
-        fs::read_to_string(&log)
-            .unwrap_or_default()
-            .lines()
-            .filter_map(|line| serde_json::from_str::<Value>(line).ok())
-            .any(|e| {
-                e["from"] == "events" && e["text"].as_str().is_some_and(|t| t.contains(&wanted))
-            })
-    };
     // ^ Well under the `HELD` x 10 s the sweep is held for. A failed assert leaves no hook
     // behind: it ends once the fixture's folder is gone.
-    let heard = within(Duration::from_secs(25), told);
+    let heard = within(Duration::from_secs(25), || told(&fixture, &task) > 0);
     assert!(
         reaped.is_finished(),
         "the sweep did not stop the leftover process"
@@ -102,17 +82,11 @@ fn a_held_sweep_has_told_its_stop_and_a_replaced_binary_waits_for_it() {
     assert!(
         heard,
         "the chat heard nothing of the stop while the sweep was held: {}",
-        fs::read_to_string(&log).unwrap_or_default()
+        chat_log(&fixture)
     );
 
-    let sessions = fixture.json(&["session", "list", "--json"]);
-    let service = sessions
-        .as_array()
-        .expect("a session list")
-        .iter()
-        .filter_map(|session| session["display_name"].as_str())
-        .find(|label| label.starts_with("task-repo-"))
-        .expect("the repo service's session");
+    let service = service_label(&fixture);
+    let service = service.as_str();
     let restarts = || {
         let screen = fixture.wsx(&["session", "peek", service, "--trim"]);
         assert!(screen.status.success(), "{screen:?}");
@@ -137,6 +111,110 @@ fn a_held_sweep_has_told_its_stop_and_a_replaced_binary_waits_for_it() {
         within(Duration::from_secs(30), restarts),
         "the service did not restart after its sweep"
     );
+}
+
+/// The service that stopped a leftover process ends before it sends the line, as a kill, a crash
+/// or a replaced service does: the next service tells the stop from its record in the task's
+/// log, once. The line waits `EVENT_QUIET` (3 s) before it goes, and the kill comes at once.
+/// ref: docs/tasks.md "Stale worktrees"
+#[test]
+fn a_stop_is_told_once_when_its_service_ends_before_telling() {
+    let fixture = Fixture::new();
+    let task = fixture.new_task("NOOP");
+    let copy = fixture.settled(&task)["record"]["working_copy"]
+        .as_str()
+        .expect("a working copy")
+        .to_string();
+    let closed = fixture.wsx(&["task", "close", &task, "--discard"]);
+    assert!(closed.status.success(), "{closed:?}");
+    let (_, reaped) = leftover(&copy);
+    let lead = || {
+        let started = fixture.wsx(&["chat", "lead"]);
+        assert!(started.status.success(), "{started:?}");
+    };
+    // ^ Starts the repo's service, whose first tick sweeps.
+    lead();
+    let deadline = Instant::now() + Duration::from_secs(30);
+    while !reaped.is_finished() {
+        assert!(
+            Instant::now() < deadline,
+            "the sweep did not stop the leftover process"
+        );
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    let id = service_label(&fixture)
+        .strip_prefix("task-repo-")
+        .expect("a service label")
+        .to_string();
+    let service = wsx_core::process::find(|argv, _| {
+        argv.len() == 4 && argv[1..] == [&b"task"[..], b"repo-host", id.as_bytes()]
+    });
+    assert_eq!(service.len(), 1, "the service's process: {service:?}");
+    // SAFETY: a signal to the service this test started.
+    assert_eq!(unsafe { libc::kill(service[0], libc::SIGKILL) }, 0);
+    assert_eq!(
+        told(&fixture, &task),
+        0,
+        "the line went before the kill; the test proves nothing"
+    );
+    lead();
+    assert!(
+        within(Duration::from_secs(20), || told(&fixture, &task) > 0),
+        "the stop was never told: {}",
+        chat_log(&fixture)
+    );
+    // ^ Past the next service's quiet and a few ticks: no second line comes.
+    std::thread::sleep(Duration::from_secs(6));
+    assert_eq!(told(&fixture, &task), 1, "{}", chat_log(&fixture));
+}
+
+/// The leftover process, in the closed task's copy: this test binary, run from there. Its pid,
+/// and the thread that reaps it as it ends (an unreaped child still answers `kill -0`).
+fn leftover(
+    copy: &str,
+) -> (
+    u32,
+    std::thread::JoinHandle<std::io::Result<std::process::ExitStatus>>,
+) {
+    fs::create_dir_all(copy).expect("the copy's folder");
+    let left = std::path::Path::new(copy).join("left-behind");
+    fs::copy(std::env::current_exe().expect("this test"), &left).expect("copy a program");
+    let mut child = Command::new(&left)
+        .args(["sleeper", "--exact", "--ignored"])
+        .stdout(Stdio::null())
+        .spawn()
+        .expect("start the leftover");
+    (child.id(), std::thread::spawn(move || child.wait()))
+}
+
+fn chat_log(fixture: &Fixture) -> String {
+    fs::read_to_string(fixture.root.join("state/wsx/tasks/chats/demo/log.jsonl"))
+        .unwrap_or_default()
+}
+
+/// How many event messages of the main chat tell the stop of task `task`'s leftover.
+fn told(fixture: &Fixture, task: &str) -> usize {
+    let wanted = format!("pruned: stopped 1 process that outlived task #{task} ");
+    chat_log(fixture)
+        .lines()
+        .filter_map(|line| serde_json::from_str::<Value>(line).ok())
+        .filter(|e| {
+            e["from"] == "events" && e["text"].as_str().is_some_and(|t| t.contains(&wanted))
+        })
+        .count()
+}
+
+/// The label of the repo service's session, `task-repo-<id>`.
+fn service_label(fixture: &Fixture) -> String {
+    fixture
+        .json(&["session", "list", "--json"])
+        .as_array()
+        .expect("a session list")
+        .iter()
+        .filter_map(|session| session["display_name"].as_str())
+        .find(|label| label.starts_with("task-repo-"))
+        .expect("the repo service's session")
+        .to_string()
 }
 
 /// Whether `done` came true before `limit` passed.
