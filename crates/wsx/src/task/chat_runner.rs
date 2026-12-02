@@ -1618,7 +1618,9 @@ impl ChatRunner {
         let rows: Vec<String> = tasks
             .iter()
             .filter(|(_, record)| match &baseline {
-                Some(old) => old.get(&record.id) != seen.get(&record.id),
+                Some(old) => old
+                    .get(&record.id)
+                    .map_or(record.state.is_open(), |prev| Some(prev) != seen.get(&record.id)),
                 None => record.state.is_open(),
             })
             .map(|(dir, record)| {
@@ -1634,6 +1636,11 @@ impl ChatRunner {
                 )
             })
             .collect();
+        // ^ A landed or closed task is kept for one turn after it showed, then it leaves.
+        let mut seen = seen;
+        seen.retain(|id, now| {
+            now.state.is_open() || baseline.as_ref().is_none_or(|old| old.get(id) != Some(now))
+        });
         self.state.turn_seen = Some(seen);
         let mut out = format!(
             "Ledger summary from wsx (`wsx chat ledger -p {}` has the details):\n\

@@ -386,6 +386,8 @@ impl Repo {
         if !self.outbox.is_empty() || self.in_flight > 0 {
             return;
         }
+        // ^ Only an open task's state is kept: a landed or closed one is never reported again.
+        self.observed.retain(|_, seen| seen.state.is_open());
         let seen = RepoState {
             seen: Some(self.observed.clone()),
             decisions_seen: self.observed_decisions,
@@ -1093,7 +1095,9 @@ impl Repo {
         for (dir, record) in tasks {
             let Ok(record) = record else { continue };
             let now = Seen::of(&dir, &record);
-            if self.observed.get(&record.id) == Some(&now) {
+            if self.observed.get(&record.id) == Some(&now)
+                || (!record.state.is_open() && !self.observed.contains_key(&record.id))
+            {
                 continue;
             }
             self.observed.insert(record.id, now);
