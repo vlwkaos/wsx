@@ -734,7 +734,7 @@ div.steps .steps-summary { cursor: default; }
 }
 .app .composer-row { flex-wrap: wrap; align-items: flex-end; row-gap: 0; }
 /* ^ The card's own edge is the one focus mark: while the field has the focus, not a button in the list over it. */
-.app .composer:has(.composer-field:focus) { border-color: var(--color-accent); }
+.app .composer:not([data-shell]):has(.composer-field:focus) { border-color: var(--color-accent); }
 /* A `!` line runs in Claude's shell mode: the card takes the shell colour, as Claude's own input box does. */
 .app .composer[data-shell] { border-color: var(--color-attention); background: var(--shell-tint); }
 .app .composer-input { order: -1; flex-basis: 100%; }
