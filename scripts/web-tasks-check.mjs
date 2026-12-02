@@ -1040,8 +1040,9 @@ for (const [width, height, scale] of [[390, 844, 2], [1280, 800, 1]]) {
   if (!placed) await fail(`the reply menu closed again and again at ${width}x${height}`);
   const want = { left: Math.min(at.x, width - placed.width), top: Math.min(at.y, height - placed.height) };
   if (Math.abs(placed.left - want.left) > 1 || Math.abs(placed.top - want.top) > 1) await fail(`the reply menu is at ${Math.round(placed.left)},${Math.round(placed.top)} not ${want.left},${want.top} at ${width}x${height}`);
-  const selected = await evaluate("getSelection().toString()");
-  if (selected) await fail(`a double ${width < 600 ? "tap" : "click"} on a manager message left "${selected}" selected at ${width} px`);
+  // ^ The double tap is the menu's, not a zoom of the page (touch-action: pan-x pan-y), and selects no word.
+  const after = await evaluate("({ selected: getSelection().toString(), scale: visualViewport.scale })");
+  if (after.selected || after.scale !== 1) await fail(`a double ${width < 600 ? "tap" : "click"} on a manager message left ${JSON.stringify(after)} at ${width} px`);
   await shot(`reply-menu-manager-${width}`);
   await evaluate("document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }))");
   await until("!document.querySelector('.reply-menu')", `Escape did not close the reply menu at ${width} px`);
