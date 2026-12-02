@@ -30,10 +30,12 @@ use wsx_core::task::store::{self, ChatDir};
 use wsx_core::task::view::{self, clip, project_tasks, read_result};
 use wsx_core::task::{
     call_host, chats, checks, ledger, now_unix_ms, owner, session_news, test_secs, HostRequest,
-    TaskRecord, TaskState, MAX_MESSAGE_BYTES,
+    LogEvent, TaskRecord, TaskState, MAX_MESSAGE_BYTES,
 };
 
 const MAX_REQUEST_BYTES: u64 = 2 * MAX_MESSAGE_BYTES as u64;
+/// The log's last bytes searched for the end of a task.
+const ENDED_LOG_BYTES: u64 = 256 * 1024;
 /// Events within this long of each other become one message.
 /// A reminder's key is kept in `post-keys.json` for this long: a step lasts as long.
 const OWNER_REMINDER_WINDOW_SECS: u64 = 24 * 60 * 60;
@@ -1106,7 +1108,8 @@ impl Repo {
         for (dir, record) in tasks {
             let Ok(record) = record else { continue };
             let now = Seen::of(&dir, &record);
-            if already_seen(&self.observed, &record, &now, self.saved_ms) {
+            let ended = || ended_ms(&dir, &record);
+            if already_seen(&self.observed, &record, &now, ended, self.saved_ms) {
                 continue;
             }
             self.observed.insert(record.id, now);
@@ -1553,17 +1556,37 @@ impl Repo {
 
 /// Whether the service has reported this state of the task: it is as observed, or the task is
 /// closed or landed, was never observed and ended before `saved_ms` (its open state was saved
-/// then and is pruned since). A task that ended while the service was down is not.
+/// then and is pruned since). A task that ended while the service was down is not. `ended` is
+/// read only when the record changed after the save: a close of a landed task writes the
+/// record again, which is not a second end.
 fn already_seen(
     observed: &BTreeMap<u32, Seen>,
     record: &TaskRecord,
     now: &Seen,
+    ended: impl FnOnce() -> u64,
     saved_ms: u64,
 ) -> bool {
     match observed.get(&record.id) {
         Some(seen) => seen == now,
-        None => !record.state.is_open() && record.updated_unix_ms <= saved_ms,
+        None => {
+            !record.state.is_open() && (record.updated_unix_ms <= saved_ms || ended() <= saved_ms)
+        }
     }
+}
+
+/// When the task ended: the first land, pull request or close in its log; its last write when
+/// the log has none.
+fn ended_ms(dir: &store::TaskDir, record: &TaskRecord) -> u64 {
+    dir.read_log_tail(ENDED_LOG_BYTES)
+        .unwrap_or_default()
+        .iter()
+        .find(|entry| {
+            matches!(
+                entry.event,
+                LogEvent::Landed { .. } | LogEvent::PrOpened { .. } | LogEvent::Closed { .. }
+            )
+        })
+        .map_or(record.updated_unix_ms, |entry| entry.unix_ms)
 }
 
 /// Give chat `to` `lines` as one message from `author`, starting its host when it is not
@@ -1779,40 +1802,26 @@ mod tests {
     }
 
     /// A closed task the service never saw open is reported when it ended after the last save
-    /// (the service was down), and skipped when it ended before it (pruned from `seen` since).
+    /// (the service was down), and skipped when it ended before it (pruned from `seen` since),
+    /// also when its record was written again after the save (`close` of a landed task).
     #[test]
     fn a_task_that_ends_while_the_service_is_down_is_reported() {
         let saved = 1_000;
         let open = record("working", 500);
         let (landed_down, landed_old) = (record("landed", 2_000), record("landed", 900));
+        let landed_closed_after = record("landed", 3_000);
         let mut observed = BTreeMap::new();
-        assert!(!already_seen(&observed, &open, &seen_of(&open), saved));
-        assert!(!already_seen(
-            &observed,
-            &landed_down,
-            &seen_of(&landed_down),
-            saved
-        ));
-        assert!(already_seen(
-            &observed,
-            &landed_old,
-            &seen_of(&landed_old),
-            saved
-        ));
+        let seen = |record: &TaskRecord, ended: u64, observed: &BTreeMap<u32, Seen>| {
+            already_seen(observed, record, &seen_of(record), || ended, saved)
+        };
+        assert!(!seen(&open, 0, &observed));
+        assert!(!seen(&landed_down, 2_000, &observed));
+        assert!(seen(&landed_old, 900, &observed));
+        assert!(seen(&landed_closed_after, 900, &observed));
         // ^ Once observed, only a change is news; the pruned file has no say in the same run.
         observed.insert(7, seen_of(&landed_down));
-        assert!(already_seen(
-            &observed,
-            &landed_down,
-            &seen_of(&landed_down),
-            saved
-        ));
+        assert!(seen(&landed_down, 2_000, &observed));
         observed.insert(7, seen_of(&open));
-        assert!(!already_seen(
-            &observed,
-            &landed_old,
-            &seen_of(&landed_old),
-            saved
-        ));
+        assert!(!seen(&landed_old, 900, &observed));
     }
 }
