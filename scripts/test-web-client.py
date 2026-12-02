@@ -4239,7 +4239,7 @@ merge_seconds = 3
         # ^ The kinds the lists map to a style (docs/web-client-tasks.md "List row inputs"): each need's
         # rank, most urgent first, and the trays' counts.
         assert [item['rank'] for item in overview['needs']] == [0, 3, 3] and overview['asks'] == [], overview['needs']
-        assert overview['counts'] == {'running': 0, 'open': 3, 'needs': 3, 'check': 0, 'asks': 0}, overview['counts']
+        assert overview['counts'] == {'running': 0, 'open': 3, 'needs': 3, 'check': 1, 'asks': 0}, overview['counts']
         # ^ wsx-core's status words (docs/tasks.md "Status"): the label in a row, the sentence in the sheet.
         assert overview['needs'][0]['status']['label'] == 'Waiting for your answer', overview['needs'][0]
         assert next(item for item in overview['needs'] if item.get('task') == 2)['status']['label'] == 'Ready, waiting for you to land it' and overview['working'] == 0 and overview['to_check'] == 1, overview
