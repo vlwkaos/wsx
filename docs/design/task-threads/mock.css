@@ -1,0 +1,18 @@
+/* The only new rules of docs/design/task-threads.md: the task row that stands for a thread in the
+   lead chat, and where a thread keeps the task's actions. Everything else on the mockups is the
+   client's app.css and its real components. */
+.thread-actions { padding: var(--space-2) var(--column-inset) 0; }
+.thread-row {
+  align-self: stretch; flex: 0 0 auto; display: flex; align-items: center; gap: var(--space-2);
+  min-height: var(--size-control); padding: var(--space-2) var(--space-3); color: var(--color-text); text-decoration: none;
+  border: var(--border-width) solid var(--color-hairline); border-radius: var(--radius-control); background: var(--color-surface);
+}
+.thread-row[data-asks] { border-color: var(--color-attention); }
+.thread-row[data-closed] { border-color: transparent; background: transparent; color: var(--color-muted); }
+.thread-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: var(--space-1); }
+.thread-title { display: flex; align-items: center; gap: var(--space-2); min-width: 0; }
+.thread-line { font-size: var(--font-size-sm); color: var(--color-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.thread-line b { font-weight: var(--font-weight-strong); color: var(--color-text); }
+.thread-row[data-asks] .thread-line b { color: var(--color-attention); }
+.thread-age { flex: 0 0 auto; font-size: var(--font-size-sm); color: var(--color-muted); font-variant-numeric: tabular-nums; }
+.thread-row > .icon { flex: 0 0 auto; color: var(--color-muted); }
