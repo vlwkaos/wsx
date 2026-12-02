@@ -99,9 +99,27 @@ fn built_at(target: &Path) -> Option<SystemTime> {
     Some(newest)
 }
 
-/// Remove the build folder of the project's idle task copies, the longest idle first, while
-/// `free_mb` stays under `goal_mb`; return the copies cleaned. A cleaned copy builds again in its
-/// next check. `except` is the copy that asks. ref: docs/tasks.md "Build output"
+/// A task that waits on what runs no cargo in its copy (the owner, the plan's go, the disk, the
+/// load or the check slot) or failed: the low-disk pass may take its build folder at once, not
+/// only after `IDLE_FOR`. A wait on its own check-run, by hand or on the usage limit (a turn cut
+/// mid-command) is not parked, and neither is a ready task, whose landing may rerun checks.
+fn parked(record: &super::TaskRecord) -> bool {
+    use super::{TaskState, WaitOn};
+    match record.state {
+        TaskState::Failed => true,
+        TaskState::Waiting => record.waiting.as_ref().is_some_and(|wait| {
+            matches!(
+                wait.on,
+                WaitOn::Owner | WaitOn::Plan | WaitOn::Disk | WaitOn::Load | WaitOn::CheckSlot
+            )
+        }),
+        _ => false,
+    }
+}
+
+/// Remove the build folder of the project's idle or parked task copies, the longest idle first,
+/// while `free_mb` stays under `goal_mb`; return the copies cleaned. A cleaned copy builds again
+/// in its next check. `except` is the copy that asks. ref: docs/tasks.md "Build output"
 pub fn reclaim(
     project_id: &str,
     except: Option<&Path>,
@@ -113,11 +131,11 @@ pub fn reclaim(
         .unwrap_or_default()
         .into_iter()
         .filter_map(|(_, record)| record.ok())
-        .map(|record| record.working_copy)
-        .filter(|copy| Some(copy.as_path()) != except)
-        .filter_map(|copy| {
-            let at = built_at(&copy.join("target"))?;
-            (now.duration_since(at).unwrap_or_default() >= IDLE_FOR).then_some((at, copy))
+        .filter(|record| Some(record.working_copy.as_path()) != except)
+        .filter_map(|record| {
+            let at = built_at(&record.working_copy.join("target"))?;
+            let idle = now.duration_since(at).unwrap_or_default() >= IDLE_FOR;
+            (idle || parked(&record)).then_some((at, record.working_copy))
         })
         .collect();
     idle.sort();
@@ -262,4 +280,40 @@ fn unit_of(file_name: &str) -> Option<(String, String, String)> {
         .map(|(_, session)| session.to_string())
         .unwrap_or_default();
     Some((name.to_string(), hash.to_string(), session))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::parked;
+    use serde_json::json;
+
+    fn record(state: &str, on: Option<&str>) -> crate::task::TaskRecord {
+        let mut record = json!({
+            "id": 1, "project": "demo", "project_id": "demo-0a1b2c3d", "project_path": "/p",
+            "default_branch": "main", "base": "abc", "branch": "wsx/t1",
+            "working_copy": "/p-t1", "pane_id": null, "adapter": "claude", "model": "m",
+            "checks": [], "agent_session": null, "state": state, "revision": 0,
+            "created_by": "owner", "created_unix_ms": 1, "updated_unix_ms": 2,
+        });
+        if let Some(on) = on {
+            record["waiting"] = json!({ "on": on, "reason": "because" });
+        }
+        serde_json::from_value(record).unwrap()
+    }
+
+    // ^ The low-disk pass takes a parked copy's build at once; a copy that may run cargo keeps it
+    // until it is idle (2026-12-02: a disk-waiting task's 16 GB stayed while every task waited).
+    #[test]
+    fn only_a_copy_that_runs_no_cargo_is_parked() {
+        for on in ["owner", "plan", "disk", "load", "check_slot"] {
+            assert!(parked(&record("waiting", Some(on))), "{on}");
+        }
+        assert!(parked(&record("failed", None)));
+        for on in ["hand", "check_run", "limit"] {
+            assert!(!parked(&record("waiting", Some(on))), "{on}");
+        }
+        for state in ["working", "checking", "ready", "landed", "closed"] {
+            assert!(!parked(&record(state, None)), "{state}");
+        }
+    }
 }
