@@ -237,8 +237,8 @@ export async function inlinePasted(item, node, files) {
   grow(node);
 }
 
-// The files a message will carry, an image as its thumbnail and another file as its name, each
-// with its remove (×), and the ones still uploading. A pasted text shows its size in lines and
+// The files a message will carry, each a small tile with its remove (×) on its corner: an image as
+// its thumbnail, another file as its name and size; and the ones still uploading. A pasted text shows its size in lines and
 // its first line, and "Paste as text" (`onInline`) turns it back into text in the field.
 export const FileChips = ({ files, onRemove, onInline }) => files.attachments.length || files.uploads.length ? html`
   <ul class="chips" aria-label="Files to send">
@@ -246,9 +246,9 @@ export const FileChips = ({ files, onRemove, onInline }) => files.attachments.le
       <li key=${item.hash}>
         ${item.image ? html`<img src=${resolve(item.url)} alt=${item.name} />`
           : item.pasted ? html`<span data-pasted>Pasted text · ${plural(item.pasted.lines, "line")} · ${item.pasted.first}</span>`
-          : html`<span>${item.name} (${bytes(item.size)})</span>`}
+          : html`<span class="chip-file"><${Icon} name="overview" /><span>${item.name}</span><span>${bytes(item.size)}</span></span>`}
         ${item.pasted && html`<button class="link-action" type="button" onClick=${() => onInline(item)}>Paste as text</button>`}
-        <button class="icon-button" type="button" title="Remove" aria-label=${`Remove ${item.name}`} onClick=${() => onRemove(item)}><${Icon} name="fail" /></button>
+        <button class="icon-button chip-remove" type="button" title="Remove" aria-label=${`Remove ${item.name}`} onClick=${() => onRemove(item)}><${Icon} name="fail" /></button>
       </li>`)}
     ${files.uploads.map((item) => html`<li data-uploading><span>${item.name}</span><span class="note" role="status">${item.preparing ? "Preparing…" : "Uploading…"}</span></li>`)}
   </ul>` : null;
@@ -478,11 +478,12 @@ export function useDraft(field, files, { text, key, ready = true, filesChanged, 
 }
 
 // ^ The one composer of a session's chat and a project's chat (docs/web-client-chat.md "Composer"):
-// the files, an error, the open suggestion list, then the card: a quote, attach, the pills, the field
+// the open Tasks, For you or Routines list (`tray`), the files, an error, the open suggestion list, then the card: a quote, attach, the pills, the field
 // and Send. `draft` is what useDraft gives; `list` the open list or nothing, `active` its active
 // option's id; `mirror` the overlay that draws a command token; `field` the rest of the textarea's props.
-export const ComposerBox = ({ shell, files, draft, list, active, quote, onQuote, pills, mirror, inputRef, field, send, sendLabel, disabled, onSend }) => html`
+export const ComposerBox = ({ shell, tray, files, draft, list, active, quote, onQuote, pills, mirror, inputRef, field, send, sendLabel, disabled, onSend }) => html`
   <div class="composer" data-shell=${shell ? "" : null}>
+    ${tray}
     <${FileChips} files=${files} onInline=${draft.inline} onRemove=${draft.remove} />
     ${draft.error && html`<p class="error" role="alert">${draft.error}</p>`}
     ${list}

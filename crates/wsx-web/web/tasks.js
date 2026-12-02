@@ -63,14 +63,14 @@ const actionOf = (key) => {
 // "Project screen"): the label, then the task's number after it (small, muted, never cut) or,
 // for a row without a task, an icon before it; the one line under it, with its glyph;
 // the row's actions in a line of their own. The text opens `href`, or `onOpen` when it is a
-// button. `nest` and `group` come from the server's `flow.place` (a task in a chain).
-function ListRow({ rowKey, leaving, task = null, icon, tone, glyph, label, context, href, onOpen, openLabel, actions, error, nest = 0, group = null }) {
+// button. `nest` comes from the server's `flow.place` (a task in a chain).
+function ListRow({ rowKey, leaving, task = null, icon, tone, glyph, label, context, href, onOpen, openLabel, actions, error, nest = 0 }) {
   const line = [context].flat().map((text, at) => text && html`<span class="row-context" key=${at}>${glyph && html`<span class="row-glyph" data-tone=${tone}><${Icon} name=${glyph} /></span>`}${text}</span>`);
   const title = task != null ? html`<${TaskTitle} title=${label} id=${task} />`
     : html`<span class="row-title"><span class="row-icon" data-tone=${tone}><${Icon} name=${icon} /></span><span class="row-label">${label}</span></span>`;
   const body = html`${title}${line}`;
   return html`
-    <li class="need" data-key=${rowKey} data-leaving=${leaving ? "" : null} data-nest=${nest || null} data-group=${group} inert=${Boolean(leaving)}>
+    <li class="need" data-key=${rowKey} data-leaving=${leaving ? "" : null} data-nest=${nest || null} inert=${Boolean(leaving)}>
       <div class="row-link list-row">
         ${href ? html`<a class="row-main row-open" href=${href}>${body}</a>`
           : onOpen ? html`<button class="row-main row-open" type="button" aria-label=${openLabel} onClick=${onOpen}>${body}</button>`
@@ -167,13 +167,12 @@ const WaitingRow = ({ project, item }) => html`
     context=${`Runs when #${item.after} lands`} href=${taskLink(project, item.after)} />`;
 
 // An open task in the Tasks list: its number, title and `rowLine`; a task in a chain nests under
-// the task it waits for (`flow.place`, the server's order). `group` is where it stands in its
-// chain's card: first, mid or last.
-const TaskRow = ({ project, task, leaving, group }) => {
+// the task it waits for (`flow.place`, the server's order).
+const TaskRow = ({ project, task, leaving }) => {
   const { glyph, text } = rowLine(task);
   return html`
     <${ListRow} rowKey=${`run-${task.id}`} leaving=${leaving} task=${task.id} glyph=${glyph} tone=${glyph === "play" ? "working" : null}
-      label=${task.title} context=${text} href=${taskLink(project, task.id)} nest=${task.flow.place.depth} group=${group} />`;
+      label=${task.title} context=${text} href=${taskLink(project, task.id)} nest=${task.flow.place.depth} />`;
 };
 
 // An open To check item: its check, what passes it, and Reply, Fail and Pass as the sheet has them
@@ -297,7 +296,7 @@ function Reservoir({ project, open, items, tasks, waiting, checks, routines, onR
   return html`
     <section class="reservoir" ref=${node} aria-label=${label}>
       <div class="reservoir-reveal" key=${open}>
-        <div class="reservoir-body list-box" id="reservoir-list">
+        <div class="reservoir-body" id="reservoir-list">
           <div class="reservoir-head">
             <span class="reservoir-title">${label}</span>
             <button class="icon-button reservoir-close" type="button" aria-label=${`Close ${label}`} title=${`Close ${label}`} onClick=${close}><${Icon} name="down" /></button>
@@ -307,11 +306,10 @@ function Reservoir({ project, open, items, tasks, waiting, checks, routines, onR
               <ul class="reservoir-list" aria-label="Tasks">
                 ${forYou > 0 && html`<${ListRow} rowKey="wait-for-you" icon="unchecked" tone="attention" label=${`${forYou} wait for you`} context="Open For you" onOpen=${() => onOpenList("you")} openLabel=${`${forYou} wait for you: open For you`} />`}
                 ${runRows.map(({ item, key, leaving }, at) => {
-                  const [place, before, after] = [item.flow.place, runRows[at - 1]?.item.flow.place, runRows[at + 1]?.item.flow.place];
-                  const group = before?.card === place.card ? (after?.card === place.card ? "mid" : "last") : after?.card === place.card ? "first" : null;
+                  const [place, before] = [item.flow.place, runRows[at - 1]?.item.flow.place];
                   return html`
                     ${before?.band !== place.band && html`<li class="reservoir-band" data-band=${place.band} key=${`band-${place.band}`}>${BANDS[place.band]}</li>`}
-                    <${TaskRow} key=${key} project=${project} task=${item} leaving=${leaving} group=${group} />`;
+                    <${TaskRow} key=${key} project=${project} task=${item} leaving=${leaving} />`;
                 })}
                 ${waiting.map((item) => html`<${WaitingRow} key=${item.approval} project=${project} item=${item} />`)}
               </ul>` : null}
@@ -393,7 +391,7 @@ function withMention(text, n) {
   return [text, /\s/.test(text[end]) ? end + 1 : end];
 }
 
-function ManagerComposer({ project, room, busy: thinking, reply, onReply, onSent, field, pills }) {
+function ManagerComposer({ project, room, busy: thinking, reply, onReply, onSent, field, pills, tray }) {
   const store = useStore();
   // ^ Another chat's draft is its own.
   const draft = [project, room].filter(Boolean).join("/");
@@ -476,7 +474,7 @@ function ManagerComposer({ project, room, busy: thinking, reply, onReply, onSent
     send();
   };
   return html`
-    <${ComposerBox} files=${files} draft=${drafting} quote=${reply?.line} onQuote=${() => onReply(null)} pills=${pills} inputRef=${field}
+    <${ComposerBox} files=${files} draft=${drafting} quote=${reply?.line} onQuote=${() => onReply(null)} pills=${pills} tray=${tray} inputRef=${field}
       list=${listOpen && html`<${Suggestions} label=${LIST_LABELS[mark]} active=${active} onHover=${setActive} onPick=${pick}
         options=${options}
         notes=${[!options.length && emptyNote(mark, tasks, mentions, failed, () => setAttempt((count) => count + 1)), mark === "#" && foldedNote(tasks, typed.query)]} />`}
@@ -1003,7 +1001,7 @@ export function Manager({ project: id, sheet = null, task = null, item = null, c
       <div class="bar-title">
         <span class="bar-label" data-role=${!room && lead ? "lead" : null}>${room ? chat?.manager.name ?? room : project.name}</span>
         ${room && chat?.manager.projects && html`<span class="bar-projects">${chat.manager.projects.join(", ")}</span>`}
-        ${!managerWord && chat?.manager.agent && html`<span class="bar-model tag" title="Model">${agentWords(chat.manager.agent)}</span>`}
+        ${!managerWord && chat?.manager.agent && html`<span class="bar-model" title="Model">${agentWords(chat.manager.agent)}</span>`}
         ${managerWord && html`<span class="bar-state" key=${managerWord} data-tone=${typing ? "working" : "danger"}>${typing
           ? html`<span class="typing-dots"><span class="visually-hidden">typing</span><${Dots} /></span>`
           : managerWord}</span>`}
@@ -1020,6 +1018,8 @@ export function Manager({ project: id, sheet = null, task = null, item = null, c
     </header>`;
   // ^ The header sits at the bottom, above the composer, when this device chose it (settings.js).
   const low = store.bar === "bottom";
+  // ^ The open list is the top of the composer's card; a device that cannot act shows it over the pills.
+  const reservoir = html`<${Reservoir} project=${id} open=${tray} onClose=${() => toggleTray(tray)} look=${look} onLooked=${() => setLook(null)} items=${waitingForYou} tasks=${overview?.tasks ?? []} waiting=${overview?.waiting ?? []} checks=${overview?.check_items ?? []} routines=${routineList ?? { routines: [] }} onRoutines=${setRoutineList} onMention=${mention} onReply=${replyTo} onShow=${goToReply} onOpenList=${setTray} />`;
   return html`
     <div class="page manager">
       ${!low && header}
@@ -1044,11 +1044,11 @@ export function Manager({ project: id, sheet = null, task = null, item = null, c
           <ul class="queue" aria-label=${`Messages waiting for ${room ?? "the lead"}`}>
             ${waiting.map((row) => html`<li key=${row.key} class="queued" data-key=${row.key}><span class="queued-text">${row.text || `${row.attachments?.length ?? 0} files`}</span></li>`)}
           </ul>`}
-        <${Reservoir} project=${id} open=${tray} onClose=${() => toggleTray(tray)} look=${look} onLooked=${() => setLook(null)} items=${waitingForYou} tasks=${overview?.tasks ?? []} waiting=${overview?.waiting ?? []} checks=${overview?.check_items ?? []} routines=${routineList ?? { routines: [] }} onRoutines=${setRoutineList} onMention=${mention} onReply=${replyTo} onShow=${goToReply} onOpenList=${setTray} />
+        ${!can("task_act") && reservoir}
         ${low && header}
         ${!can("task_act") && html`<${Pills} counts=${counts} open=${tray} onToggle=${toggleTray} bar />`}
         ${can("task_act") && html`<${ManagerComposer} project=${id} room=${room} busy=${typing} field=${field} reply=${reply} onReply=${setReply}
-          pills=${html`<${Pills} counts=${counts} open=${tray} onToggle=${toggleTray} />`}
+          pills=${html`<${Pills} counts=${counts} open=${tray} onToggle=${toggleTray} />`} tray=${reservoir}
           onSent=${(message) => { toEnd(); setSent(message); back(); }} />`}
       </div>
       ${menu}

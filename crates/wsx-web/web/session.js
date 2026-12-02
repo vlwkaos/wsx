@@ -60,7 +60,7 @@ export function Session({ id, tab }) {
         <div class="bar-title">
           <span class="bar-label">${session.label}</span>
           <span class="bar-state" data-tone=${status.tone}>${status.key === "working" && html`<span class="pulse" aria-hidden="true"></span>`}${status.word}</span>
-          ${model && html`<span class="bar-model tag" title="Model">${model}</span>`}
+          ${model && html`<span class="bar-model" title="Model">${model}</span>`}
         </div>
         ${active === "chat" && html`<${FindButton} open=${finding} onClick=${() => setFinding(!finding)} />`}
         <div class="bar-tools" ref=${tools}></div>

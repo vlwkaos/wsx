@@ -352,9 +352,9 @@ textarea.input { padding: var(--space-2) var(--space-3); resize: vertical; }
 .bar-state { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; font-size: var(--font-size-sm); color: var(--color-muted); white-space: nowrap; }
 .bar-model, .bar-projects { color: var(--color-muted); }
 
+/* ^ One line: the name, its role, then the model, or the state (the typing dots) in its place. */
+.bar-state .typing-dot { width: calc(var(--space-1) * 1.5); height: calc(var(--space-1) * 1.5); }
 .bar-title .bar-model, .bar-title .bar-projects { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--font-size-sm); }
-/* Without the rail the label keeps the row's free width and the state word goes under it. */
-.app:not([data-wide]) .bar-title { flex-direction: column; align-items: stretch; gap: 0; }
 /* A session's model shows in the wide layout only, as the project chat's tag: on a phone the switch leaves no room for it. */
 .app:not([data-wide]) .session .bar-model { display: none; }
 .bar-tools { flex: 0 0 auto; display: flex; }
@@ -658,7 +658,7 @@ div.steps .steps-summary { cursor: default; }
 /* ^ Inside the composer box: a row of its own over the field, on the box's raised ground. */
 .app .composer-row > .reply-quote {
   order: -2; flex-basis: 100%; margin: 0 0 var(--space-2); padding-left: var(--space-2);
-  border-radius: var(--radius-key-sm); background: var(--color-surface);
+  border-radius: var(--radius-key); background: var(--color-raised);
 }
 .reply-quote-mark { flex: 0 0 auto; display: inline-flex; color: var(--color-accent); }
 .reply-quote-mark .icon { width: var(--space-3); height: var(--space-3); }
@@ -722,26 +722,21 @@ div.steps .steps-summary { cursor: default; }
 /* The attach icon, not its touch target, starts at the card's inset, as the field's text does: first in the row, or first under the quote's row. */
 .composer-row > .icon-button:first-child, .composer-row > .reply-quote + .icon-button { margin-left: calc(-1 * var(--space-3)); }
 .send-mark { display: none; }
-/* One rounded card on every width, like the owner's reference (the Claude iOS app) and the Home tab bar, on no band: inset by
-   the column, with the one-line field on top and a short row inside it, attach at the left and a
-   round Send at the right. The row draws 36 px; each control's hit area is 44 by 44.
-   ^ `.app` ahead of each selector keeps these ahead of the plain rules further down the file.
-   One inner inset (space-2) on every side: the field's text, the paperclip, and the circle's
-   right and bottom gaps. Each hit area reaches past the inset into the padding. */
-/* ^ The same card in a session's chat and a project's chat, like the Home tab bar's pill, on no band: the page shows
-   around it and the box inside rests on the raised surface. Its foot gap is the bar's (--space-2) so the whole box is in the window. */
+/* One rounded card on every width, on no band, in a session's chat and a project's chat (docs/design/web-polish.md):
+   the open list, the files, the one-line field, then a short row: attach at the left, the pills, a round Send at the right.
+   No box inside it. Outset by its inset (margin and padding space-2), so its content starts on the gutter as the log's text does.
+   Its radius is the inset plus the radius of a box in it; each control's hit area is 44 by 44 and reaches into the padding.
+   ^ `.app` ahead of each selector keeps these ahead of the plain rules further down the file. */
 .app .composer {
-  flex: 0 0 auto; margin: 0 var(--column-inset) var(--space-2); padding: var(--space-1);
-  border: var(--border-width) solid var(--color-hairline); border-radius: calc(var(--radius-sheet) * 2); background: var(--color-surface);
+  flex: 0 0 auto; margin: 0 calc(var(--column-inset) - var(--space-2)) var(--space-2); padding: calc(var(--space-2) - var(--border-width));
+  border: var(--border-width) solid var(--color-hairline); border-radius: calc(var(--radius-control) + var(--space-2)); background: var(--color-surface);
   box-shadow: 0 var(--space-1) var(--space-4) color-mix(in srgb, var(--color-overlay) 40%, transparent);
 }
-.app .composer-row {
-  flex-wrap: wrap; align-items: flex-end; row-gap: 0; padding: var(--space-2);
-  background: var(--color-raised); border: var(--border-width) solid transparent; border-radius: calc(var(--radius-sheet) * 2 - var(--space-1));
-}
-.app .composer:focus-within .composer-row { border-color: var(--color-accent); }
-/* A `!` line runs in Claude's shell mode: the input box takes the shell colour, as Claude's own does. */
-.app .composer[data-shell] .composer-row { border-color: var(--color-attention); background: var(--shell-tint); }
+.app .composer-row { flex-wrap: wrap; align-items: flex-end; row-gap: 0; }
+/* ^ The card's own edge is the one focus mark: while the field has the focus, not a button in the list over it. */
+.app .composer:has(.composer-field:focus) { border-color: var(--color-accent); }
+/* A `!` line runs in Claude's shell mode: the card takes the shell colour, as Claude's own input box does. */
+.app .composer[data-shell] { border-color: var(--color-attention); background: var(--shell-tint); }
 .app .composer-input { order: -1; flex-basis: 100%; }
 /* ^ Pills under the field: a gap between them (a composer without pills stays compact). */
 .app .composer-row:has(.pills) .composer-input { margin-bottom: var(--space-1); }
@@ -835,10 +830,24 @@ body[data-short] .app:not([data-wide]) .slash { max-height: calc(var(--size-cont
   --shell-tint: color-mix(in srgb, var(--color-attention) 14%, var(--color-surface));
 }
 .composer[data-shell] .composer-field { caret-color: var(--color-attention); }
-.chips { list-style: none; margin: 0; padding: 0 var(--space-2) var(--space-1); display: flex; flex-wrap: wrap; gap: var(--space-3); font-size: var(--font-size-sm); color: var(--color-muted); }
-.chips li { display: inline-flex; align-items: center; gap: var(--space-2); max-width: 100%; }
+/* The files over the field: tiles 48 high, 8 apart, each with its remove (×) as a small circle inside its top right corner. */
+.chips { list-style: none; margin: 0 0 var(--space-2); padding: 0; display: flex; flex-wrap: wrap; gap: var(--space-2); font-size: var(--font-size-sm); color: var(--color-muted); }
+.chips li {
+  position: relative; display: flex; align-items: center; gap: var(--space-2); max-width: 100%; min-height: calc(var(--space-4) * 3); box-sizing: border-box;
+  padding: var(--space-1) calc(var(--space-4) + var(--space-2)) var(--space-1) var(--space-3); border-radius: var(--radius-key); background: var(--color-raised);
+}
+.chips li:has(> img) { padding: 0; }
 .chips li span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.chips img { display: block; height: var(--size-control); max-width: calc(var(--size-control) * 2); object-fit: cover; border-radius: var(--radius-key); }
+.chips img { display: block; height: calc(var(--space-4) * 3); max-width: calc(var(--space-4) * 6); object-fit: cover; border-radius: inherit; }
+.chip-file { display: grid; grid-template-columns: auto minmax(0, 1fr); column-gap: var(--space-2); align-items: center; }
+.chip-file .icon { grid-row: span 2; }
+.chip-file > span:first-of-type { color: var(--color-text); }
+.chip-remove {
+  --button-height: calc(var(--space-4) + var(--space-1)); --button-radius: calc(var(--button-height) / 2);
+  position: absolute; top: calc(var(--space-1) - var(--button-hit)); right: calc(var(--space-1) - var(--button-hit)); margin: 0;
+  background-color: var(--color-bg); color: var(--color-text);
+}
+.chip-remove .icon { width: var(--space-3); height: var(--space-3); }
 
 /* Hook: .bubble, .status-line, .reservoir, .more, .task-chip — manager mode on a project
    (docs/web-client-tasks.md "Project screen"). Each message is one bubble with its author and time;
@@ -886,10 +895,10 @@ body[data-short] .app:not([data-wide]) .slash { max-height: calc(var(--size-cont
 .bubble[data-level="bad"] .bubble-tag { color: var(--color-danger); }
 /* Each speaker's color on its name only, never on its box; the name stays (docs/web-themes.md). */
 [data-speaker="manager"] { --speaker: var(--color-text); }
-.bubble[data-peer="1"] { --speaker: var(--color-peer-1); }
-.bubble[data-peer="2"] { --speaker: var(--color-peer-2); }
-.bubble[data-peer="3"] { --speaker: var(--color-peer-3); }
-.bubble[data-peer="4"] { --speaker: var(--color-peer-4); }
+:is(.bubble, .talk)[data-peer="1"] { --speaker: var(--color-peer-1); }
+:is(.bubble, .talk)[data-peer="2"] { --speaker: var(--color-peer-2); }
+:is(.bubble, .talk)[data-peer="3"] { --speaker: var(--color-peer-3); }
+:is(.bubble, .talk)[data-peer="4"] { --speaker: var(--color-peer-4); }
 [data-speaker] .bubble-author { color: var(--speaker); }
 /* Another project's manager is a link to its chat: underlined, 44 px high and wide on the touch rule while the negative margin keeps the name's own line height. */
 a.bubble-author { align-self: flex-start; display: flex; align-items: center; min-width: var(--size-control); min-height: var(--size-control); margin-block: calc(-1 * var(--space-3)); text-decoration: underline; text-underline-offset: var(--space-1); }
@@ -935,50 +944,56 @@ a.bubble-author { align-self: flex-start; display: flex; align-items: center; mi
 /* Lines of that set that follow each other sit close, as bubbles of one author do; a bubble keeps the log's gap. */
 :is(.status-line, .reply-line, .fold:not(.talk)) + :is(.status-line, .reply-line, .fold:not(.talk)) { margin-top: calc(var(--space-1) - var(--space-3)); }
 @media (hover: hover) { .fold-toggle:hover { background: var(--color-raised); } }
-/* Talk with another lead or chat: a card between a bubble and a muted line. A hairline box edged in the other chat's
-   color (`data-peer`, as its bubbles), its tag in the text color, the newest message's first line under it (TalkLine in bubbles.js). */
+/* Talk with another lead or chat: a rounded raised card between a bubble and a muted line, as wide as a lead's bubble.
+   Its head in the muted line's words, only the other chat's name in its color (`data-peer`, as its bubbles); the newest
+   message's first line under it, and a chevron at the right that turns down while it is open (TalkLine in bubbles.js). */
 .fold.talk {
-  --speaker: var(--color-muted); align-self: flex-start; gap: 0; max-width: var(--size-prose); box-sizing: border-box;
-  padding: var(--space-1) var(--space-3) var(--space-2); border: var(--border-width) solid var(--color-hairline);
-  border-left: calc(var(--border-width) * 3) solid var(--speaker); border-radius: var(--radius-key);
+  align-self: stretch; gap: 0; max-width: calc(100% - var(--space-4)); box-sizing: border-box;
+  border-radius: var(--radius-control); background: var(--color-raised);
 }
-.fold.talk[data-peer="1"] { --speaker: var(--color-peer-1); }
-.fold.talk[data-peer="2"] { --speaker: var(--color-peer-2); }
-.fold.talk[data-peer="3"] { --speaker: var(--color-peer-3); }
-.fold.talk[data-peer="4"] { --speaker: var(--color-peer-4); }
-/* ^ The tag and the preview are one button: a tap anywhere on the card opens it. */
-.fold.talk > .fold-toggle { margin-block: 0; padding-inline: 0; }
-.fold.talk > .reply-open { margin-top: var(--space-2); }
-.fold.talk .fold-count { color: var(--color-text); }
-.talk-time { margin-left: auto; font-variant-numeric: tabular-nums; }
+/* ^ The head and the preview are one button: a tap anywhere on the card opens it. */
+.fold.talk > .fold-toggle { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 0 var(--space-3); max-width: none; margin: 0; padding: var(--space-2) var(--space-3); }
+.talk-head { display: flex; align-items: baseline; gap: var(--space-1); min-width: 0; }
+.talk-time { font-variant-numeric: tabular-nums; white-space: nowrap; }
+.talk-time::before { content: "· "; }
+.talk-open { grid-column: 2; grid-row: 1 / span 2; display: inline-flex; color: var(--color-muted); }
+.talk-open .icon { width: var(--space-4); height: var(--space-4); }
+.fold-toggle[aria-expanded="true"] .talk-open .icon { transform: rotate(90deg); }
 .talk-preview {
-  flex-basis: 100%; margin: 0; font-size: var(--font-size-sm); color: var(--color-text); overflow-wrap: anywhere;
+  grid-column: 1; margin: 0; color: var(--color-text); overflow-wrap: anywhere;
   display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden;
 }
-.talk-name { font-weight: var(--font-weight-medium); color: var(--speaker); }
-.fold.talk > .reply-open { padding-inline: 0; color: var(--color-text); }
+.talk-name { font-weight: var(--font-weight-medium); color: var(--speaker, var(--color-accent)); }
+.talk-writer { font-weight: var(--font-weight-medium); }
+.fold.talk > .reply-open { padding: 0 var(--space-3) var(--space-2); color: var(--color-text); }
 .page-link { color: var(--color-accent); }
-/* The open list over the composer: Running, Needs you or To check, one at a time, opened by
-   the pills in the composer row. */
+/* The open list: Tasks, For you or Routines, one at a time, opened by the pills in the composer row. It is the top of
+   the composer's card, a hairline under it (docs/design/web-polish.md "Box in a box"); a device that cannot act shows it
+   as a band over the pills. Its rows are not boxes: hairlines part them, and the text starts on the card's inset. */
 .reservoir {
-  flex: 0 0 auto; max-height: calc(100% * var(--strip-share)); position: relative; display: flex; flex-direction: column; }
-/* ^ The list box keeps its rows' text on the column's inset: the box's border and padding and the row's padding are taken off. */
-.reservoir-body { margin: var(--space-1) max(var(--space-2), calc(var(--column-inset, var(--space-4)) - var(--space-3) - var(--border-width))) var(--space-2); }
+  flex: 0 0 auto; max-height: calc(100cqh * var(--strip-share)); position: relative; display: flex; flex-direction: column; }
+.composer > .reservoir { margin: calc(-1 * var(--space-1)) 0 var(--space-2); border-bottom: var(--border-width) solid var(--color-hairline); }
+.chat > .reservoir { padding-inline: var(--column-inset); background: var(--color-surface); border-top: var(--border-width) solid var(--color-hairline); }
 .tick { display: inline-block; font-variant-numeric: tabular-nums; }
 .typing-dots { display: inline-flex; align-items: center; gap: var(--space-1); }
 /* The list opens by its height (a grid row from 0fr to 1fr). */
 .reservoir-reveal { flex: 0 1 auto; min-height: 0; display: grid; grid-template-rows: 1fr; overflow: hidden; }
-.reservoir-body { min-height: 0; min-width: 0; display: flex; flex-direction: column; padding-bottom: var(--space-2); }
+.reservoir-body { min-height: 0; min-width: 0; display: flex; flex-direction: column; }
 /* The list's header stays while the rows scroll under it: its name and the button that closes it,
    one line of the key size (the 44 px button's hit area overflows it). */
 .reservoir-list { list-style: none; margin: 0; padding: 0; }
-.reservoir-head { flex: 0 0 auto; min-height: var(--size-key); padding-inline: var(--space-2); display: flex; align-items: center; justify-content: space-between; gap: var(--space-3); }
-.reservoir-title { font-size: var(--font-size-label); letter-spacing: var(--tracking-label); text-transform: uppercase; color: var(--color-faint); }
-/* ^ A + or a close at the end of a heading: its drawn square ends on the gutter. */
-.reservoir-close { margin-right: calc(-1 * var(--button-hit)); }
+.reservoir-head { flex: 0 0 auto; min-height: var(--size-key); display: flex; align-items: center; justify-content: space-between; gap: var(--space-3); }
+.reservoir-title { font-weight: var(--font-weight-medium); }
+/* ^ The close at the end of the heading: its glyph, not its drawn square, ends on the inset, as the attach glyph starts on it. */
+.reservoir-close { margin-right: calc(-1 * var(--space-3)); }
 /* A worktree head's icons: the glyph, not the drawn square, sits on the gutter, and the head stays one text line high. */
 .new-session { margin-block: calc(-1 * var(--space-3)); margin-right: calc(-1 * var(--space-3)); }
 .reservoir-scroll { flex: 0 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
+/* ^ A row the scroll cuts fades out at the foot, so the cut reads as more below; the list's end is clear of the fade. */
+.reservoir-body .reservoir-scroll { mask-image: linear-gradient(to bottom, var(--color-text) calc(100% - var(--space-4)), transparent); }
+.reservoir-body .reservoir-list { padding-bottom: var(--space-4); }
+.reservoir-body .row-link { padding-inline: 0; }
+.reservoir-body .need + .need { border-top: var(--border-width) solid var(--color-hairline); }
 /* Every row of the open list is the small size (docs/web-client-tasks.md "Project screen"): the
    title with its number after it (or an icon before it) and the one line under it, the actions in
    a line of their own at the right. The full width is text, from the left edge; no column. */
@@ -1009,17 +1024,11 @@ a.bubble-author { align-self: flex-start; display: flex; align-items: center; mi
 .need-action:is([data-tone="accent"], :not([data-tone])) { background-color: var(--color-raised); }
 .need-action[data-tone="quiet"] { color: var(--color-muted); }
 /* The bands of the Tasks list: who has the ball (the server's `place.band`). */
-.reservoir-band { list-style: none; display: flex; align-items: center; min-height: var(--size-key); padding-inline: var(--space-2); font-size: var(--font-size-label); font-weight: var(--font-weight-strong); letter-spacing: var(--tracking-label); text-transform: uppercase; color: var(--color-muted); }
-.reservoir-band[data-band="chat"] { color: var(--color-attention); }
+.reservoir-band { list-style: none; display: flex; align-items: center; min-height: var(--size-key); padding-inline: var(--space-2); font-size: var(--font-size-sm); font-weight: var(--font-weight-medium); color: var(--color-muted); }
+.reservoir-body .reservoir-band { padding-inline: 0; }
 /* The For you page: the list is the screen's own, not pinned over a composer. */
 .reservoir.foryou { max-height: none; }
-.reservoir-band[data-band="moving"] { color: var(--color-working); }
-/* A chain is one card; a task that waits for another sits under it behind a rail. */
-.reservoir .need[data-group] { margin-inline: var(--space-2); background: var(--color-raised); }
-.reservoir .need[data-group] .row-link { padding-inline: calc(var(--column-inset, var(--space-4)) - var(--space-2)); }
-.reservoir .need[data-group="first"] { border-top: 0; border-radius: var(--radius-control) var(--radius-control) 0 0; }
-.reservoir .need[data-group="last"] { border-radius: 0 0 var(--radius-control) var(--radius-control); }
-.reservoir .need[data-group="last"]:not(:last-child) { margin-bottom: var(--space-2); }
+/* A task that waits for another sits under it behind a rail. */
 .reservoir .need[data-nest] .row-main, .reservoir .need[data-nest] .row-open { border-left: calc(var(--border-width) * 2) solid var(--color-hairline); padding-left: var(--space-2); }
 .reservoir .need[data-nest="2"] .row-main, .reservoir .need[data-nest="2"] .row-open { margin-left: var(--space-3); }
 /* The task page's chain: the same rows as a connected list. */
@@ -1036,24 +1045,24 @@ a.bubble-author { align-self: flex-start; display: flex; align-items: center; mi
 .pill {
   --pill-height: calc(var(--size-key) - var(--space-2));
   position: relative; flex: 0 0 auto; height: var(--pill-height); display: inline-flex; align-items: center; gap: var(--space-1);
-  padding: 0 var(--space-2); border: var(--border-width) solid var(--color-hairline); border-radius: var(--pill-height); background: var(--color-raised); color: var(--color-muted);
+  padding: 0 var(--space-2); border: 0; border-radius: var(--pill-height); background: none; color: var(--color-muted);
   font: inherit; font-size: var(--font-size-sm); font-weight: var(--font-weight-medium); cursor: pointer;
 }
 .pill .icon { width: var(--space-4); height: var(--space-4); }
 /* ^ The drawn pill is smaller than the row; its hit area is the control size. */
 .pill::after { content: ""; position: absolute; inset: calc((var(--pill-height) - var(--size-control)) / 2) calc(var(--space-1) * -1); }
-.pill[aria-pressed="true"] { border-color: var(--color-accent); color: var(--color-text); font-weight: var(--font-weight-strong); }
+.pill[aria-pressed="true"] { background: var(--color-raised); color: var(--color-text); font-weight: var(--font-weight-strong); }
 .pill[data-kind="tasks"] .icon { color: var(--color-working); }
 .pill[data-kind="you"] .icon { color: var(--color-attention); }
 /* Routines: the last run of an enabled routine failed (danger) or found something (attention). */
-.pill[data-tone="danger"] { border-color: var(--color-danger); color: var(--color-danger); }
-.pill[data-tone="attention"] { border-color: var(--color-attention); color: var(--color-attention); }
+.pill[data-tone="danger"] { color: var(--color-danger); }
+.pill[data-tone="attention"] { color: var(--color-attention); }
 /* A device that cannot act has no composer: the pills have a bar of their own. */
 .pill-bar { flex: 0 0 auto; padding: var(--space-2) var(--column-inset); background: var(--color-surface); border-top: var(--border-width) solid var(--color-hairline); }
 /* ^ The label follows the count from 900 px, in the bar of a device that cannot act and in a composer with three pills. */
 .pill-label { display: none; }
 .app[data-wide] .pill-bar .pill-label, .app[data-wide] .pills:not(.pill-bar) .pill-label { display: inline; }
-@media (hover: hover) { .pill:hover { border-color: var(--color-faint); } .pill[aria-pressed="true"]:hover { border-color: var(--color-accent); } }
+@media (hover: hover) { .pill:hover { background: var(--color-raised); } }
 /* With the keyboard up the reservoir steps aside while the `#` or `/` list is open. */
 body[data-keyboard] .chat:has(.slash) .reservoir { display: none; }
 .more { position: relative; }
