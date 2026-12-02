@@ -113,6 +113,10 @@ struct Repo {
     observed_routines: i64,
     /// The stall reported for each open task, by marker, including ones not yet logged.
     observed_stalls: BTreeMap<u32, String>,
+    /// The newest process-stop record of each task turned into an event, including ones not
+    /// yet taken, and the length of each task's log when it was last read for them.
+    observed_stops: BTreeMap<u32, u64>,
+    stop_logs: BTreeMap<u32, u64>,
     /// The stall each task shows now, and since when: it is reported after `stall::grace()`.
     stall_suspects: BTreeMap<u32, (String, Instant)>,
     /// The keys of the owner reminders sent or on their way, so a sweep sends none twice.
@@ -164,6 +168,8 @@ pub fn run(project_id: &str) -> Result<()> {
         observed_deploys_ms: 0,
         observed_routines: 0,
         observed_stalls: BTreeMap::new(),
+        observed_stops: BTreeMap::new(),
+        stop_logs: BTreeMap::new(),
         stall_suspects: BTreeMap::new(),
         owner_reminded: BTreeSet::new(),
         stalls_swept: None,
@@ -407,6 +413,7 @@ impl Repo {
             deploys_seen_ms: Some(self.observed_deploys_ms),
             routines_seen: Some(self.observed_routines),
             stalls: self.observed_stalls.clone(),
+            stops_seen: self.observed_stops.clone(),
             ..self.state.clone()
         };
         if seen != self.state {
@@ -512,6 +519,7 @@ impl Repo {
                     .runs_seen
                     .unwrap_or_else(|| self.ran_lines() as u64);
                 self.observed_stalls = self.state.stalls.clone();
+                self.observed_stops = self.state.stops_seen.clone();
                 self.observed_deploys_ms = self
                     .state
                     .deploys_seen_ms
@@ -528,6 +536,8 @@ impl Repo {
                 self.observed_runs = self.ran_lines() as u64;
                 self.observed_deploys_ms = self.newest_deploy_ms();
                 self.observed_routines = self.newest_routine_run();
+                let tasks = project_tasks(&self.project_id).unwrap_or_default();
+                self.watch_stops(&tasks, false);
             }
         }
         self.save_seen();
@@ -1069,6 +1079,56 @@ impl Repo {
         });
     }
 
+    /// Tell each process-stop record (`LogEvent::ProcessesStopped`) of a task once, read from its
+    /// log: the stopper writes it before it signals, so a stop whose stopper or service ended
+    /// before the line went is told by the next service. Only a task whose copy may hold such
+    /// processes is read, and only when its log grew. Without `tell` the records only become
+    /// seen: the baseline of a first start. ref: docs/tasks.md "Close"
+    fn watch_stops(&mut self, tasks: &[(store::TaskDir, anyhow::Result<TaskRecord>)], tell: bool) {
+        let mut present = BTreeSet::new();
+        for (dir, record) in tasks {
+            // ^ By folder: a record that does not read for a moment keeps what was told of it.
+            present.insert(dir.id);
+            let Ok(record) = record else { continue };
+            if record.state.is_open() && record.working_copy.exists() {
+                continue;
+            }
+            let length = std::fs::metadata(dir.file(store::LOG_FILE)).map_or(0, |meta| meta.len());
+            if self.stop_logs.insert(record.id, length) == Some(length) {
+                continue;
+            }
+            let told = self.observed_stops.get(&record.id).copied().unwrap_or(0);
+            for entry in dir.read_log_tail(ENDED_LOG_BYTES).unwrap_or_default() {
+                let LogEvent::ProcessesStopped { by, processes } = entry.event else {
+                    continue;
+                };
+                if entry.unix_ms <= told {
+                    continue;
+                }
+                self.observed_stops.insert(record.id, entry.unix_ms);
+                if !tell {
+                    continue;
+                }
+                let (line, short) = plain_event(format!(
+                    "pruned: stopped {} {} that outlived task #{} ({}, {}; by {by}): {}",
+                    processes.len(),
+                    if processes.len() == 1 {
+                        "process"
+                    } else {
+                        "processes"
+                    },
+                    record.id,
+                    record.state.as_str(),
+                    record.working_copy.display(),
+                    wsx_core::process::stopped_words(&processes),
+                ));
+                self.emit("", (line, short.quiet()));
+            }
+        }
+        self.observed_stops.retain(|id, _| present.contains(id));
+        self.stop_logs.retain(|id, _| present.contains(id));
+    }
+
     /// What a sweep did goes to the chat as events that start no turn, listed with the next one.
     /// A flag already told with the same text is not told again.
     fn pruned_note(&mut self, note: stale::Note) {
@@ -1096,6 +1156,7 @@ impl Repo {
         let Ok(tasks) = project_tasks(&self.project_id) else {
             return;
         };
+        self.watch_stops(&tasks, true);
         let open_chats = chats::open_names();
         // ^ A child's land waits for its parent at rest: the parent's event names them.
         // ref: docs/tasks.md "Parent tasks"

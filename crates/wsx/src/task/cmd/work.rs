@@ -30,7 +30,7 @@ use wsx_core::task::{
     store::{self, TaskDir, REPORT_FILE, RESULT_FILE},
     HostRequest, LogEvent, MessageKind, TaskRecord, TaskState,
 };
-use wsx_core::{ops, process, runtime};
+use wsx_core::{ops, runtime, stale};
 
 pub(crate) const CLOSE_WAIT: Duration = Duration::from_secs(15);
 
@@ -595,18 +595,12 @@ pub(crate) fn close(dir: &TaskDir, discard: bool, json: bool) -> Result<()> {
     if working_copy_exists {
         // ^ A process that left the agent's group and cleared its environment holds the copy
         // by its executable: stop it before the copy goes. ref: docs/tasks.md "Close"
-        stopped = process::stop_under(
-            std::slice::from_ref(&record.working_copy),
-            process::STOP_GRACE,
-        );
-        if !stopped.is_empty() {
-            let text = format!(
-                "close stopped {} process(es) left in the working copy: {}",
-                stopped.len(),
-                process::stopped_words(&stopped)
-            );
-            let _ = dir.append(LogEvent::Agent { text, said: false });
-        }
+        stopped = stale::stop_outlived(dir, &record.working_copy, "close").with_context(|| {
+            format!(
+                "task t{} is closed but the processes left in its working copy were not stopped, so the copy remains",
+                record.id
+            )
+        })?;
         ops::cargo_clean(&record.working_copy);
         copy::remove(&main, &record.working_copy, Some(&record.branch)).with_context(|| {
             format!(

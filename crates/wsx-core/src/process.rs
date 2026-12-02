@@ -3,7 +3,8 @@
 //! it grow past a bound, and on a timeout stops the whole group and keeps what was read.
 //! `terminate_group` is the one stop: the git runner, panels, the web server's shell lines
 //! and compact copies, the terminal, routines, previews and review providers all use it.
-//! `stop_under` is the stop by executable path, for the processes that left every group.
+//! `under` and `stop` are the stop by executable path, for the processes that left every group;
+//! `stale::stop_outlived` is their one caller.
 
 use std::{
     io::{self, Read},
@@ -667,8 +668,8 @@ fn path_of(bytes: &[u8]) -> PathBuf {
     PathBuf::from(<std::ffi::OsStr as std::os::unix::ffi::OsStrExt>::from_bytes(bytes))
 }
 
-/// A process `stop_under` stopped, with the executable that placed it under a root.
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// A process `under` found, with the executable that placed it under a root.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Stopped {
     pub pid: libc::pid_t,
     pub path: PathBuf,
@@ -734,8 +735,11 @@ pub(crate) fn root_forms(root: &Path) -> Vec<PathBuf> {
 }
 
 /// The processes of this user, other than the caller, whose executable lies under one of
-/// `roots` and that this user may signal (`stop_under` says which roots count).
-pub(crate) fn under(roots: &[PathBuf]) -> Vec<Stopped> {
+/// `roots` and that this user may signal. It finds what left every process group and cleared
+/// its environment, which `terminate_group` and the agent's mark do not. A root that is not
+/// absolute or has fewer than three parts is ignored (an empty one would match every process);
+/// a process whose path cannot be read, or that this user may not signal, is left alone.
+pub fn under(roots: &[PathBuf]) -> Vec<Stopped> {
     let roots: Vec<PathBuf> = roots
         .iter()
         .filter(|root| root.is_absolute() && root.components().count() >= 3)
@@ -758,20 +762,15 @@ pub(crate) fn under(roots: &[PathBuf]) -> Vec<Stopped> {
         .collect()
 }
 
-/// Stop every process of this user, other than the caller, whose executable lies under one of
-/// `roots`: SIGTERM, `grace` to end, SIGKILL, then wait for each to go (a child of the caller
-/// is reaped). It finds what left every process group and cleared its environment, which
-/// `terminate_group` and the agent's mark do not. A root that is not absolute or has fewer than
-/// three parts is ignored (an empty one would match every process); a process whose path
-/// cannot be read, or that this user may not signal, is left alone. Returns what it stopped.
-pub fn stop_under(roots: &[PathBuf], grace: Duration) -> Vec<Stopped> {
-    let found = under(roots);
+/// Stop what `under` found: SIGTERM, `grace` to end, SIGKILL, then wait for each to go (a
+/// child of the caller is reaped).
+pub fn stop(found: &[Stopped], grace: Duration) {
     if found.is_empty() {
-        return found;
+        return;
     }
     let mut reader = ProcArgs::default();
     let send = |signal: libc::c_int, reader: &mut ProcArgs| {
-        for stopped in &found {
+        for stopped in found {
             // ^ The path is read again before SIGKILL: the pid may be a newer process by now.
             if signal == libc::SIGKILL
                 && reader.executable(stopped.pid).as_ref() != Some(&stopped.path)
@@ -786,12 +785,11 @@ pub fn stop_under(roots: &[PathBuf], grace: Duration) -> Vec<Stopped> {
     if !grace.is_zero() {
         send(libc::SIGTERM, &mut reader);
         if wait_until(grace, all_gone) {
-            return found;
+            return;
         }
     }
     send(libc::SIGKILL, &mut reader);
     if !grace.is_zero() {
         wait_until(KILL_WAIT, all_gone);
     }
-    found
 }

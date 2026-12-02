@@ -508,6 +508,13 @@ pub enum LogEvent {
     Closed {
         discarded: bool,
     },
+    /// Processes that outlived the task's working copy, recorded before they are signalled
+    /// (`stale::stop_outlived`); `by` is the stopper. The repo service tells the lead of each
+    /// record once. ref: docs/tasks.md "Close"
+    ProcessesStopped {
+        by: String,
+        processes: Vec<crate::process::Stopped>,
+    },
     Conflict {
         onto: String,
         paths: Vec<String>,

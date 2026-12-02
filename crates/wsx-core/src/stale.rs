@@ -10,8 +10,10 @@
 use crate::fs_util::same_folder;
 use crate::git::{git_cmd, output_with_timeout};
 use crate::ops;
+use crate::process::{self, Stopped};
 use crate::runtime::{AgentState, Client, Request, Response, SessionId, Snapshot};
-use crate::task::{copy::READ_TIMEOUT, ledger::default_ref, now_unix_ms, session_news};
+use crate::task::store::TaskDir;
+use crate::task::{copy::READ_TIMEOUT, ledger::default_ref, now_unix_ms, session_news, LogEvent};
 use anyhow::Result;
 use std::path::{Path, PathBuf};
 use std::time::UNIX_EPOCH;
@@ -318,36 +320,51 @@ pub fn open_copies(project_id: &str) -> Vec<PathBuf> {
         .collect()
 }
 
-/// Stop the processes of this user whose executable lies in the working copy of a task that is
-/// closed or landed, or whose folder is gone: they outlived the task (a daemon that left its
-/// group and cleared its environment). An open task's copy is never touched, nor a folder that
-/// holds the main checkout. One note per task. ref: docs/tasks.md "Stale worktrees"
+/// The one stop of the processes of this user whose executable lies in `copy`, the working copy
+/// of task `dir`: they outlived it (a daemon that left the agent's group and cleared its
+/// environment). Under the lock of the task's log it records them there (`ProcessesStopped`,
+/// `by` names the stopper) before it signals them, so no stop goes untold: the repo service
+/// tells the lead from the record, also when the stopper or the service ends first. A stop
+/// that cannot be recorded does not happen, and one that waited for the lock finds the
+/// processes gone. Returns what it stopped. ref: docs/tasks.md "Close"
+pub fn stop_outlived(dir: &TaskDir, copy: &Path, by: &str) -> Result<Vec<Stopped>> {
+    let log = dir.file(crate::task::store::LOG_FILE);
+    let _lock = crate::task::store::open_locked(
+        &log,
+        std::fs::OpenOptions::new().append(true).create(true),
+    )?;
+    let found = process::under(&[copy.to_path_buf()]);
+    if !found.is_empty() {
+        dir.append(LogEvent::ProcessesStopped {
+            by: by.into(),
+            processes: found.clone(),
+        })?;
+        process::stop(&found, process::STOP_GRACE);
+    }
+    Ok(found)
+}
+
+/// Stop the processes that outlived each task of the project that is closed or landed, or
+/// whose folder is gone (`stop_outlived`). An open task's copy is never touched, nor a folder
+/// that holds the main checkout. A stop that cannot be recorded is told as a flag.
+/// ref: docs/tasks.md "Stale worktrees"
 pub fn stop_leaked(project_id: &str, main: &Path, tell: &mut dyn FnMut(Note)) {
     let tasks = crate::task::view::project_tasks(project_id).unwrap_or_default();
-    for record in tasks.into_iter().filter_map(|(_, record)| record.ok()) {
+    for (dir, record) in tasks {
+        let Ok(record) = record else { continue };
         let copy = record.working_copy;
         if (record.state.is_open() && copy.exists()) || main.starts_with(&copy) {
             continue;
         }
-        let stopped =
-            crate::process::stop_under(std::slice::from_ref(&copy), crate::process::STOP_GRACE);
-        if !stopped.is_empty() {
+        if let Err(error) = stop_outlived(&dir, &copy, "sweep") {
             tell(Note {
                 text: format!(
-                    "stopped {} {} that outlived task #{} ({}, {}): {}",
-                    stopped.len(),
-                    if stopped.len() == 1 {
-                        "process"
-                    } else {
-                        "processes"
-                    },
+                    "cannot stop the processes that outlived task #{} in {}: {error:#}",
                     record.id,
-                    record.state.as_str(),
-                    copy.display(),
-                    crate::process::stopped_words(&stopped),
+                    copy.display()
                 ),
                 path: copy,
-                flag: false,
+                flag: true,
             });
         }
     }

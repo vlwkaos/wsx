@@ -1397,8 +1397,8 @@ def manager_up(created):
     configure(warm_config, 'restore the config')
     # 20k. A process that left the agent's group and cleared its environment (a daemon the worker
     # started) is found by its executable's path under the working copy: `close` stops it; the
-    # manager host's sweep stops one whose copy is gone, and one left in a closed task's folder;
-    # a process outside every copy stays (docs/tasks.md "Close", "Stale worktrees").
+    # repo service's sweep stops one whose copy is gone, and one left in a closed task's folder;
+    # each stop is posted once; a process outside every copy stays (docs/tasks.md "Close").
     mark('20k')
     configure('tasks:\n  minFreeGb: 0\n  land: { auto: false }\n  agent:\n    model: fake-model\n', 'tasks without checks')
     escaped = lambda seen: [t for t in traces()[seen:] if 'escape' in t]
@@ -1414,15 +1414,14 @@ def manager_up(created):
     assert not gone(first['escape']) and (copy_a / 'escape-bin').is_file()
     closed = js('task', 'close', closing, '--discard')
     # ^ The host marks the task closed before the close command removes the copy, and the sweep
-    # (every 3 s here) may stop the helper in that gap: then it posts the stop, else `close` names it.
+    # (every 3 s here) may stop the helper in that gap. Either stopper records the stop in the
+    # task's log before it signals, and the repo service posts it from there, once.
+    stops = lambda n: [e for e in pruned_events() if re.search(r'stopped \d+ process(es)? that outlived task #%s \(' % n, e['text'])]
     by_close = [one['pid'] for one in closed['processes_stopped']]
     assert by_close in ([first['escape']], []), closed
     if by_close:
         assert os.path.realpath(closed['processes_stopped'][0]['path']) == os.path.realpath(copy_a / 'escape-bin'), closed
-        assert any(e['kind'] == 'agent' and 'close stopped 1 process' in e['text'] for e in log(closing)), log(closing)
-    else:
-        wait(lambda: [e for e in pruned_events() if 'task #%s' % closing in e['text'] and re.search(r'stopped \d+ process(es)? that outlived', e['text'])],
-             'the sweep posted the stop', 30)
+    wait(lambda: stops(closing), 'the stop is posted', 30)
     wait(lambda: gone(first['escape']), 'the escaped helper is stopped', 10)
     assert not copy_a.exists() and bystander.poll() is None, 'close left the copy or stopped the bystander'
     # ^ The sweep: a task whose copy was removed outside close.
@@ -1437,11 +1436,12 @@ def manager_up(created):
     shutil.rmtree(copy_b)
     git('worktree', 'prune')
     wait(lambda: gone(second['escape']), 'the sweep stopped the helper of the removed copy', 40)
-    stopped = wait(lambda: [e for e in pruned_events() if 'task #%s' % orphan in e['text'] and re.search(r'stopped \d+ process(es)? that outlived', e['text'])],
+    stopped = wait(lambda: stops(orphan),
                    lambda: 'the stop is posted %r' % [line for e in pruned_events() for line in e['text'].split('\n') if line.startswith('pruned: ')], 60)
     # ^ The message may also carry the stop's own event lines, which wake: only the pruned line is quiet.
     quiet = [short for short in stopped[0]['short'] if short['text'].startswith('pruned: stopped')]
     assert len(stopped) == 1 and quiet and not any(short.get('wakes', True) for short in quiet), pruned_events()
+    assert len(stops(closing)) == 1, 'the first stop was posted again: %r' % stops(closing)
     # ^ A process left in the folder of a closed task (the situation of a copy that outlived its close).
     copy_a.mkdir()
     shutil.copy2(helper, copy_a / 'left')

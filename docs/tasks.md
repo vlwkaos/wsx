@@ -729,9 +729,9 @@ One rule, `wsx_core::stale`, decides what is stale for the repo service's sweep,
 | Remove | a worktree idle for `tasks.prune.removeDays` (default 30, 0 off, at least `idleDays`) that is clean and merged into the default branch or on a remote is removed (`ops::delete_worktree`, no force) |
 | Flag | an idle worktree with uncommitted files or unpushed, unmerged commits stays; the chat names them once |
 | Scratch | an entry of the `.work` folder of the main checkout, a worktree or an open task's copy that nothing under it changed for `tasks.prune.scratchDays` (default 3, 0 off) and no process runs from is removed; a hidden entry stays (`stale::sweep_scratch`) |
-| Leaked processes | the owner's processes whose executable lies in a closed or landed task's copy, or a vanished open task's, are stopped ("Close"), also when pruning is off |
+| Leaked processes | the owner's processes whose executable lies in a closed or landed task's copy, or a vanished open task's, are stopped and told from their record (`stale::stop_outlived`, "Close"), also when pruning is off |
 
-The sweep runs at the service's start and hourly (`WSX_TEST_PRUNE_SWEEP_SECS`) and posts `pruned: ...` event lines that start no turn, each as its action ends, not when the whole sweep ends. A service on a replaced binary restarts after a running sweep, or an hour into one that never ends.
+The sweep runs at the service's start and hourly (`WSX_TEST_PRUNE_SWEEP_SECS`) and posts `pruned: ...` event lines that start no turn, each as its action ends, not when the whole sweep ends. A service on a replaced binary restarts after a running sweep, or an hour into one that never ends. Those lines are held in the service's memory until a chat takes them, except a stop's, which comes from its record in the task's log ("Close").
 
 By hand: the web's Sessions tab (`GET`/`DELETE api/worktrees/<id>[?confirm=true]`, rights `session_start` and `files_write`) and the TUI's `d`. A clean merged or pushed worktree goes after one confirm; otherwise `needs_confirm` until the confirm names the loss, then the removal is forced and the branch deleted. The main checkout and task copies are refused (409 `main_checkout`, `task_session`). `wsx worktree delete` still refuses uncommitted work and keeps an unmerged branch. The ledger's `stray_worktrees` lists them.
 
@@ -803,7 +803,9 @@ A changed file in the checkout that differs between HEAD and target refuses the 
 
 `close` refuses while `wsx/t<n>` has commits not on the default branch, unless `--discard` or the task is `landed`; a hand task closes by the same rules. A landed task closes itself ("Landing") and stays `landed` unless `--discard`. Close asks the host to exit, removes the copy's sessions, stops the processes left in the copy, runs `cargo clean` for a Cargo copy and removes worktree, folder and branch; `--discard` also deletes `refs/wsx/task/<n>/*`. The task folder stays as history (`list --all`).
 
-**Processes left in the copy.** Before the copy goes, every process of the owner's user whose executable lies under it is stopped (`process::stop_under`: SIGTERM, 5 s, SIGKILL), such as a `wsxd` built there that left the agent's tree. Unreadable paths, unsignalable processes and roots with fewer than three parts are left alone. The log records it and `--json` has `processes_stopped: [{pid, path}]`.
+**Processes left in the copy.** Before the copy goes, every process of the owner's user whose executable lies under it is stopped, such as a `wsxd` built there that left the agent's tree. Unreadable paths, unsignalable processes and roots with fewer than three parts are left alone. `--json` has `processes_stopped: [{pid, path}]`.
+
+One owner, `stale::stop_outlived`, does every such stop: `close`'s, and the repo service sweep's ("Stale worktrees"). Under the lock of the task's log it records the processes there (`processes_stopped`, with `by`: `close` or `sweep`) before it signals them (SIGTERM, 5 s, SIGKILL); a stop it cannot record does not happen, and a stopper that waited for the lock finds them gone. The repo service tells the main chat of each record once, as `pruned: stopped N process(es) that outlived task #n (state, copy; by ...): ...`, a line that starts no turn. It reads the record from the task's log and marks it seen (`stops_seen` in `repo.json`) only after the chat took it, so a stopper or a service that ends before the line went loses nothing: the next service tells it.
 
 ## Config
 

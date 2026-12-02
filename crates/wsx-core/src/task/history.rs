@@ -117,6 +117,13 @@ pub fn line(event: &LogEvent) -> Option<(&'static str, String)> {
         ),
         LogEvent::Stopped { reason } => ("stopped", format!("stopped: {reason}")),
         LogEvent::LandStopped { reason } => ("stopped", format!("land stopped: {reason}")),
+        LogEvent::ProcessesStopped { by, processes } => (
+            "stopped",
+            format!(
+                "{by} stopped what outlived the copy: {}",
+                crate::process::stopped_words(processes)
+            ),
+        ),
         _ => return None,
     })
 }
