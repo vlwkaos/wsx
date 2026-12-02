@@ -13,7 +13,7 @@ each event to the closest element that declared that gesture.
 | `slide: true` | the row's own sideways scroll goes all the way or back at the touch's end (a quarter of the way, or a flick of 0.35 px/ms) | the rows with Remove or Dismiss (`.row-slide`) |
 | `drag: { move(dy), end(dy) }` | a vertical drag, with the pointer captured | a sheet's top and bar: a drag down past 80 px closes it |
 | `pointers: { down, move, up }` | each pointer event as it comes | the image viewer (pinch, pan, swipe, double tap zoom), the composer row |
-| `wheel(event)` | the wheel (the listener is not passive) | the image viewer's ctrl+wheel zoom |
+| `wheel(event)` | the wheel, from a listener on the declaring element only (not passive, so it may cancel); the document has no wheel listener and the page scrolls without waiting | the image viewer's ctrl+wheel zoom |
 | `click(event, press)` | a click, with the press that started it (`null` when it moved); each element up from the click that takes it gets it | a sheet's tap beside it; `a[data-view]` opens the viewer |
 
 - **Declaring.** `useGesture(spec, ref)` returns the element's ref (and fills `ref` too); `attach(element, spec)` declares on an element no component renders; `slideRow` is the ref of a sliding row in a list.

@@ -60,7 +60,7 @@ export function useGesture(spec, ref) {
   const forward = useRef(ref);
   forward.current = ref;
   return useCallback((element) => {
-    if (element) specs.set(element, held);
+    if (element) take(element, held);
     const to = forward.current;
     if (typeof to === "function") to(element);
     else if (to) to.current = element;
@@ -68,7 +68,16 @@ export function useGesture(spec, ref) {
 }
 // The same for an element no component renders.
 export function attach(element, spec) {
-  specs.set(element, { current: spec });
+  take(element, { current: spec });
+}
+// A wheel listener blocks the page's scroll until it returns, so the one that may cancel a wheel
+// is on the element that takes it, not on the document.
+const wheels = new WeakSet();
+function take(element, held) {
+  specs.set(element, held);
+  if (!held.current.wheel || wheels.has(element)) return;
+  wheels.add(element);
+  element.addEventListener("wheel", (event) => specs.get(element)?.current.wheel?.(event), { passive: false });
 }
 // The ref of a row that slides left to show its Remove (a row in a list, where a hook cannot be).
 export const slideRow = (element) => { if (element) attach(element, { slide: true }); };
@@ -245,9 +254,6 @@ const handlers = {
     }
     for (const fn of keys) fn(event);
   },
-  wheel(event) {
-    declared(event.target, "wheel")[1]?.wheel(event);
-  },
   scroll(event) {
     for (const entry of [...open]) if (entry.scroll) entry.close(event);
     if (specs.get(event.target)?.current.slide) slideMoved(event.target, event.timeStamp);
@@ -267,10 +273,9 @@ handlers.touchcancel = handlers.touchend;
 handlers.gesturechange = handlers.gesturestart;
 
 // Adds the one listener set; main.js calls it once. Each is taken on the way down, before a
-// component's own handler and also for scroll, which does not bubble. A wheel on the document is
-// passive unless said otherwise, and the viewer's ctrl+wheel zoom cancels it.
+// component's own handler and also for scroll, which does not bubble.
 export function listen() {
   for (const [kind, handler] of Object.entries(handlers)) {
-    document.addEventListener(kind, handler, { capture: true, passive: kind === "wheel" ? false : undefined });
+    document.addEventListener(kind, handler, { capture: true });
   }
 }

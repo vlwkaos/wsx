@@ -255,11 +255,13 @@ async function viewImages(name, links, many = 2, saves = false) {
     else await key("ArrowLeft", 37);
     await at(0);
   }
-  if (phone() && await count(".viewer-zoom .time")) {
-    // ^ The page never zooms, but a pinch in the viewer zooms its image.
-    await pinch(await evaluate("(() => { const box = document.querySelector('.viewer-stage').getBoundingClientRect(); return { x: Math.round(box.left + box.width / 2), y: Math.round(box.top + box.height / 2) }; })()"));
-    await until("parseInt(document.querySelector('.viewer-zoom .time').textContent) > 100", `${what}: a pinch did not zoom the image`);
-    if (await evaluate("visualViewport.scale") !== 1) await fail(`${what}: a pinch in the viewer zoomed the page`);
+  if (await count(".viewer-zoom .time")) {
+    // ^ The page never zooms, but a pinch (or ctrl+wheel, the stage's own wheel listener) zooms the image.
+    const middle = await evaluate("(() => { const box = document.querySelector('.viewer-stage').getBoundingClientRect(); return { x: Math.round(box.left + box.width / 2), y: Math.round(box.top + box.height / 2) }; })()");
+    if (phone()) await pinch(middle);
+    else await send("Input.dispatchMouseEvent", { type: "mouseWheel", ...middle, deltaX: 0, deltaY: -100, modifiers: 2 });
+    await until("parseInt(document.querySelector('.viewer-zoom .time').textContent) > 100", `${what}: a ${phone() ? "pinch" : "ctrl+wheel"} did not zoom the image`);
+    if (await evaluate("visualViewport.scale") !== 1) await fail(`${what}: a zoom in the viewer zoomed the page`);
   }
   await key("Escape", 27);
   await closed("Escape");
@@ -2024,6 +2026,16 @@ async function readAndReply(where) {
     await tapAt(await pressPoint(fiveColumns));
     await pause(400);
     if (await count(".reply-menu")) await fail(`${where}: a tap on a message opened the menu`);
+    // ^ One tap on a link in a bubble (a task chip or a picture) follows it at once: no menu, no wait for a second tap.
+    const link = `[...document.querySelectorAll('.log > [data-quote] a[href^="#"], .log > [data-quote] a[data-view]')].at(-1)`;
+    const aim = await evaluate(`(() => { const node = ${link}; if (!node) return null; node.scrollIntoView({ block: 'center' }); const box = node.getBoundingClientRect(), at = { x: Math.round(box.left + box.width / 2), y: Math.round(box.top + box.height / 2) };
+      return node.contains(document.elementFromPoint(at.x, at.y)) && { at, hash: location.hash }; })()`);
+    if (!aim) await fail(`${where}: no link in a bubble lies clear to tap`);
+    await tapAt(aim.at);
+    await until(`location.hash !== ${JSON.stringify(aim.hash)} || !!document.querySelector('dialog.viewer[open]')`, `${where}: one tap on a link in a bubble did not follow it`, 5);
+    if (await count(".reply-menu")) await fail(`${where}: a tap on a link in a bubble opened the menu`);
+    await evaluate("history.back()");
+    await until(`location.hash === ${JSON.stringify(aim.hash)} && !document.querySelector('dialog.viewer, dialog.task-sheet[open]')`, `${where}: Back did not return from the link`);
   }
   await fromMenu("Reply", await pressPoint(fiveColumns));
   await until(`${quote} === 'Five columns:'`, `${where}: Reply in the menu shows no quote`);
