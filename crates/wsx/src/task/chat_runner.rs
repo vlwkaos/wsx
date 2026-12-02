@@ -1618,9 +1618,9 @@ impl ChatRunner {
         let rows: Vec<String> = tasks
             .iter()
             .filter(|(_, record)| match &baseline {
-                Some(old) => old
-                    .get(&record.id)
-                    .map_or(record.state.is_open(), |prev| Some(prev) != seen.get(&record.id)),
+                Some(old) => old.get(&record.id).map_or(record.state.is_open(), |prev| {
+                    Some(prev) != seen.get(&record.id)
+                }),
                 None => record.state.is_open(),
             })
             .map(|(dir, record)| {
