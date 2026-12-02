@@ -838,11 +838,8 @@ def manager_up(created):
         """The first manager turn whose message holds `text`."""
         return next((t for t in traces() if t.get('manager') and text in str(t.get('message', ''))), None)
 
-    # ^ An unwritten `page.md` holds nothing: the manager writes a fresh overview.md with the same text, never reads or moves
-    # it. The refusal of an old layout is tested in store.rs (`refuse_old_layout`): the main chat's host may write overview.md first.
-    old_page = state / 'wsx/tasks' / Path(created['task_dir']).parent.name / 'page.md'
+    # ^ The unwritten overview the lead gets is the template (docs/tasks.md "Project overview").
     unwritten = '# demo\n\n## Goal\n\n_Not written yet._\n\n## Tasks\n\n```mermaid\ngraph LR\n  start[No tasks yet]\n```\n\n## Decisions\n\n_None yet._\n\n## Open questions\n\n_None yet._\n'
-    old_page.write_text(unwritten)
     running = js('task', 'new', 'SLOW SLOW SLOW WORK r.txt')['id']
     asked = js('chat', 'say', 'STATUS')
     assert asked['ok'] and asked['id'] == 1, (asked, [(e['kind'], e.get('id'), e.get('from'), str(e.get('text'))[:60]) for e in chat()])
@@ -860,7 +857,7 @@ def manager_up(created):
     assert 'git commit -- <paths>' in launch['instructions'] and 'you never do' not in launch['instructions'], launch['instructions']
     assert '`wsx project push` publishes' in launch['instructions'] and 'only after the owner says yes' not in launch['instructions']
     page = os.path.realpath(state / 'wsx/tasks' / Path(created['task_dir']).parent.name / 'overview.md')
-    assert Path(page).read_text() == unwritten and old_page.read_text() == unwritten, old_page
+    assert Path(page).read_text() == unwritten, page
     # ^ It uses the owner's skills (docs/tasks.md "Chat host"); no allow list: nothing prompts. Only
     # the tools no wsx agent calls leave its request, and Bash output is capped.
     assert '--allowedTools' not in launch['argv'], launch['argv']

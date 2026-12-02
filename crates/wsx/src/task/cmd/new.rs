@@ -172,7 +172,7 @@ pub(crate) fn folded_steps(
 
 /// How `task new` picks the worker's steps.
 pub(crate) enum Steps {
-    /// One turn, without `tasks.workflow.steps`: the idle task.
+    /// One turn, without `tasks.workflow.steps`: a one-turn task.
     None,
     /// `tasks.workflow.steps` without these names.
     Skip(Vec<String>),
@@ -291,7 +291,7 @@ pub(crate) fn create(task: NewTask) -> Result<(TaskDir, TaskRecord, Option<TaskS
     // ^ A chat's agent hands a task only work that meets no one's: not the main checkout's
     // uncommitted files (the lead's own edits, or the owner's), nor an open task's files. A wait
     // (`--after`) or a child (`--into`) is ordered already; the owner's own `new`, and wsx's own
-    // (the repo service's idle task, as the main chat), are not judged. ref: docs/tasks.md "Lead"
+    // (as the main chat), are not judged. ref: docs/tasks.md "Lead"
     if crate::task::agent_command() && wait.is_none() && parent.is_none() {
         refuse_meetings(&project.path, &project_id, &files)?;
     }

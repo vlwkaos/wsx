@@ -282,7 +282,7 @@ pub struct NewArgs {
     /// carries the context and the plan
     #[arg(long, value_name = "STEP")]
     pub(crate) skip: Vec<String>,
-    /// One turn without `tasks.workflow.steps`: the lead's idle task
+    /// One turn without `tasks.workflow.steps`: a one-turn task
     #[arg(long, hide = true)]
     pub(crate) no_steps: bool,
 }

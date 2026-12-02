@@ -155,7 +155,7 @@ pub fn overview_of(app: &App, scope: &Scope, chat: Option<&str>) -> Value {
     overview_in(app, scope, chat, &OnceCell::new())
 }
 
-/// `overview_of` with the project's For you items (`needs::for_you`) read at most once for a
+/// `overview_of` with the project's For you items (`needs::Attention`) read at most once for a
 /// call that builds several overviews (`shared`).
 fn overview_in(
     app: &App,

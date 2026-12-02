@@ -143,7 +143,7 @@ A host restarted by a cold daemon start or `wsx session restart task-<n>` (an ex
 2. Each chat of the project whose host runs gets `ChatRequest::Stop`: its running turn and any limit or error hold end with no retry and no reply, `stopped{reason: "the owner stopped the project"}` is logged, and its queued events and chats' messages go; queued owner messages stay. That entry is a cut a restarted host keeps: before it, only owner messages never delivered queue again. The asking chat's own turn goes on to its reply.
 3. Each open task that runs or would go on by itself (working, checking, waiting on disk, load, a slot, a limit or its check-run) gets the task `stop` (Host, Stop) from its running host; a gone host runs nothing and no new one starts. A task at rest (ready, failed, waiting on the owner, a plan or hands) stays as it is.
 
-While the file is there: no chat takes a turn (events, check-ins, routine ends, chats' messages and owner messages from before the stop wait in its queue); an agent's `task new`, `add` and `land` are refused ("the owner stopped this project"); no review job or auto land starts; the repo service starts no idle task. The owner's next message in any chat of the project removes it as it comes in, so its turn takes what waited; `--off` (owner only) removes it too. A message the owner types in one chat while the stop reaches the others ends the stop early, and that chat's turn may be the one the stop then ends. `crates/wsx/tests/project_stop.rs` replays the 2026-11-28 case, where a chat still in its turn restarted a task the lead had stopped.
+While the file is there: no chat takes a turn (events, check-ins, routine ends, chats' messages and owner messages from before the stop wait in its queue); an agent's `task new`, `add` and `land` are refused ("the owner stopped this project"); no review job or auto land starts; The owner's next message in any chat of the project removes it as it comes in, so its turn takes what waited; `--off` (owner only) removes it too. A message the owner types in one chat while the stop reaches the others ends the stop early, and that chat's turn may be the one the stop then ends. `crates/wsx/tests/project_stop.rs` replays the 2026-11-28 case, where a chat still in its turn restarted a task the lead had stopped.
 
 ## Agents
 
@@ -425,7 +425,7 @@ Open tasks form a forest: a task sits under the task it waits for (`after`), els
 
 ## Project overview
 
-`tasks/<project-id>/overview.md` is the owner's one-screen picture (goal, open tasks as a mermaid graph, live plans, open questions), at most 60 lines and 4,000 characters. The lead's host creates and the lead edits it (over the cap the host asks once to cut it); workers cannot write it. The web shows it ([web-client-tasks.md](web-client-tasks.md) "Project overview"). An old written `page.md` is refused as an old layout.
+`tasks/<project-id>/overview.md` is the owner's one-screen picture (goal, open tasks as a mermaid graph, live plans, open questions), at most 60 lines and 4,000 characters. The lead's host creates and the lead edits it (over the cap the host asks once to cut it); workers cannot write it. The web shows it ([web-client-tasks.md](web-client-tasks.md) "Project overview").
 
 ## Ledger
 
