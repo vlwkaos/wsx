@@ -2275,6 +2275,22 @@ await showTalk();
 const peers = await evaluate("[...document.querySelectorAll('.log [data-talk]')].map((node) => ({ tag: node.querySelector('.fold-count').textContent, open: node.querySelector('.fold-toggle').getAttribute('aria-expanded'), words: node.querySelectorAll('.reply-open').length, link: node.querySelector('a.talk-name')?.getAttribute('href') ?? '', nested: !!node.querySelector('.fold-toggle a') }))");
 if (!peers.some(({ tag, open, words, link, nested }) => tag === "Talked to plans" && open === "false" && words === 0 && link === "#/c/plans" && !nested)) await fail(`the managers' messages read ${JSON.stringify(peers)}`);
 if (await evaluate("document.querySelectorAll('.log .bubble[data-speaker=\"peer\"]').length")) await fail("a message of another chat is a bubble");
+// ^ A card that scrolls behind Jump to latest stays under it: the name is lifted over its own card only. The name is
+// made long enough to reach Jump's centre, and with Jump hidden it is what lies there.
+const plansName = "[...document.querySelectorAll('.log [data-talk] a.talk-name')].find((node) => node.getAttribute('href') === '#/c/plans')";
+await evaluate(`(() => { const log = document.querySelector('.log'); log.scrollTop += ${plansName}.getBoundingClientRect().top - log.getBoundingClientRect().top - log.clientHeight / 2; log.dispatchEvent(new Event('scroll')); })()`);
+await until("!!document.querySelector('.jump')", "no Jump to latest with the reader up at the talk card");
+const behindJump = await evaluate(`(() => { const log = document.querySelector('.log'), jump = document.querySelector('.jump'), name = ${plansName}, words = name.firstChild, was = words.nodeValue;
+  words.nodeValue = 'plans-and-releases';
+  const over = jump.getBoundingClientRect(), x = over.left + over.width / 2, y = over.top + over.height / 2, at = name.getBoundingClientRect();
+  log.scrollTop += at.top + at.height / 2 - y;
+  jump.style.visibility = 'hidden';
+  const under = document.elementFromPoint(x, y) === name;
+  jump.style.visibility = '';
+  const onTop = jump.contains(document.elementFromPoint(x, y));
+  words.nodeValue = was;
+  return { under, onTop }; })()`);
+if (!behindJump.under || !behindJump.onTop) await fail(`a talk card's name under Jump to latest takes its tap: ${JSON.stringify(behindJump)}`);
 if (await count(".jump")) await toLatest("the managers' messages");
 if (!(await count('.log .bubble[data-speaker="owner"]')) || await count('.log .bubble[data-speaker="owner"] .bubble-author')) await fail("the chat has no owner bubble, or it shows a name");
 // ^ This is the project's main chat with no goal, its lead: the name carries the lead role, so the name's text stays the name (docs/web-client-tasks.md "Project screen").
