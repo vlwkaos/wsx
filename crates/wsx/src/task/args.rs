@@ -221,17 +221,9 @@ pub enum TaskCmd {
     /// One chat's host (docs/tasks.md "Chats"): it only talks, and leaves when idle.
     #[command(hide = true)]
     ChatHost { chat: String },
-    /// The repo's service (docs/tasks.md "Chats"): events, stalls, deploys, routines, recap.
+    /// The repo's service (docs/tasks.md "Chats"): events, stalls, deploys, routines, check-ins.
     #[command(hide = true)]
     RepoHost { project_id: String },
-    /// The host of the release before; it runs as `chat-host` and starts `repo-host`.
-    #[command(hide = true)]
-    ManagerHost {
-        project_id: String,
-        /// `role`: the argv wsxd stored for a session before chats starts the same host
-        #[arg(long, alias = "role")]
-        chat: Option<String>,
-    },
 }
 
 #[derive(clap::Args)]
@@ -551,7 +543,7 @@ pub enum ChatCmd {
 }
 
 /// One parsed command of the three groups that act on a project: `wsx chat`, `wsx task` and
-/// `wsx project` (docs/design/orchestration.md, the CLI split).
+/// `wsx project`.
 pub enum Invocation {
     Chat(ChatGroup),
     Task(TaskCmd),
@@ -631,8 +623,7 @@ impl Invocation {
                 | TaskCmd::Reap { .. }
                 | TaskCmd::Ran { .. }
                 | TaskCmd::ChatHost { .. }
-                | TaskCmd::RepoHost { .. }
-                | TaskCmd::ManagerHost { .. } => &[Approve],
+                | TaskCmd::RepoHost { .. } => &[Approve],
             },
         }
     }
@@ -674,43 +665,6 @@ impl TaskCmd {
             Self::New(_) | Self::Close { .. } | Self::Hand { .. } | Self::Move { .. }
         )
     }
-}
-
-/// The new form of a `wsx task` command that moved to `wsx chat` or `wsx project`, for the
-/// refusal of the old one (docs/design/orchestration.md, the CLI split).
-pub fn moved(argv: &[String]) -> Option<String> {
-    let (group, after) = argv.split_first()?;
-    if group != "task" {
-        return None;
-    }
-    // ^ `Common`'s flags may come before the command: `wsx task -p demo say ...`.
-    let mut words = after.iter().map(String::as_str);
-    let command = loop {
-        match words.next()? {
-            "-p" | "--project" => {
-                words.next()?;
-            }
-            flag if flag == "--json" || flag.starts_with("--project=") => {}
-            command => break command,
-        }
-    };
-    let rest: Vec<&str> = words.collect();
-    const CHAT_ACTIONS: [&str; 6] = ["new", "list", "close", "main", "goal", "rename"];
-    let new = match command {
-        "say" | "search" | "approve" | "deny" | "dismiss" | "checkin" | "ledger" => {
-            format!("wsx chat {command}")
-        }
-        "manager" => "wsx chat lead".into(),
-        "chat" => match rest.iter().find(|word| !word.starts_with('-')) {
-            Some(action) if CHAT_ACTIONS.contains(action) => format!("wsx chat {action}"),
-            _ => "wsx chat read".into(),
-        },
-        "project" => "wsx project add".into(),
-        "push" | "sync" | "commit" | "deploy" | "release" | "deployed" | "check" | "run"
-        | "routine" => format!("wsx project {command}"),
-        _ => return None,
-    };
-    Some(format!("`wsx task {command}` moved: use `{new}`"))
 }
 
 #[derive(Subcommand)]

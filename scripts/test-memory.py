@@ -559,7 +559,7 @@ def sweep_part(pid):
 
 
 def ir_part(pid, project):
-    """`memory.engine = "ir"` (docs/design/memory-layers.md "Search engine: ir"): the same contract ranked by the ir
+    """`memory.engine = "ir"` (docs/memory.md "Search backend"): the same contract ranked by the ir
     command over a corpus wsx writes, in wsx's own ir folder; Korean through the owner's ko preprocessor when they
     have one; a failed record, a superseded one and a lost index; without ir the built-in answers with a notice."""
     import shutil

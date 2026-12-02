@@ -1,7 +1,7 @@
 //! `wsx task repo-host <repo-id>`: the repo's service. One always-on host per repo, with no
 //! agent and no chat of its own. It watches the repo's store (task states, approvals, stalls,
-//! deploys, routines, agent sessions), sweeps captures and stale worktrees, starts the idle
-//! task, asks for the recap and keeps the check-ins. Each event goes to its owner chat
+//! deploys, routines, agent sessions), sweeps captures and stale worktrees and keeps the
+//! check-ins. Each event goes to its owner chat
 //! (`chats::owner`), else to the repo's main chat, or to none when it has none; `owner::say` starts that chat's host when it
 //! is not running, and the service marks the event seen only after the chat took it, so a
 //! deploy or a crash loses none. A task's event, and any other that needs no decision, is
@@ -21,27 +21,20 @@ use wsx_core::routine::{store as routines, RunRecord, RunStatus, Trigger};
 use wsx_core::stale;
 use wsx_core::task::build;
 use wsx_core::task::chat_host::{
-    decided_request, open_requests, ApprovalLine, Author, ChatEntry, ChatEvent, ChatRequest,
-    ChatResponse, Checkin, Level, RepoState, Seen, Short,
+    decided_request, open_requests, ApprovalLine, Author, ChatRequest, ChatResponse, Checkin,
+    Level, RepoState, Seen, Short,
 };
-use wsx_core::task::owner::ACTOR_ENV;
 use wsx_core::task::replace::Binary;
 use wsx_core::task::stall;
 use wsx_core::task::store::{self, ChatDir};
 use wsx_core::task::view::{self, clip, project_tasks, read_result};
 use wsx_core::task::{
-    call_host, chats, checks, ledger, now_unix_ms, owner, session_news, test_secs, usage, Actor,
-    HostRequest, TaskRecord, TaskState, MAX_MESSAGE_BYTES,
+    call_host, chats, checks, ledger, now_unix_ms, owner, session_news, test_secs, HostRequest,
+    TaskRecord, TaskState, MAX_MESSAGE_BYTES,
 };
 
 const MAX_REQUEST_BYTES: u64 = 2 * MAX_MESSAGE_BYTES as u64;
 /// Events within this long of each other become one message.
-/// What wsx asks after a quiet period. The reply is the recap the owner reads.
-const RECAP_REQUEST: &str = "The project has been quiet. Write the owner a short recap, at most 8 lines: \
-what landed and is live, what runs, and what waits for the owner and why. Read the ledger for it. Start no \
-task and change nothing. Name a task by its number and what it does.";
-/// The title of the task `tasks.workflow.idle` starts.
-const IDLE_TITLE: &str = "Consolidate project knowledge";
 /// A reminder's key is kept in `post-keys.json` for this long: a step lasts as long.
 const OWNER_REMINDER_WINDOW_SECS: u64 = 24 * 60 * 60;
 const EVENT_QUIET: Duration = Duration::from_secs(3);
@@ -59,8 +52,6 @@ const EVENT_TITLE_CHARS: usize = 80;
 const EVENT_SUMMARY_CHARS: usize = 160;
 /// A failed deploy's event carries this many last lines of its output.
 const DEPLOY_EVENT_LINES: usize = 10;
-/// An idle task runs at most this often.
-const IDLE_EVERY_MS: u64 = 24 * 3_600_000;
 /// A named chat with no message and no open task of its own for this long is suggested for
 /// closing (the scenario backdates the chat's log instead of waiting).
 const CHAT_IDLE_MS: u64 = 7 * 24 * 3_600_000;
@@ -82,9 +73,6 @@ enum Event {
     Pruned(stale::Note),
     /// That sweep ended: the text it flagged for each path, or why the worktrees' part failed.
     Swept(Result<BTreeMap<PathBuf, String>, String>),
-    /// `wsx task new` with `tasks.workflow.idle` ended: when it began, and the task number or
-    /// the error.
-    IdleStarted(u64, Result<u32, String>),
     /// The chat `to` took the lines `lines` (`ok`), or did not: they go to the main chat, or
     /// come back for a new try when `to` is the main chat.
     Delivered {
@@ -137,12 +125,8 @@ struct Repo {
     /// The worktrees the last sweep left for the owner, with the text posted: posted again
     /// only when the text changes.
     flagged: BTreeMap<PathBuf, String>,
-    /// `tasks.chats.recapMinutes` as a duration; `None` is off.
-    recap_quiet: Option<Duration>,
     /// When the host last removed old captures; `None` sweeps on the first tick.
     captures_swept: Option<Instant>,
-    /// When an event or a recap last went out: the recap waits for a quiet period after it.
-    last_activity: Instant,
     started: Instant,
     /// The waiting approvals that run now, by id (`run_waiting`).
     running_waits: std::sync::Arc<std::sync::Mutex<std::collections::BTreeSet<String>>>,
@@ -182,10 +166,7 @@ pub fn run(project_id: &str) -> Result<()> {
         pruned: None,
         pruning: false,
         flagged: BTreeMap::new(),
-        recap_quiet: (settings.chats_recap_secs > 0)
-            .then(|| Duration::from_secs(settings.chats_recap_secs)),
         captures_swept: None,
-        last_activity: Instant::now(),
         started: Instant::now(),
         running_waits: Default::default(),
         binary: Binary::capture(),
@@ -256,16 +237,6 @@ impl Repo {
                 Event::Tick => self.tick(),
                 Event::Pruned(note) => self.pruned_note(note),
                 Event::Swept(flags) => self.swept(flags),
-                Event::IdleStarted(began, Ok(id)) => {
-                    self.say(&format!("started idle task #{id}"));
-                    self.state.idle_task = Some(id);
-                    self.state.idle_ms = Some(began);
-                    self.save();
-                }
-                // ^ The next idle period tries again.
-                Event::IdleStarted(_, Err(error)) => {
-                    self.say(&format!("cannot start the idle task: {error}"))
-                }
                 Event::Delivered { to, lines, ok } => self.delivered(to, lines, ok),
                 Event::Unreminded(key) => {
                     self.owner_reminded.remove(&key);
@@ -326,7 +297,6 @@ impl Repo {
         self.watch_tasks();
         self.watch_stalls();
         self.watch_sessions();
-        self.ask_recap();
         self.sweep_captures();
         self.prune_stale();
         self.suggest_closes();
@@ -374,7 +344,6 @@ impl Repo {
             };
             target.entry(to).or_default().extend(lines);
         }
-        self.last_activity = Instant::now();
         for (to, lines) in target {
             self.in_flight += 1;
             let (own, events) = (self.project_id.clone(), self.events.clone());
@@ -442,25 +411,9 @@ impl Repo {
         hosting::progress(self.started, text);
     }
 
-    /// Restore what was seen: `repo.json`, else what the first chat's host saved in its own
-    /// `state.json` (the fields are the same), else the baseline of a first start.
+    /// Restore what was seen from `repo.json`, else the baseline of a first start.
     fn restore(&mut self) -> Result<()> {
-        self.state = match store::read_repo_state(&self.project_id)? {
-            Some(state) => state,
-            None => ChatDir::main(&self.project_id)?
-                .and_then(|dir| {
-                    std::fs::read(dir.path.join("state.json"))
-                        .ok()
-                        .and_then(|bytes| serde_json::from_slice::<RepoState>(&bytes).ok())
-                })
-                .unwrap_or_default(),
-        };
-        // ^ The one pending check-in the first chat's host held is that chat's.
-        if let Some(checkin) = self.state.checkin.take() {
-            self.state.checkins.entry(String::new()).or_insert(checkin);
-        }
-        // ^ A state from before `recap_ms`: now.
-        self.state.recap_ms.get_or_insert_with(now_unix_ms);
+        self.state = store::read_repo_state(&self.project_id)?.unwrap_or_default();
         self.restore_seen();
         self.save();
         Ok(())
@@ -483,64 +436,6 @@ impl Repo {
                 self.save();
             }
         }
-    }
-
-    /// Ask the main chat for a recap once the repo has been quiet for `recap_quiet`: nothing
-    /// sent, and nothing written to its log. The idle task starts and the `project.idle` event
-    /// fires in the same look. ref: docs/tasks.md "Recap"
-    fn ask_recap(&mut self) {
-        let Some(quiet) = self.recap_quiet else {
-            return;
-        };
-        let log_dir = ChatDir::main(&self.project_id).ok().flatten();
-        let written = log_dir
-            .as_ref()
-            .and_then(|dir| std::fs::metadata(dir.path.join("log.jsonl")).ok())
-            .and_then(|meta| meta.modified().ok())
-            .and_then(|at| at.elapsed().ok())
-            .unwrap_or(Duration::MAX);
-        let due = self.outbox.is_empty()
-            && self.in_flight == 0
-            && self.last_activity.elapsed() >= quiet
-            && written >= quiet;
-        if !due {
-            return;
-        }
-        // ^ Once per quiet period: the next look waits a whole period.
-        self.last_activity = Instant::now();
-        self.start_idle();
-        let now = now_unix_ms();
-        self.fire(
-            "project.idle",
-            format!("idle-{now}"),
-            json!({ "unix_ms": now }),
-        );
-        let since = self.state.recap_ms.unwrap_or(0);
-        let log: Vec<_> = log_dir
-            .and_then(|dir| dir.read_log().ok())
-            .unwrap_or_default()
-            .into_iter()
-            .filter(|entry| entry.unix_ms > since)
-            .collect();
-        if !self.changed_since(&log, since) {
-            return;
-        }
-        let text = format!("{RECAP_REQUEST} {}", self.cost_since(&log, since));
-        self.state.recap_ms = Some(now_unix_ms());
-        self.save();
-        let (own, project) = (self.project_id.clone(), self.project.clone());
-        let Some(to) = self.main_chat() else {
-            return;
-        };
-        let Ok(exe) = std::env::current_exe() else {
-            return;
-        };
-        std::thread::spawn(move || {
-            let lines = vec![plain_event(text)];
-            if !say_chat(&own, &project, &exe, &to, lines, Author::Recap) {
-                eprintln!("cannot ask {to} for a recap");
-            }
-        });
     }
 
     /// Once an hour, tell the main chat of each named chat that has had no message and has no
@@ -1641,109 +1536,6 @@ impl Repo {
         }
         true
     }
-
-    /// A land, a close, a new wait or an approval decision the lead heard of in `log` (the
-    /// entries after `since`), a new approval request or a To check item after `since`.
-    fn changed_since(&self, log: &[ChatEntry], since: u64) -> bool {
-        let heard = log.iter().any(|entry| match &entry.event {
-            ChatEvent::Message {
-                from: Author::Events,
-                text,
-                ..
-            } => text.lines().any(|line| {
-                line.starts_with("approval ")
-                    || matches!(
-                        line.split(' ').nth(1),
-                        Some("landed" | "closed" | "waiting" | "stalled")
-                    )
-            }),
-            _ => false,
-        });
-        let asked = self
-            .approval_lines()
-            .iter()
-            .any(|line| matches!(line, ApprovalLine::Request { unix_ms, .. } if *unix_ms > since));
-        let to_check = checks::read(&self.project_id)
-            .unwrap_or_default()
-            .iter()
-            .any(|item| item.unix_ms > since);
-        heard || asked || to_check
-    }
-
-    /// The spend since `since` from the logs' `cost_micro_usd`: the lead's replies and the
-    /// workers' results, the costliest tasks named. ref: docs/tasks.md "Recap"
-    fn cost_since(&self, log: &[ChatEntry], since: u64) -> String {
-        let manager = usage::Usage::since(&usage::chat_log_turns(log), 0);
-        let mut tasks: Vec<(u64, u32, u64)> = project_tasks(&self.project_id)
-            .unwrap_or_default()
-            .into_iter()
-            .filter_map(|(dir, record)| {
-                let spent = usage::Usage::since(&usage::task_turns(&dir), since + 1);
-                let id = record.ok()?.id;
-                (spent.turns > 0).then_some((spent.cost_micro_usd, id, spent.turns))
-            })
-            .collect();
-        tasks.sort_by(|left, right| right.cmp(left));
-        let usd = |micro: u64| format!("{:.2} USD", micro as f64 / 1e6);
-        let workers: u64 = tasks.iter().map(|(cost, ..)| cost).sum();
-        let turns: u64 = tasks.iter().map(|(.., turns)| turns).sum();
-        let top: Vec<String> = tasks
-            .iter()
-            .take(3)
-            .map(|(cost, id, _)| format!("#{id} {}", usd(*cost)))
-            .collect();
-        format!(
-            "Token cost since the last recap: {} in all; you {} in {} turn(s), workers {} in {turns} turn(s){}.",
-            usd(manager.cost_micro_usd + workers),
-            usd(manager.cost_micro_usd),
-            manager.turns,
-            usd(workers),
-            match top.is_empty() {
-                true => String::new(),
-                false => format!(" ({})", top.join(", ")),
-            }
-        )
-    }
-
-    /// When session notes in the main checkout's `knowledge/sessions/<project>/` are newer
-    /// than the last idle task's start and that task is not open, start one task with
-    /// `tasks.workflow.idle` as the lead would, so it lands through its review job.
-    /// Otherwise nothing, not even a line. ref: docs/tasks.md "Workflow"
-    fn start_idle(&mut self) {
-        let prompt = load_task_config(&self.main)
-            .map(|settings| settings.workflow.idle)
-            .unwrap_or_default();
-        let open = self.state.idle_task.is_some_and(|id| {
-            store::TaskDir::open(&self.project_id, id)
-                .and_then(|dir| dir.read_record())
-                .is_ok_and(|record| record.state.is_open())
-        });
-        let notes = newest_ms(&self.main.join("knowledge/sessions").join(&self.project));
-        let recent = self
-            .state
-            .idle_ms
-            .is_some_and(|ms| now_unix_ms().saturating_sub(ms) < IDLE_EVERY_MS);
-        // ^ A stopped project starts no work by itself. ref: docs/tasks.md "Stop all"
-        if recent
-            || prompt.is_empty()
-            || open
-            || store::project_stopped(&self.project_id)
-            || notes.is_none_or(|ms| ms <= self.state.idle_ms.unwrap_or(0))
-        {
-            return;
-        }
-        let Ok(exe) = std::env::current_exe() else {
-            return self.say("cannot find the wsx binary for the idle task");
-        };
-        let maker = self.main_chat().map_or(Actor::Owner, Actor::Chat);
-        let (project, events, began) = (self.project.clone(), self.events.clone(), now_unix_ms());
-        std::thread::spawn(move || {
-            let _ = events.send(Event::IdleStarted(
-                began,
-                new_task(&exe, &project, maker, &prompt),
-            ));
-        });
-    }
 }
 
 /// Give chat `to` `lines` as one message from `author`, starting its host when it is not
@@ -1791,22 +1583,6 @@ pub(super) fn say_chat(
             )
         });
     sent.is_ok_and(|response| response.ok)
-}
-
-/// The newest modification time of the files in `folder`, or none.
-fn newest_ms(folder: &Path) -> Option<u64> {
-    std::fs::read_dir(folder)
-        .ok()?
-        .filter_map(|entry| entry.ok()?.metadata().ok())
-        .filter(std::fs::Metadata::is_file)
-        .filter_map(|meta| {
-            meta.modified()
-                .ok()?
-                .duration_since(std::time::UNIX_EPOCH)
-                .ok()
-        })
-        .map(|since| since.as_millis() as u64)
-        .max()
 }
 
 /// Whether a run wrote nothing to stdout; an unreadable file counts as output, so that the
@@ -1921,46 +1697,6 @@ fn output_ends(output: &str) -> String {
         true => String::new(),
         false => format!("; its output ends:\n{}", lines.join("\n")),
     }
-}
-
-/// `wsx task new -p <project> --title <IDLE_TITLE> -` as `maker` (the main chat, else the owner); the new task's number.
-fn new_task(exe: &Path, project: &str, maker: Actor, prompt: &str) -> Result<u32, String> {
-    use std::io::Write;
-    use std::process::{Command, Stdio};
-    let mut child = Command::new(exe)
-        .args([
-            "task",
-            "new",
-            "-p",
-            project,
-            "--title",
-            IDLE_TITLE,
-            "--no-steps",
-            "--json",
-            "-",
-        ])
-        .env(ACTOR_ENV, String::from(maker))
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .map_err(|error| format!("cannot run wsx task new: {error}"))?;
-    // ^ Dropped after the write, so the child reads the end of its input.
-    let written = child
-        .stdin
-        .take()
-        .map(|mut stdin| stdin.write_all(prompt.as_bytes()));
-    let output = child
-        .wait_with_output()
-        .map_err(|error| format!("cannot run wsx task new: {error}"))?;
-    if !output.status.success() || !matches!(written, Some(Ok(()))) {
-        return Err(String::from_utf8_lossy(&output.stderr).trim().to_string());
-    }
-    serde_json::from_slice::<serde_json::Value>(&output.stdout)
-        .ok()
-        .and_then(|value| value["id"].as_u64())
-        .and_then(|id| u32::try_from(id).ok())
-        .ok_or_else(|| "wsx task new printed no task number".into())
 }
 
 /// The project's routines and runs as stored, without asking the scheduler; none when

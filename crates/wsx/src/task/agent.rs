@@ -398,7 +398,7 @@ pub enum Ask {
 }
 
 /// Where a host goes. A host keeps its own agent for life: a limit or a failed sign-in is waited
-/// out on it, never handed to another model (docs/design/orchestration.md section 8).
+/// out on it, never handed to another model (docs/tasks.md "Agents").
 /// ref: docs/tasks.md "Agents"
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Next {

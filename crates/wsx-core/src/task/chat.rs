@@ -836,7 +836,7 @@ pub fn chat_rows(
 ) -> Vec<ChatRow> {
     let entries = without_ask_lines(entries);
     let entries = entries.as_slice();
-    // ^ wsx's recap request is not shown; the answer to it is tagged (docs/tasks.md "Recap").
+    // ^ wsx's recap request is not shown; the answer to it is tagged.
     let recaps: HashSet<u64> = entries
         .iter()
         .filter_map(|entry| match &entry.event {

@@ -51,13 +51,8 @@ pub struct CheckItem {
     #[serde(default, rename = "where", skip_serializing_if = "String::is_empty")]
     pub place: String,
     /// The captures kept in the task folder, such as `captures/r3-1-1.png` or
-    /// `captures/r3-1-2.mp4`. A row from before the list has the one `capture` string.
-    #[serde(
-        default,
-        alias = "capture",
-        deserialize_with = "super::one_or_many",
-        skip_serializing_if = "Vec::is_empty"
-    )]
+    /// `captures/r3-1-2.mp4`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub captures: Vec<String>,
     /// The first video capture's thumbnail kept in the task folder, such as `captures/r3-1.poster.png`.
     #[serde(default, skip_serializing_if = "Option::is_none")]

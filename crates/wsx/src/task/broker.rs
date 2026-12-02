@@ -31,7 +31,7 @@ const MAX_RESPONSE_BYTES: u64 = 3 * MAX_STREAM_BYTES as u64;
 /// its command runs detached, past this limit (docs/tasks.md "Deploy and release").
 const RUN_LIMIT: Duration = Duration::from_secs(15 * 60);
 /// `task` subcommands that start hosts; never run for the agent.
-const HIDDEN: [&str; 4] = ["host", "manager-host", "chat-host", "repo-host"];
+const HIDDEN: [&str; 3] = ["host", "chat-host", "repo-host"];
 
 #[derive(Serialize, Deserialize)]
 pub struct Request {
@@ -84,16 +84,10 @@ pub(super) fn allowed(argv: &[String], policy: Policy) -> Result<()> {
         [group, _, ..] if GROUPS.contains(&group.as_str()) => {}
         _ => bail!("an agent may run only `wsx chat`, `wsx task` and `wsx project` commands"),
     }
-    if let Some(refusal) = super::args::moved(argv) {
-        bail!("{refusal}");
-    }
     let parsed = Invocation::parse_argv(argv);
     // ^ The parsed command, not argv[1]: `-p` or `--json` may come before a host command.
     if let Some(Invocation::Task(
-        TaskCmd::Host { .. }
-        | TaskCmd::ManagerHost { .. }
-        | TaskCmd::ChatHost { .. }
-        | TaskCmd::RepoHost { .. },
+        TaskCmd::Host { .. } | TaskCmd::ChatHost { .. } | TaskCmd::RepoHost { .. },
     )) = parsed
     {
         bail!("a `wsx task` host command is not for an agent");
@@ -371,10 +365,9 @@ fn reach(argv: &[String], own: &str, project_id: &str, role: Role) -> Result<Opt
             argv.iter()
                 .find_map(|arg| arg.strip_prefix("--to=").map(str::to_string))
         });
-    // ^ `manager` is the repo's main chat, as another chat names it.
     match project.filter(|project| project != own) {
         None if sub == "say" && from_chat => {
-            Ok(Some(Party::Chat(match to.filter(|to| to != "manager") {
+            Ok(Some(Party::Chat(match to {
                 Some(to) => to,
                 None => chats::open_main(project_id)?.chat,
             })))

@@ -692,7 +692,6 @@ def run(wsx, wsxd, work, owned, part):
     for bad, word in (('  minFreeGb: lots\n', 'invalid type: string "lots"'), ('  land: { auto: maybe }\n', 'invalid type'),
                       ('  skills: everyone\n', 'tasks.skills must be owner or none'),
                       ('  workflow: { build: "a\\u0007b" }\n', 'tasks.workflow.build must be'),
-                      ('  workflow: { idle: "a\\u0007b" }\n', 'tasks.workflow.idle must be'),
                       ('  env: { WSX_SOCKET: x }\n', 'tasks.env: wsx sets WSX_SOCKET itself'),
                       ('  env: { "A-B": x }\n', 'is not a variable name'),
                       # ^ A repository may not widen its own agents' boundary (docs/tasks.md "Permissions").
@@ -6501,14 +6500,6 @@ def part_agents(created=None):
     agents = state / 'wsx/tasks/agents'
     limit_file = agents / 'claude.json'
     limit_for = lambda seconds: limit_file.write_text(json.dumps({'until_ms': int((time.time() + seconds) * 1000)}))
-    # d. The removed keys are refused with their names, and the old `tasks.manager` block with the keys it
-    # moved to; nothing starts under a config that sets them.
-    for gone, line in (('tasks.agent.fallback', '    fallback: [fake-pi]\n'), ('tasks.agent.maxWaitMinutes', '    maxWaitMinutes: 60\n'),
-                       ('tasks.manager', '  manager: { leadModel: same }\n')):
-        at = '  checks:\n' if gone == 'tasks.manager' else '    model: fake-model\n'
-        (project / 'wsx.config.yml').write_text(FALLBACK_CONFIG.replace(at, line + at if gone == 'tasks.manager' else at + line))
-        refused = cli('task', 'new', 'WORK fa.txt', ok=False)
-        assert gone + ' is gone' in refused.stderr, refused.stderr
     (project / 'wsx.config.yml').write_text(CONFIG)
     # a. A limit past the old 300-minute bound, with a stand-in named for the manager: the worker
     # waits on its own agent, no pi agent takes it, and the same conversation resumes at the record's end.
@@ -7199,29 +7190,6 @@ def part_agents(created=None):
     time.sleep(8)
     assert len(rows('demo', 'chat m2idle has had no message')) == 1 and chats()['m2idle']['state'] == 'open'
     assert len(chat_turns()) == m2_turns, chat_turns()[m2_turns:]
-    # ^ The old argv `manager-host <repo> [--chat n]` still works for one release: the process becomes the chat's
-    # host and starts the service. A message queued before it started is answered once, none lost.
-    for name, rid, args, cname in (('m2o', repo_id, ['--chat', 'm2o'], 'm2o'), ('twin', twin_id, [], 'twin')):
-        if name == 'm2o':
-            cli('chat', 'new', 'm2o', '--goal', str(m2_goal), '-p', 'demo', '--json')
-        else:
-            (chats_dir / 'twin/closed').unlink()  # ^ the old argv opens the main chat; a closed one is not opened again, so the owner opens it
-        wait(lambda: not chat_host(cname), 'no host of ' + cname, 60)
-        log_path = chats_dir / cname / 'log.jsonl'
-        log_path.touch()
-        queued_id = max([json.loads(l).get('id', 0) for l in log_path.read_text().splitlines()] + [0]) + 1
-        with log_path.open('a') as out:
-            out.write(json.dumps({'unix_ms': int(time.time() * 1000), 'kind': 'message', 'id': queued_id, 'from': 'owner', 'text': 'STATUS queued before the old host'}) + '\n')
-        old_host = subprocess.Popen([str(wsx), 'task', 'manager-host', rid, *args], cwd=project, env=env,
-                                    stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-        try:
-            chat_reply(cname, queued_id)
-            time.sleep(2)
-            assert len([e for e in chat_entries(cname) if e['kind'] == 'reply' and queued_id in e['to']]) == 1
-            assert len(service(rid)) == 1, service(rid)
-        finally:
-            old_host.terminate()
-            old_host.wait(timeout=60)
     # ^ The stand-in answers in a named chat while the own agent waits out a limit (docs/tasks.md "Agents").
     norate.touch()
     configure(with_fallback('fake-backlog, fake-local, fake-pi'), 'm2 stand-in')
@@ -7244,7 +7212,7 @@ def part_agents(created=None):
 
 
 def part_chats(created=None):
-    """Sections 33 to 35 and 41 to 42: managers that talk, the recap, a steer, a store of before."""
+    """Sections 33 and 41 to 42: managers that talk, a steer, a store of before."""
     if created is None:
         created = fresh_project()
         store_up(created)
@@ -7266,9 +7234,7 @@ def part_chats(created=None):
     other.symlink_to(base / 'other-real')
     git('init', '-q', '-b', 'main', cwd=other)
     (other / 'README').write_text('other\n')
-    # ^ A recap one quiet minute after its last message (docs/tasks.md "Recap").
-    other_config = 'tasks:\n  minFreeGb: 0\n  chats:\n    recapMinutes: 0.2\n'
-    (other / 'wsx.config.yml').write_text(other_config)
+    (other / 'wsx.config.yml').write_text('tasks:\n  minFreeGb: 0\n')
     git('add', '.', cwd=other)
     git('commit', '-q', '-m', 'start', cwd=other)
     with open(config_dir / 'config-v2.toml', 'a') as registry:
@@ -7589,65 +7555,6 @@ def part_chats(created=None):
     quoted = js('chat', 'say', 'QUOTE 1 Yes, that one.')
     answer = reply_to(quoted['id'])['text']
     assert answer == '> STATUS\n\nYes, that one.', answer
-    # 34. Recap (docs/tasks.md "Recap"): once the other project is quiet for its 12 s after a
-    mark('34')
-    # land, wsx asks its manager for one recap with the token cost since the last one, and the
-    # manager answers it in the chat.
-    def recaps():
-        return [e for e in other_entries() if e['kind'] == 'message' and e['from'] == 'recap']
-
-    recap = wait(lambda: next(iter(recaps()), None), 'the recap request after a quiet period', 120)
-    assert 'at most 8 lines' in recap['text'] and 'Start no' in recap['text'], recap
-    assert 'Token cost since the last recap: ' in recap['text'] and 'workers ' in recap['text'], recap
-    assert 'in 2 turn(s) (' in recap['text'] and '#%d ' % other_land in recap['text'] and '#%d ' % reach_task in recap['text'], recap
-    wait(lambda: next((e for e in other_entries() if e['kind'] == 'reply' and recap['id'] in e['to']), None),
-         'the manager answers the recap', 60)
-    # 35. Idle task (docs/tasks.md "Workflow"): a quiet period with no change asks for no recap
-    mark('35')
-    # (an owner message is no change), and with no session notes newer than the last idle task
-    # it starts no idle task and says nothing. A new session note starts one task, as the
-    # manager; its close is a change, so one more recap comes, and the older note starts no
-    # second idle task.
-    assert sorted(t['id'] for t in other_tasks()) == sorted([other_land, reach_task]), other_tasks()
-    idle_text = 'WORK idle.txt MEMO knowledge folded'
-    (other / 'wsx.config.yml').write_text(other_config + '  workflow:\n    idle: "%s"\n' % idle_text)
-    git('commit', '-q', '-am', 'idle task', cwd=other)
-
-    def idle_tasks():
-        return [t for t in other_tasks() if t.get('title') == 'Consolidate project knowledge']
-
-    # ^ Each quiet period's look fires project.idle: a line in `looks` is a look that happened, so
-    # the absence of a recap and of an idle task is read after the look that could have made them.
-    looks = base / 'other-looks.log'
-    js('project', 'routine', 'add', 'lookout', '-p', 'other', '--event', 'project.idle', '--no-post',
-       '--arg=sh', '--arg=-c', '--arg=echo look >> %s' % looks)
-    looks_count = lambda: len(looks.read_text().split()) if looks.exists() else 0
-    nudge = js('chat', 'say', '-p', 'other', 'STATUS')
-    wait(lambda: next((e for e in other_entries() if e['kind'] == 'reply' and nudge['id'] in e['to']), None),
-         'the other manager answers', 60)
-    looked = looks_count()
-    stays(lambda: looks_count() > looked, lambda: len(recaps()) == 1 and not idle_tasks(),
-          'a look of the quiet period', 60)
-    js('project', 'routine', 'delete', 'lookout', '-p', 'other')
-    # ^ The owner has workflow steps; the idle task still runs as one turn.
-    owner_config.write_text('tasks:\n  workflow:\n    steps:\n      - name: plan\n        prompt: PLAN only\n')
-    notes = other / 'knowledge/sessions/other'
-    notes.mkdir(parents=True)
-    (notes / 'session-1.md').write_text('a lesson\n')
-    idle = wait(idle_tasks, 'the idle task after a new session note', 150)
-    assert len(idle) == 1 and len(other_tasks()) == 3 and len(recaps()) == 1, (other_tasks(), recaps())
-    idle_shown = other_state(idle[0]['id'], 'ready', 'failed')
-    # ^ The manager's own task, ready: a project without auto land and checks has no review job.
-    assert idle_shown['state'] == 'ready' and idle_shown['record']['created_by'] == 'chat:other', idle_shown
-    prompt = json.loads(Path(idle_shown['log']).read_text().splitlines()[1])
-    assert prompt['kind'] == 'message' and prompt['text'] == idle_text, prompt
-    # ^ One turn: the idle task runs no workflow steps (`task new --no-steps`).
-    assert not idle_shown['record'].get('steps'), idle_shown['record']
-    owner_config.unlink()
-    js('task', 'close', idle[0]['id'], '--discard', '-p', 'other')
-    wait(lambda: len(recaps()) == 2, 'the recap after the idle task closed', 150)
-    time.sleep(3)
-    assert len(idle_tasks()) == 1 and len(other_tasks()) == 3, other_tasks()
     # ^ Section 36 of the agents part names the project for every command after it (the registry holds `other` too).
     if not named_project:
         named_project.append('demo')

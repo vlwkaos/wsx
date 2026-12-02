@@ -1,6 +1,6 @@
 //! The task host's decisions as pure rules over plain facts: the host reads the facts, asks the
 //! rule and runs its answer. A new case is an arm here, not a branch in the host.
-//! ref: docs/design/engine.md "The engine"
+//! ref: docs/tasks.md "Status"
 
 /// What the host knows when a worker's check-run has its answer.
 pub struct Answer {

@@ -29,10 +29,6 @@ use clap::Parser;
 fn main() -> Result<()> {
     // ^ The lead agent's commands go to its host before anything else runs (broker.rs).
     task::broker::forward_if_brokered();
-    // ^ A `wsx task` command that moved to `wsx chat` or `wsx project` is refused with its new form.
-    if let Some(refusal) = task::moved(&std::env::args().skip(1).collect::<Vec<_>>()) {
-        bail!("{refusal}");
-    }
     let args = cli::Args::parse();
     reject_nested_tui(
         args.command.as_ref(),

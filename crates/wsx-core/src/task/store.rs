@@ -150,38 +150,7 @@ fn require_real_dir(path: &Path) -> Result<()> {
 pub(crate) fn project_dir(project_id: &str) -> Result<PathBuf> {
     validate_project_id(project_id)?;
     let dir = tasks_root().join(project_id);
-    // ^ Every store access starts here: a store from before chats is refused, not moved.
-    refuse_old_layout(project_id, &dir)?;
     Ok(dir)
-}
-
-/// The last release that moves a store of before chats (`manager/`, `roles/`, `chats/` in the
-/// repo's folder, `page.md` for `overview.md`) to the layout now.
-const LAST_MOVING_RELEASE: &str = "v0.43.0";
-
-/// A store that still has the layout of before chats is not read: its owner runs
-/// `LAST_MOVING_RELEASE` once. A `page.md` that is the unwritten template holds no data.
-fn refuse_old_layout(project_id: &str, dir: &Path) -> Result<()> {
-    let old = ["manager", "roles", "chats"]
-        .into_iter()
-        .map(|name| dir.join(name))
-        .find(|path| path.is_dir())
-        .or_else(|| {
-            let page = dir.join("page.md");
-            let data = fs::symlink_metadata(dir.join(OVERVIEW_FILE)).is_err()
-                && match read_bounded_if_exists(&page, MAX_OVERVIEW_BYTES) {
-                    Ok(found) => found.is_some_and(|bytes| !is_unwritten_page(project_id, &bytes)),
-                    Err(_) => true,
-                };
-            data.then_some(page)
-        });
-    match old {
-        Some(path) => bail!(
-            "{} is from before chats: run wsx {LAST_MOVING_RELEASE} once to move it",
-            path.display()
-        ),
-        None => Ok(()),
-    }
 }
 
 /// Create `tasks/<project-id>/` and its parents, each owner-only.
@@ -723,28 +692,11 @@ impl TaskDir {
     pub fn read_record(&self) -> Result<TaskRecord> {
         let bytes = read_bounded(&self.file(RECORD_FILE), MAX_RECORD_BYTES)?;
         let record: TaskRecord = serde_json::from_slice(&bytes)
-            .or_else(|error| self.legacy_record(&bytes).ok_or(error))
             .with_context(|| format!("cannot parse {}", self.file(RECORD_FILE).display()))?;
         if record.id != self.id || record.project_id != self.project_id {
             bail!("{} names another task", self.file(RECORD_FILE).display());
         }
         Ok(record)
-    }
-
-    /// The record an older wsx wrote after the store move, with its creator named as now.
-    /// ^ A host that lived through the move writes `created_by: "manager"` once more at its
-    /// exec handoff. Remove this one release after 0.43 (added 2026-11-16, task 478).
-    fn legacy_record(&self, bytes: &[u8]) -> Option<TaskRecord> {
-        let mut value: serde_json::Value = serde_json::from_slice(bytes).ok()?;
-        let by = value.get("created_by")?.as_str()?;
-        // ^ `manager` is the repo's main chat, `manager@<repo>` the chat named for that repo.
-        let renamed = match by.strip_prefix("manager@") {
-            Some(repo) => format!("chat:{}", super::chats::slug_name(repo)),
-            None if by == "manager" => format!("chat:{}", main_chat(&self.project_id)?),
-            None => return None,
-        };
-        value["created_by"] = renamed.into();
-        serde_json::from_value(value).ok()
     }
 
     /// A wait on the owner that an older host recorded as the first line of the
@@ -1294,20 +1246,6 @@ impl ChatDir {
             .into()
     }
 
-    /// The arguments of the host the release before ran for this chat: `lead-host <repo>
-    /// [--chat <name>]`. It hands over to `chat-host` and `repo-host` for one release.
-    pub fn old_host_args(&self) -> Vec<String> {
-        let mut args: Vec<String> = ["task", "manager-host", self.project_id.as_str()]
-            .map(String::from)
-            .into();
-        args.extend(
-            self.named()
-                .into_iter()
-                .flat_map(|chat| ["--chat".into(), chat.into()]),
-        );
-        args
-    }
-
     /// The chat's name, unless it is the repo's main chat: that is the repo's lead, and
     /// the views name it so.
     pub fn named(&self) -> Option<&str> {
@@ -1572,21 +1510,6 @@ fn unwritten_overview(project: &str) -> String {
     )
 }
 
-/// Whether `bytes` are `unwritten_overview` for the name of project `project_id`.
-fn is_unwritten_page(project_id: &str, bytes: &[u8]) -> bool {
-    let Ok(text) = std::str::from_utf8(bytes) else {
-        return false;
-    };
-    let Some(title) = text.strip_prefix("# ").and_then(|rest| rest.lines().next()) else {
-        return false;
-    };
-    let slug = id_slug(title);
-    text == unwritten_overview(title)
-        && project_id
-            .strip_prefix(slug.as_str())
-            .is_some_and(|rest| rest.is_empty() || rest.starts_with('-'))
-}
-
 /// Lines and characters of an overview text.
 pub fn overview_size(text: &str) -> (usize, usize) {
     (text.lines().count(), text.chars().count())
@@ -1738,49 +1661,5 @@ mod tests {
         assert!(open_if_exists(&real).unwrap().is_some());
         assert!(open_if_exists(&real.join("below")).is_err());
         fs::remove_dir_all(&dir).unwrap();
-    }
-
-    /// A store of before chats is refused, not moved. The scenario cannot test it: once the
-    /// main chat's host has written overview.md, a `page.md` is no longer old data.
-    #[test]
-    fn refuse_old_layout_by_what_the_folder_holds() {
-        let root = std::env::temp_dir().join(format!("wsx-store-old-{}", std::process::id()));
-        let _ = fs::remove_dir_all(&root);
-        let fresh = |name: &str| {
-            let dir = root.join(name);
-            fs::create_dir_all(&dir).unwrap();
-            dir
-        };
-        let written = "# demo\n\n## Goal\n\nold text\n";
-
-        let dir = fresh("page");
-        fs::write(dir.join("page.md"), written).unwrap();
-        let message = refuse_old_layout("demo", &dir).unwrap_err().to_string();
-        assert!(
-            message.contains("from before chats")
-                && message.contains("v0.43.0")
-                && message.contains("page.md"),
-            "{message}"
-        );
-
-        let dir = fresh("page-and-overview");
-        fs::write(dir.join("page.md"), written).unwrap();
-        fs::write(dir.join(OVERVIEW_FILE), "# demo\n").unwrap();
-        refuse_old_layout("demo", &dir).unwrap();
-
-        let dir = fresh("blank");
-        fs::write(dir.join("page.md"), unwritten_overview("demo")).unwrap();
-        refuse_old_layout("demo", &dir).unwrap();
-
-        for old in ["manager", "roles", "chats"] {
-            let dir = fresh(old);
-            fs::create_dir(dir.join(old)).unwrap();
-            let message = refuse_old_layout("demo", &dir).unwrap_err().to_string();
-            assert!(
-                message.contains("from before chats") && message.contains(old),
-                "{message}"
-            );
-        }
-        fs::remove_dir_all(&root).unwrap();
     }
 }

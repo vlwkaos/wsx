@@ -115,15 +115,6 @@ fn one_rule_decides_the_stage_the_counts_the_push_and_the_band() {
             None,
             false,
         ),
-        // ^ A record from before `check_run` reads as a wait on the owner.
-        (
-            "paused, an older record",
-            "waiting",
-            "owner",
-            waiting("paused"),
-            Some(Waiting),
-            true,
-        ),
         (
             "waits for another task",
             "waiting",

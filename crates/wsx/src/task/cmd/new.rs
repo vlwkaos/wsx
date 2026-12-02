@@ -331,7 +331,7 @@ pub(crate) fn create(task: NewTask) -> Result<(TaskDir, TaskRecord, Option<TaskS
     };
     let now = now_unix_ms();
     // ^ A task runs on its own agent for life: one whose account is limited waits for it at
-    // its first turn (docs/design/orchestration.md section 8). `--model` names the configured
+    // its first turn (docs/tasks.md "Agents"). `--model` names the configured
     // agent's model. ref: docs/tasks.md "Agents"
     let (adapter, model) = (settings.adapter, model.unwrap_or(settings.model));
     let record = TaskRecord {

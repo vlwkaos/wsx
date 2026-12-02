@@ -289,7 +289,7 @@ pub fn lend_refusal(owner_skills: bool) -> Option<&'static str> {
 impl Role {
     /// Whether an `[[agents]]` entry whose `may` is `may` fills this role for another agent: only
     /// the organizer (the stand-in) is ever filled so, by an entry that lists `answer`. A task or
-    /// chat keeps its own agent for life (docs/design/orchestration.md section 8).
+    /// chat keeps its own agent for life (docs/tasks.md "Agents").
     /// ref: docs/tasks.md "Agents"
     pub fn filled_by(self, may: Option<&[Capability]>) -> bool {
         self == Self::Organizer && may.is_some_and(|may| may.contains(&Answer))

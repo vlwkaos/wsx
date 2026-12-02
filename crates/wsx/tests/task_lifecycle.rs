@@ -431,7 +431,7 @@ fn the_report_names_the_test_checks_a_revision_edited() {
     assert!(!untouched.contains("Edited test checks"), "{untouched}");
 }
 
-/// Code owns a task's events (docs/design/orchestration.md step 3): with `tasks.land.auto` a
+/// Code owns a task's events: with `tasks.land.auto` a
 /// ready task's review job, a fresh read-only agent, decides. Round 1 asks for changes, which
 /// go to the worker as a turn; round 2 lands the new revision. The lead, running for the
 /// owner's message, takes no turn of task events through it all. ref: docs/tasks.md "Review"

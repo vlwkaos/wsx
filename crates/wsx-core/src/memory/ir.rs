@@ -1,7 +1,7 @@
 //! The `ir` engine of the `memory` contract (`memory.engine = "ir"`): wsx writes a scope's
 //! records and its project's transcripts as markdown into the store's `corpus/`, and the `ir`
 //! command indexes and ranks them (BM25: no daemon, no model). wsx keeps the truths; the corpus
-//! and ir's index are derived and rebuilt from them. ref: docs/design/memory-layers.md "Search engine: ir"
+//! and ir's index are derived and rebuilt from them. ref: docs/memory.md "Search backend"
 
 use super::backend::{line_hit, record_hit, run, searchable, Backend, Flags, Hit, Query};
 use super::index::{self, Doc, Target};

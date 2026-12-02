@@ -3,8 +3,7 @@
 //! yes; it answers from the ledger, acts through `wsx chat`, `wsx task` and `wsx project` commands and keeps notes in the
 //! chat's folder. It only talks: the repo's service (`repo.rs`) hands it the events of its
 //! tasks, and it leaves `CHAT_LINGER` after its queue is empty, started again by the next
-//! message. The hidden `manager-host <repo> [--chat <name>]` of the release before runs as this
-//! host and starts the service. ref: docs/tasks.md "Chat host", "Chats"
+//! message. ref: docs/tasks.md "Chat host", "Chats"
 
 use super::agent::{
     self, new_session_id, Agent, AgentLine, Ask, Launch, Next, TurnResult, PROMPT_CACHE_MS,
@@ -164,7 +163,7 @@ struct ChatRunner {
     turn_events: bool,
     pane: Option<u64>,
     started: Instant,
-    /// When a message was logged, a turn ran or the host last looked for a recap.
+    /// When a message was logged, or a turn ran.
     last_activity: Instant,
     /// The running turn's record (`stall::Turn`, `turn.json`): past its deadline with no line
     /// from the agent, the turn ends (`end_hung_turn`).
@@ -242,22 +241,6 @@ pub fn print_profile(project: &str, main: &Path, untrusted: bool) -> Result<()> 
             .profile()
     );
     Ok(())
-}
-
-/// The hidden `manager-host <repo> [--chat <name>]` of the release before: the chat's host runs
-/// as `chat-host`, in this session, and the repo's service starts in its own. A session that
-/// wsxd restores from its stored argv, or a host that follows a replaced wsx, lands here.
-pub fn run_old(project_id: &str, chat: Option<&str>) -> Result<()> {
-    let (project, main) = super::project_by_id(project_id)?;
-    let dir = match chat {
-        None => chats::open_main(project_id)?,
-        Some(chat) => chats::open_chat(chat)?,
-    };
-    let exe = std::env::current_exe().context("cannot find the wsx binary")?;
-    if let Err(error) = owner::ensure_repo(&project, &main, &exe, super::launch_chat(&main)) {
-        eprintln!("cannot start the repo's service: {error:#}");
-    }
-    run(dir.name())
 }
 
 pub fn run(chat: &str) -> Result<()> {

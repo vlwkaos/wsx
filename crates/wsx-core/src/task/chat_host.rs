@@ -57,7 +57,7 @@ impl Party {
     }
 }
 
-/// Who wrote a message the lead receives: `owner`, `events`, a peer or `recap`. A peer is a
+/// Who wrote a message the lead receives: `owner`, `events`, a peer or `recap` (wsx's own request). A peer is a
 /// chat (`chat:<name>`; `manager:<project>` of before is read the same); `-reply` after the
 /// word marks the answer to a message this side sent.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -66,7 +66,7 @@ pub enum Author {
     Owner,
     /// Written by wsx from task state changes and approval decisions.
     Events,
-    /// wsx asks for a recap after a quiet period (docs/tasks.md "Recap").
+    /// wsx asks the lead something itself: a shorter overview, the answer it only thought.
     Recap,
     Peer {
         from: Party,
@@ -584,9 +584,8 @@ pub struct ChatState {
     pub provisional: bool,
 }
 
-/// What the repo service has seen and still owes (`tasks/<repo-id>/repo.json`). The fields up to
-/// `checkin` were `ChatState`'s while the first chat's host ran the duties: a first start
-/// reads them from that chat's `state.json` once. ref: docs/tasks.md "Chats"
+/// What the repo service has seen and still owes (`tasks/<repo-id>/repo.json`).
+/// ref: docs/tasks.md "Chats"
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct RepoState {
@@ -606,17 +605,6 @@ pub struct RepoState {
     /// The stall of each open task already turned into an event, by its marker: the same
     /// stall is reported once. ref: docs/tasks.md "Chat host" (Stalls)
     pub stalls: BTreeMap<u32, String>,
-    /// The last task started with `tasks.workflow.idle`, and when it started: the next one
-    /// waits for session notes newer than that. ref: docs/tasks.md "Workflow"
-    pub idle_task: Option<u32>,
-    pub idle_ms: Option<u64>,
-    /// When the last recap was asked for: the next one needs a change after it, and names the
-    /// token cost since. ref: docs/tasks.md "Recap"
-    pub recap_ms: Option<u64>,
-    /// The check-in the first chat's host held before the repo service: read once, then moved
-    /// to `checkins` under that chat's name and never written again.
-    #[serde(skip_serializing)]
-    pub checkin: Option<Checkin>,
     /// The one pending check-in of each chat, by chat name: the service sends `why` to that
     /// chat at `at_ms`, also late after a restart. ref: docs/tasks.md "Check-in"
     pub checkins: BTreeMap<String, Checkin>,

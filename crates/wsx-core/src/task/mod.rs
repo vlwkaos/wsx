@@ -122,10 +122,6 @@ impl TaskState {
 pub enum WaitOn {
     /// An answer: the worker asked, was stopped, or its host restarted during a turn, or a wait
     /// lost its mover (an orphan, `LogEvent::Orphan`).
-    /// ^ `permission` is a record from before wsx's own boundary replaced the grants; `paused`
-    /// one from before `CheckRun`, which the owner continued. Each goes once no stored task
-    /// record has it (an owner's open tasks of wsx 0.43 or older).
-    #[serde(alias = "permission", alias = "paused")]
     Owner,
     /// `tasks.minFreeGb` of free disk; the host resumes by itself.
     Disk,
@@ -1207,8 +1203,7 @@ pub struct HumanVerify {
     #[serde(rename = "where")]
     pub place: String,
     /// Captures of it: the path of each image or short MP4 video in the working copy, kept with
-    /// the task when the items are added. A stored result may still have the one `capture` string.
-    #[serde(alias = "capture", deserialize_with = "one_or_many")]
+    /// the task when the items are added.
     pub captures: Vec<String>,
     /// The thumbnail image of the first video capture in the working copy, or empty.
     pub poster: String,
@@ -1274,26 +1269,6 @@ impl WorkerResult {
             files.join(", ")
         )
     }
-}
-
-/// A list of paths read from a list or from the one string older results had; an empty string
-/// is no path.
-pub(crate) fn one_or_many<'de, D: serde::Deserializer<'de>>(
-    de: D,
-) -> Result<Vec<String>, D::Error> {
-    #[derive(Deserialize)]
-    #[serde(untagged)]
-    enum Paths {
-        One(String),
-        Many(Vec<String>),
-    }
-    Ok(match Paths::deserialize(de)? {
-        Paths::One(path) => vec![path],
-        Paths::Many(paths) => paths,
-    }
-    .into_iter()
-    .filter(|path| !path.trim().is_empty())
-    .collect())
 }
 
 /// JSON Schema of a review job's answer: `land` or `changes`, with the findings a change

@@ -2,7 +2,7 @@
 """Evaluation harness: does desk mode keep the quality of one plain Claude Code session, and at what cost?
 
 Question: the project's lead agent starts worker tasks that plan, build and review, then a review job lands
-them (docs/design/orchestration.md "Evaluation"). Compared with one `claude -p` session on the same request,
+them (`wsx task` desk mode). Compared with one `claude -p` session on the same request,
 is the result as good (hidden tests), and what do tokens and minutes cost?
 
 Cases come from this repository's history: non-merge commits on --ref (default main) that change both
@@ -41,7 +41,7 @@ evidence/), cost, diff size, test counts. The last lines are a table: pass rate,
 Needs: built `wsx` and `wsxd` (built here unless --no-build), cargo with nextest, `claude` signed in (not in
 --dry-run), and no command sandbox around it (wsxd, PTYs and sockets). Every worktree, clone, isolated wsxd and
 target folder is removed at the end, on failure and on Ctrl-C; only processes this run started are stopped.
-Stdlib only; Python 3.9 compatible. ref: docs/design/orchestration.md "Evaluation", scripts/dev.sh,
+Stdlib only; Python 3.9 compatible. ref: scripts/dev.sh,
 scripts/test-manager-boundary.py, AGENTS.md "Real task runs with a HOME wrapper".
 """
 import argparse

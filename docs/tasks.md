@@ -25,7 +25,7 @@ wsx task close <n> [--discard] [--owner-said <id> [--after <m>]] --json
 wsx project commit <file>... -m <message> [--owner-said <id>] --json   # commit main checkout files on the default branch once its light checks pass
 ```
 
-Three groups: `wsx chat` talks and decides, `wsx task` runs one task's life, `wsx project` holds the default branch, deploys, checks and routines; an old `wsx task` form of a moved command is refused with the new one. `-p <project>` and `--json` work before or after the subcommand (`digest`, `checkin`, `post` ignore `--json`; `ledger` is always JSON); `-p` may be left out inside a project or with one registered. A task number is `3` or `t3`. `new --model <name>` picks the worker's model, else `tasks.agent.model` (default `opus`).
+Three groups: `wsx chat` talks and decides, `wsx task` runs one task's life, `wsx project` holds the default branch, deploys, checks and routines. `-p <project>` and `--json` work before or after the subcommand (`digest`, `checkin`, `post` ignore `--json`; `ledger` is always JSON); `-p` may be left out inside a project or with one registered. A task number is `3` or `t3`. `new --model <name>` picks the worker's model, else `tasks.agent.model` (default `opus`).
 
 ## Store
 
@@ -250,7 +250,6 @@ tasks:
   workflow:
     build: "..."         # added to every worker's instructions
     review: "..."        # added to the review job's instructions (see Review)
-    idle: "..."          # the idle task's prompt; empty (default) is off
     steps:               # the worker's turns in order; none (default) is one build turn
       - name: context
         prompt: Use owner:recall to load the context of this task.
@@ -271,7 +270,6 @@ tasks:
 
 - Defaults name no skill. `build`: keep the change lean, reuse what exists, remove what the change makes dead, and simplify the diff. `review`: nothing beyond the fixed review.
 - With `skills: owner` the host lends the owner's skills through `<n>/skills-plugin/` (`--plugin-dir`); `skillsOnly` or `task new --skills a,b` limits them (refused when the project lends none; unknown names are skipped with a warning).
-- The idle task: with `idle` set and `recapMinutes` not 0, the repo service starts, once per quiet period (see Recap), one step-less task "Consolidate project knowledge" for the main chat when `knowledge/sessions/<project>/` changed since the last one, which is no longer open.
 - Plan first: `task new --plan` asks for a short plan as the first result, with no edits and no checks; the task waits on `plan` until `wsx task add`. Use it, or `--hold`, for large or costly-to-undo work.
 
 **Context rotation.** A worker conversation that grows past `tasks.agent.rotateTokens` (default 200000, 1000..=2000000; the main checkout's config at that turn) continues in a fresh one (`host.rs` `rotation_due`). The size is the last model call's context, read at the next turn's start; a turn that passes the limit runs to its end (Pi reports the size only with its result). A conversation of at least half that size also rotates when the agent last answered more than `tasks.agent.rotateIdleSeconds` ago (default 3600, 0..=86400, 0 = never; Claude's prompt cache lives 1 hour). Before the next turn the host asks, in the old conversation, for handoff notes in `rotate-notes.md` of the task folder (at most 12 KB; its result is not checked, logged `agent` "handoff notes: …"). It then ends the conversation, logs `rotated{tokens, reason}` and starts the waiting turn in a new one that opens with: the task continues from a closed conversation, see git for the working copy, load project knowledge again, the task's prompt, the newest instruction wins, the step (only when the ended turn was a step or check retry), the waiting turn and queued messages, then the notes (inline, a path when over 16 KiB). `rotate-notes.md` is deleted before each request and once inline, so stale notes are never fed. The notes are also stored as a memory record, deleted when the task ends ([memory.md](memory.md) "Deletion"). Never for the turn that asks again for a missing result, nor while a `check-run` waits.
@@ -369,7 +367,7 @@ The owner can take a build over, with the worker's context.
 
 **Auto land** (`tasks.land.auto`, default `true`): a ready task with at least one check, not held and not waiting for another goes to its review job, which lands it. Only a landing's own revision lands at once (after a resolved conflict). A stopped landing (dirty main checkout, uncommitted work) logs `land_stopped` and leaves it `ready` waiting on `land_stopped`, the owner's need; the next move out of `ready` ends it. With no checks, or `auto: false`, a task waits for a land by hand.
 
-**Contracts** (`tasks.contracts`, globs): files holding decided behavior (docs/design/orchestration.md). A line removed or changed in one (or a binary change) is a changed contract; only added lines make it stricter (`copy::contract_change`). A changed contract lands only by a land someone asked for: auto land stops with `it changes the contract <files>: the owner lands it with wsx task land <n>`; a chat's `land` raises an approval unless it passes `--owner-said`. After a stricter one lands the main chat gets an event: `#<n> adds to the contract <files> and changes none of its lines`.
+**Contracts** (`tasks.contracts`, globs): files holding decided behavior. A line removed or changed in one (or a binary change) is a changed contract; only added lines make it stricter (`copy::contract_change`). A changed contract lands only by a land someone asked for: auto land stops with `it changes the contract <files>: the owner lands it with wsx task land <n>`; a chat's `land` raises an approval unless it passes `--owner-said`. After a stricter one lands the main chat gets an event: `#<n> adds to the contract <files> and changes none of its lines`.
 
 **Pull request** (`tasks.land.mode: pr`, default `local`): step 4 pushes `wsx/t<n>` to `origin` (never overwriting a branch without this task's commits), then uses the open PR from `gh pr list --head`, else `gh pr create` with the title and `report.md` (each step gives up after a minute). It logs `pr_opened{url, branch, commit}` and ends `landed`, its To check items naming that commit; the default branch does not move, and CI, review and merge are GitHub's. A failure leaves it `ready`. A child lands into its parent as always.
 
@@ -580,10 +578,8 @@ wsx chat read [--chat <name>] -p <project> --json
 - Projects: a task an agent starts in another project (`new -p <other>`) adds that project to the chat's `repos` (`chats::join`), so it lists the chat, may hold its rules, and the task's events come back.
 - Agent: `--agent` names an `[[agents]]` entry with adapter and model (checked at open), used in place of `tasks.chats.adapter`/`model`/`eventModel`. A name the config no longer holds runs the lead's agent. `chats::runs_on` is what views show.
 - Chat host: hidden `wsx task chat-host <chat>` in session `task-<name>`. It only talks: it starts when a message or event comes and leaves 20 s after the last turn with an empty queue; a start first closes every dead session of its label. A start whose host does not answer takes the lock beside the host's socket (`<socket>.lock`) and checks again; it holds the lock until its host answers, so starts that come at once start one host. Usage-limit stand-in ("Agents") and notes-view checks run in it. Its agent runs as `WSX_TASK_ACTOR=chat:<name>`. No keep-alive pings.
-- Repo service: hidden `wsx task repo-host <repo-id>` in session `task-repo-<repo-id>` (so no chat name starts with `repo-`), one per repo, always on, no agent. It does the project duties: events, stalls, approvals, deploys, routines, session news, recap, idle task, capture and stale-worktree sweeps, overview check and check-ins; state in `repo.json`. It sends each event to the owning chat, else the main chat (none: dropped), starting that host, and saves a change as seen only after the host took the line. `say`, `post`, `checkin` and a deploy's host handoff (`replace::sweep`, which also restarts an unanswering service) start it.
+- Repo service: hidden `wsx task repo-host <repo-id>` in session `task-repo-<repo-id>` (so no chat name starts with `repo-`), one per repo, always on, no agent. It does the project duties: events, stalls, approvals, deploys, routines, session news, capture and stale-worktree sweeps, overview check and check-ins; state in `repo.json`. It sends each event to the owning chat, else the main chat (none: dropped), starting that host, and saves a change as seen only after the host took the line. `say`, `post`, `checkin` and a deploy's host handoff (`replace::sweep`, which also restarts an unanswering service) start it.
 - Idle chats: hourly, a named chat with no message for 7 days and no open task gets one quiet line at the main chat with the close command, at most every 7 days. Nothing is closed.
-- Old argv: `wsx task manager-host <project-id> [--chat <name>]` is kept for sessions stored before this layout; it opens the chat, starts the repo service and hosts the chat.
-- Old stores: wsx refuses a repo store that still has a `manager`, `roles` or `chats` folder or a written `page.md`, naming v0.43.0, the last release that moves it. `created_by: manager` on a record reads as the main chat.
 - Ownership (`chats::owner`): a task made by an open chat (`created_by: "chat:<name>"`) and an approval it asked belong to that chat; everything else to the repo's main chat, or to nobody (still in the ledger, Tasks list and push counts). To check items follow the task. A chat shows only what it owns; the main chat also lists every open task of its repo and has the deploys, routines, recap and overview.
 - Move: `wsx task move <n>... --chat <name>` gives open and landed tasks to another open chat (`moved_to`). The owner moves any task; an agent only its own.
 - What a chat may do: its agent creates, adds to, lands and closes any task of its repo and asks the owner for approvals. In another project it runs `new|show|list|add|stop|hold|land|close` (not `close --discard`) and `ledger`; the task lives in that project's store, `created_by` the asking chat, whose events return to it. `--owner-said` names a message of its own log.
@@ -598,7 +594,7 @@ wsx chat read [--chat <name>] -p <project> --json
 
 ## Lead
 
-The project's main chat with no goal is its **lead** ([design/orchestration.md](design/orchestration.md)). It answers questions, status asks and quick decisions itself, and works as below. A task it opens is one branch or goal, also a broad one, never split into a task per area (`instructions.rs`). Its agent opens a chat only when the owner's message asks for one (`chat new --owner-said`); a second long goal gets its own chat when the owner opens it (`/new`, "Router"), which the lead may suggest. Measured on 2026-11-28: the lead's forks and their per-area audits made 4 chats and 7 tasks in an hour for one landed task.
+The project's main chat with no goal is its **lead**. It answers questions, status asks and quick decisions itself, and works as below. A task it opens is one branch or goal, also a broad one, never split into a task per area (`instructions.rs`). Its agent opens a chat only when the owner's message asks for one (`chat new --owner-said`); a second long goal gets its own chat when the owner opens it (`/new`, "Router"), which the lead may suggest. Measured on 2026-11-28: the lead's forks and their per-area audits made 4 chats and 7 tasks in an hour for one landed task.
 
 - **Fork.** The owner's `/new <name> <words>` (`owner::fork`) opens the chat with the words' first line (200 characters) as goal, logs `forked_from {from, message}` there and `forked {to, message}` here, and sends it the words as the owner's own, so its first turn may act on them. If they do not arrive, the new host stops, the chat closes, the name stays used and both logs get `fork_undone`. Both logs show the note ("⑂ Forked to <name>", "⑂ Forked from <lead>").
 - **Undo.** Closing the new chat before it owns a task (in any repo it names; an unreadable record counts as owned) undoes the fork: `fork_undone {to}` in both, no hand-back. A chat reopened by name, or one that owned a task, closes normally.
@@ -614,15 +610,10 @@ One owner prefix names where a message goes. The chat it is written in reads it 
 - `/new <name> <words>`: the words fork into the new chat `<name>` ("Lead", Fork). This chat logs `routed {message, to}` and the whole message, and takes no turn on it. A failure notes `move_failed` ("⑂ Not forked to <chat>: <why>; say it again") or `fork_undone`, also at the next start of a host that stopped midway.
 - Only what the owner types is routed; handed-on words and chats' messages are not.
 - Refused with nothing logged: `/new` with a used name or no words. Any other text, `@<chat>` too, stays in the chat as words.
-- Removed on 2026-11-28 with no use on record: `@<chat>` moves and the router model (`tasks.router.model`); a config that still sets `tasks.router` is refused.
-
-## Recap
-
-After `tasks.chats.recapMinutes` (default `0`, off; at most 1440, fractions allowed) of quiet, the repo service looks once. It may start the idle task ("Workflow"), and asks for a recap (a message from `recap`) only when something changed since the last one: a land, close, new wait, stall, approval decision or request, or To check item. The fixed text asks for at most 8 lines from the ledger (what landed and is live, what runs, what waits for the owner) with no task started, and ends with the token cost since the last recap. The web hides the request and tags the answer "Recap" ("Asks you" while it asks). A quiet project gets one recap.
 
 ## Memo
 
-Memo, notes and search are one memory system ([memory.md](memory.md); planned layers: [design/memory-layers.md](design/memory-layers.md)). A worker puts durable project knowledge in its result's `memo` before a build finishes (kept in `result.json`). On a land or close the repo service stores it as a memory record (`fact` verified by the landed task, else `episode`) and renders the main chat's `notes/context.md` as `- #<n>: <memo>` (240 characters per line), with no turn; [memory.md](memory.md) "Deletion" drops what is past. The event and the ledger's `recent` carry the memo. A project whose skills keep knowledge in files opts in through `tasks.workflow.build` and `idle`; wsx names no skill.
+Memo, notes and search are one memory system ([memory.md](memory.md)). A worker puts durable project knowledge in its result's `memo` before a build finishes (kept in `result.json`). On a land or close the repo service stores it as a memory record (`fact` verified by the landed task, else `episode`) and renders the main chat's `notes/context.md` as `- #<n>: <memo>` (240 characters per line), with no turn; [memory.md](memory.md) "Deletion" drops what is past. The event and the ledger's `recent` carry the memo. A project whose skills keep knowledge in files opts in through `tasks.workflow.build` and `idle`; wsx names no skill.
 
 ## Notes budget
 
@@ -690,7 +681,6 @@ wsx fires these, each with `WSX_EVENT_PAYLOAD` (compact JSON), only for a projec
 |---|---|---|
 | `task.<state>` (`ready`, `failed`, `landed`, `closed`, `waiting`) | with the task's event line | `{task, title, revision, state}` |
 | `deploy.succeeded`, `deploy.failed`, `release.succeeded`, `release.failed` | a new deploy record | `{commit, exit}` |
-| `project.idle` | each quiet look ("Recap"; none with `recapMinutes: 0`) | `{unix_ms}` |
 
 There are no filters or counts: the routine's command checks those itself.
 
@@ -832,7 +822,7 @@ tasks:
   land: { approve: false, auto: true }
   deploy: { command: "sh deploy.sh", approve: false, public: false, auto: true, quietMinutes: 10 }
   release: { command: "sh release.sh", approve: true }
-  chats: { adapter: claude, model: opus, effort: high, eventModel: off, recapMinutes: 0, standIns: [] }   # every chat's agent
+  chats: { adapter: claude, model: opus, effort: high, eventModel: off, standIns: [] }   # every chat's agent
   lead: { name: Atlas, model: sonnet, rotateTokens: 300000 }        # the main chat with no goal; unset, model and rotateTokens are tasks.chats'
   prune: { idleDays: 14, removeDays: 30, scratchDays: 3 }        # see Stale worktrees; 0 is off
 memory:

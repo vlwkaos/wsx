@@ -25,8 +25,8 @@ const MAX_TASK_LIST_ITEMS: usize = 64;
 const MAX_IGNORED_KEYS: usize = 8;
 const MAX_CHECK_TIMEOUT_SECS: u64 = 24 * 60 * 60;
 const MIN_ROTATE_TOKENS: u64 = 1_000;
-/// One day: a recap after a longer quiet would come after the owner is back.
-const MAX_RECAP_MINUTES: u64 = 1_440;
+/// One day: a deploy that waits longer for a quiet branch is stuck.
+const MAX_QUIET_MINUTES: u64 = 1_440;
 const MAX_ROTATE_TOKENS: u64 = 2_000_000;
 const MAX_ROTATE_IDLE_SECS: u64 = 24 * 60 * 60;
 /// A ping later than Claude's 1-hour prompt cache keeps nothing warm.
@@ -161,9 +161,6 @@ struct TasksFile {
     chats: Option<TaskChatsFile>,
     #[serde(skip_serializing_if = "Option::is_none")]
     lead: Option<TaskLeadFile>,
-    /// Gone: its keys moved to `chats` and `lead`; a project that still has it is refused.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    manager: Option<yaml_serde::Value>,
     #[serde(skip_serializing_if = "Option::is_none")]
     prune: Option<TaskPruneFile>,
     /// `owner` or `none`.
@@ -183,8 +180,6 @@ struct TaskWorkflowFile {
     build: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     review: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    idle: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     steps: Option<Vec<crate::model::workspace::WorkflowStep>>,
 }
@@ -206,8 +201,6 @@ struct TaskChatsFile {
     effort: Option<String>,
     #[serde(rename = "rotateTokens", skip_serializing_if = "Option::is_none")]
     rotate_tokens: Option<u64>,
-    #[serde(rename = "recapMinutes", skip_serializing_if = "Option::is_none")]
-    recap_minutes: Option<f64>,
     /// Agents of the global `[[agents]]` that answer lookups in a side lane while a chat's own
     /// agent is held, in order. ref: docs/tasks.md "Agents"
     #[serde(rename = "standIns", skip_serializing_if = "Option::is_none")]
@@ -287,11 +280,6 @@ struct TaskAgentFile {
     rotate_idle_seconds: Option<u64>,
     #[serde(rename = "keepWarmSeconds", skip_serializing_if = "Option::is_none")]
     keep_warm_seconds: Option<u64>,
-    /// Gone: a task keeps its own agent (`validate_task_agent` refuses them with the reason).
-    #[serde(skip_serializing_if = "Option::is_none")]
-    fallback: Option<yaml_serde::Value>,
-    #[serde(rename = "maxWaitMinutes", skip_serializing_if = "Option::is_none")]
-    max_wait_minutes: Option<yaml_serde::Value>,
 }
 
 #[derive(Debug, Default, Deserialize, Serialize)]
@@ -650,7 +638,6 @@ fn validate_tasks(file: Option<TasksFile>) -> Result<TaskConfig, String> {
         };
         text(workflow.build, "build", &mut config.workflow.build)?;
         text(workflow.review, "review", &mut config.workflow.review)?;
-        text(workflow.idle, "idle", &mut config.workflow.idle)?;
         if let Some(steps) = workflow.steps {
             config.workflow.steps = validate_steps(steps)?;
         }
@@ -758,15 +745,6 @@ fn validate_tasks(file: Option<TasksFile>) -> Result<TaskConfig, String> {
         })
         .transpose()?
         .flatten();
-    if file.manager.is_some() {
-        return Err(
-            "tasks.manager is gone: its keys moved to tasks.chats (adapter, model, eventModel, \
-                    effort, rotateTokens, recapMinutes, and fallback as standIns) and tasks.lead \
-                    (name, and leadModel and leadRotateTokens as model and rotateTokens); \
-                    rename the block (docs/tasks.md \"Config\")"
-                .into(),
-        );
-    }
     if let Some(chats) = file.chats {
         validate_task_chats(chats, &mut config)?;
     }
@@ -845,22 +823,6 @@ fn validate_task_agent(agent: TaskAgentFile, config: &mut TaskConfig) -> Result<
     if let Some(effort) = validate_effort(agent.effort, "tasks.agent.effort")? {
         config.effort = effort;
     }
-    // ^ A task keeps its own agent for life and waits out a limit on it
-    // (docs/design/orchestration.md section 8): nothing reads these keys any more.
-    for (set, key) in [
-        (agent.fallback.is_some(), "tasks.agent.fallback"),
-        (
-            agent.max_wait_minutes.is_some(),
-            "tasks.agent.maxWaitMinutes",
-        ),
-    ] {
-        if set {
-            return Err(format!(
-                "{key} is gone: a task keeps its own agent and waits out a usage limit or a \
-                 failed sign-in (docs/tasks.md \"Agents\"); remove the key"
-            ));
-        }
-    }
     if let Some(tokens) = agent.rotate_tokens {
         config.rotate_tokens = validate_rotate_tokens(tokens, "tasks.agent.rotateTokens")?;
     }
@@ -902,9 +864,6 @@ fn validate_task_chats(chats: TaskChatsFile, config: &mut TaskConfig) -> Result<
         config.chats_rotate_tokens =
             Some(validate_rotate_tokens(tokens, "tasks.chats.rotateTokens")?);
     }
-    if let Some(minutes) = chats.recap_minutes {
-        config.chats_recap_secs = minutes_to_secs(minutes, "tasks.chats.recapMinutes")?;
-    }
     Ok(())
 }
 
@@ -945,8 +904,8 @@ fn validate_rotate_tokens(tokens: u64, field: &str) -> Result<u64, String> {
 
 /// 0 is off. ^ A fraction of a minute is a shorter quiet period, at least one second.
 fn minutes_to_secs(minutes: f64, field: &str) -> Result<u64, String> {
-    if !(0.0..=MAX_RECAP_MINUTES as f64).contains(&minutes) {
-        return Err(format!("{field} must be 0 (off) to {MAX_RECAP_MINUTES}"));
+    if !(0.0..=MAX_QUIET_MINUTES as f64).contains(&minutes) {
+        return Err(format!("{field} must be 0 (off) to {MAX_QUIET_MINUTES}"));
     }
     Ok(match minutes {
         0.0 => 0,

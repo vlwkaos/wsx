@@ -62,7 +62,7 @@ pub(crate) fn say_command(
             // ^ A chat reaches another project's main chat (broker.rs, policy.rs).
             let own = ChatDir::existing(&sender)?.map(|dir| dir.project_id);
             let own_repo = own.as_deref() == Some(project_id.as_str());
-            let target = match (to.filter(|to| *to != "manager"), own_repo) {
+            let target = match (to, own_repo) {
                 (Some(to), true) => to.to_string(),
                 (None, _) => chats::open_main(&project_id)?.chat,
                 (Some(_), false) => {
@@ -78,8 +78,7 @@ pub(crate) fn say_command(
             })
         }
     };
-    // ^ `--to manager` is the first chat, as another chat names it in its reply.
-    let chat = to.filter(|to| *to != "manager");
+    let chat = to;
     let exe = std::env::current_exe().context("cannot find the wsx binary")?;
     let sent = from.is_some().then(|| text.clone());
     let response = owner::say(

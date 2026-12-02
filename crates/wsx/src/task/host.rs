@@ -2791,7 +2791,7 @@ impl Host {
 
     /// No orphan: an open task always has a mover (a turn, a run, a timer, the owner). One that
     /// lost it is logged and waits on the owner; the chat that owns it hears it first
-    /// (`status::wakes_its_chat`). ref: docs/design/engine.md "The engine"
+    /// (`status::wakes_its_chat`). ref: docs/tasks.md "Status"
     fn orphan(&mut self, reason: String) {
         self.say(&format!("orphan: {reason}"));
         self.log(LogEvent::Orphan {

@@ -263,7 +263,7 @@ pub struct MemoryConfig {
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub backend: Vec<String>,
     /// What ranks a search: the built-in BM25, or the `ir` command over a corpus wsx writes.
-    /// ref: docs/design/memory-layers.md "Search engine: ir"
+    /// ref: docs/memory.md "Search backend"
     #[serde(skip_serializing_if = "MemoryEngine::is_builtin")]
     pub engine: MemoryEngine,
 }

@@ -175,9 +175,6 @@ pub struct TaskConfig {
     pub lead_model: Option<String>,
     /// `tasks.lead.rotateTokens`; `None` takes `chats_rotate_limit`'s default.
     pub lead_rotate_tokens: Option<u64>,
-    /// Quiet seconds after which the lead writes the owner a recap; 0 is off. The config
-    /// says minutes (`recapMinutes`, a fraction allowed). ref: docs/tasks.md "Recap"
-    pub chats_recap_secs: u64,
     /// `tasks.prune.idleDays` in seconds: a session idle this long is closed; 0 is off.
     /// ref: docs/tasks.md "Stale worktrees"
     pub prune_idle_secs: u64,
@@ -197,9 +194,6 @@ pub struct TaskWorkflow {
     pub build: String,
     /// Added to the review job's instructions (docs/tasks.md "Review").
     pub review: String,
-    /// The prompt of the task the chat host starts when session notes are newer than the
-    /// last one; empty is off.
-    pub idle: String,
     /// The worker's turns in order, each one step; empty is one build turn. The project's
     /// steps, or else the owner's in `~/.config/wsx/wsx.config.yml`.
     pub steps: Vec<WorkflowStep>,
@@ -219,7 +213,6 @@ impl Default for TaskWorkflow {
                     dead, and simplify the diff before you finish."
                 .into(),
             review: String::new(),
-            idle: String::new(),
             steps: Vec::new(),
         }
     }
@@ -313,7 +306,6 @@ impl Default for TaskConfig {
             chats_rotate_tokens: None,
             lead_model: None,
             lead_rotate_tokens: None,
-            chats_recap_secs: 0,
             prune_idle_secs: 14 * 24 * 60 * 60,
             prune_remove_secs: 30 * 24 * 60 * 60,
             prune_scratch_secs: 3 * 24 * 60 * 60,

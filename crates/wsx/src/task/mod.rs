@@ -25,7 +25,7 @@ mod stream_tests;
 use crate::cli::load_config;
 use crate::runtime_util::print_json;
 use anyhow::{bail, Context, Result};
-pub use args::{moved, ChatGroup, Common, Invocation, ProjectGroup, TaskCmd};
+pub use args::{ChatGroup, Common, Invocation, ProjectGroup, TaskCmd};
 use args::{DeployArgs, ReleaseArgs};
 use cmd::approve::{approve, deny};
 use cmd::chat::{boundary_profile, chat, chat_command, dismiss, lead_command, say_command, search};
@@ -174,9 +174,6 @@ pub fn run(command: Invocation, common: Common) -> Result<()> {
         // ^ Under a task host's broker the CLI forwards it before parsing (broker.rs).
         Invocation::Task(TaskCmd::CheckRun { .. }) => {
             bail!("`wsx task check-run` runs only inside a task's worker, through its host")
-        }
-        Invocation::Task(TaskCmd::ManagerHost { project_id, chat }) => {
-            chat_runner::run_old(&project_id, chat.as_deref())
         }
         Invocation::Task(TaskCmd::ChatHost { chat }) => chat_runner::run(&chat),
         Invocation::Task(TaskCmd::RepoHost { project_id }) => repo::run(&project_id),
