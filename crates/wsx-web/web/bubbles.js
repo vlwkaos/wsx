@@ -289,21 +289,29 @@ export function QuietReply({ project, row, words, fresh, plain, lead }) {
 
 // What the lead and another chat said to each other: a rounded card under the bubbles and over the
 // muted lines, "Talked to <chat>" with the chat's name in its color, the time and a chevron, then the
-// newest message's first line; a tap anywhere on it shows each message under its writer's name
-// (`row.said`), another closes them.
+// newest message's first line; a tap on the name opens that chat, a tap anywhere else on the card
+// shows each message under its writer's name (`row.said`), another closes them.
+// ^ The name is a link, so it sits beside the toggle, not in it; the toggle's area covers the card.
 export function TalkLine({ project, row, words: home, all = false }) {
   const [opened, setOpen] = useState(false);
   const open = opened || all;
   const newest = row.said.at(-1);
+  const peer = row.author?.startsWith("peer:") ? row.author.slice(5) : null;
+  const chat = peerChat(peer);
   const cut = row.name ? row.tag.lastIndexOf(row.name) : -1;
-  const tag = cut < 0 ? row.tag : html`${row.tag.slice(0, cut)}<span class="talk-name">${row.name}</span>${row.tag.slice(cut + row.name.length)}`;
+  const name = chat
+    ? html`<a class="talk-name" href=${`#/c/${encodeURIComponent(chat)}`} aria-label=${`Open chat ${row.name}`}>${row.name}</a>`
+    : html`<span class="talk-name">${row.name}</span>`;
+  const tag = cut < 0 ? row.tag : html`${row.tag.slice(0, cut)}${name}${row.tag.slice(cut + row.name.length)}`;
   return html`
-    <div class="fold talk" data-talk data-peer=${row.author?.startsWith("peer:") ? peerColor(row.author.slice(5)) : null} data-key=${row.key} data-at=${row.at}>
-      <button class="fold-toggle" type="button" aria-expanded=${open} onClick=${() => setOpen(!open)}>
+    <div class="fold talk" data-talk data-peer=${peer ? peerColor(peer) : null} data-key=${row.key} data-at=${row.at}>
+      <div class="talk-bar">
         <span class="talk-head"><span class="fold-count">${tag}</span><span class="talk-time">${clock(row.at)}</span></span>
         <span class="talk-open" aria-hidden="true"><${Icon} name="chevron" /></span>
-        ${!open && html`<span class="talk-preview">${newest.name !== row.name && html`<span class="talk-writer">${newest.name}</span> `}${newest.text.split("\n").find((line) => line.trim())}</span>`}
-      </button>
+        <button class="fold-toggle" type="button" aria-expanded=${open} aria-label=${`${open ? "Hide" : "Show"} the messages with ${row.name}`} onClick=${() => setOpen(!open)}>
+          ${!open && html`<span class="talk-preview">${newest.name !== row.name && html`<span class="talk-writer">${newest.name}</span> `}${newest.text.split("\n").find((line) => line.trim())}</span>`}
+        </button>
+      </div>
       ${open && row.said.map((said, index) => {
         const { words, target } = speakerWords(project, said.peer, home);
         return html`<div class="reply-text reply-open" key=${index}>

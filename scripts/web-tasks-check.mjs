@@ -2271,8 +2271,9 @@ const showTalk = async () => {
 };
 await showTalk();
 // ^ What plans' manager and this chat said to each other is one muted "Talked to plans" row, closed: the words show on a tap, under the writer's name.
-const peers = await evaluate("[...document.querySelectorAll('.log [data-talk]')].map((node) => ({ tag: node.querySelector('.fold-count').textContent, open: node.querySelector('.fold-toggle').getAttribute('aria-expanded'), words: node.querySelectorAll('.reply-open').length }))");
-if (!peers.some(({ tag, open, words }) => tag === "Talked to plans" && open === "false" && words === 0)) await fail(`the managers' messages read ${JSON.stringify(peers)}`);
+// The chat's name is a link to that chat, beside the toggle, not in it.
+const peers = await evaluate("[...document.querySelectorAll('.log [data-talk]')].map((node) => ({ tag: node.querySelector('.fold-count').textContent, open: node.querySelector('.fold-toggle').getAttribute('aria-expanded'), words: node.querySelectorAll('.reply-open').length, link: node.querySelector('a.talk-name')?.getAttribute('href') ?? '', nested: !!node.querySelector('.fold-toggle a') }))");
+if (!peers.some(({ tag, open, words, link, nested }) => tag === "Talked to plans" && open === "false" && words === 0 && link === "#/c/plans" && !nested)) await fail(`the managers' messages read ${JSON.stringify(peers)}`);
 if (await evaluate("document.querySelectorAll('.log .bubble[data-speaker=\"peer\"]').length")) await fail("a message of another chat is a bubble");
 if (await count(".jump")) await toLatest("the managers' messages");
 if (!(await count('.log .bubble[data-speaker="owner"]')) || await count('.log .bubble[data-speaker="owner"] .bubble-author')) await fail("the chat has no owner bubble, or it shows a name");
@@ -2312,10 +2313,11 @@ await until("document.querySelectorAll('.composer .chips li').length === 3 && !d
 // ^ An image shows as its thumbnail and another file as its name; each has its remove (×).
 await until("[...document.querySelectorAll('.composer .chips img')].filter((image) => image.naturalWidth).length === 2", "the composer's image chips show no thumbnail");
 const chips = await evaluate(`[...document.querySelectorAll('.composer .chips li')].map((node) => ({ image: node.querySelector('img')?.naturalWidth ?? 0,
+  square: !node.querySelector('img') || node.querySelector('img').offsetWidth === node.querySelector('img').offsetHeight,
   name: node.querySelector('span')?.textContent ?? '', remove: node.querySelector('button.icon-button:has(.icon)')?.getAttribute('aria-label') ?? '',
   link: !!node.querySelector('.link-action') }))`);
 if (chips.length !== 3 || !chips[0].name.startsWith("notes.txt") || chips[0].image || chips[0].remove !== "Remove notes.txt"
-  || chips.slice(1).some((chip) => !chip.image || chip.name || !/^Remove pasted-\d{14}/.test(chip.remove)) || chips.some((chip) => chip.link)) await fail(`the composer's file chips read ${JSON.stringify(chips)}`);
+  || chips.slice(1).some((chip) => !chip.image || !chip.square || chip.name || !/^Remove pasted-\d{14}/.test(chip.remove)) || chips.some((chip) => chip.link)) await fail(`the composer's file chips read ${JSON.stringify(chips)}`);
 await shot("manager-attach", ".composer-send");
 // ^ The same card focused in both schemes (docs/design/web-polish.md); 1280 px follows the send: the files are the
 // composer's own, so a change of layout drops them.
