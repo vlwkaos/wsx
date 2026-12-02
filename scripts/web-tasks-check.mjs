@@ -2388,7 +2388,7 @@ await closeSheet("the To check list on a slow network", chat);
 await resize([1280, 800, 1]);
 await sheetOpens("To check on a wide screen", () => go(`#/p/${project}/checks`));
 await shot("to-check", ".composer-send");
-// ^ #7's item holds the image capture; it is found by its task chip, as the list's order follows the tasks.
+// ^ An item is found by its task chip, not its place: #7's capture is an image, #8's a video.
 const captureOf = async (task) => `.check-list .check-item[data-check=${JSON.stringify(await evaluate(`[...document.querySelectorAll('.check-list .check-item')].find((node) => node.querySelector('.task-chip')?.textContent.trim() === '#${task}')?.dataset.check ?? ''`))}] .check-capture`;
 await viewImages("to-check", await captureOf(7), 1, true);
 for (const href of await evaluate("[...document.querySelectorAll('.check-list .check-capture[data-video]')].map((link) => link.dataset.download)")) await savedCopy("the To check video", href);
@@ -2396,7 +2396,7 @@ await closeSheet("the wide To check list", chat);
 await resize([390, 844, 2]);
 await sheetOpens("To check opened again on a phone", () => go(`#/p/${project}/checks`));
 const listed = await evaluate("[...document.querySelectorAll('.check-list .check-item')].map((node) => [node.querySelector('.task-chip').textContent.trim(), node.querySelector('.check-what').textContent, node.querySelector('.check-pass').textContent])");
-if (JSON.stringify(listed) !== JSON.stringify([["#7", "open the file", "it has text"], ["#8", "open the file", "it has text"], ["#2", "open the file", "it has text"]])) await fail(`the To check list reads ${JSON.stringify(listed)}`);
+if (JSON.stringify(listed) !== JSON.stringify([["#2", "open the file", "it has text"], ["#7", "open the file", "it has text"], ["#8", "open the file", "it has text"]])) await fail(`the To check list reads ${JSON.stringify(listed)}`);
 if (await sheetState() !== "3 open") await fail(`the list's top row reads ${await sheetState()}`);
 // ^ Each item says what its task did and where to look; #7's and #8's show their captures.
 const context = await evaluate("[...document.querySelectorAll('.check-list .check-item')].map((node) => [(node.querySelector('.check-task')?.textContent ?? '').replace(node.querySelector('.task-chip').textContent, '').trim(), [...node.querySelectorAll('.check-facts > *')].map((line) => line.textContent).join('|')])");
@@ -2412,7 +2412,7 @@ const room = await evaluate(`(() => { const items = [...document.querySelectorAl
 if (!room.inline || !room.all || room.intro) await fail(`the To check items are not laid out on a phone: ${JSON.stringify(room)}`);
 // ^ #8's capture is a video (docs/web-client-tasks.md "To check"): its poster with a play mark,
 // served with byte ranges for iPhone Safari, and the viewer plays it with controls, no autoplay.
-const videoLink = ".check-list .check-item:nth-child(2) .check-capture";
+const videoLink = await captureOf(8);
 const clip = await evaluate(`(async () => { const link = document.querySelector('${videoLink}');
   const part = await fetch(link.href, { headers: { Range: 'bytes=0-99' } });
   return { video: link.hasAttribute('data-video'), poster: link.querySelector('img').src.endsWith('/poster'), play: !!link.querySelector('.check-play svg'),
