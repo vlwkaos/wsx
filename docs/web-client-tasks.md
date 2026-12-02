@@ -20,7 +20,6 @@ The web side of lead mode ([tasks.md](tasks.md)). The server reads the task stor
 | `GET api/tasks/agents` | `task_view` | `{agents: [{name, adapter, model}]}`: the `[[agents]]` entries a chat may run on |
 | `POST api/tasks/<project>/chats` `{name, goal?, agent?}` | `task_act` | `{ok, chat}` (`chats::create`); 400 `invalid_chat` with the store's words for a name that is not a lowercase letter then letters, digits or `-` (at most 24), `manager`, a name already open, a goal over 8 KiB, an unknown agent |
 | `POST api/tasks/<project>/chats/<name>/rename` `{title}` | `task_act` | `{ok, chat, title}`: sets the shown name (empty clears it); id, folder and links stay. 400 `invalid_title` (one line, at most 40 characters), 409 `invalid_chat` for the first chat or no open chat |
-| `POST api/tasks/<project>/chats/<name>/goal` `{goal}` | `task_act` | `{ok, chat}`: the chat's purpose, the first chat's too (empty clears); its agent reads it at its next turn. 400 `invalid_goal` over 8 KiB, 409 `invalid_chat`. The chat read's `manager` carries `id` and `goal` |
 | `POST api/tasks/<project>/chats/<name>/close` | `task_act` | `{ok, chat, state: "closed"}` (`owner::close_chat`: goal, open tasks and last decisions go to the main chat as one message, if there is one); log and notes stay. 409 `invalid_chat` |
 | `POST api/tasks/<project>/chats/<name>/dismiss` | `task_act` | removes the chat's Home row ("Home") |
 | `POST api/tasks/<project>/chats/<name>/folder` `{folder}` | `task_act` | puts an open chat in a Home folder (1 to 24 characters, trimmed) or in none (`null`); `{ok, chat, folder}`; 409 for an unknown or closed chat or a bad name |
@@ -76,7 +75,7 @@ The chat window is one screen: `#/c/<chat>[/<sheet>]`; a sheet is `task/<n>`, `p
 
 `crates/wsx-web/web/tasks.js`, `task-words.js` (stages, status words, chips) and `bubbles.js`.
 
-**Top row**: back, the project, the lead's state only when it matters ("typing" or "stopped"), an *Overview* icon button, the shell icon where the site shows the terminal and grants `session_start` and `terminal_input` (the TUI's `S` session, `POST api/projects/<project>/shell` → `{session_id}`), and `⋯`: *Purpose* (with `task_act`), *Sessions*, *Usage*, *Media*, *Files* where granted. On a phone (below 900 px) the row is back, the name and `⋯`, which then also holds *Find in chat*, *Overview*, *Panels* and *Shell*. Routines are a pill by the composer, not a header button.
+**Top row**: back, the project, the lead's state only when it matters ("typing" or "stopped"), *Find in chat*, an *Overview* icon button, *Panels* when the project has a panel, the shell icon where the site shows the terminal and grants `session_start` and `terminal_input` (the TUI's `S` session, `POST api/projects/<project>/shell` → `{session_id}`), and `⋯`: *Sessions*, *Usage*, *Media*, *Files* where granted. The icons stay at every width. Routines are a pill by the composer, not a header button.
 
 **Bubbles**
 
@@ -124,7 +123,7 @@ A chat ([tasks.md](tasks.md) "Chats") is a contact of its project with its own n
 
 Another chat's window is the project screen titled by the chat's name and its agent (`manager.agent`), with its own draft, approval and To check bubbles (`approvals` of the chat answer; `checks?chat=`) and its own For you and Tasks pills (`GET api/tasks/<project>?chat=`: only the tasks it owns). Routines, "Since you left", `resolutions` and the project's sheets stay with the project; the project's items are the ones no open chat owns. Back leaves it.
 
-Its `⋯` holds *Purpose*, *Rename chat*, *Close chat* (and *Find in chat* on a phone), with `task_act`; the first chat has *Purpose* in the project's menu. *Close chat* confirms ("Its log and notes stay; New chat with the same name opens it again."), posts `.../close` and goes to Home; a refusal is a toast. A message between the lead and a chat is a peer bubble in the other's log (`chat::lead_name_in`), so a room has three speakers. A chat's `news` is unread only after this device has opened it. Pushes: [web-client.md](web-client.md) "Notifications".
+Its top row has *Find in chat*; its `⋯` holds *Rename chat* and *Close chat*, with `task_act`. A chat's goal is set from chat (`wsx chat goal`), not on a screen. *Close chat* confirms ("Its log and notes stay; New chat with the same name opens it again."), posts `.../close` and goes to Home; a refusal is a toast. A message between the lead and a chat is a peer bubble in the other's log (`chat::lead_name_in`), so a room has three speakers. A chat's `news` is unread only after this device has opened it. Pushes: [web-client.md](web-client.md) "Notifications".
 
 # Project overview
 

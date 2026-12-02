@@ -5,7 +5,7 @@
 import { api } from "./api.js";
 import { html, Icon, keepIn, plural, readMap, useCoalescedLoad, useEffect, useFollowEnd, useLayoutEffect, useNow, useRef, useState } from "./lib.js";
 import { can, chatHash, goBack, leaveFor, sheetHash, shows, state, touch, update, useEventLoad, useStore } from "./store.js";
-import { Back, confirmDialog, MoreMenu, toast, useWide } from "./ui.js";
+import { Back, confirmDialog, MoreMenu, toast } from "./ui.js";
 import { ComposerBox, grow, JumpButton, Suggestions, useDraft, useListKeys, useRecent, withNewLine } from "./chat.js";
 import { Bubble, CheckBubble, conversation, Dots, Fold, QuietReply, StatusLine, TalkLine, Typing } from "./bubbles.js";
 import { FindBar, FindButton } from "./find.js";
@@ -17,7 +17,7 @@ import { UsagePage } from "./usage.js";
 import { MediaPage } from "./media.js";
 import { RoutineActions, routineAct, routineRow, useRoutines } from "./routines.js";
 import { present, shownTrays, TRAYS, trayCounts, trayWords } from "./trays.js";
-import { PanelsButton, PanelsPage, usePanelsLink } from "./panels.js";
+import { PanelsButton, PanelsPage } from "./panels.js";
 import { loadTasks, act } from "./task-api.js";
 import { agentWords, BANDS, calm, KIND_TONE, LEAVE_MS, needing, rowLine, taskLink, taskStage, TaskTitle, withChips } from "./task-words.js";
 
@@ -572,8 +572,8 @@ function SinceLine({ project, reply, sent }) {
 }
 
 // The project's one shell in its main checkout, the one the TUI's `S` opens: the live one,
-// else a new one (docs/web-client-tasks.md "Project screen"). `null` when the site gives no terminal.
-function useShell(project) {
+// else a new one (docs/web-client-tasks.md "Project screen"). Nothing when the site gives no terminal.
+function ProjectShell({ project }) {
   const [busy, setBusy] = useState(false);
   if (!shows("terminal") || !can("session_start") || !can("terminal_input")) return null;
   const open = async () => {
@@ -586,48 +586,28 @@ function useShell(project) {
     }
     setBusy(false);
   };
-  return { busy, open };
-}
-
-function ProjectShell({ project }) {
-  const shell = useShell(project);
-  return shell && html`<button class="icon-button project-shell" type="button" disabled=${shell.busy} onClick=${shell.open}
+  return html`<button class="icon-button project-shell" type="button" disabled=${busy} onClick=${open}
     aria-label="Shell" title="Shell"><${Icon} name="terminal" /></button>`;
 }
 
-// The top row's ⋯: the project's sessions, usage, media and files. On a phone it also holds the header's
-// tools (find, overview, panels, shell), so the top row is back, the name and ⋯ (the Screens board).
-function More({ project, manager, onSaved, onFind }) {
-  const phone = !useWide();
-  const panels = usePanelsLink(phone ? project.id : null);
-  const shell = useShell(project);
+// The top row's ⋯: the project's sessions, usage, media and files; the header's tools (find,
+// overview, panels, shell) stay icons at every width.
+function More({ project }) {
   const files = shows("files") && can("files_read");
-  const [editing, setEditing] = useState(false);
-  // ^ The first chat's Purpose, once its folder exists (the page reads `goal` only then).
-  const purpose = typeof manager?.goal === "string" && can("task_act");
   return html`
     <${MoreMenu}>
-      ${phone && html`
-        <button type="button" role="menuitem" onClick=${onFind}>Find in chat</button>
-        <a role="menuitem" href=${sheetHash(project.id, "page")}>Overview</a>
-        ${panels && html`<a role="menuitem" href=${panels}>Panels</a>`}
-        ${shell && html`<button type="button" role="menuitem" disabled=${shell.busy} onClick=${shell.open}>Shell</button>`}`}
-      ${purpose && html`<${PurposeItem} goal=${manager.goal} onClick=${() => setEditing(true)} />`}
       <a role="menuitem" href=${`#/p/${project.id}/sessions`}>Sessions</a>
       <a role="menuitem" href=${sheetHash(project.id, "usage")}>Usage</a>
       <a role="menuitem" href=${sheetHash(project.id, "media")}>Media</a>
       ${files && html`<a role="menuitem" href=${`#/p/${project.id}/files`}>Files</a>`}
-    </${MoreMenu}>
-    ${editing && html`<${PurposeSheet} project=${project.id} chat=${manager.id} goal=${manager.goal} onDone=${onSaved} onClose=${() => setEditing(false)} />`}`;
+    </${MoreMenu}>`;
 }
 
-// ^ A chat's ⋯ menu: the owner sets its purpose (the line under Purpose, `goal.md`), renames it
-// (the name Home and the room show; its id, its links and `say --to` stay) and closes it
-// (docs/tasks.md "Chats", `chats::close`), after one confirm, and the page goes to Home, where its
-// row is gone. The first chat has Purpose in the project's menu (`More`).
-function ChatMore({ project, chat, shown, goal, onRenamed, onFind }) {
-  const phone = !useWide();
-  const [editing, setEditing] = useState("");
+// ^ A chat's ⋯ menu: the owner renames it (the name Home and the room show; its id, its links and
+// `say --to` stay) and closes it (docs/tasks.md "Chats", `chats::close`), after one confirm, and the
+// page goes to Home, where its row is gone.
+function ChatMore({ project, chat, shown, onRenamed }) {
+  const [editing, setEditing] = useState(false);
   const close = async () => {
     const sure = await confirmDialog({ title: `Close ${shown}?`, text: "Its log and notes stay; New chat with the same name opens it again.", confirm: "Close chat" });
     if (!sure) return;
@@ -640,45 +620,27 @@ function ChatMore({ project, chat, shown, goal, onRenamed, onFind }) {
   };
   return html`
     <${MoreMenu}>
-      ${phone && html`<button type="button" role="menuitem" onClick=${onFind}>Find in chat</button>`}
-      <${PurposeItem} goal=${goal} onClick=${() => setEditing("goal")} />
-      <button type="button" role="menuitem" onClick=${() => setEditing("title")}>Rename chat</button>
+      <button type="button" role="menuitem" onClick=${() => setEditing(true)}>Rename chat</button>
       <button type="button" role="menuitem" onClick=${close}>Close chat</button>
     </${MoreMenu}>
-    ${editing === "title" && html`<${ChatSheet} project=${project} chat=${chat} onDone=${onRenamed} onClose=${() => setEditing("")}
-      field="title" action="rename" heading="Rename chat" label="Name" value=${shown === chat ? "" : shown}
-      note=${`Shown on Home and in the chat. The chat keeps its id ${chat}, so links still work. Empty shows the id.`} />`}
-    ${editing === "goal" && html`<${PurposeSheet} project=${project} chat=${chat} goal=${goal} onDone=${onRenamed} onClose=${() => setEditing("")} />`}`;
+    ${editing && html`<${RenameSheet} project=${project} chat=${chat} value=${shown === chat ? "" : shown}
+      onDone=${onRenamed} onClose=${() => setEditing(false)} />`}`;
 }
 
-// ^ The Purpose line of a ⋯ menu: the first line of the chat's goal, or "Not set".
-function PurposeItem({ goal, onClick }) {
-  const line = goal.split("\n").map((text) => text.trim()).find(Boolean);
-  return html`<button type="button" role="menuitem" class="more-note-item" onClick=${onClick}>Purpose<span class="more-note">${line ?? "Not set"}</span></button>`;
-}
-
-// ^ The Purpose sheet: what the chat is for, which its agent reads at its next turn (docs/tasks.md
-// "Chats"); at most 8 KiB, the server says why when it refuses; empty clears it.
-function PurposeSheet({ project, chat, goal, onDone, onClose }) {
-  return html`<${ChatSheet} project=${project} chat=${chat} onDone=${onDone} onClose=${onClose}
-    field="goal" action="goal" heading="Purpose" label="What this chat is for" value=${goal} long
-    note="Its agent reads this at its next turn. Empty means no purpose." />`;
-}
-
-// ^ A chat's one-field sheet (Rename chat, Purpose): `field` is the body's key, posted to
-// api/tasks/<project>/chats/<chat>/<action>; the server says why it refuses a value.
-function ChatSheet({ project, chat, field: name, action, heading, label, value, note, long = false, onDone, onClose }) {
+// ^ The Rename chat sheet: the name is posted to api/tasks/<project>/chats/<chat>/rename; the
+// server says why it refuses one.
+function RenameSheet({ project, chat, value, onDone, onClose }) {
   const dialog = useRef();
   const field = useRef();
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
-  useEffect(() => { dialog.current.showModal(); field.current.focus(); if (!long) field.current.select(); }, []);
+  useEffect(() => { dialog.current.showModal(); field.current.focus(); field.current.select(); }, []);
   const submit = async (event) => {
     event.preventDefault();
     setBusy(true);
     setError("");
     try {
-      await api(`api/tasks/${project}/chats/${encodeURIComponent(chat)}/${action}`, { method: "POST", json: { [name]: field.current.value } });
+      await api(`api/tasks/${project}/chats/${encodeURIComponent(chat)}/rename`, { method: "POST", json: { title: field.current.value } });
     } catch (failure) {
       setError(failure.message);
       setBusy(false);
@@ -689,15 +651,12 @@ function ChatSheet({ project, chat, field: name, action, heading, label, value, 
     onDone();
   };
   return html`
-    <dialog class="sheet" ref=${dialog} aria-labelledby=${`${action}-chat-title`} onClose=${onClose}>
+    <dialog class="sheet" ref=${dialog} aria-labelledby="rename-chat-title" onClose=${onClose}>
       <form onSubmit=${submit} noValidate>
-        <h2 class="sheet-title" id=${`${action}-chat-title`}>${heading}</h2>
-        <label class="field">${label}
-          ${long
-            ? html`<textarea class="input" name=${name} ref=${field} rows="6" value=${value}
-                onKeyDown=${(event) => { if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) event.target.form.requestSubmit(); }}></textarea>`
-            : html`<input class="input" type="text" name=${name} ref=${field} value=${value} placeholder=${chat} maxlength="40" autocomplete="off" enterkeyhint="done" />`}
-          <span class="field-note">${note}</span>
+        <h2 class="sheet-title" id="rename-chat-title">Rename chat</h2>
+        <label class="field">Name
+          <input class="input" type="text" name="title" ref=${field} value=${value} placeholder=${chat} maxlength="40" autocomplete="off" enterkeyhint="done" />
+          <span class="field-note">Shown on Home and in the chat. The chat keeps its id ${chat}, so links still work. Empty shows the id.</span>
         </label>
         <p class="error" role="alert">${error}</p>
         <div class="actions sheet-actions">
@@ -1011,7 +970,6 @@ export function Manager({ project: id, sheet = null, task = null, item = null, c
   const [recent, earlier] = useRecent(place, rows, firstNew, { all: finding || around != null, away });
   const find = () => setFinding(!finding);
   // ^ A phone keeps back, the name and ⋯ in the top row; ⋯ holds the other tools (the Screens board).
-  const wide = useWide();
   // ^ A question's label: its reply is among the rows and shows marked, else the chat reads
   // around it as a quote jump does (`jump`, a log without it says so in a toast).
   // A line inside a closed fold opens it (`wanted`, read by `Fold`).
@@ -1063,15 +1021,13 @@ export function Manager({ project: id, sheet = null, task = null, item = null, c
           : managerWord}</span>`}
       </div>
       <div class="bar-tools">
-        ${wide && html`<${FindButton} open=${finding} onClick=${find} />`}
+        <${FindButton} open=${finding} onClick=${find} />
         ${!room && html`
-          ${wide && html`
-            <a class="icon-button" href=${sheetHash(id, "page")} aria-label="Overview" title="Overview"><${Icon} name="overview" /></a>
-            <${PanelsButton} project=${id} />
-            <${ProjectShell} project=${project} />`}
-          <${More} project=${project} manager=${chat?.manager} onSaved=${reread} onFind=${find} />`}
-        ${room && can("task_act") && html`<${ChatMore} project=${id} chat=${room} shown=${chat?.manager.name ?? room} goal=${chat?.manager.goal ?? ""} onRenamed=${reread} onFind=${find} />`}
-        ${room && !can("task_act") && !wide && html`<${FindButton} open=${finding} onClick=${find} />`}
+          <a class="icon-button" href=${sheetHash(id, "page")} aria-label="Overview" title="Overview"><${Icon} name="overview" /></a>
+          <${PanelsButton} project=${id} />
+          <${ProjectShell} project=${project} />
+          <${More} project=${project} />`}
+        ${room && can("task_act") && html`<${ChatMore} project=${id} chat=${room} shown=${chat?.manager.name ?? room} onRenamed=${reread} />`}
       </div>
     </header>`;
   // ^ The header sits at the bottom, above the composer, when this device chose it (settings.js).

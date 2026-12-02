@@ -61,14 +61,8 @@ async function resize(next) {
     && (${!sheet} || !!document.querySelector('dialog.task-sheet[open]'))`, `the layout did not follow the resize to ${next[0]}x${next[1]}`);
 }
 const click = (selector) => evaluate(`document.querySelector(${JSON.stringify(selector)}).click()`);
-// ^ A header tool: its icon on a wide window, the item of ⋯ on a phone (the Screens board).
-const tool = async (name) => {
-  const item = `[...document.querySelectorAll('.more-menu [role=menuitem]')].find((item) => item.textContent === ${JSON.stringify(name)})`;
-  if (await evaluate(`(() => { const icon = document.querySelector('.bar-tools [aria-label=${JSON.stringify(name)}]'); icon?.click(); return !!icon; })()`)) return;
-  await click(".bar-tools .more-button");
-  await until(`!!${item}`, `the header's ⋯ has no ${name}`);
-  await evaluate(`${item}.click()`);
-};
+// ^ A header tool: its icon, at every width.
+const tool = (name) => click(`.bar-tools [aria-label=${JSON.stringify(name)}]`);
 // Type into the focused-to-be field as an input event does, the caret at the end.
 const typeInto = (selector, value) => evaluate(`(() => { const field = document.querySelector(${JSON.stringify(selector)}); field.focus();
   field.value = ${JSON.stringify(value)}; field.setSelectionRange(field.value.length, field.value.length);
@@ -2811,7 +2805,7 @@ phase("Find (docs/web-client-chat.md Find): the header's icon opens");
 // --- Find (docs/web-client-chat.md "Find"): the header's icon opens the bar and loads the whole
 // chat; "quasar" is only in plans' 1st and 4th older turns, past the newest 400 entries
 // (test-web-client.py). It starts at the newer match; Previous goes to the older one, Next back.
-if (await evaluate("!document.querySelector('.bar-tools [aria-label=\"Find in chat\"], .bar-tools .more-button')")) await fail("the header has no Find");
+if (await evaluate("!document.querySelector('.bar-tools [aria-label=\"Find in chat\"]')")) await fail("the header has no Find");
 if (await evaluate("[...document.querySelectorAll('.log .bubble')].some((node) => /quasar/i.test(node.textContent))")) await fail("the oldest turns show before a find");
 await tool("Find in chat");
 await until("document.activeElement === document.querySelector('.find-field')", "the find bar did not open with its field focused");
@@ -3537,7 +3531,7 @@ if (await count(".chat-row .news-mark")) await fail("a chat read on this device 
   await inScheme("dark");
   // ^ Rename chat in the ⋯ menu, before Close chat: the sheet, then the room and Home read the new name.
   await click(".bar .more-button");
-  if ((await evaluate("[...document.querySelectorAll('.bar .more-menu [role=menuitem]')].map((item) => item.textContent.trim()).filter((name) => name !== 'Find in chat').join()")) !== "PurposeWork out the fee table.,Rename chat,Close chat") await fail("the chat's ⋯ menu is not Purpose, Rename chat, Close chat");
+  if ((await evaluate("[...document.querySelectorAll('.bar .more-menu [role=menuitem]')].map((item) => item.textContent.trim()).join()")) !== "Rename chat,Close chat") await fail("the chat's ⋯ menu is not Rename chat, Close chat");
   await evaluate("[...document.querySelectorAll('.bar .more-menu [role=menuitem]')].find((item) => item.textContent.trim() === 'Rename chat').click()");
   await until("!!document.querySelector('dialog[open] input[name=title]')", "Rename chat opened no sheet");
   for (const scheme of ["dark", "light"]) { await inScheme(scheme); await shot(`rename-chat-${scheme}`); }
@@ -3545,36 +3539,6 @@ if (await count(".chat-row .news-mark")) await fail("a chat read on this device 
   await evaluate(`(() => { const input = document.querySelector('dialog[open] input[name=title]'); input.value = 'Fee table 2'; input.form.requestSubmit(); })()`);
   await until("document.querySelector('.bar-label')?.textContent === 'Fee table 2' && !document.querySelector('dialog[open]')", "the room did not show the new name", 30);
   if (JSON.parse(chatCmd("list", "--json", "-p", "plans")).chats.find((chat) => chat.name === "shared")?.title !== "Fee table 2") await fail("Save did not set the title");
-  // ^ Purpose in the same menu: its line is the goal's first line; the sheet saves a new one, which
-  // `chat goal` shows and the menu line reads; an empty one clears it.
-  const purposeItem = "[...document.querySelectorAll('.bar .more-menu [role=menuitem]')].find((item) => item.textContent.startsWith('Purpose'))";
-  const purposeLine = async () => {
-    await click(".bar .more-button");
-    const line = await evaluate(`${purposeItem}.textContent`);
-    await click(".bar .more-button");
-    return line;
-  };
-  const purposeSheet = async () => {
-    await click(".bar .more-button");
-    await evaluate(`${purposeItem}.click()`);
-    await until("!!document.querySelector('dialog[open] textarea[name=goal]')", "Purpose opened no sheet");
-  };
-  await click(".bar .more-button");
-  for (const scheme of ["dark", "light"]) { await inScheme(scheme); await shot(`chat-purpose-menu-${scheme}`); }
-  await inScheme("dark");
-  await click(".bar .more-button");
-  await purposeSheet();
-  if (!(await evaluate("document.querySelector('dialog[open] textarea[name=goal]').value")).startsWith("Work out the fee table.")) await fail("the Purpose sheet does not show the goal");
-  for (const scheme of ["dark", "light"]) { await inScheme(scheme); await shot(`chat-purpose-${scheme}`); }
-  await inScheme("dark");
-  for (const [goal, line] of [["Keep the fee table honest.\nSecond line.", "PurposeKeep the fee table honest."], ["", "PurposeNot set"]]) {
-    await purposeSheet();
-    await evaluate(`(() => { const area = document.querySelector('dialog[open] textarea[name=goal]'); area.value = ${JSON.stringify(goal)}; area.form.requestSubmit(); })()`);
-    await until("!document.querySelector('dialog[open]')", "the Purpose sheet stayed open", 30);
-    if (chatCmd("goal", "shared", "-p", "plans").trim() !== goal) await fail(`Save did not set the goal ${JSON.stringify(goal)}`);
-    await until("!!document.querySelector('.bar .more-button')", "the room lost its menu");
-    if ((await purposeLine()) !== line) await fail(`the Purpose line is ${await purposeLine()}, not ${line}`);
-  }
   await go("#/");
   await until(`!!(${homeRow("Fee table 2")})`, "Home shows no new name");
   chatCmd("rename", "shared", "", "-p", "plans");
@@ -3802,8 +3766,7 @@ if (await count(".chat-row .news-mark")) await fail("a chat read on this device 
   await until("!document.querySelector('dialog.sheet')", "the New chat sheet stayed open");
   // ^ Close chat (docs/tasks.md "Chats"): the chat's ⋯ menu, one confirm, then Home without its
   // row; `wsx chat list` has it closed. The first chat's top row has no Close chat.
-  // ^ A phone's ⋯ also holds the header's tools (Find in chat, Overview, Panels, Shell); these checks read the chat's own items.
-  const menuItems = () => evaluate("[...document.querySelectorAll('.bar .more-menu [role=menuitem]')].map((item) => item.textContent.trim()).filter((name) => !['Find in chat', 'Overview', 'Panels', 'Shell'].includes(name))");
+  const menuItems = () => evaluate("[...document.querySelectorAll('.bar .more-menu [role=menuitem]')].map((item) => item.textContent.trim())");
   await go(`#/p/${project}`);
   await until(`location.hash === '${chat}'`, "the old route #/p/<id> did not redirect to the main chat");
   await go(`#/p/${project}/t/2`);
@@ -3816,11 +3779,9 @@ if (await count(".chat-row .news-mark")) await fail("a chat read on this device 
   await go(`#/p/${project}/c/qa`);
   await until("location.hash === '#/c/qa'", "the old route #/p/<id>/c/<chat> did not redirect to #/c/<chat>");
   await until("document.querySelector('.bar-label')?.textContent === 'qa' && !!document.querySelector('.bar .more-button')", "the qa chat has no ⋯ menu");
-  // ^ The menu reads the goal from the overview the page holds: wait for that read, not a time.
-  await until(`import(new URL('store.js', [...document.scripts].find((script) => script.type === 'module').src)).then(({ state }) => state.tasks['${project}']?.chats?.find((item) => item.name === 'qa')?.goal === 'Check the release notes.')`, "the page's overview has no goal for the qa chat", 30);
   await click(".bar .more-button");
   // ^ The open menu renders after the click: wait for its items, not one read.
-  await until("[...document.querySelectorAll('.bar .more-menu [role=menuitem]')].map((item) => item.textContent.trim()).filter((name) => name !== 'Find in chat').join() === 'PurposeCheck the release notes.,Rename chat,Close chat'", async () => `the qa chat's menu is ${await menuItems()}`);
+  await until("[...document.querySelectorAll('.bar .more-menu [role=menuitem]')].map((item) => item.textContent.trim()).join() === 'Rename chat,Close chat'", async () => `the qa chat's menu is ${await menuItems()}`);
   await evaluate("[...document.querySelectorAll('.bar .more-menu [role=menuitem]')].find((item) => item.textContent.trim() === 'Close chat').click()");
   await until(`!!document.querySelector('${sheet} #dialog-title')`, "Close chat asked nothing");
   const asks = await evaluate(`({ title: document.querySelector('${sheet} #dialog-title').textContent, text: document.querySelector('${sheet} p').textContent,
