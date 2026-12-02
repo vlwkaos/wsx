@@ -346,8 +346,11 @@ fn a_land_that_rebases_keeps_the_items_and_their_answers() {
     fs::write(fixture.root.join("project/moved.txt"), "moved\n").expect("write");
     fixture.git(&["add", "moved.txt"]);
     fixture.git(&["commit", "-qm", "main moves"]);
+    // ^ The land checks the rebased revision first and lands when they pass.
     fixture.json(&["task", "land", &id, "--json"]);
-    let shown = fixture.json(&["task", "show", &id, "--json"]);
+    let shown = fixture.wait_task(&id, "the rebased revision lands", |task| {
+        (task["state"] == "landed").then(|| task.clone())
+    });
     assert!(shown["revision"].as_u64() > Some(1), "{shown}");
     let items = shown["to_check"].as_array().expect("to_check");
     assert_eq!(items.len(), 1, "{items:?}");
