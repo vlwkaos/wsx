@@ -101,6 +101,7 @@ pub(crate) fn show(dir: &TaskDir, json: bool) -> Result<()> {
         summary["record"] = serde_json::to_value(&record)?;
         summary["result"] = result.unwrap_or(serde_json::Value::Null);
         summary["report"] = json!(report);
+        summary["report_text"] = json!(wsx_core::task::report::compose(dir, &record));
         summary["log"] = json!(dir.file(store::LOG_FILE));
         summary["usage"] = json!(wsx_core::task::usage::task(dir));
         summary["host_running"] = json!(host);

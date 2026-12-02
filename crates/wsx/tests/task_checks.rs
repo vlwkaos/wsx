@@ -60,7 +60,7 @@ fn a_check_past_the_timeout_is_killed_and_fails_the_task() {
         "{}",
         failed["result"]
     );
-    let report = fs::read_to_string(failed["report"].as_str().unwrap()).expect("report");
+    let report = failed["report_text"].as_str().expect("report").to_string();
     assert!(
         report.contains(&format!("`sleep {sleep}`: timed out")),
         "{report}"

@@ -9,7 +9,7 @@ use anyhow::{bail, Context, Result};
 use serde_json::json;
 use wsx_core::task::checks::{self, CheckItem, CheckState};
 use wsx_core::task::owner::{self};
-use wsx_core::task::store::{self, TaskDir, REPORT_FILE};
+use wsx_core::task::store::{self, TaskDir};
 
 /// `wsx project check`: list the open items, or pass, skip or fail them (docs/tasks.md "To check").
 pub(crate) fn check(action: Option<CheckAction>, project: Option<&str>, json: bool) -> Result<()> {
@@ -113,16 +113,14 @@ fn fail_check(project: &str, project_id: &str, id: &str, note: &str) -> Result<C
         bail!("the note is larger than {} bytes", checks::MAX_NOTE_BYTES);
     }
     let item = checks::find_open(&checks::read(project_id)?, id)?.clone();
-    let report = TaskDir::open(project_id, item.task)?.file(REPORT_FILE);
     let prompt = format!(
         "Fix what the owner found when checking #{task} after it landed.\n\n\
          Check: {check}\nPass if: {pass_if}\nThe owner wrote: {note}\n\n\
-         The report of #{task}: {report}\n\n\
+         The report of #{task}: `wsx task show {task} --json`, its `report_text`.\n\n\
          Find the cause, fix it, prove what a command or a capture can prove, and commit.",
         task = item.task,
         check = item.check,
         pass_if = item.pass_if,
-        report = report.display(),
     );
     let (dir, ..) = create(NewTask {
         prompt,

@@ -1611,7 +1611,7 @@ def part_core(created=None):
     assert (deps / 'foo-00000000000000bb').exists(), 'main is never pruned'
     commit = git('rev-parse', 'refs/wsx/task/1/r1')
     assert commit == git('rev-parse', 'wsx/t1')
-    report = Path(ready['report']).read_text()
+    report = ready['report_text']
     sections = [line for line in report.splitlines() if line.startswith('## ')]
     assert sections == ['## Summary', '## Changes', '## Evidence', '## To check', '## Left open'], sections
     assert 'Decided: fake choice (fixture).' in report and '2 checks passed' in report, report
@@ -1640,7 +1640,7 @@ def part_core(created=None):
     ready = wait_state(1, 'ready', 'failed', 'waiting')
     assert ready['state'] == 'ready', ready
     assert ready['result']['denials'] == ['Bash(rm-tmp)'], ready['result']
-    report = Path(ready['report']).read_text()
+    report = ready['report_text']
     assert report.index('`Bash(rm-tmp)`') > report.index('## Evidence'), report
 
     # 3c. A stdout line past the reader's 4 MiB bound is dropped and the turn still ends.
@@ -1654,7 +1654,7 @@ def part_core(created=None):
     js('task', 'add', '1', 'WORK broken.txt')
     failed = wait_state(1, 'failed')
     assert [c['exit'] for c in failed['result']['checks']] == [0, 1], failed['result']
-    assert '`test ! -e broken.txt`: exit 1' in Path(failed['report']).read_text()
+    assert '`test ! -e broken.txt`: exit 1' in failed['report_text']
     git('rm', '-q', 'broken.txt', cwd=copy)
     git('commit', '-q', '-m', 'drop broken', cwd=copy)
 

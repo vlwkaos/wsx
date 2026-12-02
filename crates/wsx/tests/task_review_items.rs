@@ -137,7 +137,7 @@ fn an_auto_landed_task_puts_its_human_verify_items_on_the_to_check_list() {
         fixture.json(&["task", "show", &hv, "--json"])["to_check"][0]["id"],
         "c1"
     );
-    let report = fs::read_to_string(task["report"].as_str().unwrap()).expect("report");
+    let report = task["report_text"].as_str().expect("report").to_string();
     assert!(
         report.contains("## To check\n\n- [ ] open the file (pass if: it has text)")
             && report.contains("State `landed`"),
@@ -434,7 +434,8 @@ fn the_owner_passes_and_fails_items_and_a_fail_starts_a_linked_fix_task() {
     let origin = fixture.json(&["task", "show", &item["task"].to_string(), "--json"]);
     assert!(
         prompt.contains("the text is cut off")
-            && prompt.contains(origin["report"].as_str().unwrap())
+            && prompt.contains("wsx task show")
+            && origin["report_text"].is_string()
             && prompt.contains("Pass if: it has text"),
         "{prompt}"
     );

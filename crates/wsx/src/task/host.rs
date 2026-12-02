@@ -3570,7 +3570,7 @@ impl Host {
         let carries = after_rebase.is_some() || !self.carried_verify.is_empty();
         // ^ Readers act on the state: the result and report must be complete before it.
         self.write_result(result, results);
-        self.write_report(state);
+        self.write_report();
         // ^ A child's items wait in its `result.json` until its parent lands.
         if state == TaskState::Ready && self.record.parent.is_none() {
             self.collect_verify(commit, carries);
@@ -3707,11 +3707,8 @@ impl Host {
                     last.join("\n- ")
                 );
             }
-            if let Ok(Some(report)) = self.dir.read_file(store::REPORT_FILE, 64 * 1024) {
-                prompt += &format!(
-                    "== report.md ==\n{}\n\n",
-                    String::from_utf8_lossy(&report).trim_end()
-                );
+            if let Some(report) = report::compose(&self.dir, &self.record) {
+                prompt += &format!("== report ==\n{}\n\n", report.trim_end());
             }
             prompt += &material;
             agent.send(prompt.trim_end())?;
@@ -3968,25 +3965,28 @@ impl Host {
             .unwrap_or(0)
     }
 
-    /// Rewrite `report.md` for the current revision as it will read in `state`.
-    fn write_report(&self, state: TaskState) {
-        let log = self.dir.read_log().unwrap_or_default();
+    /// Rewrite `report.md`, the git facts of the current revision (`report::compose` adds the
+    /// rest when a reader asks).
+    fn write_report(&self) {
         let revision = self.record.revision;
-        let Some(commit) = log.iter().rev().find_map(|entry| match &entry.event {
-            LogEvent::Revision {
-                revision: logged,
-                commit,
-                ..
-            } if *logged == revision => Some(commit.clone()),
-            _ => None,
-        }) else {
+        let Some(commit) = self
+            .dir
+            .read_log()
+            .unwrap_or_default()
+            .iter()
+            .rev()
+            .find_map(|entry| match &entry.event {
+                LogEvent::Revision {
+                    revision: logged,
+                    commit,
+                    ..
+                } if *logged == revision => Some(commit.clone()),
+                _ => None,
+            })
+        else {
             return;
         };
-        let reported = TaskRecord {
-            state,
-            ..self.record.clone()
-        };
-        let text = report::render(&reported, &log, &self.current_result(), revision, &commit);
+        let text = report::render_changes(&self.record, &commit);
         if let Err(error) = self.dir.write_file(REPORT_FILE, text.as_bytes()) {
             self.say(&format!("cannot write the report: {error:#}"));
         }
@@ -4222,8 +4222,7 @@ impl Host {
             .title
             .clone()
             .unwrap_or_else(|| format!("Task #{}", self.record.id));
-        let report =
-            std::fs::read_to_string(self.dir.path.join(store::REPORT_FILE)).unwrap_or_default();
+        let report = report::compose(&self.dir, &self.record).unwrap_or_default();
         let body = format!(
             "{}\n\nOpened by `wsx task land` for task #{} at revision r{}.",
             report.trim(),
@@ -4337,7 +4336,7 @@ impl Host {
             commit: commit.to_string(),
         });
         self.refuse_queued(commit);
-        self.write_report(TaskState::Landed);
+        self.write_report();
         self.record.after = None;
         self.set_state(TaskState::Landed);
         if moved && self.record.parent.is_none() {

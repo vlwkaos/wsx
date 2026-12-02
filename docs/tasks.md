@@ -36,7 +36,7 @@ Three groups: `wsx chat` talks and decides, `wsx task` runs one task's life, `ws
 | `task.json` | id, project, base, branch `wsx/t<n>`, working copy, pane, adapter, model, tools, checks, agent session, state, revision, `created_by` (`owner` or `chat:<name>`, of this or another project: see Chats), `small`, `simplified`, `simplify_asked` (see Workflow), `hold`, `after` (`{task, text, since_unix_ms}`), `files` (expected path globs), `plan` (true until a `--plan` task's first result), `waiting` (`{on, reason}` while the state is `waiting`, on `check_slot` while checks wait for the check slot, on `land_stopped` while a ready task's landing stopped, and on `asks` while a ready task's result asks the owner; on `limit` also `until_ms`) | 64 KiB |
 | `log.jsonl` | append-only: `created`, `message{prompt\|steer\|add}`, `agent` (short progress; `said: true` on the worker's own words), `blocked{denials}`, `result`, `checks`, `check_retry`, `check_run`, `check_queued{reason}`, `disk_wait{free_mb, min_gb}`, `revision`, `hand{by, dropped}`, `handback{by, commits}`, `hold{reason, by}`, `after{task, text, by}` (`task` null: the wait was ended by hand), `after_ended{task, landed}`, `limit_wait{until_ms}`, `ping{usage}`, `stopped`, `closed` | 8 MiB for progress, 16 MiB hard |
 | `result.json` | latest worker result, check results and `denials` | 256 KiB |
-| `report.md` | report of the latest revision | |
+| `report.md` | the git facts of the latest revision (Changes) | |
 | `captures/` | the To check captures and posters kept at the land; kept within `tasks.captureBudgetMb` of the project (see To check) | 2 MiB each image, 25 MiB each video |
 
 - A host's control socket is not in the store (`sun_path` limit): `<TMPDIR>/wsx-<uid>/<kind>-<16 hex of sha256 of the store path>.sock`, `t` and `w` (task host, its broker), `m` and `b` (chat host, its broker), `r` (repo service); `/tmp` replaces a `TMPDIR` over 64 bytes. Folder 0700, socket 0600; a host and its callers must share `TMPDIR`; `show --json` names the task's socket.
@@ -307,7 +307,7 @@ After each result that is not `blocked` or `waits_on` the host runs `tasks.check
 
 **Free disk.** Before an agent turn and before checks the host needs `tasks.minFreeGb` (default 5; see Config "Build output") free on the copy's volume. Below it the task waits on `disk` (`<n> GB free of the <m> GB a task needs`, log `disk_wait`), looks every 30 s and then runs the turn or checks, with no retry spent; messages meanwhile join the waiting turn. Tasks resume one at a time through the disk queue (`tasks/disk-slot/`), oldest first, each holding it at most 60 s; one behind reads `queued for disk behind <project> t<id>`. A check that says `No space left on device` waits and reruns, and so does a worker that returns `blocked` while the disk is low.
 
-**Report.** `evidence` (`{check, proof}`) is for what a command, test or capture shows, `human_verify` only for how it looks or feels. `report.md` has Summary, Changes (commits, diffstat, removed or changed `assert` lines, uncommitted files), Evidence, To check and Left open, built from the log, git and `result.json` only.
+**Report.** `evidence` (`{check, proof}`) is for what a command, test or capture shows, `human_verify` only for how it looks or feels. `report.md` holds only what git says of the revision: Changes (commits, diffstat, removed or changed `assert` lines, uncommitted files). The report every reader sees (`report::compose`: the web sheet, the review job, the pull request, `wsx task show --json` as `report_text`) is built when asked: the state from the record, Summary, Evidence, To check and Left open from `result.json` and the log, Changes from the file, so it cannot be older than its sources.
 
 ## To check
 
@@ -369,14 +369,14 @@ The owner can take a build over, with the worker's context.
 
 **Contracts** (`tasks.contracts`, globs): files holding decided behavior. A line removed or changed in one (or a binary change) is a changed contract; only added lines make it stricter (`copy::contract_change`). A changed contract lands only by a land someone asked for: auto land stops with `it changes the contract <files>: the owner lands it with wsx task land <n>`; a chat's `land` raises an approval unless it passes `--owner-said`. After a stricter one lands the main chat gets an event: `#<n> adds to the contract <files> and changes none of its lines`.
 
-**Pull request** (`tasks.land.mode: pr`, default `local`): step 4 pushes `wsx/t<n>` to `origin` (never overwriting a branch without this task's commits), then uses the open PR from `gh pr list --head`, else `gh pr create` with the title and `report.md` (each step gives up after a minute). It logs `pr_opened{url, branch, commit}` and ends `landed`, its To check items naming that commit; the default branch does not move, and CI, review and merge are GitHub's. A failure leaves it `ready`. A child lands into its parent as always.
+**Pull request** (`tasks.land.mode: pr`, default `local`): step 4 pushes `wsx/t<n>` to `origin` (never overwriting a branch without this task's commits), then uses the open PR from `gh pr list --head`, else `gh pr create` with the title and the report (each step gives up after a minute). It logs `pr_opened{url, branch, commit}` and ends `landed`, its To check items naming that commit; the default branch does not move, and CI, review and merge are GitHub's. A failure leaves it `ready`. A child lands into its parent as always.
 
 ### Review
 
 Code acts on a ready task (`status::under_review`; `host.rs` `start_review`, also after a restart). Under auto land with checks the host starts one review job:
 
 1. A fresh agent of the lead settings (`tasks.chats.adapter`, `model`, `effort`), role `reviewer`, in the working copy, with copy and git folder read-only (`Boundary::reviewer`); it writes only `<task>/review/`.
-2. It gets `wsx task review <n>`'s text (cut at 256 KiB), `report.md`, the round (`Review round 1 of 2`) and the last findings, plus `tasks.workflow.review`. It lands what does what was asked, is proved by checks and has no bug, security hole or dead code; else at most 10 findings (file, line, what, what to do), never style or unasked work.
+2. It gets `wsx task review <n>`'s text (cut at 256 KiB), the report, the round (`Review round 1 of 2`) and the last findings, plus `tasks.workflow.review`. It lands what does what was asked, is proved by checks and has no bug, security hole or dead code; else at most 10 findings (file, line, what, what to do), never style or unasked work.
 3. Its answer `{verdict: land|changes, findings}` (structured output or last-text JSON) is acted on and logged `review{revision, round, verdict, findings, agent, usage}`; until then the task stays the review's, and a host that ends first reviews again. Usage part `review`.
    - `land`: the host lands it;
    - `changes`: a worker turn (`trigger: review`) gets the findings; the next ready revision is reviewed again;

@@ -1,7 +1,9 @@
-//! `report.md` of one revision, built only from the log, git and the result.
+//! The report of a task: `report.md` holds the git facts of a revision, `compose` adds the rest
+//! from the log and `result.json`.
 //! ref: docs/tasks.md "Report"
 
-use super::view::short_commit;
+use super::store::{TaskDir, REPORT_FILE};
+use super::view::{read_result, short_commit};
 use super::{LogEvent, TaskRecord, WorkerResult};
 use crate::git::{git_cmd, output_with_timeout_limit};
 use std::fmt::Write as _;
@@ -9,6 +11,7 @@ use std::path::Path;
 use std::time::Duration;
 
 const GIT_OUTPUT_BYTES: usize = 32 * 1024;
+const MAX_REPORT_BYTES: u64 = 256 * 1024;
 
 fn git_text(repo: &Path, args: &[&str]) -> String {
     match output_with_timeout_limit(
@@ -121,14 +124,62 @@ fn edited_checks(out: &mut String, repo: &Path, range: &str) {
     out.push('\n');
 }
 
-/// Render the report of revision `revision` at `commit`.
-pub fn render(
-    record: &TaskRecord,
-    log: &[super::LogEntry],
-    result: &WorkerResult,
-    revision: u32,
-    commit: &str,
-) -> String {
+/// `report.md`: the git facts of the task's revision at `commit`, which only its working copy
+/// can tell (the commits, the diffstat, the edited test checks, the uncommitted files). The rest
+/// of the report is read from `result.json` and the log when it is asked for (`compose`).
+pub fn render_changes(record: &TaskRecord, commit: &str) -> String {
+    let mut out = String::from("## Changes\n\n");
+    let range = format!("{}..{commit}", record.base);
+    let commits = git_text(
+        &record.working_copy,
+        &["log", "--oneline", "--no-decorate", &range],
+    );
+    let stat = git_text(&record.working_copy, &["diff", "--stat", &range]);
+    if commits.is_empty() {
+        out.push_str("No commits.\n\n");
+    } else {
+        fenced(&mut out, &commits);
+        out.push('\n');
+        fenced(&mut out, &stat);
+        out.push('\n');
+    }
+    edited_checks(&mut out, &record.working_copy, &range);
+    let dirty = git_text(&record.working_copy, &["status", "--short"]);
+    if !dirty.is_empty() {
+        out.push_str("Not committed:\n\n");
+        fenced(&mut out, &dirty);
+        out.push('\n');
+    }
+    out
+}
+
+/// The task's report as every reader sees it (the web sheet, the review job, the pull request,
+/// `wsx task show`): the state and the worker's summary from the record and `result.json`, the
+/// git facts of `report.md`, then the checks, what the worker showed, the To check items and
+/// what is left open. None before the first revision, which writes `report.md`.
+/// ref: docs/tasks.md "Checks, revisions and report"
+pub fn compose(dir: &TaskDir, record: &TaskRecord) -> Option<String> {
+    let changes = dir
+        .read_file(REPORT_FILE, MAX_REPORT_BYTES)
+        .ok()
+        .flatten()?;
+    let log = dir.read_log().unwrap_or_default();
+    let result: WorkerResult = read_result(dir)
+        .and_then(|value| serde_json::from_value(value.get("result")?.clone()).ok())
+        .unwrap_or_default();
+    let revision = record.revision;
+    let commit = log
+        .iter()
+        .rev()
+        .find_map(|entry| match &entry.event {
+            LogEvent::Revision {
+                revision: logged,
+                commit,
+                ..
+            } if *logged == revision => Some(commit.as_str()),
+            _ => None,
+        })
+        .unwrap_or_default();
     let mut out = String::new();
     let _ = writeln!(
         out,
@@ -156,28 +207,8 @@ pub fn render(
         let _ = writeln!(out, "Decided: {}.\n", decided.join("; "));
     }
 
-    out.push_str("## Changes\n\n");
-    let range = format!("{}..{commit}", record.base);
-    let commits = git_text(
-        &record.working_copy,
-        &["log", "--oneline", "--no-decorate", &range],
-    );
-    let stat = git_text(&record.working_copy, &["diff", "--stat", &range]);
-    if commits.is_empty() {
-        out.push_str("No commits.\n\n");
-    } else {
-        fenced(&mut out, &commits);
-        out.push('\n');
-        fenced(&mut out, &stat);
-        out.push('\n');
-    }
-    edited_checks(&mut out, &record.working_copy, &range);
-    let dirty = git_text(&record.working_copy, &["status", "--short"]);
-    if !dirty.is_empty() {
-        out.push_str("Not committed:\n\n");
-        fenced(&mut out, &dirty);
-        out.push('\n');
-    }
+    out.push_str(String::from_utf8_lossy(&changes).trim_end());
+    out.push_str("\n\n");
 
     out.push_str("## Evidence\n\n");
     let checks = log
@@ -249,7 +280,7 @@ pub fn render(
     if !result.notes.is_empty() {
         let _ = writeln!(out, "\nNotes: {}", result.notes);
     }
-    out
+    Some(out)
 }
 
 /// "4 checks passed", or "3 of 4 checks passed".

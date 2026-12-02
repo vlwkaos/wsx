@@ -28,7 +28,7 @@ use wsx_core::task::{
     checks, copy, ledger,
     needs::{self, Attention, Stage, YouSource, APPROVAL_RANK},
     owner, stall, status,
-    store::{self, ChatDir, TaskDir, REPORT_FILE},
+    store::{self, ChatDir, TaskDir},
     view, HostRequest, LogEvent, MessageKind, TaskRecord, TaskState, MAX_MESSAGE_BYTES,
 };
 
@@ -48,7 +48,6 @@ const RESOLUTION_LOG_BYTES: u64 = 256 * 1024;
 /// count minutes (a slot wait).
 const OVERVIEW_TTL: Duration = Duration::from_secs(60);
 const TIMELINE_ENTRIES: usize = 300;
-const MAX_REPORT_BYTES: u64 = 1024 * 1024;
 const STATUS_TIMEOUT: Duration = Duration::from_secs(2);
 /// The Routines list lists at most this many.
 const MAX_ROUTINES: usize = 100;
@@ -556,11 +555,7 @@ pub fn detail(scope: &Scope, task: u32, can_act: bool) -> Outcome<Value> {
     let record = dir.read_record().map_err(internal)?;
     let log = dir.read_log().map_err(internal)?;
     let result = view::read_result(&dir).unwrap_or(Value::Null);
-    let report = dir
-        .read_file(REPORT_FILE, MAX_REPORT_BYTES)
-        .ok()
-        .flatten()
-        .map(|bytes| String::from_utf8_lossy(&bytes).into_owned());
+    let report = task::report::compose(&dir, &record);
     let tasks = view::project_tasks(&scope.store).unwrap_or_default();
     let records: Vec<&TaskRecord> = tasks
         .iter()
