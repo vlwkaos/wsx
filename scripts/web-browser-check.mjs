@@ -275,13 +275,13 @@ async function inbox() {
     await touch("touchEnd");
     const slide = "(() => { const row = document.querySelector('.scroll .row-slide'); return { left: row.scrollLeft, same: row === window.wsxSlid, top: Math.round(row.getBoundingClientRect().top), page: document.querySelector('.scroll').scrollTop, seen: window.wsxSeen, width: innerWidth, scale: visualViewport.scale }; })()";
     await until(`${slide}.left > 0`, async () => `a slide did not move the row (from ${JSON.stringify(start)}: ${JSON.stringify(await evaluate(slide))})`);
-    // ^ The row settles with a smooth scroll (swipe.js `settle`): a loaded page reads it half way (26 of 52 px) after a fixed pause, so the box is read once it is at the edge or after 4 s.
+    // ^ The row settles with a smooth scroll (interact.js `slideEnd`): a loaded page reads it half way (26 of 52 px) after a fixed pause, so the box is read once it is at the edge or after 4 s.
     for (let attempt = 0; attempt < 40 && (await removeBox()).right !== size[0]; attempt++) await pause(100);
     const open = await removeBox();
     if (!open.filled || !/^Remove session /.test(open.name)) await fail(`a slide did not open Remove: ${JSON.stringify(open)}`);
     await shot("inbox-remove");
     await evaluate("document.querySelector('.scroll .row-slide').scrollTo({ left: 0 })");
-    // A slide a person means is not snapped back (swipe.js, task 499): a short slow drag, a thumb's
+    // A slide a person means is not snapped back (interact.js `commits`, task 499): a short slow drag, a thumb's
     // arc and a flick open the row, a drag of 20 px leaves it closed (a touch under the slop is a tap, and opens the session); an open row closes by a drag back.
     const settled = (open, what) => until(`(() => { const row = document.querySelector('.scroll .row-slide'); const room = row.scrollWidth - row.clientWidth;
       return ${open ? "Math.abs(row.scrollLeft - room) < 1" : "row.scrollLeft === 0"} && !row.style.scrollSnapType; })()`, async () => `${what}: the row did not settle ${open ? "open" : "closed"}: ${JSON.stringify(await removeBox())}`);
@@ -292,7 +292,7 @@ async function inbox() {
       ["a 40 degree arc", thumbArc(40, -60, 8, 400), true],
       ["a flick of 40 px in 120 ms", thumbArc(20, -40, 4, 120), true],
       ["a short drag of 20 px", thumbArc(0, -20, 4, 300), false],
-      // ^ A quick short drag starts a fling that went on past the snap's return and opened the row (swipe.js `settle`).
+      // ^ A quick short drag starts a fling that went on past the snap's return and opened the row (interact.js `slideEnd`).
       ["a quick short drag of 20 px in 80 ms", thumbArc(0, -20, 4, 80), false],
     ]) {
       await fingerPath({ send }, await aimed(), path);

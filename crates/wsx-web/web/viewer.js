@@ -5,12 +5,11 @@
 // zoomed) and Back close it: it has its own history entry, so the phone's back gesture closes it
 // and the page under it keeps its place.
 import { html, Icon, render, useEffect, useLayoutEffect, useRef, useState } from "./lib.js";
+import { attach, isDoubleTap, isTap, useGesture } from "./interact.js";
 
 const ZOOM_STEP = 1.5;
 const MAX_ZOOM = 8;
 const TAP_ZOOM = 2.5;
-const TAP_MS = 300;
-const TAP_PX = 10;
 const SWIPE_PX = 50;
 export const coarse = () => matchMedia("(pointer: coarse)").matches;
 
@@ -59,7 +58,7 @@ export function useDuration(href) {
 // A plain tap on a link marked `data-view` opens its image here, with the other `data-view`
 // links of its closest `data-gallery`; with a modifier key the link opens as a link does.
 export function viewImageLinks() {
-  addEventListener("click", (event) => {
+  attach(document.body, { click: (event) => {
     const link = event.target.closest?.("a[data-view]");
     if (!link || event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
     event.preventDefault();
@@ -68,7 +67,7 @@ export function viewImageLinks() {
     const images = links.map((each) => ({ src: each.href, alt: each.querySelector("img")?.alt || each.getAttribute("aria-label") || "",
       video: each.hasAttribute("data-video"), poster: each.dataset.poster, download: each.dataset.download }));
     openViewer(images, links.indexOf(link), link);
-  });
+  } });
 }
 
 // A full-screen dialog with its own history entry: Back, the phone's back gesture, × and Escape
@@ -191,7 +190,7 @@ function Viewer({ images, start, dark, onClosed }) {
       zoomTo(pinch.current.zoom * now.distance / pinch.current.distance, now.x, now.y);
     } else if (pointers.current.size === 1 && swipe.current) {
       const dx = event.clientX - swipe.current.x;
-      if (Math.hypot(dx, event.clientY - swipe.current.y) > TAP_PX) swipe.current.moved = true;
+      if (!isTap(swipe.current, { x: event.clientX, y: event.clientY })) swipe.current.moved = true;
       if (zoom > 1) {
         stage.current.scrollLeft -= event.clientX - last.x;
         stage.current.scrollTop -= event.clientY - last.y;
@@ -222,8 +221,8 @@ function Viewer({ images, start, dark, onClosed }) {
       return;
     }
     const before = lastTap.current;
-    const now = { at: event.timeStamp, x: event.clientX, y: event.clientY };
-    if (before && now.at - before.at < TAP_MS && Math.hypot(now.x - before.x, now.y - before.y) < TAP_PX * 3) {
+    const now = { row: picture.current, at: event.timeStamp, x: event.clientX, y: event.clientY };
+    if (isDoubleTap(before, now)) {
       lastTap.current = null;
       zoomTo(zoom > 1 ? 1 : TAP_ZOOM, now.x, now.y);
     } else {
@@ -241,6 +240,7 @@ function Viewer({ images, start, dark, onClosed }) {
     else return;
     event.preventDefault();
   };
+  const gestures = useGesture({ pointers: { down, move, up }, wheel }, stage);
   // ^ iPhone: the share sheet can save to Photos, but its files must be read first, which may end
   // the tap's permission; then the attachment URL is opened, which saves to Files. Elsewhere
   // the link's own `download` runs.
@@ -283,7 +283,7 @@ function Viewer({ images, start, dark, onClosed }) {
         ${image.download && html`<a class="icon-button" href=${image.download} download aria-label=${saveLabel} title=${saveLabel} onClick=${save}><${Icon} name="share" /></a>`}
         <button class="icon-button" type="button" aria-label="Close" autofocus onClick=${close}><${Icon} name="fail" /></button>
       </div>
-      <div class="viewer-stage" ref=${stage} data-video=${image.video || undefined} onPointerDown=${down} onPointerMove=${move} onPointerUp=${up} onPointerCancel=${up} onWheel=${wheel} onClick=${clicked}>
+      <div class="viewer-stage" ref=${gestures} data-video=${image.video || undefined} onClick=${clicked}>
         ${broken && html`<p class="note viewer-note" role="alert">The ${image.video ? "video" : "image"} could not be read.</p>`}
         ${image.video ? html`
         <video key=${image.src} ref=${picture} src=${image.src} poster=${image.poster} controls playsinline preload="metadata"

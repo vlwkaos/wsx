@@ -8,6 +8,7 @@ import { Capture, useDuration } from "./viewer.js";
 import { openTextLink } from "./reader.js";
 import { FindBar } from "./find.js";
 import { QuoteChip, Quoted, useReply, withQuote } from "./reply.js";
+import { useGesture } from "./interact.js";
 import { Frame, runs } from "./bubbles.js";
 
 // The chat's way to the session's terminal: a switch of the same screen, so no history entry.
@@ -386,7 +387,7 @@ export const Suggestions = ({ label, options, active, onPick, onHover, notes, in
     <ul class="slash-list" id="slash-list" role="listbox" aria-label=${label}>
       ${options.map((option, index) => html`
         <li key=${option.key} id=${`slash-${index}`} class="slash-option list-row" role="option" aria-selected=${index === active}
-          onPointerDown=${(event) => event.preventDefault()} onPointerEnter=${() => onHover(index)} onClick=${() => onPick(option)}>
+          data-keep-focus onPointerEnter=${() => onHover(index)} onClick=${() => onPick(option)}>
           <span class="slash-name" data-title=${option.number ? "" : null}>${option.name}</span>
           ${option.number && html`<span class="task-number">${option.number}</span>`}
           <span class="slash-description">${option.description}</span>
@@ -485,7 +486,7 @@ export const ComposerBox = ({ shell, files, draft, list, active, quote, onQuote,
     <${FileChips} files=${files} onInline=${draft.inline} onRemove=${draft.remove} />
     ${draft.error && html`<p class="error" role="alert">${draft.error}</p>`}
     ${list}
-    <div class="composer-row" onPointerDown=${draft.focusField}>
+    <div class="composer-row" ref=${useGesture({ pointers: { down: draft.focusField } })}>
       <${QuoteChip} quote=${quote} onRemove=${onQuote} />
       <${AttachButton} onFiles=${draft.upload} />
       ${pills}
@@ -736,7 +737,7 @@ export function Chat({ session, onModel, finding = false, onFindClose }) {
     setReply(line);
     document.querySelector(".chat .composer-field")?.focus();
   };
-  const [gestures, menu] = useReply(quote);
+  const [logRef, menu] = useReply(quote, log);
 
   // ^ While an agent writes, a change comes several times a second. Each one used to fetch
   // the whole timeline (about 200 KB on a long conversation). Now the page asks from the
@@ -821,7 +822,7 @@ export function Chat({ session, onModel, finding = false, onFindClose }) {
     <div class="chat">
       ${finding && html`<${FindBar} log=${logNode} reveal=${reveal} onClose=${onFindClose} />`}
       <div class="log-wrap">
-      <div class="log" ref=${log} onScroll=${scrolled} role="log" aria-label="Conversation" tabindex="0" ...${gestures}>
+      <div class="log" ref=${logRef} onScroll=${scrolled} role="log" aria-label="Conversation" tabindex="0">
         ${data?.truncated && html`<p class="note">Older messages are not shown.</p>`}
         ${data && !list.length && !sent.length ? html`<p class="empty">${EMPTY_WORDS[data.status] ?? "No messages yet."}</p>` : null}
         ${earlier}

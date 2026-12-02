@@ -10,6 +10,7 @@ import { ComposerBox, grow, JumpButton, Suggestions, useDraft, useListKeys, useR
 import { Bubble, CheckBubble, conversation, Dots, Fold, QuietReply, StatusLine, TalkLine, Typing } from "./bubbles.js";
 import { FindBar, FindButton } from "./find.js";
 import { markFound, quoteSplit, useReply, withQuote } from "./reply.js";
+import { useGesture, useKey } from "./interact.js";
 import { readTaskAhead, TaskPage } from "./task.js";
 import { ProjectOverview } from "./overview.js";
 import { checkQuote, ChecksPage, decideCheck } from "./checks.js";
@@ -267,17 +268,12 @@ function Reservoir({ project, open, items, tasks, waiting, checks, routines, onR
   }, [keys.join()]);
   // ^ Escape closes the list from inside it, from the pills or from the page body (a text field keeps
   // its own Escape). The focus goes to the pill, never to a text field: that opens a phone's keyboard.
-  useEffect(() => {
-    if (!open) return;
-    const onKey = (event) => {
-      const at = event.target;
-      if (event.key !== "Escape" || event.defaultPrevented || !(at === document.body || at.closest?.(".reservoir, .pills"))) return;
-      event.preventDefault();
-      close();
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [open]);
+  useKey(Boolean(open), (event) => {
+    const at = event.target;
+    if (event.key !== "Escape" || event.defaultPrevented || !(at === document.body || at.closest?.(".reservoir, .pills"))) return;
+    event.preventDefault();
+    close();
+  });
   // ^ A tag under a reply asked for this row: it scrolls into view and shows marked, as a found message does.
   // The list reveals by growing from no height, so the row is brought into view again when the reveal ends.
   useLayoutEffect(() => {
@@ -366,7 +362,7 @@ function loadMentions(project, room) {
 const LIST_LABELS = { "#": "Tasks", "@": "Chats", "/": "Skills" };
 const emptyNote = (mark, tasks, mentions, failed, retry) => mark === "#" ? (tasks.length ? "No task matches that." : "This project has no task yet.")
   : failed ? html`<span class="slash-failed" role="alert">${failed}</span>
-    <button class="link-action" type="button" onPointerDown=${(event) => event.preventDefault()} onClick=${retry}>Retry</button>`
+    <button class="link-action" type="button" data-keep-focus onClick=${retry}>Retry</button>`
   : !mentions ? "Loading…"
   : mark === "@" ? (mentions.chats.length ? "No chat matches that." : "There is no other chat.")
   : (mentions.skills.length ? "No skill matches that." : "You have no skills to lend the agents.");
@@ -675,7 +671,6 @@ function RenameSheet({ project, chat, value, onDone, onClose }) {
 // (api.js), so `ready` always comes.
 function Sheet({ label, fit = false, onClose, children }) {
   const dialog = useRef();
-  const drag = useRef(null);
   const [ready, setReady] = useState(!fit);
   useEffect(() => {
     if (ready && !dialog.current.open) dialog.current.showModal();
@@ -686,28 +681,21 @@ function Sheet({ label, fit = false, onClose, children }) {
   }, []);
   const cancel = (event) => { event.preventDefault(); onClose(); };
   const backdrop = (event) => { if (event.target === dialog.current) onClose(); };
-  const down = (event) => {
-    if (event.target.closest("button, a, input, textarea")) return;
-    drag.current = { y: event.clientY, id: event.pointerId };
-    event.currentTarget.setPointerCapture(event.pointerId);
+  // ^ A drag down on the sheet's top or its bar moves it with the finger; past 80 px it closes.
+  const drag = {
+    move: (dy) => { dialog.current.style.translate = `0 ${Math.max(0, dy)}px`; },
+    end: (dy) => {
+      dialog.current.style.translate = "";
+      if (dy > 80) onClose();
+    },
   };
-  const move = (event) => {
-    if (drag.current?.id !== event.pointerId) return;
-    dialog.current.style.translate = `0 ${Math.max(0, event.clientY - drag.current.y)}px`;
-  };
-  const up = (event) => {
-    if (drag.current?.id !== event.pointerId) return;
-    const moved = event.clientY - drag.current.y;
-    drag.current = null;
-    dialog.current.style.translate = "";
-    if (moved > 80) onClose();
-  };
+  const top = useGesture({ drag });
   return html`
     <dialog class="task-sheet" data-fit=${fit || undefined} ref=${dialog} aria-label=${label} onCancel=${cancel} onClick=${backdrop}>
-      <div class="task-sheet-top" onPointerDown=${down} onPointerMove=${move} onPointerUp=${up} onPointerCancel=${up}>
+      <div class="task-sheet-top" ref=${top}>
         <span class="sheet-grip" aria-hidden="true"></span>
       </div>
-      ${children({ down, move, up, ready: () => setReady(true) })}
+      ${children({ drag, ready: () => setReady(true) })}
     </dialog>`;
 }
 
@@ -891,7 +879,7 @@ export function Manager({ project: id, sheet = null, task = null, item = null, c
   const [reply, setReply] = useState(null);
   // ^ A message is quoted by its id, a To check item by its `c<n>` (`item_reply`, wsx-core).
   const replyTo = (line, id) => { setReply(/^c\d+$/.test(id) ? { line, check: id } : { line, id: id ? Number(id) : null }); field.current?.focus(); };
-  const [gestures, menu] = useReply(replyTo);
+  const [logRef, menu] = useReply(replyTo, log);
   // ^ A task's Answer: the composer takes the mention as typed text, so its own input handler
   // keeps the draft (docs/web-client-tasks.md "Project screen").
   const mention = (n, words = "") => {
@@ -1040,7 +1028,7 @@ export function Manager({ project: id, sheet = null, task = null, item = null, c
         ${!room && html`<${SinceLine} project=${id} reply=${rows.findLast((row) => row.kind === "message" && row.author !== "owner")?.at} sent=${sent} />`}
         ${around != null && html`<p class="note around" role="status">Showing an earlier part of the conversation. <button class="link-action" type="button" onClick=${newest}>Back to newest</button></p>`}
         <div class="log-wrap">
-          <div class="log" ref=${log} onScroll=${scrolled} role="log" aria-label=${`Conversation with ${room ?? "the lead"}`} tabindex="0" ...${gestures}>
+          <div class="log" ref=${logRef} onScroll=${scrolled} role="log" aria-label=${`Conversation with ${room ?? "the lead"}`} tabindex="0">
             ${cut ? html`<p class="note">Older messages are not shown.</p>` : null}
             ${ready && !rows.length ? html`<p class="empty">${room
               ? `No messages yet. Ask ${room} about its work; it answers from the ledger.`

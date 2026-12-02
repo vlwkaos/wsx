@@ -87,7 +87,7 @@ export function designLint({ evaluate, captures, file }) {
 }
 
 // A finger's path as [dx, dy, ms] points from `from` ({x, y}), each sent at its own time after the
-// touch start: a thumb arcs, a flick is short and fast, a drag is slow (swipe.js, task 499).
+// touch start: a thumb arcs, a flick is short and fast, a drag is slow (interact.js `commits`, task 499).
 export async function fingerPath({ send }, from, points) {
   const start = Date.now() / 1000;
   const touch = (type, x, y, ms) => send("Input.dispatchTouchEvent", { type, touchPoints: type === "touchEnd" ? [] : [{ x, y }], timestamp: start + ms / 1000 });

@@ -8,7 +8,7 @@ import { agentWords, needTone, needWords } from "./task-words.js";
 import { forYouWords, shownTrays, TrayIcons, trayCounts, trayWords } from "./trays.js";
 import { Dots } from "./bubbles.js";
 import { toast } from "./ui.js";
-import { slide } from "./swipe.js";
+import { useGesture } from "./interact.js";
 import { AddProject } from "./projects.js";
 
 // The listed chats (`listed`: wsx-core `chats_home::listed`, the owner's Dismiss and a new
@@ -85,10 +85,8 @@ function RowText({ name, lead, projects, asks, counts, last, now, line, news, ty
 // chat: its state (typing, unread, asks, counts) and its status line. Only the name differs: the
 // project's main chat has two lines (`.home-row`, keyed by its project, named by it); any other has
 // three (`.chat-row`): its shown name, the projects it runs in, then the status line. A slide to the left shows Dismiss;
-// the ⋯ and a long press on a phone (`PRESS_MS`) open the folder sheet.
+// the ⋯ and a long press on a phone open the folder sheet.
 const FOLDED_KEY = "wsx-home-folded";
-const PRESS_MS = 500;
-const PRESS_SLOP_PX = 10;
 function ChatRow({ row, current, now, onDismiss, onFolder }) {
   const { project, overview, chat, main, news } = row;
   // ^ The routines are the project's, so only its main chat's row shows their tray.
@@ -96,29 +94,10 @@ function ChatRow({ row, current, now, onDismiss, onFolder }) {
   const projects = chat.projects.join(", ");
   const line = statusLine(row);
   const slidable = can("task_act");
-  // ^ A touch held on the row opens the sheet; a move past the slop is a scroll or a slide, and the click that ends the press is not a tap.
-  const press = useRef({ timer: 0, at: null, done: false, touch: false });
-  const release = () => { clearTimeout(press.current.timer); press.current.timer = 0; };
-  const down = (event) => {
-    press.current.touch = event.pointerType === "touch";
-    if (!press.current.touch || !slidable) return;
-    press.current.done = false;
-    press.current.at = [event.clientX, event.clientY];
-    press.current.timer = setTimeout(() => { press.current.done = true; onFolder(row); }, PRESS_MS);
-  };
-  const move = (event) => {
-    const [x, y] = press.current.at ?? [event.clientX, event.clientY];
-    if (Math.hypot(event.clientX - x, event.clientY - y) > PRESS_SLOP_PX) release();
-  };
-  const click = (event) => {
-    if (!press.current.done) return;
-    press.current.done = false;
-    event.preventDefault();
-  };
+  // ^ A touch held on the row opens the sheet (interact.js `press`); a move past the slop is a scroll or a slide.
+  const gestures = useGesture(slidable ? { slide: true, press: () => onFolder(row) } : {});
   return html`
-    <li class=${slidable ? "row row-slide" : "row"} ...${slidable ? slide : null} data-key=${main ? project.id : `${project.id}/c/${chat.name}`} data-news=${news ? "" : null}
-      onPointerDown=${down} onPointerMove=${move} onPointerUp=${release} onPointerCancel=${release} onClickCapture=${click}
-      onContextMenu=${(event) => { if (press.current.touch) event.preventDefault(); }}>
+    <li class=${slidable ? "row row-slide" : "row"} ref=${gestures} data-key=${main ? project.id : `${project.id}/c/${chat.name}`} data-news=${news ? "" : null}>
       <a class=${main ? "row-link list-row home-row" : "row-link list-row chat-row"} href=${chatHash(chat.name)} aria-current=${current ? "page" : null}
         aria-label=${main ? null : [`Chat ${chat.shown} of ${projects}`, news && "unread", ...shownTrays(counts).map((tray) => trayWords(tray, counts))].filter(Boolean).join(", ")}>
         <${RowText} name=${main ? project.name : chat.shown} lead=${main && !chat.goal} projects=${main ? null : projects} asks=${chat.asks > 0} counts=${counts}
@@ -152,24 +131,22 @@ function FolderSheet({ row, folders, onPick, onClose }) {
   const pick = (folder) => { dialog.current.close(); onPick(row, folder); };
   // ^ A click outside the sheet closes it with no change, as Escape does (tasks.js `backdrop`); the
   // sheet's own padding is the dialog element too, so the click's place decides. Only a press that
-  // started out there counts: the click that ends the long press which opened the sheet lands on
-  // the backdrop too, and must leave it open.
-  const pressedOut = useRef(false);
-  const outside = (event) => {
-    if (event.target !== dialog.current) return false;
+  // started out there counts (interact.js `click` gets it): the click that ends the long press
+  // which opened the sheet lands on the backdrop too, and must leave it open.
+  const outside = ({ target, x, y }) => {
+    if (target !== dialog.current) return false;
     const box = dialog.current.getBoundingClientRect();
-    return event.clientX < box.left || event.clientX > box.right || event.clientY < box.top || event.clientY > box.bottom;
+    return x < box.left || x > box.right || y < box.top || y > box.bottom;
   };
-  const backdrop = (event) => {
-    if (pressedOut.current && outside(event)) dialog.current.close();
-    pressedOut.current = false;
-  };
+  const sheet = useGesture({ click: (event, pressed) => {
+    if (pressed && outside(pressed) && outside({ target: event.target, x: event.clientX, y: event.clientY })) dialog.current.close();
+  } }, dialog);
   const current = row.chat.folder ?? null;
   const option = (folder, text) => html`
     <li key=${folder ?? ""}><button class="folder-option" type="button" role="menuitemradio" aria-checked=${current === folder} onClick=${() => pick(folder)}>
       <span class="folder-tick">${current === folder ? html`<${Icon} name="pass" />` : null}</span>${text}</button></li>`;
   return html`
-    <dialog class="sheet" tabindex="-1" ref=${dialog} aria-labelledby="folder-title" onClose=${onClose} onPointerDown=${(event) => { pressedOut.current = outside(event); }} onClick=${backdrop}>
+    <dialog class="sheet" tabindex="-1" ref=${sheet} aria-labelledby="folder-title" onClose=${onClose}>
       <h2 class="sheet-title" id="folder-title">${row.main ? row.project.name : row.chat.shown}</h2>
       <ul class="folder-options" role="menu" aria-label="Folder">
         ${folders.map((folder) => option(folder, folder))}

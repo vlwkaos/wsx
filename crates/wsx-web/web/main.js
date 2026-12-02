@@ -18,6 +18,7 @@ import { Files } from "./files.js";
 import { MachineScreen, PanelsScreen } from "./panels.js";
 import { Settings } from "./settings.js";
 import { viewImageLinks } from "./viewer.js";
+import { listen } from "./interact.js";
 
 
 // ^ iOS Safari and an installed PWA keep the layout viewport when the keyboard opens:
@@ -315,9 +316,7 @@ applyScheme();
 applyBar();
 applyTabs();
 followViewport();
-// ^ iOS ignores user-scalable=no and starts a pinch with WebKit's gesture events: refused here,
-// so the page never zooms. The viewer reads pointers, which these do not stop.
-for (const name of ["gesturestart", "gesturechange"]) document.addEventListener(name, (event) => event.preventDefault(), { passive: false });
+listen();
 // ^ Before trackHistory and the first route: a pairing link's fragment is no route.
 const linked = takePairCode();
 trackHistory();

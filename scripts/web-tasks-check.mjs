@@ -19,7 +19,7 @@ import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { designLint, fingerPath, jumps, launch, mobileAudit, pair, pause, requestRates, animationsEnded, shooter, soundCheck, thumbArc, watchFetch } from "./web-cdp.mjs";
+import { designLint, fingerPath, jumps, launch, mobileAudit, pair, pause, requestRates, animationsEnded, shooter, soundCheck, watchFetch } from "./web-cdp.mjs";
 
 // ^ One `phase <seconds> s <name>` line on stderr for each `// ---` part below, which the scenario prints: where the check's time goes.
 let phaseAt = Date.now();
@@ -1026,12 +1026,13 @@ await inStore(`update({ tasks: { ...state.tasks, [${project}]: ${JSON.stringify(
 for (const [width, height, scale] of [[390, 844, 2], [1280, 800, 1]]) {
   await resize([width, height, scale]);
   await until("!!document.querySelector('.log > [data-quote]')", `no message to press at ${width} px`);
-  const at = { x: Math.round(width / 3), y: Math.round(height / 3) };
+  let at = null;
   // ^ Any scroll closes the menu by design (reply.js): a late settle of the log can come between the press and the read, so the press is repeated.
   let placed = null;
   for (let attempt = 0; attempt < 5 && !placed; attempt++) {
-    await evaluate(`(document.querySelector('.log > [data-quote] .bubble-body p') ?? document.querySelector('.log > [data-quote]'))
-      .dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: ${at.x}, clientY: ${at.y}, button: 2 }))`);
+    at = await evaluate(`(() => { const node = document.querySelector('.log > [data-quote]:not([data-quote=""]) .bubble-body p') ?? document.querySelector('.log > [data-quote]:not([data-quote=""])');
+      node.scrollIntoView({ block: 'center' }); const rect = node.getBoundingClientRect(); return { x: Math.round(rect.left + 12), y: Math.round(rect.top + 8) }; })()`);
+    await doubleTap(at);
     await until("!!document.querySelector('.reply-menu')", `a press on a manager message opened no reply menu at ${width}x${height}`);
     await pause(100);
     placed = await evaluate(`(() => { const box = document.querySelector('.reply-menu')?.getBoundingClientRect(); return box && { left: box.left, top: box.top, width: box.width, height: box.height }; })()`);
@@ -1039,6 +1040,8 @@ for (const [width, height, scale] of [[390, 844, 2], [1280, 800, 1]]) {
   if (!placed) await fail(`the reply menu closed again and again at ${width}x${height}`);
   const want = { left: Math.min(at.x, width - placed.width), top: Math.min(at.y, height - placed.height) };
   if (Math.abs(placed.left - want.left) > 1 || Math.abs(placed.top - want.top) > 1) await fail(`the reply menu is at ${Math.round(placed.left)},${Math.round(placed.top)} not ${want.left},${want.top} at ${width}x${height}`);
+  const selected = await evaluate("getSelection().toString()");
+  if (selected) await fail(`a double ${width < 600 ? "tap" : "click"} on a manager message left "${selected}" selected at ${width} px`);
   await shot(`reply-menu-manager-${width}`);
   await evaluate("document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }))");
   await until("!document.querySelector('.reply-menu')", `Escape did not close the reply menu at ${width} px`);
@@ -1887,7 +1890,6 @@ async function reopen(where) {
   await until("!!document.querySelector('.log > .bubble') && !!document.querySelector('.pill')", `${where}: the chat did not come back`);
   await pause(500);
 }
-// A touch swipe from `from` by `dx` px to the right, or a press held for `hold` ms.
 // A two-finger pinch out around `at`: the fingers move from 20 px to 220 px apart.
 async function pinch(at) {
   const points = (gap) => [{ x: at.x - gap / 2, y: at.y, id: 1 }, { x: at.x + gap / 2, y: at.y, id: 2 }];
@@ -1895,11 +1897,22 @@ async function pinch(at) {
   for (let step = 1; step <= 10; step++) await send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: points(20 + step * 20) });
   await send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
 }
+// A touch drag from `from` by `dx` px to the right, or a press held for `hold` ms.
 async function touch(from, dx, hold = 0) {
   await send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x: from.x, y: from.y }] });
   if (hold) await pause(hold);
   if (dx) for (let step = 1; step <= 5; step++) await send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: [{ x: from.x + (dx * step) / 5, y: from.y }] });
   await send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+}
+// A tap at `at`: a finger on a phone, the mouse on a wide screen. A double tap is two taps, a
+// mouse's the system's double click (the second press says so).
+async function tapAt(at, clickCount = 1) {
+  if (phone()) return touch(at, 0, 30);
+  for (const type of ["mousePressed", "mouseReleased"]) await send("Input.dispatchMouseEvent", { type, x: at.x, y: at.y, button: "left", clickCount });
+}
+async function doubleTap(at) {
+  await tapAt(at, 1);
+  await tapAt(at, 2);
 }
 // Where to press a bubble: its first line of text, clear of tables and links.
 const pressPoint = (bubble) => evaluate(`(() => { const first = ${bubble}.querySelector('.bubble-body p'); first.scrollIntoView({ block: 'center' }); const rect = first.getBoundingClientRect();
@@ -1949,77 +1962,51 @@ async function readAndReply(where) {
   if (back === null || Math.abs(back - left.down) > 2 || await count(".log-new") || await jumpWords() !== "Jump to latest") {
     await fail(`${where}: the chat did not open where it was left: ${JSON.stringify({ left, back, line: await count(".log-new"), jump: await jumpWords() })}`);
   }
-  // (e) Reply: the menu of a swipe right on a phone or a right click on a wide screen; Reply in it
-  // quotes, × removes the quote. A tap, a long press, a short or a leftward drag open no menu.
+  // (e) Reply: a double tap (a phone) or a double click (a wide screen) on a message opens the menu
+  // where it landed (interact.js); Reply quotes, × removes the quote, Copy copies the words. A tap,
+  // a long press and a vertical drag open no menu, and a double click leaves no word selected.
   const point = await pressPoint(fiveColumns);
   const quote = "(document.querySelector('.composer .reply-quote-text')?.textContent ?? '').replace('Replying to: ', '')";
-  // ^ The menu closes on any scroll (reply.js), also one the page makes while a capture runs: tap
-  // Reply when it is still there, else open it again.
-  const menuReply = "(() => { const node = [...document.querySelectorAll('.reply-menu button')].find((node) => node.textContent.trim() === 'Reply'); node?.click(); return !!node; })()";
-  const rightClickMenu = async (at) => {
-    await evaluate(`${fiveColumns}.querySelector('.bubble-body p').dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: ${at.x}, clientY: ${at.y}, button: 2 }))`);
-    await until("!!document.querySelector('.reply-menu')", `${where}: a right click opened no menu`);
+  // ^ The menu closes on any scroll (reply.js), also one the page makes while a capture runs: take
+  // the item when the menu is still there, else open it again. Copy is tapped as a person does, so
+  // the clipboard sees a user's action.
+  const menuItem = (name) => `[...document.querySelectorAll('.reply-menu button')].find((node) => node.textContent.trim() === '${name}')`;
+  const openMenu = async (at) => {
+    await doubleTap(at);
+    await until("!!document.querySelector('.reply-menu')", `${where}: a double ${phone() ? "tap" : "click"} on a message opened no menu`);
   };
-  const swipeMenu = async (at) => {
-    await touch(at, 90);
-    await until("!!document.querySelector('.reply-menu')", `${where}: a swipe right opened no menu`);
-    // ^ The bubble springs back by a transition: a capture while it runs sees it past the right edge.
-    await until(`${fiveColumns}.getAnimations().length === 0 && !${fiveColumns}.style.translate`, `${where}: the swiped bubble did not settle`);
-  };
-  const openMenu = phone() ? swipeMenu : rightClickMenu;
-  const replyFromMenu = async (at) => {
+  const fromMenu = async (name, at) => {
     for (let attempt = 0; attempt < 5; attempt++) {
       await openMenu(at);
-      if (await evaluate(menuReply)) return;
+      const item = await evaluate(`(() => { const box = ${menuItem(name)}?.getBoundingClientRect(); return box && { x: Math.round(box.left + box.width / 2), y: Math.round(box.top + box.height / 2) }; })()`);
+      if (item) return tapAt(item);
     }
-    await fail(`${where}: the reply menu closed before Reply was tapped`);
+    await fail(`${where}: the reply menu closed before ${name} was tapped`);
   };
   await openMenu(point);
   await shot("reply-menu");
-  if (!(await evaluate("document.querySelector('.swipe-hint').hidden"))) await fail(`${where}: the swipe icon shows beside an open menu (a right click draws none)`);
-  if (!(await evaluate(menuReply))) await replyFromMenu(point);
+  const selected = await evaluate("getSelection().toString()");
+  if (selected) await fail(`${where}: the double ${phone() ? "tap" : "click"} left "${selected}" selected`);
+  await evaluate("document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }))");
+  await until("!document.querySelector('.reply-menu')", `${where}: Escape did not close the reply menu`);
+  await fromMenu("Reply", point);
   await until(`${quote} === 'Five columns:'`, `${where}: the reply shows no quote over the composer`);
   // ^ A quote longer than the card ends in an ellipsis inside it, its × inside the border (task 570).
   await evaluate(`document.querySelector('.composer .reply-quote-text').lastChild.textContent = '${'Assuming "that 10" means the 15 GB disk limit. '.repeat(3)}'`); await shot("reply-quote-long");
   const long = await evaluate(`(() => { const text = document.querySelector('.composer .reply-quote-text'), read = { row: Math.round(text.closest('.composer-row').getBoundingClientRect().right),
     remove: Math.round(text.parentElement.querySelector('button').getBoundingClientRect().right), cut: text.scrollWidth > text.clientWidth }; text.lastChild.textContent = 'Five columns:'; return read; })()`);
   if (long.remove > long.row || !long.cut) await fail(`${where}: a long quote runs past the composer card: ${JSON.stringify(long)}`);
-  if (await evaluate(`${fiveColumns}.style.translate`)) await fail(`${where}: the swiped bubble did not come back`);
   await evaluate("document.querySelector('.composer .reply-quote button').click()");
   await until("!document.querySelector('.composer .reply-quote')", `${where}: × did not remove the quote`);
-  // ^ The reply is sent with its quote on every screen.
+  await send("Browser.grantPermissions", { permissions: ["clipboardReadWrite", "clipboardSanitizedWrite"] }).catch(() => {});
+  await fromMenu("Copy", await pressPoint(fiveColumns));
+  await until("[...document.querySelectorAll('.notice')].some((node) => /^Copied|^Copy failed/.test(node.textContent))", `${where}: Copy said nothing`);
+  const copied = { said: await evaluate("[...document.querySelectorAll('.notice')].map((node) => node.textContent).join()"),
+    text: await evaluate("navigator.clipboard.readText().catch((error) => `unreadable: ${error.name}`)"),
+    words: await evaluate(`${fiveColumns}.querySelector('.prose, .markdown').innerText`) };
+  if (!copied.said.includes("Copied") || copied.text !== copied.words) await fail(`${where}: Copy did not copy the message: ${JSON.stringify({ ...copied, words: copied.words.slice(0, 60) })}`);
   if (phone()) {
-    // ^ A drag left or one under 64 px is no swipe: no menu, no quote.
-    for (const dx of [-90, 40]) {
-      await touch(await pressPoint(fiveColumns), dx);
-      await pause(300);
-      const dragged = await evaluate(`({ quote: ${quote}, menu: !!document.querySelector('.reply-menu') })`);
-      if (dragged.quote || dragged.menu) await fail(`${where}: a drag of ${dx} px on a bubble quoted or opened a menu: ${JSON.stringify(dragged)}`);
-    }
-    // ^ A swipe a person means is not cancelled (swipe.js, task 499): a thumb arcs 30 to 40 degrees
-    // off horizontal, a flick is short and fast, a finger eases back a little before it lifts. A
-    // vertical drag is still the log's scroll.
-    const closeMenu = async (what) => {
-      await until("(() => { const open = !!document.querySelector('.reply-menu'); if (open) document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' })); return !open; })()", `${where}: Escape did not close the menu after ${what}`);
-      await until(`${fiveColumns}.getAnimations().length === 0 && !${fiveColumns}.style.translate`, `${where}: the bubble did not settle after ${what}`);
-    };
-    const means = [
-      ["a 30 degree arc", thumbArc(30, 130, 8, 400)],
-      ["a 40 degree arc", thumbArc(40, 130, 8, 400)],
-      ["a flick of 55 px in 120 ms", thumbArc(20, 55, 4, 120)],
-      ["70 px and back to 60 px", [...thumbArc(10, 70, 6, 400), [60, 10, 520]]],
-      ["a slow drag of 130 px", thumbArc(0, 130, 20, 1800)],
-    ];
-    for (const [what, path] of means) {
-      await fingerPath({ send }, await pressPoint(fiveColumns), path);
-      await until("!!document.querySelector('.reply-menu')", `${where}: ${what} opened no menu`);
-      await closeMenu(what);
-    }
-    for (const [what, path] of [["a drag left", thumbArc(0, -90, 8, 400)], ["a short slow drag", thumbArc(0, 25, 6, 400)]]) {
-      await fingerPath({ send }, await pressPoint(fiveColumns), path);
-      await pause(300);
-      if (await count(".reply-menu")) await fail(`${where}: ${what} opened a menu`);
-    }
+    // ^ A vertical drag is the log's scroll and no gesture.
     {
       const log = "document.querySelector('.log')";
       await evaluate(`${log}.scrollTop = (${log}.scrollHeight - ${log}.clientHeight) / 2`);
@@ -2029,73 +2016,15 @@ async function readAndReply(where) {
       await pause(300);
       if (await count(".reply-menu") || (scrolls && await evaluate(`${log}.scrollTop`) === before)) await fail(`${where}: a vertical drag opened a menu or did not scroll the log (scrollTop ${before} to ${await evaluate(`${log}.scrollTop`)})`);
     }
-    // ^ The icon of the action in the gap a swipe leaves (reply.js): at half the threshold it shows, not ready;
-    // at 64 px it is ready; after the release it is gone.
-    // The engine's touch slop takes about 7 px of a drag before the page sees it: 40 px reads as half, 90 px as past 64.
-    // Touch events, not a scroll gesture (task 291): the page gets pointer events as a finger sends them.
-    const hintRead = () => evaluate(`(() => { const node = document.querySelector('.swipe-hint');
-      return { shown: !node.hidden && getComputedStyle(node).display !== 'none', ready: node.hasAttribute('data-ready') }; })()`);
-    const touchTo = (from, to, start = 0) => (async () => { for (let step = 1; step <= 5; step++) await send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: [{ x: from.x + start + ((to - start) * step) / 5, y: from.y }] }); })();
-    const touchDown = (from) => send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x: from.x, y: from.y }] });
-    const touchUp = () => send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
-    const restSize = size;
-    {
-      const at = await pressPoint(fiveColumns);
-      await touchDown(at);
-      await touchTo(at, 40);
-      const during = await hintRead();
-      await touchUp();
-      await pause(300);
-      const after = await hintRead();
-      if (!during.shown || during.ready || after.shown || await count(".reply-menu")) {
-        await fail(`${where}: a half swipe shows ${JSON.stringify(during)}, after the release ${JSON.stringify(after)}`);
-      }
-    }
-    for (const next of [restSize, [375, 812, 2]]) {
-      if (next !== size) await resize(next);
-      for (const scheme of ["dark", "light"]) {
-        await inScheme(scheme);
-        const at = await pressPoint(fiveColumns);
-        await touchDown(at);
-        await touchTo(at, 40);
-        const half = await hintRead();
-        if (!half.shown || half.ready) await fail(`${where}: at half the swipe the icon is ${JSON.stringify(half)} at ${size[0]} px ${scheme}`);
-        await evaluate("new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)))");
-        await capture(`${size[0]}x${size[1]}-reply-swipe-${scheme}`);
-        await touchTo(at, 90, 40);
-        const solid = await hintRead();
-        if (!solid.shown || !solid.ready) await fail(`${where}: at the threshold the icon is ${JSON.stringify(solid)} (half: ${JSON.stringify(half)}) at ${size[0]} px ${scheme}`);
-        await evaluate("new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)))");
-        await capture(`${size[0]}x${size[1]}-reply-swipe-ready-${scheme}`);
-        await touchUp();
-        await until("!!document.querySelector('.reply-menu')", `${where}: a swipe of 90 px opened no menu at ${size[0]} px ${scheme}`);
-        if ((await hintRead()).shown) await fail(`${where}: the icon stayed after the release at ${size[0]} px ${scheme}`);
-        // ^ The menu listens for Escape from its first effect on: press until it is gone.
-        await until("(() => { const open = !!document.querySelector('.reply-menu'); if (open) document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' })); return !open; })()", `${where}: Escape did not close the reply menu after the swipe at ${size[0]} px`);
-        await until(`${fiveColumns}.getAnimations().length === 0 && !${fiveColumns}.style.translate`, `${where}: the swiped bubble did not settle at ${size[0]} px`);
-      }
-    }
-    await inScheme("dark");
-    if (size !== restSize) await resize(restSize);
-    // ^ A press of 700 ms is the system's: no menu, and the page leaves its text selectable. A real
-    // long press cannot be sent (Chrome's touch emulation starts no selection), so a double click
-    // selects a word the engine's way, and a tap then only clears that selection (reply.js).
-    const at = await pressPoint(fiveColumns);
-    await touch(at, 0, 700);
-    await pause(300);
+    // ^ A press of 700 ms is the system's (its text selection): no menu. One tap opens nothing.
+    await touch(await pressPoint(fiveColumns), 0, 700);
+    await pause(400);
     if (await count(".reply-menu")) await fail(`${where}: a long press opened a menu`);
-    for (const clickCount of [1, 2]) for (const type of ["mousePressed", "mouseReleased"]) await send("Input.dispatchMouseEvent", { type, x: at.x, y: at.y, button: "left", clickCount });
-    const selected = await evaluate(`(() => { const selection = getSelection(); return selection.toString().trim() && ${fiveColumns}.contains(selection.anchorNode) && !document.querySelector('.reply-menu'); })()`);
-    if (!selected) await fail(`${where}: a double click selected no word of the message, or opened a menu`);
-    await touch(at, 0, 60);
-    await pause(300);
-    if (await count(".reply-menu")) await fail(`${where}: a tap that ends a selection opened the menu`);
-    await evaluate("getSelection().removeAllRanges()");
-    await touch(await pressPoint(fiveColumns), 0, 60);
-    await pause(300);
+    await tapAt(await pressPoint(fiveColumns));
+    await pause(400);
     if (await count(".reply-menu")) await fail(`${where}: a tap on a message opened the menu`);
   }
-  await replyFromMenu(await pressPoint(fiveColumns));
+  await fromMenu("Reply", await pressPoint(fiveColumns));
   await until(`${quote} === 'Five columns:'`, `${where}: Reply in the menu shows no quote`);
   if (await evaluate("document.activeElement?.matches('.composer-field')") !== true) await fail(`${where}: the reply did not focus the composer`);
   await shot("reply-quote", ".composer-send");

@@ -1,6 +1,7 @@
 // Notices, the confirmation dialog, and the device's light or dark choice.
 import { api } from "./api.js";
 import { html, Icon, keep, kept, Loading, useCoalescedLoad, useEffect, useExit, useRef, useState } from "./lib.js";
+import { useDismiss, useGesture } from "./interact.js";
 import { backTarget, can, goBack, parseRoute, reloadForBuild, state, update, useEventLoad, useStore } from "./store.js";
 
 // A theme with a dark scheme is dark unless this device chose light (docs/web-themes.md).
@@ -167,14 +168,10 @@ export function useWide() {
 export function MoreMenu({ children }) {
   const [open, setOpen] = useState(false);
   const menu = useRef();
-  useEffect(() => {
-    if (!open) return undefined;
-    const outside = (event) => { if (!menu.current?.contains(event.target)) setOpen(false); };
-    const escape = (event) => { if (event.key === "Escape") { setOpen(false); menu.current?.querySelector("button")?.focus(); } };
-    document.addEventListener("pointerdown", outside);
-    document.addEventListener("keydown", escape);
-    return () => { document.removeEventListener("pointerdown", outside); document.removeEventListener("keydown", escape); };
-  }, [open]);
+  useDismiss(open, menu, (event) => {
+    setOpen(false);
+    if (event.type === "keydown") menu.current?.querySelector("button")?.focus();
+  });
   return html`
     <div class="more" ref=${menu}>
       <button class="icon-button more-button" type="button" aria-label="More" aria-haspopup="menu" aria-expanded=${open}
@@ -186,7 +183,7 @@ export function MoreMenu({ children }) {
 // The top bar of a sheet page: Back to the chat, the title block (`children`) and the tools
 // after it. The bar is also the sheet's grip: a drag on it moves the sheet (tasks.js `Sheet`).
 export const SheetBar = ({ grip, onClose, tools, children }) => html`
-  <header class="bar" onPointerDown=${grip?.down} onPointerMove=${grip?.move} onPointerUp=${grip?.up} onPointerCancel=${grip?.up}>
+  <header class="bar" ref=${useGesture({ drag: grip?.drag })}>
     <button class="icon-button" type="button" aria-label="Back to the chat" onClick=${onClose}><${Icon} name="back" /></button>
     <div class="bar-title">${children}</div>
     ${tools}
