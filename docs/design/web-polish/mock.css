@@ -3,7 +3,7 @@
 :root {
   --color-bg: #0a0b0d; --color-surface: #121417; --color-raised: #1a1d22; --color-hairline: #ffffff14;
   --color-text: #ecedee; --color-muted: #9aa0a8; --color-faint: #80858e; --color-accent: #6fe3c1; --color-accent-text: #06231b;
-  --color-attention: #f2b84b; --color-danger: #f2777a; --color-working: var(--color-accent); --color-overlay: #000000a6; --color-text-on-overlay: #ffffff;
+  --color-attention: #f2b84b; --color-working: var(--color-accent); --color-overlay: #000000a6; --color-text-on-overlay: #ffffff;
   --color-peer-1: #7aa7f7; --color-peer-2: #c594f0;
   --font-body: system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
   --font-size-md: 14px;      /* was 15 */
@@ -21,14 +21,14 @@
   --radius-sheet: calc(var(--space-2) + var(--size-key) / 2); /* 24, was 16 (the composer drew 32) */
   --radius-control: calc(var(--radius-sheet) - var(--space-2)); /* 16: one step in */
   --radius-key: calc(var(--radius-control) - var(--space-2));   /* 8: two steps in; radius-key-sm goes */
-  --border-width: 1px; --focus-width: 2px;
+  --border-width: 1px;
   --gutter: var(--space-4);
   color-scheme: dark;
 }
 :root[data-scheme="light"] {
   --color-bg: #f7f7f8; --color-surface: #ffffff; --color-raised: #ecedef; --color-hairline: #00000014;
   --color-text: #16181c; --color-muted: #5a6069; --color-faint: #646a74; --color-accent: #0b6b56; --color-accent-text: #ffffff;
-  --color-attention: #8a5a00; --color-danger: #b3261e; --color-peer-1: #2a59c4; --color-peer-2: #7a3fc4;
+  --color-attention: #8a5a00; --color-peer-1: #2a59c4; --color-peer-2: #7a3fc4;
   color-scheme: light;
 }
 * { box-sizing: border-box; }
@@ -40,7 +40,6 @@ body {
 }
 button { font: inherit; color: inherit; border: 0; background: none; padding: 0; cursor: pointer; }
 p { margin: 0; }
-.muted { color: var(--color-muted); }
 .icon { flex: none; width: var(--size-icon); height: var(--size-icon); fill: none; stroke: currentColor; stroke-width: 1.75; stroke-linecap: round; stroke-linejoin: round; }
 .icon.sm { width: var(--size-icon-sm); height: var(--size-icon-sm); }
 
