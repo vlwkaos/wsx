@@ -150,6 +150,9 @@ pub enum TaskCmd {
         /// Give the task back
         #[arg(long)]
         back: bool,
+        /// A chat: the owner's message of this turn that asks to give the task back (its id)
+        #[arg(long, value_name = "MESSAGE", requires = "back")]
+        owner_said: Option<u64>,
     },
     #[command(hide = true)]
     /// Post what the project's tasks did since the last digest to its chat, with no lead

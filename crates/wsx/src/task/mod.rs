@@ -97,10 +97,14 @@ pub fn run(command: Invocation, common: Common) -> Result<()> {
             discard,
             said,
         }) => close_command(&task, discard, said, project, json),
-        Invocation::Task(TaskCmd::Hand { task, back: false }) => hand(&open(project, &task)?, json),
-        Invocation::Task(TaskCmd::Hand { task, back: true }) => {
-            handback(&open(project, &task)?, json)
-        }
+        Invocation::Task(TaskCmd::Hand {
+            task, back: false, ..
+        }) => hand(&open(project, &task)?, json),
+        Invocation::Task(TaskCmd::Hand {
+            task,
+            back: true,
+            owner_said,
+        }) => handback(&open(project, &task)?, owner_said, json),
         Invocation::Chat(ChatGroup::Approve { id }) => approve(project, &id, json),
         Invocation::Chat(ChatGroup::Deny { id, note }) => deny(project, &id, note, json),
         Invocation::Project(ProjectGroup::Deploy(args)) => {

@@ -117,7 +117,8 @@ pub(super) fn instructions(
          Waits. A worker of yours that is blocked or asks wakes you: answer it with `add` when \
          the goal and the owner's words decide it (a run its boundary refuses: name the declared \
          scenario for `check-run`, or say the checks prove enough), else ask the owner. Start a stall from `wsx task why <n>`. Never touch a \
-         task on `hand`. `wsx chat checkin` wakes you for a wait no event reports.\n\n\
+         task on `hand`, but give it back with `wsx task hand <n> --back --owner-said <id>` when the \
+         owner's message of this turn asks. `wsx chat checkin` wakes you for a wait no event reports.\n\n\
          Memory. Use read-only git and the skills that fit; check rather than guess: before \
          acting on a request read the code, its git history, docs/design and `wsx memory search`. {skills}Record each rule or choice the owner decides at once with `wsx memory add \
          --kind rule`; {decisions} and {context} are written from those records: never edit them. The \

@@ -15,7 +15,7 @@ wsx project stop -p <project> [--off] --json     # every chat turn and running t
 wsx task land <n> [--owner-said <id> [--after <m>]] --json   # rebase, check, fast-forward (see Landing)
 wsx task hold <n> "<why>" | --off --json         # the owner decides when it lands; see Hold
 wsx task after <n> <m> "<then>" --because needs|files|check | <n> --off --json   # park <n> until <m> lands, then add <then>; see After another task
-wsx task hand <n> [--back] --json                # owner only: work on the task by hand (see By hand); --back: its commits are checked as the next revision
+wsx task hand <n> [--back [--owner-said <id>]] --json  # owner only (a chat: --back on the owner's message): work on the task by hand (see By hand); --back: its commits are checked as the next revision
 wsx task check-run [<n>...]                      # from a worker: run the checks as after its result
 wsx project check -p <project> [--json]             # the open "To check" items
 wsx project check pass <id>... | --all --json       # owner; the lead: <id>... --owner-said <message>
@@ -350,7 +350,7 @@ The owner can take a build over, with the worker's context.
 1. `wsx task hand <n>` (web *Take over*) is refused for a chat's agent, and while the task is `checking`, `landed`, `closed` or already by hand. The host stops a running turn, drops queued messages, logs `hand{by: owner, dropped}` and waits on `hand`.
 2. The owner works in the task's own copy on `wsx/t<n>`. `hand` opens one wsxd session `task-<n>-hand` there running `claude --resume <agent_session> --fork-session --system-prompt-snapshot off` (or the login shell with no conversation yet), so the worker's transcript stays as it was and the owner gets Claude's own prompt and settings. `hand --json` gives `session` and `context` (copy, branch, HEAD, short `git status`, report and result paths); `show --json` gives it as `hand`.
 3. While waiting on `hand`, `add`, `land` and `check-run` are refused, nothing starts a turn or checks, and nothing lands. `close` keeps its rules.
-4. `wsx task hand <n> --back` (*Hand back*) refuses with uncommitted tracked changes. Otherwise it logs `handback{by: owner, commits}`, writes a `done` result keeping the worker's To check items and memo, runs checks on the next revision (a failure is not sent back to the worker), and closes `task-<n>-hand`.
+4. `wsx task hand <n> --back` (*Hand back*) refuses with uncommitted tracked changes. A chat's agent may run it only with `--owner-said <id>`, the owner's message of its turn that asks for it (`owner::check_owner_said`, as `project commit`). Otherwise it logs `handback{by: owner, commits}`, writes a `done` result keeping the worker's To check items and memo, runs checks on the next revision (a failure is not sent back to the worker), and closes `task-<n>-hand`.
 
 ## Landing
 
@@ -644,7 +644,7 @@ wsx chat approve a3 -p <project> --json            # run the action as the owner
 wsx chat deny a3 [--note <text>] -p <project> --json
 ```
 
-Both, and `hand` and `hand --back`, refuse an agent (`WSX_TASK_ACTOR` set). A second Approve answers what happened. `approve` refuses a land or discard for a moved-on task (ask again); else it runs the command without the actor mark and records `decision{id, approved, note, outcome}`, which reaches the chat as an event. Writers lock the file.
+Both, `hand`, and `hand --back` without `--owner-said`, refuse an agent (`WSX_TASK_ACTOR` set). A second Approve answers what happened. `approve` refuses a land or discard for a moved-on task (ask again); else it runs the command without the actor mark and records `decision{id, approved, note, outcome}`, which reaches the chat as an event. Writers lock the file.
 
 This guards against an agent's mistakes; it is not a security boundary: anything running as the owner can unset `WSX_TASK_ACTOR`.
 

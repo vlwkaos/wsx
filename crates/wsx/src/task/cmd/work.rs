@@ -8,7 +8,7 @@ use crate::runtime_util::print_json;
 use crate::task::args::OwnerSaidAfter;
 use crate::task::chat_runner::plain_event;
 use crate::task::repo::say_chat;
-use crate::task::{acting_as_chat, actor, open, outward_said, send};
+use crate::task::{acting_as_chat, actor, open, outward_said, owner_said, send};
 use crate::task::{ask_host_ok, project_entry};
 use anyhow::{bail, Context, Result};
 use serde_json::json;
@@ -18,7 +18,7 @@ use wsx_core::task::chat_host::ApprovalAction;
 use wsx_core::task::chat_host::Author;
 use wsx_core::task::chats;
 use wsx_core::task::checks::{self};
-use wsx_core::task::owner::HOST_TIMEOUT;
+use wsx_core::task::owner::{self, HOST_TIMEOUT};
 use wsx_core::task::status::Status;
 use wsx_core::task::view::{checked_files, checked_title, short_commit};
 use wsx_core::task::view::{
@@ -465,8 +465,14 @@ pub(crate) fn hand(dir: &TaskDir, json: bool) -> Result<()> {
 
 /// `wsx task hand --back`: the host refuses uncommitted tracked changes, and the hand session
 /// stays; otherwise the session closes and the commits are checked as the next revision.
-pub(crate) fn handback(dir: &TaskDir, json: bool) -> Result<()> {
-    owner_only("task hand --back")?;
+pub(crate) fn handback(dir: &TaskDir, said: Option<u64>, json: bool) -> Result<()> {
+    if acting_as_chat() {
+        let said = owner_said(said).context(
+            "wsx task hand --back is for the owner; a chat passes --owner-said <id> of the owner's \
+             message of this turn that asks for it; nothing was handed back",
+        )?;
+        owner::check_owner_said(&dir.read_record()?.project_id, actor().chat(), said)?;
+    }
     let response = ask_host_ok(dir, &HostRequest::Handback)?;
     let record = dir.read_record()?;
     let mut closed = Vec::new();

@@ -4723,6 +4723,10 @@ def part_deploy(created=None):
         refused = subprocess.run([str(wsx), 'task', argv[0], str(handed), *argv[1:]], cwd=project, env=manager_env,
                                  capture_output=True, text=True)
         assert refused.returncode != 0 and 'for the owner' in refused.stderr, refused.stderr
+    # ^ A chat hands back only on the owner's message of its turn; message 1 is none.
+    refused = subprocess.run([str(wsx), 'task', 'hand', str(handed), '--back', '--owner-said', '1'], cwd=project,
+                             env=manager_env, capture_output=True, text=True)
+    assert refused.returncode != 0 and '--owner-said 1' in refused.stderr, refused.stderr
     worker_transcript = home / '.claude/fake-sessions' / ('%s.jsonl' % worker_session)
     before = hashlib.sha256(worker_transcript.read_bytes()).hexdigest()
     taken = js('task', 'hand', handed)

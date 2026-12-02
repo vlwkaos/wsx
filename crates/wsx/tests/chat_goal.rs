@@ -1,6 +1,7 @@
 //! A chat's purpose (docs/tasks.md "Chats"): `chat goal` shows, sets and clears it, for the main
 //! chat too; the agent's instructions read it at the next turn; a chat's agent changes it only on
-//! the owner's word. Real host binary, fake Claude (`scripts/fake-claude-stream.py`).
+//! the owner's word, as it hands a task back (docs/tasks.md "By hand"). Real host binary, fake
+//! Claude (`scripts/fake-claude-stream.py`).
 
 #![cfg(target_os = "macos")]
 
@@ -156,4 +157,32 @@ fn a_chats_purpose_reaches_its_instructions_and_only_the_owner_changes_it() {
     assert!(String::from_utf8_lossy(&refused.stderr).contains("larger than 8192 bytes"));
     let closed = fixture.wsx(&["chat", "close", "purpose"]);
     assert!(closed.status.success(), "{closed:?}");
+}
+
+// ref: docs/tasks.md "By hand"
+#[test]
+fn a_chat_hands_a_task_back_on_the_owners_message() {
+    let fixture = Fixture::new();
+    let id = fixture.new_task("NOOP the prompt");
+    fixture.settled(&id);
+    fixture.json(&["task", "hand", &id, "--json"]);
+    let back = say(
+        &fixture,
+        "demo",
+        &format!(
+            "take it back\nRUN wsx task hand {id} --back --owner-said OWNER_SAID -p demo --json"
+        ),
+    );
+    assert!(back.contains("-> 0 "), "{back}");
+    let task = fixture.settled(&id);
+    assert!(
+        fixture
+            .entries(&task)
+            .iter()
+            .any(|entry| entry["kind"] == "handback"),
+        "{}",
+        fixture.log(&task)
+    );
+    let sessions = fixture.json(&["session", "list", "--json"]).to_string();
+    assert!(!sessions.contains(&format!("task-{id}-hand")), "{sessions}");
 }
