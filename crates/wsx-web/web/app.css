@@ -985,6 +985,10 @@ a.talk-name::after { content: ""; position: absolute; bottom: 0; left: 50%; tran
    moves up into the bar's spare height, which stays the toggle's. */
 .fold.talk > .reply-open > .bubble-author { padding-inline: 0; }
 .fold.talk > .talk-bar + .reply-open { margin-top: calc(-1 * var(--space-3)); }
+/* ^ There a name's tap area grows down, over its own message, whose links stay on top: above it are the head,
+   whose tap closes the card, and the message before. */
+.fold.talk > .reply-open > a.talk-name::after { top: 0; bottom: auto; }
+.fold.talk > .reply-open .markdown a { position: relative; z-index: 1; }
 .page-link { color: var(--color-accent); }
 /* The open list: Tasks, For you or Routines, one at a time, opened by the pills in the composer row. It is the top of
    the composer's card, a hairline under it (docs/design/web-polish.md "Box in a box"); a device that cannot act shows it
