@@ -4998,16 +4998,14 @@ merge_seconds = 3
             assert {r['id'] for r in whole['rows'] if r.get('asks')} == {ask[0] for ask in expected}, [r for r in whole['rows'] if r.get('asks')]
             audit = Path.home() / '.claude/skills/ui-view-standards/scripts/slop-audit.js'
             browser_code = cli('web', 'pair', '--site', files['owner']).stdout.splitlines()[0].rsplit(' ', 1)[1]
-            # ^ Routines pill and list (docs/web-client-tasks.md "Routines"): one enabled that ran and succeeded, one disabled that exited 1, a findings code ("found something", not failed), one that never ran.
-            # ^ weekly's end is not posted to the owner (`--no-post`): the rows show it.
+            # ^ Routines pill and list (docs/web-client-tasks.md "Routines"): one enabled that ran and succeeded, one disabled that exited 1, a findings code ("found something", not failed), one that never ran. weekly is `--no-post`: the rows show it.
             for name, cron, code in (('nightly', '0 6 * * *', '0'), ('weekly', '0 6 * * 1', '1')):
                 js('project', 'routine', 'add', name, '-p', 'ui', '--cron', cron, '--arg=/bin/sh', '--arg=-c', '--arg=exit ' + code,
                    *(['--no-post', '--findings-exit', '1'] if name == 'weekly' else []))
                 js('project', 'routine', 'run', name, '-p', 'ui')
             wait(lambda: all(r['last'] and not r['running'] for r in js('chat', 'ledger', '-p', 'ui')['routines'] if r['name'] != 'idle'), 'the ui routines ran', 60)
-            # ^ A run's end is not the end of what it starts: weekly's findings still go to the lead (`--no-post` too),
-            # after 3 s with no other event (repo.rs `flush_events`), and the lead answers. Home's order and the page
-            # start after that answer: a row that landed during the browser check slid in as new.
+            # ^ weekly's findings still reach the lead, 3 quiet seconds after the run (repo.rs `flush_events`), and it answers:
+            # Home's order and the page start after that answer, else its rows slide in during the browser check.
             def weekly_answered():
                 view = steady(owner, 'GET', '/api/tasks/%d/chat' % ids['ui'])[1]
                 told = [n for n, row in enumerate(view['rows']) if row['text'].startswith('routine weekly found something')]
