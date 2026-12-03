@@ -5011,7 +5011,7 @@ merge_seconds = 3
             def weekly_answered():
                 view = steady(owner, 'GET', '/api/tasks/%d/chat' % ids['ui'])[1]
                 told = [n for n, row in enumerate(view['rows']) if row['text'].startswith('routine weekly found something')]
-                return told and not view['busy'] and any(row['kind'] == 'quiet' for row in view['rows'][told[-1] + 1:])
+                return told and not view['busy'] and any(map(manager_said, view['rows'][told[-1] + 1:]))
             wait(weekly_answered, "the ui lead's answer to the weekly run", 60)
             js('project', 'routine', 'disable', 'weekly', '-p', 'ui')
             js('project', 'routine', 'add', 'idle', '-p', 'ui', '--cron', '0 7 * * *', '--arg=/bin/true')  # never run
