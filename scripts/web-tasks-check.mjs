@@ -662,7 +662,17 @@ phase("Mentions in the composer (docs/web-client-tasks.md Project s");
 // --- Mentions in the composer (docs/web-client-tasks.md "Project screen"): `/` lists the owner's
 // skills and inserts a request to use one (the manager takes no slash command), `@` lists the
 // other projects; no row of the first read slid in.
-if (await count(".log [data-fresh]")) await fail("rows of the first read play the entry");
+// ^ The failure names the rows. A status line has no key or time in the page: the chat route's row of its entry has them.
+const slid = await evaluate(`(async () => {
+  const fresh = [...document.querySelectorAll('.log [data-fresh]')];
+  if (!fresh.length) return [];
+  const route = (await (await fetch('api/tasks/${project}/chat')).json()).rows;
+  return fresh.map((node) => {
+    const entry = node.dataset.key ? null : route.find((row) => String(row.id) === node.dataset.id);
+    return { key: node.dataset.key ?? entry?.key ?? null, kind: node.className, at: node.dataset.at ?? entry?.unix_ms ?? null, text: node.textContent.trim().replace(/\\s+/g, ' ').slice(0, 120) };
+  });
+})()`);
+if (slid.length) await fail(`rows of the first read play the entry: ${JSON.stringify(slid)}`);
 const optionNamed = (name) => `[...document.querySelectorAll('.slash-option')].find((node) => node.querySelector('.slash-name')?.textContent === ${JSON.stringify(name)})`;
 // A failed read shows the server's error and a Retry in the list, not "Loading…".
 await evaluate(`(() => { const real = window.fetch; globalThis.realFetch = real;

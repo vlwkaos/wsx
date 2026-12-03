@@ -4998,6 +4998,28 @@ merge_seconds = 3
             assert {r['id'] for r in whole['rows'] if r.get('asks')} == {ask[0] for ask in expected}, [r for r in whole['rows'] if r.get('asks')]
             audit = Path.home() / '.claude/skills/ui-view-standards/scripts/slop-audit.js'
             browser_code = cli('web', 'pair', '--site', files['owner']).stdout.splitlines()[0].rsplit(' ', 1)[1]
+            # ^ Routines pill and list (docs/web-client-tasks.md "Routines"): one enabled that ran and succeeded, one disabled that exited 1, a findings code ("found something", not failed), one that never ran.
+            # ^ weekly's end is not posted to the owner (`--no-post`): the rows show it.
+            for name, cron, code in (('nightly', '0 6 * * *', '0'), ('weekly', '0 6 * * 1', '1')):
+                js('project', 'routine', 'add', name, '-p', 'ui', '--cron', cron, '--arg=/bin/sh', '--arg=-c', '--arg=exit ' + code,
+                   *(['--no-post', '--findings-exit', '1'] if name == 'weekly' else []))
+                js('project', 'routine', 'run', name, '-p', 'ui')
+            wait(lambda: all(r['last'] and not r['running'] for r in js('chat', 'ledger', '-p', 'ui')['routines'] if r['name'] != 'idle'), 'the ui routines ran', 60)
+            # ^ A run's end is not the end of what it starts: weekly's findings still go to the lead (`--no-post` too),
+            # after 3 s with no other event (repo.rs `flush_events`), and the lead answers. Home's order and the page
+            # start after that answer: a row that landed during the browser check slid in as new.
+            def weekly_answered():
+                view = steady(owner, 'GET', '/api/tasks/%d/chat' % ids['ui'])[1]
+                told = [n for n, row in enumerate(view['rows']) if row['text'].startswith('routine weekly found something')]
+                return told and not view['busy'] and any(row['kind'] == 'quiet' for row in view['rows'][told[-1] + 1:])
+            wait(weekly_answered, "the ui lead's answer to the weekly run", 60)
+            js('project', 'routine', 'disable', 'weekly', '-p', 'ui')
+            js('project', 'routine', 'add', 'idle', '-p', 'ui', '--cron', '0 7 * * *', '--arg=/bin/true')  # never run
+            # ^ The routine pill's counts, from wsx-core `routine::Counts`: the overview (Home) and the routines list (the pill) agree; weekly is off, so its findings do not count.
+            routine_counts = {'total': 3, 'on': 2, 'failed': 0, 'found': 0}
+            overview = steady(owner, 'GET', '/api/tasks/%d' % ids['ui'])[1]
+            assert overview['routines'] == routine_counts and 'default_agent' in overview, overview
+            assert steady(owner, 'GET', '/api/tasks/%d/routines' % ids['ui'])[1]['counts'] == routine_counts
             # Home's order by its rule, as read for each project's main chat: its newest message first,
             # needs or not (docs/web-client-tasks.md "Home"; no fixture project has a message this
             # device read to, so none is unread; a chat with no message goes by its file's age).
@@ -5050,20 +5072,6 @@ merge_seconds = 3
             # ^ Settings saves the browser's subscription: the local receiver's endpoint and keys.
             os.environ['WSX_PUSH_FIXTURE'] = json.dumps({'endpoint': push_origin + '/push/browser',
                                                          'keys': {'p256dh': receiver['p256dh'], 'auth': receiver['auth']}})
-            # ^ Routines pill and list (docs/web-client-tasks.md "Routines"): one enabled that ran and succeeded, one disabled that exited 1, a findings code ("found something", not failed), one that never ran.
-            # ^ weekly posts nothing to the chat (`--no-post`): the rows show it.
-            for name, cron, code in (('nightly', '0 6 * * *', '0'), ('weekly', '0 6 * * 1', '1')):
-                js('project', 'routine', 'add', name, '-p', 'ui', '--cron', cron, '--arg=/bin/sh', '--arg=-c', '--arg=exit ' + code,
-                   *(['--no-post', '--findings-exit', '1'] if name == 'weekly' else []))
-                js('project', 'routine', 'run', name, '-p', 'ui')
-            wait(lambda: all(r['last'] and not r['running'] for r in js('chat', 'ledger', '-p', 'ui')['routines'] if r['name'] != 'idle'), 'the ui routines ran', 60)
-            js('project', 'routine', 'disable', 'weekly', '-p', 'ui')
-            js('project', 'routine', 'add', 'idle', '-p', 'ui', '--cron', '0 7 * * *', '--arg=/bin/true')  # never run
-            # ^ The routine pill's counts, from wsx-core `routine::Counts`: the overview (Home) and the routines list (the pill) agree; weekly is off, so its findings do not count.
-            routine_counts = {'total': 3, 'on': 2, 'failed': 0, 'found': 0}
-            overview = steady(owner, 'GET', '/api/tasks/%d' % ids['ui'])[1]
-            assert overview['routines'] == routine_counts and 'default_agent' in overview, overview
-            assert steady(owner, 'GET', '/api/tasks/%d/routines' % ids['ui'])[1]['counts'] == routine_counts
             # ^ The page stages tasks in `plans` with the fixture's own wsx (scripts/web-tasks-check.mjs "Progress").
             (work / 'wsx-cli.json').write_text(json.dumps({'wsx': str(wsx), 'env': env, 'cwd': str(plans)}))
             result = check(work, [node, str(ROOT / 'scripts/web-tasks-check.mjs'), owner.origin + '/', browser_code,
