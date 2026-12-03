@@ -2303,6 +2303,10 @@ for (const scheme of ["dark", "light"]) {
   // ^ The latest-rows window above dropped the older "Talked to" row: load it again.
   await evaluate("document.querySelector('.log [data-talk]').scrollIntoView({ block: 'center' })");
   await shot(`speakers-${scheme}`);
+  // ^ The same card open, to compare with the closed one: its writers read as its head does.
+  await click(".log [data-talk] .fold-toggle");
+  await shot(`speakers-open-${scheme}`);
+  await click(".log [data-talk] .fold-toggle");
   await resize([1280, 800, 1]);
   await evaluate("document.querySelector('.log [data-talk]').scrollIntoView({ block: 'center' })");
   await shot(`speakers-1280-${scheme}`);
@@ -3338,7 +3342,7 @@ for (const wide of [false, true]) {
   // ^ The speakers: the main chat's message is under its chat name, the chat's reply under the chat's own. Its message is
   // a Talked to row, closed: open it to read who wrote.
   await evaluate("(async () => { for (const toggle of document.querySelectorAll('.log [data-talk] .fold-toggle')) if (toggle.getAttribute('aria-expanded') === 'false') toggle.click(); await new Promise((done) => setTimeout(done, 100)); })()");
-  const speakers = await evaluate(`[...document.querySelectorAll('.log .bubble, .log [data-talk] .reply-text')].map((node) => node.querySelector('.bubble-author')?.textContent ?? '').filter(Boolean)`);
+  const speakers = await evaluate(`[...document.querySelectorAll('.log .bubble, .log [data-talk] .reply-text')].map((node) => node.querySelector('.bubble-author, .talk-name')?.textContent ?? '').filter(Boolean)`);
   if (!speakers.includes(await homeOf(project)) || !speakers.includes("billing") || speakers.includes(shownName)) await fail(`the chat's speakers are ${speakers}`);
   if (!wide) {
     const answered = await count(".log .bubble[data-side=in]");
@@ -4005,7 +4009,7 @@ phase("A task mention of another project (docs/web-client-tasks.md ");
   // ^ The billing chat's bare #1 is ui's #1, and its name over the message is plain text, no link.
   const ours = await chipsIn(fromBilling);
   const billingName = await evaluate(`(() => { const bubble = ${findSaid(fromBilling)};
-    return bubble && { link: !!bubble.querySelector('a.bubble-author'), name: bubble.querySelector('.bubble-author')?.textContent.trim() ?? null }; })()`);
+    return bubble && { link: !!bubble.querySelector('a.bubble-author, a.talk-name'), name: bubble.querySelector('.bubble-author, .talk-name')?.textContent.trim() ?? null }; })()`);
   if (ours.chips.length !== 1 || ours.chips[0].href !== `${chat}/task/1` || ours.chips[0].text !== "#1" || billingName?.link !== false) {
     await fail(`the billing chat's message reads ${JSON.stringify({ ours, billingName })}`);
   }
@@ -4015,14 +4019,14 @@ phase("A task mention of another project (docs/web-client-tasks.md ");
   // ^ plans' name over its message is a link to plans' manager chat (docs/web-client-tasks.md "Project screen"): a named
   // link, and a tap lands on plans' chat (its title and route); Back returns to ui's chat.
   const nameOf = `(() => { const bubble = ${findSaid(peerWords)};
-    const name = bubble?.querySelector('.bubble-author'); return name && { tag: name.tagName, href: name.getAttribute('href'), label: name.getAttribute('aria-label'), text: name.textContent.trim() }; })()`;
+    const name = bubble?.querySelector('.bubble-author, .talk-name'); return name && { tag: name.tagName, href: name.getAttribute('href'), label: name.getAttribute('aria-label'), text: name.textContent.trim() }; })()`;
   const nameLink = await evaluate(nameOf);
   if (nameLink?.tag !== "A" || nameLink.href !== plansChat || nameLink.label !== "Open chat plans" || nameLink.text !== "plans") {
     await fail(`plans' name over its message reads ${JSON.stringify(nameLink)}`);
   }
   await evaluate(`${findSaid(peerWords)}.scrollIntoView({ block: 'center' })`);
   await capture(`${size[0]}x${size[1]}-peer-name`);
-  await evaluate(`${findSaid(peerWords)}.querySelector('a.bubble-author').click()`);
+  await evaluate(`${findSaid(peerWords)}.querySelector('a.bubble-author, a.talk-name').click()`);
   await until(`location.hash === '${plansChat}' && document.querySelector('.bar-label')?.textContent === 'plans'`, "plans' name did not open plans' manager chat", 60);
   await evaluate("history.back()");
   await until(`location.hash === '${chat}' && [...document.querySelectorAll('.log .bubble')].some((node) => node.textContent.includes(${JSON.stringify(plansMark)}))`, "Back did not return to ui's chat from plans'", 100);
@@ -4042,7 +4046,7 @@ phase("A task mention of another project (docs/web-client-tasks.md ");
   await evaluate(`(async () => { const { state, update } = await ${pageModule("store.js")}; globalThis.mentionKept = state.projects;
     update({ projects: state.projects.filter((other) => other.name !== 'plans') }); })()`);
   await until(`(() => { const bubble = ${findSaid(peerWords)};
-    return bubble && !bubble.querySelector('a.task-chip, a.bubble-author') && bubble.textContent.includes('#1 waits for you'); })()`, async () => `an ungranted sender's bare #1 or name is not plain text: ${await evaluate(`JSON.stringify({ hash: location.hash, bubbles: document.querySelectorAll('.log .bubble').length, said: !!${findSaid(peerWords)}, links: !!${findSaid(peerWords)}?.querySelector('a.task-chip, a.bubble-author'), page: document.querySelector('.page')?.className, dialogs: document.querySelectorAll('dialog[open]').length })`)}`, 60);
+    return bubble && !bubble.querySelector('a.task-chip, a.bubble-author, a.talk-name') && bubble.textContent.includes('#1 waits for you'); })()`, async () => `an ungranted sender's bare #1 or name is not plain text: ${await evaluate(`JSON.stringify({ hash: location.hash, bubbles: document.querySelectorAll('.log .bubble').length, said: !!${findSaid(peerWords)}, links: !!${findSaid(peerWords)}?.querySelector('a.task-chip, a.bubble-author, a.talk-name'), page: document.querySelector('.page')?.className, dialogs: document.querySelectorAll('dialog[open]').length })`)}`, 60);
   await evaluate(`(async () => { const { update } = await ${pageModule("store.js")}; update({ projects: globalThis.mentionKept }); })()`);
 }
 

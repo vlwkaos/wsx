@@ -287,6 +287,11 @@ export function QuietReply({ project, row, words, fresh, plain, lead }) {
     </article>`;
 }
 
+// The other chat's name, on the card's head and over its open messages: a link to `chat`, plain without one.
+const TalkName = ({ name, chat }) => chat
+  ? html`<a class="talk-name" href=${`#/c/${encodeURIComponent(chat)}`} aria-label=${`Open chat ${chat}`}>${name}</a>`
+  : html`<span class="talk-name">${name}</span>`;
+
 // What the lead and another chat said to each other: a rounded card under the bubbles and over the
 // muted lines, "Talked to <chat>" with the chat's name in its color, the time and a chevron, then the
 // newest message's first line; a tap on the name opens that chat, a tap anywhere else on the card
@@ -299,10 +304,7 @@ export function TalkLine({ project, row, words: home, all = false }) {
   const peer = row.author?.startsWith("peer:") ? row.author.slice(5) : null;
   const chat = peerChat(peer);
   const cut = row.name ? row.tag.lastIndexOf(row.name) : -1;
-  const name = chat
-    ? html`<a class="talk-name" href=${`#/c/${encodeURIComponent(chat)}`} aria-label=${`Open chat ${row.name}`}>${row.name}</a>`
-    : html`<span class="talk-name">${row.name}</span>`;
-  const tag = cut < 0 ? row.tag : html`${row.tag.slice(0, cut)}${name}${row.tag.slice(cut + row.name.length)}`;
+  const tag = cut < 0 ? row.tag : html`${row.tag.slice(0, cut)}<${TalkName} name=${row.name} chat=${chat} />${row.tag.slice(cut + row.name.length)}`;
   return html`
     <div class="fold talk" data-talk data-peer=${peer ? peerColor(peer) : null} data-key=${row.key} data-at=${row.at}>
       <div class="talk-bar">
@@ -315,7 +317,7 @@ export function TalkLine({ project, row, words: home, all = false }) {
       ${open && row.said.map((said, index) => {
         const { words, target } = speakerWords(project, said.peer, home);
         return html`<div class="reply-text reply-open" key=${index}>
-          ${target ? html`<a class="bubble-author" href=${`#/c/${encodeURIComponent(target)}`} aria-label=${`Open chat ${target}`}>${said.name}</a>` : html`<p class="bubble-author">${said.name}</p>`}
+          ${said.peer ? html`<${TalkName} name=${said.name} chat=${target} />` : html`<p class="bubble-author">${said.name}</p>`}
           <${Markdown} text=${said.text} words=${words} relative=${relativeOf(project)} prose />
         </div>`;
       })}

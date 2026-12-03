@@ -949,14 +949,14 @@ a.bubble-author { align-self: flex-start; display: flex; align-items: center; mi
    Its head in the muted line's words, only the other chat's name in its color (`data-peer`, as its bubbles); the newest
    message's first line under it, and a chevron at the right that turns down while it is open (TalkLine in bubbles.js). */
 .fold.talk {
-  align-self: stretch; gap: 0; max-width: calc(100% - var(--space-4)); box-sizing: border-box;
+  isolation: isolate; align-self: stretch; gap: 0; max-width: calc(100% - var(--space-4)); box-sizing: border-box;
   border-radius: var(--radius-control); background: var(--color-raised);
 }
 /* ^ The toggle holds the preview, and its area covers the head too: a tap anywhere on the card opens it, but
-   on the chat's name, a link above that area. The bar is its own stacking context, so the name lies over
-   that area only, and under Jump to latest. */
+   on the chat's name, a link above that area. The card is its own stacking context, so a name lies over
+   the card only, and under Jump to latest. */
 .talk-bar {
-  position: relative; isolation: isolate; display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 0 var(--space-3);
+  position: relative; display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 0 var(--space-3);
   min-height: var(--size-control); padding: var(--space-2) var(--space-3); box-sizing: border-box;
   border-radius: var(--radius-control); color: var(--color-muted); font-size: var(--font-size-sm);
 }
@@ -981,6 +981,10 @@ a.bubble-author { align-self: flex-start; display: flex; align-items: center; mi
 a.talk-name::after { content: ""; position: absolute; bottom: 0; left: 50%; translate: -50% 0; width: max(100%, var(--size-control)); height: var(--size-control); }
 .talk-writer { font-weight: var(--font-weight-medium); }
 .fold.talk > .reply-open { padding: 0 var(--space-3) var(--space-2); color: var(--color-text); }
+/* ^ Open, the writers' names sit on the card's inset as the head does, the first one right under it: its message
+   moves up into the bar's spare height, which stays the toggle's. */
+.fold.talk > .reply-open > .bubble-author { padding-inline: 0; }
+.fold.talk > .talk-bar + .reply-open { margin-top: calc(-1 * var(--space-3)); }
 .page-link { color: var(--color-accent); }
 /* The open list: Tasks, For you or Routines, one at a time, opened by the pills in the composer row. It is the top of
    the composer's card, a hairline under it (docs/design/web-polish.md "Box in a box"); a device that cannot act shows it
