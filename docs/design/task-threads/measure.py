@@ -202,38 +202,32 @@ class State:
                 if (record.get("moved_to") or str(record.get("created_by", "")).removeprefix("chat:")) == self.chat]
 
 
-# --- (a) the last days of the chat in both forms ---
+# --- (a) the last days of the chat, replayed under each rule of what opens a thread ---
+# ^ A thread is a view: each rule places a row by links the log already stores (`quote`, a
+# reply's `to`, `check`, an event's task), never by a stored thread id.
 
-def turn_commands(state):
-    """reply id -> (the tasks its turn acted on, whether it opened a task)."""
-    out, agent = {}, []
-    for entry in state.log:
-        if entry["kind"] == "agent":
-            agent.append(entry.get("text", ""))
-        elif entry["kind"] == "reply" and not entry.get("post"):
-            text = "\n".join(agent)
-            acted = {int(n) for n in re.findall(r"wsx task (?:add|land|hold|stop) (\d+)", text)}
-            out[entry["id"]] = (acted, bool(re.search(r"wsx task new\b", text)))
-            agent = []
-    return out
+MAIN = "main"
+RULES = {
+    "flat": "today, one stream",
+    "a": "a reply (quote) opens a thread on the quoted row",
+    "b": "a task is a thread (#580)",
+    "c": "an item that asks the owner is a thread",
+    "a+b": "both",
+    "b+c": "both",
+    "a+c": "both",
+    "a+b+c": "all three",
+    "a+c+t": "a + c, and a task's event lines are one row (its talk stays where a or c puts it)",
+}
 
 
-def bind(state, loose):
-    """Owner message id -> the one task whose thread it would be written in, or none.
-    By record (strict): a reply to a To check item, a leading `#n`, a quote of such a message.
-    Loose: also a message whose turn only acted on one task (add, land, hold, stop)."""
+def bind(state):
+    """Owner message id -> the task whose thread it is written in (#580's strict reading):
+    a reply to a To check item, a leading `#n`, a quote of such a message."""
     bound = {}
-    commands = turn_commands(state)
-    answered = collections.defaultdict(list)
-    for entry in state.log:
-        if entry["kind"] == "reply":
-            for i in entry.get("to", []):
-                answered[i].append(entry["id"])
     for entry in state.log:
         if entry["kind"] != "message" or entry.get("from") != "owner":
             continue
-        text = entry.get("text", "")
-        body = "\n".join(t for t in text.splitlines() if not t.startswith(">")).strip()
+        body = "\n".join(t for t in entry.get("text", "").splitlines() if not t.startswith(">")).strip()
         item = entry.get("check") or next(iter(re.findall(r"^To check (c\d+) (?:replied|failed): ", body)), None)
         lead = re.match(r"#(\d+)\b", body)
         if item in state.items:
@@ -242,50 +236,171 @@ def bind(state, loose):
             bound[entry["id"]] = int(lead.group(1))
         elif entry.get("quote") in bound:
             bound[entry["id"]] = bound[entry["quote"]]
-        elif loose:
-            acted, opened = set(), False
-            for reply in answered[entry["id"]]:
-                tasks, new = commands.get(reply, (set(), False))
-                acted |= tasks
-                opened |= new
-            if len(acted) == 1 and not opened:
-                bound[entry["id"]] = acted.pop()
     return bound
 
 
-def task_event(message):
-    shorts = message.get("short") or []
-    return message.get("from") == "events" and bool(shorts) and all(s.get("task") for s in shorts)
+def units(state, items):
+    """The window as rows in time order: owner, lead, event (one per task line), talk, item."""
+    posted = {i for e in state.window if e["kind"] == "reply" and e.get("post") for i in e.get("to", [])}
+    out = []
+    for e in state.window:
+        if e["kind"] == "message":
+            sender = e.get("from", "")
+            if sender == "owner":
+                out.append({"kind": "owner", "id": e["id"], "at": e["unix_ms"], "quote": e.get("quote"),
+                            "check": e.get("check"), "entry": e})
+            elif sender == "events":
+                if e["id"] in posted:
+                    continue
+                for short in e.get("short") or [{"text": t} for t in e.get("text", "").splitlines() if t.strip()]:
+                    out.append({"kind": "event", "id": e["id"], "at": e["unix_ms"], "task": short.get("task"), "short": short})
+            elif sender != "recap" and not says_nothing(e.get("text", "")):
+                out.append({"kind": "talk", "id": e["id"], "at": e["unix_ms"], "entry": e})
+        elif e["kind"] == "reply":
+            keeps = not e.get("quiet") and bool(e.get("post") or e.get("level"))
+            if says_nothing(e.get("text", "")) and not keeps:
+                continue
+            lead = re.match(r"(?:wsx )?#(\d+)\b", e.get("text", "").strip())
+            out.append({"kind": "lead", "id": e["id"], "at": e["unix_ms"], "to": e.get("to", []), "quote": e.get("quote"),
+                        "asks": bool(e.get("asks") or e.get("post")), "task": int(lead.group(1)) if lead and e.get("post") else None,
+                        "entry": e})
+    out += [{"kind": "item", "id": i["id"], "at": i["added_unix_ms"], "task": i["task"]} for i in items]
+    return sorted(out, key=lambda u: u["at"])
 
 
-def forms(state, loose):
-    bound = bind(state, loose)
-
-    def moved(i):
-        return i in bound
-
-    def to_only_threads(entry, events_too):
-        to = [state.said.get(i) for i in entry.get("to", [])]
-        if not to or any(m is None or not (moved(m["id"]) or task_event(m)) for m in to):
-            return False
-        return events_too or any(moved(m["id"]) for m in to)
-
-    def moved_reply(entry):
-        # ^ A remark on task events moves with them; a report (a bubble) only in the loose form.
-        if to_only_threads(entry, False):
-            return True
-        return to_only_threads(entry, True) and (bool(entry.get("quiet")) or loose)
-
-    return bound, moved, moved_reply, to_only_threads
-
-
-def tokens(entry):
-    usage = entry.get("usage") or {}
-    return sum(usage.get(k, 0) for k in ("input_tokens", "output_tokens", "cache_read_tokens", "cache_creation_tokens"))
+def pairs(rows):
+    """(question, answer) row indexes, linked by record or, for an ask, by order:
+    an owner message and the first lead reply to it; an ask (a lead reply that asks or is pushed)
+    and the next owner message, unless that one quotes another row; a To check item and its reply;
+    a quoted row and the owner message that quotes it."""
+    at = {(u["kind"] != "event", u["id"]): n for n, u in enumerate(rows)}
+    found, ask = {}, None
+    for n, u in enumerate(rows):
+        if u["kind"] == "lead":
+            for i in u["to"]:
+                q = at.get((True, i))
+                if q is not None and rows[q]["kind"] == "owner":
+                    found.setdefault((q, n), "owner, then the lead's answer")
+            ask = n if u["asks"] else ask
+        elif u["kind"] == "owner":
+            target = at.get((True, u["check"])) if u["check"] else at.get((True, u["quote"]))
+            if target is not None:
+                found.setdefault((target, n), "To check item, then the reply" if u["check"] else "a quoted row, then the owner's reply")
+            elif ask is not None:
+                found.setdefault((ask, n), "the lead asks, then the owner's next message")
+            ask = None
+    return sorted(found.items())
 
 
-def cost(entry):
-    return (entry.get("usage") or {}).get("cost_micro_usd", 0) / 1e6
+def place(rule, rows, bound):
+    """Each row's place (MAIN or a thread key), the rows that root a thread while staying in MAIN,
+    and the lead replies whose answers span places (one of them is the wrong place)."""
+    places, roots, wrong = [MAIN] * len(rows), {}, 0
+    at = {(u["kind"] != "event", u["id"]): n for n, u in enumerate(rows)}
+    parts = rule.split("+")
+    tasks, replies, asks, lines = "b" in parts, "a" in parts, "c" in parts, "b" in parts or "t" in parts
+    ask = None
+
+    def thread_of(n):
+        return places[n] if places[n] != MAIN else roots.get(n)
+
+    for n, u in enumerate(rows):
+        kind, here = u["kind"], MAIN
+        if kind == "event" and lines and u["task"]:
+            here = ("task", u["task"])
+        elif kind == "item":
+            if tasks:
+                here = ("task", u["task"])
+            elif asks:
+                roots[n] = ("ask", u["id"])
+        elif kind == "owner":
+            target = at.get((True, u["check"])) if u["check"] else at.get((True, u["quote"]))
+            if tasks and u["id"] in bound:
+                here = ("task", bound[u["id"]])
+            if here == MAIN and target is not None and thread_of(target):
+                here = thread_of(target)
+            if here == MAIN and target is not None and replies:
+                here = roots[target] = ("reply", rows[target]["id"])
+            if here == MAIN and target is None and asks and ask is not None:
+                here = thread_of(ask)
+            ask = None
+        elif kind == "lead":
+            # ^ A reply sits with the owner messages it answers; with none, with the rows it remarks on.
+            answered = [at.get((True, i)) for i in u["to"]]
+            owners = {places[m] for m in answered if m is not None and rows[m]["kind"] == "owner"}
+            linked = owners or {places[m] for m in answered if m is not None}
+            linked = linked or {places[m] for m, r in enumerate(rows[:n]) if r["kind"] == "event" and r["id"] in u["to"]}
+            if tasks and u["task"]:
+                linked = {("task", u["task"])}
+            if len(linked) == 1:
+                here = next(iter(linked))
+            wrong += len(owners) > 1
+            if u["asks"]:
+                ask = n
+                if here == MAIN and asks:
+                    roots[n] = ("ask", u["id"])
+        places[n] = here
+    return places, roots, wrong
+
+
+def replay(state, rule, rows, bound, links):
+    places, roots, wrong = place(rule, rows, bound)
+
+    def where(n):
+        return {places[n]} | ({roots[n]} if n in roots else set())
+
+    jumbled = collections.Counter()
+    for (q, a), kind in links:
+        side = "lead" if rows[a]["kind"] == "lead" else "owner"
+        shared = where(q) & where(a)
+        if not shared:
+            jumbled[side, "split"] += 1
+            continue
+        jumbled[side, "between"] += min(sum(1 for m in range(q + 1, a) if places[m] == p or roots.get(m) == p) for p in shared) > 0
+    owner = [places[n] for n, u in enumerate(rows) if u["kind"] == "owner"]
+    switches = sum(1 for x, y in zip(owner, owner[1:]) if x != y)
+    threads = {p for p in places if p != MAIN} | set(roots.values())
+    # ^ Main draws each task thread as one row, and each thread with rows after its start as one
+    # line at its newest owner-facing row; a rooted thread's root stays where it was.
+    heads = []
+    for key in threads:
+        inside = [n for n in range(len(rows)) if places[n] == key]
+        facing = [n for n in inside if rows[n]["kind"] in ("lead", "item")] or inside
+        if key[0] == "task" or inside:
+            heads.append(rows[max(facing)]["at"] if facing else rows[min(inside)]["at"])
+    off = {n for n in range(len(rows)) if places[n] != MAIN}
+    moved_ids = {(rows[n]["kind"], rows[n]["id"]) for n in off if rows[n]["kind"] != "event"}
+    moved_shorts = {id(rows[n]["short"]) for n in off if rows[n]["kind"] == "event"}
+    main = chat_rows(state.window, state.said,
+                     moved_message=lambda e: ("owner", e["id"]) in moved_ids or ("talk", e["id"]) in moved_ids,
+                     moved_line=lambda s: id(s) in moved_shorts,
+                     moved_reply=lambda e: ("lead", e["id"]) in moved_ids)
+    extra = [u["at"] for n, u in enumerate(rows) if u["kind"] == "item" and places[n] == MAIN] + heads
+    return {
+        "Rows drawn in the main chat": drawn(with_extra(main, extra)),
+        "Threads and task rows": len(threads),
+        "Threads with a row after their start": sum(1 for key in threads if key[0] != "task" and key in places),
+        "**The owner answers: question and answer in two views**": jumbled["owner", "split"],
+        "**The owner answers: other rows between them**": jumbled["owner", "between"],
+        "**The owner answers: jumbled**": jumbled["owner", "split"] + jumbled["owner", "between"],
+        "The lead answers: in two views": jumbled["lead", "split"],
+        "The lead answers: other rows between": jumbled["lead", "between"],
+        "Owner moves to another view between two messages": switches,
+        "Lead replies answering owner messages in two places (wrong place)": wrong,
+        "Owner messages written in the main chat": owner.count(MAIN),
+    }
+
+
+def with_extra(rows, extra):
+    """`rows` with one more row at each time in `extra` (a To check bubble, a thread's row):
+    a row of its own ends a fold."""
+    at, merged = 0, []
+    for row in rows:
+        row.setdefault("at", at)
+        at = row["at"]
+        merged.append(row)
+    merged += [{"kind": "message", "at": t} for t in extra]
+    return sorted(merged, key=lambda r: r["at"])
 
 
 def day(ms):
@@ -293,97 +408,45 @@ def day(ms):
 
 
 def chat_measure(state, only_rows):
-    checks = [i for i in state.items.values() if i["state"] != "withdrawn"
-              and state.since < i.get("added_unix_ms", 0) <= state.until
-              and (state.project, i["task"]) in state.records
-              and state.records[(state.project, i["task"])] in state.owned()]
-    opened = [r for _, r in state.owned() if state.since < r.get("created_unix_ms", 0) <= state.until]
-    today = chat_rows(state.window, state.said)
+    items = [i for i in state.items.values() if i["state"] != "withdrawn"
+             and state.since < i.get("added_unix_ms", 0) <= state.until
+             and state.records.get((state.project, i["task"])) in state.owned()]
     if only_rows:
-        print(json.dumps(dict(sorted(collections.Counter(r["kind"] for r in today).items()))))
+        print(json.dumps(dict(sorted(collections.Counter(r["kind"] for r in chat_rows(state.window, state.said)).items()))))
         return
-
-    def with_extra(rows, extra):
-        # ^ To check bubbles and task rows are rows of their own, placed by time: they end folds.
-        at = 0
-        merged = []
-        for row in rows:
-            row.setdefault("at", at)
-            at = row["at"]
-            merged.append(row)
-        merged += [{"kind": "message", "at": t} for t in extra]
-        return sorted(merged, key=lambda r: r["at"])
-
-    results = {"today": with_extra(today, [i["added_unix_ms"] for i in checks])}
-    detail = {}
-    for name, loose in (("strict", False), ("loose", True)):
-        bound, moved, moved_reply, only_threads = forms(state, loose)
-        rows = chat_rows(state.window, state.said,
-                         moved_message=lambda e: moved(e["id"]),
-                         moved_line=lambda s: bool(s.get("task")),
-                         moved_reply=moved_reply)
-        results[name] = with_extra(rows, [r["created_unix_ms"] for r in opened])
-        detail[name] = (bound, moved, only_threads)
-
-    owner = [e for e in state.window if e["kind"] == "message" and e.get("from") == "owner"]
+    rows = units(state, items)
+    links = pairs(rows)
+    bound = bind(state)
+    owner = sum(u["kind"] == "owner" for u in rows)
     print(f"Window: {day(state.since)} to {day(state.until)} ({(state.until - state.since) // DAY} days), "
           f"chat `{state.chat}`, until={state.until}")
-    print(f"Tasks opened: {len(opened)}. To check bubbles today: {len(checks)}. Owner messages: {len(owner)}, "
-          f"moved to a thread: {sum(detail['strict'][1](e['id']) for e in owner)} strict, "
-          f"{sum(detail['loose'][1](e['id']) for e in owner)} loose.\n")
+    print(f"Owner messages {owner}, lead replies {sum(u['kind'] == 'lead' for u in rows)}, "
+          f"task event lines {sum(u['kind'] == 'event' and bool(u['task']) for u in rows)}, To check items {len(items)}.\n")
 
-    print("| Lines in the lead chat | Today | Threads, strict | Threads, loose |")
-    print("|---|---|---|---|")
-    for label, kinds in (("Bubbles", ("message",)), ("Muted lines and replies", ("line", "quiet")),
-                         ("Talk and notes", ("talk", "note"))):
-        cells = [sum(r["kind"] in kinds for r in results[n]) for n in ("today", "strict", "loose")]
-        if label == "Bubbles":
-            cells = [cells[0] - len(checks), cells[1] - len(opened), cells[2] - len(opened)]
-        print(f"| {label} | {' | '.join(map(str, cells))} |")
-    print(f"| To check bubbles | {len(checks)} | 0 | 0 |")
-    print(f"| Task rows | 0 | {len(opened)} | {len(opened)} |")
-    print("| **All rows** | " + " | ".join(str(len(results[n])) for n in ("today", "strict", "loose")) + " |")
-    print("| **Drawn (web folds applied)** | " + " | ".join(str(drawn(results[n])) for n in ("today", "strict", "loose")) + " |")
-
-    turns = [e for e in state.window if e["kind"] in ("reply", "ping") and e.get("usage")]
-    strict_only = detail["strict"][2]
-    loose_only = detail["loose"][2]
-    cases = {
-        "Today": lambda e: False,
-        "Threads, strict": lambda e: e["kind"] == "reply" and strict_only(e, False),
-        "Threads, loose": lambda e: e["kind"] == "reply" and loose_only(e, False),
-        "Loose, and the lead takes no turn on a task event": lambda e: e["kind"] == "reply" and loose_only(e, True),
-    }
-    days = (state.until - state.since) / DAY
-    print("\n| Lead usage | Turns | Tokens, M/day | Cost, $/day | Tokens vs today |")
+    print("| Question, then answer (flat log) | Pairs | With other rows between | Median rows between | Task event lines between, all |")
     print("|---|---|---|---|---|")
-    base = sum(map(tokens, turns))
-    for name, gone in cases.items():
-        kept = [e for e in turns if not gone(e)]
-        total = sum(map(tokens, kept))
-        print(f"| {name} | {len(kept)} | {total / 1e6 / days:.1f} | {sum(map(cost, kept)) / days:.2f} "
-              f"| {100 * (total - base) / base:+.1f}% |")
+    by = collections.defaultdict(list)
+    for (q, a), kind in links:
+        between = rows[q + 1:a]
+        by[kind].append((len(between), sum(u["kind"] == "event" and bool(u["task"]) for u in between)))
+    for kind, got in sorted(by.items(), key=lambda kv: -len(kv[1])):
+        print(f"| {kind} | {len(got)} | {sum(g > 0 for g, _ in got)} | {statistics.median(g for g, _ in got):.0f} | {sum(t for _, t in got)} |")
+    quoted = sum(1 for u in rows if u["kind"] == "owner" and u["quote"])
+    print(f"\nOwner messages that quote a row: {quoted}; that answer a To check item: "
+          f"{sum(1 for u in rows if u['kind'] == 'owner' and u['check'])}; lead replies that ask: "
+          f"{sum(1 for u in rows if u['kind'] == 'lead' and u['entry'].get('asks'))}, pushed: "
+          f"{sum(1 for u in rows if u['kind'] == 'lead' and u['entry'].get('post'))}.\n")
 
-    print("\n| Day | Lines today | Lines strict | Lines loose | Lead M tokens today | strict | loose |")
-    print("|---|---|---|---|---|---|---|")
-    for d in sorted({day(e["unix_ms"]) for e in state.window}):
-        count = [drawn([r for r in results[n] if day(r["at"]) == d]) for n in ("today", "strict", "loose")]
-        spent = [sum(tokens(e) for e in turns if day(e["unix_ms"]) == d and not cases[n](e)) / 1e6
-                 for n in ("Today", "Threads, strict", "Threads, loose")]
-        print(f"| {d} | {count[0]} | {count[1]} | {count[2]} | " + " | ".join(f"{s:.1f}" for s in spent) + " |")
-
-    worker = []
-    for folder, _ in state.owned():
-        worker += [e for e in rolled(folder, "log") if e.get("usage") and state.since < e["unix_ms"] <= state.until]
-    acted = turn_commands(state)
-    bound, moved, _ = detail["strict"]
-    unrelayed = [e for e in owner if moved(e["id"]) and not any(
-        bound[e["id"]] in acted.get(r["id"], (set(), False))[0]
-        for r in state.window if r["kind"] == "reply" and e["id"] in r.get("to", []))]
-    median = statistics.median([cost(e) for e in worker if e["kind"] == "result"])
-    print(f"\nWorkers of this chat's tasks: {sum(map(tokens, worker)) / 1e6 / days:.1f} M tokens/day, "
-          f"${sum(map(cost, worker)) / days:.2f}/day. Strict-bound messages the lead did not pass to the task "
-          f"(a thread adds a worker turn for each): {len(unrelayed)}, at a median ${median:.2f} a turn.")
+    results = {rule: replay(state, rule, rows, bound, links) for rule in RULES}
+    print("| " + " | ".join(["Rule"] + list(RULES)) + " |")
+    print("|---" * (len(RULES) + 1) + "|")
+    for label in results["flat"]:
+        print(f"| {label} | " + " | ".join(str(results[r][label]) for r in RULES) + " |")
+    print(f"\n(today's `chat_rows` drawn: {drawn(with_extra(chat_rows(state.window, state.said), [i['added_unix_ms'] for i in items]))})")
+    key = "**The owner answers: jumbled**"
+    best = min((r for r in RULES if r != "flat"), key=lambda r: (results[r][key], results[r]["Rows drawn in the main chat"]))
+    print(f"Decides: fewest jumbled pairs where the owner answers (owner 6419: \"ping pong ... to answer\"); "
+          f"ties by fewer main rows. Chosen: {best} ({RULES[best]}).")
 
 
 # --- (b) when the To check items of the last landed tasks were answered ---

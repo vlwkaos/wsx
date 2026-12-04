@@ -1,11 +1,87 @@
-# A task is a thread; To check is asked after live
+# Threads: a reply or an ask opens one; To check is asked after live
 
-Design only (task 580, owner wsx 6325 and 6345). Nothing is built.
+Design only (task 589, owner wsx 6419 and 6325; replaces the task thread of task 580). Nothing is built.
 
 | Part | Measured before any build | Result |
 |---|---|---|
-| To check after live | 24 items of the last 30 landed tasks: 0 answered before their land, 8 between land and live, 16 after | 8 answers would have waited for the deploy; none of the 24 was asked early enough to be answered before its land |
-| Task thread | 7 days of the `wsx` chat: rows drawn 216 → 182–189; lead tokens 6.2 → 5.7–6.2 M a day | rows drop; tokens are not proven to drop |
+| What opens a thread | 14 days of the `wsx` chat replayed under 8 rules | **a + c + t**: owner answers with the question out of reach 22 → 1; rows drawn 516 → 428 |
+| To check after live | 24 items of the last 30 landed tasks (task 580) | none was asked early enough to be answered before its land |
+
+## Threads
+
+**Rule.** A row opens a thread in two ways:
+- **a**: the owner replies to it (a quote, or Reply on a To check item);
+- **c**: it asks the owner (a lead reply with `asks`, a pushed need `post`, a To check item that is asked).
+
+A task's event lines fold into one row, the task row (**t**), and that row opens the task's sheet. A task's talk does not move into a thread.
+
+**A thread is a view.** Its id is its root row's id. A row belongs to a thread through a link the log already stores: `quote`, `check`, or a reply's `to`. No command opens, names, moves, merges or closes a thread, and no record stores one.
+
+| | Topic threads (#507, deleted in #550) | Task threads (#580, not built) | These threads |
+|---|---|---|---|
+| Made by | `task thread`, `--thread`, a placing turn | `wsx task new` | the owner's reply, or a row that asks |
+| Stored | `thread` on rows, tasks and memory records; thread events | nothing new | nothing new |
+| Placed by | a model turn | the task id | `quote`, `check`, `to` |
+| Ends | closed or merged by hand | its task is done | its ask is answered |
+| Replay (14 days): owner answers with the question out of reach | | 21 of 22 | 1 of 22 |
+
+#507 was deleted for what it stored and for the placing turn (`git show 8c7bb357:docs/design/flat-chats.md`: about 3,000 lines). This design has neither, so deleting it deletes only the view. #580's task thread is dropped for its number: the owner answered a task's question in the lead chat 7 times, and 14 more answers had other rows between them and their question.
+
+```mermaid
+stateDiagram-v2
+  state "asks you (row at the chat's end, in For you)" as Asks
+  state "with the lead" as Lead
+  state "closed (the bar under its root)" as Closed
+  [*] --> Asks: a row asks the owner
+  [*] --> Lead: the owner replies to a row
+  Asks --> Lead: the owner answers in it
+  Lead --> Asks: the lead's reply in it asks
+  Lead --> Closed: the lead's reply in it asks nothing
+  Asks --> Closed: item decided or withdrawn
+  Closed --> Lead: the owner replies in it again
+  Closed --> Asks: the lead asks in it again
+```
+
+| Row | Its place |
+|---|---|
+| The owner's message | the thread of the row it quotes or answers (`quote`, `check`); written in a thread, it is a quote of the root; otherwise the chat |
+| The lead's reply | the thread of the owner messages in its `to`; with owner messages in two places (7 of 181 in 14 days) it stays in the chat, with a thread chip for each |
+| An event line of a task | the task row |
+| Talk with other chats, notes | the chat, as today |
+
+**The lead's context.** The lead keeps one session, as today. A message written in a thread reaches it with the root's words quoted, as a quote does now (`inline_quotes`). Its reply goes back to the thread through `to`. The lead reads older rows of a long thread from the log, which keeps every row in time order. A task keeps its worker session, and the lead reads it with `wsx task why` or `task show`.
+
+### Mentions and the main chat
+
+| In the main chat | Shows | Opens |
+|---|---|---|
+| A thread's root | its bar: reply count, newest words, age | the thread |
+| A thread that asks you | one row at the chat's end: the root's first words and the ask. It moves to the end when the thread asks again and goes when answered | the thread at the ask |
+| `#n` in words | the task chip (`withChips`, as today) | the task's sheet |
+| `message <id>` in words | a thread chip with the root's first words | the thread, or the row when it has none |
+| A task | the task row: state, newest words, age | the task's sheet |
+
+A lead reply in a thread that asks nothing only raises the bar's count. Slack's lesson ([research](chat-threads-research.md)) is that hidden replies get lost, so only an ask leaves the thread.
+
+**For you** opens a thread at the asking row (`#/c/<chat>/thread/<root id>`, the row marked as found). A task that waits opens its sheet, as today.
+
+### Records
+
+| Owner | Change |
+|---|---|
+| chat `log.jsonl` | none: `quote`, `to`, `asks`, `post` and `check` are already written |
+| `chat_rows` | a row gets its thread root, derived; a task's event lines become its task row |
+| Web | thread bar, thread sheet, thread chip, the asking row; route `#/c/<chat>/thread/<id>` |
+| TUI | `Enter` on a row with a bar opens the thread; the task row opens the task |
+| #580's plan | dropped: the task sheet as a thread, its composer, and `message.by` in task logs |
+
+### Task 580's open questions, answered
+
+| | Question | Answer |
+|---|---|---|
+| 1 | Build the task thread although it saves no tokens? | No. A task thread leaves 21 of 22 owner answers out of reach. The task row (**t**) keeps most of its row cut: 428 rows against 384. |
+| 2 | A worker stops on a question: does the lead still try to answer first? | Yes, as today. When the lead pushes the question to you (`post`), that row asks, so it opens a thread. Your answer there reaches the lead, which adds it to the task. |
+| 3 | `tasks.deploy.public: true`: what does the deploy wait for? | Only items already live and unanswered. A change that must be checked first is held and tried in its preview. |
 
 ## To check
 
@@ -53,105 +129,46 @@ stateDiagram-v2
 - It starts on a tap, not at `ready`: each one is a build and two processes.
 - A project with no `tasks.preview`: a held task's items are asked after live, like any other.
 
-## Task thread
-
-**The one rule that keeps this from becoming #507: a thread is one task seen as a conversation. No command opens, names, tags, moves, merges or closes a thread, and no record stores a thread id.** Whoever needs one of those needs a task or a chat.
-
-| | Topic threads (#507, deleted in #550) | Task threads |
-|---|---|---|
-| Made by | the owner or lead: `task thread`, `--thread`, a placing turn | `wsx task new` |
-| Holds | any chat rows tagged into it | one task's log and To check items |
-| Answered by | the lead | the task's worker |
-| Stored | a `thread` field on rows, tasks and memory records; thread events | nothing new |
-| Ends | closed or merged by hand | when its task is done |
-
-```mermaid
-stateDiagram-v2
-  state "moving (row says what the worker does)" as Moving
-  state "asks you (For you opens it here)" as Asks
-  state "landed, items open" as Check
-  state "closed (one muted row)" as Done
-  [*] --> Moving: wsx task new
-  Moving --> Asks: waits on owner, held or asking ready, failed
-  Asks --> Moving: task add, from the thread or the lead
-  Moving --> Check: lands with open items
-  Moving --> Done: lands with none, or closes
-  Asks --> Check: lands with open items
-  Asks --> Done: lands with none, or closes
-  Check --> Done: last item answered
-```
-
-| | In the lead chat | In the thread |
-|---|---|---|
-| `task new` | one row at that time: title, `#n`, state, newest words, age | the prompt |
-| The worker's words, results, checks, revisions, land | the row changes | messages and muted lines |
-| A question or blocked stop | the row asks | the question |
-| The owner's and the lead's adds | nothing | messages |
-| Deploy | its one line, as today | `#n live`, then its items |
-| To check items | a count on the row | the items |
-| Replies to the owner, chat questions, talk with other chats | unchanged | nothing |
-
-**Writing in a thread** goes to the task, and the worker's result is the answer. A worker already moves to a fresh session when its context fills (`tasks.agent.rotateTokens`).
-
-| Task | The words become |
-|---|---|
-| A turn runs | `task add --now` |
-| Waits, ready, failed | `task add` |
-| Worked by hand | refused, as today |
-| Landed or closed (`add` refuses) | no composer; an item's Reply goes to the lead, as today |
-
-**For you** opens the thread (`#/c/<chat>/task/<n>`) at the question, approval or item. A chat's own question still opens the chat.
-
-**Closing** is derived: landed or closed with no open item. The row turns muted. A fix task is its own task, so its own row.
-
-**The lead's context** gets what it gets today as events (ready, failed, blocked, one result line at the land) and a turn when a worker stops on a need, at most `CHAT_ANSWERS` (2) times; its answer is an add, shown in the thread. It never gets the thread's messages; it pulls them with `wsx task why`, `task show` or `chat search --task`. So a rule the owner states only in a thread is not in the lead's log: `--owner-said` cannot name it, and only the task's memo and memory keep it.
-
-### Records
-
-| Owner | Change | Deleted |
-|---|---|---|
-| `task.json` | none; the row and the thread read it | |
-| task `log.jsonl` | `message` gains `by` (`owner` or `chat:<name>`) | |
-| chat `log.jsonl` | none; task events are still logged for the lead's turns | |
-| `checks.jsonl` | none | asking at `ready` |
-| `chat_rows` | a task row, made from the owned tasks | one line per task event, marks on quiet replies, To check bubbles and their resolution lines |
-| Web task sheet | becomes the thread: state line and actions stay on top, the log reads as messages, a composer sits below | the Messages and History folds, Answer's `#n` mention in the lead's composer |
-| TUI | same rows from `chat_rows`; `Enter` on a row or a For you item opens the task as its thread with the message line; Pass, Fail, Reply on asked items; Try on a held task | |
-
 ## Verification
 
 ```sh
-python3 -I docs/design/task-threads/measure.py --until 1796202156253
+python3 -I docs/design/task-threads/measure.py --days 14 --until 1796353047788   # threads
+python3 -I docs/design/task-threads/measure.py --until 1796202156253             # To check (task 580)
 ```
 
-It reads the chat log, task logs, `checks.jsonl` and `deploys.jsonl`, writes nothing and prints counts. Tokens are input, output and cache tokens together. `--days`, `--tasks`, `--rows` and `--items` vary it.
+It reads the chat log, task logs, `checks.jsonl` and `deploys.jsonl`, writes nothing and prints counts. `--days`, `--tasks`, `--rows` and `--items` vary it.
 
-### Thread: the last 7 days of the `wsx` chat, replayed
+### Threads: the last 14 days of the `wsx` chat, replayed
 
-Rule set before measuring: the thread form wins only if the lead chat's rows and the lead's tokens a day both drop. 7 tasks were opened and the owner sent 25 messages. Two readings of which messages move into a thread:
+81 owner messages, 181 lead replies, 173 task event lines, 19 To check items. Question and answer pairs come from the record: `to`, `quote` and `check`. An ask and the owner's next message are paired by order (19 pairs), which assumes the owner answers in the ask's thread.
 
-- **Strict**, tied to a task by a record: task event lines, the lead's quiet remarks on them, and an owner message that answers a To check item, starts with `#n` or quotes one of those (1 of 25).
-- **Loose**, also: an owner message whose turn only added to, landed, held or stopped one task (4 of 25), and the lead's longer reports on task events.
-
-| 7 days | Today | Strict | Loose |
+| Pairs in today's flat chat | Pairs | With other rows between | Task event lines between |
 |---|---|---|---|
-| Rows drawn in the lead chat (web folds applied) | 216 | 189 (−13%) | 182 (−16%) |
-| of them muted lines and replies, before folds | 113 | 63 | 63 |
-| Lead tokens, M a day | 6.2 | 6.2 (0%) | 5.7 (−9%) |
-| Lead cost, $ a day | 2.86 | 2.86 | 2.61 |
+| The owner writes, the lead answers | 81 | 34 | 20 |
+| The lead asks, the owner's next message | 19 | 8 | 31 |
+| A row, the owner's reply quoting it | 10 | 8 | 62 |
+| A To check item, its reply | 6 | 6 | 30 |
 
-| 14 days (`--days 14`) | Today | Strict | Loose |
-|---|---|---|---|
-| Rows drawn | 907 | 741 (−18%) | 638 (−30%) |
-| Lead tokens, M a day | 17.1 | 16.6 (−3%) | 15.7 (−8%) |
+| 14 days | flat | a | b | c | a+b | b+c | a+c | a+b+c | **a+c+t** |
+|---|---|---|---|---|---|---|---|---|---|
+| Rows drawn in the main chat | 516 | 504 | 384 | 479 | 379 | 348 | 477 | 347 | 428 |
+| Threads with a row after their start | 0 | 15 | 0 | 27 | 7 | 13 | 30 | 15 | 29 |
+| **Owner answers: question in another view** | 0 | 0 | 7 | 0 | 7 | 1 | 0 | 1 | 0 |
+| **Owner answers: other rows between** | 22 | 9 | 14 | 3 | 9 | 9 | 1 | 8 | 1 |
+| **Owner answers out of reach (decides)** | 22 | 9 | 21 | 3 | 16 | 10 | 1 | 9 | **1** |
+| Lead answers: in another view | 0 | 5 | 1 | 7 | 5 | 6 | 8 | 7 | 8 |
+| Lead answers: other rows between | 34 | 28 | 20 | 23 | 17 | 16 | 22 | 15 | 14 |
+| Owner changes view between two messages | 0 | 28 | 16 | 48 | 29 | 49 | 54 | 53 | 54 |
+| Lead replies answering two places (wrong place) | 0 | 4 | 1 | 6 | 4 | 5 | 7 | 6 | 7 |
 
-**Result: rows drop; the token half of the rule fails in the strict 7-day reading and passes narrowly in the others.** The saving is only as large as what the owner writes in threads instead of to the lead. If the lead also took no turn on a task event, loose would reach −14% in 7 days; the one more turn that goes answered a stopped worker.
+a: a reply opens a thread. b: a task is a thread (#580). c: a row that asks the owner is a thread. t: a task's event lines are one row.
 
-- Not modelled: the lead's smaller context on the turns that remain (favours threads).
-- Workers of these tasks use 21.7 M tokens a day either way. A thread adds a worker turn for a message the lead would have answered alone: 1 in 7 days, median turn $0.37.
-- Uneven week: one day (12-02) holds 87 of the 216 rows and 33 of the 44 M lead tokens.
-- Method: the script's copy of `chat_rows` gave the same rows by kind as wsx-core's for the 7 and 14 days (compared once, with a test that was not kept).
-- After a build: 7 days of real use must show fewer rows and fewer lead tokens a day than today's column, per owner message.
+**Decides: owner answers out of reach** (owner 6419: "ping pong on chat transcript to answer"), fewest first, ties by fewer rows. a+c and a+c+t both reach 1; a+c+t draws 49 fewer rows. The 7-day window (`--days 7`) ranks the same: 14 → 1, rows 291 → 256.
+
+- **The cost:** the owner changes view between two messages 54 times in 80, against 0 today. A thread that asks surfaces at the end, so the owner answers from there and the main chat stays where it was.
+- Method: the replay's flat column draws 516 rows; wsx-core's `chat_rows` copy in the script draws 516 for the same window.
+- The first run decided on all pairs together and gave 44–47 for every rule. The owner's side was split out because the request is about answering. The lead's side is in the table.
+- Not modelled: the owner writing in the main chat after an ask instead of in its thread. Each such message is one more answer out of reach.
 
 ### To check: the last 30 landed tasks (#510 to #579)
 
@@ -169,19 +186,19 @@ Rule set before measuring: the thread form wins only if the lead chat's rows and
 
 ## Mockups
 
-`node docs/design/task-threads/render.mjs` draws them with the client's `app.css` and its bubbles, composer, For you rows and To check item; [mock.js](task-threads/mock.js) composes the screens. The new styles are the task row and the place of the actions ([mock.css](task-threads/mock.css)).
+`node docs/design/task-threads/render.mjs` draws them with the client's `app.css`, bubbles, composer, task chip and For you rows; [mock.js](task-threads/mock.js) composes the screens, [mock.css](task-threads/mock.css) holds the new styles.
 
 | Screen | 390 px | 1280 px |
 |---|---|---|
-| Lead chat: a running and an asking task row | [dark](task-threads/chat-390-dark.png), [light](task-threads/chat-390-light.png) | [dark](task-threads/chat-1280-dark.png), [light](task-threads/chat-1280-light.png) |
-| For you, the tapped task marked | [dark](task-threads/foryou-390-dark.png), [light](task-threads/foryou-390-light.png) | [dark](task-threads/foryou-1280-dark.png), [light](task-threads/foryou-1280-light.png) |
-| The thread it opens, at the question, with the reply box | [dark](task-threads/thread-390-dark.png), [light](task-threads/thread-390-light.png) | [dark](task-threads/thread-1280-dark.png), [light](task-threads/thread-1280-light.png) |
-| To check asked after a deploy | [dark](task-threads/asked-390-dark.png), [light](task-threads/asked-390-light.png) | [dark](task-threads/asked-1280-dark.png), [light](task-threads/asked-1280-light.png) |
+| The main chat after the owner replied to the lead's question: its bar, and the ask at the end | ![](task-threads/chat-390-dark.png) [light](task-threads/chat-390-light.png) | [dark](task-threads/chat-1280-dark.png), [light](task-threads/chat-1280-light.png) |
+| The thread it opens, at the lead's new ask | ![](task-threads/thread-390-dark.png) [light](task-threads/thread-390-light.png) | [dark](task-threads/thread-1280-dark.png), [light](task-threads/thread-1280-light.png) |
+| The main chat mentioning the thread and a task | ![](task-threads/mention-390-dark.png) [light](task-threads/mention-390-light.png) | [dark](task-threads/mention-1280-dark.png), [light](task-threads/mention-1280-light.png) |
+| For you: the tapped ask opens its thread | ![](task-threads/foryou-390-dark.png) [light](task-threads/foryou-390-light.png) | [dark](task-threads/foryou-1280-dark.png), [light](task-threads/foryou-1280-light.png) |
 
 ## Open questions
 
 | | Question | Recommendation |
 |---|---|---|
-| 1 | The strict reading fails the token half of the rule (0% in 7 days). Build the thread anyway? | Yes, for the cleaner chat (muted rows nearly halve); count no token saving. |
-| 2 | A worker stops on a question: does the lead still try to answer first? | Yes, as today. It gives up about 5 points of lead tokens (one turn in 7 days), but tasks move without you. |
-| 3 | A project with `tasks.deploy.public: true`: an item cannot be asked before the deploy that publishes it. What does that deploy wait for? | Only items already live and unanswered. A change that must be checked first is held and tried in its preview. |
+| 1 | Rule a+c+t (1 answer out of reach, 428 rows) or a+b+c (9 out of reach, 347 rows, task talk in threads)? | a+c+t: the request is the answering; the task row already gives most of the row cut. |
+| 2 | A thread that asks: one row that moves to the chat's end, or one line added at each ask? | One row that moves: the chat grows by no row per ask. |
+| 3 | The owner changes view 54 times in 14 days. Open a thread beside the chat at 1280 px instead of over it? | Beside it at 1280 px; over it on a phone. |

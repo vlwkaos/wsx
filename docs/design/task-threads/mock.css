@@ -1,7 +1,14 @@
-/* The only new rules of docs/design/task-threads.md: the task row that stands for a thread in the
-   lead chat, and where a thread keeps the task's actions. Everything else on the mockups is the
-   client's app.css and its real components. */
-.thread-actions { padding: var(--space-2) var(--column-inset) 0; }
+/* The only new rules of docs/design/task-threads.md. A thread's bar under the row it grew from,
+   a thread's line that surfaces an ask at the end of the chat, a thread chip in words, and a task
+   row (its event lines folded into one). Everything else is the client's app.css and components. */
+.thread-bar {
+  align-self: flex-start; display: flex; align-items: center; gap: var(--space-2); max-width: 100%; min-height: var(--size-control); margin-top: calc(var(--space-2) * -1);
+  padding: 0 var(--space-2); border-radius: var(--radius-key); color: var(--color-muted); font-size: var(--font-size-sm); text-decoration: none;
+}
+.thread-bar > .icon { flex: 0 0 auto; color: var(--color-accent); }
+.thread-bar b { flex: 0 0 auto; font-weight: var(--font-weight-medium); color: var(--color-accent); }
+.thread-bar span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.thread-chip > .icon { align-self: center; width: var(--space-3); height: var(--space-3); color: var(--color-accent); }
 .thread-row {
   align-self: stretch; flex: 0 0 auto; display: flex; align-items: center; gap: var(--space-2);
   min-height: var(--size-control); padding: var(--space-2) var(--space-3); color: var(--color-text); text-decoration: none;
@@ -11,6 +18,7 @@
 .thread-row[data-closed] { border-color: transparent; background: transparent; color: var(--color-muted); }
 .thread-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: var(--space-1); }
 .thread-title { display: flex; align-items: center; gap: var(--space-2); min-width: 0; }
+.thread-title > span:last-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .thread-line { font-size: var(--font-size-sm); color: var(--color-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .thread-line b { font-weight: var(--font-weight-strong); color: var(--color-text); }
 .thread-row[data-asks] .thread-line b { color: var(--color-attention); }

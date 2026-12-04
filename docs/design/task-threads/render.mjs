@@ -51,9 +51,8 @@ const lints = [];
 for (const [width, height, scale] of SIZES) {
   await page.viewport(width, height, scale);
   for (scheme of ["dark", "light"]) {
-    for (const screen of ["chat", "thread", "foryou", "asked"]) {
+    for (const screen of ["chat", "thread", "mention", "foryou"]) {
       const name = `${screen}-${width}-${scheme}`;
-      if (screen === "asked" && !fs.existsSync(path.join(work, "capture.png"))) throw new Error("the chat screen renders first");
       await open(`${base}/docs/design/task-threads/mock.html?screen=${screen}${width >= 900 ? "&wide" : ""}&at=${name}`,
         "window.mockReady && [...document.images].every((image) => image.complete && image.naturalWidth)");
       // ^ Past the sheet's entrance.
