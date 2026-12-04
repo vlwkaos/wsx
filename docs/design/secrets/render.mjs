@@ -49,11 +49,11 @@ const lints = [];
 for (const [width, height, scale] of SIZES) {
   await page.viewport(width, height, scale);
   for (scheme of ["dark", "light"]) {
-    for (const screen of ["list", "shown", "copied", "gate", "paste", "open"]) {
+    for (const screen of ["list", "shown", "paste", "gate", "save"]) {
       const name = `${screen}-${width}-${scheme}`;
       await open(`${base}/docs/design/secrets/mock.html?screen=${screen}${width >= 900 ? "&wide" : ""}&at=${name}`,
         "window.mockReady && true");
-      // ^ Past the sheet's and the notice's entrance.
+      // ^ Past the dialog's entrance.
       await new Promise((resolve) => setTimeout(resolve, 700));
       await page.evaluate(`globalThis.DESIGN_LINT = ${JSON.stringify({ touch: width < 900, gutter: 16, keep })}`);
       const result = await page.evaluate(lintSource);
