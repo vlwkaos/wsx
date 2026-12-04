@@ -299,7 +299,9 @@ pub(super) fn chat_status(projects: &[&Project]) -> Result<serde_json::Value> {
                 let exchange = exchanges
                     .iter()
                     .filter(|exchange| exchange.session_id == session.session_id)
-                    .max_by_key(|exchange| (!exchange.is_terminal(), exchange.updated_unix_ms));
+                    .max_by_key(|exchange| {
+                        (!exchange.state.is_terminal(), exchange.updated_unix_ms)
+                    });
                 session_row["exchange"] = serde_json::json!(exchange.map(|exchange| {
                     serde_json::json!({
                         "id": exchange.id,

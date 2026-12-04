@@ -809,7 +809,7 @@ pub(super) fn wait_agent_exchange(
     deadline: Instant,
 ) -> Result<()> {
     let mut exchange = current_agent_exchange(exchange_id)?;
-    while !exchange.is_wait_boundary() {
+    while !exchange.state.is_wait_boundary() {
         let remaining = deadline.saturating_duration_since(Instant::now());
         if remaining.is_zero() {
             bail!(
@@ -858,7 +858,7 @@ pub(super) fn wait_any_agent_exchange(
     if watched.is_empty() {
         watched = list_agent_exchanges(None, scope)?
             .iter()
-            .filter(|exchange| !exchange.is_wait_boundary())
+            .filter(|exchange| !exchange.state.is_wait_boundary())
             .map(|exchange| exchange.id)
             .collect();
         if watched.is_empty() {
@@ -878,7 +878,7 @@ pub(super) fn wait_any_agent_exchange(
             let Some(exchange) = exchanges.iter().find(|exchange| exchange.id == *id) else {
                 bail!("not_found: exchange {id} is not retained in the requested scope");
             };
-            if exchange.is_wait_boundary() {
+            if exchange.state.is_wait_boundary() {
                 sorted.ready.push(*id);
             } else {
                 sorted.pending.push(*id);

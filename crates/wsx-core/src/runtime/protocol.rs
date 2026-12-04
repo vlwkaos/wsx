@@ -918,7 +918,7 @@ mod tests {
     #[test]
     fn agent_exchange_legacy_receipt_defaults_to_persisted_intent() {
         let response = serde_json::from_str::<Response>(
-            r#"{"type":"agent_exchange","data":{"exchange":{"id":7,"pane_id":4,"session_id":3,"worktree_id":2,"project_id":1,"agent_id":6,"provider":"claude","runtime_generation":"0000000000000001:0000000000000001","round":1,"access":"read_only","write_claims":[],"state":"submitted","created_unix_ms":10,"updated_unix_ms":11,"deadline_unix_ms":60010,"delivery_revision":8,"revision":9},"frame":null}}"#,
+            r#"{"type":"agent_exchange","data":{"exchange":{"id":7,"pane_id":4,"session_id":3,"worktree_id":2,"project_id":1,"agent_id":6,"provider":"claude","runtime_generation":"0000000000000001:0000000000000001","round":1,"access":"read_only","write_claims":[],"state":"submitted","created_unix_ms":10,"updated_unix_ms":11,"deadline_unix_ms":60010,"delivery_revision":8,"delivery_sha256":"retired","native_input_id":"retired","revision":9},"frame":null}}"#,
         )
         .unwrap();
 

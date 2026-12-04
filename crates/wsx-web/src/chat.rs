@@ -222,7 +222,7 @@ pub fn exchange_view(exchange: &AgentExchange) -> Value {
         "evidence": exchange.evidence,
         "delivery": delivery,
         "access": exchange.access,
-        "active": !exchange.is_terminal(),
+        "active": !exchange.state.is_terminal(),
         "failure": exchange.failure,
         "updated_unix_ms": exchange.updated_unix_ms,
     })
@@ -861,7 +861,7 @@ impl Chat {
             // Claude's prompt hook reports the turn before Claude saves the prompt, and the
             // message leaves when the conversation shows it (`Queue::settle`). A later round of
             // the exchange means this one was over.
-            if exchange.round == sent.round && !exchange.is_terminal() {
+            if exchange.round == sent.round && !exchange.state.is_terminal() {
                 continue;
             }
             let not_taken = exchange.round == sent.round
@@ -1122,7 +1122,7 @@ impl Chat {
         let request = match previous.filter(|exchange| {
             // wsxd does not continue a cancelled exchange or one whose pane is gone:
             // the next message starts a new one.
-            exchange.can_continue()
+            exchange.state.can_continue()
                 && !matches!(
                     exchange.state,
                     AgentExchangeState::Cancelled
@@ -1209,7 +1209,7 @@ impl Chat {
         let snapshot = snapshot(client)?;
         let target = target(&snapshot, &site.access, session)?;
         let exchange = latest_exchange(client, target.pane.id)?
-            .filter(|exchange| !exchange.is_terminal())
+            .filter(|exchange| !exchange.state.is_terminal())
             .ok_or_else(|| Fault::new(409, "nothing_to_cancel", "no message is in progress"))?;
         match call(
             client,

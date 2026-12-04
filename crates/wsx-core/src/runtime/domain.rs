@@ -427,20 +427,6 @@ pub fn agent_exchange_envelope_start(id: AgentExchangeId, round: u32) -> String 
     format!("[wsx exchange {id}, round {round}, ")
 }
 
-impl AgentExchange {
-    pub fn is_terminal(&self) -> bool {
-        self.state.is_terminal()
-    }
-
-    pub fn is_wait_boundary(&self) -> bool {
-        self.is_terminal() || self.state == AgentExchangeState::BlockedObserved
-    }
-
-    pub fn can_continue(&self) -> bool {
-        self.is_wait_boundary()
-    }
-}
-
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Pane {
     pub id: PaneId,

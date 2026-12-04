@@ -246,7 +246,7 @@ pub(crate) fn validate_persisted(state: &Persisted) -> io::Result<()> {
         {
             return Err(invalid());
         }
-        if !exchange.is_terminal() {
+        if !exchange.state.is_terminal() {
             let Some(pane) = state.panes.iter().find(|pane| pane.id == exchange.pane_id) else {
                 return Err(invalid());
             };

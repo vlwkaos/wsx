@@ -469,7 +469,7 @@ fn load_state_with_status(path: &Path) -> io::Result<(Persisted, bool)> {
     }
     let now = unix_time_millis();
     for exchange in &mut state.agent_exchanges {
-        if !exchange.is_terminal() {
+        if !exchange.state.is_terminal() {
             exchange.state = AgentExchangeState::Interrupted;
             exchange.updated_unix_ms = now;
             exchange.revision = exchange.revision.saturating_add(1);

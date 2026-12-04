@@ -10,7 +10,7 @@ pub(crate) fn terminate_agent_exchanges(
 ) {
     let now = unix_time_millis();
     for exchange in &mut persisted.agent_exchanges {
-        if pane_ids.contains(&exchange.pane_id) && !exchange.is_terminal() {
+        if pane_ids.contains(&exchange.pane_id) && !exchange.state.is_terminal() {
             exchange.state = exchange_state;
             exchange.updated_unix_ms = now;
             exchange.revision = revision;
@@ -36,7 +36,7 @@ pub(crate) fn observe_agent_exchange(
         .agent_exchanges
         .iter_mut()
         .rev()
-        .find(|exchange| exchange.pane_id == pane_id && !exchange.is_terminal())
+        .find(|exchange| exchange.pane_id == pane_id && !exchange.state.is_terminal())
     else {
         return;
     };
@@ -317,7 +317,7 @@ pub(crate) fn claims_overlap(left: &[PathBuf], right: &[PathBuf]) -> bool {
 pub(crate) fn has_writer_claim_conflict(exchanges: &[AgentExchange], claims: &[PathBuf]) -> bool {
     exchanges.iter().any(|exchange| {
         exchange.access == AgentExchangeAccess::Writer
-            && !exchange.is_terminal()
+            && !exchange.state.is_terminal()
             && claims_overlap(claims, &exchange.write_claims)
     })
 }
@@ -672,14 +672,14 @@ pub(crate) fn expire_due_agent_exchanges(
         .persisted
         .agent_exchanges
         .iter()
-        .any(|exchange| !exchange.is_terminal() && exchange.deadline_unix_ms <= now)
+        .any(|exchange| !exchange.state.is_terminal() && exchange.deadline_unix_ms <= now)
     {
         return Ok(());
     }
     let revision = state.revision.saturating_add(1);
     let mut persisted = state.persisted.clone();
     for exchange in &mut persisted.agent_exchanges {
-        if !exchange.is_terminal() && exchange.deadline_unix_ms <= now {
+        if !exchange.state.is_terminal() && exchange.deadline_unix_ms <= now {
             exchange.state = AgentExchangeState::Expired;
             exchange.updated_unix_ms = now;
             exchange.revision = revision;
@@ -815,7 +815,7 @@ pub(crate) fn create_agent_exchange_with(
         .persisted
         .agent_exchanges
         .iter()
-        .any(|exchange| exchange.pane_id == pane_id && !exchange.is_terminal())
+        .any(|exchange| exchange.pane_id == pane_id && !exchange.state.is_terminal())
     {
         return Err(api("exchange_busy", "pane already has an active exchange"));
     }
@@ -869,7 +869,7 @@ pub(crate) fn create_agent_exchange_with(
         let Some(index) = persisted
             .agent_exchanges
             .iter()
-            .position(|exchange| exchange.is_terminal())
+            .position(|exchange| exchange.state.is_terminal())
         else {
             return Err(api("exchange_limit", "too many active agent exchanges"));
         };
@@ -994,7 +994,7 @@ pub(crate) fn continue_agent_exchange_with(
         .cloned()
         .ok_or_else(|| api("not_found", "agent exchange not found"))?;
     expect_revision(previous.revision, expected_revision)?;
-    if !previous.can_continue()
+    if !previous.state.can_continue()
         || matches!(
             previous.state,
             AgentExchangeState::Cancelled
@@ -1097,7 +1097,7 @@ pub(crate) fn expire_agent_exchange(
 ) -> Result<(), ApiError> {
     let now = unix_time_millis();
     let should_expire = state.persisted.agent_exchanges.iter().any(|exchange| {
-        exchange.id == id && !exchange.is_terminal() && exchange.deadline_unix_ms <= now
+        exchange.id == id && !exchange.state.is_terminal() && exchange.deadline_unix_ms <= now
     });
     if !should_expire {
         return Ok(());
@@ -1196,7 +1196,7 @@ pub(crate) fn wait_agent_exchange(
             .iter()
             .find(|exchange| exchange.id == id)
             .ok_or_else(|| api("not_found", "agent exchange not found"))?;
-        if current.revision > after_revision || current.is_wait_boundary() {
+        if current.revision > after_revision || current.state.is_wait_boundary() {
             break;
         }
         let Some(remaining) = deadline.checked_duration_since(Instant::now()) else {
@@ -1445,7 +1445,7 @@ pub(crate) fn cancel_agent_exchange(
         .cloned()
         .ok_or_else(|| api("not_found", "agent exchange not found"))?;
     expect_revision(exchange.revision, expected_revision)?;
-    if exchange.is_terminal() {
+    if exchange.state.is_terminal() {
         return Err(api(
             "invalid_exchange_state",
             "exchange is already terminal",
