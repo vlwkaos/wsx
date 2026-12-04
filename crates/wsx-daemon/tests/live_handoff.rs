@@ -983,29 +983,20 @@ fn a_session_being_started_is_never_listed_as_exited() {
     let binary = fixture.wsxd();
     let client = start(&mut fixture, &binary);
     sessions(&client, "starting", &[]);
-    let done = AtomicBool::new(false);
     thread::scope(|scope| {
-        let watcher = scope.spawn(|| {
-            while !done.load(Ordering::Relaxed) {
-                let Response::Snapshot(snapshot) = client.call(&Request::Snapshot).unwrap() else {
-                    panic!("no snapshot");
-                };
-                if let Some(pane) = snapshot.panes.iter().find(|pane| pane.exited) {
-                    return Some(pane.clone());
-                }
-            }
-            None
-        });
         // ^ Many starts: each has the moment between the session's listing and its program.
-        for number in 0..30 {
-            sessions(&client, "starting", &[(&format!("s{number}"), "sleep 600")]);
+        let starts = scope.spawn(|| {
+            for number in 0..30 {
+                sessions(&client, "starting", &[(&format!("s{number}"), "sleep 600")]);
+            }
+        });
+        while !starts.is_finished() {
+            let Response::Snapshot(snapshot) = client.call(&Request::Snapshot).unwrap() else {
+                panic!("no snapshot");
+            };
+            let exited = snapshot.panes.iter().find(|pane| pane.exited);
+            assert_eq!(exited, None, "a running program's pane read as exited");
         }
-        done.store(true, Ordering::Relaxed);
-        assert_eq!(
-            watcher.join().unwrap(),
-            None,
-            "a running program's pane read as exited"
-        );
     });
     // ^ A program that does not start leaves its pane exited, never a live one without a program.
     let Response::Snapshot(snapshot) = client.call(&Request::Snapshot).unwrap() else {
@@ -1019,24 +1010,14 @@ fn a_session_being_started_is_never_listed_as_exited() {
         rows: 12,
         cols: 60,
     });
-    assert!(
-        matches!(refused, Ok(Response::Error(_)) | Err(_)),
-        "{refused:?}"
-    );
+    assert!(matches!(refused, Ok(Response::Error(_))), "{refused:?}");
     let Response::Snapshot(snapshot) = client.call(&Request::Snapshot).unwrap() else {
         panic!("no snapshot");
     };
     let session = snapshot.sessions.iter().find(|s| s.label == "missing");
-    let panes = session.map(|session| session.primary_pane);
-    assert!(
-        snapshot
-            .panes
-            .iter()
-            .filter(|pane| Some(pane.id) == panes)
-            .all(|pane| pane.exited),
-        "{:?}",
-        snapshot.panes
-    );
+    let pane = session.expect("the failed start's session").primary_pane;
+    let pane = snapshot.panes.iter().find(|listed| listed.id == pane);
+    assert!(pane.is_some_and(|pane| pane.exited), "{:?}", snapshot.panes);
 }
 
 // docs/daemon-live-upgrade.md "Exited panes": a pane whose program exited used to fail the
