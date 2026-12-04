@@ -389,17 +389,19 @@ fn a_worker_reads_the_owners_skills_by_path_and_a_missed_simplify_goes_back_once
     );
 }
 
-/// A strict profile hides `~/.claude`; the skills folder in it stays readable, the rest does
-/// not, and a skills folder turned into a link to a secret opens nothing.
+/// A strict profile hides `~/.claude`; the skills folder in it stays readable, to the profile
+/// and to the lean runner's policy, the rest does not, and a skills folder turned into a link
+/// to a secret opens nothing.
 /// ref: docs/tasks.md "Permissions", "Skills"
 #[test]
 fn a_strict_pi_worker_reads_the_owners_skills_inside_its_boundary() {
     let fixture = Fixture::new();
     let home = fixture.root.join("home");
     let claude = home.join(".claude");
-    // ^ The skill's folder is a link out of `~/.claude`, as a skill manager installs one.
+    // ^ One skill is a real folder under `~/.claude`; the other's folder is a link out of it, as
+    // a skill manager installs one.
+    owner_skills(&claude.join("skills"), &["scribe"]);
     owner_skills(&home.join("agents"), &["simplify"]);
-    fs::create_dir_all(claude.join("skills")).expect("skills folder");
     symlink(home.join("agents/simplify"), claude.join("skills/simplify")).expect("link the skill");
     fs::write(claude.join("settings.json"), "{}").expect("write a private file");
     owner_skills(&home.join(".ssh"), &["simplify"]);
@@ -408,6 +410,15 @@ fn a_strict_pi_worker_reads_the_owners_skills_inside_its_boundary() {
         fixture.root.join("bin/pi"),
     )
     .expect("link the fake pi");
+    // ^ The entry loads the lean runner (`-e`), which the fake pi stands in for.
+    let runner = fixture.root.join("runner.js");
+    fs::write(&runner, "").expect("write the runner");
+    let registry = home.join("Library/Application Support/wsx/config-v2.toml");
+    let mut config = fs::read_to_string(&registry).expect("read the wsx config");
+    config += &format!(
+        "\n[[agents]]\nname = \"runner\"\ncommand = [\"pi\"]\nadapter = \"pi\"\nmodel = \"fake/pi-model\"\nextension = {runner:?}\n"
+    );
+    fs::write(&registry, config).expect("add the agent entry");
     // ^ A strict agent writes `TMPDIR` and not the fixture's folder, where the fakes trace by default.
     let trace = fixture.root.join("t/pi.trace");
     fs::write(
@@ -431,6 +442,8 @@ fn a_strict_pi_worker_reads_the_owners_skills_inside_its_boundary() {
          task = os.getcwd().rsplit('-t', 1)[1]\n\
          listed = glob.glob(sys.argv[1] + '/state/wsx/tasks/*/' + task + '/skills-plugin')[0]\n\
          json.dump({'skill': read(listed + '/skills/simplify/SKILL.md'),\n\
+         \x20          'real': read(listed + '/skills/scribe/SKILL.md'),\n\
+         \x20          'asked': listed + '/skills/scribe/SKILL.md',\n\
          \x20          'private': read(sys.argv[1] + '/home/.claude/settings.json')}, open(sys.argv[2], 'w'))\n",
     )
     .expect("write the probe");
@@ -467,12 +480,47 @@ fn a_strict_pi_worker_reads_the_owners_skills_inside_its_boundary() {
             .contains("The simplify rule."),
         "{answer}"
     );
+    assert!(
+        answer["real"]
+            .as_str()
+            .unwrap()
+            .contains("The scribe rule."),
+        "{answer}"
+    );
     assert_eq!(answer["private"], "PermissionError", "{answer}");
     let launch = traces
         .iter()
         .find(|t| t["launch"] == true && t["worker"] == true)
         .expect("a Pi worker launch");
-    assert_eq!(launch["skills"], "simplify", "{launch}");
+    assert_eq!(launch["skills"], "scribe, simplify", "{launch}");
+    assert_eq!(launch["runner"]["ok"], true, "{launch}");
+    let secrets: Vec<&str> = launch["runner"]["policy"]["secrets"]
+        .as_array()
+        .expect("the runner's secrets")
+        .iter()
+        .filter_map(Value::as_str)
+        .collect();
+    // ^ The runner's own match: Node's `path.matchesGlob`, on the path as asked and the real one.
+    let secret = |path: &Path| {
+        let out = std::process::Command::new("node")
+            .args(["-p", "const [path, ...globs] = process.argv.slice(1); globs.some(glob => require('path').matchesGlob(path, glob))"])
+            .arg(path)
+            .args(&secrets)
+            .output()
+            .expect("node matches the runner's globs");
+        match String::from_utf8_lossy(&out.stdout).trim() {
+            "true" => true,
+            "false" => false,
+            _ => panic!("{}", String::from_utf8_lossy(&out.stderr)),
+        }
+    };
+    let real = |path: &Path| fs::canonicalize(path).expect("a real path");
+    let asked = Path::new(answer["asked"].as_str().unwrap());
+    assert!(
+        !secret(asked) && !secret(&real(asked)),
+        "{asked:?} {secrets:?}"
+    );
+    assert!(secret(&real(&claude.join("settings.json"))), "{secrets:?}");
     assert!(
         !launch["argv"]
             .as_array()

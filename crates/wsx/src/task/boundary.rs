@@ -332,7 +332,8 @@ impl Boundary {
 
     /// The lean runner's policy for this launch: it reads where the profile lets it, writes
     /// only in the role's own folders and `TMPDIR` (the git folder is left out: git runs through
-    /// bash, which the profile gates), and holds the profile's read denials as secrets.
+    /// bash, which the profile gates), and holds the profile's read denials as secrets, the
+    /// owner's skills folder left out.
     /// `minimal`: a call without tools. ref: docs/tasks.md "Pi adapter"
     pub fn runner_file(&self, minimal: bool) -> RunnerFile {
         let text = |path: &Path| path.to_string_lossy().into_owned();
@@ -355,7 +356,7 @@ impl Boundary {
                 .collect(),
             secrets: folders
                 .into_iter()
-                .flat_map(|path| [text(path), format!("{}/**", text(path))])
+                .flat_map(|path| secret_globs(path, self.skills.as_deref()))
                 .chain(credential.map(|path| text(&path)))
                 .collect(),
         }
@@ -489,6 +490,22 @@ impl Boundary {
         command.arg("-p").arg(profile).arg(program);
         Ok(command)
     }
+}
+
+/// A read denial as the lean runner's globs. The runner has no exception, so a folder that
+/// holds `open` names every other entry on each level down to it.
+fn secret_globs(folder: &Path, open: Option<&Path>) -> Vec<String> {
+    let mut at = folder.to_string_lossy().into_owned();
+    let Some(open) = open.and_then(|open| open.strip_prefix(folder).ok()) else {
+        return vec![format!("{at}/**"), at];
+    };
+    let mut globs = vec![at.clone()];
+    for name in open {
+        let name = name.to_string_lossy();
+        globs.extend([format!("{at}/!({name})"), format!("{at}/!({name})/**")]);
+        at = format!("{at}/{name}");
+    }
+    globs
 }
 
 /// Where wsx keeps its configuration (`folders::all_config_dirs`).

@@ -241,7 +241,7 @@ A chat's host checks every `chat`, `task`, `project` command its agent sends aga
 
 ## Skills
 
-Every worker and chat has all of the owner's skills, with no config. Before each launch the host links `skills-plugin/skills` in the task's or chat's folder to the owner's skills folder: `<profile claude_config_dir>/skills`, else `$CLAUDE_CONFIG_DIR/skills` or `~/.claude/skills` (`claude::skills_link`). The instructions list only the names, the folders that hold a `SKILL.md`, and say to read `<link>/<name>/SKILL.md` when one fits (`claude::skills_note`). No agent gets a skill listing, a `Skill` tool, `--plugin-dir` or Pi's `--skill`. Their boundary leaves that folder readable, also where a strict profile hides `~/.claude`; where a link at the folder itself leads opens nothing the profile hides, so a skills folder linked into one is unreadable to a strict agent. Without a skills folder the instructions say nothing of skills. The review job gets none.
+Every worker and chat has all of the owner's skills, with no config. Before each launch the host links `skills-plugin/skills` in the task's or chat's folder to the owner's skills folder: `<profile claude_config_dir>/skills`, else `$CLAUDE_CONFIG_DIR/skills` or `~/.claude/skills` (`claude::skills_link`). The instructions list only the names, the folders that hold a `SKILL.md`, and say to read `<link>/<name>/SKILL.md` when one fits (`claude::skills_note`). No agent gets a skill listing, a `Skill` tool, `--plugin-dir` or Pi's `--skill`. Their boundary leaves that folder readable, also where a strict profile hides `~/.claude` (the lean runner's policy has no exception, so its `secrets` name every other entry there, as `~/.claude/!(skills)`); where a link at the folder itself leads opens nothing the profile hides, so a skills folder linked into one is unreadable to a strict agent. Without a skills folder the instructions say nothing of skills. The review job gets none.
 
 ## Workflow
 
@@ -569,7 +569,7 @@ A chat of a project runs as hidden `wsx task chat-host <chat>` in a wsxd session
 
 ## Chats
 
-A chat has a name, a goal, its own log and notes; the project (files, tasks, the owner's rules, the memory store) is shared. A project has several: the first is its main chat unless the owner chooses another, the others are for one area each. A repo has a chat only when someone opens one. A chat starts with only its own context and reaches another's by `wsx chat search` or `say`. `wsx_core::task::policy` is the one table of what a role may run, in another project (`-p <other>`) and for a worker (`new --skills`, only where `tasks.skills: owner`). Research is a task with research skills, not a chat.
+A chat has a name, a goal, its own log and notes; the project (files, tasks, the owner's rules, the memory store) is shared. A project has several: the first is its main chat unless the owner chooses another, the others are for one area each. A repo has a chat only when someone opens one. A chat starts with only its own context and reaches another's by `wsx chat search` or `say`. `wsx_core::task::policy` is the one table of what a role may run in another project (`-p <other>`). Research is a task with research skills, not a chat.
 
 ```sh
 wsx chat new <name> [--goal <file>] [--agent <entry>] [--owner-said <id>] -p <project> --json   # --goal - reads stdin
