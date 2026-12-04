@@ -417,14 +417,14 @@ function ManagerComposer({ project, room, busy: thinking, reply, onReply, onSent
     loadMentions(project, room).then((value) => { if (current) setMentions(value); }, (failure) => { if (current) setFailed(failure.message); });
     return () => { current = false; };
   }, [project, mark === "/" || mark === "@", attempt]);
-  // ^ `#` lists tasks, `@` the other projects, `/` the owner's skills the manager can use. A
-  // skill is asked for in words: the manager is headless and takes no slash command.
+  // ^ `#` lists tasks, `@` the other projects, `/` the owner's skills the lead can use. A pick
+  // reads `/<name>`, as picked: the lead reads the skill by that name (no slash command runs).
   const options = !typed ? null
     : mark === "#" ? taskOptions(tasks, typed.query)
     : mark === "@" ? within(mentions?.chats ?? [], typed.query, (other) => `${other.id} ${other.name}`)
       .map((other) => ({ key: other.id, name: other.name, number: `@${other.id}`, description: other.goal, source: other.project, insert: `@${other.id} ` }))
     : within(mentions?.skills ?? [], typed.query, (skill) => skill.name)
-      .map((skill) => ({ key: skill.name, name: `/${skill.name}`, description: skill.description, source: "skill", insert: typed.start ? `owner:${skill.name} ` : `Use owner:${skill.name}: ` }));
+      .map((skill) => ({ key: skill.name, name: `/${skill.name}`, description: skill.description, source: "skill", insert: `/${skill.name} ` }));
   const listOpen = Boolean(options);
   useLayoutEffect(() => { if (listOpen) document.getElementById(`slash-${active}`)?.scrollIntoView({ block: "nearest" }); }, [active, listOpen]);
   const changed = () => {

@@ -694,13 +694,13 @@ const skillOption = await evaluate(`(() => { const node = ${optionNamed("/fixtur
 if (skillOption.description !== "Fixture skill for the manager" || skillOption.source !== "skill" || skillOption.label !== "Skills") await fail(`the skill option reads ${JSON.stringify(skillOption)}`);
 await shot("mentions-skills", ".composer-send");
 await evaluate(`${optionNamed("/fixture-skill")}.click()`);
-if ((await evaluate("document.querySelector('.composer-field').value")) !== "Use owner:fixture-skill: ") await fail(`a picked skill reads ${await evaluate("document.querySelector('.composer-field').value")}`);
+if ((await evaluate("document.querySelector('.composer-field').value")) !== "/fixture-skill ") await fail(`a picked skill reads ${await evaluate("document.querySelector('.composer-field').value")}`);
 // ^ `/` opens the list at the start of any word, and a pick after other words reads as part of the sentence.
 await typeInto(".composer-field", "Then /fixture");
 await until(`!!${optionNamed("/fixture-skill")}`, "the / list does not open after other words", 30);
 await shot("mentions-skills-mid-text", ".composer-send");
 await evaluate(`${optionNamed("/fixture-skill")}.click()`);
-if ((await evaluate("document.querySelector('.composer-field').value")) !== "Then owner:fixture-skill ") await fail(`a skill picked after other words reads ${await evaluate("document.querySelector('.composer-field').value")}`);
+if ((await evaluate("document.querySelector('.composer-field').value")) !== "Then /fixture-skill ") await fail(`a skill picked after other words reads ${await evaluate("document.querySelector('.composer-field').value")}`);
 await typeInto(".composer-field", "see src/fix");
 await pause(300);
 if (await count(".slash")) await fail("a / inside a word opens the skill list");
