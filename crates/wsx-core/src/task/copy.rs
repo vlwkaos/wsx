@@ -296,14 +296,20 @@ pub fn remove(main: &Path, path: &Path, branch: Option<&str>) -> Result<()> {
 
 /// Remove a run copy ([`create_detached`]). With `keep`, for a run that failed or was killed,
 /// what it left in `.work` (a scenario's diagnostics) first moves to
-/// `<main>/.work/<copy's name>`, which the scratch sweep bounds; returns that folder.
+/// `<main>/.work/<copy's name>`, with `-<unix ms>` added when that is taken, which the scratch
+/// sweep bounds; returns that folder.
 /// ref: docs/tasks.md "Deploy and release"
 pub fn remove_run(main: &Path, path: &Path, keep: bool) -> Result<Option<PathBuf>> {
     let scratch = path.join(SCRATCH_DIR);
     let left = keep && fs::read_dir(&scratch).is_ok_and(|mut entries| entries.next().is_some());
     let kept = match path.file_name() {
         Some(name) if left => {
-            let kept = main.join(SCRATCH_DIR).join(name);
+            let mut kept = main.join(SCRATCH_DIR).join(name);
+            // ^ A copy's name ends in a process id, which gets reused: an earlier run's folder
+            // may still have it.
+            if fs::symlink_metadata(&kept).is_ok() {
+                kept.as_mut_os_string().push(format!("-{}", now_unix_ms()));
+            }
             fs::create_dir_all(main.join(SCRATCH_DIR))
                 .and_then(|()| fs::rename(&scratch, &kept))
                 .with_context(|| {

@@ -109,7 +109,7 @@ Releases before 0.43.0 are on [GitHub Releases](https://github.com/vlwkaos/wsx/r
 ### Fixed
 
 - Tasks: a chat host that had just started could be closed by the cleanup pass of a repo service starting beside it, so the owner's message waited with no answer. wsxd listed a new session as exited until its program ran.
-- Deploys: when a deploy or release fails or is killed, what it left in its copy's `.work` (a test's diagnostics) is kept at `<main checkout>/.work/<copy's name>`, named at the end of its output, instead of going with the copy. A run copy no longer gets the main checkout's `.work`.
+- Deploys: when a deploy or release fails or is killed, what it left in its copy's `.work` (a test's diagnostics) is kept at `<main checkout>/.work/<copy's name>` (with `-<unix ms>` added when that name is taken), named at the end of its output, instead of going with the copy. A run copy no longer gets the main checkout's `.work`.
 - Tasks: a command a chat's agent runs at once with `--owner-said` is no longer refused with "no chat turn runs": the turn's messages are logged as delivered before the agent gets them.
 - Web: a text file a message carries (a `.patch`, `.md`, `.rs`, ...) opens in a reader over the chat, markdown rendered and code colored, instead of a download link that left the iPhone home-screen app with no way back. The files page reads code colored too, with Edit for the editor.
 - Web: Send now was refused with "Claude's input line is not empty" when the line showed only Claude's grey suggestion, or text a person typed. Now the suggestion counts as empty, and typed text is stashed with Ctrl+S and comes back after the message is sent.

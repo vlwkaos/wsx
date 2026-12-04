@@ -162,8 +162,11 @@ impl Fixture {
 /// A run copy gets none of the main checkout's `.work`; a good run keeps nothing.
 #[test]
 fn a_failed_deploy_keeps_what_its_run_left_in_work() {
+    // ^ A failing run first leaves what an earlier run of the same copy name (a reused process
+    // id) would have: a folder in the main checkout's `.work` under that name.
     let fixture = Fixture::new(
-        "mkdir -p .work/run && ls .work >.work/run/had && echo why >.work/run/diag && test -e good",
+        "mkdir -p .work/run && ls .work >.work/run/had && echo why >.work/run/diag && \
+         { test -e good || { mkdir -p ../project/.work/${PWD##*/}/earlier; exit 1; }; }",
     );
     let project = fixture.root.join("project");
     fs::write(project.join(".gitignore"), ".work/\n").expect("ignore the scratch folder");
@@ -180,24 +183,29 @@ fn a_failed_deploy_keeps_what_its_run_left_in_work() {
     };
 
     let (_, status) = fixture.failed_deploy(&[]);
-    let found = kept();
-    assert_eq!(found.len(), 1, "{found:?} {status}");
+    let mut found = kept();
+    found.sort();
+    assert_eq!(found.len(), 2, "{found:?} {status}");
     let name = found[0].file_name().expect("a name").to_string_lossy();
     assert!(name.starts_with("project-deploy-"), "{name}");
     assert!(!fixture.root.join(&*name).exists(), "the run copy stayed");
+    assert!(
+        found[0].join("earlier").is_dir() && !found[0].join("run").exists(),
+        "the earlier run's folder changed"
+    );
     assert_eq!(
-        fs::read_to_string(found[0].join("run/diag")).expect("the run's file"),
+        fs::read_to_string(found[1].join("run/diag")).expect("the run's file"),
         "why\n"
     );
     assert_eq!(
-        fs::read_to_string(found[0].join("run/had")).expect("the run's listing"),
+        fs::read_to_string(found[1].join("run/had")).expect("the run's listing"),
         "run\n",
         "the run copy got the main checkout's scratch"
     );
     let output = status["deploy"]["failed"]["output"]
         .as_str()
         .expect("the failure's output");
-    let named = fs::canonicalize(&found[0]).expect("the kept folder");
+    let named = fs::canonicalize(&found[1]).expect("the kept folder");
     assert!(
         output.ends_with(&format!("is kept at {}", named.display())),
         "{output}"
@@ -220,7 +228,9 @@ fn a_failed_deploy_keeps_what_its_run_left_in_work() {
         assert!(Instant::now() < deadline, "the good deploy did not record");
         std::thread::sleep(Duration::from_millis(100));
     }
-    assert_eq!(kept(), found, "a good deploy kept its scratch");
+    let mut after = kept();
+    after.sort();
+    assert_eq!(after, found, "a good deploy kept its scratch");
     assert!(project.join(".work/mine").is_file());
 }
 
