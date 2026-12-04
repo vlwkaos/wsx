@@ -11,6 +11,9 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
+/// The scratch folder of a checkout (the owner's convention for temp and generated files).
+pub const SCRATCH_DIR: &str = ".work";
+
 #[derive(Debug, Clone)]
 pub struct WorkingCopy {
     pub path: PathBuf,
@@ -151,8 +154,9 @@ pub fn create(main: &Path, base_revision: &str, id: u32) -> Result<WorkingCopy> 
     Ok(WorkingCopy { path, branch, base })
 }
 
-/// A working copy at `path` with no branch, for a deploy or release of one commit.
-/// Returns the commit.
+/// A working copy at `path` with no branch, for a run on one commit (a deploy, a release, a
+/// commit's checks). It gets none of the main checkout's `.work`, so what its own holds is the
+/// run's. Returns the commit.
 pub fn create_detached(main: &Path, revision: &str, path: &Path) -> Result<String> {
     make(main, revision, path, None)
 }
@@ -198,7 +202,14 @@ fn make(main: &Path, revision: &str, path: &Path, branch: Option<&str>) -> Resul
 }
 
 fn fill(main: &Path, path: &Path, base: &str, branch: Option<&str>) -> Result<()> {
-    let groups = super::build::clone_groups(main, path)?;
+    let mut groups = super::build::clone_groups(main, path)?;
+    if branch.is_none() {
+        let scratch = main.join(SCRATCH_DIR);
+        for (sources, _) in &mut groups {
+            sources.retain(|source| *source != scratch);
+        }
+        groups.retain(|(sources, _)| !sources.is_empty());
+    }
     let clone_all = |copy_on_write| {
         groups.iter().try_for_each(|(sources, destination)| {
             clone_entries(sources, destination, copy_on_write)
@@ -281,6 +292,29 @@ fn clear_except_git(path: &Path) -> Result<()> {
 pub fn remove(main: &Path, path: &Path, branch: Option<&str>) -> Result<()> {
     remove_folder(main, path)?;
     branch.map_or(Ok(()), |branch| delete_branch(main, branch))
+}
+
+/// Remove a run copy ([`create_detached`]). With `keep`, for a run that failed or was killed,
+/// what it left in `.work` (a scenario's diagnostics) first moves to
+/// `<main>/.work/<copy's name>`, which the scratch sweep bounds; returns that folder.
+/// ref: docs/tasks.md "Deploy and release"
+pub fn remove_run(main: &Path, path: &Path, keep: bool) -> Result<Option<PathBuf>> {
+    let scratch = path.join(SCRATCH_DIR);
+    let left = keep && fs::read_dir(&scratch).is_ok_and(|mut entries| entries.next().is_some());
+    let kept = match path.file_name() {
+        Some(name) if left => {
+            let kept = main.join(SCRATCH_DIR).join(name);
+            fs::create_dir_all(main.join(SCRATCH_DIR))
+                .and_then(|()| fs::rename(&scratch, &kept))
+                .with_context(|| {
+                    format!("cannot move {} to {}", scratch.display(), kept.display())
+                })?;
+            Some(kept)
+        }
+        _ => None,
+    };
+    remove_folder(main, path)?;
+    Ok(kept)
 }
 
 /// Remove the worktree's folder, then let git forget it (`git worktree prune`): git forgets a

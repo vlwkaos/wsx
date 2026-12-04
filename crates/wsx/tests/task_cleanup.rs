@@ -280,6 +280,8 @@ fn the_pass_ends_wsx_s_named_things_of_no_owner_and_keeps_work() {
     };
     // ^ A pid above macOS's 99998 is never alive.
     let run_copy = worktree("project-release-999999", None);
+    fs::create_dir_all(run_copy.join(".work")).expect("the run's scratch");
+    fs::write(run_copy.join(".work/diag"), "why\n").expect("write what the run left");
     let owned = worktree("project-deploy-999998", Some("owned-999998"));
     let nobodys = worktree("project-t77", Some("wsx/t77"));
     let work = worktree("work", Some("wsx/t78"));
@@ -296,6 +298,13 @@ fn the_pass_ends_wsx_s_named_things_of_no_owner_and_keeps_work() {
     let _ = service.wait();
     let listed = fixture.git(&["worktree", "list"]);
     assert!(gone, "{listed}");
+    let kept = fixture
+        .root
+        .join("project/.work/project-release-999999/diag");
+    assert!(
+        kept.is_file(),
+        "the killed run's scratch went with its copy"
+    );
     assert!(
         owned.is_dir() && listed.contains(owned.to_str().unwrap()),
         "{listed}"

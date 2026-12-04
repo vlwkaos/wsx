@@ -460,7 +460,11 @@ pub(crate) fn deploy(
     let ran = output_with_timeout_tail(&mut process, DEPLOY_TIMEOUT, host::CHECK_OUTPUT_BYTES);
     let duration_ms = started.elapsed().as_millis() as u64;
     ops::cargo_clean(&path);
-    let removed = copy::remove(&main, &path, None);
+    let removed = copy::remove_run(
+        &main,
+        &path,
+        !ran.as_ref().is_ok_and(|output| output.status.success()),
+    );
     let (status, mut output) = match &ran {
         Ok(output) => (Some(output.status), host::output_text(output)),
         Err(error) if error.kind() == std::io::ErrorKind::TimedOut => (
@@ -473,6 +477,14 @@ pub(crate) fn deploy(
         && output.contains("Permission denied (publickey")
     {
         output = format!("{output}\n{no_key}");
+    }
+    // ^ Last, so the output's kept tail names it: paths the command printed are gone with the copy.
+    if let Ok(Some(kept)) = &removed {
+        output = format!(
+            "{output}\nwhat the run left in {} is kept at {}",
+            path.join(copy::SCRATCH_DIR).display(),
+            kept.display()
+        );
     }
     // ^ JSON callers parse stdout, so the command's output goes to stderr then.
     if !output.is_empty() {

@@ -157,6 +157,73 @@ impl Fixture {
     }
 }
 
+/// A run copy goes after its run, also a failed one: what a failed run left in the copy's
+/// `.work` (a scenario's diagnostics) is kept in the main checkout's, and the output names it.
+/// A run copy gets none of the main checkout's `.work`; a good run keeps nothing.
+#[test]
+fn a_failed_deploy_keeps_what_its_run_left_in_work() {
+    let fixture = Fixture::new(
+        "mkdir -p .work/run && ls .work >.work/run/had && echo why >.work/run/diag && test -e good",
+    );
+    let project = fixture.root.join("project");
+    fs::write(project.join(".gitignore"), ".work/\n").expect("ignore the scratch folder");
+    fixture.git(&["add", ".gitignore"]);
+    fixture.git(&["commit", "-q", "-m", "ignore .work"]);
+    fs::create_dir_all(project.join(".work")).expect("the main checkout's scratch");
+    fs::write(project.join(".work/mine"), "mine\n").expect("write the owner's file");
+    let kept = || -> Vec<PathBuf> {
+        fs::read_dir(project.join(".work"))
+            .expect("list .work")
+            .map(|entry| entry.expect("an entry").path())
+            .filter(|path| path.is_dir())
+            .collect()
+    };
+
+    let (_, status) = fixture.failed_deploy(&[]);
+    let found = kept();
+    assert_eq!(found.len(), 1, "{found:?} {status}");
+    let name = found[0].file_name().expect("a name").to_string_lossy();
+    assert!(name.starts_with("project-deploy-"), "{name}");
+    assert!(!fixture.root.join(&*name).exists(), "the run copy stayed");
+    assert_eq!(
+        fs::read_to_string(found[0].join("run/diag")).expect("the run's file"),
+        "why\n"
+    );
+    assert_eq!(
+        fs::read_to_string(found[0].join("run/had")).expect("the run's listing"),
+        "run\n",
+        "the run copy got the main checkout's scratch"
+    );
+    let output = status["deploy"]["failed"]["output"]
+        .as_str()
+        .expect("the failure's output");
+    let named = fs::canonicalize(&found[0]).expect("the kept folder");
+    assert!(
+        output.ends_with(&format!("is kept at {}", named.display())),
+        "{output}"
+    );
+
+    fs::write(project.join("good"), "").expect("write the file");
+    fixture.git(&["add", "good"]);
+    fixture.git(&["commit", "-q", "-m", "good"]);
+    let deployed = fixture.wsx(&[
+        "project", "deploy", "-p", "demo", "--commit", "main", "--json",
+    ]);
+    assert!(deployed.status.success(), "{deployed:?}");
+    let succeeded = || {
+        let status = fixture.wsx(&["project", "deployed", "-p", "demo", "--json"]);
+        let status: Value = serde_json::from_slice(&status.stdout).expect("deployed JSON");
+        status["deploy"]["commit"] == fixture.git(&["rev-parse", "main"]).as_str()
+    };
+    let deadline = Instant::now() + Duration::from_secs(60);
+    while !succeeded() {
+        assert!(Instant::now() < deadline, "the good deploy did not record");
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    assert_eq!(kept(), found, "a good deploy kept its scratch");
+    assert!(project.join(".work/mine").is_file());
+}
+
 #[test]
 fn a_failed_deploy_shows_the_end_of_its_output() {
     let fixture = Fixture::new("seq 1 60; echo deploy broke here >&2; exit 3");

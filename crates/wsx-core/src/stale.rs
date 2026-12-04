@@ -16,7 +16,9 @@ use crate::process::{self, Stopped};
 use crate::runtime::{AgentState, Client, Request, Response, SessionId, Snapshot};
 use crate::task::store::TaskDir;
 use crate::task::{
-    copy::READ_TIMEOUT, ledger::default_ref, now_unix_ms, session_news, LogEvent, TaskRecord,
+    copy::{READ_TIMEOUT, SCRATCH_DIR},
+    ledger::default_ref,
+    now_unix_ms, session_news, LogEvent, TaskRecord,
 };
 use anyhow::Result;
 use std::path::{Path, PathBuf};
@@ -980,11 +982,15 @@ fn end_leftovers(
             (Kind::RunCopy, Owner::Run(pid), _) => {
                 let path = PathBuf::from(&leftover.what);
                 ops::cargo_clean(&path);
-                tell(match crate::task::copy::remove(main, &path, None) {
-                    Ok(()) => Note {
+                tell(match crate::task::copy::remove_run(main, &path, true) {
+                    Ok(kept) => Note {
                         text: format!(
-                            "removed {} (run {pid} that made it is gone)",
-                            path.display()
+                            "removed {} (run {pid} that made it is gone){}",
+                            path.display(),
+                            kept.map_or_else(String::new, |kept| format!(
+                                "; its {SCRATCH_DIR} is kept at {}",
+                                kept.display()
+                            ))
                         ),
                         path,
                         flag: false,
@@ -1194,9 +1200,6 @@ fn sweep(
     }
     Ok(())
 }
-
-/// The scratch folder of a checkout (the owner's convention for temp and generated files).
-const SCRATCH_DIR: &str = ".work";
 
 /// Remove each entry of the `.work` folder of the main checkout, its worktrees and the open
 /// task copies `copies` that nothing changed for `keep_ms` (its newest file, folder or link)

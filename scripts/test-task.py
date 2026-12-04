@@ -5847,26 +5847,35 @@ def part_host(created=None):
     # ^ The approved release runs at the land. The project's own deploy waits for the quiet
     # window, then runs for the same commit after it (docs/tasks.md "Deploy and release"). A
     # deploy by hand, no approval, still refuses while the deploy runs.
-    order_log = base / 'order.log'
+    # ^ The deploy holds until the scenario drops `order.hold`: the state between the release
+    # and the deploy's end stays however slow the machine is.
+    order_log, hold = base / 'order.log', base / 'order.hold'
+    hold.touch()
+    ordered = lambda: order_log.read_text() if order_log.exists() else ''
     configure(LAND_CONFIG + """  deploy:
-    command: 'echo start >> ../order.log; sleep 6; echo deploy >> ../order.log'
+    command: 'echo start >> ../order.log; while [ -e ../order.hold ]; do sleep 0.1; done; echo deploy >> ../order.log'
     auto: true
     quietMinutes: 0.2
   release:
     command: 'echo release >> ../order.log'
     approve: true
 """, 'deploy and release order')
-    ord_task = ready_task('WORK order.txt')
-    _, text = manager_says('release once #%d has landed' % ord_task, 'project release --after %d --owner-said' % ord_task)
-    ord_req = approval_lines()[-1]
-    assert (ord_req['action'], ord_req['after']) == ('release', ord_task), ord_req
-    records_before = len(deploy_records())
-    assert land(ord_task)['state'] == 'landed'
-    wait(lambda: order_log.exists() and order_log.read_text() == 'release\nstart\n', 'the release at the land, then the deploy', 60)
-    refused = cli('project', 'deploy', ok=False).stderr
-    assert 'a deploy or release of demo runs' in refused and 'Nothing was run' in refused, refused
-    ord_dec = decision_of(ord_req['id'])
-    assert ord_dec['approved'] and ord_dec['outcome'].startswith('done: release of '), ord_dec
+    # ^ A held deploy left behind would hold the deploy lock against the sections after this one.
+    try:
+        ord_task = ready_task('WORK order.txt')
+        _, text = manager_says('release once #%d has landed' % ord_task, 'project release --after %d --owner-said' % ord_task)
+        ord_req = approval_lines()[-1]
+        assert (ord_req['action'], ord_req['after']) == ('release', ord_task), ord_req
+        records_before = len(deploy_records())
+        assert land(ord_task)['state'] == 'landed'
+        wait(lambda: ordered() == 'release\nstart\n',
+             lambda: 'the release at the land, then the deploy: order.log %r, records %r' % (ordered(), deploy_records()[records_before:]), 60)
+        refused = cli('project', 'deploy', ok=False).stderr
+        assert 'a deploy or release of demo runs' in refused and 'Nothing was run' in refused, refused
+        ord_dec = decision_of(ord_req['id'])
+        assert ord_dec['approved'] and ord_dec['outcome'].startswith('done: release of '), ord_dec
+    finally:
+        hold.unlink()
     wait(lambda: order_log.read_text() == 'release\nstart\ndeploy\n' and deploy_lock_free(), 'the deploy after the quiet window', 30)
     assert [r['kind'] for r in deploy_records()[records_before:]] == ['release', 'deploy'], deploy_records()[records_before:]
     assert all(r['exit'] == 0 for r in deploy_records()[records_before:]), deploy_records()[records_before:]
