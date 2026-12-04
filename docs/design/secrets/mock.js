@@ -1,6 +1,6 @@
-// Mockups of docs/design/secrets.md: Settings > Secrets with the client's own classes and components.
-// ?screen=list|shown|copied|add|gate|replace|wire, &wide for the rail layout. Run by render.mjs.
-import { html, Icon, render, useEffect, useRef } from "../../../crates/wsx-web/web/lib.js";
+// Mockups of docs/design/secrets.md: Settings > Secrets as one page, with the client's own classes and components.
+// ?screen=list|shown|copied|gate|paste|open, &wide for the rail layout. Run by render.mjs.
+import { html, Icon, render, useEffect } from "../../../crates/wsx-web/web/lib.js";
 import { update } from "../../../crates/wsx-web/web/store.js";
 import { confirmDialog, Notices, toast } from "../../../crates/wsx-web/web/ui.js";
 
@@ -10,6 +10,7 @@ const wide = query.has("wide");
 
 update({ site: { name: "wsx", capabilities: ["task_view", "secrets_read", "secrets_write"], panels: ["chat"] }, online: true });
 
+const MASK = "••••••••";
 // name, scope, the uses it is wired to
 const SECRETS = [
   ["CLOUDFLARE_API_TOKEN", "wsx", "deploy"],
@@ -18,16 +19,72 @@ const SECRETS = [
 ];
 const SHOWN = "cf_9vQ2xL7mTz4RkP0aWnE3sYb8HcJd1UfG";
 const shown = (name) => (screen === "shown" || screen === "copied") && name === "CLOUDFLARE_API_TOKEN";
+const opened = (name) => screen === "open" && name === "CLOUDFLARE_API_TOKEN";
+
+// The uses one project offers, each with the command that would get the value. A wired command
+// that changed since it was wired is paused.
+const USES = [
+  ["Deploy", "scripts/deploy-web-live.sh", true],
+  ["Release", "scripts/release.sh", false],
+  ["Routine nightly", "scripts/nightly.sh --report", true, "changed since wired · paused"],
+  ["Panel status", "scripts/status-panel.sh", false],
+  ["My sessions", "agents started there get it too", false],
+];
+
+const ScopeToggle = ({ name, on }) => html`
+  <div class="segmented" role="radiogroup" aria-label=${`${name} scope`}>
+    ${["wsx", "All projects"].map((label) => html`
+      <label class="button button-quiet button-sm segment" key=${label}><input type="radio" name=${`${name}-scope`} checked=${label === on} />${label}</label>`)}
+  </div>`;
+
+// An opened row: scope, what gets it (with each command), a masked field that replaces the value, Remove.
+const Opened = ({ name }) => html`
+  <div class="secret-body">
+    <${ScopeToggle} name=${name} on="wsx" />
+    <div class="options secret-uses" role="group" aria-label=${`${name} given to`}>
+      ${USES.map(([label, command, on, paused]) => {
+        const text = html`<span class="option-text">${label}<span class="option-hint">${label === "My sessions" ? command : html`<code>${command}</code>`}</span>
+          ${paused && html`<span class="option-hint secret-paused">${paused}</span>`}</span>`;
+        // ^ A paused use waits on Confirm in place of its switch.
+        return paused
+          ? html`<div class="option option-row" key=${label}>${text}<button class="button button-sm" type="button">Confirm</button></div>`
+          : html`<label class="option option-row" key=${label}>${text}<input type="checkbox" role="switch" checked=${on} /></label>`;
+      })}
+    </div>
+    <label class="field">New value<input class="input" type="password" value="cf_new_value_example_0000" autocomplete="off" aria-describedby="replaces" />
+      <span class="field-note" id="replaces">Replaces the value on Save.</span></label>
+    <div class="actions secret-remove"><button class="button button-danger" type="button">Remove</button></div>
+  </div>`;
 
 const Secret = ([name, , uses]) => html`
-  <div class="option option-row secret" key=${name} data-shown=${shown(name) ? "" : null}>
-    <a class="option-text secret-open" href="#" aria-label=${`${name}, given to ${uses}`}><code class="secret-name">${name}</code>
-      <span class="option-hint">${uses} · ${shown(name) ? "hides in 0:24" : html`<span aria-label="hidden">••••••••</span>`}</span></a>
+  <div class="option option-row secret" key=${name} data-open=${opened(name) ? "" : null}>
+    <button class="option-text secret-open" type="button" aria-expanded=${opened(name)}><code class="secret-name">${name}</code>
+      <span class="option-hint">${uses} · ${shown(name) ? "hides in 0:24" : html`<span aria-label="hidden">${MASK}</span>`}${opened(name) ? " · new value" : ""}</span></button>
     <span class="secret-acts">
       <button class="button button-sm" type="button">${shown(name) ? "Hide" : "Show"}</button>
       <button class="icon-button" type="button" title="Copy" aria-label=${`Copy ${name}`}><${Icon} name="copy" /></button>
     </span>
     ${shown(name) && html`<code class="secret-value" aria-label=${`${name} value`}>${SHOWN}</code>`}
+    ${opened(name) && html`<${Opened} name=${name} />`}
+  </div>`;
+
+// A parsed line waiting for Save: its name, the value masked, scope and uses as toggles.
+const PENDING = [
+  ["GITHUB_TOKEN", "replaces · asked by wsx lead", "All projects", ["Deploy"]],
+  ["SENTRY_DSN", "new", "wsx", []],
+  ["STRIPE_SECRET_KEY", "new", "wsx", []],
+];
+const Pending = ([name, note, scope, on]) => html`
+  <div class="option option-row secret" key=${name} data-pending="">
+    <span class="option-text"><code class="secret-name">${name}</code><span class="option-hint">${note} · <span aria-label="hidden">${MASK}</span></span></span>
+    <button class="icon-button" type="button" title="Drop" aria-label=${`Drop ${name}`}><${Icon} name="fail" /></button>
+    <div class="secret-body">
+      <${ScopeToggle} name=${name} on=${scope} />
+      <div class="secret-chips" role="group" aria-label=${`${name} given to`}>
+        ${USES.map(([label, command]) => html`
+          <button class="button button-quiet button-sm" type="button" key=${label} title=${command} aria-pressed=${on.includes(label)}>${label}</button>`)}
+      </div>
+    </div>
   </div>`;
 
 const Scope = ({ scope }) => html`
@@ -36,15 +93,24 @@ const Scope = ({ scope }) => html`
     <div class="options">${SECRETS.filter(([, of]) => of === scope).map(Secret)}</div>
   </section>`;
 
+const pending = screen === "paste" ? PENDING.length : screen === "open" ? 1 : 0;
 const Settings = () => html`
   <div class="page">
     <div class="home-top"><h1 class="title">Settings</h1>
-      <button class="icon-button" type="button" title="Add secret" aria-label="Add secret"><${Icon} name="plus" /></button></div>
+      ${pending > 0 && html`<button class="button button-primary button-sm" type="button">Save ${pending}</button>`}</div>
     <nav class="subtabs segmented" aria-label="Settings sections">
       ${["General", "UI", "Usage", "Secrets"].map((label) => html`
         <a class="button button-quiet button-sm" key=${label} href="#" aria-current=${label === "Secrets" ? "page" : null}>${label}</a>`)}
     </nav>
     <div class="scroll settings">
+      <section aria-label="Add">
+        <label class="field secret-add">
+          <textarea class="input secret-input" rows="2" autocomplete="off" autocapitalize="off" spellcheck="false"
+            placeholder="NAME=value, or paste a .env"></textarea>
+          ${screen === "paste" && html`<span class="field-note" data-tone="danger">Line 4 skipped: not NAME=value</span>`}
+        </label>
+        ${screen === "paste" && html`<h2 class="label">To save</h2><div class="options">${PENDING.map(Pending)}</div>`}
+      </section>
       <${Scope} scope="wsx" /><${Scope} scope="All projects" />
       <section aria-label="Recent">
         <h2 class="label">Recent</h2>
@@ -56,77 +122,6 @@ const Settings = () => html`
       </section>
     </div>
   </div>`;
-
-// The uses one project offers: each names the command that would get the value, so the owner
-// sees what runs with it. A wired command that changed since it was wired is paused.
-const USES = [
-  ["Deploy", "scripts/deploy-web-live.sh", true],
-  ["Release", "scripts/release.sh", false],
-  ["Routine nightly", "scripts/nightly.sh --report", true, "changed since wired · paused"],
-  ["Panel status", "scripts/status-panel.sh", false],
-  ["My sessions", "agents started there get it too", false],
-];
-const Uses = ({ only }) => html`
-  <div class="options secret-uses" role="group" aria-label="Given to">
-    ${USES.slice(0, only).map(([label, command, on, paused]) => {
-      const text = html`<span class="option-text">${label}<span class="option-hint">${label === "My sessions" ? command : html`<code>${command}</code>`}</span>
-        ${paused && html`<span class="option-hint secret-paused">${paused}</span>`}</span>`;
-      // ^ A paused use waits on Confirm in place of its switch.
-      return paused
-        ? html`<div class="option option-row" key=${label}>${text}<button class="button button-sm" type="button">Confirm</button></div>`
-        : html`<label class="option option-row" key=${label}>${text}<input type="checkbox" role="switch" checked=${on} /></label>`;
-    })}
-  </div>`;
-
-// A secret's own page: what gets it, then its value's actions.
-const Wire = () => html`
-  <div class="page">
-    <header class="bar">
-      <button class="icon-button" type="button" aria-label="Back to Secrets"><${Icon} name="back" /></button>
-      <div class="bar-title"><span class="bar-label">CLOUDFLARE_API_TOKEN</span><span class="bar-model">wsx</span></div>
-      <div class="bar-tools"><button class="button button-primary button-sm" type="button">Save</button></div>
-    </header>
-    <div class="scroll settings">
-      <section aria-label="Given to"><h2 class="label">Given to</h2><${Uses} /></section>
-      <section aria-label="Value">
-        <h2 class="label">Value</h2>
-        <div class="actions"><button class="button" type="button">Replace</button><button class="button button-danger" type="button">Remove</button></div>
-      </section>
-    </div>
-  </div>`;
-
-// A modal sheet on the native <dialog>, as confirmDialog draws it (ui.js).
-const Dialog = ({ label, children }) => {
-  const dialog = useRef();
-  useEffect(() => { dialog.current.showModal(); document.activeElement.blur(); }, []);
-  return html`<dialog class="sheet" ref=${dialog} aria-label=${label}>${children}</dialog>`;
-};
-const Buttons = ({ confirm }) => html`
-  <div class="actions sheet-actions"><button class="button" type="button">Cancel</button><button class="button button-primary" type="button">${confirm}</button></div>`;
-
-const Add = () => html`
-  <${Dialog} label="Add secret">
-    <h2 class="sheet-title">Add secret</h2>
-    <p class="muted secret-asked">wsx lead asked: deploy needs it.</p>
-    <label class="field">Name<input class="input secret-name" value="GITHUB_TOKEN" autocapitalize="off" spellcheck="false" /></label>
-    <label class="field">Value<input class="input" type="password" value="ghp_example_value_0000" autocomplete="off" /></label>
-    <div class="field" role="group" aria-label="For">For
-      <div class="segmented" role="radiogroup" aria-label="Scope">
-        <label class="button button-quiet button-sm segment"><input type="radio" name="scope" checked />wsx</label>
-        <label class="button button-quiet button-sm segment"><input type="radio" name="scope" />All projects</label>
-      </div>
-    </div>
-    <${Uses} only=${2} />
-    <${Buttons} confirm="Add" />
-  <//>`;
-
-const Replace = () => html`
-  <${Dialog} label="Replace CLOUDFLARE_API_TOKEN">
-    <h2 class="sheet-title">Replace CLOUDFLARE_API_TOKEN</h2>
-    <label class="field">New value<input class="input" type="password" value="cf_new_value_example_0000" autocomplete="off" /></label>
-    <p class="muted secret-asked">Deploy gets it at its next start.</p>
-    <${Buttons} confirm="Replace" />
-  <//>`;
 
 const Rail = () => html`
   <aside class="rail">
@@ -140,7 +135,6 @@ const Rail = () => html`
     </ul></div>
   </aside>`;
 
-const SHEETS = { add: Add, replace: Replace };
 const App = () => {
   useEffect(() => {
     if (screen === "copied") toast("Copied CLOUDFLARE_API_TOKEN");
@@ -148,8 +142,7 @@ const App = () => {
     if (screen === "gate") confirmDialog({ title: "Show CLOUDFLARE_API_TOKEN", text: "Confirm with this device's passkey.", confirm: "Use passkey" }).then(() => {});
     window.mockReady = true;
   }, []);
-  const Sheet = SHEETS[screen];
-  const body = html`<${Notices} /><main class="screen" id="main">${screen === "wire" || screen === "replace" ? html`<${Wire} />` : html`<${Settings} />`}</main>${Sheet && html`<${Sheet} />`}`;
+  const body = html`<${Notices} /><main class="screen" id="main"><${Settings} /></main>`;
   return wide ? html`<div class="app" data-wide><${Rail} /><div class="stage">${body}</div></div>` : html`<div class="app">${body}</div>`;
 };
 render(html`<${App} />`, document.getElementById("app"));
