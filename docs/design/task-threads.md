@@ -166,7 +166,7 @@ a: a reply opens a thread. b: a task is a thread (#580). c: a row that asks the 
 **Decides: owner answers out of reach** (owner 6419: "ping pong on chat transcript to answer"), fewest first, ties by fewer rows. a+c and a+c+t both reach 1; a+c+t draws 49 fewer rows. The 7-day window (`--days 7`) ranks the same: 14 → 1, rows 291 → 256.
 
 - **The cost:** the owner changes view between two messages 54 times in 80, against 0 today. A thread that asks surfaces at the end, so the owner answers from there and the main chat stays where it was.
-- Method: the replay's flat column draws 516 rows; wsx-core's `chat_rows` copy in the script draws 516 for the same window.
+- Method: the replay's flat column draws 516 rows; wsx-core's `chat_rows` copy in the script draws 516 for the same window. Every thread with replies keeps its row in the main chat, also after its ask is answered, so a and c rows are an upper bound.
 - The first run decided on all pairs together and gave 44–47 for every rule. The owner's side was split out because the request is about answering. The lead's side is in the table.
 - Not modelled: the owner writing in the main chat after an ask instead of in its thread. Each such message is one more answer out of reach.
 
