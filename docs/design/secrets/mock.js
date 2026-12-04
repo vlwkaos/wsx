@@ -2,7 +2,7 @@
 // ?screen=list|shown|copied|add|gate|replace|wire, &wide for the rail layout. Run by render.mjs.
 import { html, Icon, render, useEffect, useRef } from "../../../crates/wsx-web/web/lib.js";
 import { update } from "../../../crates/wsx-web/web/store.js";
-import { Notices, toast } from "../../../crates/wsx-web/web/ui.js";
+import { confirmDialog, Notices, toast } from "../../../crates/wsx-web/web/ui.js";
 
 const query = new URLSearchParams(location.search);
 const screen = query.get("screen") ?? "list";
@@ -104,13 +104,6 @@ const Dialog = ({ label, children }) => {
 const Buttons = ({ confirm }) => html`
   <div class="actions sheet-actions"><button class="button" type="button">Cancel</button><button class="button button-primary" type="button">${confirm}</button></div>`;
 
-const Gate = () => html`
-  <${Dialog} label="Show CLOUDFLARE_API_TOKEN">
-    <h2 class="sheet-title">Show CLOUDFLARE_API_TOKEN</h2>
-    <p class="muted">Confirm with this device's passkey.</p>
-    <${Buttons} confirm="Use passkey" />
-  <//>`;
-
 const Add = () => html`
   <${Dialog} label="Add secret">
     <h2 class="sheet-title">Add secret</h2>
@@ -147,10 +140,12 @@ const Rail = () => html`
     </ul></div>
   </aside>`;
 
-const SHEETS = { gate: Gate, add: Add, replace: Replace };
+const SHEETS = { add: Add, replace: Replace };
 const App = () => {
   useEffect(() => {
     if (screen === "copied") toast("Copied CLOUDFLARE_API_TOKEN");
+    // ^ The gate is the client's own confirmation dialog.
+    if (screen === "gate") confirmDialog({ title: "Show CLOUDFLARE_API_TOKEN", text: "Confirm with this device's passkey.", confirm: "Use passkey" }).then(() => {});
     window.mockReady = true;
   }, []);
   const Sheet = SHEETS[screen];
