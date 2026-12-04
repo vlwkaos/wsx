@@ -405,14 +405,6 @@ pub(crate) fn handle_inner(daemon: &Arc<Daemon>, request: Request) -> Result<Res
             timeout_ms,
             include_frame,
         ),
-        Request::AgentExchangeReceipt {
-            exchange_id,
-            round,
-            runtime_generation,
-            receipt,
-        } => {
-            report_agent_exchange_receipt(daemon, exchange_id, round, &runtime_generation, receipt)
-        }
         Request::AgentExchangeCancel {
             exchange_id,
             expected_revision,

@@ -305,8 +305,6 @@ pub enum AgentCmd {
         presence_id: Option<String>,
         #[arg(long, hide = true)]
         escape_interrupts: bool,
-        #[arg(long, hide = true)]
-        exchange_receipts: bool,
         /// The hook reports which prompt each turn takes (see --received)
         #[arg(long, hide = true)]
         prompt_receipts: bool,
@@ -356,17 +354,6 @@ pub enum AgentCmd {
     },
     /// Start an agent on a branch in one call: worktree, session, readiness and request
     Start(AgentStartArgs),
-    /// Submit an adapter-observed receipt for the exact current exchange round
-    #[command(hide = true)]
-    ExchangeReceipt {
-        exchange: runtime::AgentExchangeId,
-        #[arg(long, value_parser = clap::value_parser!(u32).range(1..))]
-        round: u32,
-        #[arg(long, value_parser = parse_exchange_receipt)]
-        receipt: runtime::AgentExchangeReceipt,
-        #[arg(long)]
-        json: bool,
-    },
     /// Inspect one exchange and optionally include its bounded terminal frame
     Inspect {
         exchange: runtime::AgentExchangeId,

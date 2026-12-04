@@ -3,7 +3,7 @@
 The chat panel of the hosted web client ([web-client.md](web-client.md)): a remote chat with one session's agent.
 
 - Sending uses the exchange broker (`docs/agent-orchestration.md`): one exchange per pane, continued round by round. For an idle or done Claude the draft-stash variant is used, so the owner's unsent input is not merged into the message.
-- The page shows the broker's evidence in plain words. `pty_delivery` is "typed into the agent's terminal; the agent has not confirmed it". Only `request_bound` is shown as confirmed.
+- The page shows the broker's evidence in plain words. `pty_delivery` is "typed into the agent's terminal; the agent has not confirmed it".
 - The transcript is the provider's own saved conversation (`wsx_core::integration::memory`). Terminal output is never read into chat. A sent message that is not in the saved conversation yet is shown as pending.
 - A message wsxd could not deliver says so on the pending message, with wsxd's reason (the exchange's `failure`, for example `editor_stash_unconfirmed`), and **Retry** sends it again. A waiting message whose delivery fails stays in the queue, failed with that reason; it is never dropped.
 

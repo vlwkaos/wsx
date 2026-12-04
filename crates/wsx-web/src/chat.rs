@@ -1,6 +1,6 @@
 //! Chat over the provider-neutral exchange broker and provider-native history.
 //! ^ docs/agent-orchestration.md: PTY delivery is not acceptance, and pane lifecycle
-//! is not request-bound completion. This module never reads terminal output; the one
+//! is not proof that the request was completed. This module never reads terminal output; the one
 //! reader of a pane's screen is `question.rs`, for a blocked agent's dialog.
 use crate::queue::{Round, Settled};
 use crate::{
@@ -211,7 +211,6 @@ pub fn exchange_view(exchange: &AgentExchange) -> Value {
         AgentExchangeEvidence::PaneLifecycle => {
             "the agent changed state after delivery; not confirmed for this message"
         }
-        AgentExchangeEvidence::RequestBound => "the agent confirmed this message",
     };
     json!({
         "id": exchange.id,

@@ -100,8 +100,9 @@ pub const WSX_VERSION: &str = env!("CARGO_PKG_VERSION");
 // (docs/daemon-live-upgrade.md "Restored screen").
 // Revision 54 lists a new session as not exited while its program starts; a sweep of exited
 // host sessions could close a starting one (docs/tasks.md "Close").
-// Revision 55 drops the exchange receipt bound to a delivered input (`agent_exchange_bound_receipt`):
-// no adapter sends it.
+// Revision 55 drops exchange receipts (`agent_exchange_receipt`, `agent_exchange_bound_receipt`):
+// no adapter sends one. A saved `completed` state or `request_bound` evidence loads as
+// `done_observed` or `pane_lifecycle`.
 pub const DAEMON_REVISION: u32 = 55;
 
 /// Most live panes one live handoff carries (exited panes go as screens and do not count). More defer a handoff for good (`HandoffUnavailable`),
@@ -555,12 +556,6 @@ pub enum Request {
         #[serde(default)]
         include_frame: bool,
     },
-    AgentExchangeReceipt {
-        exchange_id: AgentExchangeId,
-        round: u32,
-        runtime_generation: String,
-        receipt: AgentExchangeReceipt,
-    },
     AgentExchangeCancel {
         exchange_id: AgentExchangeId,
         expected_revision: u64,
@@ -895,24 +890,20 @@ mod tests {
     }
 
     #[test]
-    fn agent_exchange_receipt_wire_and_legacy_capabilities_are_provider_neutral() {
-        let request = serde_json::from_str::<Request>(
-            r#"{"method":"agent_exchange_receipt","params":{"exchange_id":7,"round":2,"runtime_generation":"0000000000000001:0000000000000001","receipt":"completed"}}"#,
+    fn retired_receipt_values_still_decode() {
+        let capabilities = serde_json::from_str::<AgentCapabilities>(
+            r#"{"prompt":true,"exchange_receipts":true}"#,
         )
         .unwrap();
-        assert!(matches!(
-            request,
-            Request::AgentExchangeReceipt {
-                exchange_id: AgentExchangeId(7),
-                round: 2,
-                runtime_generation,
-                receipt: AgentExchangeReceipt::Completed,
-            } if runtime_generation == "0000000000000001:0000000000000001"
-        ));
-
-        let capabilities = serde_json::from_str::<AgentCapabilities>(r#"{"prompt":true}"#).unwrap();
         assert!(capabilities.prompt);
-        assert!(!capabilities.exchange_receipts);
+        assert_eq!(
+            serde_json::from_str::<AgentExchangeState>(r#""completed""#).unwrap(),
+            AgentExchangeState::DoneObserved
+        );
+        assert_eq!(
+            serde_json::from_str::<AgentExchangeEvidence>(r#""request_bound""#).unwrap(),
+            AgentExchangeEvidence::PaneLifecycle
+        );
     }
 
     #[test]

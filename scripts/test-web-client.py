@@ -2478,7 +2478,7 @@ capabilities = ["terminal_view"]
         (work / 'helper.result').write_text('')
         (work / 'helper.answer').write_text('')
         wait(lambda: next(item for item in call('agent_exchange_list', {'pane_id': helper_pane})['data']
-                          if item['id'] == writer['data']['exchange']['id'])['state'] in ('done_observed', 'completed'), 'helper writer finished', timeout=20)
+                          if item['id'] == writer['data']['exchange']['id'])['state'] == 'done_observed', 'helper writer finished', timeout=20)
         helper_id = sessions.pop('helper')
         helper = next(s for s in call('snapshot')['data']['sessions'] if s['id'] == helper_id)
         assert call('session_close', {'session_id': helper['id'], 'expected_revision': helper['revision']})['type'] == 'ack'

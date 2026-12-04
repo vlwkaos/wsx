@@ -262,7 +262,6 @@ pub struct AgentCapabilities {
     pub resume: bool,
     pub lifecycle: bool,
     pub escape_interrupts: bool,
-    pub exchange_receipts: bool,
     /// The agent's hook reports which prompt each turn took (`PromptReceived`), so a round
     /// it never took ends as not taken (docs/agent-orchestration.md "Taken, not typed").
     pub prompt_receipts: bool,
@@ -316,8 +315,9 @@ pub enum AgentExchangeState {
     DeliveryFailed,
     WorkingObserved,
     BlockedObserved,
+    // ^ `completed`: an exchange saved before daemon revision 55.
+    #[serde(alias = "completed")]
     DoneObserved,
-    Completed,
     ErrorObserved,
     CancelRequested,
     Cancelled,
@@ -332,7 +332,6 @@ impl AgentExchangeState {
         matches!(
             self,
             Self::DoneObserved
-                | Self::Completed
                 | Self::ErrorObserved
                 | Self::DeliveryFailed
                 | Self::Cancelled
@@ -358,15 +357,9 @@ pub enum AgentExchangeEvidence {
     #[default]
     IntentPersisted,
     PtyDelivery,
+    // ^ `request_bound`: an exchange saved before daemon revision 55.
+    #[serde(alias = "request_bound")]
     PaneLifecycle,
-    RequestBound,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum AgentExchangeReceipt {
-    Accepted,
-    Completed,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

@@ -160,7 +160,6 @@ pub fn run(cmd: Command) -> Result<()> {
                 detached,
                 presence_id,
                 escape_interrupts,
-                exchange_receipts,
                 prompt_receipts,
                 received,
                 compacting,
@@ -182,7 +181,6 @@ pub fn run(cmd: Command) -> Result<()> {
                         resume,
                         lifecycle,
                         escape_interrupts,
-                        exchange_receipts,
                         prompt_receipts,
                     },
                     received,
@@ -218,12 +216,6 @@ pub fn run(cmd: Command) -> Result<()> {
                 &scope,
             ),
             AgentCmd::Start(args) => cmd_agent_start(args),
-            AgentCmd::ExchangeReceipt {
-                exchange,
-                round,
-                receipt,
-                json,
-            } => cmd_agent_exchange_receipt(exchange, round, receipt, json),
             AgentCmd::Inspect {
                 exchange,
                 frame,

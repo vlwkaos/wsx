@@ -48,8 +48,7 @@ fn main() -> Result<()> {
                         | cli::AgentCmd::Context { .. }
                         | cli::AgentCmd::Report { .. }
                         | cli::AgentCmd::PresenceRenew { .. }
-                        | cli::AgentCmd::WakeHeartbeat { .. }
-                        | cli::AgentCmd::ExchangeReceipt { .. },
+                        | cli::AgentCmd::WakeHeartbeat { .. },
                 }
                 | cli::Command::Session {
                     subcommand: cli::SessionCmd::Current { .. },

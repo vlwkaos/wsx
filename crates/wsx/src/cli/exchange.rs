@@ -113,10 +113,7 @@ pub(super) fn exchange_result(
     bytes: usize,
 ) -> serde_json::Value {
     let unavailable = |status: &str| serde_json::json!({ "status": status, "round": exchange.round, "text": null });
-    if !matches!(
-        exchange.state,
-        runtime::AgentExchangeState::DoneObserved | runtime::AgentExchangeState::Completed
-    ) {
+    if exchange.state != runtime::AgentExchangeState::DoneObserved {
         return unavailable("round_not_completed");
     }
     let Ok(snapshot) = ops::runtime_snapshot(&runtime::Client::local()) else {
@@ -709,41 +706,6 @@ pub(super) fn pane_frame(pane_id: runtime::PaneId) -> Result<runtime::TerminalFr
         }
         other => unexpected_response(other, "wsxd returned an unexpected view response"),
     }
-}
-
-pub(super) fn parse_exchange_receipt(
-    value: &str,
-) -> std::result::Result<runtime::AgentExchangeReceipt, String> {
-    match value {
-        "accepted" => Ok(runtime::AgentExchangeReceipt::Accepted),
-        "completed" => Ok(runtime::AgentExchangeReceipt::Completed),
-        _ => Err("receipt must be accepted or completed".into()),
-    }
-}
-
-// ^ docs/agent-orchestration.md: only adapters correlate native turns with exact requests.
-// wsxd owns capability, generation, round and state validation. Never bootstrap or retry a receipt.
-pub(super) fn cmd_agent_exchange_receipt(
-    exchange_id: runtime::AgentExchangeId,
-    round: u32,
-    receipt: runtime::AgentExchangeReceipt,
-    json: bool,
-) -> Result<()> {
-    let runtime_generation = std::env::var(runtime::WSX_RUNTIME_GENERATION_ENV)
-        .ok()
-        .filter(|value| !value.trim().is_empty())
-        .context("exchange receipt requires a managed wsx runtime generation")?;
-    let request = runtime::Request::AgentExchangeReceipt {
-        exchange_id,
-        round,
-        runtime_generation,
-        receipt,
-    };
-    agent_exchange_response(
-        runtime::Client::new(runtime::default_socket_path()).call(&request)?,
-        json,
-    )?;
-    Ok(())
 }
 
 pub(super) fn cmd_agent_exchange_inspect(

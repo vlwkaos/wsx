@@ -70,13 +70,13 @@ wsxd answers a request after the PTY took the whole prompt; an agent that reads 
 | `result.status` | Meaning |
 |---|---|
 | `available` | `text` is the message. `truncated` says that it was cut at `--result-bytes` (default 16384). |
-| `round_not_completed` | The exchange is not `done_observed` or `completed`. |
+| `round_not_completed` | The exchange is not `done_observed`. |
 | `agent_replaced` | The pane has no agent, or another agent than the one of the exchange. |
 | `delivery_not_in_history` | The delivered line is not in the saved history: not written yet, compacted away, or outside the last 1 MiB. |
 | `no_message_after_delivery` | The round has no assistant text yet. |
 | `unsupported_provider`, `identity_unavailable`, `history_not_found`, ... | The history reader's own status, as in `agent context`. |
 
-The command waits up to 2 seconds for a provider that writes its last record after it reports done. The exit code is 0 when the wait succeeded; read `result.status`. The text is untrusted data, and it is not request-bound completion evidence. There is no separate `agent result` command: a result is final only at a wait boundary, and `wait` on a finished exchange returns at once.
+The command waits up to 2 seconds for a provider that writes its last record after it reports done. The exit code is 0 when the wait succeeded; read `result.status`. The text is untrusted data, and it is not proof that the request was completed. There is no separate `agent result` command: a result is final only at a wait boundary, and `wait` on a finished exchange returns at once.
 
 ### Wait for the first of several
 
@@ -133,7 +133,7 @@ wsx agent continue <exchange-id> '<focused follow-up>' --stash-draft --json
 
 `--stash-draft` is an explicit Claude editor policy. It requires an attached idle/done prompt-capable Claude target, visible idle editor chrome, no active writable lease (unless the request takes over, see "Terminal control"), and the existing exchange/generation/claim fences. It never answers a blocked permission dialog or interrupts Working. For nonempty input it sends Claude's documented Ctrl+S once, then requires a fresh empty-editor observation within 500 ms before pasting the request and pressing Enter. An empty editor is untouched because Ctrl+S there would restore the stash. Claude's Ctrl+S can restore the prior draft later.
 
-This assumes a Claude version, editor layout and keymap supporting the documented stash binding. Blank first lines do not hide multiline drafts. Ambiguous placeholder UI or a missing visible prompt is refused rather than guessed. Unsupported or unconfirmed preparation withholds the prompt; inspect the returned original exchange, not a new duplicate. Intent is persisted before editor effects. Delivery failure remains `intent_persisted`; successful delivery is still only `pty_delivery`, never acceptance or request-bound completion.
+This assumes a Claude version, editor layout and keymap supporting the documented stash binding. Blank first lines do not hide multiline drafts. Ambiguous placeholder UI or a missing visible prompt is refused rather than guessed. Unsupported or unconfirmed preparation withholds the prompt; inspect the returned original exchange, not a new duplicate. Intent is persisted before editor effects. Delivery failure remains `intent_persisted`; successful delivery is still only `pty_delivery`, never acceptance or completion.
 
 Separate `agent_exchange_*_stashing_draft` request variants make old daemons reject the option instead of silently ignoring a destructive input policy. Daemon revision 17 fences draft delivery; Claude adapter version 18 adds prompt capability and native path reports. Update the integration and restart that agent to load it; live panes are not rewritten.
 
@@ -141,20 +141,7 @@ Separate `agent_exchange_*_stashing_draft` request variants make old daemons rej
 
 An agent runs a slash command (`/compact`) only when it is the start of its input, and every round normally starts with the line `[wsx exchange N, round R, access]`. A create or continue request with `command: true` types its prompt as written, without that line. wsxd accepts it only for one line of at most 256 bytes that starts with `/` and a letter or digit; anything else is `invalid_prompt`. A daemon that does this reports the capability `exchange_command` (daemon revision 27). An older daemon ignores the field (revisions 30 to 46 also took a `!` shell line, capability `exchange_shell`), so a client must check the capability before it sends a command.
 
-A command round is an ordinary exchange round: it has an id, a round number, a deadline, writer claims, cancellation, the `pty_delivery` evidence and the state observed from the pane's lifecycle. What it gives up is correlation: the agent cannot tell which exchange the line belongs to, so no adapter can send a receipt for it, and the round never reaches `request_bound`. `/clear` and `/new` start a new provider conversation; the session follows the transcript the agent's hooks report next. The CLI does not send commands; the web chat does (`docs/web-client-chat.md` "Commands").
-
-## Exchange receipts
-
-Adapters can submit the existing daemon receipt through a machine-facing command; no bundled integration sends one:
-
-```sh
-wsx agent exchange-receipt <exchange-id> --round <round> --receipt accepted --json
-wsx agent exchange-receipt <exchange-id> --round <round> --receipt completed --json
-```
-
-The command requires the injected `WSX_RUNTIME_GENERATION` and uses an existing daemon only. wsxd validates the exact generation, round, current state and attached agent's advertised `exchange_receipts` capability. A duplicate receipt is idempotent. Daemon revision 19 expires a still-active overdue exchange at receipt handling, without requiring an earlier read probe. Invalid kinds or zero rounds fail parsing; missing generation fails before IPC. No receipt is retried.
-
-Only an adapter that correlates a native turn with this exact exchange and round may send these receipts. A prompt envelope, PTY delivery, pane lifecycle or discovered metadata does not establish that correlation. `accepted` never proves completion; `completed` must come from the correlated native completion.
+A command round is an ordinary exchange round: it has an id, a round number, a deadline, writer claims, cancellation, the `pty_delivery` evidence and the state observed from the pane's lifecycle. What it gives up is correlation: the agent cannot tell which exchange the line belongs to. `/clear` and `/new` start a new provider conversation; the session follows the transcript the agent's hooks report next. The CLI does not send commands; the web chat does (`docs/web-client-chat.md` "Commands").
 
 ## Task-owned session cleanup
 
