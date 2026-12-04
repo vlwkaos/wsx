@@ -81,7 +81,7 @@ pub(super) fn allowed(argv: &[String], policy: Policy) -> Result<()> {
         [task, sub, ..] if task == "task" && HIDDEN.contains(&sub.as_str()) => {
             bail!("`wsx task {sub}` is not for an agent")
         }
-        [group, _, ..] if GROUPS.contains(&group.as_str()) => {}
+        _ if in_group(argv) => {}
         _ => bail!("an agent may run only `wsx chat`, `wsx task` and `wsx project` commands"),
     }
     let parsed = Invocation::parse_argv(argv);
@@ -107,6 +107,11 @@ pub(super) fn allowed(argv: &[String], policy: Policy) -> Result<()> {
 
 /// The command groups an agent runs through its host.
 const GROUPS: [&str; 3] = ["chat", "task", "project"];
+
+/// A command group and a word after it.
+fn in_group(argv: &[String]) -> bool {
+    matches!(argv, [group, _, ..] if GROUPS.contains(&group.as_str()))
+}
 
 /// The command as the refusal names it: `chat new`, `project routine changes`, `close --discard`.
 fn command_name(argv: &[String]) -> String {
@@ -142,6 +147,7 @@ fn forward(socket: &Path, argv: Vec<String>) -> Result<i32> {
     let chat = std::env::var_os(ACTOR_ENV).is_some_and(|actor| !actor.is_empty());
     match argv.first().map(String::as_str) {
         Some("chat" | "task" | "project" | "memory") => {}
+        Some("-h" | "--help" | "-V" | "--version") if chat => {}
         Some(group) if chat && !group.starts_with('-') => {}
         _ => bail!("only `wsx chat`, `wsx task`, `wsx project` and `wsx memory` commands run here"),
     }
@@ -216,11 +222,16 @@ pub fn serve_chat(
     serve(listener, move |request: Request| {
         let policy = policy.get();
         // ^ By the parsed command, not the first word: a flag may come before the group.
-        let parsed = <crate::cli::Args as clap::Parser>::try_parse_from(
+        let parsed = match <crate::cli::Args as clap::Parser>::try_parse_from(
             std::iter::once("wsx").chain(request.argv.iter().map(String::as_str)),
-        )
-        .ok()
-        .map(|args| args.command);
+        ) {
+            Ok(args) => Some(args.command),
+            // ^ A group and a word after it: `allowed` and the CLI behind it judge that.
+            Err(_) if in_group(&request.argv) => None,
+            // ^ Anything else is clap's own answer (help, a version, a usage error): it runs
+            // nothing, and `allowed` would refuse it by naming the groups.
+            Err(error) => return clap_answer(&error),
+        };
         use crate::cli::Command;
         match parsed {
             Some(Some(Command::Memory { .. })) => {
@@ -436,6 +447,21 @@ fn read_one<T: serde::de::DeserializeOwned>(stream: &UnixStream, limit: u64) -> 
             value.with_context(|| format!("not a valid message of at most {limit} bytes"))
         }
         None => bail!("the connection closed without a message; run the command again"),
+    }
+}
+
+/// What the CLI prints for an argv clap does not run, with its exit code.
+fn clap_answer(error: &clap::Error) -> Response {
+    let text = error.render().to_string();
+    let (stdout, stderr) = if error.use_stderr() {
+        (String::new(), text)
+    } else {
+        (text, String::new())
+    };
+    Response {
+        stdout,
+        stderr,
+        code: error.exit_code(),
     }
 }
 

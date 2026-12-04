@@ -95,6 +95,31 @@ fn the_lead_runs_any_wsx_command_and_opens_only_tasks_that_meet_no_one() {
     // ^ A command outside `chat`, `task`, `project` and `memory` runs for a trusted chat.
     let reply = chat_runs(&fixture, "RUN wsx session list --json");
     assert!(ran(&reply, "wsx session list").contains("-> 0"), "{reply}");
+    // ^ A command clap does not run gets clap's answer, not a refusal that names the groups.
+    let reply = chat_runs(
+        &fixture,
+        "RUN wsx memory add --kind rule\nRUN wsx memory add --help\nRUN wsx --help\nRUN wsx task",
+    );
+    assert!(
+        ran(&reply, "wsx memory add --kind").contains("-> 2 error:"),
+        "{reply}"
+    );
+    assert!(
+        reply.contains("--slug <SLUG>") && !reply.contains("may run only"),
+        "{reply}"
+    );
+    assert!(
+        ran(&reply, "wsx memory add --help").contains("-> 0 Store a record"),
+        "{reply}"
+    );
+    assert!(
+        ran(&reply, "wsx --help").contains("-> 0 Project-first"),
+        "{reply}"
+    );
+    assert!(
+        ran(&reply, "wsx task").contains("-> 2 Headless worker tasks"),
+        "{reply}"
+    );
     // ^ A chat with a goal is not the lead: it runs only `wsx chat`, `task`, `project` and `memory`.
     let goal = fixture.root.join("goal.md");
     std::fs::write(&goal, "Invoices\n").unwrap();
