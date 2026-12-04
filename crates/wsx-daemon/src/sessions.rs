@@ -212,7 +212,9 @@ pub(crate) fn create_session(
                 session_id,
                 label: "terminal".into(),
                 agent: None,
-                exited: true,
+                // ^ Not ended while its program starts: a sweep closes an exited host
+                // session (docs/tasks.md "Close").
+                exited: false,
                 revision,
             },
             recovery: Some(recipe.clone()),
@@ -238,8 +240,15 @@ pub(crate) fn create_session(
         )?;
         (cwd, session_id, pane_id, terminal_id, revision)
     };
-    let runtime = spawn_runtime(daemon, pane_id, terminal_id, &cwd, &recipe)?;
+    let spawned = spawn_runtime(daemon, pane_id, terminal_id, &cwd, &recipe);
     let mut state = lock(&daemon.state);
+    let runtime = match spawned {
+        Ok(runtime) => runtime,
+        Err(error) => {
+            record_terminal_exit(daemon, &mut state, pane_id);
+            return Err(error);
+        }
+    };
     if state.stopping
         || !state
             .persisted
@@ -247,6 +256,7 @@ pub(crate) fn create_session(
             .iter()
             .any(|worktree| worktree.id == worktree_id)
     {
+        record_terminal_exit(daemon, &mut state, pane_id);
         drop(state);
         runtime.terminate();
         return Err(api(
@@ -255,17 +265,6 @@ pub(crate) fn create_session(
         ));
     }
     let runtime = Arc::new(runtime);
-    if !runtime.exited() {
-        let mut persisted = state.persisted.clone();
-        if let Some(pane) = persisted.panes.iter_mut().find(|pane| pane.id == pane_id) {
-            pane.exited = false;
-        }
-        if let Err(error) = commit_persisted(daemon, &mut state, persisted) {
-            drop(state);
-            runtime.terminate();
-            return Err(error);
-        }
-    }
     state.runtimes.insert(pane_id, Arc::clone(&runtime));
     if runtime.exited() {
         record_terminal_exit(daemon, &mut state, pane_id);

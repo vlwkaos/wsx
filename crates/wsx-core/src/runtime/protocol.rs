@@ -98,7 +98,9 @@ pub const WSX_VERSION: &str = env!("CARGO_PKG_VERSION");
 // Revision 53 keeps a terminal's title through a live handoff and finds Claude's editor under its
 // footer rows when there is no title, so a chat message reaches an idle Claude after an update
 // (docs/daemon-live-upgrade.md "Restored screen").
-pub const DAEMON_REVISION: u32 = 53;
+// Revision 54 lists a session as not exited while its program starts; a sweep of exited host
+// sessions could close a starting one (docs/tasks.md "Close").
+pub const DAEMON_REVISION: u32 = 54;
 
 /// Most live panes one live handoff carries (exited panes go as screens and do not count). More defer a handoff for good (`HandoffUnavailable`),
 /// so `wsx daemon restart` does not wait for it. ref: docs/daemon-live-upgrade.md "Restart and stop"

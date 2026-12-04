@@ -813,7 +813,7 @@ A changed file in the checkout that differs between HEAD and target refuses the 
 |---|---|
 | What an ended task left: sessions in its copy, its processes, its copy (also one git forgot), its branch | the task's end (above), `by: sweep` |
 | Processes running from the copy of an open task whose copy is gone | stopped; its agent, which carries the mark, is not |
-| A wsxd session labelled `task-*` in the project's folders whose every pane exited, outside an open task's copy (a chat host that left, also one in a folder the chat no longer uses) | closed, untold |
+| A wsxd session labelled `task-*` in the project's folders whose every pane exited, outside an open task's copy (a chat host that left, also one in a folder the chat no longer uses); a session whose program wsxd is still starting is not exited | closed, untold |
 | A `<repo>-t<n>` copy or `wsx/t<n>` branch with no task `n` in the store | removed with no uncommitted file and no commit off the default branch or a remote; else flagged once |
 | A detached `<repo>-<deploy\|release\|commit>-<pid>` worktree of the repository (also one git forgot, by its `.git` file) whose process is gone | `cargo clean` and removed; one on a branch, or a folder of that name that is no worktree of it, stays |
 

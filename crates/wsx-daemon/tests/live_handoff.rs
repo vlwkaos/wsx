@@ -975,6 +975,70 @@ fn lifecycle(client: &Client) -> wsx_core::runtime::DaemonLifecycle {
     }
 }
 
+// An exited pane is one whose program ended: the sweep of exited host sessions closes it
+// (docs/tasks.md "Close"). A session whose program wsxd is still starting must not read so.
+#[test]
+fn a_session_being_started_is_never_listed_as_exited() {
+    let mut fixture = Fixture::new();
+    let binary = fixture.wsxd();
+    let client = start(&mut fixture, &binary);
+    sessions(&client, "starting", &[]);
+    let done = AtomicBool::new(false);
+    thread::scope(|scope| {
+        let watcher = scope.spawn(|| {
+            while !done.load(Ordering::Relaxed) {
+                let Response::Snapshot(snapshot) = client.call(&Request::Snapshot).unwrap() else {
+                    panic!("no snapshot");
+                };
+                if let Some(pane) = snapshot.panes.iter().find(|pane| pane.exited) {
+                    return Some(pane.clone());
+                }
+            }
+            None
+        });
+        // ^ Many starts: each has the moment between the session's listing and its program.
+        for number in 0..30 {
+            sessions(&client, "starting", &[(&format!("s{number}"), "sleep 600")]);
+        }
+        done.store(true, Ordering::Relaxed);
+        assert_eq!(
+            watcher.join().unwrap(),
+            None,
+            "a running program's pane read as exited"
+        );
+    });
+    // ^ A program that does not start leaves its pane exited, never a live one without a program.
+    let Response::Snapshot(snapshot) = client.call(&Request::Snapshot).unwrap() else {
+        panic!("no snapshot");
+    };
+    let refused = client.call(&Request::SessionCreate {
+        worktree_id: snapshot.worktrees[0].id,
+        label: "missing".into(),
+        command: vec!["/no/such/program".into()],
+        initial_input: None,
+        rows: 12,
+        cols: 60,
+    });
+    assert!(
+        matches!(refused, Ok(Response::Error(_)) | Err(_)),
+        "{refused:?}"
+    );
+    let Response::Snapshot(snapshot) = client.call(&Request::Snapshot).unwrap() else {
+        panic!("no snapshot");
+    };
+    let session = snapshot.sessions.iter().find(|s| s.label == "missing");
+    let panes = session.map(|session| session.primary_pane);
+    assert!(
+        snapshot
+            .panes
+            .iter()
+            .filter(|pane| Some(pane.id) == panes)
+            .all(|pane| pane.exited),
+        "{:?}",
+        snapshot.panes
+    );
+}
+
 // docs/daemon-live-upgrade.md "Exited panes": a pane whose program exited used to fail the
 // whole handoff (its reader was gone, so the pause wrote into a closed pipe). It now goes
 // as its last screen; the live pane keeps its process.
