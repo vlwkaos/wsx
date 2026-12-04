@@ -644,8 +644,10 @@ impl Host {
                 Event::Request(request, reply) => {
                     let close = matches!(request, HostRequest::Close { .. });
                     let response = self.handle(request);
+                    // ^ A refused close leaves the task as it was, with its host.
+                    let closed = close && response.ok;
                     let _ = reply.send(response);
-                    if close {
+                    if closed {
                         // ^ Give the socket thread time to write the answer.
                         std::thread::sleep(Duration::from_millis(200));
                         return Ok(());
@@ -1114,27 +1116,7 @@ impl Host {
             HostRequest::Handback => self.handback(),
             HostRequest::ChildLanded { child, commits } => self.child_landed(child, commits),
             HostRequest::Notice { text } => self.notice(text),
-            HostRequest::Close { discard } => {
-                if let Some(agent) = self.agent.take() {
-                    agent.stop();
-                }
-                self.end_turn("the task closed");
-                self.record.after = None;
-                self.log(LogEvent::Closed { discarded: discard });
-                // ^ A landed task keeps `landed`: its work is on the default branch. One that
-                // never landed takes its open To check items with it.
-                if self.record.state != TaskState::Landed {
-                    if let Err(error) =
-                        checks::withdraw_open(&self.record.project_id, self.record.id)
-                    {
-                        self.say(&format!("cannot withdraw the items to check: {error:#}"));
-                    }
-                }
-                if self.record.state != TaskState::Landed || discard {
-                    self.set_state(TaskState::Closed);
-                }
-                Ok("closed".into())
-            }
+            HostRequest::Close { discard } => self.close(discard),
         };
         let (ok, message) = match message {
             Ok(message) => (true, message),
@@ -1146,6 +1128,41 @@ impl Host {
             message,
             binary: self.binary.clone(),
         }
+    }
+
+    /// Stop the agent and log the task closed; the caller ends the host. A discard first keeps
+    /// what it drops: when that fails nothing is dropped and the task stays.
+    fn close(&mut self, discard: bool) -> Result<String> {
+        if let Some(agent) = self.agent.take() {
+            agent.stop();
+        }
+        self.end_turn("the task closed");
+        let dropped = match discard.then(|| copy::keep_dropped(&self.record)) {
+            Some(Err(error)) => {
+                let reason = format!("the discard stopped: cannot keep what it drops: {error:#}");
+                if matches!(self.record.state, TaskState::Working | TaskState::Checking) {
+                    self.wait(WaitOn::Owner, reason.clone());
+                }
+                bail!(reason);
+            }
+            kept => kept.and_then(Result::ok).flatten(),
+        };
+        self.record.after = None;
+        self.log(LogEvent::Closed {
+            discarded: discard,
+            dropped,
+        });
+        // ^ A landed task keeps `landed`: its work is on the default branch. One that never
+        // landed takes its open To check items with it.
+        if self.record.state != TaskState::Landed {
+            if let Err(error) = checks::withdraw_open(&self.record.project_id, self.record.id) {
+                self.say(&format!("cannot withdraw the items to check: {error:#}"));
+            }
+        }
+        if self.record.state != TaskState::Landed || discard {
+            self.set_state(TaskState::Closed);
+        }
+        Ok("closed".into())
     }
 
     /// A landed or closed task takes no message: a turn would make it `working` again, and the
@@ -2125,7 +2142,9 @@ impl Host {
                 && !self.record.simplified
                 && !self.record.simplify_asked
                 && self.pending.is_empty()
-                && super::claude::lends_simplify(&self.dir.path),
+                && super::claude::lends_simplify(&self.dir.path)
+                // ^ No change to the repository: nothing to simplify.
+                && !matches!(self.delivery(&result), Some(Ok(_))),
             // ^ What a test, an assert or a capture shows is the worker's to prove: such an
             // item goes back once, within the check retries. ref: docs/tasks.md "To check"
             verify_unproven: !items.is_empty()
@@ -3246,11 +3265,21 @@ impl Host {
             _ => Priority::Normal,
         };
         let events = self.events.clone();
-        let checks: Vec<(usize, String)> = self.record.checks.iter().cloned().enumerate().collect();
+        // ^ A delivery leaves the repository as it was: a check would prove nothing of it, and
+        // its failure would send the worker back to commit something.
+        let delivers = self.after_rebase.is_none()
+            && matches!(self.delivery(&self.current_result()), Some(Ok(_)));
+        let checks: Vec<(usize, String)> = match delivers {
+            true => Vec::new(),
+            false => self.record.checks.iter().cloned().enumerate().collect(),
+        };
         // ^ #137 ran fmt, build and nextest twice on one tree.
         let (_, mut stored, to_run) = self.kept_checks(&checks);
         if to_run.is_empty() {
-            self.say("every check already ran on this tree");
+            self.say(match delivers {
+                true => "no change to the repository: no check runs on its artifacts",
+                false => "every check already ran on this tree",
+            });
             let _ = events.send(Event::ChecksDone(epoch, stored.into_values().collect()));
             return;
         }
@@ -3578,6 +3607,17 @@ impl Host {
             self.collect_verify(commit, carries);
         }
         self.say(&format!("revision r{revision} at {commit:.12}"));
+        if state == TaskState::Ready && after_rebase.is_none() {
+            match self.delivery(result) {
+                // ^ From checking straight to landed, as a landing goes.
+                Some(Ok(artifacts)) => return self.settle_landed(commit, false, artifacts),
+                Some(Err(reason)) => {
+                    self.say(&format!("its artifacts do not end the task: {reason}"));
+                    self.log(LogEvent::Undelivered { reason });
+                }
+                None => {}
+            }
+        }
         // ^ A landing goes from checking straight to landed, or to ready with
         // land_stopped: readers never see a ready task that is still landing.
         let failed: Vec<&CheckResult> = results
@@ -3647,6 +3687,74 @@ impl Host {
                 };
                 self.finish_landing(finished, state);
             }
+        }
+    }
+
+    /// Whether a done result ends the task as delivered: it declares artifacts and the task
+    /// changed nothing in the repository. None: the result goes the usual way (no artifacts,
+    /// commits to land, or something that keeps the task open: a hold, a wait, a queued
+    /// message, an open child, a question to the owner). `Err`: why the declared artifacts
+    /// do not end it. ref: docs/tasks.md "Artifacts"
+    fn delivery(&self, result: &WorkerResult) -> Option<Result<Vec<String>, String>> {
+        let record = &self.record;
+        if result.status != "done"
+            || result.artifacts.is_empty()
+            || record.hold.is_some()
+            || record.after.is_some()
+            || !self.pending.is_empty()
+            || asks_owner(&result.summary)
+            || view::refuse_open_children(&record.project_id, record.id, "end").is_err()
+        {
+            return None;
+        }
+        let copy = &record.working_copy;
+        let judged = || -> Result<bool> {
+            let target = &record.default_branch;
+            // ^ HEAD too: a commit on a detached HEAD goes with the copy as well.
+            if copy::commits_after(copy, Some(target), "HEAD")? > 0
+                || copy::unlanded_commits(&record.project_path, &record.branch, target)? > 0
+            {
+                return Ok(false);
+            }
+            // ^ A capture of a To check item may sit in the copy: it is kept with the task.
+            let captures: Vec<&Path> = result
+                .human_verify
+                .iter()
+                .flat_map(|item| item.captures.iter().chain(std::iter::once(&item.poster)))
+                .map(|path| {
+                    Path::new(path)
+                        .strip_prefix(copy)
+                        .unwrap_or(Path::new(path))
+                })
+                .collect();
+            let changed: Vec<String> = copy::uncommitted(copy)?
+                .into_iter()
+                .filter(|path| !captures.contains(&Path::new(path)))
+                .collect();
+            if !changed.is_empty() {
+                bail!(
+                    "the working copy has uncommitted changes: {}",
+                    changed.join(", ")
+                );
+            }
+            let inside = copy.canonicalize()?;
+            for path in &result.artifacts {
+                if !Path::new(path).is_absolute() {
+                    bail!("{path} is not an absolute path");
+                }
+                let real = Path::new(path)
+                    .canonicalize()
+                    .with_context(|| format!("cannot find {path}"))?;
+                if real.starts_with(&inside) {
+                    bail!("{path} is in the working copy, which goes with the task");
+                }
+            }
+            Ok(true)
+        };
+        match judged() {
+            Ok(true) => Some(Ok(result.artifacts.clone())),
+            Ok(false) => None,
+            Err(error) => Some(Err(format!("{error:#}"))),
         }
     }
 
@@ -4243,7 +4351,7 @@ impl Host {
             branch: self.record.branch.clone(),
             commit: head.to_string(),
         });
-        self.settle_landed(head, false);
+        self.settle_landed(head, false, Vec::new());
         Ok(format!(
             "opened {url} for r{} at {head:.12}",
             self.record.revision
@@ -4312,13 +4420,15 @@ impl Host {
     /// "To check"). A child's items wait in its `result.json`, its captures kept, until its
     /// parent lands.
     fn landed(&mut self, commit: &str) {
-        self.settle_landed(commit, true);
+        self.settle_landed(commit, true, Vec::new());
     }
 
     /// The task is `landed` at `commit`. `moved`: its target branch moved (a local land), so open
     /// tasks that overlap hear of it and a deploy may be due; a pull request moves nothing.
-    fn settle_landed(&mut self, commit: &str, moved: bool) {
-        if self.record.parent.is_some() {
+    /// With `artifacts` it ended as delivered: nothing landed, its result is those files.
+    fn settle_landed(&mut self, commit: &str, moved: bool, artifacts: Vec<String>) {
+        // ^ A child's artifacts do not wait for the parent's land: its items join now.
+        if self.record.parent.is_some() && artifacts.is_empty() {
             self.keep_verify_for_parent();
         } else {
             self.collect_verify(commit, false);
@@ -4334,8 +4444,11 @@ impl Host {
                 ));
             }
         }
-        self.log(LogEvent::Landed {
-            commit: commit.to_string(),
+        self.log(match artifacts.is_empty() {
+            true => LogEvent::Landed {
+                commit: commit.to_string(),
+            },
+            false => LogEvent::Delivered { artifacts },
         });
         self.refuse_queued(commit);
         self.write_report();

@@ -184,6 +184,9 @@ pub struct TaskConfig {
     /// `tasks.prune.scratchDays` in seconds: an entry of a checkout's `.work` that nothing
     /// changed this long is removed; 0 is off.
     pub prune_scratch_secs: u64,
+    /// `tasks.prune.droppedDays` in seconds: how long the ref of what a discard dropped is
+    /// kept; 0 keeps it.
+    pub prune_dropped_secs: u64,
     /// `tasks.prune.sweepMinutes` in seconds: how often the repo service's cleanup pass runs
     /// besides its start and a task's end. ref: docs/tasks.md "Close"
     pub prune_sweep_secs: u64,
@@ -312,6 +315,7 @@ impl Default for TaskConfig {
             prune_idle_secs: 14 * 24 * 60 * 60,
             prune_remove_secs: 30 * 24 * 60 * 60,
             prune_scratch_secs: 3 * 24 * 60 * 60,
+            prune_dropped_secs: 14 * 24 * 60 * 60,
             prune_sweep_secs: 60 * 60,
         }
     }

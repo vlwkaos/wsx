@@ -430,8 +430,12 @@ fn resolutions(
                     ..
                 } if blocked => format!("#{id} got an answer"),
                 // ^ A landing is the worker's "done" bubble in the chat, not a line.
-                LogEvent::Closed { discarded: true } => format!("#{id} was closed and discarded"),
-                LogEvent::Closed { discarded: false } => format!("#{id} was closed"),
+                LogEvent::Closed {
+                    discarded: true, ..
+                } => format!("#{id} was closed and discarded"),
+                LogEvent::Closed {
+                    discarded: false, ..
+                } => format!("#{id} was closed"),
                 LogEvent::Agent { .. } => continue,
                 _ => {
                     blocked = false;

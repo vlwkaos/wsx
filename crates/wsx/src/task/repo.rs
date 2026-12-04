@@ -1274,6 +1274,39 @@ impl Repo {
                 if let Some(after) = record.after.as_ref().filter(|_| record.state.is_open()) {
                     summary.push_str(&format!("; waits for #{} to land", after.task));
                 }
+                if record.state == TaskState::Closed {
+                    let dropped = dir.last_event(|event| match event {
+                        LogEvent::Closed { dropped, .. } => dropped.clone(),
+                        _ => None,
+                    });
+                    // ^ What went and how to get it back come before the worker's old words.
+                    if let Ok(Some(dropped)) = dropped {
+                        summary = format!("{}; {summary}", dropped.words());
+                    }
+                }
+                if record.state == TaskState::Landed {
+                    if let Some(artifacts) = wsx_core::task::status::delivered(&dir) {
+                        summary.push_str(&format!("; delivered {}", artifacts.join(", ")));
+                    }
+                }
+                if record.state == TaskState::Ready && record.paths_total == 0 {
+                    let refused = dir
+                        .last_event(|event| match event {
+                            LogEvent::Undelivered { reason } => Some(Some(reason.clone())),
+                            LogEvent::Revision { .. } => Some(None),
+                            _ => None,
+                        })
+                        .ok()
+                        .flatten()
+                        .flatten();
+                    if let Some(reason) = refused {
+                        summary.push_str(&format!("; its artifacts did not end it: {reason}"));
+                    }
+                    summary.push_str(&format!(
+                        "; nothing to land: `wsx task close {}` ends it",
+                        record.id
+                    ));
+                }
                 // ^ The worker was sent back once and still did not run the simplify skill.
                 // ref: docs/tasks.md "Workflow"
                 if record.state == TaskState::Ready && record.simplify_missing() {
@@ -1662,7 +1695,10 @@ fn ended_ms(dir: &store::TaskDir, record: &TaskRecord) -> u64 {
         .find(|entry| {
             matches!(
                 entry.event,
-                LogEvent::Landed { .. } | LogEvent::PrOpened { .. } | LogEvent::Closed { .. }
+                LogEvent::Landed { .. }
+                    | LogEvent::Delivered { .. }
+                    | LogEvent::PrOpened { .. }
+                    | LogEvent::Closed { .. }
             )
         })
         .map_or(record.updated_unix_ms, |entry| entry.unix_ms)

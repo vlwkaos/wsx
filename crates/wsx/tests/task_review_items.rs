@@ -109,6 +109,72 @@ fn refusal(output: &std::process::Output) -> String {
 
 const PNG: &[u8] = b"\x89PNG";
 
+// ref: docs/tasks.md "Artifacts"
+#[test]
+fn a_task_that_delivers_a_file_outside_the_repository_ends_with_no_owner_step() {
+    let fixture = auto_land(CHECKS);
+    let main = fixture.git(&["rev-parse", "main"]);
+    let made = fixture.root.join("vault/report.pdf");
+    let id = fixture.new_task(&format!("HV CAPTURE ARTIFACT {}", made.display()));
+    closed(&fixture, &id);
+    let task = fixture.json(&["task", "show", &id, "--json"]);
+    let entries = fixture.entries(&task);
+    // ^ Delivered, not landed: no check, no review, nothing on main.
+    assert_eq!(count(&entries, "delivered"), 1, "{}", fixture.log(&task));
+    assert_eq!(count(&entries, "landed"), 0);
+    assert_eq!(count(&entries, "review"), 0);
+    assert!(
+        entries
+            .iter()
+            .filter(|entry| entry["kind"] == "checks")
+            .all(|entry| entry["results"] == json!([])),
+        "{}",
+        fixture.log(&task)
+    );
+    assert_eq!(fixture.git(&["rev-parse", "main"]), main);
+    assert!(made.is_file());
+    assert_eq!(task["status"]["label"], "Delivered", "{task}");
+    let report = task["report_text"].as_str().expect("report");
+    assert!(
+        report.contains("## Artifacts") && report.contains(made.to_str().unwrap()),
+        "{report}"
+    );
+    // ^ Its item stays on the list with the capture kept after the copy went.
+    let items = items_of(&fixture, &id);
+    assert_eq!(items.len(), 1, "{items:?}");
+    let capture = items[0]["captures"][0].as_str().expect("a capture");
+    let kept = fs::read(task_folder(&task).join(capture)).expect("the kept capture");
+    assert!(kept.starts_with(PNG));
+}
+
+// ref: docs/tasks.md "Artifacts"
+#[test]
+fn a_ready_task_with_nothing_to_land_waits_for_one_plain_close() {
+    let fixture = auto_land(CHECKS);
+    let gone = fixture.root.join("vault/missing.pdf");
+    for (prompt, refused) in [
+        (format!("GONE {}", gone.display()), true),
+        ("NOOP".to_string(), false),
+    ] {
+        let id = fixture.new_task(&prompt);
+        let task = fixture.settled(&id);
+        assert_eq!(task["state"], "ready", "{}", fixture.log(&task));
+        assert_eq!(task["status"]["label"], "Ready, nothing to land", "{task}");
+        let entries = fixture.entries(&task);
+        assert_eq!(count(&entries, "undelivered"), usize::from(refused));
+        assert_eq!(count(&entries, "review"), 0, "{}", fixture.log(&task));
+        if refused {
+            assert!(
+                fixture.log(&task).contains("cannot find"),
+                "{}",
+                fixture.log(&task)
+            );
+        }
+        let output = fixture.wsx(&["task", "close", &id]);
+        assert!(output.status.success(), "{output:?}");
+    }
+}
+
 // ref: docs/tasks.md "Review"
 #[test]
 fn an_auto_landed_task_puts_its_human_verify_items_on_the_to_check_list() {

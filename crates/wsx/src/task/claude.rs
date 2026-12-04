@@ -272,7 +272,12 @@ fn worker_instructions(record: &TaskRecord, workflow: &TaskWorkflow, skills: boo
     format!(
         "You are a task worker in a separate working copy on branch {}. \
          Nobody reads your terminal: work without asking questions. \
-         Build what the prompt asks and commit your changes with git before you finish. \
+         Build what the prompt asks. Commit every change to the repository with git before \
+         you finish. A deliverable that belongs outside the repository (a file in another \
+         folder, such as iCloud or a vault) is not copied into it: write it where it belongs, \
+         list its absolute path in `artifacts` of your last result, and make no commit for it; \
+         a done result with artifacts and no change to the repository ends the task, so what \
+         a person should look at goes in `human_verify`. \
          Build and test what you change. {skills}{build} \
          Every model call reads your whole context again, so use few calls: put the searches \
          and reads you already know you need in one message, not one after another, and read \

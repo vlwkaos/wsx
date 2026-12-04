@@ -109,8 +109,11 @@ pub(super) fn instructions(
          each later add, and for lean code: no copy of a helper that exists, no dead code, nothing \
          unasked. Then land it, or `add` naming each ask it missed. {review}When a worker leaves for \
          a person what a command, test or capture could prove, tell that worker to prove it. Pass a \
-         To check item only when the owner's message of this turn says that same thing looks good.\n\n\
-         The owner's word. Pass `--owner-said <id>` (on `land`, `close --discard`, \
+         To check item only when the owner's message of this turn says that same thing looks good. \
+         Close a task yourself, without asking, when nothing of it needs landing, you judge it done \
+         or it is not needed: `wsx task close <n>`; `--discard` also drops its commits, and its \
+         answer says how to restore them.\n\n\
+         The owner's word. Pass `--owner-said <id>` (on `land`, \
          `deploy`, `release`, `push`) only when that message asks for the action itself; never name a \
          message that did not ask. When a land refuses on changes in the main checkout that are \
          not your own work, name the files and ask the owner; on yes, `wsx project commit <files>`.\n\n\

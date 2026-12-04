@@ -8,8 +8,8 @@
 // The project lands by hand and has: #1 and #4 waiting for a host, #2 ready with an item to
 // check, #3 ready, #5 closed after a long report the manager heard of, #6 working (its prompt
 // opens with "Owner asked:"), #7 and #8 landed with an item each to check, #7 with an image capture and #8 with a video (#7's summary has two
-// sentences), and two pending approvals: a1 lands #3, a2 discards #4 (shown as
-// "Approve land #3", "Approve discard #4"). Writing <restart-file> asks the test to restart
+// sentences), and two pending approvals: a1 lands #3, a2 lands #4 (shown as
+// "Approve land #3", "Approve land #4"). Writing <restart-file> asks the test to restart
 // the server with another site name, so it serves another build; it writes <restart-file>.done.
 // Each capture is saved with the slop audit and, on a phone, the mobile audit of
 // /ui-view-standards beside it (scripts/mobile-audit.js, or the file WSX_MOBILE_AUDIT names).
@@ -883,7 +883,7 @@ const openChecks = await evaluate(`fetch('api/tasks/${project}/checks').then((r)
 const expectedRows = ["#1 Answer", "#4 Answer", " Deny+Approve", " Deny+Approve", "#2 Land", "#3 Land", ...openChecks.map((item) => `${item[0]} Reply+Fail+Pass`)];
 if (rowWords.join("|") !== expectedRows.join("|")) await fail(`the For you rows are ${JSON.stringify(listedRows)}`);
 if (JSON.stringify(listedRows.slice(6)) !== JSON.stringify(openChecks)) await fail(`the To check rows are ${JSON.stringify(listedRows.slice(6))}, not ${JSON.stringify(openChecks)}`);
-if (listedRows[0][2] !== "Waiting for your answer" || listedRows[2][1] !== "Approve land #3" || listedRows[3][1] !== "Approve discard #4" || listedRows[2][2] !== "did: WORK b.txt"
+if (listedRows[0][2] !== "Waiting for your answer" || listedRows[2][1] !== "Approve land #3" || listedRows[3][1] !== "Approve land #4" || listedRows[2][2] !== "did: WORK b.txt"
   || listedRows[4][2] !== "Ready, waiting for you to land it") await fail(`the Needs you rows read ${JSON.stringify(listedRows)}`);
 // ^ One list at a time: a tap on another pill switches, a tap on the open pill closes.
 await click(".pill[data-kind=tasks]");
@@ -960,14 +960,14 @@ await openReservoir();
 // tag opens Needs you at that approval's row, the one place to approve (docs/web-client-tasks.md "Project screen").
 const tagsOf = () => evaluate("[...document.querySelectorAll('.bubble[data-side=in] .bubble-need')].map((node) => node.textContent.trim())");
 const inBubble = await tagsOf();
-if (inBubble.join("|") !== "Needs you: Approve land #3|Needs you: Approve discard #4" || await count(".bubble .bubble-approval, .bubble .need-action")) await fail(`the reply bubble's approvals are ${JSON.stringify(inBubble)}`);
+if (inBubble.join("|") !== "Needs you: Approve land #3|Needs you: Approve land #4" || await count(".bubble .bubble-approval, .bubble .need-action")) await fail(`the reply bubble's approvals are ${JSON.stringify(inBubble)}`);
 await evaluate("document.querySelector('.bubble .bubble-need').scrollIntoView({ block: 'center' })");
 await shot("reply-approvals");
 await closeReservoir();
 // ^ The mark lasts 2 s, so an observer records it; the row's place is read once the list has settled.
 await evaluate(`window.marked = new Set(); new MutationObserver((list) => { for (const change of list) if (change.target.hasAttribute('data-found') && change.target.dataset.key) window.marked.add(change.target.dataset.key); })
   .observe(document.body, { subtree: true, attributes: true, attributeFilter: ['data-found'] })`);
-for (const [at, label] of [[1, "Approve discard #4"], [0, "Approve land #3"]]) {
+for (const [at, label] of [[1, "Approve land #4"], [0, "Approve land #3"]]) {
   await evaluate(`document.querySelectorAll('.bubble .bubble-need')[${at}].click()`);
   await until(`!!document.querySelector('.reservoir-list[aria-label="For you"]') && ${rowOf(label)} && window.marked.has(${rowOf(label)}.dataset.key)`, `the tag of ${label} did not open its row marked in Needs you`);
   await until(`(() => { const box = document.querySelector('.reservoir-scroll').getBoundingClientRect(), at = ${rowOf(label)}.getBoundingClientRect(); return at.top >= box.top - 1 && at.bottom <= box.bottom + 1; })()`, `the row of ${label} is not in view in Needs you`);
@@ -2180,11 +2180,11 @@ phase("#4: a pending approval in the sentence and its buttons. Deny");
 // ^ Opened from the chat: its close is history back, and from #2's sheet it would return to #2.
 await go(chat);
 await go(page(4));
-await until("!!document.querySelector('.task-next button[aria-label=\"Approve discard #4\"]')", "#4 shows no pending approval");
+await until("!!document.querySelector('.task-next button[aria-label=\"Approve land #4\"]')", "#4 shows no pending approval");
 // ^ The story says what an action is for; its row holds the buttons alone.
 if ((await text(".task-next p")).length) await fail(`an action row repeats the story: ${await text(".task-next p")}`);
 told = await story();
-if (told.ask !== "Its chat asks: Approve discard #4" || told.next !== "It goes on when you approve or deny it." || await sheetState() !== "Waiting for your approval") await fail(`the top of a blocked task with an approval reads ${JSON.stringify(told)}`);
+if (told.ask !== "Its chat asks: Approve land #4" || told.next !== "It goes on when you approve or deny it." || await sheetState() !== "Waiting for your approval") await fail(`the top of a blocked task with an approval reads ${JSON.stringify(told)}`);
 // ^ No Shared files outside a conflict.
 if ((await openSections()).includes("Shared files")) await fail("a task that is not in conflict shows Shared files");
 await shot("task-blocked", ".composer-send");
@@ -2194,7 +2194,7 @@ await buttonRoom("#4's sheet");
 await shot("task-blocked", ".composer-send");
 await resize([390, 844, 2]);
 await clickNext("Deny");
-await until("!document.querySelector('.task-next button[aria-label=\"Approve discard #4\"]')", "the denied approval stayed", 300);
+await until("!document.querySelector('.task-next button[aria-label=\"Approve land #4\"]')", "the denied approval stayed", 300);
 told = await story();
 if (!told.ask || told.next !== "Answer its chat; the worker goes on then.") await fail(`the story of a blocked task reads ${JSON.stringify(told)}`);
 if (await count(".task-sheet textarea, .task-message, .task-steer")) await fail("the sheet still has a message field");

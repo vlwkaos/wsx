@@ -103,12 +103,15 @@ pub fn line(event: &LogEvent) -> Option<(&'static str, String)> {
             ("checks", text)
         }
         LogEvent::Landed { commit } => ("landed", view::short_commit(commit).into()),
+        LogEvent::Delivered { artifacts } => ("delivered", artifacts.join(", ")),
+        LogEvent::Undelivered { reason } => ("not delivered", reason.clone()),
         LogEvent::PrOpened { url, .. } => ("pull request", url.clone()),
-        LogEvent::Closed { discarded } => (
+        LogEvent::Closed { discarded, dropped } => (
             "closed",
-            match discarded {
-                true => "discarded".into(),
-                false => "kept".into(),
+            match (discarded, dropped) {
+                (_, Some(dropped)) => format!("discarded: {}", dropped.words()),
+                (true, None) => "discarded".into(),
+                (false, None) => "kept".into(),
             },
         ),
         LogEvent::Moved { chat, by } => (
@@ -186,24 +189,23 @@ pub fn outcome(dir: &TaskDir, record: &TaskRecord) -> String {
     match record.state {
         TaskState::Landed => dir
             .last_entry(|entry| match &entry.event {
-                LogEvent::Landed { commit } => Some((entry.unix_ms, commit.clone())),
+                LogEvent::Landed { commit } => Some((
+                    entry.unix_ms,
+                    "landed",
+                    format!(" {}", view::short_commit(commit)),
+                )),
+                LogEvent::Delivered { .. } => Some((entry.unix_ms, "delivered", String::new())),
                 _ => None,
             })
             .ok()
             .flatten()
             .map_or_else(
                 || "landed".into(),
-                |(at, commit)| {
-                    format!(
-                        "landed {} {}",
-                        &day_of(at)[5..],
-                        view::short_commit(&commit)
-                    )
-                },
+                |(at, word, commit)| format!("{word} {}{commit}", &day_of(at)[5..]),
             ),
         TaskState::Closed => match dir
             .last_event(|event| match event {
-                LogEvent::Closed { discarded } => Some(*discarded),
+                LogEvent::Closed { discarded, .. } => Some(*discarded),
                 _ => None,
             })
             .ok()

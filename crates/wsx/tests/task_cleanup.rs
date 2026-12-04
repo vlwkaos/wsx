@@ -342,3 +342,84 @@ fn within(limit: Duration, mut done: impl FnMut() -> bool) -> bool {
     }
     true
 }
+
+// ref: docs/tasks.md "Close"
+#[test]
+fn a_chat_discards_a_ready_task_by_itself_and_what_it_dropped_can_be_restored() {
+    let fixture = Fixture::new();
+    let as_chat = |args: &[&str]| {
+        fixture
+            .command(Path::new(env!("CARGO_BIN_EXE_wsx")))
+            .env("WSX_TASK_ACTOR", "chat:demo")
+            .args(args)
+            .output()
+            .expect("run wsx as the chat")
+    };
+    let task = fixture.new_task("WORK a.txt");
+    let record = fixture.settled(&task)["record"].clone();
+    let copy = PathBuf::from(record["working_copy"].as_str().expect("the copy"));
+    fs::write(copy.join("note.txt"), "never committed\n").expect("write in the copy");
+    // ^ A discard kept long ago: the pass that sees this task end removes its ref.
+    fixture.git(&["update-ref", "refs/wsx/dropped/9/1000", "HEAD"]);
+
+    let plain = as_chat(&["task", "close", &task]);
+    assert!(!plain.status.success(), "{plain:?}");
+    let closed = as_chat(&["task", "close", &task, "--discard", "--json"]);
+    assert!(closed.status.success(), "{closed:?}");
+    let closed: serde_json::Value = serde_json::from_slice(&closed.stdout).expect("JSON");
+    assert_eq!(closed["state"], "closed", "{closed}");
+    let line = closed["dropped"].as_str().expect("what was dropped");
+    assert!(
+        line.starts_with("dropped 1 commit, 2 files (a.txt, note.txt); restore: git branch")
+            && line.ends_with("(kept 14 days)"),
+        "{line}"
+    );
+    assert!(!copy.exists());
+    assert_eq!(fixture.git(&["branch", "--list", "wsx/t1"]), "");
+    let ledger = fixture.json(&["chat", "ledger", "-p", "demo", "--json"]);
+    assert!(
+        ledger["approvals"].as_array().is_none_or(Vec::is_empty),
+        "{ledger}"
+    );
+
+    let reference = line
+        .split_whitespace()
+        .find(|word| word.starts_with("refs/wsx/dropped/1/"))
+        .expect("the kept ref");
+    fixture.git(&["branch", "t1-restored", reference]);
+    assert!(!fixture.git(&["show", "t1-restored:a.txt"]).is_empty());
+    assert_eq!(
+        fixture.git(&["show", "t1-restored:note.txt"]),
+        "never committed"
+    );
+    // ^ The chat hears the same line in its event; the old ref is gone, this one stays.
+    assert!(
+        within(Duration::from_secs(30), || {
+            let read = fixture.wsx(&["chat", "read", "--chat", "demo", "-p", "demo", "--json"]);
+            String::from_utf8_lossy(&read.stdout).contains("restore: git branch t1-restored")
+                && fixture
+                    .git(&["for-each-ref", "refs/wsx/dropped/9/"])
+                    .is_empty()
+        }),
+        "{}",
+        String::from_utf8_lossy(
+            &fixture
+                .wsx(&["chat", "read", "--chat", "demo", "-p", "demo", "--json"])
+                .stdout
+        )
+    );
+    assert!(!fixture.git(&["for-each-ref", reference]).is_empty());
+
+    // ^ A task the owner works on by hand is theirs alone.
+    let held = fixture.new_task("WORK b.txt");
+    fixture.settled(&held);
+    fixture.json(&["task", "hand", &held, "--json"]);
+    let refused = as_chat(&["task", "close", &held, "--discard"]);
+    assert!(
+        !refused.status.success()
+            && String::from_utf8_lossy(&refused.stderr).contains("only the owner closes it"),
+        "{refused:?}"
+    );
+    let owned = fixture.wsx(&["task", "close", &held, "--discard"]);
+    assert!(owned.status.success(), "{owned:?}");
+}

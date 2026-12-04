@@ -19,7 +19,7 @@ pub struct OwnerSaid {
     pub(super) owner_said: Option<u64>,
 }
 
-/// `--owner-said <id>` and `--after <n>` on `land`, `close --discard`, `deploy`, `release` and
+/// `--owner-said <id>` and `--after <n>` on `land`, `deploy`, `release` and
 /// `push`: the owner's go of this turn for an action that can run only once #n has landed.
 #[derive(clap::Args)]
 pub struct OwnerSaidAfter {
@@ -137,11 +137,10 @@ pub enum TaskCmd {
     /// Remove the working copy, session and branch
     Close {
         task: String,
-        /// Close although the branch has commits that are not on the default branch
+        /// Close although the branch has commits that are not on the default branch: what it
+        /// drops is kept under a ref for `tasks.prune.droppedDays`
         #[arg(long)]
         discard: bool,
-        #[command(flatten)]
-        said: OwnerSaidAfter,
     },
     /// Work on the task by hand in its working copy, with the worker's conversation, or give it
     /// back with --back: its commits are checked as the next revision (owner only)

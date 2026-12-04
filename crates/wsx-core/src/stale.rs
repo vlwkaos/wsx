@@ -481,9 +481,15 @@ fn delete_task_branch(dir: &TaskDir, record: &TaskRecord) -> Result<()> {
             crate::task::copy::unlanded_commits(main, &record.branch, &record.default_branch)?;
         let discarded = || {
             dir.read_log().is_ok_and(|entries| {
-                entries
-                    .iter()
-                    .any(|entry| matches!(entry.event, LogEvent::Closed { discarded: true }))
+                entries.iter().any(|entry| {
+                    matches!(
+                        entry.event,
+                        LogEvent::Closed {
+                            discarded: true,
+                            ..
+                        }
+                    )
+                })
             })
         };
         if unlanded > 0 && !discarded() {
@@ -887,6 +893,17 @@ pub fn pass(
         false => sweep(client, main, &copies, &rules, tell),
     };
     sweep_scratch(main, &open, settings.prune_scratch_secs * 1000, tell);
+    if settings.prune_dropped_secs > 0 {
+        if let Err(error) =
+            crate::task::copy::expire_dropped(main, settings.prune_dropped_secs * 1000)
+        {
+            tell(Note {
+                path: main.to_path_buf(),
+                text: format!("cannot remove the old refs of discards: {error:#}"),
+                flag: true,
+            });
+        }
+    }
     swept
 }
 

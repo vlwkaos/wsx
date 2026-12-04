@@ -3948,8 +3948,8 @@ def task_journey(args):
                 js('task', 'new', prompt, '-p', 'ui')
             for n, state_name in ((1, 'waiting'), (2, 'ready'), (3, 'ready'), (4, 'waiting')):
                 wait(lambda: js('task', 'show', n, '-p', 'ui')['state'] == state_name, 'ui #%d' % n)
-            # a1 lands #3, a2 discards #4: both wait for the owner.
-            js('chat', 'say', 'RUN wsx task land 3 -p ui --json\nRUN wsx task close 4 --discard -p ui --json', '-p', 'ui')
+            # a1 lands #3, a2 lands #4: both wait for the owner.
+            js('chat', 'say', 'RUN wsx task land 3 -p ui --json\nRUN wsx task land 4 -p ui --json', '-p', 'ui')
             wait(lambda: len(json.loads(cli('chat', 'ledger', '-p', 'ui').stdout)['approvals'] or []) == 2,
                  'approval requests in ui', timeout=30)
             # #5: a long report the manager hears of (one worker bubble, whole), then closed.
@@ -4686,9 +4686,9 @@ merge_seconds = 3
         assert decided['decisions'][0]['approval'] == 'a1' and decided['decisions'][0]['outcome'].startswith('done'), decided
         # ^ When main moved since #3's revision the land rebases, checks again and then lands.
         wait_state(3, 'landed')
-        status, body = steady(owner, 'POST', '/api/tasks/%d/say' % demo, {'text': 'RUN wsx task close 1 --discard -p demo --json'})
+        status, body = steady(owner, 'POST', '/api/tasks/%d/say' % demo, {'text': 'RUN wsx task land 1 -p demo --json'})
         wait(lambda: any(item['kind'] == 'approval' and item['approval'] == 'a2'
-                         for item in steady(owner, 'GET', '/api/tasks/%d' % demo)[1]['needs']), 'discard request', timeout=30)
+                         for item in steady(owner, 'GET', '/api/tasks/%d' % demo)[1]['needs']), 'second land request', timeout=30)
         status, body = steady(owner, 'POST', '/api/tasks/%d/approvals/a2/deny' % demo, {'note': 'keep it'})
         assert status == 200, body
         assert steady(owner, 'POST', '/api/tasks/%d/approvals/a2/deny' % demo, {})[0] == 409
@@ -4710,10 +4710,10 @@ merge_seconds = 3
         # What was settled, newest first, one line each; the home row's last reply and activity.
         overview = steady(owner, 'GET', '/api/tasks/%d' % demo)[1]
         settled = [row['text'] for row in overview['resolutions']]
-        for line in ('Denied discard #1', 'Approved land #3', '#1 got an answer'):
+        for line in ('Denied land #1', 'Approved land #3', '#1 got an answer'):
             assert line in settled, (line, settled)
         # ^ A landing is the worker's "done" bubble in the chat, never a line.
-        assert settled.index('Denied discard #1') < settled.index('Approved land #3') and not any('landed' in line for line in settled), settled
+        assert settled.index('Denied land #1') < settled.index('Approved land #3') and not any('landed' in line for line in settled), settled
         stamps = [row['unix_ms'] for row in overview['resolutions']]
         assert stamps == sorted(stamps, reverse=True) and overview['resolutions'][0]['task'] == 1, overview['resolutions']
         assert overview['last_reply'] and len(overview['last_reply']) <= 121 and overview['last_unix_ms'] >= overview['news']['unix_ms'], overview

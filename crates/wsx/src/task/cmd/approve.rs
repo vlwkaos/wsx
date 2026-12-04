@@ -82,7 +82,7 @@ pub(crate) fn ask_covering(
     Ok(asked)
 }
 
-/// The ids of the waiting requests that `new` covers: the same task for a discard, the same
+/// The ids of the waiting requests that `new` covers: the same
 /// path for a project add; for a push, deploy or release, a commit that `new`'s commit
 /// contains (no commit: the default branch tip). A push with a lease covers a push without one, not the other way round.
 pub(crate) fn covered_requests(
@@ -92,7 +92,6 @@ pub(crate) fn covered_requests(
 ) -> Result<Vec<String>> {
     let ApprovalLine::Request {
         action,
-        task,
         commit,
         lease,
         path,
@@ -114,7 +113,6 @@ pub(crate) fn covered_requests(
             let ApprovalLine::Request {
                 id,
                 action: old_action,
-                task: old_task,
                 commit: old_commit,
                 lease: old_lease,
                 path: old_path,
@@ -126,7 +124,6 @@ pub(crate) fn covered_requests(
             };
             let covers = old_action == action
                 && match action {
-                    ApprovalAction::Discard => task.is_some() && old_task == task,
                     ApprovalAction::Push | ApprovalAction::Deploy | ApprovalAction::Release => {
                         (old_lease.is_none() || lease.is_some())
                             && matches!((resolve(old_commit), &newest), (Some(old), Some(new))
@@ -135,7 +132,7 @@ pub(crate) fn covered_requests(
                     ApprovalAction::Project => path.is_some() && old_path == path,
                     // ^ The same command in the same folder, asked again.
                     ApprovalAction::Run => run.is_some() && old_run == run,
-                    ApprovalAction::Land => false,
+                    ApprovalAction::Land | ApprovalAction::Discard => false,
                 };
             covers.then(|| id.clone())
         })

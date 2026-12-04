@@ -507,6 +507,9 @@ pub enum LogEvent {
     },
     Closed {
         discarded: bool,
+        /// What a discard dropped; none when the default branch had all of it.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        dropped: Option<Dropped>,
     },
     /// Processes that outlived the task's working copy, recorded before they are signalled
     /// (`stale::stop_outlived`); `by` is the stopper. The repo service tells the lead of each
@@ -530,6 +533,15 @@ pub enum LogEvent {
     },
     Landed {
         commit: String,
+    },
+    /// The task ended `landed` with nothing to land: its result is `artifacts`, files outside
+    /// the repository (docs/tasks.md "Artifacts").
+    Delivered {
+        artifacts: Vec<String>,
+    },
+    /// A done result declared artifacts that did not end the task; `reason` says why.
+    Undelivered {
+        reason: String,
     },
     /// A `land: pr` land: the branch is pushed and the pull request `url` holds `commit`; the
     /// task's work ends there, the merge is GitHub's (docs/tasks.md "Landing").
@@ -1169,6 +1181,47 @@ pub fn call_socket<Request: Serialize, Response: serde::de::DeserializeOwned>(
     serde_json::from_slice(&bytes).context("the task host answer is not valid JSON")
 }
 
+/// What a discard dropped, and the ref that keeps it (`copy::keep_dropped`).
+/// ref: docs/tasks.md "Close"
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Dropped {
+    /// `refs/wsx/dropped/<task>/<unix ms>`: a commit with all of it.
+    pub reference: String,
+    pub commits: u32,
+    /// How many files differ from the default branch's history; `files` names the first ones.
+    pub files_total: u32,
+    pub files: Vec<String>,
+    /// How long the ref is kept (`tasks.prune.droppedDays` at the close); 0 keeps it.
+    pub kept_secs: u64,
+}
+
+impl Dropped {
+    /// The close event's one line: what went and how to restore it.
+    pub fn words(&self) -> String {
+        let counted =
+            |count: u32, one: &str| format!("{count} {one}{}", if count == 1 { "" } else { "s" });
+        let more = self.files_total.saturating_sub(self.files.len() as u32);
+        let mut named = self.files.join(", ");
+        if more > 0 {
+            named.push_str(&format!(", +{more}"));
+        }
+        let kept = match self.kept_secs {
+            0 => "kept".to_string(),
+            secs if secs % 86_400 == 0 => {
+                format!("kept {}", counted((secs / 86_400) as u32, "day"))
+            }
+            secs => format!("kept {secs} s"),
+        };
+        let task = self.reference.split('/').nth(3).unwrap_or_default();
+        format!(
+            "dropped {}, {} ({named}); restore: git branch t{task}-restored {} ({kept})",
+            counted(self.commits, "commit"),
+            counted(self.files_total, "file"),
+            self.reference,
+        )
+    }
+}
+
 /// The structured result a worker returns at the end of each turn.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
@@ -1181,6 +1234,9 @@ pub struct WorkerResult {
     /// Only how it looks or feels, with a capture; without one, a real device or real data.
     pub human_verify: Vec<HumanVerify>,
     pub left_open: Vec<String>,
+    /// The absolute paths of deliverables outside the repository: a done result with these and
+    /// no change to the repository ends the task. ref: docs/tasks.md "Artifacts"
+    pub artifacts: Vec<String>,
     pub notes: String,
     /// Durable project knowledge a later task needs; empty when there is none. The lead
     /// folds it into its notes on rotation. ref: docs/tasks.md "Memo"
@@ -1335,7 +1391,7 @@ pub fn worker_result_schema() -> serde_json::Value {
     serde_json::json!({
         "type": "object",
         "additionalProperties": false,
-        "required": ["status", "summary", "decisions", "evidence", "human_verify", "left_open", "notes", "memo"],
+        "required": ["status", "summary", "decisions", "evidence", "human_verify", "left_open", "artifacts", "notes", "memo"],
         "properties": {
             "status": { "type": "string", "enum": ["done", "blocked", "waits_on", "failed"] },
             "summary": text,
@@ -1348,6 +1404,7 @@ pub fn worker_result_schema() -> serde_json::Value {
                 "properties": { "check": text, "where": text, "captures": { "type": "array", "items": text }, "poster": text, "pass_if": text },
             } },
             "left_open": { "type": "array", "items": text },
+            "artifacts": { "type": "array", "items": text },
             "notes": text,
             "memo": text,
         },

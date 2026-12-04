@@ -170,8 +170,8 @@ pub fn land_auto(record: &TaskRecord) -> bool {
     load_task_config(&record.project_path).is_ok_and(|settings| settings.land_auto)
 }
 
-/// Whether a ready task is the review job's: the project lands by itself, checks prove the
-/// task, nothing holds it, and no review of this revision has ended. The host starts the job
+/// Whether a ready task is the review job's: the project lands by itself, it changed the
+/// repository, checks prove it, nothing holds it, and no review of this revision has ended. The host starts the job
 /// on these same terms (host.rs `start_review`). ref: docs/tasks.md "Review"
 pub fn under_review(dir: &TaskDir, record: &TaskRecord, land_auto: bool) -> bool {
     land_auto
@@ -179,6 +179,7 @@ pub fn under_review(dir: &TaskDir, record: &TaskRecord, land_auto: bool) -> bool
         && record.waiting.is_none()
         && record.hold.is_none()
         && record.after.is_none()
+        && record.paths_total > 0
         && !record.checks.is_empty()
         && last_review(dir, record.revision).is_none()
 }
@@ -407,17 +408,30 @@ fn status_of(
         (TaskState::Working | TaskState::Waiting, _) => working(record, now_ms),
         (TaskState::Ready, _) => ready(dir, record, result, entered, waits_on, now_ms),
         (TaskState::Failed, _) => failed(dir, result, now_ms),
-        (TaskState::Landed, _) => words(
-            "landed",
-            "Landed",
-            None,
-            &match facts.deployed {
-                Some(false) => format!("on {main}; the last deploy does not have it yet"),
-                _ => format!("on {main}"),
-            },
-            "",
-            now_ms,
-        ),
+        (TaskState::Landed, _) => match delivered(dir) {
+            Some(artifacts) => words(
+                "landed",
+                "Delivered",
+                None,
+                &format!(
+                    "its result is outside the repository: {}",
+                    artifacts.join(", ")
+                ),
+                "",
+                now_ms,
+            ),
+            None => words(
+                "landed",
+                "Landed",
+                None,
+                &match facts.deployed {
+                    Some(false) => format!("on {main}; the last deploy does not have it yet"),
+                    _ => format!("on {main}"),
+                },
+                "",
+                now_ms,
+            ),
+        },
         (TaskState::Closed, _) => words(
             "closed",
             "Closed",
@@ -512,17 +526,34 @@ pub fn owner_waits_after(dir: &TaskDir, record: &TaskRecord) -> bool {
 
 /// How many times the chat that owns a task hears its worker stop on a need; from the next
 /// stop the owner decides, as after the review's rounds.
+/// The artifacts of a task that ended as delivered.
+pub fn delivered(dir: &TaskDir) -> Option<Vec<String>> {
+    dir.last_event(|event| match event {
+        LogEvent::Delivered { artifacts } => Some(artifacts.clone()),
+        _ => None,
+    })
+    .ok()
+    .flatten()
+}
+
 pub const CHAT_ANSWERS: usize = 2;
 
 /// Whether a task's new state starts a turn of the chat that owns it: its worker stopped on a
-/// need (a `blocked` result, or a done one that ends with a question, `WaitOn::Asks`) or its
-/// wait lost its mover (`LogEvent::Orphan`), on a task a chat owns, at most `CHAT_ANSWERS` times. The chat answers with `add` or asks the owner. A
+/// need (a `blocked` result, or a done one that ends with a question, `WaitOn::Asks`), its
+/// wait lost its mover (`LogEvent::Orphan`), or it is ready with nothing to land where the
+/// project lands by itself (nothing else ends it), on a task a chat owns, at most `CHAT_ANSWERS` times. The chat answers with `add` or asks the owner. A
 /// stop, a host restart, a wait for another task and a task of the owner's own wake nobody. A
 /// closed owner's lines go to the main chat (`chats::owner`), which then answers in its place.
 /// ref: docs/tasks.md "Chat host"
 pub fn wakes_its_chat(dir: &TaskDir, record: &TaskRecord) -> bool {
     let stopped_on_a_need = match (record.state, record.waiting.as_ref().map(|w| w.on)) {
         (TaskState::Ready, Some(WaitOn::Asks)) => true,
+        (TaskState::Ready, None) => {
+            record.paths_total == 0
+                && record.hold.is_none()
+                && record.after.is_none()
+                && land_auto(record)
+        }
         (TaskState::Waiting, Some(WaitOn::Owner)) if record.after.is_none() => {
             matches!(turn_end(dir), Some(TurnEnd::Blocked | TurnEnd::Orphan))
         }
@@ -538,7 +569,9 @@ pub fn wakes_its_chat(dir: &TaskDir, record: &TaskRecord) -> bool {
         .unwrap_or_default()
         .into_iter()
         .filter(|entry| match &entry.event {
-            LogEvent::Blocked { .. } | LogEvent::Orphan { .. } => true,
+            LogEvent::Blocked { .. }
+            | LogEvent::Orphan { .. }
+            | LogEvent::Revision { paths_total: 0, .. } => true,
             LogEvent::Result {
                 status, summary, ..
             } => status == "done" && super::chat_host::asks_owner(summary),
@@ -776,6 +809,16 @@ fn ready(
     };
     if record.simplify_missing() {
         checks.push_str(&format!("; {}", super::SIMPLIFY_MISSING));
+    }
+    if record.paths_total == 0 {
+        return words(
+            "ready",
+            "Ready, nothing to land",
+            Some(entered),
+            &checks,
+            "It changed nothing in the repository: close it when you are done with it.",
+            now_ms,
+        );
     }
     if waits_on.is_some_and(|on| on.kind == Holder::Review) {
         return words(

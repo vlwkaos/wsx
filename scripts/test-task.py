@@ -1020,7 +1020,7 @@ def manager_up(created):
                  'stands alone, since a worker cannot ask', 'every project and agent adapter', 'Hand a branch of it to a task',
                  'One goal is one task', 'run `wsx project stop` once', '`--into <n>`', 'for lean code', "its prompt and each later add",
                  'naming each ask it missed', 'Check the fixture rule.', 'tell that worker to prove it',
-                 "only when the owner's message of this turn says", '`--owner-said <id>` (on `land`, `close --discard`, `deploy`, `release`, `push`)', 'never name a message that did not ask',
+                 "only when the owner's message of this turn says", '`--owner-said <id>` (on `land`, `deploy`, `release`, `push`)', 'never name a message that did not ask',
                  'name the files and ask the owner; on yes, `wsx project commit <files>`', 'Read `wsx task review <n>`',
                  'Start a stall from `wsx task why <n>`.',
                  'Review, when asked (auto land has a review job).', 'Never touch a task on `hand`', '`wsx chat checkin`',
@@ -3197,34 +3197,32 @@ def part_worker(created=None):
     assert show(ap)['state'] == 'landed'
     heard = wait(lambda: events_with('approval a1 (land #%d) approved; done' % ap), 'approval event')
     assert 'noted events' in reply_to(heard[0]['id'])['text']
-    # close --discard by the manager always asks; the owner denies it with a note.
+    # The owner denies a land with a note: the task stays.
     keep = js('task', 'new', 'WORK keep.txt')['id']
     assert wait_state(keep, 'ready', 'failed')['state'] == 'ready'
-    asked = js('chat', 'say', 'RUN wsx task close %d --discard -p demo --json' % keep)
+    asked = js('chat', 'say', 'RUN wsx task land %d -p demo --json' % keep)
     assert 'the owner was asked (a2)' in reply_to(asked['id'])['text']
-    # The owner sees the newest request of a task only: a second discard replaces the first, which
-    # then answers that it was replaced and runs nothing (docs/tasks.md "Approvals").
-    asked = js('chat', 'say', 'RUN wsx task close %d --discard -p demo --json' % keep)
-    assert 'the owner was asked (a3)' in reply_to(asked['id'])['text']
-    assert [p['id'] for p in js('chat', 'ledger')['approvals']] == ['a3']
-    assert 'approval a2 was decided: dropped; replaced by a3; nothing ran' in cli('chat', 'approve', 'a2', ok=False).stderr
-    wait(lambda: events_with('approval a2 (discard #%d) dropped; replaced by a3' % keep), 'replace event')
-    js('chat', 'deny', 'a3', '--note', 'keep it for now')
-    wait(lambda: events_with('approval a3 (discard #%d) denied; keep it for now' % keep), 'deny event')
+    js('chat', 'deny', 'a2', '--note', 'keep it for now')
+    wait(lambda: events_with('approval a2 (land #%d) denied; keep it for now' % keep), 'deny event')
     assert show(keep)['state'] == 'ready' and Path(show(keep)['record']['working_copy']).exists()
     # The manager cannot decide its own request.
-    asked = js('chat', 'say', 'RUN wsx task land %d -p demo --json\nRUN wsx chat approve a4 -p demo --json' % keep)
+    asked = js('chat', 'say', 'RUN wsx task land %d -p demo --json\nRUN wsx chat approve a3 -p demo --json' % keep)
     text = reply_to(asked['id'])['text']
-    assert 'the owner was asked (a4)' in text and 'is for the owner' in text, text
+    assert 'the owner was asked (a3)' in text and 'is for the owner' in text, text
     # An approval for a revision the task has moved past is dropped, and the manager hears why
     # in the chat (docs/tasks.md "Approvals").
     js('task', 'add', keep, 'WORK keep2.txt')
     assert wait_state(keep, 'ready', 'failed')['revision'] == 2
-    wait(lambda: events_with('approval a4 (land #%d) dropped; #%d moved from r1 to r2' % (keep, keep)), 'the drop event')
-    assert 'approval a4 was decided: dropped; #%d moved from r1 to r2' % keep in cli('chat', 'approve', 'a4', ok=False).stderr and show(keep)['state'] == 'ready'
+    wait(lambda: events_with('approval a3 (land #%d) dropped; #%d moved from r1 to r2' % (keep, keep)), 'the drop event')
+    assert 'approval a3 was decided: dropped; #%d moved from r1 to r2' % keep in cli('chat', 'approve', 'a3', ok=False).stderr and show(keep)['state'] == 'ready'
     assert js('chat', 'ledger')['approvals'] == []
     wait_closed(ap)
-    js('task', 'close', keep, '--discard')
+    # A chat discards by its own judgment: no request, and the event says what went and how to
+    # restore it (docs/tasks.md "Close").
+    text = reply_to(js('chat', 'say', 'RUN wsx task close %d --discard -p demo --json' % keep)['id'])['text']
+    assert '--discard -p demo --json -> 0' in text and 'owner was asked' not in text, text
+    assert show(keep)['state'] == 'closed' and js('chat', 'ledger')['approvals'] == []
+    wait(lambda: events_with('restore: git branch t%d-restored refs/wsx/dropped/%d/' % (keep, keep)), 'the drop line')
 
     # 22ab. One pending decision shows once (docs/tasks.md "Approvals"): a reply whose turn made a
     # request is no open question, so the owner has the card only, and the decision leaves nothing
@@ -3233,28 +3231,30 @@ def part_worker(created=None):
     def owner_items():
         return len(js('chat', 'read')['asks']) + len(js('chat', 'ledger')['approvals'])
 
-    def ask_and_discard(n):
-        """A turn that closes #n with --discard and ends with a question; the request's id."""
-        reply = reply_to(js('chat', 'say', 'ASK\nRUN wsx task close %d --discard -p demo --json' % n)['id'])
+    def ask_and_land(n):
+        """A turn that asks to land #n and ends with a question; the request's id."""
+        reply = reply_to(js('chat', 'say', 'ASK\nRUN wsx task land %d -p demo --json' % n)['id'])
         assert reply['text'].endswith('Should I land it now?'), reply
         return re.search(r'the owner was asked \((a\d+)\)', reply['text']).group(1)
 
     for decide in ('approve', 'deny'):
-        one = js('task', 'new', 'WORK one.txt')['id']
+        one = js('task', 'new', 'WORK one-%s.txt' % decide)['id']
         assert wait_state(one, 'ready', 'failed')['state'] == 'ready'
-        request = ask_and_discard(one)
+        request = ask_and_land(one)
         assert [p['id'] for p in js('chat', 'ledger')['approvals']] == [request] and js('chat', 'read')['asks'] == [], request
         assert owner_items() == 1, (js('chat', 'read')['asks'], js('chat', 'ledger')['approvals'])
         js('chat', decide, request)
         assert owner_items() == 0, (decide, js('chat', 'read')['asks'], js('chat', 'ledger')['approvals'])
-        wait(lambda: events_with('approval %s (discard #%d)' % (request, one)), '%s event' % decide)
+        wait(lambda: events_with('approval %s (land #%d)' % (request, one)), '%s event' % decide)
         if decide == 'approve':
-            wait_state(one, 'closed')
+            wait_state(one, 'landed')
+            wait_closed(one)
+            last_landed = one
         else:
             js('task', 'close', one, '--discard')
     earlier = js('task', 'new', 'WORK two.txt')['id']
     assert wait_state(earlier, 'ready', 'failed')['state'] == 'ready'
-    request = re.search(r'the owner was asked \((a\d+)\)', reply_to(js('chat', 'say', 'RUN wsx task close %d --discard -p demo --json' % earlier)['id'])['text']).group(1)
+    request = re.search(r'the owner was asked \((a\d+)\)', reply_to(js('chat', 'say', 'RUN wsx task land %d -p demo --json' % earlier)['id'])['text']).group(1)
     plain = reply_to(js('chat', 'say', 'ASK with no request')['id'])
     assert js('chat', 'read')['asks'] == [plain['id']] and owner_items() == 2
     js('chat', 'deny', request)
@@ -3291,14 +3291,14 @@ def part_worker(created=None):
     js('chat', 'deny', denied)
     wait(lambda: events_with('approval %s (push) denied' % denied), 'the push deny event')
     assert origin_tip() == before
-    # ^ The request says what it brings: the task landed since origin's tip (`ap`) and the one
+    # ^ The request says what it brings: the task landed since origin's tip (`last_landed`) and the one
     # commit; a newer request for the same commit replaces it (docs/tasks.md "Push").
     stale, _ = ask_push('')
     approved, _ = ask_push('')
     waiting = js('chat', 'ledger')['approvals']
     assert [p['id'] for p in waiting] == [approved], waiting
-    assert (waiting[0]['tasks'], waiting[0]['commits']) == ([ap], 1), waiting
-    assert waiting[0]['label'] == 'Approve push #%d (1 commit)' % ap, waiting
+    assert (waiting[0]['tasks'], waiting[0]['commits']) == ([last_landed], 1), waiting
+    assert waiting[0]['label'] == 'Approve push #%d (1 commit)' % last_landed, waiting
     assert 'replaced by %s; nothing ran' % approved in cli('chat', 'approve', stale, ok=False).stderr
     wait(lambda: events_with('approval %s (push) dropped; replaced by %s' % (stale, approved)), 'the push replace event')
     assert origin_tip() == before
@@ -5699,32 +5699,34 @@ def part_host(created=None):
     with open(approvals_file, 'a') as old:
         old.write('{"kind":"request","id":"a90","action":"start","task":1,"unix_ms":1}\n'
                   '{"kind":"decision","id":"a90","approved":true,"outcome":"done","unix_ms":2}\n')
+    configure(LAND_CONFIG.replace('land: { auto: false }', 'land: { auto: false, approve: true }'), 'land asks again')
     said_task = js('task', 'new', 'WORK said.txt')['id']
     assert wait_state(said_task, 'ready', 'failed')['state'] == 'ready'
-    stale = js('chat', 'say', 'RUN wsx task close %d --discard --owner-said 1 -p demo --json' % said_task)
+    stale = js('chat', 'say', 'RUN wsx task land %d --owner-said 1 -p demo --json' % said_task)
     text = reply_to(stale['id'])['text']
     assert 'message 1 is not in the running turn; nothing was run' in text, text
     assert show(said_task)['state'] == 'ready'
-    said = js('chat', 'say', 'close #%d\nRUN wsx task close %d --discard --owner-said OWNER_SAID -p demo --json'
+    said = js('chat', 'say', 'land #%d\nRUN wsx task land %d --owner-said OWNER_SAID -p demo --json'
               % (said_task, said_task))
     text = reply_to(said['id'])['text']
-    assert 'owner was asked' not in text and '--discard --owner-said %d -p demo --json -> 0' % said['id'] in text, text
-    assert show(said_task)['state'] == 'closed'
+    assert 'owner was asked' not in text and '--owner-said %d -p demo --json -> 0' % said['id'] in text, text
+    wait_closed(said_task)
     request, decision = approval_lines()[-2:]
-    assert (request['kind'], request['id'], request['action'], request['task']) == ('request', 'a91', 'discard', said_task), request
+    assert (request['kind'], request['id'], request['action'], request['task']) == ('request', 'a91', 'land', said_task), request
     assert (decision['kind'], decision['id'], decision['approved'], decision['owner_said']) == ('decision', 'a91', True, said['id']), decision
     assert js('chat', 'ledger')['approvals'] == []
     # 32f. A pending request whose task leaves is dropped with the reason, and the manager and
     # the owner read it in the chat.
     gone = js('task', 'new', 'WORK gone.txt')['id']
     assert wait_state(gone, 'ready', 'failed')['state'] == 'ready'
-    asked = js('chat', 'say', 'RUN wsx task close %d --discard -p demo --json' % gone)
+    asked = js('chat', 'say', 'RUN wsx task land %d -p demo --json' % gone)
     assert 'the owner was asked (a92)' in reply_to(asked['id'])['text']
     assert [p['id'] for p in js('chat', 'ledger')['approvals']] == ['a92']
     js('task', 'close', gone, '--discard')
-    wait(lambda: events_with('approval a92 (discard #%d) dropped; #%d is closed' % (gone, gone)), 'the dropped request event')
+    wait(lambda: events_with('approval a92 (land #%d) dropped; #%d is closed' % (gone, gone)), 'the dropped request event')
     assert js('chat', 'ledger')['approvals'] == [] and approval_lines()[-1]['outcome'] == 'dropped; #%d is closed' % gone
     assert not events_with('approval a91'), 'an approval by the owner message became an event'
+    configure(LAND_CONFIG, 'land asks no more')
     # ^ A release refuses while items are open (docs/tasks.md "Deploy and release"), but one the
     # owner's message asked for runs, and its answer lists the items still to check on the release.
     item_task = js('task', 'new', 'WORK said-release.txt HV')['id']
@@ -6216,10 +6218,11 @@ def part_host(created=None):
     assert not any('#%d ' % manager_task in e.get('text', '') for e in chat_entries('billing') if e['kind'] == 'message')
     # An approval a chat's agent asks belongs to that chat (docs/tasks.md "Chats"): only its view
     # lists it, and its host hears the decision; the first chat does neither.
+    configure(LAND_CONFIG.replace('land: { auto: false }', 'land: { auto: false, approve: true }'), 'land asks a chat')
     asked = chat_reply('billing', js('chat', 'say', '--to', 'billing',
-                                     'RUN wsx task close %d --discard -p demo --json' % chat_task)['id'])['text']
+                                     'RUN wsx task land %d -p demo --json' % chat_task)['id'])['text']
     assert 'needs the owner' in asked, asked
-    request = next(p['id'] for p in js('chat', 'ledger')['approvals'] if p['action'] == 'discard' and p.get('task') == chat_task)
+    request = next(p['id'] for p in js('chat', 'ledger')['approvals'] if p['action'] == 'land' and p.get('task') == chat_task)
     assert js('chat', 'read', '--chat', 'billing')['approvals'] == [request] and js('chat', 'read')['approvals'] == []
     cli('chat', 'deny', request, '-p', 'demo')
     wait(lambda: any(e['kind'] == 'message' and e['from'] == 'events' and 'approval %s' % request in e['text']
@@ -6227,6 +6230,7 @@ def part_host(created=None):
     time.sleep(4)
     assert not events_with('approval %s' % request), [e['text'] for e in manager_entries() if e['kind'] == 'message']
     assert js('chat', 'read', '--chat', 'billing')['approvals'] == []
+    configure(LAND_CONFIG, 'land asks no chat')
     # Chats talk inside the project as managers do: one answer to each message.
     asked = js('chat', 'say', '--to', 'billing', "SCRIPT\nwsx chat say -p demo --from-chat --json - <<'EOF'\n"
                "RUN wsx chat say -p demo --to billing --from-chat --reply 'chat answer'\n"

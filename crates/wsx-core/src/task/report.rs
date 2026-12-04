@@ -210,6 +210,14 @@ pub fn compose(dir: &TaskDir, record: &TaskRecord) -> Option<String> {
     out.push_str(String::from_utf8_lossy(&changes).trim_end());
     out.push_str("\n\n");
 
+    if !result.artifacts.is_empty() {
+        out.push_str("## Artifacts\n\n");
+        for path in &result.artifacts {
+            let _ = writeln!(out, "- `{path}`");
+        }
+        out.push('\n');
+    }
+
     out.push_str("## Evidence\n\n");
     let checks = log
         .iter()

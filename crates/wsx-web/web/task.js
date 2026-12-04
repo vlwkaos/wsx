@@ -43,10 +43,13 @@ function described(entry) {
     case "stopped": return ["Stopped", entry.reason];
     // ^ The host's keep-warm turn during a wait: no step, no result (docs/tasks.md "Context rotation").
     case "ping": return ["Ping", "kept the prompt cache warm during the wait"];
-    case "closed": return [entry.discarded ? "Closed and discarded" : "Closed", ""];
+    case "closed": return [entry.discarded ? "Closed and discarded" : "Closed", entry.dropped
+      ? `${plural(entry.dropped.commits, "commit")}, ${plural(entry.dropped.files_total, "file")} kept as ${entry.dropped.reference}` : ""];
     case "conflict": return [`Conflict onto ${short(entry.onto)}`, entry.paths.join(", "), "danger"];
     case "land_stopped": return ["Landing stopped", entry.reason, "danger"];
     case "landed": return ["Landed", short(entry.commit), "accent"];
+    case "delivered": return ["Delivered", entry.artifacts.join(", "), "accent"];
+    case "undelivered": return ["Artifacts did not end it", entry.reason, "attention"];
     case "hand": return ["Worked by hand", entry.dropped ? `${plural(entry.dropped, "queued message")} dropped` : ""];
     case "handback": return ["Handed back", `${plural(entry.commits, "commit")}`];
     default: return [entry.kind, ""];

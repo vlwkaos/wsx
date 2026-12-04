@@ -3,6 +3,8 @@
 //! ref: docs/tasks.md "Working copy"
 
 use super::view::short_commit;
+use super::{now_unix_ms, Dropped, TaskRecord};
+use crate::config::project::load_task_config;
 use crate::git::{git_cmd, run_clearing_stale_lock, worktree::list_worktrees, LockCleared};
 use anyhow::{bail, Context, Result};
 use std::fs;
@@ -1012,6 +1014,142 @@ fn unmerged_work(main: &Path, local: &str, target: &str) -> Result<Vec<String>> 
             .join(", ")
     ));
     Ok(lost)
+}
+
+/// The refs that keep what discards dropped.
+const DROPPED_REFS: &str = "refs/wsx/dropped/";
+
+/// Keep what a discard of the task drops under `refs/wsx/dropped/<id>/<unix ms>`: the copy's
+/// changed and new files (as a commit), its HEAD, the task's branch and its last revision.
+/// None when the default branch has all of it. The copy and its index stay as they are; a
+/// copy git no longer knows gives its branch and revision. ref: docs/tasks.md "Close"
+pub fn keep_dropped(record: &TaskRecord) -> Result<Option<Dropped>> {
+    let main = &record.project_path;
+    let copy = &record.working_copy;
+    let head = copy
+        .join(".git")
+        .exists()
+        .then(|| resolve_commit(copy, "HEAD").ok())
+        .flatten();
+    let mut tips: Vec<String> = Vec::new();
+    let branch = format!("refs/heads/{}", record.branch);
+    let revision = format!("refs/wsx/task/{}/r{}", record.id, record.revision);
+    for tip in head
+        .clone()
+        .into_iter()
+        .chain(resolve_commit(main, &branch).ok())
+        .chain(resolve_commit(main, &revision).ok())
+    {
+        if !tips.contains(&tip) {
+            tips.push(tip);
+        }
+    }
+    let Some(first) = tips.first().cloned() else {
+        return Ok(None);
+    };
+    let changed = match &head {
+        Some(_) if !uncommitted(copy)?.is_empty() => Some(tree_of_files(copy)?),
+        _ => None,
+    };
+    let default = resolve_commit(main, &format!("refs/heads/{}", record.default_branch))
+        .unwrap_or_else(|_| record.base.clone());
+    let mut count = vec!["rev-list", "--count"];
+    count.extend(tips.iter().map(String::as_str));
+    count.extend(["--not", default.as_str()]);
+    let commits: u32 = git(main, &count)?
+        .parse()
+        .context("git rev-list returned no count")?;
+    if commits == 0 && changed.is_none() {
+        return Ok(None);
+    }
+    let mut parents = vec![first.clone()];
+    for tip in &tips[1..] {
+        if !is_ancestor(main, tip, &first)? {
+            parents.push(tip.clone());
+        }
+    }
+    let kept = match (changed, parents.len()) {
+        (None, 1) => first,
+        (changed, _) => {
+            let tree = match changed {
+                Some(tree) => tree,
+                None => tree(main, &first)?,
+            };
+            let mut args = vec!["commit-tree", tree.as_str()];
+            for parent in &parents {
+                args.extend(["-p", parent.as_str()]);
+            }
+            let message = format!("wsx: what the discard of task t{} dropped", record.id);
+            args.extend(["-m", message.as_str()]);
+            let output = git_cmd(main)
+                .envs(["AUTHOR", "COMMITTER"].into_iter().flat_map(|who| {
+                    [
+                        (format!("GIT_{who}_NAME"), "wsx"),
+                        (format!("GIT_{who}_EMAIL"), "wsx@localhost"),
+                    ]
+                }))
+                .args(&args)
+                .output()
+                .context("cannot run git commit-tree")?;
+            finished(&args, output)?
+        }
+    };
+    let base = merge_base(main, &kept, &default).unwrap_or(default);
+    let differ = git(main, &["diff", "--name-only", "--no-renames", &base, &kept])?;
+    let reference = format!("{DROPPED_REFS}{}/{}", record.id, now_unix_ms());
+    git(main, &["update-ref", &reference, &kept])?;
+    let settings = load_task_config(main).unwrap_or_default();
+    Ok(Some(Dropped {
+        reference,
+        commits,
+        files_total: differ.lines().count() as u32,
+        files: differ
+            .lines()
+            .take(NAMED_DROPPED)
+            .map(str::to_string)
+            .collect(),
+        kept_secs: settings.prune_dropped_secs,
+    }))
+}
+
+const NAMED_DROPPED: usize = 3;
+
+/// The tree of the checkout's files as they are, new ones included, ignored ones not, built
+/// in a copy of its index.
+fn tree_of_files(checkout: &Path) -> Result<String> {
+    let index = PathBuf::from(git(
+        checkout,
+        &["rev-parse", "--path-format=absolute", "--git-path", "index"],
+    )?);
+    let spare = index.with_extension(format!("wsx-dropped-{}", std::process::id()));
+    let built = (|| {
+        fs::copy(&index, &spare).context("cannot copy the index")?;
+        let mut tree = String::new();
+        for args in [&["add", "-A"][..], &["write-tree"][..]] {
+            let output = git_cmd(checkout)
+                .env("GIT_INDEX_FILE", &spare)
+                .args(args)
+                .output()
+                .with_context(|| format!("cannot run git {}", args.join(" ")))?;
+            tree = finished(args, output)?;
+        }
+        Ok(tree)
+    })();
+    let _ = fs::remove_file(&spare);
+    built
+}
+
+/// Delete the refs of discards kept longer than `keep_ms`.
+pub fn expire_dropped(main: &Path, keep_ms: u64) -> Result<()> {
+    let listed = read(main, &["for-each-ref", "--format=%(refname)", DROPPED_REFS])?;
+    let now = now_unix_ms();
+    for reference in listed.lines() {
+        let kept_since = reference.rsplit('/').next().and_then(|ms| ms.parse().ok());
+        if kept_since.is_some_and(|since: u64| now.saturating_sub(since) > keep_ms) {
+            git(main, &["update-ref", "-d", reference])?;
+        }
+    }
+    Ok(())
 }
 
 /// Commits on `branch` that `target` does not have.

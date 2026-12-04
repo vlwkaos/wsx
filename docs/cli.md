@@ -34,7 +34,7 @@ Hidden from `--help`, still run: `wsx task check-run` (a worker's), `digest` and
 
 Chats ([tasks.md](tasks.md) "Chats"): `wsx chat new <name> [--goal <file>|-] [--agent <entry>]`, `chat close <name>`, `chat main <name>` and `chat goal <name>` are the owner's, or a chat's agent's on the owner's message of its turn. `wsx chat read [--chat <name>] [--after <id>|--around <id>]` reads a chat. `wsx chat say [--to <name>] "<text>"` writes to a chat (the main chat when `--to` is missing). `wsx task move <n>... --chat <name>` hands tasks to another open chat of the repo: their events, waits and To check items go there. A chat's agent adds `--from-chat [--reply]` to write to another chat of its project (`--to`), or with `-p <project>` to that project's main chat.
 
-The lead passes `--after <n>` with `--owner-said <id>` to `wsx task land|close --discard` and `wsx project deploy|release|push`: the owner's go is checked now and the action runs when #n lands ([tasks.md](tasks.md) "Approvals").
+The lead passes `--after <n>` with `--owner-said <id>` to `wsx task land` and `wsx project deploy|release|push`: the owner's go is checked now and the action runs when #n lands ([tasks.md](tasks.md) "Approvals").
 
 ## Worktrees and sessions
 

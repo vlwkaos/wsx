@@ -1,20 +1,18 @@
 //! The commands on one task: list, show, hand, close (docs/tasks.md).
 
-use super::approve::{after_landing, ask_covering, owner_only, request_of};
+use super::approve::owner_only;
 use super::chat::chat_of_repo;
 use crate::cli::PromptSource;
 use crate::cli::{existing_daemon_snapshot, load_config};
 use crate::runtime_util::print_json;
-use crate::task::args::OwnerSaidAfter;
 use crate::task::chat_runner::plain_event;
 use crate::task::repo::say_chat;
-use crate::task::{acting_as_chat, actor, open, outward_said, owner_said, send};
+use crate::task::{acting_as_chat, actor, open, owner_said, send};
 use crate::task::{ask_host_ok, project_entry};
 use anyhow::{bail, Context, Result};
 use serde_json::json;
 use std::path::Path;
 use std::time::{Duration, Instant};
-use wsx_core::task::chat_host::ApprovalAction;
 use wsx_core::task::chat_host::Author;
 use wsx_core::task::chats;
 use wsx_core::task::checks::{self};
@@ -566,7 +564,10 @@ pub(crate) fn close(dir: &TaskDir, discard: bool, json: bool) -> Result<()> {
     }
     // ^ The host is the writer while it runs: ask it to close and wait for it to exit.
     let socket = dir.socket_path();
-    if call_host(&socket, &HostRequest::Close { discard }, HOST_TIMEOUT).is_ok() {
+    if let Ok(response) = call_host(&socket, &HostRequest::Close { discard }, HOST_TIMEOUT) {
+        if !response.ok {
+            bail!("{}; task t{} is not closed", response.message, record.id);
+        }
         let deadline = Instant::now() + CLOSE_WAIT;
         while socket.exists() && Instant::now() < deadline {
             std::thread::sleep(Duration::from_millis(100));
@@ -583,8 +584,20 @@ pub(crate) fn close(dir: &TaskDir, discard: bool, json: bool) -> Result<()> {
     } else if record.state != TaskState::Closed
         && (record.state != TaskState::Landed || working_copy_exists)
     {
+        let dropped = match discard {
+            true => copy::keep_dropped(&record).with_context(|| {
+                format!(
+                    "cannot keep what it drops; task t{} is unchanged",
+                    record.id
+                )
+            })?,
+            false => None,
+        };
         let _ = std::fs::remove_file(&socket);
-        dir.append(LogEvent::Closed { discarded: discard })?;
+        dir.append(LogEvent::Closed {
+            discarded: discard,
+            dropped,
+        })?;
         // ^ A landed task keeps `landed`: its work is on the default branch.
         if record.state != TaskState::Landed || discard {
             record.move_to(TaskState::Closed, None)?;
@@ -603,11 +616,21 @@ pub(crate) fn close(dir: &TaskDir, discard: bool, json: bool) -> Result<()> {
     if discard {
         delete_revision_refs(&main, record.id);
     }
+    let dropped = discard
+        .then(|| {
+            dir.last_event(|event| match event {
+                LogEvent::Closed { dropped, .. } => dropped.clone(),
+                _ => None,
+            })
+        })
+        .and_then(|found| found.ok().flatten())
+        .map(|dropped| dropped.words());
     if json {
         return print_json(&json!({
             "id": record.id,
             "state": record.state,
             "discarded": discard,
+            "dropped": dropped,
             "sessions_removed": ended.sessions.iter().map(|session| session.0).collect::<Vec<_>>(),
             "processes_stopped": ended.stopped.iter().map(|one| json!({"pid": one.pid, "path": one.path})).collect::<Vec<_>>(),
             "working_copy_removed": ended.folder,
@@ -621,6 +644,9 @@ pub(crate) fn close(dir: &TaskDir, discard: bool, json: bool) -> Result<()> {
         count => format!(", stopped {count} process(es)"),
     };
     println!("task t{} closed; {done}{stopped}", record.id);
+    if let Some(dropped) = dropped {
+        println!("{dropped}");
+    }
     if let Some(pending) = pending {
         eprintln!(
             "the end of what task t{} left stopped at its {pending}; the repo service's next pass ends it",
@@ -868,36 +894,22 @@ pub(crate) fn move_command(
     Ok(())
 }
 
-/// `wsx task close`: remove the task; `--discard` of unlanded commits is the owner's word.
+/// `wsx task close`: remove the task. A chat closes by its own judgment: what `--discard`
+/// drops is kept under a ref for a while. ref: docs/tasks.md "Close"
 pub(crate) fn close_command(
     task: &str,
     discard: bool,
-    said: OwnerSaidAfter,
     project: Option<&str>,
     json: bool,
 ) -> Result<()> {
-    let (said, after) = outward_said(&said)?;
-    if after.is_some() && !discard {
-        bail!("--after records an approved close --discard; a close without --discard needs no approval");
-    }
     let dir = open(project, task)?;
-    // ^ Discarding work cannot be undone: the lead always asks first, or names
-    // the owner's message that asked for it.
     let record = dir.read_record()?;
-    if discard
-        && acting_as_chat()
-        && ask_covering(
-            &record.project_path,
-            &dir.project_id,
-            after_landing(
-                request_of(ApprovalAction::Discard, Some(&record), None, None),
-                after,
-            ),
-            said,
-            json,
-        )?
-    {
-        return Ok(());
+    // ^ A task the owner works on by hand is theirs: no chat closes it.
+    if acting_as_chat() && record.waits_on(wsx_core::task::WaitOn::Hand) {
+        bail!(
+            "task t{} is worked on by hand: only the owner closes it",
+            record.id
+        );
     }
     close(&dir, discard, json)
 }

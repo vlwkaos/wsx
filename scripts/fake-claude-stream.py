@@ -8,6 +8,8 @@ Each user message is a small script of words:
   WORK <file>  write <file> and commit it
   WAITS_ON     end the turn on its check-run: report waits_on
   NOOP         change nothing
+  ARTIFACT <path>  write <path> (a deliverable outside the repository) and list it in the
+               result's artifacts; GONE <path> lists a path nothing wrote
   HUGE         first print one 5 MiB stdout line
   HV           return one Human Verify item
   LINE <file> <n>  replace line n of <file> with the message and commit
@@ -850,6 +852,12 @@ def main():
                 subprocess.Popen(['wsx', 'task', 'check-run', words[words.index('CHECKRUN_LATER') + 1]],
                                  stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
                 time.sleep(1)
+        artifacts = [words[at + 1] for at, word in enumerate(words) if word in ('ARTIFACT', 'GONE')]
+        if not blocked and 'ARTIFACT' in words:
+            made = words[words.index('ARTIFACT') + 1]
+            os.makedirs(os.path.dirname(made), exist_ok=True)
+            with open(made, 'w') as out:
+                out.write('a deliverable\n')
         if not blocked and 'LINE' in words:
             at = words.index('LINE')
             name, number = words[at + 1], int(words[at + 2])
@@ -944,7 +952,7 @@ def main():
                                         'decisions': [{'choice': 'fake choice', 'reason': 'fixture'}],
                                         'evidence': [{'check': 'the fixture ran', 'proof': 'fake-claude-stream.py'}] if status == 'done' else [],
                                         'human_verify': verify,
-                                        'left_open': ['nothing real'], 'notes': '',
+                                        'left_open': ['nothing real'], 'artifacts': artifacts, 'notes': '',
                                         'memo': rest_of_line(text, 'MEMO') if 'MEMO' in words else ''}})
         if 'BGRESULT' in words:
             # ^ The job ends after the result; this fixture starts no turn for its notice.

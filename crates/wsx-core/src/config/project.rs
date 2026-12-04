@@ -232,6 +232,8 @@ struct TaskPruneFile {
     scratch_days: Option<f64>,
     #[serde(rename = "sweepMinutes", skip_serializing_if = "Option::is_none")]
     sweep_minutes: Option<f64>,
+    #[serde(rename = "droppedDays", skip_serializing_if = "Option::is_none")]
+    dropped_days: Option<f64>,
 }
 
 const MAX_PRUNE_DAYS: f64 = 3650.0;
@@ -775,6 +777,11 @@ fn validate_tasks(file: Option<TasksFile>) -> Result<TaskConfig, String> {
                 prune.scratch_days,
                 "scratchDays",
                 &mut config.prune_scratch_secs,
+            ),
+            (
+                prune.dropped_days,
+                "droppedDays",
+                &mut config.prune_dropped_secs,
             ),
         ] {
             let Some(days) = days else { continue };

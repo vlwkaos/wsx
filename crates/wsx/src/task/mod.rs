@@ -92,11 +92,9 @@ pub fn run(command: Invocation, common: Common) -> Result<()> {
             because,
             off: _,
         }) => after_command(project, &task, on, then, because, json),
-        Invocation::Task(TaskCmd::Close {
-            task,
-            discard,
-            said,
-        }) => close_command(&task, discard, said, project, json),
+        Invocation::Task(TaskCmd::Close { task, discard }) => {
+            close_command(&task, discard, project, json)
+        }
         Invocation::Task(TaskCmd::Hand {
             task, back: false, ..
         }) => hand(&open(project, &task)?, json),
