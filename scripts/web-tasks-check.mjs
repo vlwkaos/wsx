@@ -3115,8 +3115,9 @@ phase("Progress: the top of an open task's sheet at 390x844, for ea");
   const release = path.join(path.dirname(wsxCli), "release-progress");
   await resize([390, 844, 2]);
   // ^ The config holds in the main checkout only for this block: a check that waits while its
-  // working copy has hold-checks.txt, and three workflow steps.
-  const steps = `  workflow:\n    steps:\n      - { name: plan, prompt: NOOP }\n      - { name: build, prompt: "WAIT ${release}" }\n      - { name: review, prompt: NOOP }\n`;
+  // working copy has hold-checks.txt, and three workflow steps. The build step commits, so its
+  // ready task has something to land.
+  const steps = `  workflow:\n    steps:\n      - { name: plan, prompt: NOOP }\n      - { name: build, prompt: "WAIT ${release} WORK parser.txt" }\n      - { name: review, prompt: NOOP }\n`;
   fs.writeFileSync(config, before.replace('"test ! -e broken.txt"', '"while test -e hold-checks.txt; do sleep 0.2; done"').replace("tasks:\n", `tasks:\n${steps}`));
 
   // Working: step 2 of 3 is current, the age is near now, the title is the only headline (no goal
