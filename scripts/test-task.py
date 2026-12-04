@@ -2996,8 +2996,12 @@ def part_core(created=None):
     wait(lambda: news_of(held), 'the held post', 30)
     assert answer < next(i for i, e in enumerate(manager_entries()) if e['kind'] == 'reply'
                          and '(session/%d)' % held in e.get('text', '')), 'the post waits for the turn'
-    for name in ('gone', 'stuck', 'task-99', 'worker', 'held'):
+    for name in ('gone', 'stuck', 'worker', 'held'):
         cli('session', 'delete', name, '-p', 'demo')
+    # ^ An exited session with a host's label is a leftover: the repo service's pass closes it
+    # (docs/tasks.md "Close").
+    wait(lambda: not [s for s in daemon_call('snapshot')['data']['sessions'] if s['label'] == 'task-99'],
+         'the pass closes the exited task-99 session', 30)
     # ^ A reply that ends with a question asks the owner and is never quiet; a reply that ends with
     # a table, or a report, does not ask (docs/tasks.md "Chat host"). A task's event starts no turn,
     # so the owner's message takes the task's ready line along.
