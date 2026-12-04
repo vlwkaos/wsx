@@ -321,6 +321,17 @@ def import_notes(store, notes):
     (memory / 'views.json').write_text(json.dumps({name: hashlib.sha256(text[name].encode()).hexdigest() for name in names}))
 
 
+def launch_new(program, script=None):
+    """Launch a new executable once where nothing bounds the wait: `program` as it is (a copy of
+    wsx), or written here as a `/bin/sh` script of `script`. macOS checks a new file at its first
+    launch, one at a time for the whole Mac, which on a loaded Mac outlasts a section's wait."""
+    if script is not None:
+        program.write_text('#!/bin/sh\n[ -z "$WSX_FIRST_LAUNCH" ] || exit 0\n' + script)
+        program.chmod(0o755)
+    subprocess.run([str(program), '--help'], env={'HOME': str(program.parent), 'WSX_FIRST_LAUNCH': '1'},
+                   capture_output=True, check=True)
+
+
 def memory_records(raw):
     """The records of a `wsx memory search` answer: a project scope also finds the project's transcripts."""
     return [h for h in json.loads(raw) if h['kind'] in ('rule', 'fact', 'episode')]
@@ -443,12 +454,10 @@ def run(wsx, wsxd, work, owned, part):
     shutil.copytree(ROOT / 'scripts/fixtures', bin_dir / 'fixtures')
     # ^ The traces go to TMPDIR, where an untrusted agent may write (section 23s).
     trace_env = 'export FAKE_CLAUDE_TRACE=' + str(tmp / 'fake-claude.trace') + '\n'
-    fake.write_text('#!/bin/sh\n' + trace_env + 'exec ' + sys.executable + ' ' + str(fake_script) + ' "$@"\n')
-    fake.chmod(0o755)
+    launch_new(fake, trace_env + 'exec ' + sys.executable + ' ' + str(fake_script) + ' "$@"\n')
     # ^ The Pi agent of part 36 (docs/tasks.md "Agents").
     shutil.copy(ROOT / 'scripts/fake-pi-rpc.py', bin_dir / 'fake-pi-rpc.py')
-    (bin_dir / 'pi').write_text('#!/bin/sh\n' + trace_env + 'exec ' + sys.executable + ' ' + str(bin_dir / 'fake-pi-rpc.py') + ' "$@"\n')
-    (bin_dir / 'pi').chmod(0o755)
+    launch_new(bin_dir / 'pi', trace_env + 'exec ' + sys.executable + ' ' + str(bin_dir / 'fake-pi-rpc.py') + ' "$@"\n')
     daemon_socket = work / 'd.sock'
     env = {'HOME': str(home), 'XDG_STATE_HOME': str(state), 'XDG_CONFIG_HOME': str(work / 'c'),
            'XDG_CACHE_HOME': str(work / 'k'), 'WSX_DAEMON_BIN': str(wsxd), 'WSX_EXIT_WITH_PID': str(os.getpid()), 'WSX_SOCKET': str(daemon_socket),
@@ -3868,9 +3877,8 @@ def part_worker(created=None):
     config_text, cargo_fails = (project / 'wsx.config.yml').read_text(), work / 'cargo-fails'
     assert '  checks:\n' in config_text, config_text
     (project / 'wsx.config.yml').write_text(config_text.replace('  checks:\n', '  checks:\n    - "cargo fmt --check"\n', 1))
-    (bin_dir / 'cargo').write_text('#!/bin/sh\necho "cargo $* in $PWD" >> %s\nif [ -e %s ]; then echo "Diff in shared.txt"; exit 1; fi\n'
-                                   % (work / 'cargo.log', cargo_fails))
-    (bin_dir / 'cargo').chmod(0o755)
+    launch_new(bin_dir / 'cargo', 'echo "cargo $* in $PWD" >> %s\nif [ -e %s ]; then echo "Diff in shared.txt"; exit 1; fi\n'
+                 % (work / 'cargo.log', cargo_fails))
     cargo_fails.write_text('')
     commit_line = 'RUN wsx project commit shared.txt -m "owner edit: shared.txt" -p demo --json'
     stale = js('chat', 'say', 'RUN wsx project commit shared.txt -m "owner edit: shared.txt" --owner-said 1 -p demo --json')
@@ -4268,6 +4276,7 @@ def part_worker(created=None):
     moved = work / 'moved'
     moved.mkdir(mode=0o700)
     shutil.copy2(wsx, moved / 'wsx')
+    launch_new(moved / 'wsx')
     started = subprocess.run([str(moved / 'wsx'), 'task', 'new', 'WORK follow1.txt', '--json'], cwd=project, env=env,
                              capture_output=True, text=True, timeout=60)
     r = json.loads(started.stdout)['id']
@@ -4283,6 +4292,7 @@ def part_worker(created=None):
     # ^ A deploy replaces the file (a new inode), as install and mv do: macOS kills a process
     # that execs an executable overwritten in place.
     shutil.copy2(wsx, moved / 'wsx.new')
+    launch_new(moved / 'wsx.new')
     os.replace(moved / 'wsx.new', moved / 'wsx')
     added = js('task', 'add', r, 'WORK follow2.txt')
     assert added['ok'], added
@@ -4304,8 +4314,7 @@ def part_worker(created=None):
                                   env=env, capture_output=True, text=True, timeout=60).stdout)['id']
     assert wait_state(l, 'ready', 'failed')['state'] == 'ready'
     marker = moved / 'started'
-    (moved / 'wsx.new').write_text('#!/bin/sh\necho started >> %s\nexec %s "$@"\n' % (marker, wsx))
-    os.chmod(moved / 'wsx.new', 0o755)
+    launch_new(moved / 'wsx.new', 'echo started >> %s\nexec %s "$@"\n' % (marker, wsx))
     os.replace(moved / 'wsx.new', moved / 'wsx')
     landed = js('task', 'land', l)
     assert landed['state'] == 'landed', landed
@@ -4519,6 +4528,7 @@ def part_worker(created=None):
     swapped = work / 'swapped'
     swapped.mkdir(mode=0o700)
     shutil.copy2(wsx, swapped / 'wsx')
+    launch_new(swapped / 'wsx')
 
     def swapped_new(prompt):
         started = subprocess.run([str(swapped / 'wsx'), 'task', 'new', prompt, '--json'],
@@ -4536,6 +4546,7 @@ def part_worker(created=None):
     wait(lambda: any(e['kind'] == 'check_run' for e in on_file()), 'the check-run ends during the wait', 30)
     assert record()['waiting']['on'] == 'limit', record()
     shutil.copy2(wsx, swapped / 'wsx.new')
+    launch_new(swapped / 'wsx.new')
     os.replace(swapped / 'wsx.new', swapped / 'wsx')
     assert record()['waiting']['on'] == 'limit', 'a limit wait that ended before its reset'
     resumes = lambda: [t['session'] for t in traces()
@@ -4548,6 +4559,7 @@ def part_worker(created=None):
     # ^ A stop, then two adds while the host restarts with a replaced wsx: the add it had not
     # answered is sent again to the new host, not lost behind an empty answer.
     shutil.copy2(wsx, swapped / 'wsx.new')
+    launch_new(swapped / 'wsx.new')
     os.replace(swapped / 'wsx.new', swapped / 'wsx')
     assert js('task', 'stop', first)['ok']
     adds = [subprocess.Popen([str(wsx), 'task', 'add', str(first), 'WORK lg%d.txt' % i, '--json'], cwd=project, env=env,
@@ -6945,6 +6957,7 @@ def part_agents(created=None):
     older = work / 'older'
     older.mkdir(mode=0o700)
     shutil.copy2(wsx, older / 'wsx')
+    launch_new(older / 'wsx')
 
     def on(binary, *argv, extra=None):
         if named_project:
@@ -6957,6 +6970,7 @@ def part_agents(created=None):
     def install():
         # ^ A deploy renames a new file over the path: every host started from it is now older.
         shutil.copy2(wsx, older / 'wsx.new')
+        launch_new(older / 'wsx.new')
         os.replace(older / 'wsx.new', older / 'wsx')
 
     def host_of(args):
@@ -7584,9 +7598,8 @@ def part_chats(created=None):
     versions = tmp / 'claude-versions'
     versions.mkdir()
     for version in ('2.1.1', '2.1.2', '2.1.3'):
-        (versions / version).write_text('#!/bin/sh\nexport FAKE_CLAUDE_BINARY=' + str(versions / version) + '\n' + trace_env
-                                        + 'exec ' + sys.executable + ' ' + str(fake_script) + ' "$@"\n')
-        (versions / version).chmod(0o755)
+        launch_new(versions / version, 'export FAKE_CLAUDE_BINARY=' + str(versions / version) + '\n' + trace_env
+                     + 'exec ' + sys.executable + ' ' + str(fake_script) + ' "$@"\n')
 
     def point(version):
         (bin_dir / 'claude.next').unlink(missing_ok=True)
