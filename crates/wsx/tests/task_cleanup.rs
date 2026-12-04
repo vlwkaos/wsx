@@ -392,21 +392,27 @@ fn a_chat_discards_a_ready_task_by_itself_and_what_it_dropped_can_be_restored() 
         fixture.git(&["show", "t1-restored:note.txt"]),
         "never committed"
     );
-    // ^ The chat hears the same line in its event; the old ref is gone, this one stays.
+    // ^ The repo's service and the lead start with a message; the lead gets the close's event
+    // with a turn, in the same line. The service's pass removes the old ref, this one stays.
+    let heard = || {
+        let said = fixture.wsx(&["chat", "say", "what happened"]);
+        assert!(said.status.success(), "{said:?}");
+        fixture.traces().iter().any(|trace| {
+            trace["message"]
+                .as_str()
+                .is_some_and(|text| text.contains("restore: git branch t1-restored"))
+        })
+    };
     assert!(
         within(Duration::from_secs(30), || {
-            let read = fixture.wsx(&["chat", "read", "--chat", "demo", "-p", "demo", "--json"]);
-            String::from_utf8_lossy(&read.stdout).contains("restore: git branch t1-restored")
+            std::thread::sleep(Duration::from_millis(500));
+            heard()
                 && fixture
                     .git(&["for-each-ref", "refs/wsx/dropped/9/"])
                     .is_empty()
         }),
-        "{}",
-        String::from_utf8_lossy(
-            &fixture
-                .wsx(&["chat", "read", "--chat", "demo", "-p", "demo", "--json"])
-                .stdout
-        )
+        "{:?}",
+        fixture.traces()
     );
     assert!(!fixture.git(&["for-each-ref", reference]).is_empty());
 
