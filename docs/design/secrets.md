@@ -25,7 +25,7 @@ The owner (wsx 6401): "세팅은 ui통해 안전하게 할 수 있도록한다":
 
 ## Rule
 
-A value lives in one store. It goes only into the process of a command the owner bound it to, never into an agent's process. A value in an agent's environment can be printed by that agent, and no output filter catches a base64 or a hash of it (keep-my-secret, "Runtime secret management for agents"). So injection is the gate and redaction is only the second line.
+A value lives in one store. It goes only into the process of a command the owner wired it to, never into an agent's process. A value in an agent's environment can be printed by that agent, and no output filter catches a base64 or a hash of it (keep-my-secret, "Runtime secret management for agents"). So injection is the gate and redaction is only the second line.
 
 ## Threat model
 
@@ -182,13 +182,13 @@ wsx secret reset                                   # a store whose key is gone: 
 - `wsx secret list` gives names and uses (`GITHUB_TOKEN  deploy`), so an agent can say "set GITHUB_TOKEN".
 - `wsx secret ask GITHUB_TOKEN --why "deploy needs it" -p wsx` is an approval (`action: secret`), with one request per name ([tasks.md](../tasks.md) "Approvals"). On the web, Approve opens the add sheet with the name, project and use filled in; the add is the decision. The TUI card names `wsx secret add GITHUB_TOKEN -p wsx --for deploy`.
 - A one-off command that needs a token is `wsx project run --secret NAME -- <argv>` ("Who gets a value"). An agent never wires: `wire` is not on its list.
-- The rules gain one line: "A secret's value is never yours: name it, ask for it, or use a bound command."
+- The rules gain one line: "A secret's value is never yours: name it, ask for it, or use a wired command."
 
 ## Open choices
 
 1. **Storage.** Keychain key + encrypted file, one Keychain item per secret, or a passphrase file. *Recommend the Keychain key + file*: one prompt per rebuild and one path to deny.
 2. **Default scope.** Per project or global. *Recommend per project*, with `--global` opt-in.
-3. **Checks.** *Recommend never*: a check runs worker code. A scenario that needs a token runs as a bound routine or an approved run.
+3. **Checks.** *Recommend never*: a check runs worker code. A scenario that needs a token runs as a wired routine or an approved run.
 4. **Owner sessions.** *Recommend off by default*, opt-in per project with `sessions`, and the broker refuses session commands on such a project for agent actors.
 5. **An agent's process.** *Recommend never*; a token-needing command goes through an approved run with `--secret`.
 6. **Reveal gate.** A passkey per reveal, a code from the Mac per reveal, or a PIN. *Recommend the passkey*: a stolen cookie alone reveals nothing, and the Mac is not needed after setup.
