@@ -355,6 +355,13 @@ fn a_chat_discards_a_ready_task_by_itself_and_what_it_dropped_can_be_restored() 
             .output()
             .expect("run wsx as the chat")
     };
+    let say = |text: &str| {
+        let said = fixture.wsx(&["chat", "say", text]);
+        assert!(said.status.success(), "{said:?}");
+    };
+    // ^ The repo's service and the lead start with a message: a first service tells no event of
+    // what it finds ended.
+    say("hello");
     let task = fixture.new_task("WORK a.txt");
     let record = fixture.settled(&task)["record"].clone();
     let copy = PathBuf::from(record["working_copy"].as_str().expect("the copy"));
@@ -392,24 +399,19 @@ fn a_chat_discards_a_ready_task_by_itself_and_what_it_dropped_can_be_restored() 
         fixture.git(&["show", "t1-restored:note.txt"]),
         "never committed"
     );
-    // ^ The repo's service and the lead start with a message; the lead gets the close's event
-    // with a turn, in the same line. The service's pass removes the old ref, this one stays.
-    let heard = || {
-        let said = fixture.wsx(&["chat", "say", "what happened"]);
-        assert!(said.status.success(), "{said:?}");
-        fixture.traces().iter().any(|trace| {
-            trace["message"]
-                .as_str()
-                .is_some_and(|text| text.contains("restore: git branch t1-restored"))
-        })
-    };
+    // ^ The lead gets the close's event with a turn, in the same line. The service's pass
+    // removes the old ref, this one stays.
     assert!(
         within(Duration::from_secs(30), || {
+            say("what happened");
             std::thread::sleep(Duration::from_millis(500));
-            heard()
-                && fixture
-                    .git(&["for-each-ref", "refs/wsx/dropped/9/"])
-                    .is_empty()
+            fixture.traces().iter().any(|trace| {
+                trace["message"]
+                    .as_str()
+                    .is_some_and(|text| text.contains("restore: git branch t1-restored"))
+            }) && fixture
+                .git(&["for-each-ref", "refs/wsx/dropped/9/"])
+                .is_empty()
         }),
         "{:?}",
         fixture.traces()
