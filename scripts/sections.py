@@ -201,7 +201,7 @@ def fail(index, error):
 
 def agent_crashes(trace):
     """Print the tracebacks of the fake agents that crashed (`agent_crash`, traced by
-    scripts/fake-claude-stream.py): a failed run's output is what a deploy keeps once it removes its copy."""
+    scripts/fake-claude-stream.py): a deploy's record keeps the end of a failed run's output, so the cause is in it."""
     try:
         lines = open(trace).read().splitlines()
     except OSError:

@@ -118,6 +118,16 @@ fn link_binary(source: &Path, destination: &Path) {
     }
 }
 
+/// Run a replacement binary a test copied (a handoff needs another file) once: macOS checks a new
+/// file at its first exec, one at a time for the whole machine, which under load outlasts the
+/// handoff's bound. wsxd refuses the argument and ends.
+fn launch_once(binary: &Path) {
+    Command::new(binary)
+        .arg("--first-launch")
+        .output()
+        .expect("run the copied binary");
+}
+
 fn prepare_handoff(target_binary_id: String, executable: PathBuf, restart: bool) -> Request {
     Request::PrepareHandoff {
         target_binary_id,
@@ -379,6 +389,7 @@ fn daemon_handoff_preserves_live_shell_pid_and_io() {
     let mut permissions = fs::metadata(&target_binary).unwrap().permissions();
     permissions.set_mode(0o700);
     fs::set_permissions(&target_binary, permissions).unwrap();
+    launch_once(&target_binary);
     let target_identity = binary_identity(&target_binary).unwrap();
 
     // A TUI of the target protocol stays attached: its presence must not defer the
@@ -708,6 +719,7 @@ fn daemon_handoff_restores_a_legacy_sized_history_cohort() {
     use std::os::unix::fs::PermissionsExt;
     permissions.set_mode(0o700);
     fs::set_permissions(&target_binary, permissions).unwrap();
+    launch_once(&target_binary);
     let response = client
         .call(&prepare_handoff(
             binary_identity(&target_binary).unwrap(),
@@ -996,6 +1008,7 @@ fn an_exited_pane_hands_off_as_its_last_screen() {
     // ^ Another file is another binary id: the handoff of an upgrade, not a restart.
     let next = fixture.root.join("bin/next-wsxd");
     fs::copy(&binary, &next).unwrap();
+    launch_once(&next);
     let identity = binary_identity(&next).unwrap();
     assert_ne!(identity, lifecycle(&client).binary_id);
     let restart = client
@@ -1175,6 +1188,7 @@ fn ended_and_closed_sessions_give_their_pty_back_also_through_a_handoff() {
     let old_epoch = lifecycle(&client).epoch;
     let next = fixture.root.join("bin/next-wsxd");
     fs::copy(&binary, &next).unwrap();
+    launch_once(&next);
     let identity = binary_identity(&next).unwrap();
     client.call(&prepare_handoff(identity, next, true)).unwrap();
     let deadline = Instant::now() + Duration::from_secs(20);

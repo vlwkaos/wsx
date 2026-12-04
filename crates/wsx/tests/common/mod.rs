@@ -78,8 +78,8 @@ impl Fixture {
         .expect("write the project config");
         // ^ A symlink, not a script of its own: macOS checks a new executable file at its first
         // launch, one at a time for the whole Mac, so under load a fake written per test started
-        // after the test's wait. The same holds for the build: run it by its one path, as a hard
-        // link per test is checked once per link.
+        // after the test's wait. Nor a hard link of the build per test: first launches of a new
+        // binary through several links are checked once for each.
         std::os::unix::fs::symlink(
             repository.join("scripts/fake-claude-stream.py"),
             root.join("bin/claude"),
