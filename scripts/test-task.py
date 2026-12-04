@@ -4154,7 +4154,7 @@ def part_worker(created=None):
         assert rule in strict.splitlines(), (rule, strict)
     assert '(deny process-exec (literal "/usr/bin/sudo"))' in strict and '(subpath "%s")' % os.path.realpath(home / '.config/gh') in strict
     # F5 (broker), F6, F7, F9: an untrusted manager. With no `may` it has the manager's group, and its outward
-    # commands ask the owner; `may` cuts the group down: read, notify, backlog and direct (m2), only answer (m3).
+    # commands ask the owner (a discard is none: it runs and can be undone); `may` cuts the group down: read, notify, backlog and direct (m2), only answer (m3).
     # A named chat (the area group) on an agent that passed answer and note may not create a task.
     def manager_as(name, *lines):
         stop_manager_now()
@@ -4181,10 +4181,10 @@ def part_worker(created=None):
     stop_manager_now()
     proxy_closed(answers[0])
     models.unlink()
-    ready = js('task', 'new', 'WORK landme.txt')['id']
-    assert wait_state(ready, 'ready', 'failed')['state'] == 'ready'
+    ready, spare = (js('task', 'new', 'WORK %s.txt' % name)['id'] for name in ('landme', 'spare'))
+    assert all(wait_state(n, 'ready', 'failed')['state'] == 'ready' for n in (ready, spare)), (show(ready), show(spare))
     said = manager_as('m1', 'wsx task land %d -p demo --json' % ready, 'wsx task land %d -p demo --owner-said OWNER_SAID --json' % ready,
-                      'wsx task close %d -p demo --discard --json' % ready, 'wsx chat approve a1 -p demo', 'wsx task frobnicate',
+                      'wsx task close %d -p demo --discard --json' % spare, 'wsx chat approve a1 -p demo', 'wsx task frobnicate',
                       'wsx task host demo 1', 'wsx task list -p demo --json',
                       'wsx project check pass c1 --owner-said OWNER_SAID -p demo', 'wsx project routine delete nightly --owner-said OWNER_SAID -p demo')
     runs = ['ran: ' + part for part in said.split('ran: ')[1:]]  # ^ A command's JSON answer spans lines.
@@ -4194,14 +4194,14 @@ def part_worker(created=None):
     assert '-> 1' in runs[8] and 'the owner adds, edits and deletes routines' in runs[8], runs[8]
     assert 'wsx task land %d -p demo --json -> 0' % ready in runs[0] and 'needs the owner' in runs[0], runs[0]
     assert 'owner-said' in runs[1] and '-> 0' in runs[1] and 'needs the owner' in runs[1], runs[1]
-    assert '--discard --json -> 0' in runs[2] and 'needs the owner' in runs[2], runs[2]
+    assert '--discard --json -> 0' in runs[2] and 'needs the owner' not in runs[2] and show(spare)['state'] == 'closed', runs[2]
     # ^ The broker passes the owner's commands and an unknown subcommand on: the CLI refuses them as before.
     assert '-> 1' in runs[3] and 'is for the owner' in runs[3], runs[3]
     assert '-> 2' in runs[4] and 'unrecognized subcommand' in runs[4], runs[4]
     assert '-> 2' in runs[5] and 'is not for an agent' in runs[5], runs[5]
     assert 'wsx task list -p demo --json -> 0' in runs[6], runs[6]
     asked = js('chat', 'ledger')['approvals']
-    assert {p['action'] for p in asked} == {'discard', 'land'}, asked
+    assert [(p['action'], p['task']) for p in asked] == [('land', ready)], asked
     assert show(ready)['state'] == 'ready' and git('log', '-1', '--format=%s', 'main') == 'untrusted manager m1' and main_has('landme.txt') is False
     for request in asked:
         cli('chat', 'deny', request['id'], '-p', 'demo')
