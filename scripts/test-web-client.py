@@ -3994,14 +3994,14 @@ def task_journey(args):
             sent = [e for e in js('chat', 'read', '-p', 'ui')['entries'] if e['kind'] == 'sent']
             assert [e['text'] for e in sent] == ['ui is fine'], sent
 
-            # ^ plans' turn held only ui's reply: its short answer is quiet, as one to events
-            # (docs/tasks.md "Chat host").
+            # ^ plans asked ui in its turn on the owner's message, so ui's answer comes back for the owner
+            # (`for_owner`) and plans' short reply to it is a bubble, not quiet (docs/tasks.md "Chat host").
             def answered():
                 entries = js('chat', 'read', '-p', 'plans')['entries']
                 asked = {e['id'] for e in entries if e.get('from') == 'chat-reply:ui'}
                 return [e for e in entries if e['kind'] == 'reply' and asked & set(e['to'])]
             wait(answered, 'plans answered the reply of ui', timeout=30)
-            assert all(e.get('quiet') for e in answered()), answered()
+            assert not any(e.get('quiet') for e in answered()), answered()
             # plans' deploy fails with 60 lines: its project overview folds their end.
             failed = subprocess.run([str(wsx), 'project', 'deploy', '-p', 'plans', '--json'], env=dict(env, FIXTURE_DEPLOY_FAIL='1'),
                                     cwd=project, capture_output=True, text=True, timeout=60)
