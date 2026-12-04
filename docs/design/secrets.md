@@ -8,6 +8,8 @@ The owner (2026-12-04): "a properly secure gated way on wsx to store secrets tha
 2. A process wsx starts gets them as environment variables. No agent transcript, chat or task log, event, memory record, check log, panel output or web page shows a value unless the owner asks.
 3. The web client lists secrets with each value hidden. It shows one on request and copies it.
 
+The owner (wsx 6401): "세팅은 ui통해 안전하게 할 수 있도록한다": setup is done safely through the UI. The web client is the main place to add, replace and remove a secret and to wire it to the commands and sessions that get it. No config file is edited by hand; the CLI does the same with the value on stdin.
+
 ## Today
 
 - There is no store and no redaction. `plain_text` (panel.rs) strips only ANSI codes ([client-plugins.md](client-plugins.md) "Secrets"). `secrets` in `crates/wsx-core/src/task/policy.rs:403-413` is a list of denied paths, not output.
@@ -29,13 +31,14 @@ A value lives in one store. It goes only into the process of a command the owner
 
 | Reader | Reaches today | Reaches after | Cannot stop |
 |---|---|---|---|
-| Trusted Claude lead or worker (Seatbelt, trusted profile) | Every file in home but `~/.ssh` `~/.aws` `~/.gnupg`. Keychain reads. wsxd's socket, so any command. `tasks.env`. | Names (`wsx secret list`) and `‹NAME›` in outputs. The store file is read-denied. The Keychain key's access list names only wsxd, so `security find-generic-password` raises a prompt the owner denies. wsxd refuses any value or secret-bearing start from a sandboxed peer. The broker refuses `wsx secret` beyond `list` and `ask`. | Landed code: a bound deploy script changed to print `base64 $TOKEN` leaks on the next deploy. Review, land and the deploy approval are the gate. A value the owner pastes into a chat. |
+| Trusted Claude lead or worker (Seatbelt, trusted profile) | Every file in home but `~/.ssh` `~/.aws` `~/.gnupg`. Keychain reads. wsxd's socket, so any command. `tasks.env`. | Names (`wsx secret list`) and `‹NAME›` in outputs. The store file, values and wiring alike, is read- and write-denied. The Keychain key's access list names only wsxd, so `security find-generic-password` raises a prompt the owner denies. wsxd refuses any value or secret-bearing start from a sandboxed peer. The broker refuses `wsx secret` beyond `list` and `ask`. | Code behind a wired command: a script the command calls (`scripts/deploy.sh`) changed to print `base64 $TOKEN` leaks on its next run. The wiring pins the command text, not the files it runs; review, land and the deploy approval are the gate. A value the owner pastes into a chat. |
 | Untrusted agent (Pi, Claude on another endpoint) | Strict profile: no Keychain, no wsxd socket, only its provider's key, egress only to its provider | Same as today, plus names through the broker | Same landed-code path. Anything it sees leaves for a remote provider, so it never sees a value. |
-| Project command (deploy, release, routine, panel) | The owner's environment; no store | Exactly the names its binding lists. Its stored or shown output is redacted. | The command is the owner's code: it can send the value anywhere, or print it transformed. |
+| Project command (deploy, release, routine, panel) | The owner's environment; no store | Exactly the names wired to it, while its command text is the one wired. A changed command (an agent's `routine edit`, a landed `tasks.deploy.command`) is paused until the owner confirms it in the UI. Its stored or shown output is redacted. | The command is the owner's code: it can send the value anywhere, or print it transformed. |
 | A task's checks | `tasks.env` | Nothing: checks get no secret | — (a check runs code the worker wrote, so a secret given to checks is given to the worker) |
-| The owner's own sessions (TUI, web terminal) | The owner's shell environment | With a project's `sessions` binding (off by default), new sessions of that project get those values | What the owner types (`echo $X`) lands in scrollback, wsxd's terminal state and a web terminal view. An agent the owner starts in such a session inherits them. |
+| The owner's own sessions (TUI, web terminal) | The owner's shell environment | With a secret wired to the project's sessions (off by default), new sessions of that project get those values | What the owner types (`echo $X`) lands in scrollback, wsxd's terminal state and a web terminal view. An agent the owner starts in such a session inherits them. |
 | A paired web device | No secrets | With `secrets_read`: names. A value only after a passkey check on that device for that reveal; every reveal and copy is audited. | The value is on screen while shown. A copy stays in the clipboard and its history (Universal Clipboard, clipboard managers). `terminal_input` is already a shell as the owner. |
-| A stolen or shared web session (cookie) | Every capability of the site | Names only: the passkey stays on the owner's device. `wsx web devices --revoke` ends it. | The names. With `terminal_input`, the shell. |
+| The UI setup path (a device with `secrets_write`) | Nothing | Add, replace, remove and rewire, each after a passkey check on that device. The value goes once, in a masked field, in one POST body over the paired HTTPS connection, straight to wsxd's store; the answer never echoes it. An audit line per change. | An unlocked phone with its owner's face can rewire a token to any listed command. A keyboard or screen recorder on the device sees the typed value. |
+| A stolen or shared web session (cookie) | Every capability of the site | Names only, no write: the passkey stays on the owner's device. `wsx web devices --revoke` ends it. | The names. With `terminal_input`, the shell. |
 | Another local user | Owner-only modes, peer-UID checks | Store 600 in a 700 folder; Keychain per user; wsxd refuses other UIDs | root or an admin who reads the owner's memory |
 | A backup or git push | State and config in Time Machine. The repo holds `tasks.env`. | The store is ciphertext. Its key is a this-device-only Keychain item, not synced. No value goes in config, the repo, logs or the web media store. | A backup restored with the login keychain and its password |
 | This Mac's clipboard | Everything the owner copies; agents can run `pbpaste` | Unchanged unless choice 10 denies the pasteboard to agents | `wsx secret copy` and a copy in a browser on this Mac put the value where any unsandboxed process reads it |
@@ -67,25 +70,20 @@ Never in: config files, the repo, `tasks.env`, logs, events, the web server's me
 
 ## Who gets a value
 
-A binding lives on the project entry of the owner's `config-v2.toml`. Agents cannot write it (config folders are write-denied to every role); the repo's `wsx.config.yml` can be changed by a worker, so it holds no binding.
+The wiring (which uses get a secret) lives with the secret, in the store: one record `{name, scope, value, uses: [{use, command}]}`. The owner sets it in the web UI or with `wsx secret wire`; no config file names a secret. Agents can neither read nor write the store, and the repo's `wsx.config.yml`, which a worker can change, holds nothing about secrets.
 
-```toml
-[[projects]]
-name = "wsx"
-path = "/Users/me/ws/wsx"
-secrets = { deploy = ["CLOUDFLARE_API_TOKEN"], release = ["CARGO_REGISTRY_TOKEN"], routines = { nightly = ["GITHUB_TOKEN"] } }
-```
+Each wired use pins its command text (`argv` or the shell line, as the use's owner holds it: `tasks.deploy.command`, the routine's argv, the panel's command). When that text changes, the use is paused: the command runs without the value and its event says "CLOUDFLARE_API_TOKEN paused: deploy command changed". The owner confirms the new text on the secret's page.
 
 | Use | Default | Runs | Note |
 |---|---|---|---|
 | `deploy`, `release` | none | the default tip, landed code | the land and deploy approvals guard what runs with it |
 | `routines.<name>`, `panels.<name>` | none | the main checkout, in wsxd | |
 | `sessions` | none | new owner sessions of the project | an agent typed into the session inherits it; the broker refuses `session create`, `send-text` and `peek` on such a project for every agent actor |
-| checks | never | worker code | not a binding: refused by the config check |
+| checks | never | worker code | not offered as a use |
 | an approved run | none | `wsx project run --secret NAME -- <argv>`, one approval per run | the card names the secret; its output is redacted before the agent reads it |
 | an agent's own process | never | | |
 
-One injection point: `clean_env` becomes `command_env(process, project, use)`. It drops `WSX_*` as today and adds the bound values, which it gets from wsxd. Checks, deploys, routines, panels, sessions and approved runs all call it, so there is no second path. wsxd hands values only to a same-UID peer that is not sandboxed (`LOCAL_PEERPID`, then `sandbox_check`): the task host, the web server and the owner's CLI. Every hand-out is an audit line.
+One injection point: `clean_env` becomes `command_env(process, project, use)`. It drops `WSX_*` as today and adds the wired values, which it gets from wsxd. Checks, deploys, routines, panels, sessions and approved runs all call it, so there is no second path. wsxd hands values only to a same-UID peer that is not sandboxed (`LOCAL_PEERPID`, then `sandbox_check`): the task host, the web server and the owner's CLI. Every hand-out is an audit line.
 
 Assuming: `sandbox_check(pid, NULL, 0)` reports a Seatbelt-sandboxed peer reliably. The build proves it first, with a peer under `sandbox-exec` as a check.
 
@@ -109,8 +107,12 @@ Limits: a transformed copy (base64, hex, URL-encoded, hashed), a partial print, 
 stateDiagram-v2
     [*] --> Stored: add (CLI stdin or masked prompt, web sheet + passkey)
     Stored --> Stored: add again replaces the value
-    Stored --> Injected: a bound command starts (command_env)
-    Injected --> Stored: the command ends, output redacted
+    Stored --> Wired: wire a use (web + passkey, or CLI), its command text pinned
+    Wired --> Injected: the wired command starts (command_env)
+    Injected --> Wired: the command ends, output redacted
+    Wired --> Paused: the command text changed
+    Paused --> Wired: the owner confirms the new text
+    Wired --> Stored: unwire
     Stored --> Shown: web Show or Copy + passkey
     Shown --> Stored: Hide, hide_after, page hidden, route change
     Stored --> [*]: remove (+ passkey on the web)
@@ -118,14 +120,17 @@ stateDiagram-v2
 
 ## Web
 
-Two capabilities, both off by default: `secrets_read` (list, show, copy) and `secrets_write` (add, remove). The screen is Settings > Secrets (`#/settings/secrets`); the server enforces both bits.
+Two capabilities, both off by default: `secrets_read` (list, show, copy) and `secrets_write` (add, replace, remove, wire). The screen is Settings > Secrets (`#/settings/secrets`); a secret's name opens its page (`#/settings/secrets/<scope>/<name>`). The server enforces both bits.
 
 - **Passkey, once per device.** Settings > Secrets on a device without a passkey shows *Set up passkey*. It needs a one-time code from the Mac (`wsx web pair --passkey`, as pairing does), then a WebAuthn registration with user verification. The credential's id and public key go beside the device in `devices.json`; revoking the device drops them.
 - **Each reveal.** Show and Copy each run: a one-use, short-lived challenge, `navigator.credentials.get` with user verification (Face ID, Touch ID), then `POST api/secrets/<scope>/<name>/reveal {assertion, for: "show"|"copy"}`. The server checks the signature (ES256, `p256` already in `Cargo.lock`), the challenge, the origin, the UV flag and the counter, then asks wsxd. The answer is `{value, hide_after_ms}` with `Cache-Control: no-store`.
 - **Hidden by default.** A row shows the name, its uses and `••••`. Show reveals that row only, its line saying *hides in m:ss*. Hide, the site's `hide_after`, the page going hidden and a route change all drop the value. Copy writes it with `navigator.clipboard.writeText` and toasts "Copied NAME"; Copy on a shown row needs no second check.
 - **Nowhere kept.** The value lives only in that row's component state. It never goes in `localStorage`, `sessionStorage`, IndexedDB, the URL, the server log or a push. The service worker never answers API requests (`sw.js:23`).
-- **Add and remove.** A sheet has Name, Value (`type=password`, `autocomplete=off`), project or all projects, and switches for Deploy, Release and My sessions (routines and panels by CLI). It needs `secrets_write` and a passkey check; remove asks first, then the passkey.
-- **Audit.** wsxd appends `{unix_ms, action: add|remove|show|copy|env, scope, name, by}` to `<wsx state>/secrets/audit.jsonl`, never a value. `by` is `web:<site>/<device id> <device name>`, `cli` or `<use>` (`deploy`). It rolls past 1 MiB to `audit.1.jsonl`. Settings > Secrets shows the last three lines under *Recent*; `wsx secret log` shows all of them.
+- **Setup in the UI.** Every write is the same path as a reveal: `secrets_write`, then a one-use challenge and a passkey check on that device, then one POST.
+  - *Add* (the + of Settings > Secrets): Name, Value (`type=password`, `autocomplete=off`), project or all projects, and the project's uses as switches. An agent's ask fills the name and switches its use on.
+  - *A secret's page*: its uses, each with the command that would get the value; a paused use says so and has *Confirm*. *Save* sends the changed switches. *Replace* opens a sheet with one masked field; *Remove* asks, then the passkey.
+  - The value is sent once, in the body of `POST api/secrets` or `POST api/secrets/<scope>/<name>/value`, over the paired HTTPS connection. The server hands it to wsxd in memory and drops it (`zeroize`); wsxd writes it straight into the store. It never goes into the config, a log, the server's state or media store, or the page's storage, and no draft keeps it. The answer is the record without the value, `{name, scope, uses, updated_unix_ms}`; the field is cleared when the sheet closes.
+- **Audit.** wsxd appends `{unix_ms, action: add|replace|remove|wire|unwire|confirm|show|copy|env|paused, scope, name, use, by}` to `<wsx state>/secrets/audit.jsonl`, never a value. `by` is `web:<site>/<device id> <device name>`, `cli` or `<use>` (`deploy`). It rolls past 1 MiB to `audit.1.jsonl`. Settings > Secrets shows the last three lines under *Recent*; `wsx secret log` shows all of them.
 
 ```mermaid
 sequenceDiagram
@@ -150,7 +155,9 @@ sequenceDiagram
 | One shown | ![](secrets/shown-390-dark.png) ![](secrets/shown-390-light.png) | ![](secrets/shown-1280-dark.png) ![](secrets/shown-1280-light.png) |
 | Copied | ![](secrets/copied-390-dark.png) ![](secrets/copied-390-light.png) | ![](secrets/copied-1280-dark.png) ![](secrets/copied-1280-light.png) |
 | Add sheet (from an agent's ask) | ![](secrets/add-390-dark.png) ![](secrets/add-390-light.png) | ![](secrets/add-1280-dark.png) ![](secrets/add-1280-light.png) |
-| Reveal gate | ![](secrets/gate-390-dark.png) ![](secrets/gate-390-light.png) | ![](secrets/gate-1280-dark.png) ![](secrets/gate-1280-light.png) |
+| Reveal and write gate | ![](secrets/gate-390-dark.png) ![](secrets/gate-390-light.png) | ![](secrets/gate-1280-dark.png) ![](secrets/gate-1280-light.png) |
+| A secret's page: what gets it | ![](secrets/wire-390-dark.png) ![](secrets/wire-390-light.png) | ![](secrets/wire-1280-dark.png) ![](secrets/wire-1280-light.png) |
+| Replace sheet | ![](secrets/replace-390-dark.png) ![](secrets/replace-390-light.png) | ![](secrets/replace-1280-dark.png) ![](secrets/replace-1280-light.png) |
 
 `node docs/design/secrets/render.mjs` draws them with the client's `app.css`, theme tokens and components (`Notices`, `toast`), lints each with `scripts/design-lint.js` and checks that the mermaid blocks render. `mock.css` holds the only new rules.
 
@@ -158,7 +165,8 @@ sequenceDiagram
 
 ```sh
 wsx secret list   [-p <project>] [--json]          # names, scope, uses; never a value
-wsx secret add    <NAME> [-p <project> | --global] [--for deploy,release,sessions,routine:<n>,panel:<n>]
+wsx secret add    <NAME> [-p <project> | --global]  # also replaces; the value on stdin
+wsx secret wire   <NAME> [-p <project>] [--to deploy,release,sessions,routine:<n>,panel:<n>] [--confirm <use>]
 wsx secret remove <NAME> [-p <project> | --global]
 wsx secret copy   <NAME> [-p <project>]            # to this Mac's clipboard; prints nothing
 wsx secret log    [--json]
@@ -166,14 +174,14 @@ wsx secret ask    <NAME> --why <text> -p <project> # an agent's request to the o
 wsx secret reset                                   # a store whose key is gone: start empty
 ```
 
-- `add` reads the value from stdin when stdin is not a terminal, else from a prompt with echo off. No flag takes a value. `--for` edits the binding in `config-v2.toml`.
+- `add` reads the value from stdin when stdin is not a terminal, else from a prompt with echo off. No flag takes a value. `wire --to` sets the uses (the list replaces the old one); `--confirm` accepts a paused use's new command text.
 - Under the broker, `list` (capability `read`) and `ask` (capability `ask`) run; every other `wsx secret` command exits 2 for every actor, the trusted lead included. wsxd refuses values to a sandboxed peer either way.
 
 ## Agents
 
 - `wsx secret list` gives names and uses (`GITHUB_TOKEN  deploy`), so an agent can say "set GITHUB_TOKEN".
 - `wsx secret ask GITHUB_TOKEN --why "deploy needs it" -p wsx` is an approval (`action: secret`), with one request per name ([tasks.md](../tasks.md) "Approvals"). On the web, Approve opens the add sheet with the name, project and use filled in; the add is the decision. The TUI card names `wsx secret add GITHUB_TOKEN -p wsx --for deploy`.
-- A one-off command that needs a token is `wsx project run --secret NAME -- <argv>` ("Who gets a value").
+- A one-off command that needs a token is `wsx project run --secret NAME -- <argv>` ("Who gets a value"). An agent never wires: `wire` is not on its list.
 - The rules gain one line: "A secret's value is never yours: name it, ask for it, or use a bound command."
 
 ## Open choices
@@ -184,20 +192,25 @@ wsx secret reset                                   # a store whose key is gone: 
 4. **Owner sessions.** *Recommend off by default*, opt-in per project with `sessions`, and the broker refuses session commands on such a project for agent actors.
 5. **An agent's process.** *Recommend never*; a token-needing command goes through an approved run with `--secret`.
 6. **Reveal gate.** A passkey per reveal, a code from the Mac per reveal, or a PIN. *Recommend the passkey*: a stolen cookie alone reveals nothing, and the Mac is not needed after setup.
-7. **Capabilities.** `secrets_read` + `secrets_write`, or one `secrets`. *Recommend two*: a phone can add a token without being able to read one.
+7. **Capabilities.** `secrets_read` + `secrets_write` (add, replace, remove, wire), or one `secrets`. *Recommend two*: a phone can set a token up without being able to read one.
 8. **Where `hide_after` lives.** In the site file `[secrets] hide_after_seconds` (the owner's file; a lead changes it by an approved run) or a per-device setting. *Recommend the site file*: one value per site, which no page can raise.
 9. **Where the screen lives.** Settings > Secrets or its own tab. *Recommend Settings*: the tab bar holds at most 4, and secrets are rare.
 10. **The pasteboard.** Deny `com.apple.pasteboard.1` to every agent profile. *Recommend yes*, after a check that headless Chrome runs without it.
 11. **Reveal notices.** Audit file only, or also a line in the main chat. *Recommend the audit file and Recent*, with no chat line: one place, no noise.
+12. **Where the wiring lives.** In the store with the secret, set in the UI or by `wsx secret wire`, or in `config-v2.toml`. *Recommend the store*: the owner's word is UI setup, and agents cannot write the store, so the wiring has one owner.
+13. **A write's confirm.** A passkey check per save, or one check that opens a short edit window on that device. *Recommend per save*: a save is rare, and a window is a time a stolen unlocked phone gets for free.
+14. **A changed wired command.** Pause the use until the owner confirms (above), or keep giving the value. *Recommend pause*: an agent's `routine edit` or a landed `tasks.deploy.command` change must not inherit a token.
 
 ## Proof
 
 | What | How | Passes if |
 |---|---|---|
 | No value in anything stored | Integration test in `crates/wsx/tests`: a temporary `WSX_HOME` with the file key (the Linux backend); a deploy, a routine and an approved run that print the value whole and split across writes | No file under the wsx state, `.work` or the copy holds the value's bytes; `‹NAME›` stands in each output |
-| Checks get nothing | Same test: a check binding in `config-v2.toml` | The config is refused; a check's `env` has no stored name |
+| Checks get nothing | Same test: `wsx secret wire --to check` | Refused; a check's `env` has no stored name |
+| A changed command is paused | Same test: wire a routine, then `wsx project routine edit` its argv as a chat would | The next run has no value, its event says paused and an audit line `paused`; `wire --confirm` gives it again |
 | A sandboxed peer gets nothing | A check (`wsx task check-run`, Seatbelt does not nest) asks wsxd from under `sandbox-exec` | Refused, with an audit line |
 | The broker refuses | A worker runs `wsx secret copy` and `wsx session send-text` on a `sessions` project | exit 2 |
 | Keychain on macOS | A macOS-only test with a throwaway keychain (`security create-keychain`) | The store opens only with that keychain's item |
 | Reveal is gated | `test-web-client.py --part chat`: a software ES256 authenticator in the fixture (Node `crypto`, as `web-push-fixture.mjs`) | 403 without `secrets_read`; 401 `confirm_required` without an assertion; 401 for a reused challenge; 200 + `no-store` with one; the server log and `<state>/web/` hold no value; the audit line names device and secret, no value |
-| Web journey | `--browser`: CDP `WebAuthn.addVirtualAuthenticator`, clipboard permission granted | Hidden list → Show → value visible → hidden after `hide_after` → Copy → "Copied NAME" and the clipboard holds the value; `localStorage`, `sessionStorage` and `caches` hold none |
+| UI setup is gated and never echoes | `--part chat`, the same authenticator | `POST api/secrets` and `…/value` answer 403 without `secrets_write` and 401 without an assertion; with one, 200 and an answer without the value; the value is in no file under `<state>/web/`, the server log, the config or the media store; one audit line per add, replace, wire, remove |
+| Web journey | `--browser`: CDP `WebAuthn.addVirtualAuthenticator`, clipboard permission granted | Add a secret with Deploy on → its page shows Deploy wired → Replace → Show gives the new value → hidden after `hide_after` → Copy → "Copied NAME" and the clipboard holds the value; `localStorage`, `sessionStorage` and `caches` hold neither value |

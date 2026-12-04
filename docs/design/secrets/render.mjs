@@ -49,7 +49,7 @@ const lints = [];
 for (const [width, height, scale] of SIZES) {
   await page.viewport(width, height, scale);
   for (scheme of ["dark", "light"]) {
-    for (const screen of ["list", "shown", "copied", "add", "gate"]) {
+    for (const screen of ["list", "shown", "copied", "add", "gate", "replace", "wire"]) {
       const name = `${screen}-${width}-${scheme}`;
       await open(`${base}/docs/design/secrets/mock.html?screen=${screen}${width >= 900 ? "&wide" : ""}&at=${name}`,
         "window.mockReady && true");

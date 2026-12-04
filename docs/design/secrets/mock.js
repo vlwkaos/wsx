@@ -1,5 +1,5 @@
 // Mockups of docs/design/secrets.md: Settings > Secrets with the client's own classes and components.
-// ?screen=list|shown|copied|add|gate, &wide for the rail layout. Run by render.mjs.
+// ?screen=list|shown|copied|add|gate|replace|wire, &wide for the rail layout. Run by render.mjs.
 import { html, Icon, render, useEffect, useRef } from "../../../crates/wsx-web/web/lib.js";
 import { update } from "../../../crates/wsx-web/web/store.js";
 import { Notices, toast } from "../../../crates/wsx-web/web/ui.js";
@@ -10,7 +10,7 @@ const wide = query.has("wide");
 
 update({ site: { name: "wsx", capabilities: ["task_view", "secrets_read", "secrets_write"], panels: ["chat"] }, online: true });
 
-// name, scope, the uses its binding lists
+// name, scope, the uses it is wired to
 const SECRETS = [
   ["CLOUDFLARE_API_TOKEN", "wsx", "deploy"],
   ["CARGO_REGISTRY_TOKEN", "wsx", "release"],
@@ -21,8 +21,8 @@ const shown = (name) => (screen === "shown" || screen === "copied") && name === 
 
 const Secret = ([name, , uses]) => html`
   <div class="option option-row secret" key=${name} data-shown=${shown(name) ? "" : null}>
-    <span class="option-text"><code class="secret-name">${name}</code>
-      <span class="option-hint">${uses} · ${shown(name) ? "hides in 0:24" : html`<span aria-label="hidden">••••••••</span>`}</span></span>
+    <a class="option-text secret-open" href="#" aria-label=${`${name}, given to ${uses}`}><code class="secret-name">${name}</code>
+      <span class="option-hint">${uses} · ${shown(name) ? "hides in 0:24" : html`<span aria-label="hidden">••••••••</span>`}</span></a>
     <span class="secret-acts">
       <button class="button button-sm" type="button">${shown(name) ? "Hide" : "Show"}</button>
       <button class="icon-button" type="button" title="Copy" aria-label=${`Copy ${name}`}><${Icon} name="copy" /></button>
@@ -50,9 +50,47 @@ const Settings = () => html`
         <h2 class="label">Recent</h2>
         <ul class="secret-log muted">
           <li>13:52 · copied CLOUDFLARE_API_TOKEN · iPhone</li>
+          <li>13:41 · wired CLOUDFLARE_API_TOKEN to deploy · iPhone</li>
           <li>13:40 · deploy got CLOUDFLARE_API_TOKEN</li>
-          <li>Yesterday · added GITHUB_TOKEN · CLI</li>
         </ul>
+      </section>
+    </div>
+  </div>`;
+
+// The uses one project offers: each names the command that would get the value, so the owner
+// sees what runs with it. A wired command that changed since it was wired is paused.
+const USES = [
+  ["Deploy", "scripts/deploy-web-live.sh", true],
+  ["Release", "scripts/release.sh", false],
+  ["Routine nightly", "scripts/nightly.sh --report", true, "changed since wired · paused"],
+  ["Panel status", "scripts/status-panel.sh", false],
+  ["My sessions", "agents started there get it too", false],
+];
+const Uses = ({ only }) => html`
+  <div class="options secret-uses" role="group" aria-label="Given to">
+    ${USES.slice(0, only).map(([label, command, on, paused]) => {
+      const text = html`<span class="option-text">${label}<span class="option-hint">${label === "My sessions" ? command : html`<code>${command}</code>`}</span>
+        ${paused && html`<span class="option-hint secret-paused">${paused}</span>`}</span>`;
+      // ^ A paused use waits on Confirm in place of its switch.
+      return paused
+        ? html`<div class="option option-row" key=${label}>${text}<button class="button button-sm" type="button">Confirm</button></div>`
+        : html`<label class="option option-row" key=${label}>${text}<input type="checkbox" role="switch" checked=${on} /></label>`;
+    })}
+  </div>`;
+
+// A secret's own page: what gets it, then its value's actions.
+const Wire = () => html`
+  <div class="page">
+    <header class="bar">
+      <button class="icon-button" type="button" aria-label="Back to Secrets"><${Icon} name="back" /></button>
+      <div class="bar-title"><span class="bar-label">CLOUDFLARE_API_TOKEN</span><span class="bar-model">wsx</span></div>
+      <div class="bar-tools"><button class="button button-primary button-sm" type="button">Save</button></div>
+    </header>
+    <div class="scroll settings">
+      <section aria-label="Given to"><h2 class="label">Given to</h2><${Uses} /></section>
+      <section aria-label="Value">
+        <h2 class="label">Value</h2>
+        <div class="actions"><button class="button" type="button">Replace</button><button class="button button-danger" type="button">Remove</button></div>
       </section>
     </div>
   </div>`;
@@ -63,12 +101,14 @@ const Dialog = ({ label, children }) => {
   useEffect(() => { dialog.current.showModal(); document.activeElement.blur(); }, []);
   return html`<dialog class="sheet" ref=${dialog} aria-label=${label}>${children}</dialog>`;
 };
+const Buttons = ({ confirm }) => html`
+  <div class="actions sheet-actions"><button class="button" type="button">Cancel</button><button class="button button-primary" type="button">${confirm}</button></div>`;
 
 const Gate = () => html`
   <${Dialog} label="Show CLOUDFLARE_API_TOKEN">
     <h2 class="sheet-title">Show CLOUDFLARE_API_TOKEN</h2>
     <p class="muted">Confirm with this device's passkey.</p>
-    <div class="actions sheet-actions"><button class="button" type="button">Cancel</button><button class="button button-primary" type="button">Use passkey</button></div>
+    <${Buttons} confirm="Use passkey" />
   <//>`;
 
 const Add = () => html`
@@ -83,11 +123,16 @@ const Add = () => html`
         <label class="button button-quiet button-sm segment"><input type="radio" name="scope" />All projects</label>
       </div>
     </div>
-    <div class="options secret-uses" role="group" aria-label="Given to">
-      ${[["Deploy", true], ["Release", false], ["My sessions", false]].map(([label, on]) => html`
-        <label class="option option-row" key=${label}><span class="option-text">${label}</span><input type="checkbox" role="switch" checked=${on} /></label>`)}
-    </div>
-    <div class="actions sheet-actions"><button class="button" type="button">Cancel</button><button class="button button-primary" type="button">Add</button></div>
+    <${Uses} only=${2} />
+    <${Buttons} confirm="Add" />
+  <//>`;
+
+const Replace = () => html`
+  <${Dialog} label="Replace CLOUDFLARE_API_TOKEN">
+    <h2 class="sheet-title">Replace CLOUDFLARE_API_TOKEN</h2>
+    <label class="field">New value<input class="input" type="password" value="cf_new_value_example_0000" autocomplete="off" /></label>
+    <p class="muted secret-asked">Deploy gets it at its next start.</p>
+    <${Buttons} confirm="Replace" />
   <//>`;
 
 const Rail = () => html`
@@ -102,12 +147,14 @@ const Rail = () => html`
     </ul></div>
   </aside>`;
 
+const SHEETS = { gate: Gate, add: Add, replace: Replace };
 const App = () => {
   useEffect(() => {
     if (screen === "copied") toast("Copied CLOUDFLARE_API_TOKEN");
     window.mockReady = true;
   }, []);
-  const body = html`<${Notices} /><main class="screen" id="main"><${Settings} /></main>${screen === "gate" && html`<${Gate} />`}${screen === "add" && html`<${Add} />`}`;
+  const Sheet = SHEETS[screen];
+  const body = html`<${Notices} /><main class="screen" id="main">${screen === "wire" || screen === "replace" ? html`<${Wire} />` : html`<${Settings} />`}</main>${Sheet && html`<${Sheet} />`}`;
   return wide ? html`<div class="app" data-wide><${Rail} /><div class="stage">${body}</div></div>` : html`<div class="app">${body}</div>`;
 };
 render(html`<${App} />`, document.getElementById("app"));
