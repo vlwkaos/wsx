@@ -69,7 +69,8 @@ writes one line to the transcript it resumes, a new one with --fork-session, and
 
 Started with the manager's instructions it is a scripted manager instead: per turn
   RUN <command>  run that shell command (the wsx task commands it names) and quote its output;
-                 OWNER_SAID in it becomes the id of the turn's first owner message
+                 OWNER_SAID in it becomes the id of the turn's first owner message; a check-in
+                 whose text starts with it runs it too
   SCRIPT         (a line) run the rest of the message as one shell script, heredocs too
   TABLE          answer with a wide markdown table that names #4 twice and #2
   LISTTABLE      answer with scripts/fixtures/list-tables.md: a manager's reply whose numbered items each
@@ -423,6 +424,8 @@ def manager_turn(text, project, page):
     said = next((line.split('(message ', 1)[1].split(')', 1)[0] for line in text.splitlines()
                  if line.startswith('Owner (message ')), '0')
     for line in text.splitlines():
+        # ^ A check-in's one line may be a command too: a turn of only events that runs it.
+        line = line.removeprefix('check-in: ')
         if line.startswith('RUN '):
             line = line.replace('OWNER_SAID', said)
             done = subprocess.run(line[4:], shell=True, capture_output=True, text=True)

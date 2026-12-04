@@ -23,8 +23,9 @@ use wsx_core::routine::RunRecord;
 use wsx_core::runtime;
 use wsx_core::task::chat;
 use wsx_core::task::chat_host::{
-    answering, asks_owner, instructions_digest, marker_ids, pending_approvals, quiet_reply,
-    quoted_id, resolve_quote, says_nothing, split_quote, Answers, ApprovalLine, QUOTE_REF,
+    answering, asked_for_owner, asks_owner, instructions_digest, marker_ids, pending_approvals,
+    quiet_reply, quoted_id, resolve_quote, says_nothing, split_quote, Answers, ApprovalLine,
+    QUOTE_REF, STOPPED_BY_OWNER,
 };
 use wsx_core::task::chat_host::{
     Author, ChatEntry, ChatEvent, ChatRequest, ChatResponse, ChatState, Level, LimitHold, Party,
@@ -155,7 +156,7 @@ struct ChatRunner {
     agent: Option<Agent>,
     generation: u64,
     /// Logged messages not yet delivered, oldest first.
-    queue: VecDeque<(u64, Author, String, bool)>,
+    queue: VecDeque<Queued>,
     /// The ids of the messages in the running turn.
     turn: Option<Vec<u64>>,
     /// The running turn holds only events: its reply is quiet.
@@ -195,8 +196,6 @@ pub(super) const DECISIONS_FILE: &str = "decisions.md";
 /// start loses (11-15 to 11-22: 27 of 32 wsx rotations were idle ones at 66k to 270k, and the
 /// owner said "context broke again" a minute after one).
 const IDLE_ROTATE_TOKENS: u64 = 150_000;
-/// Why a chat's turn ended at `wsx project stop`, in its log.
-const STOPPED_BY_OWNER: &str = "the owner stopped the project";
 /// Changed instructions go to a warm conversation under this context as a message.
 const INSTRUCTION_MESSAGE_TOKENS: u64 = 100_000;
 // ^ The agent writes the notes: a link or a huge file must not reach the host's read.
@@ -366,6 +365,11 @@ pub fn run(chat: &str) -> Result<()> {
     Ok(())
 }
 
+/// A message waiting for a turn: its id, author and text, whether it starts a turn of its own
+/// (`Short::wakes`), and whether it is a chat's answer to a question asked for the owner
+/// (`ChatEvent::Message::for_owner`).
+type Queued = (u64, Author, String, bool, bool);
+
 /// The messages of one lead turn, taken off the queue by `take_batch`.
 struct Batch {
     /// The author the turn answers.
@@ -373,8 +377,9 @@ struct Batch {
     ids: Vec<u64>,
     text: String,
     /// What left the queue, to put back when the agent does not start.
-    taken: Vec<(u64, Author, String, bool)>,
-    /// A routine event for the owner is among them.
+    taken: Vec<Queued>,
+    /// A routine event for the owner, or a chat's answer to the owner's question, is among
+    /// them.
     for_owner: bool,
 }
 
@@ -521,6 +526,7 @@ impl ChatRunner {
             short: Vec::new(),
             quote: None,
             check: None,
+            for_owner: Vec::new(),
         });
         self.log(ChatEvent::Delivered { ids: vec![id] });
         let reply = self.next_id();
@@ -640,12 +646,14 @@ impl ChatRunner {
                 from,
                 text,
                 short,
+                for_owner,
                 ..
             } = entry.event
             {
                 let stopped = at < cut && (from != Author::Owner || logged_delivered.contains(&id));
                 if !delivered.contains(&id) && !stopped {
-                    self.enqueue(id, from, text, Short::any_wakes(&short));
+                    let wakes = Short::any_wakes(&short);
+                    self.enqueue((id, from, text, wakes, !for_owner.is_empty()));
                 }
             }
         }
@@ -736,6 +744,12 @@ impl ChatRunner {
         }
         let id = reserved.unwrap_or_else(|| self.next_id());
         let wakes = Short::any_wakes(&short);
+        // ^ Here, while the log still holds the question: the chat's window may not.
+        let for_owner = match &from {
+            Author::Peer { from, reply: true } => asked_for_owner(&self.dir.read_log()?, from),
+            _ => Vec::new(),
+        };
+        let answers_owner = !for_owner.is_empty();
         self.dir.append(ChatEvent::Message {
             id,
             from: from.clone(),
@@ -743,6 +757,7 @@ impl ChatRunner {
             short,
             quote,
             check,
+            for_owner,
         })?;
         self.last_activity = Instant::now();
         self.overview_asked &= from != Author::Owner;
@@ -755,7 +770,7 @@ impl ChatRunner {
                 self.save();
             }
         }
-        self.enqueue(id, from, text, wakes);
+        self.enqueue((id, from, text, wakes, answers_owner));
         Ok(id)
     }
 
@@ -785,6 +800,7 @@ impl ChatRunner {
             short,
             quote,
             check: None,
+            for_owner: Vec::new(),
         })?;
         self.last_activity = Instant::now();
         let (origin, project, main) = (self.dir.clone(), self.project.clone(), self.main.clone());
@@ -840,6 +856,7 @@ impl ChatRunner {
             short: Vec::new(),
             quote: None,
             check: Some(item),
+            for_owner: Vec::new(),
         });
         self.log(ChatEvent::Delivered { ids: vec![id] });
         let check = clip(check, 60);
@@ -866,7 +883,7 @@ impl ChatRunner {
     }
 
     /// Owner messages go first, then other chats', then events.
-    fn enqueue(&mut self, id: u64, from: Author, text: String, wakes: bool) {
+    fn enqueue(&mut self, message: Queued) {
         let rank = |author: &Author| match author {
             Author::Owner => 0,
             Author::Peer { .. } => 1,
@@ -876,9 +893,9 @@ impl ChatRunner {
         let at = self
             .queue
             .iter()
-            .position(|(_, author, ..)| rank(author) > rank(&from))
+            .position(|(_, author, ..)| rank(author) > rank(&message.1))
             .unwrap_or(self.queue.len());
-        self.queue.insert(at, (id, from, text, wakes));
+        self.queue.insert(at, message);
     }
 
     /// A message of a chat or a chat is answered once (docs/tasks.md "Chats").
@@ -906,7 +923,7 @@ impl ChatRunner {
         let first = self
             .queue
             .iter()
-            .find(|(_, author, _, wakes)| *author != Author::Events || *wakes)
+            .find(|(_, author, _, wakes, _)| *author != Author::Events || *wakes)
             .or(self.queue.front())
             .map_or(Author::Owner, |(_, author, ..)| author.clone());
         let mut ids = Vec::new();
@@ -924,7 +941,7 @@ impl ChatRunner {
             while let Some(at) = self
                 .queue
                 .iter()
-                .position(|(_, author, _, wakes)| *author == Author::Events && !wakes)
+                .position(|(_, author, _, wakes, _)| *author == Author::Events && !wakes)
             {
                 along.push(self.queue.remove(at).expect("position is in the queue"));
             }
@@ -934,9 +951,11 @@ impl ChatRunner {
             .front()
             .is_some_and(|(_, author, ..)| *author == first)
         {
-            let (id, author, body, wakes) = self.queue.pop_front().expect("checked above");
+            let (id, author, body, wakes, answers_owner) =
+                self.queue.pop_front().expect("checked above");
             let heading = author_heading(&author);
-            for_owner |= author == Author::Events && body.lines().any(routine_for_owner);
+            for_owner |=
+                answers_owner || author == Author::Events && body.lines().any(routine_for_owner);
             if author == Author::Events {
                 heads.extend(body.lines().filter_map(event_head));
             }
@@ -946,7 +965,7 @@ impl ChatRunner {
                 said.push('\n');
             }
             ids.push(id);
-            taken.push((id, author, body, wakes));
+            taken.push((id, author, body, wakes, answers_owner));
         }
         if !said.is_empty() {
             text.push_str(&self.memory_matching(&said));
@@ -961,11 +980,11 @@ impl ChatRunner {
                 owner.join(", ")
             ));
         }
-        for (id, author, body, wakes) in along {
+        for (id, author, body, wakes, answers_owner) in along {
             heads.extend(body.lines().filter_map(event_head));
             text.push_str(&format!("Events (message {id}):\n{body}\n\n"));
             ids.push(id);
-            taken.push((id, author, body, wakes));
+            taken.push((id, author, body, wakes, answers_owner));
         }
         if let Some(since) = self.since_then(&heads) {
             text.push_str(&format!("{since}\n\n"));
@@ -1110,15 +1129,15 @@ impl ChatRunner {
         let mut turn = held.map(|hold| hold.ids).unwrap_or_default();
         turn.extend(ids);
         self.turn = Some(turn);
-        // ^ A routine event for the owner gets a normal message, not a quiet line; the model
-        // choice stays with the events.
+        // ^ What goes to the owner (`Batch::for_owner`) gets a normal message, not a quiet
+        // line; the model choice stays with `events_only`.
         self.turn_events = events_only && !for_owner;
         self.report(runtime::AgentState::Working);
     }
 
     /// What a turn or a steer took reached the agent: a peer's message is owed one answer, and
     /// the log marks the ids delivered.
-    fn delivered(&mut self, taken: &[(u64, Author, String, bool)]) {
+    fn delivered(&mut self, taken: &[Queued]) {
         for (_, author, ..) in taken {
             self.owe(author);
         }
@@ -1129,7 +1148,7 @@ impl ChatRunner {
     }
 
     /// The messages go back to the front, in order, for the next try.
-    fn put_back(&mut self, taken: Vec<(u64, Author, String, bool)>) {
+    fn put_back(&mut self, taken: Vec<Queued>) {
         for item in taken.into_iter().rev() {
             self.queue.push_front(item);
         }
@@ -1180,7 +1199,7 @@ impl ChatRunner {
     fn work_waiting(&self) -> bool {
         self.queue
             .iter()
-            .any(|(_, author, _, wakes)| *author != Author::Events || *wakes)
+            .any(|(_, author, _, wakes, _)| *author != Author::Events || *wakes)
     }
 
     /// Before every turn, the one rule of where the lead goes (`agent::next`): a hold on the
@@ -1688,12 +1707,7 @@ impl ChatRunner {
         })
     }
 
-    fn send_turn(
-        &mut self,
-        text: &str,
-        events_only: bool,
-        taken: &[(u64, Author, String, bool)],
-    ) -> Result<()> {
+    fn send_turn(&mut self, text: &str, events_only: bool, taken: &[Queued]) -> Result<()> {
         let mut text = text.to_string();
         // ^ A goal set on the main chat, or cleared, changes whether it is the lead: its model and
         // limit follow, with the agent that starts again on the new goal below (docs/tasks.md

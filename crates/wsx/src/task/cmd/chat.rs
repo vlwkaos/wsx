@@ -13,7 +13,7 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 use wsx_core::config::project::load_task_config;
 use wsx_core::memory::{backend, index::Target};
-use wsx_core::task::chat::{self, Reading, Window};
+use wsx_core::task::chat::{self, Reading, RowKind, Window};
 use wsx_core::task::chat_host::{pending_approvals, Author, ChatRequest, ChatResponse, Party};
 use wsx_core::task::chats;
 use wsx_core::task::owner::{self};
@@ -113,7 +113,8 @@ pub(crate) fn say_command(
 }
 
 /// The conversation after message `after` or around message `around`, as the other chats show
-/// it (`chat::read_for`); `asks`, the open questions (docs/tasks.md "Log window"); `approvals`
+/// it (`chat::read_for`); `bubbles`, the ids of the entries shown as a bubble (the row rule);
+/// `asks`, the open questions (docs/tasks.md "Log window"); `approvals`
 /// and `to_check`, the ids this chat owns and shows (`chats::owner`).
 pub(crate) fn chat(
     project: Option<&str>,
@@ -144,8 +145,15 @@ pub(crate) fn chat(
     // ^ The owner messages a held lead has not taken into a turn, as the chats show them.
     let waiting = chat::waiting_ids(&page.log);
     if json {
+        let bubbles: Vec<u64> = page
+            .rows
+            .iter()
+            .filter(|row| row.kind == RowKind::Message)
+            .filter_map(|row| row.id)
+            .collect();
         return print_json(&json!({
             "entries": page.entries, "skipped": page.skipped, "asks": asks, "waiting": waiting,
+            "bubbles": bubbles,
             "approvals": pending_approvals(&approvals).iter().map(|line| line.id()).collect::<Vec<_>>(),
             "to_check": items.iter().map(|item| &item.id).collect::<Vec<_>>(),
         }));

@@ -1122,9 +1122,10 @@ fn event_rows(rows: &mut Vec<ChatRow>, entry: &ChatEntry, text: &str, short: &[S
 /// the messages of the window, which tell what the reply answers.
 ///
 /// The one rule of what reaches the owner as a bubble: a reply is a bubble when it answers an
-/// owner message or a recap (or none the window knows), asks, carries an approval or is a post.
-/// Any other reply, one to events or to another chat, is a muted line (`Quiet`) with the marks of
-/// the events it answers; its words open under it. A reply that says nothing (`-`) has no row.
+/// owner message, a chat's answer to the owner's question (`Message::for_owner`) or a recap (or
+/// none the window knows), asks, carries an approval or is a post. Any other reply, one to
+/// events or to another chat, is a muted line (`Quiet`) with the marks of the events it answers;
+/// its words open under it. A reply that says nothing (`-`) has no row.
 /// ref: docs/tasks.md "Chat host"
 fn reply_row(
     entry: &ChatEntry,
@@ -1149,15 +1150,17 @@ fn reply_row(
     };
     let asking = asks.iter().any(|ask| ask.id == *id);
     // ^ A reply to events keeps the rule of `quiet`: a long one, or one for the owner, is a
-    // message. A reply only to another chat's words is its own work.
+    // message. A reply only to another chat's words is its own work, unless they answer a
+    // question asked for the owner.
     let to_peers = !to.is_empty()
         && to.iter().all(|id| {
             matches!(
                 said.get(id),
                 Some(ChatEvent::Message {
                     from: Author::Peer { .. },
+                    for_owner,
                     ..
-                })
+                }) if for_owner.is_empty()
             )
         });
     // ^ A quiet reply stays a muted line unless it carries an approval; a posted line is quiet.

@@ -1,6 +1,7 @@
-//! The router: `/new <name>` forks the owner's message into a new chat; the chat it was written
-//! in takes no turn on it. Through the real CLI and the
-//! fake lead agent. ref: docs/tasks.md "Router"
+//! Where words go between chats. The router: `/new <name>` forks the owner's message into a new
+//! chat; the chat it was written in takes no turn on it. A consult: another chat's answer to a
+//! question asked for the owner is passed on as a bubble. Through the real CLI and the fake lead
+//! agent. ref: docs/tasks.md "Router", "Chat host"
 mod common;
 
 use common::Fixture;
@@ -123,20 +124,7 @@ fn the_router_forks_the_owners_message_into_a_new_chat() {
     assert!(brief > 0);
 
     // ^ A restart of the main chat's host takes none of the routed messages.
-    let socket = fixture.json(&["chat", "lead", "--json"])["socket"]
-        .as_str()
-        .map(std::path::PathBuf::from)
-        .expect("the main chat's socket");
-    let stopped = fixture.wsx(&["session", "delete", "task-demo", "-p", "demo"]);
-    assert!(stopped.status.success(), "{stopped:?}");
-    let deadline = Instant::now() + Duration::from_secs(30);
-    while std::os::unix::net::UnixStream::connect(&socket).is_ok() {
-        assert!(
-            Instant::now() < deadline,
-            "the main chat's host did not stop"
-        );
-        std::thread::sleep(Duration::from_millis(200));
-    }
+    stop_main_host(&fixture);
     taken_here(&fixture, "after the restart");
     untaken(&fixture, "demo", forked);
 
@@ -168,6 +156,112 @@ fn the_router_forks_the_owners_message_into_a_new_chat() {
         .json(&["chat", "list", "--json"])
         .to_string()
         .contains("empty-one"));
+}
+
+/// Stop the main chat's host and wait until its socket answers no more.
+fn stop_main_host(fixture: &Fixture) {
+    let socket = fixture.json(&["chat", "lead", "--json"])["socket"]
+        .as_str()
+        .map(std::path::PathBuf::from)
+        .expect("the main chat's socket");
+    let stopped = fixture.wsx(&["session", "delete", "task-demo", "-p", "demo"]);
+    assert!(stopped.status.success(), "{stopped:?}");
+    let deadline = Instant::now() + Duration::from_secs(30);
+    while std::os::unix::net::UnixStream::connect(&socket).is_ok() {
+        assert!(
+            Instant::now() < deadline,
+            "the main chat's host did not stop"
+        );
+        std::thread::sleep(Duration::from_millis(200));
+    }
+}
+
+/// The fake agent's command line that sends the text of a new file `name` from the acting chat
+/// to chat `to`.
+fn send(fixture: &Fixture, name: &str, to: &str, reply: bool, text: &str) -> String {
+    let path = fixture.root.join(name);
+    std::fs::write(&path, text).expect("write a message file");
+    format!(
+        "RUN wsx chat say --to {to} --from-chat{} --prompt-file {} -p demo --json",
+        if reply { " --reply" } else { "" },
+        path.display()
+    )
+}
+
+/// The main chat's `nth` answer from chat `side`, once the main chat replied to it: the answer,
+/// the reply, and whether `chat read` shows that reply as a bubble.
+fn passed_on(fixture: &Fixture, nth: usize) -> (Value, Value, bool) {
+    let (answer, reply) = wait_for(fixture, "demo", |log| {
+        let answer = log
+            .iter()
+            .filter(|e| e["kind"] == "message" && e["from"] == "chat-reply:side")
+            .nth(nth)?;
+        let reply = log.iter().find(|e| {
+            e["kind"] == "reply"
+                && e["to"]
+                    .as_array()
+                    .is_some_and(|to| to.contains(&answer["id"]))
+        })?;
+        Some((answer.clone(), reply.clone()))
+    });
+    let read = fixture.json(&["chat", "read", "--chat", "demo", "--json"]);
+    let bubble = read["bubbles"]
+        .as_array()
+        .expect("bubbles")
+        .contains(&reply["id"]);
+    (answer, reply, bubble)
+}
+
+// ref: docs/tasks.md "Chat host"
+#[test]
+fn a_chats_answer_to_the_owners_question_is_passed_on_as_a_bubble() {
+    let fixture = Fixture::new();
+    let made = fixture.wsx(&["chat", "new", "side"]);
+    assert!(made.status.success(), "{made:?}");
+
+    // ^ The owner's message makes the lead ask `side`; the first answer makes the lead ask once
+    // more. Both replies that pass an answer on are bubbles, though the agent says only "ok".
+    let last = send(&fixture, "a2", "demo", true, "the final answer");
+    let more = send(&fixture, "q2", "side", false, &last);
+    let first = send(
+        &fixture,
+        "a1",
+        "demo",
+        true,
+        &format!("not sure yet\n{more}"),
+    );
+    let asked = say(&fixture, None, &send(&fixture, "q1", "side", false, &first));
+    for nth in 0..2 {
+        let (answer, reply, bubble) = passed_on(&fixture, nth);
+        assert_eq!(answer["for_owner"], serde_json::json!([asked]), "{answer}");
+        assert!(bubble && reply["quiet"] != true, "{answer} {reply}");
+    }
+
+    // ^ A question the lead asks from a turn of only events is its own work: a quiet line.
+    let answer = send(&fixture, "a3", "demo", true, "all fine");
+    let why = send(&fixture, "q3", "side", false, &answer);
+    let set = fixture
+        .command(std::path::Path::new(env!("CARGO_BIN_EXE_wsx")))
+        .env("WSX_TEST_CHECKIN_MINUTE_SECS", "1")
+        .args(["chat", "checkin", "-p", "demo", "--in", "1m", "--why", &why])
+        .output()
+        .expect("run wsx");
+    assert!(set.status.success(), "{set:?}");
+    let (answer, reply, bubble) = passed_on(&fixture, 2);
+    assert!(answer["for_owner"].is_null(), "{answer}");
+    assert!(!bubble && reply["quiet"] == true, "{answer} {reply}");
+
+    // ^ An answer the host logged and no turn took before it stopped still goes to the owner.
+    stop_main_host(&fixture);
+    let log = fixture.root.join("state/wsx/tasks/chats/demo/log.jsonl");
+    let untaken = serde_json::json!({"unix_ms": 1, "kind": "message", "id": 900,
+        "from": "chat-reply:side", "text": "one more thing", "for_owner": [asked]});
+    let mut text = std::fs::read_to_string(&log).expect("the main chat's log");
+    text.push_str(&format!("{untaken}\n"));
+    std::fs::write(&log, text).expect("append to the log");
+    fixture.json(&["chat", "lead", "--json"]);
+    let (_, reply, bubble) = passed_on(&fixture, 3);
+    assert!(bubble && reply["quiet"] != true, "{reply}");
 }
 
 /// The owner's `text` to the main chat stays there: the main chat takes it.

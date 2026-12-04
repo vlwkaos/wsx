@@ -138,6 +138,11 @@ pub enum ChatEvent {
         /// the message by it.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         check: Option<String>,
+        /// The owner messages another chat's answer comes back for (`asked_for_owner`): the
+        /// reply that passes it on answers them. Written with the answer; empty on any other
+        /// message.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        for_owner: Vec<u64>,
     },
     /// These messages went to the agent in one turn.
     Delivered { ids: Vec<u64> },
@@ -839,6 +844,57 @@ pub fn owner_said_in_turn(log: &[ChatEntry], id: u64) -> Result<(), String> {
         Some(_) => Err(format!("message {id} is not from the owner")),
         None => Err(format!("there is no message {id}")),
     }
+}
+
+/// The reason of the `stopped` entry that `wsx project stop` logs: it drops the running turn.
+pub const STOPPED_BY_OWNER: &str = "the owner stopped the project";
+
+/// The owner messages an answer of `peer` comes back for: those of the turn that sent `peer`
+/// the newest question in `log`, and those that turn's own answers from chats came back for,
+/// so a follow-up question keeps them. None for a question of a turn with only events or other
+/// chats' words. A failed turn goes on in its retry; a post is no turn. ref: docs/tasks.md
+/// "Chat host"
+pub fn asked_for_owner(log: &[ChatEntry], peer: &Party) -> Vec<u64> {
+    let key = peer.key();
+    let Some(sent) = log.iter().rposition(
+        |entry| matches!(&entry.event, ChatEvent::Sent { to, reply: false, .. } if *to == key),
+    ) else {
+        return Vec::new();
+    };
+    let (mut turn, mut posted) = (Vec::new(), Vec::new());
+    for entry in log[..sent].iter().rev() {
+        match &entry.event {
+            ChatEvent::Delivered { ids } => {
+                turn.extend(ids.iter().filter(|id| !posted.contains(*id)))
+            }
+            ChatEvent::Reply { post: true, to, .. } => posted.extend(to),
+            // ^ A stand-in's reply ends no turn: the held one is still the chat's.
+            ChatEvent::Reply {
+                provisional: None, ..
+            } => break,
+            ChatEvent::Stopped { reason } if reason == STOPPED_BY_OWNER => break,
+            _ => {}
+        }
+    }
+    let mut owners: Vec<u64> = log[..sent]
+        .iter()
+        .filter_map(|entry| match &entry.event {
+            ChatEvent::Message {
+                id,
+                from,
+                for_owner,
+                ..
+            } if turn.contains(&id) => Some(match from {
+                Author::Owner => vec![*id],
+                _ => for_owner.clone(),
+            }),
+            _ => None,
+        })
+        .flatten()
+        .collect();
+    owners.sort_unstable();
+    owners.dedup();
+    owners
 }
 
 /// One request on the chat host's control socket.
