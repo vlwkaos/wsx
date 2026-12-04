@@ -389,15 +389,20 @@ fn a_worker_reads_the_owners_skills_by_path_and_a_missed_simplify_goes_back_once
     );
 }
 
-/// A strict profile hides `~/.claude`; the skills folder in it stays readable, also when that
-/// folder is a link, and the rest does not. ref: docs/tasks.md "Permissions", "Skills"
+/// A strict profile hides `~/.claude`; the skills folder in it stays readable, the rest does
+/// not, and a skills folder turned into a link to a secret opens nothing.
+/// ref: docs/tasks.md "Permissions", "Skills"
 #[test]
 fn a_strict_pi_worker_reads_the_owners_skills_inside_its_boundary() {
     let fixture = Fixture::new();
-    let claude = fixture.root.join("home/.claude");
-    owner_skills(&claude.join("lent"), &["simplify"]);
-    symlink(claude.join("lent"), claude.join("skills")).expect("link the skills folder");
+    let home = fixture.root.join("home");
+    let claude = home.join(".claude");
+    // ^ The skill's folder is a link out of `~/.claude`, as a skill manager installs one.
+    owner_skills(&home.join("agents"), &["simplify"]);
+    fs::create_dir_all(claude.join("skills")).expect("skills folder");
+    symlink(home.join("agents/simplify"), claude.join("skills/simplify")).expect("link the skill");
     fs::write(claude.join("settings.json"), "{}").expect("write a private file");
+    owner_skills(&home.join(".ssh"), &["simplify"]);
     symlink(
         Path::new(env!("CARGO_MANIFEST_DIR")).join("../../scripts/fake-pi-rpc.py"),
         fixture.root.join("bin/pi"),
@@ -413,40 +418,48 @@ fn a_strict_pi_worker_reads_the_owners_skills_inside_its_boundary() {
     )
     .expect("write the project config");
     owner_steps(&fixture, &[("build", "Build it.")]);
-    // ^ The skill by the listed path, then a file beside the skills folder.
+    // ^ The skill by the path the task's folder lists, then a file beside the skills folder.
     let probe = fixture.root.join("probe.py");
     fs::write(
         &probe,
-        "import glob, json, sys\n\
+        "import glob, json, os, sys\n\
          def read(path):\n\
          \x20   try:\n\
          \x20       return open(path).read()\n\
          \x20   except OSError as error:\n\
          \x20       return type(error).__name__\n\
-         listed = glob.glob(sys.argv[1] + '/state/wsx/tasks/*/*/skills-plugin')[0]\n\
+         task = os.getcwd().rsplit('-t', 1)[1]\n\
+         listed = glob.glob(sys.argv[1] + '/state/wsx/tasks/*/' + task + '/skills-plugin')[0]\n\
          json.dump({'skill': read(listed + '/skills/simplify/SKILL.md'),\n\
          \x20          'private': read(sys.argv[1] + '/home/.claude/settings.json')}, open(sys.argv[2], 'w'))\n",
     )
     .expect("write the probe");
-    let id = new_id(
-        &fixture,
-        &[&format!(
-            "SIMPLIFY WORK p.txt FORBID {} {} {}",
-            probe.display(),
-            fixture.root.display(),
-            fixture.root.join("t/probe.json").display()
-        )],
-    );
-    let task = ready(&fixture, &id);
-    let traces: Vec<Value> = fs::read_to_string(&trace)
-        .expect("the fake pi's trace")
-        .lines()
-        .map(|line| serde_json::from_str(line).expect("a trace line"))
-        .collect();
-    let answer = traces
-        .iter()
-        .find_map(|t| t.get("forbid"))
-        .unwrap_or_else(|| panic!("no probe answer: {traces:?}"));
+    // ^ A task that runs the probe: what it read, and the fake's trace so far.
+    let probed = |name: &str| {
+        let id = new_id(
+            &fixture,
+            &[&format!(
+                "SIMPLIFY WORK {name}.txt FORBID {} {} {}",
+                probe.display(),
+                fixture.root.display(),
+                fixture.root.join(format!("t/{name}.json")).display()
+            )],
+        );
+        let task = ready(&fixture, &id);
+        let traces: Vec<Value> = fs::read_to_string(&trace)
+            .expect("the fake pi's trace")
+            .lines()
+            .map(|line| serde_json::from_str(line).expect("a trace line"))
+            .collect();
+        let answer = traces
+            .iter()
+            .filter_map(|t| t.get("forbid"))
+            .next_back()
+            .unwrap_or_else(|| panic!("no probe answer: {traces:?}"))
+            .clone();
+        (task, answer, traces)
+    };
+    let (task, answer, traces) = probed("lent");
     assert!(
         answer["skill"]
             .as_str()
@@ -470,4 +483,48 @@ fn a_strict_pi_worker_reads_the_owners_skills_inside_its_boundary() {
     // ^ Pi's `read` of the file counts as Claude's `Read` does.
     assert_eq!(task["record"]["simplified"], true);
     assert_eq!(sent_back(&fixture, &task), 0);
+
+    // ^ Whoever writes `~/.claude` chooses where a link there leads: the next launch follows
+    // it nowhere a strict agent may not read.
+    fs::rename(claude.join("skills"), claude.join("skills.was")).expect("move the skills");
+    symlink(home.join(".ssh"), claude.join("skills")).expect("turn the skills into a link");
+    let (_, answer, _) = probed("turned");
+    assert_eq!(answer["skill"], "PermissionError", "{answer}");
+}
+
+/// The host writes the skills link outside the boundary: a folder of the task's that its agent
+/// turned into a link is replaced, never followed. ref: docs/tasks.md "Skills"
+#[test]
+fn a_link_the_agent_put_in_its_task_folder_is_never_followed_by_the_host() {
+    let fixture = Fixture::new();
+    let skills = fixture.root.join("home/.claude/skills");
+    owner_skills(&skills, &["scribe"]);
+    let victim = fixture.root.join("victim");
+    fs::create_dir_all(victim.join("skills")).expect("the victim");
+    fs::write(victim.join("skills/keep"), "keep").expect("the victim's file");
+    let id = new_id(
+        &fixture,
+        &[&format!("WAIT {}", fixture.root.join("never").display())],
+    );
+    let task = fixture.wait_task(&id, "the worker runs", |task| {
+        fixture
+            .traces()
+            .iter()
+            .any(|t| t["launch"] == true && t["manager"] == false)
+            .then(|| task.clone())
+    });
+    let folder = Path::new(task["log"].as_str().expect("the log")).with_file_name("skills-plugin");
+    fixture.json(&["task", "stop", &id, "--json"]);
+    fs::remove_dir_all(&folder).expect("remove the link's folder");
+    symlink(&victim, &folder).expect("turn it into a link");
+    fixture.json(&["task", "add", &id, "NOOP", "--json"]);
+    ready(&fixture, &id);
+    assert!(
+        victim.join("skills/keep").is_file(),
+        "the host deleted through the link"
+    );
+    assert_eq!(
+        fs::read_link(folder.join("skills")).expect("the new link"),
+        skills
+    );
 }
