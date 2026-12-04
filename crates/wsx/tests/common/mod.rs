@@ -46,15 +46,9 @@ impl Fixture {
         let _ = fs::remove_dir_all(&root);
         let config = root.join("home/Library/Application Support/wsx");
         let project = root.join("project");
-        let exe = root.join("exe");
-        for dir in [&config, &project, &root.join("bin"), &exe, &root.join("t")] {
+        for dir in [&config, &project, &root.join("bin"), &root.join("t")] {
             fs::create_dir_all(dir).expect("create a fixture folder");
         }
-        // ^ The fixture runs its own links of the build: a `cargo build` beside the tests (a
-        // scenario in this working copy) puts a new file at target/debug, and a running host
-        // that sees one restarts on it.
-        fs::hard_link(wsx, exe.join("wsx")).expect("link wsx");
-        fs::hard_link(&wsxd, exe.join("wsxd")).expect("link wsxd");
         // ^ The daemon socket's folder must be the owner's alone.
         fs::set_permissions(&root, fs::Permissions::from_mode(0o700)).expect("chmod the root");
         fs::write(
@@ -94,14 +88,8 @@ impl Fixture {
         fixture
     }
 
-    /// `program` in the fixture's environment; the build's wsx runs as the fixture's link.
     pub fn command(&self, program: &Path) -> Command {
-        let linked = self.root.join("exe");
-        let mut command = Command::new(if program == Path::new(env!("CARGO_BIN_EXE_wsx")) {
-            linked.join("wsx")
-        } else {
-            program.to_path_buf()
-        });
+        let mut command = Command::new(program);
         let path = format!(
             "{}:{}",
             self.root.join("bin").display(),
@@ -130,7 +118,10 @@ impl Fixture {
             }
         }
         command
-            .env("WSX_DAEMON_BIN", linked.join("wsxd"))
+            .env(
+                "WSX_DAEMON_BIN",
+                Path::new(env!("CARGO_BIN_EXE_wsx")).with_file_name("wsxd"),
+            )
             .env("WSX_SOCKET", self.root.join("d.sock"))
             // ^ A fixed lane width is first come, first served: the load of the Mac that runs the
             // tests must not hold a scenario check-run (docs/design/scheduler.md).
