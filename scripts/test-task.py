@@ -1344,7 +1344,8 @@ def manager_up(created):
     assert (base / 'stale-busy').is_dir() and sessions_in('stale-busy'), 'a session that prints is not idle'
     assert [s for s in daemon_call('snapshot')['data']['sessions'] if s['id'] == keep], 'the main checkout keeps its session'
     ids = {e['id'] for e in pruned_events()}
-    assert not [e for e in manager_entries() if e['kind'] == 'reply' and ids & set(e['to'])], 'the news started a turn'
+    started = [e for e in manager_entries() if e['kind'] == 'reply' and ids & set(e['to'])]
+    assert not started, 'the news started a turn: %r' % [e['text'][:400] for e in pruned_events() if e['id'] in {i for r in started for i in r['to']}]
     # ^ The ledger lists what is left (docs/tasks.md "Ledger").
     strays = {Path(row['path']).name for row in js('chat', 'ledger')['stray_worktrees']}
     assert {'stale-dirty', 'stale-busy'} <= strays and 'stale-clean' not in strays, strays
