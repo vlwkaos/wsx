@@ -1074,11 +1074,12 @@ def manager_up(created):
     first = next(e for e in log(heredoc_task) if e['kind'] == 'message')
     assert first['text'] == 'WORK h1.txt\nsecond line of the prompt', first
     assert wait_state(heredoc_task, 'ready', 'failed')['state'] == 'ready'
-    # Under the broker a bare flag (the TUI's argv) never runs, in the CLI or at the host; the trusted lead
-    # runs any other `wsx` command at its host (docs/tasks.md "Permissions").
-    refused = js('chat', 'say', 'RUN wsx --version\nRUN wsx task host %s 1' % launch['cwd'])
+    # Under the broker the TUI's argv (no command) never runs; `--version` gets clap's own answer from the host;
+    # the trusted lead runs any other `wsx` command at its host (docs/tasks.md "Permissions").
+    refused = js('chat', 'say', 'RUN wsx\nRUN wsx --version\nRUN wsx task host %s 1' % launch['cwd'])
     text = reply_to(refused['id'])['text']
-    assert 'ran: wsx --version -> 2 wsx: only `wsx chat`, `wsx task`, `wsx project` and `wsx memory` commands run here' in text, text
+    assert 'ran: wsx -> 2 wsx: only `wsx chat`, `wsx task`, `wsx project` and `wsx memory` commands run here' in text, text
+    assert 'ran: wsx --version -> 0 wsx ' in text, text
     assert 'ran: wsx task host' in text and "-> 2 wsx: `wsx task host` is not for an agent" in text, text
     # The manager's `wsx memory` runs at its host too (docs/memory.md "Agents"): a rule with the owner's word is its own.
     (work / 'manager-rule.txt').write_text('The manager writes the rules.\n')
