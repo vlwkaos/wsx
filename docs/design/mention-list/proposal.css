@@ -1,0 +1,15 @@
+/* The proposal's rules, to move into app.css once the owner agrees. The @ rows themselves
+   take the list's existing one-line variant (data-inline). */
+/* The open list in the composer's card is the card's top, as the open tray is: no box in it,
+   a hairline under it; a row's text starts where the field's does. */
+.app .composer > .slash {
+  margin: 0 calc(-1 * var(--space-1)) var(--space-2); padding: 0 0 var(--space-1);
+  border: 0; border-bottom: var(--border-width) solid var(--color-hairline); border-radius: 0; background: none;
+}
+.app .composer .slash-option { padding-inline: var(--space-1); }
+/* A long chat title cuts instead of pushing its goal and project out; an empty part takes no gap. */
+.slash[data-inline] .slash-name { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.slash-source:empty { display: none; }
+/* A task row keeps to one line on a phone. In app.css the two-line rule outranks the task row's
+   own, so the build excludes task rows from it and drops the three task-row rules. */
+.app:not([data-wide]) .slash:not([data-inline]) .slash-option:has(.task-number) { display: flex; }
