@@ -852,8 +852,9 @@ pub const STOPPED_BY_OWNER: &str = "the owner stopped the project";
 /// The owner messages an answer of `peer` comes back for: those of the turn that sent `peer`
 /// the newest question in `log`, and those that turn's own answers from chats came back for,
 /// so a follow-up question keeps them. None for a question of a turn with only events or other
-/// chats' words. A failed turn goes on in its retry; a post is no turn. ref: docs/tasks.md
-/// "Chat host"
+/// chats' words. A failed turn goes on in its retry; a post is no turn. Not
+/// `owner_said_in_turn`, which grants authority from the last delivery alone.
+/// ref: docs/tasks.md "Chat host"
 pub fn asked_for_owner(log: &[ChatEntry], peer: &Party) -> Vec<u64> {
     let key = peer.key();
     let Some(sent) = log.iter().rposition(

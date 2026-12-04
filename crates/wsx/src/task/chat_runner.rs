@@ -159,7 +159,8 @@ struct ChatRunner {
     queue: VecDeque<Queued>,
     /// The ids of the messages in the running turn.
     turn: Option<Vec<u64>>,
-    /// The running turn holds only events: its reply is quiet.
+    /// The running turn holds only events or chats' replies, and nothing for the owner
+    /// (`Batch::for_owner`): its reply may be quiet.
     turn_events: bool,
     pane: Option<u64>,
     started: Instant,
@@ -365,10 +366,23 @@ pub fn run(chat: &str) -> Result<()> {
     Ok(())
 }
 
-/// A message waiting for a turn: its id, author and text, whether it starts a turn of its own
-/// (`Short::wakes`), and whether it is a chat's answer to a question asked for the owner
-/// (`ChatEvent::Message::for_owner`).
-type Queued = (u64, Author, String, bool, bool);
+/// A message waiting for a turn.
+struct Queued {
+    id: u64,
+    from: Author,
+    text: String,
+    /// It starts a turn of its own (`Short::wakes`).
+    wakes: bool,
+    /// A chat's answer to a question asked for the owner (`ChatEvent::Message::for_owner`).
+    answers_owner: bool,
+}
+
+impl Queued {
+    /// It is reason enough for a turn: anything but an event that needs no judgment.
+    fn needs_turn(&self) -> bool {
+        self.from != Author::Events || self.wakes
+    }
+}
 
 /// The messages of one lead turn, taken off the queue by `take_batch`.
 struct Batch {
@@ -653,7 +667,13 @@ impl ChatRunner {
                 let stopped = at < cut && (from != Author::Owner || logged_delivered.contains(&id));
                 if !delivered.contains(&id) && !stopped {
                     let wakes = Short::any_wakes(&short);
-                    self.enqueue((id, from, text, wakes, !for_owner.is_empty()));
+                    self.enqueue(Queued {
+                        id,
+                        from,
+                        text,
+                        wakes,
+                        answers_owner: !for_owner.is_empty(),
+                    });
                 }
             }
         }
@@ -770,7 +790,13 @@ impl ChatRunner {
                 self.save();
             }
         }
-        self.enqueue((id, from, text, wakes, answers_owner));
+        self.enqueue(Queued {
+            id,
+            from,
+            text,
+            wakes,
+            answers_owner,
+        });
         Ok(id)
     }
 
@@ -893,7 +919,7 @@ impl ChatRunner {
         let at = self
             .queue
             .iter()
-            .position(|(_, author, ..)| rank(author) > rank(&message.1))
+            .position(|queued| rank(&queued.from) > rank(&message.from))
             .unwrap_or(self.queue.len());
         self.queue.insert(at, message);
     }
@@ -923,9 +949,9 @@ impl ChatRunner {
         let first = self
             .queue
             .iter()
-            .find(|(_, author, _, wakes, _)| *author != Author::Events || *wakes)
+            .find(|queued| queued.needs_turn())
             .or(self.queue.front())
-            .map_or(Author::Owner, |(_, author, ..)| author.clone());
+            .map_or(Author::Owner, |queued| queued.from.clone());
         let mut ids = Vec::new();
         let mut text = String::new();
         let mut said = String::new();
@@ -938,34 +964,30 @@ impl ChatRunner {
         // ^ The last `#<n> <state> r<k>` line of each task in the turn's events.
         let mut heads: BTreeMap<u32, (String, u32)> = BTreeMap::new();
         if first != Author::Events {
-            while let Some(at) = self
-                .queue
-                .iter()
-                .position(|(_, author, _, wakes, _)| *author == Author::Events && !wakes)
-            {
+            while let Some(at) = self.queue.iter().position(|queued| !queued.needs_turn()) {
                 along.push(self.queue.remove(at).expect("position is in the queue"));
             }
         }
         while self
             .queue
             .front()
-            .is_some_and(|(_, author, ..)| *author == first)
+            .is_some_and(|queued| queued.from == first)
         {
-            let (id, author, body, wakes, answers_owner) =
-                self.queue.pop_front().expect("checked above");
-            let heading = author_heading(&author);
-            for_owner |=
-                answers_owner || author == Author::Events && body.lines().any(routine_for_owner);
-            if author == Author::Events {
+            let queued = self.queue.pop_front().expect("checked above");
+            let (id, body) = (queued.id, &queued.text);
+            let heading = author_heading(&queued.from);
+            for_owner |= queued.answers_owner
+                || (queued.from == Author::Events && body.lines().any(routine_for_owner));
+            if queued.from == Author::Events {
                 heads.extend(body.lines().filter_map(event_head));
             }
             text.push_str(&format!("{heading} (message {id}):\n{body}\n\n"));
-            if author == Author::Owner {
-                said.push_str(&body);
+            if queued.from == Author::Owner {
+                said.push_str(body);
                 said.push('\n');
             }
             ids.push(id);
-            taken.push((id, author, body, wakes, answers_owner));
+            taken.push(queued);
         }
         if !said.is_empty() {
             text.push_str(&self.memory_matching(&said));
@@ -980,11 +1002,12 @@ impl ChatRunner {
                 owner.join(", ")
             ));
         }
-        for (id, author, body, wakes, answers_owner) in along {
+        for queued in along {
+            let (id, body) = (queued.id, &queued.text);
             heads.extend(body.lines().filter_map(event_head));
             text.push_str(&format!("Events (message {id}):\n{body}\n\n"));
             ids.push(id);
-            taken.push((id, author, body, wakes, answers_owner));
+            taken.push(queued);
         }
         if let Some(since) = self.since_then(&heads) {
             text.push_str(&format!("{since}\n\n"));
@@ -1138,11 +1161,11 @@ impl ChatRunner {
     /// What a turn or a steer took reached the agent: a peer's message is owed one answer, and
     /// the log marks the ids delivered.
     fn delivered(&mut self, taken: &[Queued]) {
-        for (_, author, ..) in taken {
-            self.owe(author);
+        for queued in taken {
+            self.owe(&queued.from);
         }
         if !taken.is_empty() {
-            let ids = taken.iter().map(|(id, ..)| *id).collect();
+            let ids = taken.iter().map(|queued| queued.id).collect();
             self.log(ChatEvent::Delivered { ids });
         }
     }
@@ -1162,7 +1185,7 @@ impl ChatRunner {
         let owner_waits = self
             .queue
             .front()
-            .is_some_and(|(_, author, ..)| *author == Author::Owner);
+            .is_some_and(|queued| queued.from == Author::Owner);
         if !owner_waits || self.turn.is_none() || self.turn_events || self.stand_in.is_some() {
             return;
         }
@@ -1197,9 +1220,7 @@ impl ChatRunner {
     }
 
     fn work_waiting(&self) -> bool {
-        self.queue
-            .iter()
-            .any(|(_, author, _, wakes, _)| *author != Author::Events || *wakes)
+        self.queue.iter().any(Queued::needs_turn)
     }
 
     /// Before every turn, the one rule of where the lead goes (`agent::next`): a hold on the
@@ -1309,8 +1330,7 @@ impl ChatRunner {
             self.turn_events = false;
         }
         let before = self.queue.len();
-        self.queue
-            .retain(|(_, author, ..)| *author == Author::Owner);
+        self.queue.retain(|queued| queued.from == Author::Owner);
         let dropped = before - self.queue.len();
         // ^ A held turn would resume the stopped work with "Continue".
         self.state.limit = None;
@@ -1371,8 +1391,8 @@ impl ChatRunner {
         let queued: Vec<u64> = self
             .queue
             .iter()
-            .filter(|(id, author, ..)| *author == Author::Owner && *id > done)
-            .map(|(id, ..)| *id)
+            .filter(|queued| queued.from == Author::Owner && queued.id > done)
+            .map(|queued| queued.id)
             .collect();
         // ^ A hold of only events owes the owner nothing, and this runs on every tick.
         let held: Vec<u64> = self
