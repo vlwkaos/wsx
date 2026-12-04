@@ -65,7 +65,7 @@ tasks:
   skills: owner
   # ^ Only these skills in a worker's list: all 76 cost 8.9k tokens in every prefix
   # (docs/design/token-usage.md in git history). The manager keeps all.
-  skillsOnly: [develop, simplify, recall, memo, backpressure, ui-view-standards, seek, write-test]
+  skillsOnly: [develop, simplify, recall, memo, vet, ui-view-standards, seek, write-test]
   workflow:
     # ^ The steps (context, plan, build, review, memo) are the owner's, in ~/.config/wsx/wsx.config.yml.
     build: >-
