@@ -179,7 +179,7 @@ pub fn under_review(dir: &TaskDir, record: &TaskRecord, land_auto: bool) -> bool
         && record.waiting.is_none()
         && record.hold.is_none()
         && record.after.is_none()
-        && record.paths_total > 0
+        && !record.nothing_to_land()
         && !record.checks.is_empty()
         && last_review(dir, record.revision).is_none()
 }
@@ -524,8 +524,6 @@ pub fn owner_waits_after(dir: &TaskDir, record: &TaskRecord) -> bool {
         && stop_reason(dir).is_none()
 }
 
-/// How many times the chat that owns a task hears its worker stop on a need; from the next
-/// stop the owner decides, as after the review's rounds.
 /// The artifacts of a task that ended as delivered.
 pub fn delivered(dir: &TaskDir) -> Option<Vec<String>> {
     dir.last_event(|event| match event {
@@ -536,6 +534,18 @@ pub fn delivered(dir: &TaskDir) -> Option<Vec<String>> {
     .flatten()
 }
 
+/// What the task's close dropped and kept under a ref.
+pub fn dropped(dir: &TaskDir) -> Option<super::Dropped> {
+    dir.last_event(|event| match event {
+        LogEvent::Closed { dropped, .. } => dropped.clone(),
+        _ => None,
+    })
+    .ok()
+    .flatten()
+}
+
+/// How many times the chat that owns a task hears its worker stop on a need; from the next
+/// stop the owner decides, as after the review's rounds.
 pub const CHAT_ANSWERS: usize = 2;
 
 /// Whether a task's new state starts a turn of the chat that owns it: its worker stopped on a
@@ -546,13 +556,11 @@ pub const CHAT_ANSWERS: usize = 2;
 /// closed owner's lines go to the main chat (`chats::owner`), which then answers in its place.
 /// ref: docs/tasks.md "Chat host"
 pub fn wakes_its_chat(dir: &TaskDir, record: &TaskRecord) -> bool {
+    let auto = land_auto(record);
     let stopped_on_a_need = match (record.state, record.waiting.as_ref().map(|w| w.on)) {
         (TaskState::Ready, Some(WaitOn::Asks)) => true,
         (TaskState::Ready, None) => {
-            record.paths_total == 0
-                && record.hold.is_none()
-                && record.after.is_none()
-                && land_auto(record)
+            record.nothing_to_land() && record.hold.is_none() && record.after.is_none() && auto
         }
         (TaskState::Waiting, Some(WaitOn::Owner)) if record.after.is_none() => {
             matches!(turn_end(dir), Some(TurnEnd::Blocked | TurnEnd::Orphan))
@@ -562,19 +570,25 @@ pub fn wakes_its_chat(dir: &TaskDir, record: &TaskRecord) -> bool {
     if !stopped_on_a_need || record.owner_chat().is_none() {
         return false;
     }
-    // ^ Each stop counts: a `blocked` event, or a done result whose summary asks (host.rs
-    // `on_result`), also one that went on to a next step; a miscount only wakes less.
+    // ^ Each stop counts once: a `blocked` event, a done result whose summary asks (host.rs
+    // `on_result`), also one that went on to a next step, or, under auto land, a revision with
+    // nothing to land whose result asked nothing.
+    let mut asked = false;
     let stops = dir
         .read_log()
         .unwrap_or_default()
         .into_iter()
         .filter(|entry| match &entry.event {
-            LogEvent::Blocked { .. }
-            | LogEvent::Orphan { .. }
-            | LogEvent::Revision { paths_total: 0, .. } => true,
+            LogEvent::Blocked { .. } | LogEvent::Orphan { .. } => true,
             LogEvent::Result {
                 status, summary, ..
-            } => status == "done" && super::chat_host::asks_owner(summary),
+            } => {
+                asked = status == "done" && super::chat_host::asks_owner(summary);
+                asked
+            }
+            LogEvent::Revision { paths_total, .. } => {
+                !std::mem::take(&mut asked) && *paths_total == 0 && auto
+            }
             _ => false,
         });
     stops.count() <= CHAT_ANSWERS
@@ -810,7 +824,7 @@ fn ready(
     if record.simplify_missing() {
         checks.push_str(&format!("; {}", super::SIMPLIFY_MISSING));
     }
-    if record.paths_total == 0 {
+    if record.nothing_to_land() {
         return words(
             "ready",
             "Ready, nothing to land",

@@ -1130,22 +1130,27 @@ impl Host {
         }
     }
 
-    /// Stop the agent and log the task closed; the caller ends the host. A discard first keeps
+    /// Stop the agent and log the task closed; the caller ends the host. A close first keeps
     /// what it drops: when that fails nothing is dropped and the task stays.
     fn close(&mut self, discard: bool) -> Result<String> {
         if let Some(agent) = self.agent.take() {
             agent.stop();
         }
-        self.end_turn("the task closed");
-        let dropped = match discard.then(|| copy::keep_dropped(&self.record)) {
-            Some(Err(error)) => {
-                let reason = format!("the discard stopped: cannot keep what it drops: {error:#}");
+        // ^ Read with the agent stopped: nothing writes the copy meanwhile.
+        let kept = copy::keep_dropped(&self.record, discard);
+        self.end_turn(match kept {
+            Ok(_) => "the task closed",
+            Err(_) => "the close stopped",
+        });
+        let dropped = match kept {
+            Ok(dropped) => dropped,
+            Err(error) => {
+                let reason = format!("the close stopped: cannot keep what it drops: {error:#}");
                 if matches!(self.record.state, TaskState::Working | TaskState::Checking) {
                     self.wait(WaitOn::Owner, reason.clone());
                 }
                 bail!(reason);
             }
-            kept => kept.and_then(Result::ok).flatten(),
         };
         self.record.after = None;
         self.log(LogEvent::Closed {
@@ -1153,8 +1158,10 @@ impl Host {
             dropped,
         });
         // ^ A landed task keeps `landed`: its work is on the default branch. One that never
-        // landed takes its open To check items with it.
-        if self.record.state != TaskState::Landed {
+        // landed takes its open To check items with it, unless a plain close ends it ready
+        // with nothing to land: that takes its result as it is.
+        let accepted = !discard && self.record.nothing_to_land();
+        if self.record.state != TaskState::Landed && !accepted {
             if let Err(error) = checks::withdraw_open(&self.record.project_id, self.record.id) {
                 self.say(&format!("cannot withdraw the items to check: {error:#}"));
             }
@@ -3738,6 +3745,7 @@ impl Host {
                 );
             }
             let inside = copy.canonicalize()?;
+            let checkout = record.project_path.canonicalize()?;
             for path in &result.artifacts {
                 if !Path::new(path).is_absolute() {
                     bail!("{path} is not an absolute path");
@@ -3747,6 +3755,9 @@ impl Host {
                     .with_context(|| format!("cannot find {path}"))?;
                 if real.starts_with(&inside) {
                     bail!("{path} is in the working copy, which goes with the task");
+                }
+                if real.starts_with(&checkout) {
+                    bail!("{path} is in the repository's checkout, where a change is committed");
                 }
             }
             Ok(true)

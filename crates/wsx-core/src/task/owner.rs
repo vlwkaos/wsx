@@ -421,7 +421,7 @@ pub fn command_line(argv: &[String]) -> String {
 }
 
 /// An approval request as the action it asks for, never its id: "Approve land #3",
-/// "Approve discard #4", "Approve deploy". A push names what it carries: "Approve push #319
+/// "Approve release", "Approve deploy". A push names what it carries: "Approve push #319
 /// #320 (9 commits)", else the commit. ref: docs/web-client-tasks.md
 pub fn approval_label(request: &ApprovalLine) -> String {
     let ApprovalLine::Request {
@@ -525,8 +525,8 @@ pub fn carried(
     Ok((tasks, commits))
 }
 
-/// A decided request in words, from its label: "Approved land #3", "Denied discard #4",
-/// "Dropped discard #4: #4 is closed".
+/// A decided request in words, from its label: "Approved land #3", "Denied land #4",
+/// "Dropped land #4: #4 is closed".
 pub fn decision_words(label: &str, approved: bool, outcome: &str) -> String {
     match (approved, outcome.strip_prefix(DROPPED)) {
         (true, _) => label.replacen("Approve", "Approved", 1),

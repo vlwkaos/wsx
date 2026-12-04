@@ -667,7 +667,8 @@ pub enum ApprovalAction {
     Land,
     Deploy,
     Release,
-    /// `close --discard`
+    /// `close --discard`. No command asks it any more: it stays so a request an earlier wsx
+    /// left waiting can still be decided; it goes once no approvals log holds such a one.
     Discard,
     /// `push`: the default branch to origin, run by the host (docs/tasks.md "Push").
     Push,

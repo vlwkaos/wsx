@@ -1275,12 +1275,8 @@ impl Repo {
                     summary.push_str(&format!("; waits for #{} to land", after.task));
                 }
                 if record.state == TaskState::Closed {
-                    let dropped = dir.last_event(|event| match event {
-                        LogEvent::Closed { dropped, .. } => dropped.clone(),
-                        _ => None,
-                    });
                     // ^ What went and how to get it back come before the worker's old words.
-                    if let Ok(Some(dropped)) = dropped {
+                    if let Some(dropped) = wsx_core::task::status::dropped(&dir) {
                         summary = format!("{}; {summary}", dropped.words());
                     }
                 }
@@ -1289,7 +1285,7 @@ impl Repo {
                         summary.push_str(&format!("; delivered {}", artifacts.join(", ")));
                     }
                 }
-                if record.state == TaskState::Ready && record.paths_total == 0 {
+                if record.nothing_to_land() {
                     let refused = dir
                         .last_event(|event| match event {
                             LogEvent::Undelivered { reason } => Some(Some(reason.clone())),

@@ -584,15 +584,12 @@ pub(crate) fn close(dir: &TaskDir, discard: bool, json: bool) -> Result<()> {
     } else if record.state != TaskState::Closed
         && (record.state != TaskState::Landed || working_copy_exists)
     {
-        let dropped = match discard {
-            true => copy::keep_dropped(&record).with_context(|| {
-                format!(
-                    "cannot keep what it drops; task t{} is unchanged",
-                    record.id
-                )
-            })?,
-            false => None,
-        };
+        let dropped = copy::keep_dropped(&record, discard).with_context(|| {
+            format!(
+                "cannot keep what it drops; task t{} is unchanged",
+                record.id
+            )
+        })?;
         let _ = std::fs::remove_file(&socket);
         dir.append(LogEvent::Closed {
             discarded: discard,
@@ -616,15 +613,7 @@ pub(crate) fn close(dir: &TaskDir, discard: bool, json: bool) -> Result<()> {
     if discard {
         delete_revision_refs(&main, record.id);
     }
-    let dropped = discard
-        .then(|| {
-            dir.last_event(|event| match event {
-                LogEvent::Closed { dropped, .. } => dropped.clone(),
-                _ => None,
-            })
-        })
-        .and_then(|found| found.ok().flatten())
-        .map(|dropped| dropped.words());
+    let dropped = wsx_core::task::status::dropped(dir).map(|dropped| dropped.words());
     if json {
         return print_json(&json!({
             "id": record.id,
@@ -894,8 +883,8 @@ pub(crate) fn move_command(
     Ok(())
 }
 
-/// `wsx task close`: remove the task. A chat closes by its own judgment: what `--discard`
-/// drops is kept under a ref for a while. ref: docs/tasks.md "Close"
+/// `wsx task close`: remove the task. A chat closes by its own judgment: what a close drops
+/// is kept under a ref for a while. ref: docs/tasks.md "Close"
 pub(crate) fn close_command(
     task: &str,
     discard: bool,

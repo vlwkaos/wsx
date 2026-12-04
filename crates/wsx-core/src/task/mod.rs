@@ -507,7 +507,7 @@ pub enum LogEvent {
     },
     Closed {
         discarded: bool,
-        /// What a discard dropped; none when the default branch had all of it.
+        /// What the close dropped; none when the default branch had all of it.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         dropped: Option<Dropped>,
     },
@@ -763,6 +763,11 @@ impl TaskRecord {
         self.waiting
             .as_ref()
             .is_some_and(|waiting| waiting.on == on)
+    }
+
+    /// A ready revision that changed nothing in the repository. ref: docs/tasks.md "Artifacts"
+    pub fn nothing_to_land(&self) -> bool {
+        self.state == TaskState::Ready && self.paths_total == 0
     }
 
     /// Neither a turn nor checks run and nothing waits: a child task lands on such a parent
@@ -1181,7 +1186,7 @@ pub fn call_socket<Request: Serialize, Response: serde::de::DeserializeOwned>(
     serde_json::from_slice(&bytes).context("the task host answer is not valid JSON")
 }
 
-/// What a discard dropped, and the ref that keeps it (`copy::keep_dropped`).
+/// What a close dropped, and the ref that keeps it (`copy::keep_dropped`).
 /// ref: docs/tasks.md "Close"
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Dropped {
@@ -1205,6 +1210,9 @@ impl Dropped {
         if more > 0 {
             named.push_str(&format!(", +{more}"));
         }
+        if !named.is_empty() {
+            named = format!(" ({named})");
+        }
         let kept = match self.kept_secs {
             0 => "kept".to_string(),
             secs if secs % 86_400 == 0 => {
@@ -1214,7 +1222,7 @@ impl Dropped {
         };
         let task = self.reference.split('/').nth(3).unwrap_or_default();
         format!(
-            "dropped {}, {} ({named}); restore: git branch t{task}-restored {} ({kept})",
+            "dropped {}, {}{named}; restore: git branch t{task}-restored {} ({kept})",
             counted(self.commits, "commit"),
             counted(self.files_total, "file"),
             self.reference,

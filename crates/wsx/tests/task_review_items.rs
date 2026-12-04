@@ -152,27 +152,72 @@ fn a_task_that_delivers_a_file_outside_the_repository_ends_with_no_owner_step() 
 fn a_ready_task_with_nothing_to_land_waits_for_one_plain_close() {
     let fixture = auto_land(CHECKS);
     let gone = fixture.root.join("vault/missing.pdf");
+    let inside = fixture.root.join("project/wsx.config.yml");
     for (prompt, refused) in [
-        (format!("GONE {}", gone.display()), true),
-        ("NOOP".to_string(), false),
+        (format!("GONE {}", gone.display()), Some("cannot find")),
+        (
+            format!("GONE {}", inside.display()),
+            Some("in the repository's checkout"),
+        ),
+        ("NOOP HV".to_string(), None),
     ] {
         let id = fixture.new_task(&prompt);
         let task = fixture.settled(&id);
         assert_eq!(task["state"], "ready", "{}", fixture.log(&task));
         assert_eq!(task["status"]["label"], "Ready, nothing to land", "{task}");
         let entries = fixture.entries(&task);
-        assert_eq!(count(&entries, "undelivered"), usize::from(refused));
+        assert_eq!(
+            count(&entries, "undelivered"),
+            usize::from(refused.is_some())
+        );
         assert_eq!(count(&entries, "review"), 0, "{}", fixture.log(&task));
-        if refused {
-            assert!(
-                fixture.log(&task).contains("cannot find"),
-                "{}",
-                fixture.log(&task)
-            );
+        if let Some(why) = refused {
+            assert!(fixture.log(&task).contains(why), "{}", fixture.log(&task));
         }
+        let copy = PathBuf::from(task["record"]["working_copy"].as_str().expect("the copy"));
+        fs::write(copy.join("note.txt"), "never committed\n").expect("write in the copy");
+        // ^ A plain close keeps what was never committed, and the items stay to check.
         let output = fixture.wsx(&["task", "close", &id]);
         assert!(output.status.success(), "{output:?}");
+        let said = String::from_utf8_lossy(&output.stdout);
+        assert!(
+            said.contains("dropped 0 commits, 1 file (note.txt); restore: git branch"),
+            "{said}"
+        );
+        assert_eq!(
+            items_of(&fixture, &id).len(),
+            usize::from(refused.is_none())
+        );
     }
+}
+
+// ref: docs/tasks.md "Chat host"
+#[test]
+fn a_chat_hears_each_question_of_a_task_with_nothing_to_land() {
+    let fixture = auto_land(CHECKS);
+    let said = fixture.wsx(&["chat", "say", "hello"]);
+    assert!(said.status.success(), "{said:?}");
+    let asked = as_chat(&fixture, &["task", "new", "NOOP OWNERQ", "--json"]);
+    assert!(asked.status.success(), "{asked:?}");
+    // ^ No message follows: only a line that wakes the chat reaches its agent.
+    let heard = |line: &str| {
+        fixture.wait("the question wakes the chat", |_| {
+            fixture
+                .traces()
+                .iter()
+                .any(|trace| {
+                    trace["message"]
+                        .as_str()
+                        .is_some_and(|text| text.contains(line))
+                })
+                .then_some(())
+        });
+    };
+    heard("#1 ready r1");
+    let added = as_chat(&fixture, &["task", "add", "1", "NOOP OWNERQ"]);
+    assert!(added.status.success(), "{added:?}");
+    // ^ The second stop of the two a chat hears: the revision and its question are one stop.
+    heard("#1 ready r2");
 }
 
 // ref: docs/tasks.md "Review"

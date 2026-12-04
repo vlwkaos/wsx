@@ -190,7 +190,7 @@ def area(task):
 
 def task_row(task, events, turns):
     first = events[0]["unix_ms"] if events else task.get("created_unix_ms", 0)
-    landed = next((e["unix_ms"] for e in events if e.get("kind") == "landed"), None)
+    landed = next((e["unix_ms"] for e in events if e.get("kind") in ("landed", "delivered")), None)
     revisions = sum(1 for e in events if e.get("kind") == "revision")
     adds = sum(1 for e in events if e.get("kind") == "message" and e.get("mode") == "add"
                and any(p.get("kind") == "revision" and p["unix_ms"] < e["unix_ms"] for p in events))

@@ -3,7 +3,7 @@
 //! ref: docs/tasks.md "Working copy"
 
 use super::view::short_commit;
-use super::{now_unix_ms, Dropped, TaskRecord};
+use super::{now_unix_ms, Dropped, TaskRecord, TaskState};
 use crate::config::project::load_task_config;
 use crate::git::{git_cmd, run_clearing_stale_lock, worktree::list_worktrees, LockCleared};
 use anyhow::{bail, Context, Result};
@@ -705,14 +705,7 @@ pub fn commit_files(
     let tip = resolve_commit(main, "HEAD")?;
     // ^ A private index, so the owner's staged changes stay out of the commit and in place.
     let index = std::env::temp_dir().join(format!("wsx-commit-index-{}", std::process::id()));
-    let with_index = |args: &[&str]| -> Result<String> {
-        let output = git_cmd(main)
-            .env("GIT_INDEX_FILE", &index)
-            .args(args)
-            .output()
-            .with_context(|| format!("cannot run git {}", args.join(" ")))?;
-        finished(args, output)
-    };
+    let with_index = |args: &[&str]| git_on_index(main, &index, args);
     let tree = (|| {
         with_index(&["read-tree", &tip])?;
         let mut add = vec!["update-index", "--add", "--remove", "--"];
@@ -1016,14 +1009,18 @@ fn unmerged_work(main: &Path, local: &str, target: &str) -> Result<Vec<String>> 
     Ok(lost)
 }
 
-/// The refs that keep what discards dropped.
+/// The refs that keep what closes dropped.
 const DROPPED_REFS: &str = "refs/wsx/dropped/";
 
-/// Keep what a discard of the task drops under `refs/wsx/dropped/<id>/<unix ms>`: the copy's
+/// Keep what a close of the task drops under `refs/wsx/dropped/<id>/<unix ms>`: the copy's
 /// changed and new files (as a commit), its HEAD, the task's branch and its last revision.
-/// None when the default branch has all of it. The copy and its index stay as they are; a
-/// copy git no longer knows gives its branch and revision. ref: docs/tasks.md "Close"
-pub fn keep_dropped(record: &TaskRecord) -> Result<Option<Dropped>> {
+/// None when the default branch has all of it, and for a plain close of a landed task. The
+/// copy and its index stay as they are; a copy git no longer knows gives its branch and
+/// revision. ref: docs/tasks.md "Close"
+pub fn keep_dropped(record: &TaskRecord, discard: bool) -> Result<Option<Dropped>> {
+    if !discard && record.state == TaskState::Landed {
+        return Ok(None);
+    }
     let main = &record.project_path;
     let copy = &record.working_copy;
     let head = copy
@@ -1079,8 +1076,9 @@ pub fn keep_dropped(record: &TaskRecord) -> Result<Option<Dropped>> {
             for parent in &parents {
                 args.extend(["-p", parent.as_str()]);
             }
-            let message = format!("wsx: what the discard of task t{} dropped", record.id);
+            let message = format!("wsx: what the close of task t{} dropped", record.id);
             args.extend(["-m", message.as_str()]);
+            // ^ wsx's own commit, on no branch: it must not fail where git has no identity.
             let output = git_cmd(main)
                 .envs(["AUTHOR", "COMMITTER"].into_iter().flat_map(|who| {
                     [
@@ -1124,22 +1122,24 @@ fn tree_of_files(checkout: &Path) -> Result<String> {
     let spare = index.with_extension(format!("wsx-dropped-{}", std::process::id()));
     let built = (|| {
         fs::copy(&index, &spare).context("cannot copy the index")?;
-        let mut tree = String::new();
-        for args in [&["add", "-A"][..], &["write-tree"][..]] {
-            let output = git_cmd(checkout)
-                .env("GIT_INDEX_FILE", &spare)
-                .args(args)
-                .output()
-                .with_context(|| format!("cannot run git {}", args.join(" ")))?;
-            tree = finished(args, output)?;
-        }
-        Ok(tree)
+        git_on_index(checkout, &spare, &["add", "-A"])?;
+        git_on_index(checkout, &spare, &["write-tree"])
     })();
     let _ = fs::remove_file(&spare);
     built
 }
 
-/// Delete the refs of discards kept longer than `keep_ms`.
+/// Run git in `repo` with `index` as its index: the checkout's own stays as it is.
+fn git_on_index(repo: &Path, index: &Path, args: &[&str]) -> Result<String> {
+    let output = git_cmd(repo)
+        .env("GIT_INDEX_FILE", index)
+        .args(args)
+        .output()
+        .with_context(|| format!("cannot run git {}", args.join(" ")))?;
+    finished(args, output)
+}
+
+/// Delete the refs of closes kept longer than `keep_ms`.
 pub fn expire_dropped(main: &Path, keep_ms: u64) -> Result<()> {
     let listed = read(main, &["for-each-ref", "--format=%(refname)", DROPPED_REFS])?;
     let now = now_unix_ms();

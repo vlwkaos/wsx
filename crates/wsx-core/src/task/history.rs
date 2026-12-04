@@ -109,7 +109,8 @@ pub fn line(event: &LogEvent) -> Option<(&'static str, String)> {
         LogEvent::Closed { discarded, dropped } => (
             "closed",
             match (discarded, dropped) {
-                (_, Some(dropped)) => format!("discarded: {}", dropped.words()),
+                (true, Some(dropped)) => format!("discarded: {}", dropped.words()),
+                (false, Some(dropped)) => dropped.words(),
                 (true, None) => "discarded".into(),
                 (false, None) => "kept".into(),
             },
