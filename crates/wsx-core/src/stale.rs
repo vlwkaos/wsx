@@ -503,10 +503,23 @@ fn close_sessions_in(client: &Client, folder: &Path) -> Result<Vec<SessionId>> {
     let snapshot = ops::runtime_snapshot(client)?;
     let mut closed = Vec::new();
     for session in sessions_of(&snapshot, folder) {
-        ops::kill_session(client, session.id)?;
+        close_session(client, session.id)?;
         closed.push(session.id);
     }
     Ok(closed)
+}
+
+/// Closes a session; one already gone (a chat start or the TUI closed it first) is closed.
+fn close_session(client: &Client, session: SessionId) -> Result<()> {
+    ops::kill_session(client, session).or_else(|error| {
+        let gone = ops::runtime_snapshot(client)
+            .is_ok_and(|snapshot| snapshot.sessions.iter().all(|item| item.id != session));
+        if gone {
+            Ok(())
+        } else {
+            Err(error)
+        }
+    })
 }
 
 fn sessions_of<'a>(
@@ -936,7 +949,7 @@ fn end_leftovers(
         match (&leftover.kind, &leftover.owner, leftover.session) {
             // ^ Housekeeping no one acts on: only a failure is told.
             (Kind::Session, Owner::Host, Some(session)) => {
-                if let Err(error) = ops::kill_session(client, session) {
+                if let Err(error) = close_session(client, session) {
                     tell(Note {
                         path: PathBuf::from(&leftover.what),
                         text: format!(
