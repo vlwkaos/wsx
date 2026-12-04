@@ -68,18 +68,29 @@ const CENSUS_ITEMS: usize = 10;
 
 /// The ledger of one project. ref: docs/tasks.md "Ledger"
 pub fn build(project_name: &str, main: &Path) -> Result<Value> {
-    build_with(project_name, main, true)
+    build_with(project_name, main, true, false)
 }
 
-/// The ledger without its `usage` and `leftovers`, for the TUI, which sums the spend on its own
-/// timer: the sum parses each changed chat log whole, and the TUI's ledger is read again on
-/// every change, so a new message in a 7.5 MiB chat parsed it all (runtime-smoke.py,
-/// 2026-11-28); the census reads every project's git and every process.
+/// `build` with the census of this Mac (`leftovers`), for `wsx chat ledger` alone: the census
+/// reads every project's git, wsxd and every process, too much for the web's brief, which is
+/// read every 2 s. ref: docs/tasks.md "Close"
+pub fn build_with_census(project_name: &str, main: &Path) -> Result<Value> {
+    build_with(project_name, main, true, true)
+}
+
+/// The ledger without its `usage`, for the TUI, which sums the spend on its own timer: the sum
+/// parses each changed chat log whole, and the TUI's ledger is read again on every change, so a
+/// new message in a 7.5 MiB chat parsed it all (runtime-smoke.py, 2026-11-28).
 pub fn build_without_usage(project_name: &str, main: &Path) -> Result<Value> {
-    build_with(project_name, main, false)
+    build_with(project_name, main, false, false)
 }
 
-fn build_with(project_name: &str, main: &Path, full: bool) -> Result<Value> {
+fn build_with(
+    project_name: &str,
+    main: &Path,
+    with_usage: bool,
+    with_census: bool,
+) -> Result<Value> {
     let settings = load_task_config(main).map_err(|error| anyhow::anyhow!(error))?;
     let project_id = super::store::project_id(project_name, main);
     let tasks = project_tasks(&project_id)?;
@@ -174,7 +185,7 @@ fn build_with(project_name: &str, main: &Path, full: bool) -> Result<Value> {
         // ^ Everything that waits for the owner in the project's chats (the TUI's For you list).
         "for_you": attention.items,
         // ^ Spend today and in 7 days, workers and lead apart (docs/tasks.md "Usage").
-        "usage": if full { usage::project(&project_id, now) } else { Value::Null },
+        "usage": if with_usage { usage::project(&project_id, now) } else { Value::Null },
         "main": main_checkout,
         "stray_worktrees": strays,
         "stray_worktrees_omitted": stray_omitted,
@@ -208,7 +219,7 @@ fn build_with(project_name: &str, main: &Path, full: bool) -> Result<Value> {
     if !broken.is_empty() {
         ledger["broken"] = json!(broken);
     }
-    if full {
+    if with_census {
         ledger["leftovers"] = census();
     }
     fit_size(&mut ledger)?;

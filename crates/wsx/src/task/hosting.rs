@@ -146,6 +146,8 @@ pub fn spawn_wsx(args: &[&str], log: std::fs::File, keep: Option<&std::fs::File>
     command
         .args(args)
         .env_remove(wsx_core::task::owner::ACTOR_ENV)
+        // ^ A follow-up that outlives its caller is no task's (docs/tasks.md "Close").
+        .env_remove(wsx_core::process::OWNER_ENV)
         .stdin(std::process::Stdio::null())
         .stdout(log.try_clone()?)
         .stderr(log);

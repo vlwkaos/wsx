@@ -436,7 +436,7 @@ Open tasks form a forest: a task sits under the task it waits for (`after`), els
 - `recent`: the last 10 landed or closed tasks with `usage` and `memo` (600 chars); `history` names the older read, `wsx chat search --task <n>`.
 - `usage`, `deploys`, `routines` (at most 20), `main` (path, branch, changed files).
 - `stray_worktrees`: worktrees that are neither main nor an open task's copy, `{path, branch, dirty, unmerged, missing, sessions}` (at most 20, `stray_worktrees_omitted`); see Stale worktrees.
-- `leftovers`: the census of what wsx made that no live owner needs, on this Mac ("Close"); not in the TUI's ledger.
+- `leftovers`: the census of what wsx made that no live owner needs, on this Mac ("Close"); only in `wsx chat ledger`, not in the TUI's ledger or the web's brief.
 - `broken`: `{id, path, error}` per `task.json` that does not parse.
 - `notes`: facts left out because git did not answer in 10 s.
 

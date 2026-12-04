@@ -1654,7 +1654,10 @@ fn start_daemon(
     record_start_attempt(&mut bootstrap.file, reset_crash_budget)?;
     let expected_binary_id = binary_identity(binary).ok();
     let mut command = Command::new(binary);
+    // ^ The owner's daemon is no task's: a task's end stops what carries its mark.
+    // ref: docs/tasks.md "Close"
     command
+        .env_remove(crate::process::OWNER_ENV)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null());

@@ -1040,13 +1040,15 @@ impl Repo {
         if self.pruning || !due {
             return;
         }
+        // ^ Set first: a config that does not parse is read again a sweep interval later, not
+        // on every tick.
+        self.pruned = Some(Instant::now());
+        self.pass_due = false;
         let Ok(settings) = load_task_config(&self.main) else {
             return;
         };
         // ^ Read with the config of each pass: a lead's change takes effect at the next.
         self.sweep_every = prune_sweep(&settings);
-        self.pruned = Some(Instant::now());
-        self.pass_due = false;
         let (warm, drop_after) = (
             settings.warm_copies,
             Duration::from_secs(settings.drop_idle_hours * 3600),

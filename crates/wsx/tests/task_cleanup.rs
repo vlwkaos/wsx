@@ -190,6 +190,78 @@ fn a_pass_without_wsxd_leaves_it_to_the_next() {
     ends_by_itself(&mut closed);
 }
 
+/// A pass killed right after its first step while wsxd restarts: the pass after it ends the
+/// rest, and the census counts none.
+#[test]
+fn a_pass_killed_mid_way_while_wsxd_restarts_is_finished_by_the_next() {
+    let mut closed = task_with_writer();
+    let output = close(&closed, Some("sessions"));
+    assert_eq!(output.status.code(), Some(86), "{output:?}");
+    let mut killed = closed
+        .fixture
+        .command(Path::new(env!("CARGO_BIN_EXE_wsx")))
+        .args(["task", "repo-host", &closed.project_id])
+        .env("WSX_TEST_PRUNE_SWEEP_SECS", "1")
+        .env("WSX_TEST_EVENT_QUIET_SECS", "600")
+        .env("WSX_TEST_END_EXIT_AFTER", "sessions")
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .expect("start the repo service");
+    let mut ended = None;
+    let stopped = within(Duration::from_secs(30), || {
+        ended = killed.try_wait().ok().flatten();
+        ended.is_some()
+    });
+    if !stopped {
+        let _ = killed.kill();
+        let _ = killed.wait();
+    }
+    assert_eq!(
+        ended.and_then(|status| status.code()),
+        Some(86),
+        "the pass did not reach its crash point"
+    );
+    let restarted = closed.fixture.wsx(&["daemon", "restart", "--json"]);
+    assert!(restarted.status.success(), "{restarted:?}");
+    assert!(
+        closed.copy.exists() && branch_exists(&closed.fixture, &closed.branch),
+        "the killed pass went past its first step"
+    );
+    ends_by_itself(&mut closed);
+}
+
+/// The owner's wsxd started by a process that carries a task's mark (a worker's own `wsx`
+/// command, a check) is no task's: the task's end leaves it and its sessions running.
+#[test]
+fn a_wsxd_a_task_started_outlives_the_task() {
+    let mut closed = task_with_writer();
+    let stopped = closed.fixture.wsx(&["daemon", "stop", "--force"]);
+    assert!(stopped.status.success(), "{stopped:?}");
+    let started = closed
+        .fixture
+        .command(Path::new(env!("CARGO_BIN_EXE_wsx")))
+        .args(["session", "list", "--json"])
+        .env("wsx_owner", format!("task:{}:1", closed.project_id))
+        .output()
+        .expect("start wsxd from a marked process");
+    assert!(started.status.success(), "{started:?}");
+    let epoch = || {
+        let status = closed.fixture.wsx(&["daemon", "status", "--json"]);
+        status
+            .status
+            .success()
+            .then(|| serde_json::from_slice::<serde_json::Value>(&status.stdout).ok())
+            .flatten()
+            .map(|status| status["epoch"].clone())
+    };
+    let before = epoch().expect("wsxd runs");
+    let output = close(&closed, None);
+    assert!(output.status.success(), "{output:?}");
+    assert_eq!(epoch(), Some(before), "the task's end stopped wsxd");
+    ends_by_itself(&mut closed);
+}
+
 /// wsx's naming with no live owner: a run copy whose run is gone, and a `<repo>-t<n>` copy and
 /// `wsx/t<n>` branch of no task that hold no work, go with the pass. A worktree on a branch with
 /// a run copy's name is someone's work, and a branch of no task with a commit of its own is
