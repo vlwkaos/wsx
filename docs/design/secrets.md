@@ -15,7 +15,7 @@ Later:
 - There is no store and no redaction. `plain_text` (panel.rs) strips only ANSI codes ([client-plugins.md](client-plugins.md) "Secrets"). `secrets` in `crates/wsx-core/src/task/policy.rs:403-413` is a list of denied paths.
 - `tasks.env` is in the repo's `wsx.config.yml` and is set for the worker and every check ([tasks.md](../tasks.md) "Build output"), so it can never hold a secret. An agent's environment is an allow list ([tasks.md](../tasks.md) "Claude adapter", "Pi adapter").
 - `host::clean_env` (`crates/wsx/src/task/host.rs:4925`) drops `WSX_*` for checks (`host.rs:4949`) and deploys, which the task host starts (`crates/wsx/src/task/cmd/deploy.rs:458`).
-- Routines (`crates/wsx-daemon/src/routine.rs:788`) and panels ([panels.md](../panels.md) "Run") run in wsxd, outside every boundary. Panels are defined in `wsx.config.yml`. An agent with the `routine` capability adds and edits routines through its broker ([tasks.md](../tasks.md) "Capability").
+- Routines (`crates/wsx-daemon/src/routine.rs:788`) and panels ([panels.md](../panels.md) "Run") run in wsxd, outside every boundary. Panels are defined in `wsx.config.yml`. An agent with the `routine` capability adds and edits routines through its broker ([tasks.md](../tasks.md) "Capability"); a chat does so only with `--owner-said`, the owner's message of that turn (`crates/wsx/src/task/cmd/routine.rs:250`).
 - Seatbelt:
   - `~/Library/Keychains` is read-denied only to strict agents (`boundary.rs:160,185`).
   - A strict agent reaches only its broker socket and egress proxy. The deny of wsxd's socket (`boundary.rs:435`) sits inside `if strict`. So a trusted agent reaches wsxd, which starts any command for whoever speaks its socket.
@@ -45,14 +45,26 @@ Secrets work like env files:
 The cost, plainly:
 
 - Every command of a project gets every value of that project and of Global. A project's routines and panels get its deploy token.
-- A value reaches code an agent wrote once that code runs as a project command. A deploy runs landed code. A panel or routine runs files in the main checkout, which the trusted lead writes. So the gate for that path is landing and the trust you give the lead, not the store. This is already true today: a deploy runs as the owner, with the owner's `wrangler` or `gh` login in their home folder.
+- A value reaches code an agent wrote once that code runs as a project command. A deploy runs landed code. A panel or routine runs files in the main checkout, which the trusted lead writes. So the gate for that path is landing and the trust you give the lead, not the store. A routine an agent writes gets values too, guarded by instruction only (below). This is already true today: a deploy runs as the owner, with the owner's `wrangler` or `gh` login in their home folder.
 
-Who asks still matters, in four places:
+Who asks still matters, in three places:
 
 - wsxd starts a process **without values** when a sandboxed peer asks for it (`LOCAL_PEERPID`, then `sandbox_check`), or when the broker host forwards the request for an agent (`WSX_TASK_ACTOR`).
-- **Routines.** The routine store records `by` on add and edit. A routine an agent added or last changed runs without values. Its event says so. An edit by the owner gives them back. Without this rule, any chat with `routine` could add an `env | base64` routine with no review.
 - **Sessions.** On a project whose sessions get values, the broker refuses `session create`, `send-text` and `peek` for every agent actor.
 - **Deploys and releases.** These get values whoever asks: they run landed code at the default tip, behind the land and deploy approvals the owner already has.
+
+**Routines** get Global plus their project's values whoever added or last changed them, an agent included. The guard is instruction, not a gate (the owner's choice, for convenience). Where an agent adds or edits a routine through wsx, wsx tells it:
+
+> A routine may use a secret only by its name, as an environment variable in its command (`$GITHUB_TOKEN`). Never read, print, store, encode or send a secret's value, and never write a routine whose purpose is to expose one.
+
+The build puts that text in:
+
+- `crates/wsx/src/cli/args.rs:536`: the doc comments of `RoutineCmd::Add` and `RoutineCmd::Edit`, which `wsx project routine add|edit --help` shows (`crates/wsx/src/task/args.rs:476` reuses `RoutineCmd`);
+- `crates/wsx/src/task/args.rs:475`: the `Routine` variant's doc, the line `wsx project --help` lists;
+- `crates/wsx/src/task/instructions.rs:68`: the chat instructions, after the sentence that names `wsx project` (routines);
+- [tasks.md](../tasks.md) "Routines".
+
+Routine output and events stay redacted ("Redaction").
 
 Assuming: `sandbox_check(pid, NULL, 0)` reports a Seatbelt-sandboxed peer reliably. The build proves it first ("Proof").
 
@@ -60,9 +72,10 @@ Assuming: `sandbox_check(pid, NULL, 0)` reports a Seatbelt-sandboxed peer reliab
 
 | Reader | Reaches today | Reaches after | Cannot stop |
 |---|---|---|---|
-| Trusted Claude lead or worker (Seatbelt, trusted profile) | Home but `~/.ssh` `~/.aws` `~/.gnupg`. Keychain reads. wsxd's socket, so any command. | Names (`wsx secret list`). `‹NAME›` in outputs. The store's Keychain item names only wsxd, so `security find-generic-password` raises a prompt that names `security`, which the owner denies. wsxd starts nothing with values for it, and takes no write from it. The broker allows `wsx secret list` only. | Code it lands, or (the lead) writes in the main checkout, that a project command runs. That code can send a value anywhere or print it transformed. A value the owner pastes into a chat. The owner pressing Allow on a Keychain prompt for some other program. |
+| Trusted Claude lead or worker (Seatbelt, trusted profile) | Home but `~/.ssh` `~/.aws` `~/.gnupg`. Keychain reads. wsxd's socket, so any command. | Names (`wsx secret list`). `‹NAME›` in outputs. The store's Keychain item names only wsxd, so `security find-generic-password` raises a prompt that names `security`, which the owner denies. wsxd starts nothing with values for it, and takes no write from it. The broker allows `wsx secret list` only. | Code it lands, or (the lead) writes in the main checkout, that a project command runs. That code can send a value anywhere or print it transformed. A routine it writes (row "An agent that writes a routine"). A value the owner pastes into a chat. The owner pressing Allow on a Keychain prompt for some other program. |
 | Untrusted agent (Pi, Claude on another endpoint) | Strict profile: no Keychain, no wsxd socket, egress only to its provider | Same as today, plus names through the broker | The same landed-code path. Anything it sees leaves for a remote provider, so it never sees a value. |
-| Project command (deploy, release, routine, panel) | The owner's environment | Global + its project's values (none for a routine an agent last changed). wsxd redacts its output before storing or relaying it. | The command is code the owner chose to run: it can send a value anywhere or print it transformed. |
+| Project command (deploy, release, routine, panel) | The owner's environment | Global + its project's values, also for a routine an agent added or last changed. wsxd redacts its output before storing or relaying it. | The command is code the owner chose to run: it can send a value anywhere or print it transformed. |
+| An agent that writes a routine (a chat with `routine`, on the owner's message of that turn) | Any command, run by wsxd outside every boundary | The same, now with values. wsx's help and instructions tell it to use a secret by name only and never expose one. Routine output and events are redacted. | **An agent that ignores the instruction can still reach a value through a routine** (`env \| base64`, or a send to any host). The owner accepted this for convenience. |
 | A task's checks | `tasks.env` | Nothing | — (a check runs the worker's code) |
 | The owner's own sessions (TUI, web terminal) | The owner's shell environment | Values only on a project the owner turned on, and only in sessions the owner starts | What the owner types (`echo $X`) lands in scrollback and wsxd's terminal state. An agent the owner starts by hand in such a session inherits the values. |
 | A paired web device | No secrets | With `secrets_read`: names. A value only after a passkey check on this device, per reveal or copy. Each one is audited. | The value is on screen while shown. A copy stays in the clipboard and its history (Universal Clipboard, clipboard managers). `terminal_input` is already a shell as the owner. |
@@ -114,7 +127,7 @@ Never in: a file of wsx's, config, the repo, `tasks.env`, logs, events, the web 
 | Process | Gets | How |
 |---|---|---|
 | deploy, release | Global + project | The task host asks wsxd to start it (`run {project, kind, argv, cwd}`) instead of spawning it with `clean_env` (`deploy.rs:458`). wsxd streams the redacted output back, with the exit code. |
-| routine, panel | Global + project | wsxd already starts them. A routine an agent last changed gets none. |
+| routine, panel | Global + project | wsxd already starts them, whoever added or last changed the routine |
 | new owner session | Global + project, when the project's *My new sessions get these* is on (off by default) | `TerminalRuntime::spawn` (`crates/wsx-terminal/src/lib.rs:237`). A session an agent asks for gets none. |
 | check | nothing | Stays in the host with `clean_env` |
 | agent, worker, chat | nothing | Never sent to wsxd |
@@ -235,7 +248,7 @@ wsx secret sessions on|off -p <project>                           # new owner se
 
 - `wsx secret list -p wsx` gives `GITHUB_TOKEN  global` and `CLOUDFLARE_API_TOKEN  wsx`, so an agent knows what its project commands will have.
 - When a name is missing, the agent says so in its chat with the link: "Set GITHUB_TOKEN for wsx: `#/settings/secrets?add=wsx/GITHUB_TOKEN`". The owner pastes the value there. This needs no new approval kind.
-- An agent that needs a token uses a project command that has it (a deploy, or a routine the owner made), or asks the owner to make one.
+- An agent that needs a token uses a project command that has it (a deploy, or a routine), or asks the owner to make one. A routine it writes names the secret (`$GITHUB_TOKEN`) and never handles the value ("The model").
 - The rules gain one line: "A secret's value is never yours: name it, ask the owner to set it, or use a project command that has it."
 
 ## Proof
@@ -244,7 +257,8 @@ wsx secret sessions on|off -p <project>                           # new owner se
 |---|---|---|
 | No value in anything stored | Integration test in `crates/wsx/tests`: a temporary `WSX_HOME` and a throwaway keychain (`security create-keychain`, which works inside the task boundary). A deploy, a routine and a panel print the value whole and split across writes. | No file under the wsx state, `.work`, the copy or `$TMPDIR` holds the value's bytes. `‹NAME›` stands in each stored output. The store is one item in the throwaway keychain. |
 | Override and scope | Same test: `GITHUB_TOKEN` in Global and in `wsx`; a routine in `wsx` and one in another project | Each gets its own list's value; the other project gets Global's |
-| Checks and agents get nothing | Same test: a check's `env`; a routine added through the broker with `WSX_TASK_ACTOR=chat:main` | No stored name in the check. The agent's routine runs without values and its event says so; an owner edit gives them back. |
+| Checks get nothing; routines get values | Same test: a check's `env`; a routine added through the broker with `WSX_TASK_ACTOR=chat:main` that prints the value | No stored name in the check. The agent's routine gets the value, and its stored output and event show `‹NAME›`. |
+| The routine guard is said | Unit tests on the help of `wsx project routine add` and `edit`, and on the chat instructions | Each holds the guard text |
 | No command prints a value | Unit test over the protocol: every request that answers a secret's field | Only `secret_reveal` with a valid assertion carries a value; `wsx secret --help` lists no `get` |
 | A sandboxed peer gets nothing | A check run by the host (`wsx task check-run`; Seatbelt does not nest) asks wsxd from under `sandbox-exec` for a session and a `secret set` | The session has no value, and the set is refused with an audit line |
 | The broker refuses | A worker runs `wsx secret set`, and `wsx session send-text` on a project whose sessions get values | exit 2 |
@@ -267,7 +281,7 @@ wsx secret sessions on|off -p <project>                           # new owner se
 ## Open choices
 
 1. **Storage.** One login-Keychain item, or a Keychain key plus an encrypted file in wsx state. *Recommend the one item*: no file to find or copy, names hidden too, one prompt per rebuild.
-2. **Routines an agent added or changed.** They run without values until the owner edits them, or every routine gets values. *Recommend without*: otherwise a chat with `routine` gets any value with no review.
+2. **Routines an agent added or changed.** *Decided (owner)*: every routine gets values; wsx instructs the agent to use a secret by name only, and output stays redacted. An agent that ignores the instruction can still reach a value.
 3. **Owner sessions.** A per-project switch, off by default, or never. *Recommend the switch, off*: a shell with a token is handy, but an agent started in it inherits the token.
 4. **The gate.** A passkey check per reveal and per Save, or one check that opens a short window. *Recommend per action*: they are rare, and a window gives a stolen unlocked phone free time.
 5. **The Mac's pasteboard.** Deny `com.apple.pasteboard.1` to every agent profile. *Recommend yes*, after a check that headless Chrome still runs without it.
