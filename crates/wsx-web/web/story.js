@@ -147,7 +147,7 @@ function State({ detail, words }) {
       <span class="progress-health" data-tone=${tone}>${detail.status.label}</span>
       ${since > 0 && html` · <span class="progress-age">${ago(Date.now() - since)}</span>`}
     </p>
-    ${detail.status.ask && html`<p class="story-ask">${words(detail.status.ask)}</p>`}
+    ${detail.status.ask && html`<div class="story-ask"><${Markdown} text=${detail.status.ask} words=${words} /></div>`}
     ${working && steps.length > 0 && html`
       <ol class="progress-steps" aria-label="Workflow steps">
         ${steps.map((name, index) => html`
