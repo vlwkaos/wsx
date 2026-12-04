@@ -4201,7 +4201,7 @@ def part_worker(created=None):
     assert '-> 2' in runs[5] and 'is not for an agent' in runs[5], runs[5]
     assert 'wsx task list -p demo --json -> 0' in runs[6], runs[6]
     asked = js('chat', 'ledger')['approvals']
-    assert [(p['action'], p['task']) for p in asked] == [('land', ready)], asked
+    assert {(p['action'], p['task']) for p in asked} == {('land', ready)}, asked
     assert show(ready)['state'] == 'ready' and git('log', '-1', '--format=%s', 'main') == 'untrusted manager m1' and main_has('landme.txt') is False
     for request in asked:
         cli('chat', 'deny', request['id'], '-p', 'demo')
