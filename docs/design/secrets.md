@@ -180,7 +180,7 @@ wsx secret reset                                   # a store whose key is gone: 
 ## Agents
 
 - `wsx secret list` gives names and uses (`GITHUB_TOKEN  deploy`), so an agent can say "set GITHUB_TOKEN".
-- `wsx secret ask GITHUB_TOKEN --why "deploy needs it" -p wsx` is an approval (`action: secret`), with one request per name ([tasks.md](../tasks.md) "Approvals"). On the web, Approve opens the add sheet with the name, project and use filled in; the add is the decision. The TUI card names `wsx secret add GITHUB_TOKEN -p wsx --for deploy`.
+- `wsx secret ask GITHUB_TOKEN --why "deploy needs it" -p wsx` is an approval (`action: secret`), with one request per name ([tasks.md](../tasks.md) "Approvals"). On the web, Approve opens the add sheet with the name, project and use filled in; the add is the decision. The TUI card names `wsx secret add GITHUB_TOKEN -p wsx` and `wsx secret wire GITHUB_TOKEN -p wsx --to deploy`.
 - A one-off command that needs a token is `wsx project run --secret NAME -- <argv>` ("Who gets a value"). An agent never wires: `wire` is not on its list.
 - The rules gain one line: "A secret's value is never yours: name it, ask for it, or use a wired command."
 
