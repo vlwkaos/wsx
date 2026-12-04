@@ -108,6 +108,7 @@ Releases before 0.43.0 are on [GitHub Releases](https://github.com/vlwkaos/wsx/r
 
 ### Fixed
 
+- Tasks: a command a chat's agent runs at once with `--owner-said` is no longer refused with "no chat turn runs": the turn's messages are logged as delivered before the agent gets them.
 - Web: a text file a message carries (a `.patch`, `.md`, `.rs`, ...) opens in a reader over the chat, markdown rendered and code colored, instead of a download link that left the iPhone home-screen app with no way back. The files page reads code colored too, with Edit for the editor.
 - Web: Send now was refused with "Claude's input line is not empty" when the line showed only Claude's grey suggestion, or text a person typed. Now the suggestion counts as empty, and typed text is stashed with Ctrl+S and comes back after the message is sent.
 - Tasks: the prune posts each `pruned:` line when its action ends, not when the whole sweep ends, so a later step that stalls no longer holds back what was already done; a wsx update restarts the service only after a running sweep.

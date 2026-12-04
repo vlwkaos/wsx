@@ -1087,9 +1087,10 @@ impl ChatRunner {
         if std::mem::take(&mut self.state.provisional) {
             text = self.provisional_note() + &text;
         }
-        if let Err(error) = self.send_turn(text.trim_end(), events_only) {
+        if let Err(error) = self.send_turn(text.trim_end(), events_only, &taken) {
             self.say(&format!("cannot start the chat agent: {error:#}"));
-            // ^ Not logged as delivered. One `stopped` entry for a run of failures.
+            // ^ One `stopped` entry for a run of failures. A start that failed logged no
+            // delivery; a send that failed logged one no reply answers, which `restore` queues.
             self.put_back(taken);
             if self.start_failed.replace(Instant::now()).is_none() {
                 self.log(ChatEvent::Stopped {
@@ -1107,7 +1108,6 @@ impl ChatRunner {
         {
             self.log(ChatEvent::Limit { until: None });
         }
-        self.delivered(&taken);
         let mut turn = held.map(|hold| hold.ids).unwrap_or_default();
         turn.extend(ids);
         self.turn = Some(turn);
@@ -1690,7 +1690,12 @@ impl ChatRunner {
         })
     }
 
-    fn send_turn(&mut self, text: &str, events_only: bool) -> Result<()> {
+    fn send_turn(
+        &mut self,
+        text: &str,
+        events_only: bool,
+        taken: &[(u64, Author, String, bool)],
+    ) -> Result<()> {
         let mut text = text.to_string();
         // ^ A goal set on the main chat, or cleared, changes whether it is the lead: its model and
         // limit follow, with the agent that starts again on the new goal below (docs/tasks.md
@@ -1799,15 +1804,21 @@ impl ChatRunner {
         // ^ At the end, so a message still opens with its heading or the handover.
         text = format!("{text}\n\n{}", self.ledger_summary());
         self.save();
-        let agent = self
-            .agent
-            .as_mut()
-            .context("the chat agent is not running")?;
+        const NOT_RUNNING: &str = "the chat agent is not running";
         if self.agent_model != model {
-            agent.set_model(&model)?;
+            self.agent
+                .as_mut()
+                .context(NOT_RUNNING)?
+                .set_model(&model)?;
             self.agent_model = model;
         }
-        agent.send(text.trim_end())?;
+        // ^ Before the agent has the text: a command it runs at once reads the log for the
+        // running turn (`owner_said_in_turn`), and a peer's answer needs it owed.
+        self.delivered(taken);
+        self.agent
+            .as_mut()
+            .context(NOT_RUNNING)?
+            .send(text.trim_end())?;
         self.start_turn_record();
         Ok(())
     }
