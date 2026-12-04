@@ -241,7 +241,7 @@ A chat's host checks every `chat`, `task`, `project` command its agent sends aga
 
 ## Skills
 
-Every worker and chat has all of the owner's skills, with no config. Before each launch the host links `skills-plugin/skills` in the task's or chat's folder to the owner's skills folder: `<profile claude_config_dir>/skills`, else `$CLAUDE_CONFIG_DIR/skills` or `~/.claude/skills` (`claude::skills_link`). The instructions list only the names, the folders that hold a `SKILL.md`, and say to read `<link>/<name>/SKILL.md` when one fits (`claude::skills_note`). No agent gets a skill listing, a `Skill` tool, `--plugin-dir` or Pi's `--skill`. Their boundary leaves the skills folder readable, also where a strict profile hides `~/.claude`. Without a skills folder the instructions say nothing of skills. The review job gets none.
+Every worker and chat has all of the owner's skills, with no config. Before each launch the host links `skills-plugin/skills` in the task's or chat's folder to the owner's skills folder: `<profile claude_config_dir>/skills`, else `$CLAUDE_CONFIG_DIR/skills` or `~/.claude/skills` (`claude::skills_link`). The instructions list only the names, the folders that hold a `SKILL.md`, and say to read `<link>/<name>/SKILL.md` when one fits (`claude::skills_note`). No agent gets a skill listing, a `Skill` tool, `--plugin-dir` or Pi's `--skill`. Their boundary leaves that folder readable, also where a strict profile hides `~/.claude`; where a link at the folder itself leads opens nothing the profile hides, so a skills folder linked into one is unreadable to a strict agent. Without a skills folder the instructions say nothing of skills. The review job gets none.
 
 ## Workflow
 

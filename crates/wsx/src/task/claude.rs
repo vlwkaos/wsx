@@ -44,15 +44,10 @@ pub(super) fn config_root(project: &Path) -> Result<Option<PathBuf>> {
     config.claude_config_dir(project)
 }
 
-/// How every agent reaches the owner's skills. It runs with project and local settings only,
-/// which load no user skill, and gets no skill listing: `<folder>/skills-plugin/skills` links
-/// the owner's skills folder (`<config root>/skills`, `$CLAUDE_CONFIG_DIR/skills` or
-/// `~/.claude/skills`), whose `SKILL.md` files it reads by hand. The link, or none when the
-/// owner has no skills. ref: docs/tasks.md "Skills"
-pub(super) fn skills_link(folder: &Path, root: Option<&Path>) -> Result<Option<PathBuf>> {
-    use std::os::unix::fs::{symlink, DirBuilderExt};
-    let Some(skills) = root
-        .map(Path::to_path_buf)
+/// The owner's skills folder: `<root>/skills` of the account's folder `root`, else
+/// `$CLAUDE_CONFIG_DIR/skills` or `~/.claude/skills`. None when it is not there.
+pub(super) fn owner_skills(root: Option<&Path>) -> Option<PathBuf> {
+    root.map(Path::to_path_buf)
         .or_else(|| {
             std::env::var_os("CLAUDE_CONFIG_DIR")
                 .filter(|value| !value.is_empty())
@@ -61,11 +56,28 @@ pub(super) fn skills_link(folder: &Path, root: Option<&Path>) -> Result<Option<P
         .or_else(|| dirs::home_dir().map(|home| home.join(".claude")))
         .map(|root| root.join("skills"))
         .filter(|skills| skills.is_dir())
-    else {
+}
+
+/// How every agent reaches the owner's skills. It runs with project and local settings only,
+/// which load no user skill, and gets no skill listing: `<folder>/skills-plugin/skills` links
+/// `owner_skills`, whose `SKILL.md` files it reads by hand. The link, or none when the owner
+/// has no skills. ref: docs/tasks.md "Skills"
+pub(super) fn skills_link(folder: &Path, root: Option<&Path>) -> Result<Option<PathBuf>> {
+    use std::os::unix::fs::{symlink, DirBuilderExt};
+    let Some(skills) = owner_skills(root) else {
         return Ok(None);
     };
     let link = folder.join(SKILLS_LINK);
     let parent = link.parent().unwrap_or(folder);
+    // ^ The agent writes its folder, the host writes here outside the boundary: a link in the
+    // parent's place would lead the removal below to any folder named `skills`.
+    if parent
+        .symlink_metadata()
+        .is_ok_and(|meta| meta.is_symlink())
+    {
+        std::fs::remove_file(parent)
+            .with_context(|| format!("cannot replace {}", parent.display()))?;
+    }
     std::fs::DirBuilder::new()
         .recursive(true)
         .mode(0o700)
@@ -150,7 +162,7 @@ impl Launch {
         let boundary = Boundary::worker(record, folder, policy)?
             .adapter(&record.adapter, root.as_deref())
             .reach(&record.adapter, &record.model, &env)
-            .skills(skills.as_deref())
+            .skills(root.as_deref())
             .broker(broker);
         let structured = record.adapter == "claude";
         let mut instructions =

@@ -63,8 +63,8 @@ pub struct Boundary {
     /// again after its denial. The other denials still win over them.
     writable: Vec<PathBuf>,
     own: Vec<PathBuf>,
-    /// The owner's skills folder, as named and as resolved: read even inside a denied folder.
-    skills: Vec<PathBuf>,
+    /// The owner's skills folder: read even inside a denied folder.
+    skills: Option<PathBuf>,
     /// The project overview and the temporary files an editor writes beside it.
     own_prefix: Vec<PathBuf>,
     policy: Policy,
@@ -195,7 +195,7 @@ impl Boundary {
             deny_copies,
             writable,
             own: vec![real(own)],
-            skills: Vec::new(),
+            skills: None,
             own_prefix: Vec::new(),
             policy,
             common: real(&common),
@@ -292,17 +292,13 @@ impl Boundary {
         Ok(Some(egress))
     }
 
-    /// The folder `link` points to (`claude::skills_link`) stays readable where a strict
-    /// profile hides the folder that holds it, as `~/.claude`. ref: docs/tasks.md "Skills"
-    pub fn skills(mut self, link: Option<&Path>) -> Self {
-        let Some(folder) = link.and_then(|link| std::fs::read_link(link).ok()) else {
-            return self;
-        };
-        // ^ Both: a skills folder that is itself a link is read as one before its target is.
-        if let (Some(parent), Some(name)) = (folder.parent(), folder.file_name()) {
-            self.skills = vec![real(parent).join(name), real(&folder)];
-            self.skills.dedup();
-        }
+    /// The owner's skills folder of the account at `claude_dir` (`claude::owner_skills`) stays
+    /// readable where a strict profile hides the folder that holds it, as `~/.claude`. That
+    /// path only, never where a link at it leads: whoever writes the account's folder chooses
+    /// the target, and a secret there would open again. ref: docs/tasks.md "Skills"
+    pub fn skills(mut self, claude_dir: Option<&Path>) -> Self {
+        self.skills = super::claude::owner_skills(claude_dir)
+            .and_then(|folder| Some(real(folder.parent()?).join(folder.file_name()?)));
         self
     }
 
@@ -406,7 +402,7 @@ impl Boundary {
         for path in folders {
             rule("deny file-read*", subpath(path));
         }
-        for path in &self.skills {
+        if let Some(path) = &self.skills {
             rule("allow file-read*", subpath(path));
         }
         if let Some(path) = credential {

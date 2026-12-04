@@ -1878,12 +1878,12 @@ impl ChatRunner {
             false => policy::Role::Chat,
         };
         let policy = agent::policy(role, adapter, model, &env);
-        let skills = skills_link(&self.dir.path, root.as_deref())?;
         let boundary = Boundary::manager(&self.main, &self.dir.path, &overview, policy)?
             .adapter(adapter, root.as_deref())
             .reach(adapter, model, &env)
-            .skills(skills.as_deref())
+            .skills(root.as_deref())
             .broker(&broker_socket);
+        let skills = skills_link(&self.dir.path, root.as_deref())?;
         let workflow = load_task_config(&self.main)
             .map(|settings| settings.workflow)
             .unwrap_or_default();

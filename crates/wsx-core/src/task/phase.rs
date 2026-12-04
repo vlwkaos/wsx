@@ -66,7 +66,7 @@ pub struct Settle<'a> {
     pub more_steps: bool,
     /// The next step is the build that waits for the `--after` task to land.
     pub build_waits: bool,
-    /// The worker was lent the simplify skill and never loaded it, and was not asked yet.
+    /// The owner has the simplify skill, the worker never read it and was not asked yet.
     pub simplify_unrun: bool,
     /// The result has human_verify items the worker proves, within the check retries.
     pub verify_unproven: bool,
