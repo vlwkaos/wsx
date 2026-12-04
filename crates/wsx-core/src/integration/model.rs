@@ -105,7 +105,7 @@ impl IntegrationTarget {
 
     pub const fn expected_version(self) -> u32 {
         match self {
-            Self::Pi => 21,
+            Self::Pi => 22,
             Self::Omp => 16,
             Self::Claude => 27,
             Self::Codex => 17,

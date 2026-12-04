@@ -2307,7 +2307,6 @@ dependencies = [
  "libc",
  "serde",
  "serde_json",
- "sha2",
  "toml",
  "wsx-core",
  "wsx-terminal",

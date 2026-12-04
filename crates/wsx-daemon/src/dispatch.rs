@@ -413,22 +413,6 @@ pub(crate) fn handle_inner(daemon: &Arc<Daemon>, request: Request) -> Result<Res
         } => {
             report_agent_exchange_receipt(daemon, exchange_id, round, &runtime_generation, receipt)
         }
-        Request::AgentExchangeBoundReceipt {
-            exchange_id,
-            pane_id,
-            round,
-            runtime_generation,
-            delivery_sha256,
-            input_id,
-            receipt,
-        } => report_agent_exchange_receipt_with_binding(
-            daemon,
-            exchange_id,
-            round,
-            &runtime_generation,
-            receipt,
-            Some((pane_id, &delivery_sha256, &input_id)),
-        ),
         Request::AgentExchangeCancel {
             exchange_id,
             expected_revision,
@@ -631,7 +615,6 @@ pub(crate) fn capabilities() -> Capabilities {
         daemon_revision_coordination: true,
         live_handoff: true,
         agent_exchanges: true,
-        agent_exchange_bound_receipts: true,
         raw_terminal_stream: true,
         daemon_restart: true,
         exchange_command: true,

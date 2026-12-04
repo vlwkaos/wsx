@@ -390,12 +390,6 @@ pub struct AgentExchange {
     pub updated_unix_ms: u64,
     pub deadline_unix_ms: u64,
     pub delivery_revision: u64,
-    /// SHA-256 of exact delivered UTF-8 input, never proof of native acceptance alone.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub delivery_sha256: Option<String>,
-    /// Adapter-observed native input identity accepted for this exact delivery round.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub native_input_id: Option<String>,
     /// Why this round was not delivered, as `code: message`. Set with `DeliveryFailed`
     /// and cleared by the next round (docs/agent-orchestration.md "Delivery failure").
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -434,10 +428,8 @@ pub fn agent_exchange_envelope_start(id: AgentExchangeId, round: u32) -> String 
 }
 
 impl AgentExchange {
-    /// ^ docs/agent-orchestration.md: a bound native request retains ownership until its own result.
     pub fn is_terminal(&self) -> bool {
         self.state.is_terminal()
-            && (self.state != AgentExchangeState::DoneObserved || self.native_input_id.is_none())
     }
 
     pub fn is_wait_boundary(&self) -> bool {
@@ -507,7 +499,6 @@ pub struct Capabilities {
     pub daemon_revision_coordination: bool,
     pub live_handoff: bool,
     pub agent_exchanges: bool,
-    pub agent_exchange_bound_receipts: bool,
     pub raw_terminal_stream: bool,
     // ^ docs/daemon-live-upgrade.md: accepts a restart handoff into its own build.
     pub daemon_restart: bool,

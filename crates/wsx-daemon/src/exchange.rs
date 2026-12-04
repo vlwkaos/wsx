@@ -600,7 +600,6 @@ pub(crate) fn deliver_exchange_round(
     stash_draft: bool,
     input: &str,
 ) -> Result<Response, ApiError> {
-    let delivery_sha256 = format!("{:x}", Sha256::digest(input.as_bytes()));
     let deadline_unix_ms = state
         .persisted
         .agent_exchanges
@@ -646,7 +645,7 @@ pub(crate) fn deliver_exchange_round(
         .iter_mut()
         .find(|exchange| exchange.id == id)
         .expect("exchange found above");
-    record_delivery(exchange, delivered, delivery_sha256);
+    record_delivery(exchange, delivered);
     exchange.updated_unix_ms = unix_time_millis();
     exchange.revision = revision;
     let response = exchange.clone();
@@ -896,8 +895,6 @@ pub(crate) fn create_agent_exchange_with(
         updated_unix_ms: now,
         deadline_unix_ms: deadline,
         delivery_revision: revision,
-        delivery_sha256: None,
-        native_input_id: None,
         failure: None,
         key,
         continue_key: None,
@@ -1050,9 +1047,6 @@ pub(crate) fn continue_agent_exchange_with(
     exchange.round = next_round;
     exchange.state = AgentExchangeState::Submitted;
     exchange.evidence = AgentExchangeEvidence::IntentPersisted;
-    // ^ A continuation cannot reuse the prior round's native input binding.
-    exchange.delivery_sha256 = None;
-    exchange.native_input_id = None;
     exchange.continue_key = key;
     exchange.command = input.command;
     exchange.updated_unix_ms = now;
@@ -1081,22 +1075,15 @@ pub(crate) fn continue_agent_exchange_with(
     )
 }
 
-/// The outcome of one round's PTY delivery. Only a successful delivery publishes the
-/// round's input digest (docs/agent-orchestration.md); a failed one keeps its reason.
-pub(crate) fn record_delivery(
-    exchange: &mut AgentExchange,
-    delivered: Result<(), ApiError>,
-    delivery_sha256: String,
-) {
+/// The outcome of one round's PTY delivery; a failed one keeps its reason.
+pub(crate) fn record_delivery(exchange: &mut AgentExchange, delivered: Result<(), ApiError>) {
     match delivered {
         Ok(()) => {
-            exchange.delivery_sha256 = Some(delivery_sha256);
             exchange.failure = None;
             exchange.evidence = AgentExchangeEvidence::PtyDelivery;
             exchange.state = AgentExchangeState::Delivered;
         }
         Err(error) => {
-            exchange.delivery_sha256 = None;
             exchange.failure = Some(format!("{}: {}", error.code, error.message));
             exchange.state = AgentExchangeState::DeliveryFailed;
         }
@@ -1246,17 +1233,6 @@ pub(crate) fn report_agent_exchange_receipt(
     runtime_generation: &str,
     receipt: AgentExchangeReceipt,
 ) -> Result<Response, ApiError> {
-    report_agent_exchange_receipt_with_binding(daemon, id, round, runtime_generation, receipt, None)
-}
-
-pub(crate) fn report_agent_exchange_receipt_with_binding(
-    daemon: &Arc<Daemon>,
-    id: AgentExchangeId,
-    round: u32,
-    runtime_generation: &str,
-    receipt: AgentExchangeReceipt,
-    binding: Option<(PaneId, &str, &str)>,
-) -> Result<Response, ApiError> {
     let mut state = lock(&daemon.state);
     // ^ docs/agent-orchestration.md: receipts cannot outlive an active request deadline.
     expire_agent_exchange(daemon, &mut state, id)?;
@@ -1292,48 +1268,6 @@ pub(crate) fn report_agent_exchange_receipt_with_binding(
         return Err(api(
             "unsupported_exchange_receipt",
             "bound agent did not advertise request-bound exchange receipts",
-        ));
-    }
-    // ^ docs/agent-orchestration.md: only an exact delivered round may bind native input.
-    if let Some((pane_id, digest, input_id)) = binding {
-        expect_runtime_generation(&state, previous.pane_id, Some(runtime_generation))?;
-        if pane_id != previous.pane_id
-            || digest.len() != 64
-            || !digest
-                .bytes()
-                .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
-            || previous.delivery_sha256.as_deref() != Some(digest)
-            || input_id.is_empty()
-            || input_id.len() > 128
-            || !input_id.bytes().all(|byte| byte.is_ascii_graphic())
-            || previous
-                .native_input_id
-                .as_deref()
-                .is_some_and(|id| id != input_id)
-        {
-            return Err(api(
-                "invalid_delivery_binding",
-                "receipt does not match the exact delivered native input",
-            ));
-        }
-        if previous.state != AgentExchangeState::Completed
-            && previous.deadline_unix_ms <= unix_time_millis()
-        {
-            return Err(api(
-                "receipt_deadline_exceeded",
-                "native receipt arrived after its request deadline",
-            ));
-        }
-        if receipt == AgentExchangeReceipt::Completed && previous.native_input_id.is_none() {
-            return Err(api(
-                "native_input_unaccepted",
-                "native completion requires a prior bound acceptance",
-            ));
-        }
-    } else if previous.native_input_id.is_some() {
-        return Err(api(
-            "bound_receipt_required",
-            "native-bound input requires a bound receipt",
         ));
     }
     let next_state = match receipt {
@@ -1378,11 +1312,7 @@ pub(crate) fn report_agent_exchange_receipt_with_binding(
             ))
         }
     };
-    if previous.state == next_state
-        && previous.evidence == AgentExchangeEvidence::RequestBound
-        && binding
-            .is_none_or(|(_, _, input_id)| previous.native_input_id.as_deref() == Some(input_id))
-    {
+    if previous.state == next_state && previous.evidence == AgentExchangeEvidence::RequestBound {
         return Ok(Response::AgentExchange {
             exchange: previous,
             frame: None,
@@ -1397,9 +1327,6 @@ pub(crate) fn report_agent_exchange_receipt_with_binding(
         .expect("validated exchange remains present");
     exchange.state = next_state;
     exchange.evidence = AgentExchangeEvidence::RequestBound;
-    if let Some((_, _, input_id)) = binding {
-        exchange.native_input_id = Some(input_id.to_owned());
-    }
     exchange.updated_unix_ms = unix_time_millis();
     exchange.revision = revision;
     let response = exchange.clone();

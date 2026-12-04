@@ -10,8 +10,8 @@ Pi adapter's instructions ask; a manager answers "pi answers: <first line>". The
 streams Pi's own events: agent_start, an assistant message_end with usage, agent_settled.
 Launch arguments, the Pi folder (`PI_CODING_AGENT_DIR`: its files and `models.json`) and messages
 go to $FAKE_CLAUDE_TRACE with `adapter: pi`.
-With `-e <extension>` it stands in for the lean runner (projp runner/README.md): it checks PROJP_POLICY
-and PROJP_POLICY_SHA256 and the file's shape (`runner` in the launch trace). A worker's `RUNNERWRITE <path>`
+With `-e <extension>` it stands in for the lean runner (pygmalion runner/README.md): it checks
+PYGMALION_POLICY and PYGMALION_POLICY_SHA256 and the file's shape (`runner` in the launch trace). A worker's `RUNNERWRITE <path>`
 writes <path> as the model's write tool would: the runner stand-in refuses a path outside the policy's `write`
 prefixes with one stderr deny line, the write is then tried anyway (the OS profile refuses it), and a control
 write in the working copy follows (`runner_write` in the trace).
@@ -109,7 +109,7 @@ def models_json(agent_dir):
 
 def runner_policy():
     """What the lean runner reads at start: the two variables, the file, its hash and its shape."""
-    path, want = os.environ.get('PROJP_POLICY'), os.environ.get('PROJP_POLICY_SHA256')
+    path, want = os.environ.get('PYGMALION_POLICY'), os.environ.get('PYGMALION_POLICY_SHA256')
     if not path or not want:
         return {'ok': False, 'reason': 'env missing', 'env': [bool(path), bool(want)]}
     raw = open(path, 'rb').read()
@@ -127,7 +127,7 @@ def runner_write(policy, path):
     real = os.path.realpath(path)
     inside = any(real == p or real.startswith(p.rstrip('/') + '/') for p in policy['write'])
     if not inside:
-        sys.stderr.write(json.dumps({'projp': 'deny', 'id': 't1', 'tool': 'write', 'path': path,
+        sys.stderr.write(json.dumps({'pygmalion': 'deny', 'id': 't1', 'tool': 'write', 'path': path,
                                      'reason': 'write refused: %s is outside the paths this task may change.' % path}) + '\n')
         sys.stderr.write('a plain stderr line of the fake pi\n')
         sys.stderr.flush()

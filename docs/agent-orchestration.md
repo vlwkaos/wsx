@@ -141,11 +141,11 @@ Separate `agent_exchange_*_stashing_draft` request variants make old daemons rej
 
 An agent runs a slash command (`/compact`) only when it is the start of its input, and every round normally starts with the line `[wsx exchange N, round R, access]`. A create or continue request with `command: true` types its prompt as written, without that line. wsxd accepts it only for one line of at most 256 bytes that starts with `/` and a letter or digit; anything else is `invalid_prompt`. A daemon that does this reports the capability `exchange_command` (daemon revision 27). An older daemon ignores the field (revisions 30 to 46 also took a `!` shell line, capability `exchange_shell`), so a client must check the capability before it sends a command.
 
-A command round is an ordinary exchange round: it has an id, a round number, a deadline, writer claims, cancellation, the `pty_delivery` evidence and the state observed from the pane's lifecycle. What it gives up is correlation: the agent cannot tell which exchange the line belongs to, so an adapter that binds native turns by the envelope (Pi) does not bind it, and the round never reaches `request_bound`. `/clear` and `/new` start a new provider conversation; the session follows the transcript the agent's hooks report next. The CLI does not send commands; the web chat does (`docs/web-client-chat.md` "Commands").
+A command round is an ordinary exchange round: it has an id, a round number, a deadline, writer claims, cancellation, the `pty_delivery` evidence and the state observed from the pane's lifecycle. What it gives up is correlation: the agent cannot tell which exchange the line belongs to, so no adapter can send a receipt for it, and the round never reaches `request_bound`. `/clear` and `/new` start a new provider conversation; the session follows the transcript the agent's hooks report next. The CLI does not send commands; the web chat does (`docs/web-client-chat.md` "Commands").
 
-## Native request-bound receipts
+## Exchange receipts
 
-Adapters can submit the existing daemon receipt through a machine-facing command:
+Adapters can submit the existing daemon receipt through a machine-facing command; no bundled integration sends one:
 
 ```sh
 wsx agent exchange-receipt <exchange-id> --round <round> --receipt accepted --json
@@ -153,18 +153,6 @@ wsx agent exchange-receipt <exchange-id> --round <round> --receipt completed --j
 ```
 
 The command requires the injected `WSX_RUNTIME_GENERATION` and uses an existing daemon only. wsxd validates the exact generation, round, current state and attached agent's advertised `exchange_receipts` capability. A duplicate receipt is idempotent. Daemon revision 19 expires a still-active overdue exchange at receipt handling, without requiring an earlier read probe. Invalid kinds or zero rounds fail parsing; missing generation fails before IPC. No receipt is retried.
-
-A successfully delivered round exposes optional `delivery_sha256`: SHA-256 of the exact UTF-8 terminal input, including its exchange envelope. Intent alone and failed delivery expose no digest. Continuation clears the previous binding before attempting delivery and publishes a new digest only on success. Legacy responses that omit this field decode as no binding. Receipts never store the prompt text.
-
-Only an adapter that compares actual native input with this digest and rechecks the exact pane, runtime generation, agent identity, round, deadline and live delivery state may bind the native turn. The digest is correlation data, not an authorization token or completion evidence by itself. A missing or mismatched digest cannot enable the adapter.
-
-Native observers submit `--delivery-sha256 <digest> --input-id <native-id>` together on `agent exchange-receipt`. This uses the distinct `agent_exchange_bound_receipt` request, so an older daemon refuses instead of ignoring the binding. The CLI also requires the injected pane. wsxd checks that pane, live runtime generation, current round and digest; input IDs must contain 1–128 printable ASCII bytes. Bound Accepted persists the input ID. Bound Completed requires that same prior acceptance and rejects overdue requests even if the pane is DoneObserved. Subsequent unbound receipts cannot bypass an established native binding. Duplicate matching receipts keep their revision; continuation clears both digest and native input ID.
-
-A bound request remains active at DoneObserved until its native Completed, cancellation, failure or deadline. It keeps the pane's one-active-exchange fence and writer claims; `agent wait` keeps waiting, and the request cannot be continued or pruned as completed. A new native run can still update its lifecycle observation. Cold recovery interrupts it. Unbound legacy DoneObserved remains a terminal boundary.
-
-Pi integration 20 and later advertises prompt and receipt support only when its native observer loads, a validated Projp Goal Run service is present, and the existing daemon explicitly supports bound receipts. Otherwise it remains lifecycle-only. It binds actual interactive/RPC input and rechecks the raw expanded `before_agent_start` prompt against the delivered digest. Images, changed prompts and forged envelopes cannot obtain acceptance.
-
-Native completion waits for Pi settlement with no queued work. If a Task starts, its exact Task ID and branch lineage must remain the same; its owner must become inactive with all criteria passed and a completion transaction. Automatic extension continuations and compatible steering remain in that Task. Abort, error, truncated output, replacement Task, fork/tree/session switch, runtime-generation change and disposal withhold completion. The observer never infers completion from a title-change notification or pane Done. This still trusts the installed native observer and Goal owner, not the envelope.
 
 Only an adapter that correlates a native turn with this exact exchange and round may send these receipts. A prompt envelope, PTY delivery, pane lifecycle or discovered metadata does not establish that correlation. `accepted` never proves completion; `completed` must come from the correlated native completion.
 

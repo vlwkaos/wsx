@@ -13,10 +13,10 @@ use std::ffi::OsStr;
 
 /// Set by the broker on each command it runs for a chat: `trusted` or `untrusted`.
 pub const TRUST_ENV: &str = "WSX_TASK_TRUST";
-/// The two variables that name the lean runner's policy file and its hash (projp
+/// The two variables that name the lean runner's policy file and its hash (pygmalion
 /// `runner/README.md`); without both the runner denies every tool call.
-pub const RUNNER_POLICY_ENV: &str = "PROJP_POLICY";
-pub const RUNNER_POLICY_SHA_ENV: &str = "PROJP_POLICY_SHA256";
+pub const RUNNER_POLICY_ENV: &str = "PYGMALION_POLICY";
+pub const RUNNER_POLICY_SHA_ENV: &str = "PYGMALION_POLICY_SHA256";
 /// Set by the broker on each `wsx memory` command it runs: `deny` when the agent may not write a
 /// rule. A missing value is the owner's own call, which may.
 pub const RULES_ENV: &str = "WSX_MEMORY_RULES";

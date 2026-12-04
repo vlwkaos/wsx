@@ -100,7 +100,9 @@ pub const WSX_VERSION: &str = env!("CARGO_PKG_VERSION");
 // (docs/daemon-live-upgrade.md "Restored screen").
 // Revision 54 lists a new session as not exited while its program starts; a sweep of exited
 // host sessions could close a starting one (docs/tasks.md "Close").
-pub const DAEMON_REVISION: u32 = 54;
+// Revision 55 drops the exchange receipt bound to a delivered input (`agent_exchange_bound_receipt`):
+// no adapter sends it.
+pub const DAEMON_REVISION: u32 = 55;
 
 /// Most live panes one live handoff carries (exited panes go as screens and do not count). More defer a handoff for good (`HandoffUnavailable`),
 /// so `wsx daemon restart` does not wait for it. ref: docs/daemon-live-upgrade.md "Restart and stop"
@@ -559,15 +561,6 @@ pub enum Request {
         runtime_generation: String,
         receipt: AgentExchangeReceipt,
     },
-    AgentExchangeBoundReceipt {
-        exchange_id: AgentExchangeId,
-        pane_id: PaneId,
-        round: u32,
-        runtime_generation: String,
-        delivery_sha256: String,
-        input_id: String,
-        receipt: AgentExchangeReceipt,
-    },
     AgentExchangeCancel {
         exchange_id: AgentExchangeId,
         expected_revision: u64,
@@ -824,7 +817,6 @@ mod tests {
         assert!(!capabilities.lifecycle_coordination);
         assert!(!capabilities.daemon_revision_coordination);
         assert!(!capabilities.agent_exchanges);
-        assert!(!capabilities.agent_exchange_bound_receipts);
         assert!(!capabilities.raw_terminal_stream);
         assert!(!capabilities.daemon_restart);
         assert!(!capabilities.exchange_command);
@@ -866,8 +858,6 @@ mod tests {
             updated_unix_ms: 11,
             deadline_unix_ms: 60_010,
             delivery_revision: 8,
-            delivery_sha256: None,
-            native_input_id: None,
             failure: None,
             key: None,
             continue_key: None,
@@ -937,8 +927,6 @@ mod tests {
         };
         assert_eq!(exchange.evidence, AgentExchangeEvidence::IntentPersisted);
         assert_eq!(exchange.state, AgentExchangeState::Submitted);
-        assert!(exchange.delivery_sha256.is_none());
-        assert!(exchange.native_input_id.is_none());
     }
 
     #[test]

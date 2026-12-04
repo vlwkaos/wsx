@@ -364,10 +364,6 @@ pub enum AgentCmd {
         round: u32,
         #[arg(long, value_parser = parse_exchange_receipt)]
         receipt: runtime::AgentExchangeReceipt,
-        #[arg(long, requires = "input_id")]
-        delivery_sha256: Option<String>,
-        #[arg(long, requires = "delivery_sha256")]
-        input_id: Option<String>,
         #[arg(long)]
         json: bool,
     },

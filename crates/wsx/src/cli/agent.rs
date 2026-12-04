@@ -115,7 +115,6 @@ pub(super) fn cmd_agent_context(
         "protocol": snapshot.protocol, "daemon_epoch": snapshot.epoch,
         "snapshot_revision": snapshot.revision, "candidates": candidates, "truncated": matched > options.limit as usize,
         "matched": matched,
-        "exchange_input_binding": snapshot.capabilities.agent_exchange_bound_receipts,
         "projection": if options.metadata_only { "metadata_only" } else { "native_history" },
         "evidence": if options.metadata_only {
             "daemon snapshot metadata only; native history was not read; readiness is advisory, not exchange completion"

@@ -104,10 +104,6 @@ wsxd (daemon revision 37) keeps the turn: a compaction that begins while the age
 - Other providers are unchanged.
 - An installed integration below 27 shows as outdated. Run `wsx agent install claude`, then restart Claude when it is idle so that it loads the new hook configuration.
 
-## Pi native exchange observer
-
-Pi integration 20 and later keeps lifecycle-only behavior without Projp's Goal Run owner or daemon bound-receipt support. With both present, the loaded observer advertises prompt/receipt support, binds exact delivered native input before a run, and holds completion through Task continuations. See [native request-bound receipts](agent-orchestration.md#native-request-bound-receipts). Update assets and load the new extension through the provider's normal lifecycle; never rewrite or restart an unrelated live pane. Updating files alone does not alter loaded code.
-
 ## Wake heartbeat
 
 Claude's `UserPromptSubmit` hook starts `wsx.reporter agent wake-heartbeat <pane> --prompt-id <id>` as an asynchronous hook. Claude runs it in a detached `/bin/sh -c` and does not end it, so its parent process tells nothing about the pane.

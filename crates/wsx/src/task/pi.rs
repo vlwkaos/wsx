@@ -223,10 +223,10 @@ impl PiAgent {
 }
 
 /// Read Pi's stderr to its end. The lean runner writes one JSON line per refused tool call
-/// (`{"projp":"deny","tool","path","reason"}`) and one when its policy fails to load
-/// (`{"projp":"policy","reason"}`); each becomes a progress line of the task or lead,
+/// (`{"pygmalion":"deny","tool","path","reason"}`) and one when its policy fails to load
+/// (`{"pygmalion":"policy","reason"}`); each becomes a progress line of the task or lead,
 /// never the agent's words. Any other line goes to the host's stderr, as before.
-/// ref: projp `runner/README.md`
+/// ref: pygmalion `runner/README.md`
 fn read_stderr(stderr: impl Read, mut send: impl FnMut(AgentLine) -> bool) -> std::io::Result<()> {
     read_lines(stderr, |line| match runner_progress(line) {
         Some(text) => send(AgentLine::Progress { text, said: false }),
@@ -240,7 +240,7 @@ fn read_stderr(stderr: impl Read, mut send: impl FnMut(AgentLine) -> bool) -> st
 fn runner_progress(line: &[u8]) -> Option<String> {
     let value: Value = serde_json::from_slice(line).ok()?;
     let field = |name: &str| value.get(name).and_then(Value::as_str).unwrap_or("");
-    let text = match value.get("projp")?.as_str()? {
+    let text = match value.get("pygmalion")?.as_str()? {
         "deny" => {
             // ^ A call without a path (bash) has none in the runner's line.
             let path = clip(field("path"), PROGRESS_CHARS);

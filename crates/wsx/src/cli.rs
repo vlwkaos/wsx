@@ -222,17 +222,8 @@ pub fn run(cmd: Command) -> Result<()> {
                 exchange,
                 round,
                 receipt,
-                delivery_sha256,
-                input_id,
                 json,
-            } => cmd_agent_exchange_receipt(
-                exchange,
-                round,
-                receipt,
-                delivery_sha256,
-                input_id,
-                json,
-            ),
+            } => cmd_agent_exchange_receipt(exchange, round, receipt, json),
             AgentCmd::Inspect {
                 exchange,
                 frame,
