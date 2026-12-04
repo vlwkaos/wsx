@@ -8,7 +8,6 @@ use common::Fixture;
 use serde_json::Value;
 use std::{
     fs,
-    os::unix::fs::PermissionsExt,
     process::{Command, Stdio},
     time::{Duration, Instant, SystemTime},
 };
@@ -33,18 +32,8 @@ fn a_held_sweep_has_told_its_stop_and_a_replaced_binary_waits_for_it() {
     // ^ `git status` of a held worktree calls this hook: it returns at once until the process in
     // `pid` is gone, then waits. The sweep stops processes before it looks at worktrees, so the
     // sweep that stopped it is the first to be held.
-    let root = fixture.root.display().to_string();
     let hook = fixture.root.join("hold");
-    fs::write(
-        &hook,
-        format!(
-            "#!/bin/sh\ncase \"$PWD\" in */held*) ;; *) exit 1 ;; esac\n\
-             while [ -f '{root}/pid' ] && [ ! -e '{root}/release' ] && \
-             ! kill -0 \"$(cat '{root}/pid')\" 2>/dev/null; do sleep 0.2; done\nexit 1\n"
-        ),
-    )
-    .expect("write the hook");
-    fs::set_permissions(&hook, fs::Permissions::from_mode(0o755)).expect("chmod the hook");
+    common::link_script("hold-sweep", &hook);
     for n in 0..HELD {
         let path = fixture.root.join(format!("held{n}"));
         let name = format!("held{n}");

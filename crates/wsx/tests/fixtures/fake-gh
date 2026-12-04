@@ -1,0 +1,13 @@
+#!/bin/sh
+# land_pr.rs's `gh`, linked into the fixture's bin/: it logs its arguments, and `pr create` fails
+# while the file `gh-fails` exists.
+root=$(dirname "$0")/..
+echo "$*" >>"$root/gh.log"
+case "$1 $2" in
+  'pr list') exit 0 ;;
+  'pr create')
+    [ -e "$root/gh-fails" ] && { echo 'not signed in' >&2; exit 1; }
+    echo 'Creating pull request'
+    echo https://github.com/owner/demo/pull/7
+    ;;
+esac

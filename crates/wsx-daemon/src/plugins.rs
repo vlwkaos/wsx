@@ -320,7 +320,6 @@ pub fn emit(plugins: &[PluginManifest], name: &str, payload: &str, timeout: Dura
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::os::unix::fs::PermissionsExt;
     use wsx_core::runtime::{PluginSidecarSpec, PluginSurface};
 
     fn sidecar_manifest(id: &str, priority: i32) -> PluginManifest {
@@ -365,17 +364,16 @@ mod tests {
             .join(format!("plugin-view-{}", std::process::id()));
         let _ = fs::remove_dir_all(&root);
         fs::create_dir_all(&root).unwrap();
-        let executable = root.join("view.sh");
-        fs::write(
-            &executable,
-            "#!/bin/sh\nprintf '%s' '{\"empty\":\"ready\",\"rows\":[],\"remaining\":0}'\n",
-        )
-        .unwrap();
-        let mut permissions = fs::metadata(&executable).unwrap().permissions();
-        permissions.set_mode(0o700);
-        fs::set_permissions(&executable, permissions).unwrap();
         let mut plugin = sidecar_manifest("view", 0);
-        plugin.command = vec![executable.to_string_lossy().into_owned()];
+        // ^ The system shell runs the script: a new executable file waits for macOS's first-launch
+        // check, which a loaded Mac queues past the bound below.
+        plugin.command = [
+            "/bin/sh",
+            "-c",
+            r#"printf '%s' '{"empty":"ready","rows":[],"remaining":0}'"#,
+        ]
+        .map(String::from)
+        .to_vec();
         let view = render(
             &plugin,
             RenderContext {

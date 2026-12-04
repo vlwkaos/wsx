@@ -1,0 +1,10 @@
+#!/usr/bin/env python3
+# cold_agent_restore.rs links it as the codex agent it starts.
+import json
+import os
+import sys
+
+log = os.environ["WSX_TEST_CODEX_MARKER"]
+with open(log, "a", encoding="utf-8") as output:
+    output.write(json.dumps(sys.argv[1:]) + "\n")
+    output.flush()

@@ -14,6 +14,15 @@ use std::{
 
 static NEXT_ROOT: AtomicU64 = AtomicU64::new(0);
 
+/// Make `at` the committed script `tests/fixtures/<name>`. A link, never a file the test writes:
+/// see [`Fixture::with_tasks_config`] on a new executable's first launch.
+pub fn link_script(name: &str, at: &Path) {
+    let script = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures")
+        .join(name);
+    std::os::unix::fs::symlink(script, at).unwrap_or_else(|error| panic!("link {name}: {error}"));
+}
+
 pub struct Fixture {
     pub root: PathBuf,
 }

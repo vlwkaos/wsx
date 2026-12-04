@@ -10,7 +10,6 @@ use common::Fixture;
 use serde_json::{json, Value};
 use std::{
     fs,
-    os::unix::fs::PermissionsExt,
     path::{Path, PathBuf},
     time::{Duration, Instant},
 };
@@ -141,16 +140,7 @@ fn a_git_that_hangs_leaves_a_note_and_keeps_the_rows() {
     let hang = fixture.root.join("hang-git");
     fs::create_dir(&hang).unwrap();
     // ^ `git status` sleeps; every other git call goes to the real one.
-    let shim = hang.join("git");
-    fs::write(
-        &shim,
-        format!(
-            "#!/bin/sh\ncase \" $* \" in *\" status \"*) exec sleep 60;; esac\nexec {} \"$@\"\n",
-            on_path("git").display()
-        ),
-    )
-    .unwrap();
-    fs::set_permissions(&shim, fs::Permissions::from_mode(0o755)).unwrap();
+    common::link_script("git-status-hangs", &hang.join("git"));
     let path = format!(
         "{}:{}",
         hang.display(),
@@ -163,6 +153,7 @@ fn a_git_that_hangs_leaves_a_note_and_keeps_the_rows() {
             "PATH",
             format!("{}:{path}", fixture.root.join("bin").display()),
         )
+        .env("REAL_GIT", on_path("git"))
         .args(["chat", "ledger", "--json"])
         .output()
         .expect("run wsx");

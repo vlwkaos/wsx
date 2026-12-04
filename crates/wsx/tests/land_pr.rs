@@ -6,25 +6,13 @@ mod common;
 
 use common::Fixture;
 use std::fs;
-use std::os::unix::fs::PermissionsExt;
 
 const PR: &str = "https://github.com/owner/demo/pull/7";
-
-/// A fake `gh` that logs its arguments; `pr create` fails while the file `gh-fails` exists.
-fn fake_gh(fixture: &Fixture) {
-    let root = fixture.root.display();
-    let script = format!(
-        "#!/bin/sh\necho \"$*\" >> {root}/gh.log\ncase \"$1 $2\" in\n  'pr list') exit 0 ;;\n  'pr create') [ -e {root}/gh-fails ] && {{ echo 'not signed in' >&2; exit 1; }}; echo 'Creating pull request'; echo {PR} ;;\nesac\n"
-    );
-    let gh = fixture.root.join("bin/gh");
-    fs::write(&gh, script).expect("write the fake gh");
-    fs::set_permissions(&gh, fs::Permissions::from_mode(0o755)).expect("chmod the fake gh");
-}
 
 #[test]
 fn a_pr_project_lands_into_a_pull_request() {
     let fixture = Fixture::new();
-    fake_gh(&fixture);
+    common::link_script("fake-gh", &fixture.root.join("bin/gh"));
     let remote = fixture.root.join("remote.git");
     let made = std::process::Command::new("git")
         .args(["init", "-q", "--bare"])

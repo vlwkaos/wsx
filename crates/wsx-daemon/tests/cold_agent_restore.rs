@@ -249,8 +249,8 @@ fn cold_recovery_resumes_a_profile_session_under_the_profile_config_root() {
     for directory in ["home", "state/wsx", "config", "cache", "worktree/bin"] {
         private_dir(&root.join(directory));
     }
-    write_fake_claude(&root.join("worktree/bin/claude"));
-    write_fake_shell(&root.join("fallback-shell"));
+    link_fake("fake-claude", &root.join("worktree/bin/claude"));
+    link_fake("fake-shell", &root.join("fallback-shell"));
     let worktree = root.join("worktree").canonicalize().unwrap();
     let git = Command::new("git")
         .args(["init", "-q", "-b", "main"])
@@ -460,8 +460,8 @@ fn seed_multi_claude_root() -> PathBuf {
     }
     let worktree_bin = worktree.join("bin");
     private_dir(&worktree_bin);
-    write_fake_claude(&worktree_bin.join("claude"));
-    write_fake_shell(&root.join("fallback-shell"));
+    link_fake("fake-claude", &worktree_bin.join("claude"));
+    link_fake("fake-shell", &root.join("fallback-shell"));
     let wsx_state = state_home.join("wsx");
     private_dir(&wsx_state);
     seed_multi_claude_state(&wsx_state.join("state.json"), &worktree);
@@ -524,9 +524,9 @@ fn start_cold_recovery_with_seed(
     let log = root.join("codex-invocations.jsonl");
     let worktree_bin = worktree.join("bin");
     private_dir(&worktree_bin);
-    write_fake_codex(&worktree_bin.join("codex"));
+    link_fake("fake-codex", &worktree_bin.join("codex"));
     let fallback_shell = root.join("fallback-shell");
-    write_fake_shell(&fallback_shell);
+    link_fake("fake-shell", &fallback_shell);
     let shell_marker = root.join("fallback-shell-started");
 
     let wsx_state = state_home.join("wsx");
@@ -608,60 +608,14 @@ fn private_file(path: &Path, bytes: &[u8], mode: u32) {
         .unwrap_or_else(|error| panic!("chmod {}: {error}", path.display()));
 }
 
-fn write_fake_codex(path: &Path) {
-    private_file(
-        path,
-        br##"#!/usr/bin/env python3
-import json
-import os
-import sys
-
-log = os.environ["WSX_TEST_CODEX_MARKER"]
-with open(log, "a", encoding="utf-8") as output:
-    output.write(json.dumps(sys.argv[1:]) + "\n")
-    output.flush()
-"##,
-        0o700,
-    );
-}
-
-fn write_fake_claude(path: &Path) {
-    private_file(
-        path,
-        br##"#!/usr/bin/env python3
-import json
-import os
-import sys
-import time
-
-record = {
-    "args": sys.argv[1:],
-    "pane": int(os.environ["WSX_PANE_ID"]),
-    "generation": os.environ["WSX_RUNTIME_GENERATION"],
-    "config_dir": os.environ.get("CLAUDE_CONFIG_DIR"),
-    "cwd": os.getcwd(),
-}
-with open(os.environ["WSX_TEST_CLAUDE_MARKER"], "a", encoding="utf-8") as output:
-    output.write(json.dumps(record) + "\n")
-    output.flush()
-if os.environ.get("WSX_TEST_FIRST_CLAUDE_EXITS") == "1" and "claude-session-one" in sys.argv:
-    sys.exit(23)
-while True:
-    time.sleep(60)
-"##,
-        0o700,
-    );
-}
-
-fn write_fake_shell(path: &Path) {
-    private_file(
-        path,
-        br##"#!/bin/sh
-printf 'shell\n' >> "$WSX_TEST_SHELL_MARKER"
-while :; do sleep 60; done
-"##,
-        0o700,
-    );
+/// Make `path` the committed script `tests/fixtures/<name>`. A link, never a file the test writes:
+/// macOS checks a new executable at its first launch, one at a time for the whole Mac, which
+/// under load outlasts `TIMEOUT`.
+fn link_fake(name: &str, path: &Path) {
+    let script = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures")
+        .join(name);
+    symlink(script, path).unwrap_or_else(|error| panic!("link {name}: {error}"));
 }
 
 fn seed_state(path: &Path, worktree: &Path) {

@@ -1,0 +1,9 @@
+#!/bin/sh
+# task_sweep.rs's `core.fsmonitor`, linked into the fixture's folder: `git status` of a held
+# worktree returns at once until the process in `pid` there is gone, then waits for `release`.
+root=$(dirname "$0")
+case "$PWD" in */held*) ;; *) exit 1 ;; esac
+while [ -f "$root/pid" ] && [ ! -e "$root/release" ] && ! kill -0 "$(cat "$root/pid")" 2>/dev/null; do
+  sleep 0.2
+done
+exit 1

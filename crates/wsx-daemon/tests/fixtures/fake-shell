@@ -1,0 +1,4 @@
+#!/bin/sh
+# cold_agent_restore.rs links it as the shell it starts.
+printf 'shell\n' >> "$WSX_TEST_SHELL_MARKER"
+while :; do sleep 60; done
