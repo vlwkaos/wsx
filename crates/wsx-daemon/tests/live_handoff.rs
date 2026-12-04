@@ -1212,9 +1212,15 @@ fn ended_and_closed_sessions_give_their_pty_back_also_through_a_handoff() {
     wait_for_socket_removal(&fixture.socket);
 }
 
+/// Make `target` a wsxd that cannot start: a link to a committed script. A script written per
+/// test waits for macOS's first-launch check, which under load outlasts the rollback's bound.
+fn broken_wsxd(target: &Path) {
+    let script = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/broken-wsxd");
+    std::os::unix::fs::symlink(script, target).unwrap();
+}
+
 #[test]
 fn a_failed_handoff_keeps_its_reason() {
-    use std::os::unix::fs::PermissionsExt;
     let mut fixture = Fixture::new();
     let binary = fixture.wsxd();
     let client = start(&mut fixture, &binary);
@@ -1224,8 +1230,7 @@ fn a_failed_handoff_keeps_its_reason() {
         &[("live", "printf 'pid=[%s]\\n' $$; exec cat")],
     );
     let target = fixture.root.join("bin/broken-wsxd");
-    fs::write(&target, "#!/bin/sh\nexit 3\n").unwrap();
-    fs::set_permissions(&target, fs::Permissions::from_mode(0o755)).unwrap();
+    broken_wsxd(&target);
     let old_epoch = lifecycle(&client).epoch;
     let started = Instant::now();
     let response = client
@@ -1340,8 +1345,7 @@ fn a_rolled_back_handoff_saves_state_again() {
     let state_file = fixture.root.join("state.json");
     assert!(fs::read_to_string(&state_file).unwrap().contains("before"));
     let target = fixture.root.join("bin/broken-wsxd");
-    fs::write(&target, "#!/bin/sh\nexit 3\n").unwrap();
-    fs::set_permissions(&target, fs::Permissions::from_mode(0o755)).unwrap();
+    broken_wsxd(&target);
     let response = client
         .call(&prepare_handoff(
             binary_identity(&target).unwrap(),

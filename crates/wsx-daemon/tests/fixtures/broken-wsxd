@@ -1,0 +1,3 @@
+#!/bin/sh
+# live_handoff.rs: a replacement wsxd that cannot start.
+exit 3
