@@ -3,7 +3,7 @@
 //! land: its boundary denies the checkout (docs/tasks.md "Chat host", "Permissions").
 
 use crate::runtime_util::print_json;
-use crate::task::host::{light, run_check};
+use crate::task::host::{light, run_check, run_mark};
 use crate::task::{acting_as_chat, actor, owner_said, project_entry};
 use anyhow::{bail, Context, Result};
 use serde_json::json;
@@ -89,7 +89,6 @@ fn check(
     commands: &[&String],
     settings: &TaskConfig,
 ) -> Result<Vec<CheckResult>> {
-    copy::remove_orphans(main, &["commit"]);
     let scratch = copy::working_copy_path_named(main, &format!("commit-{}", std::process::id()))?;
     let made = copy::create_detached(main, commit, &scratch);
     let ran = made.map(|_| run(&scratch, project_id, commands, settings));
@@ -111,7 +110,8 @@ fn run(
     let mut ran = Vec::new();
     for (index, command) in commands.iter().enumerate() {
         let log = beside.with_file_name(format!("commit-check-{}.log", index + 1));
-        let check = run_check(scratch, command, &settings.env, timeout, &log);
+        let mark = run_mark(&format!("commit:{project_id}"));
+        let check = run_check(scratch, command, &settings.env, &mark, timeout, &log);
         let failed = check.exit != Some(0);
         ran.push(check);
         if failed {

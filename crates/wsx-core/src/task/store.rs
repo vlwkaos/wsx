@@ -902,6 +902,16 @@ impl TaskDir {
         socket_for('w', &self.file("broker.sock"))
     }
 
+    /// The lock of the task's end (`stale::end_task`): one end at a time. With `wait` false,
+    /// none when another end holds it.
+    pub fn lock_end(&self, wait: bool) -> Result<Option<File>> {
+        let path = self.file("end.lock");
+        let file = open_nofollow(&path, OpenOptions::new().write(true).create(true))?;
+        let locked = crate::fs_util::flock(file.as_raw_fd(), !wait)
+            .with_context(|| format!("cannot lock {}", path.display()))?;
+        Ok(locked.then_some(file))
+    }
+
     /// Remove the folder of a task that never started.
     pub fn remove(self) -> Result<()> {
         fs::remove_dir_all(&self.path)

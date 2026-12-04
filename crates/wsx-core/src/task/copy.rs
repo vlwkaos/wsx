@@ -275,55 +275,27 @@ fn clear_except_git(path: &Path) -> Result<()> {
     Ok(())
 }
 
-/// Remove the detached `<repo>-<kind>-<pid>` copies of `kinds` (deploy, release) whose
-/// process is gone, after `cargo clean`: a run killed before its end (a caller's timeout)
-/// leaves its copy. A worktree on a branch is never one of them. Returns the removed paths. ref: docs/tasks.md "Deploy and release"
-pub fn remove_orphans(main: &Path, kinds: &[&str]) -> Vec<PathBuf> {
-    let Some(repo) = main
-        .file_name()
-        .map(|name| name.to_string_lossy().into_owned())
-    else {
-        return Vec::new();
-    };
-    let mut removed = Vec::new();
-    for worktree in list_worktrees(main).unwrap_or_default() {
-        let Some(name) = worktree.path.file_name().map(|name| name.to_string_lossy()) else {
-            continue;
-        };
-        let orphan = worktree.branch == "HEAD"
-            && kinds.iter().any(|kind| {
-                name.strip_prefix(&format!("{repo}-{kind}-"))
-                    .and_then(|pid| pid.parse::<i32>().ok())
-                    .is_some_and(|pid| pid > 0 && !alive(pid))
-            });
-        if orphan {
-            crate::ops::cargo_clean(&worktree.path);
-            if remove(main, &worktree.path, None).is_ok() {
-                removed.push(worktree.path);
-            }
-        }
-    }
-    removed
-}
-
-/// `kill(pid, 0)`: a process another user owns (`EPERM`) is alive too.
-fn alive(pid: i32) -> bool {
-    (unsafe { libc::kill(pid, 0) } == 0)
-        || std::io::Error::last_os_error().raw_os_error() == Some(libc::EPERM)
-}
-
-/// Remove the worktree, its folder and its branch, if it has one.
+/// Remove the worktree at `path` and its branch, if it has one.
 pub fn remove(main: &Path, path: &Path, branch: Option<&str>) -> Result<()> {
-    let path_text = path.to_string_lossy().to_string();
-    let removed = git(main, &["worktree", "remove", "--force", &path_text]);
+    remove_folder(main, path)?;
+    branch.map_or(Ok(()), |branch| delete_branch(main, branch))
+}
+
+/// Remove the worktree's folder, then let git forget it (`git worktree prune`): git forgets a
+/// copy only once its folder is gone, so a folder that cannot go (a process wrote into it) stays
+/// in `git worktree list` and the call fails. ref: docs/tasks.md "Close"
+pub fn remove_folder(main: &Path, path: &Path) -> Result<()> {
     if fs::symlink_metadata(path).is_ok() {
         fs::remove_dir_all(path).with_context(|| format!("cannot remove {}", path.display()))?;
     }
-    if removed.is_err() {
-        git(main, &["worktree", "prune"])?;
-    }
-    if let Some(branch) = branch.filter(|branch| crate::git::worktree::branch_exists(main, branch))
-    {
+    crate::stale::crash_point("files");
+    git(main, &["worktree", "prune"])?;
+    Ok(())
+}
+
+/// Delete `branch` when it exists.
+pub fn delete_branch(main: &Path, branch: &str) -> Result<()> {
+    if crate::git::worktree::branch_exists(main, branch) {
         git(main, &["branch", "-D", branch])?;
     }
     Ok(())

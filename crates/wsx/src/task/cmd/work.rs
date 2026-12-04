@@ -587,34 +587,14 @@ pub(crate) fn close(dir: &TaskDir, discard: bool, json: bool) -> Result<()> {
         record.updated_unix_ms = now_unix_ms();
         dir.write_record(&record)?;
     }
-    let mut removed = Vec::new();
-    for session in sessions_in(&record.working_copy, None)? {
-        ops::kill_session(&runtime::Client::local(), session).with_context(|| {
-            format!(
-                "task t{} is closed but session {session} remains",
-                record.id
-            )
-        })?;
-        removed.push(session.0);
-    }
-    let mut stopped = Vec::new();
-    if working_copy_exists {
-        // ^ A process that left the agent's group and cleared its environment holds the copy
-        // by its executable: stop it before the copy goes. ref: docs/tasks.md "Close"
-        stopped = stale::stop_outlived(dir, &record.working_copy, "close").with_context(|| {
-            format!(
-                "task t{} is closed but the processes left in its working copy were not stopped, so the copy remains",
-                record.id
-            )
-        })?;
-        ops::cargo_clean(&record.working_copy);
-        copy::remove(&main, &record.working_copy, Some(&record.branch)).with_context(|| {
-            format!(
-                "task t{} is closed but its working copy remains; run `wsx task close {} --discard` again",
-                record.id, record.id
-            )
-        })?;
-    }
+    // ^ The end of what the task left is the cleanup pass's own (`stale::end_task`): a step
+    // that fails here stays, and the repo service's next pass ends it. ref: docs/tasks.md
+    // "Close"
+    let client = runtime::Client::new(runtime::default_socket_path());
+    let (ended, pending) = match stale::end_task(&client, dir, &record, "close", true) {
+        Ok(ended) => (ended.unwrap_or_default(), None),
+        Err(failed) => (stale::Ended::default(), Some(failed.to_string())),
+    };
     if discard {
         delete_revision_refs(&main, record.id);
     }
@@ -623,22 +603,25 @@ pub(crate) fn close(dir: &TaskDir, discard: bool, json: bool) -> Result<()> {
             "id": record.id,
             "state": record.state,
             "discarded": discard,
-            "sessions_removed": removed,
-            "processes_stopped": stopped.iter().map(|one| json!({"pid": one.pid, "path": one.path})).collect::<Vec<_>>(),
-            "working_copy_removed": working_copy_exists,
+            "sessions_removed": ended.sessions.iter().map(|session| session.0).collect::<Vec<_>>(),
+            "processes_stopped": ended.stopped.iter().map(|one| json!({"pid": one.pid, "path": one.path})).collect::<Vec<_>>(),
+            "working_copy_removed": ended.folder,
+            "branch_deleted": ended.branch,
+            "cleanup_pending": pending,
         }));
     }
-    println!(
-        "task t{} closed; removed {} and {} session(s){}",
-        record.id,
-        record.working_copy.display(),
-        removed.len(),
-        if stopped.is_empty() {
-            String::new()
-        } else {
-            format!(", stopped {} process(es)", stopped.len())
-        }
-    );
+    let done = stale::ended_words(&ended, &record).unwrap_or_else(|| "nothing was left".into());
+    let stopped = match ended.stopped.len() {
+        0 => String::new(),
+        count => format!(", stopped {count} process(es)"),
+    };
+    println!("task t{} closed; {done}{stopped}", record.id);
+    if let Some(pending) = pending {
+        eprintln!(
+            "the end of what task t{} left stopped at its {pending}; the repo service's next pass ends it",
+            record.id
+        );
+    }
     Ok(())
 }
 

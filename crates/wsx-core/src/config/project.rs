@@ -230,9 +230,13 @@ struct TaskPruneFile {
     remove_days: Option<f64>,
     #[serde(rename = "scratchDays", skip_serializing_if = "Option::is_none")]
     scratch_days: Option<f64>,
+    #[serde(rename = "sweepMinutes", skip_serializing_if = "Option::is_none")]
+    sweep_minutes: Option<f64>,
 }
 
 const MAX_PRUNE_DAYS: f64 = 3650.0;
+/// The longest `tasks.prune.sweepMinutes`: a week.
+const MAX_SWEEP_MINUTES: f64 = 7.0 * 24.0 * 60.0;
 
 #[derive(Debug, Default, Deserialize, Serialize)]
 #[serde(default)]
@@ -752,6 +756,14 @@ fn validate_tasks(file: Option<TasksFile>) -> Result<TaskConfig, String> {
         validate_task_lead(lead, &mut config)?;
     }
     if let Some(prune) = file.prune {
+        if let Some(minutes) = prune.sweep_minutes {
+            if !(minutes > 0.0 && minutes <= MAX_SWEEP_MINUTES) {
+                return Err(format!(
+                    "tasks.prune.sweepMinutes must be more than 0 and at most {MAX_SWEEP_MINUTES}"
+                ));
+            }
+            config.prune_sweep_secs = ((minutes * 60.0).round() as u64).max(1);
+        }
         for (days, field, secs) in [
             (prune.idle_days, "idleDays", &mut config.prune_idle_secs),
             (

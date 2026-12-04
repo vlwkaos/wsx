@@ -58,10 +58,13 @@ const DEPLOY_EVENT_LINES: usize = 10;
 /// closing (the scenario backdates the chat's log instead of waiting).
 const CHAT_IDLE_MS: u64 = 7 * 24 * 3_600_000;
 
-/// How often the project's stale worktrees and idle chats are swept, or the seconds in
-/// `WSX_TEST_PRUNE_SWEEP_SECS`: for the task scenario only, which would wait an hour.
-fn prune_sweep() -> Duration {
-    test_secs("WSX_TEST_PRUNE_SWEEP_SECS", Duration::from_secs(60 * 60))
+/// How often the project's cleanup pass runs and idle chats are looked for:
+/// `tasks.prune.sweepMinutes`, or the seconds in `WSX_TEST_PRUNE_SWEEP_SECS` (scenarios only).
+fn prune_sweep(settings: &wsx_core::model::workspace::TaskConfig) -> Duration {
+    test_secs(
+        "WSX_TEST_PRUNE_SWEEP_SECS",
+        Duration::from_secs(settings.prune_sweep_secs),
+    )
 }
 
 enum Event {
@@ -128,6 +131,10 @@ struct Repo {
     /// ref: docs/tasks.md "Stale worktrees"
     pruned: Option<Instant>,
     pruning: bool,
+    /// A task ended since the last pass began: the next tick runs one.
+    pass_due: bool,
+    /// `prune_sweep` as the last pass read it.
+    sweep_every: Duration,
     /// The worktrees the last sweep left for the owner, with the text posted: posted again
     /// only when the text changes.
     flagged: BTreeMap<PathBuf, String>,
@@ -177,6 +184,8 @@ pub fn run(project_id: &str) -> Result<()> {
         sessions_looked: None,
         pruned: None,
         pruning: false,
+        pass_due: false,
+        sweep_every: prune_sweep(&settings),
         flagged: BTreeMap::new(),
         captures_swept: None,
         started: Instant::now(),
@@ -264,8 +273,10 @@ impl Repo {
             // ^ A replaced binary: exec it once nothing is on its way, so a new service follows.
             // A running sweep ends first: an exec would end it between an action and its note.
             // One still running a sweep interval later hangs, and the restart is the way out.
-            let sweeping =
-                self.pruning && self.pruned.is_some_and(|at| at.elapsed() < prune_sweep());
+            let sweeping = self.pruning
+                && self
+                    .pruned
+                    .is_some_and(|at| at.elapsed() < self.sweep_every);
             if !sweeping
                 && self.in_flight == 0
                 && self.outbox.is_empty()
@@ -466,7 +477,7 @@ impl Repo {
     fn suggest_closes(&mut self) {
         if self
             .suggest_looked
-            .is_some_and(|at| at.elapsed() < prune_sweep())
+            .is_some_and(|at| at.elapsed() < self.sweep_every)
         {
             return;
         }
@@ -1018,25 +1029,27 @@ impl Repo {
         }
     }
 
-    /// Once an hour, off the loop: close the project's idle sessions and remove its stale
-    /// worktrees that are clean, merged or pushed (`wsx_core::stale`), and stop the processes
-    /// that outlived a closed task's working copy, also when the prune rules are off.
-    /// ref: docs/tasks.md "Stale worktrees"
+    /// Off the loop, at the start, after a task ended and every `tasks.prune.sweepMinutes`: the
+    /// project's one cleanup pass (`wsx_core::stale::pass`), also when the prune rules are off,
+    /// then the build folders of idle copies. ref: docs/tasks.md "Close"
     fn prune_stale(&mut self) {
-        if self.pruning || self.pruned.is_some_and(|at| at.elapsed() < prune_sweep()) {
-            return;
-        }
-        self.pruned = Some(Instant::now());
         let Ok(settings) = load_task_config(&self.main) else {
             return;
         };
-        let rules = stale::rules(&settings);
+        self.sweep_every = prune_sweep(&settings);
+        let due = self.pass_due
+            || self
+                .pruned
+                .is_none_or(|at| at.elapsed() >= self.sweep_every);
+        if self.pruning || !due {
+            return;
+        }
+        self.pruned = Some(Instant::now());
+        self.pass_due = false;
         let (warm, drop_after) = (
             settings.warm_copies,
             Duration::from_secs(settings.drop_idle_hours * 3600),
         );
-        let copies = stale::open_copies(&self.project_id);
-        let scratch_ms = settings.prune_scratch_secs * 1000;
         self.pruning = true;
         let (main, project_id, events) = (
             self.main.clone(),
@@ -1052,27 +1065,21 @@ impl Repo {
                 }
                 let _ = events.send(Event::Pruned(note));
             };
+            let swept = stale::pass(&client, &project_id, &main, &settings, &mut tell);
             let removed_build = |path, why: String| stale::Note {
                 text: format!("{why}: its build folder is removed, the next check builds again"),
                 path,
                 flag: false,
             };
-            stale::stop_leaked(&project_id, &main, &mut tell);
             for path in build::trim(&project_id, warm, drop_after) {
                 let why = format!("idle past tasks.warmCopies ({warm}) or tasks.dropIdleHours");
                 tell(removed_build(path, why));
             }
-            for path in build::reclaim(&project_id, None, build::reclaim_below_mb(), || {
-                store::free_mb(&main)
-            }) {
-                tell(removed_build(path, "the free disk is under 15 GB".into()));
+            let below_mb = build::reclaim_below_mb();
+            for path in build::reclaim(&project_id, None, below_mb, || store::free_mb(&main)) {
+                let why = format!("the free disk is under {} GB", below_mb / 1024);
+                tell(removed_build(path, why));
             }
-            let swept = if rules.off() {
-                Ok(())
-            } else {
-                stale::sweep(&client, &main, &copies, &rules, &mut tell)
-            };
-            stale::sweep_scratch(&main, &copies, scratch_ms, &mut tell);
             let _ = events.send(Event::Swept(
                 swept.map(|()| flags).map_err(|e| format!("{e:#}")),
             ));
@@ -1180,6 +1187,8 @@ impl Repo {
                 continue;
             }
             self.observed.insert(record.id, now);
+            // ^ What it left goes at the next tick, not an hour later.
+            self.pass_due |= !record.state.is_open();
             if !view::is_event(&record) {
                 continue;
             }

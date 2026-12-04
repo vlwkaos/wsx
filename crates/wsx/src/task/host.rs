@@ -3283,6 +3283,7 @@ impl Host {
         let born = std::time::UNIX_EPOCH + Duration::from_millis(self.record.created_unix_ms);
         let events = self.events.clone();
         let label = format!("{} t{}", self.record.project, self.record.id);
+        let owner = wsx_core::stale::task_owner(&self.record.project_id, self.record.id);
         let checks = checks
             .into_iter()
             .map(|(index, command)| (command, self.dir.file(&format!("{kind}-{}.log", index + 1))))
@@ -3324,7 +3325,8 @@ impl Host {
                     env.insert("WSX_SCENARIO_ON".into(), "ci".into());
                     timeout = timeout.max(schedule::CI_TIMEOUT);
                 }
-                let ran = run_check(&working_copy, command, &env, timeout, log);
+                let mark = run_mark(&owner);
+                let ran = run_check(&working_copy, command, &env, &mark, timeout, log);
                 CheckResult { queued_ms, ..ran }
             };
             let on_ci = |why: &str| {
@@ -4930,11 +4932,22 @@ pub(super) fn clean_env(process: &mut std::process::Command) {
     }
 }
 
-/// `env`: `tasks.env`, as the worker's commands have it. ref: docs/tasks.md "Config"
+/// The mark of one check run of `owner` (`process::OWNER_ENV`): `<owner>:check:<pid>-<n>`.
+pub(super) fn run_mark(owner: &str) -> String {
+    static RUNS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let run = RUNS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    format!("{owner}:check:{}-{run}", std::process::id())
+}
+
+/// `env`: `tasks.env`, as the worker's commands have it. Every process of the run carries
+/// `mark` (`run_mark`), and what is still running when the shell ends (a test's daemon, a
+/// scenario's driver) is stopped then: a check leaves nothing behind.
+/// ref: docs/tasks.md "Config", "Close"
 pub(super) fn run_check(
     working_copy: &Path,
     command: &str,
     env: &BTreeMap<String, String>,
+    mark: &str,
     timeout: Duration,
     log: &Path,
 ) -> CheckResult {
@@ -4947,7 +4960,7 @@ pub(super) fn run_check(
         .current_dir(working_copy)
         .stdin(std::process::Stdio::null());
     clean_env(&mut process);
-    process.envs(env);
+    process.envs(env).env(wsx_core::process::OWNER_ENV, mark);
     // ^ The pipes get only what the shell says before its redirection, such as a log it
     // cannot open; then no earlier run's log stands in for this one.
     let _ = std::fs::remove_file(log);
@@ -4961,6 +4974,8 @@ pub(super) fn run_check(
                 error.to_string(),
             ),
         };
+    let left = wsx_core::process::owned(&wsx_core::process::scan(), &[], Some(mark));
+    wsx_core::process::stop(&left, wsx_core::process::STOP_GRACE);
     CheckResult {
         command: command.into(),
         exit,

@@ -3,8 +3,8 @@
 //! it grow past a bound, and on a timeout stops the whole group and keeps what was read.
 //! `terminate_group` is the one stop: the git runner, panels, the web server's shell lines
 //! and compact copies, the terminal, routines, previews and review providers all use it.
-//! `under` and `stop` are the stop by executable path, for the processes that left every group;
-//! `stale::stop_outlived` is their one caller.
+//! `scan`, `owned` and `stop` are the stop by executable path or owner mark, for the processes
+//! that left every group; `stale` (a task's end) and a check run's end are their callers.
 
 use std::{
     io::{self, Read},
@@ -395,6 +395,16 @@ impl ProcArgs {
     /// The executable's path. `proc_pidpath` is the resolved path of a running file; it fails
     /// once the file is removed, so the exec path the process was started with answers then,
     /// when it is absolute (a relative one cannot be placed).
+    /// The process's `OWNER_ENV` value; none when it has none or its environment is withheld.
+    fn mark(&mut self, pid: libc::pid_t) -> Option<String> {
+        let (_, env) = self.read(pid).and_then(split_block)?;
+        let prefix = format!("{OWNER_ENV}=");
+        env.iter().find_map(|variable| {
+            let value = variable.strip_prefix(prefix.as_bytes())?;
+            Some(String::from_utf8_lossy(value).into_owned())
+        })
+    }
+
     pub(crate) fn executable(&mut self, pid: libc::pid_t) -> Option<PathBuf> {
         let mut buffer = [0u8; 4096];
         // SAFETY: the buffer holds 4096 bytes.
@@ -661,6 +671,16 @@ impl ProcArgs {
             text.strip_suffix(" (deleted)").unwrap_or(text),
         ))
     }
+
+    /// `/proc/<pid>/environ`'s `OWNER_ENV` value.
+    fn mark(&mut self, pid: libc::pid_t) -> Option<String> {
+        let environ = std::fs::read(format!("/proc/{pid}/environ")).ok()?;
+        let prefix = format!("{OWNER_ENV}=");
+        environ.split(|byte| *byte == 0).find_map(|variable| {
+            let value = variable.strip_prefix(prefix.as_bytes())?;
+            Some(String::from_utf8_lossy(value).into_owned())
+        })
+    }
 }
 
 #[cfg(target_os = "macos")]
@@ -734,20 +754,29 @@ pub(crate) fn root_forms(root: &Path) -> Vec<PathBuf> {
     forms
 }
 
-/// The processes of this user, other than the caller, whose executable lies under one of
-/// `roots` and that this user may signal. It finds what left every process group and cleared
-/// its environment, which `terminate_group` and the agent's mark do not. A root that is not
-/// absolute or has fewer than three parts is ignored (an empty one would match every process);
-/// a process whose path cannot be read, or that this user may not signal, is left alone.
-pub fn under(roots: &[PathBuf]) -> Vec<Stopped> {
-    let roots: Vec<PathBuf> = roots
-        .iter()
-        .filter(|root| root.is_absolute() && root.components().count() >= 3)
-        .flat_map(|root| root_forms(root))
-        .collect();
-    if roots.is_empty() {
-        return Vec::new();
-    }
+/// The environment variable that marks a process as a task's: `task:<project-id>:<n>`, and a
+/// check run's `task:<project-id>:<n>:check:<k>`. Every child that keeps its environment carries
+/// it, so the end of the task or of the run finds them. Not `WSX_`: task hosts and test fixtures
+/// clear those. ref: docs/tasks.md "Close"
+pub const OWNER_ENV: &str = "wsx_owner";
+
+/// Whether `mark` (an `OWNER_ENV` value) is `owner`'s or one of its runs'.
+pub fn owned_by(mark: &str, owner: &str) -> bool {
+    mark.strip_prefix(owner)
+        .is_some_and(|rest| rest.is_empty() || rest.starts_with(':'))
+}
+
+/// A process of this user, other than the caller, that the caller may signal: its executable
+/// and its `OWNER_ENV` mark when its environment can be read (an Apple system binary's cannot).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Seen {
+    pub pid: libc::pid_t,
+    pub path: PathBuf,
+    pub mark: Option<String>,
+}
+
+/// Every process `Seen` now, read once for all the questions of one pass.
+pub fn scan() -> Vec<Seen> {
     let me = std::process::id() as libc::pid_t;
     let mut reader = ProcArgs::default();
     pids()
@@ -755,11 +784,55 @@ pub fn under(roots: &[PathBuf]) -> Vec<Stopped> {
         .filter(|pid| *pid > 1 && *pid != me)
         .filter_map(|pid| {
             let path = reader.executable(pid)?;
-            let under = roots.iter().any(|root| path.starts_with(root));
             // SAFETY: signal 0 only checks that this user may signal the process.
-            (under && unsafe { libc::kill(pid, 0) } == 0).then_some(Stopped { pid, path })
+            if unsafe { libc::kill(pid, 0) } != 0 {
+                return None;
+            }
+            let mark = reader.mark(pid);
+            Some(Seen { pid, path, mark })
         })
         .collect()
+}
+
+/// The roots as the system may report a path below them (`root_forms`); a root that is not
+/// absolute or has fewer than three parts is left out (an empty one would match every process).
+pub fn root_set(roots: &[PathBuf]) -> Vec<PathBuf> {
+    roots
+        .iter()
+        .filter(|root| root.is_absolute() && root.components().count() >= 3)
+        .flat_map(|root| root_forms(root))
+        .collect()
+}
+
+/// The processes whose executable lies under one of `roots` (`root_set`) or whose mark is
+/// `owner`'s (`owned_by`). It finds what left every process group and cleared its environment,
+/// which `terminate_group` and the agent's mark do not, and what a run left that keeps its
+/// environment, whatever binary it runs.
+pub fn owned(seen: &[Seen], roots: &[PathBuf], owner: Option<&str>) -> Vec<Stopped> {
+    seen.iter()
+        .filter(|one| {
+            roots.iter().any(|root| one.path.starts_with(root))
+                || owner.is_some_and(|owner| {
+                    one.mark
+                        .as_deref()
+                        .is_some_and(|mark| owned_by(mark, owner))
+                })
+        })
+        .map(|one| Stopped {
+            pid: one.pid,
+            path: one.path.clone(),
+        })
+        .collect()
+}
+
+/// The processes of this user, other than the caller, whose executable lies under one of
+/// `roots` and that this user may signal (`owned` without a mark).
+pub fn under(roots: &[PathBuf]) -> Vec<Stopped> {
+    let roots = root_set(roots);
+    if roots.is_empty() {
+        return Vec::new();
+    }
+    owned(&scan(), &roots, None)
 }
 
 /// Stop what `under` found: SIGTERM, `grace` to end, SIGKILL, then wait for each to go (a

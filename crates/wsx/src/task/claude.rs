@@ -157,10 +157,17 @@ impl Launch {
             .env
             .iter()
             .map(|(name, value)| (name.clone(), value.into()))
-            .chain([(
-                super::broker::BROKER_ENV.into(),
-                broker.as_os_str().to_owned(),
-            )])
+            .chain([
+                (
+                    super::broker::BROKER_ENV.into(),
+                    broker.as_os_str().to_owned(),
+                ),
+                // ^ What the worker starts and leaves running ends with the task.
+                (
+                    wsx_core::process::OWNER_ENV.into(),
+                    wsx_core::stale::task_owner(&record.project_id, record.id).into(),
+                ),
+            ])
             .chain(account_env(root.clone()))
             .collect();
         let policy = super::agent::policy(Role::Worker, &record.adapter, &record.model, &env);

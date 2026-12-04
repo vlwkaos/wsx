@@ -436,6 +436,7 @@ Open tasks form a forest: a task sits under the task it waits for (`after`), els
 - `recent`: the last 10 landed or closed tasks with `usage` and `memo` (600 chars); `history` names the older read, `wsx chat search --task <n>`.
 - `usage`, `deploys`, `routines` (at most 20), `main` (path, branch, changed files).
 - `stray_worktrees`: worktrees that are neither main nor an open task's copy, `{path, branch, dirty, unmerged, missing, sessions}` (at most 20, `stray_worktrees_omitted`); see Stale worktrees.
+- `leftovers`: the census of what wsx made that no live owner needs, on this Mac ("Close"); not in the TUI's ledger.
 - `broken`: `{id, path, error}` per `task.json` that does not parse.
 - `notes`: facts left out because git did not answer in 10 s.
 
@@ -522,7 +523,7 @@ wsx chat search -p <project> --task <n> --json   # one task's dated history ("Se
 wsx chat dismiss -p <project> <reply id> --json  # the owner's: an open question asks no more
 ```
 
-A chat of a project runs as hidden `wsx task chat-host <chat>` in a wsxd session `task-<chat>` in the main checkout (no working copy); `say` and every event the repo service sends (see Chats) start it when it is not running. The web client shows chats and tasks: [web-client-tasks.md](web-client-tasks.md).
+A chat of a project runs as hidden `wsx task chat-host <chat>` in a wsxd session `task-<chat>` in the main checkout (no working copy; once the host left, the cleanup pass closes the exited session, "Close"); `say` and every event the repo service sends (see Chats) start it when it is not running. The web client shows chats and tasks: [web-client-tasks.md](web-client-tasks.md).
 
 **Agent.** `tasks.chats` sets `model` (default `opus`), `eventModel` (default `off`) and `rotateTokens` (default 400000 on Claude, 150000 on any other adapter; `chats_rotate_limit`). It loads project and local settings only (so the MCP tools those allow), uses every tool without a prompt inside the lead boundary ("Permissions"), and sets `GIT_OPTIONAL_LOCKS=0`. The owner's skills reach it as a plugin: before each launch the host writes `chats/<name>/skills-plugin/` (plugin `owner`, `skills` linking `<profile claude_config_dir>/skills`, else `$CLAUDE_CONFIG_DIR/skills` or `~/.claude/skills`), so they are `owner:<name>`. User settings stay unloaded. Its environment is the worker allowlist plus `WSX_TASK_BROKER`, `WSX_TASK_ACTOR` and `GIT_OPTIONAL_LOCKS=0`; the host puts its own `wsx` first on `PATH` and runs those commands with its own environment.
 
@@ -717,24 +718,6 @@ The repo service also tells when one of the project's own agent sessions needs t
 
 One post per entry into a state (`sessions_seen` in `repo.json` survives restarts); what is in need at the first start is the baseline. A post that did not reach the main chat is retried; an unresponsive wsxd changes nothing. No push is added.
 
-## Stale worktrees
-
-One rule, `wsx_core::stale`, decides what is stale for the repo service's sweep, the web's worktree delete and the TUI's `d`.
-
-| Case | What happens |
-|---|---|
-| Never judged | the main checkout, an open task's working copy, a worktree with a task's session, a session with a working or blocked agent or a foreground program, a session wsxd gives no clock for, a worktree whose git did not answer in 10 s |
-| Idle | no pane of a session printed or got input for `tasks.prune.idleDays` (default 14, fractions allowed, 0 off; wsxd's `last_io_unix_ms`, reset by a daemon restart). A worktree with no session is idle since git last moved its HEAD |
-| Close | idle sessions of worktrees other than the main checkout are closed |
-| Remove | a worktree idle for `tasks.prune.removeDays` (default 30, 0 off, at least `idleDays`) that is clean and merged into the default branch or on a remote is removed (`ops::delete_worktree`, no force) |
-| Flag | an idle worktree with uncommitted files or unpushed, unmerged commits stays; the chat names them once |
-| Scratch | an entry of the `.work` folder of the main checkout, a worktree or an open task's copy that nothing under it changed for `tasks.prune.scratchDays` (default 3, 0 off) and no process runs from is removed; a hidden entry stays (`stale::sweep_scratch`) |
-| Leaked processes | the owner's processes whose executable lies in a closed or landed task's copy, or a vanished open task's, are stopped and told from their record (`stale::stop_outlived`, "Close"), also when pruning is off |
-
-The sweep runs at the service's start and hourly (`WSX_TEST_PRUNE_SWEEP_SECS`) and posts `pruned: ...` event lines that start no turn, each as its action ends, not when the whole sweep ends. A service on a replaced binary restarts after a running sweep, or an hour into one that never ends. Those lines are held in the service's memory until a chat takes them, except a stop's, which comes from its record in the task's log ("Close").
-
-By hand: the web's Sessions tab (`GET`/`DELETE api/worktrees/<id>[?confirm=true]`, rights `session_start` and `files_write`) and the TUI's `d`. A clean merged or pushed worktree goes after one confirm; otherwise `needs_confirm` until the confirm names the loss, then the removal is forced and the branch deleted. The main checkout and task copies are refused (409 `main_checkout`, `task_session`). `wsx worktree delete` still refuses uncommitted work and keeps an unmerged branch. The ledger's `stray_worktrees` lists them.
-
 ## Deploy and release
 
 ```sh
@@ -746,7 +729,7 @@ wsx project deployed -p <project> --json
 - One at a time under `tasks/<project-id>/deploy.lock`. A run by hand refuses while another runs; an approved request's run (hidden `--approved`, not for agents) waits for the lock and says so in its answer. The command runs detached: the call answers "<kind> of <commit, 12> started" (`started: true`), and the result arrives in `deployed`, the ledger's `deploys` and as an event.
 - `--if-new` waits for the lock and does nothing when the last successful deploy ran the default tip. With `tasks.deploy.auto: true` a land starts `--if-new --quiet <secs>` (`tasks.deploy.quietMinutes`, default 10, fractions allowed, `0` at once): it waits holding no lock and answers `skipped` when the tip moved, so a burst of lands deploys once and constant lands postpone it. The repo service restarts the waiter at its start while a deploy is due (auto on, tip not deployed). `tasks.release` has no `auto`.
 - `release` refuses while To check items are open, as `deploy` does with `tasks.deploy.public: true`; a non-public deploy ends "<n> to check on the deployed site". `release --owner-said <id>` runs with open items and ends "still to check on the release: c34, c35".
-- The command runs with `/bin/sh -c` in a temporary detached copy `<repo>-<kind>-<pid>` of the commit (default: the default tip), never a task's copy, with no `WSX_*` variables except `WSX_DEPLOY_COMMIT`, plus `SSH_AUTH_SOCK` from `git::ssh_agent` ("Push"), killed with its group after 2 h; then `cargo clean` and removal (leftovers of killed runs are removed by the next).
+- The command runs with `/bin/sh -c` in a temporary detached copy `<repo>-<kind>-<pid>` of the commit (default: the default tip), never a task's copy, with no `WSX_*` variables except `WSX_DEPLOY_COMMIT`, plus `SSH_AUTH_SOCK` from `git::ssh_agent` ("Push"), killed with its group after 2 h; then `cargo clean` and removal; the copy of a killed run is removed by the cleanup pass ("Close").
 - The record `{kind, commit, exit, unix_ms, duration_ms}` goes to `tasks/<project-id>/deploys.jsonl` (rolls past 4 MiB to `deploys.1.jsonl`; readers see the last MiB). Output keeps the last 8 KiB per stream (`follow-up.log` for a run by hand); a failure stores it as `output`. `deployed` gives per kind `configured`, the last successful commit, `behind`, `failed_since` and `failed` (`{commit, exit, unix_ms, output}`, last 40 lines, 4 KiB).
 - wsx's own commands are `scripts/deploy-web-live.sh` (log `.work/web-live/deploy.log`; gates on the smoke, the live handoff and the touched scenarios) and `scripts/release.sh` (release flow in `AGENTS.md`).
 
@@ -801,11 +784,51 @@ A changed file in the checkout that differs between HEAD and target refuses the 
 
 ## Close
 
-`close` refuses while `wsx/t<n>` has commits not on the default branch, unless `--discard` or the task is `landed`; a hand task closes by the same rules. A landed task closes itself ("Landing") and stays `landed` unless `--discard`. Close asks the host to exit, removes the copy's sessions, stops the processes left in the copy, runs `cargo clean` for a Cargo copy and removes worktree, folder and branch; `--discard` also deletes `refs/wsx/task/<n>/*`. The task folder stays as history (`list --all`).
+`close` refuses while `wsx/t<n>` has commits not on the default branch, unless `--discard` or the task is `landed`; a hand task closes by the same rules. A landed task closes itself ("Landing") and stays `landed` unless `--discard`. Close asks the host to exit and marks the task ended in its record; then it runs the task's end (below) at once. `--discard` also deletes `refs/wsx/task/<n>/*`. The task folder stays as history (`list --all`). `--json` has `sessions_removed`, `processes_stopped: [{pid, path}]`, `working_copy_removed`, `branch_deleted` and `cleanup_pending` (the step that failed, or null). A failed step does not fail the close: the repo service's next pass ends it.
 
-**Processes left in the copy.** Before the copy goes, every process of the owner's user whose executable lies under it is stopped, such as a `wsxd` built there that left the agent's tree. Unreadable paths, unsignalable processes and roots with fewer than three parts are left alone. `--json` has `processes_stopped: [{pid, path}]`.
+**Ended is wsx's word.** A task has ended when its record says `closed` or `landed` and no host answers on its socket; an open task, also one on `hand`, never has. Git's ancestry plays no part: a land rebases, and a copy git forgot is still the task's.
 
-One owner, `stale::stop_outlived`, does every such stop: `close`'s, and the repo service sweep's ("Stale worktrees"). Under the lock of the task's log it records the processes there (`processes_stopped`, with `by`: `close` or `sweep`) before it signals them (SIGTERM, 5 s, SIGKILL); a stop it cannot record does not happen, and a stopper that waited for the lock finds them gone. The repo service tells the main chat of each record once, as `pruned: stopped N process(es) that outlived task #n (state, copy; by ...): ...`, a line that starts no turn. It reads the record from the task's log and marks it seen (`stops_seen` in `repo.json`) only after the chat took it, so a stopper or a service that ends before the line went loses nothing: the next service tells it.
+**The end of a task** (`stale::end_task`) runs its steps in order, each on what exists, so a step that ran already does nothing; the first that fails stops it, and the next pass starts again there. One end at a time per task (`end.lock` in the task's folder): a close waits for it, the pass leaves the task to it.
+
+1. `sessions`: every wsxd session in the copy is closed. Without wsxd this fails: a session it restores would hold the copy.
+2. `processes`: every process of the owner's user whose executable lies under the copy (a `wsxd` built there that left the agent's tree) or that carries the task's mark (below) is stopped, then looked for again; one still there fails the step, so nothing is removed under a running process. Unreadable paths, unsignalable processes and roots with fewer than three parts are left alone.
+3. `folder`: `cargo clean` for a Cargo copy, the folder, then `git worktree prune`: git forgets the copy only once its folder is gone (`copy::remove_folder`).
+4. `branch`: `wsx/t<n>` is deleted; a closed task's branch with commits off the default branch stays unless the close was `--discard`.
+
+**The task's mark.** The worker and every check the host runs carry `wsx_owner=task:<project-id>:<n>` (`process::OWNER_ENV`; a check adds `:check:<pid>-<k>`), so what they leave running is found whatever binary it runs, such as a scenario driver writing into the copy by its path (#581, #584). Not `WSX_`: hosts and test fixtures clear those. When a check's shell ends, what still carries its mark is stopped: a check leaves nothing behind. An Apple system binary's environment cannot be read (`/bin/sleep`), so such a process is found only by its path.
+
+**Stopped processes are told once.** One owner, `stale::stop_outlived`, does every stop of the end: `close`'s, and the pass's. Under the lock of the task's log it records the processes there (`processes_stopped`, with `by`: `close` or `sweep`) before it signals them (SIGTERM, 5 s, SIGKILL); a stop it cannot record does not happen. The repo service tells the main chat of each record once, as `pruned: stopped N process(es) that outlived task #n (state, copy; by ...): ...`, a line that starts no turn. It reads the record from the task's log and marks it seen (`stops_seen` in `repo.json`) only after the chat took it, so a stopper or a service that ends before the line went loses nothing: the next service tells it.
+
+**The cleanup pass** (`stale::pass`) runs in the repo service off its loop: at its start, at the tick after a task's record ends, and every `tasks.prune.sweepMinutes` (default 60, fractions allowed; `WSX_TEST_PRUNE_SWEEP_SECS` for scenarios). It asks one question, `stale::leftovers`, what wsx made that no live owner needs, and ends it:
+
+| Leftover | Its end |
+|---|---|
+| What an ended task left: sessions in its copy, its processes, its copy (also one git forgot), its branch | the task's end (above), `by: sweep` |
+| Processes running from the copy of an open task whose copy is gone | stopped; its agent, which carries the mark, is not |
+| A wsxd session labelled `task-*` in the project's folders whose every pane exited, outside an open task's copy (a chat host that left, also one in a folder the chat no longer uses) | closed |
+| A `<repo>-t<n>` copy or `wsx/t<n>` branch with no task `n` in the store | removed with no uncommitted file and no commit off the default branch or a remote; else flagged once |
+| A detached `<repo>-<deploy\|release\|commit>-<pid>` copy whose process is gone | `cargo clean` and removed; one on a branch is someone's work and stays |
+
+Then the stale rules below run for the owner's own worktrees, and the build folders of idle copies are trimmed (`tasks.warmCopies`, the free-disk floor). Each action posts a `pruned: ...` event line that starts no turn as it ends, not when the whole pass ends; a failed one is a flag (posted again only when its text changes) and runs again on the next pass. A service on a replaced binary restarts after a running pass, or a pass interval into one that never ends.
+
+**The census.** `wsx chat ledger` has `leftovers`: `{total, by_kind: {session, copy, branch, process, run_copy}, items}` across every project on this Mac (the first 10 items, `{kind, owner, what, project}`), read only, by the same `stale::leftovers`. After one pass it is 0.
+
+### Stale worktrees
+
+One rule, `wsx_core::stale`, decides what is stale among the owner's own worktrees for the pass, the web's worktree delete and the TUI's `d`.
+
+| Case | What happens |
+|---|---|
+| Never judged | the main checkout, a task's working copy (its end is the task's), a worktree with a task's session, a session with a working or blocked agent or a foreground program, a session wsxd gives no clock for, a worktree whose git did not answer in 10 s |
+| Idle | no pane of a session printed or got input for `tasks.prune.idleDays` (default 14, fractions allowed, 0 off; wsxd's `last_io_unix_ms`, reset by a daemon restart). A worktree with no session is idle since git last moved its HEAD |
+| Close | idle sessions of worktrees other than the main checkout are closed |
+| Remove | a worktree idle for `tasks.prune.removeDays` (default 30, 0 off, at least `idleDays`) that is clean and merged into the default branch or on a remote is removed (`ops::delete_worktree`, no force) |
+| Flag | an idle worktree with uncommitted files or unpushed, unmerged commits stays; the chat names them once |
+| Scratch | an entry of the `.work` folder of the main checkout, a worktree or an open task's copy that nothing under it changed for `tasks.prune.scratchDays` (default 3, 0 off) and no process runs from is removed; a hidden entry stays |
+
+The idle and remove rules are off with both days 0; the task ends and the other leftovers above are not.
+
+By hand: the web's Sessions tab (`GET`/`DELETE api/worktrees/<id>[?confirm=true]`, rights `session_start` and `files_write`) and the TUI's `d`. A clean merged or pushed worktree goes after one confirm; otherwise `needs_confirm` until the confirm names the loss, then the removal is forced and the branch deleted. The main checkout and open task copies are refused (409 `main_checkout`, `task_session`). `wsx worktree delete` still refuses uncommitted work and keeps an unmerged branch. The ledger's `stray_worktrees` lists them.
 
 ## Config
 
@@ -826,7 +849,7 @@ tasks:
   release: { command: "sh release.sh", approve: true }
   chats: { adapter: claude, model: opus, effort: high, eventModel: off, standIns: [] }   # every chat's agent
   lead: { name: Atlas, model: sonnet, rotateTokens: 300000 }        # the main chat with no goal; unset, model and rotateTokens are tasks.chats'
-  prune: { idleDays: 14, removeDays: 30, scratchDays: 3 }        # see Stale worktrees; 0 is off
+  prune: { idleDays: 14, removeDays: 30, scratchDays: 3, sweepMinutes: 60 }  # see Close; days 0 is off
 memory:
   areas: { "web/**": "docs/web-brief.md" }                       # the brief joins the first prompt of a task whose --files meet the glob (memory.md "Start set")
 ```

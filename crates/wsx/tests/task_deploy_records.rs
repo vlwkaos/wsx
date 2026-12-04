@@ -231,44 +231,13 @@ fn a_skip_records_skipped_starts_no_task_and_is_the_owners_alone() {
 
 // ref: docs/tasks.md "Deploy and release"
 #[test]
-fn a_deploy_runs_in_a_copy_of_the_tip_and_the_next_one_removes_an_orphaned_copy() {
+fn a_deploy_runs_in_a_copy_of_the_tip() {
     let fixture = deploy_fixture();
-    // ^ A release whose process was killed left its copy; the next deploy removes it. A pid
-    // above macOS's 99998 is never alive.
-    let orphan = fixture.root.join("project-release-999999");
-    fixture.git(&[
-        "worktree",
-        "add",
-        "-q",
-        "--detach",
-        orphan.to_str().unwrap(),
-    ]);
-    // ^ A worktree on a branch with the same name shape is someone's work: it stays.
-    let owned = fixture.root.join("project-deploy-999998");
-    fixture.git(&[
-        "worktree",
-        "add",
-        "-q",
-        "-b",
-        "owned-999998",
-        owned.to_str().unwrap(),
-    ]);
     let tip = fixture.git(&["rev-parse", "main"]);
     started(&fixture, &["deploy"]);
     until("the deploy is recorded", || {
         (deployed(&fixture)["deploy"]["commit"] == tip.as_str()).then_some(())
     });
-    let listed = fixture.git(&["worktree", "list"]);
-    assert!(
-        !orphan.exists() && !listed.contains(orphan.to_str().unwrap()),
-        "{listed}"
-    );
-    assert!(
-        owned.is_dir() && listed.contains(owned.to_str().unwrap()),
-        "{listed}"
-    );
-    fixture.git(&["worktree", "remove", "--force", owned.to_str().unwrap()]);
-    fixture.git(&["branch", "-D", "owned-999998"]);
     let line = fs::read_to_string(deploy_log(&fixture)).expect("the deploy command's log");
     let (commit, copy) = line.trim().split_once(' ').expect("commit and folder");
     assert_eq!(commit, tip);

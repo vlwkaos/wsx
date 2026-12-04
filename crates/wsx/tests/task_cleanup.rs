@@ -1,0 +1,272 @@
+//! The end of what a task left is the cleanup pass's: a closer killed at any step of it, or a
+//! pass that runs while wsxd is down, leaves leftovers that the next pass of the repo service
+//! ends by itself, until the census counts none. A process the task left keeps writing in its
+//! copy, as a check-run's scenario driver did on #581 and #584, whose copies outlived their
+//! close. ref: docs/tasks.md "Close"
+mod common;
+
+use common::Fixture;
+use std::{
+    fs,
+    path::{Path, PathBuf},
+    process::{Child, Command, Stdio},
+    time::{Duration, Instant},
+};
+
+/// The leftover writer: a process that is not run from the copy (its executable is the
+/// interpreter's) but works in it by its absolute path, with the task's mark, and recreates a
+/// folder there every 20 ms, as `scripts/test-task.py` makes `.work/tk<pid>`.
+const WRITER: &str = "import os, time
+late = os.path.join(os.getcwd(), '.work', 'late')
+while True:
+    try:
+        os.makedirs(late, exist_ok=True)
+        open(os.path.join(late, 'x'), 'w').write('x')
+    except OSError:
+        pass
+    time.sleep(0.02)
+";
+
+/// What one test made: the task, its copy and branch, the writer.
+struct Closed {
+    fixture: Fixture,
+    copy: PathBuf,
+    branch: String,
+    project_id: String,
+    writer: Child,
+}
+
+impl Drop for Closed {
+    fn drop(&mut self) {
+        let _ = self.writer.kill();
+        let _ = self.writer.wait();
+    }
+}
+
+/// A settled task whose copy holds a running writer.
+fn task_with_writer() -> Closed {
+    let fixture = Fixture::new();
+    let task = fixture.new_task("NOOP");
+    let record = fixture.settled(&task)["record"].clone();
+    let text = |key: &str| record[key].as_str().expect(key).to_string();
+    let (copy, branch, project_id) = (
+        PathBuf::from(text("working_copy")),
+        text("branch"),
+        text("project_id"),
+    );
+    let writer = Command::new("python3")
+        .args(["-c", WRITER])
+        .current_dir(&copy)
+        .env("wsx_owner", format!("task:{project_id}:{task}"))
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .expect("start the writer");
+    assert!(
+        within(Duration::from_secs(10), || copy
+            .join(".work/late/x")
+            .exists()),
+        "the writer did not start"
+    );
+    Closed {
+        fixture,
+        copy,
+        branch,
+        project_id,
+        writer,
+    }
+}
+
+/// `wsx task close 1`, ended right after `point` (`WSX_TEST_END_EXIT_AFTER`), or whole.
+fn close(closed: &Closed, point: Option<&str>) -> std::process::Output {
+    let mut command = closed.fixture.command(Path::new(env!("CARGO_BIN_EXE_wsx")));
+    command.args(["task", "close", "1", "--json"]);
+    if let Some(point) = point {
+        command.env("WSX_TEST_END_EXIT_AFTER", point);
+    }
+    command.output().expect("run wsx task close")
+}
+
+/// The census of the ledger: how many leftovers, and the ledger's words for them.
+fn census(fixture: &Fixture) -> (u64, String) {
+    let ledger = fixture.json(&["chat", "ledger", "-p", "demo", "--json"]);
+    let leftovers = &ledger["leftovers"];
+    (
+        leftovers["total"].as_u64().expect("the census's total"),
+        leftovers.to_string(),
+    )
+}
+
+/// The repo service, as this test's child: its pass runs at its start and every second.
+fn service(fixture: &Fixture, project_id: &str) -> Child {
+    fixture
+        .command(Path::new(env!("CARGO_BIN_EXE_wsx")))
+        .args(["task", "repo-host", project_id])
+        .env("WSX_TEST_PRUNE_SWEEP_SECS", "1")
+        // ^ No event reaches the main chat, so no chat host starts beside the pass.
+        .env("WSX_TEST_EVENT_QUIET_SECS", "600")
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .expect("start the repo service")
+}
+
+/// Whether the branch exists in the fixture's repository.
+fn branch_exists(fixture: &Fixture, branch: &str) -> bool {
+    !fixture.git(&["branch", "--list", branch]).trim().is_empty()
+}
+
+/// After the passes of a repo service: no copy, no branch, no writer, and a census of 0.
+fn ends_by_itself(closed: &mut Closed) {
+    let mut service = service(&closed.fixture, &closed.project_id);
+    let gone = within(Duration::from_secs(60), || {
+        !closed.copy.exists()
+            && !branch_exists(&closed.fixture, &closed.branch)
+            && matches!(closed.writer.try_wait(), Ok(Some(_)))
+    });
+    let _ = service.kill();
+    let _ = service.wait();
+    assert!(
+        gone,
+        "the pass left: copy {} {}, branch {} {}, writer running {}",
+        closed.copy.display(),
+        closed.copy.exists(),
+        closed.branch,
+        branch_exists(&closed.fixture, &closed.branch),
+        matches!(closed.writer.try_wait(), Ok(None))
+    );
+    let (total, words) = census(&closed.fixture);
+    assert_eq!(total, 0, "the census after the pass: {words}");
+}
+
+/// #581: a process the task left writes in its copy while it closes. The close ends it before
+/// the copy goes, so nothing is left; on the code before the pass it raced the removal, git
+/// forgot the copy, its folder and branch stayed, and no sweep saw them again.
+#[test]
+fn a_close_ends_what_a_running_process_writes() {
+    let mut closed = task_with_writer();
+    let output = close(&closed, None);
+    assert!(output.status.success(), "{output:?}");
+    ends_by_itself(&mut closed);
+}
+
+/// The closer is killed at each step of the end; the census names what is left, and the next
+/// pass ends it.
+#[test]
+fn a_closer_killed_at_any_step_leaves_what_the_next_pass_ends() {
+    // ^ After the sessions, after the stop, mid-remove (the folder is gone, git still knows the
+    // copy), before the branch delete.
+    for point in ["sessions", "processes", "files", "folder"] {
+        let mut closed = task_with_writer();
+        let output = close(&closed, Some(point));
+        assert_eq!(output.status.code(), Some(86), "{point}: {output:?}");
+        let (total, words) = census(&closed.fixture);
+        assert!(total > 0, "{point}: the census names nothing: {words}");
+        ends_by_itself(&mut closed);
+    }
+}
+
+/// A pass while wsxd is down ends nothing (a session it restores would hold the copy) and says
+/// so; the pass after wsxd is back ends it all.
+#[test]
+fn a_pass_without_wsxd_leaves_it_to_the_next() {
+    let mut closed = task_with_writer();
+    let output = close(&closed, Some("sessions"));
+    assert_eq!(output.status.code(), Some(86), "{output:?}");
+    let stopped = closed.fixture.wsx(&["daemon", "stop", "--force"]);
+    assert!(stopped.status.success(), "{stopped:?}");
+    let mut service = service(&closed.fixture, &closed.project_id);
+    std::thread::sleep(Duration::from_secs(4));
+    let _ = service.kill();
+    let _ = service.wait();
+    assert!(
+        closed.copy.exists() && branch_exists(&closed.fixture, &closed.branch),
+        "a pass without wsxd removed the copy"
+    );
+    // ^ Any command starts wsxd again.
+    let listed = closed.fixture.wsx(&["session", "list", "--json"]);
+    assert!(listed.status.success(), "{listed:?}");
+    ends_by_itself(&mut closed);
+}
+
+/// wsx's naming with no live owner: a run copy whose run is gone, and a `<repo>-t<n>` copy and
+/// `wsx/t<n>` branch of no task that hold no work, go with the pass. A worktree on a branch with
+/// a run copy's name is someone's work, and a branch of no task with a commit of its own is
+/// flagged: both stay.
+#[test]
+fn the_pass_ends_wsx_s_named_things_of_no_owner_and_keeps_work() {
+    let fixture = Fixture::new();
+    let worktree = |name: &str, branch: Option<&str>| {
+        let path = fixture.root.join(name);
+        let path_text = path.to_str().expect("UTF-8 path");
+        match branch {
+            Some(branch) => fixture.git(&["worktree", "add", "-q", "-b", branch, path_text]),
+            None => fixture.git(&["worktree", "add", "-q", "--detach", path_text]),
+        };
+        path
+    };
+    // ^ A pid above macOS's 99998 is never alive.
+    let run_copy = worktree("project-release-999999", None);
+    let owned = worktree("project-deploy-999998", Some("owned-999998"));
+    let nobodys = worktree("project-t77", Some("wsx/t77"));
+    let work = worktree("work", Some("wsx/t78"));
+    fs::write(work.join("mine"), "mine\n").expect("write the work");
+    fixture.git(&["-C", work.to_str().unwrap(), "add", "mine"]);
+    fixture.git(&["-C", work.to_str().unwrap(), "commit", "-q", "-m", "mine"]);
+    fixture.git(&["worktree", "remove", work.to_str().unwrap()]);
+    let project_id = wsx_core::task::store::project_id("demo", &fixture.root.join("project"));
+    let mut service = service(&fixture, &project_id);
+    let gone = within(Duration::from_secs(30), || {
+        !run_copy.exists() && !nobodys.exists() && !branch_exists(&fixture, "wsx/t77")
+    });
+    let _ = service.kill();
+    let _ = service.wait();
+    let listed = fixture.git(&["worktree", "list"]);
+    assert!(gone, "{listed}");
+    assert!(
+        owned.is_dir() && listed.contains(owned.to_str().unwrap()),
+        "{listed}"
+    );
+    assert!(
+        branch_exists(&fixture, "wsx/t78"),
+        "the branch with work went"
+    );
+    let (total, words) = census(&fixture);
+    assert_eq!(total, 1, "only the branch with work is left: {words}");
+}
+
+/// What a check leaves running ends with the check: here a sleeper that keeps the check's
+/// environment, whose executable is the interpreter's.
+#[test]
+fn a_check_leaves_nothing_running() {
+    let fixture = Fixture::with_tasks_config(
+        "  checks: [\"python3 -c 'import os, time; open(\\\"../left.pid\\\", \\\"w\\\").write(str(os.getpid())); time.sleep(600)' >/dev/null 2>&1 & until [ -s ../left.pid ]; do sleep 0.1; done\"]\n",
+    );
+    let task = fixture.new_task("NOOP");
+    let record = fixture.settled(&task)["record"].clone();
+    let copy = PathBuf::from(record["working_copy"].as_str().expect("a copy"));
+    let pid_file = copy.parent().expect("a parent").join("left.pid");
+    let pid: i32 = fs::read_to_string(&pid_file)
+        .ok()
+        .and_then(|pid| pid.trim().parse().ok())
+        .expect("the check's sleeper wrote its pid");
+    let alive = || unsafe { libc::kill(pid, 0) } == 0;
+    let ended = within(Duration::from_secs(15), || !alive());
+    if !ended {
+        unsafe { libc::kill(pid, libc::SIGKILL) };
+    }
+    assert!(ended, "the check's sleeper {pid} outlived its check");
+}
+
+/// Whether `done` came true before `limit` passed.
+fn within(limit: Duration, mut done: impl FnMut() -> bool) -> bool {
+    let deadline = Instant::now() + limit;
+    while !done() {
+        if Instant::now() >= deadline {
+            return false;
+        }
+        std::thread::sleep(Duration::from_millis(200));
+    }
+    true
+}

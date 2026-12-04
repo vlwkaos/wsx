@@ -1,6 +1,6 @@
-# Cleanup of what tasks and chats leave behind (proposal)
+# Cleanup of what tasks and chats leave behind
 
-Status: a plan for the owner (2026-12-04). Nothing is built.
+Status: built (task 585, 2026-12-04); the contract is docs/tasks.md "Close". The causes below were checked before the build; two differed from the first guess (marked *Found*).
 
 ## The goal beyond the goal
 
@@ -11,9 +11,9 @@ The owner never sees, counts or removes wsx's leftovers. At any time this Mac ho
 | Leftover | Count | Why it stays (cause) |
 |---|---|---|
 | Exited chat-host sessions `task-<chat>` | 17, in 12 projects | A chat host leaves 20 s after its last turn; its wsxd session is closed only by the next start of that chat in that same folder (`close_left_session`, `crates/wsx-core/src/task/mod.rs:1067`). A quiet chat, or one whose first repo changed (`task-pizzahouse` in wsx, pygmalion, iam-studio), keeps its dead session for good. |
-| A landed task's folder git no longer knows | `wsx-t581`, 242 MB, and its branch `wsx/t581` | Close stopped 66 processes running from the copy (a test `wsxd`, fixture `wsx` binaries) and then removed it (`cmd/work.rs:600-615`, `copy::remove` `copy.rs:316`). The worktree's registration went, the folder did not, and the error returned before `git branch -D`. Assuming (not proven): `remove_dir_all` failed because a stopped process or its child was still writing. |
-| A folder re-created after its removal | `wsx-t584/.work/web-25568` | Same race: a web check process wrote its scratch folder after the copy was removed. |
-| A landed task's copy kept for 5 weeks | `dotfiles-t13`, 100 MB, clean | Assuming (not proven): the sweep judges a copy by git ancestry ("merged into the default branch"); a land rebases, so the branch is not an ancestor, and the copy is only flagged. wsx's own record says landed. |
+| A landed task's folder git no longer knows | `wsx-t581`, 242 MB, and its branch `wsx/t581` | Close stopped 66 processes running from the copy (a test `wsxd`, fixture `wsx` binaries) and then removed it (`cmd/work.rs:600-615`, `copy::remove` `copy.rs:316`). The worktree's registration went, the folder did not, and the error returned before `git branch -D`. *Found:* the task's own check-run scenarios still ran at the close (`check-run-5/7/8/9.log` written until 18:19:05, close at 18:18:53); their driver `python3 scripts/test-task.py` runs from no file in the copy, so the stop by executable missed it, and it made `.work/tk79543` while the folder was removed. |
+| A folder re-created after its removal | `wsx-t584/.work/web-25568` | Same cause: the `web` scenario of its check-run (`check-run-9.log`, until 19:45) wrote its scratch folder after the copy was removed (close at 19:45:18). |
+| A landed task's copy kept for 5 weeks | `dotfiles-t13`, 100 MB, clean | *Found:* not git ancestry (`wsx/t13` is an ancestor of `main`). The sweep treated the closed task's copy as any worktree and waited `tasks.prune.removeDays` (30) of idleness, read from git's `logs/HEAD` mtime, which git touched on 13 Nov. The close in October left it for a reason its log does not keep. wsx's own record says landed. |
 | Processes that outlive a task | 66 at #581's close, 35 at #582's | Stopped at close, so not a leak at rest, but each close kills dozens: check runs leave daemons and fixtures behind during the task's life. |
 
 Every one of these was missed by a cleanup path that exists. There are seven of them, each with its own view of what exists:
@@ -55,6 +55,14 @@ What does not change: the safety rules of `stale` (never the main checkout, neve
 - **Census.** One read-only count of leftovers with no live owner, across every project on this Mac, by kind (the table above is its first run). It goes into the ledger. Target: **0 within one pass**, not "fewer".
 - **Crash points.** A test kills the closer at each step (after the sessions, after the stop, mid-remove, before the branch delete) and once restarts wsxd mid-pass; after the next pass the census is 0. The test fails on today's code for the `wsx-t581` case.
 - **Live.** After the deploy, the census on this Mac goes from 17 sessions + 2 folders + 1 branch + 1 copy (342 MB) to 0 by itself, with no hand cleanup.
+
+## As built
+
+- The owner records are the ones that exist: the task record (copy, branch, state), wsxd's session list (label, folder, exited) and the pid in a run copy's name. A second list beside them could disagree, which is the cause above; the leftovers on this Mac today are in no new list.
+- `stale::leftovers` is the one question; `stale::pass` (repo service), `stale::end_task` (`task close` and the pass) and `stale::census` (ledger `leftovers`) ask it. `stale::stop_leaked`, `copy::remove_orphans` and close's own removal are gone; `close_left_session` stays as a chat start's guard against a doubled label.
+- Processes are found by executable under the copy and by the task's mark `wsx_owner` (worker and checks); a check stops what it left when its shell ends.
+- `copy::remove_folder` removes the folder first and lets git forget it after, so git never forgets a folder that stays.
+- Proof: `crates/wsx/tests/task_cleanup.rs` (crash points `sessions`, `processes`, `files`, `folder`; a pass without wsxd; wsx's naming without an owner; a check's leftover); `a_close_ends_what_a_running_process_writes` fails on the code before (the copy re-created, the writer running).
 
 ## Steps (one task, in order)
 
