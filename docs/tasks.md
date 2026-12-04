@@ -788,7 +788,7 @@ A changed file in the checkout that differs between HEAD and target refuses the 
 
 **Ended is wsx's word.** A task has ended when its record says `closed` or `landed` and no host answers on its socket; an open task, also one on `hand`, never has. Git's ancestry plays no part: a land rebases, and a copy git forgot is still the task's.
 
-**The end of a task** (`stale::end_task`) runs its steps in order, each on what exists, so a step that ran already does nothing; the first that fails stops it, and the next pass starts again there. One end at a time per task (`end.lock` in the task's folder): a close waits for it, the pass leaves the task to it.
+**The end of a task** (`stale::end_task`) runs its steps in order, each on what exists, so a step that ran already does nothing; the first that fails stops it, and the next pass starts again there. One end at a time per task (`end.lock` in the task's folder): a close holds it from its start, so the pass, which sees the task end first, leaves the task to that close; a close waits for a pass that holds it.
 
 1. `sessions`: every wsxd session in the copy is closed. Without wsxd this fails: a session it restores would hold the copy.
 2. `processes`: every process of the owner's user whose executable lies under the copy (a `wsxd` built there that left the agent's tree) or that carries the task's mark (below) is stopped, then looked for again; one still there fails the step, so nothing is removed under a running process. Unreadable paths, unsignalable processes and roots with fewer than three parts are left alone.
@@ -805,7 +805,7 @@ A changed file in the checkout that differs between HEAD and target refuses the 
 |---|---|
 | What an ended task left: sessions in its copy, its processes, its copy (also one git forgot), its branch | the task's end (above), `by: sweep` |
 | Processes running from the copy of an open task whose copy is gone | stopped; its agent, which carries the mark, is not |
-| A wsxd session labelled `task-*` in the project's folders whose every pane exited, outside an open task's copy (a chat host that left, also one in a folder the chat no longer uses) | closed |
+| A wsxd session labelled `task-*` in the project's folders whose every pane exited, outside an open task's copy (a chat host that left, also one in a folder the chat no longer uses) | closed, untold |
 | A `<repo>-t<n>` copy or `wsx/t<n>` branch with no task `n` in the store | removed with no uncommitted file and no commit off the default branch or a remote; else flagged once |
 | A detached `<repo>-<deploy\|release\|commit>-<pid>` copy whose process is gone | `cargo clean` and removed; one on a branch is someone's work and stays |
 

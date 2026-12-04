@@ -428,20 +428,18 @@ impl std::fmt::Display for Failed {
 /// End what ended task `record` left, in order: the sessions in its copy, the processes left
 /// there or carrying its mark, its copy (git's registration and the folder), its branch. Each
 /// step looks at what exists, so one that ran already does nothing; the first that fails ends
-/// the call, and the next pass starts again there. One end at a time per task (`end.lock`):
-/// with `wait` false a task whose end runs elsewhere is left to it (none). The main checkout is
-/// never touched. ref: docs/tasks.md "Close"
+/// the call, and the next pass starts again there. `_held` is the task's end lock
+/// (`TaskDir::lock_end`): one end at a time, and a close holds it from its start, so a pass
+/// never ends what that close is ending. The main checkout is never touched.
+/// ref: docs/tasks.md "Close"
 pub fn end_task(
     client: &Client,
     dir: &TaskDir,
     record: &TaskRecord,
     by: &str,
-    wait: bool,
-) -> std::result::Result<Option<Ended>, Failed> {
+    _held: &std::fs::File,
+) -> std::result::Result<Ended, Failed> {
     let fail = |step| move |error| Failed { step, error };
-    let Some(_lock) = dir.lock_end(wait).map_err(fail(Step::Sessions))? else {
-        return Ok(None);
-    };
     let (main, copy) = (&record.project_path, &record.working_copy);
     if main.starts_with(copy) || same_folder(main, copy) {
         return Err(fail(Step::Sessions)(anyhow::anyhow!(
@@ -470,7 +468,7 @@ pub fn end_task(
         delete_task_branch(dir, record).map_err(fail(Step::Branch))?;
         ended.branch = true;
     }
-    Ok(Some(ended))
+    Ok(ended)
 }
 
 /// Delete an ended task's branch: a landed task's work is on the default branch; a closed one
@@ -910,13 +908,16 @@ fn end_leftovers(
             }
             continue;
         }
-        match end_task(client, &dir, &record, "sweep", false) {
-            Ok(Some(ended)) => {
+        // ^ A close that runs holds the lock: what it ends is its own.
+        let Ok(Some(held)) = dir.lock_end(false) else {
+            continue;
+        };
+        match end_task(client, &dir, &record, "sweep", &held) {
+            Ok(ended) => {
                 if let Some(words) = ended_words(&ended, &record) {
                     tell(note(format!("ended what task #{id} left: {words}"), false));
                 }
             }
-            Ok(None) => {}
             Err(failed) => tell(note(
                 format!("could not end what task #{id} left, at its {failed}; the next pass tries again"),
                 true,
@@ -925,23 +926,18 @@ fn end_leftovers(
     }
     for leftover in found {
         match (&leftover.kind, &leftover.owner, leftover.session) {
+            // ^ Housekeeping no one acts on: only a failure is told.
             (Kind::Session, Owner::Host, Some(session)) => {
-                let path = PathBuf::from(&leftover.what);
-                tell(match ops::kill_session(client, session) {
-                    Ok(()) => Note {
-                        path,
-                        text: format!("closed the exited host session {}", leftover.what),
-                        flag: false,
-                    },
-                    Err(error) => Note {
-                        path,
+                if let Err(error) = ops::kill_session(client, session) {
+                    tell(Note {
+                        path: PathBuf::from(&leftover.what),
                         text: format!(
                             "cannot close the exited host session {}: {error:#}",
                             leftover.what
                         ),
                         flag: true,
-                    },
-                });
+                    });
+                }
             }
             (Kind::RunCopy, Owner::Run(pid), _) => {
                 let path = PathBuf::from(&leftover.what);

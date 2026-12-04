@@ -539,6 +539,11 @@ pub(crate) fn hand_context(dir: &TaskDir, record: &TaskRecord) -> serde_json::Va
 }
 
 pub(crate) fn close(dir: &TaskDir, discard: bool, json: bool) -> Result<()> {
+    // ^ Held from the start: the repo service's pass, which sees the task end, leaves its end to
+    // this close. ref: docs/tasks.md "Close"
+    let held = dir
+        .lock_end(true)?
+        .context("the end lock of the task was not taken")?;
     let mut record = dir.read_record()?;
     // ^ Also with --discard: the children's work would lose its branch.
     refuse_open_children(&dir.project_id, record.id, "close")?;
@@ -591,8 +596,8 @@ pub(crate) fn close(dir: &TaskDir, discard: bool, json: bool) -> Result<()> {
     // that fails here stays, and the repo service's next pass ends it. ref: docs/tasks.md
     // "Close"
     let client = runtime::Client::new(runtime::default_socket_path());
-    let (ended, pending) = match stale::end_task(&client, dir, &record, "close", true) {
-        Ok(ended) => (ended.unwrap_or_default(), None),
+    let (ended, pending) = match stale::end_task(&client, dir, &record, "close", &held) {
+        Ok(ended) => (ended, None),
         Err(failed) => (stale::Ended::default(), Some(failed.to_string())),
     };
     if discard {
