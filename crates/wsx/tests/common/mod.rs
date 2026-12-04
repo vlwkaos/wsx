@@ -67,16 +67,15 @@ impl Fixture {
             ),
         )
         .expect("write the project config");
-        let fake = root.join("bin/claude");
-        fs::write(
-            &fake,
-            format!(
-                "#!/bin/sh\nexec python3 {:?} \"$@\"\n",
-                repository.join("scripts/fake-claude-stream.py")
-            ),
+        // ^ A symlink, not a script of its own: macOS checks a new executable file at its first
+        // launch, one at a time for the whole Mac, so under load a fake written per test started
+        // after the test's wait. The same holds for the build: run it by its one path, as a hard
+        // link per test is checked once per link.
+        std::os::unix::fs::symlink(
+            repository.join("scripts/fake-claude-stream.py"),
+            root.join("bin/claude"),
         )
-        .expect("write the fake claude");
-        fs::set_permissions(&fake, fs::Permissions::from_mode(0o755)).expect("chmod the fake");
+        .expect("link the fake claude");
         let fixture = Self { root };
         fixture.git(&["init", "-q", "--template=", "-b", "main"]);
         fixture.git(&["add", "."]);

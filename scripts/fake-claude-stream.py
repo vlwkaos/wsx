@@ -162,10 +162,14 @@ def escape(session):
     # ^ ESCAPE: what a daemon a worker started does (a wsxd of its own, from its copy's target/):
     # its own session, no environment, and a parent that has ended (a double fork), so the
     # agent's tree stop (mark, parent pids) does not find it; only `close` and the sweep do.
-    source = '#include <unistd.h>\nint main(void) { sleep(600); return 0; }\n'
+    # ^ It writes to fd 3 once its main runs. A pid alone is not a running helper: macOS holds a
+    # new binary before main for its first-launch check, and a helper whose file is removed in
+    # that wait dies by itself, with nothing left for the sweep to stop.
+    source = '#include <unistd.h>\nint main(void) { write(3, "r", 1); close(3); sleep(600); return 0; }\n'
     binary = os.path.join(os.getcwd(), 'escape-bin')
     subprocess.run(['cc', '-x', 'c', '-', '-o', binary], input=source, text=True, check=True)
     read, write = os.pipe()
+    runs, running = os.pipe()
     if os.fork() == 0:
         os.setsid()
         pid = os.fork()
@@ -173,14 +177,19 @@ def escape(session):
             null = os.open(os.devnull, os.O_RDWR)
             for fd in (0, 1, 2):
                 os.dup2(null, fd)
-            os.closerange(3, 256)
+            os.dup2(running, 3)
+            os.set_inheritable(3, True)
+            os.closerange(4, 256)
             os.execve(binary, [binary], {})
         os.write(write, str(pid).encode())
         os._exit(0)
     os.close(write)
+    os.close(running)
     pid = int(os.read(read, 32))
     os.close(read)
     os.wait()
+    assert os.read(runs, 1) == b'r', 'the escaped helper ended before its main ran'
+    os.close(runs)
     trace({'escape': pid, 'bin': binary, 'session': session})
 
 SESSION = MODEL = None
@@ -471,7 +480,7 @@ def manager_turn(text, project, page):
         replies.append('Where things stand:\n\n| Task | State | Note |\n|---|---|---|\n'
                        '| #4 | blocked | %s |\n| #4 | asks | %s |\n| #2 | ready | %s |' % (cell, cell, cell))
     if 'LISTTABLE' in text.split():
-        with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'fixtures', 'list-tables.md')) as fixture:
+        with open(os.path.join(os.path.dirname(os.path.realpath(__file__)), 'fixtures', 'list-tables.md')) as fixture:
             replies.append(fixture.read().rstrip('\n'))
     if 'LISTPLAIN' in text.split():
         replies.append('Plain shapes:\n\n| Key | Value |\n|---|---|\n| one | 1 |\n| two | 2 |\n\n- first bullet\n- second bullet\n\n'
@@ -887,7 +896,7 @@ def main():
                 with open('shot.png', 'wb') as out:
                     out.write(capture_png('CAPTURE ' + stem))
             if 'VIDEO' in words:
-                with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'fixtures', 'check-clip.mp4'), 'rb') as clip:
+                with open(os.path.join(os.path.dirname(os.path.realpath(__file__)), 'fixtures', 'check-clip.mp4'), 'rb') as clip:
                     with open('clip.mp4', 'wb') as out:
                         out.write(clip.read())
                 with open('poster.png', 'wb') as out:
