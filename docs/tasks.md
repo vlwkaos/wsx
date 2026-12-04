@@ -807,7 +807,7 @@ A changed file in the checkout that differs between HEAD and target refuses the 
 | Processes running from the copy of an open task whose copy is gone | stopped; its agent, which carries the mark, is not |
 | A wsxd session labelled `task-*` in the project's folders whose every pane exited, outside an open task's copy (a chat host that left, also one in a folder the chat no longer uses) | closed, untold |
 | A `<repo>-t<n>` copy or `wsx/t<n>` branch with no task `n` in the store | removed with no uncommitted file and no commit off the default branch or a remote; else flagged once |
-| A detached `<repo>-<deploy\|release\|commit>-<pid>` copy whose process is gone | `cargo clean` and removed; one on a branch is someone's work and stays |
+| A detached `<repo>-<deploy\|release\|commit>-<pid>` worktree of the repository (also one git forgot, by its `.git` file) whose process is gone | `cargo clean` and removed; one on a branch, or a folder of that name that is no worktree of it, stays |
 
 Then the stale rules below run for the owner's own worktrees, and the build folders of idle copies are trimmed (`tasks.warmCopies`, the free-disk floor). Each action posts a `pruned: ...` event line that starts no turn as it ends, not when the whole pass ends; a failed one is a flag (posted again only when its text changes) and runs again on the next pass. A service on a replaced binary restarts after a running pass, or a pass interval into one that never ends.
 

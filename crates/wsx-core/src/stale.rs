@@ -395,8 +395,8 @@ impl Step {
 }
 
 /// `WSX_TEST_END_EXIT_AFTER=<point>`: the crash-point test ends the process right after that
-/// point of a task's end (`Step::name`, or `registration`: git forgot the copy, its folder is
-/// still there), as a kill would.
+/// point of a task's end (`Step::name`, or `files`: the folder is gone, git still knows the
+/// copy), as a kill would.
 pub(crate) fn crash_point(point: &str) {
     if std::env::var("WSX_TEST_END_EXIT_AFTER").is_ok_and(|wanted| wanted == point) {
         std::process::exit(86);
@@ -565,11 +565,10 @@ pub struct World {
 }
 
 impl World {
-    /// Read once, without starting wsxd.
-    pub fn read() -> Self {
-        let client = Client::new(crate::runtime::default_socket_path());
+    /// Read once through `client`.
+    pub fn read(client: &Client) -> Self {
         Self {
-            snapshot: ops::runtime_snapshot(&client).ok(),
+            snapshot: ops::runtime_snapshot(client).ok(),
             processes: process::scan(),
         }
     }
@@ -691,6 +690,7 @@ pub fn leftovers(project_id: &str, main: &Path, world: &World) -> Vec<Leftover> 
         .map(|entry| entry.path())
         .chain(worktrees.iter().map(|entry| entry.path.clone()))
         .collect();
+    let git_dir = crate::task::copy::git_common_dir(main).ok();
     let mut seen_paths: Vec<&PathBuf> = Vec::new();
     for path in &siblings {
         if seen_paths.iter().any(|seen| same_folder(seen, path)) {
@@ -701,10 +701,21 @@ pub fn leftovers(project_id: &str, main: &Path, world: &World) -> Vec<Leftover> 
             .file_name()
             .map(|name| name.to_string_lossy().into_owned())
             .unwrap_or_default();
-        // ^ A worktree on a branch with a run copy's name is someone's work.
-        let on_branch = worktrees
+        // ^ A run copy is a detached worktree of this repository, registered or one git forgot
+        // (its `.git` file still names the repository's git folder). One on a branch is
+        // someone's work, and a folder of that name that is no worktree of it is not wsx's.
+        let registered = worktrees
             .iter()
-            .any(|entry| same_folder(&entry.path, path) && entry.branch != "HEAD");
+            .find(|entry| same_folder(&entry.path, path));
+        let run_copy = match registered {
+            Some(entry) => entry.branch == "HEAD",
+            None => std::fs::read_to_string(path.join(".git")).is_ok_and(|text| {
+                git_dir.as_ref().is_some_and(|dir| {
+                    text.trim()
+                        .starts_with(&format!("gitdir: {}/", dir.display()))
+                })
+            }),
+        };
         if let Some(id) = copy_number(&repo, &name).filter(|id| !known.contains(id)) {
             add(
                 Kind::Copy,
@@ -712,7 +723,7 @@ pub fn leftovers(project_id: &str, main: &Path, world: &World) -> Vec<Leftover> 
                 path.display().to_string(),
                 None,
             );
-        } else if let Some(pid) = run_pid(&repo, &name).filter(|pid| !on_branch && !alive(*pid)) {
+        } else if let Some(pid) = run_pid(&repo, &name).filter(|pid| run_copy && !alive(*pid)) {
             add(
                 Kind::RunCopy,
                 Owner::Run(pid),
@@ -816,7 +827,8 @@ fn exited_hosts<'a>(
 /// The census: every project's leftovers, read only, with the project's name. Target: none
 /// after one pass. ref: docs/tasks.md "Close"
 pub fn census(projects: &[(String, PathBuf)]) -> Vec<(String, Leftover)> {
-    let world = World::read();
+    // ^ Read only: a census never starts wsxd.
+    let world = World::read(&Client::new(crate::runtime::default_socket_path()));
     projects
         .iter()
         .flat_map(|(name, main)| {
@@ -840,11 +852,7 @@ pub fn pass(
     settings: &crate::model::workspace::TaskConfig,
     tell: &mut dyn FnMut(Note),
 ) -> Result<()> {
-    let world = World {
-        snapshot: ops::runtime_snapshot(client).ok(),
-        processes: process::scan(),
-    };
-    let found = leftovers(project_id, main, &world);
+    let found = leftovers(project_id, main, &World::read(client));
     end_leftovers(client, project_id, main, &found, tell);
     let records: Vec<TaskRecord> = crate::task::view::project_tasks(project_id)
         .unwrap_or_default()

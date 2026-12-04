@@ -1033,10 +1033,6 @@ impl Repo {
     /// project's one cleanup pass (`wsx_core::stale::pass`), also when the prune rules are off,
     /// then the build folders of idle copies. ref: docs/tasks.md "Close"
     fn prune_stale(&mut self) {
-        let Ok(settings) = load_task_config(&self.main) else {
-            return;
-        };
-        self.sweep_every = prune_sweep(&settings);
         let due = self.pass_due
             || self
                 .pruned
@@ -1044,6 +1040,11 @@ impl Repo {
         if self.pruning || !due {
             return;
         }
+        let Ok(settings) = load_task_config(&self.main) else {
+            return;
+        };
+        // ^ Read with the config of each pass: a lead's change takes effect at the next.
+        self.sweep_every = prune_sweep(&settings);
         self.pruned = Some(Instant::now());
         self.pass_due = false;
         let (warm, drop_after) = (

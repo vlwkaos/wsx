@@ -392,19 +392,15 @@ impl ProcArgs {
         (read == 0).then(|| &self.0[..size])
     }
 
-    /// The executable's path. `proc_pidpath` is the resolved path of a running file; it fails
-    /// once the file is removed, so the exec path the process was started with answers then,
-    /// when it is absolute (a relative one cannot be placed).
     /// The process's `OWNER_ENV` value; none when it has none or its environment is withheld.
     fn mark(&mut self, pid: libc::pid_t) -> Option<String> {
         let (_, env) = self.read(pid).and_then(split_block)?;
-        let prefix = format!("{OWNER_ENV}=");
-        env.iter().find_map(|variable| {
-            let value = variable.strip_prefix(prefix.as_bytes())?;
-            Some(String::from_utf8_lossy(value).into_owned())
-        })
+        owner_mark(env)
     }
 
+    /// The executable's path. `proc_pidpath` is the resolved path of a running file; it fails
+    /// once the file is removed, so the exec path the process was started with answers then,
+    /// when it is absolute (a relative one cannot be placed).
     pub(crate) fn executable(&mut self, pid: libc::pid_t) -> Option<PathBuf> {
         let mut buffer = [0u8; 4096];
         // SAFETY: the buffer holds 4096 bytes.
@@ -675,11 +671,7 @@ impl ProcArgs {
     /// `/proc/<pid>/environ`'s `OWNER_ENV` value.
     fn mark(&mut self, pid: libc::pid_t) -> Option<String> {
         let environ = std::fs::read(format!("/proc/{pid}/environ")).ok()?;
-        let prefix = format!("{OWNER_ENV}=");
-        environ.split(|byte| *byte == 0).find_map(|variable| {
-            let value = variable.strip_prefix(prefix.as_bytes())?;
-            Some(String::from_utf8_lossy(value).into_owned())
-        })
+        owner_mark(environ.split(|byte| *byte == 0))
     }
 }
 
@@ -759,6 +751,15 @@ pub(crate) fn root_forms(root: &Path) -> Vec<PathBuf> {
 /// it, so the end of the task or of the run finds them. Not `WSX_`: task hosts and test fixtures
 /// clear those. ref: docs/tasks.md "Close"
 pub const OWNER_ENV: &str = "wsx_owner";
+
+/// The `OWNER_ENV` value among a process's environment variables.
+fn owner_mark<'a>(env: impl IntoIterator<Item = &'a [u8]>) -> Option<String> {
+    let prefix = format!("{OWNER_ENV}=");
+    env.into_iter().find_map(|variable| {
+        let value = variable.strip_prefix(prefix.as_bytes())?;
+        Some(String::from_utf8_lossy(value).into_owned())
+    })
+}
 
 /// Whether `mark` (an `OWNER_ENV` value) is `owner`'s or one of its runs'.
 pub fn owned_by(mark: &str, owner: &str) -> bool {
