@@ -1,19 +1,9 @@
 //! The lead's standing instructions, formatted once for each new conversation.
 
 use super::chat_runner::{CONTEXT_FILE, DECISIONS_FILE};
-use super::claude::SKILLS_PLUGIN_NAME;
 use std::path::Path;
 use wsx_core::model::workspace::TaskWorkflow;
-use wsx_core::task::policy::{lend_line, Role};
-
-/// How the lead reaches the owner's skills.
-pub(super) enum Skills<'a> {
-    None,
-    /// The adapter lists them and has a Skill tool (Pi).
-    Tool,
-    /// Claude: no listing and no Skill tool; the lead reads `<folder>/<name>/SKILL.md`.
-    Folder(&'a Path, &'a [String]),
-}
+use wsx_core::task::policy::Role;
 
 /// What the trusted lead does itself: everything a plain session does, but push.
 const LEAD_WORKS: &str = "You work in the main checkout (your folder) yourself, as a plain \
@@ -41,23 +31,11 @@ pub(super) fn instructions(
     project: &str,
     notes: &Path,
     overview: &Path,
-    skills: Skills,
-    (workflow, role, owner_skills): (&TaskWorkflow, Role, bool),
+    skills: &str,
+    (workflow, role): (&TaskWorkflow, Role),
 ) -> String {
-    // ^ No skill is named: the owner's skills are whatever their folder holds. The lending and
-    // reach lines come from policy.rs, which the brokers and `new` read too.
-    let lend = lend_line(owner_skills);
-    let skills = match skills {
-        Skills::Tool => format!(
-            "The owner's skills are yours with the Skill tool as `{SKILLS_PLUGIN_NAME}:<name>`; {lend}"
-        ),
-        Skills::Folder(folder, names) => format!(
-            "The owner's skills are not listed: read `{}/<name>/SKILL.md` when one fits; {lend}Skills: {}. ",
-            folder.display(),
-            names.join(", ")
-        ),
-        Skills::None => String::new(),
-    };
+    // ^ No skill is named here: `skills` (`claude::skills_note`) lists what the owner's folder
+    // holds. The reach line comes from policy.rs, which the brokers read too.
     // ^ The lead (`Role::Lead`) works as a plain session does and hands a branch of its work to
     // a task; any other chat only talks and runs tasks. ref: docs/tasks.md "Lead"
     let (who, tasks) = match role == Role::Lead {

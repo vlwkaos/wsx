@@ -1,8 +1,9 @@
 //! A task's workflow steps (docs/tasks.md "Workflow"): the owner's own steps apply to a project that
 //! names none, the host sends each step as its own turn and runs the checks after the last;
 //! `--skip` and `--size` leave steps out; the first turn opens with the start set of the task's
-//! files (docs/memory.md "Start set"). Real host binary, fake Claude
-//! (`scripts/fake-claude-stream.py`).
+//! files (docs/memory.md "Start set"); every worker reads the owner's skills by path, and a full
+//! task that never read the simplify skill is sent back once (docs/tasks.md "Skills"). Real host
+//! binary, fake Claude and Pi (`scripts/fake-claude-stream.py`, `scripts/fake-pi-rpc.py`).
 
 #![cfg(target_os = "macos")]
 
@@ -11,6 +12,8 @@ mod common;
 use common::Fixture;
 use serde_json::Value;
 use std::fs;
+use std::os::unix::fs::symlink;
+use std::path::Path;
 
 fn owner_steps(fixture: &Fixture, steps: &[(&str, &str)]) {
     let dir = fixture.root.join("config/wsx");
@@ -315,4 +318,148 @@ fn context_and_memo_steps_fold_and_the_first_turn_opens_with_the_start_set() {
     for id in [&sharer, &chosen] {
         fixture.json(&["task", "close", id, "--discard", "--json"]);
     }
+}
+
+/// The owner's skills folder `<home>/.claude/skills` with these skills, and nothing about
+/// skills in any config.
+fn owner_skills(folder: &Path, names: &[&str]) {
+    for name in names {
+        fs::create_dir_all(folder.join(name)).expect("skill folder");
+        fs::write(
+            folder.join(name).join("SKILL.md"),
+            format!("---\nname: {name}\ndescription: fixture\n---\nThe {name} rule.\n"),
+        )
+        .expect("write the skill");
+    }
+}
+
+/// How often the host sent the task back to run the simplify skill.
+fn sent_back(fixture: &Fixture, task: &Value) -> usize {
+    fixture
+        .entries(task)
+        .iter()
+        .filter(|entry| entry["kind"] == "result" && entry["trigger"] == "simplify")
+        .count()
+}
+
+// ref: docs/tasks.md "Skills", "Workflow"
+#[test]
+fn a_worker_reads_the_owners_skills_by_path_and_a_missed_simplify_goes_back_once() {
+    let fixture = Fixture::new();
+    owner_skills(
+        &fixture.root.join("home/.claude/skills"),
+        &["simplify", "scribe"],
+    );
+    owner_steps(&fixture, &[("build", "Build it.")]);
+    let missed = new_id(&fixture, &["WORK a.txt"]);
+    let missed = ready(&fixture, &missed);
+    assert_eq!(sent_back(&fixture, &missed), 1);
+    assert_eq!(missed["record"]["simplify_asked"], true);
+    let read = new_id(&fixture, &["SIMPLIFY WORK b.txt"]);
+    let read = ready(&fixture, &read);
+    assert_eq!(sent_back(&fixture, &read), 0);
+    assert_eq!(read["record"]["simplified"], true);
+
+    let launch = fixture
+        .traces()
+        .into_iter()
+        .find(|t| {
+            t["launch"] == true
+                && t["instructions"]
+                    .as_str()
+                    .is_some_and(|text| text.starts_with("You are a task worker"))
+        })
+        .expect("a worker launch");
+    let instructions = launch["instructions"].as_str().unwrap();
+    assert!(
+        instructions.contains(
+            "/skills-plugin/skills/<name>/SKILL.md` when one fits. Skills: scribe, simplify. "
+        ),
+        "{instructions}"
+    );
+    let argv: Vec<&str> = launch["argv"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(Value::as_str)
+        .collect();
+    assert!(
+        argv.contains(&"--disable-slash-commands") && !argv.contains(&"--plugin-dir"),
+        "{argv:?}"
+    );
+}
+
+/// A strict profile hides `~/.claude`; the skills folder in it stays readable, also when that
+/// folder is a link, and the rest does not. ref: docs/tasks.md "Permissions", "Skills"
+#[test]
+fn a_strict_pi_worker_reads_the_owners_skills_inside_its_boundary() {
+    let fixture = Fixture::new();
+    let claude = fixture.root.join("home/.claude");
+    owner_skills(&claude.join("lent"), &["simplify"]);
+    symlink(claude.join("lent"), claude.join("skills")).expect("link the skills folder");
+    fs::write(claude.join("settings.json"), "{}").expect("write a private file");
+    symlink(
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../scripts/fake-pi-rpc.py"),
+        fixture.root.join("bin/pi"),
+    )
+    .expect("link the fake pi");
+    fs::write(
+        fixture.root.join("project/wsx.config.yml"),
+        "tasks:\n  minFreeGb: 0\n  land: { auto: false }\n  agent: { adapter: pi, model: fake/pi-model }\n",
+    )
+    .expect("write the project config");
+    owner_steps(&fixture, &[("build", "Build it.")]);
+    // ^ The skill by the listed path, then a file beside the skills folder.
+    let probe = fixture.root.join("probe.py");
+    fs::write(
+        &probe,
+        "import glob, json, sys\n\
+         def read(path):\n\
+         \x20   try:\n\
+         \x20       return open(path).read()\n\
+         \x20   except OSError as error:\n\
+         \x20       return type(error).__name__\n\
+         listed = glob.glob(sys.argv[1] + '/state/wsx/tasks/*/*/skills-plugin')[0]\n\
+         json.dump({'skill': read(listed + '/skills/simplify/SKILL.md'),\n\
+         \x20          'private': read(sys.argv[1] + '/home/.claude/settings.json')}, open(sys.argv[2], 'w'))\n",
+    )
+    .expect("write the probe");
+    let id = new_id(
+        &fixture,
+        &[&format!(
+            "SIMPLIFY WORK p.txt FORBID {} {} {}",
+            probe.display(),
+            fixture.root.display(),
+            fixture.root.join("t/probe.json").display()
+        )],
+    );
+    let task = ready(&fixture, &id);
+    let traces = fixture.traces();
+    let answer = traces
+        .iter()
+        .find_map(|t| t.get("forbid"))
+        .unwrap_or_else(|| panic!("no probe answer: {traces:?}"));
+    assert!(
+        answer["skill"]
+            .as_str()
+            .unwrap()
+            .contains("The simplify rule."),
+        "{answer}"
+    );
+    assert_eq!(answer["private"], "PermissionError", "{answer}");
+    let launch = traces
+        .iter()
+        .find(|t| t["launch"] == true && t["worker"] == true)
+        .expect("a Pi worker launch");
+    assert_eq!(launch["skills"], "simplify", "{launch}");
+    assert!(
+        !launch["argv"]
+            .as_array()
+            .unwrap()
+            .contains(&"--skill".into()),
+        "{launch}"
+    );
+    // ^ Pi's `read` of the file counts as Claude's `Read` does.
+    assert_eq!(task["record"]["simplified"], true);
+    assert_eq!(sent_back(&fixture, &task), 0);
 }

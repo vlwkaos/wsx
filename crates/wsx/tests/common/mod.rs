@@ -119,9 +119,13 @@ impl Fixture {
             .env("GIT_AUTHOR_EMAIL", "t@example.com")
             .env("GIT_COMMITTER_NAME", "t")
             .env("GIT_COMMITTER_EMAIL", "t@example.com");
-        // ^ A worker's broker or actor would route or refuse the commands.
+        // ^ A worker's broker or actor would route or refuse the commands; the runner's agent
+        // folders would stand in for the fixture's own under HOME.
         for (name, _) in std::env::vars_os() {
-            if name.to_string_lossy().starts_with("WSX_") {
+            let name = name.to_string_lossy().into_owned();
+            if name.starts_with("WSX_")
+                || ["CLAUDE_CONFIG_DIR", "PI_CODING_AGENT_DIR"].contains(&name.as_str())
+            {
                 command.env_remove(name);
             }
         }

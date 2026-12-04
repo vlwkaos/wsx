@@ -132,7 +132,6 @@ fn fail_check(project: &str, project_id: &str, id: &str, note: &str) -> Result<C
         fixes: Some(item.id.clone()),
         hold: None,
         files: Vec::new(),
-        skills: None,
         plan: false,
         steps: Steps::Skip(Vec::new()),
         project: Some(project.to_string()),

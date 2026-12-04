@@ -104,10 +104,6 @@ pub struct TaskConfig {
     /// something the host knows gets a ping turn that keeps its prompt cache warm
     /// (`tasks.agent.keepWarmSeconds`, 0 = never). ref: docs/tasks.md "Context rotation"
     pub keep_warm_seconds: u64,
-    /// `tasks.skills: owner` lends workers the owner's skills, as the lead has them.
-    pub owner_skills: bool,
-    /// `tasks.skillsOnly`: the only skills a worker gets (the lead keeps all); empty = all.
-    pub skills_only: Vec<String>,
     pub workflow: TaskWorkflow,
     pub checks: Vec<String>,
     /// `tasks.scenarios`: named end-to-end commands. The host runs the ones a change's paths
@@ -279,8 +275,6 @@ impl Default for TaskConfig {
             rotate_tokens: 200_000,
             rotate_idle_seconds: 3_600,
             keep_warm_seconds: 3_300,
-            owner_skills: false,
-            skills_only: Vec::new(),
             workflow: TaskWorkflow::default(),
             checks: Vec::new(),
             scenarios: Default::default(),

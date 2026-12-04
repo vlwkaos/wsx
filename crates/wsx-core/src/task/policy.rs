@@ -4,8 +4,8 @@
 //! `[[agents]]` entry passed. Three consumers read it: the Seatbelt profile
 //! (`wsx/src/task/boundary.rs`), the brokers' command check (`broker.rs`, `host.rs`) and the
 //! approval rules of the outward commands (`WSX_TASK_TRUST`). What a role may reach in another
-//! project and lend a worker is in the same table, and the instruction lines an agent reads
-//! are built from it, so a prompt never promises what a broker refuses.
+//! project is in the same table, and the instruction line an agent reads is built from it, so a
+//! prompt never promises what a broker refuses.
 //! ref: docs/tasks.md "Chats", "Permissions"; docs/local-model.md
 
 use serde::{Deserialize, Serialize};
@@ -272,20 +272,6 @@ impl Role {
     }
 }
 
-/// The instruction sentence of `task new --skills`: offered only where the project lends the
-/// owner's skills (`tasks.skills: owner`), the same switch `lend_refusal` reads.
-pub fn lend_line(owner_skills: bool) -> &'static str {
-    match owner_skills {
-        true => "`new --skills` lends a worker the ones its task needs. ",
-        false => "",
-    }
-}
-
-/// Why `task new --skills` is refused, or none when the project lends skills.
-pub fn lend_refusal(owner_skills: bool) -> Option<&'static str> {
-    (!owner_skills).then_some("--skills: the project lends no skills (tasks.skills is not owner)")
-}
-
 impl Role {
     /// Whether an `[[agents]]` entry whose `may` is `may` fills this role for another agent: only
     /// the organizer (the stand-in) is ever filled so, by an entry that lists `answer`. A task or
@@ -457,7 +443,5 @@ mod tests {
                 info.name
             );
         }
-        assert!(lend_line(true).contains("--skills") && lend_refusal(true).is_none());
-        assert!(lend_line(false).is_empty() && lend_refusal(false).is_some());
     }
 }

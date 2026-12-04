@@ -28,8 +28,10 @@ pub struct ClaudeAgent {
     requests: u64,
 }
 
-const SKILLS_PLUGIN_DIR: &str = "skills-plugin";
-pub(super) const SKILLS_PLUGIN_NAME: &str = "owner";
+/// The link to the owner's skills in a task's or chat's folder. The name stays from the Claude
+/// plugin it was: a resumed conversation's prompt names this path.
+const SKILLS_LINK: &str = "skills-plugin/skills";
+const SIMPLIFY_SKILL: &str = "simplify/SKILL.md";
 
 /// The agent account of the project at `project`: its profile's `CLAUDE_CONFIG_DIR`, None
 /// for the host's own. A config wsx cannot read stops the start: a guess could pick the
@@ -42,17 +44,12 @@ pub(super) fn config_root(project: &Path) -> Result<Option<PathBuf>> {
     config.claude_config_dir(project)
 }
 
-/// An agent runs with project and local settings only, which load no user skill: a plugin
-/// in its folder links the owner's skills folder, `<config root>/skills`,
-/// `$CLAUDE_CONFIG_DIR/skills` or `~/.claude/skills`. None when the owner has none.
-/// `only` (`tasks.skillsOnly`) non-empty: `skills/` is a folder of links to just those skills;
-/// one the owner lacks is skipped with a warning.
-/// ref: docs/tasks.md "Chat host", "Workflow"
-pub(super) fn skills_plugin(
-    folder: &Path,
-    root: Option<&Path>,
-    only: &[String],
-) -> Result<Option<PathBuf>> {
+/// How every agent reaches the owner's skills. It runs with project and local settings only,
+/// which load no user skill, and gets no skill listing: `<folder>/skills-plugin/skills` links
+/// the owner's skills folder (`<config root>/skills`, `$CLAUDE_CONFIG_DIR/skills` or
+/// `~/.claude/skills`), whose `SKILL.md` files it reads by hand. The link, or none when the
+/// owner has no skills. ref: docs/tasks.md "Skills"
+pub(super) fn skills_link(folder: &Path, root: Option<&Path>) -> Result<Option<PathBuf>> {
     use std::os::unix::fs::{symlink, DirBuilderExt};
     let Some(skills) = root
         .map(Path::to_path_buf)
@@ -67,52 +64,20 @@ pub(super) fn skills_plugin(
     else {
         return Ok(None);
     };
-    let plugin = folder.join(SKILLS_PLUGIN_DIR);
-    let meta = plugin.join(".claude-plugin");
+    let link = folder.join(SKILLS_LINK);
+    let parent = link.parent().unwrap_or(folder);
     std::fs::DirBuilder::new()
         .recursive(true)
         .mode(0o700)
-        .create(&meta)
-        .with_context(|| format!("cannot create {}", meta.display()))?;
-    std::fs::write(
-        meta.join("plugin.json"),
-        serde_json::json!({
-            "name": SKILLS_PLUGIN_NAME,
-            "description": "The owner's skills, lent to wsx agents",
-        })
-        .to_string(),
-    )
-    .with_context(|| format!("cannot write {}", meta.display()))?;
-    let link = plugin.join("skills");
-    if !only.is_empty() {
-        // ^ A link from an earlier launch without `only` goes; a folder is rebuilt.
-        match link.symlink_metadata() {
-            Ok(meta) if meta.is_dir() => std::fs::remove_dir_all(&link),
-            Ok(_) => std::fs::remove_file(&link),
-            Err(_) => Ok(()),
-        }
-        .with_context(|| format!("cannot replace {}", link.display()))?;
-        std::fs::create_dir(&link).with_context(|| format!("cannot create {}", link.display()))?;
-        for name in only {
-            let source = skills.join(name);
-            if source.is_dir() {
-                symlink(&source, link.join(name))
-                    .with_context(|| format!("cannot link {}", link.join(name).display()))?;
-            } else {
-                eprintln!(
-                    "wsx: tasks.skillsOnly names {name}, not in {}",
-                    skills.display()
-                );
-            }
-        }
-        return Ok(Some(plugin));
-    }
+        .create(parent)
+        .with_context(|| format!("cannot create {}", parent.display()))?;
+    // ^ A task from before every agent got every skill may hold a folder of links here.
     if link.symlink_metadata().is_ok_and(|meta| meta.is_dir()) {
         std::fs::remove_dir_all(&link)
             .with_context(|| format!("cannot replace {}", link.display()))?;
     }
     match std::fs::read_link(&link) {
-        Ok(target) if target == skills => return Ok(Some(plugin)),
+        Ok(target) if target == skills => return Ok(Some(link)),
         Ok(_) => std::fs::remove_file(&link)
             .with_context(|| format!("cannot replace {}", link.display()))?,
         Err(_) if link.symlink_metadata().is_ok() => {
@@ -121,13 +86,16 @@ pub(super) fn skills_plugin(
         Err(_) => {}
     }
     symlink(&skills, &link).with_context(|| format!("cannot link {}", link.display()))?;
-    Ok(Some(plugin))
+    Ok(Some(link))
 }
 
-/// The names of the skills in the plugin's `skills` folder, sorted: the lead's instructions
-/// list them, as the lead reads `<plugin>/skills/<name>/SKILL.md` by hand.
-pub(super) fn skill_names(plugin: &Path) -> Vec<String> {
-    let mut names: Vec<String> = std::fs::read_dir(plugin.join("skills"))
+/// The sentence of an agent's instructions about the skills behind `link` (`skills_link`):
+/// their names only.
+pub(super) fn skills_note(link: Option<&Path>) -> String {
+    let Some(link) = link else {
+        return String::new();
+    };
+    let mut names: Vec<String> = std::fs::read_dir(link)
         .into_iter()
         .flatten()
         .flatten()
@@ -135,24 +103,32 @@ pub(super) fn skill_names(plugin: &Path) -> Vec<String> {
         .filter_map(|entry| entry.file_name().into_string().ok())
         .collect();
     names.sort();
-    names
+    format!(
+        "The owner's skills are not listed: read `{}/<name>/SKILL.md` when one fits. Skills: {}. ",
+        link.display(),
+        names.join(", ")
+    )
+}
+
+/// The simplify skill's file behind the link in the task folder `folder`, when the owner has it.
+pub(super) fn simplify_skill(folder: &Path) -> Option<PathBuf> {
+    Some(folder.join(SKILLS_LINK).join(SIMPLIFY_SKILL)).filter(|file| file.is_file())
+}
+
+/// A file read of that file, by the path the agent's instructions give: how an adapter's
+/// stream shows that the agent took up the simplify skill. ref: docs/tasks.md "Workflow"
+pub(super) fn reads_simplify(path: &str) -> bool {
+    Path::new(path).ends_with(Path::new(SKILLS_LINK).join(SIMPLIFY_SKILL))
 }
 
 impl Launch {
     /// A worker edits its working copy and returns a result.
     /// `broker`: the task host's socket for `wsx task check-run` (broker.rs).
-    /// `folder`: the task's folder, where the owner's skills plugin goes (`tasks.skills`).
+    /// `folder`: the task's folder, where the link to the owner's skills goes.
     pub fn worker(record: &TaskRecord, broker: &Path, folder: &Path) -> Result<Self> {
         let settings = load_task_config(&record.project_path).map_err(anyhow::Error::msg)?;
         let root = config_root(&record.project_path)?;
-        let skills = match settings.owner_skills {
-            true => skills_plugin(
-                folder,
-                root.as_deref(),
-                record.skills.as_ref().unwrap_or(&settings.skills_only),
-            )?,
-            false => None,
-        };
+        let skills = skills_link(folder, root.as_deref())?;
         let env: Vec<(String, std::ffi::OsString)> = record
             .env
             .iter()
@@ -174,16 +150,14 @@ impl Launch {
         let boundary = Boundary::worker(record, folder, policy)?
             .adapter(&record.adapter, root.as_deref())
             .reach(&record.adapter, &record.model, &env)
+            .skills(skills.as_deref())
             .broker(broker);
         let structured = record.adapter == "claude";
-        let mut instructions = worker_instructions(record, &settings.workflow, skills.is_some());
+        let mut instructions =
+            worker_instructions(record, &settings.workflow, &skills_note(skills.as_deref()));
         // ^ An adapter without structured output reports through the broker (host.rs
         // `reported`); the schema is the same. ref: docs/tasks.md "Agents"
         if !structured {
-            instructions = instructions.replace(
-                "with the Skill tool as `owner:<name>`",
-                "in your skills list",
-            );
             instructions.push_str(&format!(
                 " End every turn by sending your result, one JSON object that matches this JSON \
                  Schema, on stdin to `wsx task result -` (for example with a quoted heredoc), \
@@ -194,7 +168,6 @@ impl Launch {
         }
         let mut launch = Self::new(&record.working_copy, boundary, &record.model, instructions);
         launch.effort = record.effort.clone();
-        launch.plugin_dirs = skills.into_iter().collect();
         launch.schema = structured.then(worker_result_schema);
         launch.env = env;
         launch.path_prefix = std::env::current_exe()
@@ -259,16 +232,7 @@ pub(super) fn account_env(root: Option<PathBuf>) -> Option<(String, std::ffi::Os
 
 /// Claude records the system prompt of a conversation's first request and reuses it on
 /// every resume (`--system-prompt-snapshot`): what changes is said in the user messages.
-fn worker_instructions(record: &TaskRecord, workflow: &TaskWorkflow, skills: bool) -> String {
-    // ^ No skill is named: the owner's skills are whatever their folder holds.
-    let skills = match skills {
-        true => format!(
-            "The owner's skills are yours with the Skill tool as `{SKILLS_PLUGIN_NAME}:<name>`: \
-             at the start, look at them and follow any whose description fits the work, such \
-             as a development workflow, a simplification or a test skill. "
-        ),
-        false => String::new(),
-    };
+fn worker_instructions(record: &TaskRecord, workflow: &TaskWorkflow, skills: &str) -> String {
     format!(
         "You are a task worker in a separate working copy on branch {}. \
          Nobody reads your terminal: work without asking questions. \
@@ -492,8 +456,7 @@ fn claude_args(launch: &Launch, session: &str, resume: bool) -> Vec<std::ffi::Os
     // call, and 7 of 20 workers read one of its files (measured 2026-11; docs/tasks.md "Agents").
     settings["autoMemoryEnabled"] = json!(false);
     let role = launch.boundary.policy().role;
-    let chat = role.chat();
-    if chat && role != Role::Lead {
+    if role.chat() && role != Role::Lead {
         // ^ The owner's CLAUDE.md files (user, project and the folders above it) are 7K to 14K
         // tokens at the start of every fresh conversation; the instructions carry the rules a
         // chat that only talks and runs tasks needs. A 12-turn blind replay judged its decisions
@@ -513,6 +476,9 @@ fn claude_args(launch: &Launch, session: &str, resume: bool) -> Vec<std::ffi::Os
         "project,local",
         "--permission-mode",
         "bypassPermissions",
+        // ^ No agent gets the Skill tool or the skill listing, 30 KB of every fresh
+        // conversation: its instructions name the owner's skills (`skills_note`).
+        "--disable-slash-commands",
         "--model",
         &launch.model,
         "--append-system-prompt",
@@ -529,15 +495,6 @@ fn claude_args(launch: &Launch, session: &str, resume: bool) -> Vec<std::ffi::Os
     }
     if let Some(schema) = &launch.schema {
         args.extend(["--json-schema".into(), schema.to_string().into()]);
-    }
-    // ^ A chat reads a skill's SKILL.md by hand: the flag drops the Skill tool and the
-    // 30 KB skill listing from every fresh conversation, and with them a plugin's skills.
-    if chat {
-        args.push("--disable-slash-commands".into());
-    } else {
-        for dir in &launch.plugin_dirs {
-            args.extend(["--plugin-dir".into(), dir.clone().into_os_string()]);
-        }
     }
     args.extend(["--disallowedTools".into(), NEVER_TOOLS.into()]);
     args
@@ -593,7 +550,7 @@ struct Turns {
     said: Vec<String>,
     /// The characters of the turn's main-conversation thinking so far.
     thought: usize,
-    /// A `Skill` call of the simplify skill came in the turn.
+    /// A `Read` of the simplify skill came in the turn.
     simplified: bool,
 }
 
@@ -764,25 +721,14 @@ fn parse_line(value: &Value, turns: &mut Turns) -> Option<AgentLine> {
     }
 }
 
-/// A `tool_use` of the `Skill` tool that loads the simplify skill, as `simplify` or as the
-/// owner's plugin skill. ref: docs/tasks.md "Workflow"
+/// A `tool_use` of `Read` on the simplify skill.
 fn runs_simplify(item: &Value) -> bool {
     item["type"] == "tool_use"
-        && item["name"] == "Skill"
+        && item["name"] == "Read"
         && item
-            .pointer("/input/skill")
+            .pointer("/input/file_path")
             .and_then(Value::as_str)
-            .is_some_and(|skill| {
-                skill == "simplify" || skill == format!("{SKILLS_PLUGIN_NAME}:simplify")
-            })
-}
-
-/// The task folder holds the skills plugin with the simplify skill: the worker was lent it.
-pub(super) fn lends_simplify(folder: &Path) -> bool {
-    folder
-        .join(SKILLS_PLUGIN_DIR)
-        .join("skills/simplify")
-        .is_dir()
+            .is_some_and(reads_simplify)
 }
 
 /// The result's `usage` sums every model call of the turn and `total_cost_usd` counts the
@@ -899,7 +845,7 @@ fn denial_text(denial: &Value) -> String {
 }
 
 fn key_argument(input: &Value) -> Option<String> {
-    ["command", "file_path", "path", "pattern", "url", "skill"]
+    ["command", "file_path", "path", "pattern", "url"]
         .iter()
         .find_map(|key| input.get(key)?.as_str().map(str::to_string))
 }

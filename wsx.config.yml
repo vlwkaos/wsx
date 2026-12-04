@@ -61,11 +61,7 @@ tasks:
   # ^ Changed paths that need no scenario: with only these, no scenario runs.
   scenarioFree: [docs, knowledge, .github, scripts, "*.md", "**/*.md", wsx.config.yml,
     Cargo.toml, Cargo.lock, "crates/*/Cargo.toml", "crates/*/tests"]
-  # ^ Workers get the owner's skills; the project's words for each stage (docs/tasks.md "Workflow").
-  skills: owner
-  # ^ Only these skills in a worker's list: all 76 cost 8.9k tokens in every prefix
-  # (docs/design/token-usage.md in git history). The manager keeps all.
-  skillsOnly: [develop, simplify, recall, memo, vet, ui-view-standards, seek, write-test]
+  # ^ The project's words for each stage (docs/tasks.md "Workflow").
   workflow:
     # ^ The steps (context, plan, build, review, memo) are the owner's, in ~/.config/wsx/wsx.config.yml.
     build: >-

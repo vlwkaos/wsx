@@ -2141,15 +2141,14 @@ impl Host {
             plan: self.record.plan,
             more_steps: step + 1 < self.record.steps.len(),
             build_waits: self.build_step() == Some(step + 1),
-            // ^ Claude's stream is the only record of a loaded skill; a second miss shows in
-            // the ready event.
+            // ^ The agent's stream is the record of a read skill; a second miss shows in the
+            // ready event.
             simplify_unrun: !self.record.small
                 && !self.record.steps.is_empty()
-                && self.record.adapter == "claude"
                 && !self.record.simplified
                 && !self.record.simplify_asked
                 && self.pending.is_empty()
-                && super::claude::lends_simplify(&self.dir.path)
+                && super::claude::simplify_skill(&self.dir.path).is_some()
                 // ^ No change to the repository: nothing to simplify.
                 && !matches!(self.delivery(&result), Some(Ok(_))),
             // ^ What a test, an assert or a capture shows is the worker's to prove: such an
@@ -2205,10 +2204,12 @@ impl Host {
                 self.record.simplify_asked = true;
                 self.save();
                 self.say("simplify did not run: sent back to the worker");
+                let file = super::claude::simplify_skill(&self.dir.path).unwrap_or_default();
                 let text = format!(
-                    "The simplify skill did not run in this task. Run {}:simplify \
-                     on your changes now, commit what it changes, then finish as before.",
-                    super::claude::SKILLS_PLUGIN_NAME
+                    "The simplify skill did not run in this task. Read `{}` with your file \
+                     read tool and follow it on your changes now, commit what it changes, then \
+                     finish as before.",
+                    file.display()
                 );
                 self.start_turn(&text, TurnTrigger::Simplify);
             }

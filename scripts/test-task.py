@@ -697,9 +697,8 @@ def run(wsx, wsxd, work, owned, part):
         (project / 'wsx.config.yml').write_text('tasks:\n  lead:\n    name: %s\n' % name)
         refused = cli('task', 'new', 'WORK a.txt', ok=False).stderr
         assert 'tasks.lead.name' in refused and word in refused, refused
-    # ^ A known key with a wrong type still fails; tasks.skills and tasks.workflow are checked.
+    # ^ A known key with a wrong type still fails; tasks.workflow is checked.
     for bad, word in (('  minFreeGb: lots\n', 'invalid type: string "lots"'), ('  land: { auto: maybe }\n', 'invalid type'),
-                      ('  skills: everyone\n', 'tasks.skills must be owner or none'),
                       ('  workflow: { build: "a\\u0007b" }\n', 'tasks.workflow.build must be'),
                       ('  env: { WSX_SOCKET: x }\n', 'tasks.env: wsx sets WSX_SOCKET itself'),
                       ('  env: { "A-B": x }\n', 'is not a variable name'),
@@ -810,9 +809,9 @@ def manager_up(created):
     configure((project / 'wsx.config.yml').read_text()
               + '  chats: { model: fake-manager, eventModel: fake-events, rotateTokens: 100000 }\n'
                 '  lead: { name: "  Atlas ", model: same, rotateTokens: 100000 }\n'
-              + '  skills: owner\n  workflow:\n    build: "Run the fixture rule."\n'
+              + '  workflow:\n    build: "Run the fixture rule."\n'
                 '    review: "Check the fixture rule."\n', 'manager config')
-    # ^ The owner's skills folder: the manager gets it as the `owner` plugin. It is the one of
+    # ^ The owner's skills folder, which every agent reads by path. It is the one of
     # demo's profile (docs/configuration.md "Profiles"), not ~/.claude.
     owner_skills = profile_root / 'skills'
     (owner_skills / 'scribe').mkdir(parents=True)
@@ -872,12 +871,11 @@ def manager_up(created):
     assert '--allowedTools' not in launch['argv'], launch['argv']
     assert launch['argv'][launch['argv'].index('--disallowedTools') + 1] == 'Agent,Workflow,ScheduleWakeup,ReportFindings', launch['argv']
     assert launch['bash_max_output'] == '8000', launch
-    # ^ A claude manager takes no plugin and no Skill tool: it reads SKILL.md by path;
+    # ^ No agent takes a plugin or the Skill tool: it reads SKILL.md by path;
     # the link in its folder stays the path.
-    assert launch['plugin_dir'] is None and '--disable-slash-commands' in launch['argv'], launch['argv']
+    assert '--plugin-dir' not in launch['argv'] and '--disable-slash-commands' in launch['argv'], launch['argv']
     plugin = home_dir(Path(created['task_dir']).parent) / 'skills-plugin'
     assert plugin.parent == home_dir(Path(created['task_dir']).parent) and plugin.resolve().is_relative_to(state.resolve()), plugin
-    assert json.loads((plugin / '.claude-plugin/plugin.json').read_text())['name'] == 'owner'
     assert os.readlink(plugin / 'skills') == str(owner_skills), os.readlink(plugin / 'skills')
     # ^ No prompts inside wsx's boundary (docs/tasks.md "Permissions").
     assert launch['mode'] == 'bypassPermissions' and 'permissions' not in launch['settings'], launch['settings']
@@ -1035,8 +1033,7 @@ def manager_up(created):
                  'Review, when asked (auto land has a review job).', 'Never touch a task on `hand`', '`wsx chat checkin`',
                  'read-only git', 'The owner\'s skills are not listed: read `%s/<name>/SKILL.md`' % (plugin / 'skills'), 'Skills: other, scribe. ', 'check rather than guess', '`wsx memory add --kind rule`',
                  '/chats/demo/notes/decisions.md', '/chats/demo/notes/context.md', 'update a section in place',
-                 '--from-chat --reply', "do not answer 'Chat <name> replies'", "'@<chat>'", '`wsx chat say --to <chat> --from-chat`',
-                 '`new --skills` lends a worker the ones its task needs'):
+                 '--from-chat --reply', "do not answer 'Chat <name> replies'", "'@<chat>'", '`wsx chat say --to <chat> --from-chat`'):
         assert rule in launch['instructions'], rule
     # ^ No brief or goal file (only the owner's `chat new` takes one); no fork, no task per area (tasks.md "Lead").
     assert 'brief' not in launch['instructions'].lower(), launch['instructions']
@@ -1062,30 +1059,10 @@ def manager_up(created):
     assert 'ran: wsx task new' in reply_to(started['id'])['text']
     manager_task = max(row['id'] for row in js('task', 'list')['tasks'])
     assert wait_state(manager_task, 'ready', 'failed')['state'] == 'ready'
-    # ^ tasks.skills: owner lends the worker the owner's skills; tasks.workflow.build is its rule.
+    # ^ The worker reads the owner's skills as the manager does; tasks.workflow.build is its rule.
     skilled = [t for t in traces() if t.get('launch') and not t.get('manager')][-1]
-    assert skilled['plugin_dir'].endswith('/%d/skills-plugin' % manager_task), skilled
-    assert 'Run the fixture rule.' in skilled['instructions'] and 'as `owner:<name>`' in skilled['instructions']
-    # ^ No tasks.skillsOnly: the worker gets every skill. With it: only the named ones, and a
-    # name the owner lacks is skipped (docs/tasks.md "Workflow").
-    assert os.readlink(Path(skilled['plugin_dir']) / 'skills') == str(owner_skills), skilled
-    unrestricted = (project / 'wsx.config.yml').read_text()
-    configure(unrestricted + '  skillsOnly: [scribe, ghost]\n', 'skills only')
-    only_task = js('task', 'new', 'WORK only.txt')['id']
-    assert wait_state(only_task, 'ready', 'failed')['state'] == 'ready'
-    only = [t for t in traces() if t.get('launch') and not t.get('manager')][-1]
-    only_dir = Path(only['plugin_dir']) / 'skills'
-    assert only_dir.is_dir() and not only_dir.is_symlink() and sorted(os.listdir(only_dir)) == ['scribe'], os.listdir(only_dir)
-    assert os.readlink(only_dir / 'scribe') == str(owner_skills / 'scribe')
-    # ^ `task new --skills` replaces tasks.skillsOnly for one task; `owner:<name>` names it too.
-    picked = js('task', 'new', 'WORK picked.txt', '--skills', 'owner:other')['id']
-    assert wait_state(picked, 'ready', 'failed')['state'] == 'ready'
-    assert show(picked)['record']['skills'] == ['other'], show(picked)['record']
-    picked_dir = Path([t for t in traces() if t.get('launch') and not t.get('manager')][-1]['plugin_dir']) / 'skills'
-    assert sorted(os.listdir(picked_dir)) == ['other'], os.listdir(picked_dir)
-    js('task', 'close', picked, '--discard')
-    assert 'is not a skill name' in cli('task', 'new', 'WORK bad.txt', '--skills', 'owner:../x', ok=False).stderr
-    configure(unrestricted, 'skills all')
+    assert '--plugin-dir' not in skilled['argv'] and 'Run the fixture rule.' in skilled['instructions'], skilled
+    assert '/%d/skills-plugin/skills/<name>/SKILL.md` when one fits. Skills: other, scribe. ' % manager_task in skilled['instructions'], skilled
     added = js('chat', 'say', 'RUN wsx task add %d "WORK s2.txt" -p demo --json' % running)
     assert '-> 0' in reply_to(added['id'])['text']
     # Any command shape reaches the broker: `;`, a heredoc with a multi-line prompt, a pipe.
@@ -1276,8 +1253,7 @@ def manager_up(created):
     assert not any(e['kind'] == 'rotated' for e in manager_entries()), 'four 50k calls do not rotate'
     assert len(replies) > 3 and {e['usage']['cost_micro_usd'] for e in replies} == {1000}, replies
     # Rotation: past rotateTokens the next turn starts a fresh conversation.
-    # ^ Without a skills folder the next launch has no plugin, keeps the Skill tool and
-    # the generic guidance.
+    # ^ Without a skills folder the next launch names none and keeps the generic guidance.
     shutil.rmtree(owner_skills)
     big = js('chat', 'say', 'BIG')
     big_reply = reply_to(big['id'])
@@ -1292,10 +1268,9 @@ def manager_up(created):
     manager_launches = [t for t in traces() if t.get('launch') and t.get('manager')]
     assert not manager_launches[-1]['resume'] and manager_launches[-1]['session'] != launch['session']
     bare = manager_launches[-1]
-    assert bare['plugin_dir'] is None, bare
-    assert 'the Skill tool as `owner:<name>`' not in bare['instructions'] and 'check rather than guess' in bare['instructions']
+    assert "The owner's skills" not in bare['instructions'] and 'check rather than guess' in bare['instructions']
     assert [e['id'] for e in chat(after=big['id']) if e['kind'] == 'message' and e['from'] == 'owner'] == [after_rotation['id']]
-    for n in (running, manager_task, heredoc_task, only_task):
+    for n in (running, manager_task, heredoc_task):
         js('task', 'close', n, '--discard')
 
     def events_with(*needles):
@@ -5127,14 +5102,14 @@ def part_deploy(created=None):
     time.sleep(1)
     assert kinds(twice, 'checks', 'revision') == ['checks', 'revision'], log(twice)
     js('task', 'close', twice, '--discard')
-    # 32ak. The simplify check (docs/tasks.md "Workflow"): a full task whose worker was lent the
-    # simplify skill and never loaded it is sent back once, and the ready event names it when it
-    # still did not; one that loads it goes ready at once; a small task is not checked.
+    # 32ak. The simplify check (docs/tasks.md "Workflow"): a full task whose owner has the
+    # simplify skill and whose worker never read it is sent back once, and the ready event names it
+    # when it still did not; one that reads it goes ready at once; a small task is not checked.
     mark('32ak')
     simplify_skill = profile_root / 'skills/simplify'
     simplify_skill.mkdir(parents=True)
     (simplify_skill / 'SKILL.md').write_text('---\nname: simplify\ndescription: fixture\n---\nx\n')
-    configure(LAND_CONFIG + '  skills: owner\n  workflow:\n    steps:\n      - {name: build, prompt: build it}\n',
+    configure(LAND_CONFIG + '  workflow:\n    steps:\n      - {name: build, prompt: build it}\n',
               'simplify check')
     never = js('task', 'new', 'WORK never.txt')['id']
     ran = js('task', 'new', 'WORK ran.txt SIMPLIFY')['id']
@@ -5143,13 +5118,11 @@ def part_deploy(created=None):
     named = js('task', 'new', '--size', 'small', 'WORK named.txt NAMEDHV')['id']
     for n in (never, ran, late, small, named):
         assert wait_state(n, 'ready', 'failed')['state'] == 'ready', log(n)
-    # ^ The log names the skill a worker loaded, not just `Skill`.
-    assert any(e['kind'] == 'agent' and e['text'] == 'Skill owner:simplify' for e in log(ran)), log(ran)
     asked = lambda n: [e for e in log(n) if e['kind'] == 'result' and e.get('trigger') == 'simplify']
     assert (len(asked(never)), len(asked(late))) == (1, 1) and not asked(ran) and not asked(small), \
         [log(n) for n in (never, ran, late, small)]
     sent = [t for t in traces() if 'The simplify skill did not run' in str(t.get('message'))]
-    assert len(sent) == 2 and all('owner:simplify' in t['message'] for t in sent), sent
+    assert len(sent) == 2 and all('/skills-plugin/skills/simplify/SKILL.md' in t['message'] for t in sent), sent
     ready_line = lambda n: wait(lambda: [line for e in events_with('#%d ready r1' % n) for line in e['text'].split('\n')
                                          if line.startswith('#%d ready r1' % n)], 'the ready event of #%d' % n, 30)[0]
     assert '; simplify did not run' in ready_line(never), manager_entries()[-6:]
@@ -6204,8 +6177,7 @@ def part_host(created=None):
     assert chat_launch['model'] == 'haiku', chat_launch
     assert chat_launch['wsx_env'] == ['WSX_AGENT_TREE', 'WSX_TASK_ACTOR', 'WSX_TASK_BROKER'], chat_launch
     assert chats()['billing']['running'], chats()
-    # ^ Demo lends no skills here, so a chat's prompt does not offer `new --skills`.
-    assert '--skills' not in chat_launch['instructions'] and 'Other projects.' in chat_launch['instructions'], chat_launch['instructions']
+    assert 'Other projects.' in chat_launch['instructions'], chat_launch['instructions']
     # A chat records a rule from its own message: `--source msg:<id>` resolves in the calling chat's log, not the first chat's.
     chat_reply('billing', js('chat', 'say', '--to', 'billing', 'Always run the billing export before a land.')['id'])
     owner_word = js('chat', 'say', '--to', 'billing', 'Rules must run the billing export.')['id']
@@ -6215,15 +6187,6 @@ def part_host(created=None):
                                      'RUN wsx memory add --kind rule --slug billing-rule --text-file %s --source msg:%s '
                                      '--verified-by owner:%s --words "run the billing export" --json' % (base / 'chat-rule.txt', owner_word, owner_word))['id'])['text']
     assert '-> 0 {"slug":"billing-rule","kind":"rule"' in ruled, ruled
-    # A chat lends a worker the owner's skills where the project lends them, as the manager does.
-    configure(LAND_CONFIG + '  skills: owner\n', 'a project that lends skills')
-    lent = chat_reply('billing', js('chat', 'say', '--to', 'billing',
-                                    'RUN wsx task new "WORK chat-lent.txt" --files chat-lent.txt -p demo --skills owner:other --json')['id'])['text']
-    assert '-> 0 ' in lent, lent
-    lent_id = max(t['id'] for t in js('task', 'list')['tasks'])
-    assert show(lent_id)['record']['skills'] == ['other'] and show(lent_id)['record']['created_by'] == 'chat:billing', show(lent_id)['record']
-    js('task', 'close', lent_id, '--discard')
-    configure(LAND_CONFIG, 'no skills lent')
     # ^ chat list and the ledger show the chat's own agent: the entry and its adapter and model.
     assert (chats()['billing']['agent'], chats()['billing']['model'], chats()['billing']['adapter']) == ('haiku-chat', 'haiku', 'claude'), chats()
     assert next(c for c in js('chat', 'ledger')['chats'] if c['name'] == 'billing')['model'] == 'haiku'

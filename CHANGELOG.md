@@ -19,6 +19,7 @@ Releases before 0.43.0 are on [GitHub Releases](https://github.com/vlwkaos/wsx/r
 
 ### Changed
 
+- Tasks: every worker and chat has all of the owner's skills with no config, as names in its instructions whose `SKILL.md` it reads itself; `tasks.skills`, `tasks.skillsOnly` and `task new --skills` are removed.
 - Tasks: a chat's `wsx task close --discard` needs no approval. What a close drops (commits, uncommitted files) is first kept under `refs/wsx/dropped/` for `tasks.prune.droppedDays` (default 14), and the answer says how to restore it. A chat never closes a task on `hand`.
 - Tasks: the trusted lead works as a plain session does: it edits, builds, tests and commits in the main checkout, reads the project's `CLAUDE.md` and `AGENTS.md`, runs any `wsx` command (`wsx session delete`, ...) and stops any process by its pid; only a push still goes through `wsx project push`. It does the owner's line of work itself and hands a branch of it to a task. Other chats are unchanged.
 - Tasks: a chat's `wsx task new` is refused when it names no `--files`, or when its `--files` meet the main checkout's uncommitted files or an open task's files; the refusal names them and says to `add` to that task or wait for it with `--after`. The owner's own `new` is not judged.
@@ -92,7 +93,7 @@ Releases before 0.43.0 are on [GitHub Releases](https://github.com/vlwkaos/wsx/r
 - Tasks: when free disk is under `tasks.minFreeGb` the host first removes the build folder of the project's task copies that nothing built in for 30 minutes (longest idle first) before it makes a task wait, and the repo service does the same each hour below 15 GB free. A cleaned copy builds again in its next check.
 - Tasks: stopping an agent also stops the processes descended from it, found by parent pid before the first signal. On macOS 26 the system gives no environment for Apple system binaries (`/bin/zsh`, `/bin/sleep`), so the `WSX_AGENT_TREE` mark missed a tool shell that Claude started in a session of its own.
 - CI: the `web` scenario's `chat` part runs on Ubuntu and its `tasks` part stays on macOS, where task agents run (the Seatbelt boundary); the `weblinux` probe scenario is gone, and the Linux jobs restore the Zig packages and the Rust build that a push to main saves.
-- Tasks: every chat has the manager's capabilities. What a role runs in another project (`-p <other>`, `say --from-chat`) and whether `new --skills` is offered is one table in `wsx_core::task::policy`; the broker, `wsx task new` and the instructions an agent reads are built from it, so a prompt no longer promises what wsx refuses. A chat's `wsx memory add --source msg:<id>` now reads that chat's own log, not the first chat's.
+- Tasks: every chat has the manager's capabilities. What a role runs in another project (`-p <other>`, `say --from-chat`) is one table in `wsx_core::task::policy`; the broker, `wsx task new` and the instructions an agent reads are built from it, so a prompt no longer promises what wsx refuses. A chat's `wsx memory add --source msg:<id>` now reads that chat's own log, not the first chat's.
 - Tasks: a task whose checks wait in a queue (the machine's check slot) is in *Waiting*, held by `queue` (`status.waits_on`), and its row says `queued 12 min`; *Moving* means an agent turn or a check that runs now.
 
 ### Removed

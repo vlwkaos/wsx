@@ -163,12 +163,6 @@ struct TasksFile {
     lead: Option<TaskLeadFile>,
     #[serde(skip_serializing_if = "Option::is_none")]
     prune: Option<TaskPruneFile>,
-    /// `owner` or `none`.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    skills: Option<String>,
-    /// Names of the owner's skills a worker gets; empty = all.
-    #[serde(rename = "skillsOnly", skip_serializing_if = "Vec::is_empty")]
-    skills_only: Vec<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     workflow: Option<TaskWorkflowFile>,
 }
@@ -622,13 +616,6 @@ fn validate_tasks(file: Option<TasksFile>) -> Result<TaskConfig, String> {
     if let Some(agent) = file.agent {
         validate_task_agent(agent, &mut config)?;
     }
-    config.owner_skills = match file.skills.as_deref() {
-        None | Some("none") => false,
-        Some("owner") => true,
-        Some(other) => return Err(format!("tasks.skills must be owner or none, not {other:?}")),
-    };
-    config.skills_only =
-        checked_skills(file.skills_only).map_err(|error| format!("tasks.skillsOnly: {error}"))?;
     if let Some(workflow) = file.workflow {
         let text = |value: Option<String>, field: &str, default: &mut String| {
             let Some(value) = value else { return Ok(()) };
@@ -811,21 +798,6 @@ fn validate_tasks(file: Option<TasksFile>) -> Result<TaskConfig, String> {
         };
     }
     Ok(config)
-}
-
-/// Names of the owner's skills, as `tasks.skillsOnly` and `task new --skills` give them: a
-/// folder name in the owner's skills folder; `owner:<name>`, as an agent sees a skill, is
-/// that name. ref: docs/tasks.md "Workflow"
-pub fn checked_skills(names: Vec<String>) -> Result<Vec<String>, String> {
-    names
-        .into_iter()
-        .map(|name| match name.strip_prefix("owner:").unwrap_or(&name) {
-            bad if bad.is_empty() || bad.starts_with('.') || bad.contains(['/', '\\', ':']) => {
-                Err(format!("{name:?} is not a skill name"))
-            }
-            good => Ok(good.to_string()),
-        })
-        .collect()
 }
 
 /// `[tasks.agent]`.

@@ -5,6 +5,7 @@ use super::agent::{
     end_stream, read_json_lines, read_lines, thinking_chars, turn_text, AgentLine, AgentProcess,
     Launch, TurnResult, UsageLimit,
 };
+use super::claude::reads_simplify;
 use super::floor;
 use anyhow::{Context, Result};
 use serde_json::{json, Value};
@@ -258,10 +259,11 @@ fn runner_progress(line: &[u8]) -> Option<String> {
 
 /// Headless and reproducible: no extensions, MCP, themes or templates of the owner's
 /// interactive Pi, and no global `AGENTS.md`. The project's own `AGENTS.md` is appended, as
-/// Claude reads only project settings. Skills: only the lent ones. A stand-in's one call has
-/// no tools, no stored conversation and only its own words. `extension` is loaded with `-e`
-/// (an explicit path still loads under `--no-extensions`). Conversations live in `owner`'s
-/// `sessions/wsx`, since the launch's own folder goes away with it.
+/// Claude reads only project settings. No skill listing: the instructions name the owner's.
+/// A stand-in's one call has no tools, no stored conversation and only its own words.
+/// `extension` is loaded with `-e` (an explicit path still loads under `--no-extensions`).
+/// Conversations live in `owner`'s `sessions/wsx`, since the launch's own folder goes away
+/// with it.
 fn pi_args(
     launch: &Launch,
     session: &str,
@@ -310,10 +312,6 @@ fn pi_args(
             break;
         }
     }
-    // ^ A Claude skills plugin holds the owner's skills folder as `skills`.
-    for dir in &launch.plugin_dirs {
-        args.extend(["--skill".into(), dir.join("skills").into_os_string()]);
-    }
     args
 }
 
@@ -342,6 +340,8 @@ struct Run {
     said: Vec<String>,
     /// The characters of the run's assistant thinking.
     thought: usize,
+    /// A `read` of the simplify skill came in the run.
+    simplified: bool,
     stop: String,
     error: String,
 }
@@ -366,6 +366,11 @@ impl Run {
             }
             "tool_execution_start" => {
                 let name = value.get("toolName")?.as_str()?;
+                self.simplified |= name == "read"
+                    && value
+                        .pointer("/args/path")
+                        .and_then(Value::as_str)
+                        .is_some_and(reads_simplify);
                 let text = match value.get("args").and_then(key_argument) {
                     Some(argument) => format!("{name} {}", clip(&argument, PROGRESS_CHARS)),
                     None => name.to_string(),
@@ -468,7 +473,7 @@ impl Run {
             usage,
             background: 0,
             thought: run.thought,
-            simplified: false,
+            simplified: run.simplified,
         }
     }
 }
@@ -522,7 +527,7 @@ fn refusal(error: &str) -> Option<UsageLimit> {
 }
 
 fn key_argument(input: &Value) -> Option<String> {
-    ["command", "path", "file_path", "pattern", "url", "skill"]
+    ["command", "path", "file_path", "pattern", "url"]
         .iter()
         .find_map(|key| input.get(key)?.as_str().map(str::to_string))
 }

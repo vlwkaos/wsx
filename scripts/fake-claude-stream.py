@@ -55,7 +55,7 @@ Each user message is a small script of words:
                in a conversation that opens with handoff notes
   OWNERQ       (worker) the summary's last line is a question for the owner
   THREEQ       (worker) end the turn blocked, the summary three numbered questions on lines of their own
-  SIMPLIFY     (worker) a Skill tool call of owner:simplify in the turn; SIMPLIFYLATE does it only in
+  SIMPLIFY     (worker) a Read of the simplify skill's SKILL.md in the turn; SIMPLIFYLATE does it only in
                the host's send-back ("The simplify skill did not run ...")
   REVIEWNO, REVIEWMUTE, REVIEWWRITE  (in a task's prompt) what its review job answers: see `review_turn`
 The host's request for handoff notes ("Write <path> for that fresh conversation") makes it
@@ -195,7 +195,7 @@ def escape(session):
 SESSION = MODEL = None
 THOUGHT = ''  # ^ The words of the last `THINK` part: the manager's follow-up writes them as its answer.
 LINES = 0
-LATE_SIMPLIFY = False  # ^ SIMPLIFYLATE: the skill loads only on the host's send-back, not on its own.
+LATE_SIMPLIFY = False  # ^ SIMPLIFYLATE: the skill is read only on the host's send-back, not on its own.
 SPENT = 0.0  # ^ The process's running `total_cost_usd`: every result carries it.
 # ^ The fields the real CLI writes on every line, as recorded in
 # crates/wsx/tests/fixtures/agent-streams/claude (docs/tasks.md "Agent stream recordings"). A line
@@ -601,7 +601,6 @@ def main():
            'broker': os.environ.get('WSX_TASK_BROKER'),
            'task_probe': os.environ.get('TASK_PROBE'),
            'manager': project is not None, 'actor': os.environ.get('WSX_TASK_ACTOR'),
-           'plugin_dir': options.get('--plugin-dir'),
            'claude_config_dir': os.environ.get('CLAUDE_CONFIG_DIR'),
            'cwd': os.getcwd()})
     # ^ A review job's launch asks for a verdict (docs/tasks.md "Review").
@@ -762,12 +761,13 @@ def main():
             # gave up at 10 minutes mid-run, and its ready task joined the owner's counts (2026-11-23).
             while not os.path.exists(release) and time.monotonic() < deadline:
                 time.sleep(0.2)
-        # ^ A worker loads the simplify skill with the Skill tool: SIMPLIFY in a turn, or, after
-        # SIMPLIFYLATE, in the turn that is the host's send-back (docs/tasks.md "Workflow").
+        # ^ A worker reads the simplify skill by the path its instructions give: SIMPLIFY in a turn,
+        # or, after SIMPLIFYLATE, in the turn that is the host's send-back (docs/tasks.md "Workflow").
         LATE_SIMPLIFY = LATE_SIMPLIFY or 'SIMPLIFYLATE' in words
         if project is None and ('SIMPLIFY' in words or (LATE_SIMPLIFY and 'The simplify skill did not run' in text)):
+            skill = instructions.split('not listed: read `', 1)[1].split('/<name>/', 1)[0] + '/simplify/SKILL.md'
             emit({'type': 'assistant', 'message': {'content': [
-                {'type': 'tool_use', 'id': 'skill-1', 'name': 'Skill', 'input': {'skill': 'owner:simplify'}}]}})
+                {'type': 'tool_use', 'id': 'skill-1', 'name': 'Read', 'input': {'file_path': skill}}]}})
             tool_result('skill-1', 'ok', False)
         denials = []
         if 'NEEDS' in words:

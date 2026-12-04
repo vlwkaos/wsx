@@ -5,7 +5,7 @@ Each `prompt` command is one run. `PIREFUSE <file>` refuses the prompt command i
 of <file>, as Pi does without an API key: no run follows. `PIHANG <file>` starts a run that writes nothing
 until <file> exists. `PIERROR <file>` ends the run as a provider's refusal, with the
 words of <file> as the error; `PICOST <usd>` reports that cost for the run; `PICTX <n>` reports a context of n tokens. A worker (its instructions name a task worker) does
-`WORK <file>` (writes and commits it), `ASKRUN <pid>` (asks the owner to run `kill <pid>`, `wsx project run`) and sends its result to `wsx task result -`, as the
+`SIMPLIFY` (reads the simplify skill's SKILL.md by the path its instructions give), `WORK <file>` (writes and commits it), `ASKRUN <pid>` (asks the owner to run `kill <pid>`, `wsx project run`) and sends its result to `wsx task result -`, as the
 Pi adapter's instructions ask; a manager answers "pi answers: <first line>". The run then
 streams Pi's own events: agent_start, an assistant message_end with usage, agent_settled.
 Launch arguments, the Pi folder (`PI_CODING_AGENT_DIR`: its files and `models.json`) and messages
@@ -146,8 +146,10 @@ def main():
     agent_dir = os.environ.get('PI_CODING_AGENT_DIR')
     worker = 'You are a task worker' in instructions
     runner = runner_policy() if option(argv, '-e') else None
+    # ^ The owner's skills as the instructions name them: the folder to read, then the names.
+    skills = re.search(r'not listed: read `(.+?)/<name>/SKILL\.md` when one fits\. Skills: (.*?)\. ', instructions)
     trace({'launch': True, 'session': session, 'model': option(argv, '--model'), 'cwd': os.getcwd(),
-           'worker': worker, 'talk_rule': "Judge from the owner's words" in instructions, 'rpc': '--mode' in argv and option(argv, '--mode') == 'rpc',
+           'worker': worker, 'skills': skills and skills.group(2), 'talk_rule': "Judge from the owner's words" in instructions, 'rpc': '--mode' in argv and option(argv, '--mode') == 'rpc',
            'no_tools': '--no-tools' in argv, 'no_session': '--no-session' in argv,
            'thinking': option(argv, '--thinking'), 'argv': argv_shown(argv),
            'agent_dir': agent_dir, 'agent_dir_files': sorted(os.listdir(agent_dir)) if agent_dir else None,
@@ -201,6 +203,9 @@ def main():
         cost = float(own[own.index('PICOST') + 1]) if 'PICOST' in own else 0.001
         context = int(own[own.index('PICTX') + 1]) if 'PICTX' in own else 100
         if worker:
+            if 'SIMPLIFY' in words and skills:
+                emit({'type': 'tool_execution_start', 'toolCallId': 's1', 'toolName': 'read',
+                      'args': {'path': skills.group(1) + '/simplify/SKILL.md'}})
             if 'LEAK' in words:
                 leak(session)
             if 'WORK' in words:

@@ -9,8 +9,7 @@ use super::agent::{
     self, new_session_id, Agent, AgentLine, Ask, Launch, Next, TurnResult, PROMPT_CACHE_MS,
 };
 use super::boundary::Boundary;
-use super::claude::{account_env, config_root, skill_names, skills_plugin, SKILLS_PLUGIN_NAME};
-use super::instructions::Skills;
+use super::claude::{account_env, config_root, skills_link, skills_note};
 use super::{broker, claude, floor, hosting, limit, notes};
 use anyhow::{Context, Result};
 use std::collections::BTreeMap;
@@ -1430,7 +1429,6 @@ impl ChatRunner {
                 let launch = Launch {
                     model: agent.model.clone(),
                     instructions: STAND_IN.into(),
-                    plugin_dirs: Vec::new(),
                     minimal: true,
                     ..launch
                 };
@@ -1880,39 +1878,25 @@ impl ChatRunner {
             false => policy::Role::Chat,
         };
         let policy = agent::policy(role, adapter, model, &env);
+        let skills = skills_link(&self.dir.path, root.as_deref())?;
         let boundary = Boundary::manager(&self.main, &self.dir.path, &overview, policy)?
             .adapter(adapter, root.as_deref())
             .reach(adapter, model, &env)
+            .skills(skills.as_deref())
             .broker(&broker_socket);
-        let skills = skills_plugin(&self.dir.path, root.as_deref(), &[])?;
-        let (workflow, owner_skills) = load_task_config(&self.main)
-            .map(|settings| (settings.workflow, settings.owner_skills))
+        let workflow = load_task_config(&self.main)
+            .map(|settings| settings.workflow)
             .unwrap_or_default();
-        let names = skills.as_deref().map(skill_names).unwrap_or_default();
-        let folder = skills.as_deref().map(|plugin| plugin.join("skills"));
-        let listed = match (&folder, adapter) {
-            (None, _) => Skills::None,
-            (Some(folder), "claude") => Skills::Folder(folder, &names),
-            (Some(_), _) => Skills::Tool,
-        };
-        let mut text = super::instructions::instructions(
+        let text = super::instructions::instructions(
             &self.project,
             &notes,
             &overview,
-            listed,
-            (&workflow, policy.role, owner_skills),
+            &skills_note(skills.as_deref()),
+            (&workflow, policy.role),
         );
-        text = chat_preamble(self.dir.named(), &self.project, &chats::goal(&self.dir)) + &text;
-        // ^ Other adapters list lent skills themselves (pi.rs `--skill`).
-        if adapter != "claude" {
-            text = text.replace(
-                &format!("with the Skill tool as `{SKILLS_PLUGIN_NAME}:<name>`"),
-                "in your skills list",
-            );
-        }
+        let text = chat_preamble(self.dir.named(), &self.project, &chats::goal(&self.dir)) + &text;
         let mut launch = Launch::new(&self.main, boundary, &self.model, text);
         launch.effort = self.effort.clone();
-        launch.plugin_dirs = skills.into_iter().collect();
         // ^ The agent's `wsx task` commands go to this host (broker.rs), which runs them as
         // the lead actor; the actor mark stays for the approval rules.
         launch.env = env;

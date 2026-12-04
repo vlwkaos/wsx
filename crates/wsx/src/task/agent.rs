@@ -63,8 +63,8 @@ pub struct TurnResult {
     /// The characters of thinking text in the turn's main conversation: some of an answer can
     /// sit there, which no reader shows. ref: docs/tasks.md "Reply text"
     pub thought: usize,
-    /// The agent loaded the simplify skill in the turn. Only Claude's stream says so; Pi
-    /// keeps no record of a loaded skill. ref: docs/tasks.md "Workflow"
+    /// The agent read the simplify skill's file in the turn: Claude's `Read`, Pi's `read`.
+    /// ref: docs/tasks.md "Workflow"
     pub simplified: bool,
 }
 
@@ -199,8 +199,6 @@ pub struct Launch {
     pub env: Vec<(String, std::ffi::OsString)>,
     /// Put first on `PATH`, so the agent's commands find this wsx build.
     pub path_prefix: Option<PathBuf>,
-    /// `--plugin-dir`: the lead's plugin of the owner's skills.
-    pub plugin_dirs: Vec<PathBuf>,
     /// A stand-in's one call: no tools and no stored conversation.
     pub minimal: bool,
 }
@@ -216,7 +214,6 @@ impl Launch {
             instructions,
             env: Vec::new(),
             path_prefix: None,
-            plugin_dirs: Vec::new(),
             minimal: false,
         }
     }

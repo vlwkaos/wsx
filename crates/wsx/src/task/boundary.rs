@@ -63,6 +63,8 @@ pub struct Boundary {
     /// again after its denial. The other denials still win over them.
     writable: Vec<PathBuf>,
     own: Vec<PathBuf>,
+    /// The owner's skills folder, as named and as resolved: read even inside a denied folder.
+    skills: Vec<PathBuf>,
     /// The project overview and the temporary files an editor writes beside it.
     own_prefix: Vec<PathBuf>,
     policy: Policy,
@@ -193,6 +195,7 @@ impl Boundary {
             deny_copies,
             writable,
             own: vec![real(own)],
+            skills: Vec::new(),
             own_prefix: Vec::new(),
             policy,
             common: real(&common),
@@ -287,6 +290,20 @@ impl Boundary {
             .map(|(host, port)| Target::new(host, *port));
         let egress = Egress::start(targets.collect()).context("cannot start the egress proxy")?;
         Ok(Some(egress))
+    }
+
+    /// The folder `link` points to (`claude::skills_link`) stays readable where a strict
+    /// profile hides the folder that holds it, as `~/.claude`. ref: docs/tasks.md "Skills"
+    pub fn skills(mut self, link: Option<&Path>) -> Self {
+        let Some(folder) = link.and_then(|link| std::fs::read_link(link).ok()) else {
+            return self;
+        };
+        // ^ Both: a skills folder that is itself a link is read as one before its target is.
+        if let (Some(parent), Some(name)) = (folder.parent(), folder.file_name()) {
+            self.skills = vec![real(parent).join(name), real(&folder)];
+            self.skills.dedup();
+        }
+        self
     }
 
     /// The host's broker socket, reachable from a strict profile.
@@ -388,6 +405,9 @@ impl Boundary {
         let (folders, credential) = self.read_denials();
         for path in folders {
             rule("deny file-read*", subpath(path));
+        }
+        for path in &self.skills {
+            rule("allow file-read*", subpath(path));
         }
         if let Some(path) = credential {
             rule(

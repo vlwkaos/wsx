@@ -359,14 +359,10 @@ pub struct TaskRecord {
     /// `task new --plan`: the first result is a plan, with no checks; set until it arrives.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub plan: bool,
-    /// `task new --skills`: the owner's skills its worker gets in place of `tasks.skillsOnly`.
-    /// ref: docs/tasks.md "Workflow"
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub skills: Option<Vec<String>>,
     /// `task new --size small`: exempt from the simplify check (docs/tasks.md "Workflow").
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub small: bool,
-    /// The agent ran the simplify skill in this task, read from its own stream.
+    /// The agent read the simplify skill's file in this task, seen in its own stream.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub simplified: bool,
     /// The host sent the worker back once to run the simplify skill.
