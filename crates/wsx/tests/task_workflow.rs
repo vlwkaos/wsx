@@ -403,9 +403,13 @@ fn a_strict_pi_worker_reads_the_owners_skills_inside_its_boundary() {
         fixture.root.join("bin/pi"),
     )
     .expect("link the fake pi");
+    // ^ A strict agent writes `TMPDIR` and not the fixture's folder, where the fakes trace by default.
+    let trace = fixture.root.join("t/pi.trace");
     fs::write(
         fixture.root.join("project/wsx.config.yml"),
-        "tasks:\n  minFreeGb: 0\n  land: { auto: false }\n  agent: { adapter: pi, model: fake/pi-model }\n",
+        format!(
+            "tasks:\n  minFreeGb: 0\n  land: {{ auto: false }}\n  agent: {{ adapter: pi, model: fake/pi-model }}\n  env: {{ FAKE_CLAUDE_TRACE: {trace:?} }}\n"
+        ),
     )
     .expect("write the project config");
     owner_steps(&fixture, &[("build", "Build it.")]);
@@ -434,7 +438,11 @@ fn a_strict_pi_worker_reads_the_owners_skills_inside_its_boundary() {
         )],
     );
     let task = ready(&fixture, &id);
-    let traces = fixture.traces();
+    let traces: Vec<Value> = fs::read_to_string(&trace)
+        .expect("the fake pi's trace")
+        .lines()
+        .map(|line| serde_json::from_str(line).expect("a trace line"))
+        .collect();
     let answer = traces
         .iter()
         .find_map(|t| t.get("forbid"))
