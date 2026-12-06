@@ -118,8 +118,8 @@ function useRowAction(key, id, index, onActing, onFailed) {
 // other actions are.
 // `onMention` puts the task's number into the manager's composer: the owner talks to the
 // manager, which relays to the worker (docs/web-client-tasks.md "Project screen"). An open
-// question has Reply (`onReply` quotes it in the composer) and Dismiss; its label and "Asks you"
-// are one button that takes the chat to the reply (`onShow` with its message id).
+// question has Reply (`onReply` opens its thread) and Dismiss; its label and "Asks you" are one
+// button that opens the reply's thread (`onShow` with its message id).
 export function NeedRow({ project, item, index, onActing, onFailed, onMention, onReply, onShow, leaving }) {
   const [status, doAct, refresh] = useRowAction(`${project}/${itemKey(item)}`, itemKey(item), index, onActing, onFailed);
   const acting = can("task_act");
@@ -219,24 +219,24 @@ function Pills({ counts, open, onToggle, bar = false }) {
 }
 
 // A routine in the Routines list: the schedule, the last run and whether it has a message. A
-// tap on the text of a routine with a message takes the chat to it (`onShow`); the actions turn
+// tap on the text of a routine with a message takes the chat to it (`onRun`); the actions turn
 // the routine on or off and run it now, for a device that may act. `onList` takes the list the
 // action answers.
-function RoutineRow({ project, row, now, onList, onShow }) {
+function RoutineRow({ project, row, now, onList, onRun }) {
   const [status, doAct] = useRowAction(`${project}/routine-${row.name}`, row.name, 0, () => {}, () => {});
   const { tone, message, context } = routineRow(row, now);
   const actions = can("task_act") && html`<${RoutineActions} row=${row} busy=${status.busy} onAct=${(verb) => doAct(async () => onList(await routineAct(project, row.name, verb)))} />`;
   return html`
     <${ListRow} rowKey=${`routine-${row.name}`} icon="routines" tone=${tone} label=${row.name} context=${context}
-      onOpen=${message != null ? () => onShow(message) : null} openLabel=${`Show the message of ${row.name}'s last run`}
+      onOpen=${message != null ? () => onRun(message) : null} openLabel=${`Show the message of ${row.name}'s last run`}
       actions=${actions} error=${status.error} />`;
 }
 
 // The open list, pinned over the composer: For you (every item that waits for the owner in the
 // server's order, then the To check items, each with its actions), Tasks (every open task in
 // its chain, under the band of the chain's head) or Routines. Done tasks are in none of them. A cleared row leaves and the focus moves to the next row's action,
-// or to the composer after the last one. Only a question's label moves the chat, to its reply.
-function Reservoir({ project, open, items, tasks, waiting, checks, routines, onRoutines, look, onLooked, onMention, onReply, onShow, onClose, onOpenList }) {
+// or to the composer after the last one. A question's label opens its thread; a routine's moves the chat to its run.
+function Reservoir({ project, open, items, tasks, waiting, checks, routines, onRoutines, look, onLooked, onMention, onReply, onShow, onRun, onClose, onOpenList }) {
   const node = useRef();
   // ^ A focus inside the list would fall to the body when the list goes: it goes to the open pill.
   const close = () => {
@@ -322,7 +322,7 @@ function Reservoir({ project, open, items, tasks, waiting, checks, routines, onR
             ${open === "routines" ? html`
               ${routines.error ? html`<p class="error empty" role="alert">${routines.error}</p>` : null}
               <ul class="reservoir-list" aria-label="Routines">
-                ${routines.routines.map((row) => html`<${RoutineRow} key=${row.name} project=${project} row=${row} now=${now} onList=${onRoutines} onShow=${onShow} />`)}
+                ${routines.routines.map((row) => html`<${RoutineRow} key=${row.name} project=${project} row=${row} now=${now} onList=${onRoutines} onRun=${onRun} />`)}
               </ul>` : null}
           </div>
         </div>
@@ -1048,7 +1048,7 @@ export function Manager({ project: id, sheet = null, task = null, item = null, c
   // ^ The header sits at the bottom, above the composer, when this device chose it (settings.js).
   const low = store.bar === "bottom";
   // ^ The open list is the top of the composer's card; a device that cannot act shows it over the pills.
-  const reservoir = html`<${Reservoir} project=${id} open=${tray} onClose=${() => toggleTray(tray)} look=${look} onLooked=${() => setLook(null)} items=${waitingForYou} tasks=${overview?.tasks ?? []} waiting=${overview?.waiting ?? []} checks=${overview?.check_items ?? []} routines=${routineList ?? { routines: [] }} onRoutines=${setRoutineList} onMention=${mention} onReply=${(line, of) => openThread(/^c\d+$/.test(of) ? `check-${of}` : `reply-${of}`)} onShow=${(of) => openThread(`reply-${of}`)} onOpenList=${setTray} />`;
+  const reservoir = html`<${Reservoir} project=${id} open=${tray} onClose=${() => toggleTray(tray)} look=${look} onLooked=${() => setLook(null)} items=${waitingForYou} tasks=${overview?.tasks ?? []} waiting=${overview?.waiting ?? []} checks=${overview?.check_items ?? []} routines=${routineList ?? { routines: [] }} onRoutines=${setRoutineList} onMention=${mention} onReply=${(line, of) => openThread(/^c\d+$/.test(of) ? `check-${of}` : `reply-${of}`)} onShow=${(of) => openThread(`reply-${of}`)} onRun=${goToReply} onOpenList=${setTray} />`;
   return html`
     <div class="page manager" data-beside=${(wide && sheet === "thread") || undefined}>
       ${!low && header}

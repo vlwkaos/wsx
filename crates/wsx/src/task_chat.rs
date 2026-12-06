@@ -722,14 +722,14 @@ impl ChatScreen {
             Some(_) => HashMap::new(),
             None => thread_bars(&self.all, &self.rows),
         };
-        self.link = None;
-        self.scroll = 0;
         self.wrapped.take();
     }
 
-    /// Show the thread of the row `key`, or the main chat again with none.
+    /// Show the thread of the row `key`, or the main chat again with none, from its newest row.
     fn open_thread(&mut self, key: Option<String>) {
         self.thread = key;
+        self.link = None;
+        self.scroll = 0;
         self.show_rows();
     }
 
@@ -1528,8 +1528,13 @@ mod tests {
             .find(|(.., target)| *target == Target::Thread("reply-2".into()))
             .unwrap();
         chat.link = Some((ms, nth));
+        chat.scroll = 3;
+        // ^ A reload keeps where the reader is; opening a thread starts at its newest row.
+        chat.show_rows();
+        assert_eq!((chat.scroll, chat.link), (3, Some((ms, nth))));
         chat.open_link();
         assert_eq!(keys(&chat), ["reply-2", "message-3", "reply-4"]);
+        assert_eq!((chat.scroll, chat.link), (0, None));
         // ^ A message written here quotes the thread's newest lead row.
         assert!(matches!(
             chat.thread_answers(),
