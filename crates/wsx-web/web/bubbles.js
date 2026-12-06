@@ -184,20 +184,17 @@ function speakerWords(project, peer, home) {
 
 // A message's author above its box. A chat of another project is a link to that chat, the route a Home row opens
 // (docs/web-client-tasks.md "Project screen").
-// ^ `lead`: the project's lead speaks (the main chat, no goal): the stylesheet draws "lead" after
-// its name, if shown; the bubble's own label says it, so the author's text stays the name.
-const Author = ({ name, target, lead }) => target
+// ^ The name is a chat's agent's (the lead's): the stylesheet draws "(lead)" after it; the bubble's
+// own label says it, so the author's text stays the name.
+const Author = ({ name, target }) => target
   ? html`<a class="bubble-author" href=${`#/c/${encodeURIComponent(target)}`} aria-label=${`Open chat ${target}`}>${name}</a>`
-  : html`<p class="bubble-author" aria-hidden="true" data-role=${lead ? "lead" : null}>${name}</p>`;
+  : html`<p class="bubble-author" aria-hidden="true" data-role="lead">${name}</p>`;
 
 // One message. `home` turns its text runs into task chips; a message of another project's chat
 // reads its bare `#n` as that project's task.
-// `plain`: the project chat's own manager has no name of its own, the project's, which the top row
-// shows: its bubbles keep no author line.
-export function Bubble({ project, row, words: home, fresh, onNeed, plain, lead }) {
+export function Bubble({ project, row, words: home, fresh, onNeed }) {
   const out = row.author === "owner";
   const own = row.author === "manager";
-  const role = lead && own;
   const peer = row.author.startsWith("peer:") ? row.author.slice(5) : null;
   const { words, target } = speakerWords(project, peer, home);
   const id = `bubble-${row.key}`;
@@ -217,12 +214,12 @@ export function Bubble({ project, row, words: home, fresh, onNeed, plain, lead }
     "data-at": row.pending ? null : row.at, "data-key": row.key, "data-in": out || row.pending ? null : "",
     "data-quote": row.quote ?? null, "data-id": row.quote != null ? row.id ?? null : null,
     "data-pending": row.pending ? "" : null, "data-asks": row.asks ? "" : null, "data-routine": row.post ? "" : null, "data-level": row.level ?? null,
-    "aria-label": `${row.name}${role ? ", lead" : ""}, ${clock(row.at)}${row.asks ? ", Asks you" : row.level ? `, ${tag}` : row.post ? ", Routine" : ""}`,
+    "aria-label": `${row.name}${own ? ", lead" : ""}, ${clock(row.at)}${row.asks ? ", Asks you" : row.level ? `, ${tag}` : row.post ? ", Routine" : ""}`,
   };
   return html`
     <${Frame} side=${out ? "out" : "in"} speaker=${peer == null ? row.author : "peer"} first=${row.first} last=${row.last}
       time=${row.pending ? "Sending…" : clock(row.at)} attrs=${attrs}
-      author=${!out && (row.first || target) && (!(plain && own) || role) && html`<${Author} name=${plain && own ? null : row.name} target=${target} lead=${role} />`}
+      author=${!out && (row.first || target) && html`<${Author} name=${row.name} target=${target} />`}
       head=${html`${mark && html`<p class="bubble-tag" role="img" aria-label=${mark[1]} title=${mark[1]}><${Icon} name=${mark[0]} /></p>`}${tag && html`<p class="bubble-tag">${tag}</p>`}`}>
       ${body}
     <//>`;
@@ -230,23 +227,23 @@ export function Bubble({ project, row, words: home, fresh, onNeed, plain, lead }
 
 // A To check item in the chat: from the manager, with what to check, its capture and Try, Fail,
 // Skip and Pass, or its result once decided (checks.js `CheckRow`). It counts as a new message.
-export function CheckBubble({ project, row, names, fresh, onReply, plain }) {
+export function CheckBubble({ project, row, names, fresh, onReply }) {
   const attrs = {
     class: "bubble check-bubble", "data-fresh": fresh ? "" : null, "data-at": row.at, "data-key": row.key, "data-in": "",
-    "data-quote": checkQuote(row.item), "data-id": row.item.id, "aria-label": `${names.manager}, to check, ${clock(row.at)}`,
+    "data-quote": checkQuote(row.item), "data-id": row.item.id, "aria-label": `${names.lead}, lead, to check, ${clock(row.at)}`,
   };
   return html`
     <${Frame} side="in" speaker="manager" first last time=${clock(row.at)} attrs=${attrs}
-      author=${!plain && html`<p class="bubble-author" aria-hidden="true">${names.manager}</p>`} head=${html`<p class="bubble-tag">To check</p>`}>
+      author=${html`<p class="bubble-author" aria-hidden="true" data-role="lead">${names.lead}</p>`} head=${html`<p class="bubble-tag">To check</p>`}>
       <${CheckRow} project=${project} item=${row.item} onReply=${onReply} tag="div" />
     <//>`;
 }
 
 // The manager writes: three dots, still where the user asked for less motion.
 export const Dots = () => html`<span class="typing-dot" aria-hidden="true"></span><span class="typing-dot" aria-hidden="true"></span><span class="typing-dot" aria-hidden="true"></span>`;
-export const Typing = ({ name, plain, lead }) => html`
+export const Typing = ({ name }) => html`
   <article class="bubble" data-side="in" data-speaker="manager" data-first="" data-last="" role="status">
-    ${(!plain || lead) && html`<${Author} name=${plain ? null : name} lead=${lead} />`}
+    <${Author} name=${name} />
     <div class="bubble-box typing"><span class="visually-hidden">${name} is typing</span><${Dots} /></div>
   </article>`;
 
@@ -273,13 +270,13 @@ export function StatusLine({ project, row, fresh }) {
 // The manager's reply to events or to another chat: a muted line under its name, the marks of the
 // events it answers first, then its words in full when it is one sentence, else its first
 // sentence and More.
-export function QuietReply({ project, row, words, fresh, plain, lead }) {
+export function QuietReply({ project, row, words, fresh }) {
   const [open, setOpen] = useState(false);
   // ^ Its first sentence (wsx-core `first_sentence`, none when that is all of it), never cut inside.
   const whole = open || row.first_sentence == null;
   return html`
-    <article class="reply-line" data-speaker="manager" data-fresh=${fresh ? "" : null} data-key=${row.key} data-at=${row.at} aria-label=${`${row.name}${lead ? ", lead" : ""}, ${clock(row.at)}`}>
-      ${row.first && (!plain || lead) && html`<${Author} name=${plain ? null : row.name} lead=${lead} />`}
+    <article class="reply-line" data-speaker="manager" data-fresh=${fresh ? "" : null} data-key=${row.key} data-at=${row.at} aria-label=${`${row.name}, lead, ${clock(row.at)}`}>
+      ${row.first && html`<${Author} name=${row.name} />`}
       ${row.tokens?.length > 0 && html`<p class="reply-tokens"><${Tokens} project=${project} tokens=${row.tokens} /></p>`}
       ${open
         ? html`<div class="reply-text reply-open"><${Markdown} text=${row.text} words=${words} relative=${relativeOf(project)} prose /></div>`
@@ -311,13 +308,13 @@ export function TalkLine({ project, row, words: home, all = false }) {
         <span class="talk-head"><span class="fold-count">${tag}</span><span class="talk-time">${clock(row.at)}</span></span>
         <span class="talk-open" aria-hidden="true"><${Icon} name="chevron" /></span>
         <button class="fold-toggle" type="button" aria-expanded=${open} aria-label=${`${open ? "Hide" : "Show"} the messages with ${row.name}`} onClick=${() => setOpen(!open)}>
-          ${!open && html`<span class="talk-preview">${newest.name !== row.name && html`<span class="talk-writer">${newest.name}</span> `}${newest.text.split("\n").find((line) => line.trim())}</span>`}
+          ${!open && html`<span class="talk-preview">${!newest.peer && html`<span class="talk-writer" data-role="lead">${newest.name}</span> `}${newest.text.split("\n").find((line) => line.trim())}</span>`}
         </button>
       </div>
       ${open && row.said.map((said, index) => {
-        const { words, target } = speakerWords(project, said.peer, home);
+        const { words } = speakerWords(project, said.peer, home);
         return html`<div class="reply-text reply-open" key=${index}>
-          ${said.peer ? html`<${TalkName} name=${said.name} chat=${target} />` : html`<p class="bubble-author">${said.name}</p>`}
+          ${said.peer ? html`<span class="talk-name" data-role="lead">${said.name}</span>` : html`<p class="bubble-author" data-role="lead">${said.name}</p>`}
           <${Markdown} text=${said.text} words=${words} relative=${relativeOf(project)} prose />
         </div>`;
       })}

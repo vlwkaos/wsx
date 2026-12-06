@@ -340,8 +340,8 @@ pub fn hints(chat: &ChatScreen) -> Vec<String> {
     }
 }
 
-/// the lead's name (another chat: its name) on the left, the To check and approval counts on
-/// the right; another chat has none.
+/// the chat's name on the left, then its project (another chat), its agent's name and the agent in
+/// use, muted; the To check and approval counts on the right; another chat has none.
 fn heading(chat: &ChatScreen, width: usize) -> Line<'static> {
     let checks = chat
         .items
@@ -366,12 +366,8 @@ fn heading(chat: &ChatScreen, width: usize) -> Line<'static> {
             if approvals == 1 { "" } else { "s" }
         ),
     };
-    // ^ Another chat is titled by its name (docs/tasks.md "Chats").
-    let who = match &chat.chat {
-        Some(name) => name.clone(),
-        None => chat.who().to_string(),
-    };
-    let who = truncate_to_width(&who, width / 2);
+    // ^ The chat is titled by its name, its agent is not (docs/tasks.md "Chats").
+    let who = truncate_to_width(chat.shown(), width / 2);
     // ^ The agent in use now, after the project (docs/tasks.md "Agents").
     let agent = chat
         .agent
@@ -379,8 +375,8 @@ fn heading(chat: &ChatScreen, width: usize) -> Line<'static> {
         .map_or(String::new(), |agent| format!(" · {agent}"));
     let project = truncate_to_width(
         &match chat.chat {
-            Some(_) => agent.clone(),
-            None => format!(" {}{agent}", chat.project),
+            Some(_) => format!(" · {} · {} (lead){agent}", chat.project, chat.who()),
+            None => format!(" · {} (lead){agent}", chat.who()),
         },
         width.saturating_sub(Line::from(who.as_str()).width() + counts.len() + 2),
     );
@@ -388,7 +384,7 @@ fn heading(chat: &ChatScreen, width: usize) -> Line<'static> {
         Line::from(who.as_str()).width() + Line::from(project.as_str()).width() + counts.len();
     Line::from(vec![
         Span::styled(who, Style::default().fg(theme::ACCENT).bold()),
-        Span::styled(project, Style::default().fg(theme::TEXT)),
+        Span::styled(project, Style::default().fg(theme::TEXT_MUTED)),
         Span::raw(" ".repeat(width.saturating_sub(used).max(2))),
         Span::styled(counts, Style::default().fg(theme::TEXT_MUTED)),
     ])
@@ -411,12 +407,12 @@ fn status(chat: &ChatScreen, width: usize) -> Line<'static> {
     } else if chat.busy {
         let doing = chat.activity.as_deref().unwrap_or("thinking");
         (
-            format!("{} is working: {doing}", chat.who()),
+            format!("{} (lead) is working: {doing}", chat.who()),
             theme::WORKING,
         )
     } else if chat.loaded && !chat.running {
         (
-            format!("{} is not running; a message starts it", chat.who()),
+            format!("{} (lead) is not running; a message starts it", chat.who()),
             theme::TEXT_MUTED,
         )
     } else {
@@ -436,18 +432,16 @@ fn clock(unix_ms: u64) -> String {
 /// limit or note as one muted line, and a run of quiet replies under the lead's name once
 /// (`chat_rows`). A link shows its words underlined, the selected one reversed; the second
 /// value is the line of the selected link. The heading of the `marked` message is reversed.
-/// `lead`: the other side is the project's lead, and its name is followed by "lead".
 pub fn chat_lines(
     rows: &[ChatRow],
     width: usize,
     selected: Option<(u64, usize)>,
     marked: Option<u64>,
     opened: &HashSet<String>,
-    lead: bool,
 ) -> (Vec<Line<'static>>, Option<usize>) {
     let role = |row: &ChatRow| {
-        (lead && row.author == Some(Speaker::Agent))
-            .then(|| Span::styled("  lead", Style::default().fg(theme::TEXT_SUBTLE)))
+        (row.author == Some(Speaker::Agent))
+            .then(|| Span::styled(" (lead)", Style::default().fg(theme::TEXT_SUBTLE)))
     };
     let mut lines = Vec::new();
     let mut selected_line = None;

@@ -352,9 +352,12 @@ textarea.input { padding: var(--space-2) var(--space-3); resize: vertical; }
 .bar-state { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; font-size: var(--font-size-sm); color: var(--color-muted); white-space: nowrap; }
 .bar-model, .bar-projects { color: var(--color-muted); }
 
-/* ^ One line: the name, its role, then the model, or the state (the typing dots) in its place. */
+/* ^ Two lines: the chat's name; then its projects (a chat that is not the first), its agent's name and the model, or the state (the typing dots) in its place. */
 .bar-state .typing-dot { width: calc(var(--space-1) * 1.5); height: calc(var(--space-1) * 1.5); }
 .bar-title .bar-model, .bar-title .bar-projects { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--font-size-sm); }
+.manager .bar-title { display: grid; grid-template-columns: minmax(0, max-content) max-content; justify-content: start; gap: 0 var(--space-1); align-content: center; line-height: 1.25; }
+.manager .bar-title .bar-label { grid-column: 1 / -1; }
+.manager .bar-title .bar-projects ~ .bar-model::before { content: "· "; }
 /* A session's model shows in the wide layout only, as the project chat's tag: on a phone the switch leaves no room for it. */
 .app:not([data-wide]) .session .bar-model { display: none; }
 .bar-tools { flex: 0 0 auto; display: flex; }
@@ -711,11 +714,11 @@ div.steps .steps-summary { cursor: default; }
 .slash-name { flex: 0 0 auto; font-family: var(--font-terminal); color: var(--color-text); }
 .slash-description { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--color-muted); }
 .slash-source { flex: 0 0 auto; color: var(--color-faint); font-size: var(--font-size-label); }
-/* ^ Two lines in one control height: the name or title and its state; then the word a pick types,
+/* ^ Two lines, a control height and a space-4 tall: the name or title and its state; then the word a pick types,
    boxed, and the goal or status sentence. Nothing wraps. */
 .slash-option[data-two] {
   display: grid; grid-template-columns: minmax(0, 1fr) fit-content(60%); align-content: center; align-items: baseline;
-  gap: 0 var(--space-2); min-height: var(--size-control); padding-block: var(--space-1);
+  gap: var(--space-1) var(--space-2); min-height: calc(var(--size-control) + var(--space-4)); padding-block: var(--space-2);
 }
 .slash-option[data-two] > .slash-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: inherit; font-weight: var(--font-weight-strong); }
 .slash-end { display: flex; justify-content: flex-end; align-items: baseline; gap: var(--space-2); min-width: 0; white-space: nowrap; }
@@ -790,6 +793,7 @@ div.steps .steps-summary { cursor: default; }
 .app:not([data-wide]) .slash-option:not([data-two]) > .slash-name { grid-area: name; }
 .app:not([data-wide]) .slash-option:not([data-two]) > .slash-source { grid-area: source; }
 .app:not([data-wide]) .slash-option:not([data-two]) > .slash-description { grid-area: description; }
+.app:not([data-wide]) .slash:has([data-two]) { max-height: calc((var(--size-control) + var(--space-4)) * 4.5); }
 body[data-short] .app:not([data-wide]) .slash { max-height: calc(var(--size-control) * 3.5); }
 /* A blocked agent takes its answer in the terminal: this row stands where the composer was. */
 .attention {
@@ -898,10 +902,9 @@ body[data-short] .app:not([data-wide]) .slash { max-height: calc(var(--size-cont
 .bubble:not([data-first]) { margin-top: calc(var(--space-1) - var(--space-3)); }
 .bubble-author, .bubble-time, .bubble-tag { font-size: var(--font-size-sm); color: var(--color-muted); padding-inline: var(--space-1); }
 .bubble-author { font-weight: var(--font-weight-medium); }
-/* The lead's tag after its name: the muted text, regular weight (docs/web-client-tasks.md "Project screen"). */
-/* The lead's tag: "<project> lead" on its replies, its Home row and its chat header. */
-:is(.bubble-author, .row-label, .bar-label)[data-role]::after { content: attr(data-role); color: var(--color-muted); font-weight: normal; }
-:is(.bubble-author, .row-label, .bar-label)[data-role]:not(:empty)::after { margin-inline-start: var(--space-2); }
+/* The lead's tag after its agent's name: the muted text, regular weight (docs/web-client-tasks.md "Project screen"). */
+:is(.bubble-author, .talk-name, .talk-writer)[data-role]::after { content: "(" attr(data-role) ")"; color: var(--color-muted); font-weight: normal; }
+:is(.bubble-author, .talk-name, .talk-writer)[data-role]:not(:empty)::after { margin-inline-start: var(--space-1); }
 .bubble-tag { padding: 0 0 var(--space-1); }
 .bubble-box {
   min-width: 0; max-width: 100%; padding: var(--space-2) var(--space-3); border-radius: var(--radius-control);

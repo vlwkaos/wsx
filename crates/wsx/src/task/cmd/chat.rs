@@ -487,9 +487,9 @@ pub(crate) fn lead_command(project: Option<&str>, json: bool) -> Result<()> {
     let (started, dir) = ensure_lead(project)?;
     let state = if started { "started" } else { "running" };
     if json {
-        let (project, main) = project_entry(project)?;
+        let (_, main) = project_entry(project)?;
         let settings = load_task_config(&main).map_err(|error| anyhow::anyhow!(error))?;
-        let name = settings.lead_shown_name(&project);
+        let name = chats::lead_name(&dir, settings.lead_name.as_deref());
         print_json(&json!({ "state": state, "socket": dir.socket_path(), "name": name }))
     } else {
         println!("lead {state}");

@@ -204,22 +204,24 @@ const MAX_NOTES_READ: u64 = 256 * 1024;
 
 /// A chat's instructions open with its name, when it is not the main chat, and its purpose, when
 /// the owner set one, then the lead's: one text for every chat. The main chat with no purpose
-/// is the project's lead (docs/tasks.md "Lead").
-fn chat_preamble(chat: Option<&str>, project: &str, goal: &str) -> String {
+/// is the project's lead (docs/tasks.md "Lead"). `name` is the agent's own (`chats::lead_name`),
+/// which it signs what it sends to another chat with.
+fn chat_preamble(chat: Option<&str>, project: &str, goal: &str, name: &str) -> String {
     let goal = goal.trim();
+    let signs = format!("Your name is {name}: sign what you send to another chat with it.");
     if chat.is_none() && goal.is_empty() {
         return format!(
             "You are the lead of the project {project}: its always-open chat, with no goal of your \
-             own.\n\n"
+             own. {signs}\n\n"
         );
     }
-    let who = chat.map(|chat| format!("You are {chat}, a chat of the project {project}."));
+    let who = match chat {
+        Some(chat) => format!("You are {chat}, a chat of the project {project}. {signs}"),
+        None => signs,
+    };
     let purpose = (!goal.is_empty()).then(|| format!("The owner's purpose for this chat:\n{goal}"));
-    let parts: Vec<String> = who.into_iter().chain(purpose).collect();
-    match parts.is_empty() {
-        true => String::new(),
-        false => parts.join(" ") + "\n\n",
-    }
+    let parts: Vec<String> = [who].into_iter().chain(purpose).collect();
+    parts.join(" ") + "\n\n"
 }
 
 /// The lead's boundary profile as text. ref: scripts/test-manager-boundary.py
@@ -1918,17 +1920,21 @@ impl ChatRunner {
             .skills(root.as_deref())
             .broker(&broker_socket);
         let skills = skills_link(&self.dir.path, root.as_deref())?;
-        let workflow = load_task_config(&self.main)
-            .map(|settings| settings.workflow)
-            .unwrap_or_default();
+        let settings = load_task_config(&self.main).unwrap_or_default();
+        let name = chats::lead_name(&self.dir, settings.lead_name.as_deref());
         let text = super::instructions::instructions(
             &self.project,
             &notes,
             &overview,
             &skills_note(skills.as_deref()),
-            (&workflow, policy.role),
+            (&settings.workflow, policy.role),
         );
-        let text = chat_preamble(self.dir.named(), &self.project, &chats::goal(&self.dir)) + &text;
+        let text = chat_preamble(
+            self.dir.named(),
+            &self.project,
+            &chats::goal(&self.dir),
+            &name,
+        ) + &text;
         let mut launch = Launch::new(&self.main, boundary, &self.model, text);
         launch.effort = self.effort.clone();
         // ^ The agent's `wsx task` commands go to this host (broker.rs), which runs them as

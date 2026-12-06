@@ -676,7 +676,7 @@ if (slid.length) await fail(`rows of the first read play the entry: ${JSON.strin
 const optionNamed = (name) => `[...document.querySelectorAll('.slash-option')].find((node) => node.querySelector('.slash-name')?.textContent === ${JSON.stringify(name)})`;
 // ^ The page in a scheme once its marks have faded to the scheme's colors (app.css transitions).
 const inScheme = async (scheme) => { await evaluate(scheme === "light" ? "document.documentElement.dataset.scheme = 'light'" : "delete document.documentElement.dataset.scheme"); await pause(1000); };
-// Every row of an open `@` or `#` list at 390 px: two lines in one control height (44 px), the key a
+// Every row of an open `@` or `#` list at 390 px: two lines in 60 px (a control and a space-4), the key a
 // pick types whole on one line under the name (docs/web-client-tasks.md "Project screen"). Captured in both schemes.
 async function twoLineList(name) {
   const rows = await evaluate(`[...document.querySelectorAll('.slash-option')].map((row) => {
@@ -684,7 +684,7 @@ async function twoLineList(name) {
       return node && { text: node.textContent, top: box.top, bottom: box.bottom, lines: Math.round(box.height / parseFloat(getComputedStyle(node).lineHeight)), cut: node.scrollWidth > node.clientWidth }; };
     return { height: Math.round(row.getBoundingClientRect().height), name: part('.slash-name'), state: part('.slash-state'), key: part('.slash-key'), second: part('.slash-description') };
   })`);
-  const wrong = rows.filter(({ height, name, state, key, second }) => height !== 44 || [name, state, key, second].some((part) => !part || part.lines !== 1) || key.cut || !/^[@#]./.test(key.text) || key.top < name.bottom - 1);
+  const wrong = rows.filter(({ height, name, state, key, second }) => height !== 60 || [name, state, key, second].some((part) => !part || part.lines !== 1) || key.cut || !/^[@#]./.test(key.text) || key.top < name.bottom - 1);
   if (size[0] !== 390 || !rows.length || wrong.length) await fail(`${name}: at ${size[0]} px these rows are not two lines with a whole key: ${JSON.stringify(wrong)}`);
   for (const scheme of ["dark", "light"]) { await inScheme(scheme); await shot(`${name}-${scheme}`, ".composer-send"); }
   await inScheme("dark");
@@ -3368,7 +3368,9 @@ for (const wide of [false, true]) {
   // a Talked to row, closed: open it to read who wrote.
   await evaluate("(async () => { for (const toggle of document.querySelectorAll('.log [data-talk] .fold-toggle')) if (toggle.getAttribute('aria-expanded') === 'false') toggle.click(); await new Promise((done) => setTimeout(done, 100)); })()");
   const speakers = await evaluate(`[...document.querySelectorAll('.log .bubble, .log [data-talk] .reply-text')].map((node) => node.querySelector('.bubble-author, .talk-name')?.textContent ?? '').filter(Boolean)`);
-  if (!speakers.includes(await homeOf(project)) || !speakers.includes("billing") || speakers.includes(shownName)) await fail(`the chat's speakers are ${speakers}`);
+  // ^ The speakers are the chats' agents, the leads, by their own names, and no chat's name.
+  const billingLead = await evaluate(`fetch('api/tasks/${project}/chat?chat=billing').then((r) => r.json()).then((data) => data.manager.name)`);
+  if (!speakers.includes(shownName) || !speakers.includes(billingLead) || speakers.includes("billing") || speakers.includes(await homeOf(project))) await fail(`the chat's speakers are ${speakers}, not the leads ${shownName} and ${billingLead}`);
   if (!wide) {
     const answered = await count(".log .bubble[data-side=in]");
     await typeInto(".composer-field", "STATUS");

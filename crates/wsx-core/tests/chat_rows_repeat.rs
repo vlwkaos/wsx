@@ -11,10 +11,7 @@ fn rows(log: Vec<serde_json::Value>) -> Vec<String> {
         .map(|line| serde_json::from_value(line).unwrap())
         .collect();
     let refs: Vec<&ChatEntry> = log.iter().collect();
-    let names = Names {
-        own: "manager",
-        manager: "manager",
-    };
+    let names = Names { own: "manager" };
     chat_rows(&refs, &[], &[], &[], &names)
         .into_iter()
         .map(|row| match row.text.is_empty() {

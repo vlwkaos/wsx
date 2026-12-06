@@ -30,10 +30,7 @@ fn an_asked_approval_is_one_row_with_one_tag() {
         json!({ "kind": "request", "id": "a3", "action": "push", "lease": "abc", "unix_ms": 250 }),
     )
     .unwrap();
-    let names = Names {
-        own: "manager",
-        manager: "manager",
-    };
+    let names = Names { own: "manager" };
     for (what, log) in [
         ("one reply", vec![owner.clone(), reply.clone()]),
         (
@@ -76,10 +73,7 @@ fn a_read_after_an_id_hangs_no_approval_on_a_later_quiet_reply() {
         json!({ "kind": "request", "id": "a3", "action": "land", "task": 3, "unix_ms": 250 }),
     )
     .unwrap();
-    let names = Names {
-        own: "manager",
-        manager: "manager",
-    };
+    let names = Names { own: "manager" };
     let read = |window: &Window| {
         page(&dir, window, &names, &[&request], 600, |_| {})
             .unwrap()

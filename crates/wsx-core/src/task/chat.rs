@@ -486,20 +486,8 @@ impl From<Speaker> for String {
 
 /// The names the rows show.
 pub struct Names<'a> {
-    /// The chat's other side: the lead's shown name (`lead_shown_name`), or the chat's.
+    /// The chat's agent, its other side: `chats::lead_name`. Not the chat's name.
     pub own: &'a str,
-    /// The project's lead, as another chat names it (`lead_name_in`).
-    pub manager: &'a str,
-}
-
-/// How a chat names the project's first chat: its shown name, and in another chat (`chat`) the
-/// word `lead` after it, so the room has three speakers (the owner, the lead, the chat)
-/// and the bare project name is none. ref: docs/tasks.md "Chats"
-pub fn lead_name_in(chat: Option<&str>, shown: &str) -> String {
-    match chat {
-        Some(_) => format!("{shown} lead"),
-        None => shown.to_string(),
-    }
 }
 
 /// What a muted row says as marks: one task, its new state and its checks. Built from the facts
@@ -533,7 +521,7 @@ impl Token {
 /// One message of a `Talk` row.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Said {
-    /// Who wrote it: the other chat's name, or the chat's own lead.
+    /// Who wrote it: the other chat's agent's name, or the chat's own lead's.
     pub name: String,
     /// The other chat's key (`Party::key`) when it wrote it; none for the chat's own lead, so
     /// a client reads a bare `#n` as the right project's task.
@@ -679,17 +667,11 @@ pub fn read_for(
     window: &Window,
     edit: impl FnMut(&mut ChatEntry),
 ) -> Result<Reading> {
-    let shown = settings.lead_shown_name(project);
-    let chat = dir.and_then(ChatDir::named);
-    let manager = lead_name_in(chat, shown);
     let own = dir.map_or_else(
-        || shown.to_string(),
-        |dir| super::chats::shown_name(dir, shown),
+        || settings.lead_shown_name(project).to_string(),
+        |dir| super::chats::lead_name(dir, settings.lead_name.as_deref()),
     );
-    let names = Names {
-        own: &own,
-        manager: &manager,
-    };
+    let names = Names { own: &own };
     let viewer = super::chats::Viewer::new(store_id, dir.map(|dir| dir.chat.as_str()));
     let approvals = super::chats::approvals_of(super::store::read_approvals(store_id)?, &viewer);
     let items = super::chats::checks_of(store_id, super::checks::open_items(store_id)?, &viewer);
@@ -1010,9 +992,25 @@ fn row_key(entry: &ChatEntry, kind: &str) -> String {
     }
 }
 
-/// A peer's name: a chat's.
+/// A peer chat's directory, when it has one.
+fn peer_dir(party: &Party) -> Option<ChatDir> {
+    ChatDir::existing(party.name()).ok().flatten()
+}
+
+/// A peer's name as a chat: its title, else its id.
 fn peer_name(party: &Party) -> String {
-    party.name().to_string()
+    peer_dir(party)
+        .map(|dir| super::chats::title(&dir))
+        .filter(|title| !title.is_empty())
+        .unwrap_or_else(|| party.name().to_string())
+}
+
+/// What a peer's words are under: its agent's name.
+fn peer_lead(party: &Party) -> String {
+    peer_dir(party).map_or_else(
+        || party.name().to_string(),
+        |dir| super::chats::lead_name(&dir, None),
+    )
 }
 
 /// The row of a message from the owner, a chat or a chat. Events have `event_rows`; a recap
@@ -1055,7 +1053,7 @@ fn talk(
         author: Some(Speaker::Peer(with.clone())),
         tag: Some(format!("Talked to {name}")),
         said: vec![Said {
-            name: from.map_or_else(|| own.to_string(), peer_name),
+            name: from.map_or_else(|| own.to_string(), peer_lead),
             peer: from.map(Party::key),
             text: text.to_string(),
         }],

@@ -122,7 +122,8 @@ fn a_chats_purpose_reaches_its_instructions_and_only_the_owner_changes_it() {
     let instructions = last_instructions(&fixture, "purpose");
     assert!(!instructions.contains("purpose for this chat") && !goal_file.exists());
     assert!(
-        instructions.starts_with("You are purpose, a chat of the project demo.\n\n"),
+        instructions.starts_with("You are purpose, a chat of the project demo. Your name is ")
+            && instructions.contains(": sign what you send to another chat with it.\n\n"),
         "{instructions}"
     );
 
@@ -140,7 +141,9 @@ fn a_chats_purpose_reaches_its_instructions_and_only_the_owner_changes_it() {
     say(&fixture, "demo", "HOME TURN");
     let home = last_instructions(&fixture, "demo");
     assert!(
-        home.starts_with("The owner's purpose for this chat:\nKeep the invoices exact.\n\n")
+        home.starts_with("Your name is ")
+            && home
+                .contains("it. The owner's purpose for this chat:\nKeep the invoices exact.\n\n")
             && !home.contains("You are the lead"),
         "{home}"
     );

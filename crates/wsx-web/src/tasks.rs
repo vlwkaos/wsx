@@ -108,8 +108,8 @@ pub struct OverviewKey {
     stamp: store::Stamp,
     /// The open chats and the main chat: a chat that opens or closes moves tasks between views.
     chats: (Vec<String>, Option<String>),
-    /// `land.auto` and the lead's shown name.
-    settings: Option<(bool, String)>,
+    /// `land.auto`.
+    settings: Option<bool>,
 }
 
 /// A built overview and when, by project and the chat that looks ("" is the main chat).
@@ -168,12 +168,7 @@ fn overview_in(
     let key = OverviewKey {
         stamp: store::stamp(&scope.store),
         chats: (viewer.open().to_vec(), store::main_chat(&scope.store)),
-        settings: settings.as_ref().map(|settings| {
-            (
-                settings.land_auto,
-                settings.lead_shown_name(&scope.name).to_string(),
-            )
-        }),
+        settings: settings.as_ref().map(|settings| settings.land_auto),
     };
     let kept_as = (scope.project, chat.unwrap_or_default().to_string());
     let cached = locked(&app.overviews)
@@ -362,7 +357,6 @@ fn build_overview(
     let counts = you.counts.get(viewer.name()).copied().unwrap_or_default();
     json!({
         "project": scope.project,
-        "manager": settings.map_or(scope.name.as_str(), |settings| settings.lead_shown_name(&scope.name)),
         // ^ Most urgent first, then oldest: a need's `rank` is its kind's (`NeedKind::rank`).
         "needs": needs.into_iter().map(|(rank, _, mut row)| {
             row["rank"] = json!(rank);
@@ -761,10 +755,10 @@ pub fn chat(
     media: &crate::media::Media,
     granted: &dyn Fn(&str) -> Vec<chat::Attachment>,
 ) -> Outcome<Value> {
-    // ^ The name the owner reads (docs/tasks.md "Config"); the first chat stays `manager` inside.
+    // ^ The first chat stays `manager` inside.
     let settings = load_task_config(&scope.path).unwrap_or_default();
     let shown = settings.lead_shown_name(&scope.name);
-    let mut manager = json!({ "name": chat.unwrap_or(shown) });
+    let mut manager = json!({ "shown": chat.unwrap_or(&scope.name), "name": shown });
     let dir = match chat {
         None => ChatDir::main(&scope.store).map_err(internal)?,
         Some(chat) => Some(
@@ -777,14 +771,14 @@ pub fn chat(
             json!({ "rows": [], "skipped": 0, "asks": [], "running": false, "busy": false, "manager": manager }),
         );
     };
-    // ^ A chat's shown name (`chats::shown_name`) and the projects it runs in, its own first.
+    // ^ `shown` is the chat's name (`chats::shown_name`), `name` its agent's, the lead
+    // (`chats::lead_name`); `projects` where the chat runs, its own first.
+    manager["shown"] = task::chats::shown_name(&dir, &scope.name).into();
+    manager["name"] = task::chats::lead_name(&dir, settings.lead_name.as_deref()).into();
     if dir.named().is_some() {
-        manager["name"] = task::chats::shown_name(&dir, shown).into();
         manager["projects"] = task::chats::project_names(&dir).into();
     }
     manager["id"] = dir.name().into();
-    // ^ The lead's replies carry a "lead" tag (docs/web-client-tasks.md "Project screen").
-    manager["lead"] = task::chats::is_lead(&dir).into();
     // ^ The agent in use now, a fallback's while one runs; a chat's own, else the lead's.
     manager["agent"] = view::chat_agent(&dir, &settings);
     let window = task::chat::Window::new(find, after, around);
@@ -913,11 +907,6 @@ fn chat_contacts(
         row["asks"] = json!(own["asks"].as_array().map_or(0, Vec::len));
         row["first"] = own["needs"].get(0).cloned().unwrap_or(Value::Null);
         row["busy"] = json!(false);
-        // ^ The name that types while `busy`: the project's lead name, else the chat's own.
-        row["manager"] = match row["main"] == true {
-            true => main_body["manager"].clone(),
-            false => row["shown"].clone(),
-        };
         row
     })
     .collect()

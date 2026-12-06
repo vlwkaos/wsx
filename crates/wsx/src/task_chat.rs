@@ -376,14 +376,13 @@ pub enum Focus {
 
 struct View {
     rows: Vec<ChatRow>,
-    /// The other side's shown name: the lead's (`lead_shown_name`), or the chat's.
+    /// The chat's name (`chats::shown_name`) and its agent's, the lead (`chats::lead_name`).
+    shown: String,
     name: String,
     items: Vec<Item>,
     activity: Option<String>,
     /// The agent in use, as `view::agent_label` writes it.
     agent: Option<String>,
-    /// The chat is its project's lead (`chats::is_lead`): its replies say so.
-    lead: bool,
 }
 
 /// A check's answer: the host's status, and the store read again when a stamp changed.
@@ -403,10 +402,10 @@ pub struct ChatScreen {
     main: PathBuf,
     store: String,
     pub rows: Vec<ChatRow>,
-    /// The other side's shown name, read with the rows.
+    /// The chat's name, read with the rows.
+    shown: String,
+    /// The chat's agent's name, the lead, read with the rows.
     name: String,
-    /// The other side is the project's lead, read with the rows.
-    lead: bool,
     pub items: Vec<Item>,
     pub selected: usize,
     pub loaded: bool,
@@ -485,16 +484,11 @@ type Answer = (String, bool, Option<String>);
 impl ChatScreen {
     pub fn new(project: String, main: PathBuf, chat: Option<String>) -> Self {
         let store = store::project_id(&project, &main);
-        // ^ The shown name before the first read, which reads it again.
-        let name = chat.clone().unwrap_or_else(|| {
-            load_task_config(&main)
-                .unwrap_or_default()
-                .lead_shown_name(&project)
-                .to_string()
-        });
+        // ^ The names before the first read, which reads them again.
+        let shown = chat.clone().unwrap_or_else(|| project.clone());
         let mut chat = Self {
-            name,
-            lead: false,
+            name: shown.clone(),
+            shown,
             project,
             chat,
             main,
@@ -631,9 +625,8 @@ impl ChatScreen {
                     self.rows = view.rows;
                     self.wrapped.take();
                 }
-                self.name = view.name;
-                if view.lead != self.lead {
-                    self.lead = view.lead;
+                if (&view.shown, &view.name) != (&self.shown, &self.name) {
+                    (self.shown, self.name) = (view.shown, view.name);
                     self.wrapped.take();
                 }
                 if self.reveal_due {
@@ -659,7 +652,12 @@ impl ChatScreen {
         changed
     }
 
-    /// The name the chat shows for the other side: the chat's, or the lead's shown name.
+    /// The chat's name: its title, else its id (the project's name for the first chat).
+    pub fn shown(&self) -> &str {
+        &self.shown
+    }
+
+    /// The name of the other side, the chat's agent: the lead.
     pub fn who(&self) -> &str {
         &self.name
     }
@@ -828,10 +826,15 @@ fn read(
         approvals,
         items: checked,
     } = chat::read_for(dir, (project, store), &settings, &window, |_| {})?;
-    let shown = settings.lead_shown_name(project);
-    let name = dir.map_or_else(
-        || shown.to_string(),
-        |dir| wsx_core::task::chats::shown_name(dir, shown),
+    let home = settings.lead_shown_name(project);
+    let (shown, name) = dir.map_or_else(
+        || (project.to_string(), home.to_string()),
+        |dir| {
+            (
+                wsx_core::task::chats::shown_name(dir, project),
+                wsx_core::task::chats::lead_name(dir, settings.lead_name.as_deref()),
+            )
+        },
     );
     // ^ A fallback's while one runs, else the chat's own or the lead's (docs/tasks.md "Agents").
     let agent = dir
@@ -864,8 +867,8 @@ fn read(
     }));
     Ok(View {
         rows,
+        shown,
         name,
-        lead: dir.is_some_and(wsx_core::task::chats::is_lead),
         items,
         activity: activity(&log).map(str::to_string),
         agent,
@@ -1094,7 +1097,7 @@ impl ChatScreen {
     fn center_row(&mut self, at: usize) {
         let (width, _) = self.area.get();
         let lines = |rows: &[ChatRow]| {
-            crate::ui::task_chat::chat_lines(rows, width, None, None, &self.opened, self.lead)
+            crate::ui::task_chat::chat_lines(rows, width, None, None, &self.opened)
                 .0
                 .len()
         };
@@ -1338,7 +1341,6 @@ impl ChatScreen {
                 self.link,
                 self.marked,
                 &self.opened,
-                self.lead,
             );
             *cache = Some(Wrapped {
                 width,

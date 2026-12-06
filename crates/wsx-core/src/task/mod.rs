@@ -42,6 +42,7 @@ pub const AGENT_ENV: &[&str] = &[
 pub mod chat_host;
 pub mod failure;
 pub mod history;
+mod lead_names;
 pub mod ledger;
 pub mod media;
 pub mod needs;

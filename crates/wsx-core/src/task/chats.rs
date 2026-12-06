@@ -299,6 +299,9 @@ struct ChatFile {
     /// The name the owner reads in place of the chat's id (`shown_name`); none shows the id.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     title: String,
+    /// The name of the chat's agent, picked once (`lead_name`); it is not the chat's name.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    lead: String,
 }
 
 fn chat_file(dir: &ChatDir) -> ChatFile {
@@ -377,6 +380,91 @@ pub fn rename(name: &str, title: &str) -> Result<String> {
     Ok(file.title)
 }
 
+/// The chat's title, empty when it has none.
+pub fn title(dir: &ChatDir) -> String {
+    chat_file(dir).title
+}
+
+/// The names the open chats of the machine hold: each one's lead's name, id and title. `except`
+/// is left out: a chat is not taken by itself.
+fn held_names(except: &ChatDir) -> HashSet<String> {
+    let mut held = HashSet::new();
+    for dir in machine_chats()
+        .into_iter()
+        .filter(|dir| is_open(dir) && dir.name() != except.name())
+    {
+        let file = chat_file(&dir);
+        held.extend([file.lead, file.title, dir.name().to_string()]);
+    }
+    held
+}
+
+/// A word of `WORDS` at random that `held` has not, else one with a number (`Otter 2`).
+fn free_name(held: &HashSet<String>) -> String {
+    use std::hash::{BuildHasher, Hasher};
+    let words = &super::lead_names::WORDS;
+    let start = std::collections::hash_map::RandomState::new()
+        .build_hasher()
+        .finish() as usize
+        % words.len();
+    let free = (0..words.len())
+        .map(|offset| words[(start + offset) % words.len()])
+        .find(|word| !held.contains(*word));
+    free.map_or_else(
+        || {
+            let word = words[start];
+            (2..)
+                .map(|n| format!("{word} {n}"))
+                .find(|name| !held.contains(name))
+                .expect("a number is free")
+        },
+        str::to_string,
+    )
+}
+
+/// `chat.json` of `dir` with its lead's name set: one word at random that no open chat of the
+/// machine holds, taken and written under one lock so two readers cannot take the same word.
+/// An unwritable folder (a sandboxed reader) is an error. A chat whose name is kept and not held
+/// by another keeps it.
+fn named_file(dir: &ChatDir, mut file: ChatFile) -> Result<ChatFile> {
+    let _lock = store::open_locked(
+        &store::chats_root().join("names.lock"),
+        std::fs::OpenOptions::new().write(true).create(true),
+    )?;
+    let held = held_names(dir);
+    if file.lead.is_empty() || held.contains(&file.lead) {
+        file.lead = free_name(&held);
+    }
+    write_chat_file(dir, &file)?;
+    Ok(file)
+}
+
+/// The name of the chat's agent, the speaker the owner reads (`Juniper (lead)`): picked once,
+/// kept across restarts, rotations and renames, and never the chat's own name. A chat from before
+/// gets its first here. `configured` (`tasks.lead.name`) is the main chat's: it is kept in place
+/// of the picked word. A folder that cannot be written shows the chat's id.
+pub fn lead_name(dir: &ChatDir, configured: Option<&str>) -> String {
+    let file = chat_file(dir);
+    let configured = configured.filter(|name| dir.is_main() && !name.is_empty());
+    let kept = match configured {
+        Some(name) if file.lead != name => ChatFile {
+            lead: name.to_string(),
+            ..file
+        },
+        _ if !file.lead.is_empty() => return file.lead,
+        _ => file,
+    };
+    let no_file = !dir.path.join(CHAT_FILE).exists();
+    match (no_file, configured) {
+        (true, _) => dir.name().to_string(),
+        (_, Some(name)) => {
+            let _ = write_chat_file(dir, &kept);
+            name.to_string()
+        }
+        _ => named_file(dir, kept).map_or_else(|_| dir.name().to_string(), |file| file.lead),
+    }
+}
+
 /// The names of the projects the chat runs in, its own first (`repos`, by the registered
 /// project's name; one the config does not know shows its id without the hash).
 pub fn project_names(dir: &ChatDir) -> Vec<String> {
@@ -417,7 +505,8 @@ impl Registered {
 
 /// The fields that name a chat in a row, one owner for the chats' rows of the ledger and of the
 /// web overview: `shown` (`shown_name`, the project `project_id`'s name for its main chat),
-/// `projects` (where it runs, its own first, by name) and `title` when it has one.
+/// `projects` (where it runs, its own first, by name), `lead` (its agent's name, `lead_name`) and
+/// `title` when it has one.
 pub fn naming(
     dir: &ChatDir,
     project_id: &str,
@@ -442,6 +531,7 @@ pub fn naming(
     if !file.title.is_empty() {
         fields.insert("title".into(), file.title.into());
     }
+    fields.insert("lead".into(), lead_name(dir, None).into());
     fields
 }
 
@@ -589,7 +679,7 @@ pub fn create(
     }
     let mut file = chat_file(&dir);
     file.agent = agent.map(str::to_string);
-    write_chat_file(&dir, &file)?;
+    named_file(&dir, file)?;
     match std::fs::remove_file(dir.path.join(CLOSED_FILE)) {
         Err(error) if error.kind() != std::io::ErrorKind::NotFound => {
             return Err(error).context("cannot open the closed chat again")
@@ -848,5 +938,26 @@ mod tests {
         assert!(long.contains("at most 40") && long.contains("41"), "{long}");
         let lines = checked_title("two\nlines").unwrap_err().to_string();
         assert!(lines.contains("one line"), "{lines}");
+    }
+
+    #[test]
+    fn a_lead_name_is_a_free_word_and_a_number_when_every_word_is_taken() {
+        let words = super::super::lead_names::WORDS;
+        assert_eq!(words.len(), 128);
+        assert_eq!(
+            words.iter().collect::<HashSet<_>>().len(),
+            128,
+            "a word repeats in the list"
+        );
+        let mut held: HashSet<String> = words.iter().map(|word| word.to_string()).collect();
+        // ^ One word free: it is the pick, whatever the random start.
+        held.remove("Otter");
+        for _ in 0..20 {
+            assert_eq!(free_name(&held), "Otter");
+        }
+        held.insert("Otter".into());
+        let numbered = free_name(&held);
+        let (word, n) = numbered.split_once(' ').expect("a word and a number");
+        assert!(words.contains(&word) && n == "2", "{numbered}");
     }
 }

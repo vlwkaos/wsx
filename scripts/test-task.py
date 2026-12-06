@@ -3494,7 +3494,7 @@ def part_worker(created=None):
     assert re.search(r'(?m)^ You +\d\d:\d\d$', sent) and 'hello from the tui' in sent, sent
     # ^ The chat names the manager as the web does: its shown name (docs/tasks.md "Config"); the
     # main chat with no goal is the lead, and "lead" follows its name.
-    assert re.search(r'(?m)^ %s  lead +\d\d:\d\d$' % re.escape(js('chat', 'lead')['name']), opened) and 'LEAD' in opened, opened
+    assert re.search(r'(?m)^ %s \(lead\) +\d\d:\d\d$' % re.escape(js('chat', 'lead')['name']), opened) and 'LEAD' in opened, opened
     assert owner_said('hello from the tui'), manager_log.read_text()[-2000:]
     assert item['id'] not in [i['id'] for i in js('project', 'check')['open']]
     rows = [json.loads(line) for line in checks_file.read_text().splitlines() if line.strip()]
