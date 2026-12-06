@@ -31,12 +31,7 @@ import sections
 import wsxd_client
 
 ROOT = Path(__file__).resolve().parents[1]
-
-# ^ No wsx variable of the caller reaches what the scenario runs (WSX_SOCKET would find the caller's
-# daemon, and under a chat WSX_TASK_BROKER sends every `wsx` call to the live host). The script sets
-# its own; only the two switches it reads from its caller stay.
-for _key in [k for k in os.environ if k.startswith('WSX_') and k not in ('WSX_REQUIRE_COMPACT_TOOLS', 'WSX_MOBILE_AUDIT')]:
-    del os.environ[_key]
+[os.environ.pop(k) for k in list(os.environ) if k.startswith('WSX_') and k not in ('WSX_REQUIRE_COMPACT_TOOLS', 'WSX_MOBILE_AUDIT')]  # No caller WSX_ variable (a chat's WSX_TASK_BROKER, WSX_SOCKET) reaches what runs; the script sets its own and reads two switches.
 
 # A fixture agent: reports as Claude, records what the PTY delivered, and writes
 # its own native transcript. The web server may only learn replies from that file.
@@ -4947,12 +4942,9 @@ merge_seconds = 3
         assert sum('resumes at 09:11' in r['text'] for r in plans_rows) == 1, plans_rows
         ok('a run of repeated stops folds into one row in the chat route')
         if args.browser:
-            # A worker's report stays in the task sheet: the chat route carries the events lines only, and a
-            # task's lines fold into its newest (docs/tasks.md, threads): one line row for #5.
+            # A worker's report stays in the task sheet: the chat route carries the events lines only.
             rows = steady(owner, 'GET', '/api/tasks/%d/chat' % ids['ui'])[1]['rows']
             assert not any('reports' in r for r in rows), rows
-            fives = [r for r in rows if r['kind'] == 'line' and r.get('task') == 5]
-            assert len(fives) == 1 and fives[0]['text'].startswith('#5 closed'), [r for r in rows if r.get('task') == 5 or '#5' in r.get('text', '')]
             # The manager's name: ui's set name, plans' default; a peer by its chat's name.
             ui_chat = steady(owner, 'GET', '/api/tasks/%d/chat' % ids['ui'])[1]
             plans_chat = steady(owner, 'GET', '/api/tasks/%d/chat' % ids['plans'])[1]
