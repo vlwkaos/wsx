@@ -411,32 +411,17 @@ pub(crate) fn chat_command(action: ChatCmd, project: Option<&str>, json: bool) -
             println!("{message}");
             Ok(())
         }
-        ChatCmd::Rename { name, title, lead } => {
+        ChatCmd::Rename { name, title } => {
             owner_only("chat rename")?;
-            if title.is_none() && lead.is_none() {
-                bail!("chat rename takes a title, a --lead name, or both");
-            }
             let (project, main) = project_entry(project)?;
             chat_of_repo(&name, &store::project_id(&project, &main))?;
-            let mut parts = Vec::new();
-            let mut out = json!({ "chat": name });
-            if let Some(title) = title {
-                let title = chats::rename(&name, &title)?;
-                parts.push(match title.is_empty() {
-                    true => format!("chat {name} is shown by its id again"),
-                    false => format!("chat {name} is shown as {title:?}; its id stays {name}"),
-                });
-                out["title"] = title.into();
-            }
-            if let Some(lead) = lead {
-                let lead = chats::set_lead(&name, &lead)?;
-                parts.push(format!("chat {name}'s lead is named {lead:?}"));
-                out["lead"] = lead.into();
-            }
-            let message = parts.join("; ");
+            let title = chats::rename(&name, &title)?;
+            let message = match title.is_empty() {
+                true => format!("chat {name} is shown by its id again"),
+                false => format!("chat {name} is shown as {title:?}; its id stays {name}"),
+            };
             if json {
-                out["message"] = message.into();
-                return print_json(&out);
+                return print_json(&json!({ "chat": name, "title": title, "message": message }));
             }
             println!("{message}");
             Ok(())

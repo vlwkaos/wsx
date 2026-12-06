@@ -24,8 +24,6 @@ pub const MAX_GOAL_BYTES: usize = 8 * 1024;
 pub const MAX_NAME_CHARS: usize = 24;
 /// A chat's shown title (`rename`), in characters.
 pub const MAX_TITLE_CHARS: usize = 40;
-/// The longest lead's name the owner can set.
-pub const MAX_LEAD_CHARS: usize = 24;
 
 /// A chat's name: a lowercase letter, then lowercase letters, digits and `-`, as the end of its
 /// session label `task-<name>`; never `manager`.
@@ -339,25 +337,15 @@ pub fn join(dir: &ChatDir, project_id: &str) -> Result<bool> {
 /// A chat's title as `rename` keeps it: trimmed, one line, at most `MAX_TITLE_CHARS`; empty
 /// clears it. The reason a title is refused is in the error.
 pub fn checked_title(title: &str) -> Result<&str> {
-    checked_line("a chat's title", title, MAX_TITLE_CHARS)
-}
-
-/// A lead's name as `set_lead` keeps it: trimmed, one line, at most `MAX_LEAD_CHARS`.
-pub fn checked_lead(lead: &str) -> Result<&str> {
-    checked_line("a lead's name", lead, MAX_LEAD_CHARS)
-}
-
-/// `text` trimmed, when it is one line of at most `max` characters; `what` names it in the error.
-fn checked_line<'a>(what: &str, text: &'a str, max: usize) -> Result<&'a str> {
-    let text = text.trim();
-    if text.chars().any(char::is_control) {
-        bail!("{what} is one line");
+    let title = title.trim();
+    if title.chars().any(char::is_control) {
+        bail!("a chat's title is one line");
     }
-    let chars = text.chars().count();
-    if chars > max {
-        bail!("{what} is at most {max} characters, this is {chars}");
+    let chars = title.chars().count();
+    if chars > MAX_TITLE_CHARS {
+        bail!("a chat's title is at most {MAX_TITLE_CHARS} characters, this is {chars}");
     }
-    Ok(text)
+    Ok(title)
 }
 
 /// The name the owner reads for a chat, the one rule of every surface: its title, else for the
@@ -390,23 +378,6 @@ pub fn rename(name: &str, title: &str) -> Result<String> {
     file.title = title.to_string();
     write_chat_file(&dir, &file)?;
     Ok(file.title)
-}
-
-/// Set an open chat's lead's name to what the owner chose: one trimmed line of at most
-/// `MAX_LEAD_CHARS`, kept as it is (it may repeat another's). Empty goes back to a picked word,
-/// free of every other open chat's. Returns the name kept. On the project's first chat a
-/// configured `tasks.lead.name` still wins at the next read.
-pub fn set_lead(name: &str, lead: &str) -> Result<String> {
-    let lead = checked_lead(lead)?;
-    let dir = open_chat(name)?;
-    let mut file = chat_file(&dir);
-    file.lead = lead.to_string();
-    write_named(&dir, &file)?;
-    match lead.is_empty() {
-        // ^ `named_file` reads the file again under its lock and picks for an empty name.
-        true => Ok(named_file(&dir, file)?.lead),
-        false => Ok(file.lead),
-    }
 }
 
 /// The chat's title, empty when it has none.
@@ -470,6 +441,16 @@ fn named_file(dir: &ChatDir, mut file: ChatFile) -> Result<ChatFile> {
     Ok(file)
 }
 
+/// `lead_name` of `dir` as a surface without the project's settings reads it: the main chat's
+/// `tasks.lead.name` is looked up in the config, so every surface shows the name the chat does.
+pub fn lead_name_in(dir: &ChatDir) -> String {
+    let configured = dir
+        .is_main()
+        .then(|| Registered::load().lead_config(&dir.project_id))
+        .flatten();
+    lead_name(dir, configured.as_deref())
+}
+
 /// The name of the chat's agent, the speaker the owner reads (`Juniper (lead)`): picked once,
 /// kept across restarts, rotations and renames, and never the chat's own name. A chat from before
 /// gets its first here. `configured` (`tasks.lead.name`) is the main chat's: it is kept in place
@@ -504,8 +485,8 @@ pub fn project_names(dir: &ChatDir) -> Vec<String> {
     repos(dir).iter().map(|id| registered.name(id)).collect()
 }
 
-/// Every registered project's store id and name.
-pub struct Registered(Vec<(String, String)>);
+/// Every registered project's store id, name and path.
+pub struct Registered(Vec<(String, String, std::path::PathBuf)>);
 
 impl Registered {
     pub fn load() -> Self {
@@ -519,6 +500,7 @@ impl Registered {
                             (
                                 store::project_id(&project.name, &project.path),
                                 project.name,
+                                project.path,
                             )
                         })
                         .collect()
@@ -530,8 +512,16 @@ impl Registered {
     fn name(&self, id: &str) -> String {
         self.0
             .iter()
-            .find(|(each, _)| each == id)
-            .map_or_else(|| repo_base(id), |(_, name)| name.clone())
+            .find(|(each, ..)| each == id)
+            .map_or_else(|| repo_base(id), |(_, name, _)| name.clone())
+    }
+
+    /// `tasks.lead.name` of project `id`, when it sets one: the name of its main chat's agent.
+    fn lead_config(&self, id: &str) -> Option<String> {
+        let (_, _, path) = self.0.iter().find(|(each, ..)| each == id)?;
+        crate::config::project::load_task_config(path)
+            .ok()?
+            .lead_name
     }
 }
 
@@ -563,7 +553,10 @@ pub fn naming(
     if !file.title.is_empty() {
         fields.insert("title".into(), file.title.into());
     }
-    fields.insert("lead".into(), lead_name(dir, None).into());
+    let configured = is_main
+        .then(|| registered.lead_config(project_id))
+        .flatten();
+    fields.insert("lead".into(), lead_name(dir, configured.as_deref()).into());
     fields
 }
 

@@ -1009,7 +1009,7 @@ fn peer_name(party: &Party) -> String {
 fn peer_lead(party: &Party) -> String {
     peer_dir(party).map_or_else(
         || party.name().to_string(),
-        |dir| super::chats::lead_name(&dir, None),
+        |dir| super::chats::lead_name_in(&dir),
     )
 }
 

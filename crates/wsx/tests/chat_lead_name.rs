@@ -109,39 +109,23 @@ fn a_chats_agent_gets_one_name_that_stays_across_a_restart_and_is_in_its_instruc
     assert!(lead.contains(&format!("Your name is {main}:")), "{lead}");
 }
 
-// ref: docs/tasks.md "Chats" (`wsx chat rename --lead`)
+// ref: docs/tasks.md "Config" (`tasks.lead.name`)
 #[test]
-fn a_lead_name_the_owner_sets_is_stored_told_to_the_agent_and_kept_across_a_restart() {
-    let fixture = Fixture::new();
+fn the_configured_lead_name_is_the_main_chats_in_every_list_before_any_read_of_the_chat() {
+    let fixture = Fixture::with_tasks_config("  lead:\n    name: Atlas\n");
+    // ^ Nothing has read the main chat with the project's settings yet: the list does.
+    let rows = fixture.json(&["chat", "list", "--json"]);
+    let lead_of = |rows: &Value, name: &str| {
+        rows["chats"]
+            .as_array()
+            .and_then(|rows| rows.iter().find(|row| row["name"] == name))
+            .map(|row| row["lead"].clone())
+            .unwrap_or_else(|| panic!("{rows}"))
+    };
+    assert_eq!(lead_of(&rows, "demo"), "Atlas", "{rows}");
+    assert_eq!(fixture.json(&["chat", "lead", "--json"])["name"], "Atlas");
+    // ^ A named chat keeps a picked word: the configured name is the main chat's only.
     assert!(fixture.wsx(&["chat", "new", "alpha"]).status.success());
-    let set = fixture.wsx(&["chat", "rename", "alpha", "--lead", "  Quill "]);
-    assert!(set.status.success(), "{set:?}");
-    assert_eq!(stored(&fixture, "alpha"), "Quill");
-    // ^ A rule broken is refused with its reason, and the name stays.
-    let long = fixture.wsx(&["chat", "rename", "alpha", "--lead", &"x".repeat(25)]);
-    assert!(!long.status.success());
-    assert!(
-        String::from_utf8_lossy(&long.stderr).contains("at most 24"),
-        "{long:?}"
-    );
-    assert_eq!(stored(&fixture, "alpha"), "Quill");
-    let told = instructions_after_saying(&fixture, "alpha", "FIRST TURN");
-    assert!(told.contains("Your name is Quill:"), "{told}");
-
-    assert!(fixture.wsx(&["chat", "close", "alpha"]).status.success());
-    assert!(fixture.wsx(&["chat", "new", "alpha"]).status.success());
-    assert_eq!(stored(&fixture, "alpha"), "Quill");
-    let again = instructions_after_saying(&fixture, "alpha", "SECOND TURN");
-    assert!(again.contains("Your name is Quill:"), "{again}");
-
-    // ^ Empty goes back to a picked word; the title is untouched.
-    let cleared = fixture.wsx(&["chat", "rename", "alpha", "--lead", ""]);
-    assert!(cleared.status.success(), "{cleared:?}");
-    let word = stored(&fixture, "alpha");
-    assert!(!word.is_empty() && word != "Quill", "{word:?}");
-    // ^ The first chat takes a lead's name too, and `rename` with nothing to set is refused.
-    let main = fixture.wsx(&["chat", "rename", "demo", "--lead", "Basil"]);
-    assert!(main.status.success(), "{main:?}");
-    assert_eq!(stored(&fixture, "demo"), "Basil");
-    assert!(!fixture.wsx(&["chat", "rename", "alpha"]).status.success());
+    let rows = fixture.json(&["chat", "list", "--json"]);
+    assert_ne!(lead_of(&rows, "alpha"), "Atlas", "{rows}");
 }

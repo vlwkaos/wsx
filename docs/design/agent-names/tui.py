@@ -1,9 +1,5 @@
 """The real TUI over render.mjs's fixture, its main chat and then a named chat open, each written
-as an HTML page of the painted cells. render.mjs runs it (`render.mjs tui`) from a binary built with the label change in
-tui-mock.patch, which no commit applies:
-    git apply docs/design/agent-names/tui-mock.patch && cargo build -p wsx -p wsx-daemon
-    node docs/design/agent-names/render.mjs tui
-    git apply -R docs/design/agent-names/tui-mock.patch
+as an HTML page of the painted cells. render.mjs runs it (`render.mjs tui`) from the built wsx binary.
 Arguments: the wsx binary, the project folder, the two HTML files to write.
 """
 import html

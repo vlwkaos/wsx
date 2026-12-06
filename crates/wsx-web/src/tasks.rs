@@ -936,28 +936,15 @@ pub fn close_chat(app: &App, scope: &Scope, name: &str) -> Outcome<Value> {
     Ok(json!({ "ok": true, "chat": name, "state": "closed" }))
 }
 
-/// The owner sets (or, empty, clears) the name a chat is shown by and, when `lead` is given,
-/// the name of its agent; the id stays (docs/tasks.md "Chats"). A name that breaks the rule is
-/// 400 `invalid_title` or `invalid_lead` with the reason; an unknown or a closed name is 409. The
-/// first chat takes a lead's name but not a title.
-pub fn rename_chat(name: &str, title: Option<&str>, lead: Option<&str>) -> Outcome<Value> {
-    if let Some(title) = title {
-        task::chats::checked_title(title)
-            .map_err(|error| Fault::new(400, "invalid_title", format!("{error:#}")))?;
-    }
-    if let Some(lead) = lead {
-        task::chats::checked_lead(lead)
-            .map_err(|error| Fault::new(400, "invalid_lead", format!("{error:#}")))?;
-    }
-    let conflict = |error: anyhow::Error| Fault::new(409, "invalid_chat", format!("{error:#}"));
-    let mut out = json!({ "ok": true, "chat": name });
-    if let Some(title) = title {
-        out["title"] = task::chats::rename(name, title).map_err(conflict)?.into();
-    }
-    if let Some(lead) = lead {
-        out["lead"] = task::chats::set_lead(name, lead).map_err(conflict)?.into();
-    }
-    Ok(out)
+/// The owner sets (or, empty, clears) the name a chat is shown by; its id stays (docs/tasks.md
+/// "Chats"). A title that breaks the rule is 400 `invalid_title` with the reason; an unknown or
+/// a closed name, or the first chat, is 409.
+pub fn rename_chat(name: &str, title: &str) -> Outcome<Value> {
+    task::chats::checked_title(title)
+        .map_err(|error| Fault::new(400, "invalid_title", format!("{error:#}")))?;
+    let title = task::chats::rename(name, title)
+        .map_err(|error| Fault::new(409, "invalid_chat", format!("{error:#}")))?;
+    Ok(json!({ "ok": true, "chat": name, "title": title }))
 }
 
 /// The owner dismisses an open chat's row from Home; the chat, its repo and its tasks go on

@@ -63,12 +63,12 @@ function statusLine({ chat, news }) {
 // its projects on a line of their own (`projects`, muted); then the status line, or, while the chat
 // has a message this device has not read, that message in bold (docs/web-client-tasks.md "Home").
 // `typing`: the manager's name while its turn runs.
-function RowText({ name, lead, projects, asks, counts, last, now, line, news, typing }) {
+function RowText({ name, projects, asks, counts, last, now, line, news, typing }) {
   return html`
     <span class="row-main">
       <span class="row-head">
         <span class="row-work">
-          ${news ? html`<span class="news-mark" role="img" aria-label="New message"></span>` : null}<span class="row-label" data-tone=${asks ? "accent" : null}>${name}${lead ? html`<span class="row-lead"> · ${lead}</span>` : null}${asks ? html`<span class="visually-hidden">, Asks you</span>` : null}</span>
+          ${news ? html`<span class="news-mark" role="img" aria-label="New message"></span>` : null}<span class="row-label" data-tone=${asks ? "accent" : null}>${name}${asks ? html`<span class="visually-hidden">, Asks you</span>` : null}</span>
         </span>
         <${TrayIcons} counts=${counts} />
         ${last ? html`<span class="time">${ago(now - last)}</span>` : null}
@@ -99,7 +99,7 @@ function ChatRow({ row, current, now, onDismiss, onFolder }) {
     <li class=${slidable ? "row row-slide" : "row"} ref=${gestures} data-key=${main ? project.id : `${project.id}/c/${chat.name}`} data-news=${news ? "" : null}>
       <a class=${main ? "row-link list-row home-row" : "row-link list-row chat-row"} href=${chatHash(chat.name)} aria-current=${current ? "page" : null}
         aria-label=${main ? null : [`Chat ${chat.shown} of ${projects}`, news && "unread", ...shownTrays(counts).map((tray) => trayWords(tray, counts))].filter(Boolean).join(", ")}>
-        <${RowText} name=${main ? project.name : chat.shown} lead=${chat.lead} projects=${main ? null : projects} asks=${chat.asks > 0} counts=${counts}
+        <${RowText} name=${main ? project.name : chat.shown} projects=${main ? null : projects} asks=${chat.asks > 0} counts=${counts}
           last=${row.last} now=${now} line=${line} news=${Boolean(news)} typing=${chat.busy ? chat.lead : null} />
       </a>
       ${slidable && html`<button class="row-more" type="button" aria-label=${`Folder of chat ${chat.shown}`} aria-haspopup="dialog" onClick=${() => onFolder(row)}><span aria-hidden="true">⋯</span></button>`}
