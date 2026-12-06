@@ -2311,12 +2311,12 @@ const behindJump = await evaluate(`(() => { const log = document.querySelector('
   const over = jump.getBoundingClientRect(), x = over.left + over.width / 2, y = over.top + over.height / 2, at = name.getBoundingClientRect();
   log.scrollTop += at.top + at.height / 2 - y;
   jump.style.visibility = 'hidden';
-  const under = document.elementFromPoint(x, y) === name;
+  const hit = document.elementFromPoint(x, y), under = hit === name;
   jump.style.visibility = '';
   const onTop = jump.contains(document.elementFromPoint(x, y));
   words.nodeValue = was;
   pad.remove();
-  return { under, onTop }; })()`);
+  return { under, onTop, hit: hit && (hit.tagName + '.' + hit.className), name: JSON.stringify(at), x, y, top: log.scrollTop, room: log.scrollHeight - log.clientHeight, width: innerWidth }; })()`);
 if (!behindJump.under || !behindJump.onTop) await fail(`a talk card's name under Jump to latest takes its tap: ${JSON.stringify(behindJump)}`);
 if (await count(".jump")) await toLatest("the managers' messages");
 if (!(await count('.log .bubble[data-speaker="owner"]')) || await count('.log .bubble[data-speaker="owner"] .bubble-author')) await fail("the chat has no owner bubble, or it shows a name");
