@@ -3440,7 +3440,7 @@ if (await count(".chat-row .news-mark")) await fail("a chat read on this device 
   // it holds an unread message; "No folder" takes the chat out and an empty folder is gone.
   {
     const rowsNow = "[...document.querySelectorAll('.home-rows > .row')]";
-    const sections = () => evaluate(`${rowsNow}.map((row) => row.classList.contains('folder-head') ? '#' + row.querySelector('.folder-name').textContent + (row.querySelector('.folder-toggle').getAttribute('aria-expanded') === 'true' ? '' : '+') : row.querySelector('.row-label')?.textContent ?? '').join()`);
+    const sections = () => evaluate(`${rowsNow}.map((row) => row.classList.contains('folder-head') ? '#' + row.querySelector('.folder-name').textContent + (row.querySelector('.folder-toggle').getAttribute('aria-expanded') === 'true' ? '' : '+') : row.querySelector('.row-label')?.firstChild?.textContent ?? '').join()`);
     const folderOf = () => evaluate(`fetch('api/tasks/${project}').then((r) => r.json()).then((data) => data.chats.find((chat) => chat.name === 'billing')?.folder ?? null)`);
     const reloadHome = async () => { await send("Page.reload"); await until(`!!(${billing})`, "Home did not come back after a reload", 30); };
     if (await folderOf() !== null || (await sections()).includes("#")) await fail(`billing starts in a folder: ${await sections()}`);

@@ -3474,7 +3474,7 @@ def part_worker(created=None):
     shots = chat_screens(wsx, env, project, [
         (r'HOME', b'\r'),
         # ^ The heading names the manager as the chat rows do: its shown name, `Atlas` here.
-        (r'(?s)%s demo · opus high +1 to check  1 approval\n.*▸ %s' % (js('chat', 'lead')['name'], item['id']), b'i'),
+        (r'(?s)demo · %s \(lead\) · opus high +1 to check  1 approval\n.*▸ %s' % (js('chat', 'lead')['name'], item['id']), b'i'),
         (r'Enter: send', b'hello from the tui'),
         (r'> hello from the tui', b'\r'),
         # ^ "Sent" comes before the next read draws the message: wait for both.
@@ -6143,7 +6143,8 @@ def part_host(created=None):
     assert not (chats_dir / 'odd').exists()
     opened = js('chat', 'new', 'billing', '--goal', goal, '--agent', 'haiku-chat')
     assert opened['state'] == 'open' and (chats_dir / 'billing/goal.md').read_text() == goal.read_text(), opened
-    assert json.loads((chats_dir / 'billing/chat.json').read_text()) == {'agent': 'haiku-chat', 'repos': [repo_id]}
+    billing_file = json.loads((chats_dir / 'billing/chat.json').read_text())
+    assert billing_file.pop('lead').isalpha() and billing_file == {'agent': 'haiku-chat', 'repos': [repo_id]}, billing_file  # ^ the lead's name is one picked word
     assert 'already open' in cli('chat', 'new', 'billing', '--goal', goal, ok=False).stderr
     # A new chat holds none of the project's earlier events, though the project has closed tasks.
     assert len(js('task', 'list', '--all')['tasks']) > len(js('task', 'list')['tasks'])
