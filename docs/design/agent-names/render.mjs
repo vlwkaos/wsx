@@ -1,10 +1,9 @@
-// Renders the mockups of README.md: the real web client of target/debug/wsx on a fixture wsx of
-// its own under .work/names-mock, at 390 px (2x) and 1280 px. A proxy between the browser and
-// `wsx web serve` writes the proposed labels into the served files and API answers in memory; no
-// product file changes. Then tui.py captures the real TUI over the same fixture.
-//   cargo build -p wsx -p wsx-daemon && node docs/design/agent-names/render.mjs [tui|lists]
-// `tui`: only the two TUI captures, from a binary built with the change tui.py names.
-// `lists`: only the roomier `@` and `#` pick lists, before and after, light and dark.
+// Renders the pictures of README.md "The owner's two asks": the real web client of
+// target/debug/wsx on a fixture wsx of its own under .work/names-mock, at 390 px (2x) and 1280 px.
+// A proxy between the browser and `wsx web serve` writes the proposal into the served files in
+// memory; no product file changes. `now` is the build as it is, `lead` the proposal.
+//   cargo build -p wsx -p wsx-daemon && node docs/design/agent-names/render.mjs [tui]
+// `tui`: only the two TUI captures (tui.py), from the same fixture.
 // Inside a task boundary Chrome cannot start its own sandbox: point CHROME_BIN at a script that
 // adds --no-sandbox.
 import { execFileSync, spawn, spawnSync } from "node:child_process";
@@ -21,13 +20,12 @@ const work = path.join(root, ".work/names-mock");
 const fixture = path.join(work, "f");
 const wsx = path.join(root, "target/debug/wsx");
 const onlyTui = process.argv.includes("tui");
-const onlyLists = process.argv.includes("lists");
 
-// The proposed lead names, by chat id; a project's first chat has the project's name as its id.
-const NAMES = { wsx: "Juniper", "lead-set-limits": "Otter", webapp: "Basalt" };
-// One chat has a title, so the room's name, its id and its lead's name all differ.
+// The lead names, by chat id; a project's first chat has the project's name as its id.
+const NAMES = { wsx: "Juniper", "lead-set-limits": "Otter", "web-polish": "Fennel", webapp: "Basalt" };
+// One chat has a title, so the chat's name, its id and its lead's name all differ.
 const TITLES = { "lead-set-limits": "Disk limits" };
-const room = (chat) => TITLES[chat] ?? chat;
+const GOALS = { "lead-set-limits": "Every tuning number is a setting a lead can change", "web-polish": "Make the phone screens calmer to read" };
 
 fs.rmSync(fixture, { recursive: true, force: true });
 const home = path.join(fixture, "h"), wsxHome = path.join(fixture, "w"), bin = path.join(fixture, "bin");
@@ -52,9 +50,15 @@ const projects = ["wsx", "webapp"].map((name) => {
 });
 fs.writeFileSync(path.join(wsxHome, "config/config-v2.toml"), "resume_agents_on_restore = false\n" + projects.map((project) => `[[projects]]\nname = "${project.name}"\npath = ${JSON.stringify(project.folder)}\n`).join(""));
 const cli = (...argv) => execFileSync(wsx, argv, { cwd: projects[0].folder, env, encoding: "utf8" });
-for (const [chat, project] of [["wsx", "wsx"], ["lead-set-limits", "wsx"], ["webapp", "webapp"]]) cli("chat", "new", chat, "-p", project);
-if (!onlyLists) for (const [chat, title] of Object.entries(TITLES)) cli("chat", "rename", chat, title);
-// ^ The `@` and `#` captures keep their ids.
+for (const [chat, project] of [["wsx", "wsx"], ["lead-set-limits", "wsx"], ["web-polish", "wsx"], ["webapp", "webapp"]]) cli("chat", "new", chat, "-p", project);
+for (const [chat, title] of Object.entries(TITLES)) cli("chat", "rename", chat, title);
+// ^ A chat's agent is named by its `chat.json` (wsx_core::task::chats::lead_name): the fixture gives
+// the words the pictures use, in place of the picked ones.
+for (const [chat, lead] of Object.entries(NAMES)) {
+  const file = path.join(wsxHome, "state/tasks/chats", chat, "chat.json");
+  fs.writeFileSync(file, JSON.stringify({ ...JSON.parse(fs.readFileSync(file, "utf8")), lead }));
+}
+for (const [chat, goal] of Object.entries(GOALS)) fs.writeFileSync(path.join(wsxHome, "state/tasks/chats", chat, "goal.md"), goal);
 
 // Each chat's log, oldest first; a message's minutes are before now.
 const now = Date.now();
@@ -85,99 +89,32 @@ log("wsx", [
   [12, { ...reply(6, 4, "Closed my follow-up on the disk limit."), quiet: true }],
 ]);
 
-// The pick lists need more rows than the names do: two more chats, a goal each, and tasks.
-const GOALS = {
-  "lead-set-limits": "Every tuning number is a setting a lead can change", "web-polish": "Make the phone screens calmer to read",
-  webapp: "", release: "Ship the signup page this week",
-};
-if (onlyLists) {
-  cli("chat", "new", "web-polish", "-p", "wsx");
-  cli("chat", "new", "release", "-p", "webapp");
-  for (const [chat, goal] of Object.entries(GOALS)) if (goal) fs.writeFileSync(path.join(wsxHome, "state/tasks/chats", chat, "goal.md"), goal);
-}
-const task = (id, title, state, tone, sentence) => ({ id, title, state, tone, stage: "open", updated_unix_ms: now, status: { sentence } });
-const TASKS = [
-  task(593, "A name for every chat's agent", "waits for you", "attention", "Asks which Home row to use, 4 minutes ago"),
-  task(588, "The @ and # lists in two lines a row", "working", "working", "Building: running the web check for 6 minutes"),
-  task(571, "A free-disk limit any lead can change", "ready", "done", "Checks passed; waits for the landing"),
-  task(564, "Tasks land fast and show what each does", "failed", "danger", "The web scenario failed in the tasks part"),
-  task(551, "One plan for the manager-mode change", "queued", null, "Starts after #564 lands"),
-  task(519, "No clipped pill in the chat box", "working", "working", "Planning for 2 minutes"),
-];
-const STATES = { "lead-set-limits": ["working", "working"], "web-polish": ["waits for you", "attention"], webapp: ["idle"], release: ["idle"] };
-// ^ The rows' data only; the list component and its styles are the page's own.
-function listsScript(source) {
-  const tasks = swap(source, "const taskOptions = (tasks, query) => tasks\n", `const taskOptions = (_, query) => ${JSON.stringify(TASKS)}\n`);
-  return swap(tasks, "const [state, tone] = row ? chatState(row) : [];", `const [state, tone] = ${JSON.stringify(STATES)}[other.id] ?? [];`);
-}
-// The proposed spacing: a row is 16 px taller, its two lines 4 px apart, and a phone's list shows
-// 4.5 of the new rows. With the keyboard up the list keeps today's height.
-const ROW = "calc(var(--size-control) + var(--space-4))";
-const roomy = (source) => `${source}
-.slash-option[data-two] { row-gap: var(--space-1); min-height: ${ROW}; padding-block: var(--space-2); }
-.app:not([data-wide]) .slash:has([data-two]) { max-height: calc(${ROW} * 4.5); }
-`;
-
 const freePort = () => new Promise((resolve) => {
   const probe = net.createServer().listen(0, "127.0.0.1", () => { const { port } = probe.address(); probe.close(() => resolve(port)); });
 });
-
-// What the proxy writes into the served files and answers. `mode`: "today" changes nothing;
-// "name" is the proposal: the room is named by its own name, the lead only where it speaks;
-// "typing" is the same while the lead's turn runs.
-let mode = "today";
 const swap = (source, from, to) => {
   if (!source.includes(from)) throw new Error(`the mockup's anchor is gone: ${from}`);
   return source.replace(from, () => to);
 };
-// Home names rooms only: the main chat's row loses "lead".
-const homeScript = (source) => swap(source, "name=${main ? project.name : chat.shown} lead=${main && !chat.goal}", "name=${main ? project.name : chat.shown} lead=${false}");
-// The top bar: the room's name, then one muted line: its projects (not under the main chat,
-// whose name is the project), the lead and the model.
-function tasksScript(source) {
-  const from = '<span class="bar-label" data-role=${!room && lead ? "lead" : null}>${room ? chat?.manager.name ?? room : project.name}</span>\n        ${room && chat?.manager.projects && html`<span class="bar-projects">${chat.manager.projects.join(", ")}</span>`}';
-  const to = '<span class="bar-label">${room ? chat?.manager.shown ?? room : project.name}</span>\n        ${chat && html`<span class="bar-projects">${[room && chat.manager.projects?.join(", "), `${chat.manager.name} (lead)`].filter(Boolean).join(" · ")}</span>`}';
-  return swap(source, from, to);
-}
-// A talk line's writers are leads: named as speakers, and no link (the head's room name is it).
-function bubblesScript(source) {
-  const preview = swap(source, '${newest.name !== row.name && html`<span class="talk-writer">${newest.name}</span> `}', '${!newest.peer && html`<span class="talk-writer" data-role="lead">${newest.name}</span> `}');
-  return swap(preview, '${said.peer ? html`<${TalkName} name=${said.name} chat=${target} />` : html`<p class="bubble-author">${said.name}</p>`}',
-    '${said.peer ? html`<span class="talk-name" data-role="lead">${said.name}</span>` : html`<p class="bubble-author" data-role="lead">${said.name}</p>`}');
-}
-// "(lead)" stays muted after the lead's name, one word space from it. The top bar takes two lines.
-const style = (source) => `${swap(source, ":is(.bubble-author, .row-label, .bar-label)[data-role]::after { content: attr(data-role);", ':is(.bubble-author, .talk-name, .talk-writer)[data-role]::after { content: "(" attr(data-role) ")";')}
-:is(.bubble-author, .talk-name, .talk-writer)[data-role]:not(:empty)::after { margin-inline-start: var(--space-1); }
-.manager .bar-title { display: grid; grid-template-columns: minmax(0, max-content) max-content; justify-content: start; gap: 0 var(--space-1); align-content: center; line-height: 1.25; }
-.manager .bar-title .bar-label { grid-column: 1 / -1; }
-.manager .bar-title .bar-projects ~ .bar-model::before { content: "· "; }
+// The proposal. A chat's name on Home and in the `@` list is followed by its lead, muted; the
+// Rename sheet has a second field for the lead's name.
+let mode = "now";
+const homeScript = (source) => swap(swap(source, 'data-tone=${asks ? "accent" : null}>${name}', 'data-tone=${asks ? "accent" : null}>${name}${lead ? html`<span class="row-lead"> · ${lead}</span>` : null}'),
+  "function RowText({ name, projects,", "function RowText({ name, lead, projects,").replace("<${RowText} name=${main ? project.name : chat.shown}", "<${RowText} name=${main ? project.name : chat.shown} lead=${chat.lead}");
+const tasksScript = (source) => swap(swap(source, "key: other.id, name: other.name, project:", 'key: other.id, name: row?.lead ? html`${other.name}<span class="slash-lead"> · ${row.lead}</span>` : other.name, project:'),
+  `<span class="field-note">Shown on Home and in the chat. The chat keeps its id \${chat}, so links still work. Empty shows the id.</span>
+        </label>`,
+  `<span class="field-note">Shown on Home and in the chat. The chat keeps its id \${chat}, so links still work. Empty shows the id.</span>
+        </label>
+        <label class="field">Lead's name
+          <input class="input" type="text" name="lead" value="Otter" placeholder="Otter" maxlength="24" autocomplete="off" enterkeyhint="done" />
+          <span class="field-note">Who speaks in this chat, read as Otter (lead). Empty goes back to the word it was given.</span>
+        </label>`);
+const style = (source) => `${source}
+.row-lead, .slash-lead { color: var(--color-muted); font-weight: normal; }
+.sheet .field + .field { margin-top: var(--space-3); }
 `;
-// A chat's read: its own rows say its lead's name; a talk line names the other room, and each
-// message in it that room's lead.
-function chatAnswer(body) {
-  const answer = JSON.parse(body);
-  if (!answer.manager?.id) return body;
-  const id = answer.manager.id;
-  answer.manager = { ...answer.manager, shown: room(id), name: NAMES[id], lead: true };
-  if (mode === "typing") answer.busy = true;
-  for (const row of answer.rows) {
-    if (row.author === "manager") row.name = NAMES[id];
-    if (row.kind !== "talk") continue;
-    const peer = row.author.slice("peer:chat:".length);
-    row.tag = row.tag.replace(row.name, room(peer));
-    row.name = room(peer);
-    for (const said of row.said) said.name = NAMES[said.peer ? said.peer.slice("chat:".length) : id];
-  }
-  return JSON.stringify(answer);
-}
-const names = [
-  [/\/home\.js$/, homeScript], [/\/tasks\.js$/, tasksScript], [/\/bubbles\.js$/, bubblesScript], [/\/app\.css$/, style],
-  [/\/api\/tasks\/[^/]+\/chat$/, chatAnswer],
-];
-const rewrites = {
-  today: [], name: names, typing: names,
-  "lists-before": [[/\/tasks\.js$/, listsScript]], "lists-after": [[/\/tasks\.js$/, listsScript], [/\/app\.css$/, roomy]],
-};
+const rewrites = { now: [], lead: [[/\/home\.js$/, homeScript], [/\/tasks\.js$/, tasksScript], [/\/app\.css$/, style]] };
 
 const front = await freePort(), back = await freePort();
 const origin = `http://127.0.0.1:${front}`;
@@ -255,102 +192,46 @@ for (let turn = 0; ; turn += 1) {
   await pause(250);
 }
 
-// One board per scheme: `@` and `#` side by side, today above the proposal, each the lower part of
-// a 390x844 phone.
-async function pickLists() {
-  const shown = 480, shots = {}, measured = {};
-  for (const when of ["before", "after"]) {
-    mode = `lists-${when}`;
-    const page = await launch({ captures: work, prefix: "", timeoutSeconds: 120 });
-    await page.viewport(390, 844, 2);
-    await pair(page, `${origin}/`, cli("web", "pair", "--site", "mock").split("\n")[0].split(" ").at(-1));
-    const linter = designLint({ evaluate: page.evaluate, captures: work, file: mode });
-    for (const scheme of ["light", "dark"]) {
-      for (const [mark, list] of [["@", "at"], ["#", "hash"]]) {
-        await page.go("#/");
-        await page.until("!!document.querySelector('.home-rows .row-link')", "Home did not show");
-        await page.go("#/c/wsx");
-        await page.until("!!document.querySelector('.composer textarea')", "the chat did not show");
-        await page.evaluate(`document.documentElement.dataset.scheme = "${scheme}"; (() => { const field = document.querySelector('.composer textarea');
-          field.value = ""; field.dispatchEvent(new Event("input", { bubbles: true })); field.focus(); })()`);
-        await page.send("Input.insertText", { text: mark });
-        await page.until(`document.querySelectorAll('.slash-option[data-two]').length >= 4`, `the ${mark} list did not show`);
-        await animationsEnded(page.until);
-        await pause(600);
-        measured[`${when} ${mark}`] = await page.evaluate(`(() => { const list = document.querySelector('.composer .slash'), rows = [...list.querySelectorAll('.slash-option')];
-          const height = rows[0].getBoundingClientRect().height;
-          return { row: [...new Set(rows.map((row) => row.getBoundingClientRect().height))], list: list.getBoundingClientRect().height, rowsShown: Math.round(list.clientHeight / height * 10) / 10, rows: rows.length }; })()`);
-        await linter.lint(`${list}-${when}-${scheme}`);
-        shots[`${list}-${when}-${scheme}`] = (await page.capture(`${list}-${when}-${scheme}`, { x: 0, y: 844 - shown, width: 390, height: shown, scale: 1 })).toString("base64");
-        if (mark === "#" && scheme === "dark") {
-          await page.keyboard(508);
-          await page.until("document.body.hasAttribute('data-short')", "the keyboard did not shorten the page");
-          await pause(600);
-          measured[`${when} # with keyboard`] = await page.evaluate(`(() => { const list = document.querySelector('.composer .slash');
-            return { list: list.getBoundingClientRect().height, rowsShown: Math.round(list.clientHeight / list.querySelector('.slash-option').getBoundingClientRect().height * 10) / 10 }; })()`);
-          await page.keyboard(null);
-        }
-      }
-    }
-    await linter.finish(async (message) => console.log(message));
-    if (page.problems.length) console.log(page.problems.join("\n"));
-    await page.cleanup();
-  }
-  console.log(JSON.stringify(measured));
-  const board = await launch({ captures: work, prefix: "", timeoutSeconds: 60 });
-  for (const scheme of ["light", "dark"]) {
-    const cell = (list, when) => `<figure><figcaption>${when === "before" ? "Before" : "After"} · ${list === "at" ? "@ chats" : "# tasks"} · ${measured[`${when} ${list === "at" ? "@" : "#"}`].row.join("/")} px rows</figcaption><img src="data:image/png;base64,${shots[`${list}-${when}-${scheme}`]}"></figure>`;
-    const html = `<!doctype html><meta charset="utf-8"><body style="margin:0;background:#8a8f98;font:600 15px -apple-system,sans-serif;color:#000">
-      <style>main{display:grid;grid-template-columns:390px 390px;gap:12px;padding:12px;width:792px}figure{margin:0}figcaption{padding:0 0 6px}img{display:block;width:390px;height:${shown}px}</style>
-      <main>${cell("at", "before")}${cell("hash", "before")}${cell("at", "after")}${cell("hash", "after")}</main>`;
-    const file = path.join(work, `board-${scheme}.html`);
-    fs.writeFileSync(file, html);
-    await board.viewport(816, 1100, 2);
-    await board.send("Page.navigate", { url: `file://${file}` });
-    await board.until("[...document.images].length === 4 && [...document.images].every((image) => image.complete)", "the board did not load");
-    const height = await board.evaluate("document.querySelector('main').getBoundingClientRect().height");
-    fs.writeFileSync(path.join(here, `lists-${scheme}.png`), await board.capture(`lists-${scheme}`, { x: 0, y: 0, width: 816, height, scale: 1 }));
-    console.log(`lists-${scheme}.png`);
-  }
-  await board.cleanup();
-}
-if (onlyLists) {
-  await pickLists();
-  process.exit(process.exitCode ?? 0);
-}
-
-const sizes = [["390", 390, 844, 2], ["1280", 1280, 800, 1]];
+// Home at both widths; the Rename sheet and the `@` list at 390 px (the lower part of the phone).
 const shots = [
-  ["today", sizes, [["today-main", "#/c/wsx"], ["today-home", "#/"]]],
-  ["name", sizes, [["main", "#/c/wsx"], ["home", "#/"], ["chat", "#/c/lead-set-limits"]]],
-  ["typing", sizes.slice(0, 1), [["main-typing", "#/c/wsx"]]],
+  ["home", [["390", 390, 844, 2], ["1280", 1280, 800, 1]]],
+  ["rename", [["390", 390, 844, 2]]],
+  ["at", [["390", 390, 844, 2]]],
 ];
-for (const [wanted, shownAt, list] of shots) {
+for (const wanted of ["now", "lead"]) {
   mode = wanted;
   // ^ A browser of its own per mode: no file of another mode stays in its cache.
   const page = await launch({ captures: here, prefix: "", timeoutSeconds: 120 });
   await page.viewport(390, 844, 2);
-  const code = cli("web", "pair", "--site", "mock").split("\n")[0].split(" ").at(-1);
-  await pair(page, `${origin}/`, code);
+  await pair(page, `${origin}/`, cli("web", "pair", "--site", "mock").split("\n")[0].split(" ").at(-1));
   const linter = designLint({ evaluate: page.evaluate, captures: work, file: wanted });
-  for (const [size, width, height, scale] of shownAt) {
-    await page.viewport(width, height, scale);
-    for (const [name, hash] of list) {
-      await page.go(hash);
-      await page.until(hash === "#/"
-        ? "document.querySelectorAll('.home-rows .row-link').length === 3"
-        : "!!document.querySelector('.log .bubble-body') && !!document.querySelector('.bar-label')", `${name} did not show`);
-      // The named chat's talk line is shown open: its messages are where the leads speak.
-      if (name === "chat") {
-        await page.evaluate("document.querySelector('.talk .fold-toggle[aria-expanded=false]')?.click()");
-        await page.until("!!document.querySelector('.talk .reply-open')", "the talk line did not open");
+  for (const [kind, sizes] of shots) {
+    if (kind === "rename" && wanted === "now") continue;
+    for (const [size, width, height, scale] of sizes) {
+      await page.viewport(width, height, scale);
+      if (kind === "home") {
+        await page.go("#/");
+        await page.until("document.querySelectorAll('.home-rows .row-link').length >= 4", "Home did not show");
+      } else if (kind === "rename") {
+        await page.go("#/c/lead-set-limits");
+        await page.until("!!document.querySelector('.bar .more-button')", "the chat has no ⋯ menu");
+        await page.evaluate("document.querySelector('.bar .more-button').click()");
+        await page.until("[...document.querySelectorAll('[role=menuitem]')].some((node) => node.textContent === 'Rename chat')", "the menu did not open");
+        await page.evaluate("[...document.querySelectorAll('[role=menuitem]')].find((node) => node.textContent === 'Rename chat').click()");
+        await page.until("!!document.querySelector('dialog[open] input[name=title]')", "the sheet did not open");
+      } else {
+        await page.go("#/c/wsx");
+        await page.until("!!document.querySelector('.composer textarea')", "the chat did not show");
+        await page.evaluate("(() => { const field = document.querySelector('.composer textarea'); field.focus(); })()");
+        await page.send("Input.insertText", { text: "@" });
+        await page.until("document.querySelectorAll('.slash-option[data-two]').length >= 3", "the @ list did not show");
       }
-      if (wanted === "typing") await page.until("!!document.querySelector('.log .typing')", "the typing bubble did not show");
       await animationsEnded(page.until);
       await pause(600);
-      await linter.lint(`${name}-${size}`);
-      await page.capture(`${name}-${size}`);
-      console.log(`${name}-${size}.png`);
+      const name = `${kind}-${wanted}-${size}`;
+      await linter.lint(name);
+      await (kind === "at" ? page.capture(name, { x: 0, y: 844 - 420, width: 390, height: 420, scale: 1 }) : page.capture(name));
+      console.log(`${name}.png`);
     }
   }
   await linter.finish(async (message) => console.log(message));

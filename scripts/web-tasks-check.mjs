@@ -4048,17 +4048,21 @@ phase("A task mention of another project (docs/web-client-tasks.md ");
   await evaluate(`[...document.querySelectorAll('.log .bubble')].find((node) => node.textContent.includes(${JSON.stringify(plansMark)})).scrollIntoView({ block: 'center' })`);
   // ^ Not `shot`: the long chat holds the manager's `"hold": null` JSON reply, which its raw-null audit refuses.
   await capture(`${size[0]}x${size[1]}-task-mentions`);
-  // ^ plans' name over its message is a link to plans' manager chat (docs/web-client-tasks.md "Project screen"): a named
-  // link, and a tap lands on plans' chat (its title and route); Back returns to ui's chat.
+  // ^ plans' message is under its agent's name, plain text; the link to plans' chat (docs/web-client-tasks.md "Project screen") is the
+  // chat's name on the head of its talk line: a named link, a tap lands on plans' chat (its title and route); Back returns to ui's chat.
+  const headOf = "bubble?.closest('[data-talk]')?.querySelector('.talk-bar a.talk-name')";
   const nameOf = `(() => { const bubble = ${findSaid(peerWords)};
-    const name = bubble?.querySelector('.bubble-author, .talk-name'); return name && { tag: name.tagName, href: name.getAttribute('href'), label: name.getAttribute('aria-label'), text: name.textContent.trim() }; })()`;
+    const writer = bubble?.querySelector('.bubble-author, .talk-name'), head = ${headOf};
+    return writer && head && { writer: { tag: writer.tagName, href: writer.getAttribute('href'), text: writer.textContent.trim() },
+      head: { tag: head.tagName, href: head.getAttribute('href'), label: head.getAttribute('aria-label'), text: head.textContent.trim() } }; })()`;
   const nameLink = await evaluate(nameOf);
-  if (nameLink?.tag !== "A" || nameLink.href !== plansChat || nameLink.label !== "Open chat plans" || nameLink.text !== "plans") {
+  if (nameLink?.writer.tag !== "SPAN" || nameLink.writer.href !== null || nameLink.writer.text !== plansLead
+    || nameLink.head.tag !== "A" || nameLink.head.href !== plansChat || nameLink.head.label !== "Open chat plans" || nameLink.head.text !== "plans") {
     await fail(`plans' name over its message reads ${JSON.stringify(nameLink)}`);
   }
   await evaluate(`${findSaid(peerWords)}.scrollIntoView({ block: 'center' })`);
   await capture(`${size[0]}x${size[1]}-peer-name`);
-  await evaluate(`${findSaid(peerWords)}.querySelector('a.bubble-author, a.talk-name').click()`);
+  await evaluate(`(() => { const bubble = ${findSaid(peerWords)}; ${headOf}.click(); })()`);
   await until(`location.hash === '${plansChat}' && document.querySelector('.bar-label')?.textContent === 'plans'`, "plans' name did not open plans' manager chat", 60);
   await evaluate("history.back()");
   await until(`location.hash === '${chat}' && [...document.querySelectorAll('.log .bubble')].some((node) => node.textContent.includes(${JSON.stringify(plansMark)}))`, "Back did not return to ui's chat from plans'", 100);
