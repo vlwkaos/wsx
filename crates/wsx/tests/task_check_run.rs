@@ -134,3 +134,47 @@ fn a_scenario_part_is_one_name_and_its_pass_is_no_full_pass() {
         "{evidence:?}"
     );
 }
+
+// ref: docs/tasks.md "Scenarios"
+#[test]
+fn a_scenario_still_out_at_the_land_fails_in_the_chat_and_the_task_closes_after_it() {
+    // ^ The scenario runs on the done result and is out when the task lands (task 589): its
+    // failure has no turn to reopen, so it is an event in the owner's chat, and the close waits.
+    let fixture = Fixture::with_tasks_config(
+        "  scenarios:\n    gate: sleep 3; echo gate-broke; exit 3\n  scenarioPaths:\n    gate: [gate.txt]\n",
+    );
+    ready(&fixture, "WORK gate.txt");
+    let landed = fixture.wsx(&["task", "land", "1", "--json"]);
+    assert!(landed.status.success(), "{landed:?}");
+    fixture.wait("the task lands", |task| {
+        (task["state"] == "landed").then_some(())
+    });
+    let closed = |fixture: &Fixture| {
+        let task = fixture.json(&["task", "show", "1", "--json"]);
+        fixture.entries(&task).iter().any(|e| e["kind"] == "closed")
+    };
+    assert!(!closed(&fixture), "the close waits for the scenario");
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
+    let note = loop {
+        let entries = fixture.json(&["chat", "read", "--json"])["entries"]
+            .as_array()
+            .cloned()
+            .unwrap_or_default();
+        let found = entries.into_iter().find(|e| {
+            e["from"] == "events" && e["text"].as_str().is_some_and(|t| t.contains("gate-broke"))
+        });
+        if let Some(note) = found {
+            break note;
+        }
+        assert!(std::time::Instant::now() < deadline, "no event in the chat");
+        std::thread::sleep(std::time::Duration::from_millis(200));
+    };
+    let text = note["text"].as_str().unwrap();
+    assert!(
+        text.starts_with("#1 landed, but `check-run gate` failed"),
+        "{text}"
+    );
+    fixture.wait("the task closes after the run", |_| {
+        closed(&fixture).then_some(())
+    });
+}

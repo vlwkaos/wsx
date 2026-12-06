@@ -739,13 +739,12 @@ for (const gone of [".need-card", ".tray", ".brief", ".events"]) {
 if (await evaluate("/Explain/.test(document.querySelector('#app').innerText)")) await fail("the chat still offers Explain");
 if (await evaluate("document.querySelector('.manager .bar-state')?.textContent ?? ''")) await fail(`an idle manager is named in the header: ${await evaluate("document.querySelector('.manager .bar-state').textContent")}`);
 // The owner's message on the right, the manager's reply on the left with its author. A worker's
-// result is a muted line ("#5 ready"), never a bubble: its report is in the task sheet.
+// result is a muted line, never a bubble: its report is in the task sheet.
 let shown = await bubbles();
 const ownerAsk = shown.find((bubble) => bubble.side === "out" && bubble.text.startsWith("RUN wsx task land 3"));
 // ^ ui's manager is named "Atlas" (tasks.lead.name); plans' reads "plans", its project.
 const managerReply = shown.find((bubble) => bubble.side === "in" && bubble.author === "Atlas");
 if (!ownerAsk || ownerAsk.author || !managerReply) await fail(`the bubbles are ${JSON.stringify(shown)}`);
-await until(statusSays(5, "ready"), "#5's result left no muted line");
 if (await evaluate("/line 30 of the report/.test(document.querySelector('.log').textContent) || [...document.querySelectorAll('.bubble-author')].some((node) => / worker$/.test(node.textContent))")) await fail("a worker's report is in the chat");
 // ^ The manager's agent in use sits by its name, from the chat's `manager.agent` (docs/web-client-tasks.md "Agent").
 const managerAgent = await evaluate(`fetch('api/tasks/${project}/chat').then((r) => r.json()).then((view) => view.manager.agent)`);
@@ -763,12 +762,12 @@ await click(".jump");
 await until(`!document.querySelector('.jump') && ${atEnd}`, "Jump to latest did not go to the end of the manager chat");
 // A landed task is the muted line "#7 landed" (the state chip after the task link).
 await until(`${statusSays(7, "landed")} && ${statusSays(8, "landed")}`, "the landed tasks have no muted line");
-// ^ One line per task change: #5's close is the events line "#5 closed", never also its
-// resolution "#5 was closed and discarded".
+// ^ A task's lines are one, its newest (docs/tasks.md, threads): #5 was ready, then closed, and shows
+// "#5 closed" alone, never also "#5 ready" or its resolution "#5 was closed and discarded".
 await until(statusSays(5, "closed"), "#5's close left no muted line");
-const closeLines = `${statusLines}.map((node) => node.textContent.trim()).filter((words) => /^#5 (closed|was closed)/.test(words))`;
-// ^ One line per change, read until it settles: a second line that stays still fails (the run that showed two had passed on the same commit before).
-await until(`${closeLines}.length === 1`, async () => `#5's close shows as ${await evaluate(`JSON.stringify(${closeLines})`)}`, 30);
+const fiveLines = `${statusLines}.map((node) => node.textContent.trim()).filter((words) => /^#5 /.test(words))`;
+// ^ Read until it settles: a second line that stays still fails (the run that showed two had passed on the same commit before).
+await until(`${fiveLines}.length === 1 && ${fiveLines}[0].startsWith('#5 closed')`, async () => `#5 shows as ${await evaluate(`JSON.stringify(${fiveLines})`)}`, 30);
 // ^ The manager's reply to a turn of only events (the fake says "noted events") is a muted line
 // under the manager's name, never a bubble and never joined to an event.
 await until("[...document.querySelectorAll('.reply-line .reply-text')].some((node) => node.textContent.includes('noted events'))", "a reply to events is not a muted line", 60);

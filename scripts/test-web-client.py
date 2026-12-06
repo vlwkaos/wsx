@@ -32,6 +32,12 @@ import wsxd_client
 
 ROOT = Path(__file__).resolve().parents[1]
 
+# ^ No wsx variable of the caller reaches what the scenario runs (WSX_SOCKET would find the caller's
+# daemon, and under a chat WSX_TASK_BROKER sends every `wsx` call to the live host). The script sets
+# its own; only the two switches it reads from its caller stay.
+for _key in [k for k in os.environ if k.startswith('WSX_') and k not in ('WSX_REQUIRE_COMPACT_TOOLS', 'WSX_MOBILE_AUDIT')]:
+    del os.environ[_key]
+
 # A fixture agent: reports as Claude, records what the PTY delivered, and writes
 # its own native transcript. The web server may only learn replies from that file.
 ACTOR = r'''
@@ -4946,7 +4952,7 @@ merge_seconds = 3
             rows = steady(owner, 'GET', '/api/tasks/%d/chat' % ids['ui'])[1]['rows']
             assert not any('reports' in r for r in rows), rows
             fives = [r for r in rows if r['kind'] == 'line' and r.get('task') == 5]
-            assert len(fives) == 1 and fives[0]['text'].startswith('#5 '), [r for r in rows if r.get('task') == 5 or '#5' in r.get('text', '')]
+            assert len(fives) == 1 and fives[0]['text'].startswith('#5 closed'), [r for r in rows if r.get('task') == 5 or '#5' in r.get('text', '')]
             # The manager's name: ui's set name, plans' default; a peer by its chat's name.
             ui_chat = steady(owner, 'GET', '/api/tasks/%d/chat' % ids['ui'])[1]
             plans_chat = steady(owner, 'GET', '/api/tasks/%d/chat' % ids['plans'])[1]

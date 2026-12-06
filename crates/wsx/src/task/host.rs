@@ -746,6 +746,11 @@ impl Host {
                 fails: response.code != 0,
             },
         };
+        // ^ A run that outlived the land: its answer has no turn to go to.
+        if self.record.state == TaskState::Landed {
+            self.drop_check_run_mark();
+            return self.landed_run_done(&label, commit, answer.fails, &response.stdout);
+        }
         // ^ A run on a newer commit waited for this one: it supersedes this answer, which joins
         // the next turn. One that does not start (refused, or every check kept) adds its words,
         // and this answer takes its usual way.
@@ -2064,6 +2069,11 @@ impl Host {
         {
             return;
         }
+        self.start_touched_scenarios(commit);
+    }
+
+    /// Start, in the background, each scenario the change of HEAD touches. Nobody waits on the call.
+    fn start_touched_scenarios(&mut self, commit: Option<String>) {
         let names: Vec<String> = self
             .scenarios_touched("HEAD")
             .into_iter()
@@ -2077,7 +2087,6 @@ impl Host {
             .map(String::from)
             .chain(names)
             .collect();
-        // ^ Nobody waits on the call: the answer comes in the background.
         self.touched_for = commit;
         let (reply, _answer) = std::sync::mpsc::channel();
         self.check_run(&argv, reply);
@@ -2090,18 +2099,64 @@ impl Host {
         }
     }
 
+    /// A land leaves the scenarios its change touches out or unrun: a run still out goes on, and
+    /// with none for this commit they start now, so a failure reaches the owner's chat
+    /// (`landed_run_done`) and not the next deploy. True while a run is out.
+    /// ref: docs/tasks.md "Scenarios"
+    fn run_landed_scenarios(&mut self) -> bool {
+        let commit = head(&self.record.working_copy);
+        if self.check_run.is_none()
+            && self.record.parent.is_none()
+            && commit.is_some()
+            && self.touched_for != commit
+        {
+            self.start_touched_scenarios(commit);
+        }
+        self.check_run.is_some()
+    }
+
+    /// The run that went on past the land ended: a failure is an event in the owner's chat, which
+    /// has no turn of the task to reopen; then the task closes.
+    fn landed_run_done(&self, label: &str, commit: &str, failed: bool, output: &str) {
+        if failed {
+            let tail: String = output.trim_end().chars().rev().take(800).collect();
+            let tail: String = tail.chars().rev().collect();
+            let owner = self.record.owner_chat().map(str::to_string);
+            self.tell_chat(
+                format!("landed-run-{}-{commit}", self.record.id),
+                format!(
+                    "#{} landed, but `check-run {label}` failed on {commit}:\n{tail}",
+                    self.record.id
+                ),
+                owner,
+                true,
+            );
+        }
+        self.spawn_close();
+    }
+
     /// Each scenario with `paths` as (name, command, whether the change of `head` touches
     /// it); empty when the config or git cannot tell.
     fn scenarios_touched(&self, head: &str) -> Vec<(String, String, bool)> {
         let Ok(config) = load_task_config(&self.record.project_path) else {
             return Vec::new();
         };
-        let touched = copy::touched_scenarios(
-            &self.record.working_copy,
-            head,
-            &self.record.default_branch,
-            &config,
-        )
+        // ^ A landed change is on the default branch: its fork point is HEAD, so the change is
+        // read from the revision's base.
+        let touched = match self.record.state {
+            TaskState::Landed => copy::touched_since(
+                &self.record.working_copy,
+                Some(&self.record.base),
+                head,
+                &config,
+            ),
+            _ => copy::touched_scenarios(
+                &self.record.working_copy,
+                head,
+                &self.record.default_branch,
+                &config,
+            ),
+        }
         .unwrap_or_else(|error| {
             self.say(&format!(
                 "cannot tell the scenarios the change touches: {error:#}"
@@ -4486,6 +4541,10 @@ impl Host {
             );
         }
         self.after_landing(moved);
+        // ^ A land is no wait for the scenarios; the task closes when their run has ended.
+        if !(moved && self.run_landed_scenarios()) {
+            self.spawn_close();
+        }
     }
 
     /// The adds that waited for the worker while the checks of this land ran are not delivered:
@@ -4633,13 +4692,10 @@ impl Host {
         verify
     }
 
-    /// Deploy the default branch when the project deploys by itself, then close this task:
-    /// its work is on the default branch, and its copy and build only take space. Each runs
-    /// as its own `wsx task` command that outlives this host.
-    /// ref: docs/tasks.md "Deploy and release", "Close"
+    /// Deploy the default branch when the project deploys by itself. It runs as its own
+    /// `wsx task` command that outlives this host. ref: docs/tasks.md "Deploy and release"
     fn after_landing(&self, moved: bool) {
         let project = self.record.project.as_str();
-        let id = self.record.id.to_string();
         // ^ The deploy is due when the default branch is ahead of the last deploy: a child's land
         // moves its parent's branch, so it starts none; a pull request moves no branch.
         let deploy = match moved {
@@ -4650,6 +4706,15 @@ impl Host {
             ),
             false => Ok(()),
         };
+        if let Err(error) = deploy {
+            self.say(&format!("cannot start a follow-up of the land: {error:#}"));
+        }
+    }
+
+    /// Close this task, as its own `wsx task` command that outlives this host: its work is on
+    /// the default branch, and its copy and build only take space. ref: docs/tasks.md "Close"
+    fn spawn_close(&self) {
+        let (project, id) = (self.record.project.as_str(), self.record.id.to_string());
         let close = store::follow_up_log(&self.record.project_id).and_then(|log| {
             hosting::spawn_wsx(
                 &["task", "close", id.as_str(), "-p", project, "--json"],
@@ -4657,7 +4722,7 @@ impl Host {
                 None,
             )
         });
-        for error in [deploy, close].into_iter().filter_map(Result::err) {
+        if let Err(error) = close {
             self.say(&format!("cannot start a follow-up of the land: {error:#}"));
         }
     }
