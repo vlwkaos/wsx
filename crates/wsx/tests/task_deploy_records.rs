@@ -23,13 +23,22 @@ fn deploy_fixture() -> Fixture {
     )
 }
 
-fn until<T>(label: &str, mut test: impl FnMut() -> Option<T>) -> T {
+fn until<T>(label: &str, test: impl FnMut() -> Option<T>) -> T {
+    until_or(label, test, String::new)
+}
+
+/// `until`; a timeout also says `why`.
+fn until_or<T>(
+    label: &str,
+    mut test: impl FnMut() -> Option<T>,
+    why: impl FnOnce() -> String,
+) -> T {
     let deadline = Instant::now() + Duration::from_secs(30);
     loop {
         if let Some(value) = test() {
             return value;
         }
-        assert!(Instant::now() < deadline, "{label} timeout");
+        assert!(Instant::now() < deadline, "{label} timeout\n{}", why());
         std::thread::sleep(Duration::from_millis(100));
     }
 }
@@ -83,6 +92,30 @@ fn lock_free(fixture: &Fixture) -> bool {
         .is_some_and(|lock| lock.try_lock().is_ok())
 }
 
+/// What a run that does not end shows: its records, whether its lock is free, the end of its
+/// output and the processes of the fixture, so a failure names its cause (a run that never
+/// started, one that failed before its record, or one still running or holding the lock).
+fn run_state(fixture: &Fixture, before: usize) -> String {
+    let root = fixture.root.to_string_lossy().into_owned();
+    let ps = std::process::Command::new("ps")
+        .args(["-axo", "pid=,stat=,etime=,command="])
+        .output()
+        .map(|out| String::from_utf8_lossy(&out.stdout).into_owned())
+        .unwrap_or_default();
+    let log = store(fixture)
+        .and_then(|store| fs::read_to_string(store.join("follow-up.log")).ok())
+        .unwrap_or_default();
+    format!(
+        "records {} (before {before}), lock free {}\nprocesses:\n{}\nfollow-up.log:\n{log}",
+        records(fixture).len(),
+        lock_free(fixture),
+        ps.lines()
+            .filter(|line| line.contains(&root))
+            .collect::<Vec<_>>()
+            .join("\n")
+    )
+}
+
 /// Start a deploy or release by hand and wait for its detached run to end: its record is
 /// written and its lock is free, so no run outlives the test. The record has the commit the
 /// answer named.
@@ -99,10 +132,15 @@ fn started(fixture: &Fixture, args: &[&str]) -> Value {
                 .is_some_and(|m| m.contains(" started; ")),
         "{answer}"
     );
-    let record = until("the detached run ends", || {
-        let records = records(fixture);
-        (records.len() > before && lock_free(fixture)).then(|| records[records.len() - 1].clone())
-    });
+    let record = until_or(
+        "the detached run ends",
+        || {
+            let records = records(fixture);
+            (records.len() > before && lock_free(fixture))
+                .then(|| records[records.len() - 1].clone())
+        },
+        || run_state(fixture, before),
+    );
     assert_eq!(answer["commit"], record["commit"], "{answer} {record}");
     answer
 }

@@ -6341,8 +6341,16 @@ def part_host(created=None):
     # its checks gets a no-op turn tasks.agent.keepWarmSeconds after its last answer, at most 3 in
     # a row; it logs `ping`, is no result and starts no step. None while the account's usage limit
     # holds. Only the worker pings; the manager does not (task #472).
-    configure(LAND_CONFIG.replace('test ! -e broken.txt', 'sleep 11') + '  agent: { keepWarmSeconds: 2 }\n',
-              'keep warm')
+    # ^ The check of the last task below writes the account's limit as its first act (`limit_at_checks`
+    # runs while `limit_flag` exists): it is on record after the step's call and before the first ping
+    # is due, whatever the load of the scenario's own polling.
+    limit_file = state / 'wsx/tasks/agents/claude.json'
+    limit_flag = tmp / 'limit-at-checks'
+    limit_at_checks = tmp / 'limit-at-checks.sh'
+    limit_at_checks.write_text('[ -e "$1" ] || exit 0\nmkdir -p "$(dirname "$2")"\n'
+                               'printf \'{"until_ms": %s}\' "$(( ($(/bin/date +%s) + 14) * 1000 ))" > "$2"\n')
+    configure(LAND_CONFIG.replace('test ! -e broken.txt', 'sh %s %s %s; sleep 11' % (limit_at_checks, limit_flag, limit_file))
+              + '  agent: { keepWarmSeconds: 2 }\n', 'keep warm')
     pings = lambda n: [e for e in log(n) if e['kind'] == 'ping']
     keep_alive = lambda: [t for t in traces() if str(t.get('message', '')).startswith('wsx keep-alive')]
     replies_before = len([e for e in manager_entries() if e['kind'] == 'reply'])
@@ -6371,13 +6379,11 @@ def part_host(created=None):
     assert len([t for t in keep_alive() if t['session'] == session]) == 3, keep_alive()
     # ^ The account is limited while this task checks: no ping, though it waits on the checks. A
     # Claude call that goes through lifts a limit on record (docs/tasks.md "Agents"), so the limit
-    # is written after the task's step, as an owner's does, and covers its 11 s of checks.
+    # is written after the task's step, here by the checks' first command, and covers their 11 s.
+    limit_flag.touch()
     cold = js('task', 'new', 'NOOP')['id']
-    wait_state(cold, 'checking')
-    limit_file = state / 'wsx/tasks/agents/claude.json'
-    limit_file.parent.mkdir(parents=True, exist_ok=True)
-    limit_file.write_text(json.dumps({'until_ms': int((time.time() + 14) * 1000)}))
     assert wait_state(cold, 'ready', 'failed')['state'] == 'ready', show(cold)['result']
+    limit_flag.unlink()
     assert not pings(cold), log(cold)
     limit_file.unlink(missing_ok=True)
     report = subprocess.run([sys.executable, '-B', str(ROOT / 'scripts' / 'usage-report.py'),
