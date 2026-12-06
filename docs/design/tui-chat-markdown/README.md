@@ -53,6 +53,9 @@ chat, `Esc` back to the list. The chat view's rail (`Region::Rail`) and the Home
 one sidebar. A task opens beside the chat as now (the chat gets the middle). Narrower: today's
 one-screen flow (the 80-column Home above stays as it is).
 
+The divider is one straight, full-height line from the tabs row to the footer. In the build the
+sidebar is one ratatui area of fixed width with its own full-height border, never per-row padding.
+
 | 160 columns | |
 |---|---|
 | row 1 selected | ![](new-wide-a-160.png) |

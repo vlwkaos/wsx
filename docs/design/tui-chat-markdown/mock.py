@@ -173,7 +173,9 @@ def wide(cols, rows, selected, task=False):
     if task:
         task_w = 76
         chat_w = cols - side - 1 - task_w - 1
+    # ^ One width for every sidebar row: the divider is one straight column.
     side_rows = [tabs(side), fit([], side)] + home_rows(side - 1, selected, busy=(0,))
+    side_rows = [fit(row, side) for row in side_rows]
     side_rows += [fit([], side)] * (rows - 1 - len(side_rows))
     head, body = chat_pane(chat_w, rows - 1, kind if kind != 'busy' else 'busy', title, agent)
     if kind == 'busy':
@@ -184,9 +186,9 @@ def wide(cols, rows, selected, task=False):
     out = []
     detail = task_detail(task_w, rows - 1) if task else None
     for n in range(rows - 1):
-        row = side_rows[n] + divider + pane[n]
+        row = side_rows[n] + divider + fit(pane[n], chat_w)
         if task:
-            row = row + divider + detail[n]
+            row = row + divider + fit(detail[n], task_w)
         out.append(row)
     hint = '(j/k)move  Enter: open the chat  Tab: For you  (n)ew chat  (?)help'
     return out + [footer(cols, hint, 'CHATS')]
