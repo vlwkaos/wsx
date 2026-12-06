@@ -8,7 +8,7 @@ use crate::{
 use ratatui::text::Line;
 use std::{
     cell::{Cell, RefCell},
-    collections::HashSet,
+    collections::{HashMap, HashSet},
     io::Read as _,
     ops::Range,
     path::{Path, PathBuf},
@@ -27,7 +27,7 @@ use wsx_core::task::{
     media::{self, Kind},
     owner,
     store::{self, ChatDir, Stamp},
-    view,
+    thread, view,
 };
 
 const CHECK_INTERVAL: Duration = Duration::from_secs(1);
@@ -53,7 +53,13 @@ pub enum Target {
     More(String),
     /// A task named as `#N`: it opens the task beside the chat (`ChatScreen::task`).
     Task(u64),
+    /// A thread root's bar, or an open ask's way into its thread: it shows the thread in place
+    /// of the chat (`ChatScreen::thread`). The row's key.
+    Thread(String),
 }
+
+/// The place of a row's thread bar among its links: after all of them (`links`, `chat_lines`).
+pub const THREAD_LINK: usize = usize::MAX;
 
 /// A piece of a message: plain words, or a link `[label](session/<id>)` / `[label](files/<path>)`.
 /// An image `![alt](files/<path>)` is a link whose label is its address: the TUI shows no
@@ -212,7 +218,7 @@ fn message_targets(key: &str, text: &str) -> Vec<Target> {
 
 /// The links of the conversation, oldest first: the message's time, the link's place in it and
 /// what it opens. The time and place name a link while rows come and go.
-pub fn links(rows: &[ChatRow]) -> Vec<(u64, usize, Target)> {
+pub fn links(rows: &[ChatRow], bars: &HashMap<String, String>) -> Vec<(u64, usize, Target)> {
     let mut found = Vec::new();
     // ^ A queued message shows as one waiting line: it has no links.
     for row in rows.iter().filter(|row| !row.queued) {
@@ -220,7 +226,11 @@ pub fn links(rows: &[ChatRow]) -> Vec<(u64, usize, Target)> {
         {
             found.push((row.unix_ms, 0, Target::More(row.key.clone())));
         }
+        let bar = bars
+            .contains_key(&row.key)
+            .then(|| (row.unix_ms, THREAD_LINK, Target::Thread(row.key.clone())));
         if row.kind != RowKind::Message {
+            found.extend(bar);
             continue;
         }
         // ^ The quote is link 0 of its message; `chat_lines` counts the same way.
@@ -236,8 +246,32 @@ pub fn links(rows: &[ChatRow]) -> Vec<(u64, usize, Target)> {
                 .enumerate()
                 .map(|(nth, target)| (row.unix_ms, nth, target)),
         );
+        found.extend(bar);
     }
     found
+}
+
+/// The bar under each thread root the main chat shows, and the way into its thread under an
+/// open ask, by row key (wsx-core `thread::bars`).
+fn thread_bars(all: &[ChatRow], shown: &[ChatRow]) -> HashMap<String, String> {
+    let bars = thread::bars(all);
+    shown
+        .iter()
+        .filter_map(|row| {
+            let text = match bars.get(row.key.as_str()) {
+                Some(bar) => format!(
+                    "↳ {} {} · {}: {}",
+                    bar.replies,
+                    if bar.replies == 1 { "reply" } else { "replies" },
+                    bar.newest.name.as_deref().unwrap_or("You"),
+                    bar.newest.text.lines().next().unwrap_or_default()
+                ),
+                None if row.thread.is_some() => "↳ In a thread: Enter opens it".to_string(),
+                None => return None,
+            };
+            Some((row.key.clone(), text))
+        })
+        .collect()
 }
 
 /// The project's media archive in place of the chat (`wsx_core::task::media`): one page after
@@ -401,7 +435,14 @@ pub struct ChatScreen {
     pub chat: Option<String>,
     main: PathBuf,
     store: String,
+    /// The rows shown: the main chat, or the thread `thread` (wsx-core `thread`).
     pub rows: Vec<ChatRow>,
+    /// Every row read, of the main chat and its threads.
+    all: Vec<ChatRow>,
+    /// The thread shown in place of the main chat, by a row key in it; Esc goes back.
+    pub thread: Option<String>,
+    /// The bars of the shown rows (`thread_bars`), by row key.
+    pub bars: HashMap<String, String>,
     /// The chat's name, read with the rows.
     shown: String,
     /// The chat's agent's name, the lead, read with the rows.
@@ -494,6 +535,9 @@ impl ChatScreen {
             main,
             store,
             rows: Vec::new(),
+            all: Vec::new(),
+            thread: None,
+            bars: HashMap::new(),
             items: Vec::new(),
             selected: 0,
             loaded: false,
@@ -621,9 +665,9 @@ impl ChatScreen {
                     .and_then(|id| self.items.iter().position(|item| item.id() == id))
                     .unwrap_or(self.selected)
                     .min(self.items.len().saturating_sub(1));
-                if view.rows != self.rows {
-                    self.rows = view.rows;
-                    self.wrapped.take();
+                if view.rows != self.all {
+                    self.all = view.rows;
+                    self.show_rows();
                 }
                 if (&view.shown, &view.name) != (&self.shown, &self.name) {
                     (self.shown, self.name) = (view.shown, view.name);
@@ -655,6 +699,54 @@ impl ChatScreen {
     /// The chat's name: its title, else its id (the project's name for the first chat).
     pub fn shown(&self) -> &str {
         &self.shown
+    }
+
+    /// Show the main chat, or the thread `thread` names, from every row read. A thread's root
+    /// shown in the chat has its bar; a To check item is no row of the TUI's chat, so its
+    /// replies stay in the chat (wsx-core `thread::in_main`).
+    fn show_rows(&mut self) {
+        let keys: HashSet<&str> = self.all.iter().map(|row| row.key.as_str()).collect();
+        self.rows = match &self.thread {
+            Some(key) => thread::rows_of(&self.all, key)
+                .into_iter()
+                .cloned()
+                .collect(),
+            None => self
+                .all
+                .iter()
+                .filter(|row| thread::in_main(row, &keys))
+                .cloned()
+                .collect(),
+        };
+        self.bars = match self.thread {
+            Some(_) => HashMap::new(),
+            None => thread_bars(&self.all, &self.rows),
+        };
+        self.link = None;
+        self.scroll = 0;
+        self.wrapped.take();
+    }
+
+    /// Show the thread of the row `key`, or the main chat again with none.
+    fn open_thread(&mut self, key: Option<String>) {
+        self.thread = key;
+        self.show_rows();
+    }
+
+    /// What a message written in the open thread quotes, so it stays there: its newest lead
+    /// row, else its root.
+    fn thread_answers(&self) -> Option<(String, Answers)> {
+        self.thread.as_ref()?;
+        let row = self
+            .rows
+            .iter()
+            .rev()
+            .find(|row| row.author != Some(chat::Speaker::Owner) && row.id.is_some())
+            .or(self.rows.first())?;
+        Some((
+            row.quote.clone().unwrap_or_default(),
+            Answers::Message(row.id?),
+        ))
     }
 
     /// The name of the other side, the chat's agent: the lead.
@@ -706,7 +798,7 @@ impl ChatScreen {
             return;
         }
         // ^ The owner's quote format: the web's say route writes the same.
-        if let Some((_, answers)) = self.reply.take() {
+        if let Some((_, answers)) = self.reply.take().or_else(|| self.thread_answers()) {
             text = answering(&text, Some(&answers));
         }
         self.newest();
@@ -947,6 +1039,7 @@ impl ChatScreen {
             (Action::InputEscape, _) if finding => self.close_find(),
             (Action::InputEscape, _) if self.link.is_some() => self.link = None,
             (Action::InputEscape, _) if self.around.is_some() => self.newest(),
+            (Action::InputEscape, _) if self.thread.is_some() => self.open_thread(None),
             (Action::InputEscape, _) => return false,
             (Action::InputChar('/'), _) => self.open_find(),
             (Action::InputChar('m'), _) => self.open_media(),
@@ -963,8 +1056,10 @@ impl ChatScreen {
             (Action::InputChar('g'), _) => self.scroll = self.max_scroll.get(),
             (Action::InputTab, _) => self.select(1),
             (Action::InputBackTab, _) => self.select(-1),
-            // ^ Enter on an open question shows its reply, as on a quote with an id.
-            (Action::Select, Some(Item::Ask { id, .. })) => self.show_quoted("", Some(id)),
+            // ^ Enter on an open question opens its thread (docs/design/task-threads.md).
+            (Action::Select, Some(Item::Ask { id, .. })) => {
+                self.open_thread(Some(format!("reply-{id}")))
+            }
             (Action::InputChar('i') | Action::Select, _) => self.focus = Focus::Compose,
             (Action::InputChar('p'), Some(Item::Check(_))) => self.close_check(CheckState::Passed),
             (Action::InputChar('f'), Some(Item::Check(_))) => self.close_check(CheckState::Failed),
@@ -991,7 +1086,7 @@ impl ChatScreen {
 
     /// Select the next link toward `delta` (-1 older, 1 newer), from none the newest, and show it.
     fn step_link(&mut self, delta: isize) {
-        let links = links(&self.rows);
+        let links = links(&self.rows, &self.bars);
         let at = self
             .link
             .and_then(|link| links.iter().position(|(ms, nth, _)| (*ms, *nth) == link));
@@ -1014,13 +1109,14 @@ impl ChatScreen {
 
     /// Open the selected link: a session is the app's to enter, a file shows in place of the chat.
     fn open_link(&mut self) {
-        let target = links(&self.rows)
+        let target = links(&self.rows, &self.bars)
             .into_iter()
             .find(|(ms, nth, _)| Some((*ms, *nth)) == self.link)
             .map(|(.., target)| target);
         match target {
             Some(Target::Session(id)) => self.session = Some(id),
             Some(Target::Task(id)) => self.task = Some(id),
+            Some(Target::Thread(key)) => self.open_thread(Some(key)),
             Some(Target::File(path)) => match read_file(&self.main, &path) {
                 Ok(lines) => {
                     self.file = Some(FileView {
@@ -1097,7 +1193,7 @@ impl ChatScreen {
     fn center_row(&mut self, at: usize) {
         let (width, _) = self.area.get();
         let lines = |rows: &[ChatRow]| {
-            crate::ui::task_chat::chat_lines(rows, width, None, None, &self.opened)
+            crate::ui::task_chat::chat_lines(rows, width, None, None, &self.opened, &self.bars)
                 .0
                 .len()
         };
@@ -1341,6 +1437,7 @@ impl ChatScreen {
                 self.link,
                 self.marked,
                 &self.opened,
+                &self.bars,
             );
             *cache = Some(Wrapped {
                 width,

@@ -7,7 +7,9 @@ use super::{
     text::{self, cells, hard_wrap, truncate_to_width, wrap_cells},
     theme,
 };
-use crate::task_chat::{diagram_key, links, mermaid_at, parts, ChatScreen, Focus, Item, Part};
+use crate::task_chat::{
+    diagram_key, links, mermaid_at, parts, ChatScreen, Focus, Item, Part, THREAD_LINK,
+};
 use ratatui::{
     layout::Rect,
     prelude::Stylize,
@@ -16,7 +18,7 @@ use ratatui::{
     widgets::{Clear, Paragraph},
     Frame,
 };
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 use wsx_core::task::chat::{ChatRow, RowKind, Speaker, Token};
 use wsx_core::task::chat_host::Level;
@@ -308,7 +310,7 @@ pub fn hints(chat: &ChatScreen) -> Vec<String> {
                 ];
             }
             let mut hints = vec!["(i)message".into(), "(/)find".into()];
-            if !links(&chat.rows).is_empty() {
+            if !links(&chat.rows, &chat.bars).is_empty() {
                 hints.push("([/])link".into());
             }
             match chat.selected_item() {
@@ -367,7 +369,11 @@ fn heading(chat: &ChatScreen, width: usize) -> Line<'static> {
         ),
     };
     // ^ The chat is titled by its name, its agent is not (docs/tasks.md "Chats").
-    let who = truncate_to_width(chat.shown(), width / 2);
+    let who = match chat.thread {
+        Some(_) => format!("{} › Thread", chat.shown()),
+        None => chat.shown().to_string(),
+    };
+    let who = truncate_to_width(&who, width / 2);
     // ^ The agent in use now, after the project (docs/tasks.md "Agents").
     let agent = chat
         .agent
@@ -432,13 +438,33 @@ fn clock(unix_ms: u64) -> String {
 /// limit or note as one muted line, and a run of quiet replies under the lead's name once
 /// (`chat_rows`). A link shows its words underlined, the selected one reversed; the second
 /// value is the line of the selected link. The heading of the `marked` message is reversed.
+/// `bars`: a thread's bar under its root, by row key (`ChatScreen::bars`), a link.
 pub fn chat_lines(
     rows: &[ChatRow],
     width: usize,
     selected: Option<(u64, usize)>,
     marked: Option<u64>,
     opened: &HashSet<String>,
+    bars: &HashMap<String, String>,
 ) -> (Vec<Line<'static>>, Option<usize>) {
+    // ^ A thread's bar: one line under its row, the row's last link.
+    let bar_line =
+        |lines: &mut Vec<Line<'static>>, selected_line: &mut Option<usize>, row: &ChatRow| {
+            let Some(bar) = bars.get(&row.key) else {
+                return;
+            };
+            let on = selected == Some((row.unix_ms, THREAD_LINK));
+            if on {
+                *selected_line = Some(lines.len());
+            }
+            lines.push(Line::from(vec![
+                Span::raw("  "),
+                Span::styled(
+                    truncate_to_width(bar, width.saturating_sub(2).max(1)),
+                    link_style(on),
+                ),
+            ]));
+        };
     let role = |row: &ChatRow| {
         (row.author == Some(Speaker::Agent))
             .then(|| Span::styled(" (lead)", Style::default().fg(theme::TEXT_SUBTLE)))
@@ -491,6 +517,7 @@ pub fn chat_lines(
                 selected_line = Some(lines.len());
             }
             lines.extend(muted_lines(row, width, opened.contains(&row.key), on));
+            bar_line(&mut lines, &mut selected_line, row);
             continue;
         }
         if index > 0 {
@@ -648,6 +675,7 @@ pub fn chat_lines(
                 selected,
             );
         }
+        bar_line(&mut lines, &mut selected_line, row);
     }
     (lines, selected_line)
 }
