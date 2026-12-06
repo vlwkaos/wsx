@@ -3,7 +3,7 @@
 // `wsx web serve` writes the proposed labels into the served files and API answers in memory; no
 // product file changes. Then tui.py captures the real TUI over the same fixture.
 //   cargo build -p wsx -p wsx-daemon && node docs/design/agent-names/render.mjs [tui|lists]
-// `tui`: only the TUI capture, from a binary built with the change tui.py names.
+// `tui`: only the two TUI captures, from a binary built with the change tui.py names.
 // `lists`: only the roomier `@` and `#` pick lists, before and after, light and dark.
 // Inside a task boundary Chrome cannot start its own sandbox: point CHROME_BIN at a script that
 // adds --no-sandbox.
@@ -23,9 +23,11 @@ const wsx = path.join(root, "target/debug/wsx");
 const onlyTui = process.argv.includes("tui");
 const onlyLists = process.argv.includes("lists");
 
-// The proposed names, by chat id; a project's first chat has the project's name as its id.
+// The proposed lead names, by chat id; a project's first chat has the project's name as its id.
 const NAMES = { wsx: "Juniper", "lead-set-limits": "Otter", webapp: "Basalt" };
-const label = (chat) => `${NAMES[chat]} (lead)`;
+// One chat has a title, so the room's name, its id and its lead's name all differ.
+const TITLES = { "lead-set-limits": "Disk limits" };
+const room = (chat) => TITLES[chat] ?? chat;
 
 fs.rmSync(fixture, { recursive: true, force: true });
 const home = path.join(fixture, "h"), wsxHome = path.join(fixture, "w"), bin = path.join(fixture, "bin");
@@ -43,8 +45,7 @@ const projects = ["wsx", "webapp"].map((name) => {
   fs.mkdirSync(folder);
   const git = (...argv) => execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@example.invalid", ...argv], { cwd: folder, env });
   git("init", "-q", "-b", "main");
-  // ^ The TUI has no way to show a chat agent's own name yet: the project's lead name stands in.
-  fs.writeFileSync(path.join(folder, "wsx.config.yml"), onlyTui ? `tasks:\n  lead: { name: ${NAMES[name]} }\n` : "tasks: {}\n");
+  fs.writeFileSync(path.join(folder, "wsx.config.yml"), "tasks: {}\n");
   git("add", ".");
   git("commit", "-q", "-m", "start");
   return { name, folder };
@@ -52,6 +53,8 @@ const projects = ["wsx", "webapp"].map((name) => {
 fs.writeFileSync(path.join(wsxHome, "config/config-v2.toml"), "resume_agents_on_restore = false\n" + projects.map((project) => `[[projects]]\nname = "${project.name}"\npath = ${JSON.stringify(project.folder)}\n`).join(""));
 const cli = (...argv) => execFileSync(wsx, argv, { cwd: projects[0].folder, env, encoding: "utf8" });
 for (const [chat, project] of [["wsx", "wsx"], ["lead-set-limits", "wsx"], ["webapp", "webapp"]]) cli("chat", "new", chat, "-p", project);
+if (!onlyLists) for (const [chat, title] of Object.entries(TITLES)) cli("chat", "rename", chat, title);
+// ^ The `@` and `#` captures keep their ids.
 
 // Each chat's log, oldest first; a message's minutes are before now.
 const now = Date.now();
@@ -79,6 +82,7 @@ log("wsx", [
   [18, { kind: "sent", to: "lead-set-limits", text: "Juniper here: the owner asks where the reclaim limit change is." }],
   [16, { kind: "message", id: 4, from: "chat-reply:lead-set-limits", text: "Landed as #571. The default is 10 GB and any lead can change it." }], [16, delivered(4)],
   [15, reply(5, 3, "Otter has it: #571 is landed. The reclaim limit is now a setting any lead can change, 10 GB by default.")],
+  [12, { ...reply(6, 4, "Closed my follow-up on the disk limit."), quiet: true }],
 ]);
 
 // The pick lists need more rows than the names do: two more chats, a goal each, and tasks.
@@ -119,59 +123,59 @@ const freePort = () => new Promise((resolve) => {
 });
 
 // What the proxy writes into the served files and answers. `mode`: "today" changes nothing;
-// "name" puts the agent's name first with the project or chat title under it; "title" keeps
-// today's headline and puts the name under it.
+// "name" is the proposal: the room is named by its own name, the lead only where it speaks;
+// "typing" is the same while the lead's turn runs.
 let mode = "today";
 const swap = (source, from, to) => {
   if (!source.includes(from)) throw new Error(`the mockup's anchor is gone: ${from}`);
   return source.replace(from, () => to);
 };
-function homeScript(source) {
-  const from = "<${RowText} name=${main ? project.name : chat.shown} lead=${main && !chat.goal} projects=${main ? null : projects}";
-  const to = mode === "name"
-    ? "<${RowText} name=${MOCK[chat.name]} lead=${true} projects=${main ? project.name : `${chat.shown} · ${projects}`}"
-    : "<${RowText} name=${main ? project.name : chat.shown} lead=${false} projects=${main ? `${MOCK[chat.name]} (lead)` : `${MOCK[chat.name]} (lead) · ${projects}`}";
-  return `const MOCK = ${JSON.stringify(NAMES)};\n${swap(source, from, to)}`;
-}
+// Home names rooms only: the main chat's row loses "lead".
+const homeScript = (source) => swap(source, "name=${main ? project.name : chat.shown} lead=${main && !chat.goal}", "name=${main ? project.name : chat.shown} lead=${false}");
+// The top bar: the room's name, then one muted line: its projects (not under the main chat,
+// whose name is the project), the lead and the model.
 function tasksScript(source) {
   const from = '<span class="bar-label" data-role=${!room && lead ? "lead" : null}>${room ? chat?.manager.name ?? room : project.name}</span>\n        ${room && chat?.manager.projects && html`<span class="bar-projects">${chat.manager.projects.join(", ")}</span>`}';
-  const title = '${room ? chat?.manager.shown ?? room : project.name}';
-  const to = mode === "name"
-    ? `<span class="bar-label" data-role="lead">\${chat?.manager.name}</span>\n        <span class="bar-projects">\${room ? \`\${chat?.manager.shown} · \${chat?.manager.projects?.join(", ")}\` : project.name}</span>`
-    : `<span class="bar-label">${title}</span>\n        <span class="bar-projects">\${chat && \`\${chat.manager.name} (lead)\`}</span>`;
+  const to = '<span class="bar-label">${room ? chat?.manager.shown ?? room : project.name}</span>\n        ${chat && html`<span class="bar-projects">${[room && chat.manager.projects?.join(", "), `${chat.manager.name} (lead)`].filter(Boolean).join(" · ")}</span>`}';
   return swap(source, from, to);
 }
-// "(lead)" stays muted after the name, one word space from it. On a phone the top bar takes two
-// lines: the headline, then the rest and the model; on one line the name itself is cut.
-const style = (source) => `${swap(source, "::after { content: attr(data-role);", '::after { content: "(" attr(data-role) ")";')}
-:is(.bubble-author, .row-label, .bar-label)[data-role]:not(:empty)::after { margin-inline-start: var(--space-1); }
-@media (width < 600px) {
-  .manager .bar-title { display: grid; grid-template-columns: minmax(0, max-content) max-content; gap: 0 var(--space-2); align-content: center; line-height: 1.25; }
-  .manager .bar-title .bar-label { grid-column: 1 / -1; }
+// A talk line's writers are leads: named as speakers, and no link (the head's room name is it).
+function bubblesScript(source) {
+  const preview = swap(source, '${newest.name !== row.name && html`<span class="talk-writer">${newest.name}</span> `}', '${!newest.peer && html`<span class="talk-writer" data-role="lead">${newest.name}</span> `}');
+  return swap(preview, '${said.peer ? html`<${TalkName} name=${said.name} chat=${target} />` : html`<p class="bubble-author">${said.name}</p>`}',
+    '${said.peer ? html`<span class="talk-name" data-role="lead">${said.name}</span>` : html`<p class="bubble-author" data-role="lead">${said.name}</p>`}');
 }
+// "(lead)" stays muted after the lead's name, one word space from it. The top bar takes two lines.
+const style = (source) => `${swap(source, ":is(.bubble-author, .row-label, .bar-label)[data-role]::after { content: attr(data-role);", ':is(.bubble-author, .talk-name, .talk-writer)[data-role]::after { content: "(" attr(data-role) ")";')}
+:is(.bubble-author, .talk-name, .talk-writer)[data-role]:not(:empty)::after { margin-inline-start: var(--space-1); }
+.manager .bar-title { display: grid; grid-template-columns: minmax(0, max-content) max-content; justify-content: start; gap: 0 var(--space-1); align-content: center; line-height: 1.25; }
+.manager .bar-title .bar-label { grid-column: 1 / -1; }
+.manager .bar-title .bar-projects ~ .bar-model::before { content: "· "; }
 `;
-// A chat's read: its agent's own replies say its name, a peer's rows the peer's.
+// A chat's read: its own rows say its lead's name; a talk line names the other room, and each
+// message in it that room's lead.
 function chatAnswer(body) {
   const answer = JSON.parse(body);
   if (!answer.manager?.id) return body;
   const id = answer.manager.id;
-  answer.manager = { ...answer.manager, shown: answer.manager.name, name: NAMES[id], lead: true };
+  answer.manager = { ...answer.manager, shown: room(id), name: NAMES[id], lead: true };
+  if (mode === "typing") answer.busy = true;
   for (const row of answer.rows) {
     if (row.author === "manager") row.name = NAMES[id];
-    if (!row.author?.startsWith("peer:chat:")) continue;
+    if (row.kind !== "talk") continue;
     const peer = row.author.slice("peer:chat:".length);
-    if (row.tag) row.tag = row.tag.replace(row.name, label(peer));
-    row.name = row.kind === "talk" ? label(peer) : NAMES[peer];
-    for (const said of row.said ?? []) said.name = label(said.peer ? said.peer.slice("chat:".length) : id);
+    row.tag = row.tag.replace(row.name, room(peer));
+    row.name = room(peer);
+    for (const said of row.said) said.name = NAMES[said.peer ? said.peer.slice("chat:".length) : id];
   }
   return JSON.stringify(answer);
 }
 const names = [
-  [/\/home\.js$/, homeScript], [/\/tasks\.js$/, tasksScript], [/\/app\.css$/, style],
+  [/\/home\.js$/, homeScript], [/\/tasks\.js$/, tasksScript], [/\/bubbles\.js$/, bubblesScript], [/\/app\.css$/, style],
   [/\/api\/tasks\/[^/]+\/chat$/, chatAnswer],
 ];
 const rewrites = {
-  today: [], name: names, title: names,
+  today: [], name: names, typing: names,
   "lists-before": [[/\/tasks\.js$/, listsScript]], "lists-after": [[/\/tasks\.js$/, listsScript], [/\/app\.css$/, roomy]],
 };
 
@@ -229,14 +233,16 @@ const stop = () => {
 process.on("exit", stop);
 
 if (onlyTui) {
-  const html = path.join(work, "tui.html");
-  execFileSync("python3", ["-B", path.join(here, "tui.py"), wsx, projects[0].folder, html], { env, stdio: "inherit" });
+  const screens = ["tui-main", "tui-chat"], files = screens.map((name) => path.join(work, `${name}.html`));
+  execFileSync("python3", ["-B", path.join(here, "tui.py"), wsx, projects[0].folder, ...files], { env, stdio: "inherit" });
   const page = await launch({ captures: here, prefix: "", timeoutSeconds: 60 });
   await page.viewport(1200, 800, 2);
-  await page.send("Page.navigate", { url: `file://${html}` });
-  await page.until("!!document.querySelector('pre')", "the screen did not load");
-  const box = await page.evaluate("(({ width, height }) => ({ width, height }))(document.querySelector('pre').getBoundingClientRect())");
-  await page.capture("tui-main", { x: 0, y: 0, ...box, scale: 1 });
+  for (const [at, name] of screens.entries()) {
+    await page.send("Page.navigate", { url: `file://${files[at]}` });
+    await page.until("!!document.querySelector('pre')", "the screen did not load");
+    const box = await page.evaluate("(({ width, height }) => ({ width, height }))(document.querySelector('pre').getBoundingClientRect())");
+    await page.capture(name, { x: 0, y: 0, ...box, scale: 1 });
+  }
   await page.cleanup();
   process.exit(0);
 }
@@ -315,11 +321,11 @@ if (onlyLists) {
 
 const sizes = [["390", 390, 844, 2], ["1280", 1280, 800, 1]];
 const shots = [
-  ["today", [["today-main", "#/c/wsx"]]],
-  ["name", [["main", "#/c/wsx"], ["home", "#/"], ["chat", "#/c/lead-set-limits"]]],
-  ["title", [["alt-main", "#/c/wsx"], ["alt-home", "#/"]]],
+  ["today", sizes, [["today-main", "#/c/wsx"], ["today-home", "#/"]]],
+  ["name", sizes, [["main", "#/c/wsx"], ["home", "#/"], ["chat", "#/c/lead-set-limits"]]],
+  ["typing", sizes.slice(0, 1), [["main-typing", "#/c/wsx"]]],
 ];
-for (const [wanted, list] of shots) {
+for (const [wanted, shownAt, list] of shots) {
   mode = wanted;
   // ^ A browser of its own per mode: no file of another mode stays in its cache.
   const page = await launch({ captures: here, prefix: "", timeoutSeconds: 120 });
@@ -327,13 +333,19 @@ for (const [wanted, list] of shots) {
   const code = cli("web", "pair", "--site", "mock").split("\n")[0].split(" ").at(-1);
   await pair(page, `${origin}/`, code);
   const linter = designLint({ evaluate: page.evaluate, captures: work, file: wanted });
-  for (const [size, width, height, scale] of sizes) {
+  for (const [size, width, height, scale] of shownAt) {
     await page.viewport(width, height, scale);
     for (const [name, hash] of list) {
       await page.go(hash);
       await page.until(hash === "#/"
         ? "document.querySelectorAll('.home-rows .row-link').length === 3"
         : "!!document.querySelector('.log .bubble-body') && !!document.querySelector('.bar-label')", `${name} did not show`);
+      // The named chat's talk line is shown open: its messages are where the leads speak.
+      if (name === "chat") {
+        await page.evaluate("document.querySelector('.talk .fold-toggle[aria-expanded=false]')?.click()");
+        await page.until("!!document.querySelector('.talk .reply-open')", "the talk line did not open");
+      }
+      if (wanted === "typing") await page.until("!!document.querySelector('.log .typing')", "the typing bubble did not show");
       await animationsEnded(page.until);
       await pause(600);
       await linter.lint(`${name}-${size}`);
