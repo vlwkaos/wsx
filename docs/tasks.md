@@ -865,7 +865,7 @@ memory:
   areas: { "web/**": "docs/web-brief.md" }                       # the brief joins the first prompt of a task whose --files meet the glob (memory.md "Start set")
 ```
 
-`tasks.lead.name` is the name of the main chat's agent (web author and typing line, TUI, `wsx chat lead --json`), in place of a picked word ("Chats"), and wins over a `--lead` name of that chat: one trimmed line of at most 64 bytes; without one a picked word. The name `manager` is refused for a chat.
+`tasks.lead.name` is the name of the main chat's agent (web author and typing line, TUI, `wsx chat lead --json`), in place of a picked word ("Chats"), and wins over a `--lead` name of that chat; the name taken stays in `chat.json` when the key is removed (`wsx chat rename <chat> --lead ""` picks a word again): one trimmed line of at most 64 bytes; without one a picked word. The name `manager` is refused for a chat.
 
 Defaults: adapter `claude`; worker and chat model `opus` (`task new --model` overrides); `smallModel` (`task new --size small`) `sonnet` on Claude, else the worker's model; the default workflow; no checks; `minFreeGb` 5 (0..=100000); `captureBudgetMb` 1024 (1..=1048576); `deploy.auto: false`. `tasks.sandbox`, `tasks.agent.tools` and `tasks.chats.tools` are unknown keys. Up to 64 checks and 64 scenarios (names start with a letter, then letters, digits, `-`, `_`); `checkTimeoutSeconds` 1..86400; a model 256 bytes, a check 16 KiB. `task new` refuses a config that does not parse or has a known key with a wrong value; unknown keys are ignored with one warning naming the file and up to 8 paths. `tasks.env` holds up to 64 variables (`[A-Za-z0-9_]`, not digit first, never `PATH`, `GIT_EDITOR` or `WSX_*`; one line, 16 KiB).
 

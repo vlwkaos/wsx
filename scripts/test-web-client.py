@@ -4460,10 +4460,8 @@ merge_seconds = 3
         role_chat = wait(lambda: (lambda data: data if any(manager_said(r) for r in data['rows']) else None)(
             steady(owner, 'GET', '/api/tasks/%d/chat?chat=notes' % demo)[1]), 'chat reply')
         # ^ A chat with no agent of its own shows the manager's agent.
-        # ^ The chat is `shown`; its agent is `name`, one picked word that is not the chat's name.
-        lead_word = role_chat['manager'].pop('name')
-        assert lead_word.isalpha() and lead_word.istitle(), lead_word
-        assert role_chat['manager'] == {'shown': 'notes', 'id': 'notes', 'projects': ['demo'], 'agent': {'adapter': 'claude', 'model': 'fake-manager', 'effort': 'high'}} and 'chats' not in role_chat and role_chat['running'], role_chat
+        lead_word = role_chat['manager'].pop('name')  # ^ the agent: one picked word, not the chat's `shown` name
+        assert lead_word.isalpha() and lead_word.istitle() and role_chat['manager'] == {'shown': 'notes', 'id': 'notes', 'projects': ['demo'], 'agent': {'adapter': 'claude', 'model': 'fake-manager', 'effort': 'high'}} and 'chats' not in role_chat and role_chat['running'], role_chat
         # ^ The overview is the observer's: it follows the chat's files within a poll.
         # ^ The chats besides the main chat, which is a row of Home as the others are (`main`).
         overview_chats = lambda count: wait(lambda: (lambda chats: chats if len(chats) == count and all(c['news'] for c in chats if c['name'] == 'notes') else None)(
@@ -4937,8 +4935,7 @@ merge_seconds = 3
         # time and the next try; the pause before them and the reply after stay as they were.
         plans_rows = steady(owner, 'GET', '/api/tasks/%d/chat' % ids['plans'])[1]['rows']
         stops = [r for r in plans_rows if 'stopped' in r['text']]
-        plans_lead = steady(owner, 'GET', '/api/tasks/%d/chat' % ids['plans'])[1]['manager']['name']
-        assert [r['text'] for r in stops] == [plans_lead + ' stopped 3 times: Failed to authenticate. API Error: 401; next try 12:11'], stops
+        assert [r['text'] for r in stops] == [steady(owner, 'GET', '/api/tasks/%d/chat' % ids['plans'])[1]['manager']['name'] + ' stopped 3 times: Failed to authenticate. API Error: 401; next try 12:11'], stops
         assert stops[0]['kind'] == 'note' and stops[0]['danger'], stops
         assert not any('New conversation' in r['text'] or 'resumes at 1' in r['text'] for r in plans_rows), plans_rows
         assert sum('resumes at 09:11' in r['text'] for r in plans_rows) == 1, plans_rows
