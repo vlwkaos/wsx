@@ -257,7 +257,8 @@ def tui_screens(wsx, env, cwd, steps, cols=120, raw=None, argv=()):
 
 def chat_screens(wsx, env, cwd, steps, cols=120, raw=None):
     """`tui_screens` of `wsx chat` (chat mode): Home first; `Enter` on its first row, the project's
-    lead chat while it has the newest message, opens it (docs/tasks.md "TUI")."""
+    lead chat while it has the newest message, opens it (docs/tasks.md "TUI"); a first `HOME` step
+    waits for the first row, since Home reads its rows after the first frame."""
     steps = list(steps)
     if steps and steps[0][0] == 'HOME':
         # ^ Home draws its footer before the first rows are read; a key sent then finds no row.
