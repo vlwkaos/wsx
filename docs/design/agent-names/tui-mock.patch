@@ -1,0 +1,38 @@
+diff --git i/crates/wsx-core/src/task/chat.rs w/crates/wsx-core/src/task/chat.rs
+index 16bd8618..debf4b97 100644
+--- i/crates/wsx-core/src/task/chat.rs
++++ w/crates/wsx-core/src/task/chat.rs
+@@ -1012,7 +1012,10 @@ fn row_key(entry: &ChatEntry, kind: &str) -> String {
+ 
+ /// A peer's name: a chat's.
+ fn peer_name(party: &Party) -> String {
+-    party.name().to_string()
++    match party.name() {
++        "lead-set-limits" => "Otter (lead)".into(),
++        name => name.into(),
++    }
+ }
+ 
+ /// The row of a message from the owner, a chat or a chat. Events have `event_rows`; a recap
+diff --git i/crates/wsx/src/ui/task_chat.rs w/crates/wsx/src/ui/task_chat.rs
+index 5dda448c..0d0f9eef 100644
+--- i/crates/wsx/src/ui/task_chat.rs
++++ w/crates/wsx/src/ui/task_chat.rs
+@@ -368,7 +368,7 @@ fn heading(chat: &ChatScreen, width: usize) -> Line<'static> {
+     // ^ Another chat is titled by its name (docs/tasks.md "Chats").
+     let who = match &chat.chat {
+         Some(name) => name.clone(),
+-        None => chat.who().to_string(),
++        None => format!("{} (lead)", chat.who()),
+     };
+     let who = truncate_to_width(&who, width / 2);
+     // ^ The agent in use now, after the project (docs/tasks.md "Agents").
+@@ -446,7 +446,7 @@ pub fn chat_lines(
+ ) -> (Vec<Line<'static>>, Option<usize>) {
+     let role = |row: &ChatRow| {
+         (lead && row.author == Some(Speaker::Agent))
+-            .then(|| Span::styled("  lead", Style::default().fg(theme::TEXT_SUBTLE)))
++            .then(|| Span::styled(" (lead)", Style::default().fg(theme::TEXT_SUBTLE)))
+     };
+     let mut lines = Vec::new();
+     let mut selected_line = None;
