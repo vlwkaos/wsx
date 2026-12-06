@@ -4941,10 +4941,12 @@ merge_seconds = 3
         assert sum('resumes at 09:11' in r['text'] for r in plans_rows) == 1, plans_rows
         ok('a run of repeated stops folds into one row in the chat route')
         if args.browser:
-            # A worker's report stays in the task sheet: the chat route carries the events lines only.
+            # A worker's report stays in the task sheet: the chat route carries the events lines only, and a
+            # task's lines fold into its newest (docs/tasks.md, threads): one line row for #5.
             rows = steady(owner, 'GET', '/api/tasks/%d/chat' % ids['ui'])[1]['rows']
             assert not any('reports' in r for r in rows), rows
-            assert any(r['kind'] == 'line' and r.get('task') == 5 and r['text'].startswith('#5 ready') for r in rows), rows
+            fives = [r for r in rows if r['kind'] == 'line' and r.get('task') == 5]
+            assert len(fives) == 1 and fives[0]['text'].startswith('#5 '), [r for r in rows if r.get('task') == 5 or '#5' in r.get('text', '')]
             # The manager's name: ui's set name, plans' default; a peer by its chat's name.
             ui_chat = steady(owner, 'GET', '/api/tasks/%d/chat' % ids['ui'])[1]
             plans_chat = steady(owner, 'GET', '/api/tasks/%d/chat' % ids['plans'])[1]
