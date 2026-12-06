@@ -6247,16 +6247,17 @@ def part_host(created=None):
     # ^ Home shows the main chat too: the newest message first.
     listed = sorted((c for c in js('chat', 'ledger')['chats'] if c['listed']), key=lambda c: -c['last_unix_ms'])
     above = [c['name'] for c in listed].index('billing')
+    billing_lead = chats()['billing']['lead']  # ^ the chat's agent speaks under its own name, not the chat's
     for cols in (120, 80):
         shots = chat_screens(wsx, env, project, [
             (r'(?m)^ billing\b', b'j' * above + b'\r'),
-            (r'(?ms)^ billing +\d\d:\d\d$.*CHAT', b'\x1b'),
+            (r'(?ms)^ %s \(lead\) +\d\d:\d\d$.*CHAT' % billing_lead, b'\x1b'),
             (r'HOME', b'')], cols=cols)
         talk = shots[1]
-        assert 'to check' not in talk and re.search(r'(?m)^ billing +\d\d:\d\d$', talk), talk
+        assert 'to check' not in talk and re.search(r'(?m)^ %s \(lead\) +\d\d:\d\d$' % billing_lead, talk), talk
         # ^ The title is the chat's name and its model; the main chat's message is one folded line
         # (`Talked to demo`) that opens to its words.
-        assert 'billing · haiku' in talk and 'demo · billing' not in talk and 'MANAGER PING' not in talk, talk
+        assert 'billing · %s (lead) · haiku' % billing_lead in talk and 'demo · billing' not in talk and 'MANAGER PING' not in talk, talk
         assert re.search(r'(?m)^ Talked to demo +Show', talk), talk
     # Dismiss (docs/tasks.md "Chats"): `x` on the chat's row takes it off Home; the chat stays open,
     # and a message to it lists the row again (`chats_home::listed`).
