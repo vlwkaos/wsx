@@ -1,0 +1,6 @@
+/* The only new rules of docs/design/private-chats/README.md: the lock mark of a private chat (a row's name, the chat's bar)
+   and the sheet's note under the switch. Everything else is the client's app.css and markup. */
+.private-mark { display: inline-flex; align-items: center; gap: var(--space-1); color: var(--color-muted); font-size: var(--font-size-sm); font-weight: var(--font-weight-normal); vertical-align: middle; }
+.private-mark .icon { width: var(--space-4); height: var(--space-4); }
+.row-label .private-mark { margin-left: var(--space-2); }
+.bar-title .private-mark { flex: 0 0 auto; }
