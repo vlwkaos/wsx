@@ -6257,7 +6257,7 @@ def part_host(created=None):
         assert 'to check' not in talk and re.search(r'(?m)^ %s \(lead\) +\d\d:\d\d$' % billing_lead, talk), talk
         # ^ The title is the chat's name and its model; the main chat's message is one folded line
         # (`Talked to demo`) that opens to its words.
-        assert 'billing · %s (lead) · haiku' % billing_lead in talk and 'demo · billing' not in talk and 'MANAGER PING' not in talk, talk
+        assert 'billing · demo · %s (lead) · haiku' % billing_lead in talk and 'demo · billing' not in talk and 'MANAGER PING' not in talk, talk
         assert re.search(r'(?m)^ Talked to demo +Show', talk), talk
     # Dismiss (docs/tasks.md "Chats"): `x` on the chat's row takes it off Home; the chat stays open,
     # and a message to it lists the row again (`chats_home::listed`).
