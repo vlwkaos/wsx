@@ -2902,7 +2902,7 @@ for (const ask of [oldQuestion, plansQuestion]) {
 }
 // ^ Reply opens the same thread, its composer quoting the question.
 await evaluate(`${rowOf(question)}.querySelector('.need-action[title="Reply"]').click()`);
-await until(`${threadOf(plansQuestion.id)} && document.querySelector('.thread-page .reply-quote-text')?.textContent === ${JSON.stringify(`Replying to: ${question}`)}`, "Reply did not open the question's thread with its quote in the composer");
+await until(`${threadOf(plansQuestion.id)} && document.querySelector('.thread-page .reply-quote-text')?.textContent === ${JSON.stringify(`Replying to: ${question}`)}`, async () => `Reply did not open the question's thread with its quote in the composer: ${await evaluate("JSON.stringify([location.hash, document.querySelector('.thread-page .reply-quote-text')?.textContent, !!document.querySelector('.thread-page .log [data-key]')])")}`);
 await leaveThread(question);
 await openReservoir();
 await evaluate(`${rowOf(question)}.querySelector('.need-action[title="Dismiss"]').click()`);
