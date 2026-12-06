@@ -58,6 +58,7 @@ pub mod stall;
 pub mod status;
 pub mod store;
 pub mod text;
+pub mod thread;
 pub mod usage;
 pub mod view;
 

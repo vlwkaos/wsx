@@ -600,6 +600,10 @@ pub struct ChatRow {
     /// show it as waiting, after the other rows.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub queued: bool,
+    /// The key of the row this one is a reply in (`thread::place`): the thread shows it, the
+    /// main chat does not, except an open ask (docs/design/task-threads.md "Threads").
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub thread: Option<String>,
 }
 
 impl ChatRow {
@@ -628,6 +632,7 @@ impl ChatRow {
             provisional: None,
             danger: false,
             queued: false,
+            thread: None,
         }
     }
 
@@ -911,6 +916,7 @@ pub fn chat_rows(
             }
         }
     }
+    super::thread::place(&mut rows, entries);
     rows.extend(queued);
     rows
 }
@@ -1092,15 +1098,11 @@ fn event_rows(rows: &mut Vec<ChatRow>, entry: &ChatEntry, text: &str, short: &[S
             .collect(),
     };
     for (nth, line) in lines.into_iter().enumerate() {
-        let latest = match line.task {
-            Some(task) => rows
-                .iter()
-                .rev()
-                .take_while(|row| row.kind != RowKind::Message)
-                .find(|row| row.kind == RowKind::Line && row.task == Some(task)),
-            None => rows.last().filter(|row| row.kind == RowKind::Line),
-        };
-        let repeat = latest.is_some_and(|row| row.text == line.text);
+        // ^ A task's lines fold into its newest (`thread::place`); another line shows once in a run.
+        let repeat = line.task.is_none()
+            && rows
+                .last()
+                .is_some_and(|row| row.kind == RowKind::Line && row.text == line.text);
         if !repeat {
             rows.push(ChatRow {
                 task: line.task,
