@@ -694,8 +694,9 @@ div.steps .steps-summary { cursor: default; }
 /* Opaque, with a hairline on top, so the end of the conversation is visible. The composer is the rounded card below instead, on no band. */
 .attention { flex: 0 0 auto; padding: var(--space-3) var(--column-inset); background: var(--color-surface); border-top: var(--border-width) solid var(--color-hairline); }
 .composer-row { display: flex; align-items: flex-end; gap: var(--space-1); }
-/* The `/` list: one row per command, the name in the terminal font, the active row raised.
-   Its notes are muted single lines at the end of the same box, not between it and the field. */
+/* The composer's lists and Add project's: the active row raised. A `/` row is one line, the name in
+   the terminal font; an `@` or `#` row ([data-two]) is two. Notes are muted single lines at the end
+   of the list, not between it and the field. */
 .slash {
   margin-bottom: var(--space-2); max-height: calc(var(--size-control) * 5.5); overflow-y: auto;
   overscroll-behavior: contain; scrollbar-width: thin; scrollbar-color: var(--color-raised) transparent;
@@ -710,7 +711,27 @@ div.steps .steps-summary { cursor: default; }
 .slash-name { flex: 0 0 auto; font-family: var(--font-terminal); color: var(--color-text); }
 .slash-description { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--color-muted); }
 .slash-source { flex: 0 0 auto; color: var(--color-faint); font-size: var(--font-size-label); }
-.slash-name[data-title] { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: inherit; }
+/* ^ Two lines in one control height: the name or title and its state; then the word a pick types,
+   boxed, and the goal or status sentence. Nothing wraps. */
+.slash-option[data-two] {
+  display: grid; grid-template-columns: minmax(0, 1fr) fit-content(60%); align-content: center; align-items: baseline;
+  gap: 0 var(--space-2); min-height: var(--size-control); padding-block: var(--space-1);
+}
+.slash-option[data-two] > .slash-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: inherit; font-weight: var(--font-weight-strong); }
+.slash-end { display: flex; justify-content: flex-end; align-items: baseline; gap: var(--space-2); min-width: 0; white-space: nowrap; }
+.slash-end > .slash-source { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.slash-second { grid-column: 1 / -1; display: flex; align-items: baseline; gap: var(--space-2); min-width: 0; font-size: var(--font-size-label); }
+/* A state is a chip filled and edged in its own tone, so it shows on a light surface too; a state with no tone is a plain word. */
+.slash-state {
+  flex: none; padding-block: 0; font-weight: var(--font-weight-medium);
+  border: var(--border-width) solid color-mix(in srgb, currentColor 45%, transparent); background: color-mix(in srgb, currentColor 10%, var(--color-surface));
+}
+.slash-state:not([data-tone]) { border: 0; padding-inline: 0; background: none; color: var(--color-faint); }
+.slash-key {
+  flex: 0 0 auto; overflow: hidden; text-overflow: ellipsis; padding: 0 var(--space-1); color: var(--color-text);
+  border: var(--border-width) solid color-mix(in srgb, var(--color-faint) 40%, transparent); font-family: var(--font-terminal);
+}
+.slash-option[aria-selected="true"] .slash-key { background: var(--color-surface); }
 .slash-note {
   margin: 0; padding: var(--space-1) var(--space-2); font-size: var(--font-size-sm); color: var(--color-muted);
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
@@ -733,6 +754,12 @@ div.steps .steps-summary { cursor: default; }
   box-shadow: 0 var(--space-1) var(--space-4) color-mix(in srgb, var(--color-overlay) 40%, transparent);
 }
 .app .composer-row { flex-wrap: wrap; align-items: flex-end; row-gap: 0; }
+/* ^ An open list is the card's top, no box of its own: a hairline under it, its rows' text on the field's. */
+.app .composer > .slash {
+  margin: 0 calc(-1 * var(--space-1)) var(--space-2); padding: 0 0 var(--space-1);
+  border: 0; border-bottom: var(--border-width) solid var(--color-hairline); border-radius: 0; background: none;
+}
+.app .composer > .slash :is(.slash-option, .slash-note) { padding-inline: var(--space-1); }
 /* ^ The card's own edge is the one focus mark: while the field has the focus, not a button in the list over it. */
 .app .composer:not([data-shell]):has(.composer-field:focus) { border-color: var(--color-accent); }
 /* A `!` line runs in Claude's shell mode: the card takes the shell colour, as Claude's own input box does. */
@@ -754,19 +781,15 @@ div.steps .steps-summary { cursor: default; }
 .app .composer .composer-send:focus-visible { box-shadow: none; }
 .app .composer .composer-send:focus-visible .send-mark { box-shadow: 0 0 0 var(--focus-width) var(--color-bg), 0 0 0 calc(2 * var(--focus-width)) var(--color-accent); }
 /* The `/` list on a phone: the name and its source, then the description on one muted line.
-   With the keyboard up, or on a short screen, it keeps to 3.5 rows so the conversation shows. */
+   With the keyboard up, or on a short screen, a list keeps to 3.5 rows of a control so the conversation shows. */
 .app:not([data-wide]) .slash { max-height: calc(var(--size-control) * 5.5); }
-.app:not([data-wide]) .slash:not([data-inline]) .slash-option {
+.app:not([data-wide]) .slash:not([data-inline]) .slash-option:not([data-two]) {
   display: grid; grid-template-columns: minmax(0, 1fr) auto; grid-template-areas: "name source" "description description";
   align-items: baseline; gap: 0 var(--space-3); min-height: var(--size-control);
 }
-.app:not([data-wide]) .slash-name { grid-area: name; }
-.app:not([data-wide]) .slash-source { grid-area: source; }
-.app:not([data-wide]) .slash-description { grid-area: description; }
-/* A task: its title, its number and its state on one line. */
-.app:not([data-wide]) .slash-option:has(.task-number) { grid-template-columns: minmax(0, auto) auto minmax(0, 1fr) auto; grid-template-areas: "name number . source"; }
-.app:not([data-wide]) .slash-option .task-number { grid-area: number; }
-.app:not([data-wide]) .slash-option:has(.task-number) .slash-description { display: none; }
+.app:not([data-wide]) .slash-option:not([data-two]) > .slash-name { grid-area: name; }
+.app:not([data-wide]) .slash-option:not([data-two]) > .slash-source { grid-area: source; }
+.app:not([data-wide]) .slash-option:not([data-two]) > .slash-description { grid-area: description; }
 body[data-short] .app:not([data-wide]) .slash { max-height: calc(var(--size-control) * 3.5); }
 /* A blocked agent takes its answer in the terminal: this row stands where the composer was. */
 .attention {

@@ -20,7 +20,7 @@ import { RoutineActions, routineAct, routineRow, useRoutines } from "./routines.
 import { present, shownTrays, TRAYS, trayCounts, trayWords } from "./trays.js";
 import { PanelsButton, PanelsPage } from "./panels.js";
 import { loadTasks, act } from "./task-api.js";
-import { agentWords, BANDS, calm, KIND_TONE, LEAVE_MS, needing, rowLine, taskLink, taskStage, TaskTitle, withChips } from "./task-words.js";
+import { agentWords, BANDS, calm, KIND_TONE, LEAVE_MS, needing, rowLine, taskLink, TaskTitle, withChips } from "./task-words.js";
 
 // A count that ticks: it is a new element when it changes, which plays its entry.
 const Tick = ({ value }) => html`<span class="tick" key=${value}>${value}</span>`;
@@ -344,6 +344,22 @@ const within = (names, query, pick) => {
   return [...starts, ...names.filter((item) => !starts.includes(item) && pick(item).toLowerCase().includes(query))].slice(0, 50);
 };
 
+// The `@` picker's chats: the shown name and the chat's state as Home reads it from the rows the
+// page holds, then the `@id` it types and the chat's goal. The project shows only when the name
+// does not say it.
+const chatState = (chat) => chat.busy ? ["working", "working"]
+  : chat.first != null || chat.counts?.needs > 0 || chat.asks > 0 ? ["waits for you", "attention"]
+  : ["idle"];
+const chatOptions = (chats, query, store) => within(chats, query, (other) => `${other.id} ${other.name}`).map((other) => {
+  const project = store.projects.find((candidate) => candidate.name === other.project);
+  const row = store.tasks[project?.id]?.chats?.find((candidate) => candidate.name === other.id);
+  const [state, tone] = row ? chatState(row) : [];
+  return {
+    key: other.id, name: other.name, project: other.project === other.name ? null : other.project,
+    state, tone, handle: `@${other.id}`, description: other.goal, insert: `@${other.id} `,
+  };
+});
+
 // The owner's skills and the other chats, read once per chat while the page is open.
 const mentionLists = new Map();
 function loadMentions(project, room) {
@@ -365,13 +381,14 @@ const emptyNote = (mark, tasks, mentions, failed, retry) => mark === "#" ? (task
   : mark === "@" ? (mentions.chats.length ? "No chat matches that." : "There is no other chat.")
   : (mentions.skills.length ? "No skill matches that." : "You have no skills to lend the agents.");
 
-// The `#` picker's tasks: the title first, the number after it. A task done or closed more than
-// a day ago folds away until the text after `#` names it (docs/web-client-tasks.md "Project screen").
+// The `#` picker's tasks: the title and the task's state, then the `#n` it types and its status
+// sentence. A task done or closed more than a day ago folds away until the text after `#` names
+// it (docs/web-client-tasks.md "Project screen").
 const DAY_MS = 86_400_000;
 const settled = (task) => ["done", "closed"].includes(task.stage) && Date.now() - task.updated_unix_ms > DAY_MS;
 const taskOptions = (tasks, query) => tasks
   .filter((task) => (query || !settled(task)) && (String(task.id).startsWith(query) || task.title.toLowerCase().includes(query))).slice(0, 50)
-  .map((task) => ({ key: task.id, name: task.title, number: `#${task.id}`, source: taskStage(task)[0], tone: taskStage(task)[1], insert: `#${task.id} ` }));
+  .map((task) => ({ key: task.id, name: task.title, handle: `#${task.id}`, state: task.state, tone: task.tone, description: task.status?.sentence, insert: `#${task.id} ` }));
 const foldedNote = (tasks, query) => {
   const folded = query ? 0 : tasks.filter(settled).length;
   return folded ? `${folded} done more than a day ago: type a number or a word to find ${folded === 1 ? "it" : "them"}.` : null;
@@ -417,12 +434,13 @@ function ManagerComposer({ project, room, busy: thinking, reply, onReply, onSent
     loadMentions(project, room).then((value) => { if (current) setMentions(value); }, (failure) => { if (current) setFailed(failure.message); });
     return () => { current = false; };
   }, [project, mark === "/" || mark === "@", attempt]);
+  // ^ A status sentence counts minutes, and a wait raises no event: read the tasks as `#` opens.
+  useEffect(() => { if (mark === "#") loadTasks(project); }, [project, mark === "#"]);
   // ^ `#` lists tasks, `@` the other projects, `/` the owner's skills the lead can use. A pick
   // reads `/<name>`, as picked: the lead reads the skill by that name (no slash command runs).
   const options = !typed ? null
     : mark === "#" ? taskOptions(tasks, typed.query)
-    : mark === "@" ? within(mentions?.chats ?? [], typed.query, (other) => `${other.id} ${other.name}`)
-      .map((other) => ({ key: other.id, name: other.name, number: `@${other.id}`, description: other.goal, source: other.project, insert: `@${other.id} ` }))
+    : mark === "@" ? chatOptions(mentions?.chats ?? [], typed.query, store)
     : within(mentions?.skills ?? [], typed.query, (skill) => skill.name)
       .map((skill) => ({ key: skill.name, name: `/${skill.name}`, description: skill.description, source: "skill", insert: `/${skill.name} ` }));
   const listOpen = Boolean(options);

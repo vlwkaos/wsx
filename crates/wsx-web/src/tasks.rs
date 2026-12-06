@@ -259,6 +259,7 @@ fn build_overview(
             u64::MAX - record.updated_unix_ms,
             json!({
                 "id": record.id, "title": title, "state": record.state, "stage": stage.name(),
+                "tone": status::tone(record.state.as_str()),
                 "revision": record.revision, "updated_unix_ms": record.updated_unix_ms,
                 "waiting": record.waiting,
                 "status": status,

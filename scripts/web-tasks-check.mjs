@@ -674,6 +674,21 @@ const slid = await evaluate(`(async () => {
 })()`);
 if (slid.length) await fail(`rows of the first read play the entry: ${JSON.stringify(slid)}`);
 const optionNamed = (name) => `[...document.querySelectorAll('.slash-option')].find((node) => node.querySelector('.slash-name')?.textContent === ${JSON.stringify(name)})`;
+// ^ The page in a scheme once its marks have faded to the scheme's colors (app.css transitions).
+const inScheme = async (scheme) => { await evaluate(scheme === "light" ? "document.documentElement.dataset.scheme = 'light'" : "delete document.documentElement.dataset.scheme"); await pause(1000); };
+// Every row of an open `@` or `#` list at 390 px: two lines in one control height (44 px), the key a
+// pick types whole on one line under the name (docs/web-client-tasks.md "Project screen"). Captured in both schemes.
+async function twoLineList(name) {
+  const rows = await evaluate(`[...document.querySelectorAll('.slash-option')].map((row) => {
+    const part = (selector) => { const node = row.querySelector(selector), box = node?.getBoundingClientRect();
+      return node && { text: node.textContent, top: box.top, bottom: box.bottom, lines: Math.round(box.height / parseFloat(getComputedStyle(node).lineHeight)), cut: node.scrollWidth > node.clientWidth }; };
+    return { height: Math.round(row.getBoundingClientRect().height), name: part('.slash-name'), state: part('.slash-state'), key: part('.slash-key'), second: part('.slash-description') };
+  })`);
+  const wrong = rows.filter(({ height, name, state, key, second }) => height !== 44 || [name, state, key, second].some((part) => !part || part.lines !== 1) || key.cut || !/^[@#]./.test(key.text) || key.top < name.bottom - 1);
+  if (size[0] !== 390 || !rows.length || wrong.length) await fail(`${name}: at ${size[0]} px these rows are not two lines with a whole key: ${JSON.stringify(wrong)}`);
+  for (const scheme of ["dark", "light"]) { await inScheme(scheme); await shot(`${name}-${scheme}`, ".composer-send"); }
+  await inScheme("dark");
+}
 // A failed read shows the server's error and a Retry in the list, not "Loading…".
 await evaluate(`(() => { const real = window.fetch; globalThis.realFetch = real;
   window.fetch = (url, init) => String(url).includes('/mentions') ? Promise.resolve(new Response(JSON.stringify({ error: { code: 'unavailable', message: 'The host is busy.' } }), { status: 503 })) : real(url, init); })()`);
@@ -706,8 +721,10 @@ await pause(300);
 if (await count(".slash")) await fail("a / inside a word opens the skill list");
 await typeInto(".composer-field", "Ask @pla");
 await until(`!!${optionNamed("plans")}`, "the @ list does not show the other project's chat", 30);
-if ((await evaluate("document.querySelector('#slash-list').getAttribute('aria-label')")) !== "Chats" || !(await evaluate(`${optionNamed("plans")}.querySelector('.slash-source').textContent === 'plans'`))) await fail("the @ list is not the chats with their project");
-await shot("mentions-chats", ".composer-send");
+if ((await evaluate("document.querySelector('#slash-list').getAttribute('aria-label')")) !== "Chats") await fail("the @ list is not labelled Chats");
+await typeInto(".composer-field", "Ask @");
+await until(`!!${optionNamed("plans")}`, "the @ list does not show every chat");
+await twoLineList("mentions-chats");
 await evaluate(`${optionNamed("plans")}.click()`);
 if ((await evaluate("document.querySelector('.composer-field').value")) !== "Ask @plans ") await fail(`a picked chat reads ${await evaluate("document.querySelector('.composer-field').value")}`);
 await typeInto(".composer-field", "");
@@ -781,8 +798,6 @@ for (let attempt = 0; attempt < 60 && !(await evaluate(longShown)); attempt++) {
 }
 if (foldedRows) fs.appendFileSync(path.join(captures, "follow-end.txt"), `the long reply to events was in a closed fold: ${JSON.stringify(foldedRows)}\n`);
 if (!(await evaluate(longShown))) await fail(`a long reply to events does not show its first sentence and More; the chat's last rows are ${JSON.stringify(await evaluate(lastRows))}`);
-// ^ The page in a scheme once its marks have faded to the scheme's colors (app.css transitions).
-const inScheme = async (scheme) => { await evaluate(scheme === "light" ? "document.documentElement.dataset.scheme = 'light'" : "delete document.documentElement.dataset.scheme"); await pause(1000); };
 for (const scheme of ["dark", "light"]) {
   await inScheme(scheme);
   await evaluate(`${longReply}.scrollIntoView({ block: 'center' })`);
@@ -1640,12 +1655,11 @@ await typeInto(".composer-field", "#qqq");
 await until("(document.querySelector('.slash-note')?.textContent ?? '') === 'No task matches that.'", "no note for a picker without matches");
 await key("Escape", 27);
 await until("!document.querySelector('.slash')", "Escape did not close the picker");
-// A task option reads its title, then its number. Tasks done more than a day ago fold away
-// until the text names them; #7 and #8 landed, so the store backdates them in the page.
+// Each task option is two lines. Tasks done more than a day ago fold away until the text names
+// them; #7 and #8 landed, so the store backdates them in the page.
 await typeInto(".composer-field", "#");
-await until(`document.querySelectorAll('.slash-option').length === ${taskCount}`, "the picker did not reopen for its order");
-const optionOrder = await evaluate("[...document.querySelectorAll('.slash-option')].map((node) => node.querySelector('.slash-name').nextElementSibling?.className + ' ' + node.querySelector('.task-number')?.textContent)");
-if (optionOrder.some((line) => !/^task-number #\d+$/.test(line))) await fail(`a task option does not read title, then number: ${JSON.stringify(optionOrder)}`);
+await until(`document.querySelectorAll('.slash-option').length === ${taskCount}`, "the picker did not reopen for its rows");
+await twoLineList("mentions-tasks");
 const fresh = await inStore(`return JSON.parse(JSON.stringify(state.tasks[${project}]))`);
 await inStore(`const ov = state.tasks[${project}];
   update({ tasks: { ...state.tasks, [${project}]: { ...ov, tasks: ov.tasks.map((task) => task.stage === 'done' ? { ...task, updated_unix_ms: Date.now() - 2 * 86400000 } : task) } } })`);
@@ -1655,7 +1669,7 @@ await until(`document.querySelectorAll('.slash-option').length === ${taskCount -
 const foldNote = await text(".slash-note");
 if (!doneCount || foldNote.join() !== `${doneCount} done more than a day ago: type a number or a word to find them.`) await fail(`the fold note reads ${JSON.stringify(foldNote)} for ${doneCount} done tasks`);
 await typeInto(".composer-field", "#7");
-await until("[...document.querySelectorAll('.slash-option .task-number')].some((node) => node.textContent === '#7')", "a folded task is not found by its number");
+await until("[...document.querySelectorAll('.slash-option .slash-key')].some((node) => node.textContent === '#7')", "a folded task is not found by its number");
 await inStore(`update({ tasks: { ...state.tasks, [${project}]: ${JSON.stringify(fresh)} } })`);
 await typeInto(".composer-field", "#");
 await until(`document.querySelectorAll('.slash-option').length === ${taskCount}`, "the picker did not reopen");
