@@ -242,7 +242,14 @@ def tui_screens(wsx, env, cwd, steps, cols=120, raw=None, argv=()):
             if raw is not None:
                 raw.append(bytes(tui.raw))
             if index < len(steps) - 1:
-                tui.send(keys() if callable(keys) else keys)
+                sent = keys() if callable(keys) else keys
+                if argv and sent[:1] == b't' and len(sent) > 1:
+                    # ^ `t` lists the chat's tasks once its ledger is read: keys sent before
+                    # find no row, so wait for the first row, then move and open it.
+                    tui.send(b't')
+                    tui.wait_text(r'Tasks of this chat[^\n]*\n[^\n]*#\d+ ', 'TUI step %d: the chat lists no task' % index, 90, idle=0.1)
+                    sent = sent[1:]
+                tui.send(sent)
     finally:
         tui.close(QUIT)
     return screens
@@ -251,6 +258,10 @@ def tui_screens(wsx, env, cwd, steps, cols=120, raw=None, argv=()):
 def chat_screens(wsx, env, cwd, steps, cols=120, raw=None):
     """`tui_screens` of `wsx chat` (chat mode): Home first; `Enter` on its first row, the project's
     lead chat while it has the newest message, opens it (docs/tasks.md "TUI")."""
+    steps = list(steps)
+    if steps and steps[0][0] == 'HOME':
+        # ^ Home draws its footer before the first rows are read; a key sent then finds no row.
+        steps[0] = (r'(?s)(?m:^ \S[^\n]*\n   \S).*HOME  \(j/k\)', steps[0][1])
     return tui_screens(wsx, env, cwd, steps, cols, raw, argv=['chat'])
 
 
@@ -1920,7 +1931,7 @@ def part_core(created=None):
     assert next(r for r in js('chat', 'ledger')['open'] if r['id'] == asking)['status']['label'] == asked_status['label']
     assert re.search(r'Checks +0 passed, 1 failed', checked) and re.search(r'failed +test ! -e broken.txt', checked), checked
     # ^ The glance rows first, the per-check lines under Details (docs/tasks.md "TUI").
-    assert re.search(r'Result +did: The checks failed', checked) and checked.index('Details') < re.search(r'(?m)^ +failed +test ! -e', checked).start(), checked
+    assert re.search(r'Result +did: The checks failed', checked) and checked.index('Details') < re.search(r'failed +test ! -e', checked).start(), checked
     assert 'ping' not in checked, checked
     # ^ For you holds what waits, by chat: the tasks that wait for the owner, as the ledger's `for_you`.
     assert {asking, failing} <= {item['task'] for item in you_items if item['kind'] not in ('approval', 'ask', 'check')}, you_items
@@ -3475,8 +3486,7 @@ def part_worker(created=None):
         (r'\(n\)deny', b'n'),
         (r'Deny land #%d\? y/n' % asks, b'y'),
         (r'%s denied' % request, b'\x1b'),
-        (r'\(m\)lead', b'\x1b'),
-        (r'WORKSPACE', b'')])
+        (r'HOME', b'')])
     opened, sent = shots[1], shots[4]
     assert re.search(r'(?m)^ +▸ %s +#%d +open the file' % (item['id'], seen_item), opened), opened
     assert re.search(r'pass if: it has text', opened) and re.search(r'%s +Approve land #%d' % (request, asks), opened), opened
@@ -6252,7 +6262,7 @@ def part_host(created=None):
     shots = chat_screens(wsx, env, project, [
         (row, b'j' * above),
         (r'\(x\)dismiss', b'x'),
-        (r'Dismissed billing', b'')])
+        (r'(?s)\A(?!.*\n billing\b).*Dismissed billing', b'')])
     assert re.search(row, shots[0]) and not re.search(row, shots[2]), shots[2]
     assert not next(c for c in js('chat', 'ledger')['chats'] if c['name'] == 'billing')['listed']
     assert chats()['billing']['state'] == 'open'

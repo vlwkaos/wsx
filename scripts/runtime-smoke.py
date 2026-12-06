@@ -2408,22 +2408,10 @@ try:
     wait_for(lambda: "┌ New chat" not in remove_tui.text(), "Esc did not close the form after the refusals", seconds=60)
     # Close chat (docs/tasks.md "Chats"): `d` on the chat's row asks with the web's words, `n`
     # drops it, `y` closes it through `chats::close`; the row goes and `chat list` has it closed.
-    for _ in range(10):
-        if "(d)close chat" in remove_tui.text().splitlines()[-1]:
-            break
-        remove_tui.send(b"k")
-        time.sleep(0.3)
-    wait_for(lambda: "(d)close chat" in remove_tui.text().splitlines()[-1], lambda: f"no chat row to close:\n{remove_tui.text()}", seconds=30)
+    wait_for(lambda: "qa" in home_names(remove_tui), lambda: f"no chat row to close:\n{remove_tui.text()}", seconds=30)
+    remove_tui.send(b"k" * 10 + b"j" * home_names(remove_tui).index("qa"))
     asks = "Close qa? Its log and notes stay; New chat with the same name opens it again. (y)es  (n)o"
     remove_tui.send(b"d")
-    wait_for(lambda: "(y)es  (n)o" in remove_tui.text(), lambda: f"d asked nothing:\n{remove_tui.text()}", seconds=60)
-    if "Close keep-me?" in remove_tui.text():
-        # ^ The main chat closes as any chat does: the cursor is on its row, so drop the ask and go up to qa.
-        remove_tui.send(b"n")
-        wait_for(lambda: "(y)es  (n)o" not in remove_tui.text(), "n did not drop the close of keep-me", seconds=60)
-        remove_tui.send(b"k")
-        time.sleep(0.3)
-        remove_tui.send(b"d")
     wait_for(lambda: asks in remove_tui.text(), lambda: f"d did not ask to close qa:\n{remove_tui.text()}", seconds=60)
     remove_tui.send(b"n")
     wait_for(lambda: asks not in remove_tui.text() and "Check the notes" in remove_tui.text(), "n did not drop the close", seconds=60)
