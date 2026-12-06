@@ -3,9 +3,11 @@
 
 mod action;
 mod app;
+mod chat_view;
 mod cli;
 mod event;
 mod follow;
+mod home;
 mod panel_view;
 mod review;
 mod runtime_util;
@@ -13,7 +15,6 @@ mod search;
 mod session_state;
 mod task;
 mod task_chat;
-mod task_list;
 mod task_new_chat;
 mod terminal_surface;
 #[cfg(test)]
@@ -34,6 +35,16 @@ fn main() -> Result<()> {
         args.command.as_ref(),
         std::env::var_os(wsx_core::runtime::WSX_PANE_ID_ENV).as_deref(),
     )?;
+    // ^ The mode is the command: `wsx` is the workspace (session mode), `wsx chat` chat mode. The TUI
+    // renders its config-backed shell before background runtime discovery completes.
+    if cli::opens_screen(args.command.as_ref()) {
+        return run_tui(
+            args.mobile,
+            args.command.is_some(),
+            args.followed_from
+                .map(|version| (version, args.follow_pane.map(wsx_core::runtime::PaneId))),
+        );
+    }
     // ^ Observation/report handlers must bypass this eager bootstrap AND use
     // a non-starting Client.
     if matches!(
@@ -55,34 +66,26 @@ fn main() -> Result<()> {
                 }
         )
     ) || match &args.command {
-        Some(cli::Command::Chat { subcommand, .. }) => subcommand.without_daemon(),
+        Some(cli::Command::Chat { subcommand, .. }) => {
+            subcommand.as_ref().is_some_and(|sub| sub.without_daemon())
+        }
         Some(cli::Command::Task { subcommand, .. }) => subcommand.without_daemon(),
         Some(cli::Command::Project { subcommand, .. }) => subcommand.without_daemon(),
         _ => false,
     } {
         return cli::run(args.command.expect("matched Some"));
     }
-    match args.command {
-        Some(cmd) => {
-            // ^ [[wsx Architecture]] CLI mutations require a ready adjacent daemon.
-            let availability =
-                wsx_core::runtime::ensure_available(&wsx_core::runtime::Client::local())
-                    .context("wsxd is unavailable")?;
-            // ^ JSON callers parse the output; other callers get the notice on one line.
-            if !cmd.json_output() {
-                if let Some((_, message)) = app::runtime_availability_notice(&availability) {
-                    eprintln!("wsx: {}", message.replace('\n', "; "));
-                }
-            }
-            cli::run(cmd)
+    let cmd = args.command.expect("a command that opens no screen");
+    // ^ [[wsx Architecture]] CLI mutations require a ready adjacent daemon.
+    let availability = wsx_core::runtime::ensure_available(&wsx_core::runtime::Client::local())
+        .context("wsxd is unavailable")?;
+    // ^ JSON callers parse the output; other callers get the notice on one line.
+    if !cmd.json_output() {
+        if let Some((_, message)) = app::runtime_availability_notice(&availability) {
+            eprintln!("wsx: {}", message.replace('\n', "; "));
         }
-        // The TUI renders its config-backed shell before background runtime discovery completes.
-        None => run_tui(
-            args.mobile,
-            args.followed_from
-                .map(|version| (version, args.follow_pane.map(wsx_core::runtime::PaneId))),
-        ),
     }
+    cli::run(cmd)
 }
 
 // ^ [[wsx Architecture]] wsxd marks managed PTYs; only interactive TUI startup
@@ -91,7 +94,7 @@ fn reject_nested_tui(
     command: Option<&cli::Command>,
     pane_marker: Option<&std::ffi::OsStr>,
 ) -> Result<()> {
-    if command.is_none() && pane_marker.is_some_and(|marker| !marker.is_empty()) {
+    if cli::opens_screen(command) && pane_marker.is_some_and(|marker| !marker.is_empty()) {
         bail!(
             "cannot start a nested wsx TUI inside a wsx-managed terminal; use the outer wsx workspace instead"
         );
@@ -101,6 +104,7 @@ fn reject_nested_tui(
 
 fn run_tui(
     mobile: bool,
+    chats: bool,
     followed: Option<(String, Option<wsx_core::runtime::PaneId>)>,
 ) -> Result<()> {
     let (mut session, mut terminal) = tui::init().context("terminal init failed")?;
@@ -112,6 +116,9 @@ fn run_tui(
             return Err(error);
         }
     };
+    if chats {
+        app.open_chats();
+    }
     if let Some((from_version, pane)) = followed {
         app.resume_after_follow(&from_version, pane);
     }
@@ -136,10 +143,11 @@ mod tests {
     use std::ffi::OsStr;
 
     #[test]
-    fn managed_terminal_rejects_plain_and_mobile_tui_startup() {
+    fn managed_terminal_rejects_plain_mobile_and_chat_screen_startup() {
         for args in [
             cli::Args::try_parse_from(["wsx"]).unwrap(),
             cli::Args::try_parse_from(["wsx", "--mobile"]).unwrap(),
+            cli::Args::try_parse_from(["wsx", "chat"]).unwrap(),
         ] {
             let error =
                 reject_nested_tui(args.command.as_ref(), Some(OsStr::new("42"))).unwrap_err();

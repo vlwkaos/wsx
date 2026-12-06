@@ -1,0 +1,647 @@
+//! Chat mode (`wsx chat`): Home, the open chats of every project newest first, For you, what waits
+//! for the owner in all of them, and the chat a row opens (`chat_view.rs`). Each project's
+//! ledger is read off the UI thread and read again when a file of its task store changes.
+//! ref: docs/tasks.md "TUI", docs/web-client-tasks.md "Home"
+use crate::{action::Action, chat_view::ChatView};
+use serde_json::Value;
+use std::{
+    collections::HashMap,
+    path::PathBuf,
+    sync::mpsc,
+    time::{Duration, Instant},
+};
+use wsx_core::task::{
+    chats_home, ledger,
+    needs::ChatCounts,
+    now_unix_ms, owner,
+    store::{self, Stamp},
+    usage,
+};
+
+/// How often the store's files are compared with the last read.
+const CHECK_INTERVAL: Duration = Duration::from_secs(1);
+
+/// How often the spend is summed again while the usage screen shows; the sum reads the logs of
+/// every project.
+const USAGE_INTERVAL: Duration = Duration::from_secs(30);
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Screen {
+    Home,
+    ForYou,
+}
+
+/// One row of Home: an open chat that is listed (`chats_home::listed`), once, under the project it
+/// runs in first (`chats::open_rows`, the web's Home row).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ChatRow {
+    /// The chat's id and the index of its project in `Home::projects`.
+    pub chat: String,
+    pub project: usize,
+    /// The shown name: the project's for its main chat, else the title or the id.
+    pub shown: String,
+    /// The projects a chat that is not the project's main chat runs in, its own first.
+    pub projects: Vec<String>,
+    pub main: bool,
+    pub counts: ChatCounts,
+    pub last_unix_ms: u64,
+    /// The row's second line (`line`) and whether it is an open question (`asks`).
+    pub line: String,
+    pub asks: bool,
+}
+
+/// One item that waits for the owner (`Attention::items`), under its chat.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct YouRow {
+    pub chat: String,
+    pub project: usize,
+    pub shown: String,
+    pub kind: String,
+    pub label: String,
+    /// The task a task item is about; 0 for an approval, a question and a To check item.
+    pub task: u64,
+}
+
+/// What a project's last ledger read gave.
+#[derive(Default)]
+struct Read {
+    stamp: Option<Stamp>,
+    ledger: Option<Value>,
+}
+
+/// A thread's answer: for each project the new stamp and ledger, none when it did not change.
+type Reads = Vec<Option<(Stamp, Result<Value, String>)>>;
+
+/// The spend screen (`u`): every project's spend and Claude's limits, by day.
+pub struct UsageView {
+    pub spend: Option<Value>,
+    /// The day rows show tokens, not cost (`u` again).
+    pub tokens: bool,
+    /// The agent the spend counts (`a`): an adapter or `adapter/model`; none for all.
+    pub agent: Option<String>,
+    pending: Option<mpsc::Receiver<Value>>,
+    read_at: Option<Instant>,
+}
+
+pub struct Home {
+    pub projects: Vec<(String, PathBuf)>,
+    reads: Vec<Read>,
+    pending: Option<mpsc::Receiver<Reads>>,
+    last_check: Instant,
+    pub screen: Screen,
+    pub chats: Vec<ChatRow>,
+    pub items: Vec<YouRow>,
+    pub selected: usize,
+    pub error: Option<String>,
+    /// Whether every project was read once: before that Home says it loads.
+    pub loaded: bool,
+    /// The chat a row opened, over the screen it came from.
+    pub view: Option<Box<ChatView>>,
+    /// Unsent message lines of the chats left, by project and chat (none: the lead).
+    drafts: HashMap<String, HashMap<Option<String>, String>>,
+    /// The New chat form (`n`) and the project it makes the chat in.
+    pub new_chat: Option<(usize, crate::task_new_chat::NewChat)>,
+    /// A chat's close (`d`), waiting for `y`: the chat's index in `chats`.
+    pub close_chat: Option<usize>,
+    pub notice: Option<(String, bool)>,
+    pub help: Option<crate::ui::help::HelpView>,
+    pub usage: Option<UsageView>,
+}
+
+impl Home {
+    pub fn new(projects: Vec<(String, PathBuf)>) -> Self {
+        let mut home = Self {
+            reads: projects.iter().map(|_| Read::default()).collect(),
+            projects,
+            pending: None,
+            last_check: Instant::now(),
+            screen: Screen::Home,
+            chats: Vec::new(),
+            items: Vec::new(),
+            selected: 0,
+            error: None,
+            loaded: false,
+            view: None,
+            drafts: HashMap::new(),
+            new_chat: None,
+            close_chat: None,
+            notice: None,
+            help: None,
+            usage: None,
+        };
+        home.check();
+        home
+    }
+
+    fn store(&self, project: usize) -> String {
+        let (name, path) = &self.projects[project];
+        store::project_id(name, path)
+    }
+
+    /// Start a check when none runs; the thread reads a ledger only when its stamp changed.
+    fn check(&mut self) {
+        let (tx, rx) = mpsc::sync_channel(1);
+        let todo: Vec<_> = self
+            .projects
+            .iter()
+            .zip(&self.reads)
+            .map(|((name, path), read)| (name.clone(), path.clone(), read.stamp.clone()))
+            .collect();
+        self.pending = Some(rx);
+        self.last_check = Instant::now();
+        std::thread::spawn(move || {
+            let reads: Reads = todo
+                .into_iter()
+                .map(|(name, path, last)| {
+                    let now = store::stamp(&store::project_id(&name, &path));
+                    (last.as_ref() != Some(&now)).then(|| {
+                        let ledger = ledger::build_without_usage(&name, &path)
+                            .map_err(|error| format!("{name}: {error:#}"));
+                        (now, ledger)
+                    })
+                })
+                .collect();
+            let _ = tx.send(reads);
+        });
+    }
+
+    /// Take finished reads and start the next check when due. True when something changed.
+    pub fn poll(&mut self) -> bool {
+        if let Some(view) = &mut self.view {
+            return view.poll();
+        }
+        let mut changed = false;
+        if let Some(rx) = &self.pending {
+            match rx.try_recv() {
+                Ok(reads) => {
+                    self.pending = None;
+                    changed |= self.apply(reads);
+                }
+                Err(mpsc::TryRecvError::Empty) => {}
+                Err(mpsc::TryRecvError::Disconnected) => self.pending = None,
+            }
+        } else if self.last_check.elapsed() >= CHECK_INTERVAL {
+            self.check();
+        }
+        changed | self.poll_usage()
+    }
+
+    fn apply(&mut self, reads: Reads) -> bool {
+        let mut changed = !self.loaded;
+        self.error = None;
+        for (read, new) in self.reads.iter_mut().zip(reads) {
+            match new {
+                Some((stamp, Ok(ledger))) => {
+                    (read.stamp, read.ledger) = (Some(stamp), Some(ledger));
+                    changed = true;
+                }
+                // ^ The last good read stays; the failure shows until a read succeeds.
+                Some((_, Err(error))) => {
+                    self.error = Some(error);
+                    changed = true;
+                }
+                None => {}
+            }
+        }
+        self.loaded = true;
+        if changed {
+            self.rebuild();
+        }
+        changed
+    }
+
+    /// The rows and items of the last reads. The selection follows its chat, not its position.
+    fn rebuild(&mut self) {
+        let before = self.selected_target();
+        let ledgers: Vec<Option<&Value>> =
+            self.reads.iter().map(|read| read.ledger.as_ref()).collect();
+        (self.chats, self.items) = build(&self.projects, &ledgers);
+        self.selected = before
+            .and_then(|(chat, project)| match self.screen {
+                Screen::Home => self
+                    .chats
+                    .iter()
+                    .position(|row| row.chat == chat && row.project == project),
+                Screen::ForYou => self
+                    .items
+                    .iter()
+                    .position(|row| row.chat == chat && row.project == project),
+            })
+            .unwrap_or(self.selected)
+            .min(self.len().saturating_sub(1));
+    }
+
+    fn selected_target(&self) -> Option<(String, usize)> {
+        match self.screen {
+            Screen::Home => self
+                .chats
+                .get(self.selected)
+                .map(|row| (row.chat.clone(), row.project)),
+            Screen::ForYou => self
+                .items
+                .get(self.selected)
+                .map(|row| (row.chat.clone(), row.project)),
+        }
+    }
+
+    /// How many rows the screen lists.
+    pub fn len(&self) -> usize {
+        match self.screen {
+            Screen::Home => self.chats.len(),
+            Screen::ForYou => self.items.len(),
+        }
+    }
+
+    /// The marks of what waits for the owner, as the For you tab counts them.
+    pub fn waiting(&self) -> usize {
+        self.items.len()
+    }
+
+    /// `Tab`: the other of Home and For you.
+    pub fn switch(&mut self) {
+        self.screen = match self.screen {
+            Screen::Home => Screen::ForYou,
+            Screen::ForYou => Screen::Home,
+        };
+        self.selected = 0;
+    }
+
+    pub fn select(&mut self, delta: isize) {
+        self.selected = self
+            .selected
+            .saturating_add_signed(delta)
+            .min(self.len().saturating_sub(1));
+    }
+
+    /// One key on Home or For you. True when the key leaves the screen for good (`q`, or `Esc` on
+    /// Home): `wsx chat` ends.
+    pub fn key(&mut self, action: &Action) -> bool {
+        if let Some(usage) = &mut self.usage {
+            if !usage.key(action, &self.projects) {
+                self.usage = None;
+            }
+            return false;
+        }
+        if let Some(project) = self.new_chat.as_ref().map(|(project, _)| *project) {
+            let store = self.store(project);
+            let Some((_, form)) = &mut self.new_chat else {
+                return false;
+            };
+            match form.key(action, &store) {
+                crate::task_new_chat::Outcome::Open => {}
+                crate::task_new_chat::Outcome::Cancel => self.new_chat = None,
+                crate::task_new_chat::Outcome::Done(chat) => {
+                    self.new_chat = None;
+                    self.open(project, Some(chat));
+                }
+            }
+            return false;
+        }
+        if let Some(help) = &mut self.help {
+            if !help.key(action) {
+                self.help = None;
+            }
+            return false;
+        }
+        if self.close_chat.is_some() {
+            self.close_chat_key(action);
+            return false;
+        }
+        self.notice = None;
+        match action {
+            Action::NavigateDown | Action::InputChar('j') => self.select(1),
+            Action::NavigateUp | Action::InputChar('k') => self.select(-1),
+            Action::InputTab | Action::InputBackTab => self.switch(),
+            Action::Select => self.open_selected(),
+            Action::Help => self.help = Some(Default::default()),
+            Action::AddRoutine => self.usage = Some(UsageView::new(&self.projects)),
+            Action::NextAttention if self.screen == Screen::Home => self.open_new_chat(),
+            Action::DismissAttention if self.screen == Screen::Home => self.dismiss_chat(),
+            Action::Delete if self.screen == Screen::Home => {
+                self.close_chat = self.selected_chat().map(|_| self.selected);
+            }
+            Action::InputEscape if self.screen == Screen::ForYou => self.switch(),
+            Action::InputEscape | Action::Quit => return true,
+            _ => {}
+        }
+        false
+    }
+
+    fn selected_chat(&self) -> Option<&ChatRow> {
+        (self.screen == Screen::Home)
+            .then(|| self.chats.get(self.selected))
+            .flatten()
+    }
+
+    /// `Enter`: the chat of the row; on For you the chat that holds the item, with a task item's
+    /// task beside it.
+    fn open_selected(&mut self) {
+        match self.screen {
+            Screen::Home => {
+                if let Some(row) = self.chats.get(self.selected) {
+                    let chat = (!row.main).then(|| row.chat.clone());
+                    self.open(row.project, chat);
+                }
+            }
+            Screen::ForYou => {
+                let Some(row) = self.items.get(self.selected).cloned() else {
+                    return;
+                };
+                let main = self
+                    .chats
+                    .iter()
+                    .any(|chat| chat.main && chat.chat == row.chat && chat.project == row.project);
+                self.open(row.project, (!main).then_some(row.chat));
+                if let (Some(view), true) = (&mut self.view, row.task > 0) {
+                    view.open_task(row.task);
+                }
+            }
+        }
+    }
+
+    /// Show `chat` (none: the lead) of project `project` over the screen.
+    pub fn open(&mut self, project: usize, chat: Option<String>) {
+        let (name, path) = self.projects[project].clone();
+        let drafts = self.drafts.remove(&name).unwrap_or_default();
+        self.view = Some(Box::new(ChatView::new(name, path, chat, drafts)));
+    }
+
+    /// `Esc` in the chat: back to the screen, keeping the unsent line.
+    pub fn close_view(&mut self) {
+        if let Some(view) = self.view.take() {
+            let (name, drafts) = view.into_drafts();
+            self.drafts.insert(name, drafts);
+            // ^ What the chat changed shows at once.
+            self.last_check = Instant::now() - CHECK_INTERVAL;
+        }
+    }
+
+    /// `n`: the New chat form in the selected row's project (the first without a row), whose
+    /// `default` agent is that project's lead's.
+    fn open_new_chat(&mut self) {
+        let project = self.chats.get(self.selected).map_or(0, |row| row.project);
+        let Some((_, path)) = self.projects.get(project) else {
+            return;
+        };
+        let default = wsx_core::config::project::load_task_config(path)
+            .ok()
+            .and_then(|config| {
+                wsx_core::task::view::agent_label(&wsx_core::task::view::default_agent(&config))
+            });
+        self.new_chat = Some((project, crate::task_new_chat::NewChat::new(default)));
+    }
+
+    /// `x` on a row: it leaves Home (`chats_home::dismiss`); the chat, its project and its tasks go
+    /// on, and a new message brings the row back. The web's Dismiss.
+    fn dismiss_chat(&mut self) {
+        let Some(name) = self.selected_chat().map(|row| row.chat.clone()) else {
+            return;
+        };
+        self.notice = Some(match chats_home::dismiss(&name, now_unix_ms()) {
+            Ok(()) => (format!("Dismissed {name}"), false),
+            Err(error) => (format!("{error:#}"), true),
+        });
+        self.last_check = Instant::now() - CHECK_INTERVAL;
+        self.reads.iter_mut().for_each(|read| read.stamp = None);
+    }
+
+    /// A key while a close waits: `y` or `Enter` closes the chat through `chats::close` (as
+    /// `wsx chat close`), anything else drops it.
+    fn close_chat_key(&mut self, action: &Action) {
+        let Some(row) = self.close_chat.take().and_then(|at| self.chats.get(at)) else {
+            return;
+        };
+        if !matches!(action, Action::ConfirmYes | Action::Select) {
+            return;
+        }
+        // ^ The CLI's own path: it hands the chat back to the main chat (`owner::close_chat`).
+        let (name, project) = (row.chat.clone(), self.projects[row.project].0.clone());
+        let argv = ["chat", "close", &name].map(String::from).to_vec();
+        let closed = std::env::current_exe()
+            .map_err(|error| error.to_string())
+            .and_then(|wsx| owner::run_as_owner(&wsx, &project, argv));
+        self.notice = Some(match closed {
+            Ok(said) => (
+                said["message"]
+                    .as_str()
+                    .map_or_else(|| format!("Closed {name}"), str::to_string),
+                false,
+            ),
+            Err(said) => (said, true),
+        });
+        self.reads.iter_mut().for_each(|read| read.stamp = None);
+    }
+
+    /// The chat a close waits on.
+    pub fn closing(&self) -> Option<&str> {
+        self.close_chat
+            .and_then(|at| self.chats.get(at))
+            .map(|row| row.chat.as_str())
+    }
+
+    fn poll_usage(&mut self) -> bool {
+        let Some(view) = &mut self.usage else {
+            return false;
+        };
+        view.poll(&self.projects)
+    }
+}
+
+impl UsageView {
+    fn new(projects: &[(String, PathBuf)]) -> Self {
+        let mut view = Self {
+            spend: None,
+            tokens: false,
+            agent: None,
+            pending: None,
+            read_at: None,
+        };
+        view.read(projects);
+        view
+    }
+
+    /// Sum every project's spend off the UI thread, for the agent chosen.
+    fn read(&mut self, projects: &[(String, PathBuf)]) {
+        let stores: Vec<(String, String)> = projects
+            .iter()
+            .map(|(name, path)| (name.clone(), store::project_id(name, path)))
+            .collect();
+        let filter = usage::Filter {
+            agent: self.agent.clone(),
+            ..usage::Filter::default()
+        };
+        let (tx, rx) = mpsc::sync_channel(1);
+        self.pending = Some(rx);
+        self.read_at = Some(Instant::now());
+        std::thread::spawn(move || {
+            let _ = tx.send(usage::all(&stores, now_unix_ms(), &filter));
+        });
+    }
+
+    fn poll(&mut self, projects: &[(String, PathBuf)]) -> bool {
+        match self.pending.as_ref().map(mpsc::Receiver::try_recv) {
+            Some(Ok(spend)) => {
+                self.pending = None;
+                self.spend = Some(spend);
+                return true;
+            }
+            Some(Err(mpsc::TryRecvError::Disconnected)) => self.pending = None,
+            Some(Err(mpsc::TryRecvError::Empty)) => return false,
+            None => {}
+        }
+        if self
+            .read_at
+            .is_none_or(|at| self.pending.is_none() && at.elapsed() >= USAGE_INTERVAL)
+        {
+            self.read(projects);
+        }
+        false
+    }
+
+    /// One key: `u` flips the day rows between cost and tokens, `a` counts the next agent (after
+    /// the last, all of them again), `Esc` or `q` closes. False when it closes.
+    fn key(&mut self, action: &Action, projects: &[(String, PathBuf)]) -> bool {
+        match action {
+            Action::InputEscape | Action::Quit => return false,
+            Action::AddRoutine => self.tokens = !self.tokens,
+            Action::NextActive => {
+                let agents: Vec<String> = self
+                    .spend
+                    .as_ref()
+                    .and_then(|spend| spend["agents"].as_array())
+                    .into_iter()
+                    .flatten()
+                    .filter_map(|agent| agent.as_str().map(str::to_string))
+                    .collect();
+                let next = match &self.agent {
+                    None => 0,
+                    Some(agent) => agents
+                        .iter()
+                        .position(|each| each == agent)
+                        .map_or(0, |at| at + 1),
+                };
+                self.agent = agents.get(next).cloned();
+                self.read(projects);
+            }
+            _ => {}
+        }
+        true
+    }
+}
+
+/// The rows of Home and the items of For you from each project's ledger (`None`: not read yet).
+/// A chat is one row, under its main project or the first project it runs in; Home lists the
+/// chats that are listed, newest message first, and For you groups the items by chat.
+fn build(
+    projects: &[(String, PathBuf)],
+    ledgers: &[Option<&Value>],
+) -> (Vec<ChatRow>, Vec<YouRow>) {
+    let (mut chats, mut items) = (Vec::new(), Vec::new());
+    for (project, ((name, _), ledger)) in projects.iter().zip(ledgers).enumerate() {
+        let Some(ledger) = ledger else {
+            continue;
+        };
+        let need = |chat: &Value| {
+            ledger["for_you"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .find(|item| item["chat"] == chat["name"])
+        };
+        for chat in ledger["chats"].as_array().into_iter().flatten() {
+            let own = chat["main"] == true || chat["projects"][0].as_str() == Some(name.as_str());
+            let Some(id) = chat["name"].as_str().filter(|_| own) else {
+                continue;
+            };
+            let shown = chat["shown"].as_str().unwrap_or(id).to_string();
+            let counts: ChatCounts =
+                serde_json::from_value(chat["counts"].clone()).unwrap_or_default();
+            for item in ledger["for_you"].as_array().into_iter().flatten() {
+                if item["chat"] == chat["name"] {
+                    items.push(YouRow {
+                        chat: id.to_string(),
+                        project,
+                        shown: shown.clone(),
+                        kind: item["kind"].as_str().unwrap_or_default().to_string(),
+                        label: item["label"].as_str().unwrap_or_default().to_string(),
+                        task: item["task"].as_u64().unwrap_or_default(),
+                    });
+                }
+            }
+            if chat["listed"].as_bool().unwrap_or(true) {
+                let first = need(chat);
+                chats.push(ChatRow {
+                    chat: id.to_string(),
+                    project,
+                    projects: chat["projects"]
+                        .as_array()
+                        .into_iter()
+                        .flatten()
+                        .filter_map(|each| each.as_str().map(str::to_string))
+                        .collect(),
+                    main: chat["main"] == true,
+                    last_unix_ms: chat["last_unix_ms"].as_u64().unwrap_or(0),
+                    line: line(chat, first, &counts),
+                    asks: first.is_some_and(|item| item["kind"] == "ask"),
+                    shown,
+                    counts,
+                });
+            }
+        }
+    }
+    chats.sort_by_key(|row| std::cmp::Reverse(row.last_unix_ms));
+    items.sort_by(|a, b| (&a.shown, a.project).cmp(&(&b.shown, b.project)));
+    (chats, items)
+}
+
+/// A row's second line, as the web's Home: the most urgent need in words; else the last reply;
+/// else the goal; else that nothing needs the owner (or no task yet).
+fn line(chat: &Value, need: Option<&Value>, counts: &ChatCounts) -> String {
+    let text = |key: &str| chat[key].as_str().filter(|text| !text.is_empty());
+    match (
+        need.and_then(|item| item["label"].as_str()),
+        text("last_reply"),
+        text("goal"),
+    ) {
+        (Some(need), ..) => need.to_string(),
+        (None, Some(reply), _) => reply.to_string(),
+        (None, None, Some(goal)) => goal.to_string(),
+        _ if counts.open == 0 => "No tasks yet".into(),
+        _ => "Nothing needs you".into(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    fn chat(name: &str, project: &str, main: bool, at: u64) -> Value {
+        json!({ "name": name, "shown": name, "main": main, "projects": [project], "last_unix_ms": at,
+                "counts": { "open": 1 }, "last_reply": format!("{name} said") })
+    }
+
+    /// Home is one list of every project's open chats, newest first, a chat under its first project.
+    #[test]
+    fn home_lists_the_chats_of_every_project_newest_first() {
+        let projects = vec![("wsx".into(), "/a".into()), ("app".into(), "/b".into())];
+        let wsx = json!({ "chats": [chat("wsx", "wsx", true, 10), chat("shared", "app", false, 40)],
+                          "for_you": [{ "chat": "wsx", "kind": "ask", "label": "Friday or Monday?", "task": null }] });
+        let app = json!({ "chats": [chat("app", "app", true, 30), chat("shared", "app", false, 40),
+                                    json!({ "name": "gone", "shown": "gone", "projects": ["app"], "listed": false })] });
+        let (chats, items) = build(&projects, &[Some(&wsx), Some(&app)]);
+        let names: Vec<_> = chats
+            .iter()
+            .map(|row| (row.chat.as_str(), row.project))
+            .collect();
+        assert_eq!(names, [("shared", 1), ("app", 1), ("wsx", 0)]);
+        assert_eq!(chats[2].line, "Friday or Monday?");
+        assert!(chats[2].asks);
+        assert_eq!(chats[1].line, "app said");
+        assert_eq!(items.len(), 1);
+        assert_eq!(
+            (items[0].chat.as_str(), items[0].kind.as_str()),
+            ("wsx", "ask")
+        );
+    }
+}

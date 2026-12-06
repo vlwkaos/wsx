@@ -275,9 +275,14 @@ pub fn run(cmd: Command) -> Result<()> {
             scope,
             json,
         } => cmd_memory(subcommand, scope, json),
-        Command::Chat { common, subcommand } => {
-            crate::task::run(crate::task::Invocation::Chat(subcommand), common)
-        }
+        Command::Chat {
+            common,
+            subcommand: Some(subcommand),
+        } => crate::task::run(crate::task::Invocation::Chat(subcommand), common),
+        // ^ A bare `wsx chat` is the screen; `main` starts it, as it starts the workspace.
+        Command::Chat {
+            subcommand: None, ..
+        } => bail!("`wsx chat` with no subcommand opens the chat screen from a terminal"),
         Command::Task { common, subcommand } => {
             crate::task::run(crate::task::Invocation::Task(subcommand), common)
         }

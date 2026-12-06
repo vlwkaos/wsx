@@ -585,14 +585,11 @@ pub fn render_routines_preview(frame: &mut Frame, area: Rect, project: &Project)
     );
 }
 
-/// `message`: for the detail, the message of the last run's end (`Some(None)`: none); the
-/// preview beside the tree passes `None` and shows no message line.
 pub fn render_routine_preview(
     frame: &mut Frame,
     area: Rect,
     project: &Project,
     view: &RoutineView,
-    message: Option<Option<u64>>,
     scroll: u16,
 ) {
     frame.render_widget(Clear, area);
@@ -652,12 +649,6 @@ pub fn render_routine_preview(
             Span::styled("Last:    ", label),
             Span::raw(last_run_words(run)),
         ]));
-        if matches!(message, Some(Some(_))) {
-            lines.push(Line::from(vec![
-                Span::styled("Message: ", label),
-                Span::raw("Enter opens it in the lead chat"),
-            ]));
-        }
         lines.extend([
             Line::from(vec![
                 Span::styled("stdout:  ", label),

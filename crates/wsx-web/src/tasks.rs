@@ -39,7 +39,7 @@ const RESOLUTIONS_SHOWN: usize = 30;
 /// Resolutions come from the logs of the tasks changed most recently, within a week.
 const RESOLUTION_TASKS: usize = 30;
 const RESOLUTION_WITHIN_MS: u64 = 7 * 24 * 3600 * 1000;
-const LAST_REPLY_CHARS: usize = 120;
+const LAST_REPLY_CHARS: usize = task::chats::LAST_REPLY_CHARS;
 /// The home row's last reply and activity come from this much of the lead log's end.
 const MANAGER_TAIL_BYTES: u64 = 64 * 1024;
 /// `resolutions` reads this much of each recent task's log end; a log within it is read whole.
@@ -890,7 +890,7 @@ fn news_value((unix_ms, text): (u64, String)) -> Value {
 /// chat, read from that chat's own overview (`main_body` is the main chat's):
 /// `news` (`{unix_ms, text}` of the newest reply or To check item that is news, or `null`),
 /// `asks` (its open questions), `first` (its most urgent need), `busy` (a turn runs now; read on
-/// each call) and `last_reply` (the first line of the last reply) (docs/web-client-tasks.md "Home").
+/// each call); `last_reply` is the row's own (`chats::open_rows`) (docs/web-client-tasks.md "Home").
 fn chat_contacts(
     app: &App,
     scope: &Scope,
@@ -918,22 +918,6 @@ fn chat_contacts(
             true => main_body["manager"].clone(),
             false => row["shown"].clone(),
         };
-        let tail = dir.read_tail(MANAGER_TAIL_BYTES).unwrap_or_default();
-        row["last_reply"] = tail
-            .into_iter()
-            .rev()
-            .find_map(|entry| match entry.event {
-                ChatEvent::Reply { text, .. } => Some(view::clip(
-                    task::chat_host::split_quote(&text)
-                        .1
-                        .lines()
-                        .next()
-                        .unwrap_or_default(),
-                    LAST_REPLY_CHARS,
-                )),
-                _ => None,
-            })
-            .into();
         row
     })
     .collect()

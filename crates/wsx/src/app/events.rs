@@ -231,8 +231,8 @@ impl App {
         if self.review.as_mut().is_some_and(|review| review.poll()) {
             self.needs_redraw = true;
         }
-        if let Mode::Tasks { list } = &mut self.mode {
-            if list.poll() {
+        if let Mode::Chats { home } = &mut self.mode {
+            if home.poll() {
                 self.needs_redraw = true;
             }
         }

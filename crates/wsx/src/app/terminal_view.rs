@@ -21,17 +21,11 @@ impl App {
         )
     }
 
-    /// Where leaving the terminal goes: the Tasks view a shell was opened from, else the
-    /// workspace (`terminal_return`).
+    /// Where leaving the terminal goes: the chat a shell was opened from, else the workspace
+    /// (`terminal_return`).
     fn terminal_back_word(&self) -> &'static str {
         match (&self.terminal_return, &self.mode) {
-            (Some((pane, list)), Mode::Terminal { pane_id }) if pane == pane_id => {
-                if list.chat.is_some() {
-                    "manager"
-                } else {
-                    "tasks"
-                }
-            }
+            (Some((pane, _)), Mode::Terminal { pane_id }) if pane == pane_id => "chat",
             _ => "workspace",
         }
     }

@@ -1,8 +1,9 @@
 //! The chat: the conversation with the newest at the bottom, the owner's open
 //! items under it and the message line last. ref: docs/tasks.md "TUI"
 use super::{
-    chat_table, diagram,
-    tasks::muted,
+    chat_table,
+    chat_view::muted,
+    diagram,
     text::{self, cells, hard_wrap, truncate_to_width, wrap_cells},
     theme,
 };

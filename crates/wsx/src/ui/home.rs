@@ -1,0 +1,516 @@
+//! Chat mode's Home and For you, the New chat form over them, and the usage screen (`u`).
+//! ref: docs/tasks.md "TUI"
+use super::{
+    chat_view::muted,
+    text::{fit, truncate_to_width},
+    theme,
+};
+use crate::home::{Home, Screen, UsageView};
+use ratatui::{
+    layout::Rect,
+    prelude::Stylize,
+    style::Style,
+    text::{Line, Span},
+    widgets::{Clear, Paragraph},
+    Frame,
+};
+use serde::Deserialize;
+use serde_json::Value;
+use wsx_core::task::usage::{self, Usage};
+
+pub fn render(frame: &mut Frame, area: Rect, home: &Home) {
+    frame.render_widget(Clear, area);
+    let inner = Rect {
+        x: area.x.saturating_add(1),
+        width: area.width.saturating_sub(2),
+        ..area
+    };
+    let width = usize::from(inner.width);
+    if let Some(usage) = &home.usage {
+        return render_usage(frame, inner, usage);
+    }
+    let mut lines: Vec<Line> = note(home, width).into_iter().collect();
+    lines.push(Line::raw(""));
+    let chrome = lines.len();
+    let (body, selected) = match home.screen {
+        Screen::Home => chat_lines(home, width),
+        Screen::ForYou => you_lines(home, width),
+    };
+    let list = below(inner, chrome);
+    // ^ Keep the selected row in view; the list scrolls, the tabs stay.
+    let offset = selected.map_or(0, |line| {
+        (line + 2).saturating_sub(usize::from(list.height))
+    });
+    frame.render_widget(Paragraph::new(lines), inner);
+    frame.render_widget(Paragraph::new(body).scroll((offset as u16, 0)), list);
+    if let Some((_, form)) = &home.new_chat {
+        render_new_chat(frame, area, form);
+    }
+}
+
+fn below(area: Rect, rows: usize) -> Rect {
+    let rows = (rows as u16).min(area.height);
+    Rect {
+        y: area.y + rows,
+        height: area.height - rows,
+        ..area
+    }
+}
+
+/// The header row: `Home` and `For you` with what waits, the shown one as a chip; nothing while a
+/// chat shows.
+pub fn render_header(frame: &mut Frame, area: Rect, home: &Home) {
+    if home.view.is_none() && home.usage.is_none() {
+        frame.render_widget(Paragraph::new(tabs(home)), area);
+    }
+}
+
+fn tabs(home: &Home) -> Line<'static> {
+    let waiting = home.waiting();
+    let tab = |name: String, shown: bool| match shown {
+        true => Span::styled(format!(" {name} "), theme::group_chip(true)),
+        false => Span::styled(format!(" {name} "), Style::default().fg(theme::TEXT)),
+    };
+    Line::from(vec![
+        tab("Home".into(), home.screen == Screen::Home),
+        Span::raw(" "),
+        tab(
+            match waiting {
+                0 => "For you".into(),
+                waiting => format!("For you {waiting}"),
+            },
+            home.screen == Screen::ForYou,
+        ),
+    ])
+}
+
+/// The line under the tabs: a close waiting for `y`, how the last action ended, or a read that
+/// failed; none when nothing.
+fn note(home: &Home, width: usize) -> Option<Line<'static>> {
+    let (words, color) = match (home.closing(), &home.notice, &home.error) {
+        (Some(chat), ..) => (
+            format!("Close {chat}? Its log and notes stay; New chat with the same name opens it again. (y)es  (n)o"),
+            theme::WARNING,
+        ),
+        (None, Some((words, failed)), _) => (
+            words.clone(),
+            if *failed { theme::ERROR } else { theme::SUCCESS },
+        ),
+        (None, None, Some(error)) => (format!("Could not read tasks: {error}"), theme::ERROR),
+        _ => return None,
+    };
+    Some(Line::styled(
+        truncate_to_width(&words, width),
+        Style::default().fg(color),
+    ))
+}
+
+/// How long ago `unix_ms` was, in one short word: 5m, 3h, 2d.
+fn age(unix_ms: u64) -> String {
+    let minutes = wsx_core::task::now_unix_ms().saturating_sub(unix_ms) / 60_000;
+    match minutes {
+        0..=59 => format!("{minutes}m"),
+        60..=2879 => format!("{}h", minutes / 60),
+        _ => format!("{}d", minutes / 1440),
+    }
+}
+
+/// A line of the empty screen: loading, or what to do.
+fn empty(home: &Home, words: &str) -> (Vec<Line<'static>>, Option<usize>) {
+    let words = match (home.loaded, home.projects.is_empty()) {
+        (_, true) => "No projects: run `wsx` and add one",
+        (false, _) => "Loading chats",
+        _ => words,
+    };
+    (vec![muted(words)], None)
+}
+
+/// Home's rows, two lines a chat as the web's: its name (the project's own for its main chat, the
+/// projects it runs in after another's), its marks and the time since its newest message; under it
+/// the most urgent need, else the last reply, else the goal. A question's name is in the accent.
+fn chat_lines(home: &Home, width: usize) -> (Vec<Line<'static>>, Option<usize>) {
+    if home.chats.is_empty() {
+        return empty(home, "No chats yet: (n)ew chat");
+    }
+    let mut lines = Vec::new();
+    for (at, row) in home.chats.iter().enumerate() {
+        let selected = at == home.selected;
+        let marks = super::workspace_tree::tray_marks(
+            row.counts.running,
+            row.counts.needs,
+            row.counts.check,
+        );
+        let marks_width: usize = marks.iter().map(|mark| mark.content.chars().count()).sum();
+        let when = age(row.last_unix_ms);
+        let right = marks_width + 1 + when.chars().count();
+        let projects = match row.main {
+            true => String::new(),
+            false => format!(" · {}", row.projects.join(", ")),
+        };
+        let name_width = width.saturating_sub(right + 1);
+        let name_color = if row.asks {
+            theme::WARNING
+        } else {
+            theme::TEXT
+        };
+        let shown = fit(&row.shown, row.shown.chars().count().min(name_width));
+        let rest = name_width.saturating_sub(shown.chars().count());
+        let mut first = vec![
+            Span::styled(shown, Style::default().fg(name_color).bold()),
+            Span::styled(
+                fit(&projects, rest),
+                Style::default().fg(theme::TEXT_SUBTLE),
+            ),
+        ];
+        first.extend(marks);
+        first.push(Span::styled(
+            format!(" {when}"),
+            Style::default().fg(theme::TEXT_SUBTLE),
+        ));
+        let second = Line::styled(
+            format!(
+                "  {}",
+                truncate_to_width(&row.line, width.saturating_sub(2))
+            ),
+            Style::default().fg(if row.asks {
+                theme::WARNING
+            } else {
+                theme::TEXT_MUTED
+            }),
+        );
+        let (first, second) = (Line::from(first), second);
+        if selected {
+            lines.push(selected_line(first));
+            lines.push(selected_line(second));
+        } else {
+            lines.push(first);
+            lines.push(second);
+        }
+    }
+    (lines, Some(home.selected * 2))
+}
+
+/// A selected row: the row style, and every word in the text color, which every mark's color
+/// would otherwise lose on the selection.
+fn selected_line(line: Line<'static>) -> Line<'static> {
+    let spans: Vec<Span> = line
+        .spans
+        .into_iter()
+        .map(|span| span.fg(theme::TEXT))
+        .collect();
+    Line::from(spans).patch_style(theme::selected_row(false))
+}
+
+/// The For you list: a band per chat, an item a line under it with the mark of its kind.
+fn you_lines(home: &Home, width: usize) -> (Vec<Line<'static>>, Option<usize>) {
+    if home.items.is_empty() {
+        return empty(home, "Nothing waits for you");
+    }
+    let (mut lines, mut chosen) = (Vec::new(), 0);
+    for (at, item) in home.items.iter().enumerate() {
+        let new_band = at == 0 || {
+            let before = &home.items[at - 1];
+            (&before.chat, before.project) != (&item.chat, item.project)
+        };
+        if new_band {
+            if at > 0 {
+                lines.push(Line::raw(""));
+            }
+            lines.push(Line::styled(
+                truncate_to_width(&item.shown, width),
+                Style::default().fg(theme::TEXT).bold(),
+            ));
+        }
+        let (mark, color) = match item.kind.as_str() {
+            "ask" => ("?", theme::WARNING),
+            "check" => ("✓", theme::ACCENT),
+            _ => ("!", theme::WARNING),
+        };
+        let mut line = Line::from(vec![
+            Span::styled(format!("  {mark} "), Style::default().fg(color)),
+            Span::styled(
+                truncate_to_width(&item.label, width.saturating_sub(4)),
+                Style::default().fg(theme::TEXT),
+            ),
+        ]);
+        if at == home.selected {
+            chosen = lines.len();
+            line = selected_line(line);
+        }
+        lines.push(line);
+    }
+    (lines, Some(chosen))
+}
+
+/// The spend of every project: Claude's limits, today and over 7 days with the chats' share, then
+/// the days. The agent `a` picked is named on the first line.
+fn render_usage(frame: &mut Frame, inner: Rect, usage: &UsageView) {
+    let width = usize::from(inner.width);
+    let agent = usage
+        .agent
+        .as_deref()
+        .map_or(String::new(), |agent| format!("{agent}: "));
+    let mut lines = vec![Line::from(vec![
+        Span::styled("Usage", Style::default().fg(theme::ACCENT).bold()),
+        Span::styled(
+            format!(" {agent}all projects"),
+            Style::default().fg(theme::TEXT),
+        ),
+    ])];
+    match &usage.spend {
+        None => lines.push(muted("Loading usage")),
+        Some(spend) => {
+            lines.extend(limit_line(&spend["limits"], width));
+            lines.extend(
+                project_usage(spend, "All projects ")
+                    .map(|spent| muted(&truncate_to_width(&spent, width))),
+            );
+            lines.push(Line::raw(""));
+            lines.extend(usage_rows(spend, width, usage.tokens));
+        }
+    }
+    frame.render_widget(Paragraph::new(lines), inner);
+}
+
+/// The New chat form over the list: a line each for the name, the goal and, when the config
+/// has entries, the agent; a refusal under them. ref: docs/tasks.md "TUI"
+pub fn render_new_chat(frame: &mut Frame, area: Rect, form: &crate::task_new_chat::NewChat) {
+    let rows = form.agents_rows() as u16 + 1;
+    let popup = super::popup_upper(area, area.width.min(64), 4 + rows);
+    frame.render_widget(Clear, popup);
+    let hints = Line::from(vec![
+        Span::styled(" Enter create", Style::default().fg(theme::TEXT)),
+        Span::styled(
+            "  Tab next  Esc cancel ",
+            Style::default().fg(theme::TEXT_MUTED),
+        ),
+    ]);
+    frame.render_widget(
+        super::popup_block(
+            Line::from(" New chat "),
+            hints,
+            Style::default().fg(theme::ACCENT),
+        ),
+        popup,
+    );
+    if popup.width < 4 || popup.height < 4 {
+        return;
+    }
+    let width = popup.width as usize - 2;
+    let field = |at: usize, text: String| {
+        let style = if form.focus == at {
+            Style::default().fg(theme::ACCENT)
+        } else {
+            Style::default().fg(theme::TEXT)
+        };
+        Line::styled(truncate_to_width(&text, width), style)
+    };
+    let mut lines = vec![
+        field(0, format!("{}{}", form.name.prompt, form.name.buffer)),
+        field(1, format!("{}{}", form.goal.prompt, form.goal.buffer)),
+    ];
+    if form.agents_rows() == 3 {
+        lines.push(field(2, format!("agent: {}", form.agent_words())));
+    }
+    let (note, refused) = form.note();
+    lines.push(Line::styled(
+        truncate_to_width(&note, width),
+        Style::default().fg(if refused {
+            theme::ERROR
+        } else {
+            theme::TEXT_MUTED
+        }),
+    ));
+    let body = Rect::new(popup.x + 1, popup.y + 1, popup.width - 2, popup.height - 2);
+    frame.render_widget(Paragraph::new(lines), body);
+    let (text, row) = match form.focus {
+        0 => (Some(&form.name), 0),
+        1 => (Some(&form.goal), 1),
+        _ => (None, 0),
+    };
+    if let Some(text) = text {
+        let col = text.prompt.len() + text.display_cursor();
+        frame.set_cursor_position((
+            body.x + (col as u16).min(body.width.saturating_sub(1)),
+            body.y + row,
+        ));
+    }
+}
+
+/// A legend, then one row per day, newest first: its date, a stacked bar on one scale, its
+/// cost; with `tokens` its kinds of token, their sum and the cache hit rate (cache read /
+/// (input + cache read + cache write)), as the web's Usage sheet shows them.
+fn usage_rows(spend: &Value, width: usize, tokens: bool) -> Vec<Line<'static>> {
+    let Some(days) = spend["days"].as_array() else {
+        return Vec::new();
+    };
+    let kinds: &[Kind] = if tokens { &USAGE_TOKENS } else { &USAGE_PARTS };
+    let group = if tokens { "usage" } else { "parts" };
+    let amount_of = |day: &Value, key: &str| day[group][key].as_u64().unwrap_or(0);
+    let total = |day: &Value| -> u64 { kinds.iter().map(|(_, key, _)| amount_of(day, key)).sum() };
+    let format = |amount: u64| {
+        if tokens {
+            usage::tokens(amount)
+        } else {
+            usage::usd(amount)
+        }
+    };
+    let hit_rate = |day: &Value| {
+        let [input, read, write] = [0, 1, 2].map(|kind| amount_of(day, USAGE_TOKENS[kind].1));
+        match input + read + write {
+            0 => "-".to_string(),
+            all => format!("{}%", (100.0 * read as f64 / all as f64).round()),
+        }
+    };
+    let most = days.iter().map(total).max().unwrap_or(0).max(1);
+    let rate_width = if tokens { RATE_WIDTH } else { 0 };
+    let track = width
+        .saturating_sub(DATE_WIDTH + AMOUNT_WIDTH + rate_width + 1)
+        .max(1);
+    // ^ Only the words that fit: a wrapped legend would push the tasks down.
+    let mut room = width;
+    let mut legend: Vec<Span> = kinds
+        .iter()
+        .map_while(|(word, _, color)| {
+            let text = format!("■ {word} ");
+            room = room.checked_sub(text.chars().count())?;
+            Some(Span::styled(text, Style::default().fg(*color)))
+        })
+        .collect();
+    if tokens && room >= "hit rate".len() {
+        legend.push(Span::styled(
+            "hit rate",
+            Style::default().fg(theme::TEXT_MUTED),
+        ));
+    }
+    let mut lines = vec![Line::from(legend)];
+    for day in days {
+        let date =
+            wsx_core::routine::local::local_tm((day["day_ms"].as_u64().unwrap_or(0) / 1000) as i64)
+                .map_or_else(String::new, |tm| {
+                    let name = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+                    format!("{} {:>2}", name[tm.tm_wday as usize % 7], tm.tm_mday)
+                });
+        let mut spans = vec![Span::styled(
+            format!("{date:<DATE_WIDTH$}"),
+            Style::default().fg(theme::TEXT_SUBTLE),
+        )];
+        let mut used = 0;
+        for (_, key, color) in kinds {
+            let amount = amount_of(day, key);
+            if amount > 0 {
+                let cells = ((amount as usize * track) / most as usize)
+                    .max(1)
+                    .min(track - used);
+                used += cells;
+                spans.push(Span::styled("█".repeat(cells), Style::default().fg(*color)));
+            }
+        }
+        spans.push(Span::raw(" ".repeat(track.saturating_sub(used) + 1)));
+        let mut amount = format!("{:>AMOUNT_WIDTH$}", format(total(day)));
+        if tokens {
+            amount += &format!("{:>RATE_WIDTH$}", hit_rate(day));
+        }
+        spans.push(Span::styled(amount, Style::default().fg(theme::TEXT_MUTED)));
+        lines.push(Line::from(spans));
+    }
+    lines
+}
+
+/// A spend (`usage::project`'s or `usage::all`'s): "Today $3.42 (lead $0.80) · 7 days
+/// $21.10 (lead $4.02)", after `prefix`.
+fn project_usage(spend: &Value, prefix: &str) -> Option<String> {
+    let spent = |window: &str| {
+        let cost = |who: &str| {
+            Usage::deserialize(&spend[window][who]).map_or(0, |usage| usage.cost_micro_usd)
+        };
+        let manager = cost("manager");
+        format!(
+            "{} (chats {})",
+            usage::usd(cost("workers") + manager),
+            usage::usd(manager)
+        )
+    };
+    spend.is_object().then(|| {
+        format!(
+            "{prefix}Today {} · 7 days {}",
+            spent("today"),
+            spent("week")
+        )
+    })
+}
+
+/// Claude's limit state (`usage::limits`): "Claude limit 5 hours 25%, resets 14:00 · 7 days
+/// 47%, resets Nov 8 10:00", a window's status after its share unless it is `allowed`; in
+/// the warning color while one warns, the error color while one refuses.
+fn limit_line(limits: &Value, width: usize) -> Option<Line<'static>> {
+    let limit = limits.as_array()?.first()?;
+    let now = wsx_core::task::now_unix_ms();
+    let mut worst = "allowed";
+    let windows: Vec<String> = limit["windows"]
+        .as_array()?
+        .iter()
+        .map(|window| {
+            let kind = window["kind"].as_str().unwrap_or("");
+            let status = window["status"].as_str().unwrap_or("");
+            if status == "rejected" || (status == "warning" && worst == "allowed") {
+                worst = status;
+            }
+            let mut words = match kind {
+                "five_hour" => "5 hours".to_string(),
+                "seven_day" => "7 days".to_string(),
+                kind => kind.replace('_', " "),
+            };
+            if let Some(used) = window["utilization"].as_f64() {
+                words += &format!(" {}%", (used * 100.0).round());
+            }
+            if !status.is_empty() && status != "allowed" {
+                words += &format!(" {status}");
+            }
+            let resets = window["resets_ms"].as_u64().unwrap_or(0);
+            format!(
+                "{words}, resets {}",
+                wsx_core::task::status::resume_time(resets, now)
+            )
+        })
+        .collect();
+    let color = match worst {
+        "rejected" => theme::ERROR,
+        "warning" => theme::WARNING,
+        _ => theme::TEXT_MUTED,
+    };
+    Some(Line::styled(
+        truncate_to_width(&format!("Claude limit {}", windows.join(" · ")), width),
+        Style::default().fg(color),
+    ))
+}
+
+/// One kind of a day's amount: its legend word, its key in the ledger's day (`parts` for
+/// cost, `usage` for tokens) and its fixed color.
+type Kind = (&'static str, &'static str, ratatui::style::Color);
+
+/// The parts of a day's spend, as `usage.rs` names them.
+const USAGE_PARTS: [Kind; 7] = [
+    ("build", "build", theme::ACCENT),
+    ("plan", "plan", theme::WARNING),
+    ("context", "context", theme::DONE),
+    ("review", "review", theme::IDLE),
+    ("memo", "memo", theme::BLOCKED),
+    ("other", "other", theme::SUCCESS),
+    ("manager", "manager", theme::TEXT_MUTED),
+];
+
+/// The kinds of token of a day, as the web's Tokens chart (`usage.js` KINDS) takes them.
+const USAGE_TOKENS: [Kind; 4] = [
+    ("input", "input_tokens", theme::ACCENT),
+    ("cache read", "cache_read_tokens", theme::WARNING),
+    ("cache write", "cache_creation_tokens", theme::DONE),
+    ("output", "output_tokens", theme::IDLE),
+];
+
+/// The width of a day row's date, its amount and, for tokens, the cache hit rate.
+const DATE_WIDTH: usize = 7;
+
+const AMOUNT_WIDTH: usize = 9;
+
+const RATE_WIDTH: usize = 5;

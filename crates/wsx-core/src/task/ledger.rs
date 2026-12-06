@@ -104,6 +104,11 @@ fn build_with(
     let now = super::now_unix_ms();
     let chains = Chains::of(&tasks, settings.land_auto);
     let mut git = Git::default();
+    // ^ The chat each open task belongs to (`chats::owner`): the TUI's chat shows its own tasks.
+    let (open_chats, main_chat) = (
+        super::chats::open_names(),
+        super::store::main_chat(&project_id),
+    );
     let mut open = Vec::new();
     let mut recent = Vec::new();
     let mut broken = Vec::new();
@@ -137,6 +142,11 @@ fn build_with(
                 },
                 now,
             );
+            row["chat"] = json!(super::chats::owner(
+                record.owner_chat(),
+                &open_chats,
+                main_chat.as_deref()
+            ));
             // ^ The main checkout's changed files this land would overwrite: pressing
             // Land refuses until they are committed or stashed (docs/tasks.md "Ledger").
             if record.state == TaskState::Ready {

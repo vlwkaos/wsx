@@ -451,25 +451,28 @@ Past 16 KiB, memos go first, then the least urgent open tasks (`open_omitted`).
 
 ## TUI
 
-`t` in the TUI's Workspace opens the selected project's Tasks view from the same ledger (`crates/wsx/src/task_list.rs`, `ui/tasks.rs`; the chat is `task_chat.rs`, `ui/task_chat.rs`). `?` lists the keys (`ui/help.rs`); in the chat only where it types nothing.
+The mode is the command, as `wsx web` opens the web client. `wsx` opens session mode, the workspace of projects, worktrees and sessions; it has no lead screens. `wsx chat` with no subcommand opens chat mode, the lead mode of the TUI, which has the web's structure (`crates/wsx/src/home.rs`, `ui/home.rs`; the open chat is `chat_view.rs`, `ui/chat_view.rs`, `task_chat.rs`, `ui/task_chat.rs`). Every `wsx chat <subcommand>` stays the CLI. Under the broker an agent's bare `wsx chat` is refused like a bare `wsx` ("the wsx screen does not run for an agent"); `wsx chat --help` prints clap's help. `?` lists the keys (`ui/help.rs`); in the chat only where it types nothing.
 
-**List.** The heading names the project with the To check and waiting-approval counts. Under it: Claude's limit state ([Claude adapter](#claude-adapter), Usage), the project's spend today and over 7 days with the lead's share, and the same over all projects (`usage::all`, summed at most every 30 s). `a` cycles the agent those lines count (all, then each of `agents`). Open tasks keep the ledger's order ("Where a task goes") under *Moving* and *Waiting*, a task that waits for another under it; a first row "N wait for you" opens the For you list by chat. A row is title, number, state word and status label with the `flow` phrase (see Status); narrow widths drop the number, then the label. `Recent` lists landed and closed tasks; open chats are rows under *Chats* (name, `…N` `!N` `✓N`, state, own model, goal line). In a window of 30 rows or more the list ends with spend per day; `u` flips those rows to tokens (input, cache read, cache write, output, cache hit rate).
+**Home** is the web's Home: one row per open chat of every project that is listed (`chats_home::listed`), newest message first, from the ledgers' `chats` (`chats::open_rows`, the rows the web's Home reads; `last_reply` is one of its fields). A chat is one row, under its main project or the first project it runs in. Line 1: the shown name (the project's for its main chat, else with the projects it runs in), the marks `…N` `!N` `✓N` and the time since its newest message; the name is in the accent while the chat asks. Line 2: its most urgent need in words, else the last reply, else the goal, else "No tasks yet" or "Nothing needs you". `Enter` opens the chat; `n` the New chat form in the row's project; `d` closes the chat (`y` confirms); `x` dismisses the row (`chats_home::dismiss`); `u` the usage of every project (Claude's limit state, the spend today and over 7 days with the chats' share, the days; `u` again flips cost and tokens, `a` counts one agent); `Esc` or `q` ends `wsx chat`.
 
-**Detail** (`Enter`; `j`/`k` scroll, `Esc` back): State, Waits on, Goes, Chain, Agent, Checks, To check, Result and Next, then Details (usage with keep-warm pings, each check, a closed task's memo). It offers the web's owner actions by one rule (`wsx_core::task::view::owner_actions`): `L` lands (not while an approval of the task is pending), `a` answers (opens the chat with `#<n> `), `H` takes over or hands back. Land and hand ask `(y)es (n)o` first. Each runs `wsx task land|hand <n> [--back]` as the owner (`owner::run_as_owner`) off the UI thread; a refusal keeps the task as it was. The footer names a key only while it applies.
+**For you** (`Tab` from Home, `Tab` back, `Esc` Home) is the web's: every item that waits for the owner in every chat (`Attention::items`, the ledgers' `for_you`), a band per chat, a line per item with `?` for a question, `!` for an approval or a waiting task and `✓` for a To check item. `Enter` opens the chat, with a task item's task beside it.
 
-The view reads the ledger again when a store file changed (`store::watched_files`, checked every second off the UI thread); a failed read keeps the last list and says why.
+**Chat.** `Enter` on a row opens it over the screen it came from; `Esc` goes back to it (with a task drawn beside the chat, it closes that first), keeping the unsent line. The chat's tasks show from the chat as the web's *Tasks* pill: `t` lists the open tasks the chat owns (`chats::owner`, the ledger's `chat` of each open task) in the ledger's order with their status label; `Enter` shows one beside the chat (below).
+
+**Task.** `Enter` on a task of the chat's list, or a `#N` link, shows it beside the chat (from 120 columns; narrower it fills the pane; `j`/`k` scroll, `Esc` back): State, Waits on, Goes, Chain, Agent, Checks, To check, Result and Next, then Details (usage with keep-warm pings, each check, a closed task's memo). It offers the web's owner actions by one rule (`wsx_core::task::view::owner_actions`): `L` lands (not while an approval of the task is pending), `a` answers (the chat's message line gets `#<n> `), `H` takes over or hands back. Land and hand ask `(y)es (n)o` first. Each runs `wsx task land|hand <n> [--back]` as the owner (`owner::run_as_owner`) off the UI thread; a refusal keeps the task as it was. The footer names a key only while it applies.
+
+Each project's ledger is read again when a store file changed (`store::watched_files`, checked every second off the UI thread); a failed read keeps the last rows and says why.
 
 **Other keys.**
 
 | Key | Does |
 |---|---|
-| `m` (list) | the project's chat; on a *Chats* row, `Enter` opens that chat, without To check items and approvals |
-| `m` (chat) | media list ([Media](#media)): `v` kind, `t` task, `n` next page, `Enter` details (the TUI draws no pixels) |
-| `o` | the project's `overview.md`, read-only, uncapped ([Project overview](#project-overview)) |
-| `S` | a shell: the project's one `shell` session in the main checkout (`ops::project_shell`, the web's too; its id in `<state>/shells/`), or on a task a free session of its working copy, else a new one (`action_task_shell`). The worker keeps running. The workspace key or the shell's exit comes back |
+| `m` | media list ([Media](#media)): `v` kind, `t` task, `n` next page, `Enter` details (the TUI draws no pixels) |
+| `o` | the chat's project's `overview.md`, read-only, uncapped ([Project overview](#project-overview)) |
+| `S` | a shell: the project's one `shell` session in the main checkout (`ops::project_shell`, the web's too; its id in `<state>/shells/`), or on a task a free session of its working copy, else a new one (`action_task_shell`). The worker keeps running. The shell's exit comes back to the chat |
 | `P` | the chat of the other project whose lead wrote the peer message nearest the bottom of the view |
-| `^g` | keys to the chat rail (a column from 130 columns): the lead, open chats, For you. `Enter` opens, `Esc`/`tab` gives back |
-| `i`, `Enter` | write; `Enter` sends as `wsx chat say` (starting the lead), `⌥Enter` is a new line. An unsent line stays per chat while the view is open; a failed send comes back to it |
+| `^g` | keys to the chat rail (a column from 130 columns): the lead and the project's other open chats. `Enter` opens, `Esc`/`tab` gives back |
+| `i`, `Enter` | write; `Enter` sends as `wsx chat say` (starting the lead), `⌥Enter` is a new line. An unsent line stays per chat while `wsx chat` runs; a failed send comes back to it |
 | `/` | find, case-insensitive, over the whole chat (`Window::Find`); `n`/`N` step, `Esc` clears |
 | `[` `]`, `Enter` | select a link, open it |
 | `Tab`, then `p` `f` `r` `x` | a To check item: pass, fail, reply, skip |
@@ -481,7 +484,7 @@ The view reads the ledger again when a store file changed (`store::watched_files
 
 **Links.** `[text](session/<id>)` enters the session; `[text](files/<path>)` (an image too) shows the file of the main checkout (at most 256 KiB, no binary, nothing under `.git` or outside the project); `#N` shows the task beside the chat (from 120 columns; narrower it fills the pane), with the detail's actions. A quote line (`> <line>`) is link 0 of its message: with an id ("A quote" under "Chat host") it jumps to that message, reading the log around it (`Window::Around`) when needed, `Esc` back to the newest; without one it jumps to the newest message above with that first line.
 
-**Routines** are in the Workspace tree: the preview and detail show `Last:` and the run's `Message:`; `Enter` on a routine with a message opens the chat at it.
+**Routines** are in the Workspace tree: the preview and detail show `Last:` and the run's stdout and stderr paths.
 
 **Workspace tree marks.** A project's name is in the accent while any of its open chats has an open question (`chat::asking`). After it: `…N` tasks at work and approved actions waiting for a landing, `!N` waiting, failed and ready tasks and pending approvals, `✓N` open To check items, `◈N` enabled routines (warning or error color after such a run). The counts are `task::needs::Attention::total`, the sum of the chat pills the web's Home and the ledger read, read every 2 s and again only when `store::stamp` or `land.auto` changed. `n`/`N` stop at sessions and projects that need attention (a blocked session first under `blocked_first`); the tree is not reordered by need. The Terminal prefix `n`/`N` visits sessions only.
 

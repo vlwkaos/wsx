@@ -558,7 +558,7 @@ impl Invocation {
         )
         .ok()?;
         match args.command? {
-            crate::cli::Command::Chat { subcommand, .. } => Some(Self::Chat(subcommand)),
+            crate::cli::Command::Chat { subcommand, .. } => subcommand.map(Self::Chat),
             crate::cli::Command::Task { subcommand, .. } => Some(Self::Task(subcommand)),
             crate::cli::Command::Project { subcommand, .. } => Some(Self::Project(subcommand)),
             _ => None,

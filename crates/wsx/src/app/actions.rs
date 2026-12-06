@@ -39,7 +39,6 @@ impl App {
                 self.mode = Mode::RoutineDetail {
                     project_path: project.path.clone(),
                     routine_name: view.routine.name.clone(),
-                    message: crate::task_list::run_message(&project.name, &project.path, view),
                     scroll: 0,
                 };
             }
@@ -377,13 +376,13 @@ impl App {
         self.mode = self.mode_after_terminal(Some(pane_id));
     }
 
-    /// The view a terminal that ended or was left goes back to: the Tasks view its shell was
+    /// The view a terminal that ended or was left goes back to: the chat mode screen its shell was
     /// opened from (`terminal_return`, docs/tasks.md "TUI"), else the workspace. Every path
     /// out of Terminal mode asks it, so a stream that closes before its `Exited` message
     /// (the reattach finds the pane exited) still goes back to the chat.
     pub(super) fn mode_after_terminal(&mut self, pane_id: Option<runtime::PaneId>) -> Mode {
         match self.terminal_return.take() {
-            Some((pane, list)) if Some(pane) == pane_id => Mode::Tasks { list },
+            Some((pane, home)) if Some(pane) == pane_id => Mode::Chats { home },
             _ => Mode::Workspace,
         }
     }
@@ -589,59 +588,16 @@ impl App {
         Ok(())
     }
 
-    pub(super) fn action_tasks(&mut self) {
-        let project = match self.current_selection() {
-            Selection::Project(pi)
-            | Selection::Worktree(pi, _)
-            | Selection::Session(pi, _, _)
-            | Selection::Pane(pi, _, _, _)
-            | Selection::RoutinesHeader(pi)
-            | Selection::Routine(pi, _) => &self.workspace.projects[pi],
-            Selection::None => {
-                self.set_status("Select a project first");
-                return;
-            }
-        };
-        let all = self
+    /// `wsx chat`: chat mode, Home first, over every project of the workspace.
+    pub fn open_chats(&mut self) {
+        let projects = self
             .workspace
             .projects
             .iter()
             .map(|project| (project.name.clone(), project.path.clone()))
             .collect();
-        self.mode = Mode::Tasks {
-            list: Box::new(crate::task_list::TaskList::new(
-                project.name.clone(),
-                project.path.clone(),
-                all,
-            )),
-        };
-    }
-
-    /// Enter in a routine's detail: the chat of its project, at the message of the last
-    /// run's end.
-    pub(super) fn open_routine_message(&mut self, project_path: &Path, id: u64) {
-        let Some(project) = self
-            .workspace
-            .projects
-            .iter()
-            .find(|project| project.path == project_path)
-        else {
-            return;
-        };
-        let all = self
-            .workspace
-            .projects
-            .iter()
-            .map(|project| (project.name.clone(), project.path.clone()))
-            .collect();
-        let mut list =
-            crate::task_list::TaskList::new(project.name.clone(), project.path.clone(), all);
-        list.open_chat(None);
-        if let Some(chat) = &mut list.chat {
-            chat.go_to(id);
-        }
-        self.mode = Mode::Tasks {
-            list: Box::new(list),
+        self.mode = Mode::Chats {
+            home: Box::new(crate::home::Home::new(projects)),
         };
     }
 
@@ -1413,9 +1369,9 @@ impl App {
             self.set_status("No shell: its session is hidden by the group");
             return Ok(());
         };
-        // ^ Leaving the shell goes back to the Tasks view it was opened from.
+        // ^ Leaving the shell goes back to the chat mode screen it was opened from.
         let back = match std::mem::replace(&mut self.mode, Mode::Workspace) {
-            Mode::Tasks { list } => Some(list),
+            Mode::Chats { home } => Some(home),
             mode => {
                 self.mode = mode;
                 None
@@ -1423,10 +1379,10 @@ impl App {
         };
         let entered = self.switch_to_flat_session(target, terminal);
         match (&self.mode, back) {
-            (Mode::Terminal { pane_id }, Some(list)) => {
-                self.terminal_return = Some((*pane_id, list))
+            (Mode::Terminal { pane_id }, Some(home)) => {
+                self.terminal_return = Some((*pane_id, home))
             }
-            (Mode::Workspace, Some(list)) => self.mode = Mode::Tasks { list },
+            (Mode::Workspace, Some(home)) => self.mode = Mode::Chats { home },
             _ => {}
         }
         entered
@@ -1454,14 +1410,17 @@ impl App {
         self.open_pending_shell(terminal)
     }
 
-    /// `S` in the Tasks view (docs/tasks.md "TUI"): the project's shell in its main checkout,
+    /// `S` in a chat (docs/tasks.md "TUI"): the project's shell in its main checkout,
     /// or a shell in the task's working copy: one open there is entered, else one is created
     /// as `s` creates an empty session. Unlike `wsx task hand`, the worker keeps running.
     pub(super) fn action_task_shell(&mut self, terminal: &mut Tui) -> Result<()> {
-        let Mode::Tasks { list } = &self.mode else {
+        let Some(view) = (match &self.mode {
+            Mode::Chats { home } => home.view.as_ref(),
+            _ => None,
+        }) else {
             return Ok(());
         };
-        let (path, worker) = match list.shell_target() {
+        let (path, worker) = match view.shell_target() {
             Ok(target) => target,
             Err(error) => {
                 self.set_status(format!("No shell: {error}"));

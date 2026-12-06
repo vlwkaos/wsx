@@ -1,12 +1,14 @@
 // Layout orchestration
 
 mod chat_table;
+pub mod chat_view;
 pub mod config_modal;
 pub mod confirm;
 mod diagram;
 pub mod global_settings;
 pub mod group_manager;
 pub mod help;
+pub mod home;
 pub mod input;
 pub mod integration_manager;
 pub mod layout;
@@ -18,7 +20,6 @@ pub mod review;
 pub mod routine_editor;
 pub mod search_feedback;
 pub mod task_chat;
-pub mod tasks;
 pub mod terminal_title;
 pub(crate) mod text;
 pub(crate) mod text_form;
@@ -161,10 +162,13 @@ pub fn render(frame: &mut Frame, app: &mut App) {
     app.is_mobile = app.force_mobile || area.width < 60;
     let is_mobile = app.is_mobile;
     let layout = FrameLayout::new(area);
-    let status = status_bar_view(app, layout.content.height);
+    let status = status_bar_view(app);
     let main_area = layout.content;
     app.group_header_area = layout.header;
-    render_workspace_header(frame, layout.header, app);
+    match &app.mode {
+        Mode::Chats { home } => home::render_header(frame, layout.header, home),
+        _ => render_workspace_header(frame, layout.header, app),
+    }
 
     let terminal_mode = matches!(app.mode, Mode::Terminal { .. });
     let terminal_sidebar = app.effective_terminal_sidebar();
@@ -454,14 +458,7 @@ pub fn render(frame: &mut Frame, app: &mut App) {
             Selection::Routine(pi, ri) => {
                 if let Some(project) = app.workspace.projects.get(pi) {
                     if let Some(routine) = project.routines.get(ri) {
-                        preview::render_routine_preview(
-                            frame,
-                            preview_area,
-                            project,
-                            routine,
-                            None,
-                            0,
-                        );
+                        preview::render_routine_preview(frame, preview_area, project, routine, 0);
                     } else {
                         render_empty_preview(frame, preview_area);
                     }
@@ -531,7 +528,6 @@ fn render_overlay(frame: &mut Frame, area: Rect, app: &mut App) {
         Mode::RoutineDetail {
             project_path,
             routine_name,
-            message,
             scroll,
         } => {
             if let Some(project) = app
@@ -546,29 +542,19 @@ fn render_overlay(frame: &mut Frame, area: Rect, app: &mut App) {
                     .find(|view| view.routine.name == *routine_name)
                 {
                     frame.render_widget(Clear, area);
-                    preview::render_routine_preview(
-                        frame,
-                        area,
-                        project,
-                        routine,
-                        Some(*message),
-                        *scroll,
-                    );
+                    preview::render_routine_preview(frame, area, project, routine, *scroll);
                 } else {
                     render_empty_preview(frame, area);
                 }
             }
         }
         Mode::Panels { view } => panels::render(frame, area, view),
-        Mode::Tasks { list } => match (&list.overview, &list.chat) {
-            (Some(overview), _) => tasks::render_overview(frame, area, &list.project, overview),
-            (None, Some(chat)) => tasks::render_chat_view(frame, area, list, chat),
-            (None, None) => {
-                tasks::render(frame, area, list);
-                if let Some(form) = &list.new_chat {
-                    tasks::render_new_chat(frame, area, form);
-                }
-            }
+        Mode::Chats { home } => match &home.view {
+            Some(view) => match &view.overview {
+                Some(overview) => chat_view::render_overview(frame, area, &view.project, overview),
+                None => chat_view::render(frame, area, view),
+            },
+            None => home::render(frame, area, home),
         },
         Mode::Workspace
         | Mode::Terminal { .. }
@@ -606,12 +592,11 @@ struct StatusReleaseView {
     wake_mode: bool,
 }
 
-fn status_bar_view(app: &App, content_height: u16) -> StatusBarView {
+fn status_bar_view(app: &App) -> StatusBarView {
     let (mode, badge, hints) = match &app.mode {
         Mode::Workspace => {
             let mut hints = match app.current_selection() {
                 Selection::Project(_) if app.config.groups.is_empty() => vec![
-                    "(t)asks",
                     "(e)dit",
                     "(w)orktree",
                     "(u)routine",
@@ -620,7 +605,6 @@ fn status_bar_view(app: &App, content_height: u16) -> StatusBarView {
                     "(T)groups",
                 ],
                 Selection::Project(_) => vec![
-                    "(t)asks",
                     "(e)dit",
                     "(w)orktree",
                     "(u)routine",
@@ -730,14 +714,11 @@ fn status_bar_view(app: &App, content_height: u16) -> StatusBarView {
         },
         Mode::RoutinePresetPicker { .. } => ("RUNNER", theme::ModeBadge::Routine, Vec::new()),
         Mode::RoutineEditor { .. } => ("ROUTINE", theme::ModeBadge::Routine, Vec::new()),
-        Mode::RoutineDetail { message, .. } => {
-            let mut hints = vec!["(j/k)scroll".to_string()];
-            if message.is_some() {
-                hints.push("(⏎)message".into());
-            }
-            hints.push("Esc: close".into());
-            ("DETAIL", theme::ModeBadge::Info, hints)
-        }
+        Mode::RoutineDetail { .. } => (
+            "DETAIL",
+            theme::ModeBadge::Info,
+            vec!["(j/k)scroll".into(), "Esc: close".into()],
+        ),
         Mode::Panels { view } => {
             let mut hints = vec!["(j/k)scroll".to_string()];
             if view.panels.as_ref().is_some_and(|panels| panels.len() > 1) {
@@ -746,102 +727,44 @@ fn status_bar_view(app: &App, content_height: u16) -> StatusBarView {
             hints.extend(["(R)un".into(), "Esc: close".into()]);
             ("PANELS", theme::ModeBadge::Info, hints)
         }
-        Mode::Tasks { list } if list.new_chat.is_some() => (
+        Mode::Chats { home } if home.new_chat.is_some() => (
             "NEW CHAT",
             theme::ModeBadge::Info,
             vec!["Enter: create".into(), "Esc: cancel".into()],
         ),
-        Mode::Tasks { list } if list.overview.is_some() => (
-            "OVERVIEW",
+        Mode::Chats { home } if home.usage.is_some() => (
+            "USAGE",
             theme::ModeBadge::Info,
-            vec!["(j/k)scroll".into(), "Esc: back".into()],
+            vec!["(u)tokens".into(), "(a)gent".into(), "Esc: back".into()],
         ),
-        // ^ The rail while it has the keys.
-        Mode::Tasks { list }
-            if list.chat.is_some() && list.focus() == crate::task_list::Region::Rail =>
-        {
-            (
-                "CHATS",
-                theme::ModeBadge::Info,
-                vec!["(j/k)move".into(), "Enter: open".into(), "Esc: back".into()],
-            )
-        }
-        // ^ The task beside the chat while it has the keys: its actions, then how to leave it.
-        Mode::Tasks { list }
-            if list.chat.is_some() && list.focus() == crate::task_list::Region::Task =>
-        {
-            let hints = match list.confirm {
-                Some(_) => vec!["(y)es".into(), "(n)o".into()],
-                None => {
-                    let mut hints = tasks::detail_hints(list);
-                    hints.insert(1, "(S)hell".into());
-                    hints.push(
-                        if list.rail_shown() {
-                            "tab: chats"
-                        } else {
-                            "tab: chat"
-                        }
-                        .into(),
-                    );
-                    hints.push("Esc: close".into());
-                    hints
-                }
-            };
-            ("TASK", theme::ModeBadge::Info, hints)
-        }
-        Mode::Tasks { list } if list.chat.is_some() => (
-            match list.chat.as_deref().and_then(|chat| chat.chat.as_ref()) {
-                Some(_) => "CHAT",
-                None => "LEAD",
-            },
-            theme::ModeBadge::Info,
-            list.chat.as_deref().map_or_else(Vec::new, |chat| {
-                let mut hints = task_chat::hints(chat);
-                if chat.focus == crate::task_chat::Focus::Chat {
-                    if list.detail_task().is_some() {
-                        hints.insert(0, "tab: task".into());
-                    }
-                    hints.push("^g chats".into());
-                }
-                hints
-            }),
-        ),
-        Mode::Tasks { list } if list.confirm.is_some() || list.close_chat.is_some() => (
-            "TASK",
+        Mode::Chats { home } if home.close_chat.is_some() => (
+            "CHATS",
             theme::ModeBadge::Info,
             vec!["(y)es".into(), "(n)o".into()],
         ),
-        Mode::Tasks { list } if list.detail.is_some() => {
-            let mut hints = tasks::detail_hints(list);
-            hints.insert(1, "(S)hell".into());
-            hints.push("Esc: back".into());
-            ("TASK", theme::ModeBadge::Info, hints)
-        }
-        Mode::Tasks { list } => {
-            let mut hints = vec![
-                "(j/k)move".to_string(),
-                match list.selected_chat() {
-                    Some(_) => "(enter)chat".into(),
-                    None => "(enter)detail".into(),
-                },
-                "(m)lead".into(),
-            ];
-            if list.selected_chat().is_some() {
-                hints.extend(["(d)close chat".into(), "(x)dismiss".into()]);
+        Mode::Chats { home } => match &home.view {
+            None => {
+                let mut hints = vec!["(j/k)move".to_string(), "(enter)open".into()];
+                if home.screen == crate::home::Screen::Home {
+                    hints.extend([
+                        "(n)ew chat".into(),
+                        "(d)close chat".into(),
+                        "(x)dismiss".into(),
+                    ]);
+                }
+                hints.extend([
+                    "(tab)switch".into(),
+                    "(u)sage".into(),
+                    "(?)help".into(),
+                    "Esc: quit".into(),
+                ]);
+                match home.screen {
+                    crate::home::Screen::Home => ("HOME", theme::ModeBadge::Info, hints),
+                    crate::home::Screen::ForYou => ("FOR YOU", theme::ModeBadge::Info, hints),
+                }
             }
-            hints.extend(["(S)hell".into(), "Esc: close".into(), "(?)help".into()]);
-            // ^ The agent the spend counts; its name is on the spend line.
-            hints.push("(a)gent".into());
-            // ^ Last, so a narrow footer drops it first; only while the day rows show.
-            if tasks::shows_days(list, content_height) {
-                hints.push("(u)sage".into());
-            }
-            // ^ After `(u)sage`: the narrow footer drops the overview first.
-            hints.push("(o)verview".into());
-            // ^ Last: a narrow footer drops it first.
-            hints.push("(n)ew chat".into());
-            ("TASKS", theme::ModeBadge::Info, hints)
-        }
+            Some(view) => chat_view_status(view),
+        },
     };
     // ^ Global quit hints stay right-aligned; single-key labels complete the word after the key.
     let global_hints = match &app.mode {
@@ -1052,6 +975,80 @@ fn render_status_bar(frame: &mut Frame, area: Rect, app: &App, view: &StatusBarV
             Paragraph::new(release).alignment(Alignment::Right),
             release_area,
         );
+    }
+}
+
+/// The footer of the open chat: its overview, rail, task or messages, whichever has the keys.
+fn chat_view_status(
+    view: &crate::chat_view::ChatView,
+) -> (&'static str, theme::ModeBadge, Vec<String>) {
+    use crate::chat_view::Region;
+    if view.overview.is_some() {
+        return (
+            "OVERVIEW",
+            theme::ModeBadge::Info,
+            vec!["(j/k)scroll".into(), "Esc: back".into()],
+        );
+    }
+    if view.tasks.is_some() {
+        return (
+            "TASKS",
+            theme::ModeBadge::Info,
+            vec![
+                "(j/k)move".into(),
+                "(enter)detail".into(),
+                "Esc: chat".into(),
+            ],
+        );
+    }
+    match view.focus() {
+        Region::Rail => (
+            "CHATS",
+            theme::ModeBadge::Info,
+            vec!["(j/k)move".into(), "Enter: open".into(), "Esc: back".into()],
+        ),
+        // ^ The task beside the chat while it has the keys: its actions, then how to leave it.
+        Region::Task => {
+            let hints = match view.confirm {
+                Some(_) => vec!["(y)es".into(), "(n)o".into()],
+                None => {
+                    let mut hints = chat_view::detail_hints(view);
+                    hints.insert(1, "(S)hell".into());
+                    hints.push(
+                        if view.rail_shown() {
+                            "tab: chats"
+                        } else {
+                            "tab: chat"
+                        }
+                        .into(),
+                    );
+                    hints.push("Esc: close".into());
+                    hints
+                }
+            };
+            ("TASK", theme::ModeBadge::Info, hints)
+        }
+        Region::Chat => {
+            let mut hints = task_chat::hints(&view.chat);
+            if view.chat.focus == crate::task_chat::Focus::Chat {
+                if view.detail_task().is_some() {
+                    hints.insert(0, "tab: task".into());
+                }
+                if view.chat.media.is_none() {
+                    hints.push("(t)asks".into());
+                }
+                hints.push("^g chats".into());
+            }
+            (
+                if view.chat.chat.is_some() {
+                    "CHAT"
+                } else {
+                    "LEAD"
+                },
+                theme::ModeBadge::Info,
+                hints,
+            )
+        }
     }
 }
 

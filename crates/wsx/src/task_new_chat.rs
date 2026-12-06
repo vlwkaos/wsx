@@ -1,4 +1,4 @@
-//! The Tasks view's New chat form (`n`): a name, an optional goal and an `[[agents]]` entry, as
+//! Chat mode's New chat form (`n`): a name, an optional goal and an `[[agents]]` entry, as
 //! the web's New chat sheet. A name that is empty, bad or open is refused in the form, live.
 //! ref: docs/tasks.md "TUI", "Chats"
 use crate::action::Action;

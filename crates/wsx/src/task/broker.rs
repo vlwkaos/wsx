@@ -81,6 +81,7 @@ pub(super) fn allowed(argv: &[String], policy: Policy) -> Result<()> {
         [task, sub, ..] if task == "task" && HIDDEN.contains(&sub.as_str()) => {
             bail!("`wsx task {sub}` is not for an agent")
         }
+        _ if bare_chat(argv) => bail!(NO_SCREEN),
         _ if in_group(argv) => {}
         _ => bail!("an agent may run only `wsx chat`, `wsx task` and `wsx project` commands"),
     }
@@ -103,6 +104,16 @@ pub(super) fn allowed(argv: &[String], policy: Policy) -> Result<()> {
         return Ok(());
     }
     bail!("{}", policy.refusal(&what, needs))
+}
+
+/// What an agent gets for a command that opens a screen: `wsx`, or a bare `wsx chat`.
+const NO_SCREEN: &str = "the wsx screen does not run for an agent";
+
+/// Whether the argv is a bare `wsx chat` (a flag may come before it): chat mode's screen.
+fn bare_chat(argv: &[String]) -> bool {
+    use clap::Parser;
+    crate::cli::Args::try_parse_from(std::iter::once("wsx").chain(argv.iter().map(String::as_str)))
+        .is_ok_and(|args| crate::cli::opens_screen(args.command.as_ref()))
 }
 
 /// The command groups an agent runs through its host.
@@ -146,6 +157,7 @@ fn forward(socket: &Path, argv: Vec<String>) -> Result<i32> {
     // (`serve_chat`); a worker sends only these. Never the TUI: a command names its group.
     let chat = std::env::var_os(ACTOR_ENV).is_some_and(|actor| !actor.is_empty());
     match argv.first().map(String::as_str) {
+        Some("chat" | "task" | "project" | "memory") if bare_chat(&argv) => bail!(NO_SCREEN),
         Some("chat" | "task" | "project" | "memory") => {}
         Some("-h" | "--help" | "-V" | "--version") if chat => {}
         Some(group) if chat && !group.starts_with('-') => {}
@@ -254,7 +266,10 @@ pub fn serve_chat(
                 return run(&exe, request, &fallback_cwd, &own, &actor, policy)
                     .unwrap_or_else(|error| refused(format!("{error:#}")));
             }
-            Some(None) => return refused("the wsx screen does not run for an agent".into()),
+            Some(None) => return refused(NO_SCREEN.into()),
+            Some(Some(Command::Chat {
+                subcommand: None, ..
+            })) => return refused(NO_SCREEN.into()),
             // ^ `chat`, `task` and `project`, or an argv that does not parse: the checks below.
             _ => {}
         }
@@ -535,4 +550,43 @@ fn run(
         stderr,
         code,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn argv(words: &[&str]) -> Vec<String> {
+        words.iter().map(|word| word.to_string()).collect()
+    }
+
+    /// A bare `wsx chat` opens chat mode's screen: an agent gets the refusal `wsx` gets, wherever
+    /// the flags sit, while the help and every subcommand go on to the checks.
+    #[test]
+    fn an_agent_gets_no_chat_screen() {
+        let policy = SharedPolicy::default().get();
+        for bare in [
+            &["chat"][..],
+            &["chat", "-p", "demo"],
+            &["--mobile", "chat"],
+            &[],
+        ] {
+            assert!(bare_chat(&argv(bare)), "{bare:?}");
+            let error = allowed(&argv(bare), policy).unwrap_err();
+            assert_eq!(error.to_string(), NO_SCREEN, "{bare:?}");
+        }
+        for fine in [
+            &["chat", "--help"][..],
+            &["chat", "read"],
+            &["task", "list"],
+        ] {
+            assert!(!bare_chat(&argv(fine)), "{fine:?}");
+        }
+        assert_ne!(
+            allowed(&argv(&["chat", "--help"]), policy)
+                .err()
+                .map(|error| error.to_string()),
+            Some(NO_SCREEN.into())
+        );
+    }
 }

@@ -426,7 +426,7 @@ pub struct ChatScreen {
     pub link: Option<(u64, usize)>,
     /// A session the owner opened by its link: the app enters it and clears this.
     pub session: Option<u64>,
-    /// A task the owner opened by its `#N` link: the Tasks view shows it beside the chat and
+    /// A task the owner opened by its `#N` link: chat mode shows it beside the chat and
     /// clears this.
     pub task: Option<u64>,
     pub file: Option<FileView>,
@@ -1042,12 +1042,6 @@ impl ChatScreen {
             }
             None => self.link = None,
         }
-    }
-
-    /// Open the chat at message `id`, marked, as a tap on a quote of it does (a routine's last
-    /// run: docs/tasks.md "Routines").
-    pub fn go_to(&mut self, id: u64) {
-        self.show_quoted("", Some(id));
     }
 
     /// Select the open To check item `check` in the list of items, or say it is closed.

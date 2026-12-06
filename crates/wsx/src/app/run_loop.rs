@@ -80,7 +80,7 @@ impl App {
                 | Mode::RoutinePresetPicker { .. }
                 | Mode::RoutineEditor { .. } => EventMode::Input,
                 // ^ The chat and the New chat form take every character themselves.
-                Mode::Tasks { list } if list.chat.is_some() || list.new_chat.is_some() => {
+                Mode::Chats { home } if home.view.is_some() || home.new_chat.is_some() => {
                     EventMode::Input
                 }
                 _ => EventMode::Normal,

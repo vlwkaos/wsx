@@ -37,6 +37,18 @@ pub struct Args {
     pub follow_pane: Option<u64>,
 }
 
+/// Whether the command is a screen, not a CLI answer: no command (the workspace) or a bare
+/// `wsx chat` (chat mode). An agent runs neither (`task::broker`).
+pub fn opens_screen(command: Option<&Command>) -> bool {
+    matches!(
+        command,
+        None | Some(Command::Chat {
+            subcommand: None,
+            ..
+        })
+    )
+}
+
 #[derive(Subcommand)]
 pub enum Command {
     /// Print workspace state
@@ -94,12 +106,12 @@ pub enum Command {
         #[arg(long, global = true)]
         json: bool,
     },
-    /// Talk with a project's chats and decide what they ask: say, read, search, approve (docs/tasks.md "Chats")
+    /// Chat mode: Home (the open chats of every project), For you, a chat. With a subcommand: say, read, search, approve (docs/tasks.md "Chats")
     Chat {
         #[command(flatten)]
         common: crate::task::Common,
         #[command(subcommand)]
-        subcommand: crate::task::ChatGroup,
+        subcommand: Option<crate::task::ChatGroup>,
     },
     /// Headless worker tasks: one task's life from new to land or close (docs/tasks.md)
     Task {
@@ -215,7 +227,9 @@ impl Command {
                     | DaemonCmd::CloseExited { json: true }
             ),
             Command::Routine { subcommand } => subcommand.json(),
-            Command::Chat { common, subcommand } => common.json || subcommand.prints_json(),
+            Command::Chat { common, subcommand } => {
+                common.json || subcommand.as_ref().is_some_and(|sub| sub.prints_json())
+            }
             Command::Task { common, .. } => common.json,
             Command::Project { common, subcommand } => common.json || subcommand.prints_json(),
             Command::Memory { json, .. } => *json,

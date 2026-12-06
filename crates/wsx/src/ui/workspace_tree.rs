@@ -224,7 +224,7 @@ fn asks(attention: &HashMap<PathBuf, ProjectAttention>, path: &PathBuf) -> bool 
 
 /// The marks of the first three trays, each with its count and a space before, a zero count
 /// left out: `…` running, `!` needs you, `✓` to check. A project's row and a chat's row in the
-/// Tasks view use them.
+/// Home use them.
 pub(super) fn tray_marks(running: usize, needs: usize, check: usize) -> Vec<Span<'static>> {
     [
         (running, "…", theme::TEXT_SUBTLE),

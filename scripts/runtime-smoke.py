@@ -1900,9 +1900,29 @@ def settled_cursor():
     return cursor_terminal()
 
 
-def smoke_tui(wsx=WSX, tui_env=None):
+def smoke_tui(wsx=WSX, tui_env=None, args=()):
     # ^ The WSX_PANE_ID of this run would make the TUI a pane of a session.
-    return TuiPty([str(wsx)], PROJECT, tui_env or {k: v for k, v in env.items() if k != "WSX_PANE_ID"})
+    return TuiPty([str(wsx), *args], PROJECT, tui_env or {k: v for k, v in env.items() if k != "WSX_PANE_ID"})
+
+
+def home_names(tui):
+    """The chats Home lists, top down: two lines a chat, the name first (docs/tasks.md "TUI")."""
+    lines = tui.text().splitlines()[2:]
+    return [line.split()[0] for line in lines if re.match(r" \S", line) and not line.startswith((" HOME", " Home", " FOR"))]
+
+
+def home_select(tui, name):
+    wait_for(lambda: name in home_names(tui), lambda: f"Home did not list {name}:\n{tui.text()}", seconds=60)
+    tui.send(b"j" * home_names(tui).index(name))
+
+
+def open_chat(name):
+    """`wsx chat` with the chat of Home's row `name` open (a project's main chat is named by it)."""
+    tui = smoke_tui(args=["chat"], tui_env={**{k: v for k, v in env.items() if k != "WSX_PANE_ID"}, "WSX_TRACE_READ_LOG": "1"})
+    home_select(tui, name)
+    tui.send(b"\r")
+    wait_for(lambda: "write a message" in tui.text(), lambda: f"{name}'s chat did not open:\n{tui.text()}", seconds=60)
+    return tui
 
 
 tui = smoke_tui()
@@ -2139,7 +2159,7 @@ try:
             assert created["type"] == "created", created
         assert sorted(project_sessions(name)) == ["shell", f"task-{name}"], project_sessions(name)
     wait_for(lambda: "halt-me" in remove_tui.text(), "the TUI did not list halt-me", seconds=60)
-    # The TUI's Tasks view (`t`) sums the usage of every project (docs/tasks.md "TUI"): two
+    # The TUI's Home (`u`) sums the usage of every project (docs/tasks.md "TUI"): two
     # projects with a manager reply each, 0.03 and 0.012 USD today, show as $0.04 in one line.
     # ^ The store id is `<name>-<first 8 hex of sha256(path)>` (wsx-core task/store.rs `project_id`).
     # Each reply names its adapter and model, so `a` counts one agent (docs/tasks.md "Usage").
@@ -2156,8 +2176,10 @@ try:
         "status": "allowed", "resetsAt": now + 3600, "rateLimitType": "five_hour", "unifiedWindows": {
             "five_hour": {"utilization": 0.25, "resetsAt": now + 3600, "status": "allowed"},
             "seven_day": {"utilization": 0.47, "resetsAt": now + 3 * 86400, "status": "allowed"}}}}))
-    remove_tui.send(b"[t")
-    wait_for(lambda: "All projects" in remove_tui.text(), "the Tasks view showed no all-projects usage", seconds=60)
+    session_tui, remove_tui = remove_tui, smoke_tui(args=["chat"])
+    wait_for(lambda: "HOME" in remove_tui.text(), "wsx chat opened no Home", seconds=60)
+    remove_tui.send(b"u")
+    wait_for(lambda: "All projects" in remove_tui.text(), "Home's usage showed no all-projects spend", seconds=60)
     all_projects = next(row.strip() for row in remove_tui.text().splitlines() if "All projects" in row)
     assert re.search(r"All projects Today \$0\.04 \(chats \$0\.04\) · 7 days \$0\.04 \(chats \$0\.04\)", all_projects), all_projects
     limit = next((row.strip() for row in remove_tui.text().splitlines() if "Claude limit" in row), "")
@@ -2166,7 +2188,9 @@ try:
     remove_tui.send(b"a")
     wait_for(lambda: "All projects Today $0.03" in remove_tui.text(), "a did not count one agent", seconds=60)
     remove_tui.send(b"q")
-    wait_for(lambda: "All projects" not in remove_tui.text(), "q did not close the Tasks view", seconds=60)
+    wait_for(lambda: "All projects" not in remove_tui.text(), "q did not close the usage", seconds=60)
+    remove_tui.close(b"q")
+    remove_tui = session_tui
     # The TUI's manager chat renders wsx-core `chat_rows`, the rows the web gets (docs/tasks.md
     # "TUI"): keep-me's manager is named Atlas, and its log holds each kind of row.
     (removal["keep-me"] / "wsx.config.yml").write_text("tasks:\n  lead:\n    name: Atlas\n")
@@ -2198,7 +2222,7 @@ try:
     with keep_log.open("a") as log_file:
         for n, entry in enumerate(chat_log):
             log_file.write(json.dumps({"unix_ms": at + n * 1000, **entry}) + "\n")
-    # A task that waits for another (`wsx task after`): the Tasks view's row adds the reason after
+    # A task that waits for another (`wsx task after`): the chat's task list adds the reason after
     # the label, the detail's Waits on row names the task and why, and the detail of the task waited
     # for says where it goes and lists who waits in its Chain (docs/tasks.md "TUI").
     keep_store = keep_log.parent.parent.parent / json.loads((keep_log.parent / "chat.json").read_text())["repos"][0]
@@ -2217,13 +2241,12 @@ try:
     (keep_store / "2" / "result.json").write_text(json.dumps({
         "result": {"status": "done", "summary": "Rows show where each task goes. " * 5, "human_verify": [{"check": "the row", "where": "Home", "captures": [], "poster": "", "pass_if": "it reads"}]},
         "checks": [{"command": command, "exit": exit} for command, exit in (("cargo fmt --check", 0), ("cargo build", 0), ("cargo clippy", 0), ("cargo nextest run", 1))]}))
-    select_in_tui("keep-me")
+    session_tui, remove_tui = remove_tui, open_chat("keep-me")
     remove_tui.send(b"t")
-    wait_for(lambda: "All projects" in remove_tui.text(), "t opened no Tasks view for keep-me", seconds=60)
-    wait_for(lambda: re.search(r"#2\s+ready\s+Waiting for #1 to land · its checks fail", remove_tui.text()),
-             lambda: f"the Tasks view row did not give the reason of the wait:\n{remove_tui.text()}", seconds=60)
-    # ^ The first row is "N wait for you" (the manager chat's open questions above are For you items); then the chain order: #1 (working), #2 under it. `jj` selects #2.
-    remove_tui.send(b"jj\r")
+    wait_for(lambda: re.search(r"#2 .*Waiting for #1 to land · its checks fail", remove_tui.text()),
+             lambda: f"the chat's tasks did not give the reason of the wait:\n{remove_tui.text()}", seconds=60)
+    # ^ The chat's tasks are in the chain order: #1 (working), #2 under it. `j` selects #2.
+    remove_tui.send(b"j\r")
     # ^ A narrow detail wraps the sentence: the words are read with their line breaks as one space.
     wait_for(lambda: "Its checks fail" in " ".join(remove_tui.text().split())
              and re.search(r"Waits on\s+#1 to land, its checks fail", remove_tui.text()) and re.search(r"Goes\s+into main", remove_tui.text())
@@ -2242,16 +2265,15 @@ try:
     wait_for(lambda: re.search(r"Waits on\s+#1 to land, its checks fail", remove_tui.text()) and "Details" in remove_tui.text(),
              lambda: f"the detail did not redraw at 40x120:\n{remove_tui.text()}", seconds=60)
     remove_tui.send(b"\x1b")
-    wait_for(lambda: "Its checks fail" not in " ".join(remove_tui.text().split()) and re.search(r"#1\s+working", remove_tui.text()),
+    wait_for(lambda: "Its checks fail" not in " ".join(remove_tui.text().split()),
              "Esc did not close the detail", seconds=60)
-    remove_tui.send(b"k\r")
+    remove_tui.send(b"t\r")
     wait_for(lambda: re.search(r"(?s)Chain.*?>\s*#1.*?#2", remove_tui.text()) and re.search(r"Goes\s+into main", remove_tui.text()),
              lambda: f"the detail of #1 did not list who waits for it in its Chain:\n{remove_tui.text()}", seconds=60)
     remove_tui.send(b"\x1b")
     wait_for(lambda: "Chain" not in remove_tui.text(), "Esc did not close the detail of #1", seconds=60)
     shutil.rmtree(keep_store / "1")
     shutil.rmtree(keep_store / "2")
-    remove_tui.send(b"m")
     wait_for(lambda: "Atlas stopped 2 times: agent exited" in remove_tui.text(), "the TUI chat did not show keep-me's log", seconds=60)
     # ^ Each row in order, by its kind and shown name: an owner message, a short event line, a
     # quiet reply under the manager's name, the recap answer tagged, a peer, a rotation with its
@@ -2314,12 +2336,11 @@ try:
     # key: a chat names its peer in `wsx chat say`. The two messages of "elsewhere" are one line.
     assert "(P)eer chat" not in remove_tui.text() and "Hello from elsewhere" not in remove_tui.text(), remove_tui.text()
     remove_tui.send(b"\x1b")
-    wait_for(lambda: "press i to write a message" not in remove_tui.text(), "Esc did not close the manager chat", seconds=60)
-    remove_tui.send(b"q")
-    wait_for(lambda: "All projects" not in remove_tui.text(), "q did not close keep-me's Tasks view", seconds=60)
-    # A routine's last run and its message in the TUI (docs/tasks.md "Routines", "TUI"): the detail
-    # (Enter on the routine) words the last run, and for a run whose end is a message in the
-    # manager's log, Enter opens the manager chat at that message; a run with none says so.
+    wait_for(lambda: "press i to write a message" not in remove_tui.text() and "HOME" in remove_tui.text(), "Esc did not close the manager chat", seconds=60)
+    remove_tui.close(b"q")
+    remove_tui = session_tui
+    # A routine's last run in the TUI (docs/tasks.md "Routines", "TUI"): the detail (Enter on the
+    # routine) words the last run; Enter or Esc closes it.
     keep_path = str(removal["keep-me"])
     for routine_name, exit_word in (("probe", "exit 1"), ("quiet", "exit 0")):
         added = wsx("routine", "add", routine_name, "-p", keep_path, "--cron", "0 3 * * *", "--arg=/bin/sh", "--arg=-c",
@@ -2336,11 +2357,6 @@ try:
         return runs[0] if runs and runs[0] and runs[0]["finished_epoch"] else None
     for routine_name in ("probe", "quiet"):
         wait_for(lambda: routine_run(routine_name), f"the {routine_name} routine did not finish", seconds=60)
-    # ^ The end of probe's run is an events message the manager wrote after it; quiet printed nothing and has none.
-    probe_line = "routine probe found something (exit 1)"
-    with keep_log.open("a") as log_file:
-        log_file.write(json.dumps({"unix_ms": routine_run("probe")["finished_epoch"] * 1000 + 2000, "kind": "message", "id": 900,
-                                   "from": "events", "text": probe_line, "short": [{"text": probe_line}]}) + "\n")
     wait_for(lambda: "probe" in remove_tui.text() and "quiet" in remove_tui.text(), "the TUI did not list the routines", seconds=120)
 
     def open_routine_detail(routine_name):
@@ -2356,25 +2372,15 @@ try:
     wait_for(lambda: "Esc: close" not in remove_tui.text(), "Enter on a routine with no message did not close its detail", seconds=60)
     open_routine_detail("probe")
     assert re.search(r"Last:\s+found something \(exit 1\)\s+\d{4}-\d\d-\d\d", remove_tui.text()), remove_tui.text()
-    assert re.search(r"Message:\s+Enter opens it in the lead chat", remove_tui.text()) and "(⏎)message" in remove_tui.text(), remove_tui.text()
+    assert "Message:" not in remove_tui.text() and "(⏎)message" not in remove_tui.text(), remove_tui.text()
     remove_tui.send(b"\r")
-    # ^ The chat reads around the message ("Esc: newest" in the footer); the first Esc goes to the newest part, the next leaves.
-    wait_for(lambda: probe_line in remove_tui.text() and "Esc: newest" in remove_tui.text() and "Message:" not in remove_tui.text(),
-             lambda: f"Enter on probe did not open the manager chat at its message:\n{remove_tui.text()}", seconds=60)
-    remove_tui.send(b"\x1b")
-    wait_for(lambda: "Esc: newest" not in remove_tui.text(), "Esc did not leave the part around the message", seconds=60)
-    time.sleep(0.5)
-    remove_tui.send(b"\x1b")
-    wait_for(lambda: "press i to write a message" not in remove_tui.text(), "Esc did not close the chat opened from a routine", seconds=60)
-    remove_tui.send(b"q")
-    wait_for(lambda: "All projects" not in remove_tui.text(), "q did not close the Tasks view opened from a routine", seconds=60)
-    # New chat (docs/tasks.md "TUI", "Chats"): `n` in the Tasks list opens a form with a name and a
-    # goal (and an agent when [[agents]] has entries). The line under them gives the name's rule and,
-    # as it is typed, why it is refused (a bad name, an open one, none); a name makes the chat,
-    # opens it titled by its name, and the list shows it under Chats with its goal.
-    select_in_tui("keep-me")
-    remove_tui.send(b"t")
-    wait_for(lambda: "All projects" in remove_tui.text(), "t did not open keep-me's Tasks view for New chat", seconds=60)
+    wait_for(lambda: "Esc: close" not in remove_tui.text(), "Enter on a routine did not close its detail", seconds=60)
+    # New chat (docs/tasks.md "TUI", "Chats"): `n` on Home opens a form with a name and a goal (and
+    # an agent when [[agents]] has entries) for the project of the row selected. The line under them
+    # gives the name's rule and, as it is typed, why it is refused (a bad name, an open one, none);
+    # a name makes the chat, opens it titled by its name, and Home shows its row with its goal.
+    session_tui, remove_tui = remove_tui, smoke_tui(args=["chat"])
+    home_select(remove_tui, "keep-me")
     remove_tui.send(b"n")
     wait_for(lambda: "New chat" in remove_tui.text() and "name:" in remove_tui.text() and "goal:" in remove_tui.text(),
              lambda: f"n opened no New chat form:\n{remove_tui.text()}", seconds=60)
@@ -2387,8 +2393,8 @@ try:
     wait_for(lambda: "press i to write a message" in remove_tui.text() and re.search(r"(?m)^\s*qa\s", remove_tui.text()),
              lambda: f"a name did not open the new chat titled by its name:\n{remove_tui.text()}", seconds=60)
     remove_tui.send(b"\x1b")
-    wait_for(lambda: "press i to write a message" not in remove_tui.text() and "Chats" in remove_tui.text() and "Check the notes" in remove_tui.text(),
-             lambda: f"the list does not show the new chat under Chats with its goal:\n{remove_tui.text()}", seconds=60)
+    wait_for(lambda: "press i to write a message" not in remove_tui.text() and "HOME" in remove_tui.text() and "Check the notes" in remove_tui.text(),
+             lambda: f"Home does not show the new chat with its goal:\n{remove_tui.text()}", seconds=60)
     remove_tui.send(b"n")
     wait_for(lambda: "┌ New chat" in remove_tui.text(), "n opened no form again", seconds=60)
     remove_tui.send(b"\x1b")
@@ -2428,8 +2434,8 @@ try:
              lambda: f"y did not close qa and drop its row:\n{remove_tui.text()}", seconds=60)
     listed = wsx("chat", "list", "-p", "keep-me", "--json")
     assert listed.returncode == 0 and {row["name"]: row["state"] for row in json.loads(listed.stdout)["chats"]}.get("qa") == "closed", listed.stdout + listed.stderr
-    remove_tui.send(b"q")
-    wait_for(lambda: "All projects" not in remove_tui.text(), "q did not close the Tasks view after New chat", seconds=60)
+    remove_tui.close(b"q")
+    remove_tui = session_tui
     # The keys the footers and the help name work in the
     # real TUI. The help scrolls to its last section at 40 rows; the footers list the project and
     # routine keys; a bracketed paste lands in the `p` path and the chat line; a routine runs now
@@ -2451,7 +2457,7 @@ try:
         settled()
     select_in_tui("keep-me")
     footer_row = lambda: next(line for line in reversed(remove_tui.text().splitlines()) if line.startswith(" WORKSPACE"))
-    wait_for(lambda: "(t)asks" in footer_row() and "(v/M)panels" in footer_row(), lambda: f"the project footer lacks the tasks and panels keys:\n{footer_row()}", seconds=60)
+    wait_for(lambda: "(e)dit" in footer_row() and "(v/M)panels" in footer_row(), lambda: f"the project footer lacks the edit and panels keys:\n{footer_row()}", seconds=60)
     screen_key(b"?", r"┌ Help ", "? opened no help")
     assert "Global" not in remove_tui.text() and "j/k PgUp/PgDn g/G scroll" in remove_tui.text(), remove_tui.text()
     screen_key(b"G", r"Hard quit TUI and wsxd", "G did not reach the last help section")
@@ -2493,16 +2499,15 @@ try:
     remove_tui.send(b" ")
     wait_for(lambda: "Routine 'quiet' is on" in remove_tui.text(), lambda: f"Space did not turn the routine on:\n{remove_tui.text()}", seconds=60)
     wait_for(lambda: routine_state("quiet")["routine"]["enabled"] is True, "the routine stayed off in the scheduler", seconds=60)
-    select_in_tui("keep-me")
-    remove_tui.send(b"t")
-    wait_for(lambda: "All projects" in remove_tui.text(), "t opened no Tasks view for keep-me", seconds=120)
-    screen_key(b"?", r"Help: Tasks", "? in the Tasks view opened no help for it")
-    assert "Lead chat" in remove_tui.text(), remove_tui.text()
+    session_tui, remove_tui = remove_tui, smoke_tui(args=["chat"])
+    home_select(remove_tui, "keep-me")
+    screen_key(b"?", r"Help: Chats", "? on Home opened no help for it")
+    assert "Home and For you" in remove_tui.text(), remove_tui.text()
     remove_tui.send(b"\x1b")
-    wait_for(lambda: "Help: Tasks" not in remove_tui.text(), "Esc did not close the Tasks help", seconds=60)
+    wait_for(lambda: "Help: Chats" not in remove_tui.text(), "Esc did not close the chat mode help", seconds=60)
     time.sleep(0.5)
-    remove_tui.send(b"m")
-    wait_for(lambda: "press i to write a message" in remove_tui.text() or "Press i to write" in remove_tui.text(), "m opened no manager chat", seconds=60)
+    remove_tui.send(b"\r")
+    wait_for(lambda: "press i to write a message" in remove_tui.text() or "Press i to write" in remove_tui.text(), "Enter opened no manager chat", seconds=60)
     screen_key(b"i?", r"> \?", "? in the message line was not text")
     assert "Help" not in remove_tui.text(), remove_tui.text()
     remove_tui.send(b"\x1b[200~one\ntwo\x1b[201~")
@@ -2511,8 +2516,8 @@ try:
     time.sleep(0.5)
     remove_tui.send(b"\x1b")
     wait_for(lambda: "> ?one two" not in remove_tui.text(), "Esc did not leave the chat", seconds=60)
-    remove_tui.send(b"q")
-    wait_for(lambda: "All projects" not in remove_tui.text(), "q did not close keep-me's Tasks view", seconds=60)
+    remove_tui.close(b"q")
+    remove_tui = session_tui
     # The chat of a manager log of about 7.5
     # MiB (the log rolls over at 8 MiB) reads only the end of it, and a 20 KB line in the
     # composer costs the same as a short one. The find in the chat is in scripts/test-task.py.
@@ -2530,13 +2535,9 @@ try:
         log_file.write(json.dumps({"unix_ms": base + filler_count, "kind": "message", "id": 100 + filler_count,
                                    "from": "owner", "text": "LAST-ENTRY-0"}) + "\n")
     assert 7 * MiB < halt_log.stat().st_size < 8 * MiB - 64 * 1024, halt_log.stat().st_size
-    select_in_tui("halt-me")
-    remove_tui.send(b"t")
-    wait_for(lambda: "All projects" in remove_tui.text(), "t opened no Tasks view for halt-me", seconds=120)
-    remove_tui.send(b"m")
+    session_tui, remove_tui = remove_tui, open_chat("halt-me")
     wait_for(lambda: "LAST-ENTRY-0" in remove_tui.text(), "the TUI chat did not show the end of the 7.5 MiB log", seconds=120)
-    # ^ From here only the chat's own refresh reads the log: the Tasks view's usage tab parsed the whole log
-    # once, when it opened (usage::chat_turns, its own 30 s timer).
+    # ^ From here only the chat's own refresh reads the log.
     # dirs::cache_dir: the home's Library/Caches on macOS, XDG_CACHE_HOME elsewhere.
     ui_stderr = next((p for p in (HOME / "Library/Caches/wsx/ui-stderr.log", WORK / "cache/wsx/ui-stderr.log") if p.exists()), None)
     assert ui_stderr, "the TUI wrote no ui-stderr.log"
@@ -2665,9 +2666,9 @@ try:
     remove_tui.resize(40, 120)
     time.sleep(1)
     remove_tui.send(b"\x1b")
-    wait_for(lambda: "All projects" in remove_tui.text(), "Esc did not close the manager chat", seconds=60)
-    remove_tui.send(b"q")
-    wait_for(lambda: "All projects" not in remove_tui.text(), "q did not close halt-me's Tasks view", seconds=60)
+    wait_for(lambda: "HOME" in remove_tui.text(), "Esc did not close the manager chat", seconds=60)
+    remove_tui.close(b"q")
+    remove_tui = session_tui
     remove_from_tui("halt-me", b"H")
     wait_for(lambda: "halt-me" not in config_names(), "H did not unregister halt-me")
     wait_for(lambda: project_sessions("halt-me") == [], "H did not halt the sessions of halt-me")

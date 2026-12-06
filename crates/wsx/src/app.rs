@@ -546,12 +546,11 @@ pub enum Mode {
     RoutineDetail {
         project_path: PathBuf,
         routine_name: String,
-        /// The events message that told of the last run's end: Enter opens the chat there.
-        message: Option<u64>,
         scroll: u16,
     },
-    Tasks {
-        list: Box<crate::task_list::TaskList>,
+    /// Chat mode (`wsx chat`): Home, For you and the chat a row opens.
+    Chats {
+        home: Box<crate::home::Home>,
     },
     Panels {
         view: Box<crate::panel_view::PanelsView>,
@@ -1266,11 +1265,11 @@ pub struct App {
     terminal_stream_generation: u64,
     pending_terminal_entry: Option<PendingTerminalEntry>,
     pending_terminal_resume: Option<PendingTerminalResume>,
-    /// A shell the Tasks view created, entered once a refresh lists it, and when it asked.
+    /// A shell the chat view created, entered once a refresh lists it, and when it asked.
     pending_shell: Option<(runtime::SessionId, Instant)>,
-    /// The Tasks view a shell was opened from, and that shell's pane: leaving that terminal
+    /// The chat view a shell was opened from, and that shell's pane: leaving that terminal
     /// goes back to it, the chat or the task list (docs/tasks.md "TUI").
-    terminal_return: Option<(runtime::PaneId, Box<crate::task_list::TaskList>)>,
+    terminal_return: Option<(runtime::PaneId, Box<crate::home::Home>)>,
     last_stream_reattach: Option<Instant>,
     // ^ docs/daemon-live-upgrade.md: this TUI re-executes into a replaced install.
     installed: Option<crate::follow::Installed>,

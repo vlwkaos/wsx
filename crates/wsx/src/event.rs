@@ -541,12 +541,10 @@ fn translate_key(key: KeyEvent) -> Action {
             Action::ProfileNext
         }
         (KeyModifiers::NONE, KeyCode::Char('/')) => Action::SearchStart,
-        (KeyModifiers::NONE, KeyCode::Char('t')) => Action::Tasks,
         (KeyModifiers::NONE, KeyCode::Char('v')) => Action::Panels,
         (KeyModifiers::SHIFT, KeyCode::Char('M')) | (KeyModifiers::NONE, KeyCode::Char('M')) => {
             Action::MachinePanels
         }
-        (KeyModifiers::NONE, KeyCode::Char('o')) => Action::Overview,
         (KeyModifiers::SHIFT, KeyCode::Char('S')) | (KeyModifiers::NONE, KeyCode::Char('S')) => {
             Action::Shell
         }
@@ -1071,7 +1069,7 @@ mod tests {
         let send = KeyEvent::new(KeyCode::Char('S'), KeyModifiers::SHIFT);
         let interrupt = KeyEvent::new(KeyCode::Char('C'), KeyModifiers::SHIFT);
         let assign = KeyEvent::new(KeyCode::Char('g'), KeyModifiers::NONE);
-        // ^ `S` is the Tasks view's shell now; Workspace dispatch ignores it.
+        // ^ `S` is a chat's shell now; Workspace dispatch ignores it.
         assert_eq!(translate_key(send), Action::Shell);
         assert_eq!(translate_key(interrupt), Action::SendCtrlC);
         assert_eq!(translate_key(assign), Action::AssignGroup);

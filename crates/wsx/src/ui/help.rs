@@ -1,4 +1,4 @@
-//! The `?` popup: a scrolling list of keys. The Workspace and the Tasks view each have their own.
+//! The `?` popup: a scrolling list of keys. The Workspace and chat mode each have their own.
 use crate::action::Action;
 use crate::app::{App, Mode};
 use crate::ui::{popup_block, popup_center, theme};
@@ -42,7 +42,7 @@ impl HelpView {
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Topic {
     Workspace,
-    Tasks,
+    Chats,
 }
 
 const WORKSPACE: &[&str] = &[
@@ -59,8 +59,6 @@ const WORKSPACE: &[&str] = &[
     "  g             Assign project group",
     "  d             Unregister project (H: also halt its sessions)",
     "  e             View/edit wsx.config.yml",
-    "  t             Tasks (Enter detail, m chat, S shell,",
-    "                o view, u usage, a agent; ? lists its keys)",
     "  v / M         Panels (M: this Mac with the machine panels)",
     "",
     " Worktree",
@@ -118,26 +116,16 @@ const WORKSPACE: &[&str] = &[
     "  Q             Hard quit TUI and wsxd",
 ];
 
-const TASKS: &[&str] = &[
-    " Tasks list",
+const CHATS: &[&str] = &[
+    " Home and For you",
     "  j/k / ↑↓     Move",
-    "  Enter         Task detail (a chat: opens it)",
-    "  m             Lead chat",
-    "  n             New chat: name, goal, agent (no name: the lead)",
+    "  Tab           Home or For you",
+    "  Enter         Open the chat (For you: at the item)",
+    "  n             New chat in the row's project: name, goal, agent",
     "  d             Close the chat selected (y confirms; its log and notes stay)",
-    "  S             Shell in the project",
-    "  a             Pick the agent the spend counts",
-    "  u             Usage: cost or tokens",
-    "  o             Project overview",
-    "  Esc / t / q   Close",
-    "",
-    " Task detail",
-    "  j/k           Scroll",
-    "  S             Shell in the task's worktree",
-    "  L             Land; asks first",
-    "  a             Answer: its chat, starting #n",
-    "  H             Take over, or hand back; asks first",
-    "  Esc / Enter   Back",
+    "  x             Dismiss the row; a new message lists it again",
+    "  u             Usage of every project (u again: cost or tokens; a: agent)",
+    "  Esc / q       Quit (Esc on For you: Home)",
     "",
     " Chat (list focus)",
     "  i / Enter     Write a message",
@@ -157,7 +145,8 @@ const TASKS: &[&str] = &[
     "  p / f / r     To check: pass, fail, reply (x skips)",
     "  y / n         Approval: approve, deny",
     "  r / d         Question: reply, dismiss",
-    "  Esc           Back (with a task open: closes the task)",
+    "  t             Tasks of this chat: j/k move, Enter shows one beside the chat",
+    "  Esc           Back to Home or For you (with a task open: closes the task)",
     "",
     " Task beside the chat",
     "  j/k           Scroll",
@@ -174,13 +163,16 @@ const TASKS: &[&str] = &[
     "  paste         Inserts the text",
 ];
 
-/// The popup over what shows now, when the Workspace or the Tasks view has it open.
+/// The popup over what shows now, when the Workspace or chat mode has it open.
 pub fn render(frame: &mut Frame, area: Rect, app: &App) {
     let (topic, view) = match &app.mode {
         Mode::Help(view) => (Topic::Workspace, view),
-        Mode::Tasks { list } => match &list.help {
-            Some(view) => (Topic::Tasks, view),
-            None => return,
+        Mode::Chats { home } => match (
+            &home.help,
+            home.view.as_ref().and_then(|view| view.help.as_ref()),
+        ) {
+            (Some(view), _) | (None, Some(view)) => (Topic::Chats, view),
+            (None, None) => return,
         },
         _ => return,
     };
@@ -192,7 +184,7 @@ pub fn render(frame: &mut Frame, area: Rect, app: &App) {
 
     let entries = match topic {
         Topic::Workspace => WORKSPACE,
-        Topic::Tasks => TASKS,
+        Topic::Chats => CHATS,
     };
     let inner_width = (width as usize).saturating_sub(2);
     let lines: Vec<Line> = entries
@@ -252,7 +244,7 @@ pub fn render(frame: &mut Frame, area: Rect, app: &App) {
     let block = popup_block(
         Line::from(match topic {
             Topic::Workspace => " Help ",
-            Topic::Tasks => " Help: Tasks ",
+            Topic::Chats => " Help: Chats ",
         }),
         Line::styled(hint, Style::default().fg(theme::TEXT_MUTED)),
         Style::default().fg(theme::ACCENT),

@@ -29,7 +29,7 @@ flowchart LR
 
 Each project has a **lead**: the agent of its main chat. You tell the lead what you want; it does the rest.
 
-1. Talk to the lead: `t` then `m` in the TUI, the web chat, or `wsx chat say "<request>"`.
+1. Talk to the lead: `wsx chat` (the TUI's chat mode: Home, For you, a chat; `wsx` itself is the workspace), the web chat, or `wsx chat say "<request>"`.
 2. The lead turns the request into **tasks**. A task is a worker on branch `wsx/t<n>` in its own working copy. A full task runs as separate turns (plan, build, review); `--size small` runs one build turn.
 3. The host runs the project's checks after each turn. A failure goes back to the worker.
 4. A review job reviews the diff and **lands** it on the default branch. A deploy follows where `tasks.deploy.auto` is set.
@@ -87,6 +87,7 @@ In a terminal, the prefix is `Ctrl+A`. Prefix then `h/l` moves between the proje
 ```text
 wsx status | worktree | session | group | routine | memory | plugin | daemon
 wsx agent install|context|start|request|wait|...     # docs/agent-orchestration.md
+wsx chat                                              # chat mode: Home, For you, a chat
 wsx chat say|read|new|approve|...                     # docs/tasks.md
 wsx task new|list|show|land|stop|...
 wsx project add|push|deploy|check|routine|...

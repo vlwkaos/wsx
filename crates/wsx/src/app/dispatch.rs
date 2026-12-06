@@ -6,9 +6,9 @@ impl App {
     pub(super) fn dispatch(&mut self, action: Action, terminal: &mut Tui) -> Result<()> {
         self.ensure_flat();
         // ^ `⌥Enter` is a new line only in the chat's message line; elsewhere it is Enter.
-        let composing = matches!(&self.mode, Mode::Tasks { list }
-            if list.chat.as_ref().is_some_and(|chat| chat.focus == crate::task_chat::Focus::Compose)
-                && list.focus() == crate::task_list::Region::Chat);
+        let composing = matches!(&self.mode, Mode::Chats { home }
+            if home.view.as_ref().is_some_and(|view| view.chat.focus == crate::task_chat::Focus::Compose
+                && view.focus() == crate::chat_view::Region::Chat));
         let action = match action {
             Action::InputNewline if !composing => Action::Select,
             action => action,
@@ -130,129 +130,92 @@ impl App {
         if matches!(self.mode, Mode::RoutineEditor { .. }) {
             return self.dispatch_routine_editor(action);
         }
-        if let Mode::Tasks { list } = &mut self.mode {
+        if let Mode::Chats { home } = &mut self.mode {
+            self.needs_redraw = true;
+            // ^ Home and For you take their own keys; `q` or `Esc` on Home ends `wsx chat`.
+            let Some(view) = &mut home.view else {
+                if home.key(&action) {
+                    self.should_quit = true;
+                }
+                return Ok(());
+            };
             // ^ The overview is read-only: it takes every key until `Esc`.
-            if let Some(overview) = &mut list.overview {
+            if let Some(overview) = &mut view.overview {
                 if !overview.key(&action) {
-                    list.overview = None;
+                    view.overview = None;
                 }
-                self.needs_redraw = true;
                 return Ok(());
             }
-            if list.new_chat.is_some() {
-                list.new_chat_key(&action);
-                self.needs_redraw = true;
-                return Ok(());
-            }
-            if let Some(help) = &mut list.help {
+            if let Some(help) = &mut view.help {
                 if !help.key(&action) {
-                    list.help = None;
+                    view.help = None;
                 }
-                self.needs_redraw = true;
                 return Ok(());
             }
             // ^ The region with the keys takes them (docs/tasks.md "TUI"); `^g` gives them to the
             // rail from anywhere in the chat.
-            use crate::task_list::Region;
-            if list.chat.is_some() && action == Action::ChatRail {
-                list.focus_rail();
-                self.needs_redraw = true;
+            use crate::chat_view::Region;
+            if action == Action::ChatRail {
+                view.focus_rail();
                 return Ok(());
             }
-            let focus = list.chat.as_ref().map(|chat| {
-                let region = list.focus();
-                // ^ Where nothing types: the rail, the task, or the chat's messages.
-                let quiet = region != Region::Chat || chat.focus == crate::task_chat::Focus::Chat;
-                (region, quiet)
-            });
-            let help = match focus {
-                Some((_, quiet)) => quiet && action == Action::InputChar('?'),
-                None => action == Action::Help,
-            };
-            if help {
-                list.help = Some(Default::default());
-                self.needs_redraw = true;
+            let region = view.focus();
+            // ^ Where nothing types: the rail, the task, or the chat's messages.
+            let quiet = region != Region::Chat || view.chat.focus == crate::task_chat::Focus::Chat;
+            if quiet && action == Action::InputChar('?') {
+                view.help = Some(Default::default());
                 return Ok(());
             }
-            let shell = match focus {
-                // ^ `S` is a shell where nothing types: the task's while it has the keys, else the
-                // main checkout's (`shell_target`); not on the rail.
-                Some((region, quiet)) => {
-                    quiet && region != Region::Rail && action == Action::InputChar('S')
-                }
-                None => action == Action::Shell,
-            };
-            if shell {
+            // ^ `S` is a shell where nothing types: the task's while it has the keys, else the
+            // main checkout's (`shell_target`); not on the rail.
+            if quiet && region != Region::Rail && action == Action::InputChar('S') {
                 return self.action_task_shell(terminal);
             }
-            match focus {
-                Some((Region::Rail, _)) => list.rail_key(&action),
-                Some((Region::Task, _)) => list.task_key(&action),
-                _ => {}
-            }
-            if matches!(focus, Some((Region::Rail | Region::Task, _))) {
-                self.needs_redraw = true;
+            // ^ The chat's tasks over the chat take the keys until `Esc` or `Enter`.
+            if view.tasks.is_some() {
+                view.tasks_key(&action);
                 return Ok(());
             }
-            let (beside, drawn) = (list.task_beside(), list.task_drawn());
-            if let Some(chat) = &mut list.chat {
-                let quiet = chat.focus == crate::task_chat::Focus::Chat;
-                // ^ `o` is the overview only where the chat types nothing; `tab` there gives the
-                // keys to a task shown beside it.
-                if quiet && action == Action::InputChar('o') {
-                    list.open_overview();
-                } else if quiet && action == Action::InputTab && beside {
-                    list.region = Region::Task;
-                } else if !chat.key(&action) {
-                    // ^ Esc unwinds one layer: the task drawn beside the chat, then the chat.
-                    if drawn {
-                        list.detail = None;
-                    } else {
-                        list.stash_draft();
-                        list.chat = None;
-                    }
+            match region {
+                Region::Rail => {
+                    view.rail_key(&action);
+                    return Ok(());
                 }
-                // ^ A `#N` link (Enter on it) shows that task beside the chat.
-                if let Some(id) = list.chat.as_mut().and_then(|chat| chat.task.take()) {
-                    list.open_task(id);
+                Region::Task => {
+                    view.task_key(&action);
+                    return Ok(());
                 }
-                // ^ A session link (Enter on it) is entered as `S` enters a shell.
-                let session = list.chat.as_mut().and_then(|chat| chat.session.take());
-                self.needs_redraw = true;
-                if let Some(id) = session {
-                    return self.action_open_session(runtime::SessionId(id), terminal);
-                }
-                return Ok(());
+                Region::Chat => {}
             }
-            // ^ The detail's actions: land, answer, hand (docs/tasks.md "TUI").
-            if list.detail_key(&action) || list.close_chat_key(&action) {
-                self.needs_redraw = true;
-                return Ok(());
+            let (beside, drawn) = (view.task_beside(), view.task_drawn());
+            let mut leave = false;
+            // ^ `o` and `t` are the overview and the chat's tasks only where the chat types
+            // nothing; `tab` there gives the keys to a task shown beside it.
+            if quiet && action == Action::InputChar('o') {
+                view.open_overview();
+            } else if quiet && view.chat.media.is_none() && action == Action::InputChar('t') {
+                view.open_tasks();
+            } else if quiet && action == Action::InputTab && beside {
+                view.region = Region::Task;
+            } else if !view.chat.key(&action) {
+                // ^ Esc unwinds one layer: the task drawn beside the chat, then the chat.
+                if drawn {
+                    view.detail = None;
+                } else {
+                    leave = true;
+                }
             }
-            match (action, list.detail.is_some()) {
-                (Action::EnterMove, false) => list.open_chat(None),
-                (Action::Overview, false) => list.open_overview(),
-                // ^ `n` is the Workspace's next-attention key; here it opens the New chat form.
-                (Action::NextAttention, false) => list.open_new_chat(),
-                (Action::NavigateDown, false) => list.select(1),
-                (Action::NavigateUp, false) => list.select(-1),
-                (Action::Select, false) => list.open_selected(),
-                (Action::DismissAttention, false) => list.dismiss_chat(),
-                // ^ `u` is the Workspace's routine key; here it flips the day rows.
-                (Action::AddRoutine, false) => list.tokens = !list.tokens,
-                // ^ `a` is the Workspace's next-active key; here it picks the agent counted.
-                (Action::NextActive, false) => list.cycle_agent(),
-                (Action::NavigateDown, true) => list.scroll = list.scroll.saturating_add(1),
-                (Action::NavigateUp, true) => list.scroll = list.scroll.saturating_sub(1),
-                (Action::InputEscape | Action::Quit | Action::Select, true) => list.detail = None,
-                // ^ Esc in the For you list goes back to the tasks, as the web's Back.
-                (Action::InputEscape | Action::Quit | Action::Tasks, false) if list.you => {
-                    list.set_you(false)
-                }
-                (Action::InputEscape | Action::Quit | Action::Tasks, false) => {
-                    self.mode = Mode::Workspace
-                }
-                _ => {}
+            // ^ A `#N` link (Enter on it) shows that task beside the chat.
+            if let Some(id) = view.chat.task.take() {
+                view.open_task(id);
+            }
+            // ^ A session link (Enter on it) is entered as `S` enters a shell.
+            let session = view.chat.session.take();
+            if leave {
+                home.close_view();
+            }
+            if let Some(id) = session {
+                return self.action_open_session(runtime::SessionId(id), terminal);
             }
             return Ok(());
         }
@@ -275,18 +238,7 @@ impl App {
         }
         if matches!(self.mode, Mode::RoutineDetail { .. }) {
             match action {
-                Action::Select => match &self.mode {
-                    Mode::RoutineDetail {
-                        project_path,
-                        message: Some(id),
-                        ..
-                    } => {
-                        let (path, id) = (project_path.clone(), *id);
-                        self.open_routine_message(&path, id);
-                    }
-                    _ => self.mode = Mode::Workspace,
-                },
-                Action::InputEscape | Action::Quit => self.mode = Mode::Workspace,
+                Action::InputEscape | Action::Quit | Action::Select => self.mode = Mode::Workspace,
                 Action::NavigateDown => {
                     if let Mode::RoutineDetail { scroll, .. } = &mut self.mode {
                         *scroll = scroll.saturating_add(1);
@@ -355,7 +307,7 @@ impl App {
             | Mode::RoutineEditor { .. }
             | Mode::RoutineDetail { .. }
             | Mode::Panels { .. }
-            | Mode::Tasks { .. } => unreachable!(),
+            | Mode::Chats { .. } => unreachable!(),
         }
         Ok(())
     }
@@ -609,7 +561,6 @@ impl App {
             Action::GroupNext => self.action_group_next(),
             Action::GroupPrev => self.action_group_prev(),
             Action::GroupManager => self.action_group_manager(),
-            Action::Tasks => self.action_tasks(),
             Action::Panels => self.action_panels(),
             Action::MachinePanels => self.action_machine_panels(),
             Action::MouseClick { col, row } => {

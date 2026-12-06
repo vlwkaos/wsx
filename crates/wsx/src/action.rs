@@ -44,10 +44,8 @@ pub enum Action {
     GroupPrev,
     GroupNext,
     GroupManager,
-    Tasks,
     Panels,
     MachinePanels,
-    Overview,
     Shell,
     /// `L`: land the task whose detail shows.
     Land,
@@ -59,7 +57,7 @@ pub enum Action {
     InputBackTab,
     /// `⌥⏎` in a text field: a new line where the field holds more than one.
     InputNewline,
-    /// `^g` in the Tasks view's chat: the keys go to the chat rail.
+    /// `^g` in the chat of chat mode: the keys go to the chat rail.
     ChatRail,
     InputEscape,
     LiteralEscape,

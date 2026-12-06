@@ -230,11 +230,11 @@ SIGN_IN_RETRY = 8
 TURN_QUIET = 10
 
 
-def tui_screens(wsx, env, cwd, steps, cols=120, raw=None):
+def tui_screens(wsx, env, cwd, steps, cols=120, raw=None, argv=()):
     """For each `(regex, keys)` step: wait until the drawn screen matches, keep it, send the
     keys. Returns the kept screens. A screen counts once output pauses: a frame can arrive in
     several reads. `raw`, a list, gets the output so far at each kept screen."""
-    tui = TuiPty([str(wsx)], cwd, env, cols=cols)
+    tui = TuiPty([str(wsx), *argv], cwd, env, cols=cols)
     screens = []
     try:
         for index, (pattern, keys) in enumerate(steps):
@@ -246,6 +246,12 @@ def tui_screens(wsx, env, cwd, steps, cols=120, raw=None):
     finally:
         tui.close(QUIT)
     return screens
+
+
+def chat_screens(wsx, env, cwd, steps, cols=120, raw=None):
+    """`tui_screens` of `wsx chat` (chat mode): Home first; `Enter` on its first row, the project's
+    lead chat while it has the newest message, opens it (docs/tasks.md "TUI")."""
+    return tui_screens(wsx, env, cwd, steps, cols, raw, argv=['chat'])
 
 
 def home_dir(store):
@@ -1190,32 +1196,32 @@ def manager_up(created):
     # the owner's first one, far above.
     first = reply_to(js('chat', 'say', 'QUOTE 1 jump')['id'])
     assert first['text'] == '> STATUS\n\njump' and first['quote'] == 1, first
-    jumped = tui_screens(wsx, env, project, [
-        (r'WORKSPACE', b't'), (r'\(m\)lead', b'm'),
+    jumped = chat_screens(wsx, env, project, [
+        (r'HOME', b'\r'),
         (r'(?m)^   \u258e STATUS$', b'['),
         (r'(?m)^ LEAD +Enter: open', b'\r'),
         (r'(?m)^ You +\d\d:\d\d\n   STATUS$', b'\x1b'),
-        (r'(?m)^ LEAD +\(i\)message', b'\x1b'), (r'\(m\)lead', b'\x1b'), (r'WORKSPACE', b'')])
-    assert 'jump' in jumped[2] and 'jump' not in jumped[4], jumped[4]
+        (r'(?m)^ LEAD +\(i\)message', b'\x1b'), (r'HOME', b'')])
+    assert 'jump' in jumped[1] and 'jump' not in jumped[3], jumped[3]
     # ^ A mermaid block the chat can draw shows as its diagram, its source one link under it; Enter
     # on that link shows the source. A type it does not draw is the link alone (docs/tasks.md "TUI").
     reply_to(js('chat', 'say', 'not drawn\n\n```mermaid\nzenuml\n  title Demo\n```')['id'])
     reply_to(js('chat', 'say', 'drawn\n\n```mermaid\nflowchart TD\n  Plan --> Land\n```')['id'])
-    diagrams = tui_screens(wsx, env, project, [
-        (r'WORKSPACE', b't'), (r'\(m\)lead', b'm'),
+    diagrams = chat_screens(wsx, env, project, [
+        (r'HOME', b'\r'),
         (r'(?s)▸ diagram not drawn \(mermaid, 2 lines\).*│ Plan │.*│ Land │.*▸ mermaid source \(2 lines\)', b'['),
         (r'(?m)^ LEAD +Enter: open', b'\r'),
         (r'(?s)▾ mermaid source \(2 lines\)\n +flowchart TD\n +Plan --> Land', b'\x1b'),
-        (r'(?m)^ LEAD +\(i\)message', b'\x1b'), (r'\(m\)lead', b'\x1b'), (r'WORKSPACE', b'')])
-    assert 'zenuml' not in diagrams[2] and 'flowchart TD' not in diagrams[2], diagrams[2]
+        (r'(?m)^ LEAD +\(i\)message', b'\x1b'), (r'HOME', b'')])
+    assert 'zenuml' not in diagrams[1] and 'flowchart TD' not in diagrams[1], diagrams[1]
     # ^ A `#N` in a message is a link: Enter shows that task beside the chat from 120 columns, keys on
     # it; a number the project does not have says so. From 130 columns the chat rail shows on the
     # left: tab goes chat, task, rail, chat; ^g reaches the rail from the chat; Esc in the task
     # closes it. In the message line, ⌥Enter starts a new line (docs/tasks.md "TUI").
     mentioned = reply_to(js('chat', 'say', 'see #%d and #99999' % manager_task)['id'])
     assert '#' not in mentioned['text'], mentioned
-    beside = tui_screens(wsx, env, project, [
-        (r'WORKSPACE', b't'), (r'\(m\)lead', b'm'), (r'see #%d and #99999' % manager_task, b'['),
+    beside = chat_screens(wsx, env, project, [
+        (r'HOME', b'\r'), (r'see #%d and #99999' % manager_task, b'['),
         (r'(?m)^ LEAD +Enter: open', b'\r'),
         (r'No task #99999 in this project', b'['),
         (r'(?m)^ LEAD +Enter: open', b'\r'),
@@ -1231,20 +1237,18 @@ def manager_up(created):
         (r'(?m)^ LEAD +\(i\)message', b'i'),
         (r'Enter: send +\u2325Enter: new line', b'line one\x1b\rline two'),
         (r'> line one[^\n]*\n[^\n]*line two', b'\x1b'),
-        (r'> line one \u21b5 line two', b'\x1b'), (r'\(m\)lead', b'm'),
+        (r'> line one \u21b5 line two', b'\x1b'), (r'HOME', b'\r'),
         (r'> line one \u21b5 line two', b'\x07'),
-        (r'(?m)^ CHATS +\(j/k\)move', b'jjjjjjjjjjjj\r'), (r'\(m\)lead', b'')], cols=130)
+        (r'(?m)^ CHATS +\(j/k\)move', b'\x1b'), (r'(?m)^ LEAD +', b'')], cols=130)
     # ^ The rail (the manager marked open), the chat, and the task's number and detail beside it.
-    split = beside[6]
+    split = beside[5]
     assert re.search(r'#%d ' % manager_task, split) and 'State' in split and 'see #%d' % manager_task in split, split
-    assert 'Chats' in split and '\u25b8 Lead' in split and 'For you' in split, split
+    assert 'Chats' in split and '\u25b8 Lead' in split, split
     # ^ Closed, the chat has the pane again: no detail, no tab hint. Left with Esc and opened again,
     # the chat keeps its unsent message (steps 18 and 20).
-    assert 'State' not in beside[14] and 'tab: task' not in beside[14], beside[14]
+    assert 'State' not in beside[13] and 'tab: task' not in beside[13], beside[13]
     # ^ H asked its question on the task (the chat's typed `H` reaches the detail's action).
-    assert re.search(r'Take over #%d\?' % manager_task, beside[7]), beside[7]
-    # ^ Enter on For you leaves the chat for the For you list: no rail, no chat.
-    assert '\u25b8 Lead' not in beside[-1] and 'see #%d' % manager_task not in beside[-1], beside[-1]
+    assert re.search(r'Take over #%d\?' % manager_task, beside[6]), beside[6]
     # ^ After the jump: the owner's Reply (web *Reply*, TUI `r`) sends `> message <id>` too: stored in the same
     # format with the id, and the agent reads the line.
     said_back = js('chat', 'say', '> message 1\n\nthe owner answers')
@@ -1541,10 +1545,10 @@ def fresh_project():
 
 def part_core(created=None):
     """Sections 0 to 21c: the task journey, landing, checks, and the manager from its start to its notes."""
-    # 0. The TUI's Tasks view (`t`) of a project without tasks (docs/tasks.md "TUI").
+    # 0. The TUI's chat mode (`wsx chat`) of a project without a chat: Home says so (docs/tasks.md "TUI").
     mark('0')
-    empty, = tui_screens(wsx, env, project, [(r'WORKSPACE', b't'), (r'No tasks', b'')])[1:]
-    assert re.search(r'Tasks demo +0 to check  0 approvals', empty) and 'TASKS' in empty, empty
+    empty, = chat_screens(wsx, env, project, [(r'No chats yet', b'')])
+    assert 'HOME' in empty and 'For you' in empty and 'Sessions' not in empty, empty
     js('chat', 'new', 'demo')  # ^ No repo has a chat of its own: this is demo's main chat (docs/tasks.md "Chats"), as the `chat:demo` asserts below expect.
 
     # 1. New: a working turn in its own working copy.
@@ -1866,52 +1870,49 @@ def part_core(created=None):
     js('task', 'add', d3, '--title', 'Web and text files', 'also the docs')
     # ^ The stray worktrees, one log parse per ledger build and a git that hangs: crates/wsx/tests/task_ledger.rs.
 
-    # 14d. The TUI's Tasks view: open tasks in attention order with their state word and what
-    # they wait for, then the recent ones; Enter shows one read-only; the list follows the
-    # ledger as it changes; a narrow width keeps title and state (docs/tasks.md "TUI").
+    # 14d. The TUI's chat lists its own open tasks (`t`) in the ledger's order with their status
+    # label; Enter shows one beside the chat, read-only; the list follows the ledger as it changes
+    # (docs/tasks.md "TUI"). For you is the other screen of chat mode: what waits, by chat.
     mark('14d')
     asking = js('task', 'new', 'NEEDS WebSearch NOOP')['id']
     failing = js('task', 'new', 'WORK broken.txt')['id']
     reason = wait_state(asking, 'waiting')['record']['waiting']['reason']
     wait_state(failing, 'failed')
 
-    def row(shown, n):
-        return next(line for line in shown.splitlines() if re.search(r'#%d\b' % n, line))
-
     def open_gate():
         gate.write_text('open')
         return b''
-    # ^ The list opens on its first row, in the ledger's chain order: `j` or `k` moves to the row of the task to open.
+    # ^ The list opens on its first row, in the ledger's chain order: `j` moves to the row of the task to open.
     at = [r['id'] for r in js('chat', 'ledger')['open']]
     you_items = js('chat', 'ledger')['for_you']  # ^ before the screens: the gate opens in them and the working task joins For you
 
-    def walk(start, end):
-        return (b'j' if end > start else b'k') * abs(at.index(end) - at.index(start))
-    shots = tui_screens(wsx, env, project, [
-        (r'WORKSPACE', b't'),
-        (r'(?s)\d+ wait for you.*#%d .*Recent' % d3, b'j' * (at.index(asking) + 1) + b'\r'),  # ^ the first row is "N wait for you"
+    def to_task(n):
+        return lambda: b't' + b'j' * at.index(n) + b'\r'
+    shots = chat_screens(wsx, env, project, [
+        (r'HOME', b'\r'),
+        (r'LEAD', b't'),
+        (r'(?s)Tasks of this chat.*#%d .*#%d ' % (asking, failing), b'\x1b'),
+        (r'LEAD', to_task(asking)),
         (r'Next +Waiting for your answer', b'\x1b'),
-        (r'\(enter\)detail', walk(asking, failing) + b'\r'),
+        (r'(?m)^ LEAD ', to_task(failing)),
         (r'Checks', b'\x1b'),
-        (r'\(enter\)detail', open_gate),
-        (r'#%d +ready' % d1, b'\x1b'),
-        (r'WORKSPACE', b'')])
-    listed, asked, _, checked = shots[1:5]
-    # ^ The rows are the ledger's open list in its order (wsx-core `task::chains`), each under its band.
-    # ^ Read before the screens: the gate opens in them and the working task moves to For you.
+        (r'(?m)^ LEAD ', b't'),
+        (r'Tasks of this chat', open_gate),
+        (r'(?i)#%d .*ready' % d1, b'\x1b'),
+        (r'(?m)^ LEAD ', b'\x1b'),
+        (r'HOME', b'\t'),
+        (r'FOR YOU', b'')])
+    listed, asked, checked, you = shots[2], shots[4], shots[6], shots[-1]
+    # ^ The rows are the chat's open tasks in the ledger's order (wsx-core `task::chains`).
     ledger_order = [n for n in at if n in (asking, failing, x1, d1)]
     assert sorted(ledger_order) == sorted((asking, failing, x1, d1)), ledger_order
-    order = [listed.index(row(listed, n)) for n in ledger_order + [memo_task]]
-    assert order == sorted(order) and order[-1] > listed.index('Recent'), listed
-    # ^ The For you band is one row "N wait for you" (the For you list, ledger `for_you`); the waiting ones sit under Waiting.
-    assert {asking, failing} <= {item['task'] for item in you_items if item['kind'] not in ('approval', 'ask', 'check')}, you_items
-    assert re.search(r'(?m)^ *%d wait for you *$' % len(you_items), listed) and not re.search(r'(?m)^ *For you *$', listed), listed
-    assert re.search(r'(?m)^ *Moving *$', listed) and re.search(r'(?m)^ *Waiting *$', listed), listed
+    order = [listed.index('#%d ' % n) for n in ledger_order]
+    assert order == sorted(order) and memo_task not in re.findall(r'#(\d+) ', listed), listed
     # ^ The row's label and the detail's sentence are wsx-core's status words, as `show` has them.
-    assert re.search(r'NEEDS WebSearch NOOP +#%d +waiting +Waiting for your answer' % asking, row(listed, asking)), listed
-    assert re.search(r'#%d +failed' % failing, row(listed, failing)), listed
-    assert re.search(r'#%d +working' % d1, row(listed, d1)) and 'closed' in row(listed, memo_task), listed
-    assert 'NEEDS WebSearch NOOP  #%d' % asking in asked and re.search(r'State +waiting', asked), asked
+    assert re.search(r'#%d NEEDS WebSearch NOOP +Waiting for your answer' % asking, listed), listed
+    assert re.search(r'(?i)#%d .*failed' % failing, listed) and re.search(r'(?i)#%d .*working' % d1, listed), listed
+    assert 'NEEDS WebSearch NOOP  #%d' % asking in asked or '#%d NEEDS WebSearch NOOP' % asking in asked, asked
+    assert re.search(r'State +waiting', asked), asked
     asked_status = show(asking)['status']
     assert asked_status['label'] == 'Waiting for your answer' and reason in asked_status['sentence'], asked_status
     assert asked_status['sentence'].startswith('Waiting for your answer for '), asked_status
@@ -1921,23 +1922,18 @@ def part_core(created=None):
     # ^ The glance rows first, the per-check lines under Details (docs/tasks.md "TUI").
     assert re.search(r'Result +did: The checks failed', checked) and checked.index('Details') < re.search(r'(?m)^ +failed +test ! -e', checked).start(), checked
     assert 'ping' not in checked, checked
-    assert 'TASKS' not in shots[-1], shots[-1]
-    narrow = tui_screens(wsx, env, project, [(r'WORKSPACE', b't'), (r'Recent', b'')], cols=40)[1]
-    # ^ Enter on "N wait for you" opens the For you list (its items by chat); Esc goes back to the tasks.
-    opened = tui_screens(wsx, env, project, [(r'WORKSPACE', b't'), (r'\d+ wait for you', b'\r'), (r'(?m)^ *For you *$', b'\x1b'), (r'(?m)^ *Waiting *$', b'')])  # ^ the gate opened in the screens before: no task moves now
-    assert re.search(r'#%d .* waiting' % asking, opened[2]) and re.search(r'#%d .* failed' % failing, opened[2]) and 'wait for you' not in opened[2], opened[2]
-    for title, word in (('NEEDS WebSearch', 'waiting'), ('WORK broken.txt', 'failed'), ('WORK memo.txt', 'closed')):
-        assert re.search(r'^ %s.* %s$' % (re.escape(title), word), narrow, re.M), narrow
-    assert not re.search(r'#\d', re.split(r'For you|Moving|Waiting', narrow, 1)[1]), narrow
+    # ^ For you holds what waits, by chat: the tasks that wait for the owner, as the ledger's `for_you`.
+    assert {asking, failing} <= {item['task'] for item in you_items if item['kind'] not in ('approval', 'ask', 'check')}, you_items
+    assert re.search(r'For you %d' % len(you_items), you) and next(i['label'] for i in you_items if i['task'] == asking)[:40] in you, you
     for n in (asking, failing):
         js('task', 'close', n, '--discard')
     for n in (d1, d2, d3):
         js('task', 'close', n, '--discard')
 
-    # 14e. `S` in the Tasks view opens a shell: in the task's working copy on its row, the
-    # project's shell in the main checkout from the chat. The workspace key goes back to the
-    # Tasks view. A second `S` enters the same session, and the worker keeps its turn: no
-    # hand, no stop. After `exit`, `S` makes a new project shell (docs/tasks.md "TUI").
+    # 14e. `S` in the chat opens a shell: in the working copy of the task shown beside it, the
+    # project's shell in the main checkout from the chat. The workspace key goes back to the chat.
+    # A second `S` enters the same session, and the worker keeps its turn: no hand, no stop. After
+    # `exit`, `S` makes a new project shell (docs/tasks.md "TUI").
     mark('14e')
     shell_gate = work / 'shell-gate'
     sh = js('task', 'new', 'WAIT %s' % shell_gate)['id']
@@ -1946,39 +1942,32 @@ def part_core(created=None):
     where = b'printf "at:%s\\n" "${PWD##*/}"\r'
 
     prompt = r'(?m)\$ *$'
-    # ^ The raw frames of the list and the chat with the `S` hint, replayed into the Human
+    # ^ The raw frames of Home and the chat with the `S` hint, replayed into the Human
     # Verify captures; `.work/` is git-ignored.
     captures = Path(__file__).resolve().parents[1] / '.work' / 'captures'
     captures.mkdir(parents=True, exist_ok=True)
     for cols in (80, 120):
         frames = []
-        hinted = tui_screens(wsx, env, project, [
-            (r'WORKSPACE', b't'),
-            (r'#%d +working' % sh, b'm'),
+        hinted = chat_screens(wsx, env, project, [
+            (r'HOME', b'\r'),
             (r'LEAD', b'')], cols=cols, raw=frames)
-        (captures / ('tasks-%d.ans' % cols)).write_bytes(frames[1])
-        (captures / ('manager-%d.ans' % cols)).write_bytes(frames[2])
-        # ^ The footer keeps `(S)hell` and `Esc: close` at both widths.
-        assert re.search(r'(?m)^ TASKS +\(j/k\)move +\(enter\)detail +\(m\)lead +\(S\)hell +Esc: close ', hinted[1]), hinted[1]
-        # ^ The footer line by its content: `(u)sage` follows `(a)gent`, fits at 120 columns and
-        # goes before `(o)verview` at 80 (ui/mod.rs `status_bar`).
-        footer = re.search(r'(?m)^ TASKS .*$', hinted[1]).group(0)
-        assert bool(re.search(r'\(a\)gent +\(u\)sage', footer)) == (cols == 120), footer
-        assert re.search(r'(?m)^ LEAD +\(i\)message +\(/\)find +\(S\)hell +Esc: back +\(j/k\)scroll ', hinted[2]), hinted[2]
-    # ^ The rows follow the ledger's open order (Moving chains, then Waiting ones; task_list.rs
-    # `rows`), after the "N wait for you" row while the ledger's `for_you` has items.
+        (captures / ('home-%d.ans' % cols)).write_bytes(frames[0])
+        (captures / ('manager-%d.ans' % cols)).write_bytes(frames[1])
+        # ^ Home's footer opens a row and moves; the chat's keeps `(S)hell` and `Esc: back` at both widths.
+        assert re.search(r'(?m)^ HOME +\(j/k\)move +\(enter\)open ', hinted[0]), hinted[0]
+        assert re.search(r'(?m)^ LEAD +\(i\)message +\(/\)find +\(S\)hell +Esc: back +\(j/k\)scroll ', hinted[1]), hinted[1]
+    # ^ The chat's tasks follow the ledger's open order (`chat_view::rows`).
     ledger_now = js('chat', 'ledger')
-    to_row = b'j' * ([task['id'] for task in ledger_now['open']].index(sh) + bool(ledger_now['for_you'])) + b'\r'
-    shown_task = r'WAIT .*#%d\b' % sh
-    tui_screens(wsx, env, project, [
-        (r'WORKSPACE', b't'),
-        (r'#%d +working' % sh, to_row),
+    to_row = b't' + b'j' * [task['id'] for task in ledger_now['open']].index(sh) + b'\r'
+    shown_task = r'#%d WAIT ' % sh
+    chat_screens(wsx, env, project, [
+        (r'HOME', b'\r'),
+        (r'LEAD', to_row),
         (shown_task, b'S'),
         (prompt, where),
         (r'at:%s' % re.escape(copy_name), b'\x01w'),
         (shown_task, b'\x1b'),
-        (r'(?m)^ TASKS ', b'm'),
-        (r'LEAD', b'S'),
+        (r'(?m)^ LEAD +\(i\)', b'S'),
         (prompt, where),
         (r'at:%s' % re.escape(project.name), b'')])
     copy_path = show(sh)['record']['working_copy']
@@ -1986,22 +1975,21 @@ def part_core(created=None):
     main_shells = [label for label in sessions_at(project) if not label.startswith('task-')]
     assert len(task_shells) == 1 and main_shells == ['shell'], (task_shells, main_shells)
     main_ids = [i for i, label in zip(sessions_at(project, 'id'), sessions_at(project)) if not label.startswith('task-')]
-    again = tui_screens(wsx, env, project, [
-        (r'WORKSPACE', b't'),
-        (r'#%d +working' % sh, to_row),
+    again = chat_screens(wsx, env, project, [
+        (r'HOME', b'\r'),
+        (r'LEAD', to_row),
         (shown_task, b'S'),
         (r'at:%s' % re.escape(copy_name), b'\x01w'),
         (shown_task, b'\x1b'),
-        (r'(?m)^ TASKS ', b'm'),
-        (r'LEAD', b'S'),
+        (r'(?m)^ LEAD +\(i\)', b'S'),
         (r'at:%s' % re.escape(project.name), b'')])
     assert 'TASK ' not in again[3] and 'LEAD' not in again[-1], again
     assert [label for label in sessions_at(copy_path) if label != 'task-%d' % sh] == task_shells
     assert [label for label in sessions_at(project) if not label.startswith('task-')] == main_shells
     # ^ The same project shell, its earlier output on the screen; the workspace key and its
     # exit go back to the chat, and the next `S` makes a new one.
-    exited = tui_screens(wsx, env, project, [
-        (r'WORKSPACE', b'tm'),
+    exited = chat_screens(wsx, env, project, [
+        (r'HOME', b'\r'),
         (r'LEAD', b'S'),
         (r'at:%s' % re.escape(project.name), b'\x01w'),
         (r'LEAD', b'S'),
@@ -2053,13 +2041,12 @@ def part_core(created=None):
     assert wait_state(lt, 'ready', 'failed')['state'] == 'ready', show(lt)
     ask = js('task', 'new', 'NEEDS WebSearch NOOP')['id']
     wait_state(ask, 'waiting')
-    # ^ The list opens on its first row, in the ledger's chain order: `j` moves down to the row of `n`, read when asked.
-    # ^ The Tasks list's first row is "N wait for you" while the ledger's `for_you` has items.
-    rows_to = lambda n: b'j' * ([task['id'] for task in js('chat', 'ledger')['open']].index(n) + bool(js('chat', 'ledger')['for_you'])) + b'\r'
-    ready_footer = r'(?m)^ TASK +\(j/k\)scroll +\(S\)hell +\(L\)and +\(H\)and +Esc: back'
-    seen = tui_screens(wsx, env, project, [
-        (r'WORKSPACE', b't'),
-        (r'#%d +ready' % lt, rows_to(lt)),
+    # ^ The chat's tasks list opens on its first row, in the ledger's chain order: `j` moves down to the row of `n`, read when asked.
+    rows_to = lambda n: lambda: b't' + b'j' * [task['id'] for task in js('chat', 'ledger')['open']].index(n) + b'\r'
+    ready_footer = r'(?m)^ TASK +\(j/k\)scroll +\(S\)hell +\(L\)and +\(H\)and +tab: chats? +Esc: close'
+    seen = chat_screens(wsx, env, project, [
+        (r'HOME', b'\r'),
+        (r'LEAD', rows_to(lt)),
         (ready_footer, b'H'),
         (r'Take over #%d\? \(y\)es  \(n\)o' % lt, b'n'),
         (ready_footer, b'L'),
@@ -2067,10 +2054,10 @@ def part_core(created=None):
         (r'State +landed', b'')])
     assert '(a)nswer' not in seen[2] and 'Take over' not in seen[4], seen
     assert show(lt)['state'] == 'landed' and main_has('tuilanded.txt'), show(lt)
-    seen = tui_screens(wsx, env, project, [
-        (r'WORKSPACE', b't'),
-        (r'#%d +waiting' % ask, rows_to(ask)),
-        (r'(?m)^ TASK +\(j/k\)scroll +\(S\)hell +\(a\)nswer +\(H\)and +Esc: back', b'L'),
+    seen = chat_screens(wsx, env, project, [
+        (r'HOME', b'\r'),
+        (r'LEAD', rows_to(ask)),
+        (r'(?m)^ TASK +\(j/k\)scroll +\(S\)hell +\(a\)nswer +\(H\)and +tab: chats? +Esc: close', b'L'),
         (r'(?m)^ TASK .*\(a\)nswer', b'a'),
         (r'(?s)> #%d\b.*LEAD' % ask, b'')])
     assert 'Land #' not in seen[2], seen[2]
@@ -2818,15 +2805,14 @@ def part_core(created=None):
     # link, Enter enters that session and the workspace key comes back to the chat on that link; the next `[`
     # reaches the board's file (an older quote link is not one `[` further), which Enter shows in place of the chat and Esc closes. A routine's post
     # (any `wsx task post`, here the retrospect's) has its bar in the secondary colour.
-    tui_screens(wsx, env, project, [
-        (r'WORKSPACE', b't'), (r'\(m\)lead', b'm'), (r'LEAD', b'S'), (r'(?m)\$ *$', b'')])
+    chat_screens(wsx, env, project, [
+        (r'HOME', b'\r'), (r'LEAD', b'S'), (r'(?m)\$ *$', b'')])
     shell_id = next(i for i, label in zip(sessions_at(project, 'id'), sessions_at(project)) if label == 'shell')
     subprocess.run([str(wsx), 'task', 'post', '-p', 'demo', '--title', 'session shell'], env=env, cwd=project,
                    input='[shell in main](session/%d) exited\n' % shell_id, text=True, check=True)
     frames = []
-    linked = tui_screens(wsx, env, project, [
-        (r'WORKSPACE', b't'),
-        (r'\(m\)lead', b'm'),
+    linked = chat_screens(wsx, env, project, [
+        (r'HOME', b'\r'),
         (r'\(\[/\]\)link', b'['),
         (r'(?m)^ LEAD +Enter: open +\(\[/\]\)link +Esc: clear +\(i\)message', b'\r'),
         (r'(?m)\$ *$', b'\x01w'),
@@ -2835,12 +2821,12 @@ def part_core(created=None):
         (r'(?s)files/routine-out/board.html +\d+/\d+\n.*<p>board</p>', b'\x1b'),
         (r'(?m)^ LEAD +Enter: open', b'\x1b'),
         (r'(?m)^ LEAD +\(i\)message', b'\x1b'),
-        (r'\(m\)lead', b'\x1b'), (r'WORKSPACE', b'')], raw=frames)
+        (r'HOME', b'')], raw=frames)
     # ^ The chat shows the words, not `[words](session/N)`.
-    assert 'shell in main exited' in linked[2] and '(session/' not in linked[2], linked[2]
-    assert re.search(r'(?m)^ LEAD ', linked[5]) and 'shell in main exited' in linked[5], linked[5]
-    assert re.search(r'(?m)^ \u2502 shell in main exited', linked[2]), linked[2]
-    assert re.search(r'38;2;184;140;240[;0-9]*m\u2502', frames[2].decode('utf-8', 'replace')), 'a wsx post has no secondary bar'
+    assert 'shell in main exited' in linked[1] and '(session/' not in linked[1], linked[1]
+    assert re.search(r'(?m)^ LEAD ', linked[4]) and 'shell in main exited' in linked[4], linked[4]
+    assert re.search(r'(?m)^ \u2502 shell in main exited', linked[1]), linked[1]
+    assert re.search(r'38;2;184;140;240[;0-9]*m\u2502', frames[1].decode('utf-8', 'replace')), 'a wsx post has no secondary bar'
     # ^ A post with a level (`wsx task post --level warn|bad`, docs/tasks.md "Routines") shows the word in its
     # heading and the bar in the warning or error colour; `--key` drops a repeat with exit 0.
     for level, text in (('warn', 'rss over 8 GB'), ('bad', 'rss over 12 GB')):
@@ -2854,21 +2840,21 @@ def part_core(created=None):
                                input='x\n', text=True, capture_output=True)
     assert bad_level.returncode == 2, bad_level
     leveled = []
-    shown = tui_screens(wsx, env, project, [
-        (r'WORKSPACE', b't'), (r'\(m\)lead', b'm'),
-        (r'(?s)rss over 8 GB.*rss over 12 GB', b'\x1b'), (r'\(m\)lead', b'\x1b'), (r'WORKSPACE', b'')], raw=leveled)
-    assert re.search(r'(?m)\d\d:\d\d +warn *$', shown[2]) and re.search(r'(?m)\d\d:\d\d +bad *$', shown[2]), shown[2]
+    shown = chat_screens(wsx, env, project, [
+        (r'HOME', b'\r'),
+        (r'(?s)rss over 8 GB.*rss over 12 GB', b'\x1b'), (r'HOME', b'')], raw=leveled)
+    assert re.search(r'(?m)\d\d:\d\d +warn *$', shown[1]) and re.search(r'(?m)\d\d:\d\d +bad *$', shown[1]), shown[1]
     assert 'again' not in shown[2], shown[2]
-    colored = leveled[2].decode('utf-8', 'replace')
+    colored = leveled[1].decode('utf-8', 'replace')
     for rgb, word in (('224;151;91', 'warn'), ('234;105;126', 'bad')):
         assert re.search(r'38;2;%s[;0-9]*m(?:\x1b\[[;0-9]*m)*  %s' % (rgb, word), colored), 'the %s word has no colour' % word
     # ^ An image `![alt](files/<path>)` is a link line with its path: the TUI draws no picture (docs/tasks.md "TUI").
     subprocess.run([str(wsx), 'task', 'post', '-p', 'demo', '--title', 'studio image'], env=env, cwd=project,
                    input='Thumbnail: ![trend](files/.studio-data/trend.jpg)\n', text=True, check=True)
-    pictured = tui_screens(wsx, env, project, [
-        (r'WORKSPACE', b't'), (r'\(m\)lead', b'm'),
-        (r'Thumbnail: files/\.studio-data/trend\.jpg', b'\x1b'), (r'\(m\)lead', b'\x1b'), (r'WORKSPACE', b'')])
-    assert '![' not in pictured[2] and '(files/' not in pictured[2], pictured[2]
+    pictured = chat_screens(wsx, env, project, [
+        (r'HOME', b'\r'),
+        (r'Thumbnail: files/\.studio-data/trend\.jpg', b'\x1b'), (r'HOME', b'')])
+    assert '![' not in pictured[1] and '(files/' not in pictured[1], pictured[1]
     # ^ `m` in the chat lists the project's media (docs/tasks.md "TUI", "Media"): the To check captures
     # and the pictures and videos the posts link, newest first. Enter shows an item's details and where
     # its file is, `v` steps through all, images and videos, `t` through the tasks. A file gone from the
@@ -2878,25 +2864,25 @@ def part_core(created=None):
     trend.write_bytes(b'\x89PNG\r\n\x1a\n' + b'\0' * 32)
     subprocess.run([str(wsx), 'task', 'post', '-p', 'demo', '--title', 'studio missing'], env=env, cwd=project,
                    input='Missing: ![gone](files/.studio-data/gone.jpg)\n', text=True, check=True)
-    listed = tui_screens(wsx, env, project, [
-        (r'WORKSPACE', b't'), (r'\(m\)lead', b'm'), (r'\(m\)edia', b'm'),
+    listed = chat_screens(wsx, env, project, [
+        (r'HOME', b'\r'), (r'\(m\)edia', b'm'),
         (r'Media +all +all tasks +1/\d+', b'\r'),
         (r'(?s)files/\.studio-data/gone\.jpg +\d+/\d+.*removed: the file is gone', b'\x1b'),
         (r'Media +all +all tasks', b'j\r'),
         (r'(?s)files/\.studio-data/trend\.jpg +\d+/\d+.*image, linked by demo.*file:', b'\x1b'),
         (r'Media +all +all tasks', b'v'), (r'Media +images', b'v'), (r'Media +videos', b'v'),
         (r'Media +all +all tasks', b't'), (r'Media +all +#\d+', b'\x1b'),
-        (r'\(i\)message', b'\x1b'), (r'\(m\)lead', b'\x1b'), (r'WORKSPACE', b'')])
+        (r'\(i\)message', b'\x1b'), (r'HOME', b'')])
     # ^ `(i)message` is in the chat's bar only: the media list's bar also starts with LEAD, and a second Esc sent
     # before the chat is drawn joins the first.
     # ^ The file's path wraps at the screen's width, anywhere in it: it is read with the wrapped lines joined.
-    assert str(trend) in re.sub(r'\s*\n ', '', listed[6]), listed[6]; shutil.rmtree(project / '.studio-data')
-    everything, only_images, only_videos, one_task = listed[3], listed[8], listed[9], listed[11]
+    assert str(trend) in re.sub(r'\s*\n ', '', listed[5]), listed[5]; shutil.rmtree(project / '.studio-data')
+    everything, only_images, only_videos, one_task = listed[2], listed[7], listed[8], listed[10]
     assert re.search(r'img +- +removed +\.studio-data/gone\.jpg', everything) and re.search(r'img +- +demo +\.studio-data/trend\.jpg', everything), everything
     assert re.search(r'img +#%d +passed' % shot, everything) and re.search(r'vid +#%d +removed' % video, everything), everything
     assert 'img ' in only_images and 'vid ' not in only_images, only_images
     assert 'vid ' in only_videos and 'img ' not in only_videos, only_videos
-    assert '(t/T)thread' not in listed[12] and '(i)message' in listed[12], listed[12]
+    assert '(t/T)thread' not in listed[11] and '(i)message' in listed[11], listed[11]
     tasks_shown = set(re.findall(r'(?m)(?:img|vid) +(\S+)', one_task)) - {'-'}
     assert len(tasks_shown) == 1 and re.search(r'(?m)(?:img|vid) +#\d+ ', one_task), one_task
     # ^ The terminal output sets a colour only when it changes, so a bar after the heading in the same colour has
@@ -3466,16 +3452,15 @@ def part_worker(created=None):
     tui_screens(wsx, env, project, [
         (r'(?s)[▼▶] demo !(?:[2-9]|\d\d) ✓%d\b.*~ main' % len(js('project', 'check')['open']), b'j'),
         (r'WORKSPACE +\(s\)ession', b'N'),
-        (r'WORKSPACE +\(t\)asks +\(e\)dit +\(w\)orktree', b'')])
+        (r'WORKSPACE +\(e\)dit +\(w\)orktree', b'')])
 
     def owner_said(text):
         lines = [json.loads(line) for line in manager_log.read_text().splitlines() if line.strip()]
         return any(e.get('kind') == 'message' and e.get('from') == 'owner' and e.get('text') == text
                    for e in lines)
 
-    shots = tui_screens(wsx, env, project, [
-        (r'WORKSPACE', b't'),
-        (r'\(m\)lead', b'm'),
+    shots = chat_screens(wsx, env, project, [
+        (r'HOME', b'\r'),
         # ^ The heading names the manager as the chat rows do: its shown name, `Atlas` here.
         (r'(?s)%s demo · opus high +1 to check  1 approval\n.*▸ %s' % (js('chat', 'lead')['name'], item['id']), b'i'),
         (r'Enter: send', b'hello from the tui'),
@@ -3492,7 +3477,7 @@ def part_worker(created=None):
         (r'%s denied' % request, b'\x1b'),
         (r'\(m\)lead', b'\x1b'),
         (r'WORKSPACE', b'')])
-    opened, sent = shots[2], shots[5]
+    opened, sent = shots[1], shots[4]
     assert re.search(r'(?m)^ +▸ %s +#%d +open the file' % (item['id'], seen_item), opened), opened
     assert re.search(r'pass if: it has text', opened) and re.search(r'%s +Approve land #%d' % (request, asks), opened), opened
     assert re.search(r'(?m)^ You +\d\d:\d\d$', sent) and 'hello from the tui' in sent, sent
@@ -3504,9 +3489,9 @@ def part_worker(created=None):
     rows = [json.loads(line) for line in checks_file.read_text().splitlines() if line.strip()]
     assert [r['state'] for r in rows if r['id'] == item['id']][-1] == 'passed', rows
     assert js('chat', 'ledger')['approvals'] == [] and show(asks)['state'] == 'ready'
-    narrow = tui_screens(wsx, env, project, [
-        (r'WORKSPACE', b't'), (r'\(m\)lead', b'm'), (r'(?m)^ You +\d\d:\d\d$', b'\x1b'),
-        (r'\(m\)lead', b'\x1b'), (r'WORKSPACE', b'')], cols=80)[2]
+    narrow = chat_screens(wsx, env, project, [
+        (r'HOME', b'\r'), (r'(?m)^ You +\d\d:\d\d$', b'\x1b'),
+        (r'HOME', b'')], cols=80)[1]
     assert re.search(r'(?m)^ You +\d\d:\d\d$', narrow) and 'hello from the tui' in narrow, narrow
     # `/` finds in the chat (docs/tasks.md "TUI"): "quasar" is only in the 1st and 4th of 210 older
     # turns, past the newest 200 entries, so the find reads the whole log. It starts at the newer
@@ -3520,21 +3505,21 @@ def part_worker(created=None):
         {'kind': 'delivered', 'ids': [90001 + 2 * n], 'unix_ms': long_ago + n * 20_000 + 1},
         {'kind': 'reply', 'id': 90002 + 2 * n, 'to': [90001 + 2 * n], 'unix_ms': long_ago + n * 20_000 + 2000,
          'text': 'The quasar notes are in docs.' if n == 3 else 'Older answer %d.' % n})))
-    found = tui_screens(wsx, env, project, [
-        (r'WORKSPACE', b't'), (r'\(m\)lead', b'm'), (r'\(/\)find', b'/'),
+    found = chat_screens(wsx, env, project, [
+        (r'HOME', b'\r'), (r'\(/\)find', b'/'),
         (r'Enter: keep', b'QUASAR'),
         (r'(?m)^ /QUASAR 2/2', b'\r'),
         (r'n: older', b'n'),
         (r'(?m)^ /QUASAR 1/2', b'N'),
         (r'(?m)^ /QUASAR 2/2', b'\x1b'),
-        (r'\(i\)message', b'\x1b'), (r'\(m\)lead', b'\x1b'), (r'WORKSPACE', b'')])
+        (r'\(i\)message', b'\x1b'), (r'HOME', b'')])
     old_log.unlink()
-    assert 'The quasar notes are in docs.' in found[4], found[4]
-    assert 'Where did the Quasar notes go?' in found[6], found[6]
-    assert '/QUASAR' not in found[8] and 'press i to write' in found[8], found[8]
+    assert 'The quasar notes are in docs.' in found[3], found[3]
+    assert 'Where did the Quasar notes go?' in found[5], found[5]
+    assert '/QUASAR' not in found[7] and 'press i to write' in found[7], found[7]
     # ^ Esc leaves the whole-log find and reads the newest entries again: the owner's last message
     # shows, and the two entries only the older log holds do not.
-    assert 'hello from the tui' in found[8] and 'quasar' not in found[8].lower(), found[8]
+    assert 'hello from the tui' in found[7] and 'quasar' not in found[7].lower(), found[7]
     # 22c. A reply to a To check item (docs/tasks.md "To check"): "x" or "ㅌ" skips an open item with
     # no manager turn and a quiet line; other words close an open item as replied, are its note and go
     # to the manager quoted with the item's check, marked `To check <id> replied:`. Pass and Fail
@@ -3664,14 +3649,14 @@ def part_worker(created=None):
     assert old['text'] == '> STATUS\n\nacross the rolls' and old['quote'] == 1, old
     # ^ In the TUI, Enter on that quote reads the part around message 1, marks it and says how to
     # go back; Esc reads the newest part again.
-    rolled = tui_screens(wsx, env, project, [
-        (r'WORKSPACE', b't'), (r'\(m\)lead', b'm'),
+    rolled = chat_screens(wsx, env, project, [
+        (r'HOME', b'\r'),
         (r'(?m)^   \u258e STATUS$', b'['),
         (r'(?m)^ LEAD +Enter: open', b'\r'),
         (r'(?m)^ LEAD +Esc: newest', b''),
         (r'(?m)^ You +\d\d:\d\d\n   STATUS$', b'\x1b'),
-        (r'across the rolls', b'\x1b'), (r'\(m\)lead', b'\x1b'), (r'WORKSPACE', b'')])
-    assert 'across the rolls' not in rolled[5], rolled[5]
+        (r'across the rolls', b'\x1b'), (r'HOME', b'')])
+    assert 'across the rolls' not in rolled[4], rolled[4]
     for rolled_log in ('log.1.jsonl', 'log.2.jsonl'):
         manager_log.with_name(rolled_log).unlink()
     # The Workspace row of a project shows its name in the accent while the manager's last reply
@@ -3709,18 +3694,14 @@ def part_worker(created=None):
     Path(page).write_text('# demo\n\n## Goal\n\nShip the overview view.\n\n## Tasks\n\n```mermaid\n'
                           'graph LR\n  one[Write it] --> two[Show it]\n```\n\n## Open questions\n\n'
                           + ''.join('Open question %d.\n' % n for n in range(1, 61)))
-    seen = tui_screens(wsx, env, project, [
-        (r'WORKSPACE', b't'),
-        (r'(?m)^ TASKS +\(j/k\)move.*Esc: close +(?:\(\?\)help +)?(?:\(a\)gent +)?(?:\(u\)sage +)?\(o\)verview', b'o'),
+    seen = chat_screens(wsx, env, project, [
+        (r'HOME', b'\r'),
+        (r'(?m)^ LEAD +.*\(j/k\)scroll +\(o\)verview', b'o'),
         (r'(?m)^ OVERVIEW +\(j/k\)scroll +Esc: back', b'jjjjj'),
         (r'(?m)^ Overview demo +6-\d+/\d+$', b'\x1b[6~\x1b[6~\x1b[6~'),
         (r'Open question 60\.', b'\x1b'),
-        (r'(?m)^ TASKS +\(j/k\)move', b'm'),
-        (r'(?m)^ LEAD +.*\(j/k\)scroll +\(o\)verview', b'o'),
-        (r'(?m)^ OVERVIEW +\(j/k\)scroll', b'\x1b'),
         (r'(?m)^ LEAD +.*\(j/k\)scroll +\(o\)verview', b'\x1b'),
-        (r'(?m)^ TASKS +\(j/k\)move', b'\x1b'),
-        (r'WORKSPACE', b'')])
+        (r'HOME', b'')])
     top, scrolled, bottom = seen[2], seen[3], seen[4]
     assert re.search(r'(?m)^ Overview demo +1-\d+/\d+$', top), top
     # ^ The mermaid block is drawn as a Unicode diagram (crates/wsx/src/ui/diagram.rs): its nodes and the arrow between them.
@@ -3728,7 +3709,7 @@ def part_worker(created=None):
     assert 'Ship the overview view.' in top and 'Open question 1.' in top, top
     assert '# demo' not in scrolled and 'Ship the overview view.' not in scrolled and '## Tasks' in scrolled, scrolled
     assert '## Open questions' in bottom or 'Open question 60.' in bottom, bottom
-    assert 'Overview' not in seen[8] and 'LEAD' in seen[8], seen[8]
+    assert 'Overview' not in seen[5] and 'LEAD' in seen[5], seen[5]
     Path(page).write_text('# demo\n\n## Goal\n\nshort\n')
     js('task', 'close', asks, '--discard')
 
@@ -6245,40 +6226,34 @@ def part_host(created=None):
     printed = cli('chat', 'read', '--chat', 'billing').stdout
     assert re.search(r'(?m)^\[%d\] You: STATUS$' % back['id'], printed) and 'Owner' not in printed, printed
     assert [e['id'] for e in js('chat', 'read', '--chat', 'billing')['entries'] if e['kind'] == 'message'][-1] == back['id']
-    # The TUI's Tasks view lists the open chats under Open; Enter opens a chat as `m`
-    # opens the manager's (docs/tasks.md "TUI"), without the manager's items.
-    # ^ The Tasks list's first row is "N wait for you" while the ledger's `for_you` has items.
-    below = len(js('task', 'list')['tasks']) + bool(js('chat', 'ledger')['for_you'])
+    # The TUI's Home lists the open chats; Enter opens a chat (docs/tasks.md "TUI"), without the
+    # manager's items.
     # ^ The manager says something in the chat: a third speaker next to the owner and the chat.
     with (chats_dir / 'billing/log.jsonl').open('a') as chat_log:
         chat_log.write(json.dumps({'unix_ms': int(time.time() * 1000), 'kind': 'message', 'id': 9000001,
                                    'from': 'chat:demo', 'text': 'MANAGER PING'}) + '\n')
-    # ^ The list shows the main chat too: the newest message first, as Home lists them.
+    # ^ Home shows the main chat too: the newest message first.
     listed = sorted((c for c in js('chat', 'ledger')['chats'] if c['listed']), key=lambda c: -c['last_unix_ms'])
     above = [c['name'] for c in listed].index('billing')
     for cols in (120, 80):
-        shots = tui_screens(wsx, env, project, [
-            (r'WORKSPACE', b't'),
-            (r'(?ms)^ Chats$.*^ billing +(?:[…!✓]\d+ +)*open +haiku · Drive the billing', b'j' * (below + above)),
-            (r'\(enter\)chat', b'\r'),
+        shots = chat_screens(wsx, env, project, [
+            (r'(?m)^ billing\b', b'j' * above + b'\r'),
             (r'(?ms)^ billing +\d\d:\d\d$.*CHAT', b'\x1b'),
-            (r'\(m\)lead', b'\x1b'),
-            (r'WORKSPACE', b'')], cols=cols)
-        talk = shots[3]
+            (r'HOME', b'')], cols=cols)
+        talk = shots[1]
         assert 'to check' not in talk and re.search(r'(?m)^ billing +\d\d:\d\d$', talk), talk
         # ^ The title is the chat's name and its model; the main chat's message is one folded line
         # (`Talked to demo`) that opens to its words.
         assert 'billing · haiku' in talk and 'demo · billing' not in talk and 'MANAGER PING' not in talk, talk
         assert re.search(r'(?m)^ Talked to demo +Show', talk), talk
-    # Dismiss (docs/tasks.md "Chats"): `x` on the chat's row takes it off the list and shows `+1 dismissed`;
-    # the chat stays open, and a message to it lists the row again (`chats_home::listed`).
-    row = r'(?m)^ billing +(?:[…!✓]\d+ +)*open'
-    shots = tui_screens(wsx, env, project, [
-        (r'WORKSPACE', b't'),
-        (r'(?ms)^ Chats$.*^ billing +(?:[…!✓]\d+ +)*open +haiku · Drive the billing', b'j' * (below + above)),
+    # Dismiss (docs/tasks.md "Chats"): `x` on the chat's row takes it off Home; the chat stays open,
+    # and a message to it lists the row again (`chats_home::listed`).
+    row = r'(?m)^ billing\b'
+    shots = chat_screens(wsx, env, project, [
+        (row, b'j' * above),
         (r'\(x\)dismiss', b'x'),
-        (r'\+1 dismissed', b'')])
-    assert re.search(row, shots[1]) and not re.search(row, shots[3]), shots[3]
+        (r'Dismissed billing', b'')])
+    assert re.search(row, shots[0]) and not re.search(row, shots[2]), shots[2]
     assert not next(c for c in js('chat', 'ledger')['chats'] if c['name'] == 'billing')['listed']
     assert chats()['billing']['state'] == 'open'
     again = js('chat', 'say', '--to', 'billing', 'STATUS')
@@ -6422,15 +6397,17 @@ def part_host(created=None):
     day = today(ledger)[0]
     stamp = time.localtime(day['day_ms'] / 1000)
     label = r'^ %s +%d ' % (time.strftime('%a', stamp), stamp.tm_mday)
-    # ^ The TUI lists the ledger's open tasks in the ledger's order (wsx-core `task::chains`).
-    # ^ The Tasks list's first row is "N wait for you" while the ledger's `for_you` has items.
-    to_held = b'j' * ([task['id'] for task in ledger['open']].index(held) + bool(ledger['for_you'])) + b'\r'
-    pinged = tui_screens(wsx, env, project, [
-        (r'WORKSPACE', b't'),
-        (r'(?s)■ build.*\(u\)sage', b'u'),
-        (r'■ cache read', to_held),
-        (r'Usage ', b'')])
-    costs, tokens, detail = pinged[1:]
+    # ^ Home's `u` shows the days of every project; `u` again the tokens. The chat's tasks list the
+    # open tasks in the ledger's order (wsx-core `task::chains`); Enter shows the held task's detail.
+    to_held = b't' + b'j' * [task['id'] for task in ledger['open']].index(held) + b'\r'
+    pinged = chat_screens(wsx, env, project, [
+        (r'HOME', b'u'),
+        (r'■ build.*■ manager', b'u'),
+        (r'■ cache read', b'\x1b'),
+        (r'HOME', b'\r'),
+        (r'LEAD', to_held),
+        (r'Usage ', b'')], cols=200)
+    costs, tokens, detail = pinged[1], pinged[2], pinged[-1]
     # ^ A turn can land between the reads: the TUI shows the ledger as it was before or
     # after the TUI ran, so the row must equal one of the two.
     before, after = today(ledger), today(js('chat', 'ledger'))
@@ -7351,9 +7328,8 @@ def part_chats(created=None):
     assert not [e for e in other_entries() if e['kind'] == 'message' and e['from'] == 'events'
                 and '#%d ' % n in e['text'] and 'reach lesson' in e['text']], other_entries()
     # The TUI draws the same words as the chat entry's short form.
-    tui_screens(wsx, env, project, [
-        (r'WORKSPACE', b't'),
-        (r'\(m\)lead', b'm'),
+    chat_screens(wsx, env, project, [
+        (r'HOME', b'\r'),
         (r'other #%d done' % n, b'\x1b'),
         (r'\(m\)lead', b'\x1b'),
         (r'WORKSPACE', b'')])
