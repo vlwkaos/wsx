@@ -2303,7 +2303,10 @@ if (await evaluate("document.querySelectorAll('.log .bubble[data-speaker=\"peer\
 const plansName = "[...document.querySelectorAll('.log [data-talk] a.talk-name')].find((node) => node.getAttribute('href') === '#/c/plans')";
 await evaluate(`(() => { const log = document.querySelector('.log'); log.scrollTop += ${plansName}.getBoundingClientRect().top - log.getBoundingClientRect().top - log.clientHeight / 2; log.dispatchEvent(new Event('scroll')); })()`);
 await until("!!document.querySelector('.jump')", "no Jump to latest with the reader up at the talk card");
-const behindJump = await evaluate(`(() => { const log = document.querySelector('.log'), jump = document.querySelector('.jump'), name = ${plansName}, words = name.firstChild, was = words.nodeValue;
+// ^ A task's lines fold into its newest, so little may lie above the card: a spacer above it (taken out again) lets the log scroll to put the name at Jump's centre.
+const behindJump = await evaluate(`(() => { const log = document.querySelector('.log'), jump = document.querySelector('.jump'), name = ${plansName}, words = name.firstChild, was = words.nodeValue, pad = document.createElement('div');
+  pad.style.height = log.clientHeight + 'px';
+  log.prepend(pad);
   words.nodeValue = 'plans-and-releases';
   const over = jump.getBoundingClientRect(), x = over.left + over.width / 2, y = over.top + over.height / 2, at = name.getBoundingClientRect();
   log.scrollTop += at.top + at.height / 2 - y;
@@ -2312,6 +2315,7 @@ const behindJump = await evaluate(`(() => { const log = document.querySelector('
   jump.style.visibility = '';
   const onTop = jump.contains(document.elementFromPoint(x, y));
   words.nodeValue = was;
+  pad.remove();
   return { under, onTop }; })()`);
 if (!behindJump.under || !behindJump.onTop) await fail(`a talk card's name under Jump to latest takes its tap: ${JSON.stringify(behindJump)}`);
 if (await count(".jump")) await toLatest("the managers' messages");
