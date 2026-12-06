@@ -4394,7 +4394,7 @@ merge_seconds = 3
         chat = wait(lambda: (lambda data: data if any(r.get('id') == reply_id for r in data['rows']) else None)(
             steady(owner, 'GET', '/api/tasks/%d/chat' % demo)[1]), 'manager reply row')
         reply = next(r for r in chat['rows'] if r.get('id') == reply_id)
-        assert reply['text'].startswith('open: #1 ready') and reply['name'] == 'demo' and chat['running'], chat
+        assert reply['text'].startswith('open: #1 ready') and reply['name'] == chat['manager']['name'] != 'demo' and chat['manager']['shown'] == 'demo' and chat['running'], chat
         assert {r['kind'] for r in chat['rows']} <= {'message', 'line', 'quiet', 'note', 'talk'}, chat['rows']
         # ^ The manager's replies count apart from the workers' (docs/tasks.md "Usage").
         manager_usage = steady(owner, 'GET', '/api/tasks/%d/usage' % demo)[1]['today']['manager']
@@ -4460,7 +4460,10 @@ merge_seconds = 3
         role_chat = wait(lambda: (lambda data: data if any(manager_said(r) for r in data['rows']) else None)(
             steady(owner, 'GET', '/api/tasks/%d/chat?chat=notes' % demo)[1]), 'chat reply')
         # ^ A chat with no agent of its own shows the manager's agent.
-        assert role_chat['manager'] == {'name': 'notes', 'id': 'notes', 'lead': False, 'projects': ['demo'], 'agent': {'adapter': 'claude', 'model': 'fake-manager', 'effort': 'high'}} and 'chats' not in role_chat and role_chat['running'], role_chat
+        # ^ The chat is `shown`; its agent is `name`, one picked word that is not the chat's name.
+        lead_word = role_chat['manager'].pop('name')
+        assert lead_word.isalpha() and lead_word.istitle(), lead_word
+        assert role_chat['manager'] == {'shown': 'notes', 'id': 'notes', 'projects': ['demo'], 'agent': {'adapter': 'claude', 'model': 'fake-manager', 'effort': 'high'}} and 'chats' not in role_chat and role_chat['running'], role_chat
         # ^ The overview is the observer's: it follows the chat's files within a poll.
         # ^ The chats besides the main chat, which is a row of Home as the others are (`main`).
         overview_chats = lambda count: wait(lambda: (lambda chats: chats if len(chats) == count and all(c['news'] for c in chats if c['name'] == 'notes') else None)(
@@ -4581,7 +4584,7 @@ merge_seconds = 3
         def rows_equal_overviews():
             for row in steady(owner, 'GET', '/api/tasks/%d' % demo)[1]['chats']:
                 own = steady(owner, 'GET', '/api/tasks/%d%s' % (demo, '' if row['main'] else '?chat=' + row['name']))[1]
-                if row['news'] != own['news'] or row['first'] != (own['needs'] or [None])[0] or row['asks'] != len(own['asks']) or row['manager'] != (own['manager'] if row['main'] else row['shown']):
+                if row['news'] != own['news'] or row['first'] != (own['needs'] or [None])[0] or row['asks'] != len(own['asks']):
                     return False
             return True
         wait(rows_equal_overviews, 'a chat row does not say what its overview says')
@@ -4934,7 +4937,8 @@ merge_seconds = 3
         # time and the next try; the pause before them and the reply after stay as they were.
         plans_rows = steady(owner, 'GET', '/api/tasks/%d/chat' % ids['plans'])[1]['rows']
         stops = [r for r in plans_rows if 'stopped' in r['text']]
-        assert [r['text'] for r in stops] == ['plans stopped 3 times: Failed to authenticate. API Error: 401; next try 12:11'], stops
+        plans_lead = steady(owner, 'GET', '/api/tasks/%d/chat' % ids['plans'])[1]['manager']['name']
+        assert [r['text'] for r in stops] == [plans_lead + ' stopped 3 times: Failed to authenticate. API Error: 401; next try 12:11'], stops
         assert stops[0]['kind'] == 'note' and stops[0]['danger'], stops
         assert not any('New conversation' in r['text'] or 'resumes at 1' in r['text'] for r in plans_rows), plans_rows
         assert sum('resumes at 09:11' in r['text'] for r in plans_rows) == 1, plans_rows
@@ -4951,8 +4955,8 @@ merge_seconds = 3
             # "Find"): every match the whole log has, as `all=true` sent before.
             whole = steady(owner, 'GET', '/api/tasks/%d/chat?find=QUASAR' % ids['plans'])[1]
             peer = lambda chat, key: {r['name'] for r in chat['rows'] if r.get('author') == 'peer:chat:' + key}
-            assert ui_chat['manager'] == {'name': 'Atlas', 'id': 'ui', 'lead': True, 'agent': {'adapter': 'claude', 'model': 'fake-manager', 'effort': 'high'}} and peer(ui_chat, 'plans') == {'plans'}, (ui_chat['manager'], peer(ui_chat, 'plans'))
-            assert plans_chat['manager']['name'] == 'plans' and peer(whole, 'ui') == {'ui'}, (plans_chat['manager'], peer(whole, 'ui'))
+            assert ui_chat['manager'] == {'shown': 'ui', 'name': 'Atlas', 'id': 'ui', 'agent': {'adapter': 'claude', 'model': 'fake-manager', 'effort': 'high'}} and peer(ui_chat, 'plans') == {'plans'}, (ui_chat['manager'], peer(ui_chat, 'plans'))
+            assert plans_chat['manager']['shown'] == 'plans' and peer(whole, 'ui') == {'ui'}, (plans_chat['manager'], peer(whole, 'ui'))
             # ^ The window is 200 log entries; a ping, a recap request or a repeat shows no row.
             assert plans_chat['skipped'] > 0 and 0 < len(plans_chat['rows']) <= 200, (plans_chat['skipped'], len(plans_chat['rows']))
             assert whole['skipped'] == 0 and whole['rows'][0]['text'] == 'Where did the Quasar notes go?', (whole['skipped'], whole['rows'][:1])
@@ -5143,7 +5147,7 @@ merge_seconds = 3
                 if overview['to_check']:
                     items.append((overview['to_check'], '%d to check' % overview['to_check'], '#/p/%d/checks' % project))
                 if names[project] == wrote:
-                    items.append((1, overview['manager'] + ' wrote to you', '#/c/' + names[project]))
+                    items.append((1, names[project] + ' wrote to you', '#/c/' + names[project]))
                 if items:
                     projects.append((project, names[project], items))
             count = sum(item[0] for _, _, items in projects for item in items)
