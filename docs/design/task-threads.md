@@ -1,6 +1,6 @@
 # Threads: a reply or an ask opens one; To check is asked after live
 
-Design only (task 589, owner wsx 6419 and 6325; replaces the task thread of task 580). Nothing is built.
+Design of task 589 (owner wsx 6419 and 6325; replaces the task thread of task 580). The owner approved it on 2026-12-06 (wsx 6553: "do everything here approved for the thread"); see [Decisions](#decisions). The build waits for #593, which changes the same chat files.
 
 | Part | Measured before any build | Result |
 |---|---|---|
@@ -42,6 +42,8 @@ stateDiagram-v2
   Closed --> Asks: the lead asks in it again
 ```
 
+This is the one lifecycle; wsx-core derives the state from the log, nothing stores it. **Asks**: a row of the thread is in `open_asks` (a lead ask, a pushed need with no owner message after it), or its root is an asked To check item not decided or withdrawn. Otherwise **with the lead** when the thread's newest row is the owner's, else **closed**.
+
 | Row | Its place |
 |---|---|
 | The owner's message | the thread of the row it quotes or answers (`quote`, `check`); written in a thread, it is a quote of the root; otherwise the chat |
@@ -63,7 +65,7 @@ stateDiagram-v2
 
 A lead reply in a thread that asks nothing only raises the bar's count. Slack's lesson ([research](chat-threads-research.md)) is that hidden replies get lost, so only an ask leaves the thread.
 
-**For you** opens a thread at the asking row (`#/c/<chat>/thread/<root id>`, the row marked as found). A task that waits opens its sheet, as today.
+**For you** and the owner-wait push open a thread at the asking row (`#/c/<chat>/thread/<root id>`, beside `#/c/<chat>/task/<n>` in `store.js`; the row marked as found). A task that waits opens its sheet, as today.
 
 ### Records
 
@@ -166,6 +168,7 @@ a: a reply opens a thread. b: a task is a thread (#580). c: a row that asks the 
 **Decides: owner answers out of reach** (owner 6419: "ping pong on chat transcript to answer"), fewest first, ties by fewer rows. a+c and a+c+t both reach 1; a+c+t draws 49 fewer rows. The 7-day window (`--days 7`) ranks the same: 14 → 1, rows 291 → 256.
 
 - **The cost:** the owner changes view between two messages 54 times in 80, against 0 today. A thread that asks surfaces at the end, so the owner answers from there and the main chat stays where it was.
+- The built rule is replayed by wsx-core itself: a wsx-core example, `cargo run -q -p wsx-core --example chat_threads -- <chat folder> --since <ms> --until <ms>`, prints the window's rows as JSON with each row's thread root, and `measure.py --built` counts the a+c+t column from that output instead of its Python `place`.
 - Method: the replay's flat column draws 516 rows; wsx-core's `chat_rows` copy in the script draws 516 for the same window. Every thread with replies keeps its row in the main chat, also after its ask is answered, so a and c rows are an upper bound.
 - The first run decided on all pairs together and gave 44–47 for every rule. The owner's side was split out because the request is about answering. The lead's side is in the table.
 - Not modelled: the owner writing in the main chat after an ask instead of in its thread. Each such message is one more answer out of reach.
@@ -195,10 +198,12 @@ a: a reply opens a thread. b: a task is a thread (#580). c: a row that asks the 
 | The main chat mentioning the thread and a task | ![](task-threads/mention-390-dark.png) [light](task-threads/mention-390-light.png) | [dark](task-threads/mention-1280-dark.png), [light](task-threads/mention-1280-light.png) |
 | For you: the tapped ask opens its thread | ![](task-threads/foryou-390-dark.png) [light](task-threads/foryou-390-light.png) | [dark](task-threads/foryou-1280-dark.png), [light](task-threads/foryou-1280-light.png) |
 
-## Open questions
+## Decisions
 
-| | Question | Recommendation |
+The owner approved the three recommendations on 2026-12-06 (wsx 6553: "do everything here approved for the thread").
+
+| | Question | Decision |
 |---|---|---|
 | 1 | Rule a+c+t (1 answer out of reach, 428 rows) or a+b+c (9 out of reach, 347 rows, task talk in threads)? | a+c+t: the request is the answering; the task row already gives most of the row cut. |
 | 2 | A thread that asks: one row that moves to the chat's end, or one line added at each ask? | One row that moves: the chat grows by no row per ask. |
-| 3 | The owner changes view 54 times in 14 days. Open a thread beside the chat at 1280 px instead of over it? | Beside it at 1280 px; over it on a phone. |
+| 3 | Open a thread beside the chat at 1280 px, or over it? | Beside it at 1280 px; over it on a phone. |
