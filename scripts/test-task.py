@@ -6127,6 +6127,10 @@ def part_host(created=None):
     # 32r. Chats (docs/tasks.md "Chats"): a chat is the manager host with a name, a goal, its own
     # log and notes. Only the owner opens, lists and closes them. A chat hears only its own tasks.
     mark('32r')
+    # ^ No task of an earlier section is open: a chat's `task new` refuses files that meet an open
+    # task's, so one that 32q left after a failure would hide the chat's task below (children first).
+    for n in sorted((t['id'] for t in js('task', 'list')['tasks']), key=lambda n: show(n)['record']['parent'] is None):
+        js('task', 'close', n, '--discard')
     chats_dir, chats, chat_entries, chat_reply = chat_helpers(created)
     repo_id = Path(created['task_dir']).parent.name
     goal = base / 'chat-goal.md'

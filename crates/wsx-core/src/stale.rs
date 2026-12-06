@@ -634,9 +634,21 @@ pub fn leftovers(project_id: &str, main: &Path, world: &World) -> Vec<Leftover> 
     else {
         return Vec::new();
     };
-    let tasks = crate::task::view::project_tasks(project_id).unwrap_or_default();
+    // ^ What exists on disk is read before the store: a task's folder is made before its copy and
+    // branch, so each copy or branch read here has its task in the store read after it, and a
+    // creation that is running is never taken for a copy of no task.
     let worktrees = crate::git::worktree::list_worktrees(main).unwrap_or_default();
     let branches = task_branches(main);
+    let siblings: Vec<PathBuf> = main
+        .parent()
+        .and_then(|parent| std::fs::read_dir(parent).ok())
+        .into_iter()
+        .flatten()
+        .flatten()
+        .map(|entry| entry.path())
+        .chain(worktrees.iter().map(|entry| entry.path.clone()))
+        .collect();
+    let tasks = crate::task::view::project_tasks(project_id).unwrap_or_default();
     let mut found = Vec::new();
     let mut add = |kind, owner, what: String, session| {
         found.push(Leftover {
@@ -702,15 +714,6 @@ pub fn leftovers(project_id: &str, main: &Path, world: &World) -> Vec<Leftover> 
     }
     // ^ wsx's naming with no task in the store: a creation that ended between its copy and its
     // record, or a store that lost the task.
-    let siblings: Vec<PathBuf> = main
-        .parent()
-        .and_then(|parent| std::fs::read_dir(parent).ok())
-        .into_iter()
-        .flatten()
-        .flatten()
-        .map(|entry| entry.path())
-        .chain(worktrees.iter().map(|entry| entry.path.clone()))
-        .collect();
     let git_dir = crate::task::copy::git_common_dir(main).ok();
     let mut seen_paths: Vec<&PathBuf> = Vec::new();
     for path in &siblings {
