@@ -32,26 +32,60 @@ fn a_reply_an_ask_and_a_task_place_rows_in_threads() {
     .map(|line| serde_json::from_value(line.clone()).unwrap())
     .collect();
     let refs: Vec<&ChatEntry> = log.iter().collect();
-    let asks = [OpenAsk { id: 9, unix_ms: 180, quote: "Which check?".into() }];
+    let asks = [OpenAsk {
+        id: 9,
+        unix_ms: 180,
+        quote: "Which check?".into(),
+    }];
     let rows = chat_rows(&refs, &[], &asks, &[], &Names { own: "Atlas" });
-    let thread = |key: &str| rows.iter().find(|row| row.key == key).unwrap().thread.as_deref();
+    let thread = |key: &str| {
+        rows.iter()
+            .find(|row| row.key == key)
+            .unwrap()
+            .thread
+            .as_deref()
+    };
     assert_eq!(thread("message-3"), Some("reply-2"), "{rows:#?}");
     assert_eq!(thread("reply-4"), Some("reply-2"));
     assert_eq!(thread("message-8"), Some("reply-7"));
     assert_eq!(thread("reply-9"), Some("reply-7"));
     assert_eq!(thread("message-11"), Some("check-c4"));
     // ^ t: #3's lines are one row, its newest.
-    let lines: Vec<&str> = rows.iter().filter(|row| row.kind == RowKind::Line).map(|row| row.text.as_str()).collect();
+    let lines: Vec<&str> = rows
+        .iter()
+        .filter(|row| row.kind == RowKind::Line)
+        .map(|row| row.text.as_str())
+        .collect();
     assert_eq!(lines, ["#3 landed", "#5 started"]);
     // ^ The main chat: no reply of a thread but its open ask, which comes last.
     let mut shown: HashSet<&str> = rows.iter().map(|row| row.key.as_str()).collect();
     shown.insert("check-c4");
-    let main: Vec<&str> = rows.iter().filter(|row| in_main(row, &shown)).map(|row| row.key.as_str()).collect();
-    assert_eq!(main, ["message-1", "reply-2", "reply-7", "message-10-0", "message-12-0", "reply-9"]);
+    let main: Vec<&str> = rows
+        .iter()
+        .filter(|row| in_main(row, &shown))
+        .map(|row| row.key.as_str())
+        .collect();
+    assert_eq!(
+        main,
+        [
+            "message-1",
+            "reply-2",
+            "reply-7",
+            "message-10-0",
+            "message-12-0",
+            "reply-9"
+        ]
+    );
     // ^ The thread view: its root, then its replies; a row's key opens the thread it is in.
-    let opened: Vec<&str> = rows_of(&rows, "reply-9").iter().map(|row| row.key.as_str()).collect();
+    let opened: Vec<&str> = rows_of(&rows, "reply-9")
+        .iter()
+        .map(|row| row.key.as_str())
+        .collect();
     assert_eq!(opened, ["reply-7", "message-8", "reply-9"]);
     let bars = bars(&rows);
-    assert_eq!((bars["reply-2"].replies, bars["reply-2"].newest.key.as_str()), (2, "reply-4"));
+    assert_eq!(
+        (bars["reply-2"].replies, bars["reply-2"].newest.key.as_str()),
+        (2, "reply-4")
+    );
     assert_eq!(bars["check-c4"].replies, 1);
 }

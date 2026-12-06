@@ -343,8 +343,35 @@ def place(rule, rows, bound):
     return places, roots, wrong
 
 
-def replay(state, rule, rows, bound, links):
-    places, roots, wrong = place(rule, rows, bound)
+def built(state, rows):
+    """`place` as wsx-core builds it: the rows the example `chat_threads` prints for the window
+    (`chat_rows` with `thread::place`), mapped onto `rows`. A task's event lines are its task row."""
+    root = os.path.normpath(os.path.join(HERE, "..", "..", ".."))
+    out = subprocess.run(["cargo", "run", "-q", "-p", "wsx-core", "--example", "chat_threads", "--",
+                          os.path.join(state.root, "chats", state.chat), str(state.since), str(state.until)],
+                         cwd=root, check=True, capture_output=True, text=True).stdout
+    dumped = json.loads(out)
+    by_id = {(r.get("author") == "owner", r["id"]): r for r in dumped if "id" in r and r["kind"] in ("message", "quiet")}
+    rooted = {r["thread"] for r in dumped if r.get("thread")}
+    places, roots = [MAIN] * len(rows), {}
+    for n, u in enumerate(rows):
+        if u["kind"] == "event" and u["task"]:
+            places[n] = ("task", u["task"])
+        elif u["kind"] in ("owner", "lead"):
+            r = by_id.get((u["kind"] == "owner", u["id"]))
+            places[n] = r.get("thread") or MAIN if r else MAIN
+            if r and r["key"] in rooted:
+                roots[n] = r["key"]
+        elif u["kind"] == "item" and f"check-{u['id']}" in rooted:
+            roots[n] = f"check-{u['id']}"
+    at = {(u["kind"] != "event", u["id"]): n for n, u in enumerate(rows)}
+    wrong = sum(len({places[at[(True, i)]] for i in u["to"] if (True, i) in at and rows[at[(True, i)]]["kind"] == "owner"}) > 1
+                for u in rows if u["kind"] == "lead")
+    return places, roots, wrong
+
+
+def replay(state, rule, rows, bound, links, placed=None):
+    places, roots, wrong = placed or place(rule, rows, bound)
 
     def where(n):
         return {places[n]} | ({roots[n]} if n in roots else set())
@@ -407,7 +434,7 @@ def day(ms):
     return time.strftime("%m-%d", time.localtime(ms / 1000))
 
 
-def chat_measure(state, only_rows):
+def chat_measure(state, only_rows, with_built=False):
     items = [i for i in state.items.values() if i["state"] != "withdrawn"
              and state.since < i.get("added_unix_ms", 0) <= state.until
              and state.records.get((state.project, i["task"])) in state.owned()]
@@ -438,10 +465,14 @@ def chat_measure(state, only_rows):
           f"{sum(1 for u in rows if u['kind'] == 'lead' and u['entry'].get('post'))}.\n")
 
     results = {rule: replay(state, rule, rows, bound, links) for rule in RULES}
-    print("| " + " | ".join(["Rule"] + list(RULES)) + " |")
-    print("|---" * (len(RULES) + 1) + "|")
+    columns = list(RULES)
+    if with_built:
+        results["built"] = replay(state, "built", rows, bound, links, built(state, rows))
+        columns.append("built")
+    print("| " + " | ".join(["Rule"] + columns) + " |")
+    print("|---" * (len(columns) + 1) + "|")
     for label in results["flat"]:
-        print(f"| {label} | " + " | ".join(str(results[r][label]) for r in RULES) + " |")
+        print(f"| {label} | " + " | ".join(str(results[r][label]) for r in columns) + " |")
     print(f"\n(today's `chat_rows` drawn: {drawn(with_extra(chat_rows(state.window, state.said), [i['added_unix_ms'] for i in items]))})")
     key = "**The owner answers: jumbled**"
     best = min((r for r in RULES if r != "flat"), key=lambda r: (results[r][key], results[r]["Rows drawn in the main chat"]))
@@ -551,6 +582,7 @@ def main():
     parser.add_argument("--repo", default=HERE, help="a git folder that holds the landed and deployed commits")
     parser.add_argument("--rows", action="store_true")
     parser.add_argument("--items", action="store_true")
+    parser.add_argument("--built", action="store_true", help="add the rule wsx-core builds (cargo example chat_threads)")
     args = parser.parse_args()
     if not args.project:
         found = glob.glob(os.path.join(args.state, "wsx-????????"))
@@ -559,7 +591,7 @@ def main():
         args.project = os.path.basename(found[0])
     state = State(args)
     if not args.items:
-        chat_measure(state, args.rows)
+        chat_measure(state, args.rows, args.built)
     if not args.rows:
         check_measure(state, args.repo, args.tasks, args.items)
 

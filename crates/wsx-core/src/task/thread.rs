@@ -15,25 +15,20 @@ pub fn check_key(id: &str) -> String {
 /// Place `rows` (time order, of `entries`) in threads (`ChatRow::thread`):
 /// - a task's event lines fold into one row, its newest;
 /// - an owner message is in the thread of the row it quotes (that row is then a root), of the
-///   To check item it answers, or, with no quote, of the newest open ask before it (the rule of
-///   `open_asks`); else in the main chat;
+///   To check item it answers, or, with no quote, of the ask right before it (a lead reply
+///   that asks or a post, with no owner message since and not dismissed); else in the main chat;
 /// - a lead reply is where the owner messages it answers (`to`) are, when they are in one
 ///   place; else in the main chat;
 /// - a thread's open ask is moved to the chat's end, where the main chat shows it.
 pub(super) fn place(rows: &mut Vec<ChatRow>, entries: &[&ChatEntry]) {
     fold_tasks(rows);
-    // ^ A reply's `to`, and whether it asks the owner: a question, or a post with a level.
+    // ^ A reply's `to`, and whether it asks the owner: a question, or a post (a pushed need).
     let replies: HashMap<u64, (&[u64], bool)> = entries
         .iter()
         .filter_map(|entry| match &entry.event {
             ChatEvent::Reply {
-                id,
-                to,
-                asks,
-                post,
-                level,
-                ..
-            } => Some((*id, (to.as_slice(), *asks || (*post && level.is_some())))),
+                id, to, asks, post, ..
+            } => Some((*id, (to.as_slice(), *asks || *post))),
             _ => None,
         })
         .collect();
@@ -46,29 +41,23 @@ pub(super) fn place(rows: &mut Vec<ChatRow>, entries: &[&ChatEntry]) {
         })
         .collect();
     let key_of = |row: &ChatRow| row.thread.clone().unwrap_or_else(|| row.key.clone());
-    // ^ The rows a quote can root a thread on, by id; and the open asks, oldest first.
+    // ^ The rows a quote can root a thread on, by id; and the ask since the last owner message.
     let mut at: HashMap<u64, usize> = HashMap::new();
-    let mut open: Vec<(u64, usize)> = Vec::new();
+    let mut ask: Option<(u64, usize)> = None;
     for index in 0..rows.len() {
         let row = &rows[index];
         let Some(id) = row.id else { continue };
         let thread = match (&row.author, &row.kind) {
             (Some(Speaker::Owner), RowKind::Message) => {
-                open.retain(|(ask, _)| dismissed.get(ask).is_none_or(|at| *at > row.unix_ms));
-                let answered = match (row.quoted_id, &row.quoted) {
-                    (Some(quoted), _) => open.iter().rposition(|(ask, _)| *ask == quoted),
-                    (None, None) => open.len().checked_sub(1),
-                    (None, Some(_)) => None,
-                };
-                let thread = match (&row.quoted_check, row.quoted_id) {
-                    (Some(check), _) => Some(check_key(check)),
-                    (None, Some(quoted)) => at.get(&quoted).map(|&root| key_of(&rows[root])),
-                    (None, None) => answered.map(|ask| key_of(&rows[open[ask].1])),
-                };
-                if let Some(ask) = answered {
-                    open.remove(ask);
+                let asked = ask
+                    .take()
+                    .filter(|(id, _)| dismissed.get(id).is_none_or(|at| *at > row.unix_ms));
+                match (&row.quoted_check, row.quoted_id, &row.quoted) {
+                    (Some(check), _, _) => Some(check_key(check)),
+                    (None, Some(quoted), _) => at.get(&quoted).map(|&root| key_of(&rows[root])),
+                    (None, None, None) => asked.map(|(_, asking)| key_of(&rows[asking])),
+                    (None, None, Some(_)) => None,
                 }
-                thread
             }
             (Some(Speaker::Agent), RowKind::Message | RowKind::Quiet) => {
                 let (to, asks) = replies.get(&id).copied().unwrap_or_default();
@@ -79,7 +68,7 @@ pub(super) fn place(rows: &mut Vec<ChatRow>, entries: &[&ChatEntry]) {
                     .map(|&answered| rows[answered].thread.clone())
                     .collect();
                 if asks {
-                    open.push((id, index));
+                    ask = Some((id, index));
                 }
                 match places.len() {
                     1 => places.into_iter().next().flatten(),
