@@ -2,8 +2,9 @@
 // its own under .work/names-mock, at 390 px (2x) and 1280 px. A proxy between the browser and
 // `wsx web serve` writes the proposed labels into the served files and API answers in memory; no
 // product file changes. Then tui.py captures the real TUI over the same fixture.
-//   cargo build -p wsx -p wsx-daemon && node docs/design/agent-names/render.mjs [tui]
+//   cargo build -p wsx -p wsx-daemon && node docs/design/agent-names/render.mjs [tui|lists]
 // `tui`: only the TUI capture, from a binary built with the change tui.py names.
+// `lists`: only the roomier `@` and `#` pick lists, before and after, light and dark.
 // Inside a task boundary Chrome cannot start its own sandbox: point CHROME_BIN at a script that
 // adds --no-sandbox.
 import { execFileSync, spawn, spawnSync } from "node:child_process";
@@ -20,6 +21,7 @@ const work = path.join(root, ".work/names-mock");
 const fixture = path.join(work, "f");
 const wsx = path.join(root, "target/debug/wsx");
 const onlyTui = process.argv.includes("tui");
+const onlyLists = process.argv.includes("lists");
 
 // The proposed names, by chat id; a project's first chat has the project's name as its id.
 const NAMES = { wsx: "Juniper", "lead-set-limits": "Otter", webapp: "Basalt" };
@@ -79,6 +81,39 @@ log("wsx", [
   [15, reply(5, 3, "Otter has it: #571 is landed. The reclaim limit is now a setting any lead can change, 10 GB by default.")],
 ]);
 
+// The pick lists need more rows than the names do: two more chats, a goal each, and tasks.
+const GOALS = {
+  "lead-set-limits": "Every tuning number is a setting a lead can change", "web-polish": "Make the phone screens calmer to read",
+  webapp: "", release: "Ship the signup page this week",
+};
+if (onlyLists) {
+  cli("chat", "new", "web-polish", "-p", "wsx");
+  cli("chat", "new", "release", "-p", "webapp");
+  for (const [chat, goal] of Object.entries(GOALS)) if (goal) fs.writeFileSync(path.join(wsxHome, "state/tasks/chats", chat, "goal.md"), goal);
+}
+const task = (id, title, state, tone, sentence) => ({ id, title, state, tone, stage: "open", updated_unix_ms: now, status: { sentence } });
+const TASKS = [
+  task(593, "A name for every chat's agent", "waits for you", "attention", "Asks which Home row to use, 4 minutes ago"),
+  task(588, "The @ and # lists in two lines a row", "working", "working", "Building: running the web check for 6 minutes"),
+  task(571, "A free-disk limit any lead can change", "ready", "done", "Checks passed; waits for the landing"),
+  task(564, "Tasks land fast and show what each does", "failed", "danger", "The web scenario failed in the tasks part"),
+  task(551, "One plan for the manager-mode change", "queued", null, "Starts after #564 lands"),
+  task(519, "No clipped pill in the chat box", "working", "working", "Planning for 2 minutes"),
+];
+const STATES = { "lead-set-limits": ["working", "working"], "web-polish": ["waits for you", "attention"], webapp: ["idle"], release: ["idle"] };
+// ^ The rows' data only; the list component and its styles are the page's own.
+function listsScript(source) {
+  const tasks = swap(source, "const taskOptions = (tasks, query) => tasks\n", `const taskOptions = (_, query) => ${JSON.stringify(TASKS)}\n`);
+  return swap(tasks, "const [state, tone] = row ? chatState(row) : [];", `const [state, tone] = ${JSON.stringify(STATES)}[other.id] ?? [];`);
+}
+// The proposed spacing: a row is 16 px taller, its two lines 4 px apart, and a phone's list shows
+// 4.5 of the new rows. With the keyboard up the list keeps today's height.
+const ROW = "calc(var(--size-control) + var(--space-4))";
+const roomy = (source) => `${source}
+.slash-option[data-two] { row-gap: var(--space-1); min-height: ${ROW}; padding-block: var(--space-2); }
+.app:not([data-wide]) .slash:has([data-two]) { max-height: calc(${ROW} * 4.5); }
+`;
+
 const freePort = () => new Promise((resolve) => {
   const probe = net.createServer().listen(0, "127.0.0.1", () => { const { port } = probe.address(); probe.close(() => resolve(port)); });
 });
@@ -131,10 +166,14 @@ function chatAnswer(body) {
   }
   return JSON.stringify(answer);
 }
-const rewrites = [
+const names = [
   [/\/home\.js$/, homeScript], [/\/tasks\.js$/, tasksScript], [/\/app\.css$/, style],
   [/\/api\/tasks\/[^/]+\/chat$/, chatAnswer],
 ];
+const rewrites = {
+  today: [], name: names, title: names,
+  "lists-before": [[/\/tasks\.js$/, listsScript]], "lists-after": [[/\/tasks\.js$/, listsScript], [/\/app\.css$/, roomy]],
+};
 
 const front = await freePort(), back = await freePort();
 const origin = `http://127.0.0.1:${front}`;
@@ -155,7 +194,7 @@ const proxy = http.createServer((request, response) => {
   delete headers["accept-encoding"];
   delete headers["if-none-match"];
   const up = http.request({ host: "127.0.0.1", port: back, method: request.method, path: request.url, headers }, (answer) => {
-    const rewrite = mode !== "today" && answer.statusCode === 200 && rewrites.find(([path]) => path.test(new URL(request.url, origin).pathname))?.[1];
+    const rewrite = answer.statusCode === 200 && rewrites[mode].find(([path]) => path.test(new URL(request.url, origin).pathname))?.[1];
     if (!rewrite) {
       response.writeHead(answer.statusCode, answer.headers);
       answer.pipe(response);
@@ -208,6 +247,70 @@ for (let turn = 0; ; turn += 1) {
   if (await fetch(`${origin}/manifest.webmanifest`).then((answer) => answer.ok, () => false)) break;
   if (turn > 60) throw new Error("the web site did not start");
   await pause(250);
+}
+
+// One board per scheme: `@` and `#` side by side, today above the proposal, each the lower part of
+// a 390x844 phone.
+async function pickLists() {
+  const shown = 480, shots = {}, measured = {};
+  for (const when of ["before", "after"]) {
+    mode = `lists-${when}`;
+    const page = await launch({ captures: work, prefix: "", timeoutSeconds: 120 });
+    await page.viewport(390, 844, 2);
+    await pair(page, `${origin}/`, cli("web", "pair", "--site", "mock").split("\n")[0].split(" ").at(-1));
+    const linter = designLint({ evaluate: page.evaluate, captures: work, file: mode });
+    for (const scheme of ["light", "dark"]) {
+      for (const [mark, list] of [["@", "at"], ["#", "hash"]]) {
+        await page.go("#/");
+        await page.until("!!document.querySelector('.home-rows .row-link')", "Home did not show");
+        await page.go("#/c/wsx");
+        await page.until("!!document.querySelector('.composer textarea')", "the chat did not show");
+        await page.evaluate(`document.documentElement.dataset.scheme = "${scheme}"; (() => { const field = document.querySelector('.composer textarea');
+          field.value = ""; field.dispatchEvent(new Event("input", { bubbles: true })); field.focus(); })()`);
+        await page.send("Input.insertText", { text: mark });
+        await page.until(`document.querySelectorAll('.slash-option[data-two]').length >= 4`, `the ${mark} list did not show`);
+        await animationsEnded(page.until);
+        await pause(600);
+        measured[`${when} ${mark}`] = await page.evaluate(`(() => { const list = document.querySelector('.composer .slash'), rows = [...list.querySelectorAll('.slash-option')];
+          const height = rows[0].getBoundingClientRect().height;
+          return { row: [...new Set(rows.map((row) => row.getBoundingClientRect().height))], list: list.getBoundingClientRect().height, rowsShown: Math.round(list.clientHeight / height * 10) / 10, rows: rows.length }; })()`);
+        await linter.lint(`${list}-${when}-${scheme}`);
+        shots[`${list}-${when}-${scheme}`] = (await page.capture(`${list}-${when}-${scheme}`, { x: 0, y: 844 - shown, width: 390, height: shown, scale: 1 })).toString("base64");
+        if (mark === "#" && scheme === "dark") {
+          await page.keyboard(508);
+          await page.until("document.body.hasAttribute('data-short')", "the keyboard did not shorten the page");
+          await pause(600);
+          measured[`${when} # with keyboard`] = await page.evaluate(`(() => { const list = document.querySelector('.composer .slash');
+            return { list: list.getBoundingClientRect().height, rowsShown: Math.round(list.clientHeight / list.querySelector('.slash-option').getBoundingClientRect().height * 10) / 10 }; })()`);
+          await page.keyboard(null);
+        }
+      }
+    }
+    await linter.finish(async (message) => console.log(message));
+    if (page.problems.length) console.log(page.problems.join("\n"));
+    await page.cleanup();
+  }
+  console.log(JSON.stringify(measured));
+  const board = await launch({ captures: work, prefix: "", timeoutSeconds: 60 });
+  for (const scheme of ["light", "dark"]) {
+    const cell = (list, when) => `<figure><figcaption>${when === "before" ? "Before" : "After"} · ${list === "at" ? "@ chats" : "# tasks"} · ${measured[`${when} ${list === "at" ? "@" : "#"}`].row.join("/")} px rows</figcaption><img src="data:image/png;base64,${shots[`${list}-${when}-${scheme}`]}"></figure>`;
+    const html = `<!doctype html><meta charset="utf-8"><body style="margin:0;background:#8a8f98;font:600 15px -apple-system,sans-serif;color:#000">
+      <style>main{display:grid;grid-template-columns:390px 390px;gap:12px;padding:12px;width:792px}figure{margin:0}figcaption{padding:0 0 6px}img{display:block;width:390px;height:${shown}px}</style>
+      <main>${cell("at", "before")}${cell("hash", "before")}${cell("at", "after")}${cell("hash", "after")}</main>`;
+    const file = path.join(work, `board-${scheme}.html`);
+    fs.writeFileSync(file, html);
+    await board.viewport(816, 1100, 2);
+    await board.send("Page.navigate", { url: `file://${file}` });
+    await board.until("[...document.images].length === 4 && [...document.images].every((image) => image.complete)", "the board did not load");
+    const height = await board.evaluate("document.querySelector('main').getBoundingClientRect().height");
+    fs.writeFileSync(path.join(here, `lists-${scheme}.png`), await board.capture(`lists-${scheme}`, { x: 0, y: 0, width: 816, height, scale: 1 }));
+    console.log(`lists-${scheme}.png`);
+  }
+  await board.cleanup();
+}
+if (onlyLists) {
+  await pickLists();
+  process.exit(process.exitCode ?? 0);
 }
 
 const sizes = [["390", 390, 844, 2], ["1280", 1280, 800, 1]];

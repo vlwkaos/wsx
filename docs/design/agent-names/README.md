@@ -1,6 +1,7 @@
 # A name for every chat's agent
 
-Status: mockups, waiting for the owner's pick. No product code changed.
+Status: mockups, waiting for the owner on two things: A or B for the names, and the
+[roomier pick lists](#roomier--and--pick-lists). No product code changed.
 
 Today every speaker reads as the project plus "lead". Each chat's agent gets a one-word name and
 shows as `Juniper (lead)`, on the project's main chat and on every other chat ("can all chat room
@@ -87,3 +88,31 @@ stateDiagram-v2
 the served files and answers in memory. `tui.py` runs the real TUI on the same fixture, built with
 `tui-mock.patch` applied for that one capture. The design lint's one error per phone chat, the talk
 line's 36 px toggle, is on today's page too.
+
+## Roomier `@` and `#` pick lists
+
+The owner finds the lists "a bit too claustrophobic". The message with the spacing changes asked
+for did not reach this task, so the spacing below is a proposal made here.
+
+| At 390 px | today | proposed |
+|---|---|---|
+| Row height | 44 px | **60 px** |
+| Between a row's two lines | 0 | 4 px |
+| Least space above and below a row's text | 4 px | 8 px |
+| `#` list, six tasks | 242 px, 5.5 rows | 270 px, 4.5 rows |
+| `@` list, four chats | 181 px, all shown | 245 px, all shown |
+| `#` list, keyboard up | 154 px, 3.5 rows | 154 px, 2.6 rows |
+
+Text sizes, chips, side insets and the `/` list stay. The cost is about one task row less on screen.
+The build would also change "two lines in one control height" in `docs/web-client-tasks.md`.
+
+Light:
+
+![@ and # lists, light, before and after](lists-light.png)
+
+Dark:
+
+![@ and # lists, dark, before and after](lists-dark.png)
+
+`node docs/design/agent-names/render.mjs lists` renders them: the page's own list and styles, with
+the task rows and chat states given as data in memory and the new spacing appended to `app.css`.
