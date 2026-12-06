@@ -356,7 +356,7 @@ const chatOptions = (chats, query, store) => within(chats, query, (other) => `${
   const [state, tone] = row ? chatState(row) : [];
   return {
     key: other.id, name: other.name, project: other.project === other.name ? null : other.project,
-    state, tone, handle: `@${other.id}`, description: other.goal, insert: `@${other.id} `,
+    state, tone, handle: `@${other.id}`, description: other.goal || "No goal yet", insert: `@${other.id} `,
   };
 });
 
