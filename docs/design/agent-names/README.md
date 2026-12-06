@@ -1,7 +1,8 @@
 # A name for every chat's lead
 
-Status: mockups, waiting for the owner on these names and on the
-[roomier pick lists](#roomier--and--pick-lists). No product code changed.
+Status: the owner approved the design (#593). Built: the lead's name in `chat.json`, in the agent's
+instructions, on the web and in the TUI, and the 60 px `@`/`#` rows. Waiting for the owner on
+[the two asks that came after](#the-owners-two-asks): naming the lead, and the lead in the chat's name.
 
 Today every speaker reads as the project plus "lead". Each chat's lead gets a one-word name of its
 own. The owner's rule: the chat's name and its lead's name are two separate things
@@ -44,13 +45,15 @@ is led by Otter.
 ## What changes
 
 - Every chat's lead reads `Name (lead)`, "(lead)" muted, one space after the name.
-- Home shows no lead name: a row is picked by its chat, and the name would add a word to every row
-  without telling two rows apart better. Only the main chat's row changes: it loses "lead".
+- Home: the main chat's row loses "lead". (The pictures above show no lead name on a row; the
+  owner's second ask below reverses that.)
 - Top bar, two lines at every width: the chat's name; then its project (left out under the main
   chat, which is named by it), the lead and the model.
 - Talk line: the other chat by its title (today its id). Each message inside is under its writer's
   lead name, no longer a link; the chat's name on the line stays the link.
 - TUI: the same heading, speakers and talk lines; "is working" and "is not running" name the lead.
+  The tree's lead session row still shows the project's name (or `tasks.lead.name`): a name read from
+  the chat's file there would be one file read per row per frame.
 - A project's `tasks.lead.name`, where set, is its main chat's lead name in place of a random one.
 - The agent's instructions say its name, so it can sign what it sends to another chat.
 - The name is display only: `--to`, `@` and links keep the chat id.
@@ -85,30 +88,19 @@ instructions, and is the same after the agent restarts) and by `wsx task check-r
 - Picking and writing happen under one file lock, so two readers cannot take the same word.
 - With every word taken, a word repeats with a number (`Otter 2`).
 
-## How the mockups were made
+## How the pictures were made
 
-`render.mjs` runs the real web client of this build on a fixture wsx and writes the new labels into
-the served files and answers in memory; the typing line is the answer's `busy` set in memory.
-`tui.py` runs the real TUI on the same fixture, built with `tui-mock.patch` applied for those two
-captures. The design lint's one error on the phone main chat, the talk line's 36 px toggle, is on
-today's page too.
+The first set (today-*, main-*, home-*, chat-*, main-typing, tui-*) came from a build that had the
+names written into the served files in memory. `render.mjs` now runs the real build (the names are
+in its fixture's `chat.json`) and writes only the two new asks into the served files in memory;
+`node docs/design/agent-names/render.mjs` renders them, `... tui` the TUI with `tui.py`. The design
+lint's one error, the talk line's 36 px toggle, is on today's page too.
 
 ## Roomier `@` and `#` pick lists
 
-The owner finds the lists "a bit too claustrophobic". The message with the spacing changes asked
-for did not reach this task, so the spacing below is a proposal made here.
-
-| At 390 px | today | proposed |
-|---|---|---|
-| Row height | 44 px | **60 px** |
-| Between a row's two lines | 0 | 4 px |
-| Least space above and below a row's text | 4 px | 8 px |
-| `#` list, six tasks | 242 px, 5.5 rows | 270 px, 4.5 rows |
-| `@` list, four chats | 181 px, all shown | 245 px, all shown |
-| `#` list, keyboard up | 154 px, 3.5 rows | 154 px, 2.6 rows |
-
-Text sizes, chips, side insets and the `/` list stay. The cost is about one task row less on screen.
-The build would also change "two lines in one control height" in `docs/web-client-tasks.md`.
+Built as proposed: rows 60 px at 390 px (`min-height: calc(var(--size-control) + var(--space-4))`,
+`padding-block: var(--space-2)`, `row-gap: var(--space-1)`), and a phone's list shows 4.5 rows. The
+keyboard-up height stays 3.5 control heights, 2.6 rows. The `/` list is unchanged.
 
 Light:
 
@@ -118,5 +110,30 @@ Dark:
 
 ![@ and # lists, dark, before and after](lists-dark.png)
 
-`node docs/design/agent-names/render.mjs lists` renders them: the page's own list and styles, with
-the task rows and chat states given as data in memory and the new spacing appended to `app.css`.
+## The owner's two asks
+
+Message 6573, after the design was approved: "for chat allow for naming tho? maybe the name should
+include the lead name too". Not built yet; these pictures are the real page with the two changes
+written in memory.
+
+### 1. The owner can name the lead
+
+The Rename chat sheet gets a second field, *Lead's name*; `wsx chat rename <chat> [title] --lead
+<name>` does the same. One owner: `wsx_core::task::chats` writes it into `chat.json` (the `lead`
+field above). Empty goes back to the picked word; a picked word stays unique among the open chats,
+an owner-chosen name may repeat. A name is one trimmed line, at most 24 characters.
+
+![Rename chat sheet with both fields](rename-lead-390.png)
+
+### 2. The chat's name includes its lead's
+
+Home's row heading and the `@` list's line 1 read `<chat name> · <Lead>`, the lead part muted. Ids,
+`--to`, `@` and links stay the chat id.
+
+| now | with the lead in the name |
+|---|---|
+| ![Home, phone, now](home-now-390.png) | ![Home, phone](home-lead-390.png) |
+| ![Home, desktop, now](home-now-1280.png) | ![Home, desktop](home-lead-1280.png) |
+| ![@ list, now](at-now-390.png) | ![@ list](at-lead-390.png) |
+
+Question for the owner: is this the look to build for both asks?
