@@ -83,7 +83,7 @@ fn a_chats_agent_gets_one_name_that_stays_across_a_restart_and_is_in_its_instruc
     );
     // ^ The chat's row and its read name it for every surface.
     let rows = fixture.json(&["chat", "list", "--json"]);
-    let row = rows
+    let row = rows["chats"]
         .as_array()
         .and_then(|rows| rows.iter().find(|row| row["name"] == "alpha"))
         .unwrap_or_else(|| panic!("{rows}"));
