@@ -2406,7 +2406,7 @@ try:
     wait_for(lambda: "name: required" in remove_tui.text(), lambda: f"no name showed no refusal:\n{remove_tui.text()}", seconds=60)
     remove_tui.send(b"\x1b")
     wait_for(lambda: "┌ New chat" not in remove_tui.text(), "Esc did not close the form after the refusals", seconds=60)
-    # Close chat (docs/tasks.md "Chats"): `d` on the chat's row asks with the web's words, `n`
+    # Close chat (docs/tasks.md "Chats"): `d` on the row named qa (Home orders rows by the newest message) asks with the web's words, `n`
     # drops it, `y` closes it through `chats::close`; the row goes and `chat list` has it closed.
     wait_for(lambda: "qa" in home_names(remove_tui), lambda: f"no chat row to close:\n{remove_tui.text()}", seconds=30)
     remove_tui.send(b"k" * 10 + b"j" * home_names(remove_tui).index("qa"))
