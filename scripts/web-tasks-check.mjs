@@ -2900,9 +2900,9 @@ for (const ask of [oldQuestion, plansQuestion]) {
   await leaveThread(ask.quote);
   if (!(await rows()).some((row) => row[1] === ask.quote && row[3] === "Dismiss+Reply")) await fail(`the tap on "${ask.quote}" changed its row`);
 }
-// ^ Reply opens the same thread, its composer quoting the question.
+// ^ Reply opens the same thread, with its own composer: a message written there quotes the question, which is fixed and not shown.
 await evaluate(`${rowOf(question)}.querySelector('.need-action[title="Reply"]').click()`);
-await until(`${threadOf(plansQuestion.id)} && document.querySelector('.thread-page .reply-quote-text')?.textContent === ${JSON.stringify(`Replying to: ${question}`)}`, async () => `Reply did not open the question's thread with its quote in the composer: ${await evaluate("JSON.stringify([location.hash, document.querySelector('.thread-page .reply-quote-text')?.textContent, !!document.querySelector('.thread-page .log [data-key]')])")}`);
+await until(`${threadOf(plansQuestion.id)} && !!document.querySelector('.thread-page .composer-field')`, "Reply did not open the question's thread with its own composer");
 await leaveThread(question);
 await openReservoir();
 await evaluate(`${rowOf(question)}.querySelector('.need-action[title="Dismiss"]').click()`);
