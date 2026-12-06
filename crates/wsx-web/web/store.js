@@ -174,10 +174,12 @@ export const shownTabs = (list = tabs()) => {
 // #/projects, #/machine, #/settings[/ui|usage], #/s/<id>/chat|terminal, #/p/<id> (the project's chat with task_view, else the
 // sessions), #/p/<id>/sessions, #/p/<id>/files,
 // #/c/<chat>[/<sheet>] (a chat, a project's main chat or another one, docs/tasks.md "Chats", with a sheet over it: `task/<n>`, `page` (the project overview, `sheet: "overview"`),
-// `checks[/<item>]`, `usage`, `panels`, `media`; a sheet is the end of its window's route, docs/web-client-tasks.md "Routes").
+// `checks[/<item>]`, `usage`, `panels`, `media`, `thread/<row key>` (a thread, docs/design/task-threads.md); a sheet is the end of its window's route, docs/web-client-tasks.md "Routes").
 // The older #/p/<id>/<sheet> (`t/<n>` for a task) and #/p/<id>/c/<chat> read as the project's chat or the chat, and App
 // replaces them by the window's route.
 export const chatHash = (chat) => `#/c/${encodeURIComponent(chat)}`;
+// ^ A thread of a chat, by a row key in it (wsx-core `thread::rows_of`).
+export const threadHash = (chat, key) => `${chatHash(chat)}/thread/${key}`;
 // The project that runs chat `name` and its `room` (none for the project's main chat, which is
 // its manager), from the task overviews: none until they are read, or when no project has it.
 export function chatPlace(name) {
@@ -188,10 +190,11 @@ export function chatPlace(name) {
   return {};
 }
 // ^ The sheets over a chat: the route name `page` is the overview's (its API and event keep it).
-const SHEET_NAMES = { __proto__: null, task: "task", page: "overview", checks: "checks", usage: "usage", panels: "panels", media: "media" };
+const SHEET_NAMES = { __proto__: null, task: "task", page: "overview", checks: "checks", usage: "usage", panels: "panels", media: "media", thread: "thread" };
 const sheetOf = (name, arg) => {
   const sheet = SHEET_NAMES[name];
   if (sheet === "task") return Number(arg) ? { sheet, task: Number(arg) } : {};
+  if (sheet === "thread") return /^[a-z]+-[\w-]+$/.test(arg ?? "") ? { sheet, item: arg } : {};
   return sheet ? { sheet, item: sheet === "checks" && /^c\d+$/.test(arg ?? "") ? arg : null } : {};
 };
 // The end of a route that has a sheet: `/checks/c3`, `/task/7`, `/page`.

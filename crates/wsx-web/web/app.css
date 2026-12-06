@@ -937,6 +937,24 @@ a.bubble-author { align-self: flex-start; display: flex; align-items: center; mi
   color: var(--color-attention); font: inherit; font-size: var(--font-size-sm); font-weight: var(--font-weight-medium); text-align: left; cursor: pointer;
 }
 .bubble-need > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* A thread root's bar, and the way into the thread of an open ask (threads.js `ThreadLink`): a 28 px pill that reaches 44 px. */
+.thread-bar {
+  position: relative; display: flex; align-items: center; gap: var(--space-2); max-width: 100%; min-height: calc(var(--size-control) - 2 * var(--space-2));
+  margin-top: var(--space-2); padding: 0 var(--space-2); border: var(--border-width) solid var(--color-hairline); border-radius: var(--radius-key);
+  background: none; color: var(--color-muted); font: inherit; font-size: var(--font-size-sm); text-align: left; cursor: pointer;
+}
+.thread-bar::after { content: ""; position: absolute; inset: calc(var(--space-2) * -1) 0; }
+.thread-count { flex: none; color: var(--color-accent); font-weight: var(--font-weight-medium); }
+.thread-bar[data-asks] .thread-count { color: var(--color-attention); }
+.thread-newest { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.thread-newest b { color: var(--color-text); font-weight: var(--font-weight-medium); }
+.thread-age { flex: none; }
+/* A thread's sheet: its rows over its own composer; on a wide screen beside the chat, which keeps its room on the left. */
+.thread-page { display: flex; flex-direction: column; }
+.thread-page > .scroll { flex: 1; min-height: 0; }
+.thread-log { padding: var(--space-3) var(--space-4); }
+.app[data-wide] .task-sheet[data-side] { z-index: 3; }
+.app[data-wide] .page.manager[data-beside] { padding-right: min(100%, calc(var(--size-rail) * 2)); }
 /* ^ Drawn 28 px like a pill; its ::after reaches the 44 px control size. */
 .bubble-need::after { content: ""; position: absolute; inset: calc(var(--space-2) * -1) 0; }
 /* Wide content scrolls inside its bubble, never the page. */

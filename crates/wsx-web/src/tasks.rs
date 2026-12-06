@@ -1565,8 +1565,11 @@ fn wrote(scope: &Scope, watch: &mut Watch) {
         // ^ A chat seen for the first time, as at a server start, notifies nothing.
         let last = watch.replies.get(&key).copied();
         let url = format!("#/c/{}", dir.chat);
+        // ^ A question and a post with a level open their thread (docs/design/task-threads.md).
+        let thread = |id: &u64| format!("#/c/{}/thread/reply-{id}", dir.chat);
         let name = dir.named().map_or_else(|| lead_name(scope), str::to_string);
         let mut news = false;
+        let mut asked = None;
         for entry in &log {
             let ChatEvent::Reply {
                 id,
@@ -1575,6 +1578,7 @@ fn wrote(scope: &Scope, watch: &mut Watch) {
                 text,
                 post,
                 level,
+                asks,
                 ..
             } = &entry.event
             else {
@@ -1583,7 +1587,10 @@ fn wrote(scope: &Scope, watch: &mut Watch) {
             if last.is_some_and(|last| *id > last) && !quiet && !to.is_empty() && to.iter().all(own)
             {
                 match (post, level) {
-                    (false, _) => news = true,
+                    (false, _) => {
+                        news = true;
+                        asked = asks.then_some(*id).or(asked);
+                    }
                     // ^ Push text is written by wsx: `<project>: <title>` over the first line.
                     (true, Some(_)) => {
                         let title = to.first().and_then(event_of).unwrap_or_default();
@@ -1593,7 +1600,7 @@ fn wrote(scope: &Scope, watch: &mut Watch) {
                                 reply: *id,
                                 title: view::clip(&format!("{}: {title}", scope.name), 60),
                                 body: view::clip(text.trim(), 160),
-                                url: url.clone(),
+                                url: thread(id),
                             },
                         ));
                     }
@@ -1608,7 +1615,10 @@ fn wrote(scope: &Scope, watch: &mut Watch) {
         if news {
             watch.pending.add((
                 scope.project,
-                Key::Wrote(format!("{name} wrote to you"), url),
+                Key::Wrote(
+                    format!("{name} wrote to you"),
+                    asked.as_ref().map_or(url, thread),
+                ),
             ));
         }
     }

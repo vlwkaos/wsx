@@ -40,7 +40,9 @@ export function conversation(entries, resolutions, approvals = [], checks = [], 
     rows.push({ kind: "line", at: resolution.unix_ms, key: `res-${resolution.unix_ms}-${resolution.text}`, text: resolution.text, task: resolution.task });
   });
   for (const item of checks) rows.push({ kind: "check", at: item.added_unix_ms, key: `check-${item.id}`, item });
-  rows.sort((left, right) => left.at - right.at);
+  // ^ A thread's open ask stays last, where wsx-core `thread::place` put it.
+  const last = (row) => Boolean(row.thread && row.asks);
+  rows.sort((left, right) => last(left) - last(right) || left.at - right.at);
   // ^ Quiet replies in a row name the manager once.
   rows.forEach((row, index) => {
     const before = rows[index - 1];
@@ -192,7 +194,7 @@ const Author = ({ name, target }) => target
 
 // One message. `home` turns its text runs into task chips; a message of another project's chat
 // reads its bare `#n` as that project's task.
-export function Bubble({ project, row, words: home, fresh, onNeed }) {
+export function Bubble({ project, row, words: home, fresh, onNeed, link }) {
   const out = row.author === "owner";
   const own = row.author === "manager";
   const peer = row.author.startsWith("peer:") ? row.author.slice(5) : null;
@@ -209,6 +211,7 @@ export function Bubble({ project, row, words: home, fresh, onNeed }) {
     : html`<div class="bubble-body" id=${id}>${quoted}<${Markdown} text=${row.text} files=${row.attachments} words=${words} relative=${relativeOf(project)} prose /></div>
       <${Attachments} files=${row.attachments} />
       ${onNeed && row.approvals?.length > 0 && html`<${NeedTags} items=${row.approvals} onShow=${onNeed} />`}`;
+  // ^ `link`: a thread root's bar, or the way into the thread of an open ask (threads.js `ThreadLink`).
   const attrs = {
     "data-peer": peer == null ? null : peerColor(peer), "data-fresh": fresh ? "" : null,
     "data-at": row.pending ? null : row.at, "data-key": row.key, "data-in": out || row.pending ? null : "",
@@ -221,13 +224,13 @@ export function Bubble({ project, row, words: home, fresh, onNeed }) {
       time=${row.pending ? "Sending…" : clock(row.at)} attrs=${attrs}
       author=${!out && (row.first || target) && html`<${Author} name=${row.name} target=${target} />`}
       head=${html`${mark && html`<p class="bubble-tag" role="img" aria-label=${mark[1]} title=${mark[1]}><${Icon} name=${mark[0]} /></p>`}${tag && html`<p class="bubble-tag">${tag}</p>`}`}>
-      ${body}
+      ${body}${link}
     <//>`;
 }
 
 // A To check item in the chat: from the manager, with what to check, its capture and Try, Fail,
 // Skip and Pass, or its result once decided (checks.js `CheckRow`). It counts as a new message.
-export function CheckBubble({ project, row, names, fresh, onReply }) {
+export function CheckBubble({ project, row, names, fresh, onReply, link }) {
   const attrs = {
     class: "bubble check-bubble", "data-fresh": fresh ? "" : null, "data-at": row.at, "data-key": row.key, "data-in": "",
     "data-quote": checkQuote(row.item), "data-id": row.item.id, "aria-label": `${names.lead}, lead, to check, ${clock(row.at)}`,
@@ -235,7 +238,7 @@ export function CheckBubble({ project, row, names, fresh, onReply }) {
   return html`
     <${Frame} side="in" speaker="manager" first last time=${clock(row.at)} attrs=${attrs}
       author=${html`<p class="bubble-author" aria-hidden="true" data-role="lead">${names.lead}</p>`} head=${html`<p class="bubble-tag">To check</p>`}>
-      <${CheckRow} project=${project} item=${row.item} onReply=${onReply} tag="div" />
+      <${CheckRow} project=${project} item=${row.item} onReply=${onReply} tag="div" />${link}
     <//>`;
 }
 
@@ -270,7 +273,7 @@ export function StatusLine({ project, row, fresh }) {
 // The manager's reply to events or to another chat: a muted line under its name, the marks of the
 // events it answers first, then its words in full when it is one sentence, else its first
 // sentence and More.
-export function QuietReply({ project, row, words, fresh }) {
+export function QuietReply({ project, row, words, fresh, link }) {
   const [open, setOpen] = useState(false);
   // ^ Its first sentence (wsx-core `first_sentence`, none when that is all of it), never cut inside.
   const whole = open || row.first_sentence == null;
@@ -281,6 +284,7 @@ export function QuietReply({ project, row, words, fresh }) {
       ${open
         ? html`<div class="reply-text reply-open"><${Markdown} text=${row.text} words=${words} relative=${relativeOf(project)} prose /></div>`
         : html`<p class="reply-text">${whole ? row.text : row.first_sentence}${!whole && html` <button class="link-action" type="button" onClick=${() => setOpen(true)}>More</button>`}</p>`}
+      ${link}
     </article>`;
 }
 

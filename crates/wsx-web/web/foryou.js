@@ -1,9 +1,10 @@
 // The For you page: what waits for the owner in every chat, grouped by chat (docs/web-client-tasks.md
 // "Home"). The rows are the For you pill's (tasks.js `NeedRow`, `CheckingRow`) from `api/tasks/for-you`.
-// An answer, a reply or the words of a task open the chat at the item: its For you list shows it marked.
+// An answer or the words of a task open the chat at the item: its For you list shows it marked. A question
+// and a To check item open their thread (`#/c/<chat>/thread/<key>`, docs/design/task-threads.md).
 import { html, Loading, plural } from "./lib.js";
 import { Back } from "./ui.js";
-import { chatHash, update, useStore } from "./store.js";
+import { chatHash, threadHash, update, useStore } from "./store.js";
 import { useForYou } from "./task-api.js";
 import { CheckingRow, itemKey, NeedRow } from "./tasks.js";
 import { needing } from "./task-words.js";
@@ -32,12 +33,14 @@ export function ForYou() {
             const items = needing(entry);
             const checks = entry.check_items ?? [];
             const to = (key) => () => open(entry, key);
+            const thread = (key) => () => { location.hash = threadHash(entry.chat, key); };
+            const reply = (item) => item.kind === "ask" ? thread(`reply-${item.id}`) : to(itemKey(item));
             return html`
               <li class="reservoir-band" data-band="chat" key=${`band-${entry.project}-${entry.chat}`}>${project?.name} › ${entry.shown ?? entry.chat}</li>
               ${items.map((item, index) => html`<${NeedRow} key=${`${entry.project}-${itemKey(item)}`} project=${entry.project} item=${item} index=${index} onActing=${none} onFailed=${none}
-                onMention=${to(itemKey(item))} onReply=${to(itemKey(item))} onShow=${to(itemKey(item))} />`)}
+                onMention=${to(itemKey(item))} onReply=${reply(item)} onShow=${reply(item)} />`)}
               ${checks.map((item, index) => html`<${CheckingRow} key=${`${entry.project}-${item.id}`} project=${entry.project} item=${item} index=${index} onActing=${none} onFailed=${none}
-                onReply=${to(item.id)} />`)}`;
+                onReply=${thread(`check-${item.id}`)} />`)}`;
           })}
         </ul>
       </div>`;

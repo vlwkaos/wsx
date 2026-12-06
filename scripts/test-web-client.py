@@ -5269,7 +5269,7 @@ merge_seconds = 3
         alert = new_pushes('manager', 'the push of a warn post')
         assert len(alert) == 1, alert
         assert {k: v for k, v in alert[0].items() if k != 'badge'} == {
-            'kind': 'manager', 'title': 'demo: memory guard', 'body': 'rss 9 GB', 'url': '#/c/demo',
+            'kind': 'manager', 'title': 'demo: memory guard', 'body': 'rss 9 GB', 'url': '#/c/demo/thread/reply-%d' % warned['id'],
             'tag': 'wsx-owner-alert-%d-%d' % (ids['demo'], warned['id'])}, alert
         again = post('rss 9 GB\n', '--title', 'memory guard', '--level', 'warn', '--key', 'mem')
         assert again.stdout.strip() == 'deduped: mem', again.stdout

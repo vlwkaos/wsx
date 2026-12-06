@@ -5,7 +5,8 @@
 import { api } from "./api.js";
 import { html, Icon, keepIn, plural, readMap, useCoalescedLoad, useEffect, useFollowEnd, useLayoutEffect, useNow, useRef, useState } from "./lib.js";
 import { can, chatHash, goBack, leaveFor, sheetHash, shows, state, touch, update, useEventLoad, useStore } from "./store.js";
-import { Back, confirmDialog, MoreMenu, toast } from "./ui.js";
+import { Back, confirmDialog, MoreMenu, toast, useWide } from "./ui.js";
+import { ThreadLink, ThreadPage, threadReply, threadsOf } from "./threads.js";
 import { ComposerBox, grow, JumpButton, Suggestions, useDraft, useListKeys, useRecent, withNewLine } from "./chat.js";
 import { Bubble, CheckBubble, conversation, Dots, Fold, QuietReply, StatusLine, TalkLine, Typing } from "./bubbles.js";
 import { FindBar, FindButton } from "./find.js";
@@ -408,10 +409,10 @@ function withMention(text, n) {
   return [text, /\s/.test(text[end]) ? end + 1 : end];
 }
 
-function ManagerComposer({ project, room, busy: thinking, reply, onReply, onSent, field, pills, tray }) {
+function ManagerComposer({ project, room, thread = null, busy: thinking, reply, onReply, onSent, field, pills, tray }) {
   const store = useStore();
-  // ^ Another chat's draft is its own.
-  const draft = [project, room].filter(Boolean).join("/");
+  // ^ Another chat's draft is its own, and so is a thread's (`thread`: its key; its quote is fixed and not shown).
+  const draft = [project, room, thread].filter(Boolean).join("/");
   const [text, setText] = useState(() => readMap(DRAFTS_KEY)[draft] ?? "");
   const [caret, setCaret] = useState(0);
   const { active, setActive, shut, keys } = useListKeys(text);
@@ -492,7 +493,7 @@ function ManagerComposer({ project, room, busy: thinking, reply, onReply, onSent
     send();
   };
   return html`
-    <${ComposerBox} files=${files} draft=${drafting} quote=${reply?.line} onQuote=${() => onReply(null)} pills=${pills} tray=${tray} inputRef=${field}
+    <${ComposerBox} files=${files} draft=${drafting} quote=${thread ? null : reply?.line} onQuote=${() => onReply(null)} pills=${pills} tray=${tray} inputRef=${field}
       list=${listOpen && html`<${Suggestions} label=${LIST_LABELS[mark]} active=${active} onHover=${setActive} onPick=${pick}
         options=${options}
         notes=${[!options.length && emptyNote(mark, tasks, mentions, failed, () => setAttempt((count) => count + 1)), mark === "#" && foldedNote(tasks, typed.query)]} />`}
@@ -685,11 +686,14 @@ function RenameSheet({ project, chat, value, onDone, onClose }) {
 // its draft. A fit sheet's top follows its height, so it opens once its content calls `ready`:
 // rows that came after the slide would lift it again. Its first read gives up after a while
 // (api.js), so `ready` always comes.
-function Sheet({ label, fit = false, onClose, children }) {
+// `side`: on a wide screen it opens beside the chat, which stays usable (a thread), not over it.
+function Sheet({ label, fit = false, side = false, onClose, children }) {
   const dialog = useRef();
   const [ready, setReady] = useState(!fit);
+  const wide = useWide();
+  const beside = side && wide;
   useEffect(() => {
-    if (ready && !dialog.current.open) dialog.current.showModal();
+    if (ready && !dialog.current.open) beside ? dialog.current.show() : dialog.current.showModal();
   }, [ready]);
   useEffect(() => {
     const node = dialog.current;
@@ -707,7 +711,7 @@ function Sheet({ label, fit = false, onClose, children }) {
   };
   const top = useGesture({ drag });
   return html`
-    <dialog class="task-sheet" data-fit=${fit || undefined} ref=${dialog} aria-label=${label} onCancel=${cancel} onClick=${backdrop}>
+    <dialog class="task-sheet" data-fit=${fit || undefined} data-side=${beside || undefined} ref=${dialog} aria-label=${label} onCancel=${cancel} onClick=${backdrop}>
       <div class="task-sheet-top" ref=${top}>
         <span class="sheet-grip" aria-hidden="true"></span>
       </div>
@@ -725,6 +729,7 @@ const SHEETS = {
   usage: { Page: UsagePage, label: "Usage", fit: true },
   panels: { Page: PanelsPage, label: "Panels", fit: true },
   media: { Page: MediaPage, label: "Media" },
+  thread: { Page: ThreadPage, label: "Thread", side: true },
 };
 
 // ^ The conversation of a manager (or another chat) as the rows the page holds. A read asks after the
@@ -892,6 +897,8 @@ export function Manager({ project: id, sheet = null, task = null, item = null, c
   const place = [`project-${id}`, room && `c-${room}`].filter(Boolean).join("-");
   const { log, node: logNode, away, unread, since, scrolled, toEnd, reveal } = useFollowEnd(place, ready);
   const field = useRef();
+  const threadField = useRef();
+  const wide = useWide();
   const [reply, setReply] = useState(null);
   // ^ A message is quoted by its id, a To check item by its `c<n>` (`item_reply`, wsx-core).
   const replyTo = (line, id) => { setReply(/^c\d+$/.test(id) ? { line, check: id } : { line, id: id ? Number(id) : null }); field.current?.focus(); };
@@ -962,7 +969,10 @@ export function Manager({ project: id, sheet = null, task = null, item = null, c
   const items = room ? chat?.approvals ?? [] : overview?.needs ?? [];
   const words = withChips(id);
   // ^ Another chat holds its own log only: the project's resolutions are the manager's (docs/tasks.md "Chats").
-  const rows = ready ? conversation(entries, room ? [] : overview?.resolutions ?? [], items.filter((item) => item.kind === "approval"), checkItems, chat?.asks ?? []) : [];
+  // ^ The main chat leaves out the rows of threads (threads.js); a thread's sheet draws them.
+  const everything = ready ? conversation(entries, room ? [] : overview?.resolutions ?? [], items.filter((item) => item.kind === "approval"), checkItems, chat?.asks ?? []) : [];
+  const { main: rows, bars } = threadsOf(everything);
+  const openThread = (key) => { location.hash = sheetHash(id, "thread", key); };
   // The sent message shows until the log has it.
   if (sent && !all.some((row) => row.kind === "message" && row.id === sent.id)) {
     const last = rows.at(-1);
@@ -993,13 +1003,17 @@ export function Manager({ project: id, sheet = null, task = null, item = null, c
   const stopped = chat && !chat.running && entries.at(-1)?.danger;
   // ^ The manager's state only when it matters: typing or stopped (docs/web-client-tasks.md "Project screen").
   const managerWord = typing ? "typing" : stopped ? "stopped" : "";
-  const draw = (row, isNew) => row.kind === "message" ? html`<${Bubble} key=${row.key} project=${id} row=${row} words=${words} fresh=${isNew} onNeed=${room ? null : showNeed} />`
+  // ^ `inThread`: drawn in a thread's sheet, where a root has no bar.
+  const draw = (row, isNew, inThread = false) => {
+    const link = !inThread && html`<${ThreadLink} row=${row} bar=${bars.get(row.key)} onOpen=${openThread} />`;
+    return row.kind === "message" ? html`<${Bubble} key=${row.key} project=${id} row=${row} words=${words} fresh=${isNew} onNeed=${room ? null : showNeed} link=${link} />`
     : row.kind === "line" ? html`<${StatusLine} key=${row.key} project=${id} row=${row} fresh=${isNew} />`
-    : row.kind === "quiet" ? html`<${QuietReply} key=${row.key} project=${id} row=${row} words=${words} fresh=${isNew} />`
+    : row.kind === "quiet" ? html`<${QuietReply} key=${row.key} project=${id} row=${row} words=${words} fresh=${isNew} link=${link} />`
     : row.kind === "talk" ? html`<${TalkLine} key=${row.key} project=${id} row=${row} words=${words} all=${finding} />`
     : row.kind === "fold" ? html`<${Fold} key=${row.key} project=${id} row=${row} render=${show} all=${finding} want=${wanted} />`
-    : row.kind === "check" ? html`<${CheckBubble} key=${row.key} project=${id} row=${row} names=${names} fresh=${isNew} onReply=${replyTo} />`
+    : row.kind === "check" ? html`<${CheckBubble} key=${row.key} project=${id} row=${row} names=${names} fresh=${isNew} onReply=${replyTo} link=${link} />`
     : html`<${Note} key=${row.key} row=${row} />`;
+  };
   // ^ What the rows read besides their own fields: a new day (a row's time says its day once it is
   // not today's, lib.js `clock`) and the project names (what `<project> #n` reads, `withChips`).
   const context = `${id} ${finding} ${wanted} ${names.lead} ${store.projects.map((other) => `${other.id}:${other.name}`)} ${new Date().toDateString()}`;
@@ -1034,9 +1048,9 @@ export function Manager({ project: id, sheet = null, task = null, item = null, c
   // ^ The header sits at the bottom, above the composer, when this device chose it (settings.js).
   const low = store.bar === "bottom";
   // ^ The open list is the top of the composer's card; a device that cannot act shows it over the pills.
-  const reservoir = html`<${Reservoir} project=${id} open=${tray} onClose=${() => toggleTray(tray)} look=${look} onLooked=${() => setLook(null)} items=${waitingForYou} tasks=${overview?.tasks ?? []} waiting=${overview?.waiting ?? []} checks=${overview?.check_items ?? []} routines=${routineList ?? { routines: [] }} onRoutines=${setRoutineList} onMention=${mention} onReply=${replyTo} onShow=${goToReply} onOpenList=${setTray} />`;
+  const reservoir = html`<${Reservoir} project=${id} open=${tray} onClose=${() => toggleTray(tray)} look=${look} onLooked=${() => setLook(null)} items=${waitingForYou} tasks=${overview?.tasks ?? []} waiting=${overview?.waiting ?? []} checks=${overview?.check_items ?? []} routines=${routineList ?? { routines: [] }} onRoutines=${setRoutineList} onMention=${mention} onReply=${(line, of) => openThread(/^c\d+$/.test(of) ? `check-${of}` : `reply-${of}`)} onShow=${(of) => openThread(`reply-${of}`)} onOpenList=${setTray} />`;
   return html`
-    <div class="page manager">
+    <div class="page manager" data-beside=${(wide && sheet === "thread") || undefined}>
       ${!low && header}
       <div class="chat">
         ${finding && html`<${FindBar} log=${logNode} reveal=${reveal} loading=${loading} onQuery=${findWords} onClose=${() => setFinding(false)} />`}
@@ -1068,8 +1082,10 @@ export function Manager({ project: id, sheet = null, task = null, item = null, c
       </div>
       ${menu}
       ${over && html`
-        <${Sheet} key=${`${sheet}${task ?? ""}`} label=${task != null ? `${over.label} #${task}` : over.label} fit=${over.fit} onClose=${leave}>
-          ${(grip) => html`<${over.Page} project=${id} task=${task} item=${item} onClose=${leave} onMention=${answer} onReply=${replyFrom} grip=${grip} room=${room} />`}
+        <${Sheet} key=${`${sheet}${task ?? ""}`} label=${task != null ? `${over.label} #${task}` : over.label} fit=${over.fit} side=${over.side} onClose=${leave}>
+          ${(grip) => html`<${over.Page} project=${id} task=${task} item=${item} onClose=${leave} onMention=${answer} onReply=${replyFrom} grip=${grip} room=${room}
+            rows=${everything} draw=${draw} composer=${sheet === "thread" && can("task_act") && html`<${ManagerComposer} project=${id} room=${room} thread=${item} busy=${typing}
+              field=${threadField} reply=${threadReply(everything, item)} onReply=${() => {}} onSent=${() => {}} />`} />`}
         </${Sheet}>`}
     </div>`;
 }
