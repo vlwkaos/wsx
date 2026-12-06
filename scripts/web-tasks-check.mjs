@@ -2886,6 +2886,8 @@ if (!oldQuestion) await fail(`plans' open questions read ${JSON.stringify(openAs
 const inLog = (selector) => `(() => { const node = document.querySelector(${JSON.stringify(selector)}); if (!node) return false;
   const log = document.querySelector('.log').getBoundingClientRect(), at = node.getBoundingClientRect(); return at.top >= log.top && at.bottom <= log.bottom; })()`;
 const threadOf = (id) => `location.hash.endsWith('/thread/reply-${id}') && !!document.querySelector('.thread-page .log [data-key="reply-${id}"]')`;
+// ^ A question older than the rows the page loads has its thread open all the same, and its sheet says the thread is not in the part read.
+const threadOld = (id) => `location.hash.endsWith('/thread/reply-${id}') && /not in the part of the chat that is read/.test(document.querySelector('.thread-page .log')?.innerText ?? '')`;
 const leaveThread = async (words) => {
   await click('.thread-page button[aria-label="Back to the chat"]');
   await until("!document.querySelector('.thread-page')", `Back did not leave the thread of ${words}`, 50);
@@ -2893,7 +2895,7 @@ const leaveThread = async (words) => {
 };
 for (const ask of [oldQuestion, plansQuestion]) {
   await evaluate(`${rowOf(ask.quote)}.querySelector('button.row-open').click()`);
-  await until(threadOf(ask.id), async () => `a tap on the question "${ask.quote}" did not open its thread: ${await evaluate("JSON.stringify([location.hash, document.querySelector('.thread-page .log')?.innerText.slice(0, 200)])")}`, 50);
+  await until(ask === oldQuestion ? threadOld(ask.id) : threadOf(ask.id), async () => `a tap on the question "${ask.quote}" did not open its thread: ${await evaluate("JSON.stringify([location.hash, document.querySelector('.thread-page .log')?.innerText.slice(0, 200)])")}`, 50);
   if (ask === plansQuestion) await shot("question-shown");
   await leaveThread(ask.quote);
   if (!(await rows()).some((row) => row[1] === ask.quote && row[3] === "Dismiss+Reply")) await fail(`the tap on "${ask.quote}" changed its row`);
