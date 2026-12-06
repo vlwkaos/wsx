@@ -1070,7 +1070,7 @@ def manager_up(created):
     plain_name = js('chat', 'lead')['name']
     (project / 'wsx.config.yml').write_text(config_text)
     assert re.search(r'task-demo\s*\n*\s*\(demo\)', plain) and '(Atlas)' not in plain, plain[-3000:]
-    assert plain_name == 'demo', plain_name
+    assert plain_name == 'Atlas', plain_name  # ^ the name taken stays in chat.json when the config key goes
     assert js('chat', 'lead')['state'] == 'running'
     # A new task and an add to the running one, each by a wsx task command the manager runs.
     started = js('chat', 'say', 'RUN wsx task new "WORK s1.txt" --files s1.txt -p demo --json')
