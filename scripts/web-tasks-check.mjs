@@ -2739,7 +2739,9 @@ if (timeRuns.length) await fail(`a time shows under a bubble that the next one o
 // A message of ui's chat is no bubble: it and plans' own are muted rows, "Talked to ui", that name their writers when they open.
 // ^ The rows come from the route: a run of muted rows folds on the page, closed, so its Talk rows are not drawn.
 const plansTalk = (await chatRows(plans)).filter((row) => row.kind === 'talk' && row.tag === 'Talked to ui').flatMap((row) => row.said.map((one) => one.name));
-if (!plansTalk.includes("ui") || plansAuthors.some(({ author }) => author === "ui" || author === "plans")) await fail(`plans' managers read ${JSON.stringify({ plansAuthors, plansTalk })}`);
+// ^ The writers are the chats' agents, by their own names: ui's lead is Atlas (`tasks.lead.name`), plans' a picked word.
+const plansLead = await evaluate(`fetch('api/tasks/${plans}/chat').then((r) => r.json()).then((data) => data.manager.name)`);
+if (!plansTalk.includes("Atlas") || !plansTalk.includes(plansLead) || plansTalk.includes("ui") || plansAuthors.some(({ author }) => author === "ui" || author === "plans" || (author && author !== plansLead))) await fail(`plans' managers read ${JSON.stringify({ plansAuthors, plansTalk })}`);
 // ^ An empty `sent` and a `-` reply in plans' older log are no bubbles: no bubble says nothing.
 const emptyBubbles = plansAuthors.filter(({ tag, text }) => ["", "-"].includes(text.slice(tag.length).trim()));
 if (emptyBubbles.length) await fail(`plans' chat shows bubbles that say nothing: ${JSON.stringify(emptyBubbles)}`);
@@ -3543,7 +3545,7 @@ if (await count(".chat-row .news-mark")) await fail("a chat read on this device 
   // ^ The room: the shown name and the projects as the small second line.
   await go("#/c/shared");
   await until("document.querySelector('.bar-label')?.textContent === 'shared' && !!document.querySelector('.bar-projects')", "the chat room's header has no projects line");
-  if (await text(".bar-projects").then((words) => words[0]) !== "plans, calm") await fail(`the room header's projects: ${await text(".bar-projects")}`);
+  if (!(await text(".bar-projects").then((words) => words[0])).startsWith("plans, calm · ")) await fail(`the room header's projects: ${await text(".bar-projects")}`);
   for (const scheme of ["dark", "light"]) { await inScheme(scheme); await shot(`chat-room-projects-${scheme}`); }
   await inScheme("dark");
   // ^ Rename chat in the ⋯ menu, before Close chat: the sheet, then the room and Home read the new name.
