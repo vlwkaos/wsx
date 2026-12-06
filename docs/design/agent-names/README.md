@@ -137,4 +137,6 @@ Home's row heading and the `@` list's line 1 read `<chat name> · <Lead>`, the l
 | ![Home, desktop, now](home-now-1280.png) | ![Home, desktop](home-lead-1280.png) |
 | ![@ list, now](at-now-390.png) | ![@ list](at-lead-390.png) |
 
+Nothing in the two asks is built; the pictures above are mock-ups of the real page.
+
 Question for the owner: is this the look to build for both asks?
