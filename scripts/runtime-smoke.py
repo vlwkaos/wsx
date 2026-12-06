@@ -89,11 +89,12 @@ PLUGIN.chmod(0o700)
     "enabled": True,
 }))
 (PLUGIN_DIR / "recorder.json").chmod(0o600)
-env = os.environ.copy()
+# ^ No wsx variable of the caller reaches what the smoke runs (AGENTS.md: no outer wsx pane
+# authority): WSX_SOCKET would find the caller's daemon, and under a chat WSX_TASK_BROKER sends
+# every `wsx` call to the live host. The smoke daemon is found from XDG_STATE_HOME.
+env = {k: v for k, v in os.environ.items() if not k.startswith("WSX_")}
 # ^ wsxd chooses Claude's renderer for its panes only when the owner has not.
 env.pop("CLAUDE_CODE_NO_FLICKER", None)
-# ^ A wsx pane exports its daemon's socket; the smoke daemon is found from XDG_STATE_HOME.
-env.pop("WSX_SOCKET", None)
 env.update({
     "HOME": str(HOME),
     # ^ docs/daemon-discovery.md "Lifetime": its daemons exit with this script.
@@ -2301,8 +2302,8 @@ try:
     assert "1 question  0 to check  0 approvals" in chat_screen, chat_screen
     assert re.search(r"▸ asks +Should I land #4\?", chat_screen) and not re.search(r"asks +Shall I deploy", chat_screen), chat_screen
     assert "(r)eply" in chat_screen and "(d)ismiss" in chat_screen, chat_screen
-    # ^ Enter on the question item scrolls the chat to its reply (docs/tasks.md "TUI"): from the
-    # top of the chat, where the item's own line is the only place the question shows.
+    # ^ Enter on the question item opens its thread in place of the chat (docs/tasks.md "TUI"):
+    # from the top of the chat, where the item's own line is the only place the question shows.
     # ^ The 200 keys scroll one line each: "Where is #3?" shows one line before the owner header
     # above it, so the top is reached when that header row is on the screen too.
     def chat_top_shown():
@@ -2315,7 +2316,8 @@ try:
     wait_for(chat_top_shown, lambda: f"k did not scroll the TUI chat to its top:\n{remove_tui.text()}", seconds=60)
     assert not question_in_chat(), remove_tui.text()
     remove_tui.send(b"\r")
-    wait_for(question_in_chat, "Enter on the question item did not show its reply in the chat", seconds=60)
+    wait_for(lambda: "› Thread" in remove_tui.text() and question_in_chat(),
+             lambda: f"Enter on the question item did not open its thread:\n{remove_tui.text()}", seconds=60)
     remove_tui.send(b"r")
     wait_for(lambda: "Reply to “Should I land #4?”:" in remove_tui.text(), "r did not start a reply to the question", seconds=60)
     remove_tui.send(b"\x1b")
@@ -2325,6 +2327,9 @@ try:
              "d did not dismiss the open question", seconds=60)
     assert [json.loads(line)["id"] for line in keep_log.read_text().splitlines()
             if '"kind":"answered"' in line] == [16], keep_log.read_text()[-400:]
+    remove_tui.send(b"\x1b")
+    wait_for(lambda: "› Thread" not in remove_tui.text(),
+             lambda: f"Esc did not leave the thread for the chat:\n{remove_tui.text()}", seconds=60)
     # ^ The chat opens at its end; on a short screen the first rows are above it, and k scrolls
     # up one line at a time to the top.
     remove_tui.send(b"k" * 200)

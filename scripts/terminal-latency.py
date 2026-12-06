@@ -113,10 +113,9 @@ config.write_text(
     f"path = {json.dumps(str(PROJECT))}\n"
 )
 config.chmod(0o600)
-env = os.environ.copy()
-# ^ AGENTS.md: isolated smoke must not inherit outer wsx pane authority.
-for key in ("WSX_PANE_ID", "WSX_RUNTIME_GENERATION"):
-    env.pop(key, None)
+# ^ AGENTS.md: isolated smoke must not inherit outer wsx pane authority: no wsx variable of the
+# caller (WSX_PANE_ID, WSX_SOCKET, a chat's WSX_TASK_BROKER) reaches what it runs.
+env = {k: v for k, v in os.environ.items() if not k.startswith("WSX_")}
 env.update({
     "HOME": str(HOME),
     # ^ docs/daemon-discovery.md "Lifetime": its daemons exit with this script.
