@@ -2877,31 +2877,31 @@ await until(`!!${rowOf(question)}`, "an open question has no reservoir row");
 const questionRow = (await rows()).find((row) => row[1] === question);
 if (questionRow[2] !== "Asks you" || questionRow[3] !== "Dismiss+Reply") await fail(`the question's row reads ${JSON.stringify(questionRow)}`);
 await shot("question-row");
-// ^ A tap on a question's label takes the chat to its reply (docs/web-client-tasks.md "Project
-// screen"): the bubble sits inside the log's scroll box and shows the accent tint. plans' first
-// question is older than the rows the page loads (test-web-client.py), so the tap reads the chat around it.
+// ^ A tap on a question's label opens its thread (docs/design/task-threads.md: an ask is a thread from the start;
+// beside the chat when wide, over it on a phone): the question's bubble is in the thread's log, and Back returns to the
+// chat. plans' first question is older than the rows the page loads (test-web-client.py).
 const oldQuestion = openAsks.find((ask) => ask.quote === "Should the fold keep five rows?");
 if (!oldQuestion) await fail(`plans' open questions read ${JSON.stringify(openAsks)}`);
 // ^ The node is in the log and its box inside the log's box.
 const inLog = (selector) => `(() => { const node = document.querySelector(${JSON.stringify(selector)}); if (!node) return false;
   const log = document.querySelector('.log').getBoundingClientRect(), at = node.getBoundingClientRect(); return at.top >= log.top && at.bottom <= log.bottom; })()`;
-const bubbleShown = (id) => `${inLog(`.log [data-key="reply-${id}"]`)} && document.querySelector('.log [data-key="reply-${id}"]').hasAttribute('data-found')`;
-if (await evaluate(`!!document.querySelector('.log [data-key="reply-${oldQuestion.id}"]')`)) await fail("the old question's bubble is among the rows before its tap");
+const threadOf = (id) => `location.hash.endsWith('/thread/reply-${id}') && !!document.querySelector('.thread-page .log [data-key="reply-${id}"]')`;
+const leaveThread = async (words) => {
+  await click('.thread-page button[aria-label="Back to the chat"]');
+  await until("!document.querySelector('.thread-page')", `Back did not leave the thread of ${words}`, 50);
+  await openReservoir();
+};
 for (const ask of [oldQuestion, plansQuestion]) {
-  await evaluate("document.querySelector('.log').scrollTop = 0");
   await evaluate(`${rowOf(ask.quote)}.querySelector('button.row-open').click()`);
-  await until(bubbleShown(ask.id), `a tap on the question "${ask.quote}" did not bring its bubble into view and mark it`, 50);
+  await until(threadOf(ask.id), `a tap on the question "${ask.quote}" did not open its thread`, 50);
+  if (ask === plansQuestion) await shot("question-shown");
+  await leaveThread(ask.quote);
   if (!(await rows()).some((row) => row[1] === ask.quote && row[3] === "Dismiss+Reply")) await fail(`the tap on "${ask.quote}" changed its row`);
 }
-await shot("question-shown");
-// ^ A jump to a reply outside the rows opens the chat around it, as a quote's does: Back to newest returns.
-if (await evaluate("!!document.querySelector('.note.around')")) {
-  await click(".note.around button");
-  await until("!document.querySelector('.note.around')", "Back to newest did not return from the question's reply", 60);
-}
+// ^ Reply opens the same thread, its composer quoting the question.
 await evaluate(`${rowOf(question)}.querySelector('.need-action[title="Reply"]').click()`);
-await until(`document.querySelector('.reply-quote-text')?.textContent === ${JSON.stringify(`Replying to: ${question}`)}`, "Reply did not quote the question in the composer");
-await click('.reply-quote button[aria-label="Remove the quote"]');
+await until(`${threadOf(plansQuestion.id)} && document.querySelector('.thread-page .reply-quote-text')?.textContent === ${JSON.stringify(`Replying to: ${question}`)}`, "Reply did not open the question's thread with its quote in the composer");
+await leaveThread(question);
 await openReservoir();
 await evaluate(`${rowOf(question)}.querySelector('.need-action[title="Dismiss"]').click()`);
 await until(`!${rowOf(question)}`, "Dismiss did not clear the question's row", 100);
