@@ -673,7 +673,7 @@ const slid = await evaluate(`(async () => {
   });
 })()`);
 if (slid.length) await fail(`rows of the first read play the entry: ${JSON.stringify(slid)}`);
-const optionNamed = (name) => `[...document.querySelectorAll('.slash-option')].find((node) => node.querySelector('.slash-name')?.textContent === ${JSON.stringify(name)})`;
+const optionNamed = (name) => `[...document.querySelectorAll('.slash-option')].find((node) => node.querySelector('.slash-name')?.firstChild?.textContent === ${JSON.stringify(name)})`;
 // ^ The page in a scheme once its marks have faded to the scheme's colors (app.css transitions).
 const inScheme = async (scheme) => { await evaluate(scheme === "light" ? "document.documentElement.dataset.scheme = 'light'" : "delete document.documentElement.dataset.scheme"); await pause(1000); };
 // Every row of an open `@` or `#` list at 390 px: two lines in 60 px (a control and a space-4), the key a
