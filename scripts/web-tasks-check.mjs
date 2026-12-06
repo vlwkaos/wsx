@@ -2893,7 +2893,7 @@ const leaveThread = async (words) => {
 };
 for (const ask of [oldQuestion, plansQuestion]) {
   await evaluate(`${rowOf(ask.quote)}.querySelector('button.row-open').click()`);
-  await until(threadOf(ask.id), `a tap on the question "${ask.quote}" did not open its thread`, 50);
+  await until(threadOf(ask.id), async () => `a tap on the question "${ask.quote}" did not open its thread: ${await evaluate("JSON.stringify([location.hash, document.querySelector('.thread-page .log')?.innerText.slice(0, 200)])")}`, 50);
   if (ask === plansQuestion) await shot("question-shown");
   await leaveThread(ask.quote);
   if (!(await rows()).some((row) => row[1] === ask.quote && row[3] === "Dismiss+Reply")) await fail(`the tap on "${ask.quote}" changed its row`);
