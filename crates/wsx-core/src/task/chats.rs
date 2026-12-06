@@ -431,11 +431,13 @@ fn named_file(dir: &ChatDir, mut file: ChatFile) -> Result<ChatFile> {
         &store::chats_root().join("names.lock"),
         std::fs::OpenOptions::new().write(true).create(true),
     )?;
+    // ^ Read again under the lock: another reader may have named the chat since `file` was read.
+    file.lead = chat_file(dir).lead;
     let held = held_names(dir);
     if file.lead.is_empty() || held.contains(&file.lead) {
         file.lead = free_name(&held);
     }
-    write_chat_file(dir, &file)?;
+    write_named(dir, &file)?;
     Ok(file)
 }
 
@@ -444,25 +446,26 @@ fn named_file(dir: &ChatDir, mut file: ChatFile) -> Result<ChatFile> {
 /// gets its first here. `configured` (`tasks.lead.name`) is the main chat's: it is kept in place
 /// of the picked word. A folder that cannot be written shows the chat's id.
 pub fn lead_name(dir: &ChatDir, configured: Option<&str>) -> String {
-    let file = chat_file(dir);
-    let configured = configured.filter(|name| dir.is_main() && !name.is_empty());
-    let kept = match configured {
-        Some(name) if file.lead != name => ChatFile {
-            lead: name.to_string(),
-            ..file
-        },
-        _ if !file.lead.is_empty() => return file.lead,
-        _ => file,
-    };
-    let no_file = !dir.path.join(CHAT_FILE).exists();
-    match (no_file, configured) {
-        (true, _) => dir.name().to_string(),
-        (_, Some(name)) => {
-            let _ = write_chat_file(dir, &kept);
-            name.to_string()
+    let mut file = chat_file(dir);
+    if let Some(name) = configured.filter(|name| dir.is_main() && !name.is_empty()) {
+        if file.lead != name {
+            file.lead = name.to_string();
+            let _ = write_named(dir, &file);
         }
-        _ => named_file(dir, kept).map_or_else(|_| dir.name().to_string(), |file| file.lead),
+        return name.to_string();
     }
+    match file.lead.is_empty() {
+        false => file.lead,
+        true => named_file(dir, file).map_or_else(|_| dir.name().to_string(), |file| file.lead),
+    }
+}
+
+/// `write_chat_file` for a chat that has its file: a chat folder with none is not given one.
+fn write_named(dir: &ChatDir, file: &ChatFile) -> Result<()> {
+    if !dir.path.join(CHAT_FILE).exists() {
+        bail!("{} has no chat.json", dir.name());
+    }
+    write_chat_file(dir, file)
 }
 
 /// The names of the projects the chat runs in, its own first (`repos`, by the registered
