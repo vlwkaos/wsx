@@ -3555,11 +3555,17 @@ if (await count(".chat-row .news-mark")) await fail("a chat read on this device 
   await until("!!document.querySelector('dialog[open] input[name=title]')", "Rename chat opened no sheet");
   for (const scheme of ["dark", "light"]) { await inScheme(scheme); await shot(`rename-chat-${scheme}`); }
   await inScheme("dark");
-  await evaluate(`(() => { const input = document.querySelector('dialog[open] input[name=title]'); input.value = 'Fee table 2'; input.form.requestSubmit(); })()`);
+  // ^ The sheet's second field is the lead's name, filled with the one the chat shows.
+  const leadBefore = JSON.parse(chatCmd("list", "--json", "-p", "plans")).chats.find((chat) => chat.name === "shared")?.lead;
+  if (!leadBefore || (await evaluate("document.querySelector('dialog[open] input[name=lead]')?.value")) !== leadBefore) await fail(`the Rename sheet's lead field is not the chat's lead ${leadBefore}`);
+  await evaluate(`(() => { const input = document.querySelector('dialog[open] input[name=title]'); input.value = 'Fee table 2'; const lead = document.querySelector('dialog[open] input[name=lead]'); lead.value = 'Quill'; input.form.requestSubmit(); })()`);
   await until("document.querySelector('.bar-label')?.textContent === 'Fee table 2' && !document.querySelector('dialog[open]')", "the room did not show the new name", 30);
   if (JSON.parse(chatCmd("list", "--json", "-p", "plans")).chats.find((chat) => chat.name === "shared")?.title !== "Fee table 2") await fail("Save did not set the title");
   await go("#/");
   await until(`!!(${homeRow("Fee table 2")})`, "Home shows no new name");
+  if (JSON.parse(chatCmd("list", "--json", "-p", "plans")).chats.find((chat) => chat.name === "shared")?.lead !== "Quill") await fail("Save did not set the lead's name");
+  if (!(await evaluate(`${homeRow("Fee table 2")}.querySelector('.row-label').textContent.includes('Fee table 2 · Quill')`))) await fail("the Home row does not read `chat name · Lead`");
+  if (!chatCmd("rename", "shared", "--lead", "", "-p", "plans").includes("lead is named") || JSON.parse(chatCmd("list", "--json", "-p", "plans")).chats.find((chat) => chat.name === "shared")?.lead === "Quill") await fail("an empty --lead did not pick a word again");
   chatCmd("rename", "shared", "", "-p", "plans");
   if (JSON.parse(chatCmd("list", "--json", "-p", "plans")).chats.find((chat) => chat.name === "shared")?.shown !== "shared") await fail("an empty title did not show the id again");
   await until(`!!(${homeRow("shared")})`, "Home shows no cleared name", 30);

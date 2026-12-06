@@ -113,8 +113,9 @@ Dark:
 ## The owner's two asks
 
 Message 6573, after the design was approved: "for chat allow for naming tho? maybe the name should
-include the lead name too". Not built yet; these pictures are the real page with the two changes
-written in memory.
+include the lead name too". Built; these pictures are the real page with the two changes
+written in memory. The Rename sheet is on named chats only; the first chat's lead is named with
+`wsx chat rename <chat> --lead <name>`, and a configured `tasks.lead.name` still wins there.
 
 ### 1. The owner can name the lead
 
@@ -136,4 +137,3 @@ Home's row heading and the `@` list's line 1 read `<chat name> · <Lead>`, the l
 | ![Home, desktop, now](home-now-1280.png) | ![Home, desktop](home-lead-1280.png) |
 | ![@ list, now](at-now-390.png) | ![@ list](at-lead-390.png) |
 
-Question for the owner: is this the look to build for both asks?

@@ -193,6 +193,8 @@ button.row-open { padding: var(--space-2) 0; border: 0; background: none; text-a
 .row-main { flex: 1; min-width: 0; display: flex; flex-direction: column; }
 .row-label, .row-context, .row-activity { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .row-label { font-weight: var(--font-weight-medium); }
+.row-lead, .slash-lead { color: var(--color-muted); font-weight: normal; }
+.sheet .field + .field { margin-top: var(--space-3); }
 /* A task: its title first, cut with an ellipsis, then its number, small and muted, never cut. */
 .row-title { display: flex; align-items: baseline; gap: var(--space-2); min-width: 0; }
 .task-number { flex: 0 0 auto; font-size: var(--font-size-sm); font-weight: normal; color: var(--color-muted); font-variant-numeric: tabular-nums; white-space: nowrap; }

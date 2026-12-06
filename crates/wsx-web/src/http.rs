@@ -1218,7 +1218,8 @@ async fn tasks_chat_close(
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct TitleInput {
-    title: String,
+    title: Option<String>,
+    lead: Option<String>,
 }
 
 async fn tasks_chat_rename(
@@ -1230,7 +1231,7 @@ async fn tasks_chat_rename(
     tasks_allowed(&app, true)?;
     act_budget(&app, &device)?;
     with_scope(&app, project, |_| {
-        crate::tasks::rename_chat(&name, &input.title)
+        crate::tasks::rename_chat(&name, input.title.as_deref(), input.lead.as_deref())
     })
     .map(Json)
 }

@@ -24,6 +24,8 @@ pub const MAX_GOAL_BYTES: usize = 8 * 1024;
 pub const MAX_NAME_CHARS: usize = 24;
 /// A chat's shown title (`rename`), in characters.
 pub const MAX_TITLE_CHARS: usize = 40;
+/// The longest lead's name the owner can set.
+pub const MAX_LEAD_CHARS: usize = 24;
 
 /// A chat's name: a lowercase letter, then lowercase letters, digits and `-`, as the end of its
 /// session label `task-<name>`; never `manager`.
@@ -378,6 +380,36 @@ pub fn rename(name: &str, title: &str) -> Result<String> {
     file.title = title.to_string();
     write_chat_file(&dir, &file)?;
     Ok(file.title)
+}
+
+/// Set an open chat's lead's name to what the owner chose: one trimmed line of at most
+/// `MAX_LEAD_CHARS`, kept as it is (it may repeat another's). Empty goes back to a picked word,
+/// free of every other open chat's. Returns the name kept. On the project's first chat a
+/// configured `tasks.lead.name` still wins at the next read.
+pub fn set_lead(name: &str, lead: &str) -> Result<String> {
+    let lead = checked_lead(lead)?;
+    let dir = open_chat(name)?;
+    let mut file = chat_file(&dir);
+    file.lead = lead.to_string();
+    write_named(&dir, &file)?;
+    match lead.is_empty() {
+        // ^ `named_file` reads the file again under its lock and picks for an empty name.
+        true => Ok(named_file(&dir, file)?.lead),
+        false => Ok(file.lead),
+    }
+}
+
+/// A lead's name as `set_lead` keeps it: trimmed, one line, at most `MAX_LEAD_CHARS`.
+pub fn checked_lead(lead: &str) -> Result<&str> {
+    let lead = lead.trim();
+    if lead.chars().any(char::is_control) {
+        bail!("a lead's name is one line");
+    }
+    let chars = lead.chars().count();
+    if chars > MAX_LEAD_CHARS {
+        bail!("a lead's name is at most {MAX_LEAD_CHARS} characters, this is {chars}");
+    }
+    Ok(lead)
 }
 
 /// The chat's title, empty when it has none.
