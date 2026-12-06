@@ -7341,8 +7341,7 @@ def part_chats(created=None):
     chat_screens(wsx, env, project, [
         (r'HOME', b'\r'),
         (r'other #%d done' % n, b'\x1b'),
-        (r'\(m\)lead', b'\x1b'),
-        (r'WORKSPACE', b'')])
+        (r'HOME', b'')])
     # Memory: the memo is a fact in demo's scope, verified by other's task, its paths checked in other.
     hit = wait(lambda: next((h for h in memory_records(cli('memory', 'search', 'reach lesson', '--json').stdout)
                              if h['kind'] == 'fact'), None), 'the memo as a fact in demo')
