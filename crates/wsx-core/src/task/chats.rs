@@ -339,15 +339,25 @@ pub fn join(dir: &ChatDir, project_id: &str) -> Result<bool> {
 /// A chat's title as `rename` keeps it: trimmed, one line, at most `MAX_TITLE_CHARS`; empty
 /// clears it. The reason a title is refused is in the error.
 pub fn checked_title(title: &str) -> Result<&str> {
-    let title = title.trim();
-    if title.chars().any(char::is_control) {
-        bail!("a chat's title is one line");
+    checked_line("a chat's title", title, MAX_TITLE_CHARS)
+}
+
+/// A lead's name as `set_lead` keeps it: trimmed, one line, at most `MAX_LEAD_CHARS`.
+pub fn checked_lead(lead: &str) -> Result<&str> {
+    checked_line("a lead's name", lead, MAX_LEAD_CHARS)
+}
+
+/// `text` trimmed, when it is one line of at most `max` characters; `what` names it in the error.
+fn checked_line<'a>(what: &str, text: &'a str, max: usize) -> Result<&'a str> {
+    let text = text.trim();
+    if text.chars().any(char::is_control) {
+        bail!("{what} is one line");
     }
-    let chars = title.chars().count();
-    if chars > MAX_TITLE_CHARS {
-        bail!("a chat's title is at most {MAX_TITLE_CHARS} characters, this is {chars}");
+    let chars = text.chars().count();
+    if chars > max {
+        bail!("{what} is at most {max} characters, this is {chars}");
     }
-    Ok(title)
+    Ok(text)
 }
 
 /// The name the owner reads for a chat, the one rule of every surface: its title, else for the
@@ -397,19 +407,6 @@ pub fn set_lead(name: &str, lead: &str) -> Result<String> {
         true => Ok(named_file(&dir, file)?.lead),
         false => Ok(file.lead),
     }
-}
-
-/// A lead's name as `set_lead` keeps it: trimmed, one line, at most `MAX_LEAD_CHARS`.
-pub fn checked_lead(lead: &str) -> Result<&str> {
-    let lead = lead.trim();
-    if lead.chars().any(char::is_control) {
-        bail!("a lead's name is one line");
-    }
-    let chars = lead.chars().count();
-    if chars > MAX_LEAD_CHARS {
-        bail!("a lead's name is at most {MAX_LEAD_CHARS} characters, this is {chars}");
-    }
-    Ok(lead)
 }
 
 /// The chat's title, empty when it has none.
@@ -644,9 +641,8 @@ pub struct Runs {
     pub rotate_tokens: Option<u64>,
 }
 
-/// Whether the chat is its project's lead: the main chat, with no goal. The chat screens tag
-/// its replies with it. ref: docs/tasks.md "Lead"
-pub fn is_lead(dir: &ChatDir) -> bool {
+/// Whether the chat is its project's lead: the main chat, with no goal. ref: docs/tasks.md "Lead"
+fn is_lead(dir: &ChatDir) -> bool {
     dir.is_main() && goal(dir).trim().is_empty()
 }
 
