@@ -1494,3 +1494,51 @@ fn age(unix_ms: u64) -> String {
         _ => format!("{}d", minutes / 1440),
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use wsx_core::task::chat::{chat_rows, Names};
+    use wsx_core::task::chat_host::ChatEntry;
+
+    /// The TUI draws wsx-core's threads: the chat leaves a thread's replies out and shows the
+    /// root's bar, a link; Enter on it shows the thread, Esc the chat again.
+    #[test]
+    fn a_roots_bar_opens_its_thread_and_esc_goes_back() {
+        let log: Vec<ChatEntry> = [
+            serde_json::json!({ "unix_ms": 100, "kind": "message", "id": 1, "from": "owner", "text": "status?" }),
+            serde_json::json!({ "unix_ms": 110, "kind": "reply", "id": 2, "to": [1], "text": "Two tasks run." }),
+            serde_json::json!({ "unix_ms": 120, "kind": "message", "id": 3, "from": "owner", "text": "> Two tasks run.\n\nwhich?", "quote": 2 }),
+            serde_json::json!({ "unix_ms": 130, "kind": "reply", "id": 4, "to": [3], "text": "#3 and #4." }),
+        ]
+        .into_iter()
+        .map(|line| serde_json::from_value(line).unwrap())
+        .collect();
+        let refs: Vec<&ChatEntry> = log.iter().collect();
+        let mut chat = ChatScreen::new("p".into(), PathBuf::from("/nonexistent"), None);
+        chat.all = chat_rows(&refs, &[], &[], &[], &Names { own: "Atlas" });
+        chat.show_rows();
+        let keys = |chat: &ChatScreen| -> Vec<String> {
+            chat.rows.iter().map(|row| row.key.clone()).collect()
+        };
+        assert_eq!(keys(&chat), ["message-1", "reply-2"]);
+        assert_eq!(chat.bars["reply-2"], "↳ 2 replies · Atlas: #3 and #4.");
+        let (ms, nth, _) = links(&chat.rows, &chat.bars)
+            .into_iter()
+            .find(|(.., target)| *target == Target::Thread("reply-2".into()))
+            .unwrap();
+        chat.link = Some((ms, nth));
+        chat.open_link();
+        assert_eq!(keys(&chat), ["reply-2", "message-3", "reply-4"]);
+        // ^ A message written here quotes the thread's newest lead row.
+        assert!(matches!(
+            chat.thread_answers(),
+            Some((_, Answers::Message(4)))
+        ));
+        assert!(chat.key(&Action::InputEscape));
+        assert_eq!(
+            (chat.thread.as_deref(), keys(&chat)),
+            (None, vec!["message-1".to_string(), "reply-2".to_string()])
+        );
+    }
+}

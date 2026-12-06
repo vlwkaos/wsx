@@ -1,6 +1,6 @@
 # Threads: a reply or an ask opens one; To check is asked after live
 
-Design of task 589 (owner wsx 6419 and 6325; replaces the task thread of task 580). The owner approved it on 2026-12-06 (wsx 6553: "do everything here approved for the thread"); see [Decisions](#decisions). The build waits for #593, which changes the same chat files.
+Design of task 589 (owner wsx 6419 and 6325; replaces the task thread of task 580). The owner approved it on 2026-12-06 (wsx 6553: "do everything here approved for the thread"); see [Decisions](#decisions). Built in task 589: wsx-core `task::thread` places the rows, the web and the TUI draw them ([Built](#built)).
 
 | Part | Measured before any build | Result |
 |---|---|---|
@@ -168,7 +168,8 @@ a: a reply opens a thread. b: a task is a thread (#580). c: a row that asks the 
 **Decides: owner answers out of reach** (owner 6419: "ping pong on chat transcript to answer"), fewest first, ties by fewer rows. a+c and a+c+t both reach 1; a+c+t draws 49 fewer rows. The 7-day window (`--days 7`) ranks the same: 14 → 1, rows 291 → 256.
 
 - **The cost:** the owner changes view between two messages 54 times in 80, against 0 today. A thread that asks surfaces at the end, so the owner answers from there and the main chat stays where it was.
-- The built rule is replayed by wsx-core itself: a wsx-core example, `cargo run -q -p wsx-core --example chat_threads -- <chat folder> --since <ms> --until <ms>`, prints the window's rows as JSON with each row's thread root, and `measure.py --built` counts the a+c+t column from that output instead of its Python `place`.
+- **The built rule** is replayed by wsx-core itself: the example `cargo run -q -p wsx-core --example chat_threads -- <chat folder> <since ms> <until ms>` prints the window's rows with each row's `thread`, and `measure.py --built` counts a `built` column from them instead of the Python `place`. Same window: owner answers out of reach **2** (a+c+t modelled 1), rows drawn 441 (428), owner view changes 54 (54), lead answers in two views 14 (8). Of the 2, one is the owner answering a To check item right after an unrelated ask, which `pairs` counts as that ask's answer. The lead's 14: a reply to events stays in the chat, while the model put it in the task's row.
+- The first build let an unquoted owner message answer any open ask; old warn posts (`#561 waits on you`) stayed open for hours and took unrelated messages (4 out of reach). It joins only the ask right before it now, as the model did.
 - Method: the replay's flat column draws 516 rows; wsx-core's `chat_rows` copy in the script draws 516 for the same window. Every thread with replies keeps its row in the main chat, also after its ask is answered, so a and c rows are an upper bound.
 - The first run decided on all pairs together and gave 44–47 for every rule. The owner's side was split out because the request is about answering. The lead's side is in the table.
 - Not modelled: the owner writing in the main chat after an ask instead of in its thread. Each such message is one more answer out of reach.
@@ -186,6 +187,24 @@ a: a reply opens a thread. b: a task is a thread (#580). c: a row that asks the 
 - The 3: c157 (the capture hid what was asked about), c165 (the capture was not the changed screen), c166 (a real iPhone). The two answered before live got a reply, not a verdict; c166 passed after live.
 - Land to live took a median 24 min: what asking after live adds before the ask.
 - **The 0 before the land says nothing about early asking:** none of the 170 items ever (`--tasks 2000`) was added more than a minute before its land, also none since #574 (ask at `ready`) landed.
+
+## Built
+
+| | Where |
+|---|---|
+| Rule | `crates/wsx-core/src/task/thread.rs` (`place`, `in_main`, `rows_of`, `bars`), run at the end of `chat::chat_rows`; a row's `thread` is its root's key |
+| Proof | `crates/wsx-core/tests/chat_threads.rs` (the three cases on one log), `crates/wsx/src/task_chat.rs` test (the TUI opens a bar's thread, Esc returns), `measure.py --built` |
+| Web | `threads.js`: the bar, the thread sheet with its own composer (beside the chat at ≥ 900 px, over it on a phone), route `#/c/<chat>/thread/<row key>`; For you, the chat's For you tray and the ask and warn pushes open it |
+| TUI | a bar under a root is a link (`[`/`]`, Enter); the thread shows in place of the chat, `<chat> › Thread`; Esc goes back; Enter on an open question opens its thread |
+| Not built | a `message <id>` mention as a thread chip in words; a To check item's thread in the TUI (its replies stay in the chat there, as the item is no chat row) |
+
+Captures of this build on a staged log ([stage-built.py](task-threads/stage-built.py), [capture-built.mjs](task-threads/capture-built.mjs)):
+
+| Screen | 390 px | 1280 px |
+|---|---|---|
+| The chat: a root's bar, the thread's open ask last | ![](task-threads/built/chat-390-dark.png) [light](task-threads/built/chat-390-light.png) | [dark](task-threads/built/chat-1280-dark.png), [light](task-threads/built/chat-1280-light.png) |
+| A thread opened from its bar | ![](task-threads/built/thread-390-dark.png) [light](task-threads/built/thread-390-light.png) | [dark](task-threads/built/thread-1280-dark.png), [light](task-threads/built/thread-1280-light.png) |
+| For you: Reply on a question opens its thread | ![](task-threads/built/foryou-390-dark.png) [light](task-threads/built/foryou-390-light.png) | [dark](task-threads/built/foryou-1280-dark.png), [light](task-threads/built/foryou-1280-light.png) |
 
 ## Mockups
 
