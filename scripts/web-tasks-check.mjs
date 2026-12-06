@@ -2305,8 +2305,10 @@ await evaluate(`(() => { const log = document.querySelector('.log'); log.scrollT
 await until("!!document.querySelector('.jump')", "no Jump to latest with the reader up at the talk card");
 // ^ A task's lines fold into its newest, so little may lie above the card: a spacer above it (taken out again) lets the log scroll to put the name at Jump's centre.
 const behindJump = await evaluate(`(() => { const log = document.querySelector('.log'), jump = document.querySelector('.jump'), name = ${plansName}, words = name.firstChild, was = words.nodeValue, pad = document.createElement('div');
+  const d = { s0: Math.round(log.scrollTop), t0: Math.round(name.getBoundingClientRect().top), sb: getComputedStyle(log).scrollBehavior, oa: getComputedStyle(log).overflowAnchor, fd: getComputedStyle(log).flexDirection, lh: log.clientHeight };
   pad.style.height = innerHeight + 'px';
   log.prepend(pad);
+  d.ph = Math.round(pad.getBoundingClientRect().height); d.s1 = Math.round(log.scrollTop); d.t1 = Math.round(name.getBoundingClientRect().top);
   words.nodeValue = 'plans-and-releases';
   const over = jump.getBoundingClientRect(), x = over.left + over.width / 2, y = over.top + over.height / 2, at = name.getBoundingClientRect();
   log.scrollTop += at.top + at.height / 2 - y;
@@ -2316,7 +2318,7 @@ const behindJump = await evaluate(`(() => { const log = document.querySelector('
   const onTop = jump.contains(document.elementFromPoint(x, y));
   words.nodeValue = was;
   pad.remove();
-  return { under, onTop }; })()`);
+  d.s2 = Math.round(log.scrollTop); return { under, onTop, d }; })()`);
 if (!behindJump.under || !behindJump.onTop) await fail(`a talk card's name under Jump to latest takes its tap: ${JSON.stringify(behindJump)}`);
 if (await count(".jump")) await toLatest("the managers' messages");
 if (!(await count('.log .bubble[data-speaker="owner"]')) || await count('.log .bubble[data-speaker="owner"] .bubble-author')) await fail("the chat has no owner bubble, or it shows a name");
