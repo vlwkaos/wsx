@@ -1370,14 +1370,26 @@ impl App {
             return Ok(());
         };
         // ^ Leaving the shell goes back to the chat mode screen it was opened from.
-        let back = match std::mem::replace(&mut self.mode, Mode::Workspace) {
+        let back = self.leave_chats();
+        let entered = self.switch_to_flat_session(target, terminal);
+        self.return_to_chats(back);
+        entered
+    }
+
+    /// The chat mode screen, taken out of the mode before a session is entered.
+    pub(super) fn leave_chats(&mut self) -> Option<Box<crate::home::Home>> {
+        match std::mem::replace(&mut self.mode, Mode::Workspace) {
             Mode::Chats { home } => Some(home),
             mode => {
                 self.mode = mode;
                 None
             }
-        };
-        let entered = self.switch_to_flat_session(target, terminal);
+        }
+    }
+
+    /// The screen `leave_chats` took: shown again when the session did not open, else where
+    /// leaving the shell goes (`terminal_return`).
+    pub(super) fn return_to_chats(&mut self, back: Option<Box<crate::home::Home>>) {
         match (&self.mode, back) {
             (Mode::Terminal { pane_id }, Some(home)) => {
                 self.terminal_return = Some((*pane_id, home))
@@ -1385,7 +1397,6 @@ impl App {
             (Mode::Workspace, Some(home)) => self.mode = Mode::Chats { home },
             _ => {}
         }
-        entered
     }
 
     /// Enter the session a chat link names (docs/tasks.md "Session news"), as `S` enters a

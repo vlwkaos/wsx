@@ -675,7 +675,7 @@ A routine with nothing to say prints nothing; one that reports itself pipes into
 - `--to <chat>`: the event goes to that open chat, of any project; else to the project's main chat.
 - `--findings-exit <codes>` (comma list of 1 to 255): a run exiting with one is `findings`, not `failed`: it ran to its end and found something. It counts as a completed run, always gives an event (`found something (exit 1)`), and shows in the attention color (`last.status: "findings"`).
 
-The run's message (`chat::run_messages`) has its id in the routine rows as `last.message`; a tap or Enter opens the chat at it.
+The run's message (`chat::run_messages`) has its id in the routine rows as `last.message`; the web's tap opens the chat at it. The TUI's routine detail does not open it: Enter closes the detail.
 
 A routine always recurs (a one-off command goes through an approved run). Exactly one trigger:
 

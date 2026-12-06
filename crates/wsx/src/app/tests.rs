@@ -5211,3 +5211,29 @@ fn a_failing_cache_save_waits_between_tries_and_shows_one_notice() {
     assert!(app.cache_dirty);
     std::fs::remove_file(blocker).unwrap();
 }
+
+/// A window in chat mode follows a new wsx (docs/daemon-live-upgrade.md) once no form, popup or
+/// unsent line is open, also while a shell opened from it shows.
+#[test]
+fn chat_mode_follows_when_nothing_is_open() {
+    let mut app = make_navigation_test_app();
+    app.open_chats();
+    assert!(app.follow_is_safe_now());
+    let Mode::Chats { home } = &mut app.mode else {
+        panic!("chat mode")
+    };
+    home.new_chat = Some((0, crate::task_new_chat::NewChat::new(None)));
+    assert!(!app.follow_is_safe_now());
+    let Mode::Chats { home } = std::mem::replace(&mut app.mode, Mode::Workspace) else {
+        panic!("chat mode")
+    };
+    let mut home = home;
+    home.new_chat = None;
+    app.terminal_return = Some((runtime::PaneId(7), home));
+    app.mode = Mode::Terminal {
+        pane_id: runtime::PaneId(7),
+    };
+    assert!(app.follow_is_safe_now());
+    app.terminal_return.as_mut().unwrap().1.close_chat = Some(0);
+    assert!(!app.follow_is_safe_now());
+}

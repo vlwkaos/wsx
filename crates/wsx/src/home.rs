@@ -360,6 +360,21 @@ impl Home {
     }
 
     /// Show `chat` (none: the lead) of project `project` over the screen.
+    /// Nothing the owner is in the middle of: no form, popup or unsent line, here or in the chat
+    /// shown. A new process (`follow_is_safe_now`) would lose any of them.
+    pub fn is_idle(&self) -> bool {
+        self.new_chat.is_none()
+            && self.close_chat.is_none()
+            && self.help.is_none()
+            && self.usage.is_none()
+            && self
+                .drafts
+                .values()
+                .flat_map(|chats| chats.values())
+                .all(String::is_empty)
+            && self.view.as_ref().is_none_or(|view| view.is_idle())
+    }
+
     pub fn open(&mut self, project: usize, chat: Option<String>) {
         let (name, path) = self.projects[project].clone();
         let drafts = self.drafts.remove(&name).unwrap_or_default();

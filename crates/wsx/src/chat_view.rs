@@ -201,6 +201,20 @@ impl ChatView {
     }
 
     /// Leave the view: the project and the unsent lines of its chats, this one's included.
+    /// Nothing the owner is in the middle of: no popup, no pending action, no unsent line and
+    /// no find. A new process (`follow_is_safe_now`) would lose any of them.
+    pub fn is_idle(&self) -> bool {
+        self.tasks.is_none()
+            && self.overview.is_none()
+            && self.help.is_none()
+            && self.confirm.is_none()
+            && self.acting.is_none()
+            && self.answer.is_none()
+            && self.drafts.values().all(String::is_empty)
+            && self.chat.composer.value().is_empty()
+            && self.chat.find.value().is_empty()
+    }
+
     pub fn into_drafts(mut self) -> (String, std::collections::HashMap<Option<String>, String>) {
         self.stash_draft();
         (self.project, self.drafts)

@@ -83,9 +83,9 @@ A TUI records the file it was started from. When the daemon connection changes, 
 1. The file at that path is now another file: a package manager replaced the install.
 2. The running daemon is the `wsxd` beside that file. The packages ship both binaries together, so the installed `wsx` is the daemon's own release.
 
-When both hold, the TUI saves its cursor, restores the shell's terminal modes and replaces its own process with the installed `wsx` (`exec`). The process ID and the terminal stay the same. The new process restores the selected row from the cache. `--followed-from` and `--follow-pane` carry what the cache lacks: the old version for the notice, and the pane that was open in Terminal mode.
+When both hold, the TUI saves its cursor, restores the shell's terminal modes and replaces its own process with the installed `wsx` (`exec`). The process ID and the terminal stay the same. The new process restores the selected row from the cache. `--followed-from` and `--follow-pane` carry what the cache lacks: the old version for the notice, and the pane that was open in Terminal mode. A window in chat mode (`wsx chat`) adds `chat` to the arguments, so the new process opens chat mode again, also behind a shell: leaving that shell goes back to the chat screen.
 
-The TUI waits while a form, a prompt, a search, a pending operation or a half-typed prefix is open, and follows when that closes.
+The TUI waits while a form, a prompt, a search, a pending operation or a half-typed prefix is open, and follows when that closes. In chat mode that is a form, a popup, a close waiting for `y` or an unsent message line, on Home or in the chat.
 
 When the installed `wsx` cannot start, the TUI enters its terminal modes again, keeps running the old code and shows a notice. It does not try the same file again.
 
