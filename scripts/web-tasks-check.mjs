@@ -3525,7 +3525,9 @@ if (await count(".chat-row .news-mark")) await fail("a chat read on this device 
   const homeRow = (name) => `[...document.querySelectorAll('.home-rows .chat-row')].find((r) => r.getAttribute('aria-label').startsWith('Chat ${name} of'))`;
   await resize([390, 844, 2]);
   await go("#/");
-  await until(`!!(${homeRow("Fee table")}) && !!(${homeRow("shared")})`, "Home lists no renamed chat or no chat of two projects", 30);
+  // ^ The hand-written `repos` sends no event: the page may hold the rows it fetched on `chat new`
+  // just before it, so read Home again.
+  await reload(`!!(${homeRow("Fee table")}) && !!(${homeRow("shared")})`);
   const lines3 = await evaluate(`['Fee table', 'shared'].map((name) => { const rows = [...document.querySelectorAll('.home-rows .chat-row')].filter((r) => r.getAttribute('aria-label').startsWith('Chat ' + name + ' of')); return { name: rows[0].querySelector('.row-label').textContent, projects: rows[0].querySelector('.row-projects').textContent, context: rows[0].querySelector('.row-context').textContent.trim(), copies: rows.length }; })`);
   if (lines3[0].projects !== "calm" || lines3[0].context !== "Work out the fee table." || lines3[1].projects !== "plans, calm" || lines3.some((line) => line.copies !== 1))
     await fail(`Home lists the titled chat and the chat of two projects as ${JSON.stringify(lines3)}`);
