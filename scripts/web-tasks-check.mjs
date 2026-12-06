@@ -2761,8 +2761,10 @@ const foldSeen = async () => evaluate(`(() => { const fold = ${foldRow}; const t
     next: [after(fold), after(fold.nextElementSibling)], hidden: [...document.querySelectorAll('.log > .reply-line, .log > .status-line')].some((node) => /Landing #89|^#89 ready/.test(node.textContent)),
     short: [...document.querySelectorAll('.log > .status-line')].some((node) => node.textContent === '#92 ready') && [...document.querySelectorAll('.log > .reply-line')].some((node) => /Landing #92/.test(node.textContent)) }; })()`);
 let folding = await foldSeen();
-// ^ The fold names only the rows it hides, with the chip the chat uses everywhere: #88's last line stays under it, so its chip says #88 ready.
-if (JSON.stringify(folding.chips) !== JSON.stringify(["#89 done", "#91 done", "#88 ready"]) || !folding.plain || folding.count !== "10 updates" || folding.open !== "false"
+// ^ The fold names only the rows it hides, with the chip the chat uses everywhere. A task's lines are one, its newest
+// (docs/tasks.md, threads): #89, #91 and #88 each keep their "done" line, and #88's stays under the fold, so the fold hides
+// 7 rows: the six quiet replies but the last, and the lines of #89 and #91.
+if (JSON.stringify(folding.chips) !== JSON.stringify(["#89 done", "#91 done"]) || !folding.plain || folding.count !== "7 updates" || folding.open !== "false"
   || folding.inside.length || folding.hidden || folding.next[0] !== "#88 done" || !/#88 is on main/.test(folding.next[1] ?? "") || !folding.short) await fail(`plans' folded run reads ${JSON.stringify(folding)}`);
 // ^ The usage limit's pause and resume are muted wsx lines with the manager's name, between the owner's
 // message and the reply it held, never a bubble or under the name as a reply.
@@ -2783,7 +2785,7 @@ await until(`${foldRow}.querySelector('.fold-toggle').getAttribute('aria-expande
 // ^ The number on the toggle is the number of rows the fold opens (wait on both: the rows mount after the toggle flips).
 await until(`(() => { const fold = ${foldRow}; const rows = fold.querySelectorAll('.status-line, .reply-text').length; return rows > 0 && Number(fold.querySelector('.fold-count').textContent.match(/\\d+/)?.[0]) === rows; })()`, "the number on the fold's toggle is not the number of rows it opened", 30);
 folding = await foldSeen();
-if (folding.inside.length !== 10 || folding.inside[0] !== "#89 ready" || folding.inside[5] !== "I'm landing #91. More" || folding.count !== "Hide 10 updates") await fail(`plans' open run reads ${JSON.stringify(folding)}`);
+if (folding.inside.length !== 7 || folding.inside[0] !== "Landing #89." || folding.inside[1] !== "#89 done" || folding.inside[3] !== "I'm landing #91. More" || folding.count !== "Hide 7 updates") await fail(`plans' open run reads ${JSON.stringify(folding)}`);
 await evaluate(`${foldRow}.scrollIntoView({ block: 'start' })`);
 await shot("fold-open");
 await evaluate(`${foldRow}.querySelector('.fold-toggle').click()`);
