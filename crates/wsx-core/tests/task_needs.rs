@@ -234,5 +234,13 @@ fn one_rule_decides_the_stage_the_counts_the_push_and_the_band() {
     assert_eq!(needs::sign_in_asks_owner(record), Some(1_000));
     store::clear_sign_in_failed("claude");
     assert!(!pushes() && needs::sign_in_asks_owner(record).is_none());
+    // ^ A turn that fails after a refresh is the owner's to fix, and stays so on a later retry,
+    // once the refresh is older than the retry period.
+    store::mark_sign_in_failed("claude", 10_000).unwrap();
+    store::note_sign_in_refresh("claude", true, 10_001).unwrap();
+    store::mark_sign_in_failed("claude", 10_002).unwrap();
+    assert_eq!(needs::sign_in_asks_owner(record), Some(10_000));
+    store::mark_sign_in_failed("claude", 10_002 + store::sign_in_retry_ms()).unwrap();
+    assert_eq!(needs::sign_in_asks_owner(record), Some(10_000));
     let _ = fs::remove_dir_all(&state);
 }

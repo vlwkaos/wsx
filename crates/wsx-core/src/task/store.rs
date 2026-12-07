@@ -614,8 +614,7 @@ fn write_sign_in(account: &str, record: SignIn) -> Result<()> {
 pub fn mark_sign_in_failed(account: &str, now_ms: u64) -> Result<()> {
     let old = read_sign_in(account);
     let refreshed_ms = old.and_then(|old| old.recent_refresh(now_ms));
-    let retry_failed = old
-        .is_some_and(|old| old.refreshed_ms.is_none() && (old.refused || old.until_ms <= now_ms));
+    let retry_failed = old.is_some_and(|old| old.refused || old.until_ms <= now_ms);
     write_sign_in(
         account,
         SignIn {
