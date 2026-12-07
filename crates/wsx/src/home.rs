@@ -89,9 +89,6 @@ struct Read {
 /// A thread's answer: for each project the new stamp and ledger, none when it did not change.
 type Reads = Vec<Option<(Stamp, Result<Value, String>)>>;
 
-/// A check's answer: the ledger reads, and the chats whose lead is working now (project, chat).
-type Answer = (Reads, HashSet<(usize, String)>);
-
 /// The spend screen (`u`): every project's spend and Claude's limits, by day.
 pub struct UsageView {
     pub spend: Option<Value>,
@@ -105,7 +102,8 @@ pub struct UsageView {
 pub struct Home {
     pub projects: Vec<(String, PathBuf)>,
     reads: Vec<Read>,
-    pending: Option<mpsc::Receiver<Answer>>,
+    pending: Option<mpsc::Receiver<Reads>>,
+    asking: Option<mpsc::Receiver<HashSet<(usize, String)>>>,
     /// Read the stores in the next pass, not at the next `Read::Chats`.
     read_now: bool,
     pub screen: Screen,
@@ -144,6 +142,7 @@ impl Home {
             reads: projects.iter().map(|_| Read::default()).collect(),
             projects,
             pending: None,
+            asking: None,
             read_now: false,
             screen: Screen::Home,
             chats: Vec::new(),
@@ -182,13 +181,6 @@ impl Home {
             .zip(&self.reads)
             .map(|((name, path), read)| (name.clone(), path.clone(), read.stamp.clone()))
             .collect();
-        // ^ The rows the last read listed: each one's host is asked whether its lead works.
-        let rows: Vec<(usize, String, bool)> = self
-            .chats
-            .iter()
-            .map(|row| (row.project, row.chat.clone(), row.main))
-            .collect();
-        let stores: Vec<String> = (0..self.projects.len()).map(|at| self.store(at)).collect();
         self.pending = Some(rx);
         std::thread::spawn(move || {
             let reads: Reads = todo
@@ -202,19 +194,48 @@ impl Home {
                     })
                 })
                 .collect();
-            let busy = rows
-                .into_iter()
-                .filter(|(project, chat, main)| {
-                    crate::task_chat::ChatScreen::host_status(
-                        &stores[*project],
-                        (!main).then_some(chat.as_str()),
-                    )
-                    .flatten()
-                    .is_some_and(|status| status.busy)
-                })
-                .map(|(project, chat, _)| (project, chat))
-                .collect();
-            let _ = tx.send((reads, busy));
+            let _ = tx.send(reads);
+        });
+        self.ask_busy();
+    }
+
+    /// Ask each listed chat's host whether its lead works, all at once and apart from the
+    /// ledger reads: a host that does not answer holds back neither them nor the other hosts.
+    fn ask_busy(&mut self) {
+        if self.asking.is_some() || self.chats.is_empty() {
+            return;
+        }
+        let rows: Vec<(usize, String, bool, String)> = self
+            .chats
+            .iter()
+            .map(|row| {
+                let store = self.store(row.project);
+                (row.project, row.chat.clone(), row.main, store)
+            })
+            .collect();
+        let (tx, rx) = mpsc::sync_channel(1);
+        self.asking = Some(rx);
+        std::thread::spawn(move || {
+            let busy: HashSet<(usize, String)> = std::thread::scope(|scope| {
+                let asks: Vec<_> = rows
+                    .iter()
+                    .map(|(project, chat, main, store)| {
+                        scope.spawn(move || {
+                            crate::task_chat::ChatScreen::host_status(
+                                store,
+                                (!main).then_some(chat.as_str()),
+                            )
+                            .flatten()
+                            .is_some_and(|status| status.busy)
+                            .then(|| (*project, chat.clone()))
+                        })
+                    })
+                    .collect();
+                asks.into_iter()
+                    .filter_map(|ask| ask.join().ok().flatten())
+                    .collect()
+            });
+            let _ = tx.send(busy);
         });
     }
 
@@ -225,16 +246,25 @@ impl Home {
         changed |= self.sync_preview();
         if let Some(rx) = &self.pending {
             match rx.try_recv() {
-                Ok((reads, busy)) => {
+                Ok(reads) => {
                     self.pending = None;
                     changed |= self.apply(reads);
-                    changed |= self.set_busy(busy);
                 }
                 Err(mpsc::TryRecvError::Empty) => {}
                 Err(mpsc::TryRecvError::Disconnected) => self.pending = None,
             }
         } else if std::mem::take(&mut self.read_now) || due.has(refresh::Read::Chats) {
             self.check();
+        }
+        if let Some(rx) = &self.asking {
+            match rx.try_recv() {
+                Ok(busy) => {
+                    self.asking = None;
+                    changed |= self.set_busy(busy);
+                }
+                Err(mpsc::TryRecvError::Empty) => {}
+                Err(mpsc::TryRecvError::Disconnected) => self.asking = None,
+            }
         }
         if let Some(rx) = &self.acting {
             if let Ok(words) = rx.try_recv() {
@@ -246,6 +276,22 @@ impl Home {
             }
         }
         changed | self.poll_usage(due)
+    }
+
+    /// A row or a chat on the screen shows a working lead: its mark turns (`Read::Animation`).
+    pub fn shows_working(&self) -> bool {
+        let chat = self.view.as_ref().is_some_and(|view| view.chat.busy);
+        // ^ A chat covers the list, unless the list is the sidebar beside it.
+        let listed = self.view.is_none() || self.wide.get();
+        chat || (listed
+            && match self.screen {
+                Screen::Home => self.chats.iter().any(|row| row.busy),
+                Screen::ForYou => self
+                    .items
+                    .iter()
+                    .any(|item| self.is_busy(item.project, &item.chat)),
+                Screen::Routines => false,
+            })
     }
 
     /// The chats whose lead works now; the rows mark them. True when that changed.

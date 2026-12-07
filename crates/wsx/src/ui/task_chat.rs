@@ -36,7 +36,10 @@ pub fn render(frame: &mut Frame, area: Rect, chat: &ChatScreen, areas: &Areas) {
         return;
     }
     let width = inner.width as usize;
-    let top = vec![heading(chat, width), status(chat, width)];
+    let top = vec![
+        heading(chat, width),
+        status(chat, width, areas.spinner.get()),
+    ];
     // ^ The items take at most a third of the height; the chat keeps the rest.
     let (items, item_selected) = item_lines(chat, width);
     // ^ The message line keeps the heading's rows: in a short pane it has the rows left.
@@ -440,7 +443,7 @@ fn heading(chat: &ChatScreen, width: usize) -> Line<'static> {
 
 /// A read failure, else what the last action said, else what runs, else whether the
 /// lead works or runs at all.
-fn status(chat: &ChatScreen, width: usize) -> Line<'static> {
+fn status(chat: &ChatScreen, width: usize, spinner: char) -> Line<'static> {
     let (text, color) = if let Some(error) = &chat.error {
         (format!("Could not read the chat: {error}"), theme::ERROR)
     } else if let Some(doing) = &chat.acting {
@@ -455,7 +458,7 @@ fn status(chat: &ChatScreen, width: usize) -> Line<'static> {
     } else if chat.busy {
         let doing = chat.activity.as_deref().unwrap_or("thinking");
         (
-            format!("{} (lead) is working: {doing}", chat.who()),
+            format!("{spinner} {} (lead) is working: {doing}", chat.who()),
             theme::WORKING,
         )
     } else if chat.loaded && !chat.running {

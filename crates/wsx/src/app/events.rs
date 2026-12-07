@@ -290,7 +290,10 @@ impl App {
         if due.has(Read::Fetch) {
             self.tick_git_fetch();
         }
-        if due.has(Read::Animation) && (!self.jobs.is_empty() || self.has_working_agent()) {
+        let chat_works = matches!(&self.mode, Mode::Chats { home } if home.shows_working());
+        if due.has(Read::Animation)
+            && (!self.jobs.is_empty() || chat_works || self.has_working_agent())
+        {
             self.spinner_frame = self.spinner_frame.wrapping_add(1);
             self.needs_redraw = true;
         }

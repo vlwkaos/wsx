@@ -5543,10 +5543,10 @@ fn usage_shows_over_the_sidebar_at_a_wide_width() {
     );
 }
 
-/// A chat whose lead works shows the working mark on its Home row, and only on its row; the host
-/// is asked once for each chat of a check (the web's `busy`).
+/// A chat whose lead works shows session mode's spinner on its Home row, on its row only, and
+/// in the chat's status line; the spinner turns on the animation clock while such a row shows.
 #[test]
-fn a_busy_chat_shows_the_working_mark_on_its_home_row() {
+fn a_working_lead_turns_a_spinner_on_its_row_and_in_its_chat() {
     let (mut app, _terminal) = chats_app(80);
     let row_text = |screen: &ratatui::buffer::Buffer, y: u16| -> String {
         (0..80)
@@ -5554,24 +5554,44 @@ fn a_busy_chat_shows_the_working_mark_on_its_home_row() {
             .collect()
     };
     let list = chats_home(&mut app).areas.list.get();
-    let quiet = draw_chats(&mut app, 80);
-    assert!(
-        !row_text(&quiet, list.y + 1).contains('●'),
-        "nothing works yet"
-    );
+    assert!(!chats_home(&mut app).shows_working(), "nothing works yet");
     let changed = chats_home(&mut app).set_busy([(0, "plain".to_string())].into());
     assert!(changed);
+    assert!(chats_home(&mut app).shows_working());
+    let first = crate::app::SPINNER_FRAMES[0];
     let busy = draw_chats(&mut app, 80);
     assert!(
-        !row_text(&busy, list.y + 1).contains('●'),
+        !row_text(&busy, list.y + 1).contains(first),
         "the first row's lead is idle"
     );
     let second = row_text(&busy, list.y + 3);
-    assert!(second.contains("● plain said hello"), "{second}");
+    assert!(
+        second.contains(&format!("{first} plain said hello")),
+        "{second}"
+    );
     assert!(
         !chats_home(&mut app).set_busy([(0, "plain".to_string())].into()),
         "the same answer changes nothing"
     );
+    app.refresh.soon(crate::refresh::Read::Animation);
+    app.tick().unwrap();
+    let turned = draw_chats(&mut app, 80);
+    let next = crate::app::SPINNER_FRAMES[1];
+    assert!(
+        row_text(&turned, list.y + 3).contains(next),
+        "{}",
+        row_text(&turned, list.y + 3)
+    );
+    // ^ Inside the chat the status line starts with it.
+    chats_home(&mut app).open(0, Some("plain".into()));
+    let view = chats_home(&mut app).view.as_mut().unwrap();
+    (view.chat.loaded, view.chat.busy) = (true, true);
+    let chat = draw_chats(&mut app, 80);
+    let status = (0..30)
+        .map(|y| row_text(&chat, y))
+        .find(|line| line.contains("is working"))
+        .expect("the status line");
+    assert!(status.trim_start().starts_with(next), "{status}");
 }
 
 /// A message longer than the line wraps in the message line, and the cursor is on the wrapped

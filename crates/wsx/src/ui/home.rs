@@ -21,9 +21,6 @@ use serde::Deserialize;
 use serde_json::Value;
 use wsx_core::task::usage::{self, Usage};
 
-/// Before the line of a chat whose lead is working.
-const WORKING_MARK: &str = "● ";
-
 pub fn render(frame: &mut Frame, area: Rect, home: &Home) {
     frame.render_widget(Clear, area);
     let inner = Rect {
@@ -241,14 +238,17 @@ fn chat_lines(home: &Home, width: usize) -> Listed {
             format!(" {when}"),
             Style::default().fg(theme::TEXT_SUBTLE),
         ));
-        // ^ A working lead is marked before the line, as the web's typing dots: one glyph, the
-        // working tone; it moves with each check (no timer of its own).
-        let mark = if row.busy { WORKING_MARK } else { "" };
+        // ^ A working lead is marked before the line, as the web's typing dots: session mode's
+        // spinner in the working tone.
+        let (mark, marked) = match row.busy {
+            true => (format!("{} ", home.areas.spinner.get()), 2),
+            false => (String::new(), 0),
+        };
         let second = Line::from(vec![
             Span::raw("  "),
             Span::styled(mark, Style::default().fg(theme::WORKING)),
             Span::styled(
-                truncate_to_width(&row.line, width.saturating_sub(2 + mark.chars().count())),
+                truncate_to_width(&row.line, width.saturating_sub(2 + marked)),
                 Style::default().fg(if row.asks {
                     theme::WARNING
                 } else {
@@ -359,7 +359,7 @@ fn you_lines(home: &Home, width: usize) -> Listed {
             )];
             if home.is_busy(item.project, &item.chat) {
                 heading.push(Span::styled(
-                    format!(" {}", WORKING_MARK.trim_end()),
+                    format!(" {}", home.areas.spinner.get()),
                     Style::default().fg(theme::WORKING),
                 ));
             }

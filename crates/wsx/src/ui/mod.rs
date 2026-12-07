@@ -561,6 +561,9 @@ fn render_overlay(frame: &mut Frame, area: Rect, app: &mut App) {
                 .composer_lines
                 .set(usize::from(app.config.chat.composer_lines));
             home.areas
+                .spinner
+                .set(SPINNER_FRAMES[app.spinner_frame % SPINNER_FRAMES.len()]);
+            home.areas
                 .window_margin
                 .set(usize::from(app.config.chat.window_margin));
             let mut rest = area;
