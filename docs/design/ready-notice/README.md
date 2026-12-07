@@ -15,7 +15,7 @@ Task 613, built. The words and their rules are in [docs/tasks.md](../../tasks.md
 | Home | [web](today/home-390.png), [TUI](today/tui-home-100.png) | [web](built/home-390.png), [1280](built/home-1280.png), [TUI](built/tui-home-100.png) |
 | Thread of `#1` | [web](today/thread-1-390.png), [TUI](today/tui-thread-1-100.png) | [web](built/thread-1-390.png), [1280](built/thread-1-1280.png), [TUI](built/tui-thread-1-100.png), [after `L`](built/tui-thread-1-L-100.png) |
 | Thread of `#2` | [web](today/thread-2-390.png), [TUI](today/tui-thread-2-100.png) | [web](built/thread-2-390.png), [1280](built/thread-2-1280.png), [TUI](built/tui-thread-2-100.png) |
-| Thread of `#3` | | [web](built/thread-3-390.png), [1280](built/thread-3-1280.png), [TUI](built/tui-thread-3-100.png) |
+| Thread of `#3` | | [web](built/thread-3-390.png), [1280](built/thread-3-1280.png), [TUI](built/tui-thread-3-100.png), [after `L`](built/tui-thread-3-L-100.png) |
 | Task page | [web](today/task-1-390.png) | [web](built/task-1-390.png), [1280](built/task-1-1280.png) |
 
 Where the build differs from the mockups the owner left to the lead:
@@ -28,3 +28,5 @@ Where the build differs from the mockups the owner left to the lead:
 ```bash
 cargo build -p wsx -p wsx-daemon && python3 -B docs/design/ready-notice/capture.py
 ```
+
+The run also asserts what the screens say and do: the same words in the chat, For you and Home, the button seen without a scroll, the TUI's footer keys and the question `L` asks, and the Land and Close that end a task.

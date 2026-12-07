@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Stages three ready tasks (#1 with two To check items, #2 with none, #3 that changed nothing) in a wsx of their own
 under .work/rn and captures them: the web at 390 and 1280 px (capture.mjs) and the TUI (scripts/tui_pty.py), into built/.
-Then it ends two of them the way the screens offer: Close in the web's thread of #3, and `L`, `y` in the TUI's thread of #2.
+It asserts the TUI's For you rows, thread footers and the question `L` asks, and ends tasks the way the screens offer:
+Close in the web's thread of #3, `L`, `y` in the TUI's thread of #2, and the same on a #4 that changed nothing.
 `wsx` creates the tasks; their Ready state is written into the store here, as a task agent cannot start inside another
 sandbox. Build first (`cargo build -p wsx -p wsx-daemon`), then, from the repository:
     python3 -B docs/design/ready-notice/capture.py"""
@@ -75,6 +76,47 @@ TASKS = [
     },
 ]
 
+def stage(number, task, entered):
+    """Write task `number` into the store as ready; its To check items go to `items`."""
+    folder = store / str(number)
+    record = json.loads((folder / "task.json").read_text())
+    copy = Path(record["working_copy"])
+    paths = []
+    for subject, files in task["commits"]:
+        for name in files:
+            (copy / name).write_text(subject + "\n")
+        run("git", "add", *files, cwd=copy)
+        run(*git_as, "commit", "-qm", subject, cwd=copy)
+        paths += files
+    commit = run("git", "rev-parse", "HEAD", cwd=copy).strip()
+    run("git", "update-ref", f"refs/wsx/task/{number}/r1", commit, cwd=copy)
+    made = entered - 20 * 60_000
+    record.update(state="ready", revision=1, paths=paths, paths_total=len(paths), commits=len(task["commits"]), created_unix_ms=made, state_unix_ms=entered,
+                  updated_unix_ms=entered)
+    record.pop("waiting", None)
+    (folder / "task.json").write_text(json.dumps(record))
+    verify = []
+    for at, (check, picture, pass_if) in enumerate(task["verify"], 1):
+        shot = f"shot{at}.png"
+        shutil.copy(ROOT / "docs/design/task-asks/built" / picture, copy / shot)
+        (folder / "captures").mkdir(exist_ok=True)
+        shutil.copy(copy / shot, folder / "captures" / f"r1-{at}-1.png")
+        verify.append({"check": check, "where": "/#/search", "captures": [shot], "poster": "", "pass_if": pass_if})
+        items.append({"id": f"c{len(items) + 1}", "task": number, "revision": 1, "commit": commit, "check": check, "where": "/#/search",
+                      "captures": [f"captures/r1-{at}-1.png"], "pass_if": pass_if, "state": "open", "unix_ms": entered - 1})
+        # ^ The host collects the items before the task turns ready (host.rs `checked_revision`).
+    result = {"status": "done", "summary": task["summary"], "decisions": [], "changed": task["changed"], "evidence": [], "human_verify": verify,
+              "left_open": [], "artifacts": [], "notes": "", "memo": ""}
+    (folder / "result.json").write_text(json.dumps({"revision": 1, "result": result, "checks": [
+        {"command": "true", "exit": 0, "timed_out": False, "output": "", "ms": 900}], "denials": []}))
+    before = [{**json.loads(line), "unix_ms": made} for line in (folder / "log.jsonl").read_text().splitlines()]
+    with (folder / "log.jsonl").open("w") as log:
+        log.writelines(json.dumps(event) + "\n" for event in before)
+        for event in ({"kind": "result", "status": "done", "summary": task["summary"]},
+                      {"kind": "revision", "revision": 1, "commit": commit, "base": record["base"], "paths_total": len(paths)}):
+            log.write(json.dumps({"unix_ms": entered, **event}) + "\n")
+
+
 daemon = web = None
 try:
     daemon = subprocess.Popen([str(ROOT / "target/debug/wsxd")], env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
@@ -93,44 +135,7 @@ try:
     now = int(time.time() * 1000)
     items = []
     for number, task in enumerate(TASKS, 1):
-        folder = store / str(number)
-        record = json.loads((folder / "task.json").read_text())
-        copy = Path(record["working_copy"])
-        paths = []
-        for subject, files in task["commits"]:
-            for name in files:
-                (copy / name).write_text(subject + "\n")
-            run("git", "add", *files, cwd=copy)
-            run(*git_as, "commit", "-qm", subject, cwd=copy)
-            paths += files
-        commit = run("git", "rev-parse", "HEAD", cwd=copy).strip()
-        run("git", "update-ref", f"refs/wsx/task/{number}/r1", commit, cwd=copy)
-        entered = now - (len(TASKS) + 1 - number) * 4 * 60_000
-        made = entered - 20 * 60_000
-        record.update(state="ready", revision=1, paths=paths, paths_total=len(paths), commits=len(task["commits"]), created_unix_ms=made, state_unix_ms=entered,
-                      updated_unix_ms=entered)
-        record.pop("waiting", None)
-        (folder / "task.json").write_text(json.dumps(record))
-        verify = []
-        for at, (check, picture, pass_if) in enumerate(task["verify"], 1):
-            shot = f"shot{at}.png"
-            shutil.copy(ROOT / "docs/design/task-asks/built" / picture, copy / shot)
-            (folder / "captures").mkdir(exist_ok=True)
-            shutil.copy(copy / shot, folder / "captures" / f"r1-{at}-1.png")
-            verify.append({"check": check, "where": "/#/search", "captures": [shot], "poster": "", "pass_if": pass_if})
-            items.append({"id": f"c{len(items) + 1}", "task": number, "revision": 1, "commit": commit, "check": check, "where": "/#/search",
-                          "captures": [f"captures/r1-{at}-1.png"], "pass_if": pass_if, "state": "open", "unix_ms": entered - 1})
-            # ^ The host collects the items before the task turns ready (host.rs `checked_revision`).
-        result = {"status": "done", "summary": task["summary"], "decisions": [], "changed": task["changed"], "evidence": [], "human_verify": verify,
-                  "left_open": [], "artifacts": [], "notes": "", "memo": ""}
-        (folder / "result.json").write_text(json.dumps({"revision": 1, "result": result, "checks": [
-            {"command": "true", "exit": 0, "timed_out": False, "output": "", "ms": 900}], "denials": []}))
-        before = [{**json.loads(line), "unix_ms": made} for line in (folder / "log.jsonl").read_text().splitlines()]
-        with (folder / "log.jsonl").open("w") as log:
-            log.writelines(json.dumps(event) + "\n" for event in before)
-            for event in ({"kind": "result", "status": "done", "summary": task["summary"]},
-                          {"kind": "revision", "revision": 1, "commit": commit, "base": record["base"], "paths_total": len(paths)}):
-                log.write(json.dumps({"unix_ms": entered, **event}) + "\n")
+        stage(number, task, now - (len(TASKS) + 1 - number) * 4 * 60_000)
     (store / "checks.jsonl").write_text("".join(json.dumps(item) + "\n" for item in items))
 
     daemon = subprocess.Popen([str(ROOT / "target/debug/wsxd")], env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
@@ -177,7 +182,7 @@ try:
 
     def thread(tui, number):
         # ^ The Threads list's order follows what happened last: try its rows until the task's thread shows.
-        for down in range(len(TASKS) + 1):
+        for down in range(len(TASKS) + 2):
             tui.send("T")
             tui.wait_text(r"Threads\s+\d", "the Threads list did not open", seconds=10, idle=0.3)
             tui.send("j" * down + "\r")
@@ -192,27 +197,58 @@ try:
         tui.send("\r")
         tui.wait_text(r"press i|\(i\)message", "the chat did not open", seconds=30, idle=0.5)
 
+    def footer(tui):
+        return next(line for line in reversed(tui.text().splitlines()) if line.strip())
+
+    def shows(tui, what):
+        assert what in tui.text(), f"no {what!r} on the screen:\n{tui.text()}"
+        print(f"TUI shows: {what}")
+
+    def ask(tui, number, verb):
+        """`L` in the thread of `number` asks first; `n` drops it, `Esc` is the thread again."""
+        thread(tui, number)
+        tui.send("L")
+        tui.wait_text(rf"{verb} #{number}\? \(y\)es  \(n\)o", f"L did not ask to {verb}", seconds=10, idle=0.5)
+        shows(tui, f"{verb} #{number}? (y)es  (n)o")
+        save(tui, f"thread-{number}-L")
+        tui.send("n")
+        time.sleep(0.8)
+        assert f"{verb} #{number}?" not in tui.text() and state(number) == "ready", (state(number), tui.text())
+        tui.send("\x1b")
+        time.sleep(0.8)
+        shows(tui, f"#{number} (lead)")
+        tui.send("\x1b")
+        time.sleep(0.8)
+
     tui = open_chat()
     try:
+        shows(tui, "#1: open, check 2 things, then Land")
         save(tui, "home")
         tui.send("\t")
-        tui.wait_text(r"#1", "For you did not open", seconds=10, idle=0.5)
+        tui.wait_text(r"! #1", "For you did not open", seconds=10, idle=0.5)
+        for row in ("! #1: open, check 2 things, then Land · Search finds a chat by its title",
+                    "! #2: open and Land, nothing to check · A failed push is sent once more",
+                    "! #3: open and close it, it changed nothing · Why the search is slow"):
+            shows(tui, row)
         save(tui, "foryou")
         for _ in range(2):  # ^ past Routines, back to Home
             tui.send("\t")
             time.sleep(0.5)
         enter(tui)
         save(tui, "chat")
-        for number in (3, 2, 1):
+        for number, key in ((3, "(L)close"), (2, "(L)and"), (1, "(L)and")):
             thread(tui, number)
+            assert footer(tui).split()[1].startswith(key), (key, footer(tui))
+            print(f"TUI thread of #{number}: the footer's first key is {key}")
+            if number == 1:
+                text = tui.text()
+                assert text.index("Check the 2 things below, then Land.") < text.index("c1   #1"), text
+                print("TUI thread of #1: the ask is above the items to check")
             save(tui, f"thread-{number}")
             tui.send("\x1b")
             time.sleep(0.8)
-        thread(tui, 1)
-        tui.send("L")
-        tui.wait_text(r"Land #1\? \(y\)es", "L did not ask to land", seconds=10, idle=0.5)
-        save(tui, "thread-1-L")
-        tui.send("n")
+        ask(tui, 1, "Land")
+        ask(tui, 3, "Close")
     finally:
         tui.close()
 
@@ -220,20 +256,32 @@ try:
     assert state(3) == "closed", state(3)
     print("web Close on #3: closed")
 
-    tui = open_chat()
-    try:
-        enter(tui)
-        thread(tui, 2)
-        tui.send("L")
-        tui.wait_text(r"Land #2\? \(y\)es", "L did not ask to land", seconds=10, idle=0.5)
-        tui.send("y")
-        deadline = time.monotonic() + 60
-        while state(2) != "landed":
-            assert time.monotonic() < deadline, (state(2), tui.text())
-            time.sleep(0.5)
-        print("TUI L then y on #2: landed")
-    finally:
-        tui.close()
+    def end(number, verb, ended):
+        tui = open_chat()
+        try:
+            enter(tui)
+            thread(tui, number)
+            tui.send("L")
+            tui.wait_text(rf"{verb} #{number}\? \(y\)es", f"L did not ask to {verb}", seconds=10, idle=0.5)
+            tui.send("y")
+            deadline = time.monotonic() + 60
+            while state(number) != ended:
+                assert time.monotonic() < deadline, (state(number), tui.text())
+                time.sleep(0.5)
+            print(f"TUI L then y on #{number}: {ended}")
+        finally:
+            tui.close()
+
+    end(2, "Land", "landed")
+    # ^ A second task that changed nothing, staged after the pictures, for the TUI's own close.
+    empty = {**TASKS[2], "title": "Why the push is late"}
+    run("wsx", "task", "new", empty["title"], "--title", empty["title"], "-p", "demo")
+    run("wsx", "daemon", "stop", "--force")
+    daemon.wait(timeout=30)
+    stage(4, empty, int(time.time() * 1000))
+    daemon = subprocess.Popen([str(ROOT / "target/debug/wsxd")], env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    time.sleep(3)
+    end(4, "Close", "closed")
     assert state(1) == "ready", state(1)
     subprocess.run([node, str(HERE / "capture.mjs"), "--tui", str(cells), str(out)], cwd=ROOT, env=browser, check=True, timeout=120)
 finally:

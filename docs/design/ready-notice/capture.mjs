@@ -45,6 +45,7 @@ if (args[0] === "--tui") {
     ["thread-3", "#/c/lead/thread/task-3", ".thread-page .ask-bubble"],
     ["task-1", "#/c/lead/task/1", ".task-page"],
   ];
+  const words = {};
   for (const [width, height, scale] of [[390, 844, 2], [1280, 800, 1]]) {
     await page.viewport(width, height, scale);
     for (const [name, hash, ready] of screens) {
@@ -52,7 +53,21 @@ if (args[0] === "--tui") {
       await page.until(`!!document.querySelector(${JSON.stringify(ready)})`, `${name}: no ${ready}`);
       await pause(900);
       await shot(`${name}-${width}`);
+      // ^ A thread opens on its ask: the button is seen and can be pressed without a scroll.
+      if (name.startsWith("thread-")) {
+        const verb = name === "thread-3" ? "Close" : "Land";
+        const seen = await page.evaluate(`(() => { const button = [...document.querySelectorAll('.thread-page .ask-bubble button')].find((node) => node.textContent === '${verb}'); const box = button.getBoundingClientRect(); return button.contains(document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2)); })()`);
+        if (!seen) throw new Error(`${name} at ${width}: ${verb} is not on the screen`);
+        console.log(`web ${name} at ${width}: ${verb} is on the screen unscrolled`);
+      }
+      if (name === "thread-1" && !(await page.evaluate("document.querySelector('.thread-page .ask-bubble').getBoundingClientRect().bottom <= [...document.querySelectorAll('.thread-page article')].find((node) => node.textContent.includes('To check')).getBoundingClientRect().top"))) throw new Error(`${name} at ${width}: the ask is not above the items`);
+      words[name] = await page.evaluate(`({ home: [...document.querySelectorAll('li.row')].filter((row) => row.dataset.key !== 'for-you').map((row) => row.querySelector('.row-context')?.textContent), foryou: [...document.querySelectorAll('.foryou .need .row-label')].map((node) => node.textContent), chat: [...document.querySelectorAll('.need-line .need-what')].map((node) => node.textContent) })`);
     }
+    // ^ One set of words: For you and Home say what the chat's rows say.
+    const rows = words.chat.chat;
+    const bare = rows.map((line) => line.replace(/^#\d+: /, ""));
+    if (rows.length !== 3 || JSON.stringify(words.foryou.foryou) !== JSON.stringify(bare) || words.home.home[0] !== rows[0]) throw new Error(`at ${width} the words differ: ${JSON.stringify(words)}`);
+    console.log(`web at ${width}: For you and Home say the chat rows' words: ${rows.join(" | ")}`);
   }
   // ^ The route closes no task with a change: #1 is refused.
   const refused = await page.evaluate(`fetch('api/tasks/for-you').then((r) => r.json()).then((all) => fetch('api/tasks/' + all[0].project + '/t/1/close', { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}' })).then(async (r) => r.status + ' ' + await r.text())`);
