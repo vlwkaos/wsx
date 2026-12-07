@@ -62,7 +62,7 @@ wsx also searches the transcripts of a project scope (a chat message or reply, a
 
 ## Search backend
 
-The engine ranks a scope. `memory.engine` in the global config picks it: `builtin` (default), the index of `wsx_core::memory::index` (the digest both `wsx chat search` and `wsx memory search` read), or `ir`:
+A private chat has no doc in the digest ([tasks.md](tasks.md) "Private chats"). The engine ranks a scope. `memory.engine` in the global config picks it: `builtin` (default), the index of `wsx_core::memory::index` (the digest both `wsx chat search` and `wsx memory search` read), or `ir`:
 
 ```toml
 [memory]

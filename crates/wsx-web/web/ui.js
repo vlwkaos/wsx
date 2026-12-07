@@ -137,6 +137,11 @@ export function confirmDialog({ title, text, confirm, danger = false }) {
 }
 
 // The back control of a screen's top row: to the screen it was opened from, else `fallback`.
+// A private chat's mark: a lock and the word, never a colour alone (docs/tasks.md "Private chats").
+export function PrivateMark() {
+  return html`<span class="private-mark" role="img" aria-label="Private chat" title="Private: this chat's text stays on this Mac"><${Icon} name="lock" />Private</span>`;
+}
+
 export function Back({ fallback }) {
   const target = backTarget(fallback);
   const route = parseRoute(target);

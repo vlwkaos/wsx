@@ -15,9 +15,8 @@ use wsx_core::config::global::AgentEntry;
 use wsx_core::task::policy::Capability;
 
 /// The Pi provider name of the floor in the per-launch `models.json`.
-pub const PROVIDER: &str = "llama-wsx";
+pub const PROVIDER: &str = wsx_core::task::local::FLOOR_PROVIDER;
 const NAME: &str = "local-model";
-const DEFAULT_URL: &str = "http://127.0.0.1:8090";
 const DEFAULT_MODEL: &str = "lfm3-1.7b";
 /// How long an answer (or no answer) of the endpoint holds.
 const CACHE: Duration = Duration::from_secs(15);
@@ -37,10 +36,7 @@ struct Endpoint {
 fn endpoint() -> Endpoint {
     let env = |name: &str| std::env::var(name).ok().filter(|value| !value.is_empty());
     Endpoint {
-        url: env("LOCAL_MODEL_URL")
-            .unwrap_or_else(|| DEFAULT_URL.into())
-            .trim_end_matches('/')
-            .into(),
+        url: wsx_core::task::local::floor_url(),
         key_file: env("LOCAL_MODEL_KEY_FILE").map_or_else(
             || {
                 dirs::home_dir()
@@ -162,11 +158,6 @@ pub fn down_note() -> String {
         "no stand-in answers; the local model does not answer at {}",
         endpoint().url
     )
-}
-
-/// The endpoint's URL for Pi provider `provider`, when it is the floor's.
-pub fn url_of(provider: &str) -> Option<String> {
-    (provider == PROVIDER).then(|| endpoint().url)
 }
 
 /// Give a launch's `models.json` the floor's provider when `model` is the floor's and the file

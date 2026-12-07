@@ -392,10 +392,17 @@ fn reach(argv: &[String], own: &str, project_id: &str, role: Role) -> Result<Opt
                 .find_map(|arg| arg.strip_prefix("--to=").map(str::to_string))
         });
     match project.filter(|project| project != own) {
-        None if sub == "say" && from_chat => Ok(Some(Party::Chat(match to {
-            Some(to) => to,
-            None => chats::open_main(project_id)?.chat,
-        }))),
+        None if sub == "say" && from_chat => {
+            let to = match to {
+                Some(to) => to,
+                None => chats::open_main(project_id)?.chat,
+            };
+            // ^ Its reply would land in the sender's log, and the sender is a Claude agent.
+            if store::ChatDir::existing(&to)?.is_some_and(|dir| chats::is_private(&dir)) {
+                bail!("chat {to} is private: no other chat's agent talks to it; the owner does");
+            }
+            Ok(Some(Party::Chat(to)))
+        }
         None => Ok(None),
         // ^ Reading another ledger is not a message; only a sent message is logged.
         Some(_) if sub == "ledger" => Ok(None),

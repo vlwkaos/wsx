@@ -52,8 +52,12 @@ def memory_probe():
     return answers
 
 def trace(record):
-    with open(TRACE, 'a') as out:
-        out.write(json.dumps(dict(record, adapter='pi')) + '\n')
+    # ^ A private chat's agent writes only its own folder: no trace there is no failure.
+    try:
+        with open(TRACE, 'a') as out:
+            out.write(json.dumps(dict(record, adapter='pi')) + '\n')
+    except OSError:
+        pass
 
 
 def leak(session):

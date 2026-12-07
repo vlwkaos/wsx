@@ -7,7 +7,7 @@ import { loadTasks, useForYou } from "./task-api.js";
 import { agentWords, needTone, needWords } from "./task-words.js";
 import { forYouWords, shownTrays, TrayIcons, trayCounts, trayWords } from "./trays.js";
 import { Dots } from "./bubbles.js";
-import { toast } from "./ui.js";
+import { PrivateMark, toast } from "./ui.js";
 import { useGesture } from "./interact.js";
 import { AddProject } from "./projects.js";
 
@@ -63,12 +63,12 @@ function statusLine({ chat, news }) {
 // its projects on a line of their own (`projects`, muted); then the status line, or, while the chat
 // has a message this device has not read, that message in bold (docs/web-client-tasks.md "Home").
 // `typing`: the manager's name while its turn runs.
-function RowText({ name, projects, asks, counts, last, now, line, news, typing }) {
+function RowText({ name, projects, asks, counts, last, now, line, news, typing, isPrivate }) {
   return html`
     <span class="row-main">
       <span class="row-head">
         <span class="row-work">
-          ${news ? html`<span class="news-mark" role="img" aria-label="New message"></span>` : null}<span class="row-label" data-tone=${asks ? "accent" : null}>${name}${asks ? html`<span class="visually-hidden">, Asks you</span>` : null}</span>
+          ${news ? html`<span class="news-mark" role="img" aria-label="New message"></span>` : null}<span class="row-label" data-tone=${asks ? "accent" : null}>${name}${asks ? html`<span class="visually-hidden">, Asks you</span>` : null}${isPrivate ? html`<${PrivateMark} />` : null}</span>
         </span>
         <${TrayIcons} counts=${counts} />
         ${last ? html`<span class="time">${ago(now - last)}</span>` : null}
@@ -100,7 +100,7 @@ function ChatRow({ row, current, now, onDismiss, onFolder }) {
       <a class=${main ? "row-link list-row home-row" : "row-link list-row chat-row"} href=${chatHash(chat.name)} aria-current=${current ? "page" : null}
         aria-label=${main ? null : [`Chat ${chat.shown} of ${projects}`, news && "unread", ...shownTrays(counts).map((tray) => trayWords(tray, counts))].filter(Boolean).join(", ")}>
         <${RowText} name=${main ? project.name : chat.shown} projects=${main ? null : projects} asks=${chat.asks > 0} counts=${counts}
-          last=${row.last} now=${now} line=${line} news=${Boolean(news)} typing=${chat.busy ? chat.lead : null} />
+          last=${row.last} now=${now} line=${line} news=${Boolean(news)} typing=${chat.busy ? chat.lead : null} isPrivate=${Boolean(chat.private)} />
       </a>
       ${slidable && html`<button class="row-more" type="button" aria-label=${`Folder of chat ${chat.shown}`} aria-haspopup="dialog" onClick=${() => onFolder(row)}><span aria-hidden="true">⋯</span></button>`}
       ${slidable && html`<button class="row-remove" data-quiet type="button" onClick=${() => onDismiss(row)}
@@ -204,6 +204,10 @@ function NewChat({ projects, tasks, project, manage, added, onAdd, onClose }) {
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const [agents, setAgents] = useState([]);
+  // ^ A private chat needs a local agent: the switch follows the agent chosen, on for a local one.
+  const [picked, setPicked] = useState("");
+  const [priv, setPriv] = useState(false);
+  const local = agents.find((agent) => agent.name === picked)?.local === true;
   useEffect(() => {
     dialog.current.showModal();
     field.current.focus();
@@ -224,7 +228,7 @@ function NewChat({ projects, tasks, project, manage, added, onAdd, onClose }) {
     setBusy(true);
     setError("");
     try {
-      await api(`api/tasks/${chosen}/chats`, { method: "POST", json: { name, goal: form.get("goal"), agent: form.get("agent") } });
+      await api(`api/tasks/${chosen}/chats`, { method: "POST", json: { name, goal: form.get("goal"), agent: form.get("agent"), private: Boolean(form.get("private")) } });
     } catch (failure) {
       setError(failure.message);
       setBusy(false);
@@ -258,11 +262,22 @@ function NewChat({ projects, tasks, project, manage, added, onAdd, onClose }) {
         </label>
         ${agents.length > 0 && html`
           <label class="field">Agent
-            <select class="input" name="agent">
+            <select class="input" name="agent" value=${picked}
+              onChange=${(event) => { setPicked(event.target.value); setPriv(agents.find((agent) => agent.name === event.target.value)?.local === true); }}>
               <option value="">${standard ? `Default (${standard})` : "Default"}</option>
               ${agents.map((agent) => html`<option key=${agent.name} value=${agent.name}>${agent.name} · ${agent.model}</option>`)}
             </select>
           </label>`}
+        ${agents.length > 0 && html`
+          <div class="options">
+            <label class="option option-row">
+              <span class="option-text">Private<span class="option-hint">${local
+                ? "Runs on this Mac only. No other chat, search, memory, note or push shows its text, and it can message no chat. Cannot be turned off."
+                : "Needs a local agent: pick one above. This chat would send its text to a remote model."}</span></span>
+              <input type="checkbox" role="switch" name="private" checked=${priv && local} disabled=${!local}
+                onChange=${(event) => setPriv(event.target.checked)} />
+            </label>
+          </div>`}
         <p class="error" role="alert">${error}</p>
         <div class="actions sheet-actions">
           <button class="button" type="button" onClick=${() => dialog.current.close()}>Cancel</button>

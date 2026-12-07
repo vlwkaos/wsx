@@ -302,6 +302,10 @@ struct ChatFile {
     /// The name of the chat's agent, picked once (`lead_name`); it is not the chat's name.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     lead: String,
+    /// A private chat: it runs on a local agent and its text never reaches a remote one. Set
+    /// at creation, never off. ref: docs/tasks.md "Private chats"
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    private: bool,
 }
 
 fn chat_file(dir: &ChatDir) -> ChatFile {
@@ -314,6 +318,37 @@ fn chat_file(dir: &ChatDir) -> ChatFile {
 
 fn write_chat_file(dir: &ChatDir, file: &ChatFile) -> Result<()> {
     store::write_atomic(&dir.path.join(CHAT_FILE), &serde_json::to_vec(file)?)
+}
+
+/// Whether the chat is private: the one rule every path that could carry its text asks.
+pub fn is_private(dir: &ChatDir) -> bool {
+    chat_file(dir).private
+}
+
+/// The name of the chat's own `[[agents]]` entry.
+pub fn entry_name(dir: &ChatDir) -> Option<String> {
+    chat_file(dir).agent
+}
+
+/// The folders of every private chat of this Mac, open or closed.
+pub fn private_dirs() -> Vec<std::path::PathBuf> {
+    machine_chats()
+        .into_iter()
+        .filter(is_private)
+        .map(|dir| dir.path)
+        .collect()
+}
+
+/// A chat as another chat's agent reads it: a private chat is its name and a mark, no words
+/// (the goal, its title, its last reply) of the owner's. The `row` fields kept are the ones a
+/// name needs. ref: docs/tasks.md "Private chats"
+pub fn hide_private(rows: &mut [Value]) {
+    for row in rows.iter_mut().filter(|row| row["private"] == true) {
+        let keep = ["name", "state", "private", "main"];
+        row.as_object_mut()
+            .expect("a row is an object")
+            .retain(|key, _| keep.contains(&key.as_str()));
+    }
 }
 
 /// The repos the chat runs in; the first is its own.
@@ -678,14 +713,29 @@ pub fn runs_on(dir: &ChatDir, settings: &crate::model::workspace::TaskConfig) ->
 
 /// Open the chat in the repo `project_id`: a new folder, or a closed one again with its notes.
 /// A new `goal` replaces the old (`set_goal`);
+/// `private`: the chat runs on a local agent only (`local::is_local`) and is never the main
+/// chat; a chat once private stays so when opened again.
 pub fn create(
     project_id: &str,
     name: &str,
     goal: Option<&str>,
     agent: Option<&str>,
+    private: bool,
 ) -> Result<ChatDir> {
     let name = checked_name(name)?;
     let agent = agent.map(checked_agent).transpose()?;
+    let private = private || ChatDir::existing(name)?.is_some_and(|dir| is_private(&dir));
+    if private {
+        let own = agent.and_then(entry_agent);
+        if !own.is_some_and(|own| super::local::is_local(&own.adapter, &own.model)) {
+            bail!("a private chat runs on a local agent: its --agent must name an [[agents]] entry whose model runs on this Mac");
+        }
+        // ^ A project's first chat is its main chat, which a private chat is never: the lead
+        // stays on Claude, and what no chat owns is not told to a local model.
+        if store::main_chat(project_id).is_none() {
+            bail!("a private chat is never the main chat, and the project has none yet: open its main chat first");
+        }
+    }
     if let Some(goal) = goal {
         checked_goal(goal)?;
     }
@@ -703,6 +753,7 @@ pub fn create(
     }
     let mut file = chat_file(&dir);
     file.agent = agent.map(str::to_string);
+    file.private = private;
     named_file(&dir, file)?;
     match std::fs::remove_file(dir.path.join(CLOSED_FILE)) {
         Err(error) if error.kind() != std::io::ErrorKind::NotFound => {
@@ -770,6 +821,9 @@ pub fn set_main(name: &str, project_id: &str) -> Result<()> {
     if !repos(&dir).iter().any(|id| id == project_id) {
         bail!("chat {name} does not name this project; it cannot be its main chat");
     }
+    if is_private(&dir) {
+        bail!("chat {name} is private; a private chat is never the main chat");
+    }
     store::set_main_chat(project_id, name)
 }
 
@@ -810,6 +864,10 @@ const HAND_BACK_DECISIONS: usize = 5;
 /// What a closing chat hands to the main chat: its goal, its open tasks, its last decisions.
 /// The open tasks belong to the main chat from then on (`owner`).
 pub fn hand_back(dir: &ChatDir) -> String {
+    if is_private(dir) {
+        // ^ The main chat is a Claude agent: it hears no word of a private chat.
+        return format!("Chat {} is private and closed.", dir.name());
+    }
     let goal = goal(dir);
     let goal = goal.lines().map(str::trim).find(|line| !line.is_empty());
     let tasks: Vec<String> = store::task_numbers(&dir.project_id)
@@ -933,6 +991,9 @@ fn row(dir: &ChatDir, project_id: &str, main: Option<&str>, registered: &Registe
     row.as_object_mut()
         .expect("a row is an object")
         .extend(naming(dir, project_id, is_main, registered));
+    if is_private(dir) {
+        row["private"] = true.into();
+    }
     if let (Some(entry), Some(own)) = (chat_file(dir).agent, agent(dir)) {
         row["agent"] = entry.into();
         row["adapter"] = own.adapter.into();
@@ -944,6 +1005,20 @@ fn row(dir: &ChatDir, project_id: &str, main: Option<&str>, registered: &Registe
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_agent_reads_a_private_chat_as_its_name_and_a_mark() {
+        let mut rows = vec![
+            serde_json::json!({"name": "diary", "private": true, "goal": "tax words", "shown": "Taxes", "state": "open"}),
+            serde_json::json!({"name": "plain", "goal": "ship", "state": "open"}),
+        ];
+        hide_private(&mut rows);
+        assert_eq!(
+            rows[0],
+            serde_json::json!({"name": "diary", "private": true, "state": "open"})
+        );
+        assert_eq!(rows[1]["goal"], "ship");
+    }
 
     #[test]
     fn the_shown_name_is_the_title_then_the_main_name_then_the_id() {

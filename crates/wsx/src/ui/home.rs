@@ -147,6 +147,10 @@ fn chat_lines(home: &Home, width: usize) -> (Vec<Line<'static>>, Option<usize>) 
             true => String::new(),
             false => format!(" · {}", row.projects.join(", ")),
         };
+        let projects = match row.private {
+            true => format!(" private{projects}"),
+            false => projects,
+        };
         let name_width = width.saturating_sub(right + 1);
         let name_color = if row.asks {
             theme::WARNING
@@ -309,8 +313,14 @@ pub fn render_new_chat(frame: &mut Frame, area: Rect, form: &crate::task_new_cha
         field(0, format!("{}{}", form.name.prompt, form.name.buffer)),
         field(1, format!("{}{}", form.goal.prompt, form.goal.buffer)),
     ];
-    if form.agents_rows() == 3 {
+    if form.agents_rows() == 4 {
         lines.push(field(2, format!("agent: {}", form.agent_words())));
+        let private = match (form.private, form.agent_is_local()) {
+            (true, _) => "on (its words stay on this Mac)",
+            (false, true) => "off",
+            (false, false) => "off (needs a local agent)",
+        };
+        lines.push(field(3, format!("private: {private}")));
     }
     let (note, refused) = form.note();
     lines.push(Line::styled(

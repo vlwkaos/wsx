@@ -243,3 +243,32 @@ impl Drop for Fixture {
         let _ = fs::remove_dir_all(&self.root);
     }
 }
+
+/// The reply of chat `chat` to the owner's message `text`.
+pub fn chat_runs_in(fixture: &Fixture, chat: &str, text: &str) -> String {
+    let id = fixture.json(&["chat", "say", "--to", chat, text, "--json"])["id"]
+        .as_u64()
+        .expect("message id");
+    let deadline = Instant::now() + Duration::from_secs(30);
+    loop {
+        let log = fixture.json(&["chat", "read", "--chat", chat, "--json"])["entries"]
+            .as_array()
+            .cloned()
+            .unwrap_or_default();
+        if let Some(reply) = log.iter().find(|e| {
+            e["kind"] == "reply" && e["to"].as_array().is_some_and(|to| to.contains(&id.into()))
+        }) {
+            return reply["text"].as_str().unwrap_or_default().to_string();
+        }
+        assert!(Instant::now() < deadline, "no reply to {text}: {log:?}");
+        std::thread::sleep(Duration::from_millis(200));
+    }
+}
+
+/// The line of `ran` that reports `command`.
+pub fn ran<'a>(reply: &'a str, command: &str) -> &'a str {
+    reply
+        .lines()
+        .find(|line| line.contains(&format!("ran: {command}")))
+        .unwrap_or_else(|| panic!("no run of {command}: {reply}"))
+}

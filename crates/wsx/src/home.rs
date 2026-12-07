@@ -48,6 +48,8 @@ pub struct ChatRow {
     /// The row's second line (`line`) and whether it is an open question (`asks`).
     pub line: String,
     pub asks: bool,
+    /// A private chat (`chats::open_rows`): the row says so.
+    pub private: bool,
 }
 
 /// One item that waits for the owner (`Attention::items`), under its chat.
@@ -598,6 +600,7 @@ fn build(
                     last_unix_ms: chat["last_unix_ms"].as_u64().unwrap_or(0),
                     line: line(chat, first, &counts),
                     asks: first.is_some_and(|item| item["kind"] == "ask"),
+                    private: chat["private"] == true,
                     shown,
                     counts,
                 });

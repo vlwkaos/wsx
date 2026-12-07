@@ -3,7 +3,7 @@
 //! ref: docs/tasks.md "TUI", "Chats"
 use crate::action::Action;
 use crate::ui::input::InputState;
-use wsx_core::task::chats;
+use wsx_core::task::{chats, local};
 
 /// What a key did to the form.
 pub enum Outcome {
@@ -19,7 +19,12 @@ pub struct NewChat {
     /// The `[[agents]]` entries a chat may run on, and the one picked (none: the lead's).
     pub agents: Vec<(String, chats::ChatAgent)>,
     pub agent: Option<usize>,
-    /// 0 name, 1 goal, 2 agent (only with entries).
+    /// Whether each entry's model runs on this Mac (`local::is_local`): only those make a
+    /// private chat.
+    local: Vec<bool>,
+    /// A private chat: on by default for a local agent, off for any other.
+    pub private: bool,
+    /// 0 name, 1 goal, 2 agent, 3 private (the last two only with entries).
     pub focus: usize,
     /// The last refusal of the store, which stays until the next key.
     pub error: Option<String>,
@@ -33,11 +38,17 @@ pub struct NewChat {
 
 impl NewChat {
     pub fn new(default_agent: Option<String>) -> Self {
+        let agents = chats::agent_entries();
         Self {
             name: InputState::new("name: "),
             goal: InputState::new("goal: "),
-            agents: chats::agent_entries(),
+            local: agents
+                .iter()
+                .map(|(_, agent)| local::is_local(&agent.adapter, &agent.model))
+                .collect(),
+            agents,
             agent: None,
+            private: false,
             focus: 0,
             error: None,
             taken: chats::open_names(),
@@ -69,8 +80,16 @@ impl NewChat {
         if self.agents.is_empty() {
             2
         } else {
-            3
+            4
         }
+    }
+
+    /// Whether the agent picked runs on this Mac, so the chat may be private.
+    pub fn agent_is_local(&self) -> bool {
+        self.agent
+            .and_then(|at| self.local.get(at))
+            .copied()
+            .unwrap_or(false)
     }
 
     /// The agent picked, as `name (model)`.
@@ -91,6 +110,7 @@ impl NewChat {
         let at = self.agent.map_or(0, |at| at as isize + 1);
         let next = (at + step).rem_euclid(slots);
         self.agent = (next > 0).then(|| next as usize - 1);
+        self.private = self.agent_is_local();
     }
 
     /// One key. `Done` when `Enter` made the chat, after `create` answered; a refusal stays in
@@ -128,6 +148,11 @@ impl NewChat {
             (Action::InputBackspace, Some(field)) => field.backspace(),
             (Action::NavigateLeft, Some(field)) => field.cursor_left(),
             (Action::NavigateRight, Some(field)) => field.cursor_right(),
+            (Action::InputChar(' ') | Action::NavigateRight | Action::NavigateLeft, None)
+                if self.focus == 3 =>
+            {
+                self.private = !self.private && self.agent_is_local();
+            }
             (Action::InputChar(' ') | Action::NavigateRight, None) => self.cycle(1),
             (Action::NavigateLeft, None) => self.cycle(-1),
             _ => {}
@@ -147,7 +172,8 @@ impl NewChat {
             .agent
             .and_then(|at| self.agents.get(at))
             .map(|(name, _)| name.as_str());
-        match chats::create(project_id, &name, (!goal.is_empty()).then_some(goal), agent) {
+        let goal = (!goal.is_empty()).then_some(goal);
+        match chats::create(project_id, &name, goal, agent, self.private) {
             Ok(_) => Outcome::Done(name),
             Err(error) => {
                 self.error = Some(format!("{error:#}"));

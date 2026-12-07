@@ -101,6 +101,19 @@ pub const ALL: [Capability; 19] = [
     Capability::Ask,
 ];
 
+/// What a private chat's agent keeps: it reads, answers the owner, writes its notes and asks the
+/// owner. It sends no message to another chat, writes no memory, opens no task and runs no
+/// project command: each of those carries its words to a remote model or to the shared index.
+/// ref: docs/tasks.md "Private chats"
+const PRIVATE_KEEPS: [Capability; 6] = [
+    Capability::Read,
+    Capability::Answer,
+    Capability::Note,
+    Capability::Handoff,
+    Capability::Recall,
+    Capability::Ask,
+];
+
 /// What the strict profile takes from an untrusted agent: it reads memory and writes none.
 const MEMORY_WRITES: [Capability; 2] = [Capability::Remember, Capability::Decide];
 
@@ -325,6 +338,7 @@ pub struct Policy {
     pub trust: Trust,
     pub role: Role,
     granted: Caps,
+    private: bool,
 }
 
 impl Policy {
@@ -348,7 +362,15 @@ impl Policy {
                 Trust::Trusted => granted,
                 Trust::Untrusted => granted.minus(Caps::of(&MEMORY_WRITES)),
             },
+            private: false,
         }
+    }
+
+    /// The policy of a private chat's agent: only `PRIVATE_KEEPS` of what it was granted.
+    pub fn private(mut self) -> Self {
+        self.granted = self.granted.and(Caps::of(&PRIVATE_KEEPS));
+        self.private = true;
+        self
     }
 
     /// The strict profile applies.
@@ -367,6 +389,11 @@ impl Policy {
 
     /// Why `what` is refused: the role's group lacks it, or the agent did not pass it.
     pub fn refusal(&self, what: &str, needs: &[Capability]) -> String {
+        if self.private && !needs.iter().any(|cap| PRIVATE_KEEPS.contains(cap)) {
+            return format!(
+                "{what} is refused: this chat is private, and its words stay on this Mac"
+            );
+        }
         if !needs.iter().any(|cap| self.role.caps().has(*cap)) {
             return format!("{what} is not for the {} role", self.role.info().name);
         }
@@ -415,6 +442,26 @@ impl RunnerFile {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_private_chat_keeps_only_what_sends_no_word_away() {
+        let policy = Policy::of(Trust::Untrusted, Role::Chat, None).private();
+        for cap in PRIVATE_KEEPS {
+            assert!(policy.allows(cap), "{cap:?}");
+        }
+        for cap in [
+            Capability::Notify,
+            Capability::Remember,
+            Capability::CreateTask,
+        ] {
+            assert!(!policy.allows(cap), "{cap:?}");
+        }
+        let said = policy.refusal("say", &[Capability::Notify]);
+        assert!(
+            said.contains("private") && said.contains("stay on this Mac"),
+            "{said}"
+        );
+    }
 
     // ^ Owner-asked check: the instruction lines and the refusals read the one `reach` list,
     // so a prompt never promises what a broker refuses.

@@ -1,7 +1,7 @@
 # Private chats: mockups and the leak paths
 
-Task 597, plan step. Owner (wsx chat): "private mode … only runs on local", "without sending request outside"; approved as plan 1.
-Nothing here is built: **pick or change the screens below, then the build starts** (it waits for #593, same chat files).
+Task 597. Owner (wsx chat): "private mode … only runs on local", "without sending request outside"; approved as plan 1.
+Built as shown (see "Built" at the end); the pictures are the mockups the build followed.
 Vet notes: `model-roles-private-vet.md` (task chats notes).
 
 ## The pictures
@@ -59,3 +59,22 @@ Proof, one integration test per path in `crates/wsx/tests` or `wsx-core/tests`: 
 2. **Never the main chat.** A project's first chat is its main chat today; a private chat is never first or main (the lead stays Claude). Assumed.
 3. **Claude agents and the chat's files (#11).** A trusted Claude agent reads any file but secrets, so it could `cat` a private chat's log. I would deny the folders of private chats in its profile at launch; a chat made after a Claude agent started stays readable by it until its next launch. Accept, or restart Claude hosts when a private chat is created?
 4. **Your own paste.** Quoting a private line into a Claude chat is yours to do; wsx will not block it. A one-line note when you quote from a private chat into another chat: wanted?
+
+## Answers and what was built
+
+The owner's answers: 1 yes (a private chat opens no tasks), 2 yes (never the main chat), 3 "maybe yes, but mark the files a private agent creates or edits", 4 not built.
+
+**Row 15, files the private agent creates or edits** (the lean pick): it writes **only inside its own chat folder**, which every other agent's profile denies to read. Nothing it makes is in the repo or the main checkout, so there is no path to record and no file to mark in the web and TUI file views, and no commit of such a file exists. Why not the recorded paths: they need the tool calls or the boundary's log, a list that every Claude profile reads at launch, and a mark in two file views; the folder rule is one profile line (`Boundary::private`, `deny_read` of `chats::private_dirs`) and it holds for what the agent does by hand through `bash` too. The cost: the private agent cannot edit the project in place; it says what to change and the owner moves it out. Closed with it: its `TMPDIR` and its Pi conversations are in the folder (`tmp/`, `sessions/`), no project overview, no listed volume, no adapter folder is writable for it.
+
+Differences from the pictures: the chat's bar has the lock and *Private* (its tooltip is "Private: this chat's text stays on this Mac"); the status line inside the log is not drawn. The switch's words are as drawn.
+
+| Leak | Closed at | Proof |
+|---|---|---|
+| 1 search, recall | `memory::index::catch_up_chats` | `private_chat.rs` `another_chat_finds_no_line_of_a_private_chat` |
+| 2 read, ledger, goal, 3 | `cmd/chat.rs` `chat`, `ledger::for_agent` | `a_claude_agent_reads_nothing_of_a_private_chat` |
+| 4 5 6 say, memory add, tasks | `Policy::private`, `broker::reach` | `a_private_agent_sends_nothing_and_writes_only_its_own_folder`, `policy::tests` |
+| 7 a Claude chat's say to it | `broker::reach` | `a_claude_agent_reads_nothing_of_a_private_chat` |
+| 8 stand-in | `agent::fallback`, `agent::stand_in` | `agent::tests::a_private_chats_stand_in_runs_on_this_mac` |
+| 9 egress | `Boundary::profile` | `a_private_agent_sends_nothing_and_writes_only_its_own_folder` (a real loopback port) |
+| 10 push | `wsx-web` `wrote`, `watch_overview` | |
+| 11 15 files | `Boundary::new` (`deny_read`), `Boundary::private` | the two tests above |

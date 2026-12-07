@@ -274,7 +274,11 @@ pub fn fork(
         message,
     })?;
     let project_id = store::project_id(project.0, project.1);
-    let dir = super::chats::create(&project_id, name, Some(&goal), agent)?;
+    // ^ A fork of a private chat is private, on its agent: its first words stay on this Mac.
+    let private = super::chats::is_private(origin);
+    let own_agent = private.then(|| super::chats::entry_name(origin)).flatten();
+    let agent = agent.or(own_agent.as_deref());
+    let dir = super::chats::create(&project_id, name, Some(&goal), agent, private)?;
     let sent = dir
         .append(ChatEvent::ForkedFrom {
             from: origin.name().to_string(),

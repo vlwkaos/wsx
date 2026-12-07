@@ -373,6 +373,10 @@ fn heading(chat: &ChatScreen, width: usize) -> Line<'static> {
         Some(_) => format!("{} › Thread", chat.shown()),
         None => chat.shown().to_string(),
     };
+    let who = match chat.private {
+        true => format!("{who} (private)"),
+        false => who,
+    };
     let who = truncate_to_width(&who, width / 2);
     // ^ The agent in use now, after the project (docs/tasks.md "Agents").
     let agent = chat

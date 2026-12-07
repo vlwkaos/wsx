@@ -233,7 +233,7 @@ Everything else is open: writes in home, any host, loopback listen, PTYs and Chr
 
 *Trust* decides the profile and approval rules, not capabilities. `trusted` is only the Claude adapter with no `ANTHROPIC_BASE_URL`; every other agent (Pi, Claude on another endpoint) is `untrusted`, derived at each start. An untrusted agent gets the same denials and also: writes only `/dev/null`, terminals, `$TMPDIR`, its role's folders (a worker: copy, task and git folder; a chat: its folder and the overview) and the adapter's state folder (credential file unreadable); no reads of `~/.config/gh`, `~/.netrc`, `~/.npmrc`, `~/.claude` (but the owner's skills folder, "Skills"), Keychains or wsx config; network only loopback, the broker socket and the egress proxy (no other Unix socket, wsxd's included); no `sudo`, `su`, `osascript`, `launchctl`, `open`; only its provider's API key; and every outward command is a request to the owner (`--owner-said` ignored).
 
-A strict agent on a remote provider reaches only it, through an HTTP CONNECT proxy on `127.0.0.1` that its host runs per agent process (`crates/wsx/src/task/egress.rs`; the profile allows only loopback, since `sandbox-exec` cannot name a remote host). The provider is `baseUrl` in Pi's `models.json`, the built-in `api.anthropic.com` (plus `platform.claude.com`) or `api.openai.com`, or Claude's `ANTHROPIC_BASE_URL`. Other targets and plain HTTP get 403; private or loopback resolutions are refused unless the provider is there; at most 32 tunnels; a request head over 8 KiB or slower than 10 s ends, and so does a tunnel idle for 10 minutes. The agent gets `HTTPS_PROXY`/`HTTP_PROXY` and `NO_PROXY=127.0.0.1,localhost,::1`. Loopback stays open on every port, and a built-in provider's `auth.json` stays readable.
+A strict agent on a remote provider reaches only it, through an HTTP CONNECT proxy on `127.0.0.1` that its host runs per agent process (`crates/wsx/src/task/egress.rs`; the profile allows only loopback, since `sandbox-exec` cannot name a remote host). The provider is `baseUrl` in Pi's `models.json`, the built-in `api.anthropic.com` (plus `platform.claude.com`) or `api.openai.com`, or Claude's `ANTHROPIC_BASE_URL`. Other targets and plain HTTP get 403; private or loopback resolutions are refused unless the provider is there; at most 32 tunnels; a request head over 8 KiB or slower than 10 s ends, and so does a tunnel idle for 10 minutes. The agent gets `HTTPS_PROXY`/`HTTP_PROXY` and `NO_PROXY=127.0.0.1,localhost,::1`. Loopback stays open on every port (a private chat's agent: its model's port only, "Private chats"), and a built-in provider's `auth.json` stays readable.
 
 A chat's host checks every `chat`, `task`, `project` command its agent sends against the policy, a task host a worker's the same way (only `result`, `check-run`, `wsx memory`, and `wsx project run` for its own project, with no `-p`). A refusal exits 2 and names the cause (`<command> is not for the <role> role`, or beyond what the agent's `may` passed). The CLI keeps the finer rules (the owner's word) for commands that reach it another way. A command without the broker (`WSX_TASK_BROKER` unset) runs as the owner's CLI, but writes the state, which the profile denies. A missing `WSX_TASK_TRUST` means trusted; any other value than `trusted` is untrusted.
 
@@ -575,7 +575,7 @@ A chat of a project runs as hidden `wsx task chat-host <chat>` in a wsxd session
 A chat has a name, a goal, its own log and notes; the project (files, tasks, the owner's rules, the memory store) is shared. A project has several: the first is its main chat unless the owner chooses another, the others are for one area each. A repo has a chat only when someone opens one. A chat starts with only its own context and reaches another's by `wsx chat search` or `say`. `wsx_core::task::policy` is the one table of what a role may run in another project (`-p <other>`). Research is a task with research skills, not a chat.
 
 ```sh
-wsx chat new <name> [--goal <file>] [--agent <entry>] [--owner-said <id>] -p <project> --json   # --goal - reads stdin
+wsx chat new <name> [--goal <file>] [--agent <entry>] [--private] [--owner-said <id>] -p <project> --json   # --goal - reads stdin
 wsx chat list -p <project> --json          # open and closed chats: shown, title, projects, agent, adapter, model, main, running, busy
 wsx chat close <name> [--owner-said <id>] -p <project> --json  # notes and log stay
 wsx chat goal <name> [--goal <file>|-] [--owner-said <id>] -p <project> --json  # no --goal shows it; an empty one clears it
@@ -602,6 +602,27 @@ wsx chat read [--chat <name>] -p <project> --json
 - Title: the chat's name (the owner's `title` if set), never the bare project name.
 - Folder: the owner (only) puts a chat in one Home folder from the web (`POST api/tasks/<project>/chats/<name>/folder {folder}`): file `folder`, 1 to 24 characters (`chats_home::set_folder`/`folder`), shown as `folder` in the ledger's rows. A folder exists while a chat names it. `chats_home::sections` orders them (folders where their first chat is, unfiled last); the TUI only shows them.
 - Flat: a chat has one purpose and no sub-chat.
+- Private: `--private` (the New chat sheet's and the TUI form's *Private*), see "Private chats".
+
+### Private chats
+
+A private chat's text never reaches a remote model or a Claude agent through wsx. `private` is a field of `chat.json` (`chats::is_private`), set when the chat is opened and never off (a closed chat opened again is private still). A chat whose agent is not local cannot be private: `chats::create` refuses it, and a chat's host does not start when its agent's model stopped being local (the entry changed or went). Local is one definition, `task::local::is_local`: a Pi model whose provider's `baseUrl` (`models.json`, or the floor's `LOCAL_MODEL_URL`) is on this Mac's loopback. A private chat is never the project's main chat (`chats::create` and `chat main` refuse it, so a project's first chat is not one). A fork of a private chat (`/new`) is private on the same agent. Each path that could carry its text is closed where it is owned, by asking `chats`:
+
+| Path | What happens |
+|---|---|
+| Search, `memory search`, recall | the digest skips the chat (`memory::index::catch_up_chats`): nothing of it is a doc |
+| `wsx chat read --chat <it>` by another chat's agent | refused; the owner and the chat itself read it |
+| `wsx chat ledger` | the chat is `{name, state, private, main}`: no goal, title or last reply; what waits in it keeps its kind and loses its words (`ledger::for_agent`). The owner's web and TUI keep the full row |
+| Hand-back at close | "Chat <name> is private and closed.": no goal, no decision |
+| `say --to <it>` by another chat | refused in `broker::reach`: its reply would land in the sender's log |
+| What its agent runs | `Policy::private`: it keeps `read answer note handoff recall ask`. `say`, `post`, `memory add`, `task new`, `chat new` and the project commands are refused with "this chat is private" |
+| Stand-in of a held chat | `agent::fallback(.., local)`: only an entry whose model is local, or the floor when its endpoint is on the loopback; none answers otherwise |
+| Network | the profile allows the loopback at its model's port only (no other port, no bind, no proxy) |
+| Files it writes | only inside its chat's folder: its `tmp` is its `TMPDIR` and its Pi conversations are `sessions/`; the project overview, the adapter folder and the listed volumes are not writable, the main checkout never is. The folder of every private chat is in every other agent's `deny_read`, so no agent reads what it wrote or said. What the owner wants in the repo, the owner moves out; no file of a private chat is in the repo to commit |
+| Push | "A private chat needs you": no chat name, no words, the link opens the project |
+| Home, the chat's bar | a lock and *Private* (TUI: `private` after the name, `(private)` in the heading) |
+
+The owner reads and writes a private chat as any chat. Not closed: the owner's own paste or quote of a private line into another chat; a private chat made while a Claude agent already runs is readable by that agent until its next launch (the denial is read at launch); a file the owner copies out of the folder. ref: docs/design/private-chats/README.md
 
 ## Lead
 

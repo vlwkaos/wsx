@@ -8,41 +8,11 @@
 
 mod common;
 
-use common::Fixture;
-use std::time::{Duration, Instant};
+use common::{chat_runs_in, ran, Fixture};
 
 /// The main chat's reply to the owner's message `text`, which runs commands in its turn.
 fn chat_runs(fixture: &Fixture, text: &str) -> String {
     chat_runs_in(fixture, "demo", text)
-}
-
-/// The reply of chat `chat` to the owner's message `text`.
-fn chat_runs_in(fixture: &Fixture, chat: &str, text: &str) -> String {
-    let id = fixture.json(&["chat", "say", "--to", chat, text, "--json"])["id"]
-        .as_u64()
-        .expect("message id");
-    let deadline = Instant::now() + Duration::from_secs(30);
-    loop {
-        let log = fixture.json(&["chat", "read", "--chat", chat, "--json"])["entries"]
-            .as_array()
-            .cloned()
-            .unwrap_or_default();
-        if let Some(reply) = log.iter().find(|e| {
-            e["kind"] == "reply" && e["to"].as_array().is_some_and(|to| to.contains(&id.into()))
-        }) {
-            return reply["text"].as_str().unwrap_or_default().to_string();
-        }
-        assert!(Instant::now() < deadline, "no reply to {text}: {log:?}");
-        std::thread::sleep(Duration::from_millis(200));
-    }
-}
-
-/// The line of `ran` that reports `command`.
-fn ran<'a>(reply: &'a str, command: &str) -> &'a str {
-    reply
-        .lines()
-        .find(|line| line.contains(&format!("ran: {command}")))
-        .unwrap_or_else(|| panic!("no run of {command}: {reply}"))
 }
 
 #[test]

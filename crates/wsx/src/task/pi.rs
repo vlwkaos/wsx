@@ -63,8 +63,8 @@ static HOMES: AtomicU64 = AtomicU64::new(0);
 
 impl LaunchHome {
     /// `source` is the owner's Pi folder; a missing `models.json` there leaves the folder empty.
-    fn create(source: &Path, model: &str) -> Result<Self> {
-        let path = std::env::temp_dir().join(format!(
+    fn create(source: &Path, model: &str, parent: &Path) -> Result<Self> {
+        let path = parent.join(format!(
             "wsx-pi-{}-{}",
             std::process::id(),
             HOMES.fetch_add(1, Ordering::Relaxed)
@@ -108,14 +108,6 @@ impl Drop for LaunchHome {
     }
 }
 
-/// The owner's Pi folder: `PI_CODING_AGENT_DIR` of the host, else `~/.pi/agent`.
-fn owner_dir() -> PathBuf {
-    std::env::var_os("PI_CODING_AGENT_DIR")
-        .map(PathBuf::from)
-        .or_else(|| std::env::var_os("HOME").map(|home| Path::new(&home).join(".pi/agent")))
-        .unwrap_or_default()
-}
-
 /// The `extension` of the first registry agent that runs `model` on the Pi adapter. A file
 /// that is gone fails the launch: a lean runner must not start as the plain one.
 fn extension_of(model: &str) -> Result<Option<PathBuf>> {
@@ -144,10 +136,17 @@ impl PiAgent {
     ) -> Result<Self> {
         // ^ A worker's check or a chat's quiet hour outlasts Pi's default 5-minute cache, and
         // then the whole context is written again.
-        let source = owner_dir();
-        let home = LaunchHome::create(&source, &launch.model)?;
+        let source = wsx_core::task::local::pi_dir();
+        // ^ A private chat's conversations and launch folder are inside its own folder: the
+        // owner's Pi folder is read by every agent (docs/tasks.md "Private chats").
+        let (tmp, sessions) = launch
+            .boundary
+            .private_folders()
+            .unwrap_or_else(|| (std::env::temp_dir(), source.join("sessions/wsx")));
+        let _ = std::fs::create_dir_all(&tmp);
+        let home = LaunchHome::create(&source, &launch.model, &tmp)?;
         // ^ Best effort: Pi reports a folder it cannot write.
-        let _ = std::fs::create_dir_all(source.join("sessions/wsx"));
+        let _ = std::fs::create_dir_all(&sessions);
         let dir = home.0.to_str().context("the Pi folder is not UTF-8")?;
         let extension = extension_of(&launch.model)?;
         // ^ The runner and the profile read one set of paths. Without a runner there is no file.
@@ -165,7 +164,7 @@ impl PiAgent {
         let (mut process, stdout) = AgentProcess::spawn(
             launch,
             "pi",
-            pi_args(launch, session, extension.as_deref(), &source),
+            pi_args(launch, session, extension.as_deref(), &sessions),
             KEPT_ENV,
             &env,
             std::process::Stdio::piped(),
@@ -263,13 +262,12 @@ fn runner_progress(line: &[u8]) -> Option<String> {
 /// Claude reads only project settings. No skill listing: the instructions name the owner's.
 /// A stand-in's one call has no tools, no stored conversation and only its own words.
 /// `extension` is loaded with `-e` (an explicit path still loads under `--no-extensions`).
-/// Conversations live in `owner`'s `sessions/wsx`, since the launch's own folder goes away
-/// with it.
+/// Conversations live in `sessions`, since the launch's own folder goes away with it.
 fn pi_args(
     launch: &Launch,
     session: &str,
     extension: Option<&Path>,
-    owner: &Path,
+    sessions: &Path,
 ) -> Vec<std::ffi::OsString> {
     let mut args: Vec<std::ffi::OsString> = [
         "--mode",
@@ -297,7 +295,7 @@ fn pi_args(
         args.extend(["--system-prompt".into(), (&launch.instructions).into()]);
         return args;
     }
-    args.extend(["--session-dir".into(), owner.join("sessions/wsx").into()]);
+    args.extend(["--session-dir".into(), sessions.into()]);
     args.extend(["--session-id".into(), session.into()]);
     if !launch.effort.is_empty() {
         args.extend(["--thinking".into(), (&launch.effort).into()]);

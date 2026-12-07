@@ -5,7 +5,7 @@
 import { api } from "./api.js";
 import { html, Icon, keepIn, plural, readMap, useCoalescedLoad, useEffect, useFollowEnd, useLayoutEffect, useNow, useRef, useState } from "./lib.js";
 import { can, chatHash, goBack, leaveFor, sheetHash, shows, state, touch, update, useEventLoad, useStore } from "./store.js";
-import { Back, confirmDialog, MoreMenu, toast, useWide } from "./ui.js";
+import { Back, confirmDialog, MoreMenu, PrivateMark, toast, useWide } from "./ui.js";
 import { ThreadLink, ThreadPage, threadReply, threadsOf } from "./threads.js";
 import { ComposerBox, grow, JumpButton, Suggestions, useDraft, useListKeys, useRecent, withNewLine } from "./chat.js";
 import { Bubble, CheckBubble, conversation, Dots, Fold, leadSpeaksLast, QuietReply, StatusLine, TalkLine, Typing } from "./bubbles.js";
@@ -1028,7 +1028,7 @@ export function Manager({ project: id, sheet = null, task = null, item = null, c
     <header class="bar">
       <${Back} fallback=${room ? `#/p/${id}` : "#/"} />
       <div class="bar-title">
-        <span class="bar-label">${room ? chat?.manager.shown ?? room : project.name}</span>
+        <span class="bar-label">${room ? chat?.manager.shown ?? room : project.name}</span>${chat?.manager.private ? html`<${PrivateMark} />` : null}
         ${chat && html`<span class="bar-projects">${[room && chat.manager.projects?.join(", "), `${chat.manager.name} (lead)`].filter(Boolean).join(" · ")}</span>`}
         ${!managerWord && chat?.manager.agent && html`<span class="bar-model" title="Model">${agentWords(chat.manager.agent)}</span>`}
         ${managerWord && html`<span class="bar-state" key=${managerWord} data-tone=${typing ? "working" : "danger"}>${typing

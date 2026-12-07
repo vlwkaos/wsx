@@ -779,6 +779,9 @@ pub fn chat(
         manager["projects"] = task::chats::project_names(&dir).into();
     }
     manager["id"] = dir.name().into();
+    if task::chats::is_private(&dir) {
+        manager["private"] = true.into();
+    }
     // ^ The agent in use now, a fallback's while one runs; a chat's own, else the lead's.
     manager["agent"] = view::chat_agent(&dir, &settings);
     let window = task::chat::Window::new(find, after, around);
@@ -913,16 +916,17 @@ fn chat_contacts(
 }
 
 /// A new chat of the project, opened for the owner: its name, an optional goal and an
-/// optional `[[agents]]` entry (docs/tasks.md "Chats").
+/// optional `[[agents]]` entry, private or not (docs/tasks.md "Chats", "Private chats").
 pub fn new_chat(
     scope: &Scope,
     name: &str,
     goal: Option<&str>,
     agent: Option<&str>,
+    private: bool,
 ) -> Outcome<Value> {
     let goal = goal.map(str::trim).filter(|goal| !goal.is_empty());
     let agent = agent.filter(|agent| !agent.is_empty());
-    task::chats::create(&scope.store, name, goal, agent)
+    task::chats::create(&scope.store, name, goal, agent, private)
         .map_err(|error| Fault::new(400, "invalid_chat", format!("{error:#}")))?;
     Ok(json!({ "ok": true, "chat": name }))
 }
@@ -967,9 +971,13 @@ pub fn set_chat_folder(name: &str, folder: Option<&str>) -> Outcome<Value> {
 pub fn chat_agents() -> Value {
     json!(task::chats::agent_entries()
         .into_iter()
-        .map(
-            |(name, agent)| json!({ "name": name, "adapter": agent.adapter, "model": agent.model })
-        )
+        .map(|(name, agent)| json!({
+            "name": name,
+            "adapter": agent.adapter,
+            "model": agent.model,
+            // ^ A private chat runs on one of these only (docs/tasks.md "Private chats").
+            "local": task::local::is_local(&agent.adapter, &agent.model),
+        }))
         .collect::<Vec<_>>())
 }
 
@@ -1539,6 +1547,9 @@ fn notice(scope: &Scope, watch: &mut Watch) {
     }
 }
 
+/// What the push says of a private chat's reply or item.
+const PRIVATE_PUSH: &str = "A private chat needs you";
+
 /// Note a reply the lead or a chat started on its own for "A chat needs me": one that is
 /// a message (not quiet) to a turn of only wsx's events or a recap request, as after a
 /// routine's result. A reply to the owner or another lead is no news (docs/web-client.md
@@ -1564,9 +1575,18 @@ fn wrote(scope: &Scope, watch: &mut Watch) {
         let key = (scope.project, dir.name().to_string());
         // ^ A chat seen for the first time, as at a server start, notifies nothing.
         let last = watch.replies.get(&key).copied();
-        let url = format!("#/c/{}", dir.chat);
+        // ^ A push goes through the push service, outside this Mac: a private chat's pushes name
+        // no chat and carry no word of it (docs/tasks.md "Private chats").
+        let private = task::chats::is_private(&dir);
+        let url = match private {
+            true => format!("#/p/{}", scope.project),
+            false => format!("#/c/{}", dir.chat),
+        };
         // ^ A question and a post with a level open their thread (docs/design/task-threads.md).
-        let thread = |id: &u64| format!("#/c/{}/thread/reply-{id}", dir.chat);
+        let thread = |id: &u64| match private {
+            true => url.clone(),
+            false => format!("#/c/{}/thread/reply-{id}", dir.chat),
+        };
         let name = dir.named().map_or_else(|| lead_name(scope), str::to_string);
         let mut news = false;
         let mut asked = None;
@@ -1594,19 +1614,29 @@ fn wrote(scope: &Scope, watch: &mut Watch) {
                     // ^ Push text is written by wsx: `<project>: <title>` over the first line.
                     (true, Some(_)) => {
                         let title = to.first().and_then(event_of).unwrap_or_default();
+                        let (title, body) = match private {
+                            true => (PRIVATE_PUSH.to_string(), String::new()),
+                            false => (
+                                view::clip(&format!("{}: {title}", scope.name), 60),
+                                view::clip(text.trim(), 160),
+                            ),
+                        };
                         watch.alerts.add((
                             scope.project,
                             Alert {
                                 reply: *id,
-                                title: view::clip(&format!("{}: {title}", scope.name), 60),
-                                body: view::clip(text.trim(), 160),
+                                title,
+                                body,
                                 url: thread(id),
                             },
                         ));
                     }
-                    (true, None) => watch
-                        .pending
-                        .add((scope.project, Key::Wrote(text.clone(), url.clone()))),
+                    (true, None) => {
+                        let line = if private { PRIVATE_PUSH } else { text };
+                        watch
+                            .pending
+                            .add((scope.project, Key::Wrote(line.to_string(), url.clone())))
+                    }
                 }
             }
             watch.replies.insert(key.clone(), *id);
@@ -1616,8 +1646,11 @@ fn wrote(scope: &Scope, watch: &mut Watch) {
             watch.pending.add((
                 scope.project,
                 Key::Wrote(
-                    format!("{name} wrote to you"),
-                    asked.as_ref().map_or(url, thread),
+                    match private {
+                        true => PRIVATE_PUSH.to_string(),
+                        false => format!("{name} wrote to you"),
+                    },
+                    asked.as_ref().map_or(url.clone(), thread),
                 ),
             ));
         }
@@ -1767,7 +1800,13 @@ fn watch_overview(app: &Arc<App>, scope: &Scope, watch: &mut Watch) {
         // ^ A change of what a chat owns is published as a `tasks` event too: its page reads its own overview again.
         text.push_str(&own.to_string());
         needs += own["needs"].as_array().map_or(0, Vec::len);
-        for item in attention(scope.project, &own) {
+        let private = chat["private"] == true;
+        for mut item in attention(scope.project, &own) {
+            if private {
+                // ^ The line goes through the push service: no chat's name, no word of it.
+                item.line = PRIVATE_PUSH.to_string();
+                item.url = format!("#/p/{}", scope.project);
+            }
             match open
                 .iter_mut()
                 .find(|kept| kept.key == item.key && item.key == Key::Checks)

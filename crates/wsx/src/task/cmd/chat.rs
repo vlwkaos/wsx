@@ -128,6 +128,12 @@ pub(crate) fn chat(
     if chat.is_some() && dir.is_none() {
         bail!("the project has no chat {}", chat.unwrap_or_default());
     }
+    // ^ A private chat is read by the owner and by itself: no other agent gets its words.
+    if let Some(dir) = dir.as_ref().filter(|dir| chats::is_private(dir)) {
+        if acting_as_chat() && actor().chat() != Some(dir.name()) {
+            bail!("chat {} is private: its words are the owner's", dir.name());
+        }
+    }
     let window = Window::new(None, after, around);
     let settings = load_task_config(&main).unwrap_or_default();
     let Reading {
@@ -310,12 +316,19 @@ pub(crate) fn chat_command(action: ChatCmd, project: Option<&str>, json: bool) -
             name,
             goal,
             agent,
+            private,
             said,
         } => {
             let (project, main) = lifecycle("chat new", project, said.owner_said)?;
             let project_id = store::project_id(&project, &main);
             let goal = goal.as_deref().map(read_goal).transpose()?;
-            chats::create(&project_id, &name, goal.as_deref(), agent.as_deref())?;
+            chats::create(
+                &project_id,
+                &name,
+                goal.as_deref(),
+                agent.as_deref(),
+                private,
+            )?;
             let message = format!("chat {name} is open; `wsx chat say --to {name}` talks to it");
             if json {
                 return print_json(&json!({ "chat": name, "state": "open", "message": message }));

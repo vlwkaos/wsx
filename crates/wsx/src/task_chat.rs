@@ -413,6 +413,8 @@ struct View {
     /// The chat's name (`chats::shown_name`) and its agent's, the lead (`chats::lead_name`).
     shown: String,
     name: String,
+    /// A private chat (`chats::is_private`): its heading says so.
+    private: bool,
     items: Vec<Item>,
     activity: Option<String>,
     /// The agent in use, as `view::agent_label` writes it.
@@ -445,6 +447,7 @@ pub struct ChatScreen {
     pub bars: HashMap<String, String>,
     /// The chat's name, read with the rows.
     shown: String,
+    pub private: bool,
     /// The chat's agent's name, the lead, read with the rows.
     name: String,
     pub items: Vec<Item>,
@@ -530,6 +533,7 @@ impl ChatScreen {
         let mut chat = Self {
             name: shown.clone(),
             shown,
+            private: false,
             project,
             chat,
             main,
@@ -669,6 +673,7 @@ impl ChatScreen {
                     self.all = view.rows;
                     self.show_rows();
                 }
+                self.private = view.private;
                 if (&view.shown, &view.name) != (&self.shown, &self.name) {
                     (self.shown, self.name) = (view.shown, view.name);
                     self.wrapped.take();
@@ -961,6 +966,7 @@ fn read(
         rows,
         shown,
         name,
+        private: dir.is_some_and(wsx_core::task::chats::is_private),
         items,
         activity: activity(&log).map(str::to_string),
         agent,

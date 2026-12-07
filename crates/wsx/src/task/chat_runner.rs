@@ -224,6 +224,19 @@ fn chat_preamble(chat: Option<&str>, project: &str, goal: &str, name: &str) -> S
     parts.join(" ") + "\n\n"
 }
 
+/// What a private chat's agent is told: why it cannot do what it cannot, and where it writes.
+/// ref: docs/tasks.md "Private chats"
+fn private_note(dir: &Path) -> String {
+    format!(
+        "This chat is private: it runs on this Mac's own model and its words stay here. You \
+         message no other chat, write no memory and open no task; your reach is the owner. You \
+         write only inside {} (its `tmp` is your TMPDIR), where no other agent reads, and \
+         the project's files are read only for you: say what to change, and the owner moves it \
+         out. You have no network but your model's.",
+        dir.display()
+    )
+}
+
 /// The lead's boundary profile as text. ref: scripts/test-manager-boundary.py
 pub fn print_profile(project: &str, main: &Path, untrusted: bool) -> Result<()> {
     let project_id = store::project_id(project, main);
@@ -1379,7 +1392,7 @@ impl ChatRunner {
     fn held_until(&self, until_ms: u64, now: u64) -> String {
         let time = status::resume_time(until_ms, now);
         let settings = load_task_config(&self.main).unwrap_or_default();
-        match agent::stand_in(&settings.chats_stand_ins, now) {
+        match agent::stand_in(&settings.chats_stand_ins, now, chats::is_private(&self.dir)) {
             Some(_) => time,
             None => format!("{time} ({})", floor::down_note()),
         }
@@ -1417,7 +1430,8 @@ impl ChatRunner {
         self.stand_in_look = Some(Instant::now());
         let now = now_unix_ms();
         let settings = load_task_config(&self.main).unwrap_or_default();
-        let Some(agent) = agent::stand_in(&settings.chats_stand_ins, now) else {
+        let private = chats::is_private(&self.dir);
+        let Some(agent) = agent::stand_in(&settings.chats_stand_ins, now, private) else {
             return;
         };
         let account = agent::account(&agent.adapter, &agent.model);
@@ -1913,12 +1927,32 @@ impl ChatRunner {
             true => policy::Role::Lead,
             false => policy::Role::Chat,
         };
-        let policy = agent::policy(role, adapter, model, &env);
-        let boundary = Boundary::manager(&self.main, &self.dir.path, &overview, policy)?
+        let private = chats::is_private(&self.dir);
+        // ^ Also when the owner's entry changed or went since (the lead's agent then runs).
+        if private && !wsx_core::task::local::is_local(adapter, model) {
+            anyhow::bail!(
+                "chat {} is private and its agent's model does not run on this Mac; it does not start",
+                self.dir.name()
+            );
+        }
+        let mut policy = agent::policy(role, adapter, model, &env);
+        if private {
+            policy = policy.private();
+        }
+        let mut boundary = Boundary::manager(&self.main, &self.dir.path, &overview, policy)?
             .adapter(adapter, root.as_deref())
             .reach(adapter, model, &env)
             .skills(root.as_deref())
             .broker(&broker_socket);
+        // ^ A private chat's agent works inside its own folder, `TMPDIR` too.
+        let mut env = env;
+        if private {
+            boundary = boundary.private(&self.dir.path);
+            if let Some((tmp, _)) = boundary.private_folders() {
+                std::fs::create_dir_all(&tmp).context("cannot make the private chat's TMPDIR")?;
+                env.push(("TMPDIR".into(), tmp.into_os_string()));
+            }
+        }
         let skills = skills_link(&self.dir.path, root.as_deref())?;
         let settings = load_task_config(&self.main).unwrap_or_default();
         let name = chats::lead_name(&self.dir, settings.lead_name.as_deref());
@@ -1935,6 +1969,10 @@ impl ChatRunner {
             &chats::goal(&self.dir),
             &name,
         ) + &text;
+        let text = match private {
+            true => format!("{}\n\n{text}", private_note(&self.dir.path)),
+            false => text,
+        };
         let mut launch = Launch::new(&self.main, boundary, &self.model, text);
         launch.effort = self.effort.clone();
         // ^ The agent's `wsx task` commands go to this host (broker.rs), which runs them as

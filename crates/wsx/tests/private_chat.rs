@@ -1,0 +1,231 @@
+//! A private chat runs on a local agent, and nothing of its text reaches a remote one through
+//! wsx: no search, memory, ledger, read, message, task, file or port of this Mac carries it.
+//! One test for each leak path of docs/design/private-chats/README.md. Real host, fake Claude and
+//! fake Pi; the agent's profile is the real Seatbelt one. ref: docs/tasks.md "Private chats"
+
+#![cfg(target_os = "macos")]
+
+mod common;
+
+use common::{chat_runs_in, ran, Fixture};
+use serde_json::{json, Value};
+use std::net::TcpListener;
+use std::path::PathBuf;
+
+const SECRET: &str = "zymurgy";
+
+/// A fixture with two Pi entries: `local`, whose model is served on the loopback at `port`, and
+/// `far`, whose model is at a remote host. The fake Pi is on `PATH`.
+fn fixture(port: u16) -> Fixture {
+    let fixture = Fixture::new();
+    let home = fixture.root.join("home");
+    let pi = home.join(".pi/agent");
+    std::fs::create_dir_all(&pi).unwrap();
+    let models = json!({ "providers": {
+        "lan": { "baseUrl": format!("http://127.0.0.1:{port}/v1") },
+        "far": { "baseUrl": "https://models.example.com/v1" },
+    } });
+    std::fs::write(pi.join("models.json"), models.to_string()).unwrap();
+    std::os::unix::fs::symlink(
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../scripts/fake-pi-rpc.py"),
+        fixture.root.join("bin/pi"),
+    )
+    .expect("link the fake pi");
+    let registry = home.join("Library/Application Support/wsx/config-v2.toml");
+    let mut config = std::fs::read_to_string(&registry).unwrap();
+    for (name, model) in [("local", "lan/m"), ("far", "far/m")] {
+        config += &format!(
+            "\n[[agents]]\nname = \"{name}\"\ncommand = [\"pi\"]\nadapter = \"pi\"\nmodel = \"{model}\"\nmay = [\"answer\"]\n"
+        );
+    }
+    std::fs::write(&registry, config).unwrap();
+    fixture
+}
+
+fn chat_dir(fixture: &Fixture, chat: &str) -> PathBuf {
+    fixture.root.join("state/wsx/tasks/chats").join(chat)
+}
+
+/// A private chat `secret` with a line of the owner's in its log, as its host writes it.
+fn secret_chat(fixture: &Fixture) {
+    let made = fixture.wsx(&["chat", "new", "secret", "--agent", "local", "--private"]);
+    assert!(made.status.success(), "{made:?}");
+    let line = json!({"unix_ms": 1_700_000_000_000u64, "kind": "message", "id": 1, "from": "owner",
+                      "text": format!("The {SECRET} plan is Thursday")});
+    std::fs::write(
+        chat_dir(fixture, "secret").join("log.jsonl"),
+        format!("{line}\n"),
+    )
+    .unwrap();
+}
+
+fn refused(output: &std::process::Output) -> String {
+    assert!(!output.status.success(), "{output:?}");
+    String::from_utf8_lossy(&output.stderr).into_owned()
+}
+
+#[test]
+fn a_private_chat_needs_a_local_agent_and_is_never_the_main_chat() {
+    let fixture = fixture(9);
+    // ^ No agent, or a remote one: refused, and no folder is made.
+    let said = refused(&fixture.wsx(&["chat", "new", "plain", "--private"]));
+    assert!(said.contains("runs on a local agent"), "{said}");
+    let said = refused(&fixture.wsx(&["chat", "new", "plain", "--agent", "far", "--private"]));
+    assert!(said.contains("runs on a local agent"), "{said}");
+    assert!(!chat_dir(&fixture, "plain").exists());
+    secret_chat(&fixture);
+    // ^ The flag shows in the row; it is never the main chat.
+    let rows = fixture.json(&["chat", "list", "--json"]);
+    let row = rows["chats"]
+        .as_array()
+        .and_then(|rows| rows.iter().find(|row| row["name"] == "secret"))
+        .unwrap_or_else(|| panic!("{rows}"));
+    assert_eq!(row["private"], true, "{rows}");
+    let said = refused(&fixture.wsx(&["chat", "main", "secret"]));
+    assert!(said.contains("never the main chat"), "{said}");
+    // ^ Closed and opened again, it is private still, also when asked as a plain chat.
+    std::fs::write(chat_dir(&fixture, "secret/closed"), "closed by the owner").unwrap();
+    let again = fixture.wsx(&["chat", "new", "secret", "--agent", "local"]);
+    assert!(again.status.success(), "{again:?}");
+    let file: Value =
+        serde_json::from_slice(&std::fs::read(chat_dir(&fixture, "secret/chat.json")).unwrap())
+            .unwrap();
+    assert_eq!(file["private"], true, "{file}");
+}
+
+#[test]
+fn another_chat_finds_no_line_of_a_private_chat() {
+    let fixture = fixture(9);
+    secret_chat(&fixture);
+    // ^ The same word in an ordinary chat is found: the miss below is the flag's.
+    let made = fixture.wsx(&["chat", "new", "open"]);
+    assert!(made.status.success(), "{made:?}");
+    let line = json!({"unix_ms": 1_700_000_001_000u64, "kind": "message", "id": 1, "from": "owner",
+                      "text": format!("The {SECRET} plan is Friday")});
+    std::fs::write(
+        chat_dir(&fixture, "open").join("log.jsonl"),
+        format!("{line}\n"),
+    )
+    .unwrap();
+    let found = fixture.json(&["chat", "search", SECRET, "--json"]);
+    let text = found.to_string();
+    assert!(
+        text.contains("Friday") && !text.contains("Thursday"),
+        "{found}"
+    );
+    // ^ Recall reads the same digest.
+    let recalled = fixture
+        .json(&["memory", "search", SECRET, "--json"])
+        .to_string();
+    assert!(!recalled.contains("Thursday"), "{recalled}");
+}
+
+#[test]
+fn a_claude_agent_reads_nothing_of_a_private_chat() {
+    let fixture = fixture(9);
+    secret_chat(&fixture);
+    let goal = fixture.root.join("goal.md");
+    std::fs::write(&goal, format!("Keep the {SECRET} notes\n")).unwrap();
+    assert!(fixture
+        .wsx(&["chat", "goal", "secret", "--goal", goal.to_str().unwrap()])
+        .status
+        .success());
+    let folder = chat_dir(&fixture, "secret");
+    std::fs::write(folder.join("note.txt"), format!("{SECRET} file\n")).unwrap();
+    let reply = chat_runs_in(
+        &fixture,
+        "demo",
+        &format!(
+            "RUN wsx chat read --chat secret --json\nRUN wsx chat ledger | grep -c {SECRET} || true\n\
+             RUN wsx chat say --from-chat --to secret hello\nRUN cat {}\nRUN ls {}",
+            folder.join("note.txt").display(),
+            folder.display()
+        ),
+    );
+    // ^ Its log, its goal, its row of the ledger, a message to it and its folder: none.
+    assert!(
+        ran(&reply, "wsx chat read").contains("is private"),
+        "{reply}"
+    );
+    assert!(
+        ran(&reply, "wsx chat ledger").ends_with("-> 0 0"),
+        "{reply}"
+    );
+    assert!(
+        ran(&reply, "wsx chat say").contains("is private"),
+        "{reply}"
+    );
+    assert!(
+        ran(&reply, "cat").contains("Operation not permitted"),
+        "{reply}"
+    );
+    assert!(
+        ran(&reply, "ls").contains("Operation not permitted"),
+        "{reply}"
+    );
+}
+
+#[test]
+fn a_private_agent_sends_nothing_and_writes_only_its_own_folder() {
+    // ^ Two ports on this Mac: the model's, which the profile allows, and another, which not.
+    let model = TcpListener::bind("127.0.0.1:0").unwrap();
+    let other = TcpListener::bind("127.0.0.1:0").unwrap();
+    let ports = (
+        model.local_addr().unwrap().port(),
+        other.local_addr().unwrap().port(),
+    );
+    let fixture = fixture(ports.0);
+    secret_chat(&fixture);
+    let folder = chat_dir(&fixture, "secret");
+    let probe = format!(
+        "python3 -c 'import socket,sys; [print(p, socket.socket().connect_ex((\"127.0.0.1\", int(p)))) for p in sys.argv[1:]]' {} {}",
+        ports.0, ports.1
+    );
+    let reply = chat_runs_in(
+        &fixture,
+        "secret",
+        &format!(
+            "RUN wsx chat say --from-chat --to demo hello\n\
+             RUN wsx memory add --kind fact --slug leak --text-file - --source note\n\
+             RUN wsx task new work\nRUN wsx chat new spy --owner-said 1\n\
+             RUN {probe}\nRUN sh -c 'echo {SECRET} > leak.txt'\n\
+             RUN sh -c 'echo {SECRET} > {}/note.txt && echo $TMPDIR'",
+            folder.display()
+        ),
+    );
+    // ^ A message, a memory write, a task and a chat: refused with the reason.
+    for command in [
+        "wsx chat say",
+        "wsx memory add",
+        "wsx task new",
+        "wsx chat new",
+    ] {
+        let line = ran(&reply, command);
+        assert!(
+            !line.contains("-> 0") && line.contains("private"),
+            "{reply}"
+        );
+    }
+    // ^ The model's port answers (0), another port of the loopback is refused (not 0).
+    assert!(reply.contains(&format!("{} 0", ports.0)), "{reply}");
+    assert!(
+        reply.contains(&format!("{} 1", ports.1)) && !reply.contains(&format!("{} 0", ports.1)),
+        "{reply}"
+    );
+    // ^ It writes not in the project (row 15), and writes its own folder, which is its TMPDIR's parent.
+    assert!(!fixture.root.join("project/leak.txt").exists());
+    assert!(
+        !ran(&reply, "sh -c 'echo zymurgy > leak.txt'").contains("-> 0"),
+        "{reply}"
+    );
+    assert!(folder.join("note.txt").exists(), "{reply}");
+    assert!(
+        reply.contains(&format!("{}/tmp", folder.display())),
+        "{reply}"
+    );
+    // ^ What it wrote is a file no other agent reads (`a_claude_agent_reads_nothing...`), and no
+    // Claude chat is told of the chat in the main chat's log.
+    let main =
+        std::fs::read_to_string(chat_dir(&fixture, "demo").join("log.jsonl")).unwrap_or_default();
+    assert!(!main.contains(SECRET), "{main}");
+}

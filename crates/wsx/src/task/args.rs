@@ -507,6 +507,9 @@ pub enum ChatCmd {
         /// The `[[agents]]` entry it runs on; default: the lead's (tasks.chats)
         #[arg(long, value_name = "ENTRY")]
         agent: Option<String>,
+        /// A private chat: it needs a local --agent, and its words never reach a remote model
+        #[arg(long)]
+        private: bool,
         #[command(flatten)]
         said: OwnerSaid,
     },

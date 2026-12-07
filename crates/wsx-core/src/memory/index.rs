@@ -363,7 +363,11 @@ fn supersede(docs: &mut Vec<Doc>) {
 /// The lead's and each chat's messages and replies newer than the digest holds. Ids grow,
 /// so the read from the log's end stops at the newest one it has.
 fn catch_up_chats(project_id: &str, docs: &[Doc], fresh: &mut Vec<Doc>) -> Result<()> {
-    for dir in chats::all(project_id) {
+    // ^ A private chat is no doc: the index is read by every agent (docs/tasks.md "Private chats").
+    for dir in chats::all(project_id)
+        .into_iter()
+        .filter(|dir| !chats::is_private(dir))
+    {
         let chat = dir.chat.clone();
         let seen = docs
             .iter()

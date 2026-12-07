@@ -14,12 +14,12 @@
 // `sandbox-exec -p <profile>` with a generated Seatbelt profile.
 
 use super::egress::{Egress, Target};
-use super::floor;
 use anyhow::{Context, Result};
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use wsx_core::task::policy::{Policy, Role, RunnerFile, DENIED_EXEC};
+use wsx_core::task::{chats, local};
 use wsx_core::task::{copy, store, TaskRecord};
 
 const SANDBOX_EXEC: &str = "/usr/bin/sandbox-exec";
@@ -83,7 +83,19 @@ pub struct Boundary {
     provider_key: Option<&'static str>,
     /// A built-in Pi provider signs in with the adapter's credential file: it stays readable.
     credential_open: bool,
+    /// The loopback port of the agent's model, when it runs on this Mac.
+    model_port: Option<u16>,
+    /// A private chat's agent (`private`): the loopback only at the model's port, writes only
+    /// in its own folder.
+    private: Option<PathBuf>,
+    /// What `TMPDIR` is for this agent: the host's, or inside the private chat's folder.
+    tmp: Option<PathBuf>,
 }
+
+/// A private chat's `TMPDIR`, inside its folder.
+const PRIVATE_TMP: &str = "tmp";
+/// Where a private chat's Pi keeps its conversations.
+const PRIVATE_SESSIONS: &str = "sessions";
 
 /// Where macOS mounts other volumes.
 const VOLUMES: &str = "/Volumes";
@@ -180,6 +192,14 @@ impl Boundary {
             .map(|path| real(path))
             .collect();
         let mut deny_read = secrets;
+        // ^ The folders of the private chats: no other agent reads their logs, notes or files
+        // (docs/tasks.md "Private chats"). One made after this launch is open until the next.
+        deny_read.extend(
+            chats::private_dirs()
+                .iter()
+                .map(|dir| real(dir))
+                .filter(|dir| dir != &real(own)),
+        );
         if policy.strict() {
             // ^ What the strict profile adds to the secrets: the owner's other credentials
             // and wsx's own config.
@@ -204,6 +224,11 @@ impl Boundary {
             remote: Vec::new(),
             provider_key: None,
             credential_open: false,
+            model_port: None,
+            private: None,
+            tmp: std::env::var_os("TMPDIR")
+                .filter(|tmp| !tmp.is_empty())
+                .map(|tmp| real(Path::new(&tmp))),
         })
     }
 
@@ -224,10 +249,7 @@ impl Boundary {
                     .unwrap_or_else(|| home.join(".claude")),
                 ".credentials.json",
             )),
-            "pi" => Some((
-                env("PI_CODING_AGENT_DIR").unwrap_or_else(|| home.join(".pi/agent")),
-                "auth.json",
-            )),
+            "pi" => Some((local::pi_dir(), "auth.json")),
             _ => None,
         }
         .map(|(dir, credential)| (real(&dir), credential));
@@ -254,11 +276,9 @@ impl Boundary {
             let configured = self
                 .adapter_home
                 .as_ref()
-                .and_then(|(dir, _)| models_json_url(dir, provider));
+                .and_then(|(dir, _)| local::pi_url(dir, model));
             (
-                configured
-                    .or_else(|| floor::url_of(provider))
-                    .or(builtin.map(|(_, url, ..)| url.to_string())),
+                configured.or(builtin.map(|(_, url, ..)| url.to_string())),
                 builtin,
             )
         } else {
@@ -268,6 +288,11 @@ impl Boundary {
                 None,
             )
         };
+        self.model_port = url
+            .as_deref()
+            .and_then(local::endpoint)
+            .filter(|found| found.loopback)
+            .map(|found| found.port);
         self.remote = url.as_deref().and_then(remote_host).into_iter().collect();
         if !self.remote.is_empty() {
             let extra = builtin.into_iter().flat_map(|(.., extra)| extra.iter());
@@ -300,6 +325,26 @@ impl Boundary {
         self.skills = super::claude::owner_skills(claude_dir)
             .and_then(|folder| Some(real(folder.parent()?).join(folder.file_name()?)));
         self
+    }
+
+    /// A private chat's agent: it writes only inside the chat's own folder (`dir`, which it
+    /// has as `own`), also its sessions and `TMPDIR`; no project overview, no listed volume, no
+    /// adapter folder. It reaches the loopback at its model's port only, and binds nothing. So
+    /// nothing it makes is where another agent reads, and no service of this Mac that forwards
+    /// outside answers it. ref: docs/tasks.md "Private chats"
+    pub fn private(mut self, dir: &Path) -> Self {
+        self.private = Some(real(dir));
+        self.own_prefix.clear();
+        self.writable.clear();
+        self.tmp = Some(real(dir).join(PRIVATE_TMP));
+        self
+    }
+
+    /// A private agent's own folders: its `TMPDIR` (also where its Pi folder is made) and
+    /// where its sessions are kept, in place of the owner's Pi folder.
+    pub fn private_folders(&self) -> Option<(PathBuf, PathBuf)> {
+        let dir = self.private.as_ref()?;
+        Some((dir.join(PRIVATE_TMP), dir.join(PRIVATE_SESSIONS)))
     }
 
     /// The host's broker socket, reachable from a strict profile.
@@ -337,7 +382,6 @@ impl Boundary {
     /// `minimal`: a call without tools. ref: docs/tasks.md "Pi adapter"
     pub fn runner_file(&self, minimal: bool) -> RunnerFile {
         let text = |path: &Path| path.to_string_lossy().into_owned();
-        let tmp = std::env::var_os("TMPDIR").filter(|tmp| !tmp.is_empty());
         let (folders, credential) = self.read_denials();
         RunnerFile {
             tools: if minimal {
@@ -351,7 +395,7 @@ impl Boundary {
                 .iter()
                 .chain(&self.own_prefix)
                 .cloned()
-                .chain(tmp.map(|tmp| real(Path::new(&tmp))))
+                .chain(self.tmp.clone())
                 .map(|path| text(&path))
                 .collect(),
             secrets: folders
@@ -377,14 +421,18 @@ impl Boundary {
             // ^ Writes only where the role works; the denials below still win over these.
             rule("deny file-write*", String::new());
             rule("allow file-write*", regex(DEV_WRITE));
-            if let Some(tmp) = std::env::var_os("TMPDIR").filter(|tmp| !tmp.is_empty()) {
-                rule("allow file-write*", subpath(&real(Path::new(&tmp))));
+            if let Some(tmp) = &self.tmp {
+                rule("allow file-write*", subpath(tmp));
             }
             // ^ Only a worker commits; the lead's commits run in its host.
             if self.policy.role == Role::Worker {
                 rule("allow file-write*", subpath(&self.common));
             }
-            if let Some((dir, _)) = &self.adapter_home {
+            if let Some((dir, _)) = self
+                .adapter_home
+                .as_ref()
+                .filter(|_| self.private.is_none())
+            {
                 rule("allow file-write*", subpath(dir));
             }
         }
@@ -438,14 +486,22 @@ impl Boundary {
         }
         if strict {
             rule("deny network*", String::new());
-            rule(
-                "allow network-outbound",
-                "(remote ip \"localhost:*\")".into(),
-            );
-            rule("allow network-inbound", "(local ip \"localhost:*\")".into());
-            rule("allow network-bind", "(local ip \"localhost:*\")".into());
             // ^ `sandbox-exec` takes only `*` or `localhost` as the host of an address, so a
             // remote provider is reached through the egress proxy, which listens on the loopback.
+            // A private chat's agent has no provider but the local model: its one port.
+            if self.private.is_none() {
+                rule(
+                    "allow network-outbound",
+                    "(remote ip \"localhost:*\")".into(),
+                );
+                rule("allow network-inbound", "(local ip \"localhost:*\")".into());
+                rule("allow network-bind", "(local ip \"localhost:*\")".into());
+            } else if let Some(port) = self.model_port {
+                rule(
+                    "allow network-outbound",
+                    format!("(remote ip \"localhost:{port}\")"),
+                );
+            }
             for broker in &self.broker {
                 rule("allow network-outbound", unix_socket(broker));
             }
@@ -541,34 +597,11 @@ fn unix_socket(path: &Path) -> String {
     )
 }
 
-/// `providers.<provider>.baseUrl` of the Pi folder's `models.json`.
-fn models_json_url(dir: &Path, provider: &str) -> Option<String> {
-    let text = std::fs::read_to_string(dir.join("models.json")).ok()?;
-    let models: serde_json::Value = serde_json::from_str(&text).ok()?;
-    let url = models.get("providers")?.get(provider)?.get("baseUrl")?;
-    url.as_str().map(str::to_string)
-}
-
-/// The host (lowercase, no brackets) and port a base URL names, when the host is not this
-/// machine's loopback.
+/// The host and port a base URL names, when the host is not this machine's loopback.
 fn remote_host(url: &str) -> Option<(String, u16)> {
-    let (scheme, rest) = url.split_once("://").unwrap_or(("https", url));
-    let authority = rest.split(['/', '?', '#']).next().unwrap_or("");
-    let authority = authority.rsplit('@').next().unwrap_or("");
-    let (host, port) = match authority.strip_prefix('[') {
-        Some(inner) => inner.split_once(']')?,
-        None => authority
-            .rsplit_once(':')
-            .map_or((authority, ""), |(h, p)| (h, p)),
-    };
-    let port = match port.trim_start_matches(':') {
-        "" if scheme == "http" => 80,
-        "" => 443,
-        port => port.parse().ok()?,
-    };
-    let loopback =
-        host.eq_ignore_ascii_case("localhost") || host == "::1" || host.starts_with("127.");
-    (!host.is_empty() && !loopback).then(|| (host.to_ascii_lowercase(), port))
+    local::endpoint(url)
+        .filter(|found| !found.loopback)
+        .map(|found| (found.host, found.port))
 }
 
 fn regex(pattern: &str) -> String {

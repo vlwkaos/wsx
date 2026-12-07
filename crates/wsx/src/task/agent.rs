@@ -390,8 +390,9 @@ pub fn record_sign_in_failed(adapter: &str, model: &str, now_ms: u64) -> (u64, O
 
 /// The first of `names` (the global `[[agents]]`) with a headless adapter and a model, and no
 /// limit or failed sign-in on record on its account that may fill `role` (`AgentEntry::allows`). A name the
-/// registry does not hold is skipped. ref: docs/tasks.md "Agents"
-pub fn fallback(names: &[String], now_ms: u64, role: policy::Role) -> Option<Choice> {
+/// registry does not hold is skipped. `local`: only an entry whose model runs on this Mac (a
+/// private chat's words reach no other). ref: docs/tasks.md "Agents", "Private chats"
+pub fn fallback(names: &[String], now_ms: u64, role: policy::Role, local: bool) -> Option<Choice> {
     if names.is_empty() {
         return None;
     }
@@ -403,6 +404,9 @@ pub fn fallback(names: &[String], now_ms: u64, role: policy::Role) -> Option<Cho
         }
         let adapter = entry.adapter.clone()?;
         let model = entry.model.clone()?;
+        if local && !wsx_core::task::local::is_local(&adapter, &model) {
+            return None;
+        }
         blocked_until(&account(&adapter, &model), now_ms)
             .is_none()
             .then(|| Choice {
@@ -415,9 +419,13 @@ pub fn fallback(names: &[String], now_ms: u64, role: policy::Role) -> Option<Cho
 
 /// The agent that answers the owner while the lead's is held: the first of `names` that
 /// fills the stand-in job, else the local floor when its endpoint answers. None: nobody
-/// answers. ref: docs/tasks.md "Agents"
-pub fn stand_in(names: &[String], now_ms: u64) -> Option<Choice> {
-    fallback(names, now_ms, policy::Role::Organizer).or_else(|| floor::choice(now_ms))
+/// answers. `local`: a private chat's, which only an agent on this Mac answers: the floor
+/// counts when its endpoint is on the loopback. ref: docs/tasks.md "Agents", "Private chats"
+pub fn stand_in(names: &[String], now_ms: u64, local: bool) -> Option<Choice> {
+    fallback(names, now_ms, policy::Role::Organizer, local).or_else(|| {
+        floor::choice(now_ms)
+            .filter(|floor| !local || wsx_core::task::local::is_local(&floor.adapter, &floor.model))
+    })
 }
 
 /// When a host asks where it goes next. ref: docs/tasks.md "Agents"
@@ -866,4 +874,48 @@ pub fn new_session_id() -> Result<String> {
         &hex[16..20],
         &hex[20..]
     ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A private chat's stand-in is never a remote agent: the entry that stands in for it runs
+    /// its model on this Mac, and with none such there is no stand-in (the floor's endpoint
+    /// does not answer here). Each test is a process of its own (nextest), so it sets its
+    /// environment. ref: docs/tasks.md "Private chats"
+    #[test]
+    fn a_private_chats_stand_in_runs_on_this_mac() {
+        let home = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../target")
+            .join(format!("stand-in-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&home);
+        std::fs::create_dir_all(home.join("config")).unwrap();
+        std::fs::create_dir_all(home.join("pi")).unwrap();
+        std::fs::write(
+            home.join("pi/models.json"),
+            r#"{"providers":{"lan":{"baseUrl":"http://127.0.0.1:9/v1"},"far":{"baseUrl":"https://models.example.com/v1"}}}"#,
+        )
+        .unwrap();
+        let entry = |name: &str, model: &str| {
+            format!("[[agents]]\nname = \"{name}\"\ncommand = [\"pi\"]\nadapter = \"pi\"\nmodel = \"{model}\"\nmay = [\"answer\"]\n")
+        };
+        std::fs::write(
+            home.join("config/config-v2.toml"),
+            entry("far", "far/m") + &entry("near", "lan/m"),
+        )
+        .unwrap();
+        // SAFETY: nextest runs this test in its own process; nothing else reads the environment.
+        unsafe {
+            std::env::set_var("WSX_HOME", &home);
+            std::env::set_var("PI_CODING_AGENT_DIR", home.join("pi"));
+            std::env::set_var("LOCAL_MODEL_URL", "http://127.0.0.1:9");
+        }
+        let names: Vec<String> = ["far", "near"].map(String::from).to_vec();
+        let name = |choice: Option<Choice>| choice.map(|choice| choice.name);
+        // ^ An ordinary chat takes the first that fills the job; a private one skips the remote.
+        assert_eq!(name(stand_in(&names, 0, false)), Some("far".into()));
+        assert_eq!(name(stand_in(&names, 0, true)), Some("near".into()));
+        assert_eq!(name(stand_in(&names[..1], 0, true)), None);
+    }
 }

@@ -40,7 +40,7 @@ fn the_list_and_the_counts_of_a_chat_agree() {
     unsafe { std::env::set_var("XDG_STATE_HOME", &state) };
 
     // ^ The project's first chat is its main chat, which owns what no other chat does.
-    let home = chats::create(PROJECT, "demo", None, None).unwrap();
+    let home = chats::create(PROJECT, "demo", None, None, false).unwrap();
     // ^ One task that waits for the owner's answer, one landed task whose To check item is open.
     let waits = TaskDir::allocate(PROJECT).unwrap();
     let body = record(

@@ -7,8 +7,6 @@ use anyhow::Result;
 
 pub(super) fn ledger(project: Option<&str>) -> Result<()> {
     let (project_name, main) = project_entry(project)?;
-    print_json(&wsx_core::task::ledger::build_with_census(
-        &project_name,
-        &main,
-    )?)
+    let ledger = wsx_core::task::ledger::build_with_census(&project_name, &main)?;
+    print_json(&wsx_core::task::ledger::for_agent(ledger))
 }

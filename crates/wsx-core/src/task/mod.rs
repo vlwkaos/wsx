@@ -44,6 +44,7 @@ pub mod failure;
 pub mod history;
 mod lead_names;
 pub mod ledger;
+pub mod local;
 pub mod media;
 pub mod needs;
 pub mod owner;

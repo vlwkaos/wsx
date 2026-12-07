@@ -78,6 +78,31 @@ pub fn build_with_census(project_name: &str, main: &Path) -> Result<Value> {
     build_with(project_name, main, true, true)
 }
 
+/// The ledger as an agent reads it (`wsx chat ledger`): a private chat is its name and a mark,
+/// and what waits in it for the owner keeps its kind but not its words
+/// (`chats::hide_private`).
+pub fn for_agent(mut ledger: Value) -> Value {
+    let private: Vec<String> = ledger["chats"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|row| row["private"] == true)
+        .filter_map(|row| row["name"].as_str().map(str::to_string))
+        .collect();
+    if let Some(rows) = ledger["chats"].as_array_mut() {
+        super::chats::hide_private(rows);
+    }
+    for item in ledger["for_you"].as_array_mut().into_iter().flatten() {
+        if item["chat"]
+            .as_str()
+            .is_some_and(|chat| private.iter().any(|name| name == chat))
+        {
+            item["label"] = "".into();
+        }
+    }
+    ledger
+}
+
 /// The ledger without its `usage`, for the TUI, which sums the spend on its own timer: the sum
 /// parses each changed chat log whole, and the TUI's ledger is read again on every change, so a
 /// new message in a 7.5 MiB chat parsed it all (runtime-smoke.py, 2026-11-28).

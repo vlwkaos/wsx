@@ -30,7 +30,7 @@ fn a_folder_is_one_file_of_its_chat_and_goes_with_its_last_chat() {
     unsafe { std::env::set_var("XDG_STATE_HOME", &state) };
 
     for name in ["wsx", "wsx-ui", "projk", "research"] {
-        chats::create(PROJECT, name, None, None).unwrap();
+        chats::create(PROJECT, name, None, None, false).unwrap();
     }
     assert!(row_folders().iter().all(|(_, folder)| folder.is_none()));
 

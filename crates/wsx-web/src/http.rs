@@ -1200,6 +1200,8 @@ struct ChatInput {
     name: String,
     goal: Option<String>,
     agent: Option<String>,
+    #[serde(default)]
+    private: bool,
 }
 
 async fn tasks_chat_close(
@@ -1279,6 +1281,7 @@ async fn tasks_chat_new(
             &input.name,
             input.goal.as_deref(),
             input.agent.as_deref(),
+            input.private,
         )
     })
     .map(Json)
