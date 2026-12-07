@@ -234,12 +234,12 @@ pub(crate) fn approve(project: Option<&str>, id: &str, json: bool) -> Result<()>
             "approval": id,
             "approved": true,
             "ok": approved.ok(),
-            "state": approved.state,
-            "outcome": approved.outcome,
+            "state": approved.decided.state,
+            "outcome": approved.decided.outcome,
             "result": approved.result,
         }))?;
     } else {
-        println!("{id} approved; {}", approved.outcome);
+        println!("{id} approved; {}", approved.decided.outcome);
     }
     if !approved.ok() {
         bail!(

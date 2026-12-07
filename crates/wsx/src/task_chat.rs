@@ -1165,7 +1165,11 @@ impl ChatScreen {
                 .map_err(anyhow::Error::from)
                 .and_then(|exe| owner::approve(&project, &main, &id, &exe));
             match approved {
-                Ok(done) => (format!("{id} approved; {}", done.outcome), !done.ok(), None),
+                Ok(done) => (
+                    format!("{id} approved; {}", done.decided.outcome),
+                    !done.ok(),
+                    None,
+                ),
                 Err(error) => (format!("{id} not approved: {error:#}"), true, None),
             }
         });

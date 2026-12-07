@@ -524,6 +524,7 @@ fn decisions(lines: &[ApprovalLine]) -> Value {
                 "unix_ms": unix_ms, "owner_said": owner_said,
                 "action": asked.map(|(action, _)| action),
                 "task": asked.and_then(|(_, task)| task),
+                "session": asked.filter(|(action, _)| *action == "run").map(|_| owner::run_session(id)),
             }))
         })
         .take(DECISIONS_SHOWN)

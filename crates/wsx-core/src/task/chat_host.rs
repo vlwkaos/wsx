@@ -830,6 +830,8 @@ pub enum ApprovalLine {
 }
 
 /// Where a decided request stands. Readers decide by this, never by the words.
+// ^ A build drops a line whose state it does not know, and the request reads as pending
+// again: a new value needs a read that older builds survive.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum DecisionState {

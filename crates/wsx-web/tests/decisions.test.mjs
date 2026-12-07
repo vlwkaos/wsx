@@ -39,6 +39,6 @@ test("a run under way, or a done action, gives no notice", () => {
 test("a failed or not run action says so, and a run's notice names it and its session", () => {
   assert.deepEqual(noticesFor({ action: "land", task: 3, state: "failed", outcome: "failed: dirty" }),
     ["Land #3 did not run: failed: dirty"]);
-  assert.deepEqual(noticesFor({ action: "run", state: "not_run", outcome: "not run: the request names no command" }),
+  assert.deepEqual(noticesFor({ action: "run", session: "run-a2", state: "not_run", outcome: "not run: the request names no command" }),
     ["Run a2 (session run-a2) did not run: not run: the request names no command"]);
 });

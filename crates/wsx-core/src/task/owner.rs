@@ -611,8 +611,7 @@ pub fn find_request<'a>(lines: &'a [ApprovalLine], id: &str) -> Result<&'a Appro
 
 /// What an approved action did.
 pub struct Approved {
-    pub state: DecisionState,
-    pub outcome: String,
+    pub decided: DecisionResult,
     /// The action's own `--json` answer, or null.
     pub result: serde_json::Value,
 }
@@ -620,7 +619,10 @@ pub struct Approved {
 impl Approved {
     /// It ran, or is under way.
     pub fn ok(&self) -> bool {
-        matches!(self.state, DecisionState::Done | DecisionState::Running)
+        matches!(
+            self.decided.state,
+            DecisionState::Done | DecisionState::Running
+        )
     }
 }
 
@@ -769,20 +771,24 @@ fn run_request(
         (DecisionState::Failed, "failed")
     };
     let decided = DecisionResult::new(state, format!("{word}: {said}"));
-    let outcome = decided.outcome.clone();
-    decide(project_id, id, true, None, decided, owner_said)?;
-    Ok(Approved {
-        state,
-        outcome,
-        result,
-    })
+    decide(project_id, id, true, None, decided.clone(), owner_said)?;
+    Ok(Approved { decided, result })
+}
+
+/// The session an approved run's command runs in.
+pub fn run_session(id: &str) -> String {
+    format!("run-{id}")
 }
 
 /// The decision of a run that starts: where it runs, and its command.
 fn running_in_session(id: &str, argv: &[String]) -> DecisionResult {
     DecisionResult::new(
         DecisionState::Running,
-        format!("running in session run-{id}: {}", command_line(argv)),
+        format!(
+            "running in session {}: {}",
+            run_session(id),
+            command_line(argv)
+        ),
     )
 }
 
@@ -816,20 +822,18 @@ fn start_run(
     ];
     // ^ The decision comes first: the pane's `ran` refuses a request that is not approved.
     let decided = running_in_session(id, &run.argv);
-    let outcome = decided.outcome.clone();
-    decide(project_id, id, true, None, decided, owner_said)?;
+    decide(project_id, id, true, None, decided.clone(), owner_said)?;
     let started = crate::ops::create_session_launch(
         &crate::runtime::Client::local(),
         &config,
         main,
-        format!("run-{id}"),
+        run_session(id),
         argv,
         None,
     );
     match started {
         Ok(_) => Ok(Approved {
-            state: DecisionState::Running,
-            outcome,
+            decided,
             result: serde_json::Value::Null,
         }),
         // ^ No pane, no run: its end says so, and the asker hears it as it hears any end.
@@ -845,8 +849,7 @@ fn start_run(
                 },
             )?;
             Ok(Approved {
-                state: DecisionState::NotRun,
-                outcome: said,
+                decided: DecisionResult::new(DecisionState::NotRun, said),
                 result: serde_json::Value::Null,
             })
         }

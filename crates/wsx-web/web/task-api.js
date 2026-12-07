@@ -68,8 +68,8 @@ export function noteDecisions(overview) {
   for (const decision of overview.decisions ?? []) {
     if (known.has(decision.approval) || !decision.approved || decision.owner_said != null
       || !FAILURES.has(decision.state)) continue;
-    const what = decision.action === "run"
-      ? `run ${decision.approval} (session run-${decision.approval})`
+    const what = decision.session
+      ? `run ${decision.approval} (session ${decision.session})`
       : [decision.action, decision.task != null && `#${decision.task}`].filter(Boolean).join(" ");
     toast(`${what.charAt(0).toUpperCase()}${what.slice(1)} did not run: ${decision.outcome}`, { failure: true });
   }
