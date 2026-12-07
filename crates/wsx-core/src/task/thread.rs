@@ -3,8 +3,8 @@
 //! `check`, a reply's `to` and `asks`), so the web and the TUI draw one rule.
 //! ref: docs/design/task-threads.md "Threads"
 
-use super::chat::{ChatRow, RowKind, Speaker};
-use super::chat_host::{quote_of, ChatEntry, ChatEvent};
+use super::chat::{named_task, ChatRow, RowKind, Speaker};
+use super::chat_host::{quote_of, Author, ChatEntry, ChatEvent, Short};
 use super::checks::{CheckItem, CheckState};
 use super::needs::TaskNeed;
 use serde::Serialize;
@@ -36,16 +36,17 @@ pub fn task_key(task: u32) -> String {
 }
 
 /// The task a quoted `#<n>: <what to do>` names (`needs::TaskNeed::line`).
-fn quoted_task(words: &str) -> Option<u32> {
+pub(super) fn quoted_task(words: &str) -> Option<u32> {
     let (task, _) = words.strip_prefix('#')?.split_once(':')?;
     task.parse().ok()
 }
 
 /// Place `rows` (time order, of `entries`) in threads (`ChatRow::thread`):
 /// - a task's event lines fold into one row, its newest;
-/// - an owner message is in the thread of the row it quotes (that row is then a root), of the
-///   To check item it answers, or, with no quote, of the ask right before it (a lead reply
-///   that asks or a post, with no owner message since and not dismissed); else in the main chat;
+/// - an owner message is where it was written: in the thread of the row it quotes (that row is
+///   then a root) or of the To check item it answers; with no quote, in the main chat;
+/// - a check-in or routine event about one task, and the lead's reply to it, are in that task's
+///   thread, as is a question to the owner about one task that answers events;
 /// - a lead reply is where the owner messages it answers (`to`) are; one that answers messages
 ///   in several places is split at its `> <message's first line>` quotes into one row per
 ///   message, each in that message's place (`split_reply`); an answer with no such quote stays
@@ -54,28 +55,44 @@ fn quoted_task(words: &str) -> Option<u32> {
 ///   bar with the thread's state (`ChatRow::thread_state`).
 pub(super) fn place(rows: &mut Vec<ChatRow>, entries: &[&ChatEntry]) {
     fold_tasks(rows);
-    // ^ A reply's `to`, and whether it asks the owner: a question, or a post (a pushed need).
-    let replies: HashMap<u64, (&[u64], bool)> = entries
+    // ^ A reply's `to`, and the one task its question to the owner is about.
+    let replies: HashMap<u64, (&[u64], Option<u32>)> = entries
         .iter()
         .filter_map(|entry| match &entry.event {
             ChatEvent::Reply {
-                id, to, asks, post, ..
-            } => Some((*id, (to.as_slice(), *asks || *post))),
+                id, to, text, asks, ..
+            } => {
+                let about = asks.then(|| named_task(text)).flatten();
+                Some((*id, (to.as_slice(), about)))
+            }
             _ => None,
         })
         .collect();
-    // ^ A dismissed question (`Answered`) is answered from then on.
-    let dismissed: HashMap<u64, u64> = entries
+    // ^ Each events message: the one task all its lines are about, and whether a check-in or a
+    // routine result is among them.
+    let note = |line: &str| line.starts_with("check-in: ") || line.starts_with("routine ");
+    let events: HashMap<u64, (Option<u32>, bool)> = entries
         .iter()
         .filter_map(|entry| match &entry.event {
-            ChatEvent::Answered { id } => Some((*id, entry.unix_ms)),
+            ChatEvent::Message {
+                id,
+                from: Author::Events,
+                text,
+                short,
+                ..
+            } => {
+                let named = named_task(text);
+                let of = |line: &Short| line.task.or(named.filter(|_| note(&line.text)));
+                let about = short.first().and_then(of);
+                let about = about.filter(|_| short.iter().all(|line| of(line) == about));
+                Some((*id, (about, short.iter().any(|line| note(&line.text)))))
+            }
             _ => None,
         })
         .collect();
     let key_of = |row: &ChatRow| row.thread.clone().unwrap_or_else(|| row.key.clone());
-    // ^ The rows a quote can root a thread on, by id; and the ask since the last owner message.
+    // ^ The rows a quote can root a thread on, by id.
     let mut at: HashMap<u64, usize> = HashMap::new();
-    let mut ask: Option<(u64, usize)> = None;
     let mut splits: Vec<(usize, Vec<ChatRow>)> = Vec::new();
     // ^ A split reply's parts, by id: each part's first line and the thread it is in (its own
     // key when it is a root of the main chat), where a later quote of the reply lands.
@@ -85,9 +102,6 @@ pub(super) fn place(rows: &mut Vec<ChatRow>, entries: &[&ChatEntry]) {
         let Some(id) = row.id else { continue };
         let thread = match (&row.author, &row.kind) {
             (Some(Speaker::Owner), RowKind::Message) => {
-                let asked = ask
-                    .take()
-                    .filter(|(id, _)| dismissed.get(id).is_none_or(|at| *at > row.unix_ms));
                 match (&row.quoted_check, row.quoted_id, &row.quoted) {
                     (Some(check), _, _) => Some(check_key(check)),
                     (None, Some(quoted), words) => match parts_of.get(&quoted) {
@@ -99,13 +113,13 @@ pub(super) fn place(rows: &mut Vec<ChatRow>, entries: &[&ChatEntry]) {
                             .map(|(_, place)| place.clone()),
                         None => at.get(&quoted).map(|&root| key_of(&rows[root])),
                     },
-                    (None, None, None) => asked.map(|(_, asking)| key_of(&rows[asking])),
+                    (None, None, None) => None,
                     // ^ An answer to a task's row quotes its line (`#<n>: <what to do>`).
                     (None, None, Some(words)) => quoted_task(words).map(task_key),
                 }
             }
             (Some(Speaker::Agent), RowKind::Message | RowKind::Quiet) => {
-                let (to, asks) = replies.get(&id).copied().unwrap_or_default();
+                let (to, about) = replies.get(&id).copied().unwrap_or_default();
                 let places: HashSet<Option<String>> = to
                     .iter()
                     .filter_map(|id| at.get(id))
@@ -124,13 +138,20 @@ pub(super) fn place(rows: &mut Vec<ChatRow>, entries: &[&ChatEntry]) {
                         continue;
                     }
                 }
-                if asks {
-                    ask = Some((id, index));
-                }
                 match places.len() {
                     1 => places.into_iter().next().flatten(),
+                    0 if !to.is_empty() && to.iter().all(|id| events.contains_key(id)) => {
+                        let one = events[&to[0]]
+                            .0
+                            .filter(|task| to.iter().all(|id| events[id].0 == Some(*task)));
+                        let noted = to.iter().any(|id| events[id].1);
+                        one.filter(|_| noted).or(about).map(task_key)
+                    }
                     _ => None,
                 }
+            }
+            (_, RowKind::Line) if row.task.is_none() && note(&row.text) => {
+                events.get(&id).and_then(|(about, _)| *about).map(task_key)
             }
             _ => None,
         };
@@ -266,8 +287,9 @@ pub fn mark_unread(rows: &mut [ChatRow], log: &[ChatEntry]) {
             rows.iter()
                 .filter(|row| row.thread.as_deref() == Some(&root))
         };
+        // ^ A muted line (a check-in, the reply to it) is nothing to read.
         let lead = members()
-            .filter(|row| !own(row))
+            .filter(|row| !own(row) && row.kind == RowKind::Message)
             .map(|row| row.unix_ms)
             .max();
         let owner = members()
@@ -306,10 +328,9 @@ pub fn listed(rows: &[ChatRow]) -> Vec<&ChatRow> {
 /// many items wait, and no item or answer as a row of its own. `items` are the chat's tasks'
 /// items, decided ones too; an answer whose item is not among them stays where `place` put it. The
 /// task's event line is the root (its key becomes `task-<n>`, so it stays one thread as the line
-/// changes); a task with no line in the window gets one (not in a read `after` an id, which holds
-/// only the new rows). Nothing is stored.
+/// changes); a task with no line in the window gets one. Nothing is stored.
 /// ref: docs/design/task-asks/README.md "A task's To check items are one thread"
-pub fn group_checks(rows: &mut Vec<ChatRow>, items: &[CheckItem], after: bool) {
+pub fn group_checks(rows: &mut Vec<ChatRow>, items: &[CheckItem]) {
     let task_of: HashMap<&str, u32> = items
         .iter()
         .map(|item| (item.id.as_str(), item.task))
@@ -327,13 +348,7 @@ pub fn group_checks(rows: &mut Vec<ChatRow>, items: &[CheckItem], after: bool) {
         row.thread = Some(task_key(task));
         tasks.entry(task).or_insert((row.unix_ms, 0));
     }
-    // ^ A read after an id (`after`) holds only what is new: the root of a task with no row in it is
-    // the client's already, so none is made (an unchanged chat answers no rows).
-    let with_rows: HashSet<u32> = tasks.keys().copied().collect();
-    for item in items
-        .iter()
-        .filter(|item| item.state == CheckState::Open && (!after || with_rows.contains(&item.task)))
-    {
+    for item in items.iter().filter(|item| item.state == CheckState::Open) {
         let entry = tasks.entry(item.task).or_insert((item.added_unix_ms, 0));
         entry.0 = entry.0.min(item.added_unix_ms);
         entry.1 += 1;
@@ -401,7 +416,11 @@ pub fn mark_needs(rows: &mut Vec<ChatRow>, needs: &[TaskNeed]) {
         root.tokens.clear();
         root.thread = None;
         root.thread_state = Some(ThreadState::Asks);
-        if need.text.is_empty() && need.options.is_empty() {
+        // ^ The lead's own reply in the thread is the ask: no second copy of its words.
+        let told = |row: &ChatRow| row.id == need.ask && row.thread.as_deref() == Some(&key);
+        if (need.text.is_empty() && need.options.is_empty())
+            || (need.ask.is_some() && rows.iter().any(told))
+        {
             continue;
         }
         let choices: String = need

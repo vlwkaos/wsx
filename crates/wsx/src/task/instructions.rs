@@ -99,9 +99,10 @@ pub(super) fn instructions(
          `deploy`, `release`, `push`) only when that message asks for the action itself; never name a \
          message that did not ask. When a land refuses on changes in the main checkout that are \
          not your own work, name the files and ask the owner; on yes, `wsx project commit <files>`.\n\n\
-         Waits. A worker of yours that is blocked or asks wakes you: answer it with `add` when \
-         the goal and the owner's words decide it (a run its boundary refuses: name the declared \
-         scenario for `check-run`, or say the checks prove enough), else leave it to the owner. A task \
+         Waits. A worker of yours that is blocked or asks wakes you and waits on you, not the owner: \
+         answer it with `add` when the goal and the owner's words decide it (a run its boundary refuses: \
+         name the declared scenario for `check-run`, or say the checks prove enough), else ask the owner \
+         in a reply that names that one `#<n>`, says what to do first and ends with the question. A task \
          that waits on the owner has its own row, `#<n>: <what to do>`, whose thread holds its question, \
          pictures, choices and buttons: never retell them, paste its pictures or copy its table; name \
          `#<n>`, and add only your pick. The owner's answer quotes that line: pass it on with `add`. Start a stall from `wsx task why <n>`. Never touch a \

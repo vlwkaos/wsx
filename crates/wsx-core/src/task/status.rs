@@ -85,6 +85,8 @@ fn upper_first(text: &str) -> String {
 #[serde(rename_all = "snake_case")]
 pub enum Holder {
     Owner,
+    /// The lead of the chat that owns it, woken to answer it (`wakes_its_chat`).
+    Lead,
     /// The review job of a ready task runs (docs/tasks.md "Review").
     Review,
     /// Another task's landing (`after`): `WaitsOn::task` names it.
@@ -112,9 +114,10 @@ pub struct WaitsOn {
 /// `after`; none for a landed or closed task. A ready task waits for its review job while the
 /// project lands by itself (`land_auto`, `tasks.land.auto`), checks prove it and no review of
 /// this revision has ended (`under_review`); else it waits on the owner, as a held one, a
-/// stopped landing, a result that asks the owner, a plan and a failed task do; a wait on its
-/// check-run is the check's. One
-/// that waits for another task (`after`) waits on that task.
+/// stopped landing, a plan and a failed task do; a wait on its check-run is the check's. One
+/// that waits for another task (`after`) waits on that task. A stop its chat was woken to
+/// answer (`wakes_its_chat`: blocked, an orphan, a result that asks, nothing to land) waits on
+/// that chat's lead, on the owner only while the lead asks the owner about it (`lead_ask`).
 /// ref: docs/tasks.md "Status", "Landing", "Review"
 pub fn waits_on(dir: &TaskDir, record: &TaskRecord, land_auto: bool) -> Option<WaitsOn> {
     let entered = record.state_unix_ms.max(record.created_unix_ms);
@@ -128,6 +131,16 @@ pub fn waits_on(dir: &TaskDir, record: &TaskRecord, land_auto: bool) -> Option<W
         task: Some(after.task),
         since_unix_ms: after.since_unix_ms,
     });
+    let answerer = || {
+        if lead_chat(record).is_none() || !wakes_its_chat(dir, record) {
+            return on(Holder::Owner);
+        }
+        lead_ask(record).map_or(on(Holder::Lead), |ask| WaitsOn {
+            kind: Holder::Owner,
+            task: None,
+            since_unix_ms: ask.unix_ms,
+        })
+    };
     Some(
         match (record.state, record.waiting.as_ref().map(|w| w.on)) {
             (TaskState::Landed | TaskState::Closed, _) => return None,
@@ -145,23 +158,43 @@ pub fn waits_on(dir: &TaskDir, record: &TaskRecord, land_auto: bool) -> Option<W
             (_, Some(WaitOn::Disk)) => on(Holder::Disk),
             (_, Some(WaitOn::Load)) => on(Holder::Queue),
             (_, Some(WaitOn::Limit)) => on(Holder::Limit),
-            (_, Some(WaitOn::Hand | WaitOn::LandStopped | WaitOn::Asks)) => on(Holder::Owner),
+            (_, Some(WaitOn::Hand | WaitOn::LandStopped)) => on(Holder::Owner),
             (_, Some(WaitOn::Plan)) => after.unwrap_or(on(Holder::Owner)),
             (_, Some(WaitOn::Owner)) if owner_waits_after(dir, record) => {
                 after.unwrap_or(on(Holder::Owner))
             }
-            (_, Some(WaitOn::Owner)) => on(Holder::Owner),
+            (_, Some(WaitOn::Owner | WaitOn::Asks)) => answerer(),
             (TaskState::Ready, None) if record.hold.is_some() => on(Holder::Owner),
             (TaskState::Ready, None) => {
-                after.unwrap_or(on(match under_review(dir, record, land_auto) {
-                    true => Holder::Review,
-                    false => Holder::Owner,
-                }))
+                after.unwrap_or_else(|| match under_review(dir, record, land_auto) {
+                    true => on(Holder::Review),
+                    false => answerer(),
+                })
             }
             (TaskState::Failed, None) => on(Holder::Owner),
             (TaskState::Working | TaskState::Waiting, None) => on(Holder::Host),
         },
     )
+}
+
+/// The open chat whose lead answers for the task (`chats::owner`), none when no chat is open.
+fn lead_chat(record: &TaskRecord) -> Option<super::store::ChatDir> {
+    let main = super::store::main_chat(&record.project_id);
+    let open = super::chats::open_names();
+    let chat = super::chats::owner(record.owner_chat(), &open, main.as_deref())?;
+    super::store::ChatDir::existing(chat).ok()?
+}
+
+/// The open question to the owner by that lead about this task alone (`chat::named_task`),
+/// asked since the task stopped.
+pub fn lead_ask(record: &TaskRecord) -> Option<super::chat::OpenAsk> {
+    super::chat::asking(&lead_chat(record)?, super::now_unix_ms())
+        .ok()?
+        .into_iter()
+        .rfind(|ask| {
+            ask.unix_ms >= record.state_unix_ms
+                && super::chat::named_task(&ask.text) == Some(record.id)
+        })
 }
 
 /// Whether the task's project lands by itself (`tasks.land.auto`); an unreadable config does
@@ -373,7 +406,16 @@ fn status_of(
             now_ms,
         );
     }
+    let lead = waits_on.is_some_and(|on| on.kind == Holder::Lead);
     let mut status = match (record.state, record.waiting.as_ref()) {
+        (_, Some(waiting)) if lead => words(
+            "lead",
+            "Waiting for its chat",
+            Some(entered),
+            &waiting.reason,
+            "Its chat answers it, or asks you.",
+            now_ms,
+        ),
         // ^ A check wait holds in any state, a stopped landing and a question in Ready; every
         // other wait only in Waiting.
         (state, Some(waiting))

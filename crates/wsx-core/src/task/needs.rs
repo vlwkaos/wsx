@@ -2,7 +2,7 @@
 //! behind the web's Home row, the TUI's Workspace tree marks, the ledger and the chat rows. ref: docs/tasks.md "Landing", "To check", "TUI"
 use super::{
     chat,
-    chat_host::{pending_approvals, waiting_approvals, ApprovalLine},
+    chat_host::{pending_approvals, split_quote, waiting_approvals, ApprovalLine},
     chats, checks,
     status::{self, Holder},
     store::{self, TaskDir},
@@ -125,6 +125,10 @@ pub struct TaskNeed {
     pub text: String,
     /// The choices the ask ends with, each a button that sends its words.
     pub options: Vec<String>,
+    /// The id of the lead's reply that asks it (`status::lead_ask`): it is then the ask, and an
+    /// answer quotes it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub ask: Option<u64>,
 }
 
 /// The longest "what to do" of a task's first line.
@@ -140,8 +144,11 @@ fn what(task: u32, text: &str) -> Option<String> {
         .lines()
         .map(|line| line.trim_start_matches(['#', '>', '-', '*', ' ']).trim())
         .find(|line| !line.is_empty())?;
-    let own = format!("{task}: ");
-    let line = line.strip_prefix(&own).unwrap_or(line);
+    let own = format!("{task}");
+    let line = line
+        .strip_prefix(&own)
+        .and_then(|rest| rest.strip_prefix(": ").or_else(|| rest.strip_prefix(' ')))
+        .unwrap_or(line);
     Some(view::clip(&line.replace(['*', '`'], ""), ASK_CHARS))
 }
 
@@ -211,14 +218,18 @@ fn task_need(dir: &TaskDir, record: &TaskRecord, kind: NeedKind) -> TaskNeed {
     let waiting = record.waiting.as_ref();
     let asked = waiting.is_some_and(|waiting| waiting.on == WaitOn::Asks);
     let reason = waiting.map(|waiting| waiting.reason.as_str());
+    // ^ A stop the lead could not answer is asked in the lead's own words.
+    let lead = status::lead_ask(record);
+    let led = lead.as_ref().map(|ask| split_quote(&ask.text).1);
     let words = match kind {
+        _ if led.is_some() => what(record.id, led.unwrap_or_default()),
         NeedKind::Waiting => what(record.id, reason.unwrap_or_default()),
         NeedKind::Land if asked => what(record.id, reason.unwrap_or_default()),
         NeedKind::Land => Some("land it, or say what to change".into()),
         NeedKind::Failed => Some("read why it failed".into()),
     };
     // ^ A question at the end of a done result is read with the whole summary above it.
-    let whole = reason.filter(|_| !asked).unwrap_or(summary);
+    let whole = led.or_else(|| reason.filter(|_| !asked)).unwrap_or(summary);
     let (mut text, options) = split_options(whole);
     text.push_str(&pictures(record, result.as_ref()));
     TaskNeed {
@@ -230,9 +241,13 @@ fn task_need(dir: &TaskDir, record: &TaskRecord, kind: NeedKind) -> TaskNeed {
             words.unwrap_or_else(|| "answer it".into())
         ),
         title: view::readable_title(dir, record).unwrap_or_default(),
-        since_unix_ms: record.state_unix_ms.max(record.created_unix_ms),
+        since_unix_ms: lead.as_ref().map_or_else(
+            || record.state_unix_ms.max(record.created_unix_ms),
+            |ask| ask.unix_ms,
+        ),
         text,
         options,
+        ask: lead.as_ref().map(|ask| ask.id),
     }
 }
 
@@ -284,6 +299,7 @@ pub fn task_needs(project_id: &str, land_auto: bool) -> Vec<(String, TaskNeed)> 
                     since_unix_ms: item.added_unix_ms,
                     text: String::new(),
                     options: Vec::new(),
+                    ask: None,
                 },
             ));
         }
@@ -372,6 +388,8 @@ impl Attention {
         let dirs = chats::open_chats(project_id);
         let open = chats::open_names();
         let main = store::main_chat(project_id);
+        // ^ The lead's questions that are a task's row: not an item of their own.
+        let mut told: Vec<(String, u64)> = Vec::new();
         for (dir, record) in view::project_tasks(project_id).unwrap_or_default() {
             let Ok(record) = record else { continue };
             // ^ A task no open chat owns is nobody's item, but the project's marks count it.
@@ -389,6 +407,7 @@ impl Attention {
             }
             counts.open += 1;
             if let (Some(owner), Some(kind)) = (owner, stage.need()) {
+                told.extend(status::lead_ask(&record).map(|ask| (owner.to_string(), ask.id)));
                 let title = view::readable_title(&dir, &record).unwrap_or_default();
                 attention.items.push(YouItem {
                     chat: owner.to_string(),
@@ -438,7 +457,9 @@ impl Attention {
                 let source = YouSource::Approval(line.id().to_string());
                 push("approval", APPROVAL_RANK, None, label, source);
             }
-            for ask in chat::asking(dir, now).unwrap_or_default() {
+            let mut asks = chat::asking(dir, now).unwrap_or_default();
+            asks.retain(|ask| !told.contains(&(dir.chat.clone(), ask.id)));
+            for ask in asks {
                 push("ask", 0, None, ask.quote.clone(), YouSource::Ask(ask));
             }
             let mine = chats::checks_of(project_id, checked.clone(), &viewer);

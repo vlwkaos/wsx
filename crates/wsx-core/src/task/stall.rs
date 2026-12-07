@@ -69,9 +69,10 @@ pub fn owner_wait(dir: &TaskDir, record: &TaskRecord, now_ms: u64) -> Option<Own
     let waited = Duration::from_millis(now_ms.saturating_sub(on.since_unix_ms));
     let after_first = waited.checked_sub(OWNER_FIRST)?;
     // ^ The reason line is the worker's or host's own first line, clipped: never the log.
-    let reason = match &record.waiting {
-        Some(waiting) => waiting.reason.clone(),
-        None => status::status(dir, record, &Default::default(), now_ms).label,
+    let reason = match (status::lead_ask(record), &record.waiting) {
+        (Some(ask), _) => ask.quote,
+        (None, Some(waiting)) => waiting.reason.clone(),
+        (None, None) => status::status(dir, record, &Default::default(), now_ms).label,
     };
     Some(OwnerReminder {
         step: (after_first.as_millis() / OWNER_REPEAT.as_millis()) as u64,

@@ -1478,8 +1478,7 @@ phase("A turn that ends while the page is offline, or hidden and of");
 const network = (offline) => send("Network.emulateNetworkConditions", { offline, latency: 0, downloadThroughput: -1, uploadThroughput: -1 });
 const visibility = (state) => evaluate(`Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => '${state}' });
   document.dispatchEvent(new Event('visibilitychange'))`);
-// ^ A message after an ask the owner has not answered is in that ask's thread, so its reply counts there: in the thread bar's count.
-const replies = "(document.querySelectorAll('.log .bubble[data-side=in]').length + [...document.querySelectorAll('.log .thread-bar .thread-count')].reduce((sum, node) => sum + Number(/(\\d+) repl/.exec(node.textContent)?.[1] ?? 0), 0))";
+const replies = "document.querySelectorAll('.log .bubble[data-side=in]').length";
 const offlineFrom = problems.length;
 for (const away of ["offline", "hidden"]) {
   const before = await evaluate(replies);
@@ -2902,6 +2901,15 @@ if (left.some((ask) => ask.id === plansQuestion.id) || left.length !== openAsks.
 const chatAsks = await evaluate(`fetch('api/tasks/${plansArg}/chat').then((r) => r.json()).then((data) => data.asks)`);
 if (JSON.stringify(chatAsks) !== JSON.stringify(left.map((ask) => ask.id))) await fail(`the chat's asks ${JSON.stringify(chatAsks)} differ from the overview's ${JSON.stringify(left)}`);
 await until(`!document.querySelector('.log [data-key="reply-${plansQuestion.id}"][data-asks], .log [data-key="reply-${plansQuestion.id}"] [data-asks]')`, "the dismissed question's bubble keeps its border");
+// ^ A message written in a thread stays there with the lead's answer, also as they arrive live (docs/tasks.md, threads).
+await go(`${plansChat}/thread/reply-${plansQuestion.id}`);
+const mainSaid = "[...document.querySelectorAll('.log:not(.thread-log) .bubble')].filter((node) => /from the thread|open:/.test(node.textContent)).length";
+const mainBefore = await evaluate(mainSaid);
+await typeInto(".thread-page .composer-field", "STATUS from the thread");
+await click(".thread-page .composer-send");
+await until("(() => { const said = [...document.querySelectorAll('.thread-log .bubble')].map((node) => node.textContent); const at = said.findLastIndex((words) => words.includes('from the thread')); return at >= 0 && said.slice(at + 1).some((words) => words.includes('open:')); })()", "the lead's answer did not show in the thread", 300);
+if (await evaluate(mainSaid) !== mainBefore) await fail("a message written in a thread, or its answer, shows in the main chat");
+await closeSheet("the question's thread", plansChat);
 phase("A tap on a quote whose message is not among the rows (docs/w");
 // --- A tap on a quote whose message is not among the rows (docs/web-client-chat.md "Replies"):
 // plans' first older turn (message 5001, test-web-client.py) is past the rows the page holds, so

@@ -780,7 +780,9 @@ function useManagerLog(id, room) {
     // again until the next message: a row joins once, by its key, with the newest read's words
     // (a run of stops grows its count).
     const again = new Map(next.rows.map((row) => [row.key, row]));
-    const kept = taken.map((row) => again.get(row.key) ?? row);
+    // ^ A task has one line, the newest read's: a thread's root is keyed by its task.
+    const retold = new Set(next.rows.filter((row) => row.kind === "line" && row.task != null).map((row) => row.task));
+    const kept = taken.filter((row) => again.has(row.key) || row.kind !== "line" || !retold.has(row.task)).map((row) => again.get(row.key) ?? row);
     const keys = new Set(kept.map((row) => row.key));
     const joined = [...kept, ...next.rows.filter((row) => !keys.has(row.key))];
     if (search.current.read) shown.current = joined;

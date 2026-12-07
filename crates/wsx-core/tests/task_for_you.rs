@@ -11,7 +11,7 @@ use wsx_core::task::chats;
 use wsx_core::task::checks::{self, CheckItem};
 use wsx_core::task::needs::{self, YouSource};
 use wsx_core::task::store::{self, TaskDir, RECORD_FILE, RESULT_FILE};
-use wsx_core::task::{chat, thread};
+use wsx_core::task::{chat, stall, status, thread, LogEvent};
 
 const PROJECT: &str = "demo-0a1b2c3d";
 
@@ -112,7 +112,7 @@ fn the_list_and_the_counts_of_a_chat_agree() {
     let log = home.read_log().unwrap();
     let names = chat::Names { own: "Atlas" };
     let mut rows = chat::chat_rows(&log.iter().collect::<Vec<_>>(), &[], &[], &[], &names);
-    thread::group_checks(&mut rows, &[], false);
+    thread::group_checks(&mut rows, &[]);
     let needs: Vec<_> = tasks.into_iter().map(|(_, need)| need).collect();
     thread::mark_needs(&mut rows, &needs);
     let shown: Vec<&str> = thread::rows_of(&rows, "task-1")
@@ -155,6 +155,67 @@ fn the_list_and_the_counts_of_a_chat_agree() {
         "{own:?} {you:?}"
     );
     assert_eq!((own.needs, own.check, own.open), (3, 1, 1), "{own:?}");
+
+    // ^ A stop its chat is woken to answer (an orphan) waits on the lead: no For you row and no
+    // reminder of the owner's, until the lead asks the owner about it.
+    let orphan = TaskDir::allocate(PROJECT).unwrap();
+    let reason = "the worker waits on a check-run, and none is out";
+    let body = record(
+        orphan.id,
+        "waiting",
+        json!({ "moved_to": home.name(), "waiting": { "on": "owner", "reason": reason } }),
+    );
+    fs::write(orphan.file(RECORD_FILE), serde_json::to_vec(&body).unwrap()).unwrap();
+    orphan
+        .append(LogEvent::Orphan {
+            reason: reason.into(),
+        })
+        .unwrap();
+    let of_owner = || {
+        let record = orphan.read_record().unwrap();
+        let on = status::waits_on(&orphan, &record, false).unwrap().kind;
+        let reminded = stall::owner_wait(&orphan, &record, u64::MAX / 2).is_some();
+        let items = needs::Attention::read(PROJECT, false).items;
+        let row = items.iter().any(|item| item.task == Some(orphan.id));
+        (on, reminded, row)
+    };
+    assert_eq!(of_owner(), (status::Holder::Lead, false, false));
+    let said =
+        |event: serde_json::Value| home.append(serde_json::from_value(event).unwrap()).unwrap();
+    let question = format!("#{} needs 18 GiB of free memory. Close an app?", orphan.id);
+    said(json!({ "kind": "reply", "id": 3, "to": [], "text": question, "asks": true }));
+    assert_eq!(of_owner(), (status::Holder::Owner, true, true));
+    // ^ The task's row is the one item: the lead's question is no second one.
+    let items = needs::Attention::read(PROJECT, false).items;
+    assert_eq!(items.iter().filter(|item| item.kind == "ask").count(), 1);
+    let need = needs::task_needs(PROJECT, false)
+        .into_iter()
+        .find(|(_, need)| need.task == orphan.id)
+        .unwrap()
+        .1;
+    assert_eq!(
+        (need.line.as_str(), need.ask),
+        ("#3: needs 18 GiB of free memory. Close an app?", Some(3))
+    );
+    // ^ An answer to the row answers the question: the lead's turn again.
+    let answer = format!("> {}\n\nlater", need.line);
+    said(json!({ "kind": "message", "id": 4, "from": "owner", "text": answer }));
+    assert_eq!(of_owner(), (status::Holder::Lead, false, false));
+
+    // ^ A read after an id places a message in the thread of the older row it quotes.
+    said(json!({ "kind": "reply", "id": 5, "to": [], "text": "Two tasks run." }));
+    said(
+        json!({ "kind": "message", "id": 6, "from": "owner", "text": "> Two tasks run.\n\nwhich?", "quote": 5 }),
+    );
+    let after = chat::Window::After(5);
+    let now = wsx_core::task::now_unix_ms();
+    let page = chat::page(&home, &after, &names, &[], &[], now, |_| {}).unwrap();
+    let placed: Vec<(&str, Option<&str>)> = page
+        .rows
+        .iter()
+        .map(|row| (row.key.as_str(), row.thread.as_deref()))
+        .collect();
+    assert_eq!(placed, [("reply-5", None), ("message-6", Some("reply-5"))]);
 
     // ^ A project with no open chat (its tasks come from the CLI): no chat row and no For you
     // item, but its marks still count a failed task, a task at work and a pending approval.

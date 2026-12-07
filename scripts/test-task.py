@@ -5419,7 +5419,7 @@ def part_host(created=None):
     configure(LAND_CONFIG, 'land gate over')
     # 32ah. A worker that is idle or blocked while its task waits for another to land asks nobody:
     # the status is the wait, the manager's event wakes no turn, the agent is idle, and the
-    # overview lists no need. The same worker with no wait is "Waiting for your answer", and its
+    # overview lists no need. The same worker with no wait is "Waiting for its chat", and its
     # event wakes the manager that made the task (section 33w).
     mark('32ah')
     idle_gate = base / 'idle-gate'
@@ -5433,7 +5433,7 @@ def part_host(created=None):
     status = show(idle)['status']
     assert status['kind'] == 'after' and status['label'] == 'Waiting for #%d to land' % wanted, status
     assert 'Waiting for your answer' not in status['sentence'] and status['wait'] == 'builds on it', status
-    assert show(asking)['status']['kind'] == 'owner', show(asking)['status']
+    assert show(asking)['status']['kind'] == 'lead', show(asking)['status']
     wait(lambda: (pane_agent(idle) or {}).get('state') == 'idle', 'the idle worker reports idle')
     wait(lambda: (pane_agent(asking) or {}).get('state') == 'blocked', 'the asking worker reports blocked')
     quiet = wait(lambda: events_with('#%d waiting r' % idle), 'the idle worker event')[0]
@@ -5497,14 +5497,14 @@ def part_host(created=None):
         js('task', 'close', n, '--discard')
     wait_closed(base_a)
     # 32aj. A worker that returns `waits_on` (the fake's WAITS_ON) with no check-run out waits on
-    # nothing: the host logs an `orphan`, the task waits on the owner, and its event wakes the manager
-    # that made it, as a blocked worker's does (docs/tasks.md "Check-run", "Chat host").
+    # nothing: the host logs an `orphan`, the task waits on the chat that made it, and its event wakes
+    # that manager, as a blocked worker's does (docs/tasks.md "Check-run", "Chat host").
     mark('32aj')
     lost = manager_new('WAITS_ON WORK aj-p.txt')
     wait_state(lost, 'waiting')
     shown = show(lost)
     assert shown['record']['waiting']['on'] == 'owner' and 'none is out' in shown['record']['waiting']['reason'], shown['record']
-    assert shown['status']['kind'] == 'owner' and shown['status']['label'] == 'Waiting for your answer', shown['status']
+    assert (shown['status']['kind'], shown['status']['waits_on']['kind']) == ('lead', 'lead'), shown['status']
     assert [e['kind'] for e in log(lost) if e['kind'] in ('orphan', 'blocked')] == ['orphan'], log(lost)
     assert re.search(r'^t%d +waiting ' % lost, cli('task', 'list').stdout, re.M), cli('task', 'list').stdout
     woke = wait(lambda: events_with('#%d waiting r' % lost), 'the orphan event')[0]
@@ -5647,8 +5647,7 @@ def part_host(created=None):
         assert wait_state(n, 'ready', 'failed')['state'] == 'ready', log(n)
     asked = show(asking)
     assert asked['record']['waiting'] == {'on': 'asks', 'reason': 'Which of the two layouts do you want?'}, asked['record']
-    assert asked['status']['kind'] == 'owner' and asked['status']['label'] == 'Waiting for your answer', asked['status']
-    assert asked['status']['waits_on']['kind'] == 'owner', asked['status']
+    assert (asked['status']['kind'], asked['status']['waits_on']['kind']) == ('lead', 'lead'), asked['status']
     assert show(parked)['status']['waits_on']['kind'] == 'task', show(parked)['status']
     for n, wakes in ((parked, {'wakes': False}), (asking, {})):
         event = wait(lambda: events_with('#%d ready r' % n), 'the ready event of #%d' % n)[0]

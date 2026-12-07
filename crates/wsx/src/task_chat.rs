@@ -2342,6 +2342,7 @@ mod tests {
                 since_unix_ms: 90,
                 text: String::new(),
                 options: vec!["Wide".into()],
+                ask: None,
             }),
         });
         chat.open_thread(None);

@@ -8,6 +8,7 @@ use super::chat_host::{
 };
 use super::checks::CheckItem;
 use super::store::{self, contains_bytes, ChatDir, FIRST_READ_BYTES};
+use super::thread::quoted_task;
 use crate::routine::RunRecord;
 use anyhow::{bail, Result};
 use serde::Serialize;
@@ -298,10 +299,13 @@ pub struct OpenAsk {
     pub unix_ms: u64,
     /// The line a quote of it carries (`quote_of`).
     pub quote: String,
+    /// The reply as written.
+    #[serde(skip)]
+    pub text: String,
 }
 
 /// The replies that ask the owner (`asks`) and are not answered, oldest first. An owner
-/// message that quotes one answers it; one with no quote answers the newest open one before
+/// message that quotes one, or the row of the task it is about, answers it; one with no quote answers the newest open one before
 /// it; one that quotes anything else answers none. A dismiss (`Answered`) answers its reply.
 /// A question older than `ASKS_WITHIN_MS` before `now` asks no more (docs/tasks.md "Chat host").
 /// A reply whose turn made an approval request with a card (`asked_in_turn`) is no question: the
@@ -364,6 +368,7 @@ fn walk_asks(
                         id: *id,
                         unix_ms: entry.unix_ms,
                         quote: quote_of(text),
+                        text: text.clone(),
                     });
                 }
             }
@@ -378,7 +383,15 @@ fn walk_asks(
                 let (quoted, body) = split_quote(text);
                 let at = match (quote, quoted) {
                     (Some(id), _) => open.iter().rposition(|ask| ask.id == *id),
-                    (None, Some(quoted)) => open.iter().rposition(|ask| ask.quote == quoted.trim()),
+                    // ^ An answer to a task's row (`#<n>: ...`) answers the question about it.
+                    (None, Some(quoted)) => open
+                        .iter()
+                        .rposition(|ask| ask.quote == quoted.trim())
+                        .or_else(|| {
+                            let task = quoted_task(quoted)?;
+                            open.iter()
+                                .rposition(|ask| named_task(&ask.text) == Some(task))
+                        }),
                     (None, None) => open.len().checked_sub(1),
                 };
                 if let Some(at) = at {
@@ -798,7 +811,17 @@ pub fn page(
     now: u64,
     mut edit: impl FnMut(&mut ChatEntry),
 ) -> Result<Page> {
-    let log = read_chat(dir, window)?;
+    let mut log = read_chat(dir, window)?;
+    // ^ A read after an id also reads the chat's newest part, where its rows are placed.
+    if let Window::After(id) = window {
+        let newest = read_chat(dir, &Window::Tail)?;
+        if newest
+            .iter()
+            .any(|entry| entry.id().is_some_and(|at| at <= *id))
+        {
+            log = newest;
+        }
+    }
     let asks = asking(dir, now)?;
     let (entries, skipped) = chat_window(&log, window, names);
     // ^ An approval shows on a row of the window only when its carrier (`carrier`) is in it: a
@@ -819,16 +842,20 @@ pub fn page(
             _ => true,
         })
         .collect();
-    let mut entries: Vec<ChatEntry> = entries.into_iter().cloned().collect();
-    entries.iter_mut().for_each(&mut edit);
-    let mut rows = chat_rows(
-        &entries.iter().collect::<Vec<_>>(),
-        &approvals,
-        &asks,
-        &waiting_ids(&log),
-        names,
-    );
-    super::thread::group_checks(&mut rows, checks, matches!(window, Window::After(_)));
+    let waiting = waiting_ids(&log);
+    let mut classify = |entries: Vec<&ChatEntry>| {
+        let mut entries: Vec<ChatEntry> = entries.into_iter().cloned().collect();
+        entries.iter_mut().for_each(&mut edit);
+        let refs: Vec<&ChatEntry> = entries.iter().collect();
+        let mut rows = chat_rows(&refs, &approvals, &asks, &waiting, names);
+        super::thread::group_checks(&mut rows, checks);
+        (entries, rows)
+    };
+    let (entries, mut rows) = classify(entries);
+    if matches!(window, Window::After(_)) && !rows.is_empty() {
+        let (_, newest) = classify(chat_window(&log, &Window::Tail, names).0);
+        rows = placed(rows, newest);
+    }
     super::thread::mark_unread(&mut rows, &log);
     Ok(Page {
         log,
@@ -837,6 +864,40 @@ pub fn page(
         asks,
         rows,
     })
+}
+
+/// The rows of a read after an id as the chat's newest part places them, with the root of each
+/// thread they are in: placed among themselves alone, a message that quotes an older row had no
+/// thread and showed in the main chat.
+fn placed(new: Vec<ChatRow>, newest: Vec<ChatRow>) -> Vec<ChatRow> {
+    let same = |one: &ChatRow, other: &ChatRow| {
+        let line = |row: &ChatRow| row.task.filter(|_| row.kind == RowKind::Line);
+        one.key == other.key
+            || (one.id.is_some() && one.id == other.id)
+            || (line(one).is_some() && line(one) == line(other))
+    };
+    let said: Vec<bool> = newest
+        .iter()
+        .map(|row| new.iter().any(|new| same(row, new)))
+        .collect();
+    let roots: HashSet<&str> = newest
+        .iter()
+        .zip(&said)
+        .filter_map(|(row, said)| row.thread.as_deref().filter(|_| *said))
+        .collect();
+    let mut rows: Vec<ChatRow> = newest
+        .iter()
+        .zip(&said)
+        .filter(|(row, said)| **said || roots.contains(row.key.as_str()))
+        .map(|(row, _)| row.clone())
+        .collect();
+    // ^ A row the newest part holds inside another (a run of talk or stops) stays as read.
+    let rest = new
+        .into_iter()
+        .filter(|new| !newest.iter().any(|row| same(row, new)));
+    rows.extend(rest);
+    rows.sort_by_key(|row| (row.queued, row.unix_ms));
+    rows
 }
 
 /// The owner messages in `log` the lead has not taken into a turn while it is held (a usage
@@ -1332,14 +1393,27 @@ fn reply_row(
     })
 }
 
-/// The task a reminder post names: "wsx #598 waits on you for 4 h 0 min: ..." (`needs::pushes`).
+/// The one task `text` is about: every `#<n>` in it names the same one. Quoted lines are not
+/// read.
+pub(super) fn named_task(text: &str) -> Option<u32> {
+    let mut named = None;
+    for line in text.lines().filter(|line| !line.starts_with('>')) {
+        for part in line.split('#').skip(1) {
+            let digits = part.len() - part.trim_start_matches(|c: char| c.is_ascii_digit()).len();
+            let Ok(task) = part[..digits].parse::<u32>() else {
+                continue;
+            };
+            if named.replace(task).is_some_and(|other| other != task) {
+                return None;
+            }
+        }
+    }
+    named
+}
+
+/// The task a reminder post names: "<project> #598 waits on you for 4 h 0 min: ..." (`needs::pushes`).
 fn waiting_task(text: &str) -> Option<u32> {
-    let digits = text.strip_prefix("wsx #")?;
-    digits
-        .split(|c: char| !c.is_ascii_digit())
-        .next()?
-        .parse()
-        .ok()
+    named_task(text.split_once(" waits on you")?.0)
 }
 
 /// The row of what the lead itself did: a message it sent, a pause, a new conversation or a

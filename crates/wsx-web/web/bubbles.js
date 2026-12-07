@@ -50,7 +50,11 @@ export function conversation(entries, resolutions, approvals = [], checks = [], 
     const when = at < 0 ? need.since_unix_ms : rows[at].at;
     const root = { ...rows[at], kind: "need", key, task: need.task, at: when, unix_ms: when, text: need.line, need, thread: null, thread_state: "asks", post: false };
     if (at < 0) rows.push(root); else rows[at] = root;
-    if (need.kind !== "check") rows.push({ kind: "ask", key: `ask-${key}`, thread: key, at: need.since_unix_ms, name: `#${need.task}`, text: need.text, attachments: need.attachments, need });
+    if (need.kind === "check") continue;
+    // ^ The lead's own reply in the thread is the ask: no second copy of its words.
+    const told = need.ask == null ? -1 : rows.findIndex((row) => row.id === need.ask && row.thread === key);
+    if (told < 0) rows.push({ kind: "ask", key: `ask-${key}`, thread: key, at: need.since_unix_ms, name: `#${need.task}`, text: need.text, attachments: need.attachments, need });
+    else rows[told] = { ...rows[told], kind: "ask", need };
   }
   rows.sort((left, right) => left.at - right.at);
   // ^ Quiet replies in a row name the manager once.
@@ -59,7 +63,7 @@ export function conversation(entries, resolutions, approvals = [], checks = [], 
     if (row.kind === "quiet") row.first = !(before?.kind === "quiet" && row.at - before.at < GROUP_MS);
   });
   runs(rows, (row) => row.kind === "message");
-  return folded(rows);
+  return rows;
 }
 
 // Mark the bubbles of `rows` (those `bubble` picks; each has `author` and `at`) for both chats:
@@ -100,12 +104,14 @@ const MUTED = new Set(["line", "quiet"]);
 // ^ Event lines and quiet replies in a row, three or more, fold into one row: each task of the
 // rows it hides once with its newest words, and how many rows a tap shows. The run's last event
 // line and the replies after it stay below the fold, so the fold never names them
-// (docs/web-client-tasks.md "Project screen").
-function folded(rows) {
+// (docs/web-client-tasks.md "Project screen"). Of the main chat's rows (`threadsOf`), so no row
+// of a thread folds with them; a thread's root that asks, waits or is unread never folds.
+export function folded(rows) {
+  const muted = (row) => MUTED.has(row.kind) && !row.unread && row.thread_state !== "asks" && row.thread_state !== "working";
   const out = [];
   for (let start = 0; start < rows.length;) {
     let end = start;
-    while (end < rows.length && MUTED.has(rows[end].kind)) end++;
+    while (end < rows.length && muted(rows[end])) end++;
     if (end === start) {
       out.push(rows[start++]);
       continue;

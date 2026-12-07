@@ -22,14 +22,19 @@ fn a_reply_an_ask_and_a_task_place_rows_in_threads() {
         // ^ t: three event lines of #3 between them.
         json!({ "unix_ms": 140, "kind": "message", "id": 5, "from": "events", "text": "#3 started", "short": [{ "task": 3, "text": "#3 started" }] }),
         json!({ "unix_ms": 150, "kind": "message", "id": 6, "from": "events", "text": "#3 ready", "short": [{ "task": 3, "text": "#3 ready" }] }),
-        // ^ c: the lead asks; the owner answers with no quote, and the lead asks again in it.
+        // ^ c: the lead's question about #3 after its events is in #3's thread; the owner answers
+        // there, the lead asks again in it, and an unquoted message stays in the main chat.
         json!({ "unix_ms": 160, "kind": "reply", "id": 7, "to": [6], "asks": true, "text": "Land #3?" }),
-        json!({ "unix_ms": 170, "kind": "message", "id": 8, "from": "owner", "text": "after the check" }),
+        json!({ "unix_ms": 170, "kind": "message", "id": 8, "from": "owner", "text": "> Land #3?\n\nafter the check", "quote": 7 }),
         json!({ "unix_ms": 180, "kind": "reply", "id": 9, "to": [8], "asks": true, "text": "Which check?" }),
+        json!({ "unix_ms": 185, "kind": "message", "id": 13, "from": "owner", "text": "and the docs?" }),
         json!({ "unix_ms": 190, "kind": "message", "id": 10, "from": "events", "text": "#3 landed", "short": [{ "task": 3, "text": "#3 landed" }] }),
         // ^ a To check item's reply is in the item's thread.
         json!({ "unix_ms": 200, "kind": "message", "id": 11, "from": "owner", "text": "> c4 the menu\n\nlooks off", "check": "c4" }),
         json!({ "unix_ms": 210, "kind": "message", "id": 12, "from": "events", "text": "#5 started", "short": [{ "task": 5, "text": "#5 started" }] }),
+        // ^ A check-in about one task, and the lead's reply to it, are in that task's thread.
+        json!({ "unix_ms": 220, "kind": "message", "id": 14, "from": "events", "text": "check-in: demo #5: look at the memory; add to #5 when free", "short": [{ "text": "check-in: demo #5: look at the memory" }] }),
+        json!({ "unix_ms": 230, "kind": "reply", "id": 15, "to": [14], "text": "Still 10 GiB free.", "quiet": true }),
     ]
     .iter()
     .map(|line| serde_json::from_value(line.clone()).unwrap())
@@ -39,8 +44,10 @@ fn a_reply_an_ask_and_a_task_place_rows_in_threads() {
         id: 9,
         unix_ms: 180,
         quote: "Which check?".into(),
+        text: "Which check?".into(),
     }];
-    let rows = chat_rows(&refs, &[], &asks, &[], &Names { own: "Atlas" });
+    let mut rows = chat_rows(&refs, &[], &asks, &[], &Names { own: "Atlas" });
+    group_checks(&mut rows, &[]);
     let thread = |key: &str| {
         rows.iter()
             .find(|row| row.key == key)
@@ -50,8 +57,12 @@ fn a_reply_an_ask_and_a_task_place_rows_in_threads() {
     };
     assert_eq!(thread("message-3"), Some("reply-2"), "{rows:#?}");
     assert_eq!(thread("reply-4"), Some("reply-2"));
-    assert_eq!(thread("message-8"), Some("reply-7"));
-    assert_eq!(thread("reply-9"), Some("reply-7"));
+    for key in ["reply-7", "message-8", "reply-9"] {
+        assert_eq!(thread(key), Some("task-3"), "{key}");
+    }
+    assert_eq!(thread("message-13"), None);
+    assert_eq!(thread("message-14-0"), Some("task-5"));
+    assert_eq!(thread("reply-15"), Some("task-5"));
     assert_eq!(thread("message-11"), Some("check-c4"));
     // ^ t: #3's lines are one row, its newest.
     let lines: Vec<&str> = rows
@@ -59,7 +70,14 @@ fn a_reply_an_ask_and_a_task_place_rows_in_threads() {
         .filter(|row| row.kind == RowKind::Line)
         .map(|row| row.text.as_str())
         .collect();
-    assert_eq!(lines, ["#3 landed", "#5 started"]);
+    assert_eq!(
+        lines,
+        [
+            "#3 landed",
+            "#5 started",
+            "check-in: demo #5: look at the memory"
+        ]
+    );
     // ^ The main chat: no reply of a thread, not even its open ask: the root's bar shows it.
     let mut shown: HashSet<&str> = rows.iter().map(|row| row.key.as_str()).collect();
     shown.insert("check-c4");
@@ -70,20 +88,14 @@ fn a_reply_an_ask_and_a_task_place_rows_in_threads() {
         .collect();
     assert_eq!(
         main,
-        [
-            "message-1",
-            "reply-2",
-            "reply-7",
-            "message-10-0",
-            "message-12-0"
-        ]
+        ["message-1", "reply-2", "message-13", "task-3", "task-5"]
     );
     // ^ The thread view: its root, then its replies; a row's key opens the thread it is in.
     let opened: Vec<&str> = rows_of(&rows, "reply-9")
         .iter()
         .map(|row| row.key.as_str())
         .collect();
-    assert_eq!(opened, ["reply-7", "message-8", "reply-9"]);
+    assert_eq!(opened, ["task-3", "reply-7", "message-8", "reply-9"]);
     let bars = bars(&rows);
     assert_eq!(
         (bars["reply-2"].replies, bars["reply-2"].newest.key.as_str()),
@@ -91,7 +103,8 @@ fn a_reply_an_ask_and_a_task_place_rows_in_threads() {
     );
     assert_eq!(bars["check-c4"].replies, 1);
     // ^ The thread that asks is `Asks`, the one the lead answered last `Done`.
-    assert_eq!(bars["reply-7"].state, Some(ThreadState::Asks));
+    assert_eq!(bars["task-3"].state, Some(ThreadState::Asks));
+    assert_eq!(bars["task-5"].state, Some(ThreadState::Done));
     assert_eq!(bars["reply-2"].state, Some(ThreadState::Done));
 }
 
@@ -263,7 +276,7 @@ fn a_tasks_check_items_and_the_talk_about_them_are_one_thread_under_its_row() {
     ];
     let refs: Vec<&ChatEntry> = log.iter().collect();
     let mut rows = chat_rows(&refs, &[], &[], &[], &Names { own: "Atlas" });
-    group_checks(&mut rows, &items, false);
+    group_checks(&mut rows, &items);
     let thread = |key: &str| {
         rows.iter()
             .find(|row| row.key == key)
@@ -300,7 +313,7 @@ fn a_tasks_check_items_and_the_talk_about_them_are_one_thread_under_its_row() {
     ]));
     let refs_more: Vec<&ChatEntry> = more.iter().collect();
     let mut again = chat_rows(&refs_more, &[], &[], &[], &Names { own: "Atlas" });
-    group_checks(&mut again, &items, false);
+    group_checks(&mut again, &items);
     for key in ["message-8", "reply-9"] {
         let row = again.iter().find(|row| row.key == key).unwrap();
         assert_eq!(row.thread.as_deref(), Some("task-7"), "{key}");
@@ -312,11 +325,7 @@ fn a_tasks_check_items_and_the_talk_about_them_are_one_thread_under_its_row() {
         item("c3", "passed"),
     ];
     let mut rows = chat_rows(&refs, &[], &[], &[], &Names { own: "Atlas" });
-    group_checks(&mut rows, &done, false);
-    // ^ A read after an id holds only what is new: no root is made for a task with no row in it.
-    let mut none = Vec::new();
-    group_checks(&mut none, &items, true);
-    assert!(none.is_empty());
+    group_checks(&mut rows, &done);
     let root = rows.iter().find(|row| row.key == "task-7").unwrap();
     assert_eq!(
         (root.text.as_str(), root.thread_state),
