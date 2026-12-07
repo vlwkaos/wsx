@@ -2526,64 +2526,62 @@ await closeSheet("the To check list after a reply", chat);
 // ^ Each To check item is also a bubble in the chat at the time it was added: its words, its
 // capture (the image viewer opens it) and Reply, Fail and Pass; a decided one shows its result
 // (docs/web-client-tasks.md "Project screen").
-const checkBubbles = "[...document.querySelectorAll('.log .check-bubble')]";
-// ^ The chat renders its newest rows; these items are older, so show the earlier ones. The wide
-// layout is another page tree, so after a resize past 900 px they are shown again: the wait taps
-// "Show earlier" until the bubble is there, as the log of the other tree comes in late.
+const checkBubbles = "[...document.querySelectorAll('.thread-page .log .check-bubble')]";
+// ^ A task's To check items are bubbles in the task's thread (`task-<n>`, wsx-core `thread::group_checks`); the chat holds its
+// one row, which says how many wait, and no bubble (docs/design/task-asks/README.md "A task's To check items are one thread").
 const showEarlier = async () => { for (let n = 0; n < 10 && (await count(".log-earlier")); n++) await click(".log-earlier"); };
 await showEarlier();
-await until(`${checkBubbles}.length >= 3`, "the chat has no To check bubbles", 60);
+if (await count(".log .check-bubble")) await fail("the main chat still holds To check bubbles");
+const openTaskThread = async (task) => {
+  await go(`#/p/${project}/thread/task-${task}`);
+  await until(`!!document.querySelector('dialog.task-sheet[open] .thread-page .check-bubble')`, `the thread of #${task} has no To check bubble`, 60);
+};
 const bubbleOf = (task) => `${checkBubbles}.find((node) => node.querySelector('.check-task .task-chip')?.textContent.trim() === '#${task}')`;
-await until(`(${bubbleOf(8)}?.querySelector('.check-capture img')?.naturalWidth ?? 0) > 0 && /^Replied: the text is cut off$/.test(${bubbleOf(7)}?.querySelector('.check-state')?.textContent ?? '')`, "the To check bubbles did not load their capture and result", 100);
-const inChat = await evaluate(`(() => { const open = ${bubbleOf(8)}, failed = ${bubbleOf(7)};
+await openTaskThread(8);
+await until(`(${bubbleOf(8)}?.querySelector('.check-capture img')?.naturalWidth ?? 0) > 0`, "#8's To check bubble did not load its capture", 100);
+const open8 = await evaluate(`(() => { const open = ${bubbleOf(8)};
   return { tag: open?.querySelector('.bubble-tag')?.textContent, author: open?.querySelector('.bubble-author')?.textContent, image: open?.querySelector('.check-capture img')?.naturalWidth ?? 0,
-    acts: [...(open?.querySelectorAll('.check-acts .check-act') ?? [])].map((node) => node.title), failed: failed?.querySelector('.check-state')?.textContent ?? '',
-    failedActs: failed?.querySelectorAll('.check-acts').length ?? -1, unread: open?.hasAttribute('data-in') }; })()`);
-if (inChat.tag !== "To check" || inChat.author !== "Atlas" || inChat.image !== 480 || inChat.acts.join() !== "Reply,Fail,Pass"
-  || inChat.failed !== "Replied: the text is cut off" || inChat.failedActs !== 0 || !inChat.unread) await fail(`the To check bubbles read ${JSON.stringify(inChat)}`);
+    acts: [...(open?.querySelectorAll('.check-acts .check-act') ?? [])].map((node) => node.title) }; })()`);
+if (open8.tag !== "To check" || open8.author !== "Atlas" || open8.image !== 480 || open8.acts.join() !== "Reply,Fail,Pass") await fail(`#8's To check bubble reads ${JSON.stringify(open8)}`);
 await evaluate(`${bubbleOf(8)}.scrollIntoView({ block: 'center' })`);
 await pause(300);
 await shot("to-check-bubble", ".composer-send");
+await closeSheet("the thread of #8", chat);
+await openTaskThread(7);
+await until(`/^Replied: the text is cut off$/.test(${bubbleOf(7)}?.querySelector('.check-state')?.textContent ?? '')`, "#7's To check bubble did not show its result", 100);
+const failed7 = await evaluate(`(() => { const failed = ${bubbleOf(7)}; return { state: failed?.querySelector('.check-state')?.textContent ?? '', acts: failed?.querySelectorAll('.check-acts').length ?? -1 }; })()`);
+if (failed7.state !== "Replied: the text is cut off" || failed7.acts !== 0) await fail(`#7's To check bubble reads ${JSON.stringify(failed7)}`);
 // ^ Each bubble is its own set; #7's capture is an image (#8's is a video).
 const bubbleKey = await evaluate(`${bubbleOf(7)}.dataset.key`);
-await viewImages("to-check-bubble", `.log .check-bubble[data-key=${JSON.stringify(bubbleKey)}] .check-capture`, 1, true);
+await viewImages("to-check-bubble", `.thread-page .log .check-bubble[data-key=${JSON.stringify(bubbleKey)}] .check-capture`, 1, true);
 await resize([1280, 800, 1]);
-await until(`(() => { if (!${bubbleOf(8)}) document.querySelector('.log-earlier')?.click(); return !!${bubbleOf(8)}; })()`, "the wide chat has no To check bubble");
-await evaluate(`${bubbleOf(8)}.scrollIntoView({ block: 'center' })`);
+await until(`!!${bubbleOf(7)}`, "the wide thread has no To check bubble");
+await evaluate(`${bubbleOf(7)}.scrollIntoView({ block: 'center' })`);
 await pause(300);
 await shot("to-check-bubble-wide", ".composer-send");
 await resize([390, 844, 2]);
-await until(`(() => { if (!${bubbleOf(8)}) document.querySelector('.log-earlier')?.click(); return !!${bubbleOf(8)}; })()`, "the chat has no To check bubble after the wide layout");
-// ^ A decision changes the bubble in place: it stays at the time the item was added, so it
-// neither moves to the end nor counts as new (docs/web-client-tasks.md "Project screen").
-const chatPlace = `(() => { const log = document.querySelector('.log'); return { keys: [...log.children].map((node) => node.dataset.key ?? '').join(), at: ${bubbleOf(8)}.dataset.at,
-  jump: document.querySelector('.jump')?.textContent ?? '', fresh: ${bubbleOf(8)}.hasAttribute('data-fresh') }; })()`;
-const beforePass = await evaluate(chatPlace);
-// ^ Pass in the reservoir's To check row: the row leaves, nothing opens, and the bubble settles.
+await until(`!!${bubbleOf(7)}`, "the thread has no To check bubble after the wide layout");
+await closeSheet("the thread of #7", chat);
+// ^ Pass in the reservoir's To check row: the row leaves, nothing opens, and the bubble in the thread settles.
 await openReservoir("you");
 await clearRow("#8", "Pass", 300, false, CHECK_ROWS);
 if (await count(".composer .reply-quote")) await fail("Pass in a To check row quoted the item in the composer");
 await closeReservoir();
+await openTaskThread(8);
 await until(`(${bubbleOf(8)}?.querySelector('.check-state')?.textContent ?? '') === 'Passed' && !${bubbleOf(8)}.querySelector('.check-acts')`, "Pass in the To check row did not settle the bubble", 60);
-await pause(500);
-const afterPass = await evaluate(chatPlace);
-// ^ Rows that came meanwhile (an event line) go after it; with none, the "N new" count is unchanged.
-const samePlace = afterPass.keys.startsWith(beforePass.keys) && afterPass.at === beforePass.at && !afterPass.fresh
-  && (afterPass.keys !== beforePass.keys || afterPass.jump === beforePass.jump);
-if (!samePlace) await fail(`a passed item's bubble moved or counts as new: ${JSON.stringify({ beforePass, afterPass })}`);
+await closeSheet("the thread of #8", chat);
 await untilApi(`fetch('api/tasks/${project}/checks').then((r) => r.json()).then((list) => list.items.filter((item) => item.state === 'open').length === 1)`, "Pass in the To check row did not drop the To check count", 10);
 await go(`#/p/${project}/checks`);
 await until("document.querySelectorAll('dialog.task-sheet[open] .check-item').length === 1", "the item passed in the chat stayed in the list", 60);
-// ^ Fail closes an item at once and opens nothing (docs/tasks.md "To check"). Its bubble shows
-// "Failed" at once, and the count of the reservoir drops (the list is closed first: Fail is
-// pressed on #2's bubble, which has no other way to show a result).
+// ^ Fail closes an item at once and opens nothing (docs/tasks.md "To check"). Its bubble shows "Failed" at once, and the count of the
+// reservoir drops (the list is closed first: Fail is pressed on #2's bubble, which has no other way to show a result).
 await closeSheet("the To check list", chat);
-await showEarlier();
+await openTaskThread(2);
 await until(`!!${bubbleOf(2)}?.querySelector('.check-act[title="Fail"]')`, "#2's bubble has no Fail");
 if (await evaluate(`${bubbleOf(2)}.querySelector('.check-act[title="Pass"]').getAttribute('aria-label')`) !== "Pass: open the file") await fail("Pass has no clear label");
 await evaluate(`${bubbleOf(2)}.querySelector('.check-act[title="Fail"]').click()`);
 await until(`(${bubbleOf(2)}?.querySelector('.check-state')?.textContent ?? '') === 'Failed' && !${bubbleOf(2)}.querySelector('.check-acts')`, "Fail in the bubble did not show Failed", 60);
-if (await count(".composer .reply-quote")) await fail("Fail on a bubble quoted the item in the composer");
+await closeSheet("the thread of #2", chat);
 await go(`#/p/${project}/checks`);
 await until("(document.querySelector('dialog.task-sheet .empty')?.textContent ?? '') === 'Nothing to check.'", "the failed item stayed in the list", 60);
 await shot("to-check-done");
