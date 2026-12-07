@@ -18,8 +18,8 @@ pub enum Spot {
     Chat,
     /// The task beside the chat.
     Task,
-    /// A row of the chat's tasks over the chat.
-    Tasks(usize),
+    /// The chat's tasks over the chat: the row under the point, none on the popup's border.
+    Tasks(Option<usize>),
     /// The overview, the help or a form: they take the pane and scroll as a whole.
     Overlay,
 }
@@ -43,6 +43,8 @@ pub struct Areas {
     pub tasks: Cell<Rect>,
     /// A region that takes the whole pane: the overview.
     pub overlay: Cell<Rect>,
+    /// The web links drawn in the last frame, for the terminal's hyperlinks (`hyperlink::emit`).
+    pub urls: RefCell<Vec<crate::hyperlink::Run>>,
 }
 
 fn inside(area: Rect, col: u16, row: u16) -> bool {
@@ -63,6 +65,7 @@ impl Areas {
         ];
         drawn.iter().for_each(|area| area.set(Rect::default()));
         self.owners.borrow_mut().clear();
+        self.urls.borrow_mut().clear();
     }
 
     /// The region at `(col, row)`: the topmost drawn one first (the overview, the chat's tasks over
@@ -73,8 +76,9 @@ impl Areas {
         }
         let tasks = self.tasks.get();
         if inside(tasks, col, row) {
-            // ^ The popup's first row is its border.
-            return Some(Spot::Tasks(usize::from(row - tasks.y).saturating_sub(1)));
+            // ^ The popup's first and last rows are its border.
+            let inner = row > tasks.y && row + 1 < tasks.y + tasks.height;
+            return Some(Spot::Tasks(inner.then(|| usize::from(row - tasks.y) - 1)));
         }
         if inside(self.task.get(), col, row) {
             return Some(Spot::Task);
@@ -141,8 +145,18 @@ mod tests {
         assert_eq!(areas.at(140, 5), None);
         // ^ The chat's tasks over the chat; their first row is the popup's border.
         areas.tasks.set(rect(40, 4, 30, 4));
-        assert_eq!(areas.at(41, 5), Some(Spot::Tasks(0)));
-        assert_eq!(areas.at(41, 4), Some(Spot::Tasks(0)));
+        assert_eq!(areas.at(41, 5), Some(Spot::Tasks(Some(0))));
+        assert_eq!(areas.at(41, 6), Some(Spot::Tasks(Some(1))));
+        assert_eq!(
+            areas.at(41, 4),
+            Some(Spot::Tasks(None)),
+            "the top border is no row"
+        );
+        assert_eq!(
+            areas.at(41, 7),
+            Some(Spot::Tasks(None)),
+            "nor is the bottom one"
+        );
         // ^ The overview takes the pane over all of it.
         areas.overlay.set(rect(31, 0, 100, 20));
         assert_eq!(areas.at(35, 3), Some(Spot::Overlay));

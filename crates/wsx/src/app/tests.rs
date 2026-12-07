@@ -5475,3 +5475,29 @@ fn a_click_on_a_web_link_shows_its_address() {
         Some(("https://example.com/notes".to_string(), false))
     );
 }
+
+/// `u` on the sidebar shows the usage screen, not the chat that stays open beside the list.
+#[test]
+fn usage_shows_over_the_sidebar_at_a_wide_width() {
+    let (mut app, mut terminal) = chats_app(160);
+    assert!(chats_home(&mut app).sync_preview());
+    draw_chats(&mut app, 160);
+    app.dispatch(Action::AddRoutine, &mut terminal).unwrap();
+    assert!(
+        chats_home(&mut app).usage.is_some(),
+        "u opened the usage screen"
+    );
+    let screen = draw_chats(&mut app, 160);
+    let text: String = (0..30)
+        .flat_map(|y| (0..160).map(move |x| (x, y)))
+        .map(|(x, y)| screen[(x, y)].symbol().to_string())
+        .collect();
+    assert!(
+        text.contains("Usage") || text.contains("usage"),
+        "the usage screen is drawn"
+    );
+    assert!(
+        !text.contains("press i to write"),
+        "the chat is not drawn over it"
+    );
+}

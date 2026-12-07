@@ -1907,8 +1907,9 @@ def smoke_tui(wsx=WSX, tui_env=None, args=()):
 
 
 def home_names(tui):
-    """The chats Home lists, top down: two lines a chat, the name first (docs/tasks.md "TUI")."""
-    lines = tui.text().splitlines()[2:]
+    """The chats Home lists, top down: two lines a chat, the name first (docs/tasks.md "TUI"). From
+    `chat.wide_columns` the list is the sidebar, whose first chat is on the line under the tabs."""
+    lines = tui.text().splitlines()[1:]
     return [line.split()[0] for line in lines if re.match(r" \S", line) and not line.startswith((" HOME", " Home", " FOR"))]
 
 

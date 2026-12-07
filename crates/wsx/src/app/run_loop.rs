@@ -68,7 +68,10 @@ impl App {
                         }
                     },
                 ) {
-                    Ok(()) => self.last_rendered_preview_was_session = preview_is_session,
+                    Ok(()) => {
+                        self.last_rendered_preview_was_session = preview_is_session;
+                        self.write_hyperlinks(terminal);
+                    }
                     Err(e) => self.set_error(format!("Render failed: {e}")),
                 }
                 self.needs_redraw = false;
@@ -190,6 +193,23 @@ impl App {
         } else {
             handled
         })
+    }
+
+    /// After a frame of chat mode: the web links in view are written again inside the terminal's
+    /// hyperlink escape, where the terminal reads it (`hyperlink`).
+    fn write_hyperlinks(&self, terminal: &mut Tui) {
+        let Mode::Chats { home } = &self.mode else {
+            return;
+        };
+        let runs = home.areas.urls.borrow();
+        if runs.is_empty() || !crate::hyperlink::supported(|name| std::env::var(name).ok()) {
+            return;
+        }
+        let out = terminal.backend_mut();
+        // ^ A failed write is a terminal that went away: the loop finds it at its next draw.
+        let _ = crossterm::execute!(out, crossterm::terminal::BeginSynchronizedUpdate);
+        let _ = crate::hyperlink::emit(out, &runs);
+        let _ = crossterm::execute!(out, crossterm::terminal::EndSynchronizedUpdate);
     }
 
     pub(super) fn drain_terminal_stream(&mut self) {

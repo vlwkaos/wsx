@@ -56,7 +56,7 @@ pub enum Target {
     /// A task named as `#N`: it opens the task beside the chat (`ChatScreen::task`).
     Task(u64),
     /// A web address (`https:`, `http:`, `mailto:`): Enter and a click show it on the status line;
-    /// a terminal with hyperlinks opens it from the text (OSC 8). Nothing leaves through wsx.
+    /// a terminal that reads OSC 8 opens it from the text (`hyperlink`). wsx opens nothing itself.
     Url(String),
     /// A thread root's bar, or an open ask's way into its thread: it shows the thread in place
     /// of the chat (`ChatScreen::thread`). The row's key.
@@ -686,6 +686,28 @@ impl ChatScreen {
         hits.iter()
             .find(|(columns, _)| columns.contains(&col))
             .map(|(_, link)| *link)
+    }
+
+    /// The web links drawn on wrapped lines `from..to`: the line, the columns, the address and
+    /// whether the link is the selected one (the terminal's hyperlinks, `hyperlink::emit`).
+    pub fn urls_in(&self, from: usize, to: usize) -> Vec<(usize, Range<usize>, String, bool)> {
+        let cache = self.wrapped.borrow();
+        let Some(hits) = cache.as_ref().map(|cache| &cache.hits) else {
+            return Vec::new();
+        };
+        let mut out = Vec::new();
+        let mut urls = None;
+        for line in from..to {
+            for (columns, link) in hits.get(&line).into_iter().flatten() {
+                let urls = urls.get_or_insert_with(|| links(&self.rows, &self.bars));
+                if let Some((.., Target::Url(url))) =
+                    urls.iter().find(|(ms, nth, _)| (*ms, *nth) == *link)
+                {
+                    out.push((line, columns.clone(), url.clone(), self.link == Some(*link)));
+                }
+            }
+        }
+        out
     }
 
     /// A click on the chat's messages: the keys go to them, and on a link it opens as Enter does.

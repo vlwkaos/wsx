@@ -102,6 +102,27 @@ pub fn render(frame: &mut Frame, area: Rect, chat: &ChatScreen, areas: &Areas) {
     frame.render_widget(Paragraph::new(body), messages);
     areas.messages.set(messages);
     areas.first.set(first);
+    // ^ The web links in view, as the terminal's hyperlinks write them after the frame.
+    if shown > 0 {
+        let top = messages.y;
+        let mut runs = areas.urls.borrow_mut();
+        for (line, columns, url, selected) in chat.urls_in(first, end) {
+            let text: String = lines[line]
+                .spans
+                .iter()
+                .flat_map(|span| span.content.chars())
+                .skip(columns.start)
+                .take(columns.len())
+                .collect();
+            runs.push(crate::hyperlink::Run {
+                row: top + (line - first) as u16,
+                col: messages.x + columns.start as u16,
+                text,
+                url,
+                selected,
+            });
+        }
+    }
     let item_offset = item_selected
         .map(|line| (line + 2).saturating_sub(items_height as usize))
         .unwrap_or(0) as u16;

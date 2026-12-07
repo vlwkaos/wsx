@@ -575,6 +575,8 @@ fn render_overlay(frame: &mut Frame, area: Rect, app: &mut App) {
                 };
             }
             match &home.view {
+                // ^ The usage screen takes the whole pane, over the chat a wide terminal keeps open.
+                _ if home.usage.is_some() => home::render(frame, area, home),
                 Some(view) => {
                     view.sidebar.set(wide);
                     match &view.overview {

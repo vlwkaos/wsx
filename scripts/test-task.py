@@ -1939,7 +1939,8 @@ def part_core(created=None):
     assert 'ping' not in checked, checked
     # ^ For you holds what waits, by chat: the tasks that wait for the owner, as the ledger's `for_you`.
     assert {asking, failing} <= {item['task'] for item in you_items if item['kind'] not in ('approval', 'ask', 'check')}, you_items
-    assert re.search(r'For you %d' % len(you_items), you) and next(i['label'] for i in you_items if i['task'] == asking)[:40] in you, you
+    # ^ Home reads on while a chat shows, so the count is the ledger's of the moment, not of before the screens.
+    assert re.search(r'For you %d' % len(js('chat', 'ledger')['for_you']), you) and next(i['label'] for i in you_items if i['task'] == asking)[:40] in you, you
     for n in (asking, failing):
         js('task', 'close', n, '--discard')
     for n in (d1, d2, d3):
@@ -3720,10 +3721,11 @@ def part_worker(created=None):
     top, scrolled, bottom = seen[2], seen[3], seen[4]
     assert re.search(r'(?m)^ Overview demo +1-\d+/\d+$', top), top
     # ^ The mermaid block is drawn as a Unicode diagram (crates/wsx/src/ui/diagram.rs): its nodes and the arrow between them.
-    assert all(word in top for word in ('# demo', '## Goal', '│ Write it │', '│ Show it │', '▸')) and 'graph LR' not in top, top
+    # ^ Drawn as markdown: a heading shows its words, not its `#` marks.
+    assert all(word in top for word in ('demo', 'Goal', '│ Write it │', '│ Show it │', '▸')) and 'graph LR' not in top and '## Goal' not in top, top
     assert 'Ship the overview view.' in top and 'Open question 1.' in top, top
-    assert '# demo' not in scrolled and 'Ship the overview view.' not in scrolled and '## Tasks' in scrolled, scrolled
-    assert '## Open questions' in bottom or 'Open question 60.' in bottom, bottom
+    assert 'Ship the overview view.' not in scrolled and 'Tasks' in scrolled, scrolled
+    assert 'Open questions' in bottom or 'Open question 60.' in bottom, bottom
     assert 'Overview' not in seen[5] and 'LEAD' in seen[5], seen[5]
     Path(page).write_text('# demo\n\n## Goal\n\nshort\n')
     js('task', 'close', asks, '--discard')
@@ -6432,7 +6434,7 @@ def part_host(created=None):
         (r'HOME', b'u'),
         (r'■ build.*■ manager', b'u'),
         (r'■ cache read', b'\x1b'),
-        (r'HOME', b'\r'),
+        (r'HOME|CHATS', b'\r'),
         (r'LEAD', to_held),
         (r'Usage ', b'')], cols=200)
     costs, tokens, detail = pinged[1], pinged[2], pinged[-1]

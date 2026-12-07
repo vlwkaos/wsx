@@ -9,6 +9,7 @@ mod cli;
 mod event;
 mod follow;
 mod home;
+mod hyperlink;
 mod panel_view;
 mod refresh;
 mod review;

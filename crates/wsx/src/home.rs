@@ -449,7 +449,7 @@ impl Home {
                     view.region = Region::Task;
                 }
             }
-            (Some(Spot::Tasks(at)), None) => {
+            (Some(Spot::Tasks(Some(at))), None) => {
                 view.tasks = Some(at);
                 view.tasks_key(&Action::Select);
             }
