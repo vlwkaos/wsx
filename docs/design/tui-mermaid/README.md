@@ -112,6 +112,16 @@ flowchart TD
 - No time limit on a drawing: the renderer caps nodes, edges and canvas size, but a 40,000-character
   label takes 0.15 s and a 1,000,000-character one 3.9 s (release build, this Mac).
 
+## Binary size
+
+Release `wsx`, bytes (`scripts/package-companion.sh`, both Apple targets, before and after the
+change); `wsxd` is the same size.
+
+| | before | after | change |
+|---|---|---|---|
+| `aarch64` | 29,056,384 | 29,233,488 | +177,104 (0.6%) |
+| `x86_64` | 31,091,596 | 31,129,288 | +37,692 (0.1%) |
+
 ## Not checked
 
 - pyg's copy: Pi's installed one was the reference (wsx 6913 accepts it).
