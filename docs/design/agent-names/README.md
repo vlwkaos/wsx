@@ -42,11 +42,13 @@ is led by Otter.
 
 ![TUI named chat](tui-chat.png)
 
+(Both from before the TUI split into session and chat modes; `render.mjs tui` now draws Home only.)
+
 ## What changes
 
 - Every chat's lead reads `Name (lead)`, "(lead)" muted, one space after the name.
-- Home: the main chat's row loses "lead". (The pictures above show no lead name on a row; the
-  owner's second ask below reverses that.)
+- Home: the main chat's row loses "lead". (The owner's second ask below puts the lead's name on
+  every row.)
 - Top bar, two lines at every width: the chat's name; then its project (left out under the main
   chat, which is named by it), the lead and the model.
 - Talk line: the other chat by its title (today its id). Each message inside is under its writer's
@@ -93,7 +95,7 @@ instructions, and is the same after the agent restarts) and by `wsx task check-r
 The first set (today-*, main-*, home-*, chat-*, main-typing, tui-*) came from a build that had the
 names written into the served files in memory. `render.mjs` now runs the real build (the names are
 in its fixture's `chat.json`) and writes only the two new asks into the served files in memory;
-`node docs/design/agent-names/render.mjs` renders them, `... tui` the TUI with `tui.py`. The design
+`node docs/design/agent-names/render.mjs` renders them (`... home` only the Home rows), `... tui` the TUI Home with `tui.py`. The design
 lint's one error, the talk line's 36 px toggle, is on today's page too.
 
 ## Roomier `@` and `#` pick lists
@@ -126,17 +128,46 @@ chat re-picks only a picked word. A name is one trimmed line, at most 24 charact
 
 ![Rename chat sheet with both fields](rename-lead-390.png)
 
-### 2. The chat's name includes its lead's
+### 2. The chat's name includes its lead's, and the Home row is two lines
 
-Home's row heading and the `@` list's line 1 read `<chat name> · <Lead>`, the lead part muted. Ids,
-`--to`, `@` and links stay the chat id.
+Message 6573 asked for the lead in the chat's name; the owner's answer on #597's To check c199
+("두줄짜리로 리디자인해줘 대신 리드 이름도 뜨게") makes every Home row two lines, the main chat's too.
+
+- Line 1: `<chat name> · <Lead>` (the lead muted), then the marks the row has (the working dot, the
+  private lock), the time on the right. The name and the lead are cut with an ellipsis first; the
+  lock keeps its place.
+- Line 2: one muted line, the project, then the status or last line, cut with an ellipsis. The main
+  chat's row leaves the project out: its name is the project.
+- No third line. A chat that runs in several projects lists them all on line 2.
+- The `@` list's line 1 reads `<chat name> · <Lead>` as before. Ids, `--to`, `@` and links stay the
+  chat id.
+
+Web, dark (the row's mark is the lock icon alone; `Private` is its label and tooltip):
+
+| 390 px | 1280 px (the 300 px side list) |
+|---|---|
+| ![Home, phone](home-lead-390.png) | ![Home, desktop](home-lead-1280.png) |
+
+TUI, `wsx chat`, 80 columns, as it is now and as drawn. The TUI shows the word `private`, which stays
+(no lock glyph). The right picture is a drawing from the real screen's rows, not a build:
+
+| now | drawn |
+|---|---|
+| ![TUI Home now](tui-home-now.png) | ![TUI Home](tui-home.png) |
+
+The `@` list:
 
 | now | with the lead in the name |
 |---|---|
-| ![Home, phone, now](home-now-390.png) | ![Home, phone](home-lead-390.png) |
-| ![Home, desktop, now](home-now-1280.png) | ![Home, desktop](home-lead-1280.png) |
 | ![@ list, now](at-now-390.png) | ![@ list](at-lead-390.png) |
 
-Nothing in the two asks is built; the pictures above are mock-ups of the real page.
+Today's Home, for comparison:
+
+| 390 px | 1280 px |
+|---|---|
+| ![Home, phone, now](home-now-390.png) | ![Home, desktop, now](home-now-1280.png) |
+
+Nothing in the two asks is built; the web pictures are the real page with the changes written in
+memory.
 
 Question for the owner: is this the look to build for both asks?

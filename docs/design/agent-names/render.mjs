@@ -20,6 +20,7 @@ const work = path.join(root, ".work/names-mock");
 const fixture = path.join(work, "f");
 const wsx = path.join(root, "target/debug/wsx");
 const onlyTui = process.argv.includes("tui");
+const onlyHome = process.argv.includes("home");
 
 // The lead names, by chat id; a project's first chat has the project's name as its id.
 const NAMES = { wsx: "Juniper", "lead-set-limits": "Otter", "web-polish": "Fennel", webapp: "Basalt" };
@@ -54,9 +55,10 @@ for (const [chat, project] of [["wsx", "wsx"], ["lead-set-limits", "wsx"], ["web
 for (const [chat, title] of Object.entries(TITLES)) cli("chat", "rename", chat, title);
 // ^ A chat's agent is named by its `chat.json` (wsx_core::task::chats::lead_name): the fixture gives
 // the words the pictures use, in place of the picked ones.
+// ^ `web-polish` is a private chat (#597): its row carries the lock.
 for (const [chat, lead] of Object.entries(NAMES)) {
   const file = path.join(wsxHome, "state/tasks/chats", chat, "chat.json");
-  fs.writeFileSync(file, JSON.stringify({ ...JSON.parse(fs.readFileSync(file, "utf8")), lead }));
+  fs.writeFileSync(file, JSON.stringify({ ...JSON.parse(fs.readFileSync(file, "utf8")), lead, ...(chat === "web-polish" ? { private: true } : {}) }));
 }
 for (const [chat, goal] of Object.entries(GOALS)) fs.writeFileSync(path.join(wsxHome, "state/tasks/chats", chat, "goal.md"), goal);
 
@@ -69,7 +71,7 @@ const reply = (id, to, text) => ({ kind: "reply", id, to: [to], text, quiet: fal
 const delivered = (id) => ({ kind: "delivered", ids: [id] });
 log("webapp", [
   [95, owner(31, "Is the signup page up?")], [95, delivered(31)],
-  [92, reply(32, 31, "Yes. The signup page is live and its form check passes.")],
+  [92, reply(32, 31, "Yes. The signup page is live and its form check passes; the deploy ran on staging first.")],
 ]);
 log("lead-set-limits", [
   [48, owner(11, "Make the free-disk reclaim limit something a lead can change.")], [48, delivered(11)],
@@ -99,8 +101,15 @@ const swap = (source, from, to) => {
 // The proposal. A chat's name on Home and in the `@` list is followed by its lead, muted; the
 // Rename sheet has a second field for the lead's name.
 let mode = "now";
-const homeScript = (source) => swap(swap(source, 'data-tone=${asks ? "accent" : null}>${name}', 'data-tone=${asks ? "accent" : null}>${name}${lead ? html`<span class="row-lead"> · ${lead}</span>` : null}'),
-  "function RowText({ name, projects,", "function RowText({ name, lead, projects,").replace("<${RowText} name=${main ? project.name : chat.shown}", "<${RowText} name=${main ? project.name : chat.shown} lead=${chat.lead}");
+const homeScript = (source) => {
+  // ^ Line 1: name, muted lead, the lock; the trays and the time as now. Line 2: the project(s),
+  // then the status, one muted line cut with an ellipsis; the row has no third line.
+  let out = swap(source, 'data-tone=${asks ? "accent" : null}>${name}', 'data-tone=${asks ? "accent" : null}><span class="row-name">${name}${lead ? html`<span class="row-lead"> · ${lead}</span>` : null}</span>');
+  out = swap(out, "function RowText({ name, projects,", "function RowText({ name, lead, projects,");
+  out = swap(out, '${projects ? html`<span class="row-projects">${projects}</span>` : null}\n', "");
+  out = swap(out, "${typing ? html`<span class=\"row-typing\"", "${projects ? html`<span class=\"row-proj\">${projects} · </span>` : null}${typing ? html`<span class=\"row-typing\"");
+  return out.replace("<${RowText} name=${main ? project.name : chat.shown}", "<${RowText} name=${main ? project.name : chat.shown} lead=${chat.lead}");
+};
 const tasksScript = (source) => swap(swap(source, "key: other.id, name: other.name, project:", 'key: other.id, name: row?.lead ? html`${other.name}<span class="slash-lead"> · ${row.lead}</span>` : other.name, project:'),
   `<span class="field-note">Shown on Home and in the chat. The chat keeps its id \${chat}, so links still work. Empty shows the id.</span>
         </label>`,
@@ -112,6 +121,11 @@ const tasksScript = (source) => swap(swap(source, "key: other.id, name: other.na
         </label>`);
 const style = (source) => `${source}
 .row-lead, .slash-lead { color: var(--color-muted); font-weight: normal; }
+.row-proj { color: var(--color-muted); }
+/* The name and its lead give way first (an ellipsis); the lock keeps its place, as an icon alone. */
+.row-label { display: flex; align-items: center; }
+.row-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.row-label .private-mark { flex: none; font-size: 0; }
 .sheet .field + .field { margin-top: var(--space-3); }
 `;
 const rewrites = { now: [], lead: [[/\/home\.js$/, homeScript], [/\/tasks\.js$/, tasksScript], [/\/app\.css$/, style]] };
@@ -170,7 +184,7 @@ const stop = () => {
 process.on("exit", stop);
 
 if (onlyTui) {
-  const screens = ["tui-main", "tui-chat"], files = screens.map((name) => path.join(work, `${name}.html`));
+  const screens = ["tui-home-now", "tui-home"], files = screens.map((name) => path.join(work, `${name}.html`));
   execFileSync("python3", ["-B", path.join(here, "tui.py"), wsx, projects[0].folder, ...files], { env, stdio: "inherit" });
   const page = await launch({ captures: here, prefix: "", timeoutSeconds: 60 });
   await page.viewport(1200, 800, 2);
@@ -198,7 +212,7 @@ const shots = [
   ["rename", [["390", 390, 844, 2]]],
   ["at", [["390", 390, 844, 2]]],
 ];
-for (const wanted of ["now", "lead"]) {
+for (const wanted of onlyHome ? ["lead"] : ["now", "lead"]) {
   mode = wanted;
   // ^ A browser of its own per mode: no file of another mode stays in its cache.
   const page = await launch({ captures: here, prefix: "", timeoutSeconds: 120 });
@@ -207,6 +221,7 @@ for (const wanted of ["now", "lead"]) {
   const linter = designLint({ evaluate: page.evaluate, captures: work, file: wanted });
   for (const [kind, sizes] of shots) {
     if (kind === "rename" && wanted === "now") continue;
+    if (onlyHome && kind !== "home") continue;
     for (const [size, width, height, scale] of sizes) {
       await page.viewport(width, height, scale);
       if (kind === "home") {

@@ -1,21 +1,29 @@
-"""The real TUI over render.mjs's fixture, its main chat and then a named chat open, each written
-as an HTML page of the painted cells. render.mjs runs it (`render.mjs tui`) from the built wsx binary.
+"""The real TUI over render.mjs's fixture: `wsx chat`'s Home at 80 columns as it is, and as the
+redraw draws it, each written as an HTML page of the painted cells. render.mjs runs it (`render.mjs tui`) from the built wsx binary.
 Arguments: the wsx binary, the project folder, the two HTML files to write.
 """
 import html
 import os
+import re
 import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[3] / 'scripts'))
 from tui_pty import TuiPty  # noqa: E402
 
-wsx, project, main_file, chat_file = sys.argv[1:]
+wsx, project, home_now_file, home_file = sys.argv[1:]
+LEADS = {'web-polish': 'Fennel', 'Disk limits': 'Otter', 'wsx': 'Juniper', 'webapp': 'Basalt'}
+SUBTLE, MUTED, TEXT = '#636c7b', '#8f98a6', '#e0e5ed'
+# ^ The colours of crates/wsx/src/ui/theme.rs: TEXT_SUBTLE, TEXT_MUTED, TEXT.
 
 
-def write(out):
+def write(out, drawn=None):
     rows = []
-    for inks, fills in zip(tui.cells(colors=True), tui.cells()):
+    for at, (inks, fills) in enumerate(zip(tui.cells(colors=True), tui.cells())):
+        if drawn and at in drawn:
+            rows.append(''.join('<span style="color:%s%s%s">%s</span>' % (ink, ';font-weight:bold' if bold else '', ';background:#7aa2f7' if fill else '', html.escape(text))
+                                for ink, bold, text, fill in drawn[at]))
+            continue
         spans = []
         for (char, colour), (_, _, filled) in zip(inks, fills):
             ink = '#%02x%02x%02x' % colour if colour else '#d0d0d0'
@@ -31,20 +39,37 @@ def write(out):
         '<pre style="display:inline-block;margin:0;padding:12px;font:14px/18px Menlo,monospace">%s</pre>' % '\n'.join(rows))
 
 
-tui = TuiPty([wsx], project, dict(os.environ), rows=30, cols=100)
+def mock_home(width=80):
+    """Home as the redraw draws it: the screen's own rows read for each chat (name, mark, time, status),
+    written back as two lines: `name · Lead`, the mark and the time on the right; then `project · status`
+    in one muted line cut with an ellipsis. A drawing of the TUI, not a build: the TUI has no lead yet."""
+    lines = tui.text().split('\n')
+    drawn, at = {}, 0
+    while at < len(lines) - 1:
+        first = re.match(r'^ (\S.*?)(?: (private))?(?: · (.+?))?\s+(\d+[mhd]|now)\s*$', lines[at])
+        if not first or not lines[at + 1].startswith('   '):
+            at += 1
+            continue
+        name, private, projects, when = first.groups()
+        status = lines[at + 1].strip()
+        rest = ('%s · ' % projects if projects else '') + status
+        fill = not drawn  # the first row is the selected one: the screen's own fill
+        left = [(TEXT, True, name, fill), (TEXT if fill else MUTED, False, ' · ' + LEADS[name], fill)]
+        if private:
+            left.append((TEXT if fill else MUTED, False, ' private', fill))
+        cells = sum(len(part[2]) for part in left)
+        pad = width - 3 - cells - len(when)
+        drawn[at] = [(TEXT, False, ' ', False)] + left + [(TEXT, False, ' ' * pad, fill), (SUBTLE, False, when, fill)]
+        room = width - 5
+        drawn[at + 1] = [(TEXT, False, '   ', False), (TEXT if fill else MUTED, False, rest if len(rest) <= room else rest[:room - 1] + '…', fill)]
+        at += 2
+    return drawn
+
+
+tui = TuiPty([wsx, 'chat'], project, dict(os.environ), rows=14, cols=80)
 try:
-    tui.wait_text(r'webapp', 'the TUI did not list the projects', idle=0.5)
-    # ^ `t` opens the tasks of the selected project (the first, wsx), `m` its main chat.
-    tui.send('t')
-    tui.wait_text(r'\(m\)lead', 'the task list did not open', idle=0.5)
-    tui.send('m')
-    print(tui.wait_text(r'Otter has it', 'the main chat did not open', idle=1))
-    write(main_file)
-    # ^ `^g` gives the keys to the rail of chats; `j` and Enter open the one under the lead's.
-    tui.send('\x07')
-    tui.send('j')
-    tui.send('\r')
-    print(tui.wait_text(r'Anything left on it', 'the named chat did not open', idle=1))
-    write(chat_file)
+    tui.wait_text(r'wsx', 'Home did not list the chats', idle=1)
+    write(home_now_file)
+    write(home_file, mock_home())
 finally:
     tui.close(b'\x01q')
