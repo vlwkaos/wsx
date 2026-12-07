@@ -46,12 +46,7 @@ pub fn render(frame: &mut Frame, area: Rect, home: &Home) {
     frame.render_widget(Paragraph::new(lines), inner);
     render_list(frame, below(inner, chrome), listed, home);
     if let Some((_, form)) = &home.new_chat {
-        render_new_chat(
-            frame,
-            area,
-            form,
-            usize::from(home.areas.composer_lines.get()),
-        );
+        render_new_chat(frame, area, form, home.areas.composer_lines.get());
     }
 }
 

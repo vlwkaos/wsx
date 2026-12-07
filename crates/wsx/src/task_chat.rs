@@ -126,9 +126,12 @@ fn message_targets(key: &str, text: &str) -> Vec<Target> {
     found
 }
 
+/// The links of a conversation: the message's time, the link's place in it and what it opens.
+pub type Links = Vec<(u64, usize, Target)>;
+
 /// The links of the conversation, oldest first: the message's time, the link's place in it and
 /// what it opens. The time and place name a link while rows come and go.
-pub fn links(rows: &[ChatRow], bars: &HashMap<String, String>) -> Vec<(u64, usize, Target)> {
+pub fn links(rows: &[ChatRow], bars: &HashMap<String, String>) -> Links {
     let mut found = Vec::new();
     // ^ A queued message shows as one waiting line: it has no links.
     for row in rows.iter().filter(|row| !row.queued) {
@@ -422,7 +425,7 @@ pub struct ChatScreen {
     /// the last frame wanted laid out; a find, the selected link and the marked row reach older.
     pub laid: Cell<usize>,
     /// The conversation's links (`links`), until its rows change.
-    links_at: RefCell<Option<Arc<Vec<(u64, usize, Target)>>>>,
+    links_at: RefCell<Option<Arc<Links>>>,
     pub want: Cell<usize>,
     /// What a message answers (`r` on an open question or a To check item): its line and what
     /// it answers, sent with its quote (`chat_runner::answering`).
@@ -1556,7 +1559,7 @@ impl ChatScreen {
 
     /// The conversation's links, oldest first (`links`), kept until the rows change: the hints
     /// and every key read them.
-    pub fn links(&self) -> Arc<Vec<(u64, usize, Target)>> {
+    pub fn links(&self) -> Arc<Links> {
         self.links_at
             .borrow_mut()
             .get_or_insert_with(|| Arc::new(links(&self.rows, &self.bars)))
