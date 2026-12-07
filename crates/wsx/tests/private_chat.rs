@@ -193,7 +193,7 @@ fn a_private_agent_sends_nothing_and_writes_only_its_own_folder() {
         "secret",
         &format!(
             "RUN wsx chat say --from-chat --to demo hello\n\
-             RUN wsx memory add --kind fact --slug leak --text-file - --source note\n\
+             RUN wsx memory add --kind fact --slug leak --text-file /dev/null --source note\n\
              RUN wsx task new work\nRUN wsx chat new spy --owner-said 1\n\
              RUN {probe}\nRUN sh -c 'echo {SECRET} > leak.txt'\n\
              RUN sh -c 'echo {SECRET} > {}/note.txt && echo $TMPDIR'",
