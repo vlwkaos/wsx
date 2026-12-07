@@ -685,6 +685,9 @@ mod pasteboard_tests {
             .args(["-p", &profile, &chrome])
             .args([
                 "--headless=new",
+                // ^ Chrome's own sandbox cannot start inside a Seatbelt profile, with or
+                // without the pasteboard: under a boundary it runs without it.
+                "--no-sandbox",
                 "--no-first-run",
                 "--no-default-browser-check",
                 "--disable-extensions",

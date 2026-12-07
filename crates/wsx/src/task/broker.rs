@@ -183,9 +183,7 @@ fn forward(socket: &Path, argv: Vec<String>) -> Result<i32> {
         Some("chat" | "task" | "project" | "memory" | "secret") => {}
         Some("-h" | "--help" | "-V" | "--version") if chat => {}
         Some(group) if chat && !group.starts_with('-') => {}
-        _ => bail!(
-            "only `wsx chat`, `wsx task`, `wsx project`, `wsx memory` and `wsx secret list` commands run here"
-        ),
+        _ => bail!("only `wsx chat`, `wsx task`, `wsx project` and `wsx memory` commands run here"),
     }
     // ^ Only `-` reads standard input (docs/tasks.md); an agent's stdin may never close.
     let stdin = if argv.iter().any(|arg| arg == "-") {

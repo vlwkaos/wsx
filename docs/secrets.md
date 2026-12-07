@@ -284,7 +284,7 @@ wsx secret sessions on|off -p <project>                           # new owner se
 | The broker refuses | `secret_store.rs`: `wsx secret set` as a worker, `wsx session send-text` as a chat on a project whose sessions get values | exit 2 |
 | Reveal and setup are gated | `test-web-client.py --part chat` (`scripts/web_secrets.py`) with a software ES256 authenticator (`scripts/webauthn-fixture.mjs`, Node `crypto`) | 403 without the capability, 401 `confirm_required` without an assertion, 401 for a reused challenge and a forged assertion, 200 with one. A Save with one bad change stores none, one audit line per change. The server log and `<state>/web/` hold no value. |
 | The web journey | `test-web-client.py --part chat --browser`: Chrome's virtual authenticator (CDP `WebAuthn`) | Lists hidden; Show reveals, Hide drops; Copy toasts; a pasted `.env` lists `new`, `replaces`, `overrides Global`; an open double quote takes Enter as a newline; the page hidden keeps the pending rows and hides the shown value |
-| No agent reaches the pasteboard | `task::boundary::pasteboard_tests`, run by the host | Every profile denies `com.apple.pasteboard.1`; `pbpaste` fails under it; headless Chrome renders under it |
+| No agent reaches the pasteboard | `task::boundary::pasteboard_tests`, run by the host | Every profile denies `com.apple.pasteboard.1`; `pbpaste` fails under it; headless Chrome renders under it, with `--no-sandbox`: its own sandbox cannot start inside any Seatbelt profile |
 
 ## Pictures
 

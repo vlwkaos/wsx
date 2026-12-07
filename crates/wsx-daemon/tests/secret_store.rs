@@ -252,6 +252,8 @@ fn values_reach_project_commands_and_nothing_stored_holds_one() {
                 "WORK w.txt PROBE {} - probe.json",
                 fixture.root.join("probe.py").display()
             ),
+            "-p",
+            "demo",
             "--json",
         ])
         .output()
@@ -260,7 +262,7 @@ fn values_reach_project_commands_and_nothing_stored_holds_one() {
     let task: Value = serde_json::from_slice(&new.stdout).expect("task JSON");
     let id = task["id"].to_string();
     fixture.wait("the task's checks", || {
-        let task = fixture.json(&["task", "show", &id, "--json"]);
+        let task = fixture.json(&["task", "show", &id, "-p", "demo", "--json"]);
         matches!(task["state"].as_str(), Some("ready" | "failed")).then_some(())
     });
     let trace = fs::read_to_string(fixture.root.join("fake-claude.trace")).unwrap_or_default();

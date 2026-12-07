@@ -148,6 +148,9 @@ def journey(**parts):
     c.ok('secrets: unpairing a device drops its passkey')
 
     if c.browser:
+        # ^ The page's lists as the mockups draw them: GITHUB_TOKEN in Global only, PROJECT_KEY in the project.
+        for name in ('NEW_TOKEN', 'GITHUB_TOKEN'):
+            c.cli('secret', 'remove', name, '-p', 'project')
         code = c.cli('web', 'pair', '--site', files['keys']).stdout.splitlines()[0].rsplit(' ', 1)[1]
         passkey = c.cli('web', 'pair', '--site', files['keys'], '--passkey').stdout.splitlines()[0].rsplit(' ', 1)[1]
         result = c.check(c.work, [c.node, str(HERE / 'web-passkeys.mjs'), origin + '/', code, passkey, GLOBAL, str(c.captures)], timeout=180)

@@ -17,6 +17,12 @@ const confirm = async () => {
   await until("!!document.querySelector('dialog[open] .button-primary, dialog[open] .button-danger')", "the gate dialog did not open");
   await click("document.querySelector('dialog[open] .button-primary, dialog[open] .button-danger')");
 };
+// Narrow and wide are two trees: a resize across them mounts the page again. Wait for the new one.
+const resize = async (width, height, scale) => {
+  await evaluate("document.querySelector('.settings').dataset.before = 'resize'");
+  await viewport(width, height, scale);
+  await until(`!document.querySelector('.settings[data-before]') && !!${section("Global")}`, `the page at ${width} did not load`);
+};
 // A stored row's button: Show and Hide by their text, the icon buttons by their label.
 const rowButton = (list, name, label) => `[...${section(list)}.querySelectorAll('.secret:not([data-pending])')].find((row) => row.querySelector('.secret-name')?.textContent === ${JSON.stringify(name)})
   .querySelector(${JSON.stringify(label === "Show" || label === "Hide" ? "button.button-sm" : `[aria-label="${label} ${name}"]`)})`;
@@ -46,9 +52,9 @@ try {
   if (await count(".secret-value")) await fail("a value shows before Show");
   if (!(await text(".secret .option-hint")).every((hint) => hint.includes("••••••••"))) await fail("a row is not masked");
   await capture("list-390");
-  await viewport(1280, 800, 1);
+  await resize(1280, 800, 1);
   await capture("list-1280");
-  await viewport(390, 844, 2);
+  await resize(390, 844, 2);
   step();
 
   // Show, then Hide.
@@ -56,7 +62,7 @@ try {
   await until("!!document.querySelector('dialog[open]')", "no gate for Show");
   await capture("gate-390");
   await confirm();
-  await until(`document.querySelector('.secret-value')?.textContent === ${JSON.stringify(globalValue)}`, "Show did not reveal the value");
+  await until(`document.querySelector('.secret-value')?.textContent === ${JSON.stringify(globalValue)}`, async () => `Show did not reveal the value (toast: ${await evaluate("document.querySelector('.notice-text')?.textContent ?? 'none'")})`);
   await until("[...document.querySelectorAll('.secret .option-hint')].some((hint) => /hides in 0:[0-9]{2}/.test(hint.textContent))", "no hides-in clock");
   await capture("shown-390");
   await click(rowButton("Global", "GITHUB_TOKEN", "Hide"));
@@ -72,38 +78,43 @@ try {
   step();
 
   // A pasted .env in the project's list: new, replaces, overrides Global, a bad line by number.
-  await click(`${section("project")}.querySelector('[aria-label="Add to project"]')`);
-  await until(`!!${section("project")}.querySelector('textarea')`, "Add opened no field");
-  const pasted = "GITHUB_TOKEN=ghp_paste_override_1234\nPROJECT_KEY=pk_paste_replace_5678\nSTRIPE_SECRET_KEY=sk_paste_new_9012\nnot a pair\n";
-  await evaluate(`(() => { const field = ${section("project")}.querySelector('textarea'); field.focus();
-    const data = new DataTransfer(); data.setData('text/plain', ${JSON.stringify(pasted)});
-    field.dispatchEvent(new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true })); })()`);
-  await until("document.querySelectorAll('[data-pending]').length === 3", "the paste listed no 3 pending rows");
-  const notes = (await text("[data-pending] .option-hint")).map((hint) => hint.split(" · ")[0]);
-  if (notes.join("|") !== "overrides Global|replaces|new") await fail(`pending notes: ${notes}`);
-  if (!(await text(".field-note")).includes("Line 4 skipped: not NAME=value")) await fail("the bad line is not reported by number");
-  if ((await text("[data-pending]")).some((row) => row.includes("paste_"))) await fail("a pending value shows");
+  const paste = async () => {
+    await click(`${section("project")}.querySelector('[aria-label="Add to project"]')`);
+    await until(`!!${section("project")}.querySelector('textarea')`, "Add opened no field");
+    const pasted = "GITHUB_TOKEN=ghp_paste_override_1234\nPROJECT_KEY=pk_paste_replace_5678\nSTRIPE_SECRET_KEY=sk_paste_new_9012\nnot a pair\n";
+    await evaluate(`(() => { const field = ${section("project")}.querySelector('textarea'); field.focus();
+      const data = new DataTransfer(); data.setData('text/plain', ${JSON.stringify(pasted)});
+      field.dispatchEvent(new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true })); })()`);
+    await until("document.querySelectorAll('[data-pending]').length === 3", "the paste listed no 3 pending rows");
+    const notes = (await text("[data-pending] .option-hint")).map((hint) => hint.split(" · ")[0]);
+    if (notes.join("|") !== "overrides Global|replaces|new") await fail(`pending notes: ${notes}`);
+    if (!(await text(".field-note")).includes("Line 4 skipped: not NAME=value")) await fail("the bad line is not reported by number");
+    if ((await text("[data-pending]")).some((row) => row.includes("paste_"))) await fail("a pending value shows");
+  };
+  await paste();
   await capture("paste-390");
-  await viewport(1280, 800, 1);
+  await resize(1280, 800, 1);
+  await paste();
   await capture("paste-1280");
-  await viewport(390, 844, 2);
+  await resize(390, 844, 2);
+  await paste();
   step();
 
   // An open double quote takes Enter as a newline; the closing quote's Enter parses.
   await evaluate(`${section("project")}.querySelector('textarea').focus()`);
   await send("Input.insertText", { text: 'PEM_KEY="-----BEGIN KEY-----' });
-  await key("Enter", 13);
+  await key("Enter", 13, { text: "\r" });
   if (!(await evaluate(`${section("project")}.querySelector('textarea').value.includes('\\n')`))) await fail("Enter in an open quote did not insert a newline");
   if (await count("[data-pending]") !== 3) await fail("Enter in an open quote parsed");
   await send("Input.insertText", { text: 'abc-----END KEY-----"' });
-  await key("Enter", 13);
+  await key("Enter", 13, { text: "\r" });
   await until("document.querySelectorAll('[data-pending]').length === 4", "the closed quote's Enter did not parse");
   step();
 
   // The page goes hidden (a password manager) and comes back: the pending rows stay, a shown value goes.
   await click(rowButton("Global", "GITHUB_TOKEN", "Show"));
   await confirm();
-  await until("!!document.querySelector('.secret-value')", "Show did not reveal the value");
+  await until("!!document.querySelector('.secret-value')", async () => `Show did not reveal the value (toast: ${await evaluate("document.querySelector('.notice-text')?.textContent ?? 'none'")})`);
   // ^ Headless Chrome keeps a page visible: this sets what the page reads, then tells it.
   await evaluate(`(() => { Object.defineProperty(document, 'hidden', { configurable: true, get: () => true });
     Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => 'hidden' });
@@ -123,7 +134,9 @@ try {
   if (await count(".secret-value")) await fail("a value shows after Save");
   if ((await evaluate("document.body.innerText")).includes("paste_")) await fail("a saved value is on the page");
   step();
-  if (cdp.problems.length) await fail(`the page logged problems:\n${cdp.problems.join("\n")}`);
+  // ^ The boot before pairing reads the session unpaired; a 401 of the secrets API is a defect.
+  const defects = cdp.problems.filter((problem) => !/status of 401 .*\/api\/session$/.test(problem));
+  if (defects.length) await fail(`the page logged problems:\n${defects.join("\n")}`);
   console.log(`secrets page: ${steps} steps`);
 } catch (error) {
   await fail(String(error?.stack ?? error));
