@@ -59,3 +59,5 @@
 .report-more { margin: var(--space-1) 0 0; padding: 0 var(--space-4); font-size: var(--font-size-sm); color: var(--color-muted); }
 .thread-row[data-says] .thread-line { white-space: normal; }
 .thread-row[data-says] .thread-title > span:last-child { white-space: normal; }
+.report-title { margin: 0; font-size: var(--font-size-lg, 1.125rem); font-weight: var(--font-weight-strong); line-height: 1.3; overflow-wrap: anywhere; text-wrap: balance; }
+.report-text { margin: 0; padding: 0 var(--space-4); }

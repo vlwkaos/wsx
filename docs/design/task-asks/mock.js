@@ -176,45 +176,87 @@ const REPORTS = {
 };
 const Fold = ({ title, note, children }) => html`
   <details class="task-section task-fold"><summary class="task-heading fold-head"><${Icon} name="chevron" />${title}${note && html`<span class="fold-note"> · ${note}</span>`}</summary>${children}</details>`;
+// The sheet of a report: a short bar (number and state word, never cut), the whole title as the heading, then the blocks.
+const ReportSheet = ({ id, title, state, tone, children }) => {
+  const dialog = useRef();
+  useEffect(() => { dialog.current.showModal(); document.activeElement.blur(); dialog.current.querySelector(".scroll").scrollTop = 0; }, []);
+  return html`
+    <dialog class="task-sheet" ref=${dialog} aria-label=${`#${id} ${title}`}>
+      <div class="task-sheet-top"><span class="sheet-grip" aria-hidden="true"></span></div>
+      <div class="page task-page">
+        <${SheetBar}><span class="bar-label">#${id}</span><span class="bar-state" data-tone=${tone}>${state}</span><//>
+        <div class="scroll">${children}</div>
+      </div>
+    </dialog>`;
+};
 // The top of the task sheet for a landed task: four blocks open, Messages and History folded.
 const Report = ({ id }) => {
   const r = REPORTS[id];
-  const dialog = useRef();
-  useEffect(() => { dialog.current.showModal(); document.activeElement.blur(); dialog.current.querySelector(".scroll").scrollTop = 0; }, []);
   const shown = id === 600 ? 2 : r.left.length;
   return html`
-    <dialog class="task-sheet" ref=${dialog} aria-label=${`#${r.id} ${r.title}`}>
-      <div class="task-sheet-top"><span class="sheet-grip" aria-hidden="true"></span></div>
-      <div class="page task-page">
-        <${SheetBar}><span class="bar-label">#${r.id} ${r.title}</span><//>
-        <div class="scroll">
-          <section class="story" aria-label="Where this task stands">
-            <p class="story-state"><span class="mark" data-tone="done" aria-hidden="true"></span><span class="progress-health" data-tone="done">Landed</span> · <span class="progress-age">${r.landed}</span></p>
-            <p class="report-facts"><code>${r.commit}</code> · ${r.span}</p>
-            <p class="report-live"><${Icon} name="pass" />${r.live}</p>
-          </section>
-          <section class="task-section" aria-label="What changed">
-            <h2 class="task-heading">What changed</h2>
-            <ul class="report-list">${r.changed.map((line) => html`<li key=${line}>${line}</li>`)}</ul>
-          </section>
-          <section class="task-section" aria-label="Proof">
-            <h2 class="task-heading">Proof</h2>
-            <ul class="report-list report-proof">
-              <li class="report-ok"><${Icon} name="pass" /><span><b>${r.checks[0]}</b><span class="fold-note"> · ${r.checks[1]}</span></span></li>
-              ${r.proof.map(([check, command]) => html`<li key=${check}><${Icon} name="pass" /><a class="report-link" href="#" title=${command}>${check}</a></li>`)}
-            </ul>
-            ${r.proofMore > 0 && html`<p class="report-more">${r.proofMore} more proofs</p>`}
-          </section>
-          <section class="task-section" aria-label="Left open">
-            <h2 class="task-heading">Left open<span class="fold-note"> · ${r.left.length}</span></h2>
-            <ul class="report-list">${r.left.slice(0, shown).map((line) => html`<li key=${line}>${line}</li>`)}</ul>
-            ${r.left.length > shown && html`<p class="report-more">${r.left.length - shown} more</p>`}
-          </section>
-          <${Fold} title="Messages" note=${r.talk} />
-          <${Fold} title="History" />
-        </div>
-      </div>
-    </dialog>`;
+    <${ReportSheet} id=${r.id} title=${r.title} state="Landed" tone="done">
+    <section class="story" aria-label="Where this task stands">
+      <h1 class="report-title">${r.title}</h1>
+      <p class="story-state"><span class="mark" data-tone="done" aria-hidden="true"></span><span class="progress-health" data-tone="done">Landed</span> · <span class="progress-age">${r.landed}</span></p>
+      <p class="report-facts"><code>${r.commit}</code> · ${r.span}</p>
+      <p class="report-live"><${Icon} name="pass" />${r.live}</p>
+    </section>
+    <section class="task-section" aria-label="What changed">
+      <h2 class="task-heading">What changed</h2>
+      <ul class="report-list">${r.changed.map((line) => html`<li key=${line}>${line}</li>`)}</ul>
+    </section>
+    <section class="task-section" aria-label="Proof">
+      <h2 class="task-heading">Proof</h2>
+      <ul class="report-list report-proof">
+        <li class="report-ok"><${Icon} name="pass" /><span><b>${r.checks[0]}</b><span class="fold-note"> · ${r.checks[1]}</span></span></li>
+        ${r.proof.map(([check, command]) => html`<li key=${check}><${Icon} name="pass" /><a class="report-link" href="#" title=${command}>${check}</a></li>`)}
+      </ul>
+      ${r.proofMore > 0 && html`<p class="report-more">${r.proofMore} more proofs</p>`}
+    </section>
+    <section class="task-section" aria-label="Left open">
+      <h2 class="task-heading">Left open<span class="fold-note"> · ${r.left.length}</span></h2>
+      <ul class="report-list">${r.left.slice(0, shown).map((line) => html`<li key=${line}>${line}</li>`)}</ul>
+      ${r.left.length > shown && html`<p class="report-more">${r.left.length - shown} more</p>`}
+    </section>
+    <${Fold} title="Messages" note=${r.talk} />
+    <${Fold} title="History" />
+    <//>`;
+};
+
+// A running task's sheet, #600 at 07:16 while its worker ran its own check-run (README "Running task").
+// The label is task::status `working`; the log lines are the stored ones; the plan's lines are written here as the plan step would.
+const RUN = {
+  id: 600, title: "Fix two load-timing test flakes", label: "Working on build (2 of 3)", ago: "5 s ago", steps: ["plan", "build", "review"], step: 1,
+  now: "wsx task check-run 1 2 3 4 2>&1 | tail -6", waits: "Its own check run: checks 1-4, then the task scenario. Its result comes after.",
+  will: ["Stop the cold-start scenario racing the keep-warm timer.", "Find why a task being created loses its copy (the \"cannot start claude\" error).",
+    "Name the cause of the 30 s detached-run timeout, or make its next failure name it."],
+  checks: ["5 of 6 check runs passed", "the 06:56 run failed; it passed at 07:06"], talk: 2,
+};
+const Running = () => {
+  return html`
+    <${ReportSheet} id=${RUN.id} title=${RUN.title} state="Working" tone="running">
+    <section class="story" aria-label="Where this task stands">
+      <h1 class="report-title">${RUN.title}</h1>
+      <p class="story-state"><span class="mark" data-tone="working" data-running="" aria-hidden="true"></span><span class="progress-health" data-tone="working">${RUN.label}</span> · <span class="progress-age">${RUN.ago}</span></p>
+      <ol class="progress-steps" aria-label="Workflow steps">${RUN.steps.map((name, index) => html`
+        <li key=${name} data-done=${index < RUN.step ? "" : null} aria-current=${index === RUN.step ? "step" : null}>${index < RUN.step && html`<${Icon} name="pass" />`}${name}</li>`)}</ol>
+      <p class="progress-now">running ${RUN.now}</p>
+    </section>
+    <section class="task-section" aria-label="Waiting on">
+      <h2 class="task-heading">Waiting on</h2>
+      <p class="report-text">${RUN.waits}</p>
+    </section>
+    <section class="task-section" aria-label="Will deliver">
+      <h2 class="task-heading">Will deliver</h2>
+      <ul class="report-list">${RUN.will.map((line) => html`<li key=${line}>${line}</li>`)}</ul>
+    </section>
+    <section class="task-section" aria-label="Checks so far">
+      <h2 class="task-heading">Checks so far</h2>
+      <ul class="report-list report-proof"><li class="report-ok"><${Icon} name="pass" /><span><b>${RUN.checks[0]}</b><span class="fold-note"> · ${RUN.checks[1]}</span></span></li></ul>
+    </section>
+    <${Fold} title="Messages" note=${RUN.talk} />
+    <${Fold} title="History" />
+    <//>`;
 };
 
 // The chat after both landed: a landed task keeps its one row, its line the first line of "What changed".
@@ -249,8 +291,8 @@ const Rail = () => html`
     </ul></div>
   </aside>`;
 
-const SCREENS = { chat: Chat, thread: Chat, check: Chat, foryou: ForYou, landed: Landed, report: Landed, report600: Landed };
-const SHEETS = { thread: Question, check: Look, report: () => html`<${Report} id=${589} />`, report600: () => html`<${Report} id=${600} />` };
+const SCREENS = { chat: Chat, thread: Chat, check: Chat, foryou: ForYou, landed: Landed, report: Landed, report600: Landed, running: Landed };
+const SHEETS = { thread: Question, check: Look, report: () => html`<${Report} id=${589} />`, report600: () => html`<${Report} id=${600} />`, running: Running };
 const body = () => html`
   <main class="screen" id="main">${html`<${SCREENS[screen]} />`}</main>
   ${SHEETS[screen] && html`<${SHEETS[screen]} />`}`;

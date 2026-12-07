@@ -1,6 +1,6 @@
 // Renders the mockups of docs/design/task-asks/README.md: the web at 390 px (2x) and 1280 px, light
 // and dark, each linted with scripts/design-lint.js, and the TUI at 80 and 160 columns.
-// Run: node docs/design/task-asks/render.mjs
+// Run: node docs/design/task-asks/render.mjs   (ONLY=report,running redraws those screens and frames; CHROME_BIN=a --no-sandbox wrapper in a boundary)
 import fs from "node:fs";
 import http from "node:http";
 import path from "node:path";
@@ -63,7 +63,7 @@ let failed = 0;
 for (const [width, height, scale] of [[390, 844, 2], [1280, 800, 1]]) {
   await page.viewport(width, height, scale);
   for (scheme of ["dark", "light"]) {
-    for (const screen of (process.env.ONLY ?? "chat,thread,check,foryou,landed,report,report600").split(",")) {
+    for (const screen of (process.env.ONLY ?? "chat,thread,check,foryou,landed,report,report600,running").split(",")) {
       const name = `${screen}-${width}-${scheme}`;
       await open(`${base}/docs/design/task-asks/mock.html?screen=${screen}${width >= 900 ? "&wide" : ""}&at=${name}`,
         "window.mockReady && [...document.images].every((image) => image.complete && image.naturalWidth)");

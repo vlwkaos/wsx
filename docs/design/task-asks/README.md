@@ -155,6 +155,31 @@ The report is the **top of the task's sheet**, not an item in the thread. A thre
 
 ![](landed-390-dark.png) ![](landed-390-light.png)
 
+### The title: the heading under the bar, whole
+
+Third ask (owner, wsx 6675): the sheet bar cuts a long title ("Design: threads from the owner's ping-p…", `task.js` `TaskTitle` in `SheetBar`), and a running task's content is hidden by default.
+
+Chosen: **the bar keeps only `#589` and the state word; the whole title is the heading under it, wrapped (two lines at 390 px for #589, up to three for a 120-character one).** Why: the bar is a control strip (grip, back, close), and a title that wraps in it makes the bar's height change as the title changes; a heading under it can take any length, scrolls away to leave room, and is the thing the report is about, as a GitHub PR's title is under its header. `#589 · Landed` stays in the bar, so the sheet is still named when the heading has scrolled. Alternative: wrap in the bar to two lines and cut a third (rejected: it still hides text). The TUI does the same: the header line is `wsx › #589 · landed`, the title wraps under it in full.
+
+### A running task: the first screen shows what it does, waits on and will deliver
+
+Same rule as the landed report: no fold for the answer. Mockups are #600 at 07:16 while its worker ran its own `check-run` (the log's entries 131-132; its status then is `working`, "Working on build (2 of 3)").
+
+| Block | Line | Comes from |
+|---|---|---|
+| State | `● Working on build (2 of 3) · 5 s ago` and the steps `✓ plan  build  review` | `task::status::working` (`record.steps`, `record.step`); the age of the worker's last step (`progress.last_unix_ms`) |
+| Now | `running wsx task check-run 1 2 3 4 …` | `detail.progress.now`, through `doing()` (`story.js`) as today: a tool line as words, a worker's own sentence as it is |
+| Waiting on | one sentence: why it is not moving | `status.waits_on` and its `status.sentence` when set ("Waiting for #597 to land, files", "Waiting for the check slot: #233 runs its checks now, 2 more tasks ahead"). **Gap:** a worker's own `check-run` is no status (`status.rs` ~873: "a `check-run` never holds the task"), so for #600 at 07:16 the sentence has no source today. Proposed: read it from the broker's queue (`queue_words` already words a queue reason) while `progress.running` is set; no new status kind |
+| Will deliver | 1-3 lines | the plan step's `changed` (the same new field, written in the plan step as the intended change); a task without steps or before its plan: the first sentence of its prompt (`view::title` reads that for a title already) |
+| Checks so far | `✓ 5 of 6 check runs passed · the 06:56 run failed; it passed at 07:06` | the log's `check_run{results}` entries (wsx-written) and `checks{results}` after a result; a failing run in the danger tone |
+| Folded | `Messages · 2`, `History` | unchanged |
+
+Left open and To check do not show while the task runs (nothing to say yet). An owner wait (`waits_on.kind = owner`) keeps its ask first, as in the asks design above; the blocks under it are the same.
+
+Real data and mockup words: the label, the log line, the check runs and the times are stored (`600/log.jsonl`: check_run entries at 06:38, 06:41, 06:46, 06:56 exit 1, 07:06, 07:08). The three "Will deliver" lines are written here as the plan step would write them, from #600's stored plan result and prompt.
+
+![](running-390-dark.png) ![](running-390-light.png)
+
 ### The cause, and the change at its owner
 
 `summary` serves two readers with one text: the lead and the owner now ("what I did this turn, what I need"), and the owner later ("what this task changed"). A worker writes it for the turn, and the last turn is a review. Its instructions say "Write the summary and the report by this rule" with the presentation rule ("do not ... narrate what you did"), yet 21 of 26 still open with a step, because nothing names what the summary must hold for the later reader and each turn is asked only for its own step. Changing the display cannot fix that: a sheet can only show what was written.
@@ -171,7 +196,7 @@ Other fields are fine as stored: `evidence` and `left_open` are good when the st
 
 ### What is deleted, and what is added
 
-Deleted: the `Report` fold (`PARTS`, `partBody`, `checkNote`, `reportNote` in `task.js`), the summary and "Decided:" text in `More` (`story.js` `TaskStory`) for a landed task, the report's `Evidence`/`To check` headings as separate folds. Added: `changed` (one string list), one derived line (`live`), the report block (web and TUI). Stored anew: `changed` only.
+Deleted: `TaskTitle` in the sheet bar (the bar says number and state; the title is a heading), the `Report` fold (`PARTS`, `partBody`, `checkNote`, `reportNote` in `task.js`), the summary and "Decided:" text in `More` (`story.js` `TaskStory`) for a landed task, the report's `Evidence`/`To check` headings as separate folds. Added: `changed` (one string list), one derived line (`live`), the report block (web and TUI). Stored anew: `changed` only.
 
 Files after agreement: `crates/wsx-core/src/task/{mod,report,ledger,view}.rs` (field, schema, live fact, the detail JSON), `crates/wsx/src/task/claude.rs` (the rule), `crates/wsx-web/web/{task,story,tasks,bubbles}.js` and `app.css` (the top, the row's line), `crates/wsx/src/ui/task_chat.rs` (the TUI report and row line; Assuming: the TUI has no landed-task view today, since a search of `crates/wsx/src/ui` for the sheet's words found none), `docs/tasks.md`, `docs/web-client-tasks.md`.
 
@@ -180,14 +205,16 @@ Files after agreement: `crates/wsx-core/src/task/{mod,report,ledger,view}.rs` (f
 | Chat, two landed rows | ![](landed-390-dark.png) | ![](landed-390-light.png) | ![](landed-1280-dark.png) | ![](landed-1280-light.png) |
 | #589 report | ![](report-390-dark.png) | ![](report-390-light.png) | ![](report-1280-dark.png) | ![](report-1280-light.png) |
 | #600 report | ![](report600-390-dark.png) | ![](report600-390-light.png) | ![](report600-1280-dark.png) | ![](report600-1280-light.png) |
+| #600 running | ![](running-390-dark.png) | ![](running-390-light.png) | ![](running-1280-dark.png) | ![](running-1280-light.png) |
 
 | TUI | 80 columns | 160 columns |
 |---|---|---|
 | Chat, two landed rows | ![](tui-landed-80.png) | ![](tui-landed-160.png) |
 | #589 report | ![](tui-report-80.png) | ![](tui-report-160.png) |
 | #600 report | ![](tui-report600-80.png) | ![](tui-report600-160.png) |
+| #600 running | ![](tui-running-80.png) | ![](tui-running-160.png) |
 
-At 390 px #600's report shows all four blocks on the first screen; #589's shows state, What changed, Proof and the first Left open item (its two left-open items are long). Nothing is behind a tap except Messages, History and "more".
+At 390 px #600's report shows all four blocks on the first screen; #589's shows state, What changed, Proof and the first Left open item (its two left-open items are long). Nothing is behind a tap except Messages, History and "more"; the running sheet fits whole on the first screen (its underlay chat in the mockup is the landed one, a mock shortcut).
 
 ### How it is checked
 
@@ -212,3 +239,5 @@ At 390 px #600's report shows all four blocks on the first screen; #589's shows 
 5. **A new `changed` field** (1-4 lines) in the worker's result, rather than only rewording the `summary` rule. Recommended: the field; the chat row and the report need the lines apart, and an empty one can be asked for. Alternative: no new field, first paragraph of `summary` by rule (nothing to enforce, it breaks on the next narrating worker).
 6. **"Live" in the row and the report** needs the deploy ledger (a derived fact, nothing stored). Recommended: show it where a deploy command is set; where none is, the word stays "Landed".
 7. **Older tasks** show the commit subjects as What changed until the field is everywhere. Alternative: show nothing for them.
+8. **The title is a heading under the bar** (the bar keeps `#589` and the state word). Recommended, above. Alternative: wrap it in the bar.
+9. **A worker's own check-run gets a "Waiting on" sentence** read from the broker's queue (the gap above), not a new status kind. Recommended: yes, it is the one wait the owner cannot see today.

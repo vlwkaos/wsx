@@ -123,7 +123,8 @@ function report(id) {
   return (cols) => {
     const r = REPORTS[id];
     return [
-      `{blue|wsx} › {blue|#${id}} ${r.title} · {ok|landed}`,
+      `{blue|wsx} › {blue|#${id}} · {ok|landed}`,
+      ...wrap(r.title, cols, "").map((line) => `{blue|${line}}`),
       "",
       `{ok|●} ${r.state}`,
       `  {dim|${r.facts}}`,
@@ -147,6 +148,30 @@ function report(id) {
   };
 }
 
+// A running task (README "Running task"): #600 at 07:16, its worker in its own check-run.
+function running(cols) {
+  return [
+    "{blue|wsx} › {blue|#600} · {lead|working}",
+    ...wrap("Fix two load-timing test flakes", cols, "").map((line) => `{blue|${line}}`),
+    "",
+    "{lead|●} {lead|Working on build (2 of 3)}  {dim|5 s ago}",
+    "  {ok|✓ plan}  {blue|▸ build}  {dim|review}",
+    "  {dim|running wsx task check-run 1 2 3 4 2>&1 | tail -6}",
+    "",
+    "{blue|Waiting on}",
+    ...wrap("Its own check run: checks 1-4, then the task scenario. Its result comes after.", cols),
+    "",
+    "{blue|Will deliver}",
+    ...["Stop the cold-start scenario racing the keep-warm timer.", "Find why a task being created loses its copy (the \"cannot start claude\" error).", "Name the cause of the 30 s detached-run timeout, or make its next failure name it."].flatMap((line) => bullet(line, cols)),
+    "",
+    "{blue|Checks so far}",
+    "  {ok|✓} 5 of 6 check runs passed {dim|· the 06:56 run failed; it passed at 07:06}",
+    "",
+    "{dim|▸ Messages · 2    ▸ History}",
+    bar("TASK (m)essages (h)istory (j/k)scroll Esc: back", cols),
+  ];
+}
+
 function landed(cols) {
   const row = (id, title, line, age) => [fit(`{dim|○} ${title} #${id}`, `{dim|Live  ${age}}`, cols), fit(`    {dim|${line}}`, "", cols)];
   return [
@@ -160,7 +185,7 @@ function landed(cols) {
   ];
 }
 
-const FRAMES = { chat, thread, look, "for-you": forYou, landed, report: report(589), report600: report(600) };
+const FRAMES = { chat, thread, look, "for-you": forYou, landed, report: report(589), report600: report(600), running };
 export const NAMES = Object.keys(FRAMES);
 export const frame = (name, cols) => FRAMES[name](cols);
 export { plain };
