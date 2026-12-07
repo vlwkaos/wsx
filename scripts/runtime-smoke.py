@@ -2315,7 +2315,7 @@ try:
         at_row = next((n for n, row in enumerate(shown) if row.startswith("Where is #3?")), None)
         return at_row is not None and at_row > 0 and re.search(r"^You\s+\d\d:\d\d", shown[at_row - 1]) is not None
     def question_in_chat():
-        return any(re.search(r"^Should I land #4\?", pane(row).strip()) for row in remove_tui.text().splitlines())
+        return any(re.search(r"^Should I land #4\?", pane(row).strip().lstrip("│ ")) for row in remove_tui.text().splitlines())
     remove_tui.send(b"k" * 200)
     wait_for(chat_top_shown, lambda: f"k did not scroll the TUI chat to its top:\n{remove_tui.text()}", seconds=60)
     assert not question_in_chat(), remove_tui.text()

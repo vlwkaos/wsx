@@ -2866,12 +2866,13 @@ def part_core(created=None):
     colored = leveled[1].decode('utf-8', 'replace')
     for rgb, word in (('224;151;91', 'warn'), ('234;105;126', 'bad')):
         assert re.search(r'38;2;%s[;0-9]*m(?:\x1b\[[;0-9]*m)*  %s' % (rgb, word), colored), 'the %s word has no colour' % word
-    # ^ An image `![alt](files/<path>)` is a link line with its path: the TUI draws no picture (docs/tasks.md "TUI").
+    # ^ An image `![alt](files/<path>)` is a link whose words are its path in the checkout: the TUI
+    # draws no picture (docs/tasks.md "Sidebar and markdown").
     subprocess.run([str(wsx), 'task', 'post', '-p', 'demo', '--title', 'studio image'], env=env, cwd=project,
                    input='Thumbnail: ![trend](files/.studio-data/trend.jpg)\n', text=True, check=True)
     pictured = chat_screens(wsx, env, project, [
         (r'HOME', b'\r'),
-        (r'Thumbnail: files/\.studio-data/trend\.jpg', b'\x1b'), (r'HOME', b'')])
+        (r'Thumbnail: \.studio-data/trend\.jpg', b'\x1b'), (r'HOME', b'')])
     assert '![' not in pictured[1] and '(files/' not in pictured[1], pictured[1]
     # ^ `m` in the chat lists the project's media (docs/tasks.md "TUI", "Media"): the To check captures
     # and the pictures and videos the posts link, newest first. Enter shows an item's details and where
