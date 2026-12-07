@@ -82,8 +82,8 @@ pub fn reminder_timing(app: &App) -> Outcome<Value> {
         .iter()
         .map(|scope| {
             let set = load_task_config(&scope.path)
-                .map(|config| config.owner_reminder)
-                .unwrap_or_default();
+                .unwrap_or_default()
+                .owner_reminder;
             json!({
                 "name": scope.name, "enabled": set.enabled,
                 "first_hours": set.first_hours, "every_hours": set.every_hours,
@@ -1708,9 +1708,8 @@ fn wrote(scope: &Scope, watch: &mut Watch) {
                     // ^ Push text is written by wsx: `<project>: <title>` over the first line.
                     (true, Some(_)) => {
                         let title = to.first().and_then(event_of).unwrap_or_default();
-                        let reminder = (title == stall::REMINDER_EVENT)
-                            .then(|| task::chat::waiting_task(text))
-                            .flatten();
+                        let reminder = task::chat::waiting_task(text)
+                            .filter(|_| title == stall::REMINDER_EVENT);
                         let (title, body) = match private {
                             true => (PRIVATE_PUSH.to_string(), String::new()),
                             false => (
@@ -1775,20 +1774,12 @@ pub fn flush(app: &Arc<App>, watch: &mut Watch, badge: usize) {
 /// The switch and payload of a post's push. Each post is a notice of its own, but a task's next
 /// reminder takes the tag of the last one, so the phone holds one (sw.js reads `replace`).
 fn alert_push(site: &str, project: u64, alert: &Alert, badge: usize) -> (Switch, Value) {
-    let (switch, kind, tag) = match alert.reminder {
-        Some(task) => (
-            Switch::Reminders,
-            "reminders",
-            format!("remind-{project}-{task}"),
-        ),
-        None => (
-            Switch::Needs,
-            "manager",
-            format!("alert-{project}-{}", alert.reply),
-        ),
+    let (switch, tag) = match alert.reminder {
+        Some(task) => (Switch::Reminders, format!("remind-{project}-{task}")),
+        None => (Switch::Needs, format!("alert-{project}-{}", alert.reply)),
     };
     let payload = json!({
-        "kind": kind,
+        "kind": switch,
         "title": alert.title,
         "body": alert.body,
         "url": alert.url,

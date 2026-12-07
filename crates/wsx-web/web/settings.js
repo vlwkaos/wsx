@@ -1,7 +1,7 @@
 // Settings: General (notifications, version, pairing), UI (appearance, header, bottom bar), Usage and Secrets.
 // Every setting here is kept per device; Reminder timing only shows what a lead set.
 import { api } from "./api.js";
-import { html, useEffect, useNow, useState } from "./lib.js";
+import { html, plural, useEffect, useNow, useState } from "./lib.js";
 import { can, loadPush, MAX_TABS, shownTabs, pageBuild, reloadForBuild, replaceRoute, setMuted, state, tabs, update, useStore } from "./store.js";
 import { confirmDialog, hasDarkScheme, scheme, setBar, setScheme, setTabHidden } from "./ui.js";
 import { Secrets } from "./secrets.js";
@@ -63,7 +63,7 @@ function Push() {
     setBusy(false);
   };
   const flip = (name) => save({ ...choices, [name]: !choices[name] });
-  const sound = (name, value) => save({ ...choices, silent: [...choices.silent.filter((other) => other !== name), ...(value === "silent" ? [name] : [])] });
+  const sound = (name, value) => save({ ...choices, silent: value === "silent" ? [...choices.silent, name] : choices.silent.filter((other) => other !== name) });
   const ios = onIos();
   const unmute = async () => {
     setBusy(true);
@@ -107,7 +107,6 @@ function Push() {
     </section>`;
 }
 
-const hours = (count) => `${count} ${count === 1 ? "hour" : "hours"}`;
 const Fact = ({ name, value }) => html`
   <div class="option option-row"><span class="option-text">${name}</span><span class="muted">${value}</span></div>`;
 
@@ -134,8 +133,8 @@ function ReminderTiming() {
           ${blocks.size > 1 && html`<p class="option-note muted">${block.names.join(", ")}</p>`}
           <${Fact} name="Reminders" value=${block.enabled ? "On" : "Off"} />
           ${block.enabled && html`
-            <${Fact} name="First reminder after" value=${hours(block.first_hours)} />
-            <${Fact} name="Then every" value=${hours(block.every_hours)} />`}
+            <${Fact} name="First reminder after" value=${plural(block.first_hours, "hour")} />
+            <${Fact} name="Then every" value=${plural(block.every_hours, "hour")} />`}
         </div>`)}
       ${error
         ? html`<p class="option-status error" role="alert">${error}</p>`

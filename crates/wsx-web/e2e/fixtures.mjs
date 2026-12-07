@@ -9,7 +9,7 @@ import net from "node:net";
 import path from "node:path";
 
 const ROOT = path.resolve(import.meta.dirname, "../../..");
-const BIN = path.join(ROOT, "target/debug");
+export const BIN = path.join(ROOT, "target/debug");
 
 const freePort = () => new Promise((done, failed) => {
   const server = net.createServer().once("error", failed);
@@ -126,7 +126,7 @@ async function setUp(root, undo, stop) {
   let origin;
   // ^ The push service: a local receiver that decrypts what the server sends (scripts/web-push-fixture.mjs).
   const pushLog = path.join(root, "push.jsonl");
-  const receiver = spawn(process.execPath, [path.join(ROOT, "scripts/web-push-fixture.mjs"), pushLog], { stdio: ["ignore", "pipe", "ignore"] });
+  const receiver = spawn(process.execPath, [path.join(ROOT, "scripts/web-push-fixture.mjs"), pushLog], { stdio: ["ignore", "pipe", log] });
   undo.push(() => ended(receiver));
   const pushKeys = await new Promise((done) => receiver.stdout.once("data", (line) => done(JSON.parse(line))));
   const pushOrigin = `http://127.0.0.1:${pushKeys.port}`;
@@ -169,6 +169,14 @@ async function setUp(root, undo, stop) {
   };
 }
 
+/** Pair `page` with the test's site. */
+async function pair(page, wsx) {
+  await page.goto(`${wsx.origin}/`);
+  await page.locator("#pair-code").fill(wsx.pairCode());
+  await page.locator("#pair-code").press("Enter");
+  await expect(page.locator(".app")).toBeVisible();
+}
+
 export const test = base.extend({
   // ^ One per test: each test starts from an empty chat, also its retry (about 1 s to set up).
   wsx: async ({}, use) => {
@@ -182,10 +190,7 @@ export const test = base.extend({
 
   /** A page paired with the test's site, at demo's lead chat. */
   leadChat: async ({ page, wsx }, use) => {
-    await page.goto(`${wsx.origin}/`);
-    await page.locator("#pair-code").fill(wsx.pairCode());
-    await page.locator("#pair-code").press("Enter");
-    await expect(page.locator(".app")).toBeVisible();
+    await pair(page, wsx);
     // ^ GET api/tasks: one overview per granted project (docs/web-client-tasks.md); demo is the only one.
     const overviews = await page.evaluate(() => fetch("api/tasks").then((r) => r.json()));
     if (!Array.isArray(overviews) || overviews.length !== 1 || !overviews[0].main_chat) {
@@ -197,4 +202,4 @@ export const test = base.extend({
   },
 });
 
-export { expect, until };
+export { expect, pair, until };

@@ -4,7 +4,7 @@
 // push Chrome would deliver.
 import fs from "node:fs";
 import path from "node:path";
-import { test, expect, until } from "../fixtures.mjs";
+import { test, expect, pair, until, BIN } from "../fixtures.mjs";
 
 // ^ The full browser: the headless shell keeps no notifications.
 test.use({ channel: "chromium", permissions: ["notifications"] });
@@ -19,10 +19,7 @@ async function settings(page, wsx, platform) {
     PushManager.prototype.getSubscription = async () => (sessionStorage.subscribed ? made : null);
     PushManager.prototype.subscribe = async () => { sessionStorage.subscribed = "1"; return made; };
   }, { subscription: wsx.push.subscription, platform });
-  await page.goto(`${wsx.origin}/`);
-  await page.locator("#pair-code").fill(wsx.pairCode());
-  await page.locator("#pair-code").press("Enter");
-  await expect(page.locator(".app")).toBeVisible();
+  await pair(page, wsx);
   await page.goto(`${wsx.origin}/#/settings`);
   await expect(page.getByRole("switch")).toHaveCount(3);
 }
@@ -53,7 +50,7 @@ test("silent reminders: stored, shown silent by sw.js, one notice per task, and 
     .then((all) => all.map((notice) => [notice.body, notice.silent])));
   for (const [index, hours] of [4, 28].entries()) {
     const body = `demo #7 waits on you for ${hours} h: pick one`;
-    wsx.run(path.resolve(import.meta.dirname, "../../../../target/debug/wsx"), ["task", "post", "-p", "demo", "--title", "waits on you", "--level", "warn"], `${body}\n`);
+    wsx.run(path.join(BIN, "wsx"), ["task", "post", "-p", "demo", "--title", "waits on you", "--level", "warn"], `${body}\n`);
     const payload = await until(() => wsx.push.received()[index], `the push after ${hours} h`);
     expect(payload).toMatchObject({ kind: "reminders", replace: true, silent: true, body });
     await cdp.send("ServiceWorker.deliverPushMessage", { origin: wsx.origin, registrationId, data: JSON.stringify(payload) });

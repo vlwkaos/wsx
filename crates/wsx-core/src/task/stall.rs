@@ -53,6 +53,8 @@ pub fn find(dir: &TaskDir, record: &TaskRecord, now_ms: u64) -> Option<Stall> {
 pub struct OwnerReminder {
     /// 0 after `first_hours` of the wait, then one more each `every_hours`.
     pub step: u64,
+    /// How long a step lasts: how long its sent key counts.
+    pub every_secs: u64,
     /// When the wait began: with the task and the step, the push's key (a new wait is a new key).
     pub since_unix_ms: u64,
     /// The push's one line: the wait's time and its reason line; no path, log or env text of ours.
@@ -76,6 +78,7 @@ pub fn owner_wait(
         .filter(|on| on.kind == status::Holder::Owner)?;
     let waited = Duration::from_millis(now_ms.saturating_sub(on.since_unix_ms));
     let after_first = waited.checked_sub(Duration::from_secs(set.first_hours * 3600))?;
+    let every_secs = set.every_hours * 3600;
     // ^ The reason line is the worker's or host's own first line, clipped: never the log.
     let reason = match (status::lead_ask(record), &record.waiting) {
         (Some(ask), _) => ask.quote,
@@ -83,7 +86,8 @@ pub fn owner_wait(
         (None, None) => status::status(dir, record, &Default::default(), now_ms).label,
     };
     Some(OwnerReminder {
-        step: after_first.as_secs() / (set.every_hours * 3600),
+        step: after_first.as_secs() / every_secs,
+        every_secs,
         since_unix_ms: on.since_unix_ms,
         words: format!(
             "{REMINDER_EVENT} for {}: {}",

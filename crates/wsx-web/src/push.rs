@@ -58,15 +58,14 @@ pub struct Choices {
 
 /// ^ No `deny_unknown_fields`: `open` drops every device when `push.json` does not parse, and
 /// a file or an open page of an earlier version still has `digest`.
-#[derive(Deserialize)]
+#[derive(Default, Deserialize)]
+#[serde(default)]
 struct ChoicesRead {
-    #[serde(default)]
     manager: bool,
-    #[serde(default)]
     agents: bool,
     /// Absent in a file or page from before the switch: reminders came with "A chat needs me".
+    /// `ChoicesRead` goes once no `push.json` or open page predates it.
     reminders: Option<bool>,
-    #[serde(default)]
     silent: BTreeSet<Switch>,
 }
 
@@ -134,7 +133,7 @@ impl Subscription {
     }
 
     /// Earlier topics as switches: blocked and error are "An agent needs me", tasks is
-    /// "A chat needs me", and done maps to nothing.
+    /// "A chat needs me" and "Reminders", and done maps to nothing.
     fn migrate(&mut self) {
         let topics = std::mem::take(&mut self.topics);
         let choices = &mut self.choices;

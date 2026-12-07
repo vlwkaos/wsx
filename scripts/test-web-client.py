@@ -3367,8 +3367,8 @@ capabilities = ["terminal_view"]
             assert refused[0] == 400, endpoint
         assert owner.request('POST', '/api/push', {'subscription': {'endpoint': push_origin + '/push/1', 'keys': dict(keys, auth='AAAA')}, 'choices': agents_only})[0] == 400
         subscription = {'endpoint': push_origin + '/push/device-1', 'keys': keys, 'expirationTime': None}
-        # "A chat needs me" needs task_view.
-        assert owner.request('POST', '/api/push', {'subscription': subscription, 'choices': dict(agents_only, manager=True)})[0] == 403
+        # "A chat needs me" and "Reminders" need task_view.
+        assert [owner.request('POST', '/api/push', {'subscription': subscription, 'choices': {**agents_only, need: True}})[0] for need in ('manager', 'reminders')] == [403, 403]
         assert pushes() == []
         # A page opened before the digest went still sends its `digest`: the save ignores it. Agents are chosen silent.
         old_page = dict(agents_only, silent=['agents'], digest={'minute': 540, 'utc_offset_minutes': 0})

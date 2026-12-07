@@ -1533,8 +1533,8 @@ impl Repo {
         // ^ Read with each sweep: a lead's change takes effect at the next. A config that does not
         // parse counts as the defaults, so a broken file never silences a wait on the owner.
         let remind = load_task_config(&self.main)
-            .map(|config| config.owner_reminder)
-            .unwrap_or_default();
+            .unwrap_or_default()
+            .owner_reminder;
         for (dir, record) in tasks {
             let Ok(record) = record else { continue };
             if !record.state.is_open() {
@@ -1542,8 +1542,7 @@ impl Repo {
             }
             open.push(record.id);
             if let Some(reminder) = stall::owner_wait(&dir, &record, &remind, now) {
-                let window = remind.every_hours * 3600;
-                reminders.insert(self.remind_owner(&record, reminder, window));
+                reminders.insert(self.remind_owner(&record, reminder));
             }
             if let Some(after) = &record.after {
                 let state = states.get(&after.task).copied();
@@ -1586,12 +1585,7 @@ impl Repo {
     /// event with no lead turn, off the loop (the post may wait for a turn that runs). The
     /// key is also in `post-keys.json`, so a restart or a deploy sends none twice.
     /// Returns the key. ref: docs/tasks.md "Chat host" (Stalls)
-    fn remind_owner(
-        &mut self,
-        record: &TaskRecord,
-        reminder: stall::OwnerReminder,
-        window_secs: u64,
-    ) -> String {
+    fn remind_owner(&mut self, record: &TaskRecord, reminder: stall::OwnerReminder) -> String {
         let key = format!(
             "owner.{}.{}.{}",
             record.id, reminder.since_unix_ms, reminder.step
@@ -1609,7 +1603,7 @@ impl Repo {
                     &project_id,
                     &sent,
                     now_unix_ms() / 1000,
-                    window_secs,
+                    reminder.every_secs,
                     || {
                         super::cmd::routine::post_when_free(
                             &main,
