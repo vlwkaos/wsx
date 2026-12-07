@@ -572,6 +572,18 @@ pub fn stale_reason(request: &ApprovalLine, record: &super::TaskRecord) -> Optio
         .map(|revision| format!("#{task} moved from r{revision} to r{}", record.revision))
 }
 
+/// What the newest decision on request `id` says, if it was decided.
+pub fn decided_outcome<'a>(lines: &'a [ApprovalLine], id: &str) -> Option<&'a str> {
+    lines.iter().rev().find_map(|line| match line {
+        ApprovalLine::Decision {
+            id: decided,
+            result,
+            ..
+        } if decided == id => Some(result.outcome.as_str()),
+        _ => None,
+    })
+}
+
 /// The pending request `id`. A request that was decided answers with its outcome ("dropped;
 /// replaced by a170"), and nothing runs.
 pub fn find_request<'a>(lines: &'a [ApprovalLine], id: &str) -> Result<&'a ApprovalLine> {
@@ -579,14 +591,7 @@ pub fn find_request<'a>(lines: &'a [ApprovalLine], id: &str) -> Result<&'a Appro
         .into_iter()
         .find(|line| matches!(line, ApprovalLine::Request { id: pending, .. } if pending == id))
         .with_context(|| {
-            let decided = lines.iter().rev().find_map(|line| match line {
-                ApprovalLine::Decision {
-                    id: decided,
-                    result,
-                    ..
-                } if decided == id => Some(&result.outcome),
-                _ => None,
-            });
+            let decided = decided_outcome(lines, id);
             let waiting = waiting_approvals(lines)
                 .into_iter()
                 .find_map(|line| match line {

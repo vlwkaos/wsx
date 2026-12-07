@@ -1413,15 +1413,7 @@ pub fn say(app: &App, scope: &Scope, chat: Option<&str>, text: &str) -> Outcome<
 pub fn approve(app: &Arc<App>, scope: Scope, id: &str) -> Outcome<Value> {
     let lines = store::read_approvals(&scope.store).map_err(internal)?;
     if let Err(error) = owner::find_request(&lines, id) {
-        let decided = lines.iter().rev().find_map(|line| match line {
-            ApprovalLine::Decision {
-                id: decided,
-                result,
-                ..
-            } if decided == id => Some(&result.outcome),
-            _ => None,
-        });
-        return match decided {
+        return match owner::decided_outcome(&lines, id) {
             Some(outcome) => Ok(json!({ "ok": true, "decided": true, "message": outcome })),
             None => Err(Fault::new(409, "not_pending", format!("{error:#}"))),
         };
