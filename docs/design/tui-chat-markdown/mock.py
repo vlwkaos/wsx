@@ -124,10 +124,11 @@ def footer(width, hint, mode='CHAT'):
     return fit(cells('{k,f|%s} %s' % (mode, hint)), width)
 
 
-def row_of(name, tail, line, time, width, on=False, busy=False):
+def row_of(name, tail, line, time, width, on=False, busy=False, marks=''):
     one = '{t,b|%s}%s' % (name, ' {s|· %s}' % tail if tail else '')
     top = cells(one)
-    top = fit(top, width - len(time) - 1) + cells('{s|%s}' % time)
+    tag = len(time) + (len(marks) + 1 if marks else 0)
+    top = fit(top, width - tag - 1) + (cells(marks + ' ') if marks else []) + cells('{s|%s}' % time)
     spin = '{g|%s} ' % FRAMES[2] if busy else ''
     two = cells('  ' + spin + '{m|%s}' % (line if len(line) < width - 6 else line[:width - 7] + '…'))
     rows = [fit(top, width), fit(two, width)]
@@ -142,10 +143,14 @@ HOME = [('wsx', '', 'Done. The limit is a setting now: see the limits page and t
         ('release', 'webapp', 'Friday, once the form check passes.', '3h')]
 
 
+# ^ The marks: asks you, unread, as the web's Home row.
+MARKS = {1: '{r,b|!1}', 2: '{a,b|●}'}
+
+
 def home_rows(width, selected=0, busy=(0,)):
     out = []
     for n, (name, tail, line, time) in enumerate(HOME):
-        out += row_of(name, tail, line, time, width, n == selected, n in busy)
+        out += row_of(name, tail, line, time, width, n == selected, n in busy, MARKS.get(n, ''))
     return out
 
 
@@ -174,7 +179,8 @@ def wide(cols, rows, selected, task=False):
         task_w = 76
         chat_w = cols - side - 1 - task_w - 1
     # ^ One width for every sidebar row: the divider is one straight column.
-    side_rows = [tabs(side), fit([], side)] + home_rows(side - 1, selected, busy=(0,))
+    # ^ The sidebar lists the chats only (every project's, newest first), from the top row.
+    side_rows = home_rows(side - 1, selected, busy=(0,))
     side_rows = [fit(row, side) for row in side_rows]
     side_rows += [fit([], side)] * (rows - 1 - len(side_rows))
     head, body = chat_pane(chat_w, rows - 1, kind if kind != 'busy' else 'busy', title, agent)

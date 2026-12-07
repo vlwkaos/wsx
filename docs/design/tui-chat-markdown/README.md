@@ -50,7 +50,7 @@ From a width that is a setting (proposed `chat.wideColumns`, default 110) chat m
 like session mode and the web at 1280 px: the chat list at the left (Home, `Tab` for For you), the
 selected row's chat live at the right while `j`/`k` move; `Enter` or a click gives the keys to the
 chat, `Esc` back to the list. The chat view's rail (`Region::Rail`) and the Home list become this
-one sidebar. A task opens beside the chat as now (the chat gets the middle). Narrower: today's
+one sidebar: the chats only, every project's open chats newest first (name, its project when the name does not say it, marks `!N` asks you, `●` unread, the spinner working), no project heading and no Lead row. A task opens beside the chat as now (the chat gets the middle). Narrower: today's
 one-screen flow (the 80-column Home above stays as it is).
 
 The divider is one straight, full-height line from the tabs row to the footer. In the build the
