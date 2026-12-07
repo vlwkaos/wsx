@@ -943,14 +943,16 @@ fn routines_of(ledgers: &[Option<&Value>]) -> Vec<RoutineRow> {
 /// else the goal; else that nothing needs the owner (or no task yet).
 fn line(chat: &Value, need: Option<&Value>, counts: &ChatCounts) -> String {
     let text = |key: &str| chat[key].as_str().filter(|text| !text.is_empty());
+    // ^ A reply and a goal are markdown: the row shows their words, not the link syntax.
+    let plain = crate::ui::chat_markdown::plain;
     match (
         need.and_then(|item| item["label"].as_str()),
         text("last_reply"),
         text("goal"),
     ) {
         (Some(need), ..) => need.to_string(),
-        (None, Some(reply), _) => reply.to_string(),
-        (None, None, Some(goal)) => goal.to_string(),
+        (None, Some(reply), _) => plain(reply),
+        (None, None, Some(goal)) => plain(goal),
         _ if counts.open == 0 => "No tasks yet".into(),
         _ => "Nothing needs you".into(),
     }

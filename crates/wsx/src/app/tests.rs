@@ -5256,6 +5256,7 @@ fn chats_app(width: u16) -> (App, Tui) {
         line: format!("{chat} said hello"),
         asks: false,
         busy: false,
+        private: false,
     };
     home.chats = vec![row("shared", 20), row("plain", 10)];
     home.loaded = true;

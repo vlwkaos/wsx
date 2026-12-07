@@ -173,6 +173,19 @@ pub fn render(markdown: &str, width: usize, first: usize) -> (Vec<Vec<Cell>>, us
     (walker.lines, walker.links)
 }
 
+/// `markdown` as one line of plain words: what a row of a list shows of a reply (`[the page](url)`
+/// reads `the page`, `**bold**` reads `bold`), its lines joined by a space.
+pub fn plain(markdown: &str) -> String {
+    let (lines, _) = render(markdown, usize::MAX / 4, 0);
+    let words: Vec<String> = lines
+        .iter()
+        .map(|line| line.iter().map(|(char, ..)| *char).collect::<String>())
+        .filter(|line| !line.trim().is_empty())
+        .map(|line| line.trim().to_string())
+        .collect();
+    words.join(" ")
+}
+
 /// A container the walker is in: a quote's bar, or a list item with its marker.
 enum Frame {
     Quote,
@@ -650,6 +663,16 @@ mod tests {
     }
 
     /// An address that opens nothing stays readable after its words.
+    /// A row of a list shows a reply as plain words: no link syntax, no marks.
+    #[test]
+    fn plain_words_of_a_reply_for_a_list_row() {
+        assert_eq!(
+            plain("Done. See [the page](files/docs/a.md) and **the** `notes`.\n\n- next"),
+            "Done. See the page and the notes. • next"
+        );
+        assert_eq!(plain(""), "");
+    }
+
     #[test]
     fn an_address_that_opens_nothing_follows_its_words() {
         let (lines, count) = render("[the file](task/3/src/a.rs)", 80, 0);
