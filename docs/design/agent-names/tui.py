@@ -36,6 +36,30 @@ def write(out):
         '<pre style="display:inline-block;margin:0;padding:12px;font:14px/18px Menlo,monospace">%s</pre>' % '\n'.join(rows))
 
 
+def contrast(one, other):
+    """WCAG contrast of two RGB colours."""
+    def light(colour):
+        parts = (part / 255 for part in colour)
+        r, g, b = (part / 12.92 if part <= 0.04045 else ((part + 0.055) / 1.055) ** 2.4 for part in parts)
+        return 0.2126 * r + 0.7152 * g + 0.0722 * b
+    high, low = sorted((light(one), light(other)), reverse=True)
+    return (high + 0.05) / (low + 0.05)
+
+
+def look(entry, chosen):
+    """An entry's name and lead: the lead is dimmer, the chosen entry is one colour on its fill, and
+    each passes 4.5:1 (on the picture's page colour where the cell has no fill of its own)."""
+    y, row = next((y, row) for y, row in enumerate(tui.text().splitlines()) if entry in row)
+    at = [row.index(entry), row.index(entry) + entry.index('·') + 2]
+    name, lead = (tui.cells(colors=True)[y][x][1] for x in at)
+    fills = [tui.cells()[y][x][2] for x in at]
+    behind = fills[0] or (0x10, 0x10, 0x12)
+    ratios = [contrast(name, behind), contrast(lead, behind)]
+    assert (name == lead and fills[0] and fills[0] == fills[1]) if chosen else (ratios[1] < ratios[0] and not any(fills)), (entry, name, lead, fills)
+    assert min(ratios) >= 4.5, (entry, ratios)
+    print('  %s: name %.1f:1, lead %.1f:1 on %s' % ('highlighted' if chosen else 'plain', *ratios, '#%02x%02x%02x' % behind))
+
+
 tui = TuiPty([wsx, 'chat'], project, dict(os.environ), rows=14, cols=80)
 try:
     tui.wait_text(r'Juniper', 'Home did not list the chats', idle=1)
@@ -50,6 +74,7 @@ try:
         row = next((row.strip() for row in tui.text().splitlines() if line in row), None)
         assert row, 'the @ list has no entry %r:\n%s' % (line, tui.text())
         print('terminal @ entry: %s' % ' '.join(row.split()))
+        look(line, chosen=line.startswith('Disk limits'))
     write(at_page)
 finally:
     tui.close(b'\x01q')
