@@ -2012,7 +2012,6 @@ impl ChatRunner {
         }
         let skills = skills_link(&self.dir.path, root.as_deref())?;
         let settings = load_task_config(&self.main).unwrap_or_default();
-        let name = self.lead_name();
         let text = super::instructions::instructions(
             &self.project,
             &notes,
@@ -2024,7 +2023,7 @@ impl ChatRunner {
             self.dir.named(),
             &self.project,
             &chats::goal(&self.dir),
-            &name,
+            &self.agent_name,
         ) + &text;
         let text = match private {
             true => format!("{}\n\n{text}", private_note(&self.dir.path)),

@@ -3522,8 +3522,8 @@ if (await count(".chat-row .news-mark")) await fail("a chat read on this device 
     if (await count(".home-rows .folder-head")) await fail("an empty folder came back after a reload");
   }
   // ^ A chat of another project with a title, and one that runs in two projects (a hand-written
-  // `repos`, no command makes one yet): Home shows each once, in three lines, with the project
-  // line muted (docs/web-client-tasks.md "Home"). Closed again after the captures.
+  // `repos`, no command makes one yet): Home shows each once, with the projects muted before
+  // its message (docs/web-client-tasks.md "Home"). Closed again after the captures.
   const cli = JSON.parse(fs.readFileSync(wsxCli));
   const chatCmd = (...args) => execFileSync(cli.wsx, ["chat", ...args], { env: cli.env, cwd: cli.cwd, stdio: "pipe" }).toString();
   const goal = path.join(path.dirname(wsxCli), "rename-goal.md");
@@ -3546,9 +3546,9 @@ if (await count(".chat-row .news-mark")) await fail("a chat read on this device 
   // just before it, so read Home again.
   await send("Page.reload");
   await until(`!!(${homeRow("Fee table")}) && !!(${homeRow("shared")})`, "Home did not list both chats after a reload");
-  const lines3 = await evaluate(`['Fee table', 'shared'].map((name) => { const rows = [...document.querySelectorAll('.home-rows .chat-row')].filter((r) => r.getAttribute('aria-label').startsWith('Chat ' + name + ' of')); const proj = rows[0].querySelector('.row-proj').textContent; return { name: rows[0].querySelector('.row-name').firstChild.textContent, projects: proj, context: rows[0].querySelector('.row-context').textContent.slice(proj.length).trim(), copies: rows.length }; })`);
-  if (lines3[0].projects !== "calm · " || lines3[0].context !== "Work out the fee table." || lines3[1].projects !== "plans, calm · " || lines3.some((line) => line.copies !== 1))
-    await fail(`Home lists the titled chat and the chat of two projects as ${JSON.stringify(lines3)}`);
+  const titled = await evaluate(`['Fee table', 'shared'].map((name) => { const rows = [...document.querySelectorAll('.home-rows .chat-row')].filter((r) => r.getAttribute('aria-label').startsWith('Chat ' + name + ' of')); const proj = rows[0].querySelector('.row-proj').textContent; return { name: rows[0].querySelector('.row-name').firstChild.textContent, projects: proj, context: rows[0].querySelector('.row-context').textContent.slice(proj.length).trim(), copies: rows.length }; })`);
+  if (titled[0].projects !== "calm · " || titled[0].context !== "Work out the fee table." || titled[1].projects !== "plans, calm · " || titled.some((line) => line.copies !== 1))
+    await fail(`Home lists the titled chat and the chat of two projects as ${JSON.stringify(titled)}`);
   if (await evaluate("[...document.querySelectorAll('.home-rows .home-row')].some((row) => row.querySelector('.row-proj'))")) await fail("a project's home row names projects");
   // ^ A title the rule refuses is 400 with its reason; the id stays what `chat list` and the routes name.
   const refused = await evaluate(`fetch('api/tasks/${project}/chats/tuning/rename', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ title: 'x'.repeat(41) }) }).then(async (r) => ({ status: r.status, body: await r.json() }))`);

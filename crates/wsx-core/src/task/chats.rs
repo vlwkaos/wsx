@@ -368,7 +368,12 @@ pub fn join(dir: &ChatDir, project_id: &str) -> Result<bool> {
     if repos.is_empty() || repos.iter().any(|id| id == project_id) {
         return Ok(false);
     }
-    change_file(dir, |file| file.repos.push(project_id.to_string()))?;
+    change_file(dir, |file| {
+        // ^ Again under the lock: another writer may have added it since the read above.
+        if !file.repos.iter().any(|id| id == project_id) {
+            file.repos.push(project_id.to_string());
+        }
+    })?;
     Ok(true)
 }
 
