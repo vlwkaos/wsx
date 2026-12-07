@@ -1,5 +1,6 @@
 //! A reply stored before `turn_text` left progress lines out starts with them; `fold_progress`
-//! (run by `read_chat`) cuts them by the lines the agent logged, not by the shape of the text.
+//! (run by the log's windowed readers, `ChatDir::read_back_where` and `read_all_where`) cuts them by
+//! the lines the agent logged and the shape of a progress line, not by the shape of the text alone.
 //! ref: docs/tasks.md "Reply text"
 
 use serde_json::json;
@@ -102,4 +103,29 @@ fn the_chat_and_its_tail_read_an_old_reply_without_its_progress() {
     let tail = dir.read_tail(1 << 20).unwrap();
     assert_eq!(replies(&tail), ["I committed the files as befcf1e."]);
     std::fs::remove_dir_all(path).unwrap();
+}
+
+#[test]
+fn an_old_reply_with_an_answer_before_a_tool_call_stays_whole() {
+    // ^ #206 shape, 1: an answer written before a tool call, then a closing line. Old logs hold
+    // each block as a clipped line, the first line only.
+    let answer = "The gate passes.\n\n- 41 tests\n- none skipped\n\nPosted the answer.";
+    // ^ 2: one answer paragraph over 200 characters before a tool call; its line is a clip of 160.
+    let long = format!(
+        "{}.",
+        "The check ran against every platform and all of them passed".repeat(4)
+    );
+    let both = format!("{long}\n\nPosted the answer.");
+    let mut entries = log(&[
+        json!({ "unix_ms": 1, "kind": "agent", "text": "The gate passes." }),
+        json!({ "unix_ms": 2, "kind": "agent", "text": "Bash wsx chat post" }),
+        json!({ "unix_ms": 3, "kind": "agent", "text": "Posted the answer." }),
+        json!({ "unix_ms": 4, "kind": "reply", "id": 2, "to": [1], "text": answer }),
+        json!({ "unix_ms": 5, "kind": "agent", "text": format!("{}…", &long[..160]) }),
+        json!({ "unix_ms": 6, "kind": "agent", "text": "Bash wsx chat post" }),
+        json!({ "unix_ms": 7, "kind": "agent", "text": "Posted the answer." }),
+        json!({ "unix_ms": 8, "kind": "reply", "id": 3, "to": [1], "text": both }),
+    ]);
+    fold_progress(&mut entries);
+    assert_eq!(replies(&entries), [answer, both.as_str()]);
 }

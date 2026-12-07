@@ -1,4 +1,6 @@
-# Reply and progress (task 604, step 1: the design, not built)
+# Reply and progress (task 604: built on the proposal below; the owner's choice is still open)
+
+Status: the build step ran before the owner answered. Two choices are built as proposed and wait for the owner: progress hidden after the turn (not one muted line under the reply), and no name label on the typing bubble when the lead's own bubble is right above. Either is a small change in `bubbles.js` / `chat.rs`.
 
 Mockups: [web 390 px dark](reply-progress/web-390-dark.png), [light](reply-progress/web-390-light.png), [TUI 80 columns](reply-progress/tui-80.png); sources `web.html`, `tui.html`, `mock.css`, `render.mjs`.
 Counts: `analysis/analyze.py`, `analysis/agentmatch.py` (they read the owner's chat logs and Claude's session transcripts; not run by any check).
@@ -35,7 +37,7 @@ Cut tried and rejected: "every block before a tool call" (rule A). It matches th
 ## Old logs (read time)
 
 - Text alone cannot say where the progress ends: "first paragraph is one line of at most 200 characters" would change 205 of 400 and be wrong on 62 of the 263 matched replies (a real "Yes, in two steps." lead-in). Not done.
-- The log can: the reply's leading paragraphs that equal an `Agent` event logged since the previous reply, except the paragraph of the newest such event (that is the final block's own line, logged as progress too). On the 263 matched replies it agrees with the transcripts on all 263 (0 differ). Over the last 200 replies it changes 51 (iam-studio) and 53 (wsx). It lives in the one place both folds read: a log pass (`chat.rs`, before `reply_row` and its `quiet`/first-sentence) that cuts those paragraphs from a stored reply's text for display and search; the stored line stays.
+- The log can: the reply's leading paragraphs that equal an `Agent` event logged since the previous reply, except the paragraph of the newest such event (that is the final block's own line, logged as progress too). On the 263 matched replies it agrees with the transcripts on all 263 (0 differ). Over the last 200 replies it changes 51 (iam-studio) and 53 (wsx). It is `chat_host::fold_progress`, run by the log's windowed readers (`ChatDir::read_back_where`, `read_all_where`), so the chat, `read_tail` and the home rows read the same cut text before `reply_row` and its `quiet`/first-sentence; the stored line stays. Old `Agent` lines are clips (the block's first line, 160 characters), so the pass cuts a paragraph only when it is a progress line by the write-time shape (`progress_line`) and only when the walk reaches the paragraph of the newest line; an answer block that runs into an unmatched paragraph, or is longer than a line, is never cut (`chat_progress.rs`). Re-run on today's logs: 261 matched replies, all exact.
 - The `> message` marker rule (text before the first quote line is progress) fixes only 18 of 3066 replies and is a subset of the above: not needed.
 - New replies need no pass: `turn_text` writes them clean.
 

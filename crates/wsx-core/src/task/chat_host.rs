@@ -585,14 +585,19 @@ fn progress_cut(text: &str, seen: &[String]) -> Option<std::ops::Range<usize>> {
         })
     };
     let newest = text[start..].split("\n\n").filter_map(hit).min()?;
+    // ^ Progress is what write time calls progress (`progress_line`) and ends at the paragraph of
+    // the newest line, the reply's own first. A paragraph that is no progress line, or none the
+    // log names, ends the walk with no cut: an old line is a clip (the block's first line, 160
+    // characters), so a longer or several-line answer block can match it and must stay whole.
     let mut at = start;
     for paragraph in text[start..].split("\n\n") {
         match hit(paragraph) {
-            Some(index) if index != newest => at += paragraph.len() + 2,
-            _ => break,
+            Some(index) if index == newest => return (at > start).then_some(start..at),
+            Some(_) if progress_line(paragraph) => at += paragraph.len() + 2,
+            _ => return None,
         }
     }
-    (at > start).then_some(start..at)
+    None
 }
 
 /// The entries since the lead's last reply that are its own steps and lines, newest first.

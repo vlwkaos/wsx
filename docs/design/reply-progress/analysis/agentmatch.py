@@ -20,9 +20,10 @@ def R2(log,i):
     final=min(h for h in hit if h is not None)    # newest matching event = the final block's own line
     out=[]
     for p,h in zip(paras,hit):
-        if h is None or h==final: break
+        if h==final: return out          # the reply's own first line: the cut ends here
+        if h is None or not short_line(p): return []   # an unmatched or answer-shaped paragraph: no cut
         out.append(p)
-    return out
+    return []
 tot=ok=fp=miss=0; chg=0; diffs=[]
 for chat,proj in [('iam-studio','-Users-vlwkaos-ws-iam-studio'),('wsx','-Users-vlwkaos-ws-wsx')]:
     log=[json.loads(l) for l in open(f'{H}/.local/state/wsx/tasks/chats/{chat}/log.jsonl')]
