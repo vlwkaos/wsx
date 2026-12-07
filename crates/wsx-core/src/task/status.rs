@@ -846,7 +846,8 @@ fn ready(
     waits_on: Option<WaitsOn>,
     now_ms: u64,
 ) -> Status {
-    if let Some(hold) = &record.hold {
+    // ^ A hold keeps a change from landing: a task that changed nothing is closed as any other.
+    if let Some(hold) = record.hold.as_ref().filter(|_| !record.nothing_to_land()) {
         return words(
             "held",
             "Held",
@@ -894,6 +895,7 @@ fn ready(
         }
     }
     let ask = ready_ask(dir, record, &outcomes);
+    let mut checks = clip(&checks, FACT_CHARS);
     if !ask.lands.is_empty() {
         checks.push_str(&format!("; it lands {} {}", ask.lands, target(record)));
     }
@@ -985,11 +987,13 @@ pub fn ready_ask(
             );
         }
     }
-    if let Some(hold) = &record.hold {
+    // ^ The head is one line, whatever the hold's or the finding's text.
+    let line = |text: &str| text.split_whitespace().collect::<Vec<_>>().join(" ");
+    if let Some(hold) = record.hold.as_deref().filter(|_| !unchanged) {
         return ask(
             "open, try it, then Land",
             "try it, then Land",
-            &format!("Try it, then Land: {}", hold.trim()),
+            &format!("Try it, then Land: {}", line(hold)),
             short(hold),
         );
     }
@@ -1001,7 +1005,7 @@ pub fn ready_ask(
         };
         if let Some(did) = did {
             let first = findings.first().map_or("", String::as_str);
-            let head = format!("{}: {}", upper_first(did), first.trim());
+            let head = format!("{}: {}", upper_first(did), line(first));
             return ask(
                 &format!("open: {did}"),
                 did,
@@ -1019,7 +1023,7 @@ pub fn ready_ask(
             "open and close it, it changed nothing",
             "close it, it changed nothing",
             "Close it: it changed nothing.",
-            String::new(),
+            record.hold.as_deref().map(short).unwrap_or_default(),
         ),
         [] if !items.is_empty() => ask(
             "open and Land",

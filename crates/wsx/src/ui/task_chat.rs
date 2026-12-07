@@ -457,7 +457,7 @@ pub fn hints(chat: &ChatScreen) -> Vec<String> {
             }
             let mut hints = vec!["(i)message".into(), "(/)find".into()];
             if let Some(need) = chat.thread_need().filter(|need| need.kind == "land") {
-                let hint = if need.close { "(L) close" } else { "(L)and" };
+                let hint = if need.close { "(L)close" } else { "(L)and" };
                 hints.insert(0, hint.into());
             }
             if !chat.links().is_empty() {

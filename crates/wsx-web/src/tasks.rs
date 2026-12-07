@@ -342,7 +342,8 @@ fn build_overview(
         let key = news.thread.as_deref();
         key.is_some_and(|key| task::thread::read_since(&tail, key, news.unix_ms))
     };
-    // ^ An item of a task that waits to land is part of that task's row, not a message of its own.
+    // ^ An item of a task that waits for the owner is part of that task's row, not a message of
+    // its own.
     let news = check_items
         .iter()
         .rfind(|item| {
@@ -1353,6 +1354,14 @@ pub fn read_thread(scope: &Scope, key: &str, chat: Option<&str>) -> Outcome<Valu
 /// `wsx task <command> <task>`: `close`, and `hand` and `handback` (`hand --back`), which open and
 /// close the hand session the way the CLI does (docs/tasks.md "By hand").
 pub fn run_task(scope: &Scope, command: &str, task: u32) -> Outcome<Value> {
+    // ^ The pages offer Close only for a ready task that changed nothing, and so does this route.
+    if command == "close" {
+        let record = open_task(scope, task)?.read_record().map_err(internal)?;
+        if !record.nothing_to_land() {
+            let why = "only a ready task that changed nothing closes here";
+            return Err(Fault::new(409, "refused", why.to_string()));
+        }
+    }
     run_wsx(scope, view::action_argv(command, task.into()))
 }
 

@@ -149,11 +149,18 @@ fn each_kind_of_ready_task_says_what_to_do_check_and_land() {
     assert_eq!(said.line, "#5: open, try it, then Land");
     assert_eq!(said.check, "try the new search on a phone");
 
+    // A hold has nothing to keep back: it is closed, and the hold's words are what to check.
+    let empty = ready(json!({ "paths_total": 0, "commits": 0, "hold": "read the report" }));
+    let said = need(&empty);
+    assert_eq!(said.line, "#6: open and close it, it changed nothing");
+    assert_eq!((said.check.as_str(), said.close), ("read the report", true));
+    assert_eq!(label(&empty).1, "unchanged");
+
     let stopped = ready(json!({ "waiting": {
         "on": "land_stopped", "reason": "main has uncommitted changes", "since_unix_ms": 3,
     } }));
     let said = need(&stopped);
-    assert_eq!(said.line, "#6: open: the land stopped");
+    assert_eq!(said.line, "#7: open: the land stopped");
     assert_eq!(said.check, "main has uncommitted changes");
 
     let refused = ready(json!({}));
@@ -169,7 +176,7 @@ fn each_kind_of_ready_task_says_what_to_do_check_and_land() {
         })
         .unwrap();
     let said = need(&refused);
-    assert_eq!(said.line, "#7: open: the review did not pass");
+    assert_eq!(said.line, "#8: open: the review did not pass");
     assert_eq!(said.check, "the test is missing");
 
     // For you has the row's words, with the title beside them.

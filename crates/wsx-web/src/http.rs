@@ -1595,7 +1595,7 @@ async fn task_act(
 ) -> Outcome<Json<Value>> {
     use wsx_core::task::HostRequest;
     tasks_allowed(&app, true)?;
-    // ^ `close` is plain: wsx refuses it while the task has commits that did not land.
+    // ^ `close` is plain, and only of a ready task that changed nothing (`run_task`).
     if matches!(action.as_str(), "hand" | "handback" | "close") {
         act_budget(&app, &device)?;
         return with_scope_long(&app, project, move |scope| {

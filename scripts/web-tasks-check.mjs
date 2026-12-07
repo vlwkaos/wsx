@@ -2098,7 +2098,7 @@ phase("The task sheet of #2: how it does, one sentence of what chan");
 await go(page(2));
 await until("document.querySelectorAll('dialog.task-sheet[open] .task-section.task-fold').length >= 1", "the task sheet did not show the folded report");
 let told = await story();
-if (told.steps || told.summary !== "did: WORK a.txt HV" || !/^Checks 1 of 1 passed\. Land it to put it on main\.$/.test(told.next)) await fail(`the top of a ready task reads ${JSON.stringify(told)}`);
+if (told.steps || told.summary !== "did: WORK a.txt HV" || !/^Checks 1 of 1 passed; it lands .+ on main\.$/.test(told.next)) await fail(`the top of a ready task reads ${JSON.stringify(told)}`);
 if (!(await sheetState()).startsWith("Ready: ")) await fail(`a ready task's state reads ${await sheetState()}`);
 // ^ The top bar is short: the number and the state word; the whole title is the heading under it (docs/design/task-asks/README.md).
 const sheetTitle = await evaluate("(() => { const bar = document.querySelector('.task-sheet .bar'); return [bar.querySelector('.bar-label')?.textContent, !!bar.querySelector('.bar-state'), document.querySelector('.task-sheet .story-title')?.textContent ?? '']; })()");
@@ -2214,7 +2214,7 @@ await shot("answer-from-sheet", ".composer-send");
 await typeInto(".composer-field", `see the logs #4\nRUN wsx task add 4 "WORK answered4.txt" -p ui --json`);
 await click(".composer-send");
 await go(page(4));
-await until("/^.+\\. Land it to put it on main\\.$/.test(document.querySelector('.story-next')?.textContent ?? '')", "#4 did not resume after the manager's add", 300);
+await until("/^.+; it lands .+ on main\\.$/.test(document.querySelector('.story-next')?.textContent ?? '')", "#4 did not resume after the manager's add", 300);
 await until("document.querySelectorAll('.task-talk .bubble').length === 1", "the manager's add is not in the sheet's messages", 60);
 if ((await nextButtons()).includes("Answer")) await fail("a ready task's sheet offers Answer");
 
@@ -2259,7 +2259,7 @@ await pause(3000);
 await clickNext("Hand back");
 await until("[...document.querySelectorAll('.notice')].some((node) => /^#4: /.test(node.textContent))", "Hand back of #4 showed no outcome", 60);
 await until("!document.querySelector('.notice')", "the outcome did not clear itself", 80);
-await until("/^.+\\. Land it to put it on main\\.$/.test(document.querySelector('.story-next')?.textContent ?? '')", "#4 did not come back ready after Hand back", 300);
+await until("/^.+; it lands .+ on main\\.$/.test(document.querySelector('.story-next')?.textContent ?? '')", "#4 did not come back ready after Hand back", 300);
 await closeSheet("#4 again");
 
 phase("The manager chat attaches files as a session's chat does, an");

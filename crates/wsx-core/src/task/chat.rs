@@ -599,7 +599,8 @@ pub struct ChatRow {
     /// title, under the `text` that says what to do and the `note` that says what to check.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub need: Option<String>,
-    /// On a landed task's line: what changed, the first line of its result's `changed`.
+    /// On a landed task's line: what changed, the first line of its result's `changed`. On a
+    /// `need` row: what to check.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub note: Option<String>,
     /// An event line's leading task.

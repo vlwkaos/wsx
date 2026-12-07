@@ -54,6 +54,10 @@ if (args[0] === "--tui") {
       await shot(`${name}-${width}`);
     }
   }
+  // ^ The route closes no task with a change: #1 is refused.
+  const refused = await page.evaluate(`fetch('api/tasks/for-you').then((r) => r.json()).then((all) => fetch('api/tasks/' + all[0].project + '/t/1/close', { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}' })).then(async (r) => r.status + ' ' + await r.text())`);
+  if (!refused.startsWith("409 ") || !refused.includes("changed nothing")) throw new Error(`a close of #1 answers ${refused}`);
+  console.log(`web close of #1: ${refused}`);
   // ^ #3 changed nothing: the Close in its thread ends it.
   await page.viewport(390, 844, 2);
   await page.go("#/c/lead/thread/task-3");

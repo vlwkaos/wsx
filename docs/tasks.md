@@ -89,15 +89,15 @@ One function, `task::status::status` in `crates/wsx-core/src/task/status.rs`, pu
 
 ### Ready
 
-A ready task that waits for the owner says what to do, what to check and what lands, in words made once (`status::ready_ask`) and read at each read. Its chat row (`needs::TaskNeed`: `line`, `check`, `lands`) is `#n: <row>`, the check line and `Asks you · <lands> · <title>`; For you has the same three, Home the first line, its thread starts with the ask (a bold first line, `Lands <lands> on <main>.`, the worker's summary and Land) above its To check items, and its status label is `Ready: <the row without "open">`, its sentence `Ready for <how long>: <that>. <checks, and what lands where>.` (a held task and a stopped land keep the labels of the table above). `lands` is `2 commits, 3 files` (`commits` and `paths_total` of the revision). While the task has an open item the ask has no pictures: each item shows its own. The first row that matches wins:
+A ready task that waits for the owner says what to do, what to check and what lands, in words made once (`status::ready_ask`) and read at each read. Its chat row (`needs::TaskNeed`: `line`, `check`, `lands`) is `#n: <row>`, the check line and `Asks you · <lands> · <title>`; For you has the same three (the TUI's For you: the row and the title), Home the first line, its thread starts with the ask (a bold first line, `Lands <lands> on <main>.`, the worker's summary and Land) above its To check items, and its status label is `Ready: <the row without "open">`, its sentence `Ready for <how long>: <that>. <checks, and what lands where>.` (a held task and a stopped land keep the labels of the table above). `lands` is `2 commits, 3 files` (`commits` and `paths_total` of the revision). While the task has an open item the ask has no pictures: each item shows its own. The first row that matches wins:
 
 | Ready task | Row | Check line |
 |---|---|---|
 | its land stopped | open: the land stopped | the reason |
-| held | open, try it, then Land | the hold's words |
+| held, with a change | open, try it, then Land | the hold's words |
 | the review did not pass, or gave no verdict | open: the review did not pass, or open: the review gave no verdict | its first finding, or why |
 | open To check items | open, check 2 things, then Land (changed nothing: then close it) | First: <item> (one item: the item) |
-| changed nothing | open and close it, it changed nothing | none |
+| changed nothing | open and close it, it changed nothing | none (a held one: the hold's words) |
 | every item decided | open and Land | All 2 checked |
 | no item | open and Land, nothing to check | The checks passed, or No checks ran |
 

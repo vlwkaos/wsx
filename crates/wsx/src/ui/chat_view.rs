@@ -49,7 +49,7 @@ pub fn detail_hints(view: &ChatView) -> Vec<String> {
     let mut hints = vec!["(j/k)scroll".to_string()];
     for (shown, hint) in [
         (has("land"), "(L)and"),
-        (has("close"), "(L) close"),
+        (has("close"), "(L)close"),
         (has("answer"), "(a)nswer"),
         (has("handback"), "(H)and back"),
         (has("hand") && !has("handback"), "(H)and"),
