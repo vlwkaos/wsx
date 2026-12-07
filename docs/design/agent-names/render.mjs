@@ -1,6 +1,6 @@
 // Renders the pictures of README.md "The owner's two asks": the web client of target/debug/wsx on a
 // fixture wsx of its own under .work/names-mock, at 390 px (2x) and 1280 px.
-//   cargo build -p wsx -p wsx-daemon && node docs/design/agent-names/render.mjs [home|tui]
+//   cargo build -p wsx -p wsx-daemon && node docs/design/agent-names/render.mjs [home|tui|rename]
 // `home`: only the Home rows; `tui`: only the TUI's Home and `@` list (tui.py), from the same fixture.
 // It fails when the `@` lists or the Rename sheet do not read as the pictures say, and prints what it read.
 // Inside a task boundary Chrome cannot start its own sandbox: point CHROME_BIN at a script that
@@ -11,6 +11,7 @@ import net from "node:net";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { animationsEnded, designLint, launch, pair, pause } from "../../../scripts/web-cdp.mjs";
+import { renameOptions } from "./rename-options.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const root = path.resolve(here, "../../..");
@@ -19,6 +20,7 @@ const fixture = path.join(work, "f");
 const wsx = path.join(root, "target/debug/wsx");
 const onlyTui = process.argv.includes("tui");
 const onlyHome = process.argv.includes("home");
+const onlyRename = process.argv.includes("rename");
 
 // The lead names, by chat id; a project's first chat has the project's name as its id.
 const NAMES = { wsx: "Juniper", "lead-set-limits": "Otter", "web-polish": "Fennel", webapp: "Basalt" };
@@ -152,6 +154,19 @@ const shots = [
 const page = await launch({ captures: here, prefix: "", timeoutSeconds: 120 });
 await page.viewport(390, 844, 2);
 await pair(page, `${origin}/`, cli("web", "pair", "--site", "mock").split("\n")[0].split(" ").at(-1));
+if (onlyRename) {
+  await renameOptions({ page, work });
+  const terminal = path.join(work, "rename-tui.html");
+  execFileSync("python3", ["-B", path.join(here, "tui.py"), wsx, projects[0].folder, terminal], { env, stdio: "inherit" });
+  await page.viewport(1500, 1200, 2);
+  await page.send("Page.navigate", { url: `file://${terminal}` });
+  await page.until("location.href.endsWith('rename-tui.html') && !!document.getElementById('all')", "the terminal screens did not load");
+  const box = await page.evaluate("(({ width, height }) => ({ width, height }))(document.getElementById('all').getBoundingClientRect())");
+  await page.capture("rename-tui", { x: 0, y: 0, ...box, scale: 1 });
+  console.log("rename-tui.png");
+  await page.cleanup();
+  process.exit(0);
+}
 const linter = designLint({ evaluate: page.evaluate, captures: work, file: "names" });
 const same = (what, read, expected) => {
   if (JSON.stringify(read) !== JSON.stringify(expected)) throw new Error(`${what}: ${JSON.stringify(read)}, not ${JSON.stringify(expected)}`);

@@ -167,3 +167,28 @@ named by its project:
 | the menu | the sheet |
 | --- | --- |
 | ![the main chat's menu](main-menu-lead-390.png) | ![the main chat's sheet](main-rename-lead-390.png) |
+
+## Rename, three options (not built; waits for the owner's pick)
+
+Mockups over the real build: `render.mjs rename` (`rename-options.mjs` changes the page in place,
+`tui.py` paints the terminal popups).
+
+| | A: bottom sheet (recommended) | B: card, tidied | C: bottom sheet, one name each |
+|---|---|---|---|
+| Looks like | Usage, task and To check sheets | New chat's card, as today | as A |
+| Menu, main chat | Rename lead | Rename lead | Rename lead |
+| Menu, other chat | Rename chat and lead | Rename chat and lead | Rename chat; Rename lead |
+| Buttons | Back, Save | Cancel, Save | Back, Save |
+| Terminal `R` | both names, Tab between; main chat: the lead | as A | `R` chat, `L` lead |
+| Picture | ![A](rename-option-a.png) | ![B](rename-option-b.png) | ![C](rename-option-c.png) |
+
+In all three:
+- One focus mark: the field's border turns accent, with no outer ring (as the message box).
+- No selected text; the cursor sits at the end.
+- Typed values are in the text colour. Today they take the label's grey and read as placeholders.
+- The two field rules would also change New chat's and Add project's fields.
+
+Today ([pictures](rename-today.png)): New chat is the same centered card the rename uses. In the
+terminal `R` renames only the chat and refuses on the main chat.
+
+![Terminal: today and the options](rename-tui.png)
