@@ -242,6 +242,11 @@ export function CheckBubble({ project, row, names, fresh, onReply, link }) {
     <//>`;
 }
 
+// Whether the lead's own bubble is the last row of the chat, with no other speaker's row after
+// it: the typing bubble then joins it and leaves out the name (an owner message, even one still
+// sending, puts the name back).
+export const leadSpeaksLast = (rows) => rows.at(-1)?.kind === "message" && rows.at(-1).author === "manager";
+
 // The manager writes: three dots, still where the user asked for less motion. `line` is the last
 // line it wrote this turn (`activity` of the chat, not a tool step), one muted line before the
 // dots. `joined`: its last bubble is right above, so the name is not said again.

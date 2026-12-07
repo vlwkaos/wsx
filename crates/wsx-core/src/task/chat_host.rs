@@ -328,15 +328,11 @@ pub struct ChatEntry {
 /// sentence (`firstSentence` in lib.js). A progress line is logged whole (`ChatEvent::Agent`).
 pub const LINE_CHARS: usize = 200;
 
-fn one_line(text: &str) -> bool {
-    let text = text.trim();
-    !text.contains('\n') && text.chars().count() <= LINE_CHARS
-}
-
 /// Whether a reply to a turn of only events is quiet: one line of at most 200 characters. A
 /// longer reply (a table, a list, paragraphs) is a message even after events.
 pub fn quiet_reply(text: &str) -> bool {
-    one_line(text)
+    let text = text.trim();
+    !text.contains('\n') && text.chars().count() <= LINE_CHARS
 }
 
 /// Whether a text block of a turn, with a tool call after it, is progress and no part of the
@@ -344,7 +340,7 @@ pub fn quiet_reply(text: &str) -> bool {
 /// longer or in several lines is an answer, even before a tool call. The block stays in the
 /// log as an `Agent` line. ref: docs/tasks.md "Reply text"
 pub fn progress_line(text: &str) -> bool {
-    one_line(text) && !text.contains(QUOTE_REF)
+    quiet_reply(text) && !text.contains(QUOTE_REF)
 }
 
 /// Whether a reply says nothing to the owner: `-` (nothing changed) or no text. It is quiet, and
@@ -536,68 +532,6 @@ impl ChatEntry {
             _ => None,
         }
     }
-}
-
-/// A line in the form `ChatEvent::Agent` stores it against a paragraph of a reply: spaces
-/// collapsed, no closing `…` or `.`.
-fn plain(text: &str) -> String {
-    let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
-    text.trim_end_matches(['…', '.']).to_string()
-}
-
-/// Replies stored before `turn_text` left the progress lines out start with them. A leading
-/// paragraph that is a line the agent logged since the previous reply (an `Agent` line that is
-/// no `said` one: those exist only from the turns that wrote clean replies) is progress and
-/// leaves the text, except the paragraph of the newest such line, which is the reply's own
-/// first line (the last block is logged as a line too). On 263 turns checked against Claude's
-/// own transcripts it cut exactly what they show. Called by the windowed readers of the log (`ChatDir::read_back_where`, `read_all_where`, so the chat, its tail and the home rows); the log keeps
-/// the stored text. ref: docs/tasks.md "Reply text"
-pub fn fold_progress(log: &mut [ChatEntry]) {
-    let mut lines: Vec<String> = Vec::new();
-    for entry in log {
-        match &mut entry.event {
-            // ^ Short lines (a bare `Read`) are no evidence of a paragraph.
-            ChatEvent::Agent { text, said: false } if text.chars().count() > 8 => {
-                lines.push(plain(text))
-            }
-            ChatEvent::Reply { text, .. } => {
-                let seen = std::mem::take(&mut lines);
-                if let Some(cut) = progress_cut(text, &seen) {
-                    text.drain(cut);
-                }
-            }
-            _ => {}
-        }
-    }
-}
-
-/// The leading progress paragraphs of the reply `text` (after its quote line), or None.
-fn progress_cut(text: &str, seen: &[String]) -> Option<std::ops::Range<usize>> {
-    let start = text.len() - split_quote(text).1.len();
-    // ^ The index of the newest line a paragraph is the start of (or starts with): smaller is newer.
-    let hit = |paragraph: &str| {
-        let paragraph = plain(paragraph);
-        if paragraph.is_empty() {
-            return None;
-        }
-        seen.iter().rev().position(|line| {
-            line.starts_with(paragraph.as_str()) || paragraph.starts_with(line.as_str())
-        })
-    };
-    let newest = text[start..].split("\n\n").filter_map(hit).min()?;
-    // ^ Progress is what write time calls progress (`progress_line`) and ends at the paragraph of
-    // the newest line, the reply's own first. A paragraph that is no progress line, or none the
-    // log names, ends the walk with no cut: an old line is a clip (the block's first line, 160
-    // characters), so a longer or several-line answer block can match it and must stay whole.
-    let mut at = start;
-    for paragraph in text[start..].split("\n\n") {
-        match hit(paragraph) {
-            Some(index) if index == newest => return (at > start).then_some(start..at),
-            Some(_) if progress_line(paragraph) => at += paragraph.len() + 2,
-            _ => return None,
-        }
-    }
-    None
 }
 
 /// The entries since the lead's last reply that are its own steps and lines, newest first.

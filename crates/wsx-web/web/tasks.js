@@ -3,12 +3,12 @@
 // task's or the project overview's sheet over the chat (docs/web-client-tasks.md). Fixed actions
 // go straight to wsx.
 import { api } from "./api.js";
-import { html, Icon, keepIn, plural, readMap, useCoalescedLoad, useEffect, useFollowEnd, useLayoutEffect, leadSpeaksLast, useNow, useRef, useState } from "./lib.js";
+import { html, Icon, keepIn, plural, readMap, useCoalescedLoad, useEffect, useFollowEnd, useLayoutEffect, useNow, useRef, useState } from "./lib.js";
 import { can, chatHash, goBack, leaveFor, sheetHash, shows, state, touch, update, useEventLoad, useStore } from "./store.js";
 import { Back, confirmDialog, MoreMenu, toast, useWide } from "./ui.js";
 import { ThreadLink, ThreadPage, threadReply, threadsOf } from "./threads.js";
 import { ComposerBox, grow, JumpButton, Suggestions, useDraft, useListKeys, useRecent, withNewLine } from "./chat.js";
-import { Bubble, CheckBubble, conversation, Dots, Fold, QuietReply, StatusLine, TalkLine, Typing } from "./bubbles.js";
+import { Bubble, CheckBubble, conversation, Dots, Fold, leadSpeaksLast, QuietReply, StatusLine, TalkLine, Typing } from "./bubbles.js";
 import { FindBar, FindButton } from "./find.js";
 import { markFound, quoteSplit, useReply, withQuote } from "./reply.js";
 import { useGesture, useKey } from "./interact.js";

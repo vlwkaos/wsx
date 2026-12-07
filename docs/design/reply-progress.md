@@ -3,7 +3,7 @@
 Decided by the lead from the owner's words (6685: the main chat piles up too fast and reads as verbose): after a turn the progress lines are hidden, with no muted line under the reply; they stay in the log as `Agent` events. The typing bubble leaves out the lead's name only when the lead's own bubble is the chat's last row, with no other speaker's row between (`leadSpeaksLast` in `web/lib.js`, tested in `tests/typing.test.mjs`: joined, and not joined after an owner message, also one still sending). The mockup shows both: "turn done" (the owner wrote after the reply: name stays) and "lead's bubble is the last row" (joined).
 
 Mockups: [web 390 px dark](reply-progress/web-390-dark.png), [light](reply-progress/web-390-light.png), [TUI 80 columns](reply-progress/tui-80.png); sources `web.html`, `tui.html`, `mock.css`, `render.mjs`.
-Counts: `analysis/analyze.py`, `analysis/agentmatch.py` (they read the owner's chat logs and Claude's session transcripts; not run by any check).
+Counts: `analysis/analyze.py` (it reads the owner's chat logs and Claude's session transcripts, not run by any check).
 
 ## Cause, one level deeper
 
@@ -34,16 +34,13 @@ Last 200 replies of each chat; 173 of iam-studio and 91 of wsx matched (the rest
 So 94 of 264 matched replies would change (36%); the two rules differ on none of them, because every such block in these logs is one line. A line of 161-200 characters is progress here (11 of them, e.g. "Found it: YouTube now sends an 18 KB response header block ...", "Disk is critically low (1 GB) ..."): they are findings, but the reply that follows says them again. Every block the rule drops is one line; the longest are 14 blocks of 150-200 characters, all findings or plans, none an answer. No reply lost an answer; the rule's cost is a one-line finding before a tool call that is not repeated in the reply: it stays in the log (`Agent`).
 Cut tried and rejected: "every block before a tool call" (rule A). It matches the data too, but would drop #206's answer written before a tool call, so the one-line shape is the guard.
 
-## Old logs (read time)
+## Old logs
 
-- Text alone cannot say where the progress ends: "first paragraph is one line of at most 200 characters" would change 205 of 400 and be wrong on 62 of the 263 matched replies (a real "Yes, in two steps." lead-in). Not done.
-- The log can: the reply's leading paragraphs that equal an `Agent` event logged since the previous reply, except the paragraph of the newest such event (that is the final block's own line, logged as progress too). On the 263 matched replies it agrees with the transcripts on all 263 (0 differ). Over the last 200 replies it changes 51 (iam-studio) and 53 (wsx). It is `chat_host::fold_progress`, run by the log's windowed readers (`ChatDir::read_back_where`, `read_all_where`), so the chat, `read_tail` and the home rows read the same cut text before `reply_row` and its `quiet`/first-sentence; the stored line stays. Old `Agent` lines are clips (the block's first line, 160 characters), so the pass cuts a paragraph only when it is a progress line by the write-time shape (`progress_line`) and only when the walk reaches the paragraph of the newest line; an answer block that runs into an unmatched paragraph, or is longer than a line, is never cut (`chat_progress.rs`). Re-run on today's logs: 261 matched replies, all exact.
-- The `> message` marker rule (text before the first quote line is progress) fixes only 18 of 3066 replies and is a subset of the above: not needed.
-- New replies need no pass: `turn_text` writes them clean.
+Old replies stay as written. A read-time cut was built and removed: text alone cannot say where progress ends (a first-line rule would change 205 of 400 replies and be wrong on 62 of 263), and the log's own lines match only by clipped text, a heuristic run on every read. Write time (`turn_text`) is the fix.
 
 ## Two folds, one text
 
-`turn_events` quiet (`quiet_reply(&text)` in `on_result`) judges the written reply, which was "progress + answer" (two lines, so never quiet): the lead's own work after events showed as a bubble. With the reply alone it is judged right. `chat::reply_row` (muted line, first sentence, memo #594) reads the stored text: the old-log pass above gives it the same clean text. Both then use one function.
+`turn_events` quiet (`quiet_reply(&text)` in `on_result`) judges the written reply, which was "progress + answer" (two lines, so never quiet): the lead's own work after events showed as a bubble. With the reply alone it is judged right. `chat::reply_row` (muted line, first sentence, memo #594) reads the stored text, which is now the reply alone for new turns; both folds see the same text.
 
 ## Where progress shows
 
@@ -56,8 +53,8 @@ Cut tried and rejected: "every block before a tool call" (rule A). It matches th
 
 Why hidden after the turn, not one muted line: the reply already says the outcome, and rule task-asks-one-flow says not to retell the same in two places. A folded line must say something useful; "Three blank lines before def store; trimming to two" is not useful to the owner once the commit is reported.
 
-## Build (after agreement)
-- `agent.rs`: `turn_text(blocks: &[Block], fallback)` with `Block { text, tool_after }`; claude and pi record whether a tool call came after each block; a test per case below.
-- `chat_host.rs`: `ChatEvent::Agent { text, said }` (`said` default false, not written when false) so the bubble and the status line show a line, not a tool step; `activity` prefers the last said line. The quiet limit is exported as the progress limit.
-- `chat.rs`: the read-time pass; `bubbles.js` `Typing`: the progress line, and no label after the same lead's bubble; `task_chat.rs` unchanged except it reads the new `activity`.
-- Unit tests on `turn_text`: #206 (answer, tool call, short closing line: both stay), #572 (progress, then two markers: progress leaves, markers stay), this capture (progress, tool, answer: the answer alone). Plus one test on the read-time pass with the log of this capture. A web check only if the label rule cannot be shown by a unit test.
+## Built
+- `agent.rs`: `turn_text(blocks: &[Block], fallback)` with `Block { text, tool_after }`, filled by `note_blocks` for claude and pi.
+- `chat_host.rs`: `ChatEvent::Agent { text, said }`; `last_line` and `activity`; `progress_line` and `LINE_CHARS`.
+- `bubbles.js`: `Typing` shows the line, and no name when `leadSpeaksLast`.
+- Tests: `turn_text` for #206, #572 and this capture (`stream_tests.rs`), `chat_activity.rs`, `typing.test.mjs`.

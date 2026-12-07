@@ -1,4 +1,4 @@
-// When the typing bubble joins the lead's last bubble (web/lib.js `leadSpeaksLast`): only with the
+// When the typing bubble joins the lead's last bubble (web/bubbles.js `leadSpeaksLast`): only with the
 // lead's own bubble as the chat's last row. Run by interact.rs with `node --test`.
 import { register } from "node:module";
 import { test } from "node:test";
@@ -6,10 +6,14 @@ import assert from "node:assert/strict";
 
 register(`data:text/javascript,${encodeURIComponent(`
   export function resolve(name, context, next) {
-    const vendored = /^\\.\\/(preact|preact-hooks|htm)\\.js$/.test(name) && !context.parentURL.includes("/vendor/");
+    const vendored = /^\\.\\/(preact|preact-hooks|htm|markdown-it|mermaid|highlight)\\.js$/.test(name) && !context.parentURL.includes("/vendor/");
     return next(vendored ? name.replace("./", "./vendor/") : name, context);
   }`)}`);
-const { leadSpeaksLast } = await import("../web/lib.js");
+// ^ bubbles.js pulls in the page's markdown and store modules, which read browser globals when
+// they load: a chain of no-ops stands in for the ones that are only called, never read, here.
+const noop = new Proxy(function () {}, { get: () => noop, apply: () => noop });
+globalThis.markdownit = noop;
+const { leadSpeaksLast } = await import("../web/bubbles.js");
 
 const lead = { kind: "message", author: "manager" };
 const owner = { kind: "message", author: "owner" };

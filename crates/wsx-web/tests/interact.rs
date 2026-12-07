@@ -1,6 +1,6 @@
 //! The web client's plain functions, checked under Node's own test runner with no browser: the
 //! interaction recognizers (web/interact.js, `interact.test.mjs`) and when the typing bubble joins
-//! the lead's (web/lib.js `leadSpeaksLast`, `typing.test.mjs`).
+//! the lead's (web/bubbles.js `leadSpeaksLast`, `typing.test.mjs`).
 
 use std::path::Path;
 use std::process::Command;

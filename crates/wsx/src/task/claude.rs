@@ -1,10 +1,9 @@
 //! Claude worker adapter: one `claude -p` process with stream JSON on stdin and stdout.
 //! ref: docs/tasks.md "Claude adapter"; knowledge "Headless Worker Transport"
 
-use super::agent::Block;
 use super::agent::{
     end_stream, note_blocks, read_json_lines, thinking_chars, turn_text, AgentLine, AgentProcess,
-    Launch, TurnResult, UsageLimit,
+    Block, Launch, TurnResult, UsageLimit,
 };
 use super::boundary::Boundary;
 use anyhow::{Context, Result};

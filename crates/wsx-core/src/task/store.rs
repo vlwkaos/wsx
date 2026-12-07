@@ -1387,7 +1387,7 @@ impl ChatDir {
     ) -> Result<Vec<super::chat_host::ChatEntry>> {
         let mut files: Vec<PathBuf> = self.old_logs().into_iter().map(|(_, path)| path).collect();
         files.push(self.path.join(MANAGER_LOG));
-        let mut log = read_back(
+        read_back(
             &files,
             first,
             u64::MAX,
@@ -1396,9 +1396,7 @@ impl ChatDir {
                 false => None,
             },
             enough,
-        )?;
-        super::chat_host::fold_progress(&mut log);
-        Ok(log)
+        )
     }
 
     /// `read_back` of only the lines `keep` accepts as bytes: a reader that needs few kinds
@@ -1409,7 +1407,7 @@ impl ChatDir {
         keep: impl Fn(&[u8]) -> bool,
         enough: impl Fn(&[super::chat_host::ChatEntry]) -> bool,
     ) -> Result<Vec<super::chat_host::ChatEntry>> {
-        let mut log = read_back(
+        read_back(
             &self.log_files(),
             first,
             2 * (MAX_MANAGER_LOG_BYTES + MAX_LOG_LINE_BYTES as u64),
@@ -1418,9 +1416,7 @@ impl ChatDir {
                 false => None,
             },
             enough,
-        )?;
-        super::chat_host::fold_progress(&mut log);
-        Ok(log)
+        )
     }
 
     /// The entries in the last `bytes` of the log, for a quick look at the latest ones.
