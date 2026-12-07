@@ -21,6 +21,7 @@ Releases before 0.43.0 are on [GitHub Releases](https://github.com/vlwkaos/wsx/r
 
 ### Changed
 
+- Chat (web and TUI): a skill of yours stands out in a message and in the message line, and reads `/<name>` where it was written `owner:<name>`; `wsx project workflow show` prints it so, and `workflow step` takes `/<name>`.
 - Tasks: every worker and chat has all of the owner's skills with no config, as names in its instructions whose `SKILL.md` it reads itself; `tasks.skills`, `tasks.skillsOnly` and `task new --skills` are removed.
 - Tasks: a chat's `wsx task close --discard` needs no approval. What a close drops (commits, uncommitted files) is first kept under `refs/wsx/dropped/` for `tasks.prune.droppedDays` (default 14), and the answer says how to restore it. A chat never closes a task on `hand`.
 - Tasks: the trusted lead works as a plain session does: it edits, builds, tests and commits in the main checkout, reads the project's `CLAUDE.md` and `AGENTS.md`, runs any `wsx` command (`wsx session delete`, ...) and stops any process by its pid; only a push still goes through `wsx project push`. It does the owner's line of work itself and hands a branch of it to a task. Other chats are unchanged.
