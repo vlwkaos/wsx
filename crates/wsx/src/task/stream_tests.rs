@@ -3,7 +3,7 @@
 //! a turn's `TurnResult` holds is judged against what the CLI really sent, not against a fake's
 //! idea of it. ref: docs/tasks.md "Agent stream recordings"
 
-use super::agent::{AgentLine, TurnResult};
+use super::agent::{turn_text, AgentLine, Block, TurnResult};
 use wsx_core::task::chat_host::says_nothing;
 
 fn recording(adapter: &str, name: &str) -> Vec<u8> {
@@ -70,10 +70,13 @@ fn claude_plain_turn() {
 }
 
 #[test]
-fn claude_keeps_every_text_block_of_a_turn() {
-    // ^ The result event holds only the last block ("two"); the turn said "one", used Bash, then "two".
-    let (_, result) = run("claude", "text-tool-text", 0);
-    assert_eq!(result.text, "one\n\ntwo");
+fn claude_reply_leaves_out_the_progress_line_before_a_tool_call() {
+    // ^ The turn said "one", used Bash, then "two": "one" is progress, logged as its own line.
+    let (lines, result) = run("claude", "text-tool-text", 0);
+    assert_eq!(result.text, "two");
+    assert!(lines
+        .iter()
+        .any(|line| matches!(line, AgentLine::Progress { said: true, text } if text == "one")));
     assert_eq!(counts(&result), (4, 77, 29989, 9346, 2208));
     // ^ Two calls: the text and tool lines of the first share a message id.
     assert_eq!(result.usage.calls, 2);
@@ -145,10 +148,10 @@ fn pi_plain_turn() {
 }
 
 #[test]
-fn pi_keeps_every_text_message_of_a_run() {
+fn pi_reply_leaves_out_the_progress_line_before_a_tool_call() {
     // ^ Pi ends the first message "one" with a tool call and the second "two": two message_end events.
     let (lines, result) = run("pi", "text-tool-text", 0);
-    assert_eq!(result.text, "one\n\ntwo");
+    assert_eq!(result.text, "two");
     assert_eq!(counts(&result), (1478, 36, 1152, 0, 362));
     assert_eq!(result.usage.calls, 2);
     assert_eq!(result.usage.context_tokens, 185 + 1152);
@@ -175,4 +178,78 @@ fn pi_provider_refusal_is_an_error_with_a_limit() {
     );
     // ^ No credit will not return soon: the account counts as limited for hours.
     assert!(result.limit.is_some_and(|limit| limit.resets_at.is_some()));
+}
+
+fn block(text: &str, tool_after: bool) -> Block {
+    Block {
+        text: text.into(),
+        tool_after,
+    }
+}
+
+#[test]
+fn an_answer_before_a_tool_call_stays_in_the_reply() {
+    // ^ #206: the answer is written, a tool call follows (the post), then a short closing line.
+    let answer = "The gate passes.\n\n- 41 tests\n- none skipped";
+    let blocks = [block(answer, true), block("Landed.", false)];
+    assert_eq!(
+        turn_text(&blocks, String::new()),
+        format!("{answer}\n\nLanded.")
+    );
+    // ^ A single line over the limit is an answer too.
+    let long = "x".repeat(201);
+    assert_eq!(
+        turn_text(&[block(&long, true), block("Done.", false)], String::new()),
+        format!("{long}\n\nDone.")
+    );
+}
+
+#[test]
+fn progress_lines_before_markers_leave_the_reply() {
+    // ^ #572: a progress line, then two answers, each opened by its marker.
+    let blocks = [
+        block("Reading both messages.", true),
+        block(
+            "> message 7\nFirst answer.\n\n> message 9\nSecond answer.",
+            false,
+        ),
+    ];
+    assert_eq!(
+        turn_text(&blocks, String::new()),
+        "> message 7\nFirst answer.\n\n> message 9\nSecond answer."
+    );
+    // ^ A line that holds a marker is the reply's, also before a tool call.
+    let marked = [block("> message 7", true), block("First answer.", false)];
+    assert_eq!(
+        turn_text(&marked, String::new()),
+        "> message 7\n\nFirst answer."
+    );
+}
+
+#[test]
+fn the_progress_line_of_this_capture_is_not_the_reply() {
+    let blocks = [
+        block(
+            "Three blank lines before def store; trimming to two, then committing.",
+            true,
+        ),
+        block("I committed the two FLUX files as befcf1e.", false),
+    ];
+    assert_eq!(
+        turn_text(&blocks, String::new()),
+        "I committed the two FLUX files as befcf1e."
+    );
+    // ^ Only progress lines: the last one is the reply; `-` and empty blocks are no words.
+    assert_eq!(
+        turn_text(
+            &[block("Looking.", true), block("Still looking.", true)],
+            String::new()
+        ),
+        "Still looking."
+    );
+    assert_eq!(
+        turn_text(&[block("Looking.", true), block("-", false)], String::new()),
+        ""
+    );
+    assert_eq!(turn_text(&[], "from the result".into()), "from the result");
 }

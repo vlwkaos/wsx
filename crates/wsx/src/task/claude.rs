@@ -1,9 +1,10 @@
 //! Claude worker adapter: one `claude -p` process with stream JSON on stdin and stdout.
 //! ref: docs/tasks.md "Claude adapter"; knowledge "Headless Worker Transport"
 
+use super::agent::Block;
 use super::agent::{
-    end_stream, read_json_lines, thinking_chars, turn_text, AgentLine, AgentProcess, Launch,
-    TurnResult, UsageLimit,
+    end_stream, note_blocks, read_json_lines, thinking_chars, turn_text, AgentLine, AgentProcess,
+    Launch, TurnResult, UsageLimit,
 };
 use super::boundary::Boundary;
 use anyhow::{Context, Result};
@@ -14,6 +15,7 @@ use std::sync::mpsc::Sender;
 use wsx_core::config::global::GlobalConfig;
 use wsx_core::config::project::load_task_config;
 use wsx_core::model::workspace::TaskWorkflow;
+use wsx_core::task::chat_host::LINE_CHARS;
 use wsx_core::task::policy::Role;
 use wsx_core::task::view::clip;
 use wsx_core::task::{now_unix_ms, store, worker_result_schema, TaskRecord, TurnUsage};
@@ -559,7 +561,7 @@ struct Turns {
     /// (Claude's own) left out. None are announced at startup, so a process starts at 0.
     background: usize,
     /// The turn's main-conversation text blocks so far, in order: `result` holds the last one.
-    said: Vec<String>,
+    said: Vec<Block>,
     /// The characters of the turn's main-conversation thinking so far.
     thought: usize,
     /// A `Read` of the simplify skill came in the turn.
@@ -670,14 +672,7 @@ fn parse_line(value: &Value, turns: &mut Turns) -> Option<AgentLine> {
             // ^ An API error's words are the result's reason, not a reply; a subagent's are no
             // reply of this conversation.
             if !is_subagent(value) && !value["isApiErrorMessage"].as_bool().unwrap_or(false) {
-                turns.said.extend(
-                    content
-                        .iter()
-                        .filter(|item| item["type"] == "text")
-                        .filter_map(|item| item["text"].as_str())
-                        .filter(|text| !text.trim().is_empty())
-                        .map(str::to_string),
-                );
+                note_blocks(&mut turns.said, content);
                 turns.thought += thinking_chars(content);
             }
             content
@@ -874,7 +869,7 @@ fn progress_text(item: &Value) -> Option<(String, bool)> {
         }
         "text" => {
             let text = item.get("text")?.as_str()?.trim();
-            (!text.is_empty()).then(|| (clip(text, PROGRESS_CHARS), true))
+            (!text.is_empty()).then(|| (clip(text, LINE_CHARS), true))
         }
         _ => None,
     }

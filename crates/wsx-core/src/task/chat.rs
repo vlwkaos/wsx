@@ -3,8 +3,8 @@
 //! "Project screen"
 
 use super::chat_host::{
-    quote_of, says_nothing, split_quote, ApprovalLine, Author, ChatEntry, ChatEvent, Level, Party,
-    Short,
+    fold_progress, quote_of, says_nothing, split_quote, ApprovalLine, Author, ChatEntry, ChatEvent,
+    Level, Party, Short,
 };
 use super::checks::CheckItem;
 use super::store::{self, contains_bytes, ChatDir, FIRST_READ_BYTES};
@@ -111,6 +111,12 @@ impl<'a> Window<'a> {
 /// The entries a chat needs from the log's end: its window and the lead's last step
 /// (`activity`). The open questions are `asking`'s.
 pub fn read_chat(dir: &ChatDir, window: &Window) -> Result<Vec<ChatEntry>> {
+    let mut log = read_window(dir, window)?;
+    fold_progress(&mut log);
+    Ok(log)
+}
+
+fn read_window(dir: &ChatDir, window: &Window) -> Result<Vec<ChatEntry>> {
     if let Window::Around(id) = window {
         // ^ Ids grow: an entry below `id` and none at it means the message is not in the log.
         // Else enough entries before it, or the oldest file's start, end the read.

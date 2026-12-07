@@ -963,6 +963,9 @@ a.bubble-author { align-self: flex-start; display: flex; align-items: center; mi
 /* The manager writes: three dots. They pulse only where motion is welcome. */
 /* ^ Its box fits the dots, with the bubble's padding even on both sides, not the author's width. */
 .typing { display: inline-flex; align-self: flex-start; align-items: center; gap: var(--space-1); min-height: calc(var(--font-size-md) * var(--line-height-prose)); }
+.typing { max-width: 100%; }
+/* ^ The lead's last line, one muted line that gives way to the dots. */
+.typing-line { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--font-size-sm); color: var(--color-muted); margin-inline-end: var(--space-1); }
 .typing-dot { flex: none; width: var(--space-2); height: var(--space-2); border-radius: 50%; background: var(--color-working); }
 /* A task change and the manager's reply to events: one muted line each, left-aligned (docs/web-client-tasks.md "Project screen"). */
 .status-line, .reply-text { max-width: var(--size-prose); padding-inline: var(--space-1); font-size: var(--font-size-sm); color: var(--color-muted); overflow-wrap: anywhere; }

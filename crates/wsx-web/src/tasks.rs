@@ -22,7 +22,7 @@ use wsx_core::task::{
     self, call_socket, call_task_host,
     chains::Chains,
     chat_host::{
-        activity, decided_request, pending_approvals, waiting_approvals, ApprovalLine, Author,
+        decided_request, last_line, pending_approvals, waiting_approvals, ApprovalLine, Author,
         ChatEntry, ChatEvent, ChatRequest, ChatResponse,
     },
     checks, copy, ledger,
@@ -808,7 +808,7 @@ pub fn chat(
         },
     )
     .map_err(internal)?;
-    let activity = activity(&page.log).map(str::to_string);
+    let activity = last_line(&page.log).map(str::to_string);
     let rows: Vec<Value> = page
         .rows
         .into_iter()

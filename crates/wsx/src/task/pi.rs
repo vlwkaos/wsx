@@ -2,8 +2,8 @@
 //! ref: docs/tasks.md "Pi adapter"; Pi docs rpc.md, rpc-commands.md, json.md
 
 use super::agent::{
-    end_stream, read_json_lines, read_lines, thinking_chars, turn_text, AgentLine, AgentProcess,
-    Launch, TurnResult, UsageLimit,
+    end_stream, note_blocks, read_json_lines, read_lines, thinking_chars, turn_text, AgentLine,
+    AgentProcess, Block, Launch, TurnResult, UsageLimit,
 };
 use super::claude::reads_simplify;
 use super::floor;
@@ -16,6 +16,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::Sender;
 use std::sync::Arc;
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
+use wsx_core::task::chat_host::LINE_CHARS;
 use wsx_core::task::policy::{RunnerFile, RUNNER_POLICY_ENV, RUNNER_POLICY_SHA_ENV};
 use wsx_core::task::view::clip;
 use wsx_core::task::TurnUsage;
@@ -337,7 +338,7 @@ struct Run {
     started: Option<Instant>,
     usage: TurnUsage,
     /// The run's assistant text blocks in order; the last message's stop reason and error.
-    said: Vec<String>,
+    said: Vec<Block>,
     /// The characters of the run's assistant thinking.
     thought: usize,
     /// A `read` of the simplify skill came in the run.
@@ -424,16 +425,12 @@ impl Run {
         if let Some(model) = message.get("model").and_then(Value::as_str) {
             usage.model = model.to_string();
         }
-        self.said.extend(
+        note_blocks(
+            &mut self.said,
             message
                 .get("content")
                 .and_then(Value::as_array)
-                .into_iter()
-                .flatten()
-                .filter(|item| item["type"] == "text")
-                .filter_map(|item| item["text"].as_str())
-                .filter(|text| !text.trim().is_empty())
-                .map(str::to_string),
+                .map_or(&[][..], Vec::as_slice),
         );
         self.thought += message
             .get("content")
@@ -536,7 +533,7 @@ fn progress_text(item: &Value) -> Option<(String, bool)> {
     match item.get("type")?.as_str()? {
         "text" => {
             let text = item.get("text")?.as_str()?.trim();
-            (!text.is_empty()).then(|| (clip(text, PROGRESS_CHARS), true))
+            (!text.is_empty()).then(|| (clip(text, LINE_CHARS), true))
         }
         _ => None,
     }

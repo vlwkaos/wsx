@@ -3042,12 +3042,13 @@ def part_core(created=None):
     shown = [(e['kind'], bool(e.get('until'))) for e in chat() if e['kind'] in ('limit', 'reply') and e['unix_ms'] >= held['unix_ms']]
     assert shown[:3] == [('limit', True), ('limit', False), ('reply', False)], shown
     assert turn_with('The usage limit has reset'), 'the manager continues after its limit'
-    # ^ The reply is every text block of the turn, in order, joined with a blank line: Claude's
-    # `result` holds only the last (docs/tasks.md "Chat host"). A `-` block next to words is dropped,
-    # and a turn whose only block is `-` is quiet.
-    spoken = js('chat', 'say', 'BLOCKS First, the answer.|TOOL|Then, the closing note.')
+    # ^ The reply is the turn's text blocks, in order, joined with a blank line, but a one-line
+    # block before a tool call is progress: it is logged as an agent line and is no part of the
+    # reply (docs/tasks.md "Reply text"). A long answer before a tool call stays (stream_tests.rs).
+    # A `-` block next to words is dropped, and a turn whose only block is `-` is quiet.
+    spoken = js('chat', 'say', 'BLOCKS First, the progress.|TOOL|Then, the answer.')
     spoken_reply = reply_to(spoken['id'])
-    assert spoken_reply['text'] == 'First, the answer.\n\nThen, the closing note.', spoken_reply
+    assert spoken_reply['text'] == 'Then, the answer.', spoken_reply
     mixed = js('chat', 'say', 'BLOCKS -|TOOL|Only this stays.')
     assert reply_to(mixed['id'])['text'] == 'Only this stays.', chat()[-2:]
     silent = js('chat', 'say', 'BLOCKS -|TOOL|-')

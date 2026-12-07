@@ -1064,7 +1064,7 @@ export function Manager({ project: id, sheet = null, task = null, item = null, c
               : "No messages yet. Ask for a task or a status; the answer comes from the ledger."}</p>` : null}
             ${earlier}
             ${withNewLine(recent, firstNew, show)}
-            ${typing && html`<${Typing} name=${names.lead} />`}
+            ${typing && html`<${Typing} name=${names.lead} line=${chat?.activity} joined=${rows.at(-1)?.kind === "message" && rows.at(-1).author === "manager"} />`}
           </div>
           ${away && html`<${JumpButton} unread=${unread} onClick=${around != null ? newest : toEnd} />`}
         </div>

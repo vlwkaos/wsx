@@ -121,20 +121,56 @@ pub fn auth_failed(text: &str) -> bool {
     .any(|sign| text.contains(sign))
 }
 
-/// The words of a turn: every text block the agent said, in order, joined with a blank line.
-/// A block of `-` or nothing is dropped, so a turn that says only `-` has no words and stays
-/// quiet. With no block seen, the stream's own `fallback` (Claude's `result`) is the text.
-/// ref: docs/tasks.md "Chat host"
-pub fn turn_text(blocks: &[String], fallback: String) -> String {
+/// One text block the agent wrote in a turn, and whether a tool call came after it.
+pub struct Block {
+    pub text: String,
+    pub tool_after: bool,
+}
+
+/// Add the text blocks of one model message to the turn's `said`, in order; each tool call
+/// (`tool_use` in Claude, `toolCall` in Pi) marks the blocks before it. Empty text is no block.
+pub fn note_blocks(said: &mut Vec<Block>, content: &[Value]) {
+    for item in content {
+        match item["type"].as_str() {
+            Some("text") => said.extend(
+                item["text"]
+                    .as_str()
+                    .filter(|text| !text.trim().is_empty())
+                    .map(|text| Block {
+                        text: text.to_string(),
+                        tool_after: false,
+                    }),
+            ),
+            Some("tool_use" | "toolCall") => {
+                said.iter_mut().for_each(|block| block.tool_after = true)
+            }
+            _ => {}
+        }
+    }
+}
+
+/// The words of a turn, the reply: its text blocks in order, joined with a blank line, but the
+/// progress lines the agent wrote while it worked (`progress_line`: one short line before a
+/// tool call) are left out; they are logged as they come (`ChatEvent::Agent`). The last block
+/// is always the reply, so a turn of only progress lines keeps its last. A block of `-` or
+/// nothing is dropped, so a turn that ends in `-` has no words and stays quiet. With no block
+/// seen, the stream's own `fallback` (Claude's `result`) is the text. ref: docs/tasks.md "Reply text"
+pub fn turn_text(blocks: &[Block], fallback: String) -> String {
     if blocks.is_empty() {
         return fallback;
     }
-    let said: Vec<&str> = blocks
+    let last = blocks.len() - 1;
+    blocks
         .iter()
-        .map(|block| block.trim())
-        .filter(|block| !wsx_core::task::chat_host::says_nothing(block))
-        .collect();
-    said.join("\n\n")
+        .enumerate()
+        .map(|(at, block)| (at, block.text.trim(), block.tool_after))
+        .filter(|(at, text, tool_after)| {
+            *at == last || !(*tool_after && wsx_core::task::chat_host::progress_line(text))
+        })
+        .map(|(_, text, _)| text)
+        .filter(|text| !wsx_core::task::chat_host::says_nothing(text))
+        .collect::<Vec<_>>()
+        .join("\n\n")
 }
 
 /// Thinking shorter than this is no answer.

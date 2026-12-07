@@ -1,0 +1,69 @@
+//! A reply stored before `turn_text` left progress lines out starts with them; `fold_progress`
+//! (run by `read_chat`) cuts them by the lines the agent logged, not by the shape of the text.
+//! ref: docs/tasks.md "Reply text"
+
+use serde_json::json;
+use wsx_core::task::chat_host::{activity, fold_progress, ChatEntry, ChatEvent};
+
+fn log(lines: &[serde_json::Value]) -> Vec<ChatEntry> {
+    lines
+        .iter()
+        .map(|line| serde_json::from_value(line.clone()).unwrap())
+        .collect()
+}
+
+fn replies(log: &[ChatEntry]) -> Vec<&str> {
+    log.iter()
+        .filter_map(|entry| match &entry.event {
+            ChatEvent::Reply { text, .. } => Some(text.as_str()),
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn leading_progress_lines_leave_an_old_reply() {
+    let progress = "Three blank lines before def store; trimming to two, then committing.";
+    let answer = "I committed the two FLUX files as befcf1e.\n\nThe gate passes.";
+    let mut entries = log(&[
+        json!({ "unix_ms": 1, "kind": "message", "id": 1, "from": "owner", "text": "commit" }),
+        json!({ "unix_ms": 2, "kind": "agent", "text": "Bash git status" }),
+        json!({ "unix_ms": 3, "kind": "agent", "text": progress }),
+        // ^ The last block is logged as a line too (clipped, so it can end in `…`).
+        json!({ "unix_ms": 4, "kind": "agent", "text": "I committed the two FLUX files as befcf1e. The gate passes." }),
+        json!({ "unix_ms": 5, "kind": "reply", "id": 2, "to": [1], "text": format!("{progress}\n\n{answer}") }),
+        // ^ A reply without logged lines, and a quote line before the progress, are kept right.
+        json!({ "unix_ms": 6, "kind": "reply", "id": 3, "to": [1], "text": "Yes.\n\nNo." }),
+        json!({ "unix_ms": 7, "kind": "agent", "text": "Reading the board." }),
+        json!({ "unix_ms": 8, "kind": "agent", "text": "Board read, it is fine." }),
+        json!({ "unix_ms": 9, "kind": "reply", "id": 4, "to": [1], "text": "> commit\n\nReading the board.\n\nBoard read, it is fine." }),
+    ]);
+    fold_progress(&mut entries);
+    assert_eq!(
+        replies(&entries),
+        [answer, "Yes.\n\nNo.", "> commit\n\nBoard read, it is fine."]
+    );
+}
+
+#[test]
+fn a_reply_with_one_paragraph_and_a_logged_said_line_is_kept() {
+    // ^ A turn written clean logs its lines with `said`: they cut nothing.
+    let mut entries = log(&[
+        json!({ "unix_ms": 1, "kind": "agent", "text": "Checking.", "said": true }),
+        json!({ "unix_ms": 2, "kind": "agent", "text": "Checking. Done, it holds.", "said": true }),
+        json!({ "unix_ms": 3, "kind": "reply", "id": 2, "to": [1], "text": "Checking.\n\nDone, it holds." }),
+    ]);
+    fold_progress(&mut entries);
+    assert_eq!(replies(&entries), ["Checking.\n\nDone, it holds."]);
+}
+
+#[test]
+fn activity_shows_the_last_line_the_agent_wrote_not_a_step() {
+    let entries = log(&[
+        json!({ "unix_ms": 1, "kind": "agent", "text": "Trimming to two blank lines.", "said": true }),
+        json!({ "unix_ms": 2, "kind": "agent", "text": "Bash git commit -m x" }),
+    ]);
+    assert_eq!(activity(&entries), Some("Trimming to two blank lines."));
+    // ^ No line yet: the last step is shown, as before.
+    assert_eq!(activity(&entries[1..]), Some("Bash git commit -m x"));
+}

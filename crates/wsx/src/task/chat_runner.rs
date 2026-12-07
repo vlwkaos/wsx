@@ -1974,7 +1974,7 @@ impl ChatRunner {
                     turn.output(&self.dir.path);
                 }
                 self.say(&text);
-                self.log(ChatEvent::Agent { text });
+                self.log(ChatEvent::Agent { text, said });
                 if !said {
                     self.steer_waiting();
                 }

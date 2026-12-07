@@ -184,8 +184,13 @@ pub enum ChatEvent {
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         reply: bool,
     },
-    /// A command or other step of the agent, in short form.
-    Agent { text: String },
+    /// A command or other step of the agent, in short form; `said` when it is a line the agent
+    /// wrote (a progress line or its last words), not a tool step. ref: docs/tasks.md "Chat host"
+    Agent {
+        text: String,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        said: bool,
+    },
     /// A ping turn kept the prompt cache warm while a task works: no reply, not in the chat.
     /// ref: docs/tasks.md "Chat host"
     Ping {
@@ -319,14 +324,27 @@ pub struct ChatEntry {
     pub event: ChatEvent,
 }
 
-/// The longest quiet reply, as long as the web's first sentence (`firstSentence` in lib.js).
-const QUIET_REPLY_CHARS: usize = 200;
+/// The longest line that is a quiet reply or a progress line, as long as the web's first
+/// sentence (`firstSentence` in lib.js). A progress line is logged whole (`ChatEvent::Agent`).
+pub const LINE_CHARS: usize = 200;
+
+fn one_line(text: &str) -> bool {
+    let text = text.trim();
+    !text.contains('\n') && text.chars().count() <= LINE_CHARS
+}
 
 /// Whether a reply to a turn of only events is quiet: one line of at most 200 characters. A
 /// longer reply (a table, a list, paragraphs) is a message even after events.
 pub fn quiet_reply(text: &str) -> bool {
-    let text = text.trim();
-    !text.contains('\n') && text.chars().count() <= QUIET_REPLY_CHARS
+    one_line(text)
+}
+
+/// Whether a text block of a turn, with a tool call after it, is progress and no part of the
+/// reply: one line of at most 200 characters that holds no `> message <id>` marker. Anything
+/// longer or in several lines is an answer, even before a tool call. The block stays in the
+/// log as an `Agent` line. ref: docs/tasks.md "Reply text"
+pub fn progress_line(text: &str) -> bool {
+    one_line(text) && !text.contains(QUOTE_REF)
 }
 
 /// Whether a reply says nothing to the owner: `-` (nothing changed) or no text. It is quiet, and
@@ -520,15 +538,82 @@ impl ChatEntry {
     }
 }
 
-/// What the lead does now: its last step after its last reply. Shown while it is busy.
-pub fn activity(log: &[ChatEntry]) -> Option<&str> {
+/// A line in the form `ChatEvent::Agent` stores it against a paragraph of a reply: spaces
+/// collapsed, no closing `…` or `.`.
+fn plain(text: &str) -> String {
+    let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    text.trim_end_matches(['…', '.']).to_string()
+}
+
+/// Replies stored before `turn_text` left the progress lines out start with them. A leading
+/// paragraph that is a line the agent logged since the previous reply (an `Agent` line that is
+/// no `said` one: those exist only from the turns that wrote clean replies) is progress and
+/// leaves the text, except the paragraph of the newest such line, which is the reply's own
+/// first line (the last block is logged as a line too). On 263 turns checked against Claude's
+/// own transcripts it cut exactly what they show. Called by `chat::read_chat`; the log keeps
+/// the stored text. ref: docs/tasks.md "Reply text"
+pub fn fold_progress(log: &mut [ChatEntry]) {
+    let mut lines: Vec<String> = Vec::new();
+    for entry in log {
+        match &mut entry.event {
+            ChatEvent::Agent { text, said: false } => lines.push(plain(text)),
+            ChatEvent::Reply { text, .. } => {
+                let seen = std::mem::take(&mut lines);
+                if let Some(cut) = progress_cut(text, &seen) {
+                    text.drain(cut);
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
+/// The leading progress paragraphs of the reply `text` (after its quote line), or None.
+fn progress_cut(text: &str, seen: &[String]) -> Option<std::ops::Range<usize>> {
+    let start = text.len() - split_quote(text).1.len();
+    let hit = |paragraph: &str| {
+        let paragraph = plain(paragraph);
+        let long = |line: &&String| line.chars().count() > 8;
+        // ^ Newest line first: the smaller index is the newer.
+        (!paragraph.is_empty())
+            .then(|| {
+                seen.iter().rev().filter(long).position(|line| {
+                    line.starts_with(paragraph.as_str()) || paragraph.starts_with(line.as_str())
+                })
+            })
+            .flatten()
+    };
+    let newest = text[start..].split("\n\n").filter_map(hit).min()?;
+    let mut at = start;
+    for paragraph in text[start..].split("\n\n") {
+        match hit(paragraph) {
+            Some(index) if index != newest => at += paragraph.len() + 2,
+            _ => break,
+        }
+    }
+    (at > start).then_some(start..at)
+}
+
+/// The entries since the lead's last reply that are its own steps and lines, newest first.
+fn steps(log: &[ChatEntry]) -> impl Iterator<Item = (&str, bool)> {
     log.iter()
         .rev()
         .take_while(|entry| !matches!(entry.event, ChatEvent::Reply { .. }))
-        .find_map(|entry| match &entry.event {
-            ChatEvent::Agent { text } => Some(text.as_str()),
+        .filter_map(|entry| match &entry.event {
+            ChatEvent::Agent { text, said } => Some((text.as_str(), *said)),
             _ => None,
         })
+}
+
+/// The last line the lead wrote since its last reply: what a chat shows while it works (the
+/// typing bubble); a tool step is no line to show. ref: docs/tasks.md "Chat host"
+pub fn last_line(log: &[ChatEntry]) -> Option<&str> {
+    steps(log).find_map(|(text, said)| said.then_some(text))
+}
+
+/// What the lead does now, for a screen with one line: its last line, else its last step.
+pub fn activity(log: &[ChatEntry]) -> Option<&str> {
+    last_line(log).or_else(|| steps(log).next().map(|(text, _)| text))
 }
 
 /// A task as the lead last reported it.

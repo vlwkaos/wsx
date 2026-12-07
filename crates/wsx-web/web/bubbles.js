@@ -242,12 +242,14 @@ export function CheckBubble({ project, row, names, fresh, onReply, link }) {
     <//>`;
 }
 
-// The manager writes: three dots, still where the user asked for less motion.
+// The manager writes: three dots, still where the user asked for less motion. `line` is the last
+// line it wrote this turn (`activity` of the chat, not a tool step), one muted line before the
+// dots. `joined`: its last bubble is right above, so the name is not said again.
 export const Dots = () => html`<span class="typing-dot" aria-hidden="true"></span><span class="typing-dot" aria-hidden="true"></span><span class="typing-dot" aria-hidden="true"></span>`;
-export const Typing = ({ name }) => html`
-  <article class="bubble" data-side="in" data-speaker="manager" data-first="" data-last="" role="status">
-    <${Author} name=${name} />
-    <div class="bubble-box typing"><span class="visually-hidden">${name} is typing</span><${Dots} /></div>
+export const Typing = ({ name, line, joined }) => html`
+  <article class="bubble" data-side="in" data-speaker="manager" data-first=${joined ? null : ""} data-last="" role="status">
+    ${!joined && html`<${Author} name=${name} />`}
+    <div class="bubble-box typing"><span class="visually-hidden">${name} is typing</span>${line && html`<span class="typing-line">${line}</span>`}<${Dots} /></div>
   </article>`;
 
 // A task's marks in a muted row (wsx-core `Token`): its `#n` link, its new state as a status chip
