@@ -29,7 +29,7 @@ Last 200 replies of each chat; 173 of iam-studio and 91 of wsx matched (the rest
 | changed by the rule above | 50 | 44 |
 | answer text dropped (a block before a tool that was an answer) | 0 | 0 |
 
-So 94 of 264 matched replies would change (36%); the two rules differ on none of them, because every such block in these logs is one line. A line of 161-200 characters is progress here (11 of them, e.g. "Found it: YouTube now sends an 18 KB response header block ...", "Disk is critically low (1 GB) ..."): they are findings, but the reply that follows says them again. List of dropped blocks over 150 characters: run `analysis/analyze.py` (`stats`). No reply lost an answer; the rule's cost is a one-line finding before a tool call that is not repeated in the reply: it stays in the log (`Agent`).
+So 94 of 264 matched replies would change (36%); the two rules differ on none of them, because every such block in these logs is one line. A line of 161-200 characters is progress here (11 of them, e.g. "Found it: YouTube now sends an 18 KB response header block ...", "Disk is critically low (1 GB) ..."): they are findings, but the reply that follows says them again. Every block the rule drops is one line; the longest are 14 blocks of 150-200 characters, all findings or plans, none an answer. No reply lost an answer; the rule's cost is a one-line finding before a tool call that is not repeated in the reply: it stays in the log (`Agent`).
 Cut tried and rejected: "every block before a tool call" (rule A). It matches the data too, but would drop #206's answer written before a tool call, so the one-line shape is the guard.
 
 ## Old logs (read time)
