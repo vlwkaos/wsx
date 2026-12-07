@@ -1,5 +1,21 @@
 # TUI chat mode: mouse, markdown, parity with the web (task 598)
 
+## Built so far (real captures, colour)
+
+The sidebar (the chats only, every project's), the mouse (one map of the last frame's areas) and
+the markdown renderer are built; **built-\*** are real captures of this build, in a private PTY.
+Not built yet: busy indicator, composer wrap, images, the windowed renderer, task row words,
+unread marks, attachments, Routines in chat mode (see the task's summary).
+
+| | 80 columns | 160 columns |
+|---|---|---|
+| a message with a link, bold, code, list, quote, table | ![](built-markdown-80.png) | ![](built-markdown-160.png) |
+| Home | ![](built-home-80.png) | ![](built-home-160.png) |
+| the message line | ![](built-compose-80.png) | ![](built-compose-160.png) |
+| a chat with events | ![](built-events-80.png) | ![](built-events-160.png) |
+
+## Plan pictures (before the build)
+
 Pictures first; no code of the plan is built. **today-\*** are real captures of `wsx chat` in a
 private PTY (`capture.py`, a fixture wsx under `.work/tui-chat-markdown`). **new-\*** are
 mockups drawn by hand in the TUI's colours (`mock.py`): the renderer, the sidebar and the

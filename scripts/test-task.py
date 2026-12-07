@@ -255,14 +255,15 @@ def tui_screens(wsx, env, cwd, steps, cols=120, raw=None, argv=()):
     return screens
 
 
-def chat_screens(wsx, env, cwd, steps, cols=120, raw=None):
+def chat_screens(wsx, env, cwd, steps, cols=100, raw=None):
     """`tui_screens` of `wsx chat` (chat mode): Home first; `Enter` on its first row, the project's
     lead chat while it has the newest message, opens it (docs/tasks.md "TUI"); a first `HOME` step
-    waits for the first row, since Home reads its rows after the first frame."""
+    waits for the first row, since Home reads its rows after the first frame. Below `chat.wide_columns`
+    (110) it is the one-screen flow; from it Home's list is a sidebar and the footer names `CHATS`."""
     steps = list(steps)
     if steps and steps[0][0] == 'HOME':
         # ^ Home draws its footer before the first rows are read; a key sent then finds no row.
-        steps[0] = (r'(?s)(?m:^ \S[^\n]*\n   \S).*HOME  \(j/k\)', steps[0][1])
+        steps[0] = (r'(?s)(?m:^ \S[^\n]*\n   \S).*(?:HOME|CHATS)  \(j/k\)', steps[0][1])
     return tui_screens(wsx, env, cwd, steps, cols, raw, argv=['chat'])
 
 
@@ -1226,9 +1227,10 @@ def manager_up(created):
         (r'(?s)▾ mermaid source \(2 lines\)\n +flowchart TD\n +Plan --> Land', b'\x1b'),
         (r'(?m)^ LEAD +\(i\)message', b'\x1b'), (r'HOME', b'')])
     assert 'zenuml' not in diagrams[1] and 'flowchart TD' not in diagrams[1], diagrams[1]
-    # ^ A `#N` in a message is a link: Enter shows that task beside the chat from 120 columns, keys on
-    # it; a number the project does not have says so. From 130 columns the chat rail shows on the
-    # left: tab goes chat, task, rail, chat; ^g reaches the rail from the chat; Esc in the task
+    # ^ A `#N` in a message is a link: Enter shows that task beside the chat; a number the project
+    # does not have says so. From `chat.wide_columns` Home's list is the sidebar beside the chat (the
+    # chats only, every project's): tab goes chat, task, sidebar, chat; ^g reaches the sidebar from the
+    # chat, Enter gives the chat the keys back, Esc in the chat goes to the sidebar; Esc in the task
     # closes it. In the message line, ⌥Enter starts a new line (docs/tasks.md "TUI").
     mentioned = reply_to(js('chat', 'say', 'see #%d and #99999' % manager_task)['id'])
     assert '#' not in mentioned['text'], mentioned
@@ -1240,22 +1242,23 @@ def manager_up(created):
         (r'(?m)^ TASK +\(j/k\)scroll.*\(H\)and.*tab: chats +Esc: close', b'H'),
         (r'(?m)^ TASK +\(y\)es +\(n\)o', b'n'),
         (r'(?m)^ TASK +\(j/k\)scroll', b'\t'),
-        (r'(?m)^ CHATS +\(j/k\)move', b'\x1b'),
+        (r'(?m)^ CHATS +\(j/k\)move', b'\r'),
         (r'(?m)^ LEAD +tab: task.*\^g chats', b'\x07'),
-        (r'(?m)^ CHATS +\(j/k\)move', b'\t'),
+        (r'(?m)^ CHATS +\(j/k\)move', b'\r'),
         (r'(?m)^ LEAD +tab: task', b'\t'),
         (r'(?m)^ TASK +\(j/k\)scroll', b'\x1b'),
         (r'(?m)^ LEAD +Enter: open', b'\x1b'),
         (r'(?m)^ LEAD +\(i\)message', b'i'),
         (r'Enter: send +\u2325Enter: new line', b'line one\x1b\rline two'),
         (r'> line one[^\n]*\n[^\n]*line two', b'\x1b'),
-        (r'> line one \u21b5 line two', b'\x1b'), (r'HOME', b'\r'),
+        (r'> line one \u21b5 line two', b'\x1b'), (r'(?m)^ CHATS +\(j/k\)move', b'\r'),
         (r'> line one \u21b5 line two', b'\x07'),
-        (r'(?m)^ CHATS +\(j/k\)move', b'\x1b'), (r'(?m)^ LEAD +', b'')], cols=130)
-    # ^ The rail (the manager marked open), the chat, and the task's number and detail beside it.
+        (r'(?m)^ CHATS +\(j/k\)move', b'\r'), (r'(?m)^ LEAD +', b'')], cols=170)
+    # ^ The sidebar (the manager's chat among the chats, no heading), the chat, and the task's number
+    # and detail beside it.
     split = beside[5]
     assert re.search(r'#%d ' % manager_task, split) and 'State' in split and 'see #%d' % manager_task in split, split
-    assert 'Chats' in split and '\u25b8 Lead' in split, split
+    assert 'demo' in split and 'Chats' not in split and 'Lead' not in split, split
     # ^ Closed, the chat has the pane again: no detail, no tab hint. Left with Esc and opened again,
     # the chat keeps its unsent message (steps 18 and 20).
     assert 'State' not in beside[13] and 'tab: task' not in beside[13], beside[13]
@@ -1958,7 +1961,7 @@ def part_core(created=None):
     # Verify captures; `.work/` is git-ignored.
     captures = Path(__file__).resolve().parents[1] / '.work' / 'captures'
     captures.mkdir(parents=True, exist_ok=True)
-    for cols in (80, 120):
+    for cols in (80, 100):
         frames = []
         hinted = chat_screens(wsx, env, project, [
             (r'HOME', b'\r'),
@@ -6254,7 +6257,7 @@ def part_host(created=None):
     listed = sorted((c for c in js('chat', 'ledger')['chats'] if c['listed']), key=lambda c: -c['last_unix_ms'])
     above = [c['name'] for c in listed].index('billing')
     billing_lead = chats()['billing']['lead']  # ^ the chat's agent speaks under its own name, not the chat's
-    for cols in (120, 80):
+    for cols in (100, 80):
         shots = chat_screens(wsx, env, project, [
             (r'(?m)^ billing\b', b'j' * above + b'\r'),
             (r'(?ms)^ %s \(lead\) +\d\d:\d\d$.*CHAT' % billing_lead, b'\x1b'),

@@ -156,11 +156,11 @@ ROWS = 34
 if __name__ == '__main__':
     for cols in (80, 160):
         shoot(cols, ROWS, [
-            ('today-home', r'HOME', '\r'),
-            ('today-markdown', r'press i to write', 'i' + LONG),
-            ('today-compose', r'ENDWORD', ''),
+            ('built-home', r'HOME|CHATS', '\r'),
+            ('built-markdown', r'press i to write', 'i' + LONG),
+            ('built-compose', r'ENDWORD', ''),
         ])
-        shoot(cols, ROWS, [('', r'HOME', 'j'), ('', r'HOME', '\r'), ('today-events', r'#12', '')])
+        shoot(cols, ROWS, [('', r'HOME|CHATS', 'j'), ('', r'HOME|CHATS', '\r'), ('built-events', r'#12', '')])
     sys.path.insert(0, str(here))
     import mock  # noqa: E402
     for cols in (80, 160):
