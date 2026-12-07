@@ -204,35 +204,6 @@ impl Drop for GitPermit {
     }
 }
 
-// ── Timer ─────────────────────────────────────────────────────────────────────
-
-struct Timer {
-    last: Instant,
-    interval: Duration,
-}
-
-impl Timer {
-    fn new(interval_ms: u64) -> Self {
-        Self {
-            last: Instant::now(),
-            interval: Duration::from_millis(interval_ms),
-        }
-    }
-
-    fn ready(&mut self) -> bool {
-        if self.last.elapsed() >= self.interval {
-            self.last = Instant::now();
-            true
-        } else {
-            false
-        }
-    }
-
-    fn reset(&mut self) {
-        self.last = Instant::now();
-    }
-}
-
 #[derive(Clone, Copy, Debug)]
 struct LifecycleClockSample {
     active: Duration,
@@ -308,18 +279,17 @@ fn lifecycle_clock_sample() -> Option<LifecycleClockSample> {
     None
 }
 
-const TICK_MS: u64 = 100;
 /// A burst of resize events waits for its last size at most this long.
 const RESIZE_MERGE_MAX: Duration = Duration::from_millis(100);
 /// The first pause after a failed cache save; it doubles up to the maximum.
 const CACHE_RETRY_MIN: Duration = Duration::from_secs(2);
 const CACHE_RETRY_MAX: Duration = Duration::from_secs(60);
-const TERMINAL_TICK_MS: u64 = 4;
-const MODE_PROBE_IDLE: Duration = Duration::from_secs(1);
-const FAST_INTERVAL_MS: u64 = 500;
-const GIT_SWEEP_INTERVAL_MS: u64 = 15_000;
-const SLOW_INTERVAL_MS: u64 = 30_000;
-const MANAGER_ASKS_INTERVAL_MS: u64 = 2_000;
+
+/// The selected pane's terminal and the selected worktree, which the selection's reads follow.
+type ReadSelection = (
+    Option<(runtime::PaneId, runtime::TerminalId)>,
+    Option<(usize, usize)>,
+);
 
 /// The need counts by project with the store stamp and `land.auto` they were read at.
 pub(crate) type NeedsCache = HashMap<PathBuf, (store::Stamp, bool, ChatCounts)>;
@@ -1193,13 +1163,13 @@ pub struct App {
     force_terminal_redraw: bool,
     /// Write the outer terminal modes again with the next frame.
     reassert_terminal_modes: bool,
-    last_terminal_event: Instant,
     force_preview_redraw: bool,
     /// Tracks whether the last successful desktop frame contained captured terminal content.
     last_rendered_preview_was_session: bool,
-    fast_timer: Timer,
-    git_sweep_timer: Timer,
-    slow_timer: Timer,
+    /// When each source is read again and how long the loop waits (docs/design/tui-refresh).
+    refresh: crate::refresh::Refresh,
+    /// The selection the selection's reads last followed: a new one reads them at once.
+    read_selection: ReadSelection,
     cached_flat: Vec<FlatEntry>,
     flat_dirty: bool,
     /// Logical hits projected onto visible ancestors; rebuilt with the flat cache.
@@ -1305,7 +1275,6 @@ pub struct App {
     chat_asks_rx: Option<mpsc::Receiver<HashMap<PathBuf, ProjectAttention>>>,
     /// The need counts by project with the store stamp and `land.auto` they were read at.
     needs_cache: Arc<Mutex<NeedsCache>>,
-    chat_asks_timer: Timer,
     integration_scan_rx: mpsc::Receiver<Result<Vec<wsx_core::integration::IntegrationMetadata>>>,
     integration_metadata: Vec<wsx_core::integration::IntegrationMetadata>,
     pending_integration_demand: Option<wsx_core::integration::IntegrationTarget>,
@@ -1417,6 +1386,7 @@ impl App {
                 )
             })?;
 
+        let refresh = crate::refresh::Refresh::new(config.refresh);
         let mut app = Self {
             workspace,
             tree_selected,
@@ -1452,12 +1422,10 @@ impl App {
             should_quit: false,
             force_terminal_redraw: false,
             reassert_terminal_modes: false,
-            last_terminal_event: Instant::now(),
             force_preview_redraw: false,
             last_rendered_preview_was_session: false,
-            fast_timer: Timer::new(FAST_INTERVAL_MS),
-            git_sweep_timer: Timer::new(GIT_SWEEP_INTERVAL_MS),
-            slow_timer: Timer::new(SLOW_INTERVAL_MS + (std::process::id() % 500) as u64),
+            refresh,
+            read_selection: (None, None),
             cached_flat,
             flat_dirty: false,
             search_index,
@@ -1544,7 +1512,6 @@ impl App {
             chat_asks: HashMap::new(),
             chat_asks_rx: None,
             needs_cache: Arc::default(),
-            chat_asks_timer: Timer::new(MANAGER_ASKS_INTERVAL_MS),
             integration_scan_rx,
             integration_metadata: Vec::new(),
             pending_integration_demand: None,

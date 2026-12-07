@@ -610,9 +610,12 @@ impl App {
             self.set_error("Terminal frame unavailable; showing the last frame");
             return;
         };
-        if self.terminal_stream.is_some()
-            || self.selected_terminal_identity() != Some((frame.pane_id, frame.terminal_id))
-        {
+        if self.terminal_stream.is_some() {
+            return;
+        }
+        // ^ The selection moved while this frame was read: read the new one at once.
+        if self.selected_terminal_identity() != Some((frame.pane_id, frame.terminal_id)) {
+            self.refresh.soon(crate::refresh::Read::Selection);
             return;
         }
         match self.terminal_surfaces.install_full(epoch, frame) {

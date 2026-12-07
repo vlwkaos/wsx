@@ -9,6 +9,7 @@ mod event;
 mod follow;
 mod home;
 mod panel_view;
+mod refresh;
 mod review;
 mod runtime_util;
 mod search;

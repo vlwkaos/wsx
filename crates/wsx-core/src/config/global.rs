@@ -253,6 +253,71 @@ pub struct GlobalConfig {
     /// ref: docs/memory.md "Search backend"
     #[serde(default, skip_serializing_if = "MemoryConfig::is_empty")]
     pub memory: MemoryConfig,
+    /// ref: docs/configuration.md "Refresh"
+    #[serde(default, skip_serializing_if = "RefreshConfig::is_default")]
+    pub refresh: RefreshConfig,
+}
+
+/// The `[refresh]` table: how often the TUI reads each source again and how long its loop
+/// waits for input, in milliseconds. ref: docs/design/tui-refresh/README.md
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct RefreshConfig {
+    /// The longest wait for input between two passes of the loop.
+    pub tick_ms: u64,
+    /// The wait while a terminal streams or the answer of a key's read is due.
+    pub answer_ms: u64,
+    /// How long after a key the loop waits `answer_ms`.
+    pub answer_window_ms: u64,
+    /// The selected session's preview and the selected worktree's git state.
+    pub selection_ms: u64,
+    /// A working agent's spinner.
+    pub animation_ms: u64,
+    /// Chat mode's stores: Home, a chat, its ledger.
+    pub chats_ms: u64,
+    /// A panel whose run is in flight, and its age.
+    pub panels_ms: u64,
+    /// A panel read that failed.
+    pub retry_ms: u64,
+    /// The check that the outer terminal still holds wsx's modes, after this long without input.
+    pub probe_ms: u64,
+    /// The Workspace rows' attention counts.
+    pub asks_ms: u64,
+    /// The worktree review's changed files.
+    pub review_ms: u64,
+    /// Every worktree's git state.
+    pub git_ms: u64,
+    /// The full workspace read, the stale collapse and the routines.
+    pub workspace_ms: u64,
+    /// The spend screen.
+    pub usage_ms: u64,
+}
+
+impl Default for RefreshConfig {
+    fn default() -> Self {
+        Self {
+            tick_ms: 100,
+            answer_ms: 4,
+            answer_window_ms: 250,
+            selection_ms: 500,
+            animation_ms: 500,
+            chats_ms: 1000,
+            panels_ms: 1000,
+            retry_ms: 10_000,
+            probe_ms: 1000,
+            asks_ms: 2000,
+            review_ms: 3000,
+            git_ms: 15_000,
+            workspace_ms: 30_000,
+            usage_ms: 30_000,
+        }
+    }
+}
+
+impl RefreshConfig {
+    fn is_default(&self) -> bool {
+        *self == Self::default()
+    }
 }
 
 /// The `[memory]` table.
@@ -317,6 +382,7 @@ impl Default for GlobalConfig {
             port_visibility: PortVisibility::default(),
             attention_priority: AttentionPriority::default(),
             memory: MemoryConfig::default(),
+            refresh: RefreshConfig::default(),
         }
     }
 }
@@ -533,6 +599,8 @@ struct GlobalConfigWire {
     attention_priority: AttentionPriority,
     #[serde(default)]
     memory: MemoryWire,
+    #[serde(default)]
+    refresh: RefreshConfig,
 }
 
 #[derive(Deserialize)]
@@ -702,6 +770,7 @@ impl<'de> Deserialize<'de> for GlobalConfig {
                 backend,
                 engine: wire.memory.engine.unwrap_or_default(),
             },
+            refresh: wire.refresh,
         };
         config.migrate_reserved_names();
         Ok(config)

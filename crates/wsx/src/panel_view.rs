@@ -2,20 +2,9 @@
 //! panel with every project's machine panels, `panel::machine_view`), read from wsxd off the UI thread.
 //! It asks for a run on open, on `R`, and when the result is older than the panel's `refresh`.
 //! ref: docs/panels.md
-use std::{
-    cell::Cell,
-    path::PathBuf,
-    sync::mpsc,
-    time::{Duration, Instant},
-};
+use crate::refresh::{Due, Read};
+use std::{cell::Cell, path::PathBuf, sync::mpsc, time::Instant};
 use wsx_core::panel::{self, PanelInfo, PanelScope, PanelStatus};
-
-/// A view read while a run is in flight is read again this often.
-const RUNNING_POLL: Duration = Duration::from_secs(1);
-/// A read that failed is tried again this often.
-const RETRY: Duration = Duration::from_secs(10);
-/// The age on screen is drawn again this often.
-const REDRAW: Duration = Duration::from_secs(1);
 
 /// One panel of the project; none for the machine card.
 pub struct Entry {
@@ -48,8 +37,6 @@ pub struct PanelsView {
     /// The next read starts a run.
     run_next: bool,
     read_at: Instant,
-    last_poll: Instant,
-    drawn: Instant,
 }
 
 impl PanelsView {
@@ -82,8 +69,6 @@ impl PanelsView {
             pending: None,
             run_next: true,
             read_at: Instant::now(),
-            last_poll: Instant::now(),
-            drawn: Instant::now(),
         };
         view.fetch_list();
         view
@@ -92,7 +77,6 @@ impl PanelsView {
     fn fetch(&mut self, job: impl FnOnce() -> Result<Answer, String> + Send + 'static) {
         let (tx, rx) = mpsc::sync_channel(1);
         self.pending = Some(rx);
-        self.last_poll = Instant::now();
         std::thread::spawn(move || {
             let _ = tx.send(job());
         });
@@ -128,8 +112,9 @@ impl PanelsView {
         })
     }
 
-    /// Take a finished read and start the next one when due. True when the view changed.
-    pub fn poll(&mut self) -> bool {
+    /// Take a finished read and start the next one when due. True when the view changed: a
+    /// `Read::Panels` pass draws the age again.
+    pub fn poll(&mut self, due: Due) -> bool {
         let mut changed = false;
         if let Some(rx) = &self.pending {
             match rx.try_recv() {
@@ -160,19 +145,18 @@ impl PanelsView {
         }
         if self.pending.is_none() {
             if let Some((path, info)) = self.current().map(|e| (e.path.clone(), e.info.clone())) {
-                let waited = self.last_poll.elapsed();
-                let (run, due) = match &self.shown {
-                    None => (true, self.error.is_none() || waited >= RETRY),
+                let (run, read) = match &self.shown {
+                    None => (true, self.error.is_none() || due.has(Read::Retry)),
                     Some(shown) => (
                         self.run_next,
                         self.run_next
-                            || waited >= RUNNING_POLL
+                            || due.has(Read::Panels)
                                 && (shown.running
                                     || shown.run.status == PanelStatus::Pending
                                     || info.refresh > 0 && self.age_ms() >= info.refresh * 1000),
                     ),
                 };
-                if due {
+                if read {
                     self.run_next = false;
                     let machine = self.machine.clone();
                     self.fetch(move || {
@@ -185,11 +169,7 @@ impl PanelsView {
                 }
             }
         }
-        if self.drawn.elapsed() >= REDRAW {
-            self.drawn = Instant::now();
-            changed = true;
-        }
-        changed
+        changed | due.has(Read::Panels)
     }
 
     /// `Tab`, `l`, `h`: the next or the previous panel, run at once.

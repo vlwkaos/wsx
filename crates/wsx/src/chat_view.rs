@@ -1,14 +1,12 @@
 //! The open chat of chat mode (`wsx chat`): the chat, the chat rail of its project, the chat's tasks
 //! and the task shown beside it, read from the project's ledger off the UI thread and read again
 //! when a file of its task store changes. ref: docs/tasks.md "TUI"
-use crate::action::Action;
-use serde_json::Value;
-use std::{
-    cell::Cell,
-    path::PathBuf,
-    sync::mpsc,
-    time::{Duration, Instant},
+use crate::{
+    action::Action,
+    refresh::{self, Due},
 };
+use serde_json::Value;
+use std::{cell::Cell, path::PathBuf, sync::mpsc};
 use wsx_core::task::{
     ledger, owner,
     store::{self, Stamp},
@@ -46,9 +44,6 @@ pub struct RailItem {
     pub counts: wsx_core::task::needs::ChatCounts,
     pub target: RailTarget,
 }
-
-/// How often the store's files are compared with the last read.
-const CHECK_INTERVAL: Duration = Duration::from_secs(1);
 
 /// A check's answer: none when nothing is due, else the new stamp and the ledger read when it changed.
 type Read = Option<(Stamp, Result<Value, String>)>;
@@ -148,7 +143,6 @@ pub struct ChatView {
     answer: Option<mpsc::Receiver<(String, bool)>>,
     stamp: Option<Stamp>,
     pending: Option<mpsc::Receiver<Read>>,
-    last_check: Instant,
 }
 
 impl ChatView {
@@ -187,7 +181,6 @@ impl ChatView {
             answer: None,
             stamp: None,
             pending: None,
-            last_check: Instant::now(),
         };
         view.drafts = std::mem::take(&mut drafts);
         if let Some(draft) = view
@@ -230,7 +223,6 @@ impl ChatView {
             self.stamp.clone(),
         );
         self.pending = Some(rx);
-        self.last_check = Instant::now();
         std::thread::spawn(move || {
             let now = store::stamp(&store);
             let read = (last.as_ref() != Some(&now)).then(|| {
@@ -273,11 +265,11 @@ impl ChatView {
 
     /// Take a finished read and start the next check when due. True when the view changed. The
     /// open chat reads its own log too (a read that finds the store unchanged is a stamp compare).
-    pub fn poll(&mut self) -> bool {
-        self.chat.poll() | self.poll_ledger()
+    pub fn poll(&mut self, due: Due) -> bool {
+        self.chat.poll(due) | self.poll_ledger(due)
     }
 
-    fn poll_ledger(&mut self) -> bool {
+    fn poll_ledger(&mut self, due: Due) -> bool {
         // ^ A thread that died without an answer ends the action too, or no key could run another.
         let ended = match self.answer.as_ref().map(mpsc::Receiver::try_recv) {
             Some(Ok(answer)) => Some(answer),
@@ -306,7 +298,7 @@ impl ChatView {
                     }
                 };
         }
-        if self.last_check.elapsed() >= CHECK_INTERVAL {
+        if due.has(refresh::Read::Chats) {
             self.check();
         }
         changed

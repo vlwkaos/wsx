@@ -1185,6 +1185,20 @@ pub fn call_socket<Request: Serialize, Response: serde::de::DeserializeOwned>(
     serde_json::from_slice(&bytes).context("the task host answer is not valid JSON")
 }
 
+/// Whether a `call_socket` error says no host listens (no socket, or one nothing accepts on). A
+/// late or broken answer is not that: the host's state is then unknown, not ended.
+pub fn no_host(error: &anyhow::Error) -> bool {
+    error
+        .chain()
+        .filter_map(|cause| cause.downcast_ref::<std::io::Error>())
+        .any(|error| {
+            matches!(
+                error.kind(),
+                std::io::ErrorKind::NotFound | std::io::ErrorKind::ConnectionRefused
+            )
+        })
+}
+
 /// What a close dropped, and the ref that keeps it (`copy::keep_dropped`).
 /// ref: docs/tasks.md "Close"
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

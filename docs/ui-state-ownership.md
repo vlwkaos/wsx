@@ -19,7 +19,7 @@ The terminal can lose the modes without telling wsx. A terminal reset (for examp
 | Resume boundary (suspend detector) | `Reassert` | the repair must not depend on the unknown producer |
 | Focus gained (`CSI I`) | `Reassert` | a wake or an unlock normally returns focus |
 | Resize | `Reassert` | terminals reset the scroll margin on resize |
-| No terminal event for one second, at most once a second | `Probe` | a reset sends no event |
+| No terminal event for `refresh.probe_ms`, at most once per `refresh.probe_ms` | `Probe` | a reset sends no event |
 
 The probe cannot use DECRQM. crossterm 0.28.1 keeps a reply that starts with `CSI ?` in its parse buffer until a `u` or `c` byte arrives (`event/sys/unix/parse.rs`, `parse_csi`), so `CSI ? 1000 ; 2 $ y` would swallow the keys typed after it. A raw read of the terminal beside crossterm can take a key that arrives with the reply and cannot give it back. The only reply crossterm returns to its caller is the cursor position, so the probe reads an owned state through it:
 
@@ -67,7 +67,7 @@ On macOS `dirs::cache_dir` and `dirs::config_dir` follow `HOME`, not `XDG_*`, so
 
 ## Selected row
 
-A runtime refresh and the timed collapse of stale projects keep the cursor on the same row by its identity (`App::cursor_identity` before, `App::restore_cursor` after, in `apply_projected_snapshot` and the slow timer), not by its row number. A snapshot older than one the window already applied, or than a restart it sent, is not applied. Task hosts open and close sessions and worktrees all the time, so a row number alone would move the view to another session. Only when the selected row is gone does the cursor stay at the row number, clamped to the list. `scripts/runtime-smoke.py` drives a TUI in a PTY: a session above the viewed one closes, a new one opens below it, wsxd hands off, and the cursor in the cache stays on the viewed session.
+A runtime refresh and the timed collapse of stale projects keep the cursor on the same row by its identity (`App::cursor_identity` before, `App::restore_cursor` after, in `apply_projected_snapshot` and the `refresh.workspace_ms` read), not by its row number. A snapshot older than one the window already applied, or than a restart it sent, is not applied. Task hosts open and close sessions and worktrees all the time, so a row number alone would move the view to another session. Only when the selected row is gone does the cursor stay at the row number, clamped to the list. `scripts/runtime-smoke.py` drives a TUI in a PTY: a session above the viewed one closes, a new one opens below it, wsxd hands off, and the cursor in the cache stays on the viewed session.
 
 ## Runtime refresh
 

@@ -3,6 +3,7 @@
 //! owner's message and decisions, also run off it. ref: docs/tasks.md "TUI"
 use crate::{
     action::Action,
+    refresh::{self, Due},
     ui::{input::InputState, text_form::dispatch_text_edit},
 };
 use ratatui::text::Line;
@@ -13,7 +14,7 @@ use std::{
     ops::Range,
     path::{Path, PathBuf},
     sync::{mpsc, Arc},
-    time::{Duration, Instant},
+    time::Duration,
 };
 use wsx_core::config::project::load_task_config;
 use wsx_core::task::{
@@ -25,13 +26,12 @@ use wsx_core::task::{
     },
     checks::{self, CheckItem, CheckState},
     media::{self, Kind},
-    owner,
+    no_host, owner,
     store::{self, ChatDir, Stamp},
     thread, view,
 };
 
-const CHECK_INTERVAL: Duration = Duration::from_secs(1);
-/// The host answers its status at once; a slow answer counts as not running.
+/// The host answers its status at once; a slower answer leaves the shown state as it was.
 const STATUS_TIMEOUT: Duration = Duration::from_secs(2);
 
 /// What a link of the chat opens (docs/tasks.md "Session news", "Routines"): a session, as `S`
@@ -427,7 +427,8 @@ struct Read {
     searched: String,
     /// The message the view was read around (`ChatScreen::around`).
     around: Option<u64>,
-    status: Option<ChatResponse>,
+    /// The host's status; none when it did not answer in time, so running and busy stay.
+    status: Option<Option<ChatResponse>>,
     view: Option<(Stamp, Result<View, String>)>,
 }
 
@@ -506,7 +507,8 @@ pub struct ChatScreen {
     stamp: Option<Stamp>,
     pending: Option<mpsc::Receiver<Read>>,
     answer: Option<mpsc::Receiver<Answer>>,
-    last_check: Instant,
+    /// Read in the next pass, not at the next `Read::Chats`.
+    read_now: bool,
 }
 
 /// The chat's lines at one width with one link selected, the line of that link, and the
@@ -575,7 +577,7 @@ impl ChatScreen {
             stamp: None,
             pending: None,
             answer: None,
-            last_check: Instant::now(),
+            read_now: false,
         };
         chat.check();
         chat
@@ -587,17 +589,20 @@ impl ChatScreen {
         let (searched, around) = (self.searched.clone(), self.around);
         let (main, project) = (self.main.clone(), self.project.clone());
         self.pending = Some(rx);
-        self.last_check = Instant::now();
         std::thread::spawn(move || {
             let dir = ChatDir::existing_in(&store, chat.as_deref()).ok().flatten();
-            let status = dir.as_ref().and_then(|dir| {
-                call_socket::<_, ChatResponse>(
+            let status = match &dir {
+                None => Some(None),
+                Some(dir) => match call_socket::<_, ChatResponse>(
                     &dir.socket_path(),
                     &ChatRequest::Status,
                     STATUS_TIMEOUT,
-                )
-                .ok()
-            });
+                ) {
+                    Ok(status) => Some(Some(status)),
+                    Err(error) if no_host(&error) => Some(None),
+                    Err(_) => None,
+                },
+            };
             let now = store::stamp(&store);
             let view = (last.as_ref() != Some(&now)).then(|| {
                 let view = read(&project, &store, &main, dir.as_ref(), (&searched, around))
@@ -615,7 +620,7 @@ impl ChatScreen {
 
     /// Take a finished read or action and start the next check when due. True when the
     /// view changed.
-    pub fn poll(&mut self) -> bool {
+    pub fn poll(&mut self, due: Due) -> bool {
         let mut changed = false;
         if let Some(rx) = &self.answer {
             if let Ok((words, failed, unsent)) = rx.try_recv() {
@@ -628,9 +633,7 @@ impl ChatScreen {
                 }
                 // ^ Read again at once: the action wrote the store.
                 self.stamp = None;
-                self.last_check = Instant::now()
-                    .checked_sub(CHECK_INTERVAL)
-                    .unwrap_or(self.last_check);
+                self.read_now = true;
                 changed = true;
             }
         }
@@ -643,17 +646,20 @@ impl ChatScreen {
                 Err(mpsc::TryRecvError::Empty) => {}
                 Err(mpsc::TryRecvError::Disconnected) => self.pending = None,
             }
-        } else if self.last_check.elapsed() >= CHECK_INTERVAL {
+        } else if std::mem::take(&mut self.read_now) || due.has(refresh::Read::Chats) {
             self.check();
         }
         changed
     }
 
     fn apply(&mut self, read: Read) -> bool {
-        let (running, busy) = (
-            read.status.is_some(),
-            read.status.as_ref().is_some_and(|status| status.busy),
-        );
+        // ^ One owner, the host: a late answer is no news (docs/design/tui-refresh).
+        let (running, busy) = read.status.map_or((self.running, self.busy), |status| {
+            (
+                status.is_some(),
+                status.as_ref().is_some_and(|status| status.busy),
+            )
+        });
         let mut changed = (running, busy) != (self.running, self.busy);
         (self.running, self.busy) = (running, busy);
         match read.view {
@@ -1408,9 +1414,7 @@ impl ChatScreen {
     /// Read the store at the next poll, whatever the stamp says.
     fn read_again(&mut self) {
         self.stamp = None;
-        self.last_check = Instant::now()
-            .checked_sub(CHECK_INTERVAL)
-            .unwrap_or(self.last_check);
+        self.read_now = true;
     }
 
     /// The matches of the find as the last frame drew the chat: (line, byte range).

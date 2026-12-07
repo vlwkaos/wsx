@@ -16,6 +16,28 @@ port_visibility = "non_agentic"
 attention_priority = "blocked_first"
 ```
 
+## Refresh
+
+How often the TUI reads each source again and how long it waits for input, in milliseconds; one clock for every screen ([design](design/tui-refresh/README.md)). Moving the selection reads its preview at once.
+
+```toml
+[refresh]
+tick_ms = 100            # longest wait for input
+answer_ms = 4            # wait while a terminal streams or a key's reads answer
+answer_window_ms = 250   # how long after a key
+selection_ms = 500       # selected session's preview, selected worktree's git
+animation_ms = 500       # working spinner
+chats_ms = 1000          # chat mode's stores
+panels_ms = 1000         # a running panel and its age
+retry_ms = 10000         # a failed panel read
+probe_ms = 1000          # outer terminal mode check, after this long without input
+asks_ms = 2000           # Workspace attention counts
+review_ms = 3000         # worktree review files
+git_ms = 15000           # every worktree's git state
+workspace_ms = 30000     # full workspace read, stale collapse, routines
+usage_ms = 30000         # spend screen
+```
+
 ## Profiles
 
 A profile owns projects and, through them, their lead, chats and tasks. It chooses the agents' Claude account and is a web site's grant ([web client](web-client.md) "Site file"). Groups stay filters inside the active profile.

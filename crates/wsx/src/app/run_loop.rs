@@ -1,5 +1,14 @@
 use super::*;
 
+/// The most inputs handled before a frame is drawn.
+const INPUT_BATCH: usize = 64;
+
+enum Input {
+    Handled,
+    Idle,
+    Quit,
+}
+
 impl App {
     pub fn run(&mut self, terminal: &mut Tui, session: &tui::TerminalSession) -> Result<()> {
         // Kick off async git_info for all worktrees; render immediately with cached data.
@@ -31,7 +40,7 @@ impl App {
                 tui::ModeCheck::Skip
             } else if std::mem::take(&mut self.reassert_terminal_modes) {
                 tui::ModeCheck::Reassert
-            } else if self.last_terminal_event.elapsed() >= MODE_PROBE_IDLE && session.probe_due() {
+            } else if self.refresh.probe_due() && session.answers() {
                 tui::ModeCheck::Probe
             } else {
                 tui::ModeCheck::Skip
@@ -68,85 +77,22 @@ impl App {
                 self.needs_redraw = false;
             }
 
-            let event_mode = match &self.mode {
-                _ if self.upgrade.is_some() => EventMode::Normal,
-                Mode::Workspace => EventMode::Workspace,
-                Mode::Terminal { .. } => EventMode::Terminal,
-                Mode::Input { .. }
-                | Mode::Search { .. }
-                | Mode::GroupManager { .. }
-                | Mode::GlobalSettings { .. }
-                | Mode::IntegrationManager { .. }
-                | Mode::RoutinePresetPicker { .. }
-                | Mode::RoutineEditor { .. } => EventMode::Input,
-                // ^ The chat and the New chat form take every character themselves.
-                Mode::Chats { home } if home.view.is_some() || home.new_chat.is_some() => {
-                    EventMode::Input
+            // ^ Every input already queued is handled before the next frame: a held key
+            // draws once per batch, not once per key (docs/design/tui-refresh).
+            let mut timeout = self.refresh.wait(
+                matches!(self.mode, Mode::Terminal { .. }) || self.pending_terminal_entry.is_some(),
+            );
+            for _ in 0..INPUT_BATCH {
+                match self.handle_input(terminal, timeout)? {
+                    Input::Quit => return Ok(()),
+                    Input::Idle => break,
+                    Input::Handled if self.upgrade.is_some() => break,
+                    Input::Handled => timeout = Duration::ZERO,
                 }
-                _ => EventMode::Normal,
-            };
-            let terminal_prefix_was_pending =
-                event_mode == EventMode::Terminal && self.terminal_escape_chord.is_pending();
-            let terminal_sidebar_before =
-                (event_mode == EventMode::Terminal).then(|| self.effective_terminal_sidebar());
-            let action = poll_event(
-                Duration::from_millis(
-                    if event_mode == EventMode::Terminal || self.pending_terminal_entry.is_some() {
-                        TERMINAL_TICK_MS
-                    } else {
-                        TICK_MS
-                    },
-                ),
-                event_mode,
-                &mut self.terminal_escape_chord,
-            )?;
-            let action = action.map(|action| {
-                self.last_terminal_event = Instant::now();
-                if matches!(action, Action::Resize | Action::FocusGained) {
-                    self.reassert_terminal_modes = true;
-                    self.needs_redraw = true;
-                }
-                if action == Action::FocusGained {
-                    Action::None
-                } else {
-                    action
-                }
-            });
-            let mut terminal_sidebar_action = false;
+            }
+            // ^ A pending upgrade shows its own screen; nothing else runs meanwhile.
             if self.upgrade.is_some() {
-                match action {
-                    Some(Action::Quit) => break,
-                    Some(Action::Select) => self.open_on_running_daemon(),
-                    Some(Action::None) | None => {}
-                    // A resize or any other key repaints the same screen.
-                    Some(_) => self.needs_redraw = true,
-                }
-                self.retry_upgrade();
                 continue;
-            }
-            if let Some(action) = action {
-                if action == Action::Quit && matches!(self.mode, Mode::Workspace) {
-                    break;
-                }
-                if action != Action::None && action_needs_immediate_redraw(&action) {
-                    self.needs_redraw = true;
-                }
-                terminal_sidebar_action = action == Action::ToggleTerminalSidebar;
-                if let Err(e) = self.dispatch(action, terminal) {
-                    if e.is::<tui::TerminalModeError>() {
-                        return Err(e);
-                    }
-                    self.set_error(format!("Action failed: {e}"));
-                }
-            }
-            if terminal_prefix_was_pending
-                != (matches!(self.mode, Mode::Terminal { .. })
-                    && self.terminal_escape_chord.is_pending())
-            {
-                self.needs_redraw = true;
-            }
-            if !terminal_sidebar_action {
-                self.sync_terminal_sidebar_geometry(terminal_sidebar_before);
             }
             if self.should_quit {
                 break;
@@ -156,6 +102,90 @@ impl App {
             }
         }
         Ok(())
+    }
+
+    /// Wait up to `timeout` for one input and handle it.
+    fn handle_input(&mut self, terminal: &mut Tui, timeout: Duration) -> Result<Input> {
+        let event_mode = match &self.mode {
+            _ if self.upgrade.is_some() => EventMode::Normal,
+            Mode::Workspace => EventMode::Workspace,
+            Mode::Terminal { .. } => EventMode::Terminal,
+            Mode::Input { .. }
+            | Mode::Search { .. }
+            | Mode::GroupManager { .. }
+            | Mode::GlobalSettings { .. }
+            | Mode::IntegrationManager { .. }
+            | Mode::RoutinePresetPicker { .. }
+            | Mode::RoutineEditor { .. } => EventMode::Input,
+            // ^ The chat and the New chat form take every character themselves.
+            Mode::Chats { home } if home.view.is_some() || home.new_chat.is_some() => {
+                EventMode::Input
+            }
+            _ => EventMode::Normal,
+        };
+        let terminal_prefix_was_pending =
+            event_mode == EventMode::Terminal && self.terminal_escape_chord.is_pending();
+        let terminal_sidebar_before =
+            (event_mode == EventMode::Terminal).then(|| self.effective_terminal_sidebar());
+        let action = poll_event(timeout, event_mode, &mut self.terminal_escape_chord)?;
+        let action = action.map(|action| {
+            self.refresh.input();
+            if matches!(action, Action::Resize | Action::FocusGained) {
+                self.reassert_terminal_modes = true;
+                self.needs_redraw = true;
+            }
+            if action == Action::FocusGained {
+                Action::None
+            } else {
+                action
+            }
+        });
+        let handled = if action.is_some() {
+            Input::Handled
+        } else {
+            Input::Idle
+        };
+        let mut terminal_sidebar_action = false;
+        if self.upgrade.is_some() {
+            match action {
+                Some(Action::Quit) => return Ok(Input::Quit),
+                Some(Action::Select) => self.open_on_running_daemon(),
+                Some(Action::None) | None => {}
+                // A resize or any other key repaints the same screen.
+                Some(_) => self.needs_redraw = true,
+            }
+            self.retry_upgrade();
+            return Ok(handled);
+        }
+        if let Some(action) = action {
+            if action == Action::Quit && matches!(self.mode, Mode::Workspace) {
+                return Ok(Input::Quit);
+            }
+            if action != Action::None && action_needs_immediate_redraw(&action) {
+                self.needs_redraw = true;
+            }
+            terminal_sidebar_action = action == Action::ToggleTerminalSidebar;
+            if let Err(e) = self.dispatch(action, terminal) {
+                if e.is::<tui::TerminalModeError>() {
+                    return Err(e);
+                }
+                self.set_error(format!("Action failed: {e}"));
+            }
+        }
+        if terminal_prefix_was_pending
+            != (matches!(self.mode, Mode::Terminal { .. })
+                && self.terminal_escape_chord.is_pending())
+        {
+            self.needs_redraw = true;
+        }
+        if !terminal_sidebar_action {
+            self.sync_terminal_sidebar_geometry(terminal_sidebar_before);
+        }
+        Ok(if self.should_quit {
+            Input::Quit
+        } else {
+            handled
+        })
     }
 
     pub(super) fn drain_terminal_stream(&mut self) {
@@ -466,8 +496,8 @@ impl App {
     }
 
     pub(super) fn begin_resume_boundary(&mut self) {
-        self.fast_timer.reset();
-        self.slow_timer.reset();
+        self.refresh.restart(crate::refresh::Read::Selection);
+        self.refresh.restart(crate::refresh::Read::Workspace);
         let Some(generation) = self.prepare_terminal_resume() else {
             self.terminal_surfaces.reset();
             self.spawn_runtime_session_refresh();

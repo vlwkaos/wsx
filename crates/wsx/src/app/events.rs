@@ -215,6 +215,7 @@ impl App {
     }
 
     pub(super) fn tick(&mut self) -> Result<()> {
+        use crate::refresh::Read;
         if self
             .review
             .as_ref()
@@ -228,16 +229,26 @@ impl App {
         {
             self.review = None;
         }
-        if self.review.as_mut().is_some_and(|review| review.poll()) {
+        // ^ A new selection reads what shows for it at once, not at the next interval.
+        let selection = (
+            self.selected_terminal_identity(),
+            self.selected_worktree_indices(),
+        );
+        if selection != self.read_selection {
+            self.read_selection = selection;
+            self.refresh.soon(Read::Selection);
+        }
+        let due = self.refresh.pass();
+        if self.review.as_mut().is_some_and(|review| review.poll(due)) {
             self.needs_redraw = true;
         }
         if let Mode::Chats { home } = &mut self.mode {
-            if home.poll() {
+            if home.poll(due) {
                 self.needs_redraw = true;
             }
         }
         if let Mode::Panels { view } = &mut self.mode {
-            if view.poll() {
+            if view.poll(due) {
                 self.needs_redraw = true;
             }
         }
@@ -247,7 +258,7 @@ impl App {
         }
         self.prompt_for_pending_integration_updates();
 
-        if self.slow_timer.ready() {
+        if due.has(Read::Workspace) {
             // Staleness is wall-clock based and can change without a runtime event.
             let cursor = self.cursor_identity();
             self.collapse_stale_projects();
@@ -258,29 +269,27 @@ impl App {
             self.spawn_background_runtime_refresh();
             self.spawn_routine_refresh();
         }
-
-        if self.git_sweep_timer.ready() {
+        if due.has(Read::Git) {
             self.spawn_git_local_for_all();
         }
-
-        if self.fast_timer.ready() {
+        if due.has(Read::Asks) {
+            self.spawn_chat_asks();
+        }
+        if due.has(Read::Selection) {
             // ^ A moved cursor is saved here, not per key: without a snapshot apply nothing
-            // else writes it before the slow timer (docs/ui-state-ownership.md "Selected row").
+            // else writes it before the workspace read (docs/ui-state-ownership.md "Selected row").
             if self.tree_selected != self.cache_cursor.0 {
                 self.mark_dirty();
                 self.write_cache_if_dirty();
             }
             self.spawn_runtime_capture();
             self.spawn_plugin_view();
-            if self.chat_asks_timer.ready() {
-                self.spawn_chat_asks();
-            }
             self.spawn_git_local_for_selected();
             self.tick_git_fetch();
-            if !self.jobs.is_empty() || self.has_working_agent() {
-                self.spinner_frame = self.spinner_frame.wrapping_add(1);
-                self.needs_redraw = true;
-            }
+        }
+        if due.has(Read::Animation) && (!self.jobs.is_empty() || self.has_working_agent()) {
+            self.spinner_frame = self.spinner_frame.wrapping_add(1);
+            self.needs_redraw = true;
         }
         Ok(())
     }

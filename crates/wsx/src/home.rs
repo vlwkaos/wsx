@@ -2,14 +2,13 @@
 //! for the owner in all of them, and the chat a row opens (`chat_view.rs`). Each project's
 //! ledger is read off the UI thread and read again when a file of its task store changes.
 //! ref: docs/tasks.md "TUI", docs/web-client-tasks.md "Home"
-use crate::{action::Action, chat_view::ChatView};
-use serde_json::Value;
-use std::{
-    collections::HashMap,
-    path::PathBuf,
-    sync::mpsc,
-    time::{Duration, Instant},
+use crate::{
+    action::Action,
+    chat_view::ChatView,
+    refresh::{self, Due},
 };
+use serde_json::Value;
+use std::{collections::HashMap, path::PathBuf, sync::mpsc};
 use wsx_core::task::{
     chats_home, ledger,
     needs::ChatCounts,
@@ -17,13 +16,6 @@ use wsx_core::task::{
     store::{self, Stamp},
     usage,
 };
-
-/// How often the store's files are compared with the last read.
-const CHECK_INTERVAL: Duration = Duration::from_secs(1);
-
-/// How often the spend is summed again while the usage screen shows; the sum reads the logs of
-/// every project.
-const USAGE_INTERVAL: Duration = Duration::from_secs(30);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Screen {
@@ -82,14 +74,14 @@ pub struct UsageView {
     /// The agent the spend counts (`a`): an adapter or `adapter/model`; none for all.
     pub agent: Option<String>,
     pending: Option<mpsc::Receiver<Value>>,
-    read_at: Option<Instant>,
 }
 
 pub struct Home {
     pub projects: Vec<(String, PathBuf)>,
     reads: Vec<Read>,
     pending: Option<mpsc::Receiver<Reads>>,
-    last_check: Instant,
+    /// Read the stores in the next pass, not at the next `Read::Chats`.
+    read_now: bool,
     pub screen: Screen,
     pub chats: Vec<ChatRow>,
     pub items: Vec<YouRow>,
@@ -116,7 +108,7 @@ impl Home {
             reads: projects.iter().map(|_| Read::default()).collect(),
             projects,
             pending: None,
-            last_check: Instant::now(),
+            read_now: false,
             screen: Screen::Home,
             chats: Vec::new(),
             items: Vec::new(),
@@ -150,7 +142,6 @@ impl Home {
             .map(|((name, path), read)| (name.clone(), path.clone(), read.stamp.clone()))
             .collect();
         self.pending = Some(rx);
-        self.last_check = Instant::now();
         std::thread::spawn(move || {
             let reads: Reads = todo
                 .into_iter()
@@ -168,9 +159,9 @@ impl Home {
     }
 
     /// Take finished reads and start the next check when due. True when something changed.
-    pub fn poll(&mut self) -> bool {
+    pub fn poll(&mut self, due: Due) -> bool {
         if let Some(view) = &mut self.view {
-            return view.poll();
+            return view.poll(due);
         }
         let mut changed = false;
         if let Some(rx) = &self.pending {
@@ -182,10 +173,10 @@ impl Home {
                 Err(mpsc::TryRecvError::Empty) => {}
                 Err(mpsc::TryRecvError::Disconnected) => self.pending = None,
             }
-        } else if self.last_check.elapsed() >= CHECK_INTERVAL {
+        } else if std::mem::take(&mut self.read_now) || due.has(refresh::Read::Chats) {
             self.check();
         }
-        changed | self.poll_usage()
+        changed | self.poll_usage(due)
     }
 
     fn apply(&mut self, reads: Reads) -> bool {
@@ -389,7 +380,7 @@ impl Home {
             let (name, drafts) = view.into_drafts();
             self.drafts.insert(name, drafts);
             // ^ What the chat changed shows at once.
-            self.last_check = Instant::now() - CHECK_INTERVAL;
+            self.read_now = true;
         }
     }
 
@@ -418,7 +409,7 @@ impl Home {
             Ok(()) => (format!("Dismissed {name}"), false),
             Err(error) => (format!("{error:#}"), true),
         });
-        self.last_check = Instant::now() - CHECK_INTERVAL;
+        self.read_now = true;
         self.reads.iter_mut().for_each(|read| read.stamp = None);
     }
 
@@ -456,11 +447,11 @@ impl Home {
             .map(|row| row.chat.as_str())
     }
 
-    fn poll_usage(&mut self) -> bool {
+    fn poll_usage(&mut self, due: Due) -> bool {
         let Some(view) = &mut self.usage else {
             return false;
         };
-        view.poll(&self.projects)
+        view.poll(&self.projects, due)
     }
 }
 
@@ -471,7 +462,6 @@ impl UsageView {
             tokens: false,
             agent: None,
             pending: None,
-            read_at: None,
         };
         view.read(projects);
         view
@@ -489,13 +479,12 @@ impl UsageView {
         };
         let (tx, rx) = mpsc::sync_channel(1);
         self.pending = Some(rx);
-        self.read_at = Some(Instant::now());
         std::thread::spawn(move || {
             let _ = tx.send(usage::all(&stores, now_unix_ms(), &filter));
         });
     }
 
-    fn poll(&mut self, projects: &[(String, PathBuf)]) -> bool {
+    fn poll(&mut self, projects: &[(String, PathBuf)], due: Due) -> bool {
         match self.pending.as_ref().map(mpsc::Receiver::try_recv) {
             Some(Ok(spend)) => {
                 self.pending = None;
@@ -506,10 +495,7 @@ impl UsageView {
             Some(Err(mpsc::TryRecvError::Empty)) => return false,
             None => {}
         }
-        if self
-            .read_at
-            .is_none_or(|at| self.pending.is_none() && at.elapsed() >= USAGE_INTERVAL)
-        {
+        if self.pending.is_none() && due.has(refresh::Read::Usage) {
             self.read(projects);
         }
         false

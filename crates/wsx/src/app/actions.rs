@@ -932,6 +932,7 @@ impl App {
         };
         config.save()?;
         self.terminal_escape_chord = escape;
+        self.refresh.configure(config.refresh);
         self.config = config;
         self.terminal_sidebar_override = None;
         self.mode = Mode::Workspace;
@@ -983,6 +984,7 @@ impl App {
                     return;
                 };
                 self.terminal_escape_chord = escape;
+                self.refresh.configure(config.refresh);
                 self.config = config.clone();
                 self.terminal_sidebar_override = None;
                 if let Mode::GlobalSettings { form } = &mut self.mode {

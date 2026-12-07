@@ -27,7 +27,6 @@ use std::{
         atomic::{AtomicBool, Ordering},
         Arc, Mutex,
     },
-    time::{Duration, Instant},
 };
 use wsx_core::runtime::Cursor;
 
@@ -246,14 +245,11 @@ pub enum ModeCheck {
     Reassert,
 }
 
-const PROBE_INTERVAL: Duration = Duration::from_secs(1);
-
 // ^ docs/ui-state-ownership.md: a terminal reset sends no event, so the owner asks.
 #[derive(Clone, Copy)]
 struct ModeWatch {
     answers: bool,
     lost_in_a_row: u8,
-    last_probe: Instant,
 }
 
 impl TerminalSession {
@@ -339,23 +335,20 @@ impl TerminalSession {
             watch: Cell::new(ModeWatch {
                 answers: false,
                 lost_in_a_row: 0,
-                last_probe: Instant::now(),
             }),
             _owner_thread: PhantomData,
         })
     }
 
-    /// True when the terminal answers queries and the last probe is a second old.
-    pub fn probe_due(&self) -> bool {
-        let watch = self.watch.get();
-        watch.answers && watch.last_probe.elapsed() >= PROBE_INTERVAL
+    /// True when the terminal answers queries; `Refresh` says when to ask.
+    pub fn answers(&self) -> bool {
+        self.watch.get().answers
     }
 
     // A terminal reset returns the scroll margin to the full screen. Cursor-down from the
     // owned margin line then reaches the last row, and the cursor report shows it.
     fn modes_lost(&self, terminal: &mut Tui) -> io::Result<bool> {
         let mut watch = self.watch.get();
-        watch.last_probe = Instant::now();
         let rows = terminal.size()?.height;
         let mut lost = false;
         if rows >= MIN_MARGIN_ROWS {

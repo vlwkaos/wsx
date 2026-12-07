@@ -18,7 +18,6 @@ pub struct ReviewState {
     pending: Option<mpsc::Receiver<Result<Loaded, String>>>,
     request_id: Option<String>,
     check_only: bool,
-    last_check: std::time::Instant,
 }
 
 impl Drop for ReviewState {
@@ -54,7 +53,6 @@ impl ReviewState {
             pending: None,
             request_id: None,
             check_only: false,
-            last_check: std::time::Instant::now(),
         };
         state.refresh();
         state
@@ -69,7 +67,6 @@ impl ReviewState {
         let path = self.path.clone();
         let request_id = format!("review-{}", new_client_id());
         self.request_id = Some(request_id.clone());
-        self.last_check = std::time::Instant::now();
         if !self.check_only {
             self.message = "Loading changes".into();
         }
@@ -200,11 +197,8 @@ impl ReviewState {
         });
     }
 
-    pub fn poll(&mut self) -> bool {
-        if self.pending.is_none()
-            && self.files.is_some()
-            && self.last_check.elapsed() >= std::time::Duration::from_secs(3)
-        {
+    pub fn poll(&mut self, due: crate::refresh::Due) -> bool {
+        if self.pending.is_none() && self.files.is_some() && due.has(crate::refresh::Read::Review) {
             self.check_only = true;
             self.refresh();
         }
@@ -370,7 +364,6 @@ mod tests {
             pending: None,
             request_id: None,
             check_only: false,
-            last_check: std::time::Instant::now(),
         }
     }
 
@@ -404,7 +397,7 @@ mod tests {
         )))
         .unwrap();
         review.pending = Some(rx);
-        assert!(review.poll());
+        assert!(review.poll(crate::refresh::Due::default()));
         assert_eq!(review.diff, original);
         assert_eq!(review.scroll, 2);
         assert!(review.message.contains("Changes updated"));
