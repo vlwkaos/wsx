@@ -46,4 +46,4 @@ stateDiagram-v2
 
 `a_dash_folds_the_chats_items_to_their_counts` (`app/tests.rs`): the count line replaces the rows, `y` and `Tab` act on nothing, `-` in the message line types a dash, the chat keeps its fold, a click shows the items. `render.mjs proposal` presses the same keys in a real PTY and reopens the chat.
 
-Pictures: `cargo build -p wsx -p wsx-daemon && node docs/design/tui-items-fold/render.mjs now|proposal`.
+Pictures: `cargo build -p wsx -p wsx-daemon && node docs/design/tui-items-fold/render.mjs proposal`. `now` needs a build from before the fold (f3d86b06).

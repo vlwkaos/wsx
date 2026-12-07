@@ -2378,6 +2378,10 @@ mod tests {
         let (quote, answers) = chat.thread_answers().unwrap();
         assert_eq!(quote, "#8: pick a layout");
         assert_eq!(answers, Answers::Line(quote.clone()));
+        // ^ A link to a To check item shows the folded items, with that one selected.
+        chat.folded = true;
+        chat.show_check("c3");
+        assert_eq!(chat.selected_item().map(Item::id), Some("c3"));
     }
 
     /// `T` lists the threads that ask the owner or wait for the lead, the one the lead has not
