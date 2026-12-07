@@ -2634,7 +2634,7 @@ phase("Back in a top row or a sheet and the system's swipe back (hi");
 // --- Back in a top row or a sheet and the system's swipe back (history.back()) lead to the same
 // place with the same scroll (docs/web-client.md "Screens"): each screen opens the normal way
 // twice, left once by its Back and once by history.back(). A list's scroll comes back too.
-// ^ Short enough that Home's seven rows scroll.
+// ^ Short enough that Home's seven rows scroll. A row whose news is in a thread opens that: the chat is opened from another.
 await resize([390, 400, 2]);
 const where = () => evaluate("JSON.stringify({ hash: location.hash, length: history.length, depth: history.state?.depth, scroll: [...document.querySelectorAll('#main > .page > .scroll, #main .log')].map((node) => Math.round(node.scrollTop)) })");
 // ^ What grew a chat's log between two reads of its place: its height and rows, the last row's key and the tray.
@@ -2677,7 +2677,7 @@ const fromMenu = (selector, ready, what) => async () => {
 };
 await evaluate("document.querySelector('#main > .page > .scroll').scrollTop = 120");
 if (!(JSON.parse(await where()).scroll[0] > 0)) await fail("Home does not scroll at 390 × 400: the scroll place is not checked");
-await sameBack("a project's chat", opens(`a.home-row[href="${chat}"]`, "!!document.querySelector('.composer-field')", "the chat"), topBack);
+await sameBack("a project's chat", opens('a.home-row:not([href*="/thread/"])', "!!document.querySelector('.composer-field')", "the chat"), topBack);
 await go(chat);
 await until("!!document.querySelector('.composer-field')", "the chat did not open");
 const sheetOpen = (part) => `!!document.querySelector('dialog.task-sheet[open]') && location.hash.startsWith(${JSON.stringify(chat + part)})`;
