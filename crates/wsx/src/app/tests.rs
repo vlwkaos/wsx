@@ -5533,3 +5533,41 @@ fn a_busy_chat_shows_the_working_mark_on_its_home_row() {
         "the same answer changes nothing"
     );
 }
+
+/// A message longer than the line wraps in the message line, and the cursor is on the wrapped
+/// row it is at: the end of 152 cells in a 78-cell line is 74 cells into the second row.
+#[test]
+fn a_long_message_wraps_in_the_message_line_with_the_cursor_on_its_row() {
+    let (mut app, _terminal) = chats_app(80);
+    chats_home(&mut app).open(0, Some("plain".into()));
+    let view = chats_home(&mut app).view.as_mut().unwrap();
+    view.chat.loaded = true;
+    view.chat.focus = crate::task_chat::Focus::Compose;
+    view.chat.composer = crate::ui::input::InputState::with_value("> ", "x".repeat(150));
+    let mut screen = ratatui::Terminal::new(ratatui::backend::TestBackend::new(80, 30)).unwrap();
+    screen
+        .draw(|frame| crate::ui::render(frame, &mut app))
+        .unwrap();
+    let buffer = screen.backend().buffer().clone();
+    let row_of = |text: &str| {
+        (0..30u16)
+            .find(|y| {
+                (0..80)
+                    .map(|x| buffer[(x, *y)].symbol().to_string())
+                    .collect::<String>()
+                    .contains(text)
+            })
+            .unwrap_or_else(|| panic!("{text} was not drawn"))
+    };
+    let first = row_of("> xxxx");
+    let second = (0..80)
+        .map(|x| buffer[(x, first + 1)].symbol().to_string())
+        .collect::<String>();
+    assert_eq!(
+        second.trim(),
+        "x".repeat(74),
+        "the rest wraps under the first row"
+    );
+    let cursor = screen.get_cursor_position().unwrap();
+    assert_eq!((cursor.x, cursor.y), (1 + 74, first + 1));
+}

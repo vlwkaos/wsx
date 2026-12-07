@@ -17,6 +17,7 @@ attention_priority = "blocked_first"
 
 [chat]
 wide_columns = 110   # `wsx chat`: from this width the chat list is a sidebar and the selected chat shows beside it
+composer_lines = 5   # `wsx chat`: the lines a typed message, a find and the New chat goal grow to
 ```
 
 ## Refresh

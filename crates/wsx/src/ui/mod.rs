@@ -557,6 +557,9 @@ fn render_overlay(frame: &mut Frame, area: Rect, app: &mut App) {
                 && home.usage.is_none();
             home.wide.set(wide);
             home.areas.clear();
+            home.areas
+                .composer_lines
+                .set(usize::from(app.config.chat.composer_lines));
             let mut rest = area;
             if wide {
                 let side = home::sidebar_width(area.width);
@@ -594,7 +597,7 @@ fn render_overlay(frame: &mut Frame, area: Rect, app: &mut App) {
                 None => home::render(frame, area, home),
             }
             if let (true, Some((_, form))) = (wide, &home.new_chat) {
-                home::render_new_chat(frame, area, form);
+                home::render_new_chat(frame, area, form, home.areas.composer_lines.get());
             }
         }
         Mode::Workspace

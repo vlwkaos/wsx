@@ -43,6 +43,9 @@ pub struct Areas {
     pub tasks: Cell<Rect>,
     /// A region that takes the whole pane: the overview.
     pub overlay: Cell<Rect>,
+    /// The lines a typed message or find grows to (`chat.composer_lines`): a setting every frame
+    /// reads from the config, kept here with what else the screens share.
+    pub composer_lines: Cell<usize>,
     /// The web links drawn in the last frame, for the terminal's hyperlinks (`hyperlink::emit`).
     pub urls: RefCell<Vec<crate::hyperlink::Run>>,
 }

@@ -4,7 +4,7 @@ use super::{
     chat_markdown::{self, Segment},
     chat_view::muted,
     diagram,
-    text::{self, cells, hard_wrap, truncate_to_width, wrap_cells},
+    text::{self, hard_wrap, truncate_to_width, wrap_cells},
     theme,
 };
 use crate::chat_areas::Areas;
@@ -41,7 +41,7 @@ pub fn render(frame: &mut Frame, area: Rect, chat: &ChatScreen, areas: &Areas) {
     let (items, item_selected) = item_lines(chat, width);
     // ^ The message line keeps the heading's rows: in a short pane it has the rows left.
     let rows_left = usize::from(inner.height.saturating_sub(top.len() as u16)).max(1);
-    let (composed, cursor) = composer(chat, width, rows_left);
+    let (composed, cursor) = composer(chat, width, rows_left, areas.composer_lines.get());
     let composer_height = composed.len() as u16;
     let room = inner
         .height
@@ -1074,124 +1074,77 @@ pub fn item_at(items: &[Item], line: usize) -> Option<usize> {
     })
 }
 
-/// The most lines the message line grows to (`⌥⏎`); the cursor's line stays in view.
-const COMPOSER_LINES: usize = 5;
-
-/// The bottom lines by focus, and the cursor's column and line when it takes typing: one line,
-/// or the message's lines (`⌥⏎`), the prompt on the first.
+/// The bottom lines by focus, and the cursor's column and line when it takes typing: the message
+/// or the find wrapped at the width, at most `most` lines (`chat.composer_lines`, and the room
+/// there is), the cursor's among them (`text::soft_wrap`).
 fn composer(
     chat: &ChatScreen,
     width: usize,
+    room: usize,
     most: usize,
 ) -> (Vec<Line<'static>>, Option<(u16, u16)>) {
-    let most = COMPOSER_LINES.min(most).max(1);
-    if chat.focus == Focus::Compose && chat.composer.value().contains('\n') {
-        let state = &chat.composer;
-        let text = format!("{}{}", state.prompt, state.value());
-        let at = state.prompt.len() + state.cursor;
-        let on = text[..at].matches('\n').count();
-        let lines: Vec<&str> = text.split('\n').collect();
-        let first = (on + 1).saturating_sub(most);
-        // ^ The cursor's line keeps its end in view, as one line does; the others their start.
-        let start = text[..at].rfind('\n').map_or(0, |newline| newline + 1);
-        let end = text[at..]
-            .find('\n')
-            .map_or(text.len(), |newline| at + newline);
-        let (cursor_line, column) = keep_cursor(&text[start..at], &text[at..end], width);
-        let shown = lines[first..lines.len().min(first + most)]
-            .iter()
-            .enumerate()
-            .map(|(index, line)| match first + index == on {
-                true => Line::raw(cursor_line.clone()),
-                false => Line::raw(truncate_to_width(line, width)),
-            })
-            .collect();
-        return (shown, Some((column, (on - first) as u16)));
-    }
-    let (line, cursor) = composer_line(chat, width);
-    (vec![line], cursor.map(|column| (column, 0)))
-}
-
-/// `before` and `after` the cursor in `width` cells, and the cursor's column: a long line shows
-/// its end, where the cursor is. One pass back from the cursor keeps the longest end that is
-/// narrower than the line.
-fn keep_cursor(before: &str, after: &str, width: usize) -> (String, u16) {
-    let (mut kept, mut used) = (Vec::new(), 0);
-    for char in before.chars().rev() {
-        let size = cells(char.encode_utf8(&mut [0; 4]));
-        if used + size >= width {
-            break;
-        }
-        used += size;
-        kept.push(char);
-    }
-    let shown: String = kept.into_iter().rev().collect::<String>() + after;
-    (truncate_to_width(&shown, width), used as u16)
-}
-
-/// The bottom line by focus, and the cursor's column when it takes typing.
-fn composer_line(chat: &ChatScreen, width: usize) -> (Line<'static>, Option<u16>) {
-    let typed = |state: &crate::ui::input::InputState| {
-        let before = format!("{}{}", state.prompt, &state.buffer[..state.cursor]);
-        let (shown, column) = keep_cursor(&before, &state.buffer[state.cursor..], width);
-        (Line::raw(shown), Some(column))
+    let typing = match &chat.focus {
+        Focus::Compose => Some(&chat.composer),
+        Focus::Find => Some(&chat.find),
+        _ => None,
     };
+    let Some(state) = typing else {
+        let line = composer_line(chat, width);
+        return (vec![line], None);
+    };
+    let text = format!("{}{}", state.prompt, state.value());
+    let at = state.prompt.len() + state.cursor;
+    let (rows, cursor) = text::soft_wrap(&text, at, width, most.min(room).max(1));
+    let mut lines: Vec<Line<'static>> = rows.into_iter().map(Line::raw).collect();
     // ^ The find's count after its text: `2/5`, from the oldest match (docs/tasks.md "TUI").
-    let count = || {
-        let found = chat.matches().len();
-        match found {
-            0 => " 0/0".to_string(),
-            _ => format!(" {}/{found}", chat.found.min(found - 1) + 1),
+    if chat.focus == Focus::Find && !chat.find.value().is_empty() {
+        if let Some(last) = lines.last_mut() {
+            last.spans.push(Span::styled(
+                find_count(chat),
+                Style::default().fg(theme::TEXT_MUTED),
+            ));
         }
-    };
+    }
+    (lines, Some(cursor))
+}
+
+/// The find's position among its matches: ` 2/5`.
+fn find_count(chat: &ChatScreen) -> String {
+    let found = chat.matches().len();
+    match found {
+        0 => " 0/0".to_string(),
+        _ => format!(" {}/{found}", chat.found.min(found - 1) + 1),
+    }
+}
+
+/// The bottom line when nothing is typed: a hint, a find that stays on, a decision to confirm.
+fn composer_line(chat: &ChatScreen, width: usize) -> Line<'static> {
     match &chat.focus {
-        Focus::Compose => typed(&chat.composer),
-        Focus::Find => {
-            let (line, cursor) = typed(&chat.find);
-            let mut spans = line.spans;
-            if !chat.find.value().is_empty() {
-                spans.push(Span::styled(
-                    count(),
-                    Style::default().fg(theme::TEXT_MUTED),
-                ));
-            }
-            (Line::from(spans), cursor)
-        }
-        Focus::Chat if !chat.find.value().is_empty() => (
-            Line::from(vec![
-                Span::raw(truncate_to_width(
-                    &format!("/{}", chat.find.value()),
-                    width / 2,
-                )),
-                Span::styled(count(), Style::default().fg(theme::TEXT_MUTED)),
-            ]),
-            None,
-        ),
-        Focus::File | Focus::Media => (Line::raw(""), None),
+        Focus::Compose | Focus::Find => Line::raw(""),
+        Focus::Chat if !chat.find.value().is_empty() => Line::from(vec![
+            Span::raw(truncate_to_width(
+                &format!("/{}", chat.find.value()),
+                width / 2,
+            )),
+            Span::styled(find_count(chat), Style::default().fg(theme::TEXT_MUTED)),
+        ]),
+        Focus::File | Focus::Media => Line::raw(""),
         Focus::Confirm { label, approve, .. } => {
             let words = if *approve {
                 label.clone()
             } else {
                 label.replacen("Approve", "Deny", 1)
             };
-            (
-                Line::styled(
-                    truncate_to_width(&format!("{words}? y/n"), width),
-                    Style::default().fg(theme::WARNING).bold(),
-                ),
-                None,
+            Line::styled(
+                truncate_to_width(&format!("{words}? y/n"), width),
+                Style::default().fg(theme::WARNING).bold(),
             )
         }
-        Focus::Chat if chat.composer.value().is_empty() => {
-            (muted("> press i to write a message"), None)
-        }
+        Focus::Chat if chat.composer.value().is_empty() => muted("> press i to write a message"),
         // ^ A message of more lines waits on one, each new line a `↵`.
-        Focus::Chat => (
-            muted(&truncate_to_width(
-                &format!("> {}", chat.composer.value().replace('\n', " ↵ ")),
-                width,
-            )),
-            None,
-        ),
+        Focus::Chat => muted(&truncate_to_width(
+            &format!("> {}", chat.composer.value().replace('\n', " ↵ ")),
+            width,
+        )),
     }
 }

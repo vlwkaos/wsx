@@ -45,7 +45,12 @@ pub fn render(frame: &mut Frame, area: Rect, home: &Home) {
     frame.render_widget(Paragraph::new(lines), inner);
     render_list(frame, below(inner, chrome), listed, home);
     if let Some((_, form)) = &home.new_chat {
-        render_new_chat(frame, area, form);
+        render_new_chat(
+            frame,
+            area,
+            form,
+            usize::from(home.areas.composer_lines.get()),
+        );
     }
 }
 
@@ -363,8 +368,23 @@ fn render_usage(frame: &mut Frame, inner: Rect, usage: &UsageView) {
 
 /// The New chat form over the list: a line each for the name, the goal and, when the config
 /// has entries, the agent; a refusal under them. ref: docs/tasks.md "TUI"
-pub fn render_new_chat(frame: &mut Frame, area: Rect, form: &crate::task_new_chat::NewChat) {
-    let rows = form.agents_rows() as u16 + 1;
+pub fn render_new_chat(
+    frame: &mut Frame,
+    area: Rect,
+    form: &crate::task_new_chat::NewChat,
+    most: usize,
+) {
+    // ^ The name and the goal wrap at the form's width (`chat.composer_lines` rows at most), the
+    // form growing by the rows they take; the cursor is on the wrapped row it is at.
+    let inner_width = usize::from(area.width.min(64)).saturating_sub(2).max(1);
+    let wrapped = |state: &crate::ui::input::InputState| {
+        let text = format!("{}{}", state.prompt, state.buffer);
+        let at = state.prompt.len() + state.cursor;
+        super::text::soft_wrap(&text, at, inner_width, most)
+    };
+    let (name, goal) = (wrapped(&form.name), wrapped(&form.goal));
+    let fields = (name.0.len() + goal.0.len()) as u16;
+    let rows = form.agents_rows() as u16 + 1 + fields.saturating_sub(2);
     let popup = super::popup_upper(area, area.width.min(64), 4 + rows);
     frame.render_widget(Clear, popup);
     let hints = Line::from(vec![
@@ -394,10 +414,10 @@ pub fn render_new_chat(frame: &mut Frame, area: Rect, form: &crate::task_new_cha
         };
         Line::styled(truncate_to_width(&text, width), style)
     };
-    let mut lines = vec![
-        field(0, format!("{}{}", form.name.prompt, form.name.buffer)),
-        field(1, format!("{}{}", form.goal.prompt, form.goal.buffer)),
-    ];
+    let mut lines: Vec<Line> = Vec::new();
+    for (at, (rows, _)) in [&name, &goal].into_iter().enumerate() {
+        lines.extend(rows.iter().map(|row| field(at, row.clone())));
+    }
     if form.agents_rows() == 4 {
         lines.push(field(2, format!("agent: {}", form.agent_words())));
         let private = match (form.private, form.agent_is_local()) {
@@ -418,17 +438,14 @@ pub fn render_new_chat(frame: &mut Frame, area: Rect, form: &crate::task_new_cha
     ));
     let body = Rect::new(popup.x + 1, popup.y + 1, popup.width - 2, popup.height - 2);
     frame.render_widget(Paragraph::new(lines), body);
-    let (text, row) = match form.focus {
-        0 => (Some(&form.name), 0),
-        1 => (Some(&form.goal), 1),
-        _ => (None, 0),
+    // ^ The cursor: the goal's rows come after the name's.
+    let cursor = match form.focus {
+        0 => Some((name.1 .0, name.1 .1)),
+        1 => Some((goal.1 .0, name.0.len() as u16 + goal.1 .1)),
+        _ => None,
     };
-    if let Some(text) = text {
-        let col = text.prompt.len() + text.display_cursor();
-        frame.set_cursor_position((
-            body.x + (col as u16).min(body.width.saturating_sub(1)),
-            body.y + row,
-        ));
+    if let Some((col, row)) = cursor {
+        frame.set_cursor_position((body.x + col.min(body.width.saturating_sub(1)), body.y + row));
     }
 }
 

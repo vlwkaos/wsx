@@ -377,11 +377,17 @@ struct MemoryWire {
 pub struct ChatConfig {
     /// From this many columns the chat list is a sidebar and the selected chat shows beside it.
     pub wide_columns: u16,
+    /// The lines a typed message, a find and the New chat form's goal grow to before the first
+    /// scroll; the cursor's line stays in view.
+    pub composer_lines: u16,
 }
 
 impl Default for ChatConfig {
     fn default() -> Self {
-        Self { wide_columns: 110 }
+        Self {
+            wide_columns: 110,
+            composer_lines: 5,
+        }
     }
 }
 
@@ -1349,9 +1355,13 @@ mod tests {
         );
         assert!(configured.port_visibility.shows_session(true));
 
-        assert_eq!(defaulted.chat.wide_columns, 110);
-        let wide: GlobalConfig = toml::from_str("[chat]\nwide_columns = 90\n").unwrap();
-        assert_eq!(wide.chat.wide_columns, 90);
+        assert_eq!(
+            (defaulted.chat.wide_columns, defaulted.chat.composer_lines),
+            (110, 5)
+        );
+        let wide: GlobalConfig =
+            toml::from_str("[chat]\nwide_columns = 90\ncomposer_lines = 8\n").unwrap();
+        assert_eq!((wide.chat.wide_columns, wide.chat.composer_lines), (90, 8));
         assert!(toml::from_str::<GlobalConfig>("[chat]\nwide = 90\n").is_err());
         assert!(toml::from_str::<GlobalConfig>("port_visibility = \"sometimes\"\n").is_err());
         assert!(toml::from_str::<GlobalConfig>("attention_priority = \"done_first\"\n").is_err());
