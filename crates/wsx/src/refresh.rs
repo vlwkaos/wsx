@@ -142,6 +142,11 @@ impl Refresh {
         self.due.has(Read::Probe) && self.last_input.elapsed() >= self.every(Read::Probe)
     }
 
+    /// The most queued inputs handled before one frame.
+    pub fn input_batch(&self) -> usize {
+        usize::try_from(self.config.input_batch.max(1)).unwrap_or(usize::MAX)
+    }
+
     /// How long the loop waits for input: short while a terminal streams or a key's answers
     /// are due, else the tick.
     pub fn wait(&self, streaming: bool) -> Duration {

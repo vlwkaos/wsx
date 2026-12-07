@@ -269,6 +269,8 @@ pub struct RefreshConfig {
     pub answer_ms: u64,
     /// How long after a key the loop waits `answer_ms`.
     pub answer_window_ms: u64,
+    /// The most queued inputs handled before one frame.
+    pub input_batch: u64,
     /// The selected session's preview and the selected worktree's git state.
     pub selection_ms: u64,
     /// A working agent's spinner.
@@ -299,6 +301,7 @@ impl Default for RefreshConfig {
             tick_ms: 100,
             answer_ms: 4,
             answer_window_ms: 250,
+            input_batch: 64,
             selection_ms: 500,
             animation_ms: 500,
             chats_ms: 1000,

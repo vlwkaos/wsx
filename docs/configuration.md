@@ -25,6 +25,7 @@ How often the TUI reads each source again and how long it waits for input, in mi
 tick_ms = 100            # longest wait for input
 answer_ms = 4            # wait while a terminal streams or a key's reads answer
 answer_window_ms = 250   # how long after a key
+input_batch = 64         # most queued inputs handled before one frame
 selection_ms = 500       # selected session's preview, selected worktree's git
 animation_ms = 500       # working spinner
 chats_ms = 1000          # chat mode's stores

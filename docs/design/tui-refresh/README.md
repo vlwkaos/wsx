@@ -34,7 +34,7 @@ flowchart TD
   R -->|yes| F[draw one frame]
   R -->|no| W
   F --> W["wait for input: answer_ms while a terminal streams or within answer_window_ms of a key, else tick_ms"]
-  W -->|input| K[handle every queued input, up to 64: a key only moves state and sets needs_redraw]
+  W -->|input| K[handle every queued input, up to input_batch: a key only moves state and sets needs_redraw]
   W -->|timeout| T
   K --> T["tick: a new selection asks Read::Selection now; Refresh::pass gives this pass's Due"]
   T --> S[each screen polls with Due and starts its read off the UI thread]
@@ -43,4 +43,5 @@ flowchart TD
 
 - One owner per shown state: the lead's working or not running is the host's; a late answer is no news. A session dot is wsxd's.
 - A read starts on its interval or at once when asked (`Refresh::soon`): a new selection, a written store, a frame read for a selection that moved meanwhile.
+- Linux reads input through `/dev/tty`, which finds nothing in a zero wait, so there a frame follows each input as before.
 - No key waits on I/O: every read runs on a thread and its answer comes back by channel; `crates/wsx/tests/tui_refresh.rs` holds the three checks (a late status, a host that never answers, a move onto an unseen session).

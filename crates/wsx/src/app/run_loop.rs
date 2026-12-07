@@ -1,8 +1,5 @@
 use super::*;
 
-/// The most inputs handled before a frame is drawn.
-const INPUT_BATCH: usize = 64;
-
 enum Input {
     Handled,
     Idle,
@@ -82,7 +79,7 @@ impl App {
             let mut timeout = self.refresh.wait(
                 matches!(self.mode, Mode::Terminal { .. }) || self.pending_terminal_entry.is_some(),
             );
-            for _ in 0..INPUT_BATCH {
+            for _ in 0..self.refresh.input_batch() {
                 match self.handle_input(terminal, timeout)? {
                     Input::Quit => return Ok(()),
                     Input::Idle => break,
