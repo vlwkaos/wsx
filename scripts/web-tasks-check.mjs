@@ -1094,8 +1094,8 @@ const answerKey = await evaluate(`${rowOf("#1")}.dataset.key`);
 await typeInto(".composer-field", `#1 go on\nRUN wsx task add 1 "WORK answered.txt" -p ui --json`);
 await click(".composer-send");
 await until(`!document.querySelector('.reservoir .need[data-key=${JSON.stringify(answerKey)}]')`, "the answer did not clear the row of #1", 300);
-// ^ The chat says the answer as a status line.
-await until(`${statusLines}.some((node) => /#1 got an answer/.test(node.textContent))`, "the answer in the reservoir left no status line", 60);
+// ^ The chat says the answer as a status line, once the manager's turn has run the add: the row clears before that, and on a loaded machine the turn takes more than a few seconds.
+await until(`${statusLines}.some((node) => /#1 got an answer/.test(node.textContent))`, "the answer in the reservoir left no status line", 600);
 // ^ A line keeps its element while newer lines arrive: a row made again would play its entry
 // again and take the scroll anchor with it. A message after the line ends its run, so no fold
 // takes it in.
