@@ -50,11 +50,26 @@ fn instructions_after_saying(fixture: &Fixture, chat: &str, text: &str) -> Strin
 
 /// The lead's name `chat.json` of `chat` holds.
 fn stored(fixture: &Fixture, chat: &str) -> String {
+    stored_field(fixture, chat, "lead")
+}
+
+fn stored_field(fixture: &Fixture, chat: &str, field: &str) -> String {
     let path = fixture
         .root
         .join(format!("state/wsx/tasks/chats/{chat}/chat.json"));
     let file: Value = serde_json::from_slice(&fs::read(path).unwrap()).unwrap();
-    file["lead"].as_str().unwrap_or_default().to_string()
+    file[field].as_str().unwrap_or_default().to_string()
+}
+
+/// The `lead` of `chat`'s row, as every surface reads it.
+fn listed(fixture: &Fixture, chat: &str) -> String {
+    let rows = fixture.json(&["chat", "list", "--json"]);
+    rows["chats"]
+        .as_array()
+        .and_then(|rows| rows.iter().find(|row| row["name"] == chat))
+        .and_then(|row| row["lead"].as_str())
+        .unwrap_or_else(|| panic!("{rows}"))
+        .to_string()
 }
 
 // ref: docs/tasks.md "Chats"
@@ -107,6 +122,48 @@ fn a_chats_agent_gets_one_name_that_stays_across_a_restart_and_is_in_its_instruc
         "{main:?}"
     );
     assert!(lead.contains(&format!("Your name is {main}:")), "{lead}");
+}
+
+// ref: docs/tasks.md "Chats" (`wsx chat rename --lead`)
+#[test]
+fn an_owner_given_lead_name_is_stored_told_to_the_running_agent_and_survives_a_restart() {
+    let fixture = Fixture::new();
+    for chat in ["alpha", "beta"] {
+        assert!(fixture.wsx(&["chat", "new", chat]).status.success());
+    }
+    let picked = stored(&fixture, "alpha");
+    let before = instructions_after_saying(&fixture, "alpha", "FIRST TURN");
+    assert!(
+        before.contains(&format!("Your name is {picked}:")),
+        "{before}"
+    );
+
+    let renamed = fixture.json(&["chat", "rename", "alpha", "--lead", " Rowan ", "--json"]);
+    assert_eq!(renamed["lead"], "Rowan", "{renamed}");
+    assert_eq!(stored_field(&fixture, "alpha", "owner_lead"), "Rowan");
+    assert_eq!(listed(&fixture, "alpha"), "Rowan");
+    // ^ The running agent starts again with the name at its next turn.
+    let told = instructions_after_saying(&fixture, "alpha", "SECOND TURN");
+    assert!(told.contains("Your name is Rowan:"), "{told}");
+
+    // ^ Its host leaves and a new one starts: the same name.
+    assert!(fixture.wsx(&["chat", "close", "alpha"]).status.success());
+    assert!(fixture.wsx(&["chat", "new", "alpha"]).status.success());
+    let again = instructions_after_saying(&fixture, "alpha", "THIRD TURN");
+    assert!(again.contains("Your name is Rowan:"), "{again}");
+
+    // ^ The owner's names may repeat, and the main chat's agent takes one too.
+    for chat in ["beta", "demo"] {
+        let named = fixture.wsx(&["chat", "rename", chat, "--lead", "Rowan"]);
+        assert!(named.status.success(), "{named:?}");
+        assert_eq!(listed(&fixture, chat), "Rowan");
+    }
+    let long = fixture.wsx(&["chat", "rename", "alpha", "--lead", &"x".repeat(25)]);
+    assert!(!long.status.success(), "{long:?}");
+    // ^ Empty goes back to the word it was given.
+    let cleared = fixture.wsx(&["chat", "rename", "alpha", "--lead", ""]);
+    assert!(cleared.status.success(), "{cleared:?}");
+    assert_eq!(listed(&fixture, "alpha"), picked);
 }
 
 // ref: docs/tasks.md "Config" (`tasks.lead.name`)

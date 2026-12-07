@@ -450,17 +450,25 @@ pub(crate) fn chat_command(action: ChatCmd, project: Option<&str>, json: bool) -
             println!("{message}");
             Ok(())
         }
-        ChatCmd::Rename { name, title } => {
+        ChatCmd::Rename { name, title, lead } => {
             owner_only("chat rename")?;
             let (project, main) = project_entry(project)?;
             chat_of_repo(&name, &store::project_id(&project, &main))?;
-            let title = chats::rename(&name, &title)?;
-            let message = match title.is_empty() {
+            let (kept, agent) = chats::rename(&name, title.as_deref(), lead.as_deref())?;
+            let shown = title.map(|_| match kept.is_empty() {
                 true => format!("chat {name} is shown by its id again"),
-                false => format!("chat {name} is shown as {title:?}; its id stays {name}"),
-            };
+                false => format!("chat {name} is shown as {kept:?}; its id stays {name}"),
+            });
+            let called = lead.map(|_| format!("the agent of chat {name} is called {agent}"));
+            let message = [shown, called]
+                .into_iter()
+                .flatten()
+                .collect::<Vec<_>>()
+                .join("; ");
             if json {
-                return print_json(&json!({ "chat": name, "title": title, "message": message }));
+                return print_json(
+                    &json!({ "chat": name, "title": kept, "lead": agent, "message": message }),
+                );
             }
             println!("{message}");
             Ok(())

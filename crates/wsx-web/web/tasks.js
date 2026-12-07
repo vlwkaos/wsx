@@ -350,7 +350,7 @@ const within = (names, query, pick) => {
   return [...starts, ...names.filter((item) => !starts.includes(item) && pick(item).toLowerCase().includes(query))].slice(0, 50);
 };
 
-// The `@` picker's chats: the shown name and the chat's state as Home reads it from the rows the
+// The `@` picker's chats: the shown name with its agent's, muted, and the chat's state as Home reads it from the rows the
 // page holds, then the `@id` it types and the chat's goal. The project shows only when the name
 // does not say it.
 const chatState = (chat) => chat.busy ? ["working", "working"]
@@ -361,7 +361,7 @@ const chatOptions = (chats, query, store) => within(chats, query, (other) => `${
   const row = store.tasks[project?.id]?.chats?.find((candidate) => candidate.name === other.id);
   const [state, tone] = row ? chatState(row) : [];
   return {
-    key: other.id, name: other.name, project: other.project === other.name ? null : other.project,
+    key: other.id, name: row?.lead ? html`${other.name}<span class="slash-lead"> · ${row.lead}</span>` : other.name, project: other.project === other.name ? null : other.project,
     state, tone, handle: `@${other.id}`, description: other.goal || "No goal yet", insert: `@${other.id} `,
   };
 });
@@ -621,10 +621,10 @@ function More({ project }) {
     </${MoreMenu}>`;
 }
 
-// ^ A chat's ⋯ menu: the owner renames it (the name Home and the room show; its id, its links and
-// `say --to` stay) and closes it (docs/tasks.md "Chats", `chats::close`), after one confirm, and the
+// ^ A chat's ⋯ menu: the owner renames it and its agent (the names Home and the room show; its id,
+// its links and `say --to` stay) and closes it (docs/tasks.md "Chats", `chats::close`), after one confirm, and the
 // page goes to Home, where its row is gone.
-function ChatMore({ project, chat, shown, onRenamed }) {
+function ChatMore({ project, chat, shown, lead, onRenamed }) {
   const [editing, setEditing] = useState(false);
   const close = async () => {
     const sure = await confirmDialog({ title: `Close ${shown}?`, text: "Its log and notes stay; New chat with the same name opens it again.", confirm: "Close chat" });
@@ -641,15 +641,17 @@ function ChatMore({ project, chat, shown, onRenamed }) {
       <button type="button" role="menuitem" onClick=${() => setEditing(true)}>Rename chat</button>
       <button type="button" role="menuitem" onClick=${close}>Close chat</button>
     </${MoreMenu}>
-    ${editing && html`<${RenameSheet} project=${project} chat=${chat} value=${shown === chat ? "" : shown}
+    ${editing && html`<${RenameSheet} project=${project} chat=${chat} value=${shown === chat ? "" : shown} lead=${lead}
       onDone=${onRenamed} onClose=${() => setEditing(false)} />`}`;
 }
 
-// ^ The Rename chat sheet: the name is posted to api/tasks/<project>/chats/<chat>/rename; the
-// server says why it refuses one.
-function RenameSheet({ project, chat, value, onDone, onClose }) {
+// ^ The Rename chat sheet: the names are posted to api/tasks/<project>/chats/<chat>/rename; the
+// server says why it refuses one. The agent's name goes only when changed: a picked word that is
+// saved as it reads stays picked.
+function RenameSheet({ project, chat, value, lead = "", onDone, onClose }) {
   const dialog = useRef();
   const field = useRef();
+  const named = useRef();
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   useEffect(() => { dialog.current.showModal(); field.current.focus(); field.current.select(); }, []);
@@ -658,7 +660,7 @@ function RenameSheet({ project, chat, value, onDone, onClose }) {
     setBusy(true);
     setError("");
     try {
-      await api(`api/tasks/${project}/chats/${encodeURIComponent(chat)}/rename`, { method: "POST", json: { title: field.current.value } });
+      await api(`api/tasks/${project}/chats/${encodeURIComponent(chat)}/rename`, { method: "POST", json: { title: field.current.value, lead: named.current.value.trim() === lead ? undefined : named.current.value } });
     } catch (failure) {
       setError(failure.message);
       setBusy(false);
@@ -675,6 +677,10 @@ function RenameSheet({ project, chat, value, onDone, onClose }) {
         <label class="field">Name
           <input class="input" type="text" name="title" ref=${field} value=${value} placeholder=${chat} maxlength="40" autocomplete="off" enterkeyhint="done" />
           <span class="field-note">Shown on Home and in the chat. The chat keeps its id ${chat}, so links still work. Empty shows the id.</span>
+        </label>
+        <label class="field">Lead's name
+          <input class="input" type="text" name="lead" ref=${named} value=${lead} maxlength="24" autocomplete="off" enterkeyhint="done" />
+          <span class="field-note">Who speaks in this chat${lead && `, read as ${lead} (lead)`}. Empty goes back to the word it was given.</span>
         </label>
         <p class="error" role="alert">${error}</p>
         <div class="actions sheet-actions">
@@ -1068,7 +1074,7 @@ export function Manager({ project: id, sheet = null, task = null, item = null, c
           <${PanelsButton} project=${id} />
           <${ProjectShell} project=${project} />
           <${More} project=${project} />`}
-        ${room && can("task_act") && html`<${ChatMore} project=${id} chat=${room} shown=${chat?.manager.shown ?? room} onRenamed=${reread} />`}
+        ${room && can("task_act") && html`<${ChatMore} project=${id} chat=${room} shown=${chat?.manager.shown ?? room} lead=${chat?.manager.name} onRenamed=${reread} />`}
       </div>
     </header>`;
   // ^ The header sits at the bottom, above the composer, when this device chose it (settings.js).

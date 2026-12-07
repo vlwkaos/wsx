@@ -101,6 +101,11 @@ pub fn selected_row(move_mode: bool) -> Style {
         .bold()
 }
 
+/// The background of `selected_row` alone, for a row whose words keep their own colours.
+pub fn selected_block() -> Style {
+    Style::default().bg(ROW_SELECTED)
+}
+
 pub fn accent_selection() -> Style {
     Style::default().fg(BACKGROUND).bg(ACCENT)
 }

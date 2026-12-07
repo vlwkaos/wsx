@@ -5249,6 +5249,7 @@ fn chats_app(width: u16) -> (App, Tui) {
         chat: chat.into(),
         project: 0,
         shown: chat.into(),
+        lead: "Otter".into(),
         projects: vec!["navigation".into()],
         main: false,
         counts: Default::default(),

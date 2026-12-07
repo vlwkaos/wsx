@@ -1,8 +1,7 @@
 # A name for every chat's lead
 
-Status: the owner approved the design (#593). Built: the lead's name in `chat.json`, in the agent's
-instructions, on the web and in the TUI, and the 60 px `@`/`#` rows. Waiting for the owner on
-[the two asks that came after](#the-owners-two-asks): naming the lead, and the lead in the chat's name.
+Status: the owner approved the design (#593) and [the two asks that came after](#the-owners-two-asks)
+(naming the lead, and the lead in the chat's name). All of it is built.
 
 Today every speaker reads as the project plus "lead". Each chat's lead gets a one-word name of its
 own. The owner's rule: the chat's name and its lead's name are two separate things
@@ -92,11 +91,10 @@ instructions, and is the same after the agent restarts) and by `wsx task check-r
 
 ## How the pictures were made
 
-The first set (today-*, main-*, home-*, chat-*, main-typing, tui-*) came from a build that had the
-names written into the served files in memory. `render.mjs` now runs the real build (the names are
-in its fixture's `chat.json`) and writes only the two new asks into the served files in memory;
-`node docs/design/agent-names/render.mjs` renders them (`... home` only the Home rows and the open chat's), `... tui` the TUI Home with `tui.py`. The design
-lint's one error, the talk line's 36 px toggle, is on today's page too.
+The first set (today-*, main-*, home-*, chat-*, main-typing, tui-main, tui-chat) came from a build
+that had the names written into the served files in memory. `render.mjs` renders the pictures of the
+two asks from the real build (the names are in its fixture's `chat.json`): `node
+docs/design/agent-names/render.mjs` the web's, `... tui` the TUI Home with `tui.py`.
 
 ## Roomier `@` and `#` pick lists
 
@@ -115,16 +113,15 @@ Dark:
 ## The owner's two asks
 
 Message 6573, after the design was approved: "for chat allow for naming tho? maybe the name should
-include the lead name too". Not built yet; these pictures are the real page with the two changes
-written in memory.
+include the lead name too". The pictures are of the build.
 
 ### 1. The owner can name the lead
 
-The Rename chat sheet gets a second field, *Lead's name*; `wsx chat rename <chat> [title] --lead
-<name>` does the same. One owner: `wsx_core::task::chats` writes it into `chat.json` (the `lead`
-field above). Empty goes back to the picked word; a picked word stays unique among the open chats,
-an owner-chosen name may repeat, so `chat.json` also records that the owner chose it and a reopened
-chat re-picks only a picked word. A name is one trimmed line, at most 24 characters.
+The Rename chat sheet has a second field, *Lead's name*; `wsx chat rename <chat> [title] --lead
+<name>` does the same. `wsx_core::task::chats` writes it into `chat.json` as `owner_lead`, beside the
+picked word (`lead`), which stays unique among the open chats; an owner-chosen name may repeat. Empty
+goes back to the picked word. A name is one trimmed line, at most 24 characters. The main chat's ⋯
+menu has no Rename chat: its lead is named by the command or `tasks.lead.name`.
 
 ![Rename chat sheet with both fields](rename-lead-390.png)
 
@@ -139,8 +136,7 @@ Message 6573 asked for the lead in the chat's name; the owner's answer on #597's
 - Line 2: one muted line, the project, then the status or last line, cut with an ellipsis. The main
   chat's row leaves the project out: its name is the project.
 - No third line. A chat that runs in several projects lists them all on line 2.
-- The `@` list's line 1 reads `<chat name> · <Lead>` as before. Ids, `--to`, `@` and links stay the
-  chat id.
+- The `@` list's line 1 reads `<chat name> · <Lead>`. Ids, `--to`, `@` and links stay the chat id.
 
 Web, dark (the row's mark is the lock icon alone; `Private` is its label and tooltip):
 
@@ -148,36 +144,17 @@ Web, dark (the row's mark is the lock icon alone; `Private` is its label and too
 |---|---|
 | ![Home, phone](home-lead-390.png) | ![Home, desktop](home-lead-1280.png) |
 
-TUI, `wsx chat`, 80 columns, as it is now and as drawn. The TUI shows the word `private`, which stays
-(no lock glyph). The right picture is a drawing from the real screen's rows, not a build:
+TUI, `wsx chat`, 80 columns. It shows the word `private` (no lock glyph). The selected chat is one
+block ("the highlight looks kinda bad"): both lines, indent included, on the session list's selection
+background (`theme::selected_block`), each word in its own colour. For you's selected item is as
+before.
 
-| now | drawn |
-|---|---|
-| ![TUI Home now](tui-home-now.png) | ![TUI Home](tui-home.png) |
+![TUI Home](tui-home.png)
 
-The selected chat is one block ("the highlight looks kinda bad"): both lines, indent included, across
-the full row, on the session list's selection background (`ROW_SELECTED`, `theme::selected_row`),
-each word in its own colour. Today line 2 is filled only as far as its text and every word turns to
-the text colour (`ui/home.rs` `selected_line`).
-
-The web's selected row (a chat open beside the side list) is already one block, on
-`--color-raised`; Home rows have no hover style.
+The web's selected row (a chat open beside the side list) is one block on `--color-raised`.
 
 ![the open chat's row in the side list](home-open-lead-1280.png)
 
 The `@` list:
 
-| now | with the lead in the name |
-|---|---|
-| ![@ list, now](at-now-390.png) | ![@ list](at-lead-390.png) |
-
-Today's Home, for comparison:
-
-| 390 px | 1280 px |
-|---|---|
-| ![Home, phone, now](home-now-390.png) | ![Home, desktop, now](home-now-1280.png) |
-
-Nothing in the two asks is built; the web pictures are the real page with the changes written in
-memory.
-
-Question for the owner: is this the look to build for both asks?
+![@ list](at-lead-390.png)

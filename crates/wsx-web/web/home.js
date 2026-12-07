@@ -59,32 +59,31 @@ function statusLine({ chat, news }) {
   return { text: chat.goal || (chat.counts?.open ? "Nothing needs you" : "No tasks yet") };
 }
 
-// What a Home row says: line 1 the name, the tray icons (trays.js: Running, Needs you, To check,
-// Routines, each with its count, none at 0) and the time; a chat that is not a project's first has
-// its projects on a line of their own (`projects`, muted); then the status line, or, while the chat
-// has a message this device has not read, that message in bold (docs/web-client-tasks.md "Home").
-// `typing`: the manager's name while its turn runs.
-function RowText({ name, projects, asks, counts, last, now, line, news, typing, isPrivate }) {
+// What a Home row says, in two lines: the name and its agent's (muted), the tray icons (trays.js:
+// Running, Needs you, To check, Routines, each with its count, none at 0) and the time; then the
+// projects of a chat that is not a project's first (muted) before the status line, or, while the
+// chat has a message this device has not read, that message in bold (docs/web-client-tasks.md
+// "Home"). `typing`: the manager's name while its turn runs.
+function RowText({ name, lead, projects, asks, counts, last, now, line, news, typing, isPrivate }) {
   return html`
     <span class="row-main">
       <span class="row-head">
         <span class="row-work">
-          ${news ? html`<span class="news-mark" role="img" aria-label="New message"></span>` : null}<span class="row-label" data-tone=${asks ? "accent" : null}>${name}${asks ? html`<span class="visually-hidden">, Asks you</span>` : null}${isPrivate ? html`<${PrivateMark} />` : null}</span>
+          ${news ? html`<span class="news-mark" role="img" aria-label="New message"></span>` : null}<span class="row-label" data-tone=${asks ? "accent" : null}><span class="row-name">${name}${lead ? html`<span class="row-lead"> · ${lead}</span>` : null}</span>${asks ? html`<span class="visually-hidden">, Asks you</span>` : null}${isPrivate ? html`<${PrivateMark} />` : null}</span>
         </span>
         <${TrayIcons} counts=${counts} />
         ${last ? html`<span class="time">${ago(now - last)}</span>` : null}
       </span>
-      ${projects ? html`<span class="row-projects">${projects}</span>` : null}
       <span class="row-context" key=${line.text} data-tone=${line.tone ?? null} data-loading=${line.loading ? "" : null} data-news=${news ? "" : null}>
-        ${typing ? html`<span class="row-typing" role="img" aria-label=${`${typing} is typing`}><${Dots} /></span>` : null}${line.text}
+        ${projects ? html`<span class="row-proj">${projects} · </span>` : null}${typing ? html`<span class="row-typing" role="img" aria-label=${`${typing} is typing`}><${Dots} /></span>` : null}${line.text}
       </span>
     </span>`;
 }
 
 // A chat's row, built from the chat's own row of the server (`overview.chats`), the same for every
-// chat: its state (typing, unread, asks, counts) and its status line. Only the name differs: the
-// project's main chat has two lines (`.home-row`, keyed by its project, named by it); any other has
-// three (`.chat-row`): its shown name, the projects it runs in, then the status line. A slide to the left shows Dismiss;
+// chat: its state (typing, unread, asks, counts) and its status line, two lines for each. The
+// project's main chat (`.home-row`) is keyed and named by its project; any other (`.chat-row`) has
+// its shown name, and the projects it runs in before the status line. A slide to the left shows Dismiss;
 // the ⋯ and a long press on a phone open the folder sheet.
 const FOLDED_KEY = "wsx-home-folded";
 function ChatRow({ row, current, now, onDismiss, onFolder }) {
@@ -99,8 +98,8 @@ function ChatRow({ row, current, now, onDismiss, onFolder }) {
   return html`
     <li class=${slidable ? "row row-slide" : "row"} ref=${gestures} data-key=${main ? project.id : `${project.id}/c/${chat.name}`} data-news=${news ? "" : null}>
       <a class=${main ? "row-link list-row home-row" : "row-link list-row chat-row"} href=${line.thread ? `${chatHash(chat.name)}/thread/${line.thread}` : chatHash(chat.name)} aria-current=${current ? "page" : null}
-        aria-label=${main ? null : [`Chat ${chat.shown} of ${projects}`, news && "unread", ...shownTrays(counts).map((tray) => trayWords(tray, counts))].filter(Boolean).join(", ")}>
-        <${RowText} name=${main ? project.name : chat.shown} projects=${main ? null : projects} asks=${chat.asks > 0} counts=${counts}
+        aria-label=${main ? null : [`Chat ${chat.shown} of ${projects}`, chat.lead && `lead ${chat.lead}`, news && "unread", ...shownTrays(counts).map((tray) => trayWords(tray, counts))].filter(Boolean).join(", ")}>
+        <${RowText} name=${main ? project.name : chat.shown} lead=${chat.lead} projects=${main ? null : projects} asks=${chat.asks > 0} counts=${counts}
           last=${row.last} now=${now} line=${line} news=${Boolean(news)} typing=${chat.busy ? chat.lead : null} isPrivate=${Boolean(chat.private)} />
       </a>
       ${slidable && html`<button class="row-more" type="button" aria-label=${`Folder of chat ${chat.shown}`} aria-haspopup="dialog" onClick=${() => onFolder(row)}><span aria-hidden="true">⋯</span></button>`}

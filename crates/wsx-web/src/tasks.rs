@@ -1007,15 +1007,16 @@ pub fn close_chat(app: &App, scope: &Scope, name: &str) -> Outcome<Value> {
     Ok(json!({ "ok": true, "chat": name, "state": "closed" }))
 }
 
-/// The owner sets (or, empty, clears) the name a chat is shown by; its id stays (docs/tasks.md
-/// "Chats"). A title that breaks the rule is 400 `invalid_title` with the reason; an unknown or
-/// a closed name, or the first chat, is 409.
-pub fn rename_chat(name: &str, title: &str) -> Outcome<Value> {
+/// The owner sets (or, empty, clears) the name a chat is shown by and, with `lead`, its agent's
+/// name; its id stays (docs/tasks.md "Chats"). A name that breaks the rule is 400 `invalid_title`
+/// with the reason; an unknown or a closed name, or the first chat, is 409.
+pub fn rename_chat(name: &str, title: &str, lead: Option<&str>) -> Outcome<Value> {
     task::chats::checked_title(title)
+        .and(lead.map_or(Ok(""), task::chats::checked_lead))
         .map_err(|error| Fault::new(400, "invalid_title", format!("{error:#}")))?;
-    let title = task::chats::rename(name, title)
+    let (title, lead) = task::chats::rename(name, Some(title), lead)
         .map_err(|error| Fault::new(409, "invalid_chat", format!("{error:#}")))?;
-    Ok(json!({ "ok": true, "chat": name, "title": title }))
+    Ok(json!({ "ok": true, "chat": name, "title": title, "lead": lead }))
 }
 
 /// The owner dismisses an open chat's row from Home; the chat, its repo and its tasks go on

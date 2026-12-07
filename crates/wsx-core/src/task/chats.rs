@@ -302,6 +302,10 @@ struct ChatFile {
     /// The name of the chat's agent, picked once (`lead_name`); it is not the chat's name.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     lead: String,
+    /// The name the owner gave the agent (`rename`), read in place of `lead`; it may be one that
+    /// another chat has.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    owner_lead: String,
     /// A private chat: it runs on a local agent and its text never reaches a remote one. Set
     /// at creation, never off. ref: docs/tasks.md "Private chats"
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -372,15 +376,24 @@ pub fn join(dir: &ChatDir, project_id: &str) -> Result<bool> {
 /// A chat's title as `rename` keeps it: trimmed, one line, at most `MAX_TITLE_CHARS`; empty
 /// clears it. The reason a title is refused is in the error.
 pub fn checked_title(title: &str) -> Result<&str> {
-    let title = title.trim();
-    if title.chars().any(char::is_control) {
-        bail!("a chat's title is one line");
+    one_line(title, "a chat's title", MAX_TITLE_CHARS)
+}
+
+/// The agent's name as the owner gives it (`rename`): as a title, at most `MAX_NAME_CHARS`.
+pub fn checked_lead(name: &str) -> Result<&str> {
+    one_line(name, "a lead's name", MAX_NAME_CHARS)
+}
+
+fn one_line<'a>(text: &'a str, what: &str, most: usize) -> Result<&'a str> {
+    let text = text.trim();
+    if text.chars().any(char::is_control) {
+        bail!("{what} is one line");
     }
-    let chars = title.chars().count();
-    if chars > MAX_TITLE_CHARS {
-        bail!("a chat's title is at most {MAX_TITLE_CHARS} characters, this is {chars}");
+    let chars = text.chars().count();
+    if chars > most {
+        bail!("{what} is at most {most} characters, this is {chars}");
     }
-    Ok(title)
+    Ok(text)
 }
 
 /// The name the owner reads for a chat, the one rule of every surface: its title, else for the
@@ -401,18 +414,29 @@ fn shown_of(title: &str, home: Option<&str>, id: &str) -> String {
         .to_string()
 }
 
-/// Set (or, empty, clear) an open chat's title; the id, its folder and every reference stay.
-/// Returns the title kept. The repo's main chat is named by its project: refused.
-pub fn rename(name: &str, title: &str) -> Result<String> {
-    let title = checked_title(title)?;
+/// What the owner calls an open chat (`title`) and its agent (`lead`); the id, its folder and
+/// every reference stay. None leaves a name as it is; empty clears it, back to the id and to the
+/// word the agent was given. Returns the title kept and the agent's name. The repo's main chat is
+/// named by its project: a title for it is refused, a name for its agent is not.
+pub fn rename(name: &str, title: Option<&str>, lead: Option<&str>) -> Result<(String, String)> {
+    let title = title.map(checked_title).transpose()?;
+    let lead = lead.map(checked_lead).transpose()?;
     let dir = open_chat(name)?;
-    if dir.is_main() {
+    if title.is_some() && dir.is_main() {
         bail!("{name} is the project's first chat: it is named by its project");
     }
+    // ^ Under the lock a picked name is written under, so neither write loses the other.
+    let lock = names_lock()?;
     let mut file = chat_file(&dir);
-    file.title = title.to_string();
-    write_chat_file(&dir, &file)?;
-    Ok(file.title)
+    if let Some(title) = title {
+        file.title = title.to_string();
+    }
+    if let Some(lead) = lead {
+        file.owner_lead = lead.to_string();
+    }
+    write_named(&dir, &file)?;
+    drop(lock);
+    Ok((file.title, lead_name_in(&dir)))
 }
 
 /// The chat's title, empty when it has none.
@@ -420,7 +444,7 @@ pub fn title(dir: &ChatDir) -> String {
     chat_file(dir).title
 }
 
-/// The names the open chats of the machine hold: each one's lead's name, id and title. `except`
+/// The names the open chats of the machine hold: each one's lead's names, id and title. `except`
 /// is left out: a chat is not taken by itself.
 fn held_names(except: &ChatDir) -> HashSet<String> {
     let mut held = HashSet::new();
@@ -429,7 +453,12 @@ fn held_names(except: &ChatDir) -> HashSet<String> {
         .filter(|dir| is_open(dir) && dir.name() != except.name())
     {
         let file = chat_file(&dir);
-        held.extend([file.lead, file.title, dir.name().to_string()]);
+        held.extend([
+            file.lead,
+            file.owner_lead,
+            file.title,
+            dir.name().to_string(),
+        ]);
     }
     held
 }
@@ -457,17 +486,22 @@ fn free_name(held: &HashSet<String>) -> String {
     )
 }
 
+fn names_lock() -> Result<std::fs::File> {
+    store::open_locked(
+        &store::chats_root().join("names.lock"),
+        std::fs::OpenOptions::new().write(true).create(true),
+    )
+}
+
 /// `chat.json` of `dir` with its lead's name set: one word at random that no open chat of the
 /// machine holds, taken and written under one lock so two readers cannot take the same word.
 /// An unwritable folder (a sandboxed reader) is an error. A chat whose name is kept and not held
 /// by another keeps it.
-fn named_file(dir: &ChatDir, mut file: ChatFile) -> Result<ChatFile> {
-    let _lock = store::open_locked(
-        &store::chats_root().join("names.lock"),
-        std::fs::OpenOptions::new().write(true).create(true),
-    )?;
-    // ^ Read again under the lock: another reader may have named the chat since `file` was read.
-    file.lead = chat_file(dir).lead;
+fn named_file(dir: &ChatDir, set: impl FnOnce(&mut ChatFile)) -> Result<ChatFile> {
+    let _lock = names_lock()?;
+    // ^ Read under the lock: another writer may have named the chat since it was last read.
+    let mut file = chat_file(dir);
+    set(&mut file);
     let held = held_names(dir);
     if file.lead.is_empty() || held.contains(&file.lead) {
         file.lead = free_name(&held);
@@ -486,12 +520,15 @@ pub fn lead_name_in(dir: &ChatDir) -> String {
     lead_name(dir, configured.as_deref())
 }
 
-/// The name of the chat's agent, the speaker the owner reads (`Juniper (lead)`): picked once,
-/// kept across restarts, rotations and renames, and never the chat's own name. A chat from before
-/// gets its first here. `configured` (`tasks.lead.name`) is the main chat's: it is kept in place
+/// The name of the chat's agent, the speaker the owner reads (`Juniper (lead)`): the one the
+/// owner gave it, else a word picked once, kept across restarts, rotations and renames, and never
+/// the chat's own name. A chat from before gets its first here. `configured` (`tasks.lead.name`) is the main chat's: it is kept in place
 /// of the picked word. A folder that cannot be written shows the chat's id.
 pub fn lead_name(dir: &ChatDir, configured: Option<&str>) -> String {
     let mut file = chat_file(dir);
+    if !file.owner_lead.is_empty() {
+        return file.owner_lead;
+    }
     if let Some(name) = configured.filter(|name| dir.is_main() && !name.is_empty()) {
         if file.lead != name {
             file.lead = name.to_string();
@@ -501,7 +538,7 @@ pub fn lead_name(dir: &ChatDir, configured: Option<&str>) -> String {
     }
     match file.lead.is_empty() {
         false => file.lead,
-        true => named_file(dir, file).map_or_else(|_| dir.name().to_string(), |file| file.lead),
+        true => named_file(dir, |_| ()).map_or_else(|_| dir.name().to_string(), |file| file.lead),
     }
 }
 
@@ -751,10 +788,10 @@ pub fn create(
     if let Some(goal) = goal {
         write_goal(&dir, goal)?;
     }
-    let mut file = chat_file(&dir);
-    file.agent = agent.map(str::to_string);
-    file.private = private;
-    named_file(&dir, file)?;
+    named_file(&dir, |file| {
+        file.agent = agent.map(str::to_string);
+        file.private = private;
+    })?;
     match std::fs::remove_file(dir.path.join(CLOSED_FILE)) {
         Err(error) if error.kind() != std::io::ErrorKind::NotFound => {
             return Err(error).context("cannot open the closed chat again")

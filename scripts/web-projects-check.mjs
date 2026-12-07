@@ -14,7 +14,7 @@ const linter = designLint({ evaluate, captures, file: "projects" });
 const name = path.basename(repo);
 // ^ Home lists a project by its main chat's row; the Projects page (`#/projects`, one step from Sessions) lists the projects and removes them.
 const rows = "[...document.querySelectorAll('.home-rows > .row:has(.home-row)')]";
-const homeRow = (project) => `${rows}.find((row) => row.querySelector('.row-label').firstChild.textContent === ${JSON.stringify(project)})`;
+const homeRow = (project) => `${rows}.find((row) => row.querySelector('.row-name').firstChild.textContent === ${JSON.stringify(project)})`;
 const listed = "[...document.querySelectorAll('.page .rows > .row')]";
 const rowOf = (project) => `${listed}.find((row) => row.querySelector('.row-label').firstChild.textContent === ${JSON.stringify(project)})`;
 

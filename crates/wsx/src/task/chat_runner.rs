@@ -144,6 +144,8 @@ struct ChatRunner {
     agent_model: String,
     /// The chat's goal (`chats::goal`) the running agent's instructions began with.
     agent_goal: String,
+    /// Its agent's name (`chats::lead_name`) as they began with it.
+    agent_name: String,
     /// The owner's limit (`chats::Runs`); `rotate_limit` is the size that counts.
     rotate_tokens: Option<u64>,
     /// The lead (`chats::Runs::lead`): its own model and limit, decided again when its agent
@@ -285,6 +287,7 @@ pub fn run(chat: &str) -> Result<()> {
         event_model,
         agent_model: String::new(),
         agent_goal: String::new(),
+        agent_name: String::new(),
         rotate_tokens,
         lead,
         state,
@@ -1787,6 +1790,11 @@ impl ChatRunner {
         })
     }
 
+    fn lead_name(&self) -> String {
+        let settings = load_task_config(&self.main).unwrap_or_default();
+        chats::lead_name(&self.dir, settings.lead_name.as_deref())
+    }
+
     fn send_turn(&mut self, text: &str, events_only: bool, taken: &[Queued]) -> Result<()> {
         let mut text = text.to_string();
         // ^ A goal set on the main chat, or cleared, changes whether it is the lead: its model and
@@ -1819,8 +1827,8 @@ impl ChatRunner {
                 Some(format!("idle over 60 min with {}k context", tokens / 1000)),
             );
         }
-        // ^ No turn runs here: a program updated since the agent started, or a goal the owner
-        // changed since, is replaced by an agent that resumes the same conversation (or, when
+        // ^ No turn runs here: a program updated since the agent started, or a goal or a name the
+        // owner changed since, is replaced by an agent that resumes the same conversation (or, when
         // the new instructions need it, a new one), through the start below.
         if self.state.agent_session.is_some() {
             let new_goal = || chats::goal(&self.dir) != self.agent_goal;
@@ -1828,6 +1836,10 @@ impl ChatRunner {
                 agent
                     .replaced()
                     .or_else(|| new_goal().then(|| "starts again with the chat's new goal".into()))
+                    .or_else(|| {
+                        (self.lead_name() != self.agent_name)
+                            .then(|| "starts again with its new name".into())
+                    })
             });
             if let Some(change) = change {
                 self.say(&format!("agent {} {change}", self.adapter));
@@ -1836,8 +1848,9 @@ impl ChatRunner {
             }
         }
         if self.agent.is_none() {
-            // ^ Read before the launch: a goal changed in between is seen again next turn.
+            // ^ Read before the launch: a goal or a name changed in between is seen again next turn.
             self.agent_goal = chats::goal(&self.dir);
+            self.agent_name = self.lead_name();
             let mut launch = self.launch()?;
             let digest = instructions_digest(&launch.instructions);
             // ^ Claude keeps the system prompt a conversation began with, also on resume:
@@ -1999,7 +2012,7 @@ impl ChatRunner {
         }
         let skills = skills_link(&self.dir.path, root.as_deref())?;
         let settings = load_task_config(&self.main).unwrap_or_default();
-        let name = chats::lead_name(&self.dir, settings.lead_name.as_deref());
+        let name = self.lead_name();
         let text = super::instructions::instructions(
             &self.project,
             &notes,

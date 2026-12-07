@@ -445,7 +445,7 @@ async function homeUnread() {
     localStorage.setItem('wsx-read', JSON.stringify(Object.fromEntries([calm, gone, quiet].map((project) => ['project-' + project.id, { read: T - 1000, place: null }]))));
     // ^ Home reads each chat's own row: news and the newest time are staged on the main chat's row.
     const overview = (project, extra) => ({ ...state.tasks[project.id], chats: state.tasks[project.id].chats.map((chat) => chat.main ? { ...chat, ...extra } : chat) });
-    const names = () => [...document.querySelectorAll('.home-rows > .row:has(.home-row)')].map((row) => row.querySelector('.row-label').textContent).filter((name) => ['calm', 'gone', 'quiet'].includes(name));
+    const names = () => [...document.querySelectorAll('.home-rows > .row:has(.home-row)')].map((row) => row.querySelector('.row-name').firstChild.textContent).filter((name) => ['calm', 'gone', 'quiet'].includes(name));
     const marked = (project) => document.querySelector('.home-rows > .row:has(.home-row)[data-key="' + project.id + '"]').hasAttribute('data-news');
     update({ tasks: { ...state.tasks,
       [calm.id]: overview(calm, { news: { unix_ms: T, text: 'new' }, last_unix_ms: T - 9e6 }),
@@ -475,8 +475,8 @@ await go("#/");
 await until("document.querySelectorAll('.home-row').length >= 3", "home does not list the projects");
 // ^ The task summaries load after the projects; the order settles when they are in.
 // ^ A row's name is its label's first text: an asking row's label adds a hidden ", Asks you".
-await until(`[...document.querySelectorAll('.home-row .row-label')].map((node) => node.firstChild.textContent).join() === ${JSON.stringify(homeOrder)}`, "home did not settle in the expected order", 30);
-const homeRows = await evaluate(`[...document.querySelectorAll('.home-row')].map((row) => ({ name: row.querySelector('.row-label').firstChild.textContent,
+await until(`[...document.querySelectorAll('.home-row .row-name')].map((node) => node.firstChild.textContent).join() === ${JSON.stringify(homeOrder)}`, "home did not settle in the expected order", 30);
+const homeRows = await evaluate(`[...document.querySelectorAll('.home-row')].map((row) => ({ name: row.querySelector('.row-name').firstChild.textContent,
   count: row.querySelector('.tray[data-kind=you] .tray-count')?.textContent ?? '', trays: [...row.querySelectorAll('.tray')].map((tray) => tray.dataset.kind + ':' + tray.querySelector('.tray-count').textContent + ':' + !!tray.querySelector('svg.icon')).join(),
   status: row.querySelector('.row-context').textContent, state: row.querySelector('.time')?.textContent ?? '' }))`);
 const uiRow = homeRows.find((row) => row.name === "ui");
@@ -540,7 +540,7 @@ await until(`location.hash === ${JSON.stringify(chat)}`, "Back from the worktree
 // A row opens the project's chat.
 await go("#/");
 await until("!!document.querySelector('.home-row')", "home did not come back");
-await evaluate(`[...document.querySelectorAll('.home-row')].find((row) => row.querySelector('.row-label').firstChild.textContent === 'ui').click()`);
+await evaluate(`[...document.querySelectorAll('.home-row')].find((row) => row.querySelector('.row-name').firstChild.textContent === 'ui').click()`);
 await until(`location.hash === ${JSON.stringify(chat)} && !!document.querySelector('.composer-field') && !!document.querySelector('.pill') && !!document.querySelector('.log .bubble')`, "a home row did not open the chat");
 if (await count(".tabbar")) await fail("the chat shows the bottom bar");
 // No Adopted list on the chat.
@@ -679,7 +679,7 @@ const slid = await evaluate(`(async () => {
   });
 })()`);
 if (slid.length) await fail(`rows of the first read play the entry: ${JSON.stringify(slid)}`);
-const optionNamed = (name) => `[...document.querySelectorAll('.slash-option')].find((node) => node.querySelector('.slash-name')?.textContent === ${JSON.stringify(name)})`;
+const optionNamed = (name) => `[...document.querySelectorAll('.slash-option')].find((node) => node.querySelector('.slash-name')?.firstChild.textContent === ${JSON.stringify(name)})`;
 // ^ The page in a scheme once its marks have faded to the scheme's colors (app.css transitions).
 const inScheme = async (scheme) => { await evaluate(scheme === "light" ? "document.documentElement.dataset.scheme = 'light'" : "delete document.documentElement.dataset.scheme"); await pause(1000); };
 // Every row of an open `@` or `#` list at 390 px: two lines in 60 px (a control and a space-4), the key a
@@ -3356,15 +3356,15 @@ for (const wide of [false, true]) {
   // ^ Home lists the open chat as a row of its own: its name, its reply alone on line 2 (no project name),
   // no dot before this device opened its chat; a click opens the chat.
   await go("#/");
-  const chatRow = `[...document.querySelectorAll('.home-rows .chat-row')].find((r) => r.querySelector('.row-label').textContent === 'billing')`;
+  const chatRow = `[...document.querySelectorAll('.home-rows .chat-row')].find((r) => r.querySelector('.row-name').firstChild.textContent === 'billing')`;
   await until(`!!(${chatRow})`, "Home lists no billing chat");
-  const listed = await evaluate(`(() => { const row = ${chatRow}; return { name: row.querySelector('.row-label').textContent, label: row.getAttribute('aria-label'), lines: [...row.querySelector('.row-main').children].map((line) => line.className.split(' ')[0]).join(), projects: row.querySelector('.row-projects')?.textContent ?? '', context: row.querySelector('.row-context').textContent.trim(), dots: row.querySelectorAll('.news-mark').length }; })()`);
+  const listed = await evaluate(`(() => { const row = ${chatRow}; return { name: row.querySelector('.row-name').firstChild.textContent, label: row.getAttribute('aria-label'), lines: [...row.querySelector('.row-main').children].map((line) => line.className.split(' ')[0]).join(), projects: row.querySelector('.row-proj')?.textContent ?? '', context: row.querySelector('.row-context').textContent.trim(), dots: row.querySelectorAll('.news-mark').length }; })()`);
   if (listed.name !== "billing" || (!wide && listed.dots)) await fail(`Home lists the chat as ${JSON.stringify(listed)}, not billing of ${projectName}`);
-  // ^ The owner's rule (msgs 5164, 5239, 5242): a chat that is not a project's first has three lines, its
-  // name, its projects (muted), then its message alone; the label names the projects.
+  // ^ The owner's rule: a chat row is two lines, its name, then its projects (muted) before its
+  // message; the label names the projects.
   const served = await evaluate(`fetch('api/tasks/${project}').then((r) => r.json()).then((data) => data.chats.find((chat) => chat.name === 'billing'))`);
-  if (listed.lines !== "row-head,row-projects,row-context" || !served?.projects?.length || listed.projects !== served.projects.join(", ") || listed.context.includes(listed.projects)
-    || !listed.label.startsWith(`Chat ${served.shown} of ${served.projects.join(", ")}`)) await fail(`the chat row's lines are not name, projects, message: ${JSON.stringify({ listed, served })}`);
+  if (listed.lines !== "row-head,row-context" || !served?.projects?.length || listed.projects !== `${served.projects.join(", ")} · ` || !listed.context.startsWith(listed.projects)
+    || !listed.label.startsWith(`Chat ${served.shown} of ${served.projects.join(", ")}`)) await fail(`the chat row's lines are not name, then projects and message: ${JSON.stringify({ listed, served })}`);
   if (await count(".more-menu .chat-row")) await fail("the ⋯ menu lists chats");
   await shot(`chats-home${wide ? "-wide" : ""}`);
   await evaluate(`${chatRow}.click()`);
@@ -3410,7 +3410,7 @@ if (await count(".chat-row .news-mark")) await fail("a chat read on this device 
 // Dismiss: a slide to the left shows it on a chat's row; the row leaves Home at once while the chat,
 // its project and the project's tasks go on; a message brings the row back (docs/web-client-tasks.md "Home").
 {
-  const billing = `[...document.querySelectorAll('.home-rows > .row:has(.chat-row)')].find((r) => r.querySelector('.row-label').textContent === 'billing')`;
+  const billing = `[...document.querySelectorAll('.home-rows > .row:has(.chat-row)')].find((r) => r.querySelector('.row-name').firstChild.textContent === 'billing')`;
   const overview = () => evaluate(`fetch('api/tasks/${project}').then((r) => r.json()).then((data) => ({ tasks: data.tasks.length, working: data.working, billing: data.chats.find((chat) => chat.name === 'billing')?.listed }))`);
   const rowsOf = () => evaluate(`fetch('api/tasks/${project}/chat?chat=billing').then((r) => r.json()).then((data) => data.rows.length)`);
   await resize([390, 844, 2]);
@@ -3453,7 +3453,7 @@ if (await count(".chat-row .news-mark")) await fail("a chat read on this device 
   // it holds an unread message; "No folder" takes the chat out and an empty folder is gone.
   {
     const rowsNow = "[...document.querySelectorAll('.home-rows > .row')]";
-    const sections = () => evaluate(`${rowsNow}.map((row) => row.classList.contains('folder-head') ? '#' + row.querySelector('.folder-name').textContent + (row.querySelector('.folder-toggle').getAttribute('aria-expanded') === 'true' ? '' : '+') : row.querySelector('.row-label')?.textContent ?? '').join()`);
+    const sections = () => evaluate(`${rowsNow}.map((row) => row.classList.contains('folder-head') ? '#' + row.querySelector('.folder-name').textContent + (row.querySelector('.folder-toggle').getAttribute('aria-expanded') === 'true' ? '' : '+') : (row.querySelector('.row-name')?.firstChild ?? row.querySelector('.row-label'))?.textContent ?? '').join()`);
     const folderOf = () => evaluate(`fetch('api/tasks/${project}').then((r) => r.json()).then((data) => data.chats.find((chat) => chat.name === 'billing')?.folder ?? null)`);
     const reloadHome = async () => { await send("Page.reload"); await until(`!!(${billing})`, "Home did not come back after a reload", 30); };
     if (await folderOf() !== null || (await sections()).includes("#")) await fail(`billing starts in a folder: ${await sections()}`);
@@ -3546,10 +3546,10 @@ if (await count(".chat-row .news-mark")) await fail("a chat read on this device 
   // just before it, so read Home again.
   await send("Page.reload");
   await until(`!!(${homeRow("Fee table")}) && !!(${homeRow("shared")})`, "Home did not list both chats after a reload");
-  const lines3 = await evaluate(`['Fee table', 'shared'].map((name) => { const rows = [...document.querySelectorAll('.home-rows .chat-row')].filter((r) => r.getAttribute('aria-label').startsWith('Chat ' + name + ' of')); return { name: rows[0].querySelector('.row-label').textContent, projects: rows[0].querySelector('.row-projects').textContent, context: rows[0].querySelector('.row-context').textContent.trim(), copies: rows.length }; })`);
-  if (lines3[0].projects !== "calm" || lines3[0].context !== "Work out the fee table." || lines3[1].projects !== "plans, calm" || lines3.some((line) => line.copies !== 1))
+  const lines3 = await evaluate(`['Fee table', 'shared'].map((name) => { const rows = [...document.querySelectorAll('.home-rows .chat-row')].filter((r) => r.getAttribute('aria-label').startsWith('Chat ' + name + ' of')); const proj = rows[0].querySelector('.row-proj').textContent; return { name: rows[0].querySelector('.row-name').firstChild.textContent, projects: proj, context: rows[0].querySelector('.row-context').textContent.slice(proj.length).trim(), copies: rows.length }; })`);
+  if (lines3[0].projects !== "calm · " || lines3[0].context !== "Work out the fee table." || lines3[1].projects !== "plans, calm · " || lines3.some((line) => line.copies !== 1))
     await fail(`Home lists the titled chat and the chat of two projects as ${JSON.stringify(lines3)}`);
-  if (await evaluate("[...document.querySelectorAll('.home-rows .home-row')].some((row) => row.querySelector('.row-projects'))")) await fail("a project's home row has a projects line");
+  if (await evaluate("[...document.querySelectorAll('.home-rows .home-row')].some((row) => row.querySelector('.row-proj'))")) await fail("a project's home row names projects");
   // ^ A title the rule refuses is 400 with its reason; the id stays what `chat list` and the routes name.
   const refused = await evaluate(`fetch('api/tasks/${project}/chats/tuning/rename', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ title: 'x'.repeat(41) }) }).then(async (r) => ({ status: r.status, body: await r.json() }))`);
   if (refused.status !== 400 || !/at most 40/.test(JSON.stringify(refused.body))) await fail(`a 41-character title answered ${JSON.stringify(refused)}`);

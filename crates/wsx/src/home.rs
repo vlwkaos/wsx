@@ -54,6 +54,8 @@ pub struct ChatRow {
     pub project: usize,
     /// The shown name: the project's for its main chat, else the title or the id.
     pub shown: String,
+    /// The name of the chat's agent (`chats::lead_name`).
+    pub lead: String,
     /// The projects a chat that is not the project's main chat runs in, its own first.
     pub projects: Vec<String>,
     pub main: bool,
@@ -528,7 +530,7 @@ impl Home {
                     true => {
                         chats_home::set_folder(&form.chat, (!value.is_empty()).then_some(value))
                     }
-                    false => chats::rename(&form.chat, value).map(drop),
+                    false => chats::rename(&form.chat, Some(value), None).map(drop),
                 };
                 match saved {
                     Ok(()) => {
@@ -1147,6 +1149,7 @@ fn build(
                         .flatten()
                         .filter_map(|each| each.as_str().map(str::to_string))
                         .collect(),
+                    lead: chat["lead"].as_str().unwrap_or_default().to_string(),
                     main: chat["main"] == true,
                     last_unix_ms: chat["last_unix_ms"].as_u64().unwrap_or(0),
                     line: line(chat, first, &counts),

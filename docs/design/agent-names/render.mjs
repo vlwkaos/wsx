@@ -1,14 +1,11 @@
-// Renders the pictures of README.md "The owner's two asks": the real web client of
-// target/debug/wsx on a fixture wsx of its own under .work/names-mock, at 390 px (2x) and 1280 px.
-// A proxy between the browser and `wsx web serve` writes the proposal into the served files in
-// memory; no product file changes. `now` is the build as it is, `lead` the proposal.
-//   cargo build -p wsx -p wsx-daemon && node docs/design/agent-names/render.mjs [tui]
-// `tui`: only the two TUI captures (tui.py), from the same fixture.
+// Renders the pictures of README.md "The owner's two asks": the web client of target/debug/wsx on a
+// fixture wsx of its own under .work/names-mock, at 390 px (2x) and 1280 px.
+//   cargo build -p wsx -p wsx-daemon && node docs/design/agent-names/render.mjs [home|tui]
+// `home`: only the Home rows; `tui`: only the TUI's Home (tui.py), from the same fixture.
 // Inside a task boundary Chrome cannot start its own sandbox: point CHROME_BIN at a script that
 // adds --no-sandbox.
 import { execFileSync, spawn, spawnSync } from "node:child_process";
 import fs from "node:fs";
-import http from "node:http";
 import net from "node:net";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -94,47 +91,11 @@ log("wsx", [
 const freePort = () => new Promise((resolve) => {
   const probe = net.createServer().listen(0, "127.0.0.1", () => { const { port } = probe.address(); probe.close(() => resolve(port)); });
 });
-const swap = (source, from, to) => {
-  if (!source.includes(from)) throw new Error(`the mockup's anchor is gone: ${from}`);
-  return source.replace(from, () => to);
-};
-// The proposal. A chat's name on Home and in the `@` list is followed by its lead, muted; the
-// Rename sheet has a second field for the lead's name.
-let mode = "now";
-const homeScript = (source) => {
-  // ^ Line 1: name, muted lead, the lock; the trays and the time as now. Line 2: the project(s),
-  // then the status, one muted line cut with an ellipsis; the row has no third line.
-  let out = swap(source, 'data-tone=${asks ? "accent" : null}>${name}', 'data-tone=${asks ? "accent" : null}><span class="row-name">${name}${lead ? html`<span class="row-lead"> · ${lead}</span>` : null}</span>');
-  out = swap(out, "function RowText({ name, projects,", "function RowText({ name, lead, projects,");
-  out = swap(out, '${projects ? html`<span class="row-projects">${projects}</span>` : null}\n', "");
-  out = swap(out, "${typing ? html`<span class=\"row-typing\"", "${projects ? html`<span class=\"row-proj\">${projects} · </span>` : null}${typing ? html`<span class=\"row-typing\"");
-  return out.replace("<${RowText} name=${main ? project.name : chat.shown}", "<${RowText} name=${main ? project.name : chat.shown} lead=${chat.lead}");
-};
-const tasksScript = (source) => swap(swap(source, "key: other.id, name: other.name, project:", 'key: other.id, name: row?.lead ? html`${other.name}<span class="slash-lead"> · ${row.lead}</span>` : other.name, project:'),
-  `<span class="field-note">Shown on Home and in the chat. The chat keeps its id \${chat}, so links still work. Empty shows the id.</span>
-        </label>`,
-  `<span class="field-note">Shown on Home and in the chat. The chat keeps its id \${chat}, so links still work. Empty shows the id.</span>
-        </label>
-        <label class="field">Lead's name
-          <input class="input" type="text" name="lead" value="Otter" placeholder="Otter" maxlength="24" autocomplete="off" enterkeyhint="done" />
-          <span class="field-note">Who speaks in this chat, read as Otter (lead). Empty goes back to the word it was given.</span>
-        </label>`);
-const style = (source) => `${source}
-.row-lead, .slash-lead { color: var(--color-muted); font-weight: normal; }
-.row-proj { color: var(--color-muted); }
-/* The name and its lead give way first (an ellipsis); the lock keeps its place, as an icon alone. */
-.row-label { display: flex; align-items: center; }
-.row-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.row-label .private-mark { flex: none; font-size: 0; }
-.sheet .field + .field { margin-top: var(--space-3); }
-`;
-const rewrites = { now: [], lead: [[/\/home\.js$/, homeScript], [/\/tasks\.js$/, tasksScript], [/\/app\.css$/, style]] };
-
-const front = await freePort(), back = await freePort();
-const origin = `http://127.0.0.1:${front}`;
+const port = await freePort();
+const origin = `http://127.0.0.1:${port}`;
 fs.writeFileSync(path.join(wsxHome, "config/web/mock.toml"), `id = "mock"
 name = "wsx"
-port = ${back}
+port = ${port}
 public_origin = "${origin}"
 panels = ["chat", "files", "terminal"]
 theme = "default"
@@ -144,61 +105,29 @@ projects = "all"
 capabilities = ["chat_send", "chat_answer", "task_view", "task_act"]
 `, { mode: 0o600 });
 
-const proxy = http.createServer((request, response) => {
-  const headers = { ...request.headers };
-  delete headers["accept-encoding"];
-  delete headers["if-none-match"];
-  const up = http.request({ host: "127.0.0.1", port: back, method: request.method, path: request.url, headers }, (answer) => {
-    const rewrite = answer.statusCode === 200 && rewrites[mode].find(([path]) => path.test(new URL(request.url, origin).pathname))?.[1];
-    if (!rewrite) {
-      response.writeHead(answer.statusCode, answer.headers);
-      answer.pipe(response);
-      return;
-    }
-    const chunks = [];
-    answer.on("data", (chunk) => chunks.push(chunk));
-    answer.on("end", () => {
-      let body;
-      try { body = rewrite(Buffer.concat(chunks).toString("utf8")); }
-      catch (error) { console.error(error.message); process.exitCode = 1; body = ""; }
-      const sent = { ...answer.headers, "cache-control": "no-store" };
-      delete sent.etag;
-      response.writeHead(200, { ...sent, "content-length": Buffer.byteLength(body) });
-      response.end(body);
-    });
-  });
-  up.on("error", () => response.destroy());
-  request.pipe(up);
-});
-
 cli("daemon", "recover");
 // ^ `status` brings the config's projects into the new wsxd, which the web lists.
 cli("status", "--json");
 let server;
 const stop = () => {
   server?.kill();
-  proxy.closeAllConnections?.();
-  proxy.close();
   spawnSync(wsx, ["daemon", "stop"], { env, timeout: 20_000 });
 };
 process.on("exit", stop);
 
 if (onlyTui) {
-  const screens = ["tui-home-now", "tui-home"], files = screens.map((name) => path.join(work, `${name}.html`));
-  execFileSync("python3", ["-B", path.join(here, "tui.py"), wsx, projects[0].folder, ...files], { env, stdio: "inherit" });
+  const file = path.join(work, "tui-home.html");
+  execFileSync("python3", ["-B", path.join(here, "tui.py"), wsx, projects[0].folder, file], { env, stdio: "inherit" });
   const page = await launch({ captures: here, prefix: "", timeoutSeconds: 60 });
   await page.viewport(1200, 800, 2);
-  for (const [at, name] of screens.entries()) {
-    await page.send("Page.navigate", { url: `file://${files[at]}` });
-    await page.until("!!document.querySelector('pre')", "the screen did not load");
-    const box = await page.evaluate("(({ width, height }) => ({ width, height }))(document.querySelector('pre').getBoundingClientRect())");
-    await page.capture(name, { x: 0, y: 0, ...box, scale: 1 });
-  }
+  await page.send("Page.navigate", { url: `file://${file}` });
+  await page.until("!!document.querySelector('pre')", "the screen did not load");
+  const box = await page.evaluate("(({ width, height }) => ({ width, height }))(document.querySelector('pre').getBoundingClientRect())");
+  await page.capture("tui-home", { x: 0, y: 0, ...box, scale: 1 });
   await page.cleanup();
   process.exit(0);
 }
 
-await new Promise((resolve) => proxy.listen(front, "127.0.0.1", resolve));
 server = spawn(wsx, ["web", "serve", "mock"], { env, stdio: ["ignore", "ignore", "inherit"] });
 for (let turn = 0; ; turn += 1) {
   if (await fetch(`${origin}/manifest.webmanifest`).then((answer) => answer.ok, () => false)) break;
@@ -214,49 +143,45 @@ const shots = [
   ["rename", [["390", 390, 844, 2]]],
   ["at", [["390", 390, 844, 2]]],
 ];
-for (const wanted of onlyHome ? ["lead"] : ["now", "lead"]) {
-  mode = wanted;
-  // ^ A browser of its own per mode: no file of another mode stays in its cache.
-  const page = await launch({ captures: here, prefix: "", timeoutSeconds: 120 });
-  await page.viewport(390, 844, 2);
-  await pair(page, `${origin}/`, cli("web", "pair", "--site", "mock").split("\n")[0].split(" ").at(-1));
-  const linter = designLint({ evaluate: page.evaluate, captures: work, file: wanted });
-  for (const [kind, sizes] of shots) {
-    if (kind === "rename" && wanted === "now") continue;
-    if (onlyHome && !kind.startsWith("home")) continue;
-    if (kind === "home-open" && wanted === "now") continue;
-    for (const [size, width, height, scale] of sizes) {
-      await page.viewport(width, height, scale);
-      if (kind === "home") {
-        await page.go("#/");
-        await page.until("document.querySelectorAll('.home-rows .row-link').length >= 4", "Home did not show");
-      } else if (kind === "home-open") {
-        await page.go("#/c/lead-set-limits");
-        await page.until("!!document.querySelector('.home-rows .row-link[aria-current=page]')", "the open chat's row is not marked");
-      } else if (kind === "rename") {
-        await page.go("#/c/lead-set-limits");
-        await page.until("!!document.querySelector('.bar .more-button')", "the chat has no ⋯ menu");
-        await page.evaluate("document.querySelector('.bar .more-button').click()");
-        await page.until("[...document.querySelectorAll('[role=menuitem]')].some((node) => node.textContent === 'Rename chat')", "the menu did not open");
-        await page.evaluate("[...document.querySelectorAll('[role=menuitem]')].find((node) => node.textContent === 'Rename chat').click()");
-        await page.until("!!document.querySelector('dialog[open] input[name=title]')", "the sheet did not open");
-      } else {
-        await page.go("#/c/wsx");
-        await page.until("!!document.querySelector('.composer textarea')", "the chat did not show");
-        await page.evaluate("(() => { const field = document.querySelector('.composer textarea'); field.focus(); })()");
-        await page.send("Input.insertText", { text: "@" });
-        await page.until("document.querySelectorAll('.slash-option[data-two]').length >= 3", "the @ list did not show");
-      }
-      await animationsEnded(page.until);
-      await pause(600);
-      const name = `${kind}-${wanted}-${size}`;
-      await linter.lint(name);
-      await (kind === "at" ? page.capture(name, { x: 0, y: 844 - 420, width: 390, height: 420, scale: 1 }) : page.capture(name));
-      console.log(`${name}.png`);
+const page = await launch({ captures: here, prefix: "", timeoutSeconds: 120 });
+await page.viewport(390, 844, 2);
+await pair(page, `${origin}/`, cli("web", "pair", "--site", "mock").split("\n")[0].split(" ").at(-1));
+const linter = designLint({ evaluate: page.evaluate, captures: work, file: "names" });
+for (const [kind, sizes] of shots) {
+  if (onlyHome && !kind.startsWith("home")) continue;
+  for (const [size, width, height, scale] of sizes) {
+    await page.viewport(width, height, scale);
+    // ^ A change of width lays the app out again, which would close a menu opened during it.
+    await pause(600);
+    if (kind === "home") {
+      await page.go("#/");
+      await page.until("document.querySelectorAll('.home-rows .row-link').length >= 4", "Home did not show");
+    } else if (kind === "home-open") {
+      await page.go("#/c/lead-set-limits");
+      await page.until("!!document.querySelector('.home-rows .row-link[aria-current=page]')", "the open chat's row is not marked");
+    } else if (kind === "rename") {
+      await page.go("#/c/lead-set-limits");
+      await page.until("!!document.querySelector('.bar .more-button')", "the chat has no ⋯ menu");
+      await page.evaluate("document.querySelector('.bar .more-button').click()");
+      await page.until("[...document.querySelectorAll('[role=menuitem]')].some((node) => node.textContent === 'Rename chat')", "the menu did not open");
+      await page.evaluate("[...document.querySelectorAll('[role=menuitem]')].find((node) => node.textContent === 'Rename chat').click()");
+      await page.until("!!document.querySelector('dialog[open] input[name=title]')", "the sheet did not open");
+    } else {
+      await page.go("#/c/wsx");
+      await page.until("!!document.querySelector('.composer textarea')", "the chat did not show");
+      await page.evaluate("(() => { const field = document.querySelector('.composer textarea'); field.focus(); })()");
+      await page.send("Input.insertText", { text: "@" });
+      await page.until("document.querySelectorAll('.slash-option[data-two]').length >= 3", "the @ list did not show");
     }
+    await animationsEnded(page.until);
+    await pause(600);
+    const name = `${kind}-lead-${size}`;
+    await linter.lint(name);
+    await (kind === "at" ? page.capture(name, { x: 0, y: 844 - 420, width: 390, height: 420, scale: 1 }) : page.capture(name));
+    console.log(`${name}.png`);
   }
-  await linter.finish(async (message) => console.log(message));
-  if (page.problems.length) console.log(page.problems.join("\n"));
-  await page.cleanup();
 }
+await linter.finish(async (message) => console.log(message));
+if (page.problems.length) console.log(page.problems.join("\n"));
+await page.cleanup();
 process.exit(process.exitCode ?? 0);

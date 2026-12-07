@@ -575,9 +575,16 @@ pub enum ChatCmd {
         #[command(flatten)]
         said: OwnerSaid,
     },
-    /// Set the name the owner reads for a chat, up to 40 characters; an empty title clears it.
-    /// The chat's id stays what `say --to` and `chat close` take
-    Rename { name: String, title: String },
+    /// Set the name the owner reads for a chat (up to 40 characters) and, with --lead, for its
+    /// agent (up to 24); an empty one clears it. The chat's id stays what `say --to` takes
+    Rename {
+        name: String,
+        #[arg(required_unless_present = "lead")]
+        title: Option<String>,
+        /// The agent's name; "" goes back to the word it was given
+        #[arg(long, value_name = "NAME")]
+        lead: Option<String>,
+    },
 }
 
 /// One parsed command of the three groups that act on a project: `wsx chat`, `wsx task` and

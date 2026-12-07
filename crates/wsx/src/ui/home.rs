@@ -80,8 +80,8 @@ pub fn sidebar_width(total: u16) -> u16 {
 }
 
 /// The chat list as a sidebar: the chats only, every project's open chats newest first, as
-/// Home lists them (`chat_lines`: name, the project when the name does not say it, marks, age,
-/// the line under it). One area of fixed width with its own full-height border on the right, in
+/// Home lists them (`chat_lines`: name and agent, marks, age; under it the project when the name
+/// does not say it, and the line). One area of fixed width with its own full-height border on the right, in
 /// the accent while the sidebar has the keys. ref: docs/tasks.md "TUI"
 pub fn render_sidebar(frame: &mut Frame, area: Rect, home: &Home) {
     frame.render_widget(Clear, area);
@@ -206,9 +206,10 @@ fn empty(home: &Home, words: &str) -> Listed {
     }
 }
 
-/// Home's rows, two lines a chat as the web's: its name (the project's own for its main chat, the
-/// projects it runs in after another's), its marks and the time since its newest message; under it
-/// the most urgent need, else the last reply, else the goal. A question's name is in the accent.
+/// Home's rows, two lines a chat as the web's: its name (the project's own for its main chat) and
+/// its agent's, its marks and the time since its newest message; under it, after the projects of a
+/// chat that is not a main chat, the most urgent need, else the last reply, else the goal. A
+/// question's name is in the accent. The selected chat is one block over both lines.
 fn chat_lines(home: &Home, width: usize) -> Listed {
     if home.chats.is_empty() {
         return empty(home, "No chats yet: (n)ew chat");
@@ -216,6 +217,8 @@ fn chat_lines(home: &Home, width: usize) -> Listed {
     let mut lines = Vec::new();
     let (mut owners, mut headings, mut selected_at) = (Vec::new(), Vec::new(), 0);
     let foldered = home.chats.iter().any(|row| row.folder.is_some());
+    // ^ A row is one cell short of the screen: the time ends there, so does the selection.
+    let block = width.saturating_sub(1);
     for (at, row) in home.chats.iter().enumerate() {
         let selected = at == home.selected;
         if home.tucked(at) {
@@ -249,62 +252,57 @@ fn chat_lines(home: &Home, width: usize) -> Listed {
             row.counts.needs,
             row.counts.check,
         );
-        let marks_width: usize = marks.iter().map(|mark| mark.content.chars().count()).sum();
+        let marks_width: usize = marks.iter().map(Span::width).sum();
         let when = age(row.last_unix_ms);
         let right = marks_width + 1 + when.chars().count();
-        let projects = match row.main {
-            true => String::new(),
-            false => format!(" · {}", row.projects.join(", ")),
+        let tone = |plain| match row.asks {
+            true => theme::WARNING,
+            false => plain,
         };
-        let projects = match row.private {
-            true => format!(" private{projects}"),
-            false => projects,
+        let subtle = Style::default().fg(theme::TEXT_SUBTLE);
+        let muted = Style::default().fg(theme::TEXT_MUTED);
+        let name_width = block.saturating_sub(right);
+        let name = Span::styled(
+            truncate_to_width(&row.shown, name_width),
+            Style::default().fg(tone(theme::TEXT)).bold(),
+        );
+        let rest = name_width.saturating_sub(name.width());
+        let lead = match row.lead.is_empty() {
+            true => Span::raw(""),
+            false => Span::styled(truncate_to_width(&format!(" · {}", row.lead), rest), muted),
         };
-        let name_width = width.saturating_sub(right + 1);
-        let name_color = if row.asks {
-            theme::WARNING
-        } else {
-            theme::TEXT
-        };
-        let shown = fit(&row.shown, row.shown.chars().count().min(name_width));
-        let rest = name_width.saturating_sub(shown.chars().count());
-        let mut first = vec![
-            Span::styled(shown, Style::default().fg(name_color).bold()),
-            Span::styled(
-                fit(&projects, rest),
-                Style::default().fg(theme::TEXT_SUBTLE),
-            ),
-        ];
+        let rest = rest.saturating_sub(lead.width());
+        let private = if row.private { " private" } else { "" };
+        let mut first = vec![name, lead, Span::styled(fit(private, rest), subtle)];
         first.extend(marks);
-        first.push(Span::styled(
-            format!(" {when}"),
-            Style::default().fg(theme::TEXT_SUBTLE),
-        ));
+        first.push(Span::styled(format!(" {when}"), subtle));
+        let projects = match row.main {
+            true => "  ".to_string(),
+            false => format!("  {} · ", row.projects.join(", ")),
+        };
+        let projects = Span::styled(truncate_to_width(&projects, block), muted);
         // ^ A working lead is marked before the line, as the web's typing dots: session mode's
         // spinner in the working tone.
-        let (mark, marked) = match row.busy {
-            true => (format!("{} ", home.areas.spinner.get()), 2),
-            false => (String::new(), 0),
-        };
-        let second = Line::from(vec![
-            Span::raw("  "),
-            Span::styled(mark, Style::default().fg(theme::WORKING)),
-            Span::styled(
-                truncate_to_width(&row.line, width.saturating_sub(2 + marked)),
-                Style::default().fg(if row.asks {
-                    theme::WARNING
-                } else {
-                    theme::TEXT_MUTED
-                }),
-            ),
-        ]);
-        let (first, second) = (Line::from(first), second);
-        if selected {
-            lines.push(selected_line(first));
-            lines.push(selected_line(second));
-        } else {
-            lines.push(first);
-            lines.push(second);
+        let mark = Span::styled(
+            match row.busy {
+                true => format!("{} ", home.areas.spinner.get()),
+                false => String::new(),
+            },
+            Style::default().fg(theme::WORKING),
+        );
+        let rest = block.saturating_sub(projects.width() + mark.width());
+        let said = Span::styled(
+            truncate_to_width(&row.line, rest),
+            Style::default().fg(tone(theme::TEXT_MUTED)),
+        );
+        let pad = " ".repeat(rest.saturating_sub(said.width()));
+        let both = [
+            Line::from(first),
+            Line::from(vec![projects, mark, said, Span::raw(pad)]),
+        ];
+        match selected {
+            true => lines.extend(both.map(|line| line.patch_style(theme::selected_block()))),
+            false => lines.extend(both),
         }
     }
     Listed {
@@ -347,8 +345,8 @@ fn folder_line(home: &Home, at: usize, width: usize) -> Line<'static> {
     Line::from(spans)
 }
 
-/// A selected row: the row style, and every word in the text color, which every mark's color
-/// would otherwise lose on the selection.
+/// A selected line of one row (a For you item, a folded folder): the row style, and every word in the text color, which every mark's
+/// color would otherwise lose on the selection.
 fn selected_line(line: Line<'static>) -> Line<'static> {
     let spans: Vec<Span> = line
         .spans
