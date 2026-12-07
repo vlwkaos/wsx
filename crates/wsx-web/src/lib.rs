@@ -107,6 +107,15 @@ impl App {
 
 pub use open::open;
 
+/// The owner's skills a chat of `project` gets (`/` in a composer): each name and description.
+pub fn owner_skills(project: &std::path::Path) -> Vec<(String, String)> {
+    let listing = commands::owner_skills(project);
+    let skills = listing.commands.into_iter();
+    skills
+        .map(|skill| (skill.name, skill.description))
+        .collect()
+}
+
 /// `wsx web serve [<site>]`: run until SIGINT or SIGTERM.
 pub fn serve(named: Option<&str>) -> Result<()> {
     let site = site::Site::load(&site::Site::resolve(named)?)?;

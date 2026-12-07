@@ -16,6 +16,8 @@ pub enum Spot {
     Messages { line: usize, col: usize },
     /// A To check item, an approval or an open question under the messages: its index.
     Item(usize),
+    /// An entry of the message line's list (`#`, `@`, `/`).
+    Offer(usize),
     /// Elsewhere in the chat (its heading, status, message line).
     Chat,
     /// The task beside the chat.
@@ -43,6 +45,9 @@ pub struct Areas {
     pub first: Cell<usize>,
     pub items: Cell<Rect>,
     pub items_offset: Cell<usize>,
+    /// The message line's list and the entry at its top.
+    pub offers: Cell<Rect>,
+    pub offers_offset: Cell<usize>,
     pub task: Cell<Rect>,
     pub tasks: Cell<Rect>,
     /// A region that takes the whole pane: the overview.
@@ -70,6 +75,7 @@ impl Areas {
             &self.chat,
             &self.messages,
             &self.items,
+            &self.offers,
             &self.task,
             &self.tasks,
             &self.overlay,
@@ -94,6 +100,12 @@ impl Areas {
         }
         if inside(self.task.get(), col, row) {
             return Some(Spot::Task);
+        }
+        let offers = self.offers.get();
+        if inside(offers, col, row) {
+            return Some(Spot::Offer(
+                self.offers_offset.get() + usize::from(row - offers.y),
+            ));
         }
         let messages = self.messages.get();
         if inside(messages, col, row) {

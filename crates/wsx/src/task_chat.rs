@@ -3,6 +3,7 @@
 //! owner's message and decisions, also run off it. ref: docs/tasks.md "TUI"
 use crate::{
     action::Action,
+    mentions::{self, Offer, Sources},
     open_file,
     refresh::{self, Due},
     ui::{input::InputState, text_form::dispatch_text_edit},
@@ -428,6 +429,10 @@ pub struct ChatScreen {
     pub file: Option<FileView>,
     pub media: Option<MediaList>,
     pub composer: InputState,
+    /// What the message line's lists read, the selected entry, and whether Esc shut the list.
+    pub mentions: Sources,
+    pub offer: usize,
+    offers_shut: bool,
     /// What `/` finds in the conversation, case-insensitive; empty when no find is on.
     pub find: InputState,
     /// The current match, counted from the oldest; a new query starts at the newest.
@@ -527,6 +532,9 @@ impl ChatScreen {
             media: None,
             older: Older::default(),
             composer: InputState::new("> "),
+            mentions: Sources::default(),
+            offer: 0,
+            offers_shut: false,
             find: InputState::new("/"),
             found: 0,
             area: Cell::new((0, 0)),
@@ -1123,6 +1131,20 @@ impl ChatScreen {
         match self.focus.clone() {
             Focus::Chat => return self.chat_key(action),
             Focus::Compose => match action {
+                // ^ While a list shows, these keys are its own.
+                Action::NavigateDown | Action::NavigateUp if !self.offers().is_empty() => {
+                    let step = if *action == Action::NavigateDown {
+                        1
+                    } else {
+                        -1
+                    };
+                    let last = self.offers().len() - 1;
+                    self.offer = self.offer.saturating_add_signed(step).min(last);
+                }
+                Action::Select | Action::InputTab if !self.offers().is_empty() => {
+                    self.pick(self.offer);
+                }
+                Action::InputEscape if !self.offers().is_empty() => self.offers_shut = true,
                 Action::Select => self.send(),
                 Action::InputNewline => self.composer.insert_char('\n'),
                 Action::InputEscape => {
@@ -1134,7 +1156,11 @@ impl ChatScreen {
                     self.focus = Focus::Chat
                 }
                 _ => {
-                    dispatch_text_edit(&mut self.composer, action);
+                    if dispatch_text_edit(&mut self.composer, action)
+                        && !matches!(action, Action::NavigateLeft | Action::NavigateRight)
+                    {
+                        (self.offer, self.offers_shut) = (0, false);
+                    }
                 }
             },
             Focus::Find => match action {
@@ -1165,6 +1191,33 @@ impl ChatScreen {
             },
         }
         true
+    }
+
+    /// The list the word at the cursor opens (`#`, `@`, `/`), empty when none shows.
+    pub fn offers(&self) -> Vec<Offer> {
+        if self.focus != Focus::Compose || self.offers_shut {
+            return Vec::new();
+        }
+        match mentions::typed(self.composer.value(), self.composer.cursor) {
+            Some((mark, query, _)) => self.mentions.offers(mark, query, &self.main),
+            None => Vec::new(),
+        }
+    }
+
+    /// Type entry `at` of the list in place of the word that opened it.
+    pub fn pick(&mut self, at: usize) {
+        let Some(offer) = self.offers().into_iter().nth(at) else {
+            return;
+        };
+        let cursor = self.composer.cursor;
+        let Some((.., start)) = mentions::typed(self.composer.value(), cursor) else {
+            return;
+        };
+        self.composer
+            .buffer
+            .replace_range(start..cursor, &offer.insert);
+        self.composer.cursor = start + offer.insert.len();
+        self.offer = 0;
     }
 
     fn chat_key(&mut self, action: &Action) -> bool {

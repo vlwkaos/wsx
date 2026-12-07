@@ -380,6 +380,7 @@ impl Home {
         if self.tucked(self.selected) {
             self.selected = self.head(self.selected);
         }
+        self.share_chats();
     }
 
     fn selected_target(&self) -> Option<(String, usize)> {
@@ -718,6 +719,13 @@ impl Home {
             (Some(Spot::Messages { .. } | Spot::Item(_) | Spot::Chat), Some(delta)) => {
                 view.chat.wheel(delta)
             }
+            (Some(Spot::Offer(_)), Some(delta)) => {
+                view.chat.key(&step(delta));
+            }
+            (Some(Spot::Offer(at)), None) => {
+                view.region = Region::Chat;
+                view.chat.pick(at);
+            }
             (Some(Spot::Task), Some(delta)) => {
                 view.scroll = view.scroll.saturating_add_signed(i16::from(delta));
             }
@@ -878,6 +886,21 @@ impl Home {
         let (name, path) = self.projects[project].clone();
         let drafts = self.drafts.remove(&name).unwrap_or_default();
         self.view = Some(Box::new(ChatView::new(name, path, chat, drafts)));
+        self.share_chats();
+    }
+
+    /// The open chat's `@` list: every other listed chat.
+    fn share_chats(&mut self) {
+        let Some(view) = &mut self.view else {
+            return;
+        };
+        view.chat.mentions.chats = self
+            .chats
+            .iter()
+            .map(|row| (row, &self.projects[row.project].0))
+            .filter(|(row, project)| !view.shows(project, (!row.main).then_some(row.chat.as_str())))
+            .map(|(row, project)| (row.chat.clone(), row.shown.clone(), project.clone()))
+            .collect();
     }
 
     /// `Esc` in the chat: back to the screen, keeping the unsent line.

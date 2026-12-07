@@ -132,6 +132,7 @@ const CHATS: &[&str] = &[
     "",
     " Chat (list focus)",
     "  i / Enter     Write a message",
+    "  # @ /         In it: tasks, chats, skills (↑↓, Enter or Tab picks)",
     "  j/k / ↑↓     Scroll a line",
     "  PgUp / PgDn   Scroll a page",
     "  g / G         Oldest loaded row / newest",

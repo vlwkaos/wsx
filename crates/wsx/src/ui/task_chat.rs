@@ -8,6 +8,7 @@ use super::{
     theme,
 };
 use crate::chat_areas::Areas;
+use crate::mentions::Offer;
 use crate::task_chat::{diagram_key, ChatScreen, Focus, Item, THREAD_LINK};
 use ratatui::{
     layout::Rect,
@@ -50,7 +51,12 @@ pub fn render(frame: &mut Frame, area: Rect, chat: &ChatScreen, areas: &Areas) {
         .height
         .saturating_sub(top.len() as u16 + composer_height);
     let items_height = (items.len() as u16).min(room / 3);
-    let chat_height = room - items_height;
+    // ^ The message line's list takes the same share, above the line.
+    let offers = chat.offers();
+    let offers_height = (offers.len() as u16)
+        .min((room / 3).max(1))
+        .min(room - items_height);
+    let chat_height = room - items_height - offers_height;
     chat.area.set((width, chat_height));
     if let Some(file) = &chat.file {
         return render_file(frame, inner, file, top);
@@ -145,6 +151,21 @@ pub fn render(frame: &mut Frame, area: Rect, chat: &ChatScreen, areas: &Areas) {
     areas.items_offset.set(usize::from(item_offset));
     let composer_top = inner.height - composer_height;
     frame.render_widget(Paragraph::new(composed), row(composer_top, composer_height));
+    if offers_height > 0 {
+        let area = row(composer_top - offers_height, offers_height);
+        let chosen = chat.offer.min(offers.len() - 1);
+        let offset = (chosen + 1).saturating_sub(usize::from(offers_height));
+        let lines: Vec<Line> = offers
+            .iter()
+            .enumerate()
+            .skip(offset)
+            .take(usize::from(offers_height))
+            .map(|(at, offer)| offer_line(offer, width, at == chosen))
+            .collect();
+        frame.render_widget(Paragraph::new(lines), area);
+        areas.offers.set(area);
+        areas.offers_offset.set(offset);
+    }
     if let Some((column, line)) = cursor {
         frame.set_cursor_position((
             inner.x + column.min(inner.width - 1),
@@ -1139,6 +1160,22 @@ fn composer(
         }
     }
     (lines, Some(cursor))
+}
+
+/// An entry of the message line's list: its name, then its note.
+fn offer_line(offer: &Offer, width: usize, chosen: bool) -> Line<'static> {
+    let name = truncate_to_width(&offer.name, width.saturating_sub(2));
+    let room = width.saturating_sub(4 + cells(&name));
+    let note = truncate_to_width(&offer.note, room);
+    let line = Line::from(vec![
+        Span::raw("  "),
+        Span::styled(name, Style::default().fg(theme::TEXT)),
+        Span::styled(format!("  {note}"), Style::default().fg(theme::TEXT_MUTED)),
+    ]);
+    match chosen {
+        true => line.patch_style(theme::selected_row(false)),
+        false => line,
+    }
 }
 
 /// The find's position among its matches: ` 2/5`.

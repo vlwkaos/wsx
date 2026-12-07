@@ -5673,6 +5673,70 @@ fn a_chat_is_renamed_and_foldered_from_its_row() {
     std::fs::remove_dir_all(state).unwrap();
 }
 
+/// A `#`, `@` or `/` word in the message line lists tasks, chats or skills above it: arrows
+/// choose, Enter types the entry (it does not send), a click does the same, Esc shuts the list.
+#[test]
+fn the_message_line_lists_tasks_and_chats_to_pick_from() {
+    let (mut app, mut terminal) = chats_app(80);
+    chats_home(&mut app).open(0, Some("plain".into()));
+    let view = chats_home(&mut app).view.as_mut().unwrap();
+    view.chat.loaded = true;
+    view.chat.focus = crate::task_chat::Focus::Compose;
+    let task = |id: u64, title: &str, open: bool| crate::chat_view::TaskRow {
+        id,
+        chat: "plain".into(),
+        title: title.into(),
+        state: "working".into(),
+        status: "Working".into(),
+        open,
+        root: 0,
+        depth: 0,
+    };
+    view.chat.mentions.tasks = vec![
+        task(7, "mouse", true),
+        task(8, "markdown", true),
+        task(2, "old", false),
+    ];
+    let mut press = |app: &mut App, actions: Vec<Action>| {
+        for action in actions {
+            app.dispatch(action, &mut terminal).unwrap();
+        }
+    };
+    let words = |app: &mut App| {
+        let view = chats_home(app).view.as_ref().unwrap();
+        view.chat.composer.value().to_string()
+    };
+    press(&mut app, "see #".chars().map(Action::InputChar).collect());
+    let screen: String = draw_chats(&mut app, 80)
+        .content
+        .iter()
+        .map(|cell| cell.symbol())
+        .collect();
+    assert!(
+        screen.contains("#7 mouse") && screen.contains("#8 markdown") && !screen.contains("#2 old"),
+        "{screen}"
+    );
+    press(&mut app, vec![Action::NavigateDown, Action::Select]);
+    assert_eq!(words(&mut app), "see #8 ");
+    // ^ Another chat by `@`: a click on its entry types its id.
+    press(&mut app, "@sh".chars().map(Action::InputChar).collect());
+    draw_chats(&mut app, 80);
+    let list = chats_home(&mut app).areas.offers.get();
+    assert_eq!(list.height, 1);
+    press(
+        &mut app,
+        vec![Action::MouseClick {
+            col: list.x + 3,
+            row: list.y,
+        }],
+    );
+    assert_eq!(words(&mut app), "see #8 @shared ");
+    press(&mut app, vec![Action::InputChar('#'), Action::InputEscape]);
+    let view = chats_home(&mut app).view.as_ref().unwrap();
+    assert!(view.chat.offers().is_empty(), "Esc shut the list");
+    assert_eq!(view.chat.focus, crate::task_chat::Focus::Compose);
+}
+
 /// A message longer than the line wraps in the message line, and the cursor is on the wrapped
 /// row it is at: the end of 152 cells in a 78-cell line is 74 cells into the second row.
 #[test]

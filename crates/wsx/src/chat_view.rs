@@ -272,6 +272,7 @@ impl ChatView {
         match ledger {
             Ok(ledger) => {
                 self.rows = rows(&ledger);
+                self.chat.mentions.tasks = self.rows.clone();
                 self.ledger = Some(ledger);
                 // ^ The ledger's open and recent tasks, not the rows' own: the detail follows its task.
                 if let Some(id) = self.detail.filter(|_| self.detail_task().is_none()) {
