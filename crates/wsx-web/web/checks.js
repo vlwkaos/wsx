@@ -10,7 +10,7 @@ import { markFound } from "./reply.js";
 import { SheetPage, useSheetRead } from "./ui.js";
 
 // Pass, fail or skip item `id` as the owner; the project's overview is read again.
-export async function decideCheck(project, id, decision) {
+async function decideCheck(project, id, decision) {
   const answer = await api(`api/tasks/${project}/checks/${id}/${decision}`, { method: "POST", json: {} });
   loadTasks(project);
   return answer;

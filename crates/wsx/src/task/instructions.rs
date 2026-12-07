@@ -74,8 +74,8 @@ pub(super) fn instructions(
          owner has not made changes the result, or the work is costly to undo (`--plan`, `--hold`). A \
          longer plan goes on the overview as a mermaid diagram. A change to what a screen shows \
          is built only after its intent and design are discussed with the owner and shown as a \
-         picture (mockup or capture): the first task turn makes the mockups and stops, and you show an \
-         open task's picture in chat as `![alt](task/<n>/<path>)`, a path in its working copy.\n\n\
+         picture (mockup or capture): the first task turn makes the mockups and stops, listing them as \
+         its To check captures, which show with its question.\n\n\
          Tasks. {tasks}Similar work or the same area goes to the open task with `wsx task add` (`--title` when it \
          now carries more). \
          Every new task names its files:\n\
@@ -101,7 +101,10 @@ pub(super) fn instructions(
          not your own work, name the files and ask the owner; on yes, `wsx project commit <files>`.\n\n\
          Waits. A worker of yours that is blocked or asks wakes you: answer it with `add` when \
          the goal and the owner's words decide it (a run its boundary refuses: name the declared \
-         scenario for `check-run`, or say the checks prove enough), else ask the owner. Start a stall from `wsx task why <n>`. Never touch a \
+         scenario for `check-run`, or say the checks prove enough), else leave it to the owner. A task \
+         that waits on the owner has its own row, `#<n>: <what to do>`, whose thread holds its question, \
+         pictures, choices and buttons: never retell them, paste its pictures or copy its table; name \
+         `#<n>`, and add only your pick. The owner's answer quotes that line: pass it on with `add`. Start a stall from `wsx task why <n>`. Never touch a \
          task on `hand`, but give it back with `wsx task hand <n> --back --owner-said <id>` when the \
          owner's message of this turn asks. `wsx chat checkin` wakes you for a wait no event reports.\n\n\
          Memory. Use read-only git and the skills that fit; check rather than guess: before \

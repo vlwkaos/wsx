@@ -290,6 +290,9 @@ fn census() -> Value {
     })
 }
 
+/// The most lines of a landed row's `changed` and `left_open`.
+const REPORT_LINES: usize = 4;
+
 /// The row of a landed or closed task; its usage is added once the row stays.
 fn closed_row(record: &TaskRecord, title: &str, result: &Option<Value>) -> Value {
     let mut row = json!({ "id": record.id, "title": title, "state": record.state, "revision": record.revision });
@@ -301,6 +304,30 @@ fn closed_row(record: &TaskRecord, title: &str, result: &Option<Value>) -> Value
     {
         row["memo"] = json!(clip_lines(memo, MEMO_CHARS));
     }
+    // ^ A landed task's report in the TUI: what changed, what proves it and what is left.
+    let Some(result) = result
+        .as_ref()
+        .filter(|_| record.state == TaskState::Landed)
+    else {
+        return row;
+    };
+    let lines = |values: &Value, field: Option<&str>, most: usize| -> Vec<String> {
+        values
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|value| field.map_or(value, |field| &value[field]).as_str())
+            .take(most)
+            .map(|line| clip(line, SUMMARY_CHARS))
+            .collect()
+    };
+    row["changed"] = json!(lines(&result["result"]["changed"], None, REPORT_LINES));
+    row["evidence"] = json!(lines(&result["result"]["evidence"], Some("check"), 2));
+    row["left_open"] = json!(lines(&result["result"]["left_open"], None, REPORT_LINES));
+    row["checks"] = check_outcomes(result)
+        .into_iter()
+        .map(|(command, outcome)| json!({ "command": command, "outcome": outcome }))
+        .collect();
     row
 }
 

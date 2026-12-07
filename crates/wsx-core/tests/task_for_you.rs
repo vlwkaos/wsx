@@ -1,7 +1,8 @@
 //! The For you list and the chat's pill counts are one answer (`needs::Attention`):
 //! a chat with one task that waits for an answer, one approval, one open question and one To check
 //! item has four items, three of them needs and one check, and the counts say the same, also summed for the project (the TUI's Workspace marks, the web's Home). Real files
-//! in a temp state folder, read through the store. ref: docs/web-client-tasks.md "Home"
+//! in a temp state folder, read through the store. A task that waits is one row that says what to
+//! do (`needs::task_needs`), and an answer that quotes it is in its thread. ref: docs/web-client-tasks.md "Home"
 
 use serde_json::json;
 use std::fs;
@@ -9,7 +10,8 @@ use wsx_core::task::chat_host::{ApprovalLine, ChatEvent};
 use wsx_core::task::chats;
 use wsx_core::task::checks::{self, CheckItem};
 use wsx_core::task::needs::{self, YouSource};
-use wsx_core::task::store::{self, TaskDir, RECORD_FILE};
+use wsx_core::task::store::{self, TaskDir, RECORD_FILE, RESULT_FILE};
+use wsx_core::task::{chat, thread};
 
 const PROJECT: &str = "demo-0a1b2c3d";
 
@@ -46,9 +48,17 @@ fn the_list_and_the_counts_of_a_chat_agree() {
     let body = record(
         waits.id,
         "waiting",
-        json!({ "waiting": { "on": "owner", "reason": "which one?" } }),
+        json!({ "waiting": { "on": "owner", "reason": "**Pick a layout** for the list\n\n- Wide rows\n- Two columns" } }),
     );
     fs::write(waits.file(RECORD_FILE), serde_json::to_vec(&body).unwrap()).unwrap();
+    let result = json!({ "result": { "human_verify": [
+        { "check": "the list", "captures": ["/p-t/docs/a b.png", "/elsewhere/c.png", "notes.txt"] },
+    ] } });
+    fs::write(
+        waits.file(RESULT_FILE),
+        serde_json::to_vec(&result).unwrap(),
+    )
+    .unwrap();
     let landed = TaskDir::allocate(PROJECT).unwrap();
     let body = record(landed.id, "landed", json!({}));
     fs::write(landed.file(RECORD_FILE), serde_json::to_vec(&body).unwrap()).unwrap();
@@ -79,6 +89,56 @@ fn the_list_and_the_counts_of_a_chat_agree() {
     assert!(you
         .iter()
         .any(|item| item.source == YouSource::Task(waits.id)));
+
+    // ^ One entry per task: what to do first, the choices apart, the pictures of its copy.
+    let tasks = needs::task_needs(PROJECT, false);
+    let lines: Vec<&str> = tasks.iter().map(|(_, need)| need.line.as_str()).collect();
+    assert_eq!(
+        lines,
+        ["#1: Pick a layout for the list", "#2: check look at it"]
+    );
+    let asked = &tasks[0].1;
+    assert_eq!(asked.options, ["Wide rows", "Two columns"]);
+    assert_eq!(
+        asked.text,
+        "**Pick a layout** for the list\n\n![the list](task/1/docs/a%20b.png)"
+    );
+    // ^ The answer quotes the task's line, so it is in the task's thread, under its one row.
+    let answer: ChatEvent = serde_json::from_value(json!({
+        "kind": "message", "id": 2, "from": "owner", "text": format!("> {}\n\nWide rows", asked.line),
+    }))
+    .unwrap();
+    home.append(answer).unwrap();
+    let log = home.read_log().unwrap();
+    let names = chat::Names { own: "Atlas" };
+    let mut rows = chat::chat_rows(&log.iter().collect::<Vec<_>>(), &[], &[], &[], &names);
+    thread::group_checks(&mut rows, &[], false);
+    let needs: Vec<_> = tasks.into_iter().map(|(_, need)| need).collect();
+    thread::mark_needs(&mut rows, &needs);
+    let shown: Vec<&str> = thread::rows_of(&rows, "task-1")
+        .iter()
+        .map(|row| row.text.as_str())
+        .collect();
+    assert_eq!(shown.first(), Some(&"#1: Pick a layout for the list"));
+    assert!(shown.contains(&"Wide rows"), "{shown:?}");
+    assert!(
+        shown.iter().any(|text| text.ends_with("2) Two columns")),
+        "{shown:?}"
+    );
+    let keys = rows.iter().map(|row| row.key.as_str()).collect();
+    let main: Vec<&str> = rows
+        .iter()
+        .filter(|row| thread::in_main(row, &keys))
+        .map(|row| row.text.as_str())
+        .collect();
+    assert_eq!(
+        main,
+        [
+            "#2: check look at it",
+            "Which one?",
+            "#1: Pick a layout for the list"
+        ]
+    );
 
     let own = attention.counts[home.name()];
     assert_eq!(

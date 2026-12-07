@@ -29,6 +29,7 @@ use wsx_core::task::{
     },
     checks::{self, CheckItem, CheckState},
     media::{self, Kind},
+    needs::TaskNeed,
     no_host, owner,
     store::{self, ChatDir, Stamp},
     thread, view,
@@ -184,7 +185,10 @@ fn thread_bars(all: &[ChatRow], shown: &[ChatRow]) -> HashMap<String, String> {
     shown
         .iter()
         .filter_map(|row| {
-            let text = match bars.get(row.key.as_str()) {
+            // ^ A waiting task's row says it all while its thread holds only the ask itself.
+            let only_ask =
+                |bar: &thread::Bar| row.need.is_some() && bar.newest.key.starts_with("ask-");
+            let text = match bars.get(row.key.as_str()).filter(|bar| !only_ask(bar)) {
                 Some(bar) => format!(
                     "↳ {}{} · {} {} · {}: {}",
                     if bar.unread { "● " } else { "" },
@@ -302,9 +306,15 @@ fn read_file(main: &Path, relative: &str) -> Result<Vec<String>, String> {
     Ok(lines)
 }
 
-/// What the owner decides: an open To check item, a waiting approval or an open question.
+/// What the owner decides: a task that waits (its To check items show in its thread), a waiting
+/// approval or an open question.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Item {
+    /// A task that waits for the owner, one each: Enter opens its thread (`key`, `task-<n>`).
+    Task {
+        key: String,
+        need: Box<TaskNeed>,
+    },
     Check(Box<CheckItem>),
     Approval {
         id: String,
@@ -328,7 +338,7 @@ impl Item {
         match self {
             Self::Check(item) => &item.id,
             Self::Approval { id, .. } | Self::Waiting { id, .. } => id,
-            Self::Ask { key, .. } => key,
+            Self::Ask { key, .. } | Self::Task { key, .. } => key,
         }
     }
 }
@@ -429,6 +439,8 @@ pub struct ChatScreen {
     /// The chat's agent's name, the lead, read with the rows.
     name: String,
     pub items: Vec<Item>,
+    /// Every item read; `items` are the ones of the view (`show_items`).
+    pub every: Vec<Item>,
     pub selected: usize,
     pub loaded: bool,
     pub running: bool,
@@ -545,6 +557,7 @@ impl ChatScreen {
             thread: None,
             bars: HashMap::new(),
             items: Vec::new(),
+            every: Vec::new(),
             selected: 0,
             loaded: false,
             running: false,
@@ -746,16 +759,8 @@ impl ChatScreen {
         match read.view {
             None => {}
             Some((stamp, Ok(view))) => {
-                let selected = self
-                    .items
-                    .get(self.selected)
-                    .map(|item| item.id().to_string());
-                self.items = view.items;
-                // ^ The selection follows its item, not its position.
-                self.selected = selected
-                    .and_then(|id| self.items.iter().position(|item| item.id() == id))
-                    .unwrap_or(self.selected)
-                    .min(self.items.len().saturating_sub(1));
+                self.every = view.items;
+                self.show_items();
                 let read_for = (read.searched.clone(), read.around);
                 if read_for != self.older.read_for {
                     self.older = Older {
@@ -856,31 +861,71 @@ impl ChatScreen {
         self.thread = key;
         self.link = None;
         self.scroll = 0;
+        self.show_items();
         self.show_rows();
     }
 
+    /// The task of the open thread (`task-<n>`).
+    fn thread_task(&self) -> Option<u32> {
+        self.thread.as_deref()?.strip_prefix("task-")?.parse().ok()
+    }
+
+    /// What the task of the open thread asks, when it is more than its To check items.
+    pub fn thread_need(&self) -> Option<&TaskNeed> {
+        let task = self.thread_task()?;
+        self.every.iter().find_map(|item| match item {
+            Item::Task { need, .. } if need.task == task && need.kind != "check" => Some(&**need),
+            _ => None,
+        })
+    }
+
+    /// The items under the chat: in a task's thread its To check items, else one for each task
+    /// that waits, the approvals and the questions. The selection follows its item.
+    fn show_items(&mut self) {
+        let selected = self
+            .items
+            .get(self.selected)
+            .map(|item| item.id().to_string());
+        let task = self.thread_task();
+        self.items = self
+            .every
+            .iter()
+            .filter(|item| match item {
+                Item::Check(check) => task == Some(check.task),
+                _ => task.is_none(),
+            })
+            .cloned()
+            .collect();
+        self.selected = selected
+            .and_then(|id| self.items.iter().position(|item| item.id() == id))
+            .unwrap_or(self.selected)
+            .min(self.items.len().saturating_sub(1));
+    }
+
     /// What a message written in the open thread quotes, so it stays there: its newest lead
-    /// row, else its root.
+    /// row, else, in a task's thread, what the task asks or its To check item, else its root.
     fn thread_answers(&self) -> Option<(String, Answers)> {
-        let key = self.thread.as_ref()?;
+        self.thread.as_ref()?;
         let lead = self
             .rows
             .iter()
             .rev()
             .find(|row| row.author != Some(chat::Speaker::Owner) && row.id.is_some());
-        // ^ A task's To check thread (`task-<n>`) has its task's line as its root, which an owner
-        // message cannot quote into the thread: the newest open item it answers is the quote.
-        let task = key
-            .strip_prefix("task-")
-            .and_then(|n| n.parse::<u32>().ok());
-        if let (None, Some(task)) = (lead, task) {
+        // ^ A task's thread (`task-<n>`) has its task's line as its root, which an owner message
+        // cannot quote by id: the line that names the task, or the newest open item, is the quote.
+        if let (None, Some(task)) = (lead, self.thread_task()) {
+            if let Some(need) = self.thread_need() {
+                return Some((need.line.clone(), Answers::Line(need.line.clone())));
+            }
             let item = self.items.iter().rev().find_map(|item| match item {
-                Item::Check(item) if item.task == task => Some(item),
+                Item::Check(item) => Some(item),
                 _ => None,
             });
             if let Some(item) = item {
                 return Some((item.check.clone(), Answers::Check(item.id.clone())));
             }
+            let line = format!("#{task}: more");
+            return Some((line.clone(), Answers::Line(line)));
         }
         let row = lead.or(self.rows.first())?;
         Some((
@@ -1015,8 +1060,13 @@ impl ChatScreen {
         if let Some((_, answers)) = self.reply.take().or_else(|| self.thread_answers()) {
             text = answering(&text, Some(&answers));
         }
-        self.newest();
         self.composer = InputState::new("> ");
+        self.say(text);
+    }
+
+    /// Say `text` to the chat.
+    fn say(&mut self, text: String) {
+        self.newest();
         self.scroll = 0;
         let chat = self.chat.clone();
         self.sending = std::mem::take(&mut self.files);
@@ -1139,6 +1189,7 @@ fn read(
             },
         approvals,
         items: checked,
+        needs,
     } = chat::read_for(dir, (project, store), &settings, window, |_| {})?;
     let home = settings.lead_shown_name(project);
     let (shown, name) = dir.map_or_else(
@@ -1154,10 +1205,16 @@ fn read(
     let agent = dir
         .map(|dir| view::chat_agent(dir, &settings))
         .and_then(|agent| view::agent_label(&agent));
-    let mut items: Vec<Item> = checked
+    let mut rows = rows;
+    thread::mark_needs(&mut rows, &needs);
+    let mut items: Vec<Item> = needs
         .into_iter()
-        .map(|item| Item::Check(Box::new(item)))
+        .map(|need| Item::Task {
+            key: format!("task-{}", need.task),
+            need: Box::new(need),
+        })
         .collect();
+    items.extend(checked.into_iter().map(|item| Item::Check(Box::new(item))));
     items.extend(
         pending_approvals(&approvals)
             .into_iter()
@@ -1354,6 +1411,17 @@ impl ChatScreen {
             }
             (Action::InputTab, _) => self.select(1),
             (Action::InputBackTab, _) => self.select(-1),
+            (Action::Select, Some(Item::Task { key, .. })) => self.open_thread(Some(key)),
+            // ^ A digit picks that choice of the thread's ask and sends its words.
+            (Action::InputChar(digit @ '1'..='6'), _) => {
+                let picked = self.thread_need().and_then(|need| {
+                    let nth = usize::from(*digit as u8 - b'1');
+                    Some(format!("> {}\n\n{}", need.line, need.options.get(nth)?))
+                });
+                if let (Some(text), None) = (picked, &self.acting) {
+                    self.say(text);
+                }
+            }
             // ^ Enter on an open question opens its thread (docs/design/task-threads.md).
             (Action::Select, Some(Item::Ask { id, .. })) => {
                 self.open_thread(Some(format!("reply-{id}")))
@@ -1454,6 +1522,14 @@ impl ChatScreen {
 
     /// Select the open To check item `check` in the list of items, or say it is closed.
     fn show_check(&mut self, check: &str) {
+        // ^ An open item is in its task's thread.
+        let task = self.every.iter().find_map(|item| match item {
+            Item::Check(item) if item.id == check => Some(item.task),
+            _ => None,
+        });
+        if let Some(task) = task.filter(|task| self.thread_task() != Some(*task)) {
+            self.open_thread(Some(format!("task-{task}")));
+        }
         match self.items.iter().position(|item| item.id() == check) {
             Some(at) => self.selected = at,
             None => self.notice = Some((format!("{check} is not open to check any more."), true)),
@@ -2248,15 +2324,32 @@ mod tests {
             "unix_ms": 90, "added_unix_ms": 90 }))
         .unwrap();
         let mut chat = ChatScreen::new("p".into(), PathBuf::from("/nonexistent"), None);
-        chat.items = vec![Item::Check(Box::new(item))];
-        chat.thread = Some("task-7".into());
+        chat.every = vec![Item::Check(Box::new(item))];
+        chat.open_thread(Some("task-7".into()));
         let (quote, answers) = chat.thread_answers().unwrap();
         assert_eq!(
             (quote.as_str(), answers),
             ("item three", Answers::Check("c3".into()))
         );
-        chat.thread = Some("task-8".into());
-        assert!(chat.thread_answers().is_none());
+        // ^ A task that asks is quoted by its line, which names it; Enter on its item opens it.
+        chat.every.push(Item::Task {
+            key: "task-8".into(),
+            need: Box::new(TaskNeed {
+                task: 8,
+                kind: "waiting",
+                line: "#8: pick a layout".into(),
+                title: "Layout".into(),
+                since_unix_ms: 90,
+                text: String::new(),
+                options: vec!["Wide".into()],
+            }),
+        });
+        chat.open_thread(None);
+        assert_eq!(chat.items.len(), 1, "one item per task, no check item");
+        assert!(chat.key(&Action::Select));
+        let (quote, answers) = chat.thread_answers().unwrap();
+        assert_eq!(quote, "#8: pick a layout");
+        assert_eq!(answers, Answers::Line(quote.clone()));
     }
 
     /// `T` lists the threads that ask the owner or wait for the lead, the one the lead has not

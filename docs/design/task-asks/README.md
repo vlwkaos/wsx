@@ -51,7 +51,7 @@ Captures of the build on a staged log ([stage-built.py](stage-built.py), [captur
 | `T`: the Threads list | ![](built/tui-threads-80.png) | ![](built/tui-threads-160.png) |
 | Enter: the thread | ![](built/tui-thread-80.png) | ![](built/tui-thread-160.png) |
 
-**Built: the thread rules above (a-d), the title under a short bar, the landed report and the running blocks in the web sheet (`LandedReport`, `Running`), the `changed` field and its rule in the worker's instructions. Not built, left for a next task: the needs-you row of a task with "#N: what to do" as its first line, option buttons from a list in the ask, one For you row kind and one push wording for them, the lead no longer retelling a task's ask in chat, the landed row's one line of "what changed" in the chat, the TUI report and the "Waiting on" sentence of a worker's own check-run, and captures of the report sheet (its mockups above stay).**
+**Built: all of the above (a-f), and the model of "Proposal" below:** one `needs::TaskNeed` per waiting task (`#N: what to do`, the ask with its pictures and choices) is the chat's row, the thread's first message, the For you row and the push; the landed row says the first line of `changed`; the TUI shows the report beside the chat; the lead's instructions say not to retell. Where it differs from the proposal: an approval keeps *Deny* / *Approve* on its For you row (one with no task has no thread); the reminder post "waits on you for 4 h" stays and folds into the task's row; the For you pill still counts items, so a task with two To check items counts two under one row. Not built: the "Waiting on" sentence of a worker's own check-run (decision 9).
 
 
 ## Audit: every path by which a task reaches the owner

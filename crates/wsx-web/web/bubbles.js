@@ -1,7 +1,7 @@
 // The manager chat as messages: one bubble per owner message and manager reply, each with its
 // author and time, task changes as muted lines, one each, and the manager's replies to them as
 // lines under its name (docs/web-client-tasks.md "Project screen").
-import { clock, html, Icon, useLayoutEffect, useState } from "./lib.js";
+import { ago, clock, html, Icon, useLayoutEffect, useState } from "./lib.js";
 import { Markdown } from "./markdown.js";
 import { Attachments } from "./chat.js";
 import { Quote } from "./reply.js";
@@ -25,7 +25,7 @@ const leading = (row) => row.task != null && row.text.startsWith(`#${row.task} `
 // and "#3 was closed") shows once, as the event line (docs/web-client-tasks.md "Project screen").
 // `asks`: the ids of the open questions in the newest read (wsx-core `open_asks`), also for
 // rows an earlier read brought.
-export function conversation(entries, resolutions, approvals = [], checks = [], asks = []) {
+export function conversation(entries, resolutions, approvals = [], checks = [], asks = [], needs = []) {
   const rows = entries.map((row) => ({
     ...row, at: row.unix_ms, asks: row.id != null && asks.includes(row.id),
     approvals: row.approvals && approvals.filter((item) => row.approvals.includes(item.approval)),
@@ -41,6 +41,17 @@ export function conversation(entries, resolutions, approvals = [], checks = [], 
   });
   // ^ A task's items are in its thread, under the task's row (wsx-core `thread::group_checks`): the chat shows the row.
   for (const item of checks) rows.push({ kind: "check", at: item.added_unix_ms, key: `check-${item.id}`, item, thread: `task-${item.task}` });
+  // ^ A task that waits for the owner is one row saying what to do, where its newest line is, and its
+  // thread holds the ask whole (wsx-core `thread::mark_needs`). `needs` is whole in every read, so an
+  // answered one goes.
+  for (const need of needs) {
+    const key = `task-${need.task}`;
+    const at = rows.findLastIndex((row) => row.key === key || (row.task === need.task && (row.kind === "line" || row.post)));
+    const when = at < 0 ? need.since_unix_ms : rows[at].at;
+    const root = { ...rows[at], kind: "need", key, task: need.task, at: when, unix_ms: when, text: need.line, need, thread: null, thread_state: "asks", post: false };
+    if (at < 0) rows.push(root); else rows[at] = root;
+    if (need.kind !== "check") rows.push({ kind: "ask", key: `ask-${key}`, thread: key, at: need.since_unix_ms, name: `#${need.task}`, text: need.text, attachments: need.attachments, need });
+  }
   rows.sort((left, right) => left.at - right.at);
   // ^ Quiet replies in a row name the manager once.
   rows.forEach((row, index) => {
@@ -273,7 +284,31 @@ export function StatusLine({ project, row, fresh }) {
   const rest = leading(row);
   const body = row.tokens?.length > 0 ? html`<${Tokens} project=${project} tokens=${row.tokens} />`
     : rest != null ? html`<${TaskChip} project=${project} id=${row.task} />${rest}` : row.text;
-  return html`<p class="status-line" data-id=${row.id ?? null} data-fresh=${fresh ? "" : null}>${body}</p>`;
+  // ^ A landed task says what changed (wsx-core `note_landed`).
+  return html`<p class="status-line" data-id=${row.id ?? null} data-fresh=${fresh ? "" : null}>${body}${row.note && html` <span class="status-note">${row.note}</span>`}</p>`;
+}
+
+// The row of a task that waits for the owner: what to do first, then its title and how long it
+// has waited. A tap opens its thread, where the ask is whole.
+export function NeedLine({ row, fresh, onOpen }) {
+  const { line, title, since_unix_ms: since } = row.need;
+  return html`
+    <button class="need-line" type="button" data-key=${row.key} data-at=${row.at} data-fresh=${fresh ? "" : null} onClick=${() => onOpen(row.key)}>
+      <span class="need-what">${line}</span>
+      <span class="need-sub"><b>Asks you</b> · ${title} · ${ago(Date.now() - since)}</span>
+    </button>`;
+}
+
+// A waiting task's ask, first in its thread: its words and pictures, then `children`, its buttons.
+export function AskBubble({ project, row, words, fresh, children }) {
+  const attrs = { class: "bubble ask-bubble", "data-fresh": fresh ? "" : null, "data-at": row.at, "data-key": row.key, "data-in": "", "aria-label": `${row.name} asks you, ${clock(row.at)}` };
+  return html`
+    <${Frame} side="in" speaker="manager" first last time=${clock(row.at)} attrs=${attrs}
+      author=${html`<p class="bubble-author" aria-hidden="true">${row.name}</p>`} head=${html`<p class="bubble-tag">Asks you</p>`}>
+      <div class="bubble-body"><${Markdown} text=${row.text || row.need.line} files=${row.attachments} words=${words} relative=${relativeOf(project)} prose /></div>
+      <${Attachments} files=${row.attachments} />
+      ${children}
+    <//>`;
 }
 
 // The manager's reply to events or to another chat: a muted line under its name, the marks of the

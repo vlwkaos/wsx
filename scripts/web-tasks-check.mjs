@@ -131,9 +131,7 @@ const NUMBER = "(row.querySelector('.task-number')?.textContent.trim() ?? '')";
 const rows = () => evaluate(`[...document.querySelectorAll('.reservoir-list .need')].map((row) => [
   ${NUMBER}, row.querySelector('.row-label').textContent, row.querySelector('.row-context')?.textContent ?? '',
   [...row.querySelectorAll('.need-action')].map((node) => node.title).join('+')])`);
-// ^ `scope` narrows the rows: CHECK_ROWS are the For you rows of To check items (their text opens the item in the sheet).
-const CHECK_ROWS = ".need:has(.row-open[href*=\"/checks/\"])";
-const rowOf = (label, scope = ".need") => `[...document.querySelectorAll('.reservoir-list ${scope}')].find((row) => (${NUMBER} + ' ' + row.querySelector('.row-label').textContent).trim().startsWith(${JSON.stringify(label)}))`;
+const rowOf = (label) => `[...document.querySelectorAll('.reservoir-list .need')].find((row) => (${NUMBER} + ' ' + row.querySelector('.row-label').textContent).trim().startsWith(${JSON.stringify(label)}))`;
 // ^ A Running row's words, read again for 10 s; the failure says what the row, the page's store and the
 // server's overview hold for the task, to tell a page that missed an event from a server that sent none.
 async function rowReads(task, good, why) {
@@ -293,15 +291,14 @@ const focused = () => evaluate(`(() => { const node = document.activeElement; co
 // composer after the last row). The
 // row is known by its item (`blocked-1`): the same task may come back as another item (#1
 // under Running, then `land-1`). `attempts` are of 100 ms, as in `until`.
-async function clearRow(label, action, attempts = 300, toComposer = false, scope = ".need") {
-  const key = await evaluate(`${rowOf(label, scope)}.dataset.key`);
+async function clearRow(label, action, attempts = 300, toComposer = false) {
+  const key = await evaluate(`${rowOf(label)}.dataset.key`);
   if (!key) await fail(`the row ${label} has no item key`);
   // ^ As a pointer or a key press does, the button takes the focus before it acts.
-  await evaluate(`(() => { const button = [...${rowOf(label, scope)}.querySelectorAll('.need-action')].find((node) => node.title === ${JSON.stringify(action)});
+  await evaluate(`(() => { const button = [...${rowOf(label)}.querySelectorAll('.need-action')].find((node) => node.title === ${JSON.stringify(action)});
     button.focus(); button.click(); })()`);
   await until(`!document.querySelector('.reservoir .need[data-key=${JSON.stringify(key)}]')`, `${action} did not clear the row ${label} (${key})`, attempts);
   // ^ After the last row the list closes; no text field takes the focus (a phone's keyboard would open).
-  // ^ Pass and Fail in a To check row quote the item in the composer for the owner's note: the focus is there.
   const inList = toComposer ? "document.activeElement === document.querySelector('.composer-field')"
     : "!!document.activeElement?.closest('.reservoir .need .need-action, .reservoir .need .row-open, .pill[aria-pressed=true]') || (!document.querySelector('.reservoir') && !document.activeElement?.matches('textarea, input'))";
   for (let attempt = 0; attempt < 100 && !(await evaluate(inList)); attempt++) await pause(100);
@@ -348,6 +345,15 @@ async function listHeaders() {
     await until("!document.querySelector('.reservoir')", `Escape on the page did not close the ${label} list`);
     if (await evaluate(textFocus)) await fail(`Escape on the page focused a text field after ${label}`);
   }
+}
+// ^ A task's buttons are in its thread (`task-<n>`), where For you leads (docs/web-client-tasks.md "Project screen").
+async function landInThread(chatHash, task) {
+  await go(`${chatHash}/thread/task-${task}`);
+  const button = "[...document.querySelectorAll('dialog.task-sheet[open] .ask-options button')].find((node) => node.textContent.trim() === 'Land')";
+  await until(`!!${button}`, `the thread of #${task} has no Land`, 600);
+  await evaluate(`${button}.click()`);
+  await until(`!${button}`, `Land stayed in the thread of #${task}`, 600);
+  await closeSheet(`the thread of #${task}`, chatHash);
 }
 async function closeReservoir() {
   if (await evaluate("!!document.querySelector('.pill[aria-pressed=true]')")) await click(".pill[aria-pressed=true]");
@@ -843,7 +849,7 @@ await until("!document.querySelector('.composer-field') && document.querySelecto
 if (!(await evaluate("!!document.querySelector('.pills.pill-bar') && !document.querySelector('.composer-send') && !document.querySelector('.composer-row .pill')"))) await fail("the pills of a device without task_act are not in a bar of their own");
 await expectPills("the pills of a device without task_act");
 await openReservoir();
-if ((await rows()).length !== 9 || (await rows()).some((row) => row[3] !== "")) await fail(`a device without task_act has actions in the For you list: ${JSON.stringify(await rows())}`);
+if ((await rows()).length !== 8 || (await rows()).some((row) => row[3] !== "")) await fail(`a device without task_act has actions in the For you list: ${JSON.stringify(await rows())}`);
 await shot("pills-view-only", ".pill-bar");
 await openReservoir("tasks");
 // ^ The tasks that wait for the owner are the For you list's: the Tasks list has the row "N wait for you", then #6.
@@ -894,13 +900,16 @@ const listedRows = await rows();
 const rowWords = listedRows.map((row) => `${row[0]} ${row[3]}`);
 // ^ Done tasks (#7, #8) are not in it. A task without --title is named by its worker summary's
 // first sentence ("did: WORK b.txt").
-// ^ The For you list: what waits for the owner, then the items to check (each with Reply, Fail and Pass).
-const openChecks = await evaluate(`fetch('api/tasks/${project}/checks').then((r) => r.json()).then((list) => list.open.map((item) => ['#' + item.task, item.check, 'Passes if ' + item.pass_if, 'Reply+Fail+Pass']))`);
-const expectedRows = ["#1 Answer", "#4 Answer", " Deny+Approve", " Deny+Approve", "#2 Land", "#3 Land", ...openChecks.map((item) => `${item[0]} Reply+Fail+Pass`)];
+// ^ The For you list: one row for each task that waits (what to do, then its title; no button, its
+// thread has them), the most urgent first, then the approvals with theirs.
+const asks = await evaluate(`fetch('api/tasks/${project}').then((r) => r.json()).then((data) => data.task_asks.map((ask) => ['#' + ask.task, ask.line.replace(/^#\\d+: /, ''), ask.title, '', ask.kind]))`);
+if (asks.map((ask) => `${ask[0]} ${ask[4]}`).slice(0, 4).join("|") !== "#1 waiting|#4 waiting|#2 land|#3 land" || asks.slice(4).some((ask) => ask[4] !== "check")) await fail(`the tasks that wait are ${JSON.stringify(asks)}`);
+const expectedRows = [...asks.map((ask) => `${ask[0]} `), " Deny+Approve", " Deny+Approve"];
 if (rowWords.join("|") !== expectedRows.join("|")) await fail(`the For you rows are ${JSON.stringify(listedRows)}`);
-if (JSON.stringify(listedRows.slice(6)) !== JSON.stringify(openChecks)) await fail(`the To check rows are ${JSON.stringify(listedRows.slice(6))}, not ${JSON.stringify(openChecks)}`);
-if (listedRows[0][2] !== "Waiting for your answer" || listedRows[2][1] !== "Approve land #3" || listedRows[3][1] !== "Approve land #4" || listedRows[2][2] !== "did: WORK b.txt"
-  || listedRows[4][2] !== "Ready, waiting for you to land it") await fail(`the Needs you rows read ${JSON.stringify(listedRows)}`);
+if (JSON.stringify(listedRows.slice(0, asks.length)) !== JSON.stringify(asks.map((ask) => ask.slice(0, 4)))) await fail(`the task rows are ${JSON.stringify(listedRows)}, not ${JSON.stringify(asks)}`);
+const approvalsAt = asks.length;
+if (listedRows[approvalsAt][1] !== "Approve land #3" || listedRows[approvalsAt + 1][1] !== "Approve land #4" || listedRows[approvalsAt][2] !== "did: WORK b.txt"
+  || listedRows[2][1] !== "land it, or say what to change") await fail(`the Needs you rows read ${JSON.stringify(listedRows)}`);
 // ^ One list at a time: a tap on another pill switches, a tap on the open pill closes.
 await click(".pill[data-kind=tasks]");
 await until("!!document.querySelector('.reservoir-list[aria-label=Tasks]') && !document.querySelector('.reservoir-list[aria-label=\"For you\"]')", "a tap on Tasks did not switch the list");
@@ -1078,35 +1087,8 @@ for (const [width, height, scale] of [[390, 844, 2], [1280, 800, 1]]) {
 // ^ 1280 px is the wide layout: its page tree is another, so the list comes back closed.
 await resize([390, 844, 2]);
 await openReservoir();
-// Answer puts the task's mention into the composer, the owner tells the manager, and the manager
-// relays with `wsx task add` (docs/web-client-tasks.md "Project screen"). A draft stays, a second
-// press adds nothing, and #12 is not #1.
+// The owner answers #1 in the chat, and the manager relays with `wsx task add` (docs/web-client-tasks.md "Project screen").
 const answerKey = await evaluate(`${rowOf("#1")}.dataset.key`);
-const pressAnswer = () => evaluate(`${rowOf("#1")}.querySelector('.need-action').click()`);
-await typeInto(".composer-field", "about #12 first");
-await pressAnswer();
-await composerHas("about #12 first #1 ", "Answer did not add #1 after the draft");
-await pressAnswer();
-await composerHas("about #12 first #1 ", "a second Answer changed the draft");
-if (!(await evaluate("Object.values(JSON.parse(localStorage.getItem('wsx-manager-drafts'))).includes('about #12 first #1 ')"))) await fail("the mention is not in the kept draft");
-await entered();
-await shot("answer-mention", ".composer-send");
-// ^ Wide: the composer is another element, with the same draft.
-await resize([1280, 800, 1]);
-await openReservoir();
-await pressAnswer();
-await composerHas("about #12 first #1 ", "Answer at 1280 px changed the draft");
-await entered();
-await shot("answer-mention", ".composer-send");
-await resize([390, 844, 2]);
-await openReservoir();
-await typeInto(".composer-field", "#1 at the start, then words");
-await pressAnswer();
-await until("document.querySelector('.composer-field').selectionStart === 3 && document.activeElement === document.querySelector('.composer-field')", "Answer did not put the caret after the mention already there");
-if (await evaluate("document.querySelector('.composer-field').value") !== "#1 at the start, then words") await fail("Answer changed a draft that names the task");
-await typeInto(".composer-field", "");
-await pressAnswer();
-await composerHas("#1 ", "Answer did not put #1 into the empty composer");
 // Clear in place, one row after another: the manager's add resumes #1; Approve land #3 lands
 // it; #1, ready, lands. The chat stays at its end, and the settled items become muted lines
 // that join when close together.
@@ -1205,8 +1187,7 @@ await until(statusSays(3, "landed"), "the landing of #3 left no muted line", 300
   const approved = lines.findLast((row) => row.text === "Approved land #3");
   if (landed?.text !== "#3 done" || !approved || approved.task != null) await fail(`the event rows of #3 are ${JSON.stringify({ landed, approved })}`);
 }
-await until(`(${rowOf("#1")}?.querySelector('.need-action')?.title ?? '') === 'Land'`, "#1 is not ready to land after its answer", 300);
-moved = await clearRow("#1", "Land");
+await landInThread(chat, 1);
 // ^ A bubble that arrives with the landing sticks the chat to its end one frame later: on a
 // loaded machine that frame comes late, so the check waits for it. A chat the action moved
 // stays moved and shows the jump button.
@@ -2450,20 +2431,24 @@ phase("To check: the reservoir's row opens the list; Fail closes th");
 await go(chat);
 await until("!!document.querySelector('.pill')", "the chat did not come back for To check");
 await openReservoir("you");
-await until(`document.querySelectorAll('.reservoir-list[aria-label="For you"] ${CHECK_ROWS}').length === 3`, "For you has no row for each To check item", 60);
-// ^ A tap on a row opens the sheet at its item, scrolled to it and marked. The list and #8's
+// ^ A task's row in For you opens its thread, where its To check items are.
+await evaluate(`${rowOf("#7")}.querySelector('.row-open').click()`);
+await until("!!document.querySelector('dialog.task-sheet[open] .thread-page .check-bubble')", "#7's For you row did not open its thread");
+await closeSheet("the thread of #7", chat);
+// ^ A link to an item opens the sheet at it, scrolled to it and marked. The list and #8's
 // capture are in the sheet before it moves, so it rises once and stays.
+const itemOf2 = await evaluate(`fetch('api/tasks/${project}/checks').then((r) => r.json()).then((list) => list.open.find((item) => item.task === 2).id)`);
 await sheetOpens("To check on a phone", async () => {
-  await evaluate(`${rowOf("#2", CHECK_ROWS)}.querySelector('.row-open').click()`);
-  await until(`location.hash.startsWith(${JSON.stringify(chat + "/checks/c")}) && /c\\d+$/.test(location.hash) && document.querySelectorAll('dialog.task-sheet[open] .check-item').length === 3`, "the To check list did not open at the item");
+  await go(`${chat}/checks/${itemOf2}`);
+  await until("document.querySelectorAll('dialog.task-sheet[open] .check-item').length === 3", "the To check list did not open at the item");
 });
 // ^ The scroll and the mark come a frame after the sheet shows: wait for them. An item with a
 // capture can be taller than the sheet, so it is seen when it covers part of the view.
 const seenItem = `(() => { const node = document.querySelector('dialog.task-sheet[open] .check-item[data-check=' + JSON.stringify(location.hash.split('/').at(-1)) + ']'), scroll = document.querySelector('dialog.task-sheet[open] .scroll').getBoundingClientRect(), box = node?.getBoundingClientRect();
   return { task: node?.querySelector('.task-chip')?.textContent.trim(), seen: !!box && box.top < scroll.bottom - 20 && box.bottom > scroll.top + 20 && node.hasAttribute('data-found') }; })()`;
-await until(`${seenItem}.seen`, "the sheet did not scroll to the item a To check row opened");
+await until(`${seenItem}.seen`, "the sheet did not scroll to the item its link names");
 const atItem = await evaluate(seenItem);
-if (!/^#2/.test(atItem.task ?? "")) await fail(`a tap on #2's To check row opened the sheet at ${JSON.stringify(atItem)}`);
+if (!/^#2/.test(atItem.task ?? "")) await fail(`the link to #2's item opened the sheet at ${JSON.stringify(atItem)}`);
 await closeSheet("the To check list", chat);
 // ^ On a slow network the list and then its captures come late: the captures still load.
 await send("Network.setCacheDisabled", { cacheDisabled: true });
@@ -2565,15 +2550,13 @@ await shot("to-check-bubble-wide", ".composer-send");
 await resize([390, 844, 2]);
 await until(`!!${bubbleOf(7)}`, "the thread has no To check bubble after the wide layout");
 await closeSheet("the thread of #7", chat);
-// ^ Pass in the reservoir's To check row: the row leaves, nothing opens, and the bubble in the thread settles.
-await openReservoir("you");
-await clearRow("#8", "Pass", 300, false, CHECK_ROWS);
-if (await count(".composer .reply-quote")) await fail("Pass in a To check row quoted the item in the composer");
-await closeReservoir();
+// ^ Pass in the thread: the bubble settles there.
 await openTaskThread(8);
-await until(`(${bubbleOf(8)}?.querySelector('.check-state')?.textContent ?? '') === 'Passed' && !${bubbleOf(8)}.querySelector('.check-acts')`, "Pass in the To check row did not settle the bubble", 60);
+await until(`!!${bubbleOf(8)}?.querySelector('.check-act[title="Pass"]')`, "#8's bubble has no Pass");
+await evaluate(`${bubbleOf(8)}.querySelector('.check-act[title="Pass"]').click()`);
+await until(`(${bubbleOf(8)}?.querySelector('.check-state')?.textContent ?? '') === 'Passed' && !${bubbleOf(8)}.querySelector('.check-acts')`, "Pass in the thread did not settle the bubble", 60);
 await closeSheet("the thread of #8", chat);
-await untilApi(`fetch('api/tasks/${project}/checks').then((r) => r.json()).then((list) => list.items.filter((item) => item.state === 'open').length === 1)`, "Pass in the To check row did not drop the To check count", 10);
+await untilApi(`fetch('api/tasks/${project}/checks').then((r) => r.json()).then((list) => list.items.filter((item) => item.state === 'open').length === 1)`, "Pass in the thread did not drop the To check count", 10);
 await go(`#/p/${project}/checks`);
 await until("document.querySelectorAll('dialog.task-sheet[open] .check-item').length === 1", "the item passed in the chat stayed in the list", 60);
 // ^ Fail closes an item at once and opens nothing (docs/tasks.md "To check"). Its bubble shows "Failed" at once, and the count of the
@@ -2600,7 +2583,9 @@ for (let attempt = 0; attempt < 600 && runningSince < 20; attempt++) {
   if (attempt % 40 === 0) {
     await evaluate("document.querySelector('.pill[data-kind=you]:not([aria-pressed=true])')?.click()");
     await pause(300);
-    await evaluate("document.querySelector('.reservoir-scroll .need:not([data-leaving]) :is(.need-action[title=Land], .need-action[title=Deny])')?.click()");
+    await evaluate("document.querySelector('.reservoir-scroll .need:not([data-leaving]) .need-action[title=Deny]')?.click()");
+    await evaluate(`fetch('api/tasks/${project}').then((r) => r.json()).then((data) => Promise.all(data.task_asks.filter((ask) => ask.kind === 'land')
+      .map((ask) => fetch('api/tasks/${project}/t/' + ask.task + '/land', { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}' }))))`);
   }
   await pause(100);
 }
@@ -2937,8 +2922,12 @@ await until("!document.querySelector('.note.around') && [...document.querySelect
 await openReservoir();
 await until(`!!${rowOf("#1")}`, "the waiting task has no reservoir row");
 const waitRow = (await rows()).find((row) => row[0] === "#1");
-if (waitRow[2] !== "Waiting for your answer" || waitRow[3] !== "Answer") await fail(`the waiting row reads ${JSON.stringify(waitRow)}`);
+if (!waitRow[1] || waitRow[3] !== "") await fail(`the waiting row reads ${JSON.stringify(waitRow)}`);
 await evaluate(`${rowOf("#1")}.querySelector('.row-open').click()`);
+await until("!!document.querySelector('dialog.task-sheet[open] .thread-page .ask-bubble')", "the waiting row did not open its thread with the ask");
+await shot("waiting-thread", ".composer-send");
+await closeSheet("the waiting thread", plansChat);
+await go(`${plansChat}/task/1`);
 await until("!!document.querySelector('dialog.task-sheet[open] .story')", "the waiting task's sheet did not open");
 told = await story();
 if (!told.ask || told.next !== "Answer its chat; the worker goes on then.") await fail(`the top of a waiting task reads ${JSON.stringify(told)}`);
@@ -3011,12 +3000,9 @@ if (fold.sideways) await fail(`the page scrolls sideways with the fold open: ${J
 await shot("deploy-output");
 await closeSheet("plans' page", plansChat);
 
-await openReservoir();
-await until(`(${rowOf("#1")}?.querySelector('.need-action')?.title ?? '') === 'Land'`, "#1's row does not offer Land", 60);
-moved = await clearRow("#2", "Land");
-moved = await clearRow("#1", "Land");
-await until("!document.querySelector('.reservoir')", "the cleared list still shows the reservoir", 60);
-await until("!document.activeElement?.matches('textarea, input')", `with the list cleared the focus is on ${JSON.stringify(await focused())}`, 30);
+await landInThread(plansChat, 2);
+await landInThread(plansChat, 1);
+await until("!document.querySelector('.pill[data-kind=you]') && !document.querySelector('.reservoir')", "For you still holds a landed task", 600);
 await shot("reservoir-cleared", ".composer-send");
 
 phase("Settings > Notifications: three switches, each saved at once");
@@ -3718,7 +3704,9 @@ if (await count(".chat-row .news-mark")) await fail("a chat read on this device 
     await click(`${youRow} a`);
     await until("!!document.querySelector('.reservoir-list[aria-label=\"For you\"] .need')", "the For you row opened no list");
     const listed = await evaluate("({ items: document.querySelectorAll('.reservoir-list[aria-label=\"For you\"] .need').length, chats: document.querySelectorAll('.reservoir-list[aria-label=\"For you\"] .reservoir-band').length })");
-    if (listed.items !== Number(nowItems) || listed.chats !== Number(nowChats)) {
+    // ^ The list has one row for each task that waits, whatever it holds, and one for each approval and question.
+    const rowCount = await evaluate("fetch('api/tasks/for-you').then((r) => r.json()).then((chats) => chats.reduce((sum, entry) => sum + entry.task_asks.length + entry.asks.length + entry.needs.filter((need) => need.kind === 'approval').length, 0))");
+    if (listed.items !== rowCount || listed.chats !== Number(nowChats)) {
       const bands = await evaluate("[...document.querySelectorAll('.reservoir-list[aria-label=\"For you\"] .reservoir-band, .reservoir-list[aria-label=\"For you\"] .need')].map((row) => row.textContent.trim().slice(0, 60))");
       const again = await evaluate("fetch('api/tasks/for-you').then((r) => r.json()).then((chats) => chats.map((entry) => [entry.project, entry.chat, entry.needs.length, entry.asks.length, entry.check_items.length]))");
       await fail(`the For you list has ${JSON.stringify(listed)}, Home's row said ${nowItems} items in ${nowChats} chats at ${next.join("x")}; list rows ${JSON.stringify(bands)}; server ${JSON.stringify(again)}`);
@@ -3991,7 +3979,7 @@ await toLatest("390 px");
 const asked = await say('RUN wsx task new "WORK z.txt" --files z.txt -p ui');
 if (asked !== 200) await fail(`the manager was not asked for a task: ${asked}`);
 await openReservoir("you");
-await until(`!![...document.querySelectorAll('.reservoir-list[aria-label="For you"] .need')].find((row) => /z\\.txt/.test(row.textContent) && /waiting for you to land it/.test(row.textContent))`, "a manager-created ready task is not under For you with the land words", 900);
+await until(`!![...document.querySelectorAll('.reservoir-list[aria-label="For you"] .need')].find((row) => /z\\.txt/.test(row.textContent) && /land it, or say what to change/.test(row.textContent))`, "a manager-created ready task is not under For you with the land words", 900);
 // ^ The manager turn, the worker's build and its checks on a loaded CI runner took over 30 s once.
 {
   const id = Number((await evaluate(`[...document.querySelectorAll('.reservoir-list[aria-label="For you"] .need')].find((row) => /z\\.txt/.test(row.textContent)).querySelector('.task-number').textContent.match(/#\\d+/)[0]`)).replace("#", ""));

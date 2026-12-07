@@ -6,6 +6,7 @@
 use super::chat::{ChatRow, RowKind, Speaker};
 use super::chat_host::{quote_of, ChatEntry, ChatEvent};
 use super::checks::{CheckItem, CheckState};
+use super::needs::TaskNeed;
 use serde::Serialize;
 use std::collections::{HashMap, HashSet};
 
@@ -32,6 +33,12 @@ pub fn check_key(id: &str) -> String {
 /// The thread key of a task's To check talk: the task's row is its root.
 pub fn task_key(task: u32) -> String {
     format!("task-{task}")
+}
+
+/// The task a quoted `#<n>: <what to do>` names (`needs::TaskNeed::line`).
+fn quoted_task(words: &str) -> Option<u32> {
+    let (task, _) = words.strip_prefix('#')?.split_once(':')?;
+    task.parse().ok()
 }
 
 /// Place `rows` (time order, of `entries`) in threads (`ChatRow::thread`):
@@ -93,7 +100,8 @@ pub(super) fn place(rows: &mut Vec<ChatRow>, entries: &[&ChatEntry]) {
                         None => at.get(&quoted).map(|&root| key_of(&rows[root])),
                     },
                     (None, None, None) => asked.map(|(_, asking)| key_of(&rows[asking])),
-                    (None, None, Some(_)) => None,
+                    // ^ An answer to a task's row quotes its line (`#<n>: <what to do>`).
+                    (None, None, Some(words)) => quoted_task(words).map(task_key),
                 }
             }
             (Some(Speaker::Agent), RowKind::Message | RowKind::Quiet) => {
@@ -312,7 +320,8 @@ pub fn group_checks(rows: &mut Vec<ChatRow>, items: &[CheckItem], after: bool) {
             .quoted_check
             .as_deref()
             .or_else(|| row.thread.as_deref()?.strip_prefix("check-"));
-        let Some(&task) = id.and_then(|id| task_of.get(id)) else {
+        let answered = || row.thread.as_deref()?.strip_prefix("task-")?.parse().ok();
+        let Some(task) = id.and_then(|id| task_of.get(id).copied()).or_else(answered) else {
             continue;
         };
         row.thread = Some(task_key(task));
@@ -330,10 +339,12 @@ pub fn group_checks(rows: &mut Vec<ChatRow>, items: &[CheckItem], after: bool) {
         entry.1 += 1;
     }
     for (task, (first, open)) in tasks {
-        let words = if open > 0 {
-            format!("{open} to check")
-        } else {
-            "all checked".into()
+        // ^ A task with no item has a thread of the owner's answers: its row keeps its words.
+        let checked = items.iter().any(|item| item.task == task);
+        let words = match (checked, open) {
+            (false, _) => String::new(),
+            (true, 0) => " · all checked".into(),
+            (true, open) => format!(" · {open} to check"),
         };
         match rows
             .iter()
@@ -341,12 +352,12 @@ pub fn group_checks(rows: &mut Vec<ChatRow>, items: &[CheckItem], after: bool) {
         {
             Some(at) => {
                 rows[at].key = task_key(task);
-                rows[at].text = format!("{} · {words}", rows[at].text);
+                rows[at].text = format!("{}{words}", rows[at].text);
                 rows[at].thread_state = None;
             }
             None => {
                 let at = rows.partition_point(|row| row.unix_ms <= first);
-                let mut root = ChatRow::line(task_key(task), first, format!("#{task} · {words}"));
+                let mut root = ChatRow::line(task_key(task), first, format!("#{task}{words}"));
                 root.task = Some(task);
                 rows.insert(at, root);
             }
@@ -356,13 +367,60 @@ pub fn group_checks(rows: &mut Vec<ChatRow>, items: &[CheckItem], after: bool) {
             .position(|row| row.key == task_key(task))
             .unwrap_or_default();
         rows[at].thread = None;
-        rows[at].thread_state = Some(if open > 0 {
+        rows[at].thread_state = checked.then_some(if open > 0 {
             ThreadState::Asks
         } else {
             ThreadState::Done
         });
     }
     set_states_but_asking(rows);
+}
+
+/// A task that waits for the owner is one row saying what to do, and its thread holds the ask
+/// whole. For a view that reads the whole window each time (the TUI); the web does the same with
+/// the `needs` of its chat read.
+pub fn mark_needs(rows: &mut Vec<ChatRow>, needs: &[TaskNeed]) {
+    for need in needs {
+        let key = task_key(need.task);
+        let about = |row: &ChatRow| {
+            row.key == key
+                || (row.task == Some(need.task) && (row.kind == RowKind::Line || row.post))
+        };
+        let at = rows.iter().rposition(about).unwrap_or_else(|| {
+            let at = rows.partition_point(|row| row.unix_ms <= need.since_unix_ms);
+            let root = ChatRow::line(key.clone(), need.since_unix_ms, String::new());
+            rows.insert(at, root);
+            at
+        });
+        let root = &mut rows[at];
+        root.kind = RowKind::Line;
+        root.key = key.clone();
+        root.task = Some(need.task);
+        root.text = need.line.clone();
+        root.need = Some(need.title.clone());
+        root.tokens.clear();
+        root.thread = None;
+        root.thread_state = Some(ThreadState::Asks);
+        if need.text.is_empty() && need.options.is_empty() {
+            continue;
+        }
+        let choices: String = need
+            .options
+            .iter()
+            .enumerate()
+            .map(|(nth, option)| format!("\n{}) {option}", nth + 1))
+            .collect();
+        let mut ask = ChatRow::line(
+            format!("ask-{key}"),
+            need.since_unix_ms,
+            format!("{}\n{choices}", need.text).trim().to_string(),
+        );
+        ask.kind = RowKind::Message;
+        ask.author = Some(Speaker::Agent);
+        ask.name = Some(format!("#{}", need.task));
+        ask.thread = Some(key);
+        rows.push(ask);
+    }
 }
 
 /// `set_states` for the threads that have replies, keeping `Asks` on a task's root that has open items.

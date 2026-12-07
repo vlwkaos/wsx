@@ -378,6 +378,12 @@ fn build_overview(
         // ^ What the owner checks of landed tasks (docs/tasks.md "To check").
         "to_check": open_checks.len(),
         "check_items": open_checks,
+        // ^ The tasks that wait for the owner, one each: the For you list's rows and the push's words.
+        "task_asks": needs::task_needs(&scope.store, land_auto)
+            .into_iter()
+            .filter(|(chat, _)| chat == viewer.name())
+            .map(|(_, need)| need)
+            .collect::<Vec<_>>(),
         "tasks": listed.into_iter().map(|(_, _, row)| row).collect::<Vec<_>>(),
         "decisions": decisions(&approvals),
         "resolutions": resolutions(&check_items, &tasks, &approvals, now),
@@ -788,7 +794,10 @@ pub fn chat(
     // ^ An owner message's files show as attachments, not as their paths.
     let mut attachments: HashMap<u64, Value> = HashMap::new();
     let task::chat::Reading {
-        page, approvals, ..
+        page,
+        approvals,
+        needs,
+        ..
     } = task::chat::read_for(
         Some(&dir),
         (&scope.name, &scope.store),
@@ -835,11 +844,24 @@ pub fn chat(
             value
         })
         .collect();
+    // ^ A waiting task's row and its ask in the thread, with its pictures (bubbles.js `conversation`).
+    let needs: Vec<Value> = needs
+        .into_iter()
+        .map(|need| {
+            let files = granted(&need.text);
+            let mut value = serde_json::to_value(need).unwrap_or_default();
+            if !files.is_empty() {
+                value["attachments"] = json!(files);
+            }
+            value
+        })
+        .collect();
     let status = chat_status(&dir);
     let busy = status.as_ref().is_some_and(|status| status.busy);
     Ok(json!({
         "manager": manager,
         "rows": rows,
+        "needs": needs,
         "skipped": page.skipped,
         "asks": page.asks.iter().map(|ask| ask.id).collect::<Vec<_>>(),
         // ^ This chat's own pending approvals, as the overview lists the first chat's.
@@ -1472,24 +1494,29 @@ struct Open {
 }
 
 /// The items of "A chat needs me" in an overview, in its order (docs/web-client.md
-/// "Notifications"): `#4 Fix the login: Waiting for your answer`, `Approve land #5`, `2 to check`.
-fn attention(project: u64, overview: &Value) -> Vec<Open> {
+/// "Notifications"): `#4: pick a layout`, `Approve land #5`, `2 to check`. A task's words are its
+/// row's (`needs::TaskNeed::line`) and open its thread in `chat`, or the project's own.
+fn attention(project: u64, chat: Option<&str>, overview: &Value) -> Vec<Open> {
     let mut open = Vec::new();
+    let thread = |task: u32| match chat {
+        Some(chat) => format!("#/c/{chat}/thread/task-{task}"),
+        None => format!("#/p/{project}/thread/task-{task}"),
+    };
+    let line_of = |task: u64| {
+        let asks = overview["task_asks"].as_array().into_iter().flatten();
+        let mut found = asks.filter(|ask| ask["task"].as_u64() == Some(task));
+        found.next().and_then(|ask| ask["line"].as_str())
+    };
     for need in overview["needs"].as_array().into_iter().flatten() {
         let task = need["task"].as_u64().map(|task| task as u32);
         let url = match task {
-            Some(task) => format!("#/p/{project}/t/{task}"),
+            Some(task) => thread(task),
             None => format!("#/p/{project}"),
         };
         let (key, line) = match (need["kind"].as_str(), task) {
             (Some("waiting"), Some(task)) => (
                 Key::Task(task),
-                view::task_line(
-                    task,
-                    need["title"].as_str().unwrap_or(""),
-                    // ^ The label: the sentence counts minutes, and a push is sent once.
-                    need["status"]["label"].as_str().unwrap_or(""),
-                ),
+                line_of(task.into()).unwrap_or_default().to_string(),
             ),
             (Some("approval"), _) => (
                 Key::Approval(need["approval"].as_str().unwrap_or("").to_owned()),
@@ -1506,9 +1533,17 @@ fn attention(project: u64, overview: &Value) -> Vec<Open> {
     }
     let checks = overview["to_check"].as_u64().unwrap_or(0) as usize;
     if checks > 0 {
+        // ^ Items of one task say that task's line.
+        let mut of = overview["check_items"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|item| item["task"].as_u64());
+        let one = of.next().filter(|first| of.all(|task| task == *first));
+        let line = one.and_then(line_of).map(str::to_string);
         open.push(Open {
             key: Key::Checks,
-            line: format!("{checks} to check"),
+            line: line.unwrap_or_else(|| format!("{checks} to check")),
             url: format!("#/p/{project}/checks"),
             count: checks,
         });
@@ -1793,7 +1828,7 @@ fn watch_overview(app: &Arc<App>, scope: &Scope, watch: &mut Watch) {
     let overview = overview(app, scope);
     let mut text = overview.to_string();
     let mut needs = overview["needs"].as_array().map_or(0, Vec::len);
-    let mut open = attention(scope.project, &overview);
+    let mut open = attention(scope.project, None, &overview);
     // ^ What the open chats own needs the owner too: the push and the badge count it (a chat's
     // To check items fold into the project's one line).
     // ^ The main chat is the project's own overview above: its row is not counted again.
@@ -1806,7 +1841,7 @@ fn watch_overview(app: &Arc<App>, scope: &Scope, watch: &mut Watch) {
         text.push_str(&own.to_string());
         needs += own["needs"].as_array().map_or(0, Vec::len);
         let private = chat["private"] == true;
-        for mut item in attention(scope.project, &own) {
+        for mut item in attention(scope.project, Some(name), &own) {
             if private {
                 // ^ The line goes through the push service: no chat's name, no word of it.
                 item.line = PRIVATE_PUSH.to_string();
@@ -2055,6 +2090,7 @@ pub fn for_you(app: &App) -> Outcome<Value> {
             chats.push(json!({
                 "project": scope.project, "chat": name, "shown": row["shown"], "main": row["main"],
                 "needs": body["needs"], "asks": body["asks"], "check_items": body["check_items"],
+                "task_asks": body["task_asks"],
             }));
         }
     }

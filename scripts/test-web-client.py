@@ -5124,25 +5124,26 @@ merge_seconds = 3
 
         def line(n, what, project='demo'):
             row = next(row for row in steady(owner, 'GET', '/api/tasks/%d' % ids[project])[1]['tasks'] if row['id'] == n)
-            what = row['status']['label'] if what == 'asks' else what
             title = row['title'] if len(row['title']) <= 60 else row['title'][:59].rstrip() + '…'  # cut as view::clip cuts it: 60 in all
             return '#%d %s: %s' % (n, title, what)
 
-        def manager_push(wrote=None):
-            """The push the overviews the page shows call for: every waiting task, approval and To check count,
-            and `wrote`'s line when that project's manager wrote to the owner on its own."""
+        def ask_line(n, project='demo'):  # A waiting task's push says its row, `#<n>: <what to do>`.
+            return next(ask['line'] for ask in steady(owner, 'GET', '/api/tasks/%d' % ids[project])[1]['task_asks'] if ask['task'] == n)
+        def checks_line(shown):
+            return next((ask['line'] for ask in shown['task_asks'] if {ask['task']} == {item['task'] for item in shown['check_items']}), '%d to check' % shown['to_check'])
+        def manager_push(wrote=None):  # The push the overviews call for; `wrote`: that project's manager wrote on its own.
             names = {value: key for key, value in ids.items()}
             projects = []
             for overview in sorted(steady(owner, 'GET', '/api/tasks')[1], key=lambda overview: overview['project']):
                 project, items = overview['project'], []
                 for need in overview['needs']:
-                    task_url = '#/p/%d/t/%d' % (project, need['task']) if need.get('task') else '#/p/%d' % project
+                    task_url = '#/p/%d/thread/task-%d' % (project, need['task']) if need.get('task') else '#/p/%d' % project
                     if need['kind'] == 'waiting':
-                        items.append((1, line(need['task'], 'asks', names[project]), task_url))
+                        items.append((1, ask_line(need['task'], names[project]), task_url))
                     elif need['kind'] == 'approval':
                         items.append((1, need['label'], task_url))
                 if overview['to_check']:
-                    items.append((overview['to_check'], '%d to check' % overview['to_check'], '#/p/%d/checks' % project))
+                    items.append((overview['to_check'], checks_line(overview), '#/p/%d/checks' % project))
                 if names[project] == wrote:
                     items.append((1, names[project] + ' wrote to you', '#/c/' + names[project]))
                 if items:
@@ -5168,11 +5169,10 @@ merge_seconds = 3
         time.sleep(4)
         assert len(merged) == 1 and len(pushes('manager')) == baselines['manager'], pushes('manager')[-2:]
         assert merged[0] == manager_push(), (merged[0], manager_push())
-        def says(payload, entry, project='demo'):
-            """The line is in the body, after its project's name when several projects have items."""
+        def says(payload, entry, project='demo'):  # The line is in the body, after its project's name when several have items.
             lines = payload['body'].split('\n')
             return entry in lines or project + ': ' + entry in lines
-        assert says(merged[0], line(first, 'asks')) and says(merged[0], line(second, 'asks')), merged
+        assert says(merged[0], ask_line(first)) and says(merged[0], ask_line(second)), merged
         # Ready and failed do not push.
         for n in (first, second):
             js('task', 'add', n, 'NOOP', '-p', 'demo')
@@ -5186,7 +5186,7 @@ merge_seconds = 3
         assert act(checked, 'land', {})[0] == 200
         added = new_pushes('manager', 'to check push')
         assert len(added) == 1 and added[0] == manager_push(), (added, manager_push())
-        assert added[0]['tag'] == merged[0]['tag'] and says(added[0], '%d to check' % steady(owner, 'GET', '/api/tasks/%d' % demo)[1]['to_check']), added
+        assert added[0]['tag'] == merged[0]['tag'] and says(added[0], checks_line(steady(owner, 'GET', '/api/tasks/%d' % demo)[1])), added
         # A page of this device shows demo: no push for a new demo item, a push for one in ui.
         page = 'page-owner-1'
         assert steady(owner, 'POST', '/api/presence', {'page': page, 'project': demo})[0] == 404  # no stream yet
@@ -5203,13 +5203,13 @@ merge_seconds = 3
         wait(lambda: js('task', 'show', other, '-p', 'ui')['state'] == 'waiting', 'ui waiting')
         elsewhere = new_pushes('manager', 'push for the other project')
         assert len(elsewhere) == 1 and elsewhere[0] == manager_push(), (elsewhere, manager_push())
-        assert says(elsewhere[0], line(other, 'asks', 'ui'), 'ui') and says(elsewhere[0], line(hidden, 'asks')), elsewhere
+        assert says(elsewhere[0], ask_line(other, 'ui'), 'ui') and says(elsewhere[0], ask_line(hidden)), elsewhere
         # The page goes away: its presence goes with its stream.
         shown.connection.close()
         time.sleep(1)
         gone = js('task', 'new', 'NEEDS Bash(curl:*) NOOP', '-p', 'demo')['id']
         wait_state(gone, 'waiting')
-        assert says(new_pushes('manager', 'push after the page closed')[0], line(gone, 'asks'))
+        assert says(new_pushes('manager', 'push after the page closed')[0], ask_line(gone))
         # An approval request reads as its action, never as its id.
         js('chat', 'say', 'RUN wsx task land %d -p demo --json' % first, '-p', 'demo')
         asked = new_pushes('manager', 'approval push')

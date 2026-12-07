@@ -319,7 +319,10 @@ fn worker_instructions(record: &TaskRecord, workflow: &TaskWorkflow, skills: &st
          secrets, wsx's config and state, other tasks' copies and the default branch's ref \
          (wsx lands). Keep your work in this working copy. \
          When you cannot continue, return status blocked and say what you need: the chat that \
-         owns the task answers, else the owner. A run the boundary refuses because it is a sandbox (a \
+         owns the task answers, else the owner. The first line of a blocked summary, and a question \
+         that ends a done one, is what the reader must do, in at most 70 characters (`pick a layout`, \
+         `look at the settings mockups`). Choices end a blocked summary as a list, `- ` and at most \
+         80 characters each: they become buttons. Pictures to look at go in `human_verify` captures. A run the boundary refuses because it is a sandbox (a \
          nested `sandbox-exec`, other processes in `ps`, a test that starts its own boundary) \
          blocks nothing: the host runs a declared scenario outside it (`wsx task check-run \
          <name>`); with none declared, put the unproved part in `left_open` and go on. When \

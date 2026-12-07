@@ -373,6 +373,8 @@ pub const QUOTE_REF: &str = "> message ";
 pub enum Answers {
     Message(u64),
     Check(String),
+    /// A task's row, by its line `#<n>: <what to do>` (`needs::TaskNeed::line`).
+    Line(String),
 }
 
 /// `text` with the quote of what it answers ahead of it, the one form the host reads
@@ -383,6 +385,7 @@ pub fn answering(text: &str, answers: Option<&Answers>) -> String {
         None => text.to_string(),
         Some(Answers::Message(id)) => format!("{QUOTE_REF}{id}\n\n{text}"),
         Some(Answers::Check(id)) => format!("{}{id}\n\n{text}", super::checks::QUOTE_REF),
+        Some(Answers::Line(line)) => format!("> {line}\n\n{text}"),
     }
 }
 

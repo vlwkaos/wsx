@@ -389,6 +389,18 @@ fn detail(task: &Value, rows: &[TaskRow]) -> Vec<Line<'static>> {
             format!("{items} item{}", if items == 1 { "" } else { "s" }),
         ));
     }
+    // ^ A landed task's report (`ledger::closed_row`).
+    for (name, key) in [
+        ("Changed", "changed"),
+        ("Proof", "evidence"),
+        ("Left open", "left_open"),
+    ] {
+        let said = task[key].as_array().into_iter().flatten();
+        for (nth, line) in said.filter_map(Value::as_str).enumerate() {
+            let name = if nth == 0 { name } else { "" };
+            lines.push(row(name, line.to_string()));
+        }
+    }
     // ^ The ledger's summary is its first line, cut (`ledger::open_row`).
     if let Some(summary) = task["summary"]
         .as_str()

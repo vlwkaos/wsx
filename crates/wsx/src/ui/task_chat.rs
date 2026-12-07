@@ -459,7 +459,11 @@ pub fn hints(chat: &ChatScreen) -> Vec<String> {
             if !chat.links().is_empty() {
                 hints.push("([/])link".into());
             }
+            if let Some(need) = chat.thread_need().filter(|need| !need.options.is_empty()) {
+                hints.push(format!("(1-{})choose", need.options.len()));
+            }
             match chat.selected_item() {
+                Some(Item::Task { .. }) => hints.push("Enter: open".into()),
                 Some(Item::Check(_)) => {
                     hints.extend(["(p)ass".into(), "(f)ail".into(), "(r)eply".into()])
                 }
@@ -492,17 +496,10 @@ pub fn hints(chat: &ChatScreen) -> Vec<String> {
 /// the chat's name on the left, then its project (another chat), its agent's name and the agent in
 /// use, muted; the To check and approval counts on the right; another chat has none.
 fn heading(chat: &ChatScreen, width: usize) -> Line<'static> {
-    let checks = chat
-        .items
-        .iter()
-        .filter(|item| matches!(item, Item::Check(_)))
-        .count();
-    let asks = chat
-        .items
-        .iter()
-        .filter(|item| matches!(item, Item::Ask { .. }))
-        .count();
-    let approvals = chat.items.len() - checks - asks;
+    let count = |of: fn(&Item) -> bool| chat.every.iter().filter(|item| of(item)).count();
+    let checks = count(|item| matches!(item, Item::Check(_)));
+    let asks = count(|item| matches!(item, Item::Ask { .. }));
+    let approvals = count(|item| matches!(item, Item::Approval { .. } | Item::Waiting { .. }));
     let counts = match chat.chat {
         Some(_) => String::new(),
         None => format!(
@@ -937,6 +934,20 @@ fn muted_lines(
         (_, true) => "Hide",
     };
     let link = link_style(on);
+    // ^ A task that waits for the owner: what to do first, then its title.
+    if let Some(title) = &row.need {
+        let what = truncate_to_width(&row.text, width);
+        let state = "asks you";
+        let rest = truncate_to_width(&format!(" · {title}"), width.saturating_sub(state.len()));
+        let lines = vec![
+            Line::styled(what, Style::default().fg(theme::TEXT).bold()),
+            Line::from(vec![
+                Span::styled(state, Style::default().fg(theme::IDLE)),
+                Span::styled(rest, faint),
+            ]),
+        ];
+        return (lines, None);
+    }
     let mut spans = token_spans(&row.tokens);
     let words = match (row.kind, open) {
         (RowKind::Talk, _) => row.tag.clone().unwrap_or_default(),
@@ -966,6 +977,13 @@ fn muted_lines(
         let start: usize = spans.iter().map(|span| span.width()).sum();
         columns = Some(start..start + word.len());
         spans.push(Span::styled(word, link));
+    }
+    // ^ A landed task says what changed.
+    if let Some(note) = &row.note {
+        let used: usize = spans.iter().map(|span| span.width()).sum();
+        let room = width.saturating_sub(used + 2);
+        spans.push(Span::raw("  "));
+        spans.push(Span::styled(truncate_to_width(note, room.max(1)), faint));
     }
     let mut lines = vec![Line::from(spans)];
     if open && more {
@@ -1128,6 +1146,18 @@ fn item_lines(chat: &ChatScreen, width: usize) -> (Vec<Line<'static>>, Option<us
         };
         let marker = if index == chat.selected { "▸ " } else { "  " };
         match item {
+            // ^ The words say what to do and for which task; its title follows, muted.
+            Item::Task { need, .. } => lines.push(
+                Line::from(vec![
+                    Span::raw(marker),
+                    Span::styled(
+                        format!("{:<10}", "asks you"),
+                        Style::default().fg(theme::IDLE),
+                    ),
+                    Span::raw(truncate_to_width(&need.line, width.saturating_sub(12))),
+                ])
+                .style(style),
+            ),
             Item::Check(item) => {
                 lines.push(
                     Line::from(vec![

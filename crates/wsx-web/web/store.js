@@ -20,8 +20,6 @@ export const state = {
   tasks: {},
   // What waits for the owner in every chat, `api/tasks/for-you` (task-api.js `useForYou`); null until read.
   forYou: null,
-  // The item of a chat's For you list that the chat opens at, `{project, key}`, set by the For you page and cleared when the chat has shown it.
-  look: null,
   // This device's notification switches and muted sessions (api/push), once read.
   push: null,
   // Where the header bar sits on this device: "top" or "bottom" (ui.js, settings.js).

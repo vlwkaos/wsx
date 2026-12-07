@@ -109,6 +109,196 @@ impl NeedKind {
     }
 }
 
+/// A task that waits for the owner, as its one row says it in the chat, For you and the push, and
+/// what its thread holds. Derived at each read; nothing stores it.
+/// ref: docs/design/task-asks/README.md "Proposal"
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+pub struct TaskNeed {
+    pub task: u32,
+    /// A `NeedKind::name`, or `check` for To check items alone.
+    pub kind: &'static str,
+    /// "#598: pick 4 layout choices".
+    pub line: String,
+    pub title: String,
+    pub since_unix_ms: u64,
+    /// The ask whole, in markdown, its pictures as `task/<n>/<path>`; empty for To check items.
+    pub text: String,
+    /// The choices the ask ends with, each a button that sends its words.
+    pub options: Vec<String>,
+}
+
+/// The longest "what to do" of a task's first line.
+const ASK_CHARS: usize = 70;
+/// How many choices make buttons, and the longest one.
+const OPTIONS: std::ops::RangeInclusive<usize> = 2..=6;
+const OPTION_CHARS: usize = 80;
+const PICTURES: [&str; 4] = [".png", ".jpg", ".jpeg", ".webp"];
+
+/// The first line of `text` as "what to do": no markdown marks, no `#<n>:` of its own.
+fn what(task: u32, text: &str) -> Option<String> {
+    let line = text
+        .lines()
+        .map(|line| line.trim_start_matches(['#', '>', '-', '*', ' ']).trim())
+        .find(|line| !line.is_empty())?;
+    let own = format!("{task}: ");
+    let line = line.strip_prefix(&own).unwrap_or(line);
+    Some(view::clip(&line.replace(['*', '`'], ""), ASK_CHARS))
+}
+
+/// `text` and the choices of the list it ends with; a list that is too long, too short or has a
+/// long item is part of the words.
+fn split_options(text: &str) -> (String, Vec<String>) {
+    let lines: Vec<&str> = text.trim_end().lines().collect();
+    let item = |line: &str| {
+        let line = line.trim_end();
+        let numbered = || {
+            let (n, rest) = line.split_once(". ")?;
+            (!n.is_empty() && n.bytes().all(|byte| byte.is_ascii_digit())).then_some(rest)
+        };
+        line.strip_prefix("- ")
+            .or_else(|| line.strip_prefix("* "))
+            .or_else(numbered)
+            .map(|rest| rest.replace(['*', '`'], "").trim().to_string())
+    };
+    let mut options: Vec<String> = lines.iter().rev().map_while(|line| item(line)).collect();
+    options.reverse();
+    let fits = OPTIONS.contains(&options.len())
+        && options
+            .iter()
+            .all(|option| !option.is_empty() && option.chars().count() <= OPTION_CHARS);
+    if !fits {
+        return (text.trim().to_string(), Vec::new());
+    }
+    let words = lines[..lines.len() - options.len()].join("\n");
+    (words.trim().to_string(), options)
+}
+
+/// The captures of the last result's To check items that are pictures in the working copy, as
+/// markdown images the chat serves (`task/<n>/<path>`).
+fn pictures(record: &TaskRecord, result: Option<&serde_json::Value>) -> String {
+    let items = result.and_then(|result| result["result"]["human_verify"].as_array());
+    let mut shown = String::new();
+    for item in items.into_iter().flatten() {
+        for capture in item["captures"].as_array().into_iter().flatten() {
+            let Some(path) = capture.as_str() else {
+                continue;
+            };
+            let path = std::path::Path::new(path);
+            let path = path.strip_prefix(&record.working_copy).unwrap_or(path);
+            let Some(path) = path.to_str().filter(|_| path.is_relative()) else {
+                continue;
+            };
+            if PICTURES.iter().any(|end| path.ends_with(end)) {
+                let alt = view::clip(item["check"].as_str().unwrap_or_default(), ASK_CHARS);
+                shown.push_str(&format!(
+                    "\n\n![{}](task/{}/{})",
+                    alt.replace(['[', ']'], ""),
+                    record.id,
+                    path.replace(' ', "%20")
+                ));
+            }
+        }
+    }
+    shown
+}
+
+fn task_need(dir: &TaskDir, record: &TaskRecord, kind: NeedKind) -> TaskNeed {
+    let result = view::read_result(dir);
+    let summary = result
+        .as_ref()
+        .and_then(|result| result["result"]["summary"].as_str())
+        .unwrap_or_default();
+    let waiting = record.waiting.as_ref();
+    let asked = waiting.is_some_and(|waiting| waiting.on == WaitOn::Asks);
+    let reason = waiting.map(|waiting| waiting.reason.as_str());
+    let words = match kind {
+        NeedKind::Waiting => what(record.id, reason.unwrap_or_default()),
+        NeedKind::Land if asked => what(record.id, reason.unwrap_or_default()),
+        NeedKind::Land => Some("land it, or say what to change".into()),
+        NeedKind::Failed => Some("read why it failed".into()),
+    };
+    // ^ A question at the end of a done result is read with the whole summary above it.
+    let whole = reason.filter(|_| !asked).unwrap_or(summary);
+    let (mut text, options) = split_options(whole);
+    text.push_str(&pictures(record, result.as_ref()));
+    TaskNeed {
+        task: record.id,
+        kind: kind.name(),
+        line: format!(
+            "#{}: {}",
+            record.id,
+            words.unwrap_or_else(|| "answer it".into())
+        ),
+        title: view::readable_title(dir, record).unwrap_or_default(),
+        since_unix_ms: record.state_unix_ms.max(record.created_unix_ms),
+        text,
+        options,
+    }
+}
+
+/// The tasks that wait for the owner, one entry each, with the chat that owns it: a task that
+/// needs an answer, a land or a look at a failure (`stage`), else the open To check items of a
+/// task. ref: docs/design/task-asks/README.md "Proposal"
+pub fn task_needs(project_id: &str, land_auto: bool) -> Vec<(String, TaskNeed)> {
+    let dirs = chats::open_chats(project_id);
+    let open = chats::open_names();
+    let main = store::main_chat(project_id);
+    let owned = |chat: Option<&str>| {
+        chats::owner(chat, &open, main.as_deref())
+            .filter(|owner| dirs.iter().any(|dir| dir.chat == *owner))
+            .map(str::to_string)
+    };
+    let mut needs = Vec::new();
+    for (dir, record) in view::project_tasks(project_id).unwrap_or_default() {
+        let Ok(record) = record else { continue };
+        let Some(kind) = stage(&dir, &record, land_auto).need() else {
+            continue;
+        };
+        if let Some(chat) = owned(record.owner_chat()) {
+            needs.push((chat, task_need(&dir, &record, kind)));
+        }
+    }
+    let checked = checks::open_items(project_id).unwrap_or_default();
+    for dir in &dirs {
+        let viewer = chats::Viewer::named(&dir.chat, open.clone(), main.as_deref());
+        let mine = chats::checks_of(project_id, checked.clone(), &viewer);
+        for item in &mine {
+            if needs.iter().any(|(_, need)| need.task == item.task) {
+                continue;
+            }
+            let count = mine.iter().filter(|other| other.task == item.task).count();
+            let words = match count {
+                1 => format!("check {}", what(item.task, &item.check).unwrap_or_default()),
+                _ => format!("check {count} things"),
+            };
+            let title = TaskDir::open(project_id, item.task)
+                .ok()
+                .and_then(|dir| view::readable_title(&dir, &dir.read_record().ok()?));
+            needs.push((
+                dir.chat.clone(),
+                TaskNeed {
+                    task: item.task,
+                    kind: "check",
+                    line: format!("#{}: {words}", item.task),
+                    title: title.unwrap_or_default(),
+                    since_unix_ms: item.added_unix_ms,
+                    text: String::new(),
+                    options: Vec::new(),
+                },
+            ));
+        }
+    }
+    // ^ The most urgent kind first, then the one that has waited longest; To check items last.
+    let rank = |kind: &str| match kind {
+        "waiting" => 0,
+        "failed" => 1,
+        "land" => 3,
+        _ => 4,
+    };
+    needs.sort_by_key(|(_, need)| (rank(need.kind), need.since_unix_ms));
+    needs
+}
+
 /// The rank of a pending approval among the kinds.
 pub const APPROVAL_RANK: u8 = 2;
 

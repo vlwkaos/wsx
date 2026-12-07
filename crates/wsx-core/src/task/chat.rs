@@ -582,6 +582,13 @@ pub struct ChatRow {
     /// goes to its bubble, else to the To check list at it.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub quoted_check: Option<String>,
+    /// On the row of a task that waits for the owner (`thread::mark_needs`): its title, under
+    /// the `text` that says what to do.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub need: Option<String>,
+    /// On a landed task's line: what changed, the first line of its result's `changed`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub note: Option<String>,
     /// An event line's leading task.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub task: Option<u32>,
@@ -652,6 +659,8 @@ impl ChatRow {
             quote: None,
             quoted_id: None,
             quoted_check: None,
+            need: None,
+            note: None,
             task: None,
             said: Vec::new(),
             tokens: Vec::new(),
@@ -691,6 +700,8 @@ pub struct Reading {
     pub approvals: Vec<ApprovalLine>,
     /// The open To check items of the tasks this chat owns.
     pub items: Vec<CheckItem>,
+    /// The tasks of this chat that wait for the owner (`needs::task_needs`).
+    pub needs: Vec<super::needs::TaskNeed>,
 }
 
 /// The one read of a chat for the web, the TUI and `wsx chat read`: the names the viewer sees
@@ -719,7 +730,7 @@ pub fn read_for(
         .filter(|item| item.state == super::checks::CheckState::Open)
         .cloned()
         .collect();
-    let page = match dir {
+    let mut page = match dir {
         Some(dir) => page(
             dir,
             window,
@@ -731,11 +742,34 @@ pub fn read_for(
         )?,
         None => Page::default(),
     };
+    note_landed(&mut page.rows, store_id);
+    let needs = super::needs::task_needs(store_id, settings.land_auto)
+        .into_iter()
+        .filter(|(chat, _)| dir.is_some_and(|dir| dir.chat == *chat))
+        .map(|(_, need)| need)
+        .collect();
     Ok(Reading {
         page,
         approvals,
         items,
+        needs,
     })
+}
+
+/// A landed task's line says what changed: the first line of its result's `changed`.
+fn note_landed(rows: &mut [ChatRow], store_id: &str) {
+    for row in rows {
+        let [token] = row.tokens.as_slice() else {
+            continue;
+        };
+        if row.kind != RowKind::Line || token.state.as_deref() != Some("landed") {
+            continue;
+        }
+        row.note = super::store::TaskDir::open(store_id, token.task)
+            .ok()
+            .and_then(|dir| super::view::read_result(&dir))
+            .and_then(|result| result["result"]["changed"][0].as_str().map(str::to_string));
+    }
 }
 
 /// A chat window read once: what the web, the TUI and `wsx chat read` all need.
