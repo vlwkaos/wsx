@@ -816,7 +816,7 @@ phase("The pills: the composer row holds one pill for each of For y");
 // between the attach button and Send, each an icon and its count (the label from 900 px, the wide layout) and
 // none for a count of 0. A tap opens that pill's list over the composer; one list at a time. No
 // deploy facts here. Opening a list keeps the chat at its end.
-const pillWords = () => evaluate("[...document.querySelectorAll('.pill')].map((node) => node.getAttribute('aria-label')).join(' | ')");
+const pillWords = () => evaluate("[...document.querySelectorAll('.pill:not([data-kind=threads])')].map((node) => node.getAttribute('aria-label')).join(' | ')");
 const pressed = () => evaluate("[...document.querySelectorAll('.pill[aria-pressed=true]')].map((node) => node.dataset.kind).join()");
 // ^ Routines is the third pill: nightly and idle are on (weekly is off), and its list is read after the chat.
 const PILLS = "9 for you | 5 tasks | 2 routines";
@@ -825,7 +825,8 @@ const expectPills = async (who) => {
   if ((await pillWords()) !== PILLS) await fail(`${who} read ${await pillWords()}`);
 };
 await expectPills("the pills");
-const pillLook = await evaluate(`[...document.querySelectorAll('.pill')].map((node) => ({ kind: node.dataset.kind, count: node.querySelector('.pill-count').textContent.trim(), icon: !!node.querySelector('svg.icon'),
+if (!/^\d+ threads?$/.test(await evaluate("document.querySelector('.pill[data-kind=threads]')?.getAttribute('aria-label') ?? ''"))) await fail("the chat has no Threads pill with its count");
+const pillLook = await evaluate(`[...document.querySelectorAll('.pill:not([data-kind=threads])')].map((node) => ({ kind: node.dataset.kind, count: node.querySelector('.pill-count').textContent.trim(), icon: !!node.querySelector('svg.icon'),
   label: getComputedStyle(node.querySelector('.pill-label')).display, pressed: node.getAttribute('aria-pressed') }))`);
 if (pillLook.map((pill) => `${pill.kind}:${pill.count}`).join() !== "you:9,tasks:5,routines:2" || pillLook.some((pill) => !pill.icon || pill.label !== "none" || pill.pressed !== "false")) {
   await fail(`the pills are not an icon and a count at 390 px: ${JSON.stringify(pillLook)}`);
@@ -838,7 +839,7 @@ await shot("pills-rest", ".composer-send");
 const withCapabilities = (list) => inStore(`update({ site: { ...state.site, capabilities: ${JSON.stringify(list)} } })`);
 const capabilities = await inStore("return [...state.site.capabilities]");
 await withCapabilities(capabilities.filter((name) => name !== "task_act"));
-await until("!document.querySelector('.composer-field') && document.querySelectorAll('.pill').length === 3", "a device without task_act lost its pills");
+await until("!document.querySelector('.composer-field') && document.querySelectorAll('.pill:not([data-kind=threads])').length === 3", "a device without task_act lost its pills");
 if (!(await evaluate("!!document.querySelector('.pills.pill-bar') && !document.querySelector('.composer-send') && !document.querySelector('.composer-row .pill')"))) await fail("the pills of a device without task_act are not in a bar of their own");
 await expectPills("the pills of a device without task_act");
 await openReservoir();
@@ -869,9 +870,9 @@ await inStore(`const ov = state.tasks[${project}]; update({ tasks: { ...state.ta
 await until(`(document.querySelector('.pills')?.textContent ?? '').includes('${openNow}') && !document.querySelector('.pill[data-kind=you]')`, "a pill with a count of 0 is still shown");
 if ((await pillWords()) !== `${openNow} tasks | 2 routines`) await fail(`with nothing to answer or check the pills read ${await pillWords()}`);
 await inStore(`const ov = state.tasks[${project}]; update({ tasks: { ...state.tasks, [${project}]: { ...ov, tasks: [], counts: { ...ov.counts, open: 0 } } } })`);
-await until("document.querySelectorAll('.pill').length === 1 && !!document.querySelector('.pill[data-kind=routines]')", "with the three counts at 0 a pill other than Routines is still shown");
+await until("document.querySelectorAll('.pill:not([data-kind=threads])').length === 1 && !!document.querySelector('.pill[data-kind=routines]')", "with the three counts at 0 a pill other than Routines is still shown");
 await restored();
-await until("document.querySelectorAll('.pill').length === 3", "the pills did not come back");
+await until("document.querySelectorAll('.pill:not([data-kind=threads])').length === 3", "the pills did not come back");
 await go("#/");
 await go(chat);
 await until("!!document.querySelector('.pill')", "the chat did not come back");
@@ -964,9 +965,9 @@ for (const [width, height, scale] of [[390, 844, 2], [1280, 800, 1]]) {
 }
 // ^ In the wide layout (900 px) the three pills carry their words after the count.
 await resize([1280, 800, 1]);
-await until("document.querySelectorAll('.pill').length === 3", "the pills are not in the wide chat");
-const wide = await evaluate(`(() => ({ labels: [...document.querySelectorAll('.pill')].map((node) => getComputedStyle(node.querySelector('.pill-label')).display === 'none' ? '' : node.querySelector('.pill-label').textContent.trim()).join('|'),
-  names: [...document.querySelectorAll('.pill')].map((node) => node.getAttribute('aria-label')).join('|') }))()`);
+await until("document.querySelectorAll('.pill:not([data-kind=threads])').length === 3", "the pills are not in the wide chat");
+const wide = await evaluate(`(() => ({ labels: [...document.querySelectorAll('.pill:not([data-kind=threads])')].map((node) => getComputedStyle(node.querySelector('.pill-label')).display === 'none' ? '' : node.querySelector('.pill-label').textContent.trim()).join('|'),
+  names: [...document.querySelectorAll('.pill:not([data-kind=threads])')].map((node) => node.getAttribute('aria-label')).join('|') }))()`);
 if (wide.labels !== "For you|Tasks|Routines" || wide.names !== "9 for you|5 tasks|2 routines") await fail(`the wide pills read ${JSON.stringify(wide)}`);
 await shot("pills-wide", ".composer-send");
 await resize([390, 844, 2]);
