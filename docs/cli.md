@@ -24,6 +24,11 @@ wsx daemon stop [--force] [--json]
 wsx daemon recover
 wsx web [open [<site>] [--pair] [--print]]
 wsx web serve|pair|devices [<site>]
+wsx web pair [<site>] --passkey
+wsx secret list [-p <project>|--global] [--json] [--log]
+wsx secret set [<NAME>] (-p <project>|--global)
+wsx secret remove <NAME> (-p <project>|--global)
+wsx secret sessions on|off -p <project>
 wsx web vapid
 wsx task new|list|show|why|review|add|stop|land|move|after|hold|close|hand [-p <project>] [--json]
 wsx chat say|read|new|list|close|main|goal|rename|search|approve|deny|dismiss|checkin|lead|ledger
@@ -64,6 +69,10 @@ The contract is [agent-orchestration.md](agent-orchestration.md): context select
 ## Routines
 
 A routine runs on `--cron <expr>`, on `--event <kind>` (`task.landed`, `deploy.failed`, ...); a routine always recurs, and a one-time command goes through its approved action, not a routine. Each routine `--arg` is one direct argv item. wsx never invokes a shell for routine argv. Inspect untrusted routines with `wsx routine show <name>` before enabling or running them. In the TUI, `u` creates one: choose a documented one-shot agent template or Custom. A template replaces the command argv shown in the next form. The argv remains editable; Custom starts empty. On a routine row `r` runs it now (`wsx routine run`) and Space turns it on or off (`wsx routine enable|disable`: the stored routine edited with `enabled` flipped, at the revision the row was read at); `Enter` shows its runs. The shipped `wsxd` binary runs the routines; at its first start it takes over the routines and run history of an earlier asched scheduler. The lead's use of routines and check-ins: [tasks.md](tasks.md) "Routines".
+
+## Secrets
+
+`wsx secret` keeps values that project commands get as environment variables: Global, and one list per project whose names override Global's ([secrets.md](secrets.md)). `set <NAME>` reads the value from stdin, or from a prompt that does not echo; `set` without a name reads `NAME=value` lines (`wsx secret set -p wsx < .env`). No command prints a value; Settings > Secrets of a web site shows one behind the device's passkey (`wsx web pair --passkey` gives its setup code).
 
 ## Web client
 

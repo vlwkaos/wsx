@@ -798,17 +798,26 @@ pub(crate) fn spawn_runtime(
             .insert(pane_id, runtime_generation.clone());
     }
     let startup = startup_input(recipe);
+    // ^ A new owner session of a project whose switch is on gets its values (docs/secrets.md
+    // "Who gets a value"); a restore, an agent or a sandboxed peer gets none.
+    let mut environment = terminal_agent_environment(pane_id, &runtime_generation);
+    let secrets = crate::secret::session_env(cwd);
+    let carried = secrets.len();
+    environment.extend(secrets);
     let runtime = TerminalRuntime::spawn(
         pane_id,
         terminal_id,
         cwd,
         &recipe.command,
-        &terminal_agent_environment(pane_id, &runtime_generation),
+        &environment,
         startup.as_deref(),
         recipe.rows,
         recipe.cols,
         notify,
     );
+    for (_, value) in environment.iter_mut().rev().take(carried) {
+        zeroize::Zeroize::zeroize(value);
+    }
     if runtime.is_err() {
         let mut state = lock(&daemon.state);
         if state.runtime_generations.get(&pane_id) == Some(&runtime_generation) {

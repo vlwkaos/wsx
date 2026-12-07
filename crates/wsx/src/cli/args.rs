@@ -91,6 +91,11 @@ pub enum Command {
         #[command(subcommand)]
         subcommand: RoutineCmd,
     },
+    /// Secrets as env for project commands: names and lists; a value goes in and never comes out (docs/secrets.md)
+    Secret {
+        #[command(subcommand)]
+        subcommand: SecretCmd,
+    },
     /// Open the web client of the site that serves now; host, pair and list sites (docs/web-client.md)
     Web {
         #[command(subcommand)]
@@ -129,6 +134,56 @@ pub enum Command {
     },
 }
 
+/// `wsx secret`: no command prints a value (docs/secrets.md "CLI").
+#[derive(Subcommand)]
+pub enum SecretCmd {
+    /// The names of each list, never a value; --log: the audit
+    List {
+        #[arg(short, long)]
+        project: Option<String>,
+        #[arg(long, conflicts_with = "project")]
+        global: bool,
+        #[arg(long)]
+        json: bool,
+        #[arg(long)]
+        log: bool,
+    },
+    /// Set NAME from stdin (or a prompt that does not echo); without NAME, NAME=value lines from stdin
+    Set {
+        name: Option<String>,
+        #[command(flatten)]
+        list: SecretList,
+    },
+    /// Remove NAME from a list
+    Remove {
+        name: String,
+        #[command(flatten)]
+        list: SecretList,
+    },
+    /// Whether the owner's new sessions of a project get its values (off by default)
+    Sessions {
+        state: OnOff,
+        #[arg(short, long)]
+        project: String,
+    },
+}
+
+/// A list is always named, so a token never lands in Global by default.
+#[derive(clap::Args)]
+#[group(required = true, multiple = false)]
+pub struct SecretList {
+    #[arg(short, long)]
+    pub project: Option<String>,
+    #[arg(long)]
+    pub global: bool,
+}
+
+#[derive(Clone, Copy, ValueEnum)]
+pub enum OnOff {
+    On,
+    Off,
+}
+
 #[derive(Subcommand)]
 pub enum WebCmd {
     /// Open the web client of a site that serves now in the browser (the default); asks which when several serve
@@ -151,6 +206,9 @@ pub enum WebCmd {
     Pair {
         #[command(flatten)]
         site: WebSite,
+        /// A code for a paired device's passkey instead (Settings > Secrets > Set up passkey)
+        #[arg(long)]
+        passkey: bool,
     },
     /// List paired devices, or revoke one
     Devices {
@@ -544,6 +602,11 @@ pub enum RoutineCmd {
         #[arg(long)]
         json: bool,
     },
+    /// Add a routine: a trigger and an argv that wsxd runs with the project's secrets as env.
+    ///
+    /// A routine may use a secret only by its name, as an environment variable in its command
+    /// (`$GITHUB_TOKEN`). Never read, print, store, encode or send a secret's value, and never
+    /// write a routine whose purpose is to expose one.
     Add {
         name: String,
         #[command(flatten)]
@@ -569,6 +632,11 @@ pub enum RoutineCmd {
         #[arg(long)]
         json: bool,
     },
+    /// Replace a routine's fields; it runs with the project's secrets as env.
+    ///
+    /// A routine may use a secret only by its name, as an environment variable in its command
+    /// (`$GITHUB_TOKEN`). Never read, print, store, encode or send a secret's value, and never
+    /// write a routine whose purpose is to expose one.
     Edit {
         name: String,
         #[arg(long)]

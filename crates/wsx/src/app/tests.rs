@@ -804,6 +804,7 @@ fn terminal_entry_waits_for_the_resized_full_baseline_before_switching_mode() {
             read_runtime_request(&mut reader),
             runtime::Request::Hello {
                 protocol: runtime::PROTOCOL_VERSION,
+                actor: None
             }
         );
         write_runtime_message(
@@ -924,6 +925,7 @@ fn terminal_sidebar_toggle_is_process_local_and_resizes_the_active_stream() {
             read_runtime_request(&mut reader),
             runtime::Request::Hello {
                 protocol: runtime::PROTOCOL_VERSION,
+                actor: None
             }
         );
         write_runtime_message(

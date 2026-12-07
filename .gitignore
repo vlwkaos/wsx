@@ -12,6 +12,15 @@ target/
 .env*
 *secret*
 *credential*
+# ^ The secret store's code and tests (docs/secrets.md): no secret is in them.
+!crates/wsx-core/src/secret/
+!crates/wsx-daemon/src/secret.rs
+!crates/wsx-daemon/src/secret_*.rs
+!crates/wsx-daemon/src/secret/
+!crates/wsx-daemon/tests/secret_*.rs
+!crates/wsx-daemon/tests/secret/
+!crates/wsx/src/cli/secret.rs
+!crates/wsx-web/web/secrets.js
 wsx-0.4.1-darwin-arm64.tar.gz.asc
 wsx-0.4.1-darwin-arm64.tar.gz
 wsx-0.4.1-darwin-arm64.tar.gz.sha256

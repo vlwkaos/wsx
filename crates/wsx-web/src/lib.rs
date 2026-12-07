@@ -194,10 +194,27 @@ pub fn serve(named: Option<&str>) -> Result<()> {
         })
 }
 
-/// `wsx web pair [<site>]`: print a one-time pairing code.
-pub fn pair(named: Option<&str>) -> Result<()> {
+/// `wsx web pair [<site>] [--passkey]`: print a one-time pairing code, or a code from wsxd
+/// for a paired device's passkey (docs/secrets.md "Web").
+pub fn pair(named: Option<&str>, passkey: bool) -> Result<()> {
     let file = site::Site::resolve(named)?;
     let site = site::Site::load(&file)?;
+    if passkey {
+        let client = wsx_core::runtime::Client::local();
+        let wsx_core::secret::Response::Code { code, .. } =
+            wsx_core::secret::request(&client, wsx_core::secret::Action::PasskeyCode)?
+        else {
+            anyhow::bail!("wsxd gave no passkey code");
+        };
+        println!("passkey code for '{}': {code}", site.id);
+        println!(
+            "on the paired device open {}{}#/settings/secrets, choose Set up passkey and enter it within {} minutes",
+            site.public.origin,
+            site.scope(),
+            wsx_core::secret::PASSKEY_CODE_SECONDS / 60
+        );
+        return Ok(());
+    }
     let code = devices::Devices::open(&site.state_dir)?.create_pairing()?;
     println!("pairing code for '{}': {code}", site.id);
     println!("site file {}", file.display());
@@ -216,6 +233,16 @@ pub fn devices(named: Option<&str>, revoke: Option<&str>, json: bool) -> Result<
     if let Some(id) = revoke {
         anyhow::ensure!(devices.revoke(id)?, "no paired device has id {id}");
         println!("revoked device {id} from '{}'", site.id);
+        // ^ Its passkey goes with it (docs/secrets.md "Web").
+        let removed = wsx_core::secret::request(
+            &wsx_core::runtime::Client::local(),
+            wsx_core::secret::Action::PasskeyRemove {
+                device: site.passkey_device(id),
+            },
+        );
+        if let Err(error) = removed {
+            eprintln!("warning: its passkey stays until wsxd answers: {error}");
+        }
         return Ok(());
     }
     let list = devices.list()?;

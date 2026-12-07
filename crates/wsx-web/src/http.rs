@@ -157,6 +157,10 @@ pub fn router(app: Shared) -> Router {
                 get(push_get).post(push_set).delete(push_delete),
             )
             .route("/api/push/mute", post(push_mute))
+            .route("/api/secrets", get(secrets_list).post(secrets_save))
+            .route("/api/secrets/challenge", post(secrets_challenge))
+            .route("/api/secrets/reveal", post(secrets_reveal))
+            .route("/api/secrets/passkey", post(secrets_passkey))
             .layer(middleware::from_fn_with_state(app.clone(), guard))
             .with_state(app.clone())
     };
@@ -2359,4 +2363,259 @@ async fn push_mute(
         )
     })?;
     Ok(Json(push_view(push, &device.id)))
+}
+
+// ---- Secrets: names for `secrets_read`, each value and each Save behind the device's passkey,
+// which wsxd checks itself. A body is parsed, wiped and never logged. ref: docs/secrets.md "Web"
+
+use wsx_core::secret::{self as secret, Action as SecretAction, Response as SecretAnswer};
+
+fn secret_device(app: &App, device: &Device) -> secret::Device {
+    secret::Device {
+        id: app.site.passkey_device(&device.id),
+        name: device.name.clone(),
+        origin: app.site.public.origin.clone(),
+    }
+}
+
+fn secret_call(app: &App, action: SecretAction) -> Outcome<SecretAnswer> {
+    blocking(|| secret::request(&app.client, action)).map_err(|error| {
+        let (status, code) = match error.kind {
+            secret::ErrorKind::Invalid => (400, "invalid"),
+            secret::ErrorKind::NotFound => (404, "not_found"),
+            secret::ErrorKind::Refused => (403, "refused"),
+            secret::ErrorKind::ConfirmRequired => (401, "confirm_required"),
+            secret::ErrorKind::ConfirmFailed => (401, "confirm_failed"),
+            secret::ErrorKind::Unavailable => (503, "unavailable"),
+        };
+        Fault::new(status, code, error.message)
+    })
+}
+
+fn allow_secrets(app: &App, write: bool) -> Outcome<()> {
+    match write {
+        true => allow(app, Capability::SecretsWrite, "changing secrets"),
+        false if app.site.allows(Capability::SecretsWrite) => Ok(()),
+        false => allow(app, Capability::SecretsRead, "secrets"),
+    }
+}
+
+/// The lists this site reaches: Global only on a site that reaches every project (a value
+/// there goes to all of them), a project's when the site grants it.
+fn secret_list_reached(app: &App, list: &str) -> Outcome<()> {
+    let grant = app.site.access.grant();
+    let reached = match list {
+        secret::GLOBAL => matches!(grant, crate::site::Grant::All),
+        id => crate::site::config_or_fault()?
+            .projects
+            .iter()
+            .any(|project| {
+                wsx_core::task::store::project_id(&project.name, &project.path) == id
+                    && grant.grants(&project.path)
+            }),
+    };
+    reached.then_some(()).ok_or_else(Fault::not_found)
+}
+
+/// A JSON body with values in it: parsed, then the received bytes wiped.
+fn secret_body<T: serde::de::DeserializeOwned>(body: Bytes) -> Outcome<T> {
+    let parsed = serde_json::from_slice(&body)
+        .map_err(|_| Fault::new(400, "invalid", "the body is not this request's JSON"));
+    if let Ok(mut bytes) = body.try_into_mut() {
+        zeroize::Zeroize::zeroize(&mut bytes[..]);
+    }
+    parsed
+}
+
+async fn secrets_list(State(app): State<Shared>, Paired(device): Paired) -> Outcome<Json<Value>> {
+    allow_secrets(&app, false)?;
+    let SecretAnswer::Lists {
+        lists,
+        audit,
+        passkeys,
+    } = secret_call(&app, SecretAction::List { log: false })?
+    else {
+        return Err(Fault::new(
+            502,
+            "unexpected",
+            "wsxd answered something else",
+        ));
+    };
+    let lists: Vec<_> = lists
+        .into_iter()
+        .filter(|list| secret_list_reached(&app, &list.list).is_ok())
+        .collect();
+    let grant = app.site.access.grant();
+    let projects: Vec<Value> = crate::site::config_or_fault()?
+        .projects
+        .iter()
+        .filter(|project| grant.grants(&project.path))
+        .map(|project| {
+            json!({ "id": wsx_core::task::store::project_id(&project.name, &project.path), "name": project.name })
+        })
+        .collect();
+    let recent: Vec<_> = audit
+        .into_iter()
+        .filter(|line| line.list.is_empty() || secret_list_reached(&app, &line.list).is_ok())
+        .collect();
+    Ok(Json(json!({
+        "lists": lists,
+        "projects": projects,
+        "recent": recent,
+        "passkey": passkeys.contains(&app.site.passkey_device(&device.id)),
+        "write": app.site.allows(Capability::SecretsWrite),
+        "hide_after": app.site.hide_after,
+    })))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ChallengeBody {
+    purpose: secret::Purpose,
+    /// A Save's list, which this site must reach.
+    #[serde(default)]
+    list: Option<String>,
+}
+
+async fn secrets_challenge(
+    State(app): State<Shared>,
+    Paired(device): Paired,
+    Json(body): Json<ChallengeBody>,
+) -> Outcome<Json<Value>> {
+    match &body.purpose {
+        secret::Purpose::Reveal { list, .. } => {
+            allow_secrets(&app, false)?;
+            secret_list_reached(&app, list)?;
+        }
+        secret::Purpose::Save { .. } => {
+            allow_secrets(&app, true)?;
+            secret_list_reached(&app, body.list.as_deref().unwrap_or_default())?;
+        }
+    }
+    match secret_call(
+        &app,
+        SecretAction::Challenge {
+            device: secret_device(&app, &device),
+            purpose: body.purpose,
+        },
+    )? {
+        SecretAnswer::Challenge {
+            challenge,
+            credential_id,
+            rp_id,
+        } => Ok(Json(json!({
+            "challenge": challenge, "credential_id": credential_id, "rp_id": rp_id,
+        }))),
+        _ => Err(Fault::new(
+            502,
+            "unexpected",
+            "wsxd answered something else",
+        )),
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RevealBody {
+    list: String,
+    name: String,
+    #[serde(default)]
+    copy: bool,
+    #[serde(default)]
+    assertion: Option<secret::Assertion>,
+}
+
+async fn secrets_reveal(
+    State(app): State<Shared>,
+    Paired(device): Paired,
+    Json(body): Json<RevealBody>,
+) -> Outcome<Json<Value>> {
+    allow_secrets(&app, false)?;
+    secret_list_reached(&app, &body.list)?;
+    match secret_call(
+        &app,
+        SecretAction::Reveal {
+            list: body.list,
+            name: body.name,
+            copy: body.copy,
+            device: secret_device(&app, &device),
+            assertion: body.assertion,
+        },
+    )? {
+        SecretAnswer::Value { name, value } => Ok(Json(json!({ "name": name, "value": &*value }))),
+        _ => Err(Fault::new(
+            502,
+            "unexpected",
+            "wsxd answered something else",
+        )),
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SaveBody {
+    list: String,
+    #[serde(default)]
+    changes: Vec<secret::Change>,
+    #[serde(default)]
+    sessions: Option<bool>,
+    #[serde(default)]
+    assertion: Option<secret::Assertion>,
+}
+
+async fn secrets_save(
+    State(app): State<Shared>,
+    Paired(device): Paired,
+    body: Bytes,
+) -> Outcome<Json<Value>> {
+    allow_secrets(&app, true)?;
+    let body: SaveBody = secret_body(body)?;
+    secret_list_reached(&app, &body.list)?;
+    match secret_call(
+        &app,
+        SecretAction::Set {
+            list: body.list,
+            changes: body.changes,
+            sessions: body.sessions,
+            device: Some(secret_device(&app, &device)),
+            assertion: body.assertion,
+        },
+    )? {
+        SecretAnswer::Saved {
+            list,
+            saved,
+            unix_ms,
+        } => Ok(Json(
+            json!({ "list": list, "saved": saved, "unix_ms": unix_ms }),
+        )),
+        _ => Err(Fault::new(
+            502,
+            "unexpected",
+            "wsxd answered something else",
+        )),
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct PasskeyBody {
+    code: String,
+    registration: secret::Registration,
+}
+
+async fn secrets_passkey(
+    State(app): State<Shared>,
+    Paired(device): Paired,
+    Json(body): Json<PasskeyBody>,
+) -> Outcome<Json<Value>> {
+    allow_secrets(&app, false)?;
+    secret_call(
+        &app,
+        SecretAction::PasskeyRegister {
+            code: body.code,
+            device: secret_device(&app, &device),
+            registration: body.registration,
+        },
+    )?;
+    Ok(Json(json!({ "ok": true })))
 }

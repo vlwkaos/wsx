@@ -684,6 +684,8 @@ This guards against an agent's mistakes; it is not a security boundary: anything
 
 A routine is `wsx routine` ([cli.md](cli.md) "Routines"): a cron or event trigger and an argv that the scheduler in wsxd runs in the main checkout, outside any task and boundary. `wsx project routine <list|show|add|edit|delete|enable|disable|run|cancel|logs|fire> -p <project> --json` is the same command for a chat's agent; there `add`, `edit` and `delete` need `--owner-said <id>` ("Approvals"). wsxd runs routines without `WSX_TASK_ACTOR`. The ledger lists them without starting wsxd. The repo service reads the run records: an ended run becomes an event.
 
+Every routine runs with Global's and its project's secrets as environment variables, whoever added or last changed it, and its output and events are redacted ([secrets.md](secrets.md)). wsx tells an agent that adds or edits one, in `wsx routine add|edit --help` and the chat instructions: "A routine may use a secret only by its name, as an environment variable in its command (`$GITHUB_TOKEN`). Never read, print, store, encode or send a secret's value, and never write a routine whose purpose is to expose one."
+
 A run that succeeds with empty stdout gives nothing: no event, turn or message. Any other end becomes an event the chat answers:
 
 | Routine | The event | The owner reads |

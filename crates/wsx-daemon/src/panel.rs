@@ -67,7 +67,7 @@ pub(crate) fn handle(daemon: &Daemon, project: Option<&Path>, action: Action) ->
             };
             let refresh = panel.refresh;
             get(Some(project.clone()), name, refresh, run, move || {
-                panel::run(&panel, &project)
+                panel::run(&panel, &project, &crate::secret::project_env(&project))
             })
         }
     }

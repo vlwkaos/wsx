@@ -103,7 +103,9 @@ pub const WSX_VERSION: &str = env!("CARGO_PKG_VERSION");
 // Revision 55 drops exchange receipts (`agent_exchange_receipt`, `agent_exchange_bound_receipt`):
 // no adapter sends one. A saved `completed` state or `request_bound` evidence loads as
 // `done_observed` or `pane_lifecycle`.
-pub const DAEMON_REVISION: u32 = 55;
+// Revision 56 holds the secret store (`secret`, docs/secrets.md): one Keychain item, values in
+// the environment of project commands, redacted output, passkey-checked reveals.
+pub const DAEMON_REVISION: u32 = 56;
 
 /// Most live panes one live handoff carries (exited panes go as screens and do not count). More defer a handoff for good (`HandoffUnavailable`),
 /// so `wsx daemon restart` does not wait for it. ref: docs/daemon-live-upgrade.md "Restart and stop"
@@ -281,6 +283,13 @@ pub fn binary_identity_matches_file(path: &Path, identity: &str) -> io::Result<b
 pub enum Request {
     Hello {
         protocol: u32,
+        /// The agent a broker host speaks for (`WSX_TASK_ACTOR`): wsxd starts nothing with a
+        /// secret for it and takes no secret write from it (docs/secrets.md "The model").
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        actor: Option<String>,
+    },
+    Secret {
+        action: crate::secret::Action,
     },
     Routine {
         project: PathBuf,
@@ -697,6 +706,7 @@ pub enum Response {
     },
     Routine(crate::routine::Response),
     Panel(crate::panel::Response),
+    Secret(crate::secret::Response),
     Error(ApiError),
 }
 

@@ -20,6 +20,7 @@ mod exchange;
 mod group;
 mod memory;
 mod routine;
+mod secret;
 mod session;
 mod workspace_cmds;
 
@@ -270,6 +271,7 @@ pub fn run(cmd: Command) -> Result<()> {
             DaemonCmd::Recover => cmd_daemon_recover(),
         },
         Command::Routine { subcommand } => cmd_routine(subcommand),
+        Command::Secret { subcommand } => secret::cmd_secret(subcommand),
         Command::Memory {
             subcommand,
             scope,
@@ -293,7 +295,7 @@ pub fn run(cmd: Command) -> Result<()> {
             None => wsx_web::open(None, false, false),
             Some(WebCmd::Open { site, pair, print }) => wsx_web::open(site.named(), pair, print),
             Some(WebCmd::Serve { site }) => wsx_web::serve(site.named()),
-            Some(WebCmd::Pair { site }) => wsx_web::pair(site.named()),
+            Some(WebCmd::Pair { site, passkey }) => wsx_web::pair(site.named(), passkey),
             Some(WebCmd::Devices { site, revoke, json }) => {
                 wsx_web::devices(site.named(), revoke.as_deref(), json)
             }

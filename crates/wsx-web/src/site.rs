@@ -38,6 +38,10 @@ pub enum Capability {
     TaskView,
     /// Talk to the lead and act on tasks: land, take over, approve, deny.
     TaskAct,
+    /// Secret names, Show and Copy, each value behind this device's passkey (docs/secrets.md).
+    SecretsRead,
+    /// Set, replace and remove secrets, and the sessions switch, each Save behind the passkey.
+    SecretsWrite,
 }
 
 impl Capability {
@@ -52,7 +56,11 @@ impl Capability {
             | Self::TaskAct => Some(Panel::Chat),
             Self::FilesRead | Self::FilesWrite => Some(Panel::Files),
             Self::TerminalView | Self::TerminalInput => Some(Panel::Terminal),
-            Self::MediaUpload | Self::MediaDownload | Self::Push => None,
+            Self::MediaUpload
+            | Self::MediaDownload
+            | Self::Push
+            | Self::SecretsRead
+            | Self::SecretsWrite => None,
         }
     }
 }
@@ -81,6 +89,21 @@ struct SiteFile {
     terminal: TerminalFile,
     #[serde(default)]
     notify: Notify,
+    #[serde(default)]
+    secrets: SecretsFile,
+}
+
+/// `[secrets]`: how long a shown value stays on screen (docs/secrets.md "Web").
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields, default)]
+struct SecretsFile {
+    hide_after: u64,
+}
+
+impl Default for SecretsFile {
+    fn default() -> Self {
+        Self { hide_after: 30 }
+    }
 }
 
 /// When the pushes of the two "needs me" switches go out (docs/web-client.md "Notifications").
@@ -287,6 +310,8 @@ pub struct Site {
     pub push: Option<PushSettings>,
     pub terminal_ligatures: bool,
     pub notify: Notify,
+    /// Seconds a shown secret stays on screen.
+    pub hide_after: u64,
     pub state_dir: PathBuf,
 }
 
@@ -508,6 +533,10 @@ impl Site {
             push.is_some() || !has(Capability::Push),
             "the push capability needs a [push] section"
         );
+        ensure!(
+            file.secrets.hide_after > 0,
+            "[secrets] hide_after is a number of seconds above 0"
+        );
         let state_dir = wsx_core::runtime::default_socket_path()
             .parent()
             .context("wsx state directory is unavailable")?
@@ -528,6 +557,7 @@ impl Site {
             push,
             terminal_ligatures: file.terminal.ligatures,
             notify,
+            hide_after: file.secrets.hide_after,
             state_dir,
         })
     }
@@ -549,6 +579,11 @@ impl Site {
     /// Cookie and service-worker scope: always ends with a slash.
     pub fn scope(&self) -> String {
         format!("{}/", self.base)
+    }
+
+    /// A paired device as wsxd's secret store names it: one passkey per site and device.
+    pub fn passkey_device(&self, device: &str) -> String {
+        format!("{}/{device}", self.id)
     }
 
     pub fn cookie_name(&self) -> String {

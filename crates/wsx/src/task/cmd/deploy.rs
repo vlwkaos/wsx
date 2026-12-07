@@ -12,8 +12,9 @@ use std::os::unix::io::AsRawFd;
 use std::path::Path;
 use std::time::{Duration, Instant};
 use wsx_core::config::project::load_task_config;
-use wsx_core::git::{output_with_timeout_tail, ssh_agent};
+use wsx_core::git::ssh_agent;
 use wsx_core::ops;
+use wsx_core::runtime;
 use wsx_core::task::chat_host::{ApprovalAction, ApprovalLine};
 use wsx_core::task::checks::{self};
 use wsx_core::task::ledger::{default_ref, deploy_status, kind_name};
@@ -447,17 +448,15 @@ pub(crate) fn deploy(
     // ^ Like wsx's own push, the command's git and ssh reach the login session's agent when
     // this host's environment has none that answers. ref: docs/tasks.md "Push"
     let (agent, no_key) = ssh_agent();
-    let mut process = std::process::Command::new("/bin/sh");
-    process
-        .args(["-c", &command])
-        .current_dir(&path)
-        .stdin(std::process::Stdio::null());
-    host::clean_env(&mut process);
-    process.env("WSX_DEPLOY_COMMIT", &commit);
+    let mut env = host::kept_env();
+    env.push(("WSX_DEPLOY_COMMIT".into(), commit.clone()));
     if let Some(socket) = agent {
-        process.env("SSH_AUTH_SOCK", socket);
+        env.push((
+            "SSH_AUTH_SOCK".into(),
+            socket.to_string_lossy().into_owned(),
+        ));
     }
-    let ran = output_with_timeout_tail(&mut process, DEPLOY_TIMEOUT, host::CHECK_OUTPUT_BYTES);
+    let ran = run_in_wsxd(&main, &command, &path, env);
     let duration_ms = started.elapsed().as_millis() as u64;
     ops::cargo_clean(&path);
     let removed = copy::remove_run(
@@ -536,6 +535,43 @@ pub(crate) fn deploy(
 }
 
 /// The last successful deploy and release and how many default-branch commits each lacks.
+/// The deploy or release command, started by wsxd with the project's secrets in its
+/// environment; the answer is its exit and the end of its output, redacted by wsxd
+/// (docs/secrets.md "Who gets a value"). A timeout is `TimedOut`, as a run here was.
+fn run_in_wsxd(
+    main: &Path,
+    command: &str,
+    cwd: &Path,
+    env: Vec<(String, String)>,
+) -> std::io::Result<std::process::Output> {
+    use std::os::unix::process::ExitStatusExt;
+    use wsx_core::secret::{Action, Response};
+    let client = runtime::Client::local();
+    runtime::ensure_available(&client)?;
+    let action = Action::Run {
+        project: main.to_path_buf(),
+        argv: vec!["/bin/sh".into(), "-c".into(), command.into()],
+        cwd: cwd.to_path_buf(),
+        env,
+        timeout_ms: DEPLOY_TIMEOUT.as_millis() as u64,
+        tail_bytes: host::CHECK_OUTPUT_BYTES,
+    };
+    match wsx_core::secret::request(&client, action).map_err(std::io::Error::other)? {
+        Response::Ran {
+            timed_out: true, ..
+        } => Err(std::io::ErrorKind::TimedOut.into()),
+        Response::Ran { exit, output, .. } => Ok(std::process::Output {
+            // ^ A command a signal ended has no code: it reads as a failure.
+            status: std::process::ExitStatus::from_raw(exit.unwrap_or(1) << 8),
+            stdout: output.into_bytes(),
+            stderr: Vec::new(),
+        }),
+        other => Err(std::io::Error::other(format!(
+            "unexpected wsxd answer: {other:?}"
+        ))),
+    }
+}
+
 pub(crate) fn deployed(project: Option<&str>, json: bool) -> Result<()> {
     let (project_name, main) = project_entry(project)?;
     let settings = load_task_config(&main).map_err(|error| anyhow::anyhow!(error))?;

@@ -202,6 +202,7 @@ pub(super) fn cmd_session_create(
     let (config, workspace) = load_full_workspace()?;
     let cwd = std::env::current_dir().ok();
     let (project, worktree) = resolve_creation_worktree(&workspace, &scope, cwd.as_deref())?;
+    super::secret::refuse_agent_session(&project.name, &project.path)?;
     let (session_id, label) = ops::create_session(
         &runtime::Client::local(),
         &config,
@@ -332,6 +333,7 @@ pub(super) fn cmd_session_send_text(
     no_enter: bool,
     scope: &SessionScope,
 ) -> Result<()> {
+    super::secret::refuse_agent_pane(selector, scope)?;
     let pane_id = resolve_pane(selector, scope)?;
     let mut bytes = text.as_bytes().to_vec();
     if !no_enter {
@@ -358,6 +360,7 @@ pub(super) fn cmd_session_peek(
     agent: bool,
     scope: &SessionScope,
 ) -> Result<()> {
+    super::secret::refuse_agent_pane(selector, scope)?;
     let frame = pane_frame(resolve_pane(selector, scope)?)?;
     let mut rendered = frame
         .cells

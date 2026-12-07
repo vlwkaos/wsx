@@ -470,6 +470,10 @@ pub fn run(project_id: &str, id: u32) -> Result<()> {
             if let Err(error) = broker::allowed(&request.argv, policy.get()) {
                 return broker::refused(format!("{error:#}"));
             }
+            // ^ A role with `read` lists secret names; nothing else of `wsx secret` passes above.
+            if request.argv.first().is_some_and(|first| first == "secret") {
+                return broker::run_listed(request, &copy, policy.get());
+            }
             // ^ A run request names this task as the asker, in this task's project only.
             if request.argv.get(1).is_some_and(|sub| sub == "run") {
                 return ask_run(&request.argv, &copy, &project_name, task_id);
@@ -5115,11 +5119,31 @@ pub(super) fn light(command: &str) -> bool {
 /// the owner, not as the worker or lead that started it. Checks and deploys share it. `WSX_HOME`
 /// stays: it names which wsx this is, not who acts (docs/daemon-discovery.md "Folders").
 pub(super) fn clean_env(process: &mut std::process::Command) {
-    for (name, _) in std::env::vars_os() {
-        if name.to_string_lossy().starts_with("WSX_") && name != wsx_core::folders::WSX_HOME_ENV {
-            process.env_remove(name);
-        }
+    for name in dropped_env() {
+        process.env_remove(name);
     }
+}
+
+/// This process's environment without what `clean_env` drops, for a command wsxd starts.
+pub(super) fn kept_env() -> Vec<(String, String)> {
+    let dropped = dropped_env();
+    std::env::vars()
+        .filter(|(name, _)| !dropped.iter().any(|drop| drop == name))
+        .collect()
+}
+
+/// `WSX_*` but `WSX_HOME`, and every stored secret's name: a check gets no secret, also when
+/// this host was started from a session that has the project's values (docs/secrets.md
+/// "Who gets a value").
+fn dropped_env() -> Vec<String> {
+    let mut names: Vec<String> = std::env::vars_os()
+        .map(|(name, _)| name.to_string_lossy().into_owned())
+        .filter(|name| name.starts_with("WSX_") && name != wsx_core::folders::WSX_HOME_ENV)
+        .collect();
+    names.extend(wsx_core::secret::stored_names(
+        &wsx_core::runtime::Client::local(),
+    ));
+    names
 }
 
 /// The mark of one check run of `owner` (`process::OWNER_ENV`): `<owner>:check:<pid>-<n>`.

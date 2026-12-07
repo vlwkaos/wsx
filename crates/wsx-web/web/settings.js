@@ -1,9 +1,10 @@
-// Settings: General (notifications, version, pairing), UI (appearance, header, bottom bar) and Usage.
+// Settings: General (notifications, version, pairing), UI (appearance, header, bottom bar), Usage and Secrets.
 // Every setting here is kept per device.
 import { api } from "./api.js";
 import { html, useEffect, useNow, useState } from "./lib.js";
 import { can, loadPush, MAX_TABS, shownTabs, pageBuild, reloadForBuild, replaceRoute, setMuted, state, tabs, update, useStore } from "./store.js";
 import { confirmDialog, hasDarkScheme, scheme, setBar, setScheme, setTabHidden } from "./ui.js";
+import { Secrets } from "./secrets.js";
 import { AllUsage } from "./usage.js";
 
 // The two switches of this device (docs/web-client.md "Notifications").
@@ -235,10 +236,11 @@ function General() {
 `;
 }
 
-// ^ #/settings/<sub>: General is the bare route. Usage needs task_view, as its route does.
-const SUBS = [["general", "General"], ["ui", "UI"], ["usage", "Usage", "task_view"]];
-export function Settings({ sub }) {
-  const subs = SUBS.filter(([, , needs]) => !needs || can(needs));
+// ^ #/settings/<sub>: General is the bare route. Usage needs task_view, as its route does; Secrets
+// either secrets capability (docs/secrets.md "Web").
+const SUBS = [["general", "General"], ["ui", "UI"], ["usage", "Usage", ["task_view"]], ["secrets", "Secrets", ["secrets_read", "secrets_write"]]];
+export function Settings({ sub, add }) {
+  const subs = SUBS.filter(([, , needs]) => !needs || needs.some(can));
   const current = subs.find(([name]) => name === sub)?.[0] ?? "general";
   return html`
     <div class="page">
@@ -250,7 +252,7 @@ export function Settings({ sub }) {
         })}
       </nav>
       <div class="scroll settings">
-        ${current === "general" ? html`<${General} />` : current === "ui" ? html`<${Interface} />` : html`<${AllUsage} />`}
+        ${current === "general" ? html`<${General} />` : current === "ui" ? html`<${Interface} />` : current === "secrets" ? html`<${Secrets} add=${add} />` : html`<${AllUsage} />`}
       </div>
     </div>`;
 }

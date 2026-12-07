@@ -1,6 +1,6 @@
 # Secrets
 
-Status: proposal for the owner's review; nothing is built.
+Status: built (#605), as agreed with the owner in #586 and wsx 6678.
 
 The owner (2026-12-04): "a properly secure gated way on wsx to store secrets that can be silently read (that is not used and shown on transcription but just as env on device wise) and a web client that shows and hides secret for copying."
 
@@ -10,17 +10,22 @@ Later:
 - On the per-command wiring design: "이런식으로는 어렵다" (too hard).
 - "근데 너무 뻔한 경로에 저장하거나 뭐 이런건 지양해야해. 우리가 원하는 건 캡슐화하는 것도 있어. 보안 관점에서 더 간단하면서 좋게 구성해봐" (avoid an obvious storage path; encapsulate; simpler and better for security).
 
-## Today
+## Code
 
-- There is no store and no redaction. `plain_text` (panel.rs) strips only ANSI codes ([client-plugins.md](client-plugins.md) "Secrets"). `secrets` in `crates/wsx-core/src/task/policy.rs:403-413` is a list of denied paths.
-- `tasks.env` is in the repo's `wsx.config.yml` and is set for the worker and every check ([tasks.md](../tasks.md) "Build output"), so it can never hold a secret. An agent's environment is an allow list ([tasks.md](../tasks.md) "Claude adapter", "Pi adapter").
-- `host::clean_env` (`crates/wsx/src/task/host.rs:4925`) drops `WSX_*` for checks (`host.rs:4949`) and deploys, which the task host starts (`crates/wsx/src/task/cmd/deploy.rs:458`).
-- Routines (`crates/wsx-daemon/src/routine.rs:788`) and panels ([panels.md](../panels.md) "Run") run in wsxd, outside every boundary. Panels are defined in `wsx.config.yml`. An agent with the `routine` capability adds and edits routines through its broker ([tasks.md](../tasks.md) "Capability"); a chat does so only with `--owner-said`, the owner's message of that turn (`crates/wsx/src/task/cmd/routine.rs:250`).
-- Seatbelt:
-  - `~/Library/Keychains` is read-denied only to strict agents (`boundary.rs:160,185`).
-  - A strict agent reaches only its broker socket and egress proxy. The deny of wsxd's socket (`boundary.rs:435`) sits inside `if strict`. So a trusted agent reaches wsxd, which starts any command for whoever speaks its socket.
-  - The trusted lead writes the main checkout ([tasks.md](../tasks.md) "no write" row).
-- Web: capability bits per site file ([web-client.md](../web-client.md) "Site file"). A paired device holds a hashed 256-bit cookie. There is no passkey.
+| Part | Where |
+|---|---|
+| Contract: the document, requests, answers, `.env` rules, redaction | `crates/wsx-core/src/secret/` (`mod.rs`, `dotenv.rs`, `redact.rs`) |
+| The store's owner, peer rules, deploy runs | `crates/wsx-daemon/src/secret.rs` |
+| The Keychain item (macOS FFI), the Secret Service item (Linux `secret-tool`) | `crates/wsx-daemon/src/secret_keychain.rs` |
+| Passkey registration and assertions | `crates/wsx-daemon/src/secret_passkey.rs` |
+| Values in env: routines, panels, new sessions | `routine.rs` (`RunSpec.env`), `wsx-core/src/panel.rs` (`run`), `sessions.rs` (`spawn_runtime`) |
+| Deploys and releases | `crates/wsx/src/task/cmd/deploy.rs` (`run_in_wsxd`) |
+| Checks get no name | `crates/wsx/src/task/host.rs` (`clean_env`, `kept_env`) |
+| CLI | `crates/wsx/src/cli/secret.rs` |
+| Broker | `crates/wsx/src/task/broker.rs` (`secret_allowed`), `cli/secret.rs` (`refuse_agent_session`) |
+| Web | `crates/wsx-web/src/http.rs` (`api/secrets*`), `crates/wsx-web/web/secrets.js` |
+
+Before the store, `plain_text` (panel.rs) stripped only ANSI codes, `tasks.env` was the only env a project command could name, and a trusted agent reached wsxd's socket, which starts any command.
 
 ## The model
 
@@ -57,16 +62,16 @@ Who asks still matters, in three places:
 
 > A routine may use a secret only by its name, as an environment variable in its command (`$GITHUB_TOKEN`). Never read, print, store, encode or send a secret's value, and never write a routine whose purpose is to expose one.
 
-The build puts that text in:
+That text (`secret::ROUTINE_GUARD`) is in:
 
-- `crates/wsx/src/cli/args.rs:536`: the doc comments of `RoutineCmd::Add` and `RoutineCmd::Edit`, which `wsx project routine add|edit --help` shows (`crates/wsx/src/task/args.rs:476` reuses `RoutineCmd`);
-- `crates/wsx/src/task/args.rs:475`: the `Routine` variant's doc, the line `wsx project --help` lists;
-- `crates/wsx/src/task/instructions.rs:68`: the chat instructions, after the sentence that names `wsx project` (routines);
-- [tasks.md](../tasks.md) "Routines".
+- `crates/wsx/src/cli/args.rs`: the doc comments of `RoutineCmd::Add` and `RoutineCmd::Edit`, which `wsx project routine add|edit --help` shows (`task/args.rs` reuses `RoutineCmd`);
+- `crates/wsx/src/task/args.rs`: the `Routine` variant's doc, the line `wsx project --help` lists (a routine names a secret, never its value);
+- `crates/wsx/src/task/instructions.rs`: the chat instructions, after the sentence that names `wsx project` (routines);
+- [tasks.md](tasks.md) "Routines".
 
 Routine output and events stay redacted ("Redaction").
 
-Assuming: `sandbox_check(pid, NULL, 0)` reports a Seatbelt-sandboxed peer reliably. The build proves it first ("Proof").
+wsxd reads who speaks once per connection, after its hello (`secret::Peer`): `LOCAL_PEERPID`, then `sandbox_check(pid, NULL, 0)`, and the hello's `actor` (`WSX_TASK_ACTOR`, which every client sends when it is set). A sandboxed peer counts only when wsxd itself runs outside a sandbox: a wsxd a test starts inside a task's boundary shares the boundary with its peers. A process wsxd starts with no peer (a restored pane) gets no value.
 
 ## Threat model
 
@@ -116,7 +121,9 @@ Claude and Pi write their own transcripts (`~/.claude/projects`, Pi's session fo
 - **Limits.** Names match `[A-Z_][A-Z0-9_]{0,63}`. A value is at most 64 KiB, and the item at most 512 KiB.
 - **Reads and writes.** wsxd reads the item once at start and keeps the document in memory, `zeroize`d on drop. A change rewrites the item in place (`SecItemUpdate`), with no temporary file.
 - **wsxd's memory.** wsxd sets `RLIMIT_CORE` to 0 and calls `ptrace(PT_DENY_ATTACH)`, so neither a core file nor a same-user debugger copies its memory.
-- **Unreadable item.** An item that exists but cannot be read (the prompt was denied) is an error that names it. wsxd never writes over it.
+- **Unreadable item.** An item that exists but cannot be read (the prompt was denied) is an error that names it. wsxd never writes over it. Routines and panels then run without values; a deploy gets none either and `wsx secret list` names the error.
+- **A sandboxed wsxd.** The item trusts the `wsxd` binary, so an agent that started that binary itself would read every value. A wsxd inside a sandbox therefore never opens the login keychain: only a keychain file `WSX_SECRET_KEYCHAIN` names, outside `~/Library/Keychains` (the tests' throwaway keychain).
+- **Loading.** wsxd reads the item on a thread of its own as it starts, so a Keychain prompt after a rebuild holds no client. A routine, a panel or a deploy waits for it; a new session does not and starts without values until it is read.
 
 Linux: the same document as one Secret Service item (libsecret over D-Bus). Without a Secret Service, `wsx secret set` refuses and says why; there is no file fallback. No agent runs on Linux (no Seatbelt), so the threats there are other users and backups.
 
@@ -126,10 +133,10 @@ Never in: a file of wsx's, config, the repo, `tasks.env`, logs, events, the web 
 
 | Process | Gets | How |
 |---|---|---|
-| deploy, release | Global + project | The task host asks wsxd to start it (`run {project, kind, argv, cwd}`) instead of spawning it with `clean_env` (`deploy.rs:458`). wsxd streams the redacted output back, with the exit code. |
+| deploy, release | Global + project | The CLI asks wsxd to start it (`secret` action `run {project, argv, cwd, env, timeout_ms, tail_bytes}`) instead of spawning it with `clean_env`. `env` is the CLI's own environment without what `clean_env` drops. wsxd answers with the exit and the redacted end of the output. A sandboxed peer's run gets no value. |
 | routine, panel | Global + project | wsxd already starts them, whoever added or last changed the routine |
-| new owner session | Global + project, when the project's *My new sessions get these* is on (off by default) | `TerminalRuntime::spawn` (`crates/wsx-terminal/src/lib.rs:237`). A session an agent asks for gets none. |
-| check | nothing | Stays in the host with `clean_env` |
+| new owner session | Global + project, when the project's *My new sessions get these* is on (off by default) | `spawn_runtime`, for a create, split or restart that an owner's connection asks for. A session an agent or a sandboxed peer asks for gets none, nor does a restored one. |
+| check | nothing | `host::clean_env` drops every stored name too, so a host started from a session with values hands none on |
 | agent, worker, chat | nothing | Never sent to wsxd |
 
 ## Redaction
@@ -140,7 +147,9 @@ Redaction is the second line, not the gate. Before wsxd stores or relays the out
 - panel results;
 - deploy and release output (`deploys.jsonl`, the follow-up log, the event's last lines).
 
-wsxd holds back the last *longest value − 1* bytes of a stream until its next read, so a value split across two reads is still caught.
+wsxd holds back the last *longest value − 1* bytes of a stream until its next read, so a value split across two reads is still caught (`RedactingWriter`). A kept tail is redacted with that many bytes more before it (`redact_tail`), so a value its start would cut is still replaced whole. A routine's output is redacted before its head and tail are cut.
+
+Checks are not redacted: they never get a value.
 
 Limits:
 
@@ -149,7 +158,7 @@ Limits:
 - The live terminal (Ghostty state, scrollback, raw stream), which stays byte-exact.
 - Text an agent or the owner writes: agents never hold a value, and what the owner pastes is stored as typed.
 
-This replaces the "Secrets" row of [client-plugins.md](client-plugins.md): known values, not a pattern scrubber. The build edits that row.
+This replaces the "Secrets" row of [client-plugins.md](design/client-plugins.md): known values, not a pattern scrubber.
 
 ## Lifecycle
 
@@ -166,14 +175,24 @@ stateDiagram-v2
 
 ## Web
 
-**Capabilities.** Two, both off by default in the site file:
+**Capabilities.** Two, both off by default in the site file (`access.capabilities`), and `[secrets] hide_after` (seconds a shown value stays, default 30):
 
 - `secrets_read`: names, Show, Copy;
 - `secrets_write`: set, replace, remove, and the sessions switch.
 
-The web server enforces both bits. wsxd checks every passkey assertion itself, against the public key in the store. So the web server relays a confirm but cannot make one.
+The web server enforces both bits. Global shows only on a site that reaches every project (`projects = "all"`): its values go to all of them. wsxd checks every passkey assertion itself, against the public key in the store. So the web server relays a confirm but cannot make one.
 
-**Passkey, once per device.** On a device without one, Settings > Secrets shows *Set up passkey*. It takes a one-time code from the Mac (`wsx web pair --passkey`, as pairing does), then a WebAuthn registration with user verification. Revoking the device drops its key.
+| Route | Needs | Answer |
+|---|---|---|
+| `GET api/secrets` | `secrets_read` or `secrets_write` | `{lists, projects, recent, passkey, write, hide_after}`: names only |
+| `POST api/secrets/challenge {purpose, list?}` | `secrets_read` (reveal), `secrets_write` (save) | `{challenge, credential_id, rp_id}`; 401 `confirm_required` on a device without a passkey |
+| `POST api/secrets/reveal {list, name, copy, assertion}` | `secrets_read` | `{name, value}` with `Cache-Control: no-store` (every API answer has it) |
+| `POST api/secrets {list, changes, sessions?, assertion}` | `secrets_write` | `{list, saved: [{name, action}], unix_ms}` |
+| `POST api/secrets/passkey {code, registration}` | either | `{ok}` |
+
+A challenge is bound to the device and to what it confirms: a reveal names its list and NAME, a Save the SHA-256 of its list, changes (a value as its own hash) and switch (`save_digest`, which the page computes too). It is spent by its first use, right or wrong.
+
+**Passkey, once per device.** On a device without one, Settings > Secrets shows *Set up passkey*. It takes a one-time code from wsxd (`wsx web pair --passkey`, 5 minutes, one use), then a WebAuthn registration with user verification over that code. wsxd keeps the key from `getPublicKey()` (ES256 only), the origin and its host as rpId. A WebAuthn rpId is a domain: a site on `127.0.0.1` has no passkey, one on `localhost` or a name does. Revoking the device (`wsx web devices --revoke`) drops its key.
 
 **Each reveal and each Save.**
 
@@ -242,46 +261,47 @@ wsx secret sessions on|off -p <project>                           # new owner se
 
 - `set <NAME>` reads the value from stdin when stdin is not a terminal, else from a prompt with echo off. `set` without a name reads `NAME=value` lines in the web field's format (`wsx secret set -p wsx < .env`). No flag takes a value, and no command prints one.
 - A list is always named (`-p` or `--global`), so a token never lands in Global by default.
-- Under the broker only `list` (capability `read`) runs; the others exit 2 for every actor. wsxd refuses `set`, `remove` and `sessions` from a sandboxed peer either way.
+- Under the broker only `list` (capability `read`) runs; the others, and `wsx web pair --passkey`, exit 2 for every actor. wsxd refuses `set`, `remove`, `sessions` and passkey codes from a sandboxed peer or one with an actor either way, with an audit line (`refused`).
+- For an agent (`WSX_TASK_ACTOR`), `wsx session create|send-text|prompt|peek` on a project whose sessions get values exit 2.
 
 ## Agents
 
 - `wsx secret list -p wsx` gives `GITHUB_TOKEN  global` and `CLOUDFLARE_API_TOKEN  wsx`, so an agent knows what its project commands will have.
 - When a name is missing, the agent says so in its chat with the link: "Set GITHUB_TOKEN for wsx: `#/settings/secrets?add=wsx/GITHUB_TOKEN`". The owner pastes the value there. This needs no new approval kind.
 - An agent that needs a token uses a project command that has it (a deploy, or a routine), or asks the owner to make one. A routine it writes names the secret (`$GITHUB_TOKEN`) and never handles the value ("The model").
-- The rules gain one line: "A secret's value is never yours: name it, ask the owner to set it, or use a project command that has it."
+- The chat instructions say: "A secret's value is never yours: name it, ask the owner to set it, or use a project command that has it." (`secret::VALUE_RULE`), with the routine guard (`secret::ROUTINE_GUARD`).
 
 ## Proof
 
 | What | How | Passes if |
 |---|---|---|
-| No value in anything stored | Integration test in `crates/wsx/tests`: a temporary `WSX_HOME` and a throwaway keychain (`security create-keychain`, which works inside the task boundary). A deploy, a routine and a panel print the value whole and split across writes. | No file under the wsx state, `.work`, the copy or `$TMPDIR` holds the value's bytes. `‹NAME›` stands in each stored output. The store is one item in the throwaway keychain. |
-| Override and scope | Same test: `GITHUB_TOKEN` in Global and in `wsx`; a routine in `wsx` and one in another project | Each gets its own list's value; the other project gets Global's |
-| Checks get nothing; routines get values | Same test: a check's `env`; a routine added through the broker with `WSX_TASK_ACTOR=chat:main` that prints the value | No stored name in the check. The agent's routine gets the value, and its stored output and event show `‹NAME›`. |
-| The routine guard is said | Unit tests on the help of `wsx project routine add` and `edit`, and on the chat instructions | Each holds the guard text |
-| No command prints a value | Unit test over the protocol: every request that answers a secret's field | Only `secret_reveal` with a valid assertion carries a value; `wsx secret --help` lists no `get` |
-| A sandboxed peer gets nothing | A check run by the host (`wsx task check-run`; Seatbelt does not nest) asks wsxd from under `sandbox-exec` for a session and a `secret set` | The session has no value, and the set is refused with an audit line |
-| The broker refuses | A worker runs `wsx secret set`, and `wsx session send-text` on a project whose sessions get values | exit 2 |
-| Reveal is gated | `test-web-client.py --part chat` with a software ES256 authenticator in the fixture (Node `crypto`, as `web-push-fixture.mjs` does) | 403 without `secrets_read`. 401 `confirm_required` without an assertion. 401 for a reused challenge and for an assertion the server forged without the device key. 200 + `no-store` with one. The server log and `<state>/web/` hold no value. The audit line names device and secret, no value. |
-| Setup is gated and never echoes | `--part chat`, the same authenticator | `POST api/secrets` answers 403 without `secrets_write` and 401 without an assertion. With one, 200 and an answer without the value. A Save with one bad change stores none. One audit line per change. |
-| The web journey | `test-web-client.py --part chat --browser` | The list shows Global and the projects, every value hidden. Show reveals one, and Hide drops it. Copy puts it in the clipboard and toasts. A pasted `.env` in `wsx` lists `new`, `replaces` and `overrides Global`, and an open double quote takes Enter as a newline. Then the page goes hidden and comes back: the pending rows and their values are still there and the shown value is hidden. Save lists the names masked. |
+| No value in anything stored; override and scope; checks get nothing, routines get values | `crates/wsx-daemon/tests/secret_store.rs`: a temporary wsx home and a throwaway keychain (`security create-keychain`, which works inside the task boundary). A deploy, a routine (one added with `WSX_TASK_ACTOR=chat:main`) and a panel print the value whole and split across writes; a task's check prints its env. `GITHUB_TOKEN` in Global and in `demo`, routines in `demo` and `other`. | No file under the wsx state, `.work`, the copy or `$TMPDIR` holds a value's bytes. `‹NAME›` stands in each stored output. The store is one item in the throwaway keychain. Each project's routine gets its own list's value. No stored name in the check. |
+| The routine guard is said | `cli::tests::secret_tests`, `task::instructions::secret_tests` | `wsx project routine add|edit --help` and the chat instructions hold the guard |
+| No command prints a value | `wsx-daemon` `secret::tests::only_a_confirmed_reveal_carries_a_value`; `wsx secret --help` | Only a reveal with a valid assertion carries a value; a forged, reused or other-purpose assertion and a sandboxed peer get none; `wsx secret` has no `get` |
+| A sandboxed peer gets nothing | `crates/wsx-daemon/tests/secret_sandbox.rs`, run by the host (`wsx task check-run`; Seatbelt does not nest) | A session asked for from under `sandbox-exec` has no value, and its `secret set` is refused with an audit line |
+| The broker refuses | `secret_store.rs`: `wsx secret set` as a worker, `wsx session send-text` as a chat on a project whose sessions get values | exit 2 |
+| Reveal and setup are gated | `test-web-client.py --part chat` (`scripts/web_secrets.py`) with a software ES256 authenticator (`scripts/webauthn-fixture.mjs`, Node `crypto`) | 403 without the capability, 401 `confirm_required` without an assertion, 401 for a reused challenge and a forged assertion, 200 with one. A Save with one bad change stores none, one audit line per change. The server log and `<state>/web/` hold no value. |
+| The web journey | `test-web-client.py --part chat --browser`: Chrome's virtual authenticator (CDP `WebAuthn`) | Lists hidden; Show reveals, Hide drops; Copy toasts; a pasted `.env` lists `new`, `replaces`, `overrides Global`; an open double quote takes Enter as a newline; the page hidden keeps the pending rows and hides the shown value |
+| No agent reaches the pasteboard | `task::boundary::pasteboard_tests`, run by the host | Every profile denies `com.apple.pasteboard.1`; `pbpaste` fails under it; headless Chrome renders under it |
 
 ## Pictures
 
-`node docs/design/secrets/render.mjs` draws them with the client's `app.css`, theme tokens and components (`Notices`, `toast`, `confirmDialog`). It lints each picture with `scripts/design-lint.js` and checks that the mermaid blocks render. `mock.css` holds the only new rules.
+The agreed mockups. `node docs/design/secrets/render.mjs` draws them with the client's `app.css` (its `.secret` rules are the page's), theme tokens and components (`Notices`, `toast`, `confirmDialog`).
 
 | | 390 px | 1280 px |
 |---|---|---|
-| Global and three projects, every value hidden | ![](secrets/list-390-dark.png) ![](secrets/list-390-light.png) | ![](secrets/list-1280-dark.png) ![](secrets/list-1280-light.png) |
-| One value shown | ![](secrets/shown-390-dark.png) ![](secrets/shown-390-light.png) | ![](secrets/shown-1280-dark.png) ![](secrets/shown-1280-light.png) |
-| A `.env` pasted into `wsx`: three rows to save, one bad line | ![](secrets/paste-390-dark.png) ![](secrets/paste-390-light.png) | ![](secrets/paste-1280-dark.png) ![](secrets/paste-1280-light.png) |
-| The reveal gate | ![](secrets/gate-390-dark.png) ![](secrets/gate-390-light.png) | ![](secrets/gate-1280-dark.png) ![](secrets/gate-1280-light.png) |
-| The Save gate | ![](secrets/save-390-dark.png) ![](secrets/save-390-light.png) | ![](secrets/save-1280-dark.png) ![](secrets/save-1280-light.png) |
+| Global and three projects, every value hidden | ![](design/secrets/list-390-dark.png) ![](design/secrets/list-390-light.png) | ![](design/secrets/list-1280-dark.png) ![](design/secrets/list-1280-light.png) |
+| One value shown | ![](design/secrets/shown-390-dark.png) ![](design/secrets/shown-390-light.png) | ![](design/secrets/shown-1280-dark.png) ![](design/secrets/shown-1280-light.png) |
+| A `.env` pasted into `wsx`: three rows to save, one bad line | ![](design/secrets/paste-390-dark.png) ![](design/secrets/paste-390-light.png) | ![](design/secrets/paste-1280-dark.png) ![](design/secrets/paste-1280-light.png) |
+| The reveal gate | ![](design/secrets/gate-390-dark.png) ![](design/secrets/gate-390-light.png) | ![](design/secrets/gate-1280-dark.png) ![](design/secrets/gate-1280-light.png) |
+| The Save gate | ![](design/secrets/save-390-dark.png) ![](design/secrets/save-390-light.png) | ![](design/secrets/save-1280-dark.png) ![](design/secrets/save-1280-light.png) |
 
-## Open choices
+## Decisions
 
-1. **Storage.** One login-Keychain item, or a Keychain key plus an encrypted file in wsx state. *Recommend the one item*: no file to find or copy, names hidden too, one prompt per rebuild.
-2. **Routines an agent added or changed.** *Decided (owner)*: every routine gets values; wsx instructs the agent to use a secret by name only, and output stays redacted. An agent that ignores the instruction can still reach a value.
-3. **Owner sessions.** A per-project switch, off by default, or never. *Recommend the switch, off*: a shell with a token is handy, but an agent started in it inherits the token.
-4. **The gate.** A passkey check per reveal and per Save, or one check that opens a short window. *Recommend per action*: they are rare, and a window gives a stolen unlocked phone free time.
-5. **The Mac's pasteboard.** Deny `com.apple.pasteboard.1` to every agent profile. *Recommend yes*, after a check that headless Chrome still runs without it.
+The owner (wsx 6678) said yes to each recommendation:
+
+1. **Storage.** The whole store is one generic-password item in the login keychain, opened only by wsxd. No file.
+2. **Routines an agent added or changed.** Every routine gets Global plus its project's values, whoever wrote it. wsx's instruction text is the guard (`secret::ROUTINE_GUARD` in `wsx routine add|edit --help`, `wsx project --help` and the chat instructions; [tasks.md](tasks.md) "Routines"). An agent that ignores it can still reach a value.
+3. **Owner sessions.** A per-project switch *My new sessions get these*, off by default.
+4. **The gate.** A passkey check for each reveal and each Save, with no window.
+5. **The Mac's pasteboard.** Every agent profile denies `com.apple.pasteboard.1` (`boundary.rs` `PASTEBOARD_DENY`); headless Chrome still runs under it.

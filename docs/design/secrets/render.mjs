@@ -1,4 +1,4 @@
-// Renders the mockups of docs/design/secrets.md at 390 px (2x) and 1280 px, light and dark,
+// Renders the mockups of docs/secrets.md at 390 px (2x) and 1280 px, light and dark,
 // lints each with scripts/design-lint.js, and checks that every mermaid block of the doc renders
 // with the web client's bundled mermaid. Run: node docs/design/secrets/render.mjs
 import fs from "node:fs";
@@ -67,7 +67,7 @@ for (const [width, height, scale] of SIZES) {
 }
 fs.writeFileSync(path.join(work, "design-lint.json"), JSON.stringify(lints, null, 1));
 
-const doc = fs.readFileSync(path.join(here, "../secrets.md"), "utf8");
+const doc = fs.readFileSync(path.join(here, "../../secrets.md"), "utf8");
 const blocks = [...doc.matchAll(/```mermaid\n([\s\S]*?)```/g)].map((match) => match[1]);
 await page.viewport(1000, 900, 1);
 await open(`${base}/blank`, "true");

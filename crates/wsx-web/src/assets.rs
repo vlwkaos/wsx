@@ -54,6 +54,7 @@ const FILES: &[(&str, &str, &str)] = &[
     ("reader.js", JS, include_str!("../web/reader.js")),
     ("files.js", JS, include_str!("../web/files.js")),
     ("settings.js", JS, include_str!("../web/settings.js")),
+    ("secrets.js", JS, include_str!("../web/secrets.js")),
     ("terminal.js", JS, include_str!("../web/terminal.js")),
     // Pinned by scripts/vendor-preact.sh. Every license text of web/vendor: THIRD-PARTY-NOTICES.md.
     ("preact.js", JS, include_str!("../web/vendor/preact.js")),

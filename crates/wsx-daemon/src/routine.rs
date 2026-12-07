@@ -533,11 +533,14 @@ impl Scheduler {
             remove_run_dir(&self.root, &data.project_path, &old);
         }
         let (argv, input) = expanded_argv(routine);
+        // ^ Every routine gets Global and its project's values, whoever wrote it; wsx's
+        // instructions are the guard (docs/secrets.md "The model").
         let spec = RunSpec {
             argv,
             input,
             payload,
             dir,
+            env: crate::secret::project_env(&data.project_path),
         };
         let spawned = spawn_supervisor(&data.project_path, &spec);
         let record = data
@@ -719,6 +722,9 @@ struct RunSpec {
     payload: Option<String>,
     /// Gets `stdout.log`, `stderr.log`, `pid` and at the end `result.json`.
     dir: PathBuf,
+    /// The project's secrets: set for the command, and redacted from its output.
+    #[serde(default)]
+    env: Vec<(String, wsx_core::secret::Value)>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -764,9 +770,10 @@ pub fn run_routine_run(mut arguments: impl Iterator<Item = OsString>) -> io::Res
             "unexpected routine run argument",
         ));
     }
-    let mut bytes = Vec::new();
+    let mut bytes = zeroize::Zeroizing::new(Vec::new());
     io::stdin().take(4 * 1024 * 1024).read_to_end(&mut bytes)?;
     let spec: RunSpec = serde_json::from_slice(&bytes).map_err(io::Error::other)?;
+    let redactor = wsx_core::secret::redact::Redactor::new(&spec.env);
     let stdout_path = spec.dir.join("stdout.log");
     let stderr_path = spec.dir.join("stderr.log");
     let create = |path: &Path| {
@@ -814,6 +821,11 @@ pub fn run_routine_run(mut arguments: impl Iterator<Item = OsString>) -> io::Res
     if let Some(payload) = &spec.payload {
         command.env(EVENT_PAYLOAD_ENV, payload);
     }
+    command.envs(
+        spec.env
+            .iter()
+            .map(|(name, value)| (name.as_str(), &**value)),
+    );
     // ^ wsxd keeps the environment of its first shell: a routine's git and ssh get the
     // agent that answers, as wsx's push does. ref: docs/tasks.md "Push"
     if let (Some(socket), _) = wsx_core::git::ssh_agent() {
@@ -843,7 +855,8 @@ pub fn run_routine_run(mut arguments: impl Iterator<Item = OsString>) -> io::Res
     };
     let pid = child.id() as i32;
     let drain = |source: Box<dyn Read + Send>, target: fs::File| {
-        thread::spawn(move || copy_bounded(source, target))
+        let redactor = redactor.clone();
+        thread::spawn(move || copy_bounded(source, target, redactor))
     };
     let out = drain(Box::new(child.stdout.take().expect("piped")), stdout_file);
     let err = drain(Box::new(child.stderr.take().expect("piped")), stderr_file);
@@ -863,23 +876,20 @@ pub fn run_routine_run(mut arguments: impl Iterator<Item = OsString>) -> io::Res
     finish(status.code(), false, output)
 }
 
-/// Copy all of `source`, keeping the first part and the last `RUN_LOG_TAIL_BYTES` when it is
-/// longer than `MAX_RUN_LOG_BYTES`.
-fn copy_bounded(mut source: impl Read, mut target: fs::File) -> io::Result<()> {
+/// Copy all of `source` with its secrets redacted, keeping the first part and the last
+/// `RUN_LOG_TAIL_BYTES` when it is longer than `MAX_RUN_LOG_BYTES`. Redacted before the cut,
+/// so the cut never leaves part of a value (docs/secrets.md "Redaction").
+fn copy_bounded(
+    mut source: impl Read,
+    mut target: fs::File,
+    redactor: wsx_core::secret::redact::Redactor,
+) -> io::Result<()> {
     const MARKER: &[u8] = b"\n[wsx: middle output cut]\n";
     let head_limit = MAX_RUN_LOG_BYTES - RUN_LOG_TAIL_BYTES - MARKER.len();
     let mut head = 0;
     let mut tail = std::collections::VecDeque::with_capacity(RUN_LOG_TAIL_BYTES);
     let mut cut = false;
-    let mut buffer = [0u8; 16 * 1024];
-    loop {
-        let read = match source.read(&mut buffer) {
-            Ok(0) => break,
-            Ok(read) => read,
-            Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
-            Err(error) => return Err(error),
-        };
-        let mut chunk = &buffer[..read];
+    let mut place = |mut chunk: &[u8], target: &mut fs::File| -> io::Result<()> {
         let keep = chunk.len().min(head_limit - head);
         target.write_all(&chunk[..keep])?;
         head += keep;
@@ -889,7 +899,22 @@ fn copy_bounded(mut source: impl Read, mut target: fs::File) -> io::Result<()> {
             cut = true;
             tail.drain(..tail.len() - RUN_LOG_TAIL_BYTES);
         }
+        Ok(())
+    };
+    let mut redacting = wsx_core::secret::redact::RedactingWriter::new(Vec::new(), redactor);
+    let mut buffer = [0u8; 16 * 1024];
+    loop {
+        let read = match source.read(&mut buffer) {
+            Ok(0) => break,
+            Ok(read) => read,
+            Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
+            Err(error) => return Err(error),
+        };
+        redacting.write_all(&buffer[..read])?;
+        let chunk = std::mem::take(redacting.get_mut());
+        place(&chunk, &mut target)?;
     }
+    place(&redacting.finish()?, &mut target)?;
     if cut {
         target.write_all(MARKER)?;
     }

@@ -112,7 +112,7 @@ function Screen({ route }) {
     return html`<${Manager} key=${`${route.id}/${route.room ?? ""}`} project=${route.id} chat=${route.room} sheet=${route.sheet} task=${route.task} item=${route.item} />`;
   }
   if (route.screen === "sessions") return html`<${ProjectSessions} key=${route.id} id=${route.id} />`;
-  if (route.screen === "settings") return html`<${Settings} sub=${route.sub} />`;
+  if (route.screen === "settings") return html`<${Settings} sub=${route.sub} add=${route.add} />`;
   if (route.screen === "projects") return html`<${Projects} />`;
   if (route.screen === "foryou" && can("task_view")) return html`<${ForYou} />`;
   if (route.screen === "machine") return html`<${MachineScreen} />`;

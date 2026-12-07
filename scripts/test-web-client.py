@@ -27,8 +27,7 @@ import time
 import tomllib
 import zlib
 
-import sections
-import wsxd_client
+import sections, web_passkeys, wsxd_client
 
 ROOT = Path(__file__).resolve().parents[1]
 [os.environ.pop(k) for k in list(os.environ) if k.startswith('WSX_') and k not in ('WSX_REQUIRE_COMPACT_TOOLS', 'WSX_MOBILE_AUDIT')]  # No caller WSX_ variable (a chat's WSX_TASK_BROKER, WSX_SOCKET) reaches what runs; the script sets its own and reads two switches.
@@ -1130,7 +1129,7 @@ def web_journey(args):
                'XDG_CACHE_HOME': str(work / 'cache'), 'WSX_SOCKET': str(path), 'WSX_DAEMON_BIN': str(wsxd), 'WSX_SCENARIO_SLOTS': '1', 'WSX_EXIT_WITH_PID': str(os.getpid()),
                'PATH': str(work / 'bin') + ':/usr/bin:/bin:/usr/sbin:/sbin', 'SHELL': '/bin/sh', 'TERM': 'xterm-256color', 'LANG': 'en_US.UTF-8',
                # ^ A fixture git command must never reach the repository this script runs in.
-               'GIT_CEILING_DIRECTORIES': str(work)}
+               'GIT_CEILING_DIRECTORIES': str(work), **web_passkeys.keychain(work)}
         for name in ('project', 'project2', 'project3', 'design', 'bare'):
             subprocess.run(['git', 'init', '-q', '-b', 'main', str(work / name)], env=env, check=True, timeout=5)
         project = (work / 'project').resolve()
@@ -1698,6 +1697,7 @@ capabilities = ["terminal_view"]
         assert secret not in stored and code.replace('-', '') not in stored
         assert hashlib.sha256(secret.encode()).hexdigest() in stored
         assert (work / 'state/wsx/web/owner/devices.json').stat().st_mode & 0o777 == 0o600
+        web_passkeys.journey(work=work, env=env, wsx=wsx, cli=cli, start=start, processes=processes, Site=Site, free_port=free_port, wait=wait, ok=ok, node=node, browser=args.browser, site_file=site_file, check=check, captures=args.captures)
         assert owner.request('POST', '/api/pair', {'code': code})[1]['error']['code'] == 'wrong_code'
         for shape in ('prefixed', 'stripped'):
             status, session = owner.request('GET', '/api/session', shape=shape)

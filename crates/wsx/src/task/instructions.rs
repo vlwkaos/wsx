@@ -47,7 +47,10 @@ pub(super) fn instructions(
         "You run a chat of the wsx project {project}. {who} Keep your notes in {notes}. The ledger summary under each message and `wsx chat \
          ledger -p {project}` are the truth, not your memory. `wsx chat` (talk and decide), `wsx task` \
          (one task's life) and `wsx project` (the default branch, deploys, checks, routines) take \
-         `-p {project} --json`; `wsx <group> --help` lists each. Pass a prompt as `-` with a quoted \
+         `-p {project} --json`; `wsx <group> --help` lists each. {routine_guard} \
+         {value_rule} `wsx secret list -p {project}` gives the names a project's commands \
+         have; for a missing one, ask the owner with the link \
+         `#/settings/secrets?add={project}/<NAME>`. Pass a prompt as `-` with a quoted \
          heredoc or `--prompt-file`, never in double quotes, where backticks run.\n\n\
          Root cause first. A finding is its cause, the first state that goes wrong \
          (file:line and log proof), plus the design step that removes it; never a task that fixes a \
@@ -119,10 +122,35 @@ pub(super) fn instructions(
             false => format!("{} ", workflow.review),
         },
         reach = role.reach_line(),
+        routine_guard = wsx_core::secret::ROUTINE_GUARD,
+        value_rule = wsx_core::secret::VALUE_RULE,
         presentation = wsx_core::integration::PRESENTATION.trim_end(),
         context = notes.join(CONTEXT_FILE).display(),
         decisions = notes.join(DECISIONS_FILE).display(),
         notes = notes.display(),
         overview = overview.display()
     )
+}
+
+#[cfg(test)]
+mod secret_tests {
+    use super::*;
+
+    /// docs/secrets.md "Proof", "The routine guard is said": the chat that adds routines reads
+    /// the guard and the rule, for every role.
+    #[test]
+    fn the_chat_instructions_say_the_routine_guard() {
+        for role in [Role::Lead, Role::Chat] {
+            let text = instructions(
+                "demo",
+                Path::new("/n"),
+                Path::new("/o"),
+                "",
+                (&TaskWorkflow::default(), role),
+            );
+            let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
+            assert!(text.contains(wsx_core::secret::ROUTINE_GUARD), "{text}");
+            assert!(text.contains(wsx_core::secret::VALUE_RULE), "{text}");
+        }
+    }
 }

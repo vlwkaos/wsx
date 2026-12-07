@@ -183,6 +183,7 @@ pub(crate) fn run_daemon(import: Option<handoff::Received>) -> io::Result<()> {
     let wake_controller = spawn_wake_controller(&daemon);
     // ^ Same stop as SIGTERM, when the socket's directory or the WSX_EXIT_WITH_PID process goes.
     lifetime.watch(|| STOP_REQUESTED.store(true, Ordering::Release))?;
+    crate::secret::start(&daemon);
     routine::start(&socket);
     let mut handed_off = false;
 
@@ -533,7 +534,7 @@ pub(crate) fn serve_client(mut stream: UnixStream, daemon: Arc<Daemon>) -> io::R
             )
         }
     };
-    let Request::Hello { protocol } = request else {
+    let Request::Hello { protocol, actor } = request else {
         return write_response(
             &mut stream,
             Response::Error(ApiError::new(
@@ -543,6 +544,8 @@ pub(crate) fn serve_client(mut stream: UnixStream, daemon: Arc<Daemon>) -> io::R
         );
     };
     let compatible = protocol == PROTOCOL_VERSION;
+    // ^ Who speaks here decides what its requests may do with secrets (docs/secrets.md).
+    crate::secret::Peer::of(&stream, actor).enter();
     write_response(
         &mut stream,
         Response::Hello {

@@ -228,7 +228,11 @@ export function parseRoute(hash) {
     }
     return { screen: { files: "files", sessions: "sessions" }[third] ?? "project", id: Number(second) };
   }
-  if (first === "settings") return { screen: first, sub: second };
+  // ^ `#/settings/secrets?add=<project>/<NAME>`: an agent's link to a list's field (docs/secrets.md "Agents").
+  if (first === "settings") {
+    const [sub, query = ""] = (second ?? "").split("?");
+    return { screen: first, sub, add: new URLSearchParams(hash.split("?")[1] ?? query).get("add") };
+  }
   if (first === "projects" || first === "machine") return { screen: first };
   if (first === "for-you") return { screen: "foryou" };
   if (first === "sessions") return { screen: "inbox" };

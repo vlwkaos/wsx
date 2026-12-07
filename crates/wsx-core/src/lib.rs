@@ -18,5 +18,6 @@ pub mod process;
 pub mod project_search;
 pub mod routine;
 pub mod runtime;
+pub mod secret;
 pub mod stale;
 pub mod task;

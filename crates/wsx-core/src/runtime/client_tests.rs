@@ -41,7 +41,8 @@ fn compatible_daemon_is_reused_without_shutdown() {
         assert!(matches!(
             read_json_line::<Request>(&mut stream, MAX_RESPONSE_BYTES).unwrap(),
             Request::Hello {
-                protocol: PROTOCOL_VERSION
+                protocol: PROTOCOL_VERSION,
+                actor: None
             }
         ));
         send_response(
@@ -528,7 +529,8 @@ fn same_protocol_daemon_without_required_capabilities_is_not_stopped() {
         assert_eq!(
             read_json_line::<Request>(&mut stream, MAX_RESPONSE_BYTES).unwrap(),
             Request::Hello {
-                protocol: PROTOCOL_VERSION
+                protocol: PROTOCOL_VERSION,
+                actor: None
             }
         );
         send_response(
@@ -566,7 +568,8 @@ fn daemon_status_reports_an_answering_incompatible_daemon_as_running() {
         assert_eq!(
             read_json_line::<Request>(&mut stream, MAX_RESPONSE_BYTES).unwrap(),
             Request::Hello {
-                protocol: PROTOCOL_VERSION
+                protocol: PROTOCOL_VERSION,
+                actor: None
             }
         );
         let capabilities = super::super::domain::Capabilities {
@@ -647,7 +650,8 @@ fn protocol_mismatch_does_not_send_shutdown() {
         assert_eq!(
             read_json_line::<Request>(&mut stream, MAX_RESPONSE_BYTES).unwrap(),
             Request::Hello {
-                protocol: PROTOCOL_VERSION
+                protocol: PROTOCOL_VERSION,
+                actor: None
             }
         );
         send_response(
@@ -685,7 +689,8 @@ fn graceful_shutdown_waits_for_socket_cleanup() {
         assert_eq!(
             read_json_line::<Request>(&mut stream, MAX_RESPONSE_BYTES).unwrap(),
             Request::Hello {
-                protocol: PROTOCOL_VERSION
+                protocol: PROTOCOL_VERSION,
+                actor: None
             }
         );
         send_response(
@@ -719,7 +724,8 @@ fn graceful_shutdown_surfaces_daemon_rejection() {
         assert!(matches!(
             read_json_line::<Request>(&mut stream, MAX_RESPONSE_BYTES).unwrap(),
             Request::Hello {
-                protocol: PROTOCOL_VERSION
+                protocol: PROTOCOL_VERSION,
+                actor: None
             }
         ));
         send_response(
@@ -768,7 +774,8 @@ fn advertised_incompatible_daemon_shuts_down_on_the_handshake_connection() {
         assert!(matches!(
             read_json_line::<Request>(&mut stream, MAX_RESPONSE_BYTES).unwrap(),
             Request::Hello {
-                protocol: PROTOCOL_VERSION
+                protocol: PROTOCOL_VERSION,
+                actor: None
             }
         ));
         let legacy_hello = serde_json::json!({
@@ -809,7 +816,8 @@ fn unadvertised_protocol_two_daemon_shuts_down_on_the_handshake_connection() {
         assert_eq!(
             read_json_line::<Request>(&mut mismatch, MAX_RESPONSE_BYTES).unwrap(),
             Request::Hello {
-                protocol: PROTOCOL_VERSION
+                protocol: PROTOCOL_VERSION,
+                actor: None
             }
         );
         send_response(
@@ -824,7 +832,10 @@ fn unadvertised_protocol_two_daemon_shuts_down_on_the_handshake_connection() {
             let (mut probe, _) = listener.accept().unwrap();
             assert_eq!(
                 read_json_line::<Request>(&mut probe, MAX_RESPONSE_BYTES).unwrap(),
-                Request::Hello { protocol }
+                Request::Hello {
+                    protocol,
+                    actor: None
+                }
             );
             send_response(
                 &mut probe,
@@ -838,7 +849,10 @@ fn unadvertised_protocol_two_daemon_shuts_down_on_the_handshake_connection() {
         let (mut protocol_two, _) = listener.accept().unwrap();
         assert_eq!(
             read_json_line::<Request>(&mut protocol_two, MAX_RESPONSE_BYTES).unwrap(),
-            Request::Hello { protocol: 2 }
+            Request::Hello {
+                protocol: 2,
+                actor: None
+            }
         );
         send_response(
             &mut protocol_two,
@@ -870,7 +884,8 @@ fn legacy_daemon_upgrade_uses_separate_request_connection() {
         assert_eq!(
             read_json_line::<Request>(&mut mismatch, MAX_RESPONSE_BYTES).unwrap(),
             Request::Hello {
-                protocol: PROTOCOL_VERSION
+                protocol: PROTOCOL_VERSION,
+                actor: None
             }
         );
         send_response(
@@ -885,7 +900,10 @@ fn legacy_daemon_upgrade_uses_separate_request_connection() {
             let (mut probe, _) = listener.accept().unwrap();
             assert_eq!(
                 read_json_line::<Request>(&mut probe, MAX_RESPONSE_BYTES).unwrap(),
-                Request::Hello { protocol }
+                Request::Hello {
+                    protocol,
+                    actor: None
+                }
             );
             send_response(
                 &mut probe,
@@ -899,7 +917,10 @@ fn legacy_daemon_upgrade_uses_separate_request_connection() {
         let (mut hello, _) = listener.accept().unwrap();
         assert_eq!(
             read_json_line::<Request>(&mut hello, MAX_RESPONSE_BYTES).unwrap(),
-            Request::Hello { protocol: 1 }
+            Request::Hello {
+                protocol: 1,
+                actor: None
+            }
         );
         send_response(
             &mut hello,
@@ -962,7 +983,8 @@ fn terminal_stream_preserves_selection_updates_and_clipboard_order_after_subscri
         assert!(matches!(
             read_json_line::<Request>(&mut stream, MAX_RESPONSE_BYTES).unwrap(),
             Request::Hello {
-                protocol: PROTOCOL_VERSION
+                protocol: PROTOCOL_VERSION,
+                actor: None
             }
         ));
         let mut bytes = encode_line(&Response::Hello {

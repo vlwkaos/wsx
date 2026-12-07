@@ -99,6 +99,9 @@ const PRIVATE_SESSIONS: &str = "sessions";
 
 /// Where macOS mounts other volumes.
 const VOLUMES: &str = "/Volumes";
+/// The Mac's pasteboard server: no agent reads what the owner copied, a revealed secret
+/// included (`pbpaste`), and none writes it (docs/secrets.md, owner choice 5).
+const PASTEBOARD_DENY: &str = "(deny mach-lookup (global-name \"com.apple.pasteboard.1\"))\n";
 
 impl Boundary {
     /// A worker: its own copy and task folder; never the default branch's ref: wsx lands, nor
@@ -413,6 +416,7 @@ impl Boundary {
     // Incident 2026-11-05: one worker's `pkill -f` ended three other workers.
     pub(super) fn profile(&self) -> String {
         let mut profile = String::from("(version 1)\n(allow default)\n");
+        profile += PASTEBOARD_DENY;
         if self.policy.role != Role::Lead {
             profile += "(deny signal)\n(allow signal (target same-sandbox))\n";
         }
@@ -622,4 +626,83 @@ fn regex_escape(text: &str) -> String {
         escaped.push(c);
     }
     escaped
+}
+
+#[cfg(all(test, target_os = "macos"))]
+mod pasteboard_tests {
+    use super::*;
+    use wsx_core::task::policy::Trust;
+
+    /// docs/secrets.md, owner choice 5: every agent profile denies the pasteboard, so `pbpaste`
+    /// fails under it, and headless Chrome (the web scenario's and the screenshot harness's)
+    /// still renders a page under it. Seatbelt does not nest: inside a task's boundary this
+    /// runs through `wsx task check-run`.
+    #[test]
+    fn no_agent_reaches_the_pasteboard_and_headless_chrome_still_runs() {
+        let repository = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let scratch = repository.join(format!("target/pasteboard-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&scratch);
+        std::fs::create_dir_all(&scratch).expect("scratch folder");
+        for role in [Role::Lead, Role::Chat, Role::Worker, Role::Reviewer] {
+            for trust in [Trust::Trusted, Trust::Untrusted] {
+                let policy = wsx_core::task::policy::Policy::of(trust, role, None);
+                let profile = Boundary::manager(&repository, &scratch, &scratch, policy)
+                    .expect("a boundary")
+                    .profile();
+                assert!(profile.contains(PASTEBOARD_DENY), "{role:?} {trust:?}");
+            }
+        }
+        // ^ The trusted lead's profile, the least closed one, with the pasteboard denied.
+        let profile = Boundary::manager(
+            &repository,
+            &scratch,
+            &scratch,
+            wsx_core::task::policy::Policy::of(Trust::Trusted, Role::Lead, None),
+        )
+        .expect("a boundary")
+        .profile();
+        let applied = Command::new(SANDBOX_EXEC)
+            .args(["-p", &profile, "/usr/bin/true"])
+            .output()
+            .expect("run sandbox-exec");
+        assert!(
+            applied.status.success(),
+            "the profile does not apply here: {applied:?}"
+        );
+        let pbpaste = Command::new(SANDBOX_EXEC)
+            .args(["-p", &profile, "/usr/bin/pbpaste"])
+            .output()
+            .expect("run pbpaste");
+        assert!(
+            !pbpaste.status.success(),
+            "pbpaste read the pasteboard: {pbpaste:?}"
+        );
+        let chrome = std::env::var("CHROME_BIN").ok().unwrap_or_else(|| {
+            "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome".into()
+        });
+        let shot = scratch.join("shot.png");
+        let ran = Command::new(SANDBOX_EXEC)
+            .args(["-p", &profile, &chrome])
+            .args([
+                "--headless=new",
+                "--no-first-run",
+                "--no-default-browser-check",
+                "--disable-extensions",
+                "--window-size=400,300",
+            ])
+            .arg(format!(
+                "--user-data-dir={}",
+                scratch.join("chrome").display()
+            ))
+            .arg(format!("--screenshot={}", shot.display()))
+            .arg("data:text/html,<p>ok</p>")
+            .output()
+            .expect("run headless Chrome");
+        let made = std::fs::metadata(&shot).map(|meta| meta.len()).unwrap_or(0);
+        let _ = std::fs::remove_dir_all(&scratch);
+        assert!(
+            ran.status.success() && made > 0,
+            "headless Chrome under the boundary: {ran:?}"
+        );
+    }
 }

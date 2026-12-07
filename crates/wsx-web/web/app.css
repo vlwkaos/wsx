@@ -1398,6 +1398,23 @@ body[data-keyboard] .task-sheet { padding-bottom: 0; }
 .option-text { flex: 1 1 calc(var(--size-rail) * 0.6); min-width: 0; display: flex; flex-direction: column; }
 .option-hint { font-size: var(--font-size-sm); color: var(--color-muted); }
 .option-row input[type="checkbox"] { flex: none; margin: 0; }
+/* Hook: .secret — Settings > Secrets (docs/secrets.md "Web"): a list's head with Add, the NAME=value
+   field, a secret's row (name, masked value, Show, Copy, Replace, Remove), a shown value, Recent. */
+.secret-head { display: flex; align-items: flex-end; justify-content: space-between; padding-inline-end: var(--space-2); }
+.secret-add { padding: var(--space-2) var(--space-4) 0; }
+/* Masked as typed: WebKit and Blink (docs/secrets.md "Web"). */
+.secret-input { -webkit-text-security: disc; font-family: var(--font-mono); }
+.secret-name { font-family: var(--font-mono); font-size: var(--font-size-sm); overflow-wrap: anywhere; }
+.secret-line { flex: 1 0 100%; }
+.secret-acts { display: flex; align-items: center; gap: var(--space-1); }
+.secret { row-gap: 0; }
+.secret .option-hint { font-variant-numeric: tabular-nums; }
+.secret-value {
+  flex: 1 0 100%; padding: var(--space-2) var(--space-3); border-radius: var(--radius-control); background: var(--color-raised);
+  font-family: var(--font-mono); font-size: var(--font-size-sm); overflow-wrap: anywhere;
+}
+.secret-log { margin: 0; padding: 0 var(--space-4); list-style: none; font-size: var(--font-size-sm); }
+.secret-log li { padding-block: var(--space-1); }
 /* A pair of choices (settings.js Segmented): the chart switch's look over native radios, which stay the whole hit area. */
 .settings .segmented { margin-inline: var(--space-4); }
 .segment { position: relative; flex: 1 1 0; }

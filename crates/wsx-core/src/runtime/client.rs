@@ -296,10 +296,7 @@ impl Client {
     fn call_at_protocol(&self, request: &Request, protocol: u32) -> io::Result<Response> {
         let mut stream = self.connect()?;
         if !matches!(request, Request::Hello { .. }) {
-            validate_hello(
-                round_trip(&mut stream, &Request::Hello { protocol })?,
-                protocol,
-            )?;
+            validate_hello(round_trip(&mut stream, &hello(protocol))?, protocol)?;
         }
         stream.set_read_timeout(Some(reply_timeout(request)))?;
         round_trip(&mut stream, request)
@@ -342,6 +339,17 @@ impl Client {
 /// the PTY took the whole prompt, which an agent that reads slowly holds back. The exchange
 /// timeout is the budget its caller already accepted. An exchange wait is answered at its
 /// own timeout, which wsxd limits to 30 seconds.
+/// The first request of a connection. It names the agent a broker host runs this command for,
+/// so wsxd gives that agent no secret (docs/secrets.md "The model").
+fn hello(protocol: u32) -> Request {
+    Request::Hello {
+        protocol,
+        actor: std::env::var(crate::task::owner::ACTOR_ENV)
+            .ok()
+            .filter(|actor| !actor.is_empty()),
+    }
+}
+
 fn reply_timeout(request: &Request) -> Duration {
     let wait_ms = match request {
         Request::AgentExchangeCreate { timeout_ms, .. }
@@ -353,6 +361,9 @@ fn reply_timeout(request: &Request) -> Duration {
             (*timeout_ms).min(super::protocol::MAX_AGENT_EXCHANGE_TIMEOUT_MS)
         }
         Request::AgentExchangeWait { timeout_ms, .. } => (*timeout_ms).min(30_000),
+        Request::Secret {
+            action: crate::secret::Action::Run { timeout_ms, .. },
+        } => timeout_ms.saturating_add(30_000),
         _ => 0,
     };
     IO_TIMEOUT.saturating_add(Duration::from_millis(wait_ms))
@@ -559,7 +570,7 @@ impl<M: TerminalStreamMessage> TerminalStream<M> {
         let mut reader = BufReader::with_capacity(64 * 1024, stream.try_clone()?);
         let protocol = active_protocol(client.socket());
         let handshake = validate_hello(
-            round_trip_buffered(&mut stream, &mut reader, &Request::Hello { protocol })?,
+            round_trip_buffered(&mut stream, &mut reader, &hello(protocol))?,
             protocol,
         )?;
         match round_trip_buffered(&mut stream, &mut reader, request)? {
@@ -1394,17 +1405,10 @@ fn restart_once(client: &Client, binary: &Path) -> io::Result<DaemonRestart> {
 // A daemon too old to answer a newer Hello with its capabilities has none of the new ones.
 fn daemon_capabilities(client: &Client) -> io::Result<super::domain::Capabilities> {
     let mut stream = client.connect()?;
-    Ok(
-        match round_trip(
-            &mut stream,
-            &Request::Hello {
-                protocol: PROTOCOL_VERSION,
-            },
-        )? {
-            Response::Hello { capabilities, .. } => capabilities,
-            _ => Default::default(),
-        },
-    )
+    Ok(match round_trip(&mut stream, &hello(PROTOCOL_VERSION))? {
+        Response::Hello { capabilities, .. } => capabilities,
+        _ => Default::default(),
+    })
 }
 
 // A successor has a new epoch. The old epoch back in the ready phase is a rollback.
@@ -2075,12 +2079,7 @@ fn stuck_daemon_process(client: &Client) -> io::Result<Option<StuckDaemon>> {
 /// One request on a connection that speaks the daemon's protocol, and the pid that answered.
 fn ask_daemon(client: &Client, request: &Request) -> io::Result<(libc::pid_t, Response)> {
     let mut stream = client.connect()?;
-    let mut stream = match round_trip(
-        &mut stream,
-        &Request::Hello {
-            protocol: PROTOCOL_VERSION,
-        },
-    )? {
+    let mut stream = match round_trip(&mut stream, &hello(PROTOCOL_VERSION))? {
         Response::Hello { .. } => stream,
         Response::Error(error) if error.code == "protocol_mismatch" => {
             connect_unadvertised_legacy_daemon(client)?
@@ -2221,12 +2220,7 @@ fn wait_for_handoff(socket: &Path, limit: Duration) -> bool {
 
 fn lifecycle_round_trip(client: &Client, request: &Request) -> io::Result<Response> {
     let mut stream = client.connect()?;
-    match round_trip(
-        &mut stream,
-        &Request::Hello {
-            protocol: PROTOCOL_VERSION,
-        },
-    )? {
+    match round_trip(&mut stream, &hello(PROTOCOL_VERSION))? {
         Response::Hello { .. } => round_trip(&mut stream, request),
         Response::Error(error) => Err(io::Error::other(format!(
             "{}: {}",
@@ -2299,12 +2293,7 @@ fn probe_existing_daemon(client: &Client) -> io::Result<ExistingDaemon> {
         }
         Err(error) => return Err(error),
     };
-    match round_trip(
-        &mut stream,
-        &Request::Hello {
-            protocol: PROTOCOL_VERSION,
-        },
-    )? {
+    match round_trip(&mut stream, &hello(PROTOCOL_VERSION))? {
         Response::Hello {
             protocol,
             capabilities,
@@ -2399,7 +2388,7 @@ fn shutdown_incompatible_daemon(
 fn connect_unadvertised_legacy_daemon(client: &Client) -> io::Result<UnixStream> {
     for protocol in (1..PROTOCOL_VERSION).rev() {
         let mut stream = client.connect()?;
-        match round_trip(&mut stream, &Request::Hello { protocol })? {
+        match round_trip(&mut stream, &hello(protocol))? {
             Response::Hello {
                 protocol: accepted, ..
             } if accepted == protocol => {

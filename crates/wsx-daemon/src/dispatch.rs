@@ -43,6 +43,7 @@ pub(crate) fn handle_inner(daemon: &Arc<Daemon>, request: Request) -> Result<Res
             | Request::AgentSteer { .. }
             | Request::Routine { .. }
             | Request::Panel { .. }
+            | Request::Secret { .. }
     ))
     .then(|| lock(&daemon.mutation_lock));
     if !matches!(&request, Request::Hello { .. } | Request::LifecycleStatus)
@@ -51,7 +52,7 @@ pub(crate) fn handle_inner(daemon: &Arc<Daemon>, request: Request) -> Result<Res
         return Err(api("daemon_replacing", "wsxd live handoff is in progress"));
     }
     match request {
-        Request::Hello { protocol } => {
+        Request::Hello { protocol, .. } => {
             if protocol != PROTOCOL_VERSION {
                 return Err(api(
                     "protocol_mismatch",
@@ -67,6 +68,7 @@ pub(crate) fn handle_inner(daemon: &Arc<Daemon>, request: Request) -> Result<Res
         Request::Routine { project, action } => {
             Ok(Response::Routine(routine::handle(&project, action)))
         }
+        Request::Secret { action } => Ok(Response::Secret(crate::secret::handle(action))),
         Request::Panel { project, action } => Ok(Response::Panel(panel::handle(
             daemon,
             project.as_deref(),

@@ -822,3 +822,47 @@ mod task_global_args_tests {
         assert!(action.json());
     }
 }
+
+#[cfg(test)]
+mod secret_tests {
+    use crate::cli::Args;
+    use clap::Parser;
+
+    fn help(argv: &[&str]) -> String {
+        let error = match Args::try_parse_from(argv) {
+            Err(error) => error,
+            Ok(_) => panic!("{argv:?} parsed"),
+        };
+        assert_eq!(error.kind(), clap::error::ErrorKind::DisplayHelp, "{error}");
+        error
+            .to_string()
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" ")
+    }
+
+    /// docs/secrets.md "Proof": `wsx project routine add|edit --help` hold the routine guard,
+    /// and `wsx secret --help` lists no `get`.
+    #[test]
+    fn routine_help_says_the_guard_and_secret_has_no_get() {
+        for verb in ["add", "edit"] {
+            for argv in [
+                &["wsx", "project", "routine", verb, "--help"][..],
+                &["wsx", "routine", verb, "--help"],
+            ] {
+                let text = help(argv);
+                assert!(text.contains(wsx_core::secret::ROUTINE_GUARD), "{text}");
+            }
+        }
+        help(&["wsx", "secret", "--help"]);
+        let command = <Args as clap::CommandFactory>::command();
+        let names: Vec<_> = command
+            .find_subcommand("secret")
+            .expect("wsx secret")
+            .get_subcommands()
+            .map(|command| command.get_name().to_string())
+            .collect();
+        assert_eq!(names, ["list", "set", "remove", "sessions"]);
+        assert!(Args::try_parse_from(["wsx", "secret", "get", "X", "--global"]).is_err());
+    }
+}

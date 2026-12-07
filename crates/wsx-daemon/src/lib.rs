@@ -52,6 +52,10 @@ mod panel;
 mod recovery;
 mod routine;
 mod scanners;
+mod secret;
+#[cfg_attr(test, allow(dead_code))]
+mod secret_keychain;
+mod secret_passkey;
 mod server;
 mod sessions;
 mod stream;
@@ -101,6 +105,23 @@ const RESUME_CLEAR_RETRY_INTERVAL: Duration = Duration::from_millis(10);
 const RECOVERY_AGENT_READY_TIMEOUT: Duration = Duration::from_secs(30);
 const RECOVERY_AGENT_POLL_INTERVAL: Duration = Duration::from_millis(100);
 const HANDOFF_RESTORE_WORKERS: usize = 4;
+/// wsxd holds the secret store in memory: no core file, and no debugger of the same user,
+/// copies it (docs/secrets.md "Storage"). Its routine supervisors hold values too.
+pub fn guard_memory() {
+    let none = libc::rlimit {
+        rlim_cur: 0,
+        rlim_max: 0,
+    };
+    // SAFETY: plain system calls on this process.
+    unsafe {
+        libc::setrlimit(libc::RLIMIT_CORE, &none);
+        #[cfg(target_os = "macos")]
+        libc::ptrace(libc::PT_DENY_ATTACH, 0, std::ptr::null_mut(), 0);
+        #[cfg(target_os = "linux")]
+        libc::prctl(libc::PR_SET_DUMPABLE, 0, 0, 0, 0);
+    }
+}
+
 pub const RESUME_SUPERVISOR_ARG: &str = "__wsx_resume_supervisor";
 pub const HANDOFF_IMPORT_ARG: &str = "__wsx_handoff_import";
 

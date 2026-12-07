@@ -132,7 +132,13 @@ fn lifecycle_status_is_available_across_protocol_mismatch() {
     let (mut client, server) = UnixStream::pair().unwrap();
     let serving = thread::spawn(move || serve_client(server, daemon).unwrap());
     client
-        .write_all(&encode_line(&Request::Hello { protocol: 999 }).unwrap())
+        .write_all(
+            &encode_line(&Request::Hello {
+                protocol: 999,
+                actor: None,
+            })
+            .unwrap(),
+        )
         .unwrap();
     let mut reader = BufReader::new(client.try_clone().unwrap());
     let mut line = String::new();

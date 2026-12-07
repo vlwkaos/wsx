@@ -77,6 +77,9 @@ impl SharedPolicy {
 /// argv that parses to no command runs nothing in the CLI either (its own parser refuses it, or
 /// prints help), so it is passed on.
 pub(super) fn allowed(argv: &[String], policy: Policy) -> Result<()> {
+    if argv.first().is_some_and(|group| group == "secret") {
+        return secret_allowed(argv, policy);
+    }
     match argv {
         [task, sub, ..] if task == "task" && HIDDEN.contains(&sub.as_str()) => {
             bail!("`wsx task {sub}` is not for an agent")
@@ -106,6 +109,25 @@ pub(super) fn allowed(argv: &[String], policy: Policy) -> Result<()> {
     bail!("{}", policy.refusal(&what, needs))
 }
 
+/// An agent reads secret names only (`wsx secret list`, capability `read`); every other secret
+/// command is the owner's, for every actor (docs/secrets.md "CLI").
+fn secret_allowed(argv: &[String], policy: Policy) -> Result<()> {
+    if !argv
+        .get(1)
+        .is_some_and(|sub| sub == "list" || sub.starts_with('-'))
+    {
+        bail!("{SECRET_OWNER}");
+    }
+    if policy.allows(Capability::Read) {
+        return Ok(());
+    }
+    bail!("{}", policy.refusal("secret list", &[Capability::Read]))
+}
+
+const SECRET_OWNER: &str =
+    "a secret's value is never an agent's: only `wsx secret list` runs here; \
+     ask the owner to set it at #/settings/secrets?add=<project>/<NAME>";
+
 /// What an agent gets for a command that opens a screen: `wsx`, or a bare `wsx chat`.
 const NO_SCREEN: &str = "the wsx screen does not run for an agent";
 
@@ -116,7 +138,7 @@ fn bare_chat(argv: &[String]) -> bool {
         .is_ok_and(|args| crate::cli::opens_screen(args.command.as_ref()))
 }
 
-/// The command groups an agent runs through its host.
+/// The command groups an agent runs through its host (and `secret`, judged by `secret_allowed`).
 const GROUPS: [&str; 3] = ["chat", "task", "project"];
 
 /// A command group and a word after it.
@@ -158,10 +180,12 @@ fn forward(socket: &Path, argv: Vec<String>) -> Result<i32> {
     let chat = std::env::var_os(ACTOR_ENV).is_some_and(|actor| !actor.is_empty());
     match argv.first().map(String::as_str) {
         Some("chat" | "task" | "project" | "memory") if bare_chat(&argv) => bail!(NO_SCREEN),
-        Some("chat" | "task" | "project" | "memory") => {}
+        Some("chat" | "task" | "project" | "memory" | "secret") => {}
         Some("-h" | "--help" | "-V" | "--version") if chat => {}
         Some(group) if chat && !group.starts_with('-') => {}
-        _ => bail!("only `wsx chat`, `wsx task`, `wsx project` and `wsx memory` commands run here"),
+        _ => bail!(
+            "only `wsx chat`, `wsx task`, `wsx project`, `wsx memory` and `wsx secret list` commands run here"
+        ),
     }
     // ^ Only `-` reads standard input (docs/tasks.md); an agent's stdin may never close.
     let stdin = if argv.iter().any(|arg| arg == "-") {
@@ -249,6 +273,17 @@ pub fn serve_chat(
             Some(Some(Command::Memory { .. })) => {
                 return run_memory(&exe, request, &fallback_cwd, (&project_id, &actor), policy)
             }
+            Some(Some(Command::Secret { .. })) => {
+                return match secret_allowed(&request.argv, policy) {
+                    Ok(()) => run(&exe, request, &fallback_cwd, &own, &actor, policy)
+                        .unwrap_or_else(|error| refused(format!("{error:#}"))),
+                    Err(error) => refused(format!("{error:#}")),
+                };
+            }
+            // ^ A passkey code would let an agent add a key that reveals values.
+            Some(Some(Command::Web {
+                subcommand: Some(crate::cli::WebCmd::Pair { passkey: true, .. }),
+            })) => return refused(SECRET_OWNER.into()),
             // ^ Any other wsx command (sessions, the daemon, routines, the web) runs as the
             // owner's CLI would, for the trusted lead only: it works as a plain session does.
             Some(Some(command))
@@ -484,6 +519,15 @@ fn clap_answer(error: &clap::Error) -> Response {
         stdout,
         stderr,
         code: error.exit_code(),
+    }
+}
+
+/// `wsx secret list` for a task's agent, which `allowed` passed.
+pub fn run_listed(request: Request, cwd: &Path, policy: Policy) -> Response {
+    match std::env::current_exe() {
+        Ok(exe) => run(&exe, request, cwd, "", policy.role.info().name, policy)
+            .unwrap_or_else(|error| refused(format!("{error:#}"))),
+        Err(error) => refused(format!("cannot find the wsx binary: {error}")),
     }
 }
 

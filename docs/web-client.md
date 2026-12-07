@@ -48,6 +48,9 @@ agent_command = []                        # required with session_start, for exa
 [terminal]                                # optional
 ligatures = true                          # false shows operators such as => as separate characters
 
+[secrets]                                 # optional; docs/secrets.md "Web"
+hide_after = 30                           # seconds a shown secret stays on screen
+
 [media]                                   # optional; these are the defaults
 max_file_bytes = 26214400
 quota_bytes = 1073741824
@@ -76,6 +79,8 @@ private_key = "<base64url>"
 | `push` | Web Push for this device | any |
 | `task_view` | read a project's tasks, reports and chat ([web-client-tasks.md](web-client-tasks.md)) | chat |
 | `task_act` | talk to the lead and act on tasks; needs `task_view` | chat |
+| `secrets_read` | Settings > Secrets: names, and Show and Copy behind this device's passkey ([secrets.md](secrets.md)) | any |
+| `secrets_write` | set, replace and remove secrets and the sessions switch, each Save behind the passkey; reads the names too | any |
 
 `projects` is the grant, and a project must also be in the wsx config. A session, pane, worktree or file of a project outside it answers 404, as if it did not exist; `chat::targets` and `chat::projects` are the only code that maps daemon state to the grant. With `"all"`, a project that wsx starts to manage later is reachable at once. The files API and `POST api/sessions` name the project by its wsx id (`project`), and a new session may name a worktree of that project (`worktree`); the page gets both lists in the `workspace` event.
 
@@ -282,7 +287,7 @@ An `.html` or `.htm` file opens as a page, with the same **Source** (the text an
 
 ## Dependencies
 
-`axum` and `tokio` serve HTTP, the event stream and the terminal WebSocket (axum's `ws` feature, `tokio-tungstenite`). `p256`, `hkdf`, `aes-gcm` and `sha2` implement VAPID (RFC 8292) and message encryption (RFC 8291). `ureq` with rustls posts to the push service. No OpenSSL or libcurl is linked.
+`axum` and `tokio` serve HTTP, the event stream and the terminal WebSocket (axum's `ws` feature, `tokio-tungstenite`). `p256`, `hkdf`, `aes-gcm` and `sha2` implement VAPID (RFC 8292) and message encryption (RFC 8291). `ureq` with rustls posts to the push service. `zeroize` wipes a secret's request body ([secrets.md](secrets.md)). No OpenSSL or libcurl is linked.
 
 ## Verification
 

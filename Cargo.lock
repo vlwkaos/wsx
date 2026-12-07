@@ -2297,19 +2297,24 @@ dependencies = [
  "sha2",
  "toml",
  "yaml_serde",
+ "zeroize",
 ]
 
 [[package]]
 name = "wsx-daemon"
 version = "0.43.0"
 dependencies = [
+ "base64 0.22.1",
  "dirs",
  "libc",
+ "p256",
  "serde",
  "serde_json",
+ "sha2",
  "toml",
  "wsx-core",
  "wsx-terminal",
+ "zeroize",
 ]
 
 [[package]]
@@ -2341,6 +2346,7 @@ dependencies = [
  "toml",
  "ureq",
  "wsx-core",
+ "zeroize",
 ]
 
 [[package]]
@@ -2385,6 +2391,9 @@ name = "zeroize"
 version = "1.9.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e13084392c5e4bc371903e2935a5eaeed24905a7511356b883835e18a78f6879"
+dependencies = [
+ "serde",
+]
 
 [[package]]
 name = "zmij"

@@ -1002,7 +1002,9 @@ pub fn adopt_deploy_lock(project_id: &str, fd: i32) -> Result<File> {
             path.display()
         );
     }
+    // ^ Not handed on again: a wsxd this run starts would hold the lock after the run ends.
     // SAFETY: `fd` is open (fstat passed) and this process owns it from here on.
+    unsafe { libc::fcntl(fd, libc::F_SETFD, libc::FD_CLOEXEC) };
     Ok(unsafe { <File as std::os::unix::io::FromRawFd>::from_raw_fd(fd) })
 }
 

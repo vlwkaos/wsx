@@ -469,7 +469,7 @@ pub enum ProjectGroup {
         #[arg(required = true, last = true, value_name = "COMMAND")]
         argv: Vec<String>,
     },
-    /// The project's scheduled routines: `wsx routine` (docs/tasks.md "Routines")
+    /// The project's scheduled routines: `wsx routine`; a routine names a secret, never its value (docs/tasks.md "Routines")
     Routine {
         #[command(subcommand)]
         action: RoutineCmd,

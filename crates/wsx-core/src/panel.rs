@@ -934,8 +934,14 @@ fn clip(text: &str, max: usize) -> String {
 }
 
 /// Run `panel` in `cwd` (argv, no shell) and wait for it, at most its timeout. The output is
-/// stdout, and with a failure stderr after it; its last `MAX_OUTPUT_BYTES` stay.
-pub fn run(panel: &PanelConfig, cwd: &Path) -> PanelRun {
+/// stdout, and with a failure stderr after it; its last `MAX_OUTPUT_BYTES` stay. `secrets`:
+/// the project's values, set for the command and redacted from its output (docs/secrets.md).
+pub fn run(
+    panel: &PanelConfig,
+    cwd: &Path,
+    secrets: &[(String, crate::secret::Value)],
+) -> PanelRun {
+    let redactor = crate::secret::redact::Redactor::new(secrets);
     let result = |status, output: String, truncated, exit| PanelRun {
         status,
         output,
@@ -959,9 +965,15 @@ pub fn run(panel: &PanelConfig, cwd: &Path) -> PanelRun {
         .current_dir(cwd)
         .env("NO_COLOR", "1")
         .env("TERM", "dumb")
+        .envs(
+            secrets
+                .iter()
+                .map(|(name, value)| (name.as_str(), &**value)),
+        )
         .stdin(Stdio::null());
-    // ^ Its own group, so a timeout stops the command's children too.
-    let tail = Bound::Tail(MAX_OUTPUT_BYTES);
+    // ^ Its own group, so a timeout stops the command's children too. A value cut by the
+    // tail's start is still whole in the longer tail, and goes before the cut.
+    let tail = Bound::Tail(MAX_OUTPUT_BYTES + redactor.holdback());
     let ran = match run_bounded(
         &mut command,
         &Options {
@@ -987,10 +999,15 @@ pub fn run(panel: &PanelConfig, cwd: &Path) -> PanelRun {
         (false, Some(0)) => PanelStatus::Ok,
         _ => PanelStatus::Failed,
     };
-    let (mut bytes, mut truncated) = (ran.stdout, ran.stdout_cut > 0);
+    let redacted =
+        |bytes: &[u8]| crate::secret::redact::redact_tail(&redactor, bytes, MAX_OUTPUT_BYTES);
+    let (mut bytes, mut truncated) = (
+        redacted(&ran.stdout),
+        ran.stdout_cut > 0 || ran.stdout.len() > MAX_OUTPUT_BYTES,
+    );
     if status != PanelStatus::Ok {
-        truncated |= ran.stderr_cut > 0;
-        bytes.extend_from_slice(&ran.stderr);
+        truncated |= ran.stderr_cut > 0 || ran.stderr.len() > MAX_OUTPUT_BYTES;
+        bytes.extend_from_slice(&redacted(&ran.stderr));
     }
     if bytes.len() > MAX_OUTPUT_BYTES {
         bytes.drain(..bytes.len() - MAX_OUTPUT_BYTES);
