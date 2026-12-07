@@ -403,7 +403,8 @@ impl Media {
                     .for_each(|name| self.delete(name));
                 return None;
             };
-            row.compact = copy;
+            // ^ A maker that failed keeps the copy another process recorded meanwhile.
+            row.compact = copy.or(row.compact.take());
             let entry = row.clone();
             self.make_room(index, 0, hash);
             Some(entry)
