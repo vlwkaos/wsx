@@ -1,6 +1,6 @@
 # Reply and progress (task 604: built)
 
-Decided by the lead from the owner's words (6685: the main chat piles up too fast and reads as verbose): after a turn the progress lines are hidden, with no muted line under the reply; they stay in the log as `Agent` events. The typing bubble leaves out the lead's name only when the lead's own bubble is the chat's last row, with no other speaker's row between (`leadSpeaksLast` in `web/lib.js`, tested in `tests/typing.test.mjs`: joined, and not joined after an owner message, also one still sending). The mockup shows both: "turn done" (the owner wrote after the reply: name stays) and "lead's bubble is the last row" (joined).
+Decided by the lead from the owner's words (6685: the main chat piles up too fast and reads as verbose): after a turn the progress lines are hidden, with no muted line under the reply; they stay in the log as `Agent` events. The typing bubble leaves out the lead's name only when the lead's own bubble is the chat's last row, with no other speaker's row between (`leadSpeaksLast` in `web/bubbles.js`, tested in `tests/typing.test.mjs`: joined, and not joined after an owner message, also one still sending). The mockup shows both: "turn done" (the owner wrote after the reply: name stays) and "lead's bubble is the last row" (joined).
 
 Mockups: [web 390 px dark](reply-progress/web-390-dark.png), [light](reply-progress/web-390-light.png), [TUI 80 columns](reply-progress/tui-80.png); sources `web.html`, `tui.html`, `mock.css`, `render.mjs`.
 Counts: `analysis/analyze.py` (it reads the owner's chat logs and Claude's session transcripts, not run by any check).
@@ -9,7 +9,7 @@ Counts: `analysis/analyze.py` (it reads the owner's chat logs and Claude's sessi
 
 `turn_text` (`crates/wsx/src/task/agent.rs`) joins every text block of a turn; claude (`claude.rs` `Turns::said`) and pi (`pi.rs` `said`) both call it, so one fix serves both adapters. wsx has no codex adapter. Workers: `TurnResult.text` is also a worker's summary/`say`, so the same function feeds them; the rule below is safe there too (a worker's last block stays).
 
-**Progress is already stored.** Every text block and tool step the agent writes is also logged live as `ChatEvent::Agent { text }` (`on_agent`, chat_runner.rs), clipped to 160 characters (`progress_text`, claude.rs). They are not in the chat (`in_chat`), but the log has them. So no new `progress` list: nothing is deleted when the reply drops them from its text. Only the clip must not lose words (below).
+**Progress is already stored.** Every text block and tool step the agent writes is also logged live as `ChatEvent::Agent { text }` (`on_agent`, chat_runner.rs), clipped to 200 characters (`LINE_CHARS`; it was 160 before this change). They are not in the chat (`in_chat`), but the log has them. So no new `progress` list: nothing is deleted when the reply drops them from its text. Only the clip must not lose words (below).
 
 ## Which blocks are progress (write time)
 
