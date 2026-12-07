@@ -2184,11 +2184,11 @@ try:
     wait_for(lambda: "project:" in remove_tui.text(), "p opened no path prompt", seconds=60)
     remove_tui.send(b"\x1b[200~/tmp/pasted\npath\x1b[201~")
     wait_for(lambda: "project: /tmp/pasted path" in remove_tui.text(), lambda: f"a paste did not land in the path prompt:\n{remove_tui.text()}", seconds=60)
-    # ^ Keys typed in one burst of more than crossterm's 1 KiB read (a terminal without bracketed
-    # paste) all arrive: its default Linux source stalled after the first read
-    # (crossterm-rs/crossterm#1142), so the TUI uses its use-dev-tty source there (crates/wsx/Cargo.toml).
-    remove_tui.send(b"x" * 4000 + b"<<end>>")
-    wait_for(lambda: "<<end" in remove_tui.text(), lambda: f"a burst of 4,000 keys stalled:\n{remove_tui.text()}", seconds=120)
+    # ^ A burst over crossterm's 1 KiB read, with no bracketed paste, arrives whole: its default Linux source stalled
+    # after one read (crossterm-rs/crossterm#1142; crates/wsx/Cargo.toml takes use-dev-tty). The prompt shows only a
+    # long value's head, so as many backspaces follow: the mark lands behind the pasted path only if no key is lost.
+    remove_tui.send(b"x" * 1500 + b"\x7f" * 1500 + b"<<end>>")
+    wait_for(lambda: "project: /tmp/pasted path<<end>>" in remove_tui.text(), lambda: f"a burst of 3,000 keys stalled:\n{remove_tui.text()}", seconds=120)
     remove_tui.send(b"\x1b")
     wait_for(lambda: "project:" not in remove_tui.text(), "Esc did not close the path prompt", seconds=60)
     time.sleep(0.5)
