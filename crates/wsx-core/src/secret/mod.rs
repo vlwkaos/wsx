@@ -499,7 +499,7 @@ mod tests {
     use super::*;
 
     /// No wsxd: no process inherited a value, so a check drops none. A wsxd that cannot be
-    /// asked (here a socket path that is no socket) is an error: the check does not start.
+    /// asked (here a socket path that is no socket) is an error: the check keeps an allow list.
     #[test]
     fn stored_names_are_empty_only_when_no_wsxd_runs() {
         let dir = std::env::temp_dir().join(format!("wsx-names-{}", std::process::id()));

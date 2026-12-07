@@ -5118,13 +5118,48 @@ pub(super) fn light(command: &str) -> bool {
 /// A project command's environment: no `WSX_*` variable from the caller, so its tests act as
 /// the owner, not as the worker or lead that started it. Checks and deploys share it. `WSX_HOME`
 /// stays: it names which wsx this is, not who acts (docs/daemon-discovery.md "Folders").
-/// An error when wsxd cannot name the stored secrets: the check does not start then.
-pub(super) fn clean_env(process: &mut std::process::Command) -> Result<(), String> {
-    for name in dropped_env()? {
-        process.env_remove(name);
+/// When wsxd cannot name the stored secrets (the store is still loading behind a Keychain
+/// prompt, or unreadable), the check gets only `CHECK_ENV` of this host's environment: it may
+/// hold values it cannot name.
+pub(super) fn clean_env(process: &mut std::process::Command) {
+    match dropped_env() {
+        Ok(names) => {
+            for name in names {
+                process.env_remove(name);
+            }
+        }
+        Err(_) => {
+            process.env_clear().envs(
+                std::env::vars().filter(|(name, _)| {
+                    CHECK_ENV.contains(&name.as_str()) || name.starts_with("LC_")
+                }),
+            );
+        }
     }
-    Ok(())
 }
+
+/// What a check keeps of its host's environment when the stored names are unknown.
+const CHECK_ENV: [&str; 19] = [
+    "PATH",
+    "HOME",
+    "USER",
+    "LOGNAME",
+    "SHELL",
+    "TMPDIR",
+    "TERM",
+    "LANG",
+    "TZ",
+    "SSH_AUTH_SOCK",
+    wsx_core::folders::WSX_HOME_ENV,
+    "XDG_CONFIG_HOME",
+    "XDG_STATE_HOME",
+    "XDG_CACHE_HOME",
+    "XDG_DATA_HOME",
+    "CARGO_HOME",
+    "CARGO_TARGET_DIR",
+    "RUSTUP_HOME",
+    "RUSTUP_TOOLCHAIN",
+];
 
 /// This process's environment without what `clean_env` drops, for a command wsxd starts. A
 /// deploy gets the project's values anyway, so stored names wsxd cannot list stay.
@@ -5182,17 +5217,7 @@ pub(super) fn run_check(
         .args(["-c", &format!("exec >'{quoted}' 2>&1\n{command}")])
         .current_dir(working_copy)
         .stdin(std::process::Stdio::null());
-    if let Err(error) = clean_env(&mut process) {
-        return CheckResult {
-            command: command.into(),
-            exit: None,
-            timed_out: false,
-            output: format!("the check did not start: {error}"),
-            ms: 0,
-            queued_ms: 0,
-            stored: false,
-        };
-    }
+    clean_env(&mut process);
     process.envs(env).env(wsx_core::process::OWNER_ENV, mark);
     // ^ The pipes get only what the shell says before its redirection, such as a log it
     // cannot open; then no earlier run's log stands in for this one.
