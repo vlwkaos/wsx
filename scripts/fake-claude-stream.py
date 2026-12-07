@@ -46,6 +46,7 @@ Each user message is a small script of words:
   AUTHFAIL <file>  (manager) fail every turn as Claude's expired sign-in does until <file> exists;
                with AUTHSLOW the failure comes 4 s after the turn starts
   WAUTHFAIL <file>  the same for a worker (a manager's event lines carry task titles, so its own word differs)
+  WKEYCHAIN <file>  (worker) the same, as a token refresh the boundary's keychain deny stops
   CFAUTH <file>  (manager or chat) fail the turn as a 403 block page does ("Failed to authenticate. API Error:
                403 Attention Required! | Cloudflare", no sign-in failure) until <file> exists; WCFAUTH for a worker
   MHANG <file>  (manager) write nothing in the turn until <file> exists, so the host ends it by its quiet
@@ -533,10 +534,18 @@ def transcript(session, text):
 
 
 def limit_probe():
-    """wsx's usage-limit probe (claude.rs `probe_limit`): still limited, until the test writes
-    <trace>.reset, the reset the owner used; then the call goes through."""
+    """wsx's probe outside the boundary (claude.rs `probe_account`): still limited, until the test
+    writes <trace>.reset, the reset the owner used; then the call goes through. <trace>.refresh
+    stands for the sign-in: it names the file the call saves a fresh token to (the AUTHFAIL file),
+    or is empty when nobody is signed in."""
     trace({'limit_probe': True, 'argv': sys.argv[1:], 'cwd': os.getcwd()})
-    if not os.path.exists(TRACE + '.reset'):
+    if os.path.exists(TRACE + '.refresh'):
+        with open(TRACE + '.refresh') as refresh:
+            signed = refresh.read()
+        if not signed:
+            return auth_failure('probe')
+        open(signed, 'w').close()
+    elif not os.path.exists(TRACE + '.reset'):
         return usage_limit('probe', 600)
     info = {'status': 'allowed', 'resetsAt': int(time.time()) + 18000, 'rateLimitType': 'five_hour'}
     emit({'type': 'rate_limit_event', 'rate_limit_info': info, 'session_id': 'probe'})
@@ -717,6 +726,9 @@ def main():
         words = text.split()
         if 'WAUTHFAIL' in words and not os.path.exists(words[words.index('WAUTHFAIL') + 1]):
             auth_failure(session)
+            continue
+        if 'WKEYCHAIN' in words and not os.path.exists(words[words.index('WKEYCHAIN') + 1]):
+            auth_failure(session, KEYCHAIN_REFUSED)
             continue
         if 'WCFAUTH' in words and not os.path.exists(words[words.index('WCFAUTH') + 1]):
             blocked_403(session)
@@ -1007,9 +1019,13 @@ def usage_limit(session, seconds, representative=False):
           'usage': {'input_tokens': 0, 'output_tokens': 0}})
 
 
-def auth_failure(session):
+KEYCHAIN_REFUSED = ("Failed to refresh OAuth token: can't save to the Keychain. If locked, run "
+                    "`security unlock-keychain`. If sandboxed, use `claude setup-token`. Otherwise, retry, then "
+                    "`claude auth login`")
+
+
+def auth_failure(session, words='Failed to authenticate: OAuth session expired and could not be refreshed'):
     """Claude's expired sign-in: the synthetic API error and its result, before any model call."""
-    words = 'Failed to authenticate: OAuth session expired and could not be refreshed'
     emit({'type': 'assistant', 'parent_tool_use_id': None, 'session_id': session, 'isApiErrorMessage': True,
           'message': {'model': '<synthetic>', 'content': [{'type': 'text', 'text': words}],
                       'usage': {'input_tokens': 0, 'output_tokens': 0}}})

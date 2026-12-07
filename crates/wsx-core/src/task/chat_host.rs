@@ -714,6 +714,10 @@ pub struct LimitHold {
     /// at once when the owner writes, until a sign-in lets it through. ref: docs/tasks.md "Chat host"
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub auth: bool,
+    /// The failed sign-in's reason, until the owner is told: only once the account's record
+    /// asks (`store::sign_in_asks_owner`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub untold: Option<String>,
     /// The hold is the account's usage limit: it ends as soon as the account's record does,
     /// also before the provider's reset time. ref: docs/tasks.md "Agents"
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]

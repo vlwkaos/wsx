@@ -213,9 +213,9 @@ fn one_rule_decides_the_stage_the_counts_the_push_and_the_band() {
             reminder.words
         );
     }
-    // ^ A limit wait pushes while its account's failed sign-in is on record: only the owner can
-    // end it. Between two tries (the retry time past, no success yet) it still does, and a failed
-    // retry keeps the first failure's start, so a reader pushes the failure once.
+    // ^ A limit wait pushes once its account's failed sign-in is the owner's to fix: a host's own
+    // refresh failed first. Between two tries (the retry time past, no success yet) it still
+    // does, and a failed retry keeps the first failure's start, so a reader pushes it once.
     let limited = ids[cases
         .iter()
         .position(|case| case.0 == "waits for the limit")
@@ -224,9 +224,11 @@ fn one_rule_decides_the_stage_the_counts_the_push_and_the_band() {
     let record = record.as_ref().unwrap();
     let pushes = || needs::pushes(needs::stage(dir, record, false), record);
     store::mark_sign_in_failed("claude", 1_000).unwrap();
+    assert!(!pushes(), "no push while the host may refresh the sign-in");
+    store::note_sign_in_refresh("claude", false, 2_000).unwrap();
     assert!(
         pushes(),
-        "a failed sign-in pushes, also past its retry time"
+        "a sign-in no refresh fixed pushes, also past its retry time"
     );
     store::mark_sign_in_failed("claude", 9_000).unwrap();
     assert_eq!(needs::sign_in_failed_since(record), Some(1_000));

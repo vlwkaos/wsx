@@ -4,6 +4,7 @@
 use super::{now_unix_ms, text, LogEntry, LogEvent, MessageKind, TaskRecord, WaitOn};
 use crate::config::global::is_agent_name;
 use anyhow::{anyhow, bail, Context, Result};
+use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::fs::{self, DirBuilder, File, OpenOptions};
 use std::io::{BufRead, BufReader, Read, Seek, SeekFrom, Write};
@@ -524,9 +525,9 @@ pub fn clear_limit(account: &str) {
     }
 }
 
-/// Claim `account`'s next limit probe at `now_ms`: false while another host probed within
+/// Claim `account`'s next probe at `now_ms`: false while another host probed within
 /// `every_ms`, so one host on the machine asks the provider, not each one.
-pub fn claim_limit_probe(account: &str, now_ms: u64, every_ms: u64) -> bool {
+pub fn claim_probe(account: &str, now_ms: u64, every_ms: u64) -> bool {
     let Ok(path) = account_file(account, ".probe.json") else {
         return false;
     };
@@ -571,28 +572,94 @@ pub fn sign_in_retry_ms() -> u64 {
         .map_or(SIGN_IN_RETRY_MS, |secs| secs * 1000)
 }
 
-/// Record that `account`'s sign-in failed at `now_ms`: every host on this machine skips the
-/// account until `sign_in_retry_ms` has passed, with no call to learn it. A failed retry keeps
-/// the first failure's `since_ms`: the record is one failure until a success removes it.
-pub fn mark_sign_in_failed(account: &str, now_ms: u64) -> Result<()> {
+/// A failed sign-in on record (`<account>.auth.json`): one failure, from the first turn it
+/// refused to the first that succeeds. ref: docs/tasks.md "Agents"
+#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize)]
+#[serde(default)]
+struct SignIn {
+    since_ms: u64,
+    /// When the hosts try the account again.
+    until_ms: u64,
+    /// The sign-in is the owner's to fix: no refresh got a turn through.
+    refused: bool,
+    /// When a refresh outside the boundary last went through.
+    refreshed_ms: Option<u64>,
+}
+
+impl SignIn {
+    /// A refresh went through within the retry period: another one now would not help.
+    fn just_refreshed(&self, now_ms: u64) -> bool {
+        self.refreshed_ms
+            .is_some_and(|at| at.saturating_add(sign_in_retry_ms()) > now_ms)
+    }
+}
+
+fn read_sign_in(account: &str) -> Option<SignIn> {
+    let bytes = read_bounded_if_exists(&account_file(account, ".auth.json").ok()?, 4096).ok()??;
+    serde_json::from_slice(&bytes).ok()
+}
+
+fn write_sign_in(account: &str, record: SignIn) -> Result<()> {
     let path = account_file(account, ".auth.json")?;
     if let Some(dir) = path.parent() {
         fs::create_dir_all(dir).with_context(|| format!("cannot create {}", dir.display()))?;
     }
-    let since_ms = sign_in_failed_since(account).map_or(now_ms, |since| since.min(now_ms));
-    write_atomic(
-        &path,
-        serde_json::json!({ "since_ms": since_ms, "until_ms": now_ms + sign_in_retry_ms() })
-            .to_string()
-            .as_bytes(),
+    write_atomic(&path, &serde_json::to_vec(&record)?)
+}
+
+/// Record that `account`'s sign-in failed at `now_ms`: every host on this machine skips the
+/// account until `sign_in_retry_ms` has passed, with no call to learn it. A failed retry keeps
+/// the first failure's `since_ms`. A turn that fails after its wait ended, by a refresh or by
+/// the retry time, makes the sign-in the owner's to fix.
+pub fn mark_sign_in_failed(account: &str, now_ms: u64) -> Result<()> {
+    let old = read_sign_in(account);
+    let refused = old.is_some_and(|old| match old.refreshed_ms {
+        Some(_) => old.just_refreshed(now_ms),
+        None => old.refused || old.until_ms <= now_ms,
+    });
+    write_sign_in(
+        account,
+        SignIn {
+            since_ms: old.map_or(now_ms, |old| old.since_ms.min(now_ms)),
+            until_ms: now_ms + sign_in_retry_ms(),
+            refused,
+            refreshed_ms: old
+                .filter(|old| old.just_refreshed(now_ms))
+                .and_then(|old| old.refreshed_ms),
+        },
     )
 }
 
-/// When `account`'s failed sign-in began, while it is on record (also between two tries: only
-/// a success removes it).
-pub fn sign_in_failed_since(account: &str) -> Option<u64> {
-    let bytes = read_bounded_if_exists(&account_file(account, ".auth.json").ok()?, 4096).ok()??;
-    serde_json::from_slice::<serde_json::Value>(&bytes).ok()?["since_ms"].as_u64()
+/// Whether a refresh outside the boundary may help `account`'s failed sign-in now: one is on
+/// record, and none went through within the retry period.
+pub fn sign_in_refresh_due(account: &str, now_ms: u64) -> bool {
+    read_sign_in(account).is_some_and(|record| !record.just_refreshed(now_ms))
+}
+
+/// A refresh outside the boundary answered. One that went through ends the wait, and the record
+/// stays until a turn succeeds; a failed one leaves the sign-in to the owner.
+pub fn note_sign_in_refresh(account: &str, went_through: bool, now_ms: u64) -> Result<()> {
+    let Some(mut record) = read_sign_in(account) else {
+        return Ok(());
+    };
+    if went_through && !record.just_refreshed(now_ms) {
+        record.until_ms = now_ms;
+        record.refreshed_ms = Some(now_ms);
+    } else if !went_through && !record.refused {
+        record.refused = true;
+        record.until_ms = now_ms + sign_in_retry_ms();
+    } else {
+        return Ok(());
+    }
+    write_sign_in(account, record)
+}
+
+/// When `account`'s failed sign-in began, once it is the owner's to fix: at once, but for
+/// Claude's, which a host first tries to refresh itself.
+pub fn sign_in_asks_owner(account: &str) -> Option<u64> {
+    read_sign_in(account)
+        .filter(|record| account != "claude" || record.refused)
+        .map(|record| record.since_ms)
 }
 
 /// Whose limit and credit a turn runs on: Claude's account, or a Pi provider's
@@ -607,9 +674,7 @@ pub fn account(adapter: &str, model: &str) -> String {
 
 /// When `account` may be tried again, while its failed sign-in is on record.
 pub fn sign_in_failed_until(account: &str, now_ms: u64) -> Option<u64> {
-    let bytes = read_bounded_if_exists(&account_file(account, ".auth.json").ok()?, 4096).ok()??;
-    let until_ms =
-        serde_json::from_slice::<serde_json::Value>(&bytes).ok()?["until_ms"].as_u64()?;
+    let until_ms = read_sign_in(account)?.until_ms;
     (until_ms > now_ms).then_some(until_ms)
 }
 

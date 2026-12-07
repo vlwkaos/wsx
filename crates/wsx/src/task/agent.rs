@@ -98,8 +98,9 @@ pub fn hung_turn(quiet: Duration) -> TurnResult {
 }
 
 /// An error result that says the agent's sign-in failed (Claude's `Failed to authenticate:
-/// OAuth session expired ...`). Only a new sign-in helps, and a running agent process keeps
-/// its old credentials, so the retry needs a new process. ref: docs/tasks.md "Chat host"
+/// OAuth session expired ...`), or that it could not save a refreshed token. A running agent
+/// process keeps its old credentials, so the retry needs a new process.
+/// ref: docs/tasks.md "Chat host"
 pub fn auth_failed(text: &str) -> bool {
     let text = text.to_ascii_lowercase();
     // ^ Claude Code (2.1.316) names a real sign-in failure by its cause: "Failed to
@@ -107,7 +108,9 @@ pub fn auth_failed(text: &str) -> bool {
     // "Please run /login", "Not logged in", "Invalid API key", or a 401. Its "Failed to
     // authenticate. API Error: <status>: <body>" wraps any 401 or 403 answer, also a 403 block
     // page ("Attention Required! | Cloudflare"), which no new sign-in fixes: the prefix alone
-    // is no evidence.
+    // is no evidence. A refresh it could not finish says "Failed to refresh OAuth token: can't
+    // save to the Keychain ..." (inside the boundary, always) or "... another Claude Code process
+    // is refreshing it or exited mid-refresh" (2.1.332); its disk-full one is no sign-in failure.
     [
         "oauth session expired",
         "oauth token has expired",
@@ -116,6 +119,8 @@ pub fn auth_failed(text: &str) -> bool {
         "please run /login",
         "not logged in",
         "api error: 401",
+        "can't save to the keychain",
+        "another claude code process is refreshing it",
     ]
     .iter()
     .any(|sign| text.contains(sign))
@@ -380,11 +385,15 @@ pub fn blocked_until(account: &str, now_ms: u64) -> Option<u64> {
 }
 
 /// Note that `account`'s sign-in failed, so every host skips it until the retry time returned
-/// (unix ms), and the message when the record cannot be written. ref: docs/tasks.md "Agents"
+/// (unix ms), and the message when the record cannot be written. Claude's token is then tried
+/// outside the boundary at once (`claude::probe_account`). ref: docs/tasks.md "Agents"
 pub fn record_sign_in_failed(adapter: &str, model: &str, now_ms: u64) -> (u64, Option<String>) {
     let problem = store::mark_sign_in_failed(&account(adapter, model), now_ms)
         .err()
         .map(|error| format!("cannot record the failed sign-in: {error:#}"));
+    if adapter == "claude" {
+        super::claude::probe_account();
+    }
     (now_ms + store::sign_in_retry_ms(), problem)
 }
 

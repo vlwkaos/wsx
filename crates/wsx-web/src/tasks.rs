@@ -29,7 +29,7 @@ use wsx_core::task::{
     needs::{self, Attention, Stage, YouSource, APPROVAL_RANK},
     owner, stall, status,
     store::{self, ChatDir, TaskDir},
-    view, HostRequest, LogEvent, MessageKind, TaskRecord, TaskState, MAX_MESSAGE_BYTES,
+    view, HostRequest, LogEvent, MessageKind, TaskRecord, TaskState, WaitOn, MAX_MESSAGE_BYTES,
 };
 
 const SUMMARY_CHARS: usize = 240;
@@ -1575,15 +1575,19 @@ fn notice(scope: &Scope, watch: &mut Watch) {
         let Ok(record) = record else { continue };
         let now = (record.state, record.revision);
         let before = seen.insert(record.id, now);
-        // ^ Only a task that waits for an answer pushes (`needs::pushes`), a failed sign-in once.
-        if !first
-            && before != Some(now)
+        // ^ Only a task that waits for an answer pushes (`needs::pushes`), a failed sign-in once:
+        // it can come to ask the owner while the task's state stays the same.
+        let signed_out = record
+            .waits_on(WaitOn::Limit)
+            .then(|| needs::sign_in_failed_since(&record))
+            .flatten();
+        if (before != Some(now) || signed_out.is_some())
             && needs::pushes(needs::stage(&dir, &record, land_auto), &record)
         {
-            let repeat = needs::sign_in_failed_since(&record).is_some_and(|since| {
+            let repeat = signed_out.is_some_and(|since| {
                 watch.signed_out.insert((scope.project, record.id), since) == Some(since)
             });
-            if !repeat {
+            if !first && !repeat {
                 watch.pending.add((scope.project, Key::Task(record.id)));
             }
         }

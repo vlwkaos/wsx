@@ -2771,7 +2771,7 @@ impl Host {
         };
         let shown_ms = wait.until_ms;
         if self.record.adapter == "claude" {
-            super::claude::probe_limit();
+            super::claude::probe_account();
         }
         match self.ask(Ask::Look, now) {
             Next::Wait(until_ms) => {

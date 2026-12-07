@@ -1258,7 +1258,7 @@ impl ChatRunner {
         let now = now_unix_ms();
         // ^ The own account's probe, whatever agent runs now.
         if self.adapter == "claude" {
-            claude::probe_limit();
+            claude::probe_account();
         }
         let held = self.state.limit.clone();
         if held.is_none() && !self.work_waiting() {
@@ -1274,7 +1274,12 @@ impl ChatRunner {
             Next::Stay => {
                 if let Some(hold) = self.state.limit.as_mut().filter(|hold| now < hold.until_ms) {
                     hold.until_ms = now;
-                    self.say("the usage limit has lifted: the chat continues");
+                    let lifted = if hold.auth {
+                        "the sign-in is tried again"
+                    } else {
+                        "the usage limit has lifted"
+                    };
+                    self.say(&format!("{lifted}: the chat continues"));
                     self.save();
                 }
                 false
@@ -1282,6 +1287,7 @@ impl ChatRunner {
             Next::Wait(until_ms) => {
                 let announce = self.state.limit.is_none();
                 self.hold_on_account(until_ms, 0, ids, events, announce, now);
+                self.ask_sign_in();
                 self.stand_in();
                 true
             }
@@ -1319,6 +1325,10 @@ impl ChatRunner {
         now: u64,
     ) {
         let auth = store::sign_in_failed_until(&self.account(), now).is_some();
+        // ^ A sign-in's try must run in a new process: the running one keeps its credentials.
+        if let Some(agent) = auth.then(|| self.agent.take()).flatten() {
+            agent.stop();
+        }
         let before = self.state.limit.as_ref();
         self.state.limit = Some(LimitHold {
             until_ms,
@@ -1327,6 +1337,7 @@ impl ChatRunner {
             events,
             switched: before.is_some_and(|hold| hold.switched),
             auth,
+            untold: before.and_then(|hold| hold.untold.clone()),
             account: true,
         });
         self.save();
@@ -1338,6 +1349,28 @@ impl ChatRunner {
                 until: Some(self.held_until(until_ms, now)),
             });
         }
+    }
+
+    /// Tell the owner to sign in again, once per hold and only when the account's record asks:
+    /// for Claude, after a refresh outside the boundary did not help. ref: docs/tasks.md "Chat host"
+    fn ask_sign_in(&mut self) {
+        if store::sign_in_asks_owner(&self.account()).is_none() {
+            return;
+        }
+        let Some(hold) = self.state.limit.as_mut() else {
+            return;
+        };
+        let (Some(reason), until_ms) = (hold.untold.take(), hold.until_ms) else {
+            return;
+        };
+        self.save();
+        self.log(ChatEvent::Stopped {
+            reason: format!(
+                "{reason}. Sign in again (`claude /login`); the runner retries every {} min.",
+                store::sign_in_retry_ms().div_ceil(60_000)
+            ),
+        });
+        self.alert_failed(&reason, Some(until_ms));
     }
 
     /// `wsx project stop`: the running turn and a hold end with no retry and no reply, and the
@@ -2075,33 +2108,22 @@ impl ChatRunner {
             let attempt = self.state.limit.as_ref().map_or(0, |hold| hold.attempt) + 1;
             let reason = clip(result.text.lines().next().unwrap_or_default(), 200);
             self.say(&format!("agent error, attempt {attempt}: {reason}"));
-            // ^ A failed sign-in waits for the owner's new one: no doubling backoff and no new
-            // conversation, but a new process each try, since the running one keeps its old
-            // credentials. Logged once, not on each try.
-            // ^ A failed sign-in: every host skips the account, and the running process keeps
-            // its old credentials, so the next try is a new one. The account's record decides
-            // where (`refused`), as for a limit; the chat hears "Sign in again" once per hold.
+            // ^ A failed sign-in: no doubling backoff and no new conversation. Every host skips
+            // the account, and its record decides where (`refused`), as for a limit; the next
+            // try is a new process. The owner hears "Sign in again" once per hold.
             if agent::auth_failed(&result.text) {
                 let (until_ms, problem) = agent::record_sign_in_failed(&adapter, &model, now);
                 if let Some(message) = problem {
                     self.say(&message);
                 }
-                if let Some(agent) = self.agent.take() {
-                    agent.stop();
-                }
                 let was_auth = self.state.limit.as_ref().is_some_and(|hold| hold.auth);
                 self.refused(until_ms, attempt, to, now);
-                if self.state.limit.as_ref().is_some_and(|hold| hold.auth) && !was_auth {
-                    self.log(ChatEvent::Stopped {
-                        reason: format!(
-                            "{reason}. Sign in again (`claude /login`); the runner retries \
-                             every {} min.",
-                            store::sign_in_retry_ms().div_ceil(60_000)
-                        ),
-                    });
-                    let until = self.state.limit.as_ref().map(|hold| hold.until_ms);
-                    self.alert_failed(&reason, until);
+                if let Some(hold) = self.state.limit.as_mut().filter(|hold| hold.auth) {
+                    if !was_auth {
+                        hold.untold = Some(reason);
+                    }
                 }
+                self.ask_sign_in();
                 self.save();
                 self.report(runtime::AgentState::Error);
                 return;
@@ -2117,6 +2139,7 @@ impl ChatRunner {
                 events: self.turn_events,
                 switched: rotate || self.state.limit.as_ref().is_some_and(|hold| hold.switched),
                 auth: false,
+                untold: None,
                 account: false,
             });
             self.save();
