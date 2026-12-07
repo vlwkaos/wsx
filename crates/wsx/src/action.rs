@@ -57,7 +57,7 @@ pub enum Action {
     InputBackTab,
     /// `⌥⏎` in a text field: a new line where the field holds more than one.
     InputNewline,
-    /// `^g` in the chat of chat mode: the keys go to the chat rail.
+    /// `^g` in the chat of chat mode: the keys go to the sidebar (Home's list), or back to Home when none is drawn.
     ChatRail,
     InputEscape,
     LiteralEscape,
