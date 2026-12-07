@@ -10,6 +10,8 @@ use std::cell::{Cell, RefCell};
 pub enum Spot {
     /// Home's or For you's list, or the sidebar: the row under the point, none on a gap.
     List(Option<usize>),
+    /// A folder's heading in the list: the folder's first row.
+    Heading(usize),
     /// A line of the chat's messages (an index into the wrapped lines) and the column in it.
     Messages { line: usize, col: usize },
     /// A To check item, an approval or an open question under the messages: its index.
@@ -32,6 +34,8 @@ pub struct Areas {
     pub list_offset: Cell<usize>,
     /// The row each line of the list's body belongs to; none for a band's heading or a gap.
     pub owners: RefCell<Vec<Option<usize>>>,
+    /// The lines of the list's body that are a folder's heading.
+    pub headings: RefCell<Vec<usize>>,
     /// The chat pane, its messages as drawn (the first wrapped line shown is `first`), the
     /// items under them, the task beside the chat and the chat's tasks over it.
     pub chat: Cell<Rect>,
@@ -72,6 +76,7 @@ impl Areas {
         ];
         drawn.iter().for_each(|area| area.set(Rect::default()));
         self.owners.borrow_mut().clear();
+        self.headings.borrow_mut().clear();
         self.urls.borrow_mut().clear();
     }
 
@@ -109,9 +114,11 @@ impl Areas {
         let list = self.list.get();
         if inside(list, col, row) {
             let line = self.list_offset.get() + usize::from(row - list.y);
-            return Some(Spot::List(
-                self.owners.borrow().get(line).copied().flatten(),
-            ));
+            let owner = self.owners.borrow().get(line).copied().flatten();
+            return Some(match owner {
+                Some(row) if self.headings.borrow().contains(&line) => Spot::Heading(row),
+                owner => Spot::List(owner),
+            });
         }
         None
     }

@@ -605,6 +605,9 @@ fn render_overlay(frame: &mut Frame, area: Rect, app: &mut App) {
             if let (true, Some((_, form))) = (wide, &home.new_chat) {
                 home::render_new_chat(frame, area, form, home.areas.composer_lines.get());
             }
+            if let Some(form) = &home.line {
+                home::render_line_form(frame, area, form);
+            }
         }
         Mode::Workspace
         | Mode::Terminal { .. }
@@ -782,6 +785,11 @@ fn status_bar_view(app: &App) -> StatusBarView {
             theme::ModeBadge::Info,
             vec!["Enter: create".into(), "Esc: cancel".into()],
         ),
+        Mode::Chats { home } if home.line.is_some() => (
+            "CHATS",
+            theme::ModeBadge::Info,
+            vec!["Enter: save".into(), "Esc: cancel".into()],
+        ),
         Mode::Chats { home } if home.usage.is_some() => (
             "USAGE",
             theme::ModeBadge::Info,
@@ -805,6 +813,8 @@ fn status_bar_view(app: &App) -> StatusBarView {
                         "(n)ew chat".into(),
                         "(d)close chat".into(),
                         "(x)dismiss".into(),
+                        "(R)ename".into(),
+                        "(g)folder".into(),
                     ]);
                 }
                 hints.extend([

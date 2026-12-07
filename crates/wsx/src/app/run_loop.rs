@@ -121,6 +121,7 @@ impl App {
             // ^ The sidebar takes the keys of Home's list, as Home does.
             Mode::Chats { home }
                 if home.new_chat.is_some()
+                    || home.line.is_some()
                     || (!home.overlay()
                         && home.view.as_ref().is_some_and(|view| {
                             view.focus() != crate::chat_view::Region::Rail

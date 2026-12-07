@@ -44,7 +44,12 @@ pub fn emit(out: &mut impl Write, runs: &[Run]) -> io::Result<()> {
         // ^ The look of a link in the chat: accent and underlined, reversed when selected. This
         // write goes past ratatui's buffer, which drops control characters: a run with one in
         // its address or its words would reach the terminal as an escape, so it is not linked.
-        if run.url.chars().chain(run.text.chars()).any(char::is_control) {
+        if run
+            .url
+            .chars()
+            .chain(run.text.chars())
+            .any(char::is_control)
+        {
             continue;
         }
         let reverse = if run.selected { ";7" } else { "" };
@@ -97,7 +102,10 @@ mod tests {
         ] {
             let mut screened = Vec::new();
             emit(&mut screened, &[hostile]).unwrap();
-            assert_eq!(screened, b"\x1b7\x1b8", "only the cursor's save and restore");
+            assert_eq!(
+                screened, b"\x1b7\x1b8",
+                "only the cursor's save and restore"
+            );
         }
         // ^ Nothing to link: nothing written, not even the cursor's save.
         let mut none = Vec::new();

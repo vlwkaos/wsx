@@ -7,7 +7,7 @@ use super::{
 };
 use crate::{
     chat_view::Region,
-    home::{Home, Screen, UsageView},
+    home::{Home, LineForm, Screen, UsageView},
 };
 use ratatui::{
     layout::Rect,
@@ -53,6 +53,7 @@ fn render_list(frame: &mut Frame, list: Rect, listed: Listed, home: &Home) {
         lines,
         selected,
         owners,
+        headings,
     } = listed;
     let offset = selected.map_or(0, |line| {
         (line + 2).saturating_sub(usize::from(list.height))
@@ -61,6 +62,7 @@ fn render_list(frame: &mut Frame, list: Rect, listed: Listed, home: &Home) {
     home.areas.list.set(list);
     home.areas.list_offset.set(offset);
     *home.areas.owners.borrow_mut() = owners;
+    *home.areas.headings.borrow_mut() = headings;
 }
 
 /// A list's lines, the line of the selected row, and the row each line belongs to (the mouse's).
@@ -68,6 +70,7 @@ struct Listed {
     lines: Vec<Line<'static>>,
     selected: Option<usize>,
     owners: Vec<Option<usize>>,
+    headings: Vec<usize>,
 }
 
 /// The sidebar's width at a terminal `total` columns wide: a quarter of it, as wide as a row's
@@ -189,6 +192,7 @@ fn empty(home: &Home, words: &str) -> Listed {
         lines: vec![muted(words)],
         selected: None,
         owners: vec![None],
+        headings: Vec::new(),
     }
 }
 
@@ -200,8 +204,36 @@ fn chat_lines(home: &Home, width: usize) -> Listed {
         return empty(home, "No chats yet: (n)ew chat");
     }
     let mut lines = Vec::new();
+    let (mut owners, mut headings, mut selected_at) = (Vec::new(), Vec::new(), 0);
+    let foldered = home.chats.iter().any(|row| row.folder.is_some());
     for (at, row) in home.chats.iter().enumerate() {
         let selected = at == home.selected;
+        if home.tucked(at) {
+            continue;
+        }
+        if foldered && (at == 0 || home.chats[at - 1].folder != row.folder) {
+            let line = folder_line(home, at, width);
+            // ^ No folder's heading folds nothing: it is no row's.
+            if row.folder.is_some() {
+                headings.push(lines.len());
+            }
+            owners.push(row.folder.as_ref().map(|_| at));
+            if home.stands(at) {
+                if selected {
+                    selected_at = lines.len();
+                }
+                lines.push(match selected {
+                    true => selected_line(line),
+                    false => line,
+                });
+                continue;
+            }
+            lines.push(line);
+        }
+        if selected {
+            selected_at = lines.len();
+        }
+        owners.extend([Some(at); 2]);
         let marks = super::workspace_tree::tray_marks(
             row.counts.running,
             row.counts.needs,
@@ -266,12 +298,43 @@ fn chat_lines(home: &Home, width: usize) -> Listed {
         }
     }
     Listed {
-        owners: (0..home.chats.len())
-            .flat_map(|row| [Some(row); 2])
-            .collect(),
+        owners,
+        headings,
         lines,
-        selected: Some(home.selected * 2),
+        selected: Some(selected_at),
     }
+}
+
+/// A folder's heading over its chats; folded, with their count and what waits in them.
+fn folder_line(home: &Home, at: usize, width: usize) -> Line<'static> {
+    let folder = &home.chats[at].folder;
+    let name = folder.as_deref().unwrap_or("No folder");
+    let folded = home.stands(at);
+    let mark = match (folder, folded) {
+        (None, _) => "",
+        (Some(_), true) => "▸ ",
+        (Some(_), false) => "▾ ",
+    };
+    let mut spans = vec![Span::styled(
+        truncate_to_width(&format!("{mark}{name}"), width.saturating_sub(10)),
+        Style::default().fg(theme::TEXT_MUTED).bold(),
+    )];
+    if folded {
+        let rows = home.chats.iter().filter(|row| row.folder == *folder);
+        let (mut count, mut running, mut needs, mut check) = (0, 0, 0, 0);
+        for row in rows {
+            count += 1;
+            running += row.counts.running;
+            needs += row.counts.needs;
+            check += row.counts.check;
+        }
+        spans.push(Span::styled(
+            format!(" ({count})"),
+            Style::default().fg(theme::TEXT_SUBTLE),
+        ));
+        spans.extend(super::workspace_tree::tray_marks(running, needs, check));
+    }
+    Line::from(spans)
 }
 
 /// A selected row: the row style, and every word in the text color, which every mark's color
@@ -333,6 +396,7 @@ fn routine_lines(home: &Home, width: usize) -> Listed {
     }
     Listed {
         owners: (0..lines.len()).map(Some).collect(),
+        headings: Vec::new(),
         lines,
         selected: Some(home.selected),
     }
@@ -390,6 +454,7 @@ fn you_lines(home: &Home, width: usize) -> Listed {
         lines,
         selected: Some(chosen),
         owners,
+        headings: Vec::new(),
     }
 }
 
@@ -425,6 +490,36 @@ fn render_usage(frame: &mut Frame, inner: Rect, usage: &UsageView) {
 
 /// The New chat form over the list: a line each for the name, the goal and, when the config
 /// has entries, the agent; a refusal under them. ref: docs/tasks.md "TUI"
+pub fn render_line_form(frame: &mut Frame, area: Rect, form: &LineForm) {
+    let popup = super::popup_upper(area, area.width.min(64), 3);
+    frame.render_widget(Clear, popup);
+    let title = match form.folder {
+        true => format!(" Folder of {} ", form.chat),
+        false => format!(" Rename {} ", form.chat),
+    };
+    let hints = Line::from(vec![
+        Span::styled(" Enter save", Style::default().fg(theme::TEXT)),
+        Span::styled(
+            "  empty clears  Esc cancel ",
+            Style::default().fg(theme::TEXT_MUTED),
+        ),
+    ]);
+    frame.render_widget(
+        super::popup_block(Line::from(title), hints, Style::default().fg(theme::ACCENT)),
+        popup,
+    );
+    if popup.width < 4 || popup.height < 3 {
+        return;
+    }
+    let body = Rect::new(popup.x + 1, popup.y + 1, popup.width - 2, 1);
+    let state = &form.input;
+    let text = format!("{}{}", state.prompt, state.buffer);
+    let at = state.prompt.len() + state.cursor;
+    let (rows, cursor) = super::text::soft_wrap(&text, at, usize::from(body.width), 1);
+    frame.render_widget(Paragraph::new(rows.join("")), body);
+    frame.set_cursor_position((body.x + cursor.0.min(body.width.saturating_sub(1)), body.y));
+}
+
 pub fn render_new_chat(
     frame: &mut Frame,
     area: Rect,

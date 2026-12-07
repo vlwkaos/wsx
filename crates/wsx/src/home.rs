@@ -7,6 +7,7 @@ use crate::{
     chat_areas::{Areas, Spot},
     chat_view::{ChatView, Region},
     refresh::{self, Due},
+    ui::{input::InputState, text_form::dispatch_text_edit},
 };
 use serde_json::Value;
 use std::{
@@ -16,7 +17,7 @@ use std::{
     sync::mpsc,
 };
 use wsx_core::task::{
-    chats_home, ledger,
+    chats, chats_home, ledger,
     needs::ChatCounts,
     now_unix_ms, owner,
     store::{self, Stamp},
@@ -65,6 +66,15 @@ pub struct ChatRow {
     pub private: bool,
     /// The chat's lead is working now (its host's status, as the web's Home reads `busy`).
     pub busy: bool,
+    /// The Home folder the owner put the chat in (`chats_home::folder`).
+    pub folder: Option<String>,
+}
+
+/// The one-line form of a chat's row: `R` renames the chat, `g` puts it in a folder.
+pub struct LineForm {
+    pub chat: String,
+    pub folder: bool,
+    pub input: InputState,
 }
 
 /// One item that waits for the owner (`Attention::items`), under its chat.
@@ -129,6 +139,9 @@ pub struct Home {
     drafts: HashMap<String, HashMap<Option<String>, String>>,
     /// The New chat form (`n`) and the project it makes the chat in.
     pub new_chat: Option<(usize, crate::task_new_chat::NewChat)>,
+    pub line: Option<LineForm>,
+    /// The folders shown as their heading only.
+    pub folded: HashSet<String>,
     /// A chat's close (`d`), waiting for `y`: the chat's index in `chats`.
     pub close_chat: Option<usize>,
     pub notice: Option<(String, bool)>,
@@ -158,6 +171,8 @@ impl Home {
             areas: Areas::default(),
             drafts: HashMap::new(),
             new_chat: None,
+            line: None,
+            folded: HashSet::new(),
             close_chat: None,
             notice: None,
             help: None,
@@ -362,6 +377,9 @@ impl Home {
             })
             .unwrap_or(self.selected)
             .min(self.len().saturating_sub(1));
+        if self.tucked(self.selected) {
+            self.selected = self.head(self.selected);
+        }
     }
 
     fn selected_target(&self) -> Option<(String, usize)> {
@@ -406,10 +424,111 @@ impl Home {
     }
 
     pub fn select(&mut self, delta: isize) {
-        self.selected = self
-            .selected
-            .saturating_add_signed(delta)
-            .min(self.len().saturating_sub(1));
+        let last = self.len().saturating_sub(1);
+        let mut at = self.selected.saturating_add_signed(delta).min(last);
+        // ^ A folded folder is one row, its first chat's: the others are stepped over.
+        while self.tucked(at) {
+            let next = at.saturating_add_signed(delta.signum()).min(last);
+            if next == at {
+                at = self.head(at);
+            } else {
+                at = next;
+            }
+        }
+        self.selected = at;
+    }
+
+    /// The first row of the folder of chat row `at`; the rows of a folder are together.
+    fn head(&self, at: usize) -> usize {
+        let folder = &self.chats[at].folder;
+        self.chats
+            .iter()
+            .position(|row| row.folder == *folder)
+            .unwrap_or(at)
+    }
+
+    /// Whether chat row `at` of Home is out of sight in a folded folder.
+    pub fn tucked(&self, at: usize) -> bool {
+        self.screen == Screen::Home && self.is_folded(at) && self.head(at) != at
+    }
+
+    /// Whether chat row `at` stands for its folded folder.
+    pub fn stands(&self, at: usize) -> bool {
+        self.screen == Screen::Home && self.is_folded(at) && self.head(at) == at
+    }
+
+    fn is_folded(&self, at: usize) -> bool {
+        let folder = self.chats.get(at).and_then(|row| row.folder.as_ref());
+        folder.is_some_and(|folder| self.folded.contains(folder))
+    }
+
+    /// Fold or open the selected row's folder; with neither, the other of the two.
+    fn fold(&mut self, fold: Option<bool>) {
+        let Some(name) = self.selected_chat_row().and_then(|row| row.folder.clone()) else {
+            return;
+        };
+        if fold.unwrap_or(!self.folded.contains(&name)) {
+            self.folded.insert(name);
+            self.selected = self.head(self.selected);
+        } else {
+            self.folded.remove(&name);
+        }
+    }
+
+    fn open_line(&mut self, folder: bool) {
+        let Some(row) = self.selected_chat() else {
+            return;
+        };
+        if row.main && !folder {
+            let words = format!(
+                "{} is the project's first chat: it is named by its project",
+                row.shown
+            );
+            self.notice = Some((words, true));
+            return;
+        }
+        let (prompt, value) = match folder {
+            true => ("folder: ", row.folder.clone().unwrap_or_default()),
+            false => ("name: ", row.shown.clone()),
+        };
+        self.line = Some(LineForm {
+            chat: row.chat.clone(),
+            folder,
+            input: InputState::with_value(prompt, value),
+        });
+    }
+
+    /// A key of the one-line form: `Enter` saves as `wsx chat rename` and the web's folder sheet
+    /// do (an empty line clears), a refusal keeps the form and says why.
+    fn line_key(&mut self, action: &Action) {
+        let Some(mut form) = self.line.take() else {
+            return;
+        };
+        match action {
+            Action::InputEscape => return,
+            Action::Select => {
+                let value = form.input.value().trim();
+                let saved = match form.folder {
+                    true => {
+                        chats_home::set_folder(&form.chat, (!value.is_empty()).then_some(value))
+                    }
+                    false => chats::rename(&form.chat, value).map(drop),
+                };
+                match saved {
+                    Ok(()) => {
+                        self.notice = None;
+                        self.read_now = true;
+                        self.reads.iter_mut().for_each(|read| read.stamp = None);
+                        return;
+                    }
+                    Err(error) => self.notice = Some((format!("{error:#}"), true)),
+                }
+            }
+            _ => {
+                dispatch_text_edit(&mut form.input, action);
+            }
+        }
+        self.line = Some(form);
     }
 
     /// One key on Home or For you. True when the key leaves the screen for good (`q`, or `Esc` on
@@ -436,6 +555,10 @@ impl Home {
             }
             return false;
         }
+        if self.line.is_some() {
+            self.line_key(action);
+            return false;
+        }
         if let Some(help) = &mut self.help {
             if !help.key(action) {
                 self.help = None;
@@ -456,6 +579,11 @@ impl Home {
             Action::AddRoutine => self.usage = Some(UsageView::new(&self.projects)),
             Action::NextAttention if self.screen == Screen::Home => self.open_new_chat(),
             Action::DismissAttention if self.screen == Screen::Home => self.dismiss_chat(),
+            Action::NavigateLeft if self.screen == Screen::Home => self.fold(Some(true)),
+            Action::NavigateRight if self.screen == Screen::Home => self.fold(Some(false)),
+            Action::Toggle if self.screen == Screen::Home => self.fold(None),
+            Action::Refresh if self.screen == Screen::Home => self.open_line(false),
+            Action::AssignGroup if self.screen == Screen::Home => self.open_line(true),
             Action::Delete if self.screen == Screen::Home => {
                 self.close_chat = self.selected_chat().map(|_| self.selected);
             }
@@ -474,6 +602,7 @@ impl Home {
     /// A popup or form of Home's own is open: it takes every key first.
     pub fn overlay(&self) -> bool {
         self.new_chat.is_some()
+            || self.line.is_some()
             || self.close_chat.is_some()
             || self.help.is_some()
             || self.usage.is_some()
@@ -486,7 +615,11 @@ impl Home {
         if !self.wide.get() || self.screen != Screen::Home {
             return false;
         }
-        let Some(row) = self.chats.get(self.selected) else {
+        let Some(row) = self
+            .chats
+            .get(self.selected)
+            .filter(|_| !self.stands(self.selected))
+        else {
             return false;
         };
         let (index, chat) = (row.project, (!row.main).then(|| row.chat.clone()));
@@ -540,6 +673,11 @@ impl Home {
                     self.selected = at;
                     self.open_selected();
                 }
+                (Some(Spot::Heading(at)), None) => {
+                    self.selected = at;
+                    self.fold(None);
+                }
+                (Some(Spot::Heading(_)), Some(delta)) => self.select(isize::from(delta)),
                 _ => {}
             }
             return;
@@ -557,13 +695,21 @@ impl Home {
             return;
         }
         match (spot, wheel) {
-            (Some(Spot::List(_)), Some(delta)) => {
+            (Some(Spot::List(_) | Spot::Heading(_)), Some(delta)) => {
                 self.select(isize::from(delta));
+                self.sync_preview();
+            }
+            (Some(Spot::Heading(at)), None) => {
+                self.selected = at;
+                self.fold(None);
                 self.sync_preview();
             }
             (Some(Spot::List(Some(at))), None) => {
                 self.selected = at;
                 // ^ The sidebar's row: its chat shows beside it, and a click is an Enter on it.
+                if self.stands(at) {
+                    self.fold(Some(false));
+                }
                 self.sync_preview();
                 if let Some(view) = &mut self.view {
                     view.region = Region::Chat;
@@ -606,7 +752,11 @@ impl Home {
     /// ends (`Esc`).
     pub fn rail_key(&mut self, action: &Action) -> bool {
         match action {
-            Action::Select if self.screen == Screen::Home && self.view.is_some() => {
+            Action::Select
+                if self.screen == Screen::Home
+                    && self.view.is_some()
+                    && !self.stands(self.selected) =>
+            {
                 if let Some(view) = &mut self.view {
                     view.region = Region::Chat;
                 }
@@ -666,7 +816,14 @@ impl Home {
         });
     }
 
+    /// The chat of the selected row; none while the row stands for a folded folder, so no key
+    /// acts on a chat out of sight.
     fn selected_chat(&self) -> Option<&ChatRow> {
+        self.selected_chat_row()
+            .filter(|_| !self.stands(self.selected))
+    }
+
+    fn selected_chat_row(&self) -> Option<&ChatRow> {
         (self.screen == Screen::Home)
             .then(|| self.chats.get(self.selected))
             .flatten()
@@ -676,6 +833,7 @@ impl Home {
     /// task beside it.
     fn open_selected(&mut self) {
         match self.screen {
+            Screen::Home if self.stands(self.selected) => self.fold(Some(false)),
             Screen::Home => {
                 if let Some(row) = self.chats.get(self.selected) {
                     let chat = (!row.main).then(|| row.chat.clone());
@@ -704,6 +862,7 @@ impl Home {
     /// shown. A new process (`follow_is_safe_now`) would lose any of them.
     pub fn is_idle(&self) -> bool {
         self.new_chat.is_none()
+            && self.line.is_none()
             && self.close_chat.is_none()
             && self.help.is_none()
             && self.usage.is_none()
@@ -943,6 +1102,7 @@ fn build(
                     asks: first.is_some_and(|item| item["kind"] == "ask"),
                     private: chat["private"] == true,
                     busy: false,
+                    folder: chat["folder"].as_str().map(str::to_string),
                     shown,
                     counts,
                 });
@@ -950,6 +1110,11 @@ fn build(
         }
     }
     chats.sort_by_key(|row| std::cmp::Reverse(row.last_unix_ms));
+    // ^ Folders as the web's Home lists them: each where its newest chat is, no folder last.
+    let chats = chats_home::sections(chats, |row| row.folder.clone())
+        .into_iter()
+        .flat_map(|section| section.items)
+        .collect();
     items.sort_by(|a, b| (&a.shown, a.project).cmp(&(&b.shown, b.project)));
     (chats, items)
 }

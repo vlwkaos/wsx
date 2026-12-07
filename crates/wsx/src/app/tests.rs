@@ -5256,6 +5256,7 @@ fn chats_app(width: u16) -> (App, Tui) {
         line: format!("{chat} said hello"),
         asks: false,
         busy: false,
+        folder: None,
         private: false,
     };
     home.chats = vec![row("shared", 20), row("plain", 10)];
@@ -5403,10 +5404,7 @@ fn a_click_on_a_link_after_wide_characters_opens_it() {
     let messages = chats_home(&mut app).areas.messages.get();
     // ^ `  한글 안내 the notes now`: two cells of indent and ten of Korean, the link is 12..21.
     let run = chats_home(&mut app).areas.urls.borrow()[0].clone();
-    assert_eq!(
-        (run.col, run.text.as_str()),
-        (messages.x + 12, "the notes")
-    );
+    assert_eq!((run.col, run.text.as_str()), (messages.x + 12, "the notes"));
     app.dispatch(
         Action::MouseClick {
             col: messages.x + 20,
@@ -5592,6 +5590,87 @@ fn a_working_lead_turns_a_spinner_on_its_row_and_in_its_chat() {
         .find(|line| line.contains("is working"))
         .expect("the status line");
     assert!(status.trim_start().starts_with(next), "{status}");
+}
+
+/// A folder is a heading over its chats: `h` folds it to that one line, `j` steps past it, and
+/// a click on it opens it again.
+#[test]
+fn a_folder_folds_to_its_heading_and_a_click_opens_it() {
+    let (mut app, mut terminal) = chats_app(80);
+    let home = chats_home(&mut app);
+    home.chats[0].folder = Some("work".into());
+    let screen = |app: &mut App| -> String {
+        let buffer = draw_chats(app, 80);
+        buffer.content.iter().map(|cell| cell.symbol()).collect()
+    };
+    let open = screen(&mut app);
+    assert!(
+        open.contains("▾ work") && open.contains("shared said hello") && open.contains("No folder"),
+        "{open}"
+    );
+    app.dispatch(Action::NavigateLeft, &mut terminal).unwrap();
+    let folded = screen(&mut app);
+    assert!(
+        folded.contains("▸ work (1)") && !folded.contains("shared said hello"),
+        "{folded}"
+    );
+    // ^ Down from the folded folder to the chat of none, and back up to the folder.
+    app.dispatch(Action::NavigateDown, &mut terminal).unwrap();
+    assert_eq!(chats_home(&mut app).selected, 1);
+    app.dispatch(Action::NavigateUp, &mut terminal).unwrap();
+    assert_eq!(chats_home(&mut app).selected, 0);
+    screen(&mut app);
+    let list = chats_home(&mut app).areas.list.get();
+    app.dispatch(
+        Action::MouseClick {
+            col: list.x + 1,
+            row: list.y,
+        },
+        &mut terminal,
+    )
+    .unwrap();
+    assert!(chats_home(&mut app).view.is_none(), "no chat opened");
+    assert!(screen(&mut app).contains("shared said hello"));
+}
+
+/// `R` renames the selected chat and `g` puts it in a folder, each by a one-line form that
+/// writes what `wsx chat rename` and the web's folder sheet write; a refusal keeps the form.
+#[test]
+fn a_chat_is_renamed_and_foldered_from_its_row() {
+    use wsx_core::task::{chats, chats_home as folders, store};
+    let state = std::env::temp_dir().join(format!("wsx-line-form-{}", std::process::id()));
+    // SAFETY: nextest runs this test in its own process; nothing else reads the environment.
+    unsafe { std::env::set_var("WSX_HOME", &state) };
+    let dir = store::ChatDir::open_as(&store::project_id("navigation", &state), "plain").unwrap();
+    let (mut app, mut terminal) = chats_app(80);
+    chats_home(&mut app).selected = 1;
+    let mut press = |app: &mut App, actions: Vec<Action>| {
+        for action in actions {
+            app.dispatch(action, &mut terminal).unwrap();
+        }
+    };
+    press(&mut app, vec![Action::Refresh]);
+    assert_eq!(
+        chats_home(&mut app).line.as_ref().unwrap().input.value(),
+        "plain"
+    );
+    press(&mut app, vec![Action::InputChar('!'), Action::Select]);
+    assert_eq!(chats::title(&dir), "plain!");
+    assert!(chats_home(&mut app).line.is_none());
+    press(&mut app, vec![Action::AssignGroup]);
+    press(&mut app, "ops".chars().map(Action::InputChar).collect());
+    press(&mut app, vec![Action::Select]);
+    assert_eq!(folders::folder(&dir).as_deref(), Some("ops"));
+    // ^ A name too long for a folder is refused: the form and its words stay.
+    press(&mut app, vec![Action::AssignGroup]);
+    press(
+        &mut app,
+        "x".repeat(200).chars().map(Action::InputChar).collect(),
+    );
+    press(&mut app, vec![Action::Select]);
+    let home = chats_home(&mut app);
+    assert!(home.line.is_some() && home.notice.as_ref().is_some_and(|(_, failed)| *failed));
+    std::fs::remove_dir_all(state).unwrap();
 }
 
 /// A message longer than the line wraps in the message line, and the cursor is on the wrapped

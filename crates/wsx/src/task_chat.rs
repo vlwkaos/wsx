@@ -1849,7 +1849,11 @@ mod tests {
         // ^ And on to the first message of the log.
         let started = Instant::now();
         while first(&chat) != Some(1) {
-            assert!(started.elapsed() < Duration::from_secs(60), "{:?}", first(&chat));
+            assert!(
+                started.elapsed() < Duration::from_secs(60),
+                "{:?}",
+                first(&chat)
+            );
             chat.scroll_by(100);
             draw(&chat);
             chat.poll(Due::default());
