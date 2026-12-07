@@ -12,6 +12,22 @@ pub(super) fn cells(text: &str) -> usize {
     Line::from(text).width()
 }
 
+/// The characters of `parts` that start in the display cells `columns`.
+pub(super) fn text_in<'a>(
+    parts: impl Iterator<Item = &'a str>,
+    columns: &std::ops::Range<usize>,
+) -> String {
+    let mut at = 0;
+    parts
+        .flat_map(str::chars)
+        .filter(|char| {
+            let start = at;
+            at += size_of(*char);
+            columns.contains(&start)
+        })
+        .collect()
+}
+
 pub(super) fn truncate_to_width(value: &str, max_width: usize) -> String {
     if cells(value) <= max_width {
         return value.to_string();

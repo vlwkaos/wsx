@@ -5383,6 +5383,45 @@ fn a_click_on_a_link_opens_it() {
     assert_eq!(view.detail, Some(7), "the task of the link opened");
 }
 
+/// A link's columns are screen cells: after Korean text, two cells a letter, a click on the
+/// link's last cell opens it and the terminal's hyperlink is written over its own cells.
+#[test]
+fn a_click_on_a_link_after_wide_characters_opens_it() {
+    use wsx_core::task::chat::{chat_rows, Names};
+    let (mut app, mut terminal) = chats_app(80);
+    chats_home(&mut app).open(0, Some("plain".into()));
+    let log: Vec<wsx_core::task::chat_host::ChatEntry> = vec![serde_json::from_value(
+        serde_json::json!({ "unix_ms": 100, "kind": "message", "id": 1, "from": "owner",
+                            "text": "한글 안내 [the notes](https://example.com/notes) now" }),
+    )
+    .unwrap()];
+    let refs: Vec<&_> = log.iter().collect();
+    let view = chats_home(&mut app).view.as_mut().unwrap();
+    view.chat.rows = chat_rows(&refs, &[], &[], &[], &Names { own: "Atlas" });
+    view.chat.loaded = true;
+    draw_chats(&mut app, 80);
+    let messages = chats_home(&mut app).areas.messages.get();
+    // ^ `  한글 안내 the notes now`: two cells of indent and ten of Korean, the link is 12..21.
+    let run = chats_home(&mut app).areas.urls.borrow()[0].clone();
+    assert_eq!(
+        (run.col, run.text.as_str()),
+        (messages.x + 12, "the notes")
+    );
+    app.dispatch(
+        Action::MouseClick {
+            col: messages.x + 20,
+            row: messages.y + messages.height - 1,
+        },
+        &mut terminal,
+    )
+    .unwrap();
+    let view = chats_home(&mut app).view.as_ref().unwrap();
+    assert_eq!(
+        view.chat.notice,
+        Some(("https://example.com/notes".to_string(), false))
+    );
+}
+
 /// From `chat.wide_columns` Home's list is a sidebar of the chats only, the selected one shown
 /// beside it; the wheel over the sidebar moves the chat shown, a click gives the chat the keys.
 #[test]

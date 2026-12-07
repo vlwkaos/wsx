@@ -41,9 +41,10 @@ pub fn emit(out: &mut impl Write, runs: &[Run]) -> io::Result<()> {
     // ^ Save the cursor, as the frame left it (the message line's), and restore it after.
     write!(out, "\x1b7")?;
     for run in runs {
-        // ^ The look of a link in the chat: accent and underlined, reversed when selected. An
-        // address with a control character would end the escape early: it is not linked.
-        if run.url.chars().any(char::is_control) {
+        // ^ The look of a link in the chat: accent and underlined, reversed when selected. This
+        // write goes past ratatui's buffer, which drops control characters: a run with one in
+        // its address or its words would reach the terminal as an escape, so it is not linked.
+        if run.url.chars().chain(run.text.chars()).any(char::is_control) {
             continue;
         }
         let reverse = if run.selected { ";7" } else { "" };
@@ -75,7 +76,7 @@ mod tests {
             url: "https://example.com/n".into(),
             selected: false,
         };
-        emit(&mut out, &[run]).unwrap();
+        emit(&mut out, std::slice::from_ref(&run)).unwrap();
         let out = String::from_utf8(out).unwrap();
         assert!(
             out.starts_with("\x1b7\x1b[5;10H\x1b]8;;https://example.com/n\x1b\\"),
@@ -83,6 +84,21 @@ mod tests {
         );
         assert!(out.contains("the notes\x1b[0m\x1b]8;;\x1b\\"), "{out:?}");
         assert!(out.ends_with("\x1b8"), "{out:?}");
+        // ^ An escape in a message's words or address is never written.
+        for hostile in [
+            Run {
+                text: "the \x1b]0;owned\x07 notes".into(),
+                ..run.clone()
+            },
+            Run {
+                url: "https://example.com/\x1b\\".into(),
+                ..run.clone()
+            },
+        ] {
+            let mut screened = Vec::new();
+            emit(&mut screened, &[hostile]).unwrap();
+            assert_eq!(screened, b"\x1b7\x1b8", "only the cursor's save and restore");
+        }
         // ^ Nothing to link: nothing written, not even the cursor's save.
         let mut none = Vec::new();
         emit(&mut none, &[]).unwrap();

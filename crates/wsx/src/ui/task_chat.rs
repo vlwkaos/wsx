@@ -4,7 +4,7 @@ use super::{
     chat_markdown::{self, Segment},
     chat_view::muted,
     diagram,
-    text::{self, hard_wrap, truncate_to_width, wrap_cells},
+    text::{self, cells, hard_wrap, text_in, truncate_to_width, wrap_cells},
     theme,
 };
 use crate::chat_areas::Areas;
@@ -120,13 +120,10 @@ pub fn render(frame: &mut Frame, area: Rect, chat: &ChatScreen, areas: &Areas) {
         let top = messages.y;
         let mut runs = areas.urls.borrow_mut();
         for (line, columns, url, selected) in chat.urls_in(first, end) {
-            let text: String = lines[line]
-                .spans
-                .iter()
-                .flat_map(|span| span.content.chars())
-                .skip(columns.start)
-                .take(columns.len())
-                .collect();
+            let text = text_in(
+                lines[line].spans.iter().map(|span| span.content.as_ref()),
+                &columns,
+            );
             runs.push(crate::hyperlink::Run {
                 row: top + (line - first) as u16,
                 col: messages.x + columns.start as u16,
@@ -510,7 +507,7 @@ pub fn row_lines(
         let shown = truncate_to_width(bar, width.saturating_sub(2).max(1));
         hits.entry(lines.len())
             .or_default()
-            .push((2..2 + shown.chars().count(), (row.unix_ms, THREAD_LINK)));
+            .push((2..2 + cells(&shown), (row.unix_ms, THREAD_LINK)));
         lines.push(Line::from(vec![
             Span::raw("  "),
             Span::styled(shown, link_style(on)),
@@ -538,7 +535,7 @@ pub fn row_lines(
                 lines.push(Line::raw(""));
             }
             let head = format!("{name}  waiting  ");
-            let room = width.saturating_sub(head.chars().count()).max(1);
+            let room = width.saturating_sub(cells(&head)).max(1);
             lines.push(Line::from(vec![
                 Span::styled(format!("{name}  "), Style::default().fg(color).bold()),
                 Span::styled("waiting  ", Style::default().fg(theme::TEXT_SUBTLE)),
@@ -640,7 +637,7 @@ pub fn row_lines(
             let shown = truncate_to_width(quote, width.saturating_sub(4).max(1));
             hits.entry(lines.len())
                 .or_default()
-                .push((4..4 + shown.chars().count(), (row.unix_ms, 0)));
+                .push((4..4 + cells(&shown), (row.unix_ms, 0)));
             lines.push(Line::from(vec![
                 Span::styled("  ▎ ", Style::default().fg(theme::TEXT_SUBTLE)),
                 Span::styled(shown, style),
@@ -754,14 +751,14 @@ fn push_shown(
                     }
                     hits.entry(lines.len())
                         .or_default()
-                        .push((column..column + run.chars().count(), (unix_ms, link)));
+                        .push((column..column + cells(&run), (unix_ms, link)));
                     match on {
                         true => style.add_modifier(Modifier::REVERSED),
                         false => style,
                     }
                 }
             };
-            column += run.chars().count();
+            column += cells(&run);
             spans.push(Span::styled(run, style));
         }
         lines.push(Line::from(spans));
