@@ -2345,7 +2345,12 @@ try:
     # key: a chat names its peer in `wsx chat say`. The two messages of "elsewhere" are one line.
     assert "(P)eer chat" not in remove_tui.text() and "Hello from elsewhere" not in remove_tui.text(), remove_tui.text()
     remove_tui.send(b"\x1b")
-    wait_for(lambda: "press i to write a message" not in remove_tui.text() and "HOME" in remove_tui.text(), "Esc did not close the manager chat", seconds=60)
+    # ^ From `chat.wide_columns` Home shows the selected chat beside its list, message line and
+    # all: the footer's mode says where the keys go.
+    def footer_mode():
+        shown = [row for row in remove_tui.text().splitlines() if row.strip()]
+        return shown[-1].split()[0] if shown else ""
+    wait_for(lambda: footer_mode() == "HOME", lambda: f"Esc did not close the manager chat:\n{remove_tui.text()}", seconds=60)
     remove_tui.close(b"q")
     remove_tui = session_tui
     # A routine's last run in the TUI (docs/tasks.md "Routines", "TUI"): the detail (Enter on the
@@ -2402,7 +2407,7 @@ try:
     wait_for(lambda: "press i to write a message" in remove_tui.text() and re.search(r"(?m)^\s*qa\s", remove_tui.text()),
              lambda: f"a name did not open the new chat titled by its name:\n{remove_tui.text()}", seconds=60)
     remove_tui.send(b"\x1b")
-    wait_for(lambda: "press i to write a message" not in remove_tui.text() and "HOME" in remove_tui.text() and "Check the notes" in remove_tui.text(),
+    wait_for(lambda: footer_mode() == "HOME" and "Check the notes" in remove_tui.text(),
              lambda: f"Home does not show the new chat with its goal:\n{remove_tui.text()}", seconds=60)
     remove_tui.send(b"n")
     wait_for(lambda: "┌ New chat" in remove_tui.text(), "n opened no form again", seconds=60)
