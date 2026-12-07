@@ -2118,9 +2118,9 @@ await until("document.querySelectorAll('dialog.task-sheet[open] .task-section.ta
 let told = await story();
 if (told.steps || told.summary !== "did: WORK a.txt HV" || !/^Checks 1 of 1 passed\. Land it to put it on main\.$/.test(told.next)) await fail(`the top of a ready task reads ${JSON.stringify(told)}`);
 if (await sheetState() !== "Ready, waiting for you to land it") await fail(`a ready task's state reads ${await sheetState()}`);
-// ^ The top row reads the title first, then the number, small and muted.
-const sheetTitle = await evaluate("(() => { const title = document.querySelector('.task-sheet .bar .row-title'); return title && [title.firstElementChild.className, title.querySelector('.task-number').textContent]; })()");
-if (!sheetTitle || sheetTitle[0] !== "row-label" || sheetTitle[1] !== "#2") await fail(`the sheet's top row reads ${JSON.stringify(sheetTitle)}`);
+// ^ The top bar is short: the number and the state word; the whole title is the heading under it (docs/design/task-asks/README.md).
+const sheetTitle = await evaluate("(() => { const bar = document.querySelector('.task-sheet .bar'); return [bar.querySelector('.bar-label')?.textContent, !!bar.querySelector('.bar-state'), document.querySelector('.task-sheet .story-title')?.textContent ?? '']; })()");
+if (sheetTitle[0] !== "#2" || !sheetTitle[1] || !sheetTitle[2]) await fail(`the sheet's top row reads ${JSON.stringify(sheetTitle)}`);
 // ^ One fold level: the report, then History; the report's parts are headings in it.
 const folds = await text(".task-sheet .scroll > details > .fold-head");
 if (folds.join("|") !== "Report · 1 check passed · 1 left open|History") await fail(`the folds read ${JSON.stringify(folds)}`);
@@ -3130,7 +3130,8 @@ phase("Progress: the top of an open task's sheet at 390x844, for ea");
       if (value instanceof RegExp ? !value.test(seen[name]) : seen[name] !== value) await fail(`${state}: ${name} reads ${JSON.stringify(seen[name])}, not ${value}`);
     }
     if (/\bBash\b|cd \/tmp|No report yet/.test(seen.sheet)) await fail(`${state}: the sheet shows a raw line: ${seen.sheet}`);
-    if (seen.bar) await fail(`${state}: the stage repeats in the top row: ${seen.bar}`);
+    // ^ The short top bar says the number and the state word (task.js; docs/design/task-asks/README.md): the sheet's own progress sits under the title.
+    if (!seen.bar) await fail(`${state}: the top bar has no state word`);
     // ^ One glance: the folds are one level of closed heads and the last one is on the first screen.
     // Against the sheet's own bottom, since a sheet opened just now is still rising.
     const room = await evaluate(`(() => { const history = document.querySelector('.timeline'); return { open: history.open, nested: document.querySelectorAll('.task-sheet details details').length, bottom: history.querySelector('.fold-head').getBoundingClientRect().bottom, limit: history.closest('dialog').getBoundingClientRect().bottom }; })()`);
