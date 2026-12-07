@@ -41,6 +41,7 @@ pub fn render(frame: &mut Frame, area: Rect, home: &Home) {
     let listed = match home.screen {
         Screen::Home => chat_lines(home, width),
         Screen::ForYou => you_lines(home, width),
+        Screen::Routines => routine_lines(home, width),
     };
     frame.render_widget(Paragraph::new(lines), inner);
     render_list(frame, below(inner, chrome), listed, home);
@@ -142,6 +143,14 @@ fn tabs(home: &Home) -> Line<'static> {
                 waiting => format!("For you {waiting}"),
             },
             home.screen == Screen::ForYou,
+        ),
+        Span::raw(" "),
+        tab(
+            match home.routines.iter().filter(|row| row.enabled).count() {
+                0 => "Routines".into(),
+                on => format!("Routines {on}"),
+            },
+            home.screen == Screen::Routines,
         ),
     ])
 }
@@ -279,6 +288,59 @@ fn selected_line(line: Line<'static>) -> Line<'static> {
         .map(|span| span.fg(theme::TEXT))
         .collect();
     Line::from(spans).patch_style(theme::selected_row(false))
+}
+
+/// The Routines list: a row for each routine of every project, its project first: the name, how
+/// it is triggered with On or Off, and the last run in words (`failed (exit 1) 5h ago`, `never
+/// run`), as the web's Routines list reads them.
+fn routine_lines(home: &Home, width: usize) -> Listed {
+    if home.routines.is_empty() {
+        return empty(home, "No routines: `wsx routine add`");
+    }
+    let mut lines = Vec::new();
+    for (at, row) in home.routines.iter().enumerate() {
+        let project = home
+            .projects
+            .get(row.project)
+            .map_or("", |(name, _)| name.as_str());
+        let last = match &row.last {
+            None => "never run".to_string(),
+            Some((status, exit, unix_ms)) => {
+                let exit = exit
+                    .filter(|code| *code != 0)
+                    .map_or(String::new(), |code| format!(" (exit {code})"));
+                format!("{status}{exit} {} ago", age(*unix_ms))
+            }
+        };
+        let (dot, tone) = match (&row.last, row.enabled, row.running) {
+            (_, _, true) => ("●", theme::WORKING),
+            (_, false, _) => (" ", theme::TEXT_SUBTLE),
+            (Some((status, ..)), ..) if status != "succeeded" => ("●", theme::ERROR),
+            _ => ("●", theme::SUCCESS),
+        };
+        let words = format!(
+            "{project} · {}  {} · {}  {last}",
+            row.name,
+            row.trigger,
+            if row.enabled { "On" } else { "Off" }
+        );
+        let mut line = Line::from(vec![
+            Span::styled(format!("{dot} "), Style::default().fg(tone)),
+            Span::styled(
+                truncate_to_width(&words, width.saturating_sub(2)),
+                Style::default().fg(theme::TEXT),
+            ),
+        ]);
+        if at == home.selected {
+            line = selected_line(line);
+        }
+        lines.push(line);
+    }
+    Listed {
+        owners: (0..lines.len()).map(Some).collect(),
+        lines,
+        selected: Some(home.selected),
+    }
 }
 
 /// The For you list: a band per chat, an item a line under it with the mark of its kind.

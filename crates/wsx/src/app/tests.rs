@@ -5614,3 +5614,58 @@ fn a_click_on_an_image_line_goes_to_the_opener() {
         assert!(failed && words.starts_with(said), "{words}");
     }
 }
+
+/// `Tab` twice from Home reaches Routines: a row for each routine with its project, trigger, On
+/// or Off and the last run in words; `Esc` goes back to Home.
+#[test]
+fn the_routines_screen_lists_the_routines_in_words() {
+    let (mut app, mut terminal) = chats_app(80);
+    chats_home(&mut app).routines = vec![
+        crate::home::RoutineRow {
+            project: 0,
+            name: "nightly".into(),
+            enabled: true,
+            running: false,
+            trigger: "daily 06:00".into(),
+            last: Some((
+                "failed".into(),
+                Some(1),
+                wsx_core::task::now_unix_ms() - 5 * 3_600_000,
+            )),
+        },
+        crate::home::RoutineRow {
+            project: 0,
+            name: "weekly".into(),
+            enabled: false,
+            running: false,
+            trigger: "weekly Mon 09:00".into(),
+            last: None,
+        },
+    ];
+    app.dispatch(Action::InputTab, &mut terminal).unwrap();
+    app.dispatch(Action::InputTab, &mut terminal).unwrap();
+    assert_eq!(chats_home(&mut app).screen, crate::home::Screen::Routines);
+    let screen = draw_chats(&mut app, 80);
+    let rows: Vec<String> = (0..6u16)
+        .map(|y| {
+            (0..80)
+                .map(|x| screen[(x, y)].symbol().to_string())
+                .collect::<String>()
+        })
+        .collect();
+    let all = rows.join("\n");
+    assert!(
+        all.contains("navigation · nightly  daily 06:00 · On  failed (exit 1) 5h ago"),
+        "{all}"
+    );
+    assert!(
+        all.contains("navigation · weekly  weekly Mon 09:00 · Off  never run"),
+        "{all}"
+    );
+    assert!(
+        all.contains("Routines 1"),
+        "the tab counts the enabled ones: {all}"
+    );
+    app.dispatch(Action::InputEscape, &mut terminal).unwrap();
+    assert_eq!(chats_home(&mut app).screen, crate::home::Screen::Home);
+}

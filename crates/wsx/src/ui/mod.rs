@@ -791,7 +791,12 @@ fn status_bar_view(app: &App) -> StatusBarView {
         ),
         Mode::Chats { home } => match &home.view {
             None => {
-                let mut hints = vec!["(j/k)move".to_string(), "(enter)open".into()];
+                let mut hints = vec!["(j/k)move".to_string()];
+                if home.screen == crate::home::Screen::Routines {
+                    hints.extend(["(r)un now".into(), "(e)nable or disable".into()]);
+                } else {
+                    hints.push("(enter)open".into());
+                }
                 if home.screen == crate::home::Screen::Home {
                     hints.extend([
                         "(n)ew chat".into(),
@@ -808,6 +813,7 @@ fn status_bar_view(app: &App) -> StatusBarView {
                 match home.screen {
                     crate::home::Screen::Home => ("HOME", theme::ModeBadge::Info, hints),
                     crate::home::Screen::ForYou => ("FOR YOU", theme::ModeBadge::Info, hints),
+                    crate::home::Screen::Routines => ("ROUTINES", theme::ModeBadge::Info, hints),
                 }
             }
             Some(view) => chat_view_status(view),

@@ -27,6 +27,21 @@ use wsx_core::task::{
 pub enum Screen {
     Home,
     ForYou,
+    /// Every project's routines, from the ledgers' `routines` (the web's Routines list).
+    Routines,
+}
+
+/// One routine of a project's scheduler, as the ledger lists it (`ledger::routine_rows`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RoutineRow {
+    pub project: usize,
+    pub name: String,
+    pub enabled: bool,
+    pub running: bool,
+    /// The trigger in words (`routine::local::trigger_text`).
+    pub trigger: String,
+    /// The last run: its status, exit code and start; none for a routine that never ran.
+    pub last: Option<(String, Option<i64>, u64)>,
 }
 
 /// One row of Home: an open chat that is listed (`chats_home::listed`), once, under the project it
@@ -96,6 +111,9 @@ pub struct Home {
     pub screen: Screen,
     pub chats: Vec<ChatRow>,
     pub items: Vec<YouRow>,
+    pub routines: Vec<RoutineRow>,
+    /// What a routine action (`r` run now, `e` on or off) is doing, read off the UI thread.
+    acting: Option<mpsc::Receiver<(String, bool)>>,
     pub selected: usize,
     /// The chats whose lead is working, by project index and chat: the last check's answer.
     busy: HashSet<(usize, String)>,
@@ -130,6 +148,8 @@ impl Home {
             screen: Screen::Home,
             chats: Vec::new(),
             items: Vec::new(),
+            routines: Vec::new(),
+            acting: None,
             selected: 0,
             busy: HashSet::new(),
             error: None,
@@ -216,6 +236,15 @@ impl Home {
         } else if std::mem::take(&mut self.read_now) || due.has(refresh::Read::Chats) {
             self.check();
         }
+        if let Some(rx) = &self.acting {
+            if let Ok(words) = rx.try_recv() {
+                self.acting = None;
+                self.notice = Some(words);
+                // ^ What the action changed shows at the next read.
+                self.reads.iter_mut().for_each(|read| read.stamp = None);
+                changed = true;
+            }
+        }
         changed | self.poll_usage(due)
     }
 
@@ -268,6 +297,7 @@ impl Home {
         let ledgers: Vec<Option<&Value>> =
             self.reads.iter().map(|read| read.ledger.as_ref()).collect();
         (self.chats, self.items) = build(&self.projects, &ledgers);
+        self.routines = routines_of(&ledgers);
         self.mark_busy();
         self.selected = before
             .and_then(|(chat, project)| match self.screen {
@@ -279,6 +309,10 @@ impl Home {
                     .items
                     .iter()
                     .position(|row| row.chat == chat && row.project == project),
+                Screen::Routines => self
+                    .routines
+                    .iter()
+                    .position(|row| row.name == chat && row.project == project),
             })
             .unwrap_or(self.selected)
             .min(self.len().saturating_sub(1));
@@ -294,6 +328,10 @@ impl Home {
                 .items
                 .get(self.selected)
                 .map(|row| (row.chat.clone(), row.project)),
+            Screen::Routines => self
+                .routines
+                .get(self.selected)
+                .map(|row| (row.name.clone(), row.project)),
         }
     }
 
@@ -302,6 +340,7 @@ impl Home {
         match self.screen {
             Screen::Home => self.chats.len(),
             Screen::ForYou => self.items.len(),
+            Screen::Routines => self.routines.len(),
         }
     }
 
@@ -310,11 +349,12 @@ impl Home {
         self.items.len()
     }
 
-    /// `Tab`: the other of Home and For you.
+    /// `Tab`: Home, For you, Routines, Home again.
     pub fn switch(&mut self) {
         self.screen = match self.screen {
             Screen::Home => Screen::ForYou,
-            Screen::ForYou => Screen::Home,
+            Screen::ForYou => Screen::Routines,
+            Screen::Routines => Screen::Home,
         };
         self.selected = 0;
     }
@@ -373,7 +413,12 @@ impl Home {
             Action::Delete if self.screen == Screen::Home => {
                 self.close_chat = self.selected_chat().map(|_| self.selected);
             }
-            Action::InputEscape if self.screen == Screen::ForYou => self.switch(),
+            Action::InputEscape if self.screen != Screen::Home => {
+                self.screen = Screen::Home;
+                self.selected = 0;
+            }
+            Action::SetAlias if self.screen == Screen::Routines => self.routine_action(false),
+            Action::Edit if self.screen == Screen::Routines => self.routine_action(true),
             Action::InputEscape | Action::Quit => return true,
             _ => {}
         }
@@ -534,6 +579,47 @@ impl Home {
         }
     }
 
+    /// `r` runs the selected routine now, `e` (`toggle`) turns it on or off: through wsxd's
+    /// scheduler as the web's Routines list does, off the UI thread; the words of the answer
+    /// come back through `poll`.
+    fn routine_action(&mut self, toggle: bool) {
+        let Some(row) = self.routines.get(self.selected).cloned() else {
+            return;
+        };
+        let Some((_, path)) = self.projects.get(row.project).cloned() else {
+            return;
+        };
+        let (tx, rx) = mpsc::sync_channel(1);
+        self.acting = Some(rx);
+        std::thread::spawn(move || {
+            use wsx_core::routine;
+            let client = wsx_core::runtime::Client::local();
+            let answer = match toggle {
+                true => routine::set_enabled(&client, &path, &row.name, None, !row.enabled),
+                false => routine::request(
+                    &client,
+                    &path,
+                    routine::Action::Run {
+                        name: row.name.clone(),
+                    },
+                ),
+            };
+            let words = match (&answer, toggle) {
+                (Ok(_), true) => (
+                    format!(
+                        "{} turned {}",
+                        row.name,
+                        if row.enabled { "off" } else { "on" }
+                    ),
+                    false,
+                ),
+                (Ok(_), false) => (format!("{} started", row.name), false),
+                (Err(error), _) => (format!("{}: {}", row.name, error.message), true),
+            };
+            let _ = tx.send(words);
+        });
+    }
+
     fn selected_chat(&self) -> Option<&ChatRow> {
         (self.screen == Screen::Home)
             .then(|| self.chats.get(self.selected))
@@ -550,6 +636,7 @@ impl Home {
                     self.open(row.project, chat);
                 }
             }
+            Screen::Routines => {}
             Screen::ForYou => {
                 let Some(row) = self.items.get(self.selected).cloned() else {
                     return;
@@ -821,6 +908,37 @@ fn build(
     (chats, items)
 }
 
+/// Every project's routines, in project order, from the ledgers' `routines` rows.
+fn routines_of(ledgers: &[Option<&Value>]) -> Vec<RoutineRow> {
+    let mut rows = Vec::new();
+    for (project, ledger) in ledgers.iter().enumerate() {
+        for row in ledger
+            .and_then(|ledger| ledger["routines"].as_array())
+            .into_iter()
+            .flatten()
+        {
+            let Some(name) = row["name"].as_str() else {
+                continue;
+            };
+            rows.push(RoutineRow {
+                project,
+                name: name.to_string(),
+                enabled: row["enabled"].as_bool().unwrap_or(false),
+                running: row["running"].as_bool().unwrap_or(false),
+                trigger: row["trigger"].as_str().unwrap_or_default().to_string(),
+                last: row["last"]["status"].as_str().map(|status| {
+                    (
+                        status.to_string(),
+                        row["last"]["exit"].as_i64(),
+                        row["last"]["unix_ms"].as_u64().unwrap_or(0),
+                    )
+                }),
+            });
+        }
+    }
+    rows
+}
+
 /// A row's second line, as the web's Home: the most urgent need in words; else the last reply;
 /// else the goal; else that nothing needs the owner (or no task yet).
 fn line(chat: &Value, need: Option<&Value>, counts: &ChatCounts) -> String {
@@ -846,6 +964,24 @@ mod tests {
     fn chat(name: &str, project: &str, main: bool, at: u64) -> Value {
         json!({ "name": name, "shown": name, "main": main, "projects": [project], "last_unix_ms": at,
                 "counts": { "open": 1 }, "last_reply": format!("{name} said") })
+    }
+
+    /// The Routines screen lists every project's routines, from the ledgers' `routines` rows.
+    #[test]
+    fn routines_are_read_from_each_projects_ledger() {
+        let wsx = json!({ "routines": [
+            { "name": "nightly", "enabled": true, "running": false, "trigger": "daily 06:00",
+              "last": { "status": "failed", "exit": 1, "unix_ms": 1000 } },
+            { "name": "weekly", "enabled": false, "running": false, "trigger": "weekly Mon 09:00", "last": null } ] });
+        let rows = routines_of(&[Some(&wsx), None, Some(&json!({ "routines": [] }))]);
+        assert_eq!(rows.len(), 2);
+        assert_eq!(
+            (rows[0].project, rows[0].name.as_str(), rows[0].enabled),
+            (0, "nightly", true)
+        );
+        assert_eq!(rows[0].last, Some(("failed".to_string(), Some(1), 1000)));
+        assert_eq!(rows[1].last, None);
+        assert_eq!(rows[1].trigger, "weekly Mon 09:00");
     }
 
     /// Home is one list of every project's open chats, newest first, a chat under its first project.
