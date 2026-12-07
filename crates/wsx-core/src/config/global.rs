@@ -380,6 +380,9 @@ pub struct ChatConfig {
     /// The lines a typed message, a find and the New chat form's goal grow to before the first
     /// scroll; the cursor's line stays in view.
     pub composer_lines: u16,
+    /// The rows beyond the view that stay laid out: a long chat lays out the newest rows, the view
+    /// and this many more, and the rest as it is scrolled to.
+    pub window_margin: u16,
 }
 
 impl Default for ChatConfig {
@@ -387,6 +390,7 @@ impl Default for ChatConfig {
         Self {
             wide_columns: 110,
             composer_lines: 5,
+            window_margin: 40,
         }
     }
 }

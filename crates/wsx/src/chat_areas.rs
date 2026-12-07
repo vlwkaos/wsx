@@ -46,6 +46,8 @@ pub struct Areas {
     /// The lines a typed message or find grows to (`chat.composer_lines`): a setting every frame
     /// reads from the config, kept here with what else the screens share.
     pub composer_lines: Cell<usize>,
+    /// How many rows beyond the view stay laid out (`chat.window_margin`).
+    pub window_margin: Cell<usize>,
     /// The web links drawn in the last frame, for the terminal's hyperlinks (`hyperlink::emit`).
     pub urls: RefCell<Vec<crate::hyperlink::Run>>,
 }

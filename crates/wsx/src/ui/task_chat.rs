@@ -8,7 +8,7 @@ use super::{
     theme,
 };
 use crate::chat_areas::Areas;
-use crate::task_chat::{diagram_key, links, ChatScreen, Focus, Item, THREAD_LINK};
+use crate::task_chat::{diagram_key, ChatScreen, Focus, Item, THREAD_LINK};
 use ratatui::{
     layout::Rect,
     prelude::Stylize,
@@ -55,12 +55,25 @@ pub fn render(frame: &mut Frame, area: Rect, chat: &ChatScreen, areas: &Areas) {
     if let Some(list) = &chat.media {
         return render_media(frame, inner, list, top);
     }
+    // ^ The rows to lay out: the view, what is scrolled past and a margin of rows more (every
+    // row is at least a line, so these rows hold more lines than that).
+    let height = usize::from(chat_height);
+    if chat.want.get() != usize::MAX || chat.scroll < usize::MAX / 8 {
+        chat.want.set(
+            chat.scroll
+                .saturating_add(height)
+                .saturating_add(areas.window_margin.get()),
+        );
+    }
     let (lines, _) = chat.wrapped(width);
     let matches = chat.matches();
     // ^ Only the lines in view are copied and marked; the scroll is a `usize`, as a whole-log
     // chat has more lines than a `u16` counts.
-    let height = usize::from(chat_height);
-    let max_scroll = lines.len().saturating_sub(height);
+    // ^ Older rows not laid out yet: the scroll may go on, and the next frame lays them out.
+    let max_scroll = match chat.partial() {
+        true => lines.len(),
+        false => lines.len().saturating_sub(height),
+    };
     chat.max_scroll.set(max_scroll);
     let scroll = chat.scroll.min(max_scroll);
     let first = lines.len().saturating_sub(height + scroll);
@@ -338,7 +351,7 @@ pub fn hints(chat: &ChatScreen) -> Vec<String> {
                 ];
             }
             let mut hints = vec!["(i)message".into(), "(/)find".into()];
-            if !links(&chat.rows, &chat.bars).is_empty() {
+            if !chat.links().is_empty() {
                 hints.push("([/])link".into());
             }
             match chat.selected_item() {
@@ -466,19 +479,21 @@ fn clock(unix_ms: u64) -> String {
     })
 }
 
-/// Each message as its author, tag and time, then its words wrapped under them; each event,
+/// One row as lines (`ChatScreen::wrapped` lays out the rows in view and keeps each row's lines): a
+/// message as its author, tag and time, then its words wrapped under them; each event,
 /// limit or note as one muted line, and a run of quiet replies under the lead's name once
 /// (`chat_rows`). A link shows its words underlined, the selected one reversed; the second
 /// value is the line of the selected link. The heading of the `marked` message is reversed.
 /// `bars`: a thread's bar under its root, by row key (`ChatScreen::bars`), a link.
-pub fn chat_lines(
+pub fn row_lines(
     rows: &[ChatRow],
+    index: usize,
     width: usize,
     selected: Option<(u64, usize)>,
     marked: Option<u64>,
     opened: &HashSet<String>,
     bars: &HashMap<String, String>,
-) -> (Vec<Line<'static>>, Option<usize>, Hits) {
+) -> RowLayout {
     let mut hits = Hits::new();
     // ^ A thread's bar: one line under its row, the row's last link.
     let bar_line = |lines: &mut Vec<Line<'static>>,
@@ -507,7 +522,8 @@ pub fn chat_lines(
     };
     let mut lines = Vec::new();
     let mut selected_line = None;
-    for (index, row) in rows.iter().enumerate() {
+    let row = &rows[index];
+    'row: {
         let before = index.checked_sub(1).map(|at| &rows[at]);
         let color = match row.author {
             Some(Speaker::Owner) => theme::ACCENT,
@@ -531,7 +547,7 @@ pub fn chat_lines(
                     Style::default().fg(theme::TEXT_SUBTLE),
                 ),
             ]));
-            continue;
+            break 'row;
         }
         if row.kind != RowKind::Message {
             // ^ Lines after a message start apart from it, at the author's column; a quiet
@@ -560,7 +576,7 @@ pub fn chat_lines(
             }
             lines.extend(muted);
             bar_line(&mut lines, &mut selected_line, &mut hits, row);
-            continue;
+            break 'row;
         }
         if index > 0 {
             lines.push(Line::raw(""));
@@ -692,7 +708,19 @@ pub fn chat_lines(
         }
         bar_line(&mut lines, &mut selected_line, &mut hits, row);
     }
-    (lines, selected_line, hits)
+    RowLayout {
+        lines,
+        selected: selected_line,
+        hits,
+    }
+}
+
+/// One row's lines, the line (among them) of the selected link, and its links' columns by line.
+#[derive(Default, Clone)]
+pub struct RowLayout {
+    pub lines: Vec<Line<'static>>,
+    pub selected: Option<usize>,
+    pub hits: Hits,
 }
 
 /// Where the links of a line are, by line: the columns each takes and the link (a message's time
