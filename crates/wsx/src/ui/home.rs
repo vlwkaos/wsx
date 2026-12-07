@@ -80,9 +80,8 @@ pub fn sidebar_width(total: u16) -> u16 {
 }
 
 /// The chat list as a sidebar: the chats only, every project's open chats newest first, as
-/// Home lists them (`chat_lines`: name and agent, marks, age; under it the project when the name
-/// does not say it, and the line). One area of fixed width with its own full-height border on the right, in
-/// the accent while the sidebar has the keys. ref: docs/tasks.md "TUI"
+/// Home lists them (`chat_lines`). One area of fixed width with its own full-height border on the
+/// right, in the accent while the sidebar has the keys. ref: docs/tasks.md "TUI"
 pub fn render_sidebar(frame: &mut Frame, area: Rect, home: &Home) {
     frame.render_widget(Clear, area);
     let focused = home
@@ -209,7 +208,7 @@ fn empty(home: &Home, words: &str) -> Listed {
 /// Home's rows, two lines a chat as the web's: its name (the project's own for its main chat) and
 /// its agent's, its marks and the time since its newest message; under it, after the projects of a
 /// chat that is not a main chat, the most urgent need, else the last reply, else the goal. A
-/// question's name is in the accent. The selected chat is one block over both lines.
+/// question's name is in the warning colour. The selected chat is one block over both lines.
 fn chat_lines(home: &Home, width: usize) -> Listed {
     if home.chats.is_empty() {
         return empty(home, "No chats yet: (n)ew chat");
@@ -260,7 +259,7 @@ fn chat_lines(home: &Home, width: usize) -> Listed {
             false => plain,
         };
         let subtle = Style::default().fg(theme::TEXT_SUBTLE);
-        let muted = Style::default().fg(theme::TEXT_MUTED);
+        let quiet = Style::default().fg(theme::TEXT_MUTED);
         let name_width = block.saturating_sub(right);
         let name = Span::styled(
             truncate_to_width(&row.shown, name_width),
@@ -269,7 +268,7 @@ fn chat_lines(home: &Home, width: usize) -> Listed {
         let rest = name_width.saturating_sub(name.width());
         let lead = match row.lead.is_empty() {
             true => Span::raw(""),
-            false => Span::styled(truncate_to_width(&format!(" · {}", row.lead), rest), muted),
+            false => Span::styled(truncate_to_width(&format!(" · {}", row.lead), rest), quiet),
         };
         let rest = rest.saturating_sub(lead.width());
         let private = if row.private { " private" } else { "" };
@@ -280,7 +279,7 @@ fn chat_lines(home: &Home, width: usize) -> Listed {
             true => "  ".to_string(),
             false => format!("  {} · ", row.projects.join(", ")),
         };
-        let projects = Span::styled(truncate_to_width(&projects, block), muted);
+        let projects = Span::styled(truncate_to_width(&projects, block), quiet);
         // ^ A working lead is marked before the line, as the web's typing dots: session mode's
         // spinner in the working tone.
         let mark = Span::styled(

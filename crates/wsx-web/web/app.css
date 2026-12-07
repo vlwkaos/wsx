@@ -217,13 +217,11 @@ button.row-open { padding: var(--space-2) 0; border: 0; background: none; text-a
 .row-head { display: flex; align-items: center; gap: var(--space-2); min-width: 0; }
 .row-head > .row-work { flex: 0 1 auto; margin-right: auto; }
 .row-head > .time { flex: none; font-size: var(--font-size-sm); }
-/* A chat's projects, the row's second line when it has three: muted, one line, cut at the end. */
 /* A Home row's name and its agent's give way first (an ellipsis); the lock keeps its place, as an icon alone. */
 .row-label:has(> .row-name) { display: flex; align-items: center; }
 .row-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .row-label > .private-mark { flex: none; font-size: 0; }
-.row-lead, .slash-lead { color: var(--color-muted); font-weight: normal; }
-.row-proj { color: var(--color-muted); }
+.row-lead, .slash-lead, .row-proj { color: var(--color-muted); font-weight: normal; }
 .row-context[data-news] { font-weight: var(--font-weight-strong); color: var(--color-text); }
 .row-context:empty { display: none; }
 .row-state {

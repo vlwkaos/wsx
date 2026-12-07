@@ -364,12 +364,11 @@ pub fn repos(dir: &ChatDir) -> Vec<String> {
 /// `repos` after its own, so the project's lists show the chat and its records reach it. True
 /// when it joined now. ref: docs/tasks.md "Chats"
 pub fn join(dir: &ChatDir, project_id: &str) -> Result<bool> {
-    let mut file = chat_file(dir);
-    if file.repos.is_empty() || file.repos.iter().any(|id| id == project_id) {
+    let repos = repos(dir);
+    if repos.is_empty() || repos.iter().any(|id| id == project_id) {
         return Ok(false);
     }
-    file.repos.push(project_id.to_string());
-    write_chat_file(dir, &file)?;
+    change_file(dir, |file| file.repos.push(project_id.to_string()))?;
     Ok(true)
 }
 
@@ -425,17 +424,14 @@ pub fn rename(name: &str, title: Option<&str>, lead: Option<&str>) -> Result<(St
     if title.is_some() && dir.is_main() {
         bail!("{name} is the project's first chat: it is named by its project");
     }
-    // ^ Under the lock a picked name is written under, so neither write loses the other.
-    let lock = names_lock()?;
-    let mut file = chat_file(&dir);
-    if let Some(title) = title {
-        file.title = title.to_string();
-    }
-    if let Some(lead) = lead {
-        file.owner_lead = lead.to_string();
-    }
-    write_named(&dir, &file)?;
-    drop(lock);
+    let file = change_file(&dir, |file| {
+        if let Some(title) = title {
+            file.title = title.to_string();
+        }
+        if let Some(lead) = lead {
+            file.owner_lead = lead.to_string();
+        }
+    })?;
     Ok((file.title, lead_name_in(&dir)))
 }
 
@@ -444,23 +440,20 @@ pub fn title(dir: &ChatDir) -> String {
     chat_file(dir).title
 }
 
-/// The names the open chats of the machine hold: each one's lead's names, id and title. `except`
-/// is left out: a chat is not taken by itself.
-fn held_names(except: &ChatDir) -> HashSet<String> {
-    let mut held = HashSet::new();
+/// The names the open chats of the machine hold: each one's picked word, id and title, and apart
+/// from those the names the owner gave their agents. `except` is left out: a chat is not taken by
+/// itself.
+fn held_names(except: &ChatDir) -> (HashSet<String>, HashSet<String>) {
+    let (mut held, mut given) = (HashSet::new(), HashSet::new());
     for dir in machine_chats()
         .into_iter()
         .filter(|dir| is_open(dir) && dir.name() != except.name())
     {
         let file = chat_file(&dir);
-        held.extend([
-            file.lead,
-            file.owner_lead,
-            file.title,
-            dir.name().to_string(),
-        ]);
+        held.extend([file.lead, file.title, dir.name().to_string()]);
+        given.insert(file.owner_lead);
     }
-    held
+    (held, given)
 }
 
 /// A word of `WORDS` at random that `held` has not, else one with a number (`Otter 2`).
@@ -486,6 +479,17 @@ fn free_name(held: &HashSet<String>) -> String {
     )
 }
 
+/// Change a chat's `chat.json` under the lock its names are written under, so no writer loses
+/// another's change.
+fn change_file(dir: &ChatDir, change: impl FnOnce(&mut ChatFile)) -> Result<ChatFile> {
+    // ^ A writer that may not write beside the chat's folder changes it unlocked.
+    let _lock = names_lock().ok();
+    let mut file = chat_file(dir);
+    change(&mut file);
+    write_named(dir, &file)?;
+    Ok(file)
+}
+
 fn names_lock() -> Result<std::fs::File> {
     store::open_locked(
         &store::chats_root().join("names.lock"),
@@ -502,8 +506,10 @@ fn named_file(dir: &ChatDir, set: impl FnOnce(&mut ChatFile)) -> Result<ChatFile
     // ^ Read under the lock: another writer may have named the chat since it was last read.
     let mut file = chat_file(dir);
     set(&mut file);
-    let held = held_names(dir);
+    let (mut held, given) = held_names(dir);
+    // ^ A name the owner gave may repeat: it takes no chat's word from it, only from a new pick.
     if file.lead.is_empty() || held.contains(&file.lead) {
+        held.extend(given);
         file.lead = free_name(&held);
     }
     write_named(dir, &file)?;
@@ -521,18 +527,17 @@ pub fn lead_name_in(dir: &ChatDir) -> String {
 }
 
 /// The name of the chat's agent, the speaker the owner reads (`Juniper (lead)`): the one the
-/// owner gave it, else a word picked once, kept across restarts, rotations and renames, and never
-/// the chat's own name. A chat from before gets its first here. `configured` (`tasks.lead.name`) is the main chat's: it is kept in place
-/// of the picked word. A folder that cannot be written shows the chat's id.
+/// owner gave it, else a word picked once (never the chat's own name) and kept across restarts,
+/// rotations and renames. A chat from before gets its first here. `configured`
+/// (`tasks.lead.name`) is the main chat's: it is kept in place of the picked word. A folder that cannot be written shows the chat's id.
 pub fn lead_name(dir: &ChatDir, configured: Option<&str>) -> String {
-    let mut file = chat_file(dir);
+    let file = chat_file(dir);
     if !file.owner_lead.is_empty() {
         return file.owner_lead;
     }
     if let Some(name) = configured.filter(|name| dir.is_main() && !name.is_empty()) {
         if file.lead != name {
-            file.lead = name.to_string();
-            let _ = write_named(dir, &file);
+            let _ = change_file(dir, |file| file.lead = name.to_string());
         }
         return name.to_string();
     }

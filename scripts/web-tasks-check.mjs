@@ -98,8 +98,8 @@ const shot = shooter(cdp, { captures, prefix: "tasks-", size: () => size, fileOf
 
 // A Home row's first line holds the tray icons and the time. `longName` sets the name to a long text first;
 // the page is reloaded by the caller afterwards.
-const homeHead = (row, longName = false) => evaluate(`(() => { const row = ${row}, head = row.querySelector('.row-head'), label = row.querySelector('.row-label');
-  if (${longName}) label.textContent = 'a very long name that does not fit on one line of a phone row and so is cut';
+const homeHead = (row, longName = false) => evaluate(`(() => { const row = ${row}, head = row.querySelector('.row-head');
+  if (${longName}) row.querySelector('.row-name').textContent = 'a very long name that does not fit on one line of a phone row and so is cut';
   return { trays: !!head.querySelector('.trays'), time: !!head.querySelector('.time') }; })()`);
 
 // The top of the task sheet as words: what changed, what to know next, and whether a step path is left.
@@ -3353,7 +3353,7 @@ for (const wide of [false, true]) {
   await until("!!document.querySelector('.composer-field')", "the chat did not open for Chats");
   const projectName = (await text(".bar-label"))[0];
   const shownName = await evaluate(`fetch('api/tasks/${project}/chat').then((r) => r.json()).then((data) => data.manager.name)`);
-  // ^ Home lists the open chat as a row of its own: its name, its reply alone on line 2 (no project name),
+  // ^ Home lists the open chat as a row of its own: its name, then its projects and reply on line 2,
   // no dot before this device opened its chat; a click opens the chat.
   await go("#/");
   const chatRow = `[...document.querySelectorAll('.home-rows .chat-row')].find((r) => r.querySelector('.row-name')?.firstChild.textContent === 'billing')`;

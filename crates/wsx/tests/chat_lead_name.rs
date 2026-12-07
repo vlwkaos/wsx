@@ -164,6 +164,15 @@ fn an_owner_given_lead_name_is_stored_told_to_the_running_agent_and_survives_a_r
     let cleared = fixture.wsx(&["chat", "rename", "alpha", "--lead", ""]);
     assert!(cleared.status.success(), "{cleared:?}");
     assert_eq!(listed(&fixture, "alpha"), picked);
+    // ^ Another chat given that word takes it from nobody, also when its own chat opens again.
+    for args in [
+        &["chat", "rename", "beta", "--lead", &picked][..],
+        &["chat", "close", "alpha"],
+        &["chat", "new", "alpha"],
+    ] {
+        assert!(fixture.wsx(args).status.success(), "{args:?}");
+    }
+    assert_eq!(listed(&fixture, "alpha"), picked);
 }
 
 // ref: docs/tasks.md "Config" (`tasks.lead.name`)
