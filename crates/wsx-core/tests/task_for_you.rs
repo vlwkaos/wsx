@@ -205,7 +205,7 @@ fn the_list_and_the_counts_of_a_chat_agree() {
     // ^ A read after an id places a message in the thread of the older row it quotes.
     said(json!({ "kind": "reply", "id": 5, "to": [], "text": "Two tasks run." }));
     said(
-        json!({ "kind": "message", "id": 6, "from": "owner", "text": "> Two tasks run.\n\nwhich?", "quote": 5 }),
+        json!({ "kind": "message", "id": 6, "from": "owner", "text": "> Two tasks run.\n\nwhich?", "quote": 5, "thread": "reply-5" }),
     );
     let after = chat::Window::After(5);
     let now = wsx_core::task::now_unix_ms();

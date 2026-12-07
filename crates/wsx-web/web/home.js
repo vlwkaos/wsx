@@ -51,11 +51,12 @@ function folderSections(rows) {
 // need, else what only the owner can check, else the last reply, else the goal, else whether the
 // chat has any task. Agent sessions are not the chat's news: their states show in the Sessions list.
 function statusLine({ chat, news }) {
-  if (news) return { text: news.text.split("\n")[0] };
+  if (news) return { text: news.text.split("\n")[0], thread: news.thread };
   if (chat.first) return { text: needWords(chat.first), tone: needTone(chat.first) };
   // ^ What only the owner can check waits for them, before a release (docs/tasks.md "To check").
   if (chat.counts?.check) return { text: `${chat.counts.check} to check` };
-  return { text: chat.last_reply || chat.goal || (chat.counts?.open ? "Nothing needs you" : "No tasks yet") };
+  if (chat.last_reply) return { text: chat.last_reply, thread: chat.last_thread };
+  return { text: chat.goal || (chat.counts?.open ? "Nothing needs you" : "No tasks yet") };
 }
 
 // What a Home row says: line 1 the name, the tray icons (trays.js: Running, Needs you, To check,
@@ -97,7 +98,7 @@ function ChatRow({ row, current, now, onDismiss, onFolder }) {
   const gestures = useGesture(slidable ? { slide: true, press: () => onFolder(row) } : {});
   return html`
     <li class=${slidable ? "row row-slide" : "row"} ref=${gestures} data-key=${main ? project.id : `${project.id}/c/${chat.name}`} data-news=${news ? "" : null}>
-      <a class=${main ? "row-link list-row home-row" : "row-link list-row chat-row"} href=${chatHash(chat.name)} aria-current=${current ? "page" : null}
+      <a class=${main ? "row-link list-row home-row" : "row-link list-row chat-row"} href=${line.thread ? `${chatHash(chat.name)}/thread/${line.thread}` : chatHash(chat.name)} aria-current=${current ? "page" : null}
         aria-label=${main ? null : [`Chat ${chat.shown} of ${projects}`, news && "unread", ...shownTrays(counts).map((tray) => trayWords(tray, counts))].filter(Boolean).join(", ")}>
         <${RowText} name=${main ? project.name : chat.shown} projects=${main ? null : projects} asks=${chat.asks > 0} counts=${counts}
           last=${row.last} now=${now} line=${line} news=${Boolean(news)} typing=${chat.busy ? chat.lead : null} isPrivate=${Boolean(chat.private)} />

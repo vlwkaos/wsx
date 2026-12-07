@@ -255,6 +255,15 @@ fn task_need(dir: &TaskDir, record: &TaskRecord, kind: NeedKind) -> TaskNeed {
 /// needs an answer, a land or a look at a failure (`stage`), else the open To check items of a
 /// task. ref: docs/design/task-asks/README.md "Proposal"
 pub fn task_needs(project_id: &str, land_auto: bool) -> Vec<(String, TaskNeed)> {
+    // ^ A task with a pending approval of its own is that approval's row, with Approve and Deny.
+    let approvals = store::read_approvals(project_id).unwrap_or_default();
+    let approving: Vec<u32> = pending_approvals(&approvals)
+        .into_iter()
+        .filter_map(|line| match line {
+            ApprovalLine::Request { task, .. } => *task,
+            _ => None,
+        })
+        .collect();
     let dirs = chats::open_chats(project_id);
     let open = chats::open_names();
     let main = store::main_chat(project_id);
@@ -269,6 +278,9 @@ pub fn task_needs(project_id: &str, land_auto: bool) -> Vec<(String, TaskNeed)> 
         let Some(kind) = stage(&dir, &record, land_auto).need() else {
             continue;
         };
+        if approving.contains(&record.id) {
+            continue;
+        }
         if let Some(chat) = owned(record.owner_chat()) {
             needs.push((chat, task_need(&dir, &record, kind)));
         }

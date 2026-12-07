@@ -143,6 +143,10 @@ pub enum ChatEvent {
         /// message.
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         for_owner: Vec<u64>,
+        /// The key of the thread an owner wrote the message in (`take_thread`); none when
+        /// written in the main chat.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        thread: Option<String>,
     },
     /// These messages went to the agent in one turn.
     Delivered { ids: Vec<u64> },
@@ -375,6 +379,35 @@ pub enum Answers {
     Check(String),
     /// A task's row, by its line `#<n>: <what to do>` (`needs::TaskNeed::line`).
     Line(String),
+}
+
+/// Ahead of the owner's message, the thread it was written in: `> thread <row key>`.
+const THREAD_REF: &str = "> thread ";
+
+/// `text` as written in the thread `key`, if in one.
+pub fn written_in(text: String, key: Option<&str>) -> String {
+    match key {
+        Some(key) => format!("{THREAD_REF}{key}\n{text}"),
+        None => text,
+    }
+}
+
+/// A message split into the thread it was written in (`written_in`) and the rest. Only a row's
+/// key is one: a quoted line that begins with the word is the message's own.
+pub fn take_thread(text: String) -> (Option<String>, String) {
+    let key = |key: &str| {
+        let kinds = ["reply-", "message-", "task-", "check-"];
+        kinds.iter().any(|kind| key.starts_with(kind))
+            && key.len() <= 40
+            && key.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
+    };
+    match text
+        .strip_prefix(THREAD_REF)
+        .and_then(|rest| rest.split_once('\n'))
+    {
+        Some((thread, rest)) if key(thread) => (Some(thread.to_string()), rest.to_string()),
+        _ => (None, text),
+    }
 }
 
 /// `text` with the quote of what it answers ahead of it, the one form the host reads

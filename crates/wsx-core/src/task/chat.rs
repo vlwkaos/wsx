@@ -843,18 +843,23 @@ pub fn page(
         })
         .collect();
     let waiting = waiting_ids(&log);
-    let mut classify = |entries: Vec<&ChatEntry>| {
+    let mut classify = |entries: Vec<&ChatEntry>, items: Option<&[CheckItem]>| {
         let mut entries: Vec<ChatEntry> = entries.into_iter().cloned().collect();
         entries.iter_mut().for_each(&mut edit);
         let refs: Vec<&ChatEntry> = entries.iter().collect();
         let mut rows = chat_rows(&refs, &approvals, &asks, &waiting, names);
-        super::thread::group_checks(&mut rows, checks);
+        if let Some(items) = items {
+            super::thread::group_checks(&mut rows, items);
+        }
         (entries, rows)
     };
-    let (entries, mut rows) = classify(entries);
-    if matches!(window, Window::After(_)) && !rows.is_empty() {
-        let (_, newest) = classify(chat_window(&log, &Window::Tail, names).0);
-        rows = placed(rows, newest);
+    // ^ A read after an id answers what is new alone, so no root is made for it: an unchanged
+    // chat answers no rows.
+    let after = matches!(window, Window::After(_));
+    let (entries, mut rows) = classify(entries, (!after).then_some(checks));
+    if after && !rows.is_empty() {
+        let tail = chat_window(&log, &Window::Tail, names).0;
+        rows = placed(rows, classify(tail, Some(checks)).1);
     }
     super::thread::mark_unread(&mut rows, &log);
     Ok(Page {

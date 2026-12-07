@@ -159,7 +159,7 @@ function AskActions({ project, room, need, onFail }) {
   if (!can("task_act")) return null;
   const button = (label, onClick, tone) => html`
     <button class="button button-sm" type="button" key=${label} data-tone=${tone ?? null} disabled=${status.busy} onClick=${onClick}>${label}</button>`;
-  const send = (words) => run(() => api(`api/tasks/${project}/say`, { method: "POST", json: { text: withQuote(need.line, words), ...(room && { chat: room }) }, timeout: 60_000 }));
+  const send = (words) => run(() => api(`api/tasks/${project}/say`, { method: "POST", json: { text: withQuote(need.line, words), thread: `task-${need.task}`, ...(room && { chat: room }) }, timeout: 60_000 }));
   const item = { kind: need.kind, task: need.task };
   const land = need.kind !== "land" ? null
     : trial?.stage === "live" ? [button("Fail: tell the chat", onFail, "danger"), button("Pass and land", () => run(() => act(project, item, "pass")), "accent")]
@@ -475,7 +475,7 @@ function ManagerComposer({ project, room, thread = null, busy: thinking, reply, 
       const attachments = files.attachments.map((item) => item.hash);
       const text = withQuote(reply?.line, body);
       // ^ A say may start the manager first: up to about 40 s (docs/tasks.md "Chat host").
-      const answer = await api(`api/tasks/${project}/say`, { method: "POST", json: { text: reply?.id != null || reply?.check ? body : text, attachments, ...(room && { chat: room }), ...(reply?.id != null && { quote_id: reply.id }), ...(reply?.check && { check: reply.check }) }, timeout: 60_000 });
+      const answer = await api(`api/tasks/${project}/say`, { method: "POST", json: { text: reply?.id != null || reply?.check ? body : text, attachments, ...(room && { chat: room }), ...(reply?.id != null && { quote_id: reply.id }), ...(reply?.check && { check: reply.check }), ...(thread && { thread }) }, timeout: 60_000 });
       field.current.value = "";
       files.attachments = [];
       changed();

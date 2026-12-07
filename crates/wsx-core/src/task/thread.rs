@@ -3,10 +3,11 @@
 //! `check`, a reply's `to` and `asks`), so the web and the TUI draw one rule.
 //! ref: docs/design/task-threads.md "Threads"
 
-use super::chat::{named_task, ChatRow, RowKind, Speaker};
-use super::chat_host::{quote_of, Author, ChatEntry, ChatEvent, Short};
+use super::chat::{chat_rows, named_task, ChatRow, Names, RowKind, Speaker};
+use super::chat_host::{quote_of, split_quote, Author, ChatEntry, ChatEvent, Short};
 use super::checks::{CheckItem, CheckState};
 use super::needs::TaskNeed;
+use super::view::clip;
 use serde::Serialize;
 use std::collections::{HashMap, HashSet};
 
@@ -21,6 +22,9 @@ pub enum ThreadState {
     /// The lead wrote last and nothing asks.
     Done,
 }
+
+/// How much of a thread root's first line names the thread outside its chat.
+const THREAD_WORDS: usize = 32;
 
 /// A housekeeping line of wsx's cleanup passes; a run of them folds into one row (`fold_tasks`).
 const PRUNED: &str = "pruned: ";
@@ -43,8 +47,9 @@ pub(super) fn quoted_task(words: &str) -> Option<u32> {
 
 /// Place `rows` (time order, of `entries`) in threads (`ChatRow::thread`):
 /// - a task's event lines fold into one row, its newest;
-/// - an owner message is where it was written: in the thread of the row it quotes (that row is
-///   then a root) or of the To check item it answers; with no quote, in the main chat;
+/// - an owner message is where it was written: in the thread it was sent from (the log's
+///   `thread`), of the To check item it answers or of the thread row it quotes; a quote of a row
+///   of the main chat written there stays in the main chat;
 /// - a check-in or routine event about one task, and the lead's reply to it, are in that task's
 ///   thread, as is a question to the owner about one task that answers events;
 /// - a lead reply is where the owner messages it answers (`to`) are; one that answers messages
@@ -90,32 +95,50 @@ pub(super) fn place(rows: &mut Vec<ChatRow>, entries: &[&ChatEntry]) {
             _ => None,
         })
         .collect();
-    let key_of = |row: &ChatRow| row.thread.clone().unwrap_or_else(|| row.key.clone());
-    // ^ The rows a quote can root a thread on, by id.
+    // ^ The thread each owner message was sent from.
+    let written: HashMap<u64, &str> = entries
+        .iter()
+        .filter_map(|entry| match &entry.event {
+            ChatEvent::Message {
+                id,
+                thread: Some(thread),
+                ..
+            } => Some((*id, thread.as_str())),
+            _ => None,
+        })
+        .collect();
+    // ^ The rows a quote can name, by id.
     let mut at: HashMap<u64, usize> = HashMap::new();
     let mut splits: Vec<(usize, Vec<ChatRow>)> = Vec::new();
-    // ^ A split reply's parts, by id: each part's first line and the thread it is in (its own
-    // key when it is a root of the main chat), where a later quote of the reply lands.
-    let mut parts_of: HashMap<u64, Vec<(String, String)>> = HashMap::new();
+    // ^ A split reply's parts, by id: each part's first line and the thread it is in, where a
+    // later quote of the reply lands.
+    let mut parts_of: HashMap<u64, Vec<(String, Option<String>)>> = HashMap::new();
     for index in 0..rows.len() {
         let row = &rows[index];
         let Some(id) = row.id else { continue };
         let thread = match (&row.author, &row.kind) {
             (Some(Speaker::Owner), RowKind::Message) => {
-                match (&row.quoted_check, row.quoted_id, &row.quoted) {
-                    (Some(check), _, _) => Some(check_key(check)),
-                    (None, Some(quoted), words) => match parts_of.get(&quoted) {
+                // ^ Sent from a row's thread: that row's own thread when it is in one.
+                let sent = written.get(&id).map(|key| {
+                    let root = rows.iter().find(|row| row.key == *key);
+                    let of = root.and_then(|root| root.thread.clone());
+                    of.unwrap_or_else(|| key.to_string())
+                });
+                match (&row.quoted_check, sent, row.quoted_id, &row.quoted) {
+                    (Some(check), ..) => Some(check_key(check)),
+                    (None, Some(thread), ..) => Some(thread),
+                    (None, None, Some(quoted), words) => match parts_of.get(&quoted) {
                         // ^ The part the quote's words are of, else the last one.
                         Some(parts) => parts
                             .iter()
                             .find(|(first, _)| words.as_deref() == Some(first))
                             .or(parts.last())
-                            .map(|(_, place)| place.clone()),
-                        None => at.get(&quoted).map(|&root| key_of(&rows[root])),
+                            .and_then(|(_, place)| place.clone()),
+                        None => at.get(&quoted).and_then(|&of| rows[of].thread.clone()),
                     },
-                    (None, None, None) => None,
+                    (None, None, None, None) => None,
                     // ^ An answer to a task's row quotes its line (`#<n>: <what to do>`).
-                    (None, None, Some(words)) => quoted_task(words).map(task_key),
+                    (None, None, None, Some(words)) => quoted_task(words).map(task_key),
                 }
             }
             (Some(Speaker::Agent), RowKind::Message | RowKind::Quiet) => {
@@ -130,9 +153,9 @@ pub(super) fn place(rows: &mut Vec<ChatRow>, entries: &[&ChatEntry]) {
                     let answered: Vec<usize> =
                         to.iter().filter_map(|id| at.get(id).copied()).collect();
                     if let Some(parts) = split_reply(&rows[index], &answered, rows) {
-                        let places = parts
-                            .iter()
-                            .map(|part| (part.quote.clone().unwrap_or_default(), key_of(part)));
+                        let places = parts.iter().map(|part| {
+                            (part.quote.clone().unwrap_or_default(), part.thread.clone())
+                        });
                         parts_of.insert(id, places.collect());
                         splits.push((index, parts));
                         continue;
@@ -163,7 +186,74 @@ pub(super) fn place(rows: &mut Vec<ChatRow>, entries: &[&ChatEntry]) {
     for (index, parts) in splits.into_iter().rev() {
         rows.splice(index..=index, parts);
     }
+    add_roots(rows);
     set_states(rows);
+}
+
+/// A thread whose root is older than the rows read still has its way in: a line in the root's
+/// place, with the words its first message quotes. Task and To check threads get theirs from
+/// their items (`group_checks`).
+fn add_roots(rows: &mut Vec<ChatRow>) {
+    let keys: HashSet<&str> = rows.iter().map(|row| row.key.as_str()).collect();
+    let mut missing: Vec<ChatRow> = Vec::new();
+    for row in rows.iter() {
+        let older = row.thread.as_deref().filter(|key| {
+            (key.starts_with("reply-") || key.starts_with("message-")) && !keys.contains(key)
+        });
+        if let Some(key) = older.filter(|key| missing.iter().all(|root| root.key != *key)) {
+            let words = row.quoted.clone();
+            let words = words.unwrap_or_else(|| "An earlier message".into());
+            missing.push(ChatRow::line(key.to_string(), row.unix_ms, words));
+        }
+    }
+    for root in missing {
+        let at = rows.partition_point(|row| row.unix_ms < root.unix_ms);
+        rows.insert(at, root);
+    }
+}
+
+/// The thread reply `id` of `log` is in, as its key and the first words of its root; none for a
+/// reply the main chat shows. The one rule of every place that names a reply outside its chat.
+pub fn thread_of(log: &[ChatEntry], id: u64) -> Option<(String, String)> {
+    let entries: Vec<&ChatEntry> = log.iter().collect();
+    let mut rows = chat_rows(&entries, &[], &[], &[], &Names { own: "" });
+    group_checks(&mut rows, &[]);
+    let key = rows
+        .iter()
+        .find(|row| row.id == Some(id) && row.thread.is_some())?
+        .thread
+        .clone()?;
+    let root = match key.strip_prefix("task-") {
+        Some(task) => format!("#{task}"),
+        None => rows
+            .iter()
+            .find(|row| row.key == key)
+            .map_or_else(String::new, |row| first_words(&row.text, THREAD_WORDS)),
+    };
+    Some((key, root))
+}
+
+fn first_words(text: &str, chars: usize) -> String {
+    let line = split_quote(text)
+        .1
+        .trim()
+        .lines()
+        .next()
+        .unwrap_or_default();
+    clip(line, chars)
+}
+
+/// A reply as one line outside its chat (Home's row and its news): its first words, and for one
+/// in a thread (`thread_of`), `in thread: <root>` ahead of them and the key a tap opens.
+pub fn preview(log: &[ChatEntry], id: u64, text: &str, chars: usize) -> (String, Option<String>) {
+    let words = first_words(text, chars);
+    match thread_of(log, id) {
+        Some((key, root)) => {
+            let said = format!("in thread: {root} · {words}");
+            (clip(&said, chars), Some(key))
+        }
+        None => (words, None),
+    }
 }
 
 /// A reply that answers owner messages in several places, as one row per answered message: the

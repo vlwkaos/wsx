@@ -8,16 +8,16 @@ use wsx_core::task::chat::{chat_rows, Names, OpenAsk, RowKind};
 use wsx_core::task::chat_host::ChatEntry;
 use wsx_core::task::checks::CheckItem;
 use wsx_core::task::thread::{
-    bars, group_checks, in_main, listed, mark_unread, rows_of, ThreadState,
+    bars, group_checks, in_main, listed, mark_unread, preview, rows_of, ThreadState,
 };
 
 #[test]
 fn a_reply_an_ask_and_a_task_place_rows_in_threads() {
     let log: Vec<ChatEntry> = [
-        // ^ a: the owner quotes the lead's answer; the lead's reply to that follows it.
+        // ^ a: the owner writes in the thread of the lead's answer; the lead's reply follows it.
         json!({ "unix_ms": 100, "kind": "message", "id": 1, "from": "owner", "text": "status?" }),
         json!({ "unix_ms": 110, "kind": "reply", "id": 2, "to": [1], "text": "Two tasks run." }),
-        json!({ "unix_ms": 120, "kind": "message", "id": 3, "from": "owner", "text": "> Two tasks run.\n\nwhich ones?", "quote": 2 }),
+        json!({ "unix_ms": 120, "kind": "message", "id": 3, "from": "owner", "text": "> Two tasks run.\n\nwhich ones?", "quote": 2, "thread": "reply-2" }),
         json!({ "unix_ms": 130, "kind": "reply", "id": 4, "to": [3], "text": "#3 and #4." }),
         // ^ t: three event lines of #3 between them.
         json!({ "unix_ms": 140, "kind": "message", "id": 5, "from": "events", "text": "#3 started", "short": [{ "task": 3, "text": "#3 started" }] }),
@@ -28,6 +28,10 @@ fn a_reply_an_ask_and_a_task_place_rows_in_threads() {
         json!({ "unix_ms": 170, "kind": "message", "id": 8, "from": "owner", "text": "> Land #3?\n\nafter the check", "quote": 7 }),
         json!({ "unix_ms": 180, "kind": "reply", "id": 9, "to": [8], "asks": true, "text": "Which check?" }),
         json!({ "unix_ms": 185, "kind": "message", "id": 13, "from": "owner", "text": "and the docs?" }),
+        // ^ A quote of a main-chat reply written in the main chat stays there, as its answer does.
+        json!({ "unix_ms": 186, "kind": "message", "id": 16, "from": "owner", "text": "> #3 and #4.\n\nok", "quote": 4 }),
+        json!({ "unix_ms": 187, "kind": "message", "id": 17, "from": "owner", "text": "> status?\n\nagain", "quote": 1 }),
+        json!({ "unix_ms": 188, "kind": "reply", "id": 18, "to": [17], "text": "Same." }),
         json!({ "unix_ms": 190, "kind": "message", "id": 10, "from": "events", "text": "#3 landed", "short": [{ "task": 3, "text": "#3 landed" }] }),
         // ^ a To check item's reply is in the item's thread.
         json!({ "unix_ms": 200, "kind": "message", "id": 11, "from": "owner", "text": "> c4 the menu\n\nlooks off", "check": "c4" }),
@@ -61,6 +65,9 @@ fn a_reply_an_ask_and_a_task_place_rows_in_threads() {
         assert_eq!(thread(key), Some("task-3"), "{key}");
     }
     assert_eq!(thread("message-13"), None);
+    // ^ message-16 quotes a row of a thread, so it was written there.
+    assert_eq!(thread("message-16"), Some("reply-2"));
+    assert_eq!((thread("message-17"), thread("reply-18")), (None, None));
     assert_eq!(thread("message-14-0"), Some("task-5"));
     assert_eq!(thread("reply-15"), Some("task-5"));
     assert_eq!(thread("message-11"), Some("check-c4"));
@@ -88,7 +95,15 @@ fn a_reply_an_ask_and_a_task_place_rows_in_threads() {
         .collect();
     assert_eq!(
         main,
-        ["message-1", "reply-2", "message-13", "task-3", "task-5"]
+        [
+            "message-1",
+            "reply-2",
+            "message-13",
+            "message-17",
+            "reply-18",
+            "task-3",
+            "task-5"
+        ]
     );
     // ^ The thread view: its root, then its replies; a row's key opens the thread it is in.
     let opened: Vec<&str> = rows_of(&rows, "reply-9")
@@ -99,13 +114,20 @@ fn a_reply_an_ask_and_a_task_place_rows_in_threads() {
     let bars = bars(&rows);
     assert_eq!(
         (bars["reply-2"].replies, bars["reply-2"].newest.key.as_str()),
-        (2, "reply-4")
+        (3, "message-16")
     );
     assert_eq!(bars["check-c4"].replies, 1);
     // ^ The thread that asks is `Asks`, the one the lead answered last `Done`.
     assert_eq!(bars["task-3"].state, Some(ThreadState::Asks));
     assert_eq!(bars["task-5"].state, Some(ThreadState::Done));
-    assert_eq!(bars["reply-2"].state, Some(ThreadState::Done));
+    assert_eq!(bars["reply-2"].state, Some(ThreadState::Working));
+    // ^ Outside the chat a reply in a thread is named with it.
+    let said = |id, text: &str| preview(&log, id, text, 120);
+    assert_eq!(
+        said(9, "Which check?"),
+        ("in thread: #3 · Which check?".into(), Some("task-3".into()))
+    );
+    assert_eq!(said(18, "Same."), ("Same.".into(), None));
 }
 
 fn entries(lines: &[serde_json::Value]) -> Vec<ChatEntry> {
@@ -120,7 +142,7 @@ fn a_reply_to_messages_in_two_places_is_split_into_one_row_each() {
     let log = entries(&[
         json!({ "unix_ms": 100, "kind": "message", "id": 1, "from": "owner", "text": "status?" }),
         json!({ "unix_ms": 110, "kind": "reply", "id": 2, "to": [1], "text": "Two tasks run." }),
-        json!({ "unix_ms": 120, "kind": "message", "id": 3, "from": "owner", "text": "> Two tasks run.\n\nand the deploy?", "quote": 2 }),
+        json!({ "unix_ms": 120, "kind": "message", "id": 3, "from": "owner", "text": "> Two tasks run.\n\nand the deploy?", "quote": 2, "thread": "reply-2" }),
         json!({ "unix_ms": 130, "kind": "message", "id": 4, "from": "owner", "text": "also: the build?" }),
         // ^ One turn answers 3 (in the thread) and 4 (in the main chat); the host wrote each
         // marker as the first line of the message it names.
@@ -168,22 +190,23 @@ fn a_reply_to_messages_in_two_places_is_split_into_one_row_each() {
             "message-4",
             "reply-5-1",
             "message-6",
-            "reply-7"
+            "reply-7",
+            // ^ A quote of a part in the main chat stays there.
+            "message-8",
+            "message-10"
         ]
     );
-    // ^ Each message is in its part's place: a part of the main chat is the root of its thread, a
-    // part in reply-2's thread has its message there, an unknown line goes to the last part. None
-    // is in a thread inside a thread, and each shows in a thread view.
-    assert_eq!(row("message-8").thread.as_deref(), Some("reply-5-1"));
+    // ^ A quote of a part in reply-2's thread is there; of a part of the main chat, or of a line in
+    // no part (then the last part's), it stays in the main chat.
+    assert_eq!(row("message-8").thread, None);
     assert_eq!(row("message-9").thread.as_deref(), Some("reply-2"));
-    assert_eq!(row("message-10").thread.as_deref(), Some("reply-5-1"));
+    assert_eq!(row("message-10").thread, None);
     let keys = |root: &str| -> Vec<&str> {
         rows_of(&rows, root)
             .iter()
             .map(|row| row.key.as_str())
             .collect()
     };
-    assert_eq!(keys("reply-5-1"), ["reply-5-1", "message-8", "message-10"]);
     assert!(keys("reply-2").contains(&"message-9"));
 }
 
@@ -192,10 +215,10 @@ fn an_unread_reply_lists_its_thread_until_the_owner_reads_it() {
     let log = entries(&[
         json!({ "unix_ms": 100, "kind": "message", "id": 1, "from": "owner", "text": "status?" }),
         json!({ "unix_ms": 110, "kind": "reply", "id": 2, "to": [1], "text": "Two tasks run." }),
-        json!({ "unix_ms": 120, "kind": "message", "id": 3, "from": "owner", "text": "> Two tasks run.\n\nwhich?", "quote": 2 }),
+        json!({ "unix_ms": 120, "kind": "message", "id": 3, "from": "owner", "text": "> Two tasks run.\n\nwhich?", "quote": 2, "thread": "reply-2" }),
         json!({ "unix_ms": 130, "kind": "reply", "id": 4, "to": [3], "text": "#3 and #4." }),
         json!({ "unix_ms": 140, "kind": "reply", "id": 5, "to": [1], "asks": true, "text": "Land #3?" }),
-        json!({ "unix_ms": 150, "kind": "message", "id": 6, "from": "owner", "text": "> Land #3?\n\nwhen it is green", "quote": 5 }),
+        json!({ "unix_ms": 150, "kind": "message", "id": 6, "from": "owner", "text": "> Land #3?\n\nwhen it is green", "quote": 5, "thread": "reply-5" }),
     ]);
     let refs: Vec<&ChatEntry> = log.iter().collect();
     let mut rows = chat_rows(&refs, &[], &[], &[], &Names { own: "Atlas" });

@@ -105,9 +105,9 @@ const MUTED = new Set(["line", "quiet"]);
 // rows it hides once with its newest words, and how many rows a tap shows. The run's last event
 // line and the replies after it stay below the fold, so the fold never names them
 // (docs/web-client-tasks.md "Project screen"). Of the main chat's rows (`threadsOf`), so no row
-// of a thread folds with them; a thread's root that asks, waits or is unread never folds.
+// of a thread folds with them; a thread's root never folds, so its way in always shows.
 export function folded(rows) {
-  const muted = (row) => MUTED.has(row.kind) && !row.unread && row.thread_state !== "asks" && row.thread_state !== "working";
+  const muted = (row) => MUTED.has(row.kind) && !row.bar;
   const out = [];
   for (let start = 0; start < rows.length;) {
     let end = start;

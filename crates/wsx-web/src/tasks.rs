@@ -332,11 +332,14 @@ fn build_overview(
     // (docs/web-client-tasks.md "Home").
     let news = check_items
         .last()
-        .map(|item| (item.added_unix_ms, format!("To check: {}", item.check)))
+        .map(|item| News {
+            unix_ms: item.added_unix_ms,
+            text: format!("To check: {}", item.check),
+            thread: Some(task::thread::task_key(item.task)),
+        })
         .into_iter()
         .chain(last_reply.clone())
-        .max_by_key(|(unix_ms, _)| *unix_ms)
-        .map(news_value);
+        .max_by_key(|news| news.unix_ms);
     // ^ The owner-facing activity the home row orders by: the newest message, the owner's own
     // message, a task entering its state and, in the page, an agent session's state change.
     // Record saves and the lead's `agent`, event and quiet entries do not count.
@@ -351,7 +354,7 @@ fn build_overview(
             } => Some(entry.unix_ms),
             _ => None,
         }))
-        .chain(news.as_ref().and_then(|news| news["unix_ms"].as_u64()))
+        .chain(news.as_ref().map(|news| news.unix_ms))
         .max();
     // ^ The Running, Needs you and To check trays, as a chat row counts its own (`ChatCounts`).
     let counts = you.counts.get(viewer.name()).copied().unwrap_or_default();
@@ -387,7 +390,7 @@ fn build_overview(
         "tasks": listed.into_iter().map(|(_, _, row)| row).collect::<Vec<_>>(),
         "decisions": decisions(&approvals),
         "resolutions": resolutions(&check_items, &tasks, &approvals, now),
-        "last_reply": last_reply.map(|(_, text)| text),
+        "last_reply": last_reply.map(|news| news.text),
         "news": news,
         // ^ The project's main chat (null when the owner set none), whose route is the project's
         // lead: the rows of Home mark it (docs/web-client-tasks.md "Home").
@@ -884,30 +887,37 @@ pub fn chat(
 /// The newest reply of a chat that counts as news (when, text): one that is not quiet. A ping and
 /// the owner's own message are none. The project's home row and a chat's contact both use it
 /// (docs/web-client-tasks.md "Home", "Chats").
-fn newest_news(tail: &[ChatEntry]) -> Option<(u64, String)> {
+fn newest_news(tail: &[ChatEntry]) -> Option<News> {
     tail.iter().rev().find_map(|entry| match &entry.event {
         ChatEvent::Reply {
-            text, quiet: false, ..
-        } => Some((
-            entry.unix_ms,
-            view::clip(
-                task::chat_host::split_quote(text).1.trim(),
-                LAST_REPLY_CHARS,
-            ),
-        )),
+            id,
+            text,
+            quiet: false,
+            ..
+        } => {
+            let (words, thread) = task::thread::preview(tail, *id, text, LAST_REPLY_CHARS);
+            Some(News {
+                unix_ms: entry.unix_ms,
+                text: words,
+                thread,
+            })
+        }
         _ => None,
     })
 }
 
-/// A news item as the page reads it: `{unix_ms, text}`.
-fn news_value((unix_ms, text): (u64, String)) -> Value {
-    json!({ "unix_ms": unix_ms, "text": text })
+/// A news item as the page reads it: `{unix_ms, text, thread}`; a tap on it opens `thread`.
+#[derive(Clone, serde::Serialize)]
+struct News {
+    unix_ms: u64,
+    text: String,
+    thread: Option<String>,
 }
 
 /// The open chats as Home rows: the row `chats::open_rows` builds (name, the first line of the
 /// goal, `last_unix_ms`, `listed`, `main`, the pill `counts`) with the same web fields for every
 /// chat, read from that chat's own overview (`main_body` is the main chat's):
-/// `news` (`{unix_ms, text}` of the newest reply or To check item that is news, or `null`),
+/// `news` (`{unix_ms, text, thread}` of the newest reply or To check item that is news, or `null`),
 /// `asks` (its open questions), `first` (its most urgent need), `busy` (a turn runs now; read on
 /// each call); `last_reply` is the row's own (`chats::open_rows`) (docs/web-client-tasks.md "Home").
 fn chat_contacts(
@@ -1628,7 +1638,7 @@ fn wrote(scope: &Scope, watch: &mut Watch) {
             false => format!("#/c/{}/thread/reply-{id}", dir.chat),
         };
         let name = dir.named().map_or_else(|| lead_name(scope), str::to_string);
-        let mut news = false;
+        let mut news = None;
         let mut asked = None;
         for entry in &log {
             let ChatEvent::Reply {
@@ -1648,7 +1658,7 @@ fn wrote(scope: &Scope, watch: &mut Watch) {
             {
                 match (post, level) {
                     (false, _) => {
-                        news = true;
+                        news = Some(*id);
                         asked = asks.then_some(*id).or(asked);
                     }
                     // ^ Push text is written by wsx: `<project>: <title>` over the first line.
@@ -1682,16 +1692,18 @@ fn wrote(scope: &Scope, watch: &mut Watch) {
             watch.replies.insert(key.clone(), *id);
         }
         watch.replies.entry(key).or_default();
-        if news {
+        if let Some(newest) = news {
+            // ^ A reply in a thread is not in the chat the push opens: it says which, and opens it.
+            let within = task::thread::thread_of(&log, newest);
+            let line = match (private, &within) {
+                (true, _) => PRIVATE_PUSH.to_string(),
+                (false, None) => format!("{name} wrote to you"),
+                (false, Some((_, root))) => format!("{name} wrote to you in thread: {root}"),
+            };
+            let opens = asked.or(within.map(|_| newest));
             watch.pending.add((
                 scope.project,
-                Key::Wrote(
-                    match private {
-                        true => PRIVATE_PUSH.to_string(),
-                        false => format!("{name} wrote to you"),
-                    },
-                    asked.as_ref().map_or(url.clone(), thread),
-                ),
+                Key::Wrote(line, opens.as_ref().map_or(url.clone(), thread)),
             ));
         }
     }

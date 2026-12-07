@@ -949,7 +949,9 @@ pub fn open_rows(project_id: &str, attention: &super::needs::Attention) -> Vec<(
         .map(|dir| {
             let mut row = row(&dir, project_id, main.as_deref(), &registered);
             row["counts"] = serde_json::json!(counts.get(dir.name()).copied().unwrap_or_default());
-            row["last_reply"] = last_reply(&dir).into();
+            let last = last_reply(&dir);
+            row["last_reply"] = last.as_ref().map(|(words, _)| words.clone()).into();
+            row["last_thread"] = last.and_then(|(_, thread)| thread).into();
             (dir, row)
         })
         .collect()
@@ -959,19 +961,15 @@ pub fn open_rows(project_id: &str, attention: &super::needs::Attention) -> Vec<(
 pub const LAST_REPLY_CHARS: usize = 120;
 const REPLY_TAIL_BYTES: u64 = 64 * 1024;
 
-/// The first line of the chat's last reply, quote taken off; none when it has none.
-fn last_reply(dir: &ChatDir) -> Option<String> {
+/// The chat's last reply as its row says it, and the thread it is in (`thread::preview`); none
+/// when it has none.
+fn last_reply(dir: &ChatDir) -> Option<(String, Option<String>)> {
     use super::chat_host::ChatEvent;
     let tail = dir.read_tail(REPLY_TAIL_BYTES).unwrap_or_default();
-    tail.into_iter().rev().find_map(|entry| match entry.event {
-        ChatEvent::Reply { text, .. } => Some(super::view::clip(
-            super::chat_host::split_quote(&text)
-                .1
-                .lines()
-                .next()
-                .unwrap_or_default(),
-            LAST_REPLY_CHARS,
-        )),
+    tail.iter().rev().find_map(|entry| match &entry.event {
+        ChatEvent::Reply { id, text, .. } => {
+            Some(super::thread::preview(&tail, *id, text, LAST_REPLY_CHARS))
+        }
         _ => None,
     })
 }

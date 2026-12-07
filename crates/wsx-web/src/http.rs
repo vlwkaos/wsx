@@ -1520,6 +1520,9 @@ struct SayInput {
     /// The To check item (`c<n>`) the text answers.
     #[serde(default)]
     check: Option<String>,
+    /// The key of the thread it was written in; none for the main chat.
+    #[serde(default)]
+    thread: Option<String>,
 }
 
 impl SayInput {
@@ -1562,7 +1565,10 @@ async fn tasks_say(
         // ^ An empty message stays empty: `say` refuses it, quote or not.
         let text = match text.trim().is_empty() {
             true => text,
-            false => wsx_core::task::chat_host::answering(&text, answers.as_ref()),
+            false => wsx_core::task::chat_host::written_in(
+                wsx_core::task::chat_host::answering(&text, answers.as_ref()),
+                input.thread.as_deref(),
+            ),
         };
         crate::tasks::say(
             &app,

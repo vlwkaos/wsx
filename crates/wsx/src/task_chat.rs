@@ -24,8 +24,8 @@ use wsx_core::task::{
     call_socket,
     chat::{self, ChatRow, Page, Reading, RowKind, Window},
     chat_host::{
-        activity, answering, pending_approvals, waiting_approvals, Answers, ChatEntry, ChatRequest,
-        ChatResponse,
+        activity, answering, pending_approvals, waiting_approvals, written_in, Answers, ChatEntry,
+        ChatRequest, ChatResponse,
     },
     checks::{self, CheckItem, CheckState},
     media::{self, Kind},
@@ -1060,6 +1060,7 @@ impl ChatScreen {
         if let Some((_, answers)) = self.reply.take().or_else(|| self.thread_answers()) {
             text = answering(&text, Some(&answers));
         }
+        text = written_in(text, self.thread.as_deref());
         self.composer = InputState::new("> ");
         self.say(text);
     }
@@ -1419,7 +1420,7 @@ impl ChatScreen {
                     Some(format!("> {}\n\n{}", need.line, need.options.get(nth)?))
                 });
                 if let (Some(text), None) = (picked, &self.acting) {
-                    self.say(text);
+                    self.say(written_in(text, self.thread.as_deref()));
                 }
             }
             // ^ Enter on an open question opens its thread (docs/design/task-threads.md).
@@ -2273,7 +2274,7 @@ mod tests {
         let log: Vec<ChatEntry> = [
             serde_json::json!({ "unix_ms": 100, "kind": "message", "id": 1, "from": "owner", "text": "status?" }),
             serde_json::json!({ "unix_ms": 110, "kind": "reply", "id": 2, "to": [1], "text": "Two tasks run." }),
-            serde_json::json!({ "unix_ms": 120, "kind": "message", "id": 3, "from": "owner", "text": "> Two tasks run.\n\nwhich?", "quote": 2 }),
+            serde_json::json!({ "unix_ms": 120, "kind": "message", "id": 3, "from": "owner", "text": "> Two tasks run.\n\nwhich?", "quote": 2, "thread": "reply-2" }),
             serde_json::json!({ "unix_ms": 130, "kind": "reply", "id": 4, "to": [3], "text": "#3 and #4." }),
         ]
         .into_iter()
@@ -2360,7 +2361,7 @@ mod tests {
         let log: Vec<ChatEntry> = [
             serde_json::json!({ "unix_ms": 100, "kind": "message", "id": 1, "from": "owner", "text": "status?" }),
             serde_json::json!({ "unix_ms": 110, "kind": "reply", "id": 2, "to": [1], "text": "Two tasks run." }),
-            serde_json::json!({ "unix_ms": 120, "kind": "message", "id": 3, "from": "owner", "text": "> Two tasks run.\n\nwhich?", "quote": 2 }),
+            serde_json::json!({ "unix_ms": 120, "kind": "message", "id": 3, "from": "owner", "text": "> Two tasks run.\n\nwhich?", "quote": 2, "thread": "reply-2" }),
         ]
         .into_iter()
         .map(|line| serde_json::from_value(line).unwrap())

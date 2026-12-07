@@ -24,8 +24,8 @@ use wsx_core::runtime;
 use wsx_core::task::chat;
 use wsx_core::task::chat_host::{
     answering, asked_for_owner, asks_owner, instructions_digest, marker_ids, pending_approvals,
-    quiet_reply, quoted_id, resolve_quote, says_nothing, split_quote, Answers, ApprovalLine,
-    QUOTE_REF, STOPPED_BY_OWNER,
+    quiet_reply, quoted_id, resolve_quote, says_nothing, split_quote, take_thread, Answers,
+    ApprovalLine, QUOTE_REF, STOPPED_BY_OWNER,
 };
 use wsx_core::task::chat_host::{
     Author, ChatEntry, ChatEvent, ChatRequest, ChatResponse, ChatState, Level, LimitHold, Party,
@@ -556,6 +556,7 @@ impl ChatRunner {
             quote: None,
             check: None,
             for_owner: Vec::new(),
+            thread: None,
         });
         self.log(ChatEvent::Delivered { ids: vec![id] });
         let reply = self.next_id();
@@ -737,6 +738,11 @@ impl ChatRunner {
         // message's id, so it is taken first. ref: `checks::item_reply`
         let mut reserved = None;
         let mut check = None;
+        let thread;
+        (thread, text) = match from {
+            Author::Owner => take_thread(text),
+            _ => (None, text),
+        };
         if from == Author::Owner && text.trim_start().starts_with(checks::QUOTE_REF) {
             let message = self.next_id();
             reserved = Some(message);
@@ -793,6 +799,7 @@ impl ChatRunner {
             quote,
             check,
             for_owner,
+            thread,
         })?;
         self.last_activity = Instant::now();
         self.overview_asked &= from != Author::Owner;
@@ -842,6 +849,7 @@ impl ChatRunner {
             quote,
             check: None,
             for_owner: Vec::new(),
+            thread: None,
         })?;
         self.last_activity = Instant::now();
         let (origin, project, main) = (self.dir.clone(), self.project.clone(), self.main.clone());
@@ -898,6 +906,7 @@ impl ChatRunner {
             quote: None,
             check: Some(item),
             for_owner: Vec::new(),
+            thread: None,
         });
         self.log(ChatEvent::Delivered { ids: vec![id] });
         let check = clip(check, 60);

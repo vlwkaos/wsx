@@ -3481,23 +3481,24 @@ def part_worker(created=None):
     shots = chat_screens(wsx, env, project, [
         (r'HOME', b'\r'),
         # ^ The heading names the manager as the chat rows do: its shown name, `Atlas` here.
-        (r'(?s)demo · %s \(lead\) · opus high +1 to check  1 approval\n.*▸ %s' % (js('chat', 'lead')['name'], item['id']), b'i'),
+        (r'(?s)demo · %s \(lead\) · opus high +1 to check  1 approval\n.*▸ asks you +#%d: check open the file' % (js('chat', 'lead')['name'], seen_item), b'i'),
         (r'Enter: send', b'hello from the tui'),
         (r'> hello from the tui', b'\r'),
         # ^ "Sent" comes before the next read draws the message: wait for both.
         (r'(?ms)^ Sent$.*^   hello from the tui$', b'\x1b'),
-        # ^ Pass, Fail and Reply on the item; `r` opens the message line as its reply, Esc drops it.
+        # ^ Enter opens the task's thread, where the item is: Pass, Fail and Reply; `r` opens the message line as its reply, Esc drops it.
+        (r'Enter: open', b'\r'),
         (r'\(p\)ass +\(f\)ail +\(r\)eply', b'r'),
         (r'Reply to “', b'\x1b'),
         (r'\(p\)ass', b'p'),
-        (r'%s passed' % item['id'], b'\t'),
+        (r'%s passed' % item['id'], b'\x1b'),
         (r'\(n\)deny', b'n'),
         (r'Deny land #%d\? y/n' % asks, b'y'),
         (r'%s denied' % request, b'\x1b'),
         (r'HOME', b'')])
-    opened, sent = shots[1], shots[4]
-    assert re.search(r'(?m)^ +▸ %s +#%d +open the file' % (item['id'], seen_item), opened), opened
-    assert re.search(r'pass if: it has text', opened) and re.search(r'%s +Approve land #%d' % (request, asks), opened), opened
+    opened, sent, thread = shots[1], shots[4], shots[6]
+    assert re.search(r'(?m)^ +▸ %s +#%d +open the file' % (item['id'], seen_item), thread) and 'pass if: it has text' in thread, thread
+    assert re.search(r'%s +Approve land #%d' % (request, asks), opened) and '#%d: land it' % asks not in opened, opened
     assert re.search(r'(?m)^ You +\d\d:\d\d$', sent) and 'hello from the tui' in sent, sent
     # ^ The chat names the manager as the web does: its shown name (docs/tasks.md "Config"); the
     # main chat with no goal is the lead, and "lead" follows its name.
@@ -5524,7 +5525,8 @@ def part_host(created=None):
     assert shown['status']['sentence'].count('Three questions for you:') == 1 and '15 or 13' not in shown['status']['sentence'], shown['status']
     row = next(r for r in js('chat', 'ledger')['open'] if r['id'] == three)
     assert row['waiting']['reason'].split('\n') == questions, row
-    assert any(i['task'] == three and i['kind'] == 'waiting' for i in js('chat', 'ledger')['for_you']), js('chat', 'ledger')['for_you']
+    # ^ Its chat is woken to answer it, so it is no item of the owner's until the chat asks.
+    assert not [i for i in js('chat', 'ledger')['for_you'] if i.get('task') == three], js('chat', 'ledger')['for_you']
     human = cli('task', 'why', str(three)).stdout
     assert 'waiting: Three questions for you:\n         1. Which type' in human, human
     listed = cli('task', 'list').stdout

@@ -462,7 +462,7 @@ pub fn hints(chat: &ChatScreen) -> Vec<String> {
             if let Some(need) = chat.thread_need().filter(|need| !need.options.is_empty()) {
                 hints.push(format!("(1-{})choose", need.options.len()));
             }
-            // ^ A waiting task's keys go last: the footer of a narrow screen keeps Esc and scroll.
+            // ^ A waiting task's keys follow Esc: the footer of a narrow screen keeps Esc.
             let on_task = matches!(chat.selected_item(), Some(Item::Task { .. }));
             match chat.selected_item() {
                 Some(Item::Check(_)) => {
@@ -480,19 +480,18 @@ pub fn hints(chat: &ChatScreen) -> Vec<String> {
                 hints.push("(tab)next".into());
             }
             // ^ The overview goes last: an 80-column footer drops it before Esc and scroll.
+            hints.extend(["(S)hell".into(), "Esc: back".into()]);
+            if on_task {
+                hints.push("Enter: open".into());
+                hints.extend((chat.items.len() > 1).then(|| "(tab)next".into()));
+            }
             hints.extend([
-                "(S)hell".into(),
-                "Esc: back".into(),
                 "(j/k)scroll".into(),
                 "(o)verview".into(),
                 "(m)edia".into(),
                 "(T)hreads".into(),
                 "(?)help".into(),
             ]);
-            if on_task {
-                hints.push("Enter: open".into());
-                hints.extend((chat.items.len() > 1).then(|| "(tab)next".into()));
-            }
             hints
         }
     }

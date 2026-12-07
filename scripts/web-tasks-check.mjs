@@ -962,7 +962,7 @@ for (const [width, height, scale] of [[390, 844, 2], [1280, 800, 1]]) {
   await inScheme("dark");
   // ^ #3's land is a pending approval: its sheet offers Approve and Deny, not a Land beside them (`owner_actions`).
   await openReservoir();
-  await evaluate(`${rowOf("#3")}.querySelector('.row-open').click()`);
+  await evaluate(`${rowOf("Approve land #3")}.querySelector('.row-open').click()`);
   await until("!!document.querySelector('dialog.task-sheet .task-next button[aria-label=\"Approve land #3\"]')", `#3's sheet shows no Approve at ${width} px`);
   if ((await nextButtons()).join() !== "Deny,Approve,Take over") await fail(`#3 with a pending land approval offers ${await nextButtons()} at ${width} px`);
   if ((await evaluate(`fetch('api/tasks/${project}/t/3').then((r) => r.json()).then((task) => task.actions)`)).includes("land")) await fail("the API offers Land beside a pending land approval");
@@ -2901,15 +2901,18 @@ if (left.some((ask) => ask.id === plansQuestion.id) || left.length !== openAsks.
 const chatAsks = await evaluate(`fetch('api/tasks/${plansArg}/chat').then((r) => r.json()).then((data) => data.asks)`);
 if (JSON.stringify(chatAsks) !== JSON.stringify(left.map((ask) => ask.id))) await fail(`the chat's asks ${JSON.stringify(chatAsks)} differ from the overview's ${JSON.stringify(left)}`);
 await until(`!document.querySelector('.log [data-key="reply-${plansQuestion.id}"][data-asks], .log [data-key="reply-${plansQuestion.id}"] [data-asks]')`, "the dismissed question's bubble keeps its border");
-// ^ A message written in a thread stays there with the lead's answer, also as they arrive live (docs/tasks.md, threads).
+// ^ A message written in a thread stays there with the lead's answer; Home's row names the thread of that answer and opens it.
 await go(`${plansChat}/thread/reply-${plansQuestion.id}`);
-const mainSaid = "[...document.querySelectorAll('.log:not(.thread-log) .bubble')].filter((node) => /from the thread|open:/.test(node.textContent)).length";
-const mainBefore = await evaluate(mainSaid);
-await typeInto(".thread-page .composer-field", "STATUS from the thread");
+const mainSaid = "[...document.querySelectorAll('.log:not(.thread-log) .bubble')].filter((node) => node.textContent.includes('from the thread')).length";
+await typeInto(".thread-page .composer-field", "SLOW STATUS from the thread");
 await click(".thread-page .composer-send");
-await until("(() => { const said = [...document.querySelectorAll('.thread-log .bubble')].map((node) => node.textContent); const at = said.findLastIndex((words) => words.includes('from the thread')); return at >= 0 && said.slice(at + 1).some((words) => words.includes('open:')); })()", "the lead's answer did not show in the thread", 300);
-if (await evaluate(mainSaid) !== mainBefore) await fail("a message written in a thread, or its answer, shows in the main chat");
-await closeSheet("the question's thread", plansChat);
+await until("document.querySelector('.thread-page .composer-field').value === ''", "the thread's message was not sent");
+await go("#/");
+await until(`document.querySelector('.row[data-key="${plans}"] .row-context')?.textContent.trim().startsWith('in thread:')`, "Home's row does not name the thread of the answer", 300);
+await click(`.row[data-key="${plans}"] a`);
+await until(`location.hash.endsWith('/thread/reply-${plansQuestion.id}') && [...document.querySelectorAll('.thread-log .bubble')].some((node) => node.textContent.includes('open:'))`, "Home's row did not open the thread with the answer", 100);
+if (await evaluate(mainSaid)) await fail("a message written in a thread shows in the main chat");
+await go(plansChat);
 phase("A tap on a quote whose message is not among the rows (docs/w");
 // --- A tap on a quote whose message is not among the rows (docs/web-client-chat.md "Replies"):
 // plans' first older turn (message 5001, test-web-client.py) is past the rows the page holds, so
