@@ -326,7 +326,12 @@ fn build_overview(
         .collect();
     // ^ The newest message the chat counts as new: a reply that is not quiet or a To check
     // item. The home row marks it until this device read the chat that far
-    // (docs/web-client-tasks.md "Home").
+    // (docs/web-client-tasks.md "Home"). A reply in a thread is no row of the chat, so reading
+    // its thread is what ends it.
+    let seen = |news: &News| {
+        let key = news.thread.as_deref();
+        key.is_some_and(|key| task::thread::read_since(&tail, key, news.unix_ms))
+    };
     let news = check_items
         .last()
         .map(|item| News {
@@ -335,7 +340,7 @@ fn build_overview(
             thread: Some(task::thread::task_key(item.task)),
         })
         .into_iter()
-        .chain(last_reply.clone())
+        .chain(last_reply.clone().filter(|news| !seen(news)))
         .max_by_key(|news| news.unix_ms);
     // ^ The owner-facing activity the home row orders by: the newest message, the owner's own
     // message, a task entering its state and, in the page, an agent session's state change.
@@ -351,7 +356,7 @@ fn build_overview(
             } => Some(entry.unix_ms),
             _ => None,
         }))
-        .chain(news.as_ref().map(|news| news.unix_ms))
+        .chain(news.iter().chain(&last_reply).map(|news| news.unix_ms))
         .max();
     // ^ The Running, Needs you and To check trays, as a chat row counts its own (`ChatCounts`).
     let counts = you.counts.get(viewer.name()).copied().unwrap_or_default();

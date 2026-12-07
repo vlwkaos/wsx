@@ -8,7 +8,7 @@ use wsx_core::task::chat::{chat_rows, Names, OpenAsk, RowKind};
 use wsx_core::task::chat_host::ChatEntry;
 use wsx_core::task::checks::CheckItem;
 use wsx_core::task::thread::{
-    bars, group_checks, in_main, listed, mark_unread, preview, rows_of, ThreadState,
+    bars, group_checks, in_main, listed, mark_unread, preview, read_since, rows_of, ThreadState,
 };
 
 #[test]
@@ -250,6 +250,8 @@ fn an_unread_reply_lists_its_thread_until_the_owner_reads_it() {
         keys(&rows),
         [("reply-5".into(), Some(ThreadState::Working))]
     );
+    // ^ Home's news of a reply in a thread ends with that read, and a later reply is news again.
+    assert!(read_since(&log, "reply-2", 130) && !read_since(&log, "reply-2", 201));
 }
 
 #[test]

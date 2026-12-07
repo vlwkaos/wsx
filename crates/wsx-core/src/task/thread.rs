@@ -398,6 +398,14 @@ pub fn mark_unread(rows: &mut [ChatRow], log: &[ChatEntry]) {
     }
 }
 
+/// Whether the owner read the thread `key` at or after `unix_ms` (`chat::mark_read`).
+pub fn read_since(log: &[ChatEntry], key: &str, unix_ms: u64) -> bool {
+    log.iter().any(|entry| {
+        entry.unix_ms >= unix_ms
+            && matches!(&entry.event, ChatEvent::ThreadRead { key: of } if of == key)
+    })
+}
+
 /// The threads to list: roots that ask the owner, wait for the lead or have an unread reply,
 /// asking first, then unread, then working, the newest first.
 pub fn listed(rows: &[ChatRow]) -> Vec<&ChatRow> {
