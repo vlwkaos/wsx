@@ -534,7 +534,8 @@ pub fn lead_name_in(dir: &ChatDir) -> String {
 /// The name of the chat's agent, the speaker the owner reads (`Juniper (lead)`): the one the
 /// owner gave it, else a word picked once (never the chat's own name) and kept across restarts,
 /// rotations and renames. A chat from before gets its first here. `configured`
-/// (`tasks.lead.name`) is the main chat's: it is kept in place of the picked word. A folder that cannot be written shows the chat's id.
+/// (`tasks.lead.name`) is the main chat's: it is kept in place of the picked word. A folder that
+/// cannot be written shows the chat's id.
 pub fn lead_name(dir: &ChatDir, configured: Option<&str>) -> String {
     let file = chat_file(dir);
     if !file.owner_lead.is_empty() {

@@ -260,7 +260,9 @@ fn chat_lines(home: &Home, width: usize) -> Listed {
         };
         let subtle = Style::default().fg(theme::TEXT_SUBTLE);
         let quiet = Style::default().fg(theme::TEXT_MUTED);
-        let name_width = block.saturating_sub(right);
+        // ^ The name and the agent's give way; "private" keeps its place, as the web's lock does.
+        let private = if row.private { " private" } else { "" };
+        let name_width = block.saturating_sub(right + private.len());
         let name = Span::styled(
             truncate_to_width(&row.shown, name_width),
             Style::default().fg(tone(theme::TEXT)).bold(),
@@ -270,8 +272,7 @@ fn chat_lines(home: &Home, width: usize) -> Listed {
             true => Span::raw(""),
             false => Span::styled(truncate_to_width(&format!(" · {}", row.lead), rest), quiet),
         };
-        let rest = rest.saturating_sub(lead.width());
-        let private = if row.private { " private" } else { "" };
+        let rest = rest.saturating_sub(lead.width()) + private.len();
         let mut first = vec![name, lead, Span::styled(fit(private, rest), subtle)];
         first.extend(marks);
         first.push(Span::styled(format!(" {when}"), subtle));
@@ -344,8 +345,8 @@ fn folder_line(home: &Home, at: usize, width: usize) -> Line<'static> {
     Line::from(spans)
 }
 
-/// A selected line of one row (a For you item, a folded folder): the row style, and every word in the text color, which every mark's
-/// color would otherwise lose on the selection.
+/// A selected line of one row (a For you item, a folded folder): the row style, and every word in
+/// the text color, which every mark's color would otherwise lose on the selection.
 fn selected_line(line: Line<'static>) -> Line<'static> {
     let spans: Vec<Span> = line
         .spans

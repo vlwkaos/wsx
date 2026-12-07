@@ -1237,7 +1237,7 @@ async fn tasks_chat_close(
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-struct TitleInput {
+struct RenameInput {
     title: String,
     lead: Option<String>,
 }
@@ -1246,7 +1246,7 @@ async fn tasks_chat_rename(
     State(app): State<Shared>,
     Paired(device): Paired,
     UrlPath((project, name)): UrlPath<(u64, String)>,
-    Json(input): Json<TitleInput>,
+    Json(input): Json<RenameInput>,
 ) -> Outcome<Json<Value>> {
     tasks_allowed(&app, true)?;
     act_budget(&app, &device)?;
