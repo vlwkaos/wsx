@@ -132,6 +132,9 @@ pub fn run(command: Invocation, common: Common) -> Result<()> {
             checkin(project, after.as_deref(), at.as_deref(), &why)
         }
         Invocation::Project(ProjectGroup::Manage(action)) => self::project(action, project, json),
+        Invocation::Project(ProjectGroup::Workflow { action }) => {
+            cmd::workflow::workflow(action, project, json)
+        }
         Invocation::Project(ProjectGroup::Run { cwd, why, argv }) => {
             cmd::run::ask(project, cwd, why, argv, json)
         }

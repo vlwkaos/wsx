@@ -9,7 +9,7 @@
 
 mod common;
 
-use common::Fixture;
+use common::{chat_runs_in, Fixture};
 use serde_json::Value;
 use std::fs;
 use std::os::unix::fs::symlink;
@@ -453,6 +453,53 @@ fn the_review_check_follows_the_skill_the_review_step_names() {
         ready(&fixture, &skipped)["record"]["review_asked"],
         serde_json::Value::Null
     );
+}
+
+/// `project workflow step` changes one prompt of the owner's file in place, refuses a skill the
+/// owner lacks, and a chat runs it only on the owner's message.
+// ref: docs/tasks.md "Workflow"
+#[test]
+fn a_workflow_step_is_changed_in_place_by_the_owner_or_on_the_owners_word() {
+    let fixture = Fixture::new();
+    owner_skills(&fixture.root.join("home/.claude/skills"), &["vet"]);
+    let file = fixture.root.join("config/wsx/wsx.config.yml");
+    let written = "# mine\ntasks:\n  workflow:\n    steps:\n      - name: build\n        prompt: Build it.\n      \
+                   # the review\n      - name: review\n        prompt: Run owner:backpressure.  # old\n";
+    fs::create_dir_all(file.parent().unwrap()).expect("owner config folder");
+    fs::write(&file, written).expect("write the owner config");
+    let read = || fs::read_to_string(&file).expect("read the owner config");
+
+    let shown = fixture.json(&["project", "workflow", "show", "--json"]);
+    assert!(
+        shown["missing"][0]
+            .as_str()
+            .is_some_and(|line| line.contains("owner:backpressure")),
+        "{shown}"
+    );
+    let step = ["project", "workflow", "step", "review"];
+    let refused = fixture.refusal(&[&step[..], &["Run owner:gone.", "--global"]].concat());
+    assert!(refused.contains("owner:gone"), "{refused}");
+    // ^ The project names no step of its own, so there is none of its to change.
+    let refused = fixture.refusal(&[&step[..], &["Run owner:vet."]].concat());
+    assert!(refused.contains("--global"), "{refused}");
+    assert_eq!(read(), written);
+
+    let changed = fixture.wsx(&[&step[..], &["Run owner:vet.", "--global"]].concat());
+    assert!(changed.status.success(), "{changed:?}");
+    let vetted = written.replace("Run owner:backpressure.", "\"Run owner:vet.\"");
+    assert_eq!(read(), vetted);
+
+    let command = "wsx project workflow step build 'Make it.' --global -p demo";
+    let reply = chat_runs_in(&fixture, "demo", &format!("RUN {command}"));
+    assert!(reply.contains("--owner-said"), "{reply}");
+    assert_eq!(read(), vetted);
+    let reply = chat_runs_in(
+        &fixture,
+        "demo",
+        &format!("change the build step\nRUN {command} --owner-said OWNER_SAID"),
+    );
+    assert!(reply.contains("-> 0 changed step build"), "{reply}");
+    assert_eq!(read(), vetted.replace("Build it.", "\"Make it.\""));
 }
 
 /// A strict profile hides `~/.claude`; the skills folder in it stays readable, to the profile

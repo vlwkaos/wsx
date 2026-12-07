@@ -12,11 +12,11 @@ use std::process::Command;
 pub(crate) const MAX_MIN_FREE_GB: u64 = 100_000;
 const MAX_CAPTURE_BUDGET_MB: u64 = 1_048_576;
 
-const PROJECT_CONFIG_FILE: &str = "wsx.config.yml";
+pub(super) const PROJECT_CONFIG_FILE: &str = "wsx.config.yml";
 const LEGACY_CONFIG_FILE: &str = ".gtrconfig";
-const MAX_CONFIG_BYTES: u64 = 64 * 1024;
+pub(super) const MAX_CONFIG_BYTES: u64 = 64 * 1024;
 const MAX_BRANCH_PREFIX_BYTES: usize = 256;
-const MAX_DEFAULT_COMMAND_BYTES: usize = 16 * 1024;
+pub(super) const MAX_DEFAULT_COMMAND_BYTES: usize = 16 * 1024;
 const MAX_TASK_WORD_BYTES: usize = 256;
 /// `tasks.lead.name`: one short line the owner reads as the lead's name.
 const MAX_MANAGER_NAME_BYTES: usize = 64;
@@ -412,7 +412,7 @@ fn load_yaml(path: &Path) -> ProjectConfig {
 
 /// Unknown keys are ignored, so a wsx older than the file still reads it; `notice` names
 /// them. Known keys with a wrong type or value still fail. ref: docs/tasks.md "Config"
-fn parse_yaml(path: &Path, text: &str) -> Result<ProjectConfig, String> {
+pub(super) fn parse_yaml(path: &Path, text: &str) -> Result<ProjectConfig, String> {
     let mut ignored = Vec::new();
     let file: ProjectConfigFile =
         serde_ignored::deserialize(yaml_serde::Deserializer::from_str(text), |key| {
@@ -496,7 +496,7 @@ pub fn load_task_config(repo_path: &Path) -> Result<TaskConfig, String> {
 /// `~/.config/wsx/wsx.config.yml` (or under `$XDG_CONFIG_HOME`): only its
 /// `tasks.workflow.steps` and `tasks.chats.standIns` are read.
 /// ref: docs/tasks.md "Workflow", "Agents"
-fn owner_config_path() -> Option<std::path::PathBuf> {
+pub(super) fn owner_config_path() -> Option<std::path::PathBuf> {
     crate::folders::user_config_dir().map(|dir| dir.join(PROJECT_CONFIG_FILE))
 }
 
@@ -1105,7 +1105,7 @@ fn validate_subtree_paths(paths: Vec<PathBuf>) -> Result<Vec<PathBuf>, String> {
     Ok(validated)
 }
 
-fn read_bounded(path: &Path) -> Result<String, String> {
+pub(super) fn read_bounded(path: &Path) -> Result<String, String> {
     let metadata = fs::metadata(path).map_err(|error| error.to_string())?;
     if metadata.len() > MAX_CONFIG_BYTES {
         return Err(format!(

@@ -141,10 +141,10 @@ pub(super) fn skill_read(path: &str) -> Option<&str> {
         .then(|| skill.file_name()?.to_str())?
 }
 
-/// The `owner:<name>` skills the workflow `steps` name that the owner does not have, as
-/// (step, name): the one check of a workflow against `owner_skills(root)`, for both adapters.
+/// A line for each `owner:<name>` skill the workflow `steps` name that the owner does not
+/// have: the one check of a workflow against `owner_skills(root)`, for both adapters.
 /// ref: docs/tasks.md "Workflow"
-pub(super) fn missing_skills(steps: &[WorkflowStep], root: Option<&Path>) -> Vec<(String, String)> {
+pub(super) fn missing_skills(steps: &[WorkflowStep], root: Option<&Path>) -> Vec<String> {
     let folder = owner_skills(root);
     let mut missing = Vec::new();
     for step in steps {
@@ -152,9 +152,12 @@ pub(super) fn missing_skills(steps: &[WorkflowStep], root: Option<&Path>) -> Vec
             let have = folder
                 .as_ref()
                 .is_some_and(|dir| dir.join(name).join("SKILL.md").is_file());
-            let entry = (step.name.clone(), name.to_string());
-            if !have && !missing.contains(&entry) {
-                missing.push(entry);
+            let line = format!(
+                "step {:?} names owner:{name}, but the owner's skills folder has no {name}/SKILL.md",
+                step.name
+            );
+            if !have && !missing.contains(&line) {
+                missing.push(line);
             }
         }
     }
@@ -1014,13 +1017,10 @@ mod skill_tests {
             step("plan", "Use owner:vet and owner:gone and owner:gone."),
             step("review", "Run owner:backpressure."),
         ];
-        assert_eq!(
-            missing_skills(&steps, Some(&root)),
-            [
-                ("plan".to_string(), "gone".to_string()),
-                ("review".to_string(), "backpressure".to_string())
-            ]
-        );
+        let missing = missing_skills(&steps, Some(&root));
+        assert_eq!(missing.len(), 2, "{missing:?}");
+        assert!(missing[0].starts_with("step \"plan\" names owner:gone,"));
+        assert!(missing[1].starts_with("step \"review\" names owner:backpressure,"));
         std::fs::remove_dir_all(&root).expect("clean up");
     }
 }

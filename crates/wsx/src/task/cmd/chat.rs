@@ -452,9 +452,13 @@ pub(crate) fn chat_command(action: ChatCmd, project: Option<&str>, json: bool) -
     }
 }
 
-/// The repo of a chat lifecycle command: the owner's own `-p`; a chat's agent acts in its own
+/// The repo of a chat lifecycle or workflow command: the owner's own `-p`; a chat's agent acts in its own
 /// repo on the owner's message of its turn. ref: docs/tasks.md "Chats"
-fn lifecycle(command: &str, project: Option<&str>, said: Option<u64>) -> Result<(String, PathBuf)> {
+pub(super) fn lifecycle(
+    command: &str,
+    project: Option<&str>,
+    said: Option<u64>,
+) -> Result<(String, PathBuf)> {
     if !acting_as_chat() {
         return project_entry(project);
     }

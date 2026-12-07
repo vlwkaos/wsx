@@ -62,7 +62,7 @@ pub enum Capability {
     /// `routine add|edit|delete|enable|disable|run|cancel|fire`, `checkin`.
     Routine,
     /// The owner's commands, which the CLI judges itself for a chat: `approve`, `deny`,
-    /// `hand` (also `--back`), `dismiss`, and the hidden host commands.
+    /// `hand` (also `--back`), `dismiss`, `project workflow step`, and the hidden host commands.
     Approve,
     /// A worker's `result` and `check-run`.
     Result,

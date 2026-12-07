@@ -9,3 +9,4 @@ pub(super) mod project;
 pub(super) mod routine;
 pub(super) mod run;
 pub(super) mod work;
+pub(super) mod workflow;

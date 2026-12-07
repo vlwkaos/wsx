@@ -247,11 +247,8 @@ pub(crate) fn create(task: NewTask) -> Result<(TaskDir, TaskRecord, Option<TaskS
     };
     // ^ A step that names an owner skill the owner does not have would be skipped by its
     // worker without a word. ref: docs/tasks.md "Workflow"
-    if let Some((step, name)) = missing_skills(&steps, root.as_deref()).first() {
-        bail!(
-            "tasks.workflow.steps: step {step:?} names owner:{name}, but the owner's skills \
-             folder has no {name}/SKILL.md; no task was created"
-        );
+    if let Some(line) = missing_skills(&steps, root.as_deref()).first() {
+        bail!("tasks.workflow.steps: {line}; no task was created");
     }
     let steps = folded_steps(steps);
     let project_id = store::project_id(&project.name, &project.path);

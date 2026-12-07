@@ -417,7 +417,7 @@ pub enum ChatGroup {
     Ledger,
 }
 
-/// `wsx project`: the project's code side, its default branch, deploys and routines (docs/tasks.md).
+/// `wsx project`: the project's code side, its default branch, deploys, workflow and routines (docs/tasks.md).
 #[derive(Subcommand)]
 pub enum ProjectGroup {
     #[command(flatten)]
@@ -469,6 +469,11 @@ pub enum ProjectGroup {
         #[arg(required = true, last = true, value_name = "COMMAND")]
         argv: Vec<String>,
     },
+    /// The worker's turns (tasks.workflow.steps): show them or change one (docs/tasks.md "Workflow")
+    Workflow {
+        #[command(subcommand)]
+        action: WorkflowCmd,
+    },
     /// The project's scheduled routines: `wsx routine`; a routine names a secret, never its value (docs/tasks.md "Routines")
     Routine {
         #[command(subcommand)]
@@ -476,6 +481,27 @@ pub enum ProjectGroup {
         /// The lead: the owner's message of this turn that asked to add, edit or delete it
         #[arg(long, value_name = "MESSAGE", global = true)]
         owner_said: Option<u64>,
+    },
+}
+
+#[derive(Subcommand)]
+pub enum WorkflowCmd {
+    /// Print the steps the project runs, the file that names them and any owner skill they lack
+    Show {
+        /// The owner's steps, which every project without its own runs
+        #[arg(long)]
+        global: bool,
+    },
+    /// Replace the prompt of one step (the owner; a chat on the owner's message of its turn)
+    Step {
+        name: String,
+        #[command(flatten)]
+        prompt: PromptSource,
+        /// In the owner's file (~/.config/wsx/wsx.config.yml), not the project's wsx.config.yml
+        #[arg(long)]
+        global: bool,
+        #[command(flatten)]
+        said: OwnerSaid,
     },
 }
 
@@ -597,6 +623,10 @@ impl Invocation {
                 | ProjectGroup::Manage(_) => &[Deploy],
                 ProjectGroup::Stop { .. } => &[Direct],
                 ProjectGroup::Run { .. } => &[Ask],
+                ProjectGroup::Workflow { action } => match action {
+                    WorkflowCmd::Show { .. } => &[Read],
+                    WorkflowCmd::Step { .. } => &[Approve],
+                },
                 ProjectGroup::Routine { action, .. } => match action {
                     RoutineCmd::List { .. } | RoutineCmd::Show { .. } | RoutineCmd::Logs { .. } => {
                         &[Read]
