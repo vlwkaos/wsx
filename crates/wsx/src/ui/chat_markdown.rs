@@ -65,7 +65,7 @@ fn parted(markdown: &str) -> String {
         line.contains('|') && line.contains('-') && line.chars().all(|c| "|-: ".contains(c))
     };
     let lines: Vec<&str> = markdown.lines().collect();
-    // ^ `fence` is the run that opened the code block: only such a run closes it.
+    // ^ `fence` is the run that opened the code block: only such a run, alone on its line, closes it.
     let (mut out, mut fence, mut table) = (Vec::new(), None::<&str>, false);
     for (at, line) in lines.iter().enumerate() {
         let starts = fence.is_none()
@@ -85,7 +85,9 @@ fn parted(markdown: &str) -> String {
         let run = &code[..code.len() - code.trim_start_matches(['`', '~']).len()];
         match fence {
             None if run.starts_with("```") || run.starts_with("~~~") => fence = Some(run),
-            Some(open) if run.starts_with(open) => fence = None,
+            Some(open) if run.starts_with(open) && code[run.len()..].trim().is_empty() => {
+                fence = None
+            }
             _ => {}
         }
         out.push(line);
@@ -778,7 +780,7 @@ mod tests {
     /// same lines in a fenced block stay as written.
     #[test]
     fn a_table_right_under_a_list_item_is_a_table() {
-        let md = "1. today\n| Key | Value |\n|---|---|\n| one | 1 |\nThat is all.\n\n2. next\n\n~~~\n```\n| b |\n|---|\nc\n~~~";
+        let md = "1. today\n| Key | Value |\n|---|---|\n| one | 1 |\nThat is all.\n\n2. next\n\n~~~\n```\n| b |\n|---|\nc\n~~~py\n| d |\n|---|\n~~~";
         let (lines, _) = render(md, 40, 0);
         assert_eq!(
             text(&lines),
@@ -797,6 +799,9 @@ mod tests {
                 "| b |",
                 "|---|",
                 "c",
+                "~~~py",
+                "| d |",
+                "|---|",
             ]
         );
         // ^ A lead's real reply: every table is drawn as one, and the items keep their numbers.

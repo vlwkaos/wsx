@@ -5562,6 +5562,7 @@ fn usage_sums_every_project_and_a_counts_one_agent() {
     );
     app.dispatch(Action::NextActive, &mut terminal).unwrap();
     until(&mut app, "All projects Today $0.03");
+    let _ = std::fs::remove_dir_all(home);
 }
 
 /// The New chat form refuses a bad, empty or open name and makes a good one; in the chat `?` is
@@ -5677,6 +5678,7 @@ fn a_new_chat_is_made_from_the_form_and_its_keys_work() {
         "a 20 KB line drew in {:?}",
         started.elapsed()
     );
+    let _ = std::fs::remove_dir_all(home);
 }
 
 /// A chat's log as the TUI draws it (docs/tasks.md "TUI"), and its open question: the older of two
@@ -5799,6 +5801,7 @@ fn a_chat_draws_each_kind_of_row_and_its_open_question_takes_keys() {
         })
         .collect();
     assert_eq!(answered, [16]);
+    let _ = std::fs::remove_dir_all(home);
 }
 
 /// A web link in a message shows its words, and a click on it says where it goes: the address on
