@@ -53,6 +53,8 @@ Captures of the build on a staged log ([stage-built.py](stage-built.py), [captur
 
 **Built: all of the above (a-f), and the model of "Proposal" below:** one `needs::TaskNeed` per waiting task (`#N: what to do`, the ask with its pictures and choices) is the chat's row, the thread's first message, the For you row and the push; the landed row says the first line of `changed`; the TUI shows the report beside the chat; the lead's instructions say not to retell. Where it differs from the proposal: an approval keeps *Deny* / *Approve* on its For you row (one with no task has no thread); the reminder post "waits on you for 4 h" stays and folds into the task's row; the For you pill still counts items, so a task with two To check items counts two under one row. Not built: the "Waiting on" sentence of a worker's own check-run (decision 9).
 
+A task with a pending approval of its own is only that approval, in every list and count. A waiting task's chat row gets its thread's bar once the thread holds more than the ask and its To check items (web and TUI).
+
 
 ## Audit: every path by which a task reaches the owner
 

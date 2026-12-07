@@ -1013,7 +1013,8 @@ export function Manager({ project: id, sheet = null, task = null, item = null, c
   const stopped = chat && !chat.running && entries.at(-1)?.danger;
   // ^ The manager's state only when it matters: typing or stopped (docs/web-client-tasks.md "Project screen").
   const managerWord = typing ? "typing" : stopped ? "stopped" : "";
-  // ^ `inThread`: drawn in a thread's sheet, where a root has no bar.
+  // ^ `inThread`: drawn in a thread's sheet, where a root has no bar. A waiting task's row has one
+  // once its thread holds more than the ask and its To check items, as the TUI's (`thread_bars`).
   const draw = (row, isNew, inThread = false) => {
     const link = !inThread && html`<${ThreadLink} row=${row} bar=${bars.get(row.key)} onOpen=${openThread} />`;
     return row.kind === "message" ? html`<${Bubble} key=${row.key} project=${id} row=${row} words=${words} fresh=${isNew} onNeed=${room ? null : showNeed} link=${link} />`
@@ -1022,7 +1023,7 @@ export function Manager({ project: id, sheet = null, task = null, item = null, c
     : row.kind === "talk" ? html`<${TalkLine} key=${row.key} project=${id} row=${row} words=${words} all=${finding} />`
     : row.kind === "fold" ? html`<${Fold} key=${row.key} project=${id} row=${row} render=${show} all=${finding} want=${wanted} />`
     : row.kind === "check" ? html`<${CheckBubble} key=${row.key} project=${id} row=${row} names=${names} fresh=${isNew} onReply=${replyTo} link=${link} />`
-    : row.kind === "need" ? (inThread ? null : html`<${NeedLine} key=${row.key} row=${row} fresh=${isNew} onOpen=${openThread} />`)
+    : row.kind === "need" ? (inThread ? null : [html`<${NeedLine} key=${row.key} row=${row} fresh=${isNew} onOpen=${openThread} />`, !/^(ask|check)-/.test(bars.get(row.key)?.newest.key) && link])
     : row.kind === "ask" ? html`<${AskBubble} key=${row.key} project=${id} row=${row} words=${words} fresh=${isNew}>
         <${AskActions} project=${id} room=${room} need=${row.need} onFail=${() => threadField.current?.focus()} /></${AskBubble}>`
     : html`<${Note} key=${row.key} row=${row} />`;

@@ -957,6 +957,7 @@ a.bubble-author { align-self: flex-start; display: flex; align-items: center; mi
   border: var(--border-width) solid var(--color-attention); border-radius: var(--radius-control); background: var(--color-surface);
   color: var(--color-text); font: inherit; text-align: left; cursor: pointer;
 }
+.need-line + .thread-bar { align-self: flex-start; flex: 0 0 auto; margin-top: 0; }
 .need-what { font-weight: var(--font-weight-strong); overflow-wrap: anywhere; }
 .need-sub { font-size: var(--font-size-sm); color: var(--color-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 100%; }
 .need-sub > b { font-weight: var(--font-weight-medium); color: var(--color-attention); }

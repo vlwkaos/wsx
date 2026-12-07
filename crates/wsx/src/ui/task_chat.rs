@@ -459,8 +459,9 @@ pub fn hints(chat: &ChatScreen) -> Vec<String> {
             if !chat.links().is_empty() {
                 hints.push("([/])link".into());
             }
-            if let Some(need) = chat.thread_need().filter(|need| !need.options.is_empty()) {
-                hints.push(format!("(1-{})choose", need.options.len()));
+            let choices = chat.thread_need().map_or(0, |need| need.options.len());
+            if choices > 0 {
+                hints.push(format!("(1-{choices})choose"));
             }
             // ^ A waiting task's keys follow Esc: the footer of a narrow screen keeps Esc.
             let on_task = matches!(chat.selected_item(), Some(Item::Task { .. }));
@@ -480,7 +481,12 @@ pub fn hints(chat: &ChatScreen) -> Vec<String> {
                 hints.push("(tab)next".into());
             }
             // ^ The overview goes last: an 80-column footer drops it before Esc and scroll.
-            hints.extend(["(S)hell".into(), "Esc: back".into()]);
+            // ^ A thread with choices has one key more: Esc comes ahead of the shell's.
+            let mut ends = ["(S)hell".into(), "Esc: back".into()];
+            if choices > 0 {
+                ends.reverse();
+            }
+            hints.extend(ends);
             if on_task {
                 hints.push("Enter: open".into());
                 hints.extend((chat.items.len() > 1).then(|| "(tab)next".into()));
