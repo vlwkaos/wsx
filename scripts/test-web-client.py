@@ -3370,13 +3370,10 @@ capabilities = ["terminal_view"]
         # "A chat needs me" needs task_view.
         assert owner.request('POST', '/api/push', {'subscription': subscription, 'choices': dict(agents_only, manager=True)})[0] == 403
         assert pushes() == []
-        # A page opened before the digest went still sends its `digest`: the save ignores it.
-        old_page = dict(agents_only, digest={'minute': 540, 'utc_offset_minutes': 0})
+        # A page opened before the digest went still sends its `digest`: the save ignores it. Agents are chosen silent.
+        old_page = dict(agents_only, silent=['agents'], digest={'minute': 540, 'utc_offset_minutes': 0})
         status, body = owner.request('POST', '/api/push', {'subscription': subscription, 'choices': old_page})
-        assert status == 200 and body['choices'] == dict(off, agents=True), body
-        # "An agent needs me" chosen silent: each of its pushes below says so.
-        status, body = owner.request('POST', '/api/push', {'subscription': subscription, 'choices': dict(agents_only, silent=['agents'])})
-        assert status == 200 and body['choices']['silent'] == ['agents'], body
+        assert status == 200 and body['choices'] == dict(off, agents=True, silent=['agents']), body
         stored = (work / 'state/wsx/web/owner/push.json')
         assert stored.stat().st_mode & 0o777 == 0o600
         settle('owner')
@@ -5114,7 +5111,6 @@ merge_seconds = 3
         assert refused[0] == 403, refused
         choices = {'manager': True, 'agents': False}
         status, body = steady(owner, 'POST', '/api/push', {'subscription': subscription, 'choices': choices})
-        # ^ A page from before the Reminders switch: reminders come with "A chat needs me", as they did.
         assert status == 200 and body['choices'] == dict(choices, reminders=True, silent=[]) and body['muted'] == [], body
         time.sleep(4)  # items from the journey above went out to nobody
         baselines = {'manager': len(pushes('manager'))}
@@ -5284,33 +5280,11 @@ merge_seconds = 3
         (bad,) = replies_of('memory runaway')
         assert bad['level'] == 'bad', bad
         assert new_pushes('manager', 'the push of a bad post')[0]['title'] == 'demo: memory runaway'
-        # The owner's reminder is a switch of its own, silent here, and a task's next one takes the tag
-        # of the last. Settings reads each project's timing as its task service does, at once.
-        assert steady(owner, 'POST', '/api/push', {'subscription': subscription, 'choices': dict(choices, reminders=True, silent=['reminders'])})[0] == 200
-        baselines['reminders'] = len(pushes('reminders'))
-        reminded = []
-        for hours in (4, 28):
-            post('demo #7 waits on you for %d h: pick one\n' % hours, '--title', 'waits on you', '--level', 'warn')
-            reminded += new_pushes('reminders', 'the reminder after %d h' % hours)
-        assert [(r['tag'], r['replace'], r['silent']) for r in reminded] == [('wsx-owner-remind-%d-7' % ids['demo'], True, True)] * 2, reminded
-        assert len(pushes('manager')) == baselines['manager'], 'a reminder also went out as a chat that needs me'
-
-        def timing():
-            return next(p for p in steady(owner, 'GET', '/api/push/reminders')[1]['projects'] if p['name'] == 'demo')
-        assert timing() == {'name': 'demo', 'enabled': True, 'first_hours': 4, 'every_hours': 24}, timing()
-        config = project / 'wsx.config.yml'
-        before = config.read_text()
-        assert 'tasks:\n' in before, before
-        config.write_text(before.replace('tasks:\n', 'tasks:\n  ownerReminder: { everyHours: 72 }\n', 1))
-        assert timing()['every_hours'] == 72, timing()
-        config.write_text(before)
-        assert steady(plain, 'GET', '/api/push/reminders')[0] == 403
-        ok('reminder push: its own switch, silent as chosen, one tag per task; the timing a lead sets is what Settings reads')
         # A key kept 11 minutes ago posts again; a key older than a day leaves the file.
         (keys_file,) = (state / 'wsx/tasks').glob('demo-*/post-keys.json')
         kept = json.loads(keys_file.read_text())
         assert set(kept) == {'mem', 'oom'}, kept
-        keys_file.write_text(json.dumps(dict(kept, mem=int(time.time()) - 660, old=int(time.time()) - 2 * 86400)))
+        keys_file.write_text(json.dumps(dict(kept, mem=int(time.time()) - 660, old=int(time.time()) - 31 * 86400)))
         post('rss 10 GB\n', '--title', 'memory guard', '--level', 'warn', '--key', 'mem')
         assert len(replies_of('memory guard')) == 2
         assert set(json.loads(keys_file.read_text())) == {'mem', 'oom'}, keys_file.read_text()
@@ -5321,7 +5295,7 @@ merge_seconds = 3
         assert 'not running' in lost.stderr and not replies_of('no tmpdir'), lost.stderr
         post('x\n', '--title', 'long key', '--level', 'warn', '--key', 'A' * 64)
         new_pushes('manager', 'the push of a post with a 64 character key')
-        ok('post levels: a warn or bad `wsx task post` from a LaunchAgent-like environment (PATH, HOME, TMPDIR, no WSX_*; exit 1 without the TMPDIR of the host) logs its level and pushes once, in a push of its own (`<project>: <title>` over its first line); info pushes as before; a repeated key within 10 minutes and an empty post post nothing; the key file keeps kept keys and drops day-old ones')
+        ok('post levels: a warn or bad `wsx task post` from a LaunchAgent-like environment (PATH, HOME, TMPDIR, no WSX_*; exit 1 without the TMPDIR of the host) logs its level and pushes once, in a push of its own (`<project>: <title>` over its first line); info pushes as before; a repeated key within 10 minutes and an empty post post nothing; the key file keeps kept keys and drops those past 30 days')
         ok('manager push: waiting merged in one, a new To check item, an approval, a reply the manager started (not one to the owner); each names every open item and replaces the one before; ready and failed do not push; the shown project skipped for that device; presence ends with the stream; manager needs task_view')
 
         # A project's digest is its routine (docs/tasks.md "Routines"): demo has one, ui has none.

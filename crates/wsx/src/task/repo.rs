@@ -1531,21 +1531,19 @@ impl Repo {
             .map(|record| (record.id, record.state))
             .collect();
         // ^ Read with each sweep: a lead's change takes effect at the next. A config that does not
-        // parse reminds of nothing, and the keys on file keep a fixed one from sending twice.
+        // parse counts as the defaults, so a broken file never silences a wait on the owner.
         let remind = load_task_config(&self.main)
-            .ok()
-            .map(|config| config.owner_reminder);
+            .map(|config| config.owner_reminder)
+            .unwrap_or_default();
         for (dir, record) in tasks {
             let Ok(record) = record else { continue };
             if !record.state.is_open() {
                 continue;
             }
             open.push(record.id);
-            if let Some(set) = &remind {
-                if let Some(reminder) = stall::owner_wait(&dir, &record, set, now) {
-                    let window = set.every_hours * 3600;
-                    reminders.insert(self.remind_owner(&record, reminder, window));
-                }
+            if let Some(reminder) = stall::owner_wait(&dir, &record, &remind, now) {
+                let window = remind.every_hours * 3600;
+                reminders.insert(self.remind_owner(&record, reminder, window));
             }
             if let Some(after) = &record.after {
                 let state = states.get(&after.task).copied();

@@ -303,8 +303,6 @@ export async function launch({ captures, prefix, timeoutSeconds }) {
   const waiting = new Map();
   const problems = [];
   const requests = [], byId = new Map();
-  // The page's service worker registrations, once `ServiceWorker.enable` was sent.
-  const workers = new Map();
   socket.addEventListener("message", (event) => {
     const message = JSON.parse(event.data);
     if (message.id) {
@@ -312,8 +310,6 @@ export async function launch({ captures, prefix, timeoutSeconds }) {
       waiting.delete(message.id);
       if (message.error) done.reject(new Error(JSON.stringify(message.error)));
       else done.resolve(message.result);
-    } else if (message.method === "ServiceWorker.workerRegistrationUpdated") {
-      for (const worker of message.params.registrations) workers.set(worker.registrationId, worker);
     } else if (message.method === "Runtime.exceptionThrown") {
       const details = message.params.exceptionDetails;
       problems.push(`exception: ${details.exception?.description ?? details.text} (${details.url ?? ""}:${details.lineNumber ?? ""})`);
@@ -424,7 +420,6 @@ export async function launch({ captures, prefix, timeoutSeconds }) {
   const watched = () => evaluate("(() => { const seen = window.wsxFrames ?? []; window.wsxFrames = null; return seen; })()");
   return {
     send, evaluate, until, untilApi, viewport, capture, fail, problems, requests, go, text, count, key, keyboard, watch, watched, setMotion,
-    registrations: () => [...workers.values()],
     cleanup: async () => { socket.close(); await cleanup(); },
   };
 }

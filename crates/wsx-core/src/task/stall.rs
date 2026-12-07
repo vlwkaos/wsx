@@ -86,7 +86,7 @@ pub fn owner_wait(
         step: after_first.as_secs() / (set.every_hours * 3600),
         since_unix_ms: on.since_unix_ms,
         words: format!(
-            "waits on you for {}: {}",
+            "{REMINDER_EVENT} for {}: {}",
             span(waited.as_millis() as u64),
             view::clip(&reason, REMINDER_REASON_CHARS)
         ),

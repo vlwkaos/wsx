@@ -6,6 +6,8 @@ Releases before 0.43.0 are on [GitHub Releases](https://github.com/vlwkaos/wsx/r
 
 ### Added
 
+- Web: Settings > Notifications has a *Reminders* switch, and a switch that is on is *With sound* or *Silent* (an iPhone is told where iOS sets the sound). A task's next reminder replaces its last on the phone.
+- Tasks: `tasks.ownerReminder` (`enabled`, `firstHours`, `everyHours`) sets when you are reminded of a task that waits on you; Settings shows it.
 - Tasks: a worker whose deliverable belongs outside the repository lists it in `artifacts` and makes no commit; the task ends by itself as "Delivered".
 - `wsx project add <git url>` clones and registers a project without a folder named: into the current project's folder, else the folder that holds the most projects, else `~/ws`.
 - `WSX_HOME` holds all of wsx's own folders (config, web sites, plugins, state, cache) for a second wsx on one machine; `scripts/dev.sh` sets only it.
@@ -144,6 +146,7 @@ Releases before 0.43.0 are on [GitHub Releases](https://github.com/vlwkaos/wsx/r
 - Web chat: a reader at the end of a chat longer than 60 rows stays at the end when a reply comes. The oldest shown rows that left the top moved the log up by their height when the rows that came in had the same height.
 - Web chat: a reader who scrolls up while a row changes, before the scroll event comes, keeps the place; the hold at the end no longer pulls them back (one test of who moved the log, `readerMoved` in lib.js).
 - Tasks: an agent's `wsx task -p <project> host ...` (a flag before the hidden host command) is refused like `wsx task host ...`.
+- Web: a tap on a notification about a chat or a thread opens it, not Home.
 
 ## [0.43.0] - 2026-11-16
 

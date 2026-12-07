@@ -1419,7 +1419,8 @@ pub(super) fn named_task(text: &str) -> Option<u32> {
 
 /// The task a reminder post names: "<project> #598 waits on you for 4 h 0 min: ..." (`needs::pushes`).
 pub fn waiting_task(text: &str) -> Option<u32> {
-    named_task(text.split_once(" waits on you")?.0)
+    let event = format!(" {}", super::stall::REMINDER_EVENT);
+    named_task(text.split_once(&event)?.0)
 }
 
 /// The row of what the lead itself did: a message it sent, a pause, a new conversation or a

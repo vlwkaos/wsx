@@ -19,7 +19,7 @@ use p256::{
 };
 use serde::{Deserialize, Serialize};
 use sha2::Sha256;
-use std::{fs, path::PathBuf, sync::Mutex, time::Duration};
+use std::{collections::BTreeSet, fs, path::PathBuf, sync::Mutex, time::Duration};
 
 const MAX_ENDPOINT_BYTES: usize = 2048;
 // Push services reject bodies above 4096 bytes; keep one aes128gcm record.
@@ -36,7 +36,7 @@ enum OldTopic {
 }
 
 /// The three switches (docs/web-client.md "Notifications"), named as the keys of `Choices`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Switch {
     #[serde(rename = "manager")]
@@ -53,7 +53,7 @@ pub struct Choices {
     pub agents: bool,
     pub reminders: bool,
     /// The switches whose pushes make no sound and no vibration.
-    pub silent: Vec<Switch>,
+    pub silent: BTreeSet<Switch>,
 }
 
 /// ^ No `deny_unknown_fields`: `open` drops every device when `push.json` does not parse, and
@@ -67,7 +67,7 @@ struct ChoicesRead {
     /// Absent in a file or page from before the switch: reminders came with "A chat needs me".
     reminders: Option<bool>,
     #[serde(default)]
-    silent: Vec<Switch>,
+    silent: BTreeSet<Switch>,
 }
 
 impl From<ChoicesRead> for Choices {

@@ -124,6 +124,13 @@ async function setUp(root, undo, stop) {
   const log = fs.openSync(path.join(root, "web.log"), "a");
   undo.push(() => fs.closeSync(log));
   let origin;
+  // ^ The push service: a local receiver that decrypts what the server sends (scripts/web-push-fixture.mjs).
+  const pushLog = path.join(root, "push.jsonl");
+  const receiver = spawn(process.execPath, [path.join(ROOT, "scripts/web-push-fixture.mjs"), pushLog], { stdio: ["ignore", "pipe", "ignore"] });
+  undo.push(() => ended(receiver));
+  const pushKeys = await new Promise((done) => receiver.stdout.once("data", (line) => done(JSON.parse(line))));
+  const pushOrigin = `http://127.0.0.1:${pushKeys.port}`;
+  const vapid = cli("web", "vapid").match(/private_key = "([^"]+)"/)[1];
   // ^ A free port can be taken by another worker before the server binds it: a server that
   // exits at its start tries again on another.
   for (let attempt = 1; ; attempt += 1) {
@@ -133,7 +140,9 @@ async function setUp(root, undo, stop) {
     fs.writeFileSync(site, [
       'id = "e2e"', 'name = "wsx e2e"', `port = ${port}`, `public_origin = "${origin}"`, 'panels = ["chat", "terminal"]', 'theme = "default"',
       // ^ Every project and a terminal: the site manages projects (docs/web-client.md "Projects").
-      "[access]", 'projects = "all"', 'capabilities = ["chat_send", "media_upload", "task_view", "task_act", "terminal_view", "terminal_input"]', "",
+      "[access]", 'projects = "all"', 'capabilities = ["chat_send", "media_upload", "task_view", "task_act", "terminal_view", "terminal_input", "push"]',
+      "[push]", 'subject = "mailto:owner@example.invalid"', `private_key = "${vapid}"`, `service_origins = ["${pushOrigin}"]`,
+      "[notify.manager]", "merge_seconds = 1", "",
     ].join("\n"), { mode: 0o600 });
     const server = spawn(path.join(BIN, "wsx"), ["web", "serve", "--site", site], { cwd: project, env, stdio: ["ignore", log, log] });
     undo.push(() => ended(server));
@@ -144,6 +153,11 @@ async function setUp(root, undo, stop) {
 
   return {
     root, home: path.join(root, "home"), project, origin, cli, json, run,
+    /** A browser subscription the receiver can read, and what it has received. */
+    push: {
+      subscription: { endpoint: `${pushOrigin}/push/browser`, keys: { p256dh: pushKeys.p256dh, auth: pushKeys.auth }, expirationTime: null },
+      received: () => (fs.existsSync(pushLog) ? fs.readFileSync(pushLog, "utf8").trim().split("\n").map((line) => JSON.parse(line).payload) : []),
+    },
     /** A one-time code that pairs one browser with the site. */
     pairCode: () => cli("web", "pair", "--site", site).split("\n")[0].trim().split(" ").at(-1),
     /** The owner says `text` to the lead; resolves with the lead's reply entry. */

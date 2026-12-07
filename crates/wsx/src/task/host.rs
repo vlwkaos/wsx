@@ -47,7 +47,7 @@ use wsx_core::task::{
 };
 use wsx_core::task::{ReviewVerdict, TurnUsage};
 
-/// A shared failure is posted once in this long (the store keeps a key for a day).
+/// A shared failure is posted once in this long.
 const SHARED_WINDOW_SECS: u64 = 24 * 60 * 60;
 const MAX_REQUEST_BYTES: u64 = 2 * MAX_MESSAGE_BYTES as u64;
 pub(super) const CHECK_OUTPUT_BYTES: usize = 8 * 1024;

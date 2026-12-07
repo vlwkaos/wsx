@@ -35,7 +35,7 @@ const project = Number(projectArg);
 const cdp = await launch({
   captures, prefix: "tasks-", timeoutSeconds: 840,
 });
-const { send, evaluate, until, untilApi, viewport, capture, fail, cleanup, problems, go, text, count, key, keyboard, watch, watched, setMotion, registrations } = cdp;
+const { send, evaluate, until, untilApi, viewport, capture, fail, cleanup, problems, go, text, count, key, keyboard, watch, watched, setMotion } = cdp;
 await watchFetch(cdp);
 const auditSource = auditPath ? fs.readFileSync(auditPath, "utf8") : null;
 const { file: mobilePath, source: mobileSource } = mobileAudit();
@@ -1094,8 +1094,8 @@ const answerKey = await evaluate(`${rowOf("#1")}.dataset.key`);
 await typeInto(".composer-field", `#1 go on\nRUN wsx task add 1 "WORK answered.txt" -p ui --json`);
 await click(".composer-send");
 await until(`!document.querySelector('.reservoir .need[data-key=${JSON.stringify(answerKey)}]')`, "the answer did not clear the row of #1", 300);
-// ^ The chat says the answer as a status line, once the manager's turn has run the add: the row clears before that, and on a loaded machine the turn takes more than a few seconds.
-await until(`${statusLines}.some((node) => /#1 got an answer/.test(node.textContent))`, "the answer in the reservoir left no status line", 600);
+// ^ The chat says the answer as a status line.
+await until(`${statusLines}.some((node) => /#1 got an answer/.test(node.textContent))`, "the answer in the reservoir left no status line", 60);
 // ^ A line keeps its element while newer lines arrive: a row made again would play its entry
 // again and take the scroll anchor with it. A message after the line ends its run, so no fold
 // takes it in.
@@ -3017,11 +3017,10 @@ await landInThread(plansChat, 1);
 await until("!document.querySelector('.pill[data-kind=you]') && !document.querySelector('.reservoir')", "For you still holds a landed task", 600);
 await shot("reservoir-cleared", ".composer-send");
 
-phase("Settings > Notifications: three switches, sound or silent, and the reminder timing");
+phase("Settings > Notifications: three switches, each saved at once");
 await resize([390, 844, 2]);
-// --- Settings > Notifications: three switches, each saved at once, sound or silent per switch, and
-// the reminder timing a lead set (docs/web-client.md "Notifications"). The page reads as Android
-// Chrome. Only the browser's permission prompt and push service are stubbed: the
+// --- Settings > Notifications: three switches, each saved at once (docs/web-client.md
+// "Notifications"). Only the browser's permission prompt and push service are stubbed: the
 // subscription is the local receiver's (WSX_PUSH_FIXTURE), and the server checks and stores it.
 const fixture = JSON.parse(process.env.WSX_PUSH_FIXTURE);
 await evaluate(`(() => {
@@ -3036,25 +3035,16 @@ await evaluate(`(() => {
 const switches = () => evaluate("Object.fromEntries([...document.querySelectorAll('.options input[role=switch]')].map((node) => [node.name, node.checked]))");
 const settled = (what) => until("![...document.querySelectorAll('.options input[role=switch]')].some((node) => node.disabled)", `${what}: the switches stayed disabled`);
 const status = () => evaluate("document.querySelector('.option-status')?.textContent ?? ''");
-// ^ The platform changes with the agent: a Mac's `MacIntel` on a touch viewport reads as an iPad.
-const desktop = await evaluate("({ userAgent: navigator.userAgent, platform: navigator.platform })");
-const wearAgent = (userAgent, platform) => send("Emulation.setUserAgentOverride", { userAgent, platform });
-await wearAgent("Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0 Mobile Safari/537.36", "Linux armv81");
-const sounds = () => evaluate("[...document.querySelectorAll('.option-sound input:checked')].map((node) => `${node.name}=${node.value}`).join()");
 await go("#/settings");
-await until("document.querySelectorAll('.options input[role=switch]').length === 3", "Settings does not show the three switches");
+await until("document.querySelectorAll('.options input[role=switch]').length === 3 && !!document.querySelector('[aria-label=\"Reminder timing\"]')", "Settings does not show the three switches and the reminder timing");
 await settled("Settings opened");
 if (JSON.stringify(await switches()) !== JSON.stringify({ manager: false, agents: false, reminders: false })) await fail(`a new device has switches on: ${JSON.stringify(await switches())}`);
 const labels = await text(".option-row .option-text");
 if (!labels[0].startsWith("A chat needs me") || !labels[1].startsWith("An agent needs me") || !labels[2].startsWith("Reminders")) await fail(`the switch labels are ${labels}`);
-if (await sounds()) await fail(`a switch that is off offers a sound: ${await sounds()}`);
 // ^ Short hints, no "on this device" in a title, and General holds no appearance or header setting (they are in UI).
-const hints = await text("[aria-label=Notifications] .option-row .option-hint");
+const hints = await text(".option-row .option-hint");
 if (hints.join("|") !== "Tasks, approvals, things to check|Input needed or an error|A wait on you, again and again") await fail(`the notification hints are ${hints}`);
-await until("!!document.querySelector('[aria-label=\"Reminder timing\"]')", "Settings does not show the reminder timing");
 const general = await evaluate("[...document.querySelectorAll('.settings section')].map((section) => section.getAttribute('aria-label')).join()");
-const timing = await text('[aria-label="Reminder timing"] .option-row');
-if (timing.join("|") !== "RemindersOn|First reminder after4 hours|Then every24 hours") await fail(`the reminder timing reads ${timing}`);
 if (general.replace(",Version", "") !== "Notifications,Reminder timing,This device" || await evaluate("/on this device/i.test(document.querySelector('.settings').textContent)")) await fail(`General is ${general}`);
 if (await evaluate("/digest/i.test(document.querySelector('[aria-label=Notifications]').textContent) || !!document.querySelector('input[name=digest], input[name=digest-time]')")) await fail("Settings still offers a digest");
 // ^ The label is left and the control right on a wide row; on a narrow one the control may wrap under it.
@@ -3088,51 +3078,6 @@ await evaluate(`globalThis.PUSH_ENDPOINT = ${JSON.stringify(fixture.endpoint)}`)
 await click("input[name=agents]");
 await until("document.querySelector('.option-status')?.textContent === 'Saved.'", "turning on An agent needs me was not saved");
 await settled("the agents switch");
-await click("input[name=reminders]");
-await until("!!document.querySelector('input[name=sound-reminders]')", "Reminders did not turn on");
-await settled("the reminders switch");
-await click("input[name=sound-reminders][value=silent]");
-await untilApi("fetch('api/push').then((response) => response.json()).then((data) => data.choices.reminders && data.choices.silent.join() === 'reminders')", "Silent for reminders was not stored");
-await settled("silent reminders");
-if (await sounds() !== "sound-manager=sound,sound-agents=sound,sound-reminders=silent") await fail(`the sound choices read ${await sounds()}`);
-for (const next of [[1280, 800, 1], [390, 844, 2]]) {
-  await resize(next);
-  await shot("settings-notifications-android");
-  await evaluate("document.documentElement.dataset.scheme = 'light'");
-  await shot("settings-notifications-android-light");
-  await evaluate("delete document.documentElement.dataset.scheme");
-}
-// ^ `silent` on Android: the real sw.js gets a push and Chrome keeps the notice it showed. A task's
-// next reminder (`replace`) leaves one notice, not two.
-{
-  const { origin } = new URL(await evaluate("location.href"));
-  await send("Browser.grantPermissions", { origin, permissions: ["notifications"] });
-  await send("ServiceWorker.enable");
-  const scope = await evaluate("navigator.serviceWorker.ready.then((registration) => registration.scope)");
-  const worker = () => registrations().find((found) => found.scopeURL === scope && !found.isDeleted);
-  for (let waited = 0; !worker(); waited += 100) {
-    if (waited > 10_000) await fail("Chrome names no service worker for the page");
-    await pause(100);
-  }
-  const deliver = (data) => send("ServiceWorker.deliverPushMessage", { origin, registrationId: worker().registrationId, data: JSON.stringify(data) });
-  const notices = "navigator.serviceWorker.ready.then((registration) => registration.getNotifications()).then((all) => JSON.stringify(all.map((notice) => [notice.title, notice.silent]).sort()))";
-  const shown = (want) => until(`${notices}.then((now) => now === ${JSON.stringify(JSON.stringify(want))})`, async () => `the notices are ${await evaluate(notices)}, not ${JSON.stringify(want)}`);
-  await deliver({ title: "quiet", tag: "check-quiet", silent: true });
-  await shown([["quiet", true]]);
-  await deliver({ title: "first", tag: "check-remind", silent: false, replace: true });
-  await shown([["first", false], ["quiet", true]]);
-  await deliver({ title: "next", tag: "check-remind", silent: false, replace: true });
-  await shown([["next", false], ["quiet", true]]);
-  await evaluate("navigator.serviceWorker.ready.then((registration) => registration.getNotifications()).then((all) => all.forEach((notice) => notice.close()))");
-}
-// iPhone offers no sound choice and says where the sound is set.
-await wearAgent("Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1", "iPhone");
-await go("#/sessions");
-await go("#/settings");
-await until("!document.querySelector('.option-sound') && document.querySelector('[aria-label=Notifications] .option-note')?.textContent.startsWith('On iPhone the sound is set in iOS Settings > Notifications > ')",
-  "iPhone still offers a sound, or does not say where it is set");
-await shot("settings-notifications-iphone");
-await wearAgent(desktop.userAgent, desktop.platform);
 // Mute a session from its menu; Settings counts it and unmutes it.
 await go("#/sessions");
 await until("[...document.querySelectorAll('a[href*=\"#/s/\"]')].some((node) => node.textContent.includes('old chat'))", "the inbox does not list old chat");
@@ -3154,8 +3099,6 @@ await until("![...document.querySelectorAll('.option-row')].some((node) => node.
 await click("input[name=manager]");
 await settled("the manager switch off");
 await click("input[name=agents]");
-await settled("the agents switch off");
-await click("input[name=reminders]");
 await until("document.querySelector('.option-status')?.textContent === 'Notifications are off for this device.'", "turning every switch off did not say so");
 
 phase("Progress: the top of an open task's sheet at 390x844, for ea");

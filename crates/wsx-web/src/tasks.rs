@@ -75,17 +75,19 @@ pub fn scopes(snapshot: &Snapshot, access: &Access) -> Vec<Scope> {
         .collect()
 }
 
-/// Each granted project's `tasks.ownerReminder`, as the project's task service reads it. A config
-/// that does not parse reminds of nothing and is left out.
+/// Each granted project's `tasks.ownerReminder`, as the project's task service reads it: a config
+/// that does not parse counts as the defaults.
 pub fn reminder_timing(app: &App) -> Outcome<Value> {
     let projects: Vec<Value> = scopes(&chat::snapshot(&app.client)?, &app.site.access)
         .iter()
-        .filter_map(|scope| {
-            let set = load_task_config(&scope.path).ok()?.owner_reminder;
-            Some(json!({
+        .map(|scope| {
+            let set = load_task_config(&scope.path)
+                .map(|config| config.owner_reminder)
+                .unwrap_or_default();
+            json!({
                 "name": scope.name, "enabled": set.enabled,
                 "first_hours": set.first_hours, "every_hours": set.every_hours,
-            }))
+            })
         })
         .collect();
     Ok(json!({ "projects": projects }))

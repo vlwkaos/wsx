@@ -47,15 +47,15 @@ function showBadge(count) {
   return (count > 0 ? navigator.setAppBadge(count) : navigator.clearAppBadge()).catch(() => {});
 }
 
-// A reminder takes the place of the task's last one. iOS ignores `tag`, so the older notice is
-// closed here; `renotify` lets the new one sound where the browser replaces by tag. `silent` is the
-// device's choice for this kind (docs/web-client.md "Notifications").
+// A reminder takes the place of the task's last one. The same `tag` does that where the browser
+// honors it, and `renotify` lets the new one sound. iOS ignores `tag` and keeps both, so only then
+// is the older one closed: a close of a replaced notice can take its successor with it. `silent` is
+// the device's choice for this kind (docs/web-client.md "Notifications").
 async function notify(data) {
   const replace = data.replace === true;
-  if (replace) {
-    const shown = await self.registration.getNotifications().catch(() => []);
-    for (const old of shown) if (old.tag === data.tag) old.close();
-  }
+  const sameTag = () => self.registration.getNotifications()
+    .then((shown) => shown.filter((notice) => notice.tag === data.tag), () => []);
+  const older = replace ? await sameTag() : [];
   await self.registration.showNotification(data.title ?? "wsx", {
     body: data.body ?? "An agent changed state.",
     tag: data.tag,
@@ -64,6 +64,7 @@ async function notify(data) {
     icon: "__WSX_ICON__",
     data: { session_id: data.session_id, url: data.url },
   });
+  if (older.length && (await sameTag()).length > 1) for (const notice of older) notice.close();
 }
 
 self.addEventListener("push", (event) => {
@@ -76,10 +77,10 @@ self.addEventListener("push", (event) => {
 self.addEventListener("notificationclick", (event) => {
   event.notification.close();
   const { session_id: session, url } = event.notification.data ?? {};
-  // Any other notification names a list, a project, its To check list or a task; only a
-  // route of this page is followed.
+  // Any other notification names a list, a project, a chat, its To check list, a task or a
+  // thread; only a route of this page is followed.
   const target = session ? `${scope}#/s/${session}/chat`
-    : /^#\/(sessions|p\/\d+(\/t\/\d+|\/checks)?)?$/.test(url ?? "") ? `${scope}${url}` : scope;
+    : /^#\/(sessions|(p\/\d+|c\/[a-z0-9-]+)(\/t\/\d+|\/checks|\/thread\/[a-z]+-\d+)?)?$/.test(url ?? "") ? `${scope}${url}` : scope;
   event.waitUntil(
     self.clients.matchAll({ type: "window", includeUncontrolled: true }).then((windows) => {
       const open = windows.find((client) => client.url.startsWith(scope));
