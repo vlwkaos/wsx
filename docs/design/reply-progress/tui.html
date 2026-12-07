@@ -1,0 +1,39 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><title>reply progress, TUI chat at 80 columns</title>
+<style>
+body { margin: 0; padding: 16px; background: #3a3d42; font: 600 14px system-ui; color: #fff; display: flex; flex-direction: column; gap: 20px; width: max-content; }
+figure { margin: 0; } figcaption { margin-bottom: 6px; }
+pre { margin: 0; padding: 8px 0; width: 80ch; background: #14161a; color: #e0e5ed; font: 14px/1.25 ui-monospace, Menlo, monospace; border-radius: 6px; overflow: hidden; }
+.a { color: #6699ff; font-weight: 700 } .l { color: #b88cf0; font-weight: 700 } .m { color: #8f98a6 } .s { color: #636c7b } .w { color: #89dc9e } .h { color: #636c7b }
+</style></head><body>
+<figure><figcaption>Before: reply starts with the progress line; status shows a command</figcaption><pre>
+<span class="a">iam-studio</span><span class="m"> · Beaver (lead) · claude/opus</span>
+<span class="a">you</span><span class="s">  10:04</span>
+Commit the two FLUX files.
+
+<span class="l">Beaver</span><span class="s"> (lead)  10:05</span>
+Three blank lines before def store; trimming to two, then committing.
+
+I committed the two FLUX files as befcf1e (flux_lora.py, flux_cache.py). The
+gate passes: 41 tests, none skipped. Nothing else in the tree changed.
+
+<span class="w">Beaver (lead) is working: Bash git commit -m "flux: add cache" -- flux_lora.py …</span>
+</pre></figure>
+<figure><figcaption>After, turn running: status shows the latest progress line</figcaption><pre>
+<span class="a">iam-studio</span><span class="m"> · Beaver (lead) · claude/opus</span>
+<span class="a">you</span><span class="s">  10:04</span>
+Commit the two FLUX files.
+
+<span class="w">Beaver (lead) is working: Three blank lines before def store; trimming to two, …</span>
+</pre></figure>
+<figure><figcaption>After, turn done: answer only; progress stays in the log, hidden</figcaption><pre>
+<span class="a">iam-studio</span><span class="m"> · Beaver (lead) · claude/opus</span>
+<span class="a">you</span><span class="s">  10:04</span>
+Commit the two FLUX files.
+
+<span class="l">Beaver</span><span class="s"> (lead)  10:05</span>
+I committed the two FLUX files as befcf1e (flux_lora.py, flux_cache.py). The
+gate passes: 41 tests, none skipped. Nothing else in the tree changed.
+
+<span class="w">Beaver (lead) is working: Checking which files task #126 touches.</span>
+</pre></figure>
+</body></html>
