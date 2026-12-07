@@ -3,12 +3,15 @@
     cargo build -p wsx -p wsx-daemon && python3 -B docs/design/tui-chat-markdown/capture.py
 Inside a task boundary Chrome cannot start its own sandbox: it runs with --no-sandbox.
 """
+import hashlib
 import html
 import json
 import os
 import shutil
+import socket
 import subprocess
 import sys
+import threading
 import time
 from pathlib import Path
 
@@ -24,13 +27,13 @@ QUIT = b'\x01q'
 
 shutil.rmtree(fixture, ignore_errors=True)
 home, wsx_home, bin_dir = fixture / 'h', fixture / 'w', fixture / 'bin'
-for folder in (home, bin_dir, wsx_home / 'config/web', wsx_home / 'state'):
+for folder in (home, bin_dir, wsx_home / 'config/web', wsx_home / 'state', fixture / 't'):
     folder.mkdir(parents=True, mode=0o700)
 env = {
     'HOME': str(home), 'WSX_HOME': str(wsx_home), 'WSX_SOCKET': str(wsx_home / 'state/wsx.sock'),
     'WSX_DAEMON_BIN': str(root / 'target/debug/wsxd'), 'WSX_EXIT_WITH_PID': str(os.getpid()),
     'PATH': '%s:/usr/bin:/bin:/usr/sbin:/sbin' % bin_dir, 'SHELL': '/bin/sh', 'TERM': 'xterm-256color',
-    'LANG': 'en_US.UTF-8', 'GIT_CEILING_DIRECTORIES': str(fixture),
+    'LANG': 'en_US.UTF-8', 'GIT_CEILING_DIRECTORIES': str(fixture), 'TMPDIR': str(fixture / 't'),
 }
 # ^ No real agent may start from the fixture.
 (bin_dir / 'claude').write_text('#!/bin/sh\nexec python3 %s "$@"\n' % (root / 'scripts/fake-claude-stream.py'))
@@ -150,6 +153,25 @@ def shoot(cols, rows, name_steps):
         tui.close(QUIT)
 
 
+def stand_in(chat):
+    """Answer `chat`'s host socket as a host whose lead works (`ChatDir::socket_path`)."""
+    name = hashlib.sha256(str(chats / chat / 'manager.sock').encode()).hexdigest()[:16]
+    folder = Path(env['TMPDIR']) / ('wsx-%d' % os.geteuid())
+    folder.mkdir(mode=0o700, exist_ok=True)
+    server = socket.socket(socket.AF_UNIX)
+    server.bind(str(folder / ('m-%s.sock' % name)))
+    server.listen()
+
+    def serve():
+        while True:
+            peer, _ = server.accept()
+            with peer:
+                peer.makefile().readline()
+                peer.sendall(b'{"ok":true,"busy":true,"message":""}\n')
+
+    threading.Thread(target=serve, daemon=True).start()
+
+
 ROWS = 34
 
 if __name__ == '__main__':
@@ -160,6 +182,16 @@ if __name__ == '__main__':
             ('built-compose', r'ENDWORD', ''),
         ])
         shoot(cols, ROWS, [('', r'HOME|CHATS', 'j'), ('', r'HOME|CHATS', '\r'), ('built-events', r'#12', '')])
+    # ^ A lead that works: a stand-in answers the webapp chat's host socket with `busy`, as a
+    # real host does (the task's boundary starts none).
+    stand_in('webapp')
+    spinner = '[⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏]'
+    for cols in (80, 160):
+        shoot(cols, ROWS, [
+            ('', spinner, 'j'),
+            ('built-busy-home', spinner, '\r'),
+            ('built-busy-chat', 'is working', ''),
+        ])
     # ^ Folders last: they change Home's order, which the steps above go by.
     for chat in ('lead-set-limits', 'release'):
         (chats / chat / 'folder').write_text('Later')

@@ -45,9 +45,11 @@ The store's owner, one of:
 | folders | ![](built-folders-80.png) | ![](built-folders-160.png) |
 | a folder folded | ![](built-folded-80.png) | ![](built-folded-160.png) |
 | the `@` list | ![](built-lists-80.png) | ![](built-lists-160.png) |
+| a working lead, its row | ![](built-busy-home-80.png) | ![](built-busy-home-160.png) |
+| a working lead, its chat | ![](built-busy-chat-80.png) | ![](built-busy-chat-160.png) |
 
-The working spinner has no picture: the fixture runs no agent. A test draws it on a row and in the
-status line and turns it (`a_working_lead_turns_a_spinner_on_its_row_and_in_its_chat`).
+The working lead is a stand-in on the chat host's socket that answers `busy`: the task's boundary
+starts no host.
 
 ## How the parts are built
 

@@ -51,12 +51,14 @@ pub fn render(frame: &mut Frame, area: Rect, chat: &ChatScreen, areas: &Areas) {
         .height
         .saturating_sub(top.len() as u16 + composer_height);
     let items_height = (items.len() as u16).min(room / 3);
-    // ^ The message line's list takes the same share, above the line.
+    // ^ The message line's list takes the same share, above the line, under a rule that parts it
+    // from the messages.
     let offers = chat.offers();
     let offers_height = (offers.len() as u16)
         .min((room / 3).max(1))
         .min(room - items_height);
-    let chat_height = room - items_height - offers_height;
+    let rule = u16::from(offers_height > 0 && room > items_height + offers_height);
+    let chat_height = room - items_height - offers_height - rule;
     chat.area.set((width, chat_height));
     if let Some(file) = &chat.file {
         return render_file(frame, inner, file, top);
@@ -153,6 +155,10 @@ pub fn render(frame: &mut Frame, area: Rect, chat: &ChatScreen, areas: &Areas) {
     frame.render_widget(Paragraph::new(composed), row(composer_top, composer_height));
     if offers_height > 0 {
         let area = row(composer_top - offers_height, offers_height);
+        if rule > 0 {
+            let line = Line::styled("─".repeat(width), Style::default().fg(theme::TEXT_SUBTLE));
+            frame.render_widget(Paragraph::new(line), row(area.y - inner.y - 1, rule));
+        }
         let chosen = chat.offer.min(offers.len() - 1);
         let offset = (chosen + 1).saturating_sub(usize::from(offers_height));
         let lines: Vec<Line> = offers

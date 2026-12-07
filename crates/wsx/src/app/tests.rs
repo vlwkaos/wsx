@@ -5707,11 +5707,29 @@ fn the_message_line_lists_tasks_and_chats_to_pick_from() {
         view.chat.composer.value().to_string()
     };
     press(&mut app, "see #".chars().map(Action::InputChar).collect());
-    let screen: String = draw_chats(&mut app, 80)
-        .content
-        .iter()
-        .map(|cell| cell.symbol())
-        .collect();
+    let drawn = draw_chats(&mut app, 80);
+    // ^ A rule parts the list from the messages, and the chosen entry reads on its highlight:
+    // its note takes its name's color, which the other entry's note does not.
+    let list = chats_home(&mut app).areas.offers.get();
+    assert!(
+        (list.x..list.x + list.width).all(|x| drawn[(x, list.y - 1)].symbol() == "─"),
+        "no rule above the list"
+    );
+    let inks = |y: u16| -> std::collections::HashSet<_> {
+        (list.x..list.x + list.width)
+            .filter(|x| drawn[(*x, y)].symbol() != " ")
+            .map(|x| (drawn[(x, y)].fg, drawn[(x, y)].bg))
+            .collect()
+    };
+    let (chosen, other) = (inks(list.y), inks(list.y + 1));
+    assert_eq!(chosen.len(), 1, "one ink on the highlight: {chosen:?}");
+    assert_eq!(other.len(), 2, "name and muted note: {other:?}");
+    let highlight = chosen.iter().next().unwrap().1;
+    assert!(
+        other.iter().all(|(_, bg)| *bg != highlight),
+        "only one entry is highlighted"
+    );
+    let screen: String = drawn.content.iter().map(|cell| cell.symbol()).collect();
     assert!(
         screen.contains("#7 mouse") && screen.contains("#8 markdown") && !screen.contains("#2 old"),
         "{screen}"
