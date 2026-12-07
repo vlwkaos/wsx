@@ -1497,7 +1497,8 @@ phase("A turn that ends while the page is offline, or hidden and of");
 const network = (offline) => send("Network.emulateNetworkConditions", { offline, latency: 0, downloadThroughput: -1, uploadThroughput: -1 });
 const visibility = (state) => evaluate(`Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => '${state}' });
   document.dispatchEvent(new Event('visibilitychange'))`);
-const replies = "document.querySelectorAll('.log .bubble[data-side=in]').length";
+// ^ A message after an ask the owner has not answered is in that ask's thread, so its reply counts there: in the thread bar's count.
+const replies = "(document.querySelectorAll('.log .bubble[data-side=in]').length + [...document.querySelectorAll('.log .thread-bar .thread-count')].reduce((sum, node) => sum + Number(/(\\d+) repl/.exec(node.textContent)?.[1] ?? 0), 0))";
 const offlineFrom = problems.length;
 for (const away of ["offline", "hidden"]) {
   const before = await evaluate(replies);
