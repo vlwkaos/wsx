@@ -263,7 +263,7 @@ fn a_tasks_check_items_and_the_talk_about_them_are_one_thread_under_its_row() {
     ];
     let refs: Vec<&ChatEntry> = log.iter().collect();
     let mut rows = chat_rows(&refs, &[], &[], &[], &Names { own: "Atlas" });
-    group_checks(&mut rows, &items);
+    group_checks(&mut rows, &items, false);
     let thread = |key: &str| {
         rows.iter()
             .find(|row| row.key == key)
@@ -300,7 +300,7 @@ fn a_tasks_check_items_and_the_talk_about_them_are_one_thread_under_its_row() {
     ]));
     let refs_more: Vec<&ChatEntry> = more.iter().collect();
     let mut again = chat_rows(&refs_more, &[], &[], &[], &Names { own: "Atlas" });
-    group_checks(&mut again, &items);
+    group_checks(&mut again, &items, false);
     for key in ["message-8", "reply-9"] {
         let row = again.iter().find(|row| row.key == key).unwrap();
         assert_eq!(row.thread.as_deref(), Some("task-7"), "{key}");
@@ -312,7 +312,11 @@ fn a_tasks_check_items_and_the_talk_about_them_are_one_thread_under_its_row() {
         item("c3", "passed"),
     ];
     let mut rows = chat_rows(&refs, &[], &[], &[], &Names { own: "Atlas" });
-    group_checks(&mut rows, &done);
+    group_checks(&mut rows, &done, false);
+    // ^ A read after an id holds only what is new: no root is made for a task with no row in it.
+    let mut none = Vec::new();
+    group_checks(&mut none, &items, true);
+    assert!(none.is_empty());
     let root = rows.iter().find(|row| row.key == "task-7").unwrap();
     assert_eq!(
         (root.text.as_str(), root.thread_state),

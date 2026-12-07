@@ -298,9 +298,10 @@ pub fn listed(rows: &[ChatRow]) -> Vec<&ChatRow> {
 /// many items wait, and no item or answer as a row of its own. `items` are the chat's tasks'
 /// items, decided ones too; an answer whose item is not among them stays where `place` put it. The
 /// task's event line is the root (its key becomes `task-<n>`, so it stays one thread as the line
-/// changes); a task with no line in the window gets one. Nothing is stored.
+/// changes); a task with no line in the window gets one (not in a read `after` an id, which holds
+/// only the new rows). Nothing is stored.
 /// ref: docs/design/task-asks/README.md "A task's To check items are one thread"
-pub fn group_checks(rows: &mut Vec<ChatRow>, items: &[CheckItem]) {
+pub fn group_checks(rows: &mut Vec<ChatRow>, items: &[CheckItem], after: bool) {
     let task_of: HashMap<&str, u32> = items
         .iter()
         .map(|item| (item.id.as_str(), item.task))
@@ -317,7 +318,13 @@ pub fn group_checks(rows: &mut Vec<ChatRow>, items: &[CheckItem]) {
         row.thread = Some(task_key(task));
         tasks.entry(task).or_insert((row.unix_ms, 0));
     }
-    for item in items.iter().filter(|item| item.state == CheckState::Open) {
+    // ^ A read after an id (`after`) holds only what is new: the root of a task with no row in it is
+    // the client's already, so none is made (an unchanged chat answers no rows).
+    let with_rows: HashSet<u32> = tasks.keys().copied().collect();
+    for item in items
+        .iter()
+        .filter(|item| item.state == CheckState::Open && (!after || with_rows.contains(&item.task)))
+    {
         let entry = tasks.entry(item.task).or_insert((item.added_unix_ms, 0));
         entry.0 = entry.0.min(item.added_unix_ms);
         entry.1 += 1;

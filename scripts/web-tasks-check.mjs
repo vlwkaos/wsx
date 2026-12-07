@@ -778,7 +778,8 @@ if (eventReplyNodes !== "[]") await fail(`a reply to events is a bubble or joine
 if (await evaluate("document.querySelector('.reply-line')?.firstElementChild?.textContent !== 'Atlas'")) await fail("the first reply to events is not under the manager's name");
 // ^ Each event its own line: at most one chip, only at its start; a task number
 // inside a sentence, also in a reply to events, is plain text.
-const eventLines = await evaluate(`[...document.querySelectorAll('.status-line')].filter((node) => / · /.test(node.textContent)
+// ^ A task with To check items says how many wait at the end of its one row ("#2 · 1 to check", group_checks).
+const eventLines = await evaluate(`[...document.querySelectorAll('.status-line')].filter((node) => / · /.test(node.textContent.replace(/ · (\\d+ to check|all checked)$/, ''))
   || node.querySelectorAll('.task-chip').length > (node.firstChild?.matches?.('.task-chip, .token') ? 1 : 0)).map((node) => node.textContent)
   .concat([...document.querySelectorAll('.reply-text .task-chip')].map((node) => 'reply chip ' + node.textContent))`);
 if (eventLines.length) await fail(`the event lines read ${JSON.stringify(eventLines)}`);

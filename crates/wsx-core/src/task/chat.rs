@@ -794,7 +794,7 @@ pub fn page(
         &waiting_ids(&log),
         names,
     );
-    super::thread::group_checks(&mut rows, checks);
+    super::thread::group_checks(&mut rows, checks, matches!(window, Window::After(_)));
     super::thread::mark_unread(&mut rows, &log);
     Ok(Page {
         log,

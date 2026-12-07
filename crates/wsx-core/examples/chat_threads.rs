@@ -45,7 +45,11 @@ fn main() -> anyhow::Result<()> {
         .collect();
     let mut rows = chat_rows(&window, &[], &[], &[], &Names { own: "lead" });
     if let Some(project) = project.first() {
-        wsx_core::task::thread::group_checks(&mut rows, &wsx_core::task::checks::read(project)?);
+        wsx_core::task::thread::group_checks(
+            &mut rows,
+            &wsx_core::task::checks::read(project)?,
+            false,
+        );
     }
     println!("{}", serde_json::to_string(&rows)?);
     Ok(())
