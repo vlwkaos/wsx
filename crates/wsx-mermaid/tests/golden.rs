@@ -24,16 +24,14 @@ fn draws_as_under_node() {
 /// A message's block can be anything. None may end the process or spoil the next drawing.
 #[test]
 fn any_source_ends() {
-    let deep = format!("mindmap\n{}", {
-        (1..2000)
-            .map(|depth| format!("{}n\n", " ".repeat(depth)))
-            .collect::<String>()
-    });
+    let deep: String = (1..2000)
+        .map(|depth| format!("{}n\n", " ".repeat(depth)))
+        .collect();
     let wide: String = (0..600)
         .map(|n| format!("  n{n} --> n{}\n", n + 1))
         .collect();
     for source in [
-        deep,
+        format!("mindmap\n{deep}"),
         format!("flowchart TD\n{wide}"),
         format!("flowchart LR\n  a[{}] --> b", "x".repeat(100_000)),
         "flowchart TD\n  a[\u{0}\u{1b}[31m] --> b".into(),

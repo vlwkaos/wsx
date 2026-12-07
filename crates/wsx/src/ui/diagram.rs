@@ -75,11 +75,11 @@ fn upright(source: &str) -> Option<String> {
             .or_else(|| rest.strip_prefix("graph"));
         if let Some(after) = after.filter(|after| after.starts_with(char::is_whitespace)) {
             let from = after.trim_start();
-            let tail = from
+            let sideways = from
                 .strip_prefix("LR")
                 .or_else(|| from.strip_prefix("RL"))
-                .filter(|tail| !tail.starts_with(|c: char| c.is_alphanumeric() || c == '_'));
-            if tail.is_some() {
+                .is_some_and(|tail| !tail.starts_with(|c: char| c.is_alphanumeric() || c == '_'));
+            if sideways {
                 let at = start + line.len() - from.len();
                 return Some(format!("{}TD{}", &source[..at], &source[at + 2..]));
             }
@@ -145,9 +145,7 @@ mod tests {
     fn parts_have_their_colours() {
         let drawn = draw("flowchart TD\n  Plan --> Land", 80).ok().unwrap();
         let colour = |text: &str| {
-            let spans = drawn.rows.iter().flat_map(|row| &row.spans);
-            spans
-                .into_iter()
+            (drawn.rows.iter().flat_map(|row| &row.spans))
                 .find(|span| span.content.contains(text))
                 .and_then(|span| span.style.fg)
         };

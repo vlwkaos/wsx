@@ -804,8 +804,7 @@ pub fn row_lines(
                     let mut shown: Vec<Vec<text::Cell>> = rows
                         .iter()
                         .map(|row| {
-                            let spans = row.spans.iter();
-                            spans
+                            (row.spans.iter())
                                 .flat_map(|span| {
                                     span.content.chars().map(|char| (char, None, span.style))
                                 })

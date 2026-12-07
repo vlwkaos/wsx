@@ -25,7 +25,7 @@ the `mermaid-text` build.
 174 different mermaid blocks of the wsx chats and this repository's docs: 146 left to right, 15
 state, 10 top down, 2 sequence, 1 top to bottom. `measure.py` repeats the first two columns.
 
-| | `mermaid-text` (today) | `lovely-mermaid` (Pi) | Rust original | `mmdflux` 2.6.1 | `merman` 0.12.2 |
+| | `mermaid-text` (before) | `lovely-mermaid` (Pi) | Rust original | `mmdflux` 2.6.1 | `merman` 0.12.2 |
 |---|---|---|---|---|---|
 | fits 80 columns | 30 | 38 | 37 | 14 | 21 |
 | fits 120 columns | 96 | 115 | 100 | 35 | 59 |
@@ -42,10 +42,10 @@ added there, 12 have a cut label and 9 an arrow inside a label.
 
 ## Sample blocks
 
-Width is the columns the drawing needs; today's is what it gives for a budget of 80 / 120.
+Width is the columns the drawing needs; before, it is what `mermaid-text` gave for a budget of 80 / 120.
 "Wrong" was judged by eye on the 120-column drawing.
 
-| block | kind | today | wrong today | Pi | wrong in Pi's |
+| block | kind | before | wrong before | Pi | wrong in Pi's |
 |---|---|---|---|---|---|
 | `design/tui-home` | LR labels | 95 / 112 | labels float off their edges | 110 | nothing seen |
 | `README.md` | LR labels | 115 / 122 | labels above the wrong run | 137 | one back-edge label is gone |
@@ -79,7 +79,7 @@ cuts labels at 28 characters and can write one over another. The full text stays
 | **run `lovely-mermaid` in wsx (QuickJS)** | new `crates/wsx-mermaid`: the built JavaScript as released (228 KB, Apache-2.0) and about 100 lines of Rust; dependency `rquickjs` (MIT, C engine) | yes, 174 of 174 | a JavaScript engine in the binary (the whole stripped test program is 1.6 MB) |
 | (a) translate `lovely-mermaid` to Rust | about 6,000 lines of TypeScript to translate; every later release translated again by hand | as close as the translation | most code, most risk |
 | (b) the Rust original it was ported from (`xai-org/grok-build`, `mermaid.rs`, Apache-2.0) | one 5,700-line file with its tests, only `ratatui` and `unicode-width`; not on crates.io | no, 53 of 174 | older layout: wider, drops labels without a word, no warnings |
-| (b) another crate (`mmdflux`, `merman`, `mermansi`) | one dependency (`mermansi` does not resolve with wsx's `ratatui`) | no | far wider: fits fewer than today |
+| (b) another crate (`mmdflux`, `merman`, `mermansi`) | one dependency (`mermansi` does not resolve with wsx's `ratatui`) | no | far wider: fits fewer than `mermaid-text` |
 | (c) fix `mermaid-text` | changes in someone else's 43,000-line crate | no | its faults are in the layout itself |
 
 Measured for the pick: QuickJS starts in 6 ms and draws a block in 1.6 ms at the median, 6 ms at
