@@ -1151,6 +1151,7 @@ pub fn keep_dropped(record: &TaskRecord, discard: bool) -> Result<Option<Dropped
 }
 
 const NAMED_DROPPED: usize = 3;
+const ADD_TRIES: usize = 5;
 
 /// The tree of the checkout's files as they are, new ones included, ignored ones not, built
 /// in a copy of its index.
@@ -1162,7 +1163,10 @@ fn tree_of_files(checkout: &Path) -> Result<String> {
     let spare = index.with_extension(format!("wsx-dropped-{}", std::process::id()));
     let built = (|| {
         fs::copy(&index, &spare).context("cannot copy the index")?;
-        git_on_index(checkout, &spare, &["add", "-A"])?;
+        // ^ A file rewritten while git reads it fails the whole add ("short read"), and a
+        // process the task left may still write its copy: read again.
+        let add = || git_on_index(checkout, &spare, &["add", "-A"]);
+        (1..ADD_TRIES).fold(add(), |added, _| added.or_else(|_| add()))?;
         git_on_index(checkout, &spare, &["write-tree"])
     })();
     let _ = fs::remove_file(&spare);
