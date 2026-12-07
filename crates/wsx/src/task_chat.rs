@@ -22,7 +22,7 @@ use wsx_core::task::{
     call_socket,
     chat::{self, ChatRow, Page, Reading, RowKind, Window},
     chat_host::{
-        activity, answering, pending_approvals, waiting_approvals, Answers, ChatRequest,
+        activity, answering, pending_approvals, waiting_approvals, Answers, ChatEntry, ChatRequest,
         ChatResponse,
     },
     checks::{self, CheckItem, CheckState},
@@ -338,6 +338,38 @@ struct View {
     activity: Option<String>,
     /// The agent in use, as `view::agent_label` writes it.
     agent: Option<String>,
+    /// The oldest message of the window read, where the page above it is read around.
+    oldest: Option<u64>,
+}
+
+/// The rows above the window read, paged in from the log as the chat is scrolled to its top
+/// (docs/tasks.md "Log window").
+#[derive(Default)]
+struct Older {
+    /// The find and the quoted message the rows were read for: a read for another drops them.
+    read_for: (String, Option<u64>),
+    /// The oldest message loaded.
+    from: Option<u64>,
+    /// Rows from before the window are among the loaded ones: a read of the window keeps them.
+    paged: bool,
+    /// The log has nothing older.
+    done: bool,
+    pending: Option<mpsc::Receiver<Result<View, String>>>,
+}
+
+/// `older`'s rows from before `rows`, then `rows`.
+fn above(older: &[ChatRow], rows: Vec<ChatRow>) -> Vec<ChatRow> {
+    let Some(first) = rows.first().map(|row| row.unix_ms) else {
+        return rows;
+    };
+    let keys: HashSet<&str> = rows.iter().map(|row| row.key.as_str()).collect();
+    let mut all: Vec<ChatRow> = older
+        .iter()
+        .filter(|row| row.unix_ms <= first && !keys.contains(row.key.as_str()))
+        .cloned()
+        .collect();
+    all.extend(rows);
+    all
 }
 
 /// A check's answer: the host's status, and the store read again when a stamp changed.
@@ -361,6 +393,7 @@ pub struct ChatScreen {
     pub rows: Vec<ChatRow>,
     /// Every row read, of the main chat and its threads.
     all: Vec<ChatRow>,
+    older: Older,
     /// The thread shown in place of the main chat, by a row key in it; Esc goes back.
     pub thread: Option<String>,
     /// The bars of the shown rows (`thread_bars`), by row key.
@@ -492,6 +525,7 @@ impl ChatScreen {
             task: None,
             file: None,
             media: None,
+            older: Older::default(),
             composer: InputState::new("> "),
             find: InputState::new("/"),
             found: 0,
@@ -591,7 +625,62 @@ impl ChatScreen {
         } else if std::mem::take(&mut self.read_now) || due.has(refresh::Read::Chats) {
             self.check();
         }
+        if let Some(page) = self
+            .older
+            .pending
+            .as_ref()
+            .and_then(|rx| rx.try_recv().ok())
+        {
+            self.older.pending = None;
+            changed |= self.add_older(page);
+        }
         changed
+    }
+
+    /// Read the page above the loaded rows from the log (`Window::Around` the oldest of them),
+    /// at any age the log keeps. One at a time, off the UI thread.
+    fn page_older(&mut self) {
+        let Some(from) = self
+            .older
+            .from
+            .filter(|_| !self.older.done && self.older.pending.is_none())
+        else {
+            return;
+        };
+        let (tx, rx) = mpsc::sync_channel(1);
+        self.older.pending = Some(rx);
+        let (project, store, main) = (self.project.clone(), self.store.clone(), self.main.clone());
+        let chat = self.chat.clone();
+        std::thread::spawn(move || {
+            let dir = ChatDir::existing_in(&store, chat.as_deref()).ok().flatten();
+            let page = read(&project, &store, &main, dir.as_ref(), ("", Some(from)))
+                .map_err(|error| format!("{error:#}"));
+            let _ = tx.send(page);
+        });
+    }
+
+    /// Put a page above the loaded rows. The view stays: a scroll counts from the newest line.
+    fn add_older(&mut self, page: Result<View, String>) -> bool {
+        let page = match page {
+            Ok(page) => page,
+            Err(error) => {
+                self.error = Some(error);
+                return true;
+            }
+        };
+        let more = page.oldest.is_some_and(|id| Some(id) < self.older.from);
+        self.older.done = !more;
+        if more {
+            self.older.from = page.oldest;
+        }
+        let rows = above(&page.rows, self.all.clone());
+        if rows.len() == self.all.len() {
+            return false;
+        }
+        self.older.paged = true;
+        self.all = rows;
+        self.show_rows();
+        true
     }
 
     fn apply(&mut self, read: Read) -> bool {
@@ -617,8 +706,21 @@ impl ChatScreen {
                     .and_then(|id| self.items.iter().position(|item| item.id() == id))
                     .unwrap_or(self.selected)
                     .min(self.items.len().saturating_sub(1));
-                if view.rows != self.all {
-                    self.all = view.rows;
+                let read_for = (read.searched.clone(), read.around);
+                if read_for != self.older.read_for {
+                    self.older = Older {
+                        read_for,
+                        ..Older::default()
+                    };
+                }
+                let rows = if self.older.paged {
+                    above(&self.all, view.rows)
+                } else {
+                    (self.older.from, self.older.done) = (view.oldest, false);
+                    view.rows
+                };
+                if rows != self.all {
+                    self.all = rows;
                     self.show_rows();
                 }
                 self.private = view.private;
@@ -793,6 +895,10 @@ impl ChatScreen {
             .scroll
             .saturating_add_signed(delta as isize)
             .min(self.max_scroll.get());
+        // ^ At the top of what is loaded, every row of it laid out: the page above is read.
+        if delta > 0 && self.scroll == self.max_scroll.get() && !self.partial() {
+            self.page_older();
+        }
     }
 
     /// Run `act` off the UI thread unless an action runs; its answer comes through `poll`.
@@ -935,9 +1041,14 @@ fn read(
     let window = Window::new(Some(searched), None, around);
     let settings = load_task_config(main).unwrap_or_default();
     let Reading {
-        page: Page {
-            log, asks, rows, ..
-        },
+        page:
+            Page {
+                log,
+                entries,
+                asks,
+                rows,
+                ..
+            },
         approvals,
         items: checked,
     } = chat::read_for(dir, (project, store), &settings, &window, |_| {})?;
@@ -988,6 +1099,7 @@ fn read(
         items,
         activity: activity(&log).map(str::to_string),
         agent,
+        oldest: entries.iter().filter_map(ChatEntry::id).min(),
     })
 }
 
@@ -1671,7 +1783,80 @@ mod tests {
     use super::*;
     use std::time::Instant;
     use wsx_core::task::chat::{chat_rows, Names};
-    use wsx_core::task::chat_host::ChatEntry;
+
+    /// Scrolling to the top of what is loaded reads the page above it from the log, back to the
+    /// first message, and the lines in view stay where they are.
+    #[test]
+    fn scrolling_past_the_loaded_top_reads_older_entries_and_the_view_stays() {
+        let home = std::env::temp_dir().join(format!("wsx-paging-{}", std::process::id()));
+        let main = home.join("repo");
+        std::fs::create_dir_all(&main).unwrap();
+        // SAFETY: nextest runs this test in its own process; nothing else reads the environment.
+        unsafe { std::env::set_var("WSX_HOME", &home) };
+        let dir = ChatDir::open_as(&store::project_id("demo", &main), "paging").unwrap();
+        for id in 1..=450 {
+            let message = serde_json::json!({ "kind": "message", "id": id, "from": "owner",
+                                              "text": format!("message {id}") });
+            dir.append(serde_json::from_value(message).unwrap())
+                .unwrap();
+        }
+        let mut chat = ChatScreen::new("demo".into(), main, Some("paging".into()));
+        let wait = |chat: &mut ChatScreen, done: &dyn Fn(&ChatScreen) -> bool| {
+            let started = Instant::now();
+            while !done(chat) {
+                assert!(started.elapsed() < Duration::from_secs(20), "no read");
+                chat.poll(Due::default());
+                std::thread::sleep(Duration::from_millis(5));
+            }
+        };
+        wait(&mut chat, &|chat| chat.loaded);
+        let areas = crate::chat_areas::Areas::default();
+        areas.composer_lines.set(5);
+        areas.window_margin.set(40);
+        let mut screen =
+            ratatui::Terminal::new(ratatui::backend::TestBackend::new(60, 20)).unwrap();
+        let mut draw = |chat: &ChatScreen| -> Vec<String> {
+            screen
+                .draw(|frame| crate::ui::task_chat::render(frame, frame.area(), chat, &areas))
+                .unwrap();
+            let buffer = screen.backend().buffer();
+            (0..20)
+                .map(|y| (0..60).map(|x| buffer[(x, y)].symbol()).collect())
+                .collect()
+        };
+        let first = |chat: &ChatScreen| chat.rows.first().and_then(|row| row.id);
+        draw(&chat);
+        assert_eq!(first(&chat), Some(251), "the newest {} entries", 200);
+        // ^ Page keys up to the top of what is loaded.
+        while chat.older.pending.is_none() {
+            chat.scroll_by(100);
+            draw(&chat);
+        }
+        let before = draw(&chat);
+        assert!(
+            before.iter().any(|line| line.contains("message 251")),
+            "{before:#?}"
+        );
+        wait(&mut chat, &|chat| chat.older.pending.is_none());
+        assert!(first(&chat) < Some(251), "older entries are loaded");
+        assert_eq!(draw(&chat), before, "the lines in view stay");
+        // ^ A later read of the newest part keeps what was paged in.
+        let loaded = chat.rows.len();
+        chat.stamp = None;
+        chat.read_now = true;
+        wait(&mut chat, &|chat| chat.stamp.is_some());
+        assert_eq!(chat.rows.len(), loaded);
+        // ^ And on to the first message of the log.
+        let started = Instant::now();
+        while first(&chat) != Some(1) {
+            assert!(started.elapsed() < Duration::from_secs(60), "{:?}", first(&chat));
+            chat.scroll_by(100);
+            draw(&chat);
+            chat.poll(Due::default());
+        }
+        assert_eq!(chat.rows.len(), 450);
+        std::fs::remove_dir_all(home).unwrap();
+    }
 
     /// The TUI draws wsx-core's threads: the chat leaves a thread's replies out and shows the
     /// root's bar, a link; Enter on it shows the thread, Esc the chat again.
