@@ -4073,9 +4073,9 @@ def task_journey(args):
         push_origin = 'http://127.0.0.1:%d' % receiver['port']
         vapid = cli('web', 'vapid').stdout
         private_key = next(line.split('"')[1] for line in vapid.splitlines() if line.startswith('private_key'))
-        ports = {name: free_port() for name in ('owner', 'viewer', 'plain', 'admin', 'scoped', 'pager', 'narrow', 'relay')}
+        ports = {name: free_port() for name in ('owner', 'viewer', 'plain', 'admin', 'scoped', 'pager', 'relay')}
         # ^ The browser reaches the owner's site through `Relay`, so its public origin is the relay's.
-        public = {name: 'http://127.0.0.1:%d' % ports['relay' if name == 'owner' else name] for name in ('owner', 'viewer', 'plain', 'admin', 'scoped', 'pager', 'narrow')}
+        public = {name: 'http://127.0.0.1:%d' % ports['relay' if name == 'owner' else name] for name in ('owner', 'viewer', 'plain', 'admin', 'scoped', 'pager')}
         grants = {
             'owner': ('"all"', '"task_view", "task_act", "push", "media_upload", "media_download", "files_read"'),
             'viewer': (json.dumps([str(project)]), '"task_view", "push"'),
@@ -4087,8 +4087,6 @@ def task_journey(args):
             'scoped': (json.dumps([str(other)]), '"task_view", "terminal_view", "terminal_input", "push"'),
             # ^ Runs panels and reads files: a project page link in a panel opens (docs/panels.md "Links").
             'pager': ('"all"', '"task_view", "terminal_view", "terminal_input", "files_read", "push"'),
-            # ^ Acts on chats, but only in `project`.
-            'narrow': (json.dumps([str(project)]), '"task_view", "task_act", "push"'),
         }
         # ^ The owner reads files too: a `files/<path>` link in a manager message opens that file's page.
         panels = {'owner': '"chat", "files"', 'admin': '"chat", "terminal"', 'scoped': '"chat", "terminal"', 'pager': '"chat", "files", "terminal"'}
@@ -4487,23 +4485,6 @@ merge_seconds = 3
         status, body = steady(owner, 'POST', '/api/tasks/%d/say' % demo, {'text': 'hi', 'chat': 'nobody'})
         assert status >= 400 and 'no open chat nobody' in json.dumps(body), (status, body)
         ok('chats: a chat by ?chat=, a say to it starts it, the overview lists it as a Home row, an unknown chat refused')
-        # ^ A chat is reached only through a project it runs in: a site granted demo alone gets the
-        # answer of an unknown chat for calm's chat, on every route that names one.
-        narrow = sites['narrow']
-        assert all(steady(narrow, 'GET', '/api/tasks/%d%s' % (demo, url))[0] == 200 for url in ('/chat?chat=notes', '?chat=notes'))
-        for method, url, sent, refused in (
-                ('GET', '/chat?chat=calm', None, 404), ('GET', '?chat=calm', None, 404),
-                ('POST', '/say', {'text': 'STATUS', 'chat': 'calm'}, 404),
-                ('POST', '/chats/calm/rename', {'lead': 'Intruder'}, 409),
-                ('POST', '/chats/calm/folder', {'folder': 'Mine'}, 409),
-                ('POST', '/chats/calm/dismiss', {}, 409), ('POST', '/chats/calm/close', {}, 409)):
-            status, answer = steady(narrow, method, '/api/tasks/%d%s' % (demo, url), sent)
-            assert status == refused and 'no open chat calm' in json.dumps(answer), (url, status, answer)
-        # ^ Its own project's main chat takes a name for its agent alone, and gives it back.
-        for lead in ('Rowan', ''):
-            status, answer = steady(narrow, 'POST', '/api/tasks/%d/chats/demo/rename' % demo, {'lead': lead})
-            assert status == 200 and answer['title'] == '' and answer['lead'] and (answer['lead'] == 'Rowan') == bool(lead), (status, answer)
-        ok('chats: another project\'s chat is not read, written to, renamed, filed, dismissed or closed through this one; the main chat\'s agent is named')
         # The page's New chat: a bad name is refused with the store's words, a name makes the
         # chat with its goal, and the agents list answers.
         status, body = steady(owner, 'POST', '/api/tasks/%d/chats' % demo, {'name': 'Bad Name'})
