@@ -117,8 +117,8 @@ pub(super) fn instructions(
          run `wsx chat new <name> --goal <file> --owner-said <id>`, `wsx chat close <name> \
          --owner-said <id>`, `wsx chat goal <name> --goal <file> --owner-said <id>` or `wsx chat main <name> \
          --owner-said <id>` (the project's main chat). When it asks to change a workflow step, read it with \
-         `wsx project workflow show` and run `wsx project workflow step <name> --prompt-file <file> \
-         --owner-said <id>` (`--global`: the owner's steps); never edit the config file.",
+         `wsx project workflow show` and run `wsx project workflow step <name> - --owner-said <id>` with a \
+         quoted heredoc (`--global`: the owner's steps); never edit the config file.",
         review = match workflow.review.is_empty() {
             true => String::new(),
             false => format!("{} ", workflow.review),

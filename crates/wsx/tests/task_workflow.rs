@@ -493,10 +493,20 @@ fn a_workflow_step_is_changed_in_place_by_the_owner_or_on_the_owners_word() {
     let reply = chat_runs_in(&fixture, "demo", &format!("RUN {command}"));
     assert!(reply.contains("--owner-said"), "{reply}");
     assert_eq!(read(), vetted);
+    // ^ The host would read a path outside the chat's boundary: only its own shell opens a file.
     let reply = chat_runs_in(
         &fixture,
         "demo",
-        &format!("change the build step\nRUN {command} --owner-said OWNER_SAID"),
+        "change the build step\nRUN wsx project workflow step build --prompt-file /etc/hosts --global \
+         --owner-said OWNER_SAID -p demo",
+    );
+    assert!(reply.contains("on standard input"), "{reply}");
+    assert_eq!(read(), vetted);
+    let reply = chat_runs_in(
+        &fixture,
+        "demo",
+        "change the build step\nRUN echo 'Make it.' | wsx project workflow step build --prompt-file - \
+         --global --owner-said OWNER_SAID -p demo",
     );
     assert!(reply.contains("-> 0 changed step build"), "{reply}");
     assert_eq!(read(), vetted.replace("Build it.", "\"Make it.\""));

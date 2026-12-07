@@ -47,6 +47,13 @@ pub(crate) fn workflow(action: WorkflowCmd, project: Option<&str>, json: bool) -
             } else {
                 Some(lifecycle("project workflow step", project, said.owner_said)?.1)
             };
+            // ^ A chat's command runs outside its boundary, and `show` prints what was stored: a
+            // path would read it a file it may not. Its own shell opens the file for `-`.
+            if acting_as_chat() && prompt.names_file() {
+                anyhow::bail!(
+                    "a chat gives the prompt on standard input: `--prompt-file - < <file>`; nothing was written"
+                );
+            }
             let step = WorkflowStep {
                 name,
                 prompt: prompt.read(MAX_PROMPT_BYTES)?,

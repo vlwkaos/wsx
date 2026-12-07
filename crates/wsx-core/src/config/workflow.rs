@@ -2,7 +2,7 @@
 //! it, a step's prompt replaced in place so the file's comments and other keys stay.
 //! ref: docs/tasks.md "Workflow"
 
-use super::project::{owner_config_path, parse_yaml, read_bounded, MAX_CONFIG_BYTES};
+use super::project::{owner_config_path, parse_yaml, read_bounded, read_tasks, MAX_CONFIG_BYTES};
 use crate::fs_util::{write_atomic, AtomicWrite};
 use crate::model::workspace::WorkflowStep;
 use std::fs;
@@ -18,13 +18,13 @@ pub const MAX_PROMPT_BYTES: usize = super::project::MAX_DEFAULT_COMMAND_BYTES;
 pub fn workflow_steps(repo: Option<&Path>) -> Result<(PathBuf, Vec<WorkflowStep>), String> {
     if let Some(repo) = repo {
         let file = project_file(repo);
-        let steps = steps_of(&file)?;
+        let steps = read_tasks(&file)?.workflow.steps;
         if !steps.is_empty() {
             return Ok((file, steps));
         }
     }
     let file = owner_config_path().ok_or("no home folder for the owner config")?;
-    let steps = steps_of(&file)?;
+    let steps = read_tasks(&file)?.workflow.steps;
     Ok((file, steps))
 }
 
@@ -45,7 +45,7 @@ pub fn set_workflow_prompt(
     if linked && repo.is_some() {
         return Err(format!("{} is a link; nothing was written", file.display()));
     }
-    let steps = steps_of(&file)?;
+    let steps = read_tasks(&file)?.workflow.steps;
     let Some(index) = steps.iter().position(|step| step.name == name) else {
         let names: Vec<&str> = steps.iter().map(|step| step.name.as_str()).collect();
         return Err(match names.is_empty() {
@@ -92,17 +92,6 @@ pub fn set_workflow_prompt(
 
 fn project_file(repo: &Path) -> PathBuf {
     repo.join(super::project::PROJECT_CONFIG_FILE)
-}
-
-fn steps_of(file: &Path) -> Result<Vec<WorkflowStep>, String> {
-    if !file.exists() {
-        return Ok(Vec::new());
-    }
-    let text =
-        read_bounded(file).map_err(|error| format!("cannot read {}: {error}", file.display()))?;
-    parse_yaml(file, &text)
-        .map(|config| config.tasks.workflow.steps)
-        .map_err(|error| format!("cannot parse {}: {error}", file.display()))
 }
 
 /// `text` with the prompt of its `index`th step set to `prompt`, written as one quoted line;

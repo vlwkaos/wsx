@@ -500,7 +500,7 @@ pub(super) fn owner_config_path() -> Option<std::path::PathBuf> {
     crate::folders::user_config_dir().map(|dir| dir.join(PROJECT_CONFIG_FILE))
 }
 
-fn read_tasks(path: &Path) -> Result<TaskConfig, String> {
+pub(super) fn read_tasks(path: &Path) -> Result<TaskConfig, String> {
     if !path.exists() {
         return Ok(TaskConfig::default());
     }

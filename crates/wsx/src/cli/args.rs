@@ -822,6 +822,13 @@ pub struct PromptSource {
 }
 
 impl PromptSource {
+    /// Whether `read` opens a file by its path (`-` is standard input).
+    pub(crate) fn names_file(&self) -> bool {
+        self.prompt_file
+            .as_deref()
+            .is_some_and(|path| path.as_os_str() != "-")
+    }
+
     /// Read the prompt and refuse an empty or oversized one before any daemon call.
     /// ^ One trailing line end of a file or a pipe is not part of the prompt: wsxd adds Enter.
     pub(crate) fn read(self, limit: usize) -> Result<String> {
@@ -856,6 +863,9 @@ impl PromptSource {
                 bounded(&mut std::io::stdin().lock(), "standard input")?
             }
             (Some(text), None) => text,
+            (None, Some(path)) if path.as_os_str() == "-" => {
+                bounded(&mut std::io::stdin().lock(), "standard input")?
+            }
             (None, Some(path)) => {
                 let mut file = std::fs::File::open(&path)
                     .with_context(|| format!("cannot open prompt file {}", path.display()))?;
