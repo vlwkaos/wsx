@@ -245,8 +245,8 @@ export function TaskStory({ project, detail, words, children }) {
       ${detail.title && html`<h1 class="story-title">${detail.title}</h1>`}
       <${State} detail=${detail} words=${words} />
       ${waits && text}
-      ${open && html`<${Running} detail=${detail} words=${words} />`}
       ${children}
+      ${open && html`<${Running} detail=${detail} words=${words} />`}
       <details class="task-fold story-fold">
         <summary class="fold-head"><${Icon} name="chevron" />More</summary>
         <div class="story-fold-body">
