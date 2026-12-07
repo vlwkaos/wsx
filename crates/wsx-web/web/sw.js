@@ -47,18 +47,29 @@ function showBadge(count) {
   return (count > 0 ? navigator.setAppBadge(count) : navigator.clearAppBadge()).catch(() => {});
 }
 
+// A reminder takes the place of the task's last one. iOS ignores `tag`, so the older notice is
+// closed here; `renotify` lets the new one sound where the browser replaces by tag. `silent` is the
+// device's choice for this kind (docs/web-client.md "Notifications").
+async function notify(data) {
+  const replace = data.replace === true;
+  if (replace) {
+    const shown = await self.registration.getNotifications().catch(() => []);
+    for (const old of shown) if (old.tag === data.tag) old.close();
+  }
+  await self.registration.showNotification(data.title ?? "wsx", {
+    body: data.body ?? "An agent changed state.",
+    tag: data.tag,
+    renotify: replace,
+    silent: data.silent === true,
+    icon: "__WSX_ICON__",
+    data: { session_id: data.session_id, url: data.url },
+  });
+}
+
 self.addEventListener("push", (event) => {
   let data = {};
   try { data = event.data.json(); } catch { /* an unreadable push still must show something */ }
-  event.waitUntil(Promise.all([
-    self.registration.showNotification(data.title ?? "wsx", {
-      body: data.body ?? "An agent changed state.",
-      tag: data.tag,
-      icon: "__WSX_ICON__",
-      data: { session_id: data.session_id, url: data.url },
-    }),
-    showBadge(data.badge),
-  ]));
+  event.waitUntil(Promise.all([notify(data), showBadge(data.badge)]));
 });
 
 // Open the session the notification is about, in an existing window when one is open.

@@ -3358,7 +3358,7 @@ capabilities = ["terminal_view"]
 
         # --- Web Push with explicit device consent, to the local receiver.
         status, info = owner.request('GET', '/api/push')
-        off = {'manager': False, 'agents': False}
+        off = {'manager': False, 'agents': False, 'reminders': False, 'silent': []}
         assert status == 200 and info['choices'] == off and info['muted'] == [] and len(info['public_key']) == 87, info
         keys = {'p256dh': receiver['p256dh'], 'auth': receiver['auth']}
         agents_only = {'manager': False, 'agents': True}
@@ -3373,7 +3373,10 @@ capabilities = ["terminal_view"]
         # A page opened before the digest went still sends its `digest`: the save ignores it.
         old_page = dict(agents_only, digest={'minute': 540, 'utc_offset_minutes': 0})
         status, body = owner.request('POST', '/api/push', {'subscription': subscription, 'choices': old_page})
-        assert status == 200 and body['choices'] == agents_only, body
+        assert status == 200 and body['choices'] == dict(off, agents=True), body
+        # "An agent needs me" chosen silent: each of its pushes below says so.
+        status, body = owner.request('POST', '/api/push', {'subscription': subscription, 'choices': dict(agents_only, silent=['agents'])})
+        assert status == 200 and body['choices']['silent'] == ['agents'], body
         stored = (work / 'state/wsx/web/owner/push.json')
         assert stored.stat().st_mode & 0o777 == 0o600
         settle('owner')
@@ -3400,13 +3403,13 @@ capabilities = ["terminal_view"]
         assert blocked['path'] == '/push/device-1'
         question = 'Needs your input: Which option should I take for the login redirect?'
         assert blocked['payload'] == {'kind': 'agents', 'title': 'project › main: owner chat', 'body': question,
-                                      'session_id': sessions['owner'], 'tag': 'wsx-owner-agents', 'badge': 1}, blocked['payload']
+                                      'session_id': sessions['owner'], 'tag': 'wsx-owner-agents', 'badge': 1, 'silent': True}, blocked['payload']
         # The second one blocks: one push in place of the first that names both, and opens the inbox.
         steady(owner, 'POST', '/api/chat/%d/send' % sessions['second'], {'text': 'ask me something'})
         both = wait(lambda: len(pushes()) == 2 and pushes()[1], 'second blocked push')['payload']
         assert both == {'kind': 'agents', 'title': '2 agents need input: owner chat, second chat',
                         'body': 'owner chat: %s\nsecond chat: %s' % (question, question), 'url': '#/',
-                        'tag': 'wsx-owner-agents', 'badge': 2}, both
+                        'tag': 'wsx-owner-agents', 'badge': 2, 'silent': True}, both
         # Mute the second session on this device: it leaves the push.
         assert owner.request('POST', '/api/push/mute', {'session': 999999, 'muted': True})[0] == 404
         status, body = owner.request('POST', '/api/push/mute', {'session': sessions['second'], 'muted': True})
@@ -5111,7 +5114,8 @@ merge_seconds = 3
         assert refused[0] == 403, refused
         choices = {'manager': True, 'agents': False}
         status, body = steady(owner, 'POST', '/api/push', {'subscription': subscription, 'choices': choices})
-        assert status == 200 and body['choices'] == choices and body['muted'] == [], body
+        # ^ A page from before the Reminders switch: reminders come with "A chat needs me", as they did.
+        assert status == 200 and body['choices'] == dict(choices, reminders=True, silent=[]) and body['muted'] == [], body
         time.sleep(4)  # items from the journey above went out to nobody
         baselines = {'manager': len(pushes('manager'))}
 
@@ -5151,7 +5155,7 @@ merge_seconds = 3
             count = sum(item[0] for _, _, items in projects for item in items)
             every = [item for _, _, items in projects for item in items]
             return {
-                'kind': 'manager', 'tag': 'wsx-owner-manager',
+                'kind': 'manager', 'tag': 'wsx-owner-manager', 'silent': False,
                 'title': '%d %s: %s' % (count, 'item needs you' if count == 1 else 'items need you', ', '.join(name for _, name, _ in projects)),
                 'body': '\n'.join((name + ': ' if len(projects) > 1 else '') + item[1] for _, name, items in projects for item in items),
                 'url': every[0][2] if len(every) == 1 else '#/p/%d' % projects[0][0] if len(projects) == 1 else '#/',
@@ -5270,7 +5274,7 @@ merge_seconds = 3
         assert len(alert) == 1, alert
         assert {k: v for k, v in alert[0].items() if k != 'badge'} == {
             'kind': 'manager', 'title': 'demo: memory guard', 'body': 'rss 9 GB', 'url': '#/c/demo/thread/reply-%d' % warned['id'],
-            'tag': 'wsx-owner-alert-%d-%d' % (ids['demo'], warned['id'])}, alert
+            'tag': 'wsx-owner-alert-%d-%d' % (ids['demo'], warned['id']), 'replace': False, 'silent': False}, alert
         again = post('rss 9 GB\n', '--title', 'memory guard', '--level', 'warn', '--key', 'mem')
         assert again.stdout.strip() == 'deduped: mem', again.stdout
         post('', '--title', 'memory guard', '--level', 'warn', '--key', 'empty')
@@ -5280,6 +5284,28 @@ merge_seconds = 3
         (bad,) = replies_of('memory runaway')
         assert bad['level'] == 'bad', bad
         assert new_pushes('manager', 'the push of a bad post')[0]['title'] == 'demo: memory runaway'
+        # The owner's reminder is a switch of its own, silent here, and a task's next one takes the tag
+        # of the last. Settings reads each project's timing as its task service does, at once.
+        assert steady(owner, 'POST', '/api/push', {'subscription': subscription, 'choices': dict(choices, reminders=True, silent=['reminders'])})[0] == 200
+        baselines['reminders'] = len(pushes('reminders'))
+        reminded = []
+        for hours in (4, 28):
+            post('demo #7 waits on you for %d h: pick one\n' % hours, '--title', 'waits on you', '--level', 'warn')
+            reminded += new_pushes('reminders', 'the reminder after %d h' % hours)
+        assert [(r['tag'], r['replace'], r['silent']) for r in reminded] == [('wsx-owner-remind-%d-7' % ids['demo'], True, True)] * 2, reminded
+        assert len(pushes('manager')) == baselines['manager'], 'a reminder also went out as a chat that needs me'
+
+        def timing():
+            return next(p for p in steady(owner, 'GET', '/api/push/reminders')[1]['projects'] if p['name'] == 'demo')
+        assert timing() == {'name': 'demo', 'enabled': True, 'first_hours': 4, 'every_hours': 24}, timing()
+        config = project / 'wsx.config.yml'
+        before = config.read_text()
+        assert 'tasks:\n' in before, before
+        config.write_text(before.replace('tasks:\n', 'tasks:\n  ownerReminder: { everyHours: 72 }\n', 1))
+        assert timing()['every_hours'] == 72, timing()
+        config.write_text(before)
+        assert steady(plain, 'GET', '/api/push/reminders')[0] == 403
+        ok('reminder push: its own switch, silent as chosen, one tag per task; the timing a lead sets is what Settings reads')
         # A key kept 11 minutes ago posts again; a key older than a day leaves the file.
         (keys_file,) = (state / 'wsx/tasks').glob('demo-*/post-keys.json')
         kept = json.loads(keys_file.read_text())
@@ -5402,7 +5428,7 @@ merge_seconds = 3
         servers['viewer'] = start([str(wsx), 'web', 'serve', '--site', str(files['viewer'])], env=env, cwd=project,
                                   stdout=subprocess.DEVNULL, stderr=(work / 'viewer.log').open('a'))
         wait(lambda: _up(viewer), 'restarted viewer server')
-        assert steady(viewer, 'GET', '/api/push')[1]['choices'] == {'manager': False, 'agents': True}
+        assert steady(viewer, 'GET', '/api/push')[1]['choices'] == {'manager': False, 'agents': True, 'reminders': False, 'silent': []}
         saved = steady(viewer, 'POST', '/api/push', {'subscription': {'endpoint': push_origin + '/push/old', 'keys': keys}, 'choices': {'manager': False, 'agents': True}})
         assert saved[0] == 200, saved
         rewritten = json.loads(stored.read_text())
@@ -5417,9 +5443,9 @@ merge_seconds = 3
                                   stdout=subprocess.DEVNULL, stderr=(work / 'viewer.log').open('a'))
         wait(lambda: _up(viewer), 'restarted viewer server')
         migrated = steady(viewer, 'GET', '/api/push')[1]
-        assert migrated['choices'] == {'manager': True, 'agents': True}, migrated
+        assert migrated['choices'] == {'manager': True, 'agents': True, 'reminders': True, 'silent': []}, migrated
         assert 'topics' not in stored.read_text() and json.loads(stored.read_text())[0]['choices']['manager'] is True
-        assert steady(viewer, 'DELETE', '/api/push', {})[1]['choices'] == {'manager': False, 'agents': False}
+        assert steady(viewer, 'DELETE', '/api/push', {})[1]['choices'] == {'manager': False, 'agents': False, 'reminders': False, 'silent': []}
         assert json.loads(stored.read_text()) == []
         ok('old topics: blocked and error read as an agent needs me, tasks as manager needs me; stored without topics')
 

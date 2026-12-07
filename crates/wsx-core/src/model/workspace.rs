@@ -127,6 +127,8 @@ pub struct TaskConfig {
     /// `tasks.dropIdleHours`: a copy idle this long loses its build folder at any free disk;
     /// 0 is off.
     pub drop_idle_hours: u64,
+    /// `tasks.ownerReminder`: when the owner is reminded of a task that waits on them.
+    pub owner_reminder: OwnerReminderConfig,
     /// `tasks.boundary.writable`, read from the owner config only: folders under `/Volumes`
     /// an agent may write (docs/tasks.md "Permissions").
     pub writable: Vec<std::path::PathBuf>,
@@ -280,6 +282,30 @@ impl TaskConfig {
     }
 }
 
+/// The owner's reminder of a wait on them: the first after `first_hours`, then one each
+/// `every_hours`. These defaults are their only copy. ref: docs/tasks.md "Chat host" (Stalls)
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct OwnerReminderConfig {
+    pub enabled: bool,
+    pub first_hours: u64,
+    pub every_hours: u64,
+}
+
+impl OwnerReminderConfig {
+    /// The longest delay a config may name; a sent reminder's key is kept at least this long.
+    pub const MAX_HOURS: u64 = 30 * 24;
+}
+
+impl Default for OwnerReminderConfig {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            first_hours: 4,
+            every_hours: 24,
+        }
+    }
+}
+
 impl Default for TaskConfig {
     fn default() -> Self {
         Self {
@@ -303,6 +329,7 @@ impl Default for TaskConfig {
             min_free_gb: 5,
             warm_copies: 8,
             drop_idle_hours: 24,
+            owner_reminder: OwnerReminderConfig::default(),
             writable: Vec::new(),
             capture_budget_mb: DEFAULT_CAPTURE_BUDGET_MB,
             land_approve: false,

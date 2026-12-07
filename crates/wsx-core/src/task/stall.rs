@@ -6,6 +6,7 @@ use super::status::{self, span};
 use super::store::{self, TaskDir};
 use super::{call_host, test_secs, view, HostRequest, LogEvent, TaskRecord, TaskState, WaitOn};
 use crate::config::project::load_task_config;
+use crate::model::workspace::OwnerReminderConfig;
 use serde::{Deserialize, Serialize};
 use std::path::Path;
 use std::time::Duration;
@@ -23,10 +24,8 @@ const GRACE: Duration = Duration::from_secs(60);
 pub fn grace() -> Duration {
     test_secs("WSX_TEST_STALL_GRACE_SECS", GRACE)
 }
-/// An owner wait is no stall; the owner hears of it once after this long, then once per
-/// `OWNER_REPEAT`.
-const OWNER_FIRST: Duration = Duration::from_secs(4 * 60 * 60);
-const OWNER_REPEAT: Duration = Duration::from_secs(24 * 60 * 60);
+/// The event name of the owner's reminder post; the web server pushes such a post as a reminder.
+pub const REMINDER_EVENT: &str = "waits on you";
 /// A wait for another task to land that lasts this long is a stall.
 const AFTER_STALL_SECS: u64 = 24 * 60 * 60;
 /// The longest silence of a worker that still runs: a background job's wait or one check
@@ -52,7 +51,7 @@ pub fn find(dir: &TaskDir, record: &TaskRecord, now_ms: u64) -> Option<Stall> {
 
 /// A reminder due for the owner: one push per `step` of an owner wait.
 pub struct OwnerReminder {
-    /// 0 after `OWNER_FIRST` of the wait, then one more each `OWNER_REPEAT`.
+    /// 0 after `first_hours` of the wait, then one more each `every_hours`.
     pub step: u64,
     /// When the wait began: with the task and the step, the push's key (a new wait is a new key).
     pub since_unix_ms: u64,
@@ -61,13 +60,22 @@ pub struct OwnerReminder {
 }
 
 /// The owner's reminder of an open task that waits on the owner (`status::waits_on`, not a
-/// guess from state names) for `OWNER_FIRST`, and again each `OWNER_REPEAT` while it waits.
+/// guess from state names) for `first_hours`, and again each `every_hours` while it waits.
 /// A wait that ended (answered, closed, landed) has none. ref: docs/tasks.md "Chat host" (Stalls)
-pub fn owner_wait(dir: &TaskDir, record: &TaskRecord, now_ms: u64) -> Option<OwnerReminder> {
+/// An owner wait is no stall. `set` is the project's `tasks.ownerReminder`.
+pub fn owner_wait(
+    dir: &TaskDir,
+    record: &TaskRecord,
+    set: &OwnerReminderConfig,
+    now_ms: u64,
+) -> Option<OwnerReminder> {
+    if !set.enabled {
+        return None;
+    }
     let on = status::waits_on(dir, record, status::land_auto(record))
         .filter(|on| on.kind == status::Holder::Owner)?;
     let waited = Duration::from_millis(now_ms.saturating_sub(on.since_unix_ms));
-    let after_first = waited.checked_sub(OWNER_FIRST)?;
+    let after_first = waited.checked_sub(Duration::from_secs(set.first_hours * 3600))?;
     // ^ The reason line is the worker's or host's own first line, clipped: never the log.
     let reason = match (status::lead_ask(record), &record.waiting) {
         (Some(ask), _) => ask.quote,
@@ -75,7 +83,7 @@ pub fn owner_wait(dir: &TaskDir, record: &TaskRecord, now_ms: u64) -> Option<Own
         (None, None) => status::status(dir, record, &Default::default(), now_ms).label,
     };
     Some(OwnerReminder {
-        step: (after_first.as_millis() / OWNER_REPEAT.as_millis()) as u64,
+        step: after_first.as_secs() / (set.every_hours * 3600),
         since_unix_ms: on.since_unix_ms,
         words: format!(
             "waits on you for {}: {}",

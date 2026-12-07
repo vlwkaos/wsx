@@ -37,8 +37,6 @@ const MAX_REQUEST_BYTES: u64 = 2 * MAX_MESSAGE_BYTES as u64;
 /// The log's last bytes searched for the end of a task.
 const ENDED_LOG_BYTES: u64 = 256 * 1024;
 /// Events within this long of each other become one message.
-/// A reminder's key is kept in `post-keys.json` for this long: a step lasts as long.
-const OWNER_REMINDER_WINDOW_SECS: u64 = 24 * 60 * 60;
 const EVENT_QUIET: Duration = Duration::from_secs(3);
 /// `EVENT_QUIET`, or the seconds in `WSX_TEST_EVENT_QUIET_SECS`: for the task scenario only.
 fn event_quiet() -> Duration {
@@ -1532,14 +1530,22 @@ impl Repo {
             .filter_map(|(_, record)| record.as_ref().ok())
             .map(|record| (record.id, record.state))
             .collect();
+        // ^ Read with each sweep: a lead's change takes effect at the next. A config that does not
+        // parse reminds of nothing, and the keys on file keep a fixed one from sending twice.
+        let remind = load_task_config(&self.main)
+            .ok()
+            .map(|config| config.owner_reminder);
         for (dir, record) in tasks {
             let Ok(record) = record else { continue };
             if !record.state.is_open() {
                 continue;
             }
             open.push(record.id);
-            if let Some(reminder) = stall::owner_wait(&dir, &record, now) {
-                reminders.insert(self.remind_owner(&record, reminder));
+            if let Some(set) = &remind {
+                if let Some(reminder) = stall::owner_wait(&dir, &record, set, now) {
+                    let window = set.every_hours * 3600;
+                    reminders.insert(self.remind_owner(&record, reminder, window));
+                }
             }
             if let Some(after) = &record.after {
                 let state = states.get(&after.task).copied();
@@ -1582,7 +1588,12 @@ impl Repo {
     /// event with no lead turn, off the loop (the post may wait for a turn that runs). The
     /// key is also in `post-keys.json`, so a restart or a deploy sends none twice.
     /// Returns the key. ref: docs/tasks.md "Chat host" (Stalls)
-    fn remind_owner(&mut self, record: &TaskRecord, reminder: stall::OwnerReminder) -> String {
+    fn remind_owner(
+        &mut self,
+        record: &TaskRecord,
+        reminder: stall::OwnerReminder,
+        window_secs: u64,
+    ) -> String {
         let key = format!(
             "owner.{}.{}.{}",
             record.id, reminder.since_unix_ms, reminder.step
@@ -1600,12 +1611,12 @@ impl Repo {
                     &project_id,
                     &sent,
                     now_unix_ms() / 1000,
-                    OWNER_REMINDER_WINDOW_SECS,
+                    window_secs,
                     || {
                         super::cmd::routine::post_when_free(
                             &main,
                             &project,
-                            "waits on you",
+                            stall::REMINDER_EVENT,
                             Some(Level::Warn),
                             || vec![line.clone()],
                         )

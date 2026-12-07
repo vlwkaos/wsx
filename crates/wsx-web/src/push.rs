@@ -35,27 +35,55 @@ enum OldTopic {
     Tasks,
 }
 
-/// The two switches (docs/web-client.md "Notifications").
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// The three switches (docs/web-client.md "Notifications"), named as the keys of `Choices`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum Switch {
+    #[serde(rename = "manager")]
     Needs,
     Agents,
+    Reminders,
 }
 
 /// What a device chose: the API's body and part of its stored subscription.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(from = "ChoicesRead")]
+pub struct Choices {
+    pub manager: bool,
+    pub agents: bool,
+    pub reminders: bool,
+    /// The switches whose pushes make no sound and no vibration.
+    pub silent: Vec<Switch>,
+}
+
 /// ^ No `deny_unknown_fields`: `open` drops every device when `push.json` does not parse, and
 /// a file or an open page of an earlier version still has `digest`.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Choices {
+#[derive(Deserialize)]
+struct ChoicesRead {
     #[serde(default)]
-    pub manager: bool,
+    manager: bool,
     #[serde(default)]
-    pub agents: bool,
+    agents: bool,
+    /// Absent in a file or page from before the switch: reminders came with "A chat needs me".
+    reminders: Option<bool>,
+    #[serde(default)]
+    silent: Vec<Switch>,
+}
+
+impl From<ChoicesRead> for Choices {
+    fn from(read: ChoicesRead) -> Self {
+        Self {
+            manager: read.manager,
+            agents: read.agents,
+            reminders: read.reminders.unwrap_or(read.manager),
+            silent: read.silent,
+        }
+    }
 }
 
 impl Choices {
     pub fn any(&self) -> bool {
-        self.manager || self.agents
+        self.manager || self.agents || self.reminders
     }
 }
 
@@ -95,7 +123,14 @@ impl Subscription {
         match switch {
             Switch::Needs => self.choices.manager,
             Switch::Agents => self.choices.agents,
+            Switch::Reminders => self.choices.reminders,
         }
+    }
+
+    /// `payload` of a push of `switch` as this device wants to hear it (sw.js reads `silent`).
+    pub fn sounding(&self, switch: Switch, mut payload: serde_json::Value) -> serde_json::Value {
+        payload["silent"] = self.choices.silent.contains(&switch).into();
+        payload
     }
 
     /// Earlier topics as switches: blocked and error are "An agent needs me", tasks is
@@ -105,6 +140,7 @@ impl Subscription {
         let choices = &mut self.choices;
         choices.agents |= topics.contains(&OldTopic::Blocked) || topics.contains(&OldTopic::Error);
         choices.manager |= topics.contains(&OldTopic::Tasks);
+        choices.reminders |= topics.contains(&OldTopic::Tasks);
     }
 }
 
@@ -392,4 +428,26 @@ fn encrypt(keys: &SubscriptionKeys, payload: &[u8]) -> Result<Vec<u8>> {
     body.extend_from_slice(sender_public.as_bytes());
     body.extend_from_slice(&ciphertext);
     Ok(body)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn a_push_says_whether_its_kind_is_silent_for_the_device() {
+        let device: Subscription = serde_json::from_value(json!({
+            "device_id": "d", "endpoint": "https://push.example/1", "keys": {"p256dh": "", "auth": ""},
+            "choices": {"manager": true, "agents": true, "silent": ["agents", "reminders"]},
+        }))
+        .unwrap();
+        // ^ A subscription from before the Reminders switch keeps the reminders it had.
+        assert!(device.wants(Switch::Reminders));
+        let silent = |switch| device.sounding(switch, json!({"title": "t"}))["silent"].clone();
+        assert_eq!(
+            [Switch::Needs, Switch::Agents, Switch::Reminders].map(silent),
+            [json!(false), json!(true), json!(true)]
+        );
+    }
 }

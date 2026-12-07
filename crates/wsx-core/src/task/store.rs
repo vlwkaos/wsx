@@ -3,6 +3,7 @@
 
 use super::{now_unix_ms, text, LogEntry, LogEvent, MessageKind, TaskRecord, WaitOn};
 use crate::config::global::is_agent_name;
+use crate::model::workspace::OwnerReminderConfig;
 use anyhow::{anyhow, bail, Context, Result};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -343,13 +344,14 @@ pub(super) fn write_atomic(path: &Path, bytes: &[u8]) -> Result<()> {
     .with_context(|| format!("cannot write {}", path.display()))
 }
 
-/// The most `wsx task post --key` remembers a key.
-const POST_KEY_KEEP_SECS: u64 = 24 * 60 * 60;
+/// How long a posted key stays on file: the longest window of any caller, an owner reminder's
+/// `tasks.ownerReminder.everyHours`.
+const POST_KEY_KEEP_SECS: u64 = OwnerReminderConfig::MAX_HOURS * 3600;
 
 /// Run `post` unless a post with the same `key` was kept in the last `window_secs` of this
 /// project: false then, and nothing runs. The time of a kept post is saved in
 /// `post-keys.json` of the project's folder after `post` succeeded, so a dropped post never
-/// renews the window; keys older than a day are dropped from the file. A file that cannot be
+/// renews the window; keys past `POST_KEY_KEEP_SECS` are dropped from the file. A file that cannot be
 /// read counts as empty. ref: docs/tasks.md "Routines"
 pub fn post_once(
     project_id: &str,

@@ -4,6 +4,7 @@
 
 use serde_json::{json, Value};
 use std::fs;
+use wsx_core::model::workspace::OwnerReminderConfig;
 use wsx_core::task::chains::{Band, Chains};
 use wsx_core::task::needs::{self, NeedKind};
 use wsx_core::task::stall;
@@ -205,13 +206,34 @@ fn one_rule_decides_the_stage_the_counts_the_push_and_the_band() {
     {
         let id = ids[cases.iter().position(|case| case.0 == *name).unwrap()];
         let (dir, record) = tasks.iter().find(|(dir, _)| dir.id == id).unwrap();
-        let reminder = stall::owner_wait(dir, record.as_ref().unwrap(), 10 * 24 * 3_600_000)
-            .unwrap_or_else(|| panic!("{name}: no reminder"));
+        let reminder = stall::owner_wait(
+            dir,
+            record.as_ref().unwrap(),
+            &Default::default(),
+            10 * 24 * 3_600_000,
+        )
+        .unwrap_or_else(|| panic!("{name}: no reminder"));
         assert!(
             reminder.words.starts_with("waits on you for 9 d"),
             "{}",
             reminder.words
         );
+        // ^ The project's `tasks.ownerReminder` sets the first delay, the repeat and on or off.
+        let step = |set: &OwnerReminderConfig, hours: u64| {
+            let now = reminder.since_unix_ms + hours * 3_600_000;
+            stall::owner_wait(dir, record.as_ref().unwrap(), set, now).map(|due| due.step)
+        };
+        let mut set = OwnerReminderConfig {
+            enabled: true,
+            first_hours: 2,
+            every_hours: 6,
+        };
+        assert_eq!(
+            [1, 2, 7, 8, 14].map(|hours| step(&set, hours)),
+            [None, Some(0), Some(0), Some(1), Some(2)]
+        );
+        set.enabled = false;
+        assert_eq!(step(&set, 1000), None);
     }
     // ^ A limit wait pushes once its account's failed sign-in is the owner's to fix: a host's own
     // refresh failed first. Between two tries (the retry time past, no success yet) it still

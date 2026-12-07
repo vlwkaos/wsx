@@ -1,6 +1,9 @@
 # Notification settings: sound and reminder timing
 
-Status: mock-ups and plan only. Nothing is built; the owner picks first (questions at the end).
+Status: built (task 601). The behaviour is described in [web-client.md](../../web-client.md)
+"Notifications" and [tasks.md](../../tasks.md) "Chat host"; this folder keeps the platform findings
+and the pictures the build followed. The lead picked: *Reminders* is its own row, sound / silent / off
+per switch, timing shown here and changed by a lead, no vibration-only.
 
 The owner asked (wsx chat, 2026-12-07) to adjust notifications: no sound or vibration only, and the
 reminder's timing. Reminders came too often (2026-12-05). The standing rule: no number is fixed, a lead
@@ -12,6 +15,7 @@ may change it at any time.
 |---|---|---|
 | `silent: true` | supported (Chrome Android 43); no sound, no vibration | `Notification.silent` listed from Safari/iOS 16.6; **effect on an installed app's push not verified** |
 | `vibrate: [..]` | **no effect on Android 8 (Oreo) and later**, whatever the Chrome version; the notification channel in Android settings decides | not supported (Safari/iOS: `false`) |
+| `tag` replaces a shown notice | yes (Chrome Android 42) | **no**: "can be set, but has no effect" (webkit.org/b/258922), so `sw.js` closes the old one |
 | Sound otherwise | the site's notification channel in Android settings | iOS Settings > Notifications > wsx (a web app is a notification source like any app) |
 
 So "vibration only" cannot be asked of a web push on either phone: where `vibrate` still works (Android
@@ -35,8 +39,7 @@ therefore do not offer *Silent* on iPhone; they say where the sound is set. A re
 
 ## The pictures
 
-`render.mjs` renders the real `app.css` and theme over the Notifications markup (`node
-docs/design/notify-settings/render.mjs`; set `CHROME_BIN` to a no-sandbox wrapper inside a task).
+Mock-ups from before the build (the real styles over hand-written markup).
 
 | | 390 px dark | 390 px light | 1280 px dark | 1280 px light |
 |---|---|---|---|---|
@@ -49,42 +52,3 @@ docs/design/notify-settings/render.mjs`; set `CHROME_BIN` to a no-sandbox wrappe
 - One plain line under the rows says what the device cannot do (Android: no vibration-only; iPhone: where
   the sound is set). No control that does nothing.
 - *Reminder timing* shows the lead-set numbers, the same for every device.
-
-## Plan (after the owner agrees)
-
-Reminder timing (one owner for the values):
-- `crates/wsx-core/src/model/workspace.rs` `TaskConfig`: `owner_remind_first_hours` 4,
-  `owner_remind_every_hours` 24 (0 turns reminders off). These defaults are the only copy.
-- `crates/wsx-core/src/config/project.rs`: keys `tasks.ownerRemindFirstHours`, `tasks.ownerRemindEveryHours`,
-  read and range-checked like `dropIdleHours`; a lead edits `wsx.config.yml` (there is no `wsx config set`
-  command in this tree; the keys are read at each sweep, as `dropIdleHours` is).
-- `crates/wsx-core/src/task/stall.rs`: `OWNER_FIRST`/`OWNER_REPEAT` go; `owner_wait` takes the two durations
-  from the config its caller loads (`crates/wsx/src/task/repo.rs` sweep, ~1535).
-- Tag replacement: today a reminder is a level-`warn` post whose push tag is
-  `wsx-<site>-alert-<project>-<reply id>` (`crates/wsx-web/src/tasks.rs` ~1640), unique per post, so reminders
-  pile up. The reminder's event name becomes `#<task> waits on you` (`repo.rs` `remind_owner`, one helper
-  in `stall.rs` builds and parses it); the alert's tag for such an event is `wsx-<site>-remind-<project>-<task>`.
-  The same task's next reminder replaces the last one on the phone.
-
-Sound (per device, beside `Choices`):
-- `crates/wsx-web/src/push.rs`: `Switch` gains `Reminders`; `Choices` gains `reminders` and a `quiet` set
-  (which switches are silent). `#597` also edits this file: build after it lands, read its `Choices`.
-- Payload gets `"silent": true` for a quiet switch; `events.rs` and `tasks.rs` fill it through `deliver`
-  (the one place that already holds the device's choices), not at each call.
-- `crates/wsx-web/web/sw.js`: `silent: data.silent === true`; no `vibrate` is sent (no phone obeys it).
-- `crates/wsx-web/web/settings.js`: the row's sound choice; hidden on iPhone with the one-line note. The device
-  kind is read from the page (`navigator.userAgent`/standalone), as the existing iPhone hint is.
-- `api/push` `GET`/`POST` carry `choices.reminders` and `choices.quiet`.
-- Docs: `docs/web-client.md` "Notifications", `docs/tasks.md` (Stalls, Config).
-
-Tests: unit tests for the config read and defaults (`project.rs`), the reminder tag (`tasks.rs`), the payload's
-`silent` field (`push.rs`/`events.rs`); a web-client test for the settings; then real captures of the built screen.
-
-## Questions for the owner
-
-1. Is *Reminders* its own row (as drawn), or does it stay inside *A chat needs me*?
-2. Reminder timing: show only (a lead changes it in `wsx.config.yml`, as drawn), or editable on this page
-   for every device? Editing needs a write call from the web server into the config file.
-3. iPhone: the page cannot promise *Silent* works there (unverified). OK to show only the "set it in iOS
-   Settings" line until a real-device check says otherwise?
-4. "Vibration only" is not possible on any current phone (above). OK to drop it, leaving sound / silent / off?

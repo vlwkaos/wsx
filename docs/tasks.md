@@ -586,7 +586,7 @@ A chat of a project runs as hidden `wsx task chat-host <chat>` in a wsxd session
   | waits for another task | `after` still open after 24 h |
 
   A stall has a marker, kept in `stalls` per task, so it is reported once, also across restarts; progress or a new wait makes a new one. It starts no turn. A task under review is no stall.
-- Owner reminders: an owner wait (`task::stall::owner_wait`: ready for the owner, held, failed, waiting on the owner, a question, a stopped landing, hand) is no stall. The sweep pushes it once after 4 h and every 24 h after (`post --level warn`, no turn; starts the main chat's host if none runs): `<project> #<n> waits on you for <time>: <reason, 160>`, keyed `owner.<n>.<wait start>.<step>` in `post-keys.json`; a failed post is retried.
+- Owner reminders: an owner wait (`task::stall::owner_wait`: ready for the owner, held, failed, waiting on the owner, a question, a stopped landing, hand) is no stall. The sweep pushes it once after `tasks.ownerReminder.firstHours` (default 4) and every `everyHours` (default 24) after, unless `enabled: false`; the sweep reads the project's config each time, so a lead's change takes effect at the next with no restart (shortening it may send one at once). It is a `post --level warn` titled `waits on you` (no turn; starts the main chat's host if none runs): `<project> #<n> waits on you for <time>: <reason, 160>`, keyed `owner.<n>.<wait start>.<step>` in `post-keys.json`; a failed post is retried.
 - Restart: a turn's messages are logged `delivered` before the agent gets them, so a command it runs at once reads the running turn. A restarted host queues logged messages never delivered and those delivered to a turn that got no reply (except ids a limit hold keeps), reports changes not yet reported, and on a failed agent start retries in 30 s. Its first start takes existing tasks as they are.
 - Messages from another chat are headed `Chat <name>` (or `Chat <name> replies`), after owner messages and before events.
 - Every turn ends with `Ledger summary from wsx (...)`: open tasks by state, To check and approval counts, tasks changed since the last turn (all open ones in a fresh conversation), at most 12 `#<n> <state> r<k>: <title, 60>` lines and the last deploy (`turn_seen`). `wsx chat ledger` is for more.
@@ -903,6 +903,7 @@ tasks:
   minFreeGb: 5
   warmCopies: 8                                                  # task copies that keep their build folder (Reclaim)
   dropIdleHours: 24                                              # a copy idle this long loses it at any free disk; 0: off
+  ownerReminder: { enabled: true, firstHours: 4, everyHours: 24 } # a wait on the owner: first reminder, repeat; hours 1..=720
   captureBudgetMb: 1024                                          # most the project's To check captures keep (see To check)
   land: { approve: false, auto: true }
   deploy: { command: "sh deploy.sh", approve: false, public: false, auto: true, quietMinutes: 10 }

@@ -2,7 +2,9 @@
 // ref: docs/configuration.md "Project configuration"
 
 use crate::fs_util::{write_atomic, AtomicWrite, Publish};
-use crate::model::workspace::{DefaultSessionConfig, ProjectConfig, Scenario, TaskConfig};
+use crate::model::workspace::{
+    DefaultSessionConfig, OwnerReminderConfig, ProjectConfig, Scenario, TaskConfig,
+};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::fs;
@@ -134,6 +136,8 @@ struct TasksFile {
     warm_copies: Option<usize>,
     #[serde(rename = "dropIdleHours", skip_serializing_if = "Option::is_none")]
     drop_idle_hours: Option<u64>,
+    #[serde(rename = "ownerReminder", skip_serializing_if = "Option::is_none")]
+    owner_reminder: Option<OwnerReminderFile>,
     /// Read from the owner config only (`owner_writable`).
     #[serde(skip_serializing_if = "Option::is_none")]
     boundary: Option<TaskBoundaryFile>,
@@ -165,6 +169,17 @@ struct TasksFile {
     prune: Option<TaskPruneFile>,
     #[serde(skip_serializing_if = "Option::is_none")]
     workflow: Option<TaskWorkflowFile>,
+}
+
+#[derive(Debug, Default, Deserialize, Serialize)]
+#[serde(default)]
+struct OwnerReminderFile {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    enabled: Option<bool>,
+    #[serde(rename = "firstHours", skip_serializing_if = "Option::is_none")]
+    first_hours: Option<u64>,
+    #[serde(rename = "everyHours", skip_serializing_if = "Option::is_none")]
+    every_hours: Option<u64>,
 }
 
 #[derive(Debug, Default, Deserialize, Serialize)]
@@ -661,6 +676,21 @@ fn validate_tasks(file: Option<TasksFile>) -> Result<TaskConfig, String> {
             return Err("tasks.dropIdleHours must be 0..=720 (0: off)".into());
         }
         config.drop_idle_hours = hours;
+    }
+    if let Some(reminder) = file.owner_reminder {
+        let set = &mut config.owner_reminder;
+        set.enabled = reminder.enabled.unwrap_or(set.enabled);
+        for (key, value, into) in [
+            ("firstHours", reminder.first_hours, &mut set.first_hours),
+            ("everyHours", reminder.every_hours, &mut set.every_hours),
+        ] {
+            let Some(hours) = value else { continue };
+            let max = OwnerReminderConfig::MAX_HOURS;
+            if !(1..=max).contains(&hours) {
+                return Err(format!("tasks.ownerReminder.{key} must be 1..={max}"));
+            }
+            *into = hours;
+        }
     }
     if let Some(mb) = file.capture_budget_mb {
         if !(1..=MAX_CAPTURE_BUDGET_MB).contains(&mb) {
@@ -1219,6 +1249,40 @@ mod tests {
     impl Drop for TestDir {
         fn drop(&mut self) {
             let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+
+    #[test]
+    fn owner_reminder_has_defaults_and_takes_each_key_alone() {
+        let read = |yaml: &str| {
+            let dir = TestDir::new("reminder");
+            fs::write(dir.0.join(PROJECT_CONFIG_FILE), yaml).unwrap();
+            load_task_config(&dir.0).map(|config| config.owner_reminder)
+        };
+        let default = OwnerReminderConfig::default();
+        assert_eq!(
+            (default.enabled, default.first_hours, default.every_hours),
+            (true, 4, 24)
+        );
+        assert_eq!(read("tasks: {}\n"), Ok(default));
+        assert_eq!(
+            read("tasks:\n  ownerReminder: { everyHours: 72 }\n"),
+            Ok(OwnerReminderConfig {
+                every_hours: 72,
+                ..default
+            })
+        );
+        assert_eq!(
+            read("tasks:\n  ownerReminder: { enabled: false, firstHours: 12 }\n"),
+            Ok(OwnerReminderConfig {
+                enabled: false,
+                first_hours: 12,
+                ..default
+            })
+        );
+        for wrong in ["firstHours: 0", "everyHours: 721"] {
+            let error = read(&format!("tasks:\n  ownerReminder: {{ {wrong} }}\n")).unwrap_err();
+            assert!(error.contains("must be 1..=720"), "{error}");
         }
     }
 

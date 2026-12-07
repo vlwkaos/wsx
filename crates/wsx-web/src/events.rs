@@ -471,7 +471,10 @@ pub fn deliver(
         .devices(&paired)
         .iter()
         .filter(|device| device.wants(switch))
-        .filter_map(|device| Some((device.device_id.clone(), payload_for(device)?)))
+        .filter_map(|device| {
+            let payload = device.sounding(switch, payload_for(device)?);
+            Some((device.device_id.clone(), payload))
+        })
         .collect();
     send(app, sends);
 }

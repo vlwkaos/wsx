@@ -190,7 +190,8 @@ fn the_list_and_the_counts_of_a_chat_agree() {
     let of_owner = || {
         let record = orphan.read_record().unwrap();
         let on = status::waits_on(&orphan, &record, false).unwrap().kind;
-        let reminded = stall::owner_wait(&orphan, &record, u64::MAX / 2).is_some();
+        let reminded =
+            stall::owner_wait(&orphan, &record, &Default::default(), u64::MAX / 2).is_some();
         let items = needs::Attention::read(PROJECT, false).items;
         let row = items.iter().any(|item| item.task == Some(orphan.id));
         (on, reminded, row)

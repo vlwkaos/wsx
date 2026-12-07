@@ -1,5 +1,5 @@
 // Settings: General (notifications, version, pairing), UI (appearance, header, bottom bar), Usage and Secrets.
-// Every setting here is kept per device.
+// Every setting here is kept per device; Reminder timing only shows what a lead set.
 import { api } from "./api.js";
 import { html, useEffect, useNow, useState } from "./lib.js";
 import { can, loadPush, MAX_TABS, shownTabs, pageBuild, reloadForBuild, replaceRoute, setMuted, state, tabs, update, useStore } from "./store.js";
@@ -7,11 +7,16 @@ import { confirmDialog, hasDarkScheme, scheme, setBar, setScheme, setTabHidden }
 import { Secrets } from "./secrets.js";
 import { AllUsage } from "./usage.js";
 
-// The two switches of this device (docs/web-client.md "Notifications").
+// The switches of this device (docs/web-client.md "Notifications").
 const SWITCHES = [
   ["manager", "A chat needs me", "Tasks, approvals, things to check", "task_view"],
   ["agents", "An agent needs me", "Input needed or an error"],
+  ["reminders", "Reminders", "A wait on you, again and again", "task_view"],
 ];
+const SOUNDS = [["sound", "With sound"], ["silent", "Silent"]];
+// ^ No source says `silent` mutes a Home Screen app's push on iOS, so it offers no choice there
+// (docs/design/notify-settings). An iPad says it is a Mac, with a touch screen.
+const onIos = () => /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
 
 function keyBytes(base64url) {
   const text = atob(base64url.replaceAll("-", "+").replaceAll("_", "/"));
@@ -32,13 +37,13 @@ function Push() {
     }
     loadPush().then(() => setBusy(false), (failure) => setStatus({ text: failure.message, failed: true }));
   }, []);
-  const choices = store.push?.choices ?? { manager: false, agents: false };
+  const choices = store.push?.choices ?? { manager: false, agents: false, reminders: false, silent: [] };
   const muted = store.push?.muted ?? [];
   const save = async (next) => {
     setBusy(true);
     try {
       const registration = await navigator.serviceWorker.ready;
-      if (!next.manager && !next.agents) {
+      if (!SWITCHES.some(([name]) => next[name])) {
         await (await registration.pushManager.getSubscription())?.unsubscribe();
         update({ push: await api("api/push", { method: "DELETE", json: {} }) });
         setStatus({ text: "Notifications are off for this device." });
@@ -58,6 +63,8 @@ function Push() {
     setBusy(false);
   };
   const flip = (name) => save({ ...choices, [name]: !choices[name] });
+  const sound = (name, value) => save({ ...choices, silent: [...choices.silent.filter((other) => other !== name), ...(value === "silent" ? [name] : [])] });
+  const ios = onIos();
   const unmute = async () => {
     setBusy(true);
     try {
@@ -73,11 +80,19 @@ function Push() {
       <h2 class="label">Notifications</h2>
       <div class="options">
         ${SWITCHES.filter(([, , , needs]) => !needs || can(needs)).map(([name, label, hint]) => html`
-          <label class="option option-row" key=${name}>
-            <span class="option-text">${label}<span class="option-hint">${hint}</span></span>
-            <input type="checkbox" role="switch" name=${name} checked=${choices[name]}
-              disabled=${busy} onChange=${() => flip(name)} />
-          </label>`)}
+          <div class="notify" key=${name}>
+            <label class="option option-row">
+              <span class="option-text">${label}<span class="option-hint">${hint}</span></span>
+              <input type="checkbox" role="switch" name=${name} checked=${choices[name]}
+                disabled=${busy} onChange=${() => flip(name)} />
+            </label>
+            ${choices[name] && !ios && html`
+              <div class="option-sound">
+                <span class="option-hint">Sound</span>
+                <${Segmented} name=${`sound-${name}`} label=${`Sound of ${label}`} disabled=${busy}
+                  value=${choices.silent.includes(name) ? "silent" : "sound"} items=${SOUNDS} onChange=${(value) => sound(name, value)} />
+              </div>`}
+          </div>`)}
         ${muted.length > 0 && html`
           <div class="option option-row">
             <span class="option-text">${muted.length} ${muted.length === 1 ? "session" : "sessions"} muted</span>
@@ -86,15 +101,54 @@ function Push() {
       </div>
       ${status.text && html`
         <p class=${`option-status ${status.failed ? "error" : "muted"}`} role=${status.failed ? "alert" : "status"}>${status.text}</p>`}
+      <p class="option-note muted">${ios
+        ? `On iPhone the sound is set in iOS Settings > Notifications > ${state.site.name}.`
+        : "Silent shows the notice with no sound and no vibration. A web page cannot vibrate without a sound."}</p>
+    </section>`;
+}
+
+const hours = (count) => `${count} ${count === 1 ? "hour" : "hours"}`;
+const Fact = ({ name, value }) => html`
+  <div class="option option-row"><span class="option-text">${name}</span><span class="muted">${value}</span></div>`;
+
+// When the owner is reminded of a wait on them, read on each visit: a lead may change it at any
+// time. Projects with the same timing share one block; more than one block names its projects.
+function ReminderTiming() {
+  const [projects, setProjects] = useState([]);
+  const [error, setError] = useState("");
+  useEffect(() => {
+    api("api/push/reminders").then((answer) => setProjects(answer.projects), (failure) => setError(failure.message));
+  }, []);
+  const blocks = new Map();
+  for (const { name, ...set } of projects) {
+    const key = JSON.stringify(set.enabled ? set : { enabled: false });
+    if (!blocks.has(key)) blocks.set(key, { ...set, names: [] });
+    blocks.get(key).names.push(name);
+  }
+  if (!blocks.size && !error) return null;
+  return html`
+    <section aria-label="Reminder timing">
+      <h2 class="label">Reminder timing</h2>
+      ${[...blocks].map(([key, block]) => html`
+        <div class="options" key=${key}>
+          ${blocks.size > 1 && html`<p class="option-note muted">${block.names.join(", ")}</p>`}
+          <${Fact} name="Reminders" value=${block.enabled ? "On" : "Off"} />
+          ${block.enabled && html`
+            <${Fact} name="First reminder after" value=${hours(block.first_hours)} />
+            <${Fact} name="Then every" value=${hours(block.every_hours)} />`}
+        </div>`)}
+      ${error
+        ? html`<p class="option-status error" role="alert">${error}</p>`
+        : html`<p class="option-note muted">The same for every device. A lead changes it: <code>tasks.ownerReminder</code> in the project's wsx.config.yml.</p>`}
     </section>`;
 }
 
 // A pair of choices as one segmented control: radios under the labels, so the keyboard and the checks keep the native group.
-const Segmented = ({ name, label, value, items, onChange }) => html`
+const Segmented = ({ name, label, value, items, disabled, onChange }) => html`
   <div class="segmented" role="radiogroup" aria-label=${label}>
     ${items.map(([item, label]) => html`
       <label class="button button-quiet button-sm segment" key=${item}>
-        <input type="radio" name=${name} value=${item} checked=${value === item} onChange=${() => onChange(item)} />${label}</label>`)}
+        <input type="radio" name=${name} value=${item} checked=${value === item} disabled=${disabled} onChange=${() => onChange(item)} />${label}</label>`)}
   </div>`;
 
 // Appearance and header position as segmented controls; the bottom bar's tabs one switch each, from the one list the bar reads (store.js `tabs`).
@@ -207,6 +261,7 @@ function General() {
   };
   return html`
     ${can("push") && html`<${Push} />`}
+    ${can("push") && can("task_view") && html`<${ReminderTiming} />`}
     ${state.build && html`
       <section aria-label="Version">
         <h2 class="label">Version</h2>

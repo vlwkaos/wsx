@@ -1418,7 +1418,7 @@ pub(super) fn named_task(text: &str) -> Option<u32> {
 }
 
 /// The task a reminder post names: "<project> #598 waits on you for 4 h 0 min: ..." (`needs::pushes`).
-fn waiting_task(text: &str) -> Option<u32> {
+pub fn waiting_task(text: &str) -> Option<u32> {
     named_task(text.split_once(" waits on you")?.0)
 }
 

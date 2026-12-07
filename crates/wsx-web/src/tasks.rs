@@ -3,6 +3,7 @@
 //! socket. `scope` is the only code that maps a page's project id to a task store, so a
 //! project outside the grant answers 404 like every other route.
 use crate::locked;
+use crate::push::Switch;
 use crate::{
     chat::{self, Fault, Outcome},
     site::Access,
@@ -72,6 +73,22 @@ pub fn scopes(snapshot: &Snapshot, access: &Access) -> Vec<Scope> {
             store: store::project_id(&project.name, &project.path),
         })
         .collect()
+}
+
+/// Each granted project's `tasks.ownerReminder`, as the project's task service reads it. A config
+/// that does not parse reminds of nothing and is left out.
+pub fn reminder_timing(app: &App) -> Outcome<Value> {
+    let projects: Vec<Value> = scopes(&chat::snapshot(&app.client)?, &app.site.access)
+        .iter()
+        .filter_map(|scope| {
+            let set = load_task_config(&scope.path).ok()?.owner_reminder;
+            Some(json!({
+                "name": scope.name, "enabled": set.enabled,
+                "first_hours": set.first_hours, "every_hours": set.every_hours,
+            }))
+        })
+        .collect();
+    Ok(json!({ "projects": projects }))
 }
 
 pub fn scope(app: &App, project: u64) -> Outcome<Scope> {
@@ -1511,6 +1528,8 @@ struct Alert {
     title: String,
     body: String,
     url: String,
+    /// The task of the owner's reminder: its push is of its own switch and replaces the last one.
+    reminder: Option<u32>,
 }
 
 /// An item that waits on the owner: a task that waits on them, an approval request, or the
@@ -1687,6 +1706,9 @@ fn wrote(scope: &Scope, watch: &mut Watch) {
                     // ^ Push text is written by wsx: `<project>: <title>` over the first line.
                     (true, Some(_)) => {
                         let title = to.first().and_then(event_of).unwrap_or_default();
+                        let reminder = (title == stall::REMINDER_EVENT)
+                            .then(|| task::chat::waiting_task(text))
+                            .flatten();
                         let (title, body) = match private {
                             true => (PRIVATE_PUSH.to_string(), String::new()),
                             false => (
@@ -1701,6 +1723,7 @@ fn wrote(scope: &Scope, watch: &mut Watch) {
                                 title,
                                 body,
                                 url: thread(id),
+                                reminder,
                             },
                         ));
                     }
@@ -1747,19 +1770,39 @@ pub fn flush(app: &Arc<App>, watch: &mut Watch, badge: usize) {
     }
 }
 
+/// The switch and payload of a post's push. Each post is a notice of its own, but a task's next
+/// reminder takes the tag of the last one, so the phone holds one (sw.js reads `replace`).
+fn alert_push(site: &str, project: u64, alert: &Alert, badge: usize) -> (Switch, Value) {
+    let (switch, kind, tag) = match alert.reminder {
+        Some(task) => (
+            Switch::Reminders,
+            "reminders",
+            format!("remind-{project}-{task}"),
+        ),
+        None => (
+            Switch::Needs,
+            "manager",
+            format!("alert-{project}-{}", alert.reply),
+        ),
+    };
+    let payload = json!({
+        "kind": kind,
+        "title": alert.title,
+        "body": alert.body,
+        "url": alert.url,
+        "tag": format!("wsx-{site}-{tag}"),
+        "replace": alert.reminder.is_some(),
+        "badge": badge,
+    });
+    (switch, payload)
+}
+
 /// One push for each post with a level, to the devices whose page does not show its project.
 fn flush_alerts(app: &Arc<App>, alerts: Vec<(u64, Alert)>, badge: usize) {
     for (project, alert) in alerts {
         let showing = app.showing(project);
-        let payload = json!({
-            "kind": "manager",
-            "title": alert.title,
-            "body": alert.body,
-            "url": alert.url,
-            "tag": format!("wsx-{}-alert-{project}-{}", app.site.id, alert.reply),
-            "badge": badge,
-        });
-        crate::events::deliver(app, crate::push::Switch::Needs, |device| {
+        let (switch, payload) = alert_push(&app.site.id, project, &alert, badge);
+        crate::events::deliver(app, switch, |device| {
             (!showing.contains(&device.device_id)).then(|| payload.clone())
         });
     }
@@ -1853,7 +1896,7 @@ fn flush_needs(app: &Arc<App>, watch: &Watch, new: Vec<(u64, Key)>, badge: usize
         "tag": format!("wsx-{}-manager", app.site.id),
         "badge": badge,
     });
-    crate::events::deliver(app, crate::push::Switch::Needs, |device| {
+    crate::events::deliver(app, Switch::Needs, |device| {
         (!skip.contains(&device.device_id)).then(|| payload.clone())
     });
 }
@@ -2131,4 +2174,39 @@ pub fn for_you(app: &App) -> Outcome<Value> {
         }
     }
     Ok(json!(chats))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_tasks_next_reminder_takes_the_tag_of_the_last_and_other_posts_keep_their_own() {
+        let push = |reply, reminder| {
+            let alert = Alert {
+                reply,
+                title: "demo: waits on you".into(),
+                body: "demo #7 waits on you for 4 h 0 min: a question".into(),
+                url: "#/p/1".into(),
+                reminder,
+            };
+            let (switch, payload) = alert_push("site", 1, &alert, 0);
+            (
+                switch,
+                payload["tag"].as_str().unwrap().to_string(),
+                payload["replace"] == true,
+            )
+        };
+        let first = push(10, Some(7));
+        assert_eq!(
+            first,
+            (Switch::Reminders, "wsx-site-remind-1-7".into(), true)
+        );
+        assert_eq!(push(11, Some(7)), first);
+        assert_eq!(push(12, Some(8)).1, "wsx-site-remind-1-8");
+        assert_eq!(
+            push(13, None),
+            (Switch::Needs, "wsx-site-alert-1-13".into(), false)
+        );
+    }
 }

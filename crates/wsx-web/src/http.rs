@@ -161,6 +161,7 @@ pub fn router(app: Shared) -> Router {
                 get(push_get).post(push_set).delete(push_delete),
             )
             .route("/api/push/mute", post(push_mute))
+            .route("/api/push/reminders", get(push_reminders))
             .route("/api/secrets", get(secrets_list).post(secrets_save))
             .route("/api/secrets/challenge", post(secrets_challenge))
             .route("/api/secrets/reveal", post(secrets_reveal))
@@ -2357,7 +2358,7 @@ async fn push_set(
     Json(input): Json<PushInput>,
 ) -> Outcome<Json<Value>> {
     allow(&app, Capability::Push, "notifications")?;
-    if input.choices.manager {
+    if input.choices.manager || input.choices.reminders {
         allow(&app, Capability::TaskView, "chat notifications")?;
     }
     let push = app
@@ -2377,6 +2378,13 @@ async fn push_delete(State(app): State<Shared>, Paired(device): Paired) -> Outco
         .ok_or_else(|| Fault::forbidden("notifications"))?;
     blocking(|| push.unsubscribe(&device.id));
     Ok(Json(push_view(push, &device.id)))
+}
+
+/// When each granted project reminds the owner, for Settings to show. A lead sets it.
+async fn push_reminders(State(app): State<Shared>, Paired(_): Paired) -> Outcome<Json<Value>> {
+    allow(&app, Capability::Push, "notifications")?;
+    allow(&app, Capability::TaskView, "chat notifications")?;
+    blocking(|| crate::tasks::reminder_timing(&app)).map(Json)
 }
 
 #[derive(Deserialize)]
