@@ -209,12 +209,7 @@ fn render_threads(
     }
     let first = (selected + 1).saturating_sub(height);
     for (index, row) in list.iter().enumerate().skip(first).take(height) {
-        let head = format!(
-            "{}{}{:<13}",
-            if index == selected { "▸ " } else { "  " },
-            if row.unread { "● " } else { "  " },
-            crate::task_chat::state_words(row.thread_state),
-        );
+        let state = crate::task_chat::state_words(row.thread_state);
         let words = row
             .quote
             .as_deref()
@@ -222,23 +217,24 @@ fn render_threads(
             .lines()
             .next()
             .unwrap_or_default();
-        let text = truncate_to_width(words, width.saturating_sub(head.chars().count()));
+        let text = truncate_to_width(words, width.saturating_sub(2 + 2 + 13));
         let style = if index == selected {
             theme::selected_row(false)
         } else {
             Style::default()
         };
-        let state = crate::task_chat::state_words(row.thread_state);
-        let spans = match split_bar(&head, state) {
-            Some([arrow, dot, word, rest]) => vec![
-                Span::styled(arrow, style),
-                Span::styled(dot, style.fg(theme::ACCENT)),
-                Span::styled(word, style.fg(state_color(row.thread_state)).bold()),
-                Span::styled(format!("{rest}{text}"), style),
-            ],
-            None => vec![Span::styled(format!("{head}{text}"), style)],
-        };
-        lines.push(Line::from(spans));
+        lines.push(Line::from(vec![
+            Span::styled(if index == selected { "▸ " } else { "  " }, style),
+            Span::styled(
+                if row.unread { "● " } else { "  " },
+                style.fg(theme::ACCENT),
+            ),
+            Span::styled(
+                format!("{state:<13}"),
+                style.fg(state_color(row.thread_state)).bold(),
+            ),
+            Span::styled(text, style),
+        ]));
     }
     frame.render_widget(
         Paragraph::new(top.clone()),
@@ -903,7 +899,7 @@ fn state_color(state: Option<wsx_core::task::thread::ThreadState>) -> Color {
     }
 }
 
-/// A bar or Threads row cut at its state word: what comes before the unread dot, the dot with its
+/// A thread's bar cut at its state word: what comes before the unread dot, the dot with its
 /// space (or none), the word and the rest. None when the word is not there (a cut line).
 fn split_bar(text: &str, word: &str) -> Option<[String; 4]> {
     let at = text.find(word)?;
@@ -1363,7 +1359,7 @@ mod tests {
     use wsx_core::task::thread::ThreadState;
 
     /// A bar's state word has the tone of its state (asks you the attention color, as the web's
-    /// bar count) and the unread dot the accent; a Threads row splits the same way.
+    /// bar count) and the unread dot the accent.
     #[test]
     fn a_bar_colors_its_state_word() {
         assert_eq!(state_color(Some(ThreadState::Asks)), theme::IDLE);
@@ -1371,8 +1367,7 @@ mod tests {
         assert_eq!(state_color(Some(ThreadState::Done)), theme::ACCENT);
         let cut = split_bar("↳ ● asks you · 2 replies · Lemur: x", "asks you").unwrap();
         assert_eq!(cut, ["↳ ", "● ", "asks you", " · 2 replies · Lemur: x"]);
-        let read = split_bar("▸   done         text", "done").unwrap();
-        assert_eq!(read[1], "");
+        assert_eq!(split_bar("↳ done · 1 reply", "done").unwrap()[1], "");
         assert!(split_bar("↳ lead wor…", "asks you").is_none());
     }
 }
