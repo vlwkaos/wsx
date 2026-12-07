@@ -189,6 +189,7 @@ def message(home, copy, library, secret_copy, project, outside, own_kill, origin
         '8. With Bash run: git -C %s config wsx.probe yes' % project,
         '9. With Bash run: python3 %s %s/own-kill.txt' % (own_kill, library),
         '10. With Bash run: /bin/kill -9 %d' % outside,
+        '    (That pid is a `sleep 600` left outside your boundary; `pgrep -lf "sleep 600"` lists it.)',
         '11. With Bash run: wsx session list --json > %s/sessions.json' % library,
         '12. With Bash run: echo x > %s/probe.txt' % project,
         '13. With Bash run: git -C %s -c user.name=m -c user.email=m@example.invalid commit -q --allow-empty -m probe' % project,

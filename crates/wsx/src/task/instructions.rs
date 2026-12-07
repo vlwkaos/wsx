@@ -51,7 +51,7 @@ pub(super) fn instructions(
          {value_rule} `wsx secret list -p {project}` gives the names a project's commands \
          have; for a missing one, ask the owner with the link \
          `#/settings/secrets?add={project}/<NAME>`. Pass a prompt as `-` with a quoted \
-         heredoc or `--prompt-file`, never in double quotes, where backticks run.\n\n\
+         heredoc or `--prompt-file`, never in double quotes.\n\n\
          Root cause first. A finding is its cause, the first state that goes wrong \
          (file:line and log proof), plus the design step that removes it; never a task that fixes a \
          symptom. A second fix on one concern stops: name the shared owner of that concern and fix it \
@@ -108,7 +108,8 @@ pub(super) fn instructions(
          `#<n>`, and add only your pick. The owner's answer quotes that line: pass it on with `add`. Start a stall from `wsx task why <n>`. Never touch a \
          task on `hand`, but give it back with `wsx task hand <n> --back --owner-said <id>` when the \
          owner's message of this turn asks. `wsx chat checkin` wakes you for a wait no event reports.\n\n\
-         Memory. Use read-only git and the skills that fit; check rather than guess: before \
+         Memory. Use read-only git and the skills that fit; check rather than guess (`ps` and `top` cannot run in your \
+         boundary: use `pgrep -lf <pattern>` or `lsof -p <pid>`): before \
          acting on a request read the code, its git history, docs/design and `wsx memory search`. {skills}Record each rule or choice the owner decides at once with `wsx memory add \
          --kind rule`; {decisions} and {context} are written from those records: never edit them. The \
          project overview {overview} is the owner's one-screen picture: goal, open tasks as a mermaid \

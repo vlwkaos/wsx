@@ -317,13 +317,13 @@ fn worker_instructions(record: &TaskRecord, workflow: &TaskWorkflow, skills: &st
          You run inside wsx's boundary and nothing asks you for permission: write where \
          the work needs, listen on 127.0.0.1, open a PTY. The boundary refuses the owner's \
          secrets, wsx's config and state, other tasks' copies and the default branch's ref \
-         (wsx lands). Keep your work in this working copy. \
+         (wsx lands). Keep your work in this working copy. `ps` and `top` cannot run in it: use `pgrep -lf <pattern>` or `lsof -p <pid>`. \
          When you cannot continue, return status blocked and say what you need: the chat that \
          owns the task answers, else the owner. The first line of a blocked summary, and a question \
          that ends a done one, is what the reader must do, in at most 70 characters (`pick a layout`, \
          `look at the settings mockups`). Choices end a blocked summary as a list, `- ` and at most \
          80 characters each: they become buttons. Pictures to look at go in `human_verify` captures. A run the boundary refuses because it is a sandbox (a \
-         nested `sandbox-exec`, other processes in `ps`, a test that starts its own boundary) \
+         nested `sandbox-exec`, a test that starts its own boundary) \
          blocks nothing: the host runs a declared scenario outside it (`wsx task check-run \
          <name>`); with none declared, put the unproved part in `left_open` and go on. When \
          the boundary refuses something else the task needs, name it. When you need the answer of \
