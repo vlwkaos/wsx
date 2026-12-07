@@ -108,7 +108,7 @@ pub fn for_agent(mut ledger: Value) -> Value {
 
 /// The ledger without its `usage`, for the TUI, which sums the spend on its own timer: the sum
 /// parses each changed chat log whole, and the TUI's ledger is read again on every change, so a
-/// new message in a 7.5 MiB chat parsed it all (runtime-smoke.py, 2026-11-28).
+/// new message in a 7.5 MiB chat parsed it all (2026-11-28; wsx tests/chat_mode.rs counts those reads).
 pub fn build_without_usage(project_name: &str, main: &Path) -> Result<Value> {
     build_with(project_name, main, false, false)
 }
