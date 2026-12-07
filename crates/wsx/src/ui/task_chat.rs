@@ -228,7 +228,17 @@ fn render_threads(
         } else {
             Style::default()
         };
-        lines.push(Line::styled(format!("{head}{text}"), style));
+        let state = crate::task_chat::state_words(row.thread_state);
+        let spans = match split_bar(&head, state) {
+            Some([arrow, dot, word, rest]) => vec![
+                Span::styled(arrow, style),
+                Span::styled(dot, style.fg(theme::ACCENT)),
+                Span::styled(word, style.fg(state_color(row.thread_state)).bold()),
+                Span::styled(format!("{rest}{text}"), style),
+            ],
+            None => vec![Span::styled(format!("{head}{text}"), style)],
+        };
+        lines.push(Line::from(spans));
     }
     frame.render_widget(
         Paragraph::new(top.clone()),
@@ -607,14 +617,24 @@ pub fn row_lines(
         if on {
             *selected_line = Some(lines.len());
         }
-        let shown = truncate_to_width(bar, width.saturating_sub(2).max(1));
+        let link = link_style(on);
+        let text = truncate_to_width(bar, width.saturating_sub(2).max(1));
         hits.entry(lines.len())
             .or_default()
-            .push((2..2 + cells(&shown), (row.unix_ms, THREAD_LINK)));
-        lines.push(Line::from(vec![
-            Span::raw("  "),
-            Span::styled(shown, link_style(on)),
-        ]));
+            .push((2..2 + cells(&text), (row.unix_ms, THREAD_LINK)));
+        // ^ The state word has its tone, as the web's bar count has (`state_color`).
+        let state = crate::task_chat::state_words(row.thread_state);
+        let spans = match split_bar(&text, state) {
+            Some([arrow, dot, word, rest]) => vec![
+                Span::raw("  "),
+                Span::styled(arrow, link),
+                Span::styled(dot, link.fg(theme::ACCENT)),
+                Span::styled(word, link.fg(state_color(row.thread_state)).bold()),
+                Span::styled(rest, link),
+            ],
+            None => vec![Span::raw("  "), Span::styled(text, link)],
+        };
+        lines.push(Line::from(spans));
     };
     let role = |row: &ChatRow| {
         (row.author == Some(Speaker::Agent))
@@ -872,6 +892,26 @@ fn push_shown(
 /// events (`Token`), then its first sentence or all of it, with `More` when there is more; a
 /// talk as its heading and `Show`. An open row shows its words wrapped under it. `on`: the row's
 /// link (`More`, `Show`) is the selected one.
+/// A thread state's tone, as the web's bar shows it: asks you in the attention color
+/// (`token_spans`' "attention"), the lead working in the working color, done in the accent.
+fn state_color(state: Option<wsx_core::task::thread::ThreadState>) -> Color {
+    use wsx_core::task::thread::ThreadState;
+    match state {
+        Some(ThreadState::Asks) => theme::IDLE,
+        Some(ThreadState::Working) => theme::WORKING,
+        _ => theme::ACCENT,
+    }
+}
+
+/// A bar or Threads row cut at its state word: what comes before the unread dot, the dot with its
+/// space (or none), the word and the rest. None when the word is not there (a cut line).
+fn split_bar(text: &str, word: &str) -> Option<[String; 4]> {
+    let at = text.find(word)?;
+    let (before, rest) = (&text[..at], &text[at + word.len()..]);
+    let (arrow, dot) = before.split_at(before.rfind('●').unwrap_or(before.len()));
+    Some([arrow, dot, word, rest].map(String::from))
+}
+
 /// A link's look: accent and underlined, reversed while it is the selected one.
 fn link_style(on: bool) -> Style {
     let style = Style::default()
@@ -1314,5 +1354,25 @@ fn composer_line(chat: &ChatScreen, width: usize) -> Line<'static> {
             &format!("> {}", chat.composer.value().replace('\n', " ↵ ")),
             width,
         )),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use wsx_core::task::thread::ThreadState;
+
+    /// A bar's state word has the tone of its state (asks you the attention color, as the web's
+    /// bar count) and the unread dot the accent; a Threads row splits the same way.
+    #[test]
+    fn a_bar_colors_its_state_word() {
+        assert_eq!(state_color(Some(ThreadState::Asks)), theme::IDLE);
+        assert_eq!(state_color(Some(ThreadState::Working)), theme::WORKING);
+        assert_eq!(state_color(Some(ThreadState::Done)), theme::ACCENT);
+        let cut = split_bar("↳ ● asks you · 2 replies · Lemur: x", "asks you").unwrap();
+        assert_eq!(cut, ["↳ ", "● ", "asks you", " · 2 replies · Lemur: x"]);
+        let read = split_bar("▸   done         text", "done").unwrap();
+        assert_eq!(read[1], "");
+        assert!(split_bar("↳ lead wor…", "asks you").is_none());
     }
 }

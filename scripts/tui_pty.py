@@ -15,7 +15,7 @@ import threading
 import time
 import unicodedata
 
-BLANK = (False, False, None)  # bold, background, true-colour foreground
+BLANK = (False, False, None)  # bold, background (true colour (r, g, b) or True), true-colour foreground
 
 
 class Screen:
@@ -105,6 +105,8 @@ class Screen:
                 fg = None
             elif code == 38 and codes[index + 1:index + 2] == [2] and index + 4 < len(codes):
                 fg = tuple(codes[index + 2:index + 5])
+            elif code == 48 and codes[index + 1:index + 2] == [2] and index + 4 < len(codes):
+                background = tuple(codes[index + 2:index + 5])  # a colour is truthy, as a filled cell was
             elif code == 1:
                 bold = True
             elif code == 22:

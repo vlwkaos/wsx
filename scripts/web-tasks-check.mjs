@@ -1262,7 +1262,8 @@ phase("Routines: the third pill and its list over the composer (doc");
     if (look.label !== "2 routines" || look.count !== "2" || look.tone || !look.icon) await fail(`the Routines pill with nightly and idle on is ${JSON.stringify(look)}`);
     // ^ Home shows the same icons, counts and tones beside the project's name (docs/web-client-tasks.md "Home").
     const trayOf = (selector, count) => `[...document.querySelectorAll('${selector}')].map((node) => [node.dataset.kind, node.querySelector('${count}').textContent.trim(), node.getAttribute('aria-label'), node.dataset.tone ?? '', node.querySelector('svg.icon path').getAttribute('d')].join('|')).join()`;
-    const pills = await evaluate(trayOf(".pill", ".pill-count"));
+    // ^ The Threads pill is a chat page's alone (trays.js): Home has no thread counts.
+    const pills = (await evaluate(trayOf(".pill", ".pill-count"))).split(",").filter((pill) => !pill.startsWith("threads|")).join(",");
     await go("#/");
     const homeTrays = `.home-rows > .row[data-key="${project}"] .tray`;
     await until(`document.querySelectorAll('${homeTrays}').length === 3`, "Home shows no three trays on the project's row", 50);
@@ -1360,7 +1361,7 @@ phase("Routines: the third pill and its list over the composer (doc");
     for (const width of [375, 320]) {
       await resize([width, 740, 2]);
       await until("!!document.querySelector('.composer-row .pill[data-kind=routines]')", `the pills are missing at ${width} px`);
-      if ((await count(".composer-row .pill")) !== 3) await fail(`the composer row at ${width} px does not hold three pills`);
+      if ((await count(".composer-row .pill:not([data-kind=threads])")) !== 3) await fail(`the composer row at ${width} px does not hold three pills`);
       await shot(`pills-three-${width}`, ".composer-send");
     }
     await resize([390, 844, 2]);
@@ -2587,7 +2588,7 @@ await closeSheet("the To check list", chat);
 await untilApi(`fetch('api/tasks/${project}/checks').then((r) => r.json()).then((list) => !list.items.some((item) => item.state === 'open'))`, "the lists still count items to check", 10);
 // ^ With #4 and the fix task landed (a pending approval denied) only Running is left: the one
 // pill, and its list's first row whole at the reservoir's top.
-const onlyRunning = "document.querySelectorAll('.pill').length > 0 && [...document.querySelectorAll('.pill')].every((node) => ['tasks', 'routines'].includes(node.dataset.kind))";
+const onlyRunning = "document.querySelectorAll('.pill').length > 0 && [...document.querySelectorAll('.pill')].every((node) => ['tasks', 'routines', 'threads'].includes(node.dataset.kind))";
 // ^ A Land that checks again clears the row, then brings it back: two seconds in a row, not a moment.
 let runningSince = 0;
 for (let attempt = 0; attempt < 600 && runningSince < 20; attempt++) {

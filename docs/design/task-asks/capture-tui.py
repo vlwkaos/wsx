@@ -1,7 +1,9 @@
 """Captures the built chat in the real TUI (docs/design/task-asks/README.md) on the dev instance whose chat `lead` holds
 the log of stage-built.py: the chat with its thread bars, the Threads list (`T`) and a thread opened from it. Writes
-built/tui-<screen>-<columns>.txt, the screen as text; capture-tui.mjs draws them as pictures.
+built/tui-<screen>-<columns>.json, the screen's cells as [char, foreground, background, bold] rows with the TUI's own
+colours; capture-tui.mjs draws them as pictures.
     eval "$(scripts/dev.sh env)"; python3 -I docs/design/task-asks/capture-tui.py <out dir>"""
+import json
 import os
 import sys
 import time
@@ -22,8 +24,13 @@ for cols in (80, 160):
         time.sleep(0.8)
 
         def save(name):
-            with open(os.path.join(out, f"tui-{name}-{cols}.txt"), "w") as file:
-                file.write(tui.text().rstrip() + "\n")
+            with tui.view.lock:
+                rows = [[[char, style[2], style[1] or None, style[0]] for char, style in zip(line, styles)]
+                        for line, styles in zip(tui.view.grid, tui.view.styles)]
+            while rows and all(cell[0] == " " and not cell[2] for cell in rows[-1]):
+                rows.pop()  # ^ a bare blank row below the screen's last line
+            with open(os.path.join(out, f"tui-{name}-{cols}.json"), "w") as file:
+                json.dump(rows, file)
 
         save("chat")
         tui.send("T")
