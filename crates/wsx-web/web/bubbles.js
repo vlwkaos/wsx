@@ -30,15 +30,6 @@ export function conversation(entries, resolutions, approvals = [], checks = [], 
     ...row, at: row.unix_ms, asks: row.id != null && asks.includes(row.id),
     approvals: row.approvals && approvals.filter((item) => row.approvals.includes(item.approval)),
   }));
-  const said = rows.filter((row) => row.kind === "line");
-  resolutions.forEach((resolution) => {
-    const near = (row) => Math.abs(row.at - resolution.unix_ms) < NEAR_MS;
-    // ^ A close is a task change the events say too ("#7 closed", "#7 done"): the event line
-    // about that task stays. An answer or a failed check has no event line of its own.
-    const same = (row) => row.text === resolution.text || (resolution.closed && row.task === resolution.task);
-    if (said.some((row) => near(row) && same(row))) return;
-    rows.push({ kind: "line", at: resolution.unix_ms, key: `res-${resolution.unix_ms}-${resolution.text}`, text: resolution.text, task: resolution.task });
-  });
   // ^ A task's items are in its thread, under the task's row (wsx-core `thread::group_checks`): the chat shows the row.
   for (const item of checks) rows.push({ kind: "check", at: item.added_unix_ms, key: `check-${item.id}`, item, thread: `task-${item.task}` });
   // ^ A task that waits for the owner is one row saying what to do, where its newest line is, and its
@@ -59,6 +50,17 @@ export function conversation(entries, resolutions, approvals = [], checks = [], 
     if (told < 0) rows.push({ kind: "ask", key: `ask-${key}`, thread: key, at: askedAt, name: `#${need.task}`, text: need.text, attachments: need.attachments, need });
     else rows[told] = { ...rows[told], kind: "ask", need };
   }
+  // ^ After the needs: a resolution is no task's newest line, whatever its time (a waiting row put
+  // there took the answer's line away and showed the task twice).
+  const said = rows.filter((row) => row.kind === "line");
+  resolutions.forEach((resolution) => {
+    const near = (row) => Math.abs(row.at - resolution.unix_ms) < NEAR_MS;
+    // ^ A close is a task change the events say too ("#7 closed", "#7 done"): the event line
+    // about that task stays. An answer or a failed check has no event line of its own.
+    const same = (row) => row.text === resolution.text || (resolution.closed && row.task === resolution.task);
+    if (said.some((row) => near(row) && same(row))) return;
+    rows.push({ kind: "line", at: resolution.unix_ms, key: `res-${resolution.unix_ms}-${resolution.text}`, text: resolution.text, task: resolution.task });
+  });
   rows.sort((left, right) => left.at - right.at);
   // ^ Quiet replies in a row name the manager once.
   rows.forEach((row, index) => {

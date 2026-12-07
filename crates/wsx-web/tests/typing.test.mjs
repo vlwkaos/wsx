@@ -1,5 +1,6 @@
 // When the typing bubble joins the lead's last bubble (web/bubbles.js `leadSpeaksLast`): only with the
-// lead's own bubble as the chat's last row. Run by interact.rs with `node --test`.
+// lead's own bubble as the chat's last row; and that a waiting task's row takes no resolution's place
+// (`conversation`). Run by interact.rs with `node --test`.
 import { register } from "node:module";
 import { test } from "node:test";
 import assert from "node:assert/strict";
@@ -13,7 +14,7 @@ register(`data:text/javascript,${encodeURIComponent(`
 // they load: a chain of no-ops stands in for the ones that are only called, never read, here.
 const noop = new Proxy(function () {}, { get: () => noop, apply: () => noop });
 globalThis.markdownit = noop;
-const { leadSpeaksLast } = await import("../web/bubbles.js");
+const { conversation, leadSpeaksLast } = await import("../web/bubbles.js");
 
 const lead = { kind: "message", author: "manager" };
 const owner = { kind: "message", author: "owner" };
@@ -31,4 +32,13 @@ test("no rows, a muted line or another chat's bubble last keeps the name", () =>
   assert.equal(leadSpeaksLast([]), false);
   assert.equal(leadSpeaksLast([lead, { kind: "quiet", author: "manager" }]), false);
   assert.equal(leadSpeaksLast([lead, { kind: "message", author: "peer:other" }]), false);
+});
+
+// ^ The page took the answer's line for the waiting task's newest one: the answer went and the task
+// showed twice (the web check's "the answer's status line is not back").
+test("a waiting task's row stays one, and the answer it got stays its own line", () => {
+  const root = { kind: "line", key: "task-1", task: 1, unix_ms: 2000, text: "#1: land it" };
+  const rows = conversation([root], [{ unix_ms: 1000, task: 1, text: "#1 got an answer" }], [], [], [], [{ task: 1, line: "#1: land it", since_unix_ms: 2000 }]);
+  assert.deepEqual(rows.filter((row) => row.kind !== "ask").map((row) => [row.kind, row.at, row.text]),
+    [["line", 1000, "#1 got an answer"], ["need", 2000, "#1: land it"]]);
 });
