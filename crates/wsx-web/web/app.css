@@ -953,7 +953,7 @@ a.bubble-author { align-self: flex-start; display: flex; align-items: center; mi
 .thread-bar[data-state="working"] .thread-count { color: var(--color-working, var(--color-accent)); }
 /* The task sheet's report (docs/design/task-asks/README.md): the whole title under a short bar, the landed facts,
    short lists of what changed, what proves it and what is left, and a running task's blocks. */
-.story-title { margin: 0; font-size: var(--font-size-lg, 1.125rem); font-weight: var(--font-weight-strong); line-height: 1.3; text-wrap: balance; }
+.story-title { margin: 0; font-size: var(--font-size-md); font-weight: var(--font-weight-strong); line-height: 1.3; text-wrap: balance; }
 .report-line, .report-live { margin: 0; font-size: var(--font-size-sm); color: var(--color-muted); }
 .report-facts { display: flex; flex-direction: column; gap: var(--space-1); padding: var(--space-3) var(--space-4) 0; }
 .report-live { display: flex; align-items: center; gap: var(--space-1); }
