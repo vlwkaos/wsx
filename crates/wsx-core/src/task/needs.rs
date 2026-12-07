@@ -255,15 +255,7 @@ fn task_need(dir: &TaskDir, record: &TaskRecord, kind: NeedKind) -> TaskNeed {
 /// needs an answer, a land or a look at a failure (`stage`), else the open To check items of a
 /// task. ref: docs/design/task-asks/README.md "Proposal"
 pub fn task_needs(project_id: &str, land_auto: bool) -> Vec<(String, TaskNeed)> {
-    // ^ A task with a pending approval of its own is that approval's row, with Approve and Deny.
-    let approvals = store::read_approvals(project_id).unwrap_or_default();
-    let approving: Vec<u32> = pending_approvals(&approvals)
-        .into_iter()
-        .filter_map(|line| match line {
-            ApprovalLine::Request { task, .. } => *task,
-            _ => None,
-        })
-        .collect();
+    let approving = approving(&store::read_approvals(project_id).unwrap_or_default());
     let dirs = chats::open_chats(project_id);
     let open = chats::open_names();
     let main = store::main_chat(project_id);
@@ -394,12 +386,26 @@ pub struct Attention {
     pub unowned: ChatCounts,
 }
 
+/// The tasks with a pending approval of their own: such a task's one row is the approval's,
+/// with Approve and Deny.
+fn approving(approvals: &[ApprovalLine]) -> Vec<u32> {
+    pending_approvals(approvals)
+        .into_iter()
+        .filter_map(|line| match line {
+            ApprovalLine::Request { task, .. } => *task,
+            _ => None,
+        })
+        .collect()
+}
+
 impl Attention {
     pub fn read(project_id: &str, land_auto: bool) -> Self {
         let mut attention = Self::default();
         let dirs = chats::open_chats(project_id);
         let open = chats::open_names();
         let main = store::main_chat(project_id);
+        let approvals = store::read_approvals(project_id).unwrap_or_default();
+        let approving = approving(&approvals);
         // ^ The lead's questions that are a task's row: not an item of their own.
         let mut told: Vec<(String, u64)> = Vec::new();
         for (dir, record) in view::project_tasks(project_id).unwrap_or_default() {
@@ -414,12 +420,16 @@ impl Attention {
             };
             match stage {
                 Stage::Working => counts.running += 1,
+                Stage::NeedsYou(_) if approving.contains(&record.id) => {}
                 Stage::NeedsYou(_) => counts.needs += 1,
                 Stage::Done | Stage::Closed => continue,
             }
             counts.open += 1;
             if let (Some(owner), Some(kind)) = (owner, stage.need()) {
                 told.extend(status::lead_ask(&record).map(|ask| (owner.to_string(), ask.id)));
+                if approving.contains(&record.id) {
+                    continue;
+                }
                 let title = view::readable_title(&dir, &record).unwrap_or_default();
                 attention.items.push(YouItem {
                     chat: owner.to_string(),
@@ -431,7 +441,6 @@ impl Attention {
                 });
             }
         }
-        let approvals = store::read_approvals(project_id).unwrap_or_default();
         let checked = checks::open_items(project_id).unwrap_or_default();
         let now = super::now_unix_ms();
         let requests = |lines: Vec<&ApprovalLine>| {

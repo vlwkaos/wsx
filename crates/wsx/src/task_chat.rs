@@ -24,8 +24,8 @@ use wsx_core::task::{
     call_socket,
     chat::{self, ChatRow, Page, Reading, RowKind, Window},
     chat_host::{
-        activity, answering, pending_approvals, waiting_approvals, written_in, Answers, ChatEntry,
-        ChatRequest, ChatResponse,
+        activity, answering, pending_approvals, take_thread, waiting_approvals, written_in,
+        Answers, ChatEntry, ChatRequest, ChatResponse,
     },
     checks::{self, CheckItem, CheckState},
     media::{self, Kind},
@@ -1073,6 +1073,8 @@ impl ChatScreen {
         self.sending = std::mem::take(&mut self.files);
         let files = self.sending.clone();
         self.run("Sending".into(), move |project, main, _| {
+            // ^ A message that comes back keeps its quote, not the thread's line.
+            let unsent = take_thread(text.clone()).1;
             let said = attach::block(&files).and_then(|files| {
                 std::env::current_exe()
                     .map_err(anyhow::Error::from)
@@ -1094,9 +1096,9 @@ impl ChatScreen {
                 Ok(response) => (
                     format!("The chat refused it: {}", response.message),
                     true,
-                    Some(text),
+                    Some(unsent),
                 ),
-                Err(error) => (format!("Not sent: {error:#}"), true, Some(text)),
+                Err(error) => (format!("Not sent: {error:#}"), true, Some(unsent)),
             }
         });
     }

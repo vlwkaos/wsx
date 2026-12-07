@@ -481,8 +481,8 @@ const homeRows = await evaluate(`[...document.querySelectorAll('.home-row')].map
   status: row.querySelector('.row-context').textContent, state: row.querySelector('.time')?.textContent ?? '' }))`);
 const uiRow = homeRows.find((row) => row.name === "ui");
 // ^ The tray icons are the pills' (trays.js): the For you tray reads needs plus to check, and a row with nothing to count shows none.
-if (!uiRow.trays.split(",").includes("you:9:true") || homeRows.find((row) => row.name === "calm").trays) await fail(`the Home trays read ${JSON.stringify(homeRows.map((row) => [row.name, row.trays]))}`);
-if (uiRow.count !== "9" || uiRow.status !== "#1 Waiting for your answer" || !/ago|now/.test(uiRow.state)) await fail(`the ui row reads ${JSON.stringify(uiRow)}`);
+if (!uiRow.trays.split(",").includes("you:7:true") || homeRows.find((row) => row.name === "calm").trays) await fail(`the Home trays read ${JSON.stringify(homeRows.map((row) => [row.name, row.trays]))}`);
+if (uiRow.count !== "7" || uiRow.status !== "#1 Waiting for your answer" || !/ago|now/.test(uiRow.state)) await fail(`the ui row reads ${JSON.stringify(uiRow)}`);
 const calmRow = homeRows.find((row) => row.name === "calm");
 // ^ A chat with no message shows when it was made (the age of its chat.json).
 if (!calmRow || calmRow.count || calmRow.status !== "No tasks yet" || !/ago|now/.test(calmRow.state)) await fail(`the calm row reads ${JSON.stringify(calmRow)}`);
@@ -825,7 +825,7 @@ phase("The pills: the composer row holds one pill for each of For y");
 const pillWords = () => evaluate("[...document.querySelectorAll('.pill:not([data-kind=threads])')].map((node) => node.getAttribute('aria-label')).join(' | ')");
 const pressed = () => evaluate("[...document.querySelectorAll('.pill[aria-pressed=true]')].map((node) => node.dataset.kind).join()");
 // ^ Routines is the third pill: nightly and idle are on (weekly is off), and its list is read after the chat.
-const PILLS = "9 for you | 5 tasks | 2 routines";
+const PILLS = "7 for you | 5 tasks | 2 routines";
 const expectPills = async (who) => {
   for (let attempt = 0; attempt < 100 && (await pillWords()) !== PILLS; attempt++) await pause(100);
   if ((await pillWords()) !== PILLS) await fail(`${who} read ${await pillWords()}`);
@@ -834,7 +834,7 @@ await expectPills("the pills");
 if (!/^\d+ threads?$/.test(await evaluate("document.querySelector('.pill[data-kind=threads]')?.getAttribute('aria-label') ?? ''"))) await fail("the chat has no Threads pill with its count");
 const pillLook = await evaluate(`[...document.querySelectorAll('.pill:not([data-kind=threads])')].map((node) => ({ kind: node.dataset.kind, count: node.querySelector('.pill-count').textContent.trim(), icon: !!node.querySelector('svg.icon'),
   label: getComputedStyle(node.querySelector('.pill-label')).display, pressed: node.getAttribute('aria-pressed') }))`);
-if (pillLook.map((pill) => `${pill.kind}:${pill.count}`).join() !== "you:9,tasks:5,routines:2" || pillLook.some((pill) => !pill.icon || pill.label !== "none" || pill.pressed !== "false")) {
+if (pillLook.map((pill) => `${pill.kind}:${pill.count}`).join() !== "you:7,tasks:5,routines:2" || pillLook.some((pill) => !pill.icon || pill.label !== "none" || pill.pressed !== "false")) {
   await fail(`the pills are not an icon and a count at 390 px: ${JSON.stringify(pillLook)}`);
 }
 if (await count(".reservoir-list") || await count(".reservoir")) await fail("a list is open before a tap");
@@ -849,7 +849,7 @@ await until("!document.querySelector('.composer-field') && document.querySelecto
 if (!(await evaluate("!!document.querySelector('.pills.pill-bar') && !document.querySelector('.composer-send') && !document.querySelector('.composer-row .pill')"))) await fail("the pills of a device without task_act are not in a bar of their own");
 await expectPills("the pills of a device without task_act");
 await openReservoir();
-if ((await rows()).length !== 8 || (await rows()).some((row) => row[3] !== "")) await fail(`a device without task_act has actions in the For you list: ${JSON.stringify(await rows())}`);
+if ((await rows()).length !== 6 || (await rows()).some((row) => row[3] !== "")) await fail(`a device without task_act has actions in the For you list: ${JSON.stringify(await rows())}`);
 await shot("pills-view-only", ".pill-bar");
 await openReservoir("tasks");
 // ^ The tasks that wait for the owner are the For you list's: the Tasks list has the row "N wait for you", then #6.
@@ -901,15 +901,15 @@ const rowWords = listedRows.map((row) => `${row[0]} ${row[3]}`);
 // ^ Done tasks (#7, #8) are not in it. A task without --title is named by its worker summary's
 // first sentence ("did: WORK b.txt").
 // ^ The For you list: one row for each task that waits (what to do, then its title; no button, its
-// thread has them), the most urgent first, then the approvals with theirs.
+// thread has them), the most urgent first, then the approvals with theirs (#3, #4: that row alone).
 const asks = await evaluate(`fetch('api/tasks/${project}').then((r) => r.json()).then((data) => data.task_asks.map((ask) => ['#' + ask.task, ask.line.replace(/^#\\d+: /, ''), ask.title, '', ask.kind]))`);
-if (asks.map((ask) => `${ask[0]} ${ask[4]}`).slice(0, 4).join("|") !== "#1 waiting|#4 waiting|#2 land|#3 land" || asks.slice(4).some((ask) => ask[4] !== "check")) await fail(`the tasks that wait are ${JSON.stringify(asks)}`);
+if (asks.map((ask) => `${ask[0]} ${ask[4]}`).slice(0, 2).join("|") !== "#1 waiting|#2 land" || asks.slice(2).some((ask) => ask[4] !== "check")) await fail(`the tasks that wait are ${JSON.stringify(asks)}`);
 const expectedRows = [...asks.map((ask) => `${ask[0]} `), " Deny+Approve", " Deny+Approve"];
 if (rowWords.join("|") !== expectedRows.join("|")) await fail(`the For you rows are ${JSON.stringify(listedRows)}`);
 if (JSON.stringify(listedRows.slice(0, asks.length)) !== JSON.stringify(asks.map((ask) => ask.slice(0, 4)))) await fail(`the task rows are ${JSON.stringify(listedRows)}, not ${JSON.stringify(asks)}`);
 const approvalsAt = asks.length;
 if (listedRows[approvalsAt][1] !== "Approve land #3" || listedRows[approvalsAt + 1][1] !== "Approve land #4" || listedRows[approvalsAt][2] !== "did: WORK b.txt"
-  || listedRows[2][1] !== "land it, or say what to change") await fail(`the Needs you rows read ${JSON.stringify(listedRows)}`);
+  || listedRows[1][1] !== "land it, or say what to change") await fail(`the Needs you rows read ${JSON.stringify(listedRows)}`);
 // ^ One list at a time: a tap on another pill switches, a tap on the open pill closes.
 await click(".pill[data-kind=tasks]");
 await until("!!document.querySelector('.reservoir-list[aria-label=Tasks]') && !document.querySelector('.reservoir-list[aria-label=\"For you\"]')", "a tap on Tasks did not switch the list");
@@ -977,7 +977,7 @@ await resize([1280, 800, 1]);
 await until("document.querySelectorAll('.pill:not([data-kind=threads])').length === 3", "the pills are not in the wide chat");
 const wide = await evaluate(`(() => ({ labels: [...document.querySelectorAll('.pill:not([data-kind=threads])')].map((node) => getComputedStyle(node.querySelector('.pill-label')).display === 'none' ? '' : node.querySelector('.pill-label').textContent.trim()).join('|'),
   names: [...document.querySelectorAll('.pill:not([data-kind=threads])')].map((node) => node.getAttribute('aria-label')).join('|') }))()`);
-if (wide.labels !== "For you|Tasks|Routines" || wide.names !== "9 for you|5 tasks|2 routines") await fail(`the wide pills read ${JSON.stringify(wide)}`);
+if (wide.labels !== "For you|Tasks|Routines" || wide.names !== "7 for you|5 tasks|2 routines") await fail(`the wide pills read ${JSON.stringify(wide)}`);
 await shot("pills-wide", ".composer-send");
 await resize([390, 844, 2]);
 await openReservoir();
@@ -1050,7 +1050,7 @@ for (const [width, height, scale] of [[390, 844, 2], [390, 560, 2], [900, 700, 1
   await resize([width, height, scale]);
   await openReservoir("tasks");
   // ^ The list holds every open task (`flow.place`): the project's own and the six runners.
-  const waitsForYou = new Set(beforeRunners.needs.filter((item) => item.kind !== "approval").map((item) => item.task));
+  const waitsForYou = new Set(beforeRunners.needs.map((item) => item.task));
   const shownTasks = beforeRunners.tasks.filter((task) => task.flow?.place && !waitsForYou.has(task.id)).length + 6;
   // ^ A task that waits for the owner is in the For you list, not here.
   await until(`document.querySelectorAll('.reservoir-list[aria-label=Tasks] .need[data-key^="run-"]').length === ${shownTasks}`, `the Tasks list does not show ${shownTasks} tasks at ${width} px`);

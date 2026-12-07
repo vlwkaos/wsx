@@ -155,6 +155,22 @@ fn the_list_and_the_counts_of_a_chat_agree() {
         "{own:?} {you:?}"
     );
     assert_eq!((own.needs, own.check, own.open), (3, 1, 1), "{own:?}");
+    // ^ A task with a pending approval of its own is that one row: its approval, counted once.
+    let land: ApprovalLine = serde_json::from_value(
+        json!({ "kind": "request", "id": "", "action": "land", "task": waits.id, "unix_ms": 7 }),
+    )
+    .unwrap();
+    store::append_approval(PROJECT, land).unwrap();
+    let both = needs::Attention::read(PROJECT, false);
+    let own = both.counts[home.name()];
+    assert_eq!((own.needs, own.open), (3, 1), "{own:?}");
+    assert!(
+        !both.items.iter().any(|item| item.task == Some(waits.id)),
+        "{both:?}"
+    );
+    assert!(!needs::task_needs(PROJECT, false)
+        .iter()
+        .any(|(_, need)| need.task == waits.id));
 
     // ^ A stop its chat is woken to answer (an orphan) waits on the lead: no For you row and no
     // reminder of the owner's, until the lead asks the owner about it.

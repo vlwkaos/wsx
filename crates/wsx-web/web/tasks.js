@@ -240,7 +240,7 @@ function Reservoir({ project, open, items, taskAsks, checks, tasks, waiting, thr
   // ^ The row whose action runs: a `tasks` event may remove it long before the answer comes.
   const cleared = useRef(null);
   // ^ A task that waits for the owner is in For you (`items`), not in this list: one row says how many wait.
-  const openTasks = tasks.filter((task) => task.flow?.place && !items.some((item) => item.task === task.id && item.kind !== "approval"));
+  const openTasks = tasks.filter((task) => task.flow?.place && !items.some((item) => item.task === task.id && (item.kind !== "approval" || task.stage === "needs_you")));
   const others = items.filter((item) => item.kind === "approval" || item.kind === "ask");
   // ^ The count of the For you pill: a task's To check items count each.
   const forYou = items.length + checks.length;

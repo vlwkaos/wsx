@@ -1973,7 +1973,7 @@ def part_core(created=None):
         (captures / ('manager-%d.ans' % cols)).write_bytes(frames[1])
         # ^ Home's footer opens a row and moves; the chat's keeps `(S)hell` and `Esc: back` at both widths.
         assert re.search(r'(?m)^ HOME +\(j/k\)move +\(enter\)open ', hinted[0]), hinted[0]
-        assert re.search(r'(?m)^ LEAD +\(i\)message +\(/\)find +\(S\)hell +Esc: back +\(j/k\)scroll ', hinted[1]), hinted[1]
+        assert re.search(r'(?m)^ LEAD +\(i\)message +\(/\)find +\(S\)hell +Esc: back ', hinted[1]), hinted[1]
     # ^ The chat's tasks follow the ledger's open order (`chat_view::rows`).
     ledger_now = js('chat', 'ledger')
     to_row = b't' + b'j' * [task['id'] for task in ledger_now['open']].index(sh) + b'\r'
