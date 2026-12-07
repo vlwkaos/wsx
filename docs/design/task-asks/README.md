@@ -20,6 +20,7 @@ The owner answered the open questions and asked to build now. **Decisions 1-9 be
 | c | A Threads list (web pill and list, TUI `T`) of threads that ask, wait for the lead or have an unread reply; one `thread_read{key}` log entry when the owner opens an unread thread | same |
 | d | Rows the main chat no longer adds: housekeeping runs, reminder posts per task (table in task-threads.md) | same |
 | e | The summary report, the title heading and the running sheet (below) | this README |
+| f | A task's To check items and the answers to them are one thread under the task's row (owner, 6688, on c192): replay (`replay.py --checks`) owner answers to items in the main chat 6 → 0, lead replies in check threads in the main chat 12 → 0, 7 task rows | [task-threads.md "A task's To check items are one thread"](../task-threads.md) |
 
 ### Built, and what the replay says
 

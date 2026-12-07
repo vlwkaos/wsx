@@ -629,11 +629,20 @@ pub struct ChatRow {
 
 impl ChatRow {
     fn new(kind: RowKind, key: String, entry: &ChatEntry, text: String) -> Self {
+        Self::blank(kind, key, entry.id(), entry.unix_ms, text)
+    }
+
+    /// A muted line of wsx that no log entry says: a task's root row (`thread::group_checks`).
+    pub(super) fn line(key: String, unix_ms: u64, text: String) -> Self {
+        Self::blank(RowKind::Line, key, None, unix_ms, text)
+    }
+
+    fn blank(kind: RowKind, key: String, id: Option<u64>, unix_ms: u64, text: String) -> Self {
         Self {
             kind,
             key,
-            id: entry.id(),
-            unix_ms: entry.unix_ms,
+            id,
+            unix_ms,
             author: None,
             name: None,
             tag: None,
@@ -702,13 +711,21 @@ pub fn read_for(
     let names = Names { own: &own };
     let viewer = super::chats::Viewer::new(store_id, dir.map(|dir| dir.chat.as_str()));
     let approvals = super::chats::approvals_of(super::store::read_approvals(store_id)?, &viewer);
-    let items = super::chats::checks_of(store_id, super::checks::open_items(store_id)?, &viewer);
+    // ^ Every item of the viewer's tasks, decided ones too: a task's To check talk is one thread
+    // (`thread::group_checks`), and the open items are the ones that still wait.
+    let every = super::chats::checks_of(store_id, super::checks::read(store_id)?, &viewer);
+    let items: Vec<CheckItem> = every
+        .iter()
+        .filter(|item| item.state == super::checks::CheckState::Open)
+        .cloned()
+        .collect();
     let page = match dir {
         Some(dir) => page(
             dir,
             window,
             &names,
             &super::chat_host::pending_approvals(&approvals),
+            &every,
             super::now_unix_ms(),
             edit,
         )?,
@@ -737,11 +754,13 @@ pub struct Page {
 /// Read `dir`'s chat at `window` and classify it: the log, the window's entries, the open
 /// questions and the rows. `edit` changes each entry of the window before its row is made (the
 /// web turns an owner message's file paths into attachments). `approvals`: see `chat_rows`.
+/// `checks`: the To check items of the chat's tasks, decided ones too (`thread::group_checks`).
 pub fn page(
     dir: &ChatDir,
     window: &Window,
     names: &Names,
     approvals: &[&ApprovalLine],
+    checks: &[CheckItem],
     now: u64,
     mut edit: impl FnMut(&mut ChatEntry),
 ) -> Result<Page> {
@@ -775,6 +794,7 @@ pub fn page(
         &waiting_ids(&log),
         names,
     );
+    super::thread::group_checks(&mut rows, checks);
     super::thread::mark_unread(&mut rows, &log);
     Ok(Page {
         log,

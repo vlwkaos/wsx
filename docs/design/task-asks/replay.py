@@ -4,6 +4,7 @@
 
     cargo run -q -p wsx-core --example chat_threads -- ~/.local/state/wsx/tasks/chats/wsx <since> <until> > rows.json
     python3 -I docs/design/task-asks/replay.py rows.json [rows-before.json]
+    python3 -I docs/design/task-asks/replay.py --checks rows.json rows-with-project-id.json   (To check talk, `chat_threads` 4th argument)
 Counts only; no text is printed.
 """
 import collections
@@ -64,7 +65,26 @@ def count(path, raw):
             "thread roots with a state": dict(collections.Counter(r["thread_state"] for r in rows if r.get("thread_state")))}
 
 
+def check_talk(before, after):
+    """To check talk in the main chat: the owner's answers to items and the lead's replies in their threads, before (rows
+    without `group_checks`) and after (rows from the example with a project id: a task's talk is one thread under its row)."""
+    def main(rows):
+        keys = {row["key"] for row in rows}
+        return [row for row in rows if not row.get("thread") or row["thread"] not in keys]
+    out = {}
+    for name, path in (("before", before), ("after", after)):
+        rows = json.load(open(path))
+        shown = main(rows)
+        out[name] = {"owner answers to items in the main chat": sum(1 for r in shown if r.get("quoted_check")),
+                     "lead replies in check threads in the main chat": sum(1 for r in shown if (r.get("thread") or "").startswith("check-")),
+                     "task rows (one per task with items)": sum(1 for r in rows if r["key"].startswith("task-"))}
+    return out
+
+
 if __name__ == "__main__":
+    if sys.argv[1] == "--checks":
+        print(json.dumps(check_talk(*sys.argv[2:4])))
+        sys.exit(0)
     raw = raw_log(os.path.expanduser("~/.local/state/wsx/tasks/chats/wsx"))
     for path in sys.argv[1:]:
         print(path, json.dumps(count(path, raw)))

@@ -5,6 +5,7 @@
 
 use super::chat::{ChatRow, RowKind, Speaker};
 use super::chat_host::{ChatEntry, ChatEvent};
+use super::checks::{CheckItem, CheckState};
 use serde::Serialize;
 use std::collections::{HashMap, HashSet};
 
@@ -26,6 +27,11 @@ const PRUNED: &str = "pruned: ";
 /// The thread key of a To check item: the web draws the item as a row of this key.
 pub fn check_key(id: &str) -> String {
     format!("check-{id}")
+}
+
+/// The thread key of a task's To check talk: the task's row is its root.
+pub fn task_key(task: u32) -> String {
+    format!("task-{task}")
 }
 
 /// Place `rows` (time order, of `entries`) in threads (`ChatRow::thread`):
@@ -269,6 +275,84 @@ pub fn listed(rows: &[ChatRow]) -> Vec<&ChatRow> {
         .collect();
     list.sort_by_key(|row| (rank(row), std::cmp::Reverse(row.unix_ms)));
     list
+}
+
+/// A task's To check items, the owner's answers to them and the lead's replies are one thread:
+/// the task's row is its root (key `task-<n>`), so the main chat shows the task once, saying how
+/// many items wait, and no item or answer as a row of its own. `items` are the chat's tasks'
+/// items, decided ones too; an answer whose item is not among them stays where `place` put it. The
+/// task's event line is the root (its key becomes `task-<n>`, so it stays one thread as the line
+/// changes); a task with no line in the window gets one. Nothing is stored.
+/// ref: docs/design/task-asks/README.md "A task's To check items are one thread"
+pub fn group_checks(rows: &mut Vec<ChatRow>, items: &[CheckItem]) {
+    let task_of: HashMap<&str, u32> = items
+        .iter()
+        .map(|item| (item.id.as_str(), item.task))
+        .collect();
+    let mut tasks: HashMap<u32, (u64, usize)> = HashMap::new();
+    for row in rows.iter_mut() {
+        let id = row
+            .quoted_check
+            .as_deref()
+            .or_else(|| row.thread.as_deref()?.strip_prefix("check-"));
+        let Some(&task) = id.and_then(|id| task_of.get(id)) else {
+            continue;
+        };
+        row.thread = Some(task_key(task));
+        tasks.entry(task).or_insert((row.unix_ms, 0));
+    }
+    for item in items.iter().filter(|item| item.state == CheckState::Open) {
+        let entry = tasks.entry(item.task).or_insert((item.added_unix_ms, 0));
+        entry.0 = entry.0.min(item.added_unix_ms);
+        entry.1 += 1;
+    }
+    for (task, (first, open)) in tasks {
+        let words = if open > 0 {
+            format!("{open} to check")
+        } else {
+            "all checked".into()
+        };
+        match rows
+            .iter()
+            .position(|row| row.kind == RowKind::Line && row.task == Some(task))
+        {
+            Some(at) => {
+                rows[at].key = task_key(task);
+                rows[at].text = format!("{} · {words}", rows[at].text);
+                rows[at].thread_state = None;
+            }
+            None => {
+                let at = rows.partition_point(|row| row.unix_ms <= first);
+                let mut root = ChatRow::line(task_key(task), first, format!("#{task} · {words}"));
+                root.task = Some(task);
+                rows.insert(at, root);
+            }
+        }
+        let at = rows
+            .iter()
+            .position(|row| row.key == task_key(task))
+            .unwrap_or_default();
+        rows[at].thread = None;
+        rows[at].thread_state = Some(if open > 0 {
+            ThreadState::Asks
+        } else {
+            ThreadState::Done
+        });
+    }
+    set_states_but_asking(rows);
+}
+
+/// `set_states` for the threads that have replies, keeping `Asks` on a task's root that has open items.
+fn set_states_but_asking(rows: &mut [ChatRow]) {
+    let asking: HashSet<String> = rows
+        .iter()
+        .filter(|row| row.thread_state == Some(ThreadState::Asks))
+        .map(|row| row.key.clone())
+        .collect();
+    set_states(rows);
+    for row in rows.iter_mut().filter(|row| asking.contains(&row.key)) {
+        row.thread_state = Some(ThreadState::Asks);
+    }
 }
 
 /// Keep only the newest row of each task among its event lines and the posts about it (a

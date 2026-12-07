@@ -39,7 +39,8 @@ export function conversation(entries, resolutions, approvals = [], checks = [], 
     if (said.some((row) => near(row) && same(row))) return;
     rows.push({ kind: "line", at: resolution.unix_ms, key: `res-${resolution.unix_ms}-${resolution.text}`, text: resolution.text, task: resolution.task });
   });
-  for (const item of checks) rows.push({ kind: "check", at: item.added_unix_ms, key: `check-${item.id}`, item });
+  // ^ A task's items are in its thread, under the task's row (wsx-core `thread::group_checks`): the chat shows the row.
+  for (const item of checks) rows.push({ kind: "check", at: item.added_unix_ms, key: `check-${item.id}`, item, thread: `task-${item.task}` });
   rows.sort((left, right) => left.at - right.at);
   // ^ Quiet replies in a row name the manager once.
   rows.forEach((row, index) => {
