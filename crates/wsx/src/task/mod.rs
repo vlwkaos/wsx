@@ -187,7 +187,9 @@ pub fn run(command: Invocation, common: Common) -> Result<()> {
         }
         Invocation::Task(TaskCmd::ChatHost { chat }) => chat_runner::run(&chat),
         Invocation::Task(TaskCmd::RepoHost { project_id }) => repo::run(&project_id),
-        Invocation::Task(TaskCmd::Slot { command }) => std::process::exit(slot::run(&command)?),
+        Invocation::Task(TaskCmd::Slot { alone, command }) => {
+            std::process::exit(slot::run(&command, alone)?)
+        }
         Invocation::Task(TaskCmd::TouchedScenarios { since }) => {
             cmd::deploy::touched_scenarios(since.as_deref())
         }

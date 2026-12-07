@@ -3327,14 +3327,16 @@ if RELEASED:
         for leftover in (SOCKET, LIFECYCLE):
             leftover.unlink(missing_ok=True)
 
+# ^ A timing measurement asks the scheduler for the Mac to itself (docs/design/scheduler.md). The
+# call reads the real wsx state, not this run's; terminal-latency.py isolates itself.
 latency_passes = 0
 latency_failures = 0
 for attempt in range(1, 4):
     print(f"terminal latency gate: attempt {attempt}/3", flush=True)
     result = subprocess.run(
-        [sys.executable, str(ROOT / "scripts" / "terminal-latency.py")],
+        [str(WSX), "task", "slot", "--alone", sys.executable, str(ROOT / "scripts" / "terminal-latency.py")],
         cwd=ROOT,
-        env=env | {"WSX_LATENCY_WORK": str(WORK / "terminal-latency")},
+        env=dict(os.environ, WSX_LATENCY_WORK=str(WORK / "terminal-latency")),
         check=False,
     )
     if result.returncode == 0:

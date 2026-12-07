@@ -347,6 +347,12 @@ pub fn decide(run: &Run, lane: &Lane) -> Verdict {
     }
 }
 
+/// Whether the load leaves a timing run (`wsx task slot --alone`) room to measure: the headroom a
+/// run beside another needs, or `LOAD_WAIT` waited, so a Mac that stays loaded does not starve it.
+pub fn has_room(load1: f64, cores: usize, waited: Duration) -> bool {
+    load1 < WIDEN_LOAD * cores as f64 || waited >= LOAD_WAIT
+}
+
 /// How long `command` runs: the median of its passed runs that the project's tasks recorded
 /// (`check_run` events), else `LOCAL_ROUND_MS`.
 pub fn typical_ms(project_id: &str, command: &str) -> u64 {

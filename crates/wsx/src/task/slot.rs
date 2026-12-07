@@ -167,6 +167,10 @@ pub fn admit(
     label: &str,
     load_since: &mut Option<Instant>,
 ) -> Result<Taken, String> {
+    // ^ The probe's lock goes as the file closes; a timing run that holds it refuses the probe.
+    if alone_lock(&store::state_dir()).is_ok_and(|lock| !try_lock(&lock)) {
+        return Err("queued: a timing run has the Mac to itself".into());
+    }
     let lane = want.lane;
     let run = Run {
         urgent: want.urgent.clone(),
@@ -191,6 +195,43 @@ pub fn admit(
     })
 }
 
+/// The lock of a timing run that has the Mac (`wsx task slot --alone`): while it is held, no lane
+/// admits a run.
+fn alone_lock(state: &Path) -> io::Result<File> {
+    let dir = state.join("tasks");
+    DirBuilder::new().mode(0o700).recursive(true).create(&dir)?;
+    OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(dir.join("alone.lock"))
+}
+
+/// Wait for the Mac to itself, one timing run at a time: from the lock on, no run starts, and the
+/// measurement waits for those that run to leave it room (`schedule::has_room`). It takes no
+/// slot, so a command that holds one may call it. ref: docs/design/scheduler.md
+fn take_alone() -> io::Result<File> {
+    let lock = alone_lock(&store::state_dir())?;
+    while !try_lock(&lock) {
+        std::thread::sleep(POLL);
+    }
+    let since = Instant::now();
+    loop {
+        let machine = schedule::sample(&store::state_dir());
+        if schedule::has_room(machine.load1, machine.cores, since.elapsed()) {
+            println!(
+                "the Mac to itself after {} s: load {:.0} on {} cores",
+                since.elapsed().as_secs(),
+                machine.load1,
+                machine.cores
+            );
+            return Ok(lock);
+        }
+        std::thread::sleep(POLL);
+    }
+}
+
 /// Set in the environment of a command that `wsx task slot` runs: it holds the slot already.
 const HELD_ENV: &str = "WSX_SLOT_HELD";
 
@@ -198,10 +239,12 @@ const HELD_ENV: &str = "WSX_SLOT_HELD";
 /// exit code. Only a deploy or a release takes it, so it goes before every task round
 /// (`Priority::Deploy`), and a deploy runs all its steps in one call. A `wsx task slot` inside the
 /// command runs its command at once: the slot is held, and a second ticket would wait for itself.
-/// Its label names the command, as a task's names the task (`status` words it).
-pub fn run(argv: &[String]) -> anyhow::Result<i32> {
+/// Its label names the command, as a task's names the task (`status` words it). `alone` takes no
+/// slot and gives the command the Mac to itself (`take_alone`).
+pub fn run(argv: &[String], alone: bool) -> anyhow::Result<i32> {
     use anyhow::Context;
-    let nested = std::env::var_os(HELD_ENV).is_some();
+    let _mac = alone.then(take_alone).transpose()?;
+    let nested = alone || std::env::var_os(HELD_ENV).is_some();
     let label = format!(
         "{} (pid {})",
         argv.join(" ").chars().take(120).collect::<String>(),

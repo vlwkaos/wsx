@@ -196,6 +196,9 @@ pub enum TaskCmd {
     /// smoke test and the release's live handoff wait here for the Mac's load (docs/design/scheduler.md).
     #[command(hide = true)]
     Slot {
+        /// A timing measurement: no slot is taken; the command gets the Mac to itself.
+        #[arg(long)]
+        alone: bool,
         #[arg(required = true, num_args = 1.., trailing_var_arg = true, allow_hyphen_values = true)]
         command: Vec<String>,
     },
