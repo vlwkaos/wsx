@@ -256,6 +256,9 @@ pub struct GlobalConfig {
     /// ref: docs/configuration.md "Refresh"
     #[serde(default, skip_serializing_if = "RefreshConfig::is_default")]
     pub refresh: RefreshConfig,
+    /// `[chat]`: how `wsx chat` lays out.
+    #[serde(default)]
+    pub chat: ChatConfig,
 }
 
 /// The `[refresh]` table: how often the TUI reads each source again and how long its loop
@@ -368,6 +371,20 @@ struct MemoryWire {
     engine: Option<MemoryEngine>,
 }
 
+/// `[chat]` of the global file: chat mode's layout.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct ChatConfig {
+    /// From this many columns the chat list is a sidebar and the selected chat shows beside it.
+    pub wide_columns: u16,
+}
+
+impl Default for ChatConfig {
+    fn default() -> Self {
+        Self { wide_columns: 110 }
+    }
+}
+
 impl Default for GlobalConfig {
     fn default() -> Self {
         Self {
@@ -389,6 +406,7 @@ impl Default for GlobalConfig {
             attention_priority: AttentionPriority::default(),
             memory: MemoryConfig::default(),
             refresh: RefreshConfig::default(),
+            chat: ChatConfig::default(),
         }
     }
 }
@@ -607,6 +625,7 @@ struct GlobalConfigWire {
     memory: MemoryWire,
     #[serde(default)]
     refresh: RefreshConfig,
+    chat: ChatConfig,
 }
 
 #[derive(Deserialize)]
@@ -777,6 +796,7 @@ impl<'de> Deserialize<'de> for GlobalConfig {
                 engine: wire.memory.engine.unwrap_or_default(),
             },
             refresh: wire.refresh,
+            chat: wire.chat,
         };
         config.migrate_reserved_names();
         Ok(config)
@@ -1329,6 +1349,10 @@ mod tests {
         );
         assert!(configured.port_visibility.shows_session(true));
 
+        assert_eq!(defaulted.chat.wide_columns, 110);
+        let wide: GlobalConfig = toml::from_str("[chat]\nwide_columns = 90\n").unwrap();
+        assert_eq!(wide.chat.wide_columns, 90);
+        assert!(toml::from_str::<GlobalConfig>("[chat]\nwide = 90\n").is_err());
         assert!(toml::from_str::<GlobalConfig>("port_visibility = \"sometimes\"\n").is_err());
         assert!(toml::from_str::<GlobalConfig>("attention_priority = \"done_first\"\n").is_err());
         assert!(toml::from_str::<GlobalConfig>("terminal_sidebar = \"sometimes\"\n").is_err());

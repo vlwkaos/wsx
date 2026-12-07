@@ -549,13 +549,51 @@ fn render_overlay(frame: &mut Frame, area: Rect, app: &mut App) {
             }
         }
         Mode::Panels { view } => panels::render(frame, area, view),
-        Mode::Chats { home } => match &home.view {
-            Some(view) => match &view.overview {
-                Some(overview) => chat_view::render_overview(frame, area, &view.project, overview),
-                None => chat_view::render(frame, area, view),
-            },
-            None => home::render(frame, area, home),
-        },
+        Mode::Chats { home } => {
+            // ^ From `chat.wide_columns` Home's list is a sidebar with the selected chat beside it.
+            let wide = area.width >= app.config.chat.wide_columns
+                && home.screen == crate::home::Screen::Home
+                && home.usage.is_none();
+            home.wide.set(wide);
+            home.areas.clear();
+            let mut rest = area;
+            if wide {
+                let side = home::sidebar_width(area.width);
+                home::render_sidebar(
+                    frame,
+                    Rect {
+                        width: side,
+                        ..area
+                    },
+                    home,
+                );
+                rest = Rect {
+                    x: area.x + side,
+                    width: area.width - side,
+                    ..area
+                };
+            }
+            match &home.view {
+                Some(view) => {
+                    view.sidebar.set(wide);
+                    match &view.overview {
+                        Some(overview) => chat_view::render_overview(
+                            frame,
+                            rest,
+                            &view.project,
+                            overview,
+                            &home.areas,
+                        ),
+                        None => chat_view::render(frame, rest, view, &home.areas),
+                    }
+                }
+                None if wide => {}
+                None => home::render(frame, area, home),
+            }
+            if let (true, Some((_, form))) = (wide, &home.new_chat) {
+                home::render_new_chat(frame, area, form);
+            }
+        }
         Mode::Workspace
         | Mode::Terminal { .. }
         | Mode::Move { .. }
@@ -1005,7 +1043,15 @@ fn chat_view_status(
         Region::Rail => (
             "CHATS",
             theme::ModeBadge::Info,
-            vec!["(j/k)move".into(), "Enter: open".into(), "Esc: back".into()],
+            vec![
+                "(j/k)move".into(),
+                "Enter: write".into(),
+                "(n)ew chat".into(),
+                "(d)close chat".into(),
+                "(tab)For you".into(),
+                "(?)help".into(),
+                "Esc: quit".into(),
+            ],
         ),
         // ^ The task beside the chat while it has the keys: its actions, then how to leave it.
         Region::Task => {
@@ -1015,7 +1061,7 @@ fn chat_view_status(
                     let mut hints = chat_view::detail_hints(view);
                     hints.insert(1, "(S)hell".into());
                     hints.push(
-                        if view.rail_shown() {
+                        if view.sidebar.get() {
                             "tab: chats"
                         } else {
                             "tab: chat"

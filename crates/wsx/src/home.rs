@@ -4,11 +4,12 @@
 //! ref: docs/tasks.md "TUI", docs/web-client-tasks.md "Home"
 use crate::{
     action::Action,
-    chat_view::ChatView,
+    chat_areas::{Areas, Spot},
+    chat_view::{ChatView, Region},
     refresh::{self, Due},
 };
 use serde_json::Value;
-use std::{collections::HashMap, path::PathBuf, sync::mpsc};
+use std::{cell::Cell, collections::HashMap, path::PathBuf, sync::mpsc};
 use wsx_core::task::{
     chats_home, ledger,
     needs::ChatCounts,
@@ -91,6 +92,11 @@ pub struct Home {
     pub loaded: bool,
     /// The chat a row opened, over the screen it came from.
     pub view: Option<Box<ChatView>>,
+    /// The chat list was drawn as a sidebar in the last frame (`ui::home::render`): the chat of
+    /// the selected row shows beside it (`sync_preview`).
+    pub wide: Cell<bool>,
+    /// What each region drew in the last frame, for the mouse (`chat_areas`).
+    pub areas: Areas,
     /// Unsent message lines of the chats left, by project and chat (none: the lead).
     drafts: HashMap<String, HashMap<Option<String>, String>>,
     /// The New chat form (`n`) and the project it makes the chat in.
@@ -116,6 +122,8 @@ impl Home {
             error: None,
             loaded: false,
             view: None,
+            wide: Cell::new(false),
+            areas: Areas::default(),
             drafts: HashMap::new(),
             new_chat: None,
             close_chat: None,
@@ -160,10 +168,9 @@ impl Home {
 
     /// Take finished reads and start the next check when due. True when something changed.
     pub fn poll(&mut self, due: Due) -> bool {
-        if let Some(view) = &mut self.view {
-            return view.poll(due);
-        }
-        let mut changed = false;
+        // ^ The list reads on while a chat shows: the sidebar is the list.
+        let mut changed = self.view.as_mut().is_some_and(|view| view.poll(due));
+        changed |= self.sync_preview();
         if let Some(rx) = &self.pending {
             match rx.try_recv() {
                 Ok(reads) => {
@@ -318,6 +325,159 @@ impl Home {
             _ => {}
         }
         false
+    }
+
+    /// A popup or form of Home's own is open: it takes every key first.
+    pub fn overlay(&self) -> bool {
+        self.new_chat.is_some()
+            || self.close_chat.is_some()
+            || self.help.is_some()
+            || self.usage.is_some()
+    }
+
+    /// At a wide terminal the chat of the selected row shows beside the list, and follows it as
+    /// it moves; the keys stay where they were (the sidebar's, when nothing was open). True when
+    /// the chat shown changed.
+    pub fn sync_preview(&mut self) -> bool {
+        if !self.wide.get() || self.screen != Screen::Home {
+            return false;
+        }
+        let Some(row) = self.chats.get(self.selected) else {
+            return false;
+        };
+        let (index, chat) = (row.project, (!row.main).then(|| row.chat.clone()));
+        let shows = self
+            .view
+            .as_ref()
+            .is_some_and(|view| view.shows(&self.projects[index].0, chat.as_deref()));
+        if shows {
+            return false;
+        }
+        let (region, sidebar) = self.view.as_ref().map_or((Region::Rail, true), |view| {
+            (view.region, view.sidebar.get())
+        });
+        self.close_view();
+        self.open(index, chat);
+        // ^ The next frame draws the sidebar again; a key before it finds the same layout.
+        if let Some(view) = &mut self.view {
+            view.region = region;
+            view.sidebar.set(sidebar);
+        }
+        true
+    }
+
+    /// A click or a wheel step, to the region drawn under the pointer (`Areas::at`): the wheel
+    /// scrolls it, a click selects the row there, gives the keys to the region and, on a link,
+    /// opens it as Enter does; on a row of Home it opens that chat. A popup or form of Home's own
+    /// takes the wheel only. The app then enters a session link or shows a task link's task.
+    pub fn mouse(&mut self, action: &Action) {
+        let (col, row, wheel) = match *action {
+            Action::MouseClick { col, row } => (col, row, None),
+            Action::MouseScroll { col, row, delta } => (col, row, Some(delta)),
+            _ => return,
+        };
+        let step = |delta: i8| match delta < 0 {
+            true => Action::NavigateUp,
+            false => Action::NavigateDown,
+        };
+        if self.overlay() {
+            if let Some(delta) = wheel {
+                self.key(&step(delta));
+            }
+            return;
+        }
+        let spot = self.areas.at(col, row);
+        let Some(view) = &mut self.view else {
+            // ^ Home or For you alone: the list.
+            match (spot, wheel) {
+                (Some(Spot::List(_)), Some(delta)) => self.select(isize::from(delta)),
+                (Some(Spot::List(Some(at))), None) => {
+                    self.selected = at;
+                    self.open_selected();
+                }
+                _ => {}
+            }
+            return;
+        };
+        if let Some(overview) = &mut view.overview {
+            if let Some(delta) = wheel {
+                overview.key(&step(delta));
+            }
+            return;
+        }
+        if let Some(help) = &mut view.help {
+            if let Some(delta) = wheel {
+                help.key(&step(delta));
+            }
+            return;
+        }
+        match (spot, wheel) {
+            (Some(Spot::List(_)), Some(delta)) => {
+                self.select(isize::from(delta));
+                self.sync_preview();
+            }
+            (Some(Spot::List(Some(at))), None) => {
+                self.selected = at;
+                // ^ The sidebar's row: its chat shows beside it, and a click is an Enter on it.
+                self.sync_preview();
+                if let Some(view) = &mut self.view {
+                    view.region = Region::Chat;
+                }
+            }
+            (Some(Spot::Messages { .. } | Spot::Item(_) | Spot::Chat), Some(delta)) => {
+                view.chat.wheel(delta)
+            }
+            (Some(Spot::Task), Some(delta)) => {
+                view.scroll = view.scroll.saturating_add_signed(i16::from(delta));
+            }
+            (Some(Spot::Tasks(_)), Some(delta)) => view.tasks_key(&step(delta)),
+            (Some(Spot::Messages { line, col }), None) => {
+                view.region = Region::Chat;
+                view.chat.click_message(line, col);
+            }
+            (Some(Spot::Item(line)), None) => {
+                view.region = Region::Chat;
+                view.chat.click_item(line);
+            }
+            (Some(Spot::Chat), None) => {
+                view.region = Region::Chat;
+                view.chat.give_keys();
+            }
+            (Some(Spot::Task), None) => {
+                if view.task_beside() {
+                    view.region = Region::Task;
+                }
+            }
+            (Some(Spot::Tasks(at)), None) => {
+                view.tasks = Some(at);
+                view.tasks_key(&Action::Select);
+            }
+            _ => {}
+        }
+    }
+
+    /// One key while the sidebar has the keys: the list's own, the chat beside it following the
+    /// selection. `Enter` gives the keys to the chat, `Tab` goes to For you. True when `wsx chat`
+    /// ends (`Esc`).
+    pub fn rail_key(&mut self, action: &Action) -> bool {
+        match action {
+            Action::Select if self.screen == Screen::Home && self.view.is_some() => {
+                if let Some(view) = &mut self.view {
+                    view.region = Region::Chat;
+                }
+                false
+            }
+            Action::InputTab | Action::InputBackTab => {
+                self.close_view();
+                self.switch();
+                false
+            }
+            _ => {
+                let quit = self.key(action);
+                self.sync_preview();
+                quit
+            }
+        }
     }
 
     fn selected_chat(&self) -> Option<&ChatRow> {

@@ -5,13 +5,16 @@ use super::{
     text::{fit, truncate_to_width},
     theme,
 };
-use crate::home::{Home, Screen, UsageView};
+use crate::{
+    chat_view::Region,
+    home::{Home, Screen, UsageView},
+};
 use ratatui::{
     layout::Rect,
     prelude::Stylize,
     style::Style,
     text::{Line, Span},
-    widgets::{Clear, Paragraph},
+    widgets::{Block, Borders, Clear, Padding, Paragraph},
     Frame,
 };
 use serde::Deserialize;
@@ -32,20 +35,71 @@ pub fn render(frame: &mut Frame, area: Rect, home: &Home) {
     let mut lines: Vec<Line> = note(home, width).into_iter().collect();
     lines.push(Line::raw(""));
     let chrome = lines.len();
-    let (body, selected) = match home.screen {
+    let listed = match home.screen {
         Screen::Home => chat_lines(home, width),
         Screen::ForYou => you_lines(home, width),
     };
-    let list = below(inner, chrome);
-    // ^ Keep the selected row in view; the list scrolls, the tabs stay.
-    let offset = selected.map_or(0, |line| {
-        (line + 2).saturating_sub(usize::from(list.height))
-    });
     frame.render_widget(Paragraph::new(lines), inner);
-    frame.render_widget(Paragraph::new(body).scroll((offset as u16, 0)), list);
+    render_list(frame, below(inner, chrome), listed, home);
     if let Some((_, form)) = &home.new_chat {
         render_new_chat(frame, area, form);
     }
+}
+
+/// `body` in `list`, scrolled to keep the `selected` line in view: the list scrolls, what is above stays.
+fn render_list(frame: &mut Frame, list: Rect, listed: Listed, home: &Home) {
+    let Listed {
+        lines,
+        selected,
+        owners,
+    } = listed;
+    let offset = selected.map_or(0, |line| {
+        (line + 2).saturating_sub(usize::from(list.height))
+    });
+    frame.render_widget(Paragraph::new(lines).scroll((offset as u16, 0)), list);
+    home.areas.list.set(list);
+    home.areas.list_offset.set(offset);
+    *home.areas.owners.borrow_mut() = owners;
+}
+
+/// A list's lines, the line of the selected row, and the row each line belongs to (the mouse's).
+struct Listed {
+    lines: Vec<Line<'static>>,
+    selected: Option<usize>,
+    owners: Vec<Option<usize>>,
+}
+
+/// The sidebar's width at a terminal `total` columns wide: a quarter of it, as wide as a row's
+/// two lines need and as narrow as leaves the chat its room.
+pub fn sidebar_width(total: u16) -> u16 {
+    (total / 4).clamp(28, 36)
+}
+
+/// The chat list as a sidebar: the chats only, every project's open chats newest first, as
+/// Home lists them (`chat_lines`: name, the project when the name does not say it, marks, age,
+/// the line under it). One area of fixed width with its own full-height border on the right, in
+/// the accent while the sidebar has the keys. ref: docs/tasks.md "TUI"
+pub fn render_sidebar(frame: &mut Frame, area: Rect, home: &Home) {
+    frame.render_widget(Clear, area);
+    let focused = home
+        .view
+        .as_ref()
+        .is_none_or(|view| view.focus() == Region::Rail);
+    let block = Block::default()
+        .borders(Borders::RIGHT)
+        .border_style(Style::default().fg(if focused {
+            theme::ACCENT
+        } else {
+            theme::TEXT_SUBTLE
+        }))
+        .padding(Padding::left(1));
+    let inner = block.inner(area);
+    frame.render_widget(block, area);
+    let mut lines: Vec<Line> = note(home, usize::from(inner.width)).into_iter().collect();
+    let chrome = lines.len();
+    let listed = chat_lines(home, usize::from(inner.width));
+    frame.render_widget(Paragraph::new(std::mem::take(&mut lines)), inner);
+    render_list(frame, below(inner, chrome), listed, home);
 }
 
 fn below(area: Rect, rows: usize) -> Rect {
@@ -60,7 +114,7 @@ fn below(area: Rect, rows: usize) -> Rect {
 /// The header row: `Home` and `For you` with what waits, the shown one as a chip; nothing while a
 /// chat shows.
 pub fn render_header(frame: &mut Frame, area: Rect, home: &Home) {
-    if home.view.is_none() && home.usage.is_none() {
+    if (home.view.is_none() || home.wide.get()) && home.usage.is_none() {
         frame.render_widget(Paragraph::new(tabs(home)), area);
     }
 }
@@ -116,19 +170,23 @@ fn age(unix_ms: u64) -> String {
 }
 
 /// A line of the empty screen: loading, or what to do.
-fn empty(home: &Home, words: &str) -> (Vec<Line<'static>>, Option<usize>) {
+fn empty(home: &Home, words: &str) -> Listed {
     let words = match (home.loaded, home.projects.is_empty()) {
         (_, true) => "No projects: run `wsx` and add one",
         (false, _) => "Loading chats",
         _ => words,
     };
-    (vec![muted(words)], None)
+    Listed {
+        lines: vec![muted(words)],
+        selected: None,
+        owners: vec![None],
+    }
 }
 
 /// Home's rows, two lines a chat as the web's: its name (the project's own for its main chat, the
 /// projects it runs in after another's), its marks and the time since its newest message; under it
 /// the most urgent need, else the last reply, else the goal. A question's name is in the accent.
-fn chat_lines(home: &Home, width: usize) -> (Vec<Line<'static>>, Option<usize>) {
+fn chat_lines(home: &Home, width: usize) -> Listed {
     if home.chats.is_empty() {
         return empty(home, "No chats yet: (n)ew chat");
     }
@@ -191,7 +249,13 @@ fn chat_lines(home: &Home, width: usize) -> (Vec<Line<'static>>, Option<usize>) 
             lines.push(second);
         }
     }
-    (lines, Some(home.selected * 2))
+    Listed {
+        owners: (0..home.chats.len())
+            .flat_map(|row| [Some(row); 2])
+            .collect(),
+        lines,
+        selected: Some(home.selected * 2),
+    }
 }
 
 /// A selected row: the row style, and every word in the text color, which every mark's color
@@ -206,11 +270,11 @@ fn selected_line(line: Line<'static>) -> Line<'static> {
 }
 
 /// The For you list: a band per chat, an item a line under it with the mark of its kind.
-fn you_lines(home: &Home, width: usize) -> (Vec<Line<'static>>, Option<usize>) {
+fn you_lines(home: &Home, width: usize) -> Listed {
     if home.items.is_empty() {
         return empty(home, "Nothing waits for you");
     }
-    let (mut lines, mut chosen) = (Vec::new(), 0);
+    let (mut lines, mut chosen, mut owners) = (Vec::new(), 0, Vec::new());
     for (at, item) in home.items.iter().enumerate() {
         let new_band = at == 0 || {
             let before = &home.items[at - 1];
@@ -224,6 +288,8 @@ fn you_lines(home: &Home, width: usize) -> (Vec<Line<'static>>, Option<usize>) {
                 truncate_to_width(&item.shown, width),
                 Style::default().fg(theme::TEXT).bold(),
             ));
+            // ^ A band's heading and the gap above it belong to no item.
+            owners.resize(lines.len(), None);
         }
         let (mark, color) = match item.kind.as_str() {
             "ask" => ("?", theme::WARNING),
@@ -242,8 +308,13 @@ fn you_lines(home: &Home, width: usize) -> (Vec<Line<'static>>, Option<usize>) {
             line = selected_line(line);
         }
         lines.push(line);
+        owners.push(Some(at));
     }
-    (lines, Some(chosen))
+    Listed {
+        lines,
+        selected: Some(chosen),
+        owners,
+    }
 }
 
 /// The spend of every project: Claude's limits, today and over 7 days with the chats' share, then

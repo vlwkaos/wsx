@@ -1,4 +1,4 @@
-//! The open chat of chat mode (`wsx chat`): the chat, the chat rail of its project, the chat's tasks
+//! The open chat of chat mode (`wsx chat`): the chat, the chat's tasks
 //! and the task shown beside it, read from the project's ledger off the UI thread and read again
 //! when a file of its task store changes. ref: docs/tasks.md "TUI"
 use crate::{
@@ -13,36 +13,17 @@ use wsx_core::task::{
     view, TaskState, WaitOn,
 };
 
-/// The chat rail's width, and the pane width from which it shows beside the chat: the chat
-/// alone keeps its 100 columns and more (docs/tasks.md "TUI").
-pub const RAIL_WIDTH: u16 = 24;
-pub const RAIL_MIN: u16 = 130;
 /// The pane width from which a task shows beside the chat, the chat at 40% of the rest.
 pub const BESIDE_MIN: u16 = 120;
 
 /// Where the keys go (docs/tasks.md "TUI"): the chat (its timeline or its message line,
-/// `task_chat::Focus`), the task beside it, or the chat rail.
+/// `task_chat::Focus`), the task beside it, or the sidebar (`Home`'s chat list, drawn at a wide
+/// terminal).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Region {
     Chat,
     Task,
     Rail,
-}
-
-/// What an item of the chat rail opens.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum RailTarget {
-    /// The project's lead (`open_chat(None)`); the main chat's row is this item.
-    Lead,
-    Chat(String),
-}
-
-/// An item of the chat rail: its name, the counts its marks show, what it opens.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct RailItem {
-    pub title: String,
-    pub counts: wsx_core::task::needs::ChatCounts,
-    pub target: RailTarget,
 }
 
 /// A check's answer: none when nothing is due, else the new stamp and the ledger read when it changed.
@@ -106,7 +87,7 @@ pub struct TaskRow {
 }
 
 /// The chat of one project, opened from Home or For you. `chat` is the chat shown; the rest
-/// reads the project's ledger for the rail, the chat's tasks and the task beside it.
+/// reads the project's ledger for the chat's tasks and the task beside it.
 pub struct ChatView {
     pub project: String,
     main: PathBuf,
@@ -118,12 +99,10 @@ pub struct ChatView {
     pub detail: Option<u64>,
     /// Where the keys go.
     pub region: Region,
-    /// The rail's items (`rail_list`) and the selected one.
-    rail_list: Vec<RailItem>,
-    pub rail: usize,
-    /// The pane's width at the last frame: the layout follows it (`rail_shown`, `task_drawn`), and
-    /// so do the keys that depend on what shows.
+    /// The pane's width at the last frame: the layout follows it (`task_drawn`), and so do the
+    /// keys that depend on what shows. `sidebar`: Home's chat list was drawn beside the chat.
     pub width: Cell<u16>,
+    pub sidebar: Cell<bool>,
     /// Unsent message lines of the chats left (`stash_draft`), by chat; none is the lead.
     drafts: std::collections::HashMap<Option<String>, String>,
     pub scroll: u16,
@@ -172,9 +151,8 @@ impl ChatView {
             help: None,
             confirm: None,
             region: Region::Chat,
-            rail: 0,
-            rail_list: rail_list(None),
             width: Cell::new(0),
+            sidebar: Cell::new(false),
             drafts: Default::default(),
             acting: None,
             notice: None,
@@ -232,19 +210,6 @@ impl ChatView {
             });
             let _ = tx.send(read);
         });
-    }
-
-    /// Show another chat of the project: the lead (none) or a named one (docs/tasks.md "Chats").
-    pub fn open_chat(&mut self, chat: Option<String>) {
-        self.stash_draft();
-        let mut open =
-            crate::task_chat::ChatScreen::new(self.project.clone(), self.main.clone(), chat);
-        if let Some(draft) = self.drafts.remove(&self.chat_key(open.chat.as_deref())) {
-            open.composer = crate::ui::input::InputState::with_value("> ", draft);
-        }
-        *self.chat = open;
-        self.tasks = None;
-        self.detail = None;
     }
 
     /// Keep the open chat's unsent message line for its next open, in this view.
@@ -309,7 +274,6 @@ impl ChatView {
             Ok(ledger) => {
                 self.rows = rows(&ledger);
                 self.ledger = Some(ledger);
-                self.rail_list = rail_list(self.ledger.as_ref());
                 // ^ The ledger's open and recent tasks, not the rows' own: the detail follows its task.
                 if let Some(id) = self.detail.filter(|_| self.detail_task().is_none()) {
                     self.task_gone(id);
@@ -467,19 +431,14 @@ impl ChatView {
     pub fn task_beside(&self) -> bool {
         self.detail_task().is_some()
     }
-    /// The region that takes the keys while the chat is open: the rail, the task (once its row
-    /// is read), else the chat.
+    /// The region that takes the keys while the chat is open: the sidebar (while it is drawn),
+    /// the task (once its row is read), else the chat.
     pub fn focus(&self) -> Region {
         match self.region {
-            Region::Rail => Region::Rail,
+            Region::Rail if self.sidebar.get() => Region::Rail,
             Region::Task if self.task_beside() => Region::Task,
             _ => Region::Chat,
         }
-    }
-
-    /// The rail shows beside the chat (the pane is `RAIL_MIN` wide).
-    pub fn rail_shown(&self) -> bool {
-        self.width.get() >= RAIL_MIN
     }
 
     /// The task beside the chat is drawn: beside it from `BESIDE_MIN`, else in the chat's place
@@ -500,9 +459,9 @@ impl ChatView {
                     self.region = Region::Chat;
                     return;
                 }
-                // ^ The cycle of `tab`: chat, task, rail (when drawn), chat.
+                // ^ The cycle of `tab`: chat, task, sidebar (when drawn), chat.
                 Action::InputTab => {
-                    self.region = if self.rail_shown() {
+                    self.region = if self.sidebar.get() {
                         Region::Rail
                     } else {
                         Region::Chat
@@ -530,11 +489,6 @@ impl ChatView {
         };
         self.detail_key(action);
     }
-    /// The rail's items, built at each ledger read (`rail_list`).
-    pub fn rail_items(&self) -> &[RailItem] {
-        &self.rail_list
-    }
-
     /// The main chat's name, as the ledger marks it.
     fn main_chat(&self) -> Option<&str> {
         self.ledger.as_ref().and_then(main_chat)
@@ -547,47 +501,9 @@ impl ChatView {
             .map(str::to_string)
     }
 
-    /// The rail item of the open chat.
-    pub fn rail_current(&self) -> Option<usize> {
-        let open = self.chat_key(self.chat.chat.as_deref());
-        self.rail_list.iter().position(|item| match &item.target {
-            RailTarget::Lead => open.is_none(),
-            RailTarget::Chat(name) => open.as_deref() == Some(name.as_str()),
-        })
-    }
-
-    /// `^g`: the keys go to the rail, its open chat selected.
-    pub fn focus_rail(&mut self) {
-        self.rail = self.rail_current().unwrap_or(0);
-        self.region = Region::Rail;
-    }
-
-    /// One key on the rail: `j`/`k` move, `Enter` opens the item (another chat closes the task
-    /// beside this one), `Esc` or `tab` gives the keys back to the chat.
-    pub fn rail_key(&mut self, action: &Action) {
-        let last = self.rail_list.len().saturating_sub(1);
-        match action {
-            Action::NavigateDown | Action::InputChar('j') => self.rail = (self.rail + 1).min(last),
-            Action::NavigateUp | Action::InputChar('k') => self.rail = self.rail.saturating_sub(1),
-            Action::InputEscape | Action::InputTab => self.region = Region::Chat,
-            Action::Select => {
-                self.rail = self.rail.min(last);
-                self.region = Region::Chat;
-                if self.rail_current() == Some(self.rail) {
-                    return;
-                }
-                match self
-                    .rail_list
-                    .get(self.rail)
-                    .map(|item| item.target.clone())
-                {
-                    Some(RailTarget::Lead) => self.open_chat(None),
-                    Some(RailTarget::Chat(name)) => self.open_chat(Some(name)),
-                    None => {}
-                }
-            }
-            _ => {}
-        }
+    /// The chat shown is `chat` (none: the lead) of `project`.
+    pub fn shows(&self, project: &str, chat: Option<&str>) -> bool {
+        self.project == project && self.chat.chat.as_deref() == chat
     }
 
     /// Run the owner action `what` of task `id` as the CLI does, off the UI thread; its
@@ -667,32 +583,4 @@ fn main_chat(ledger: &Value) -> Option<&str> {
         .iter()
         .find(|chat| chat["main"].as_bool() == Some(true))?["name"]
         .as_str()
-}
-
-/// The chat rail (docs/tasks.md "TUI"): the lead (with the main chat's counts), then the project's
-/// other open chats with their counts, newest message first.
-fn rail_list(ledger: Option<&Value>) -> Vec<RailItem> {
-    let mut items = vec![RailItem {
-        title: "Lead".into(),
-        counts: Default::default(),
-        target: RailTarget::Lead,
-    }];
-    let Some(ledger) = ledger else {
-        return items;
-    };
-    let mut chats: Vec<&Value> = ledger["chats"].as_array().into_iter().flatten().collect();
-    chats.sort_by_key(|chat| std::cmp::Reverse(chat["last_unix_ms"].as_u64().unwrap_or(0)));
-    for chat in chats {
-        let counts = serde_json::from_value(chat["counts"].clone()).unwrap_or_default();
-        if chat["main"] == true {
-            items[0].counts = counts;
-        } else if let Some(name) = chat["name"].as_str() {
-            items.push(RailItem {
-                title: chat["shown"].as_str().unwrap_or(name).to_string(),
-                counts,
-                target: RailTarget::Chat(name.to_string()),
-            });
-        }
-    }
-    items
 }

@@ -115,7 +115,14 @@ impl App {
             | Mode::RoutinePresetPicker { .. }
             | Mode::RoutineEditor { .. } => EventMode::Input,
             // ^ The chat and the New chat form take every character themselves.
-            Mode::Chats { home } if home.view.is_some() || home.new_chat.is_some() => {
+            // ^ The sidebar takes the keys of Home's list, as Home does.
+            Mode::Chats { home }
+                if home.new_chat.is_some()
+                    || (!home.overlay()
+                        && home.view.as_ref().is_some_and(|view| {
+                            view.focus() != crate::chat_view::Region::Rail
+                        })) =>
+            {
                 EventMode::Input
             }
             _ => EventMode::Normal,

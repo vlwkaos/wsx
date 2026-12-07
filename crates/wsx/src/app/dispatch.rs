@@ -132,11 +132,33 @@ impl App {
         }
         if let Mode::Chats { home } = &mut self.mode {
             self.needs_redraw = true;
-            // ^ Home and For you take their own keys; `q` or `Esc` on Home ends `wsx chat`.
-            let Some(view) = &mut home.view else {
+            // ^ The mouse goes to the region drawn under it (`Home::mouse`); what a link opened is
+            // then entered or shown as a key's would be.
+            if matches!(
+                action,
+                Action::MouseClick { .. } | Action::MouseScroll { .. }
+            ) {
+                home.mouse(&action);
+                let Some(view) = &mut home.view else {
+                    return Ok(());
+                };
+                if let Some(id) = view.chat.task.take() {
+                    view.open_task(id);
+                }
+                if let Some(id) = view.chat.session.take() {
+                    return self.action_open_session(runtime::SessionId(id), terminal);
+                }
+                return Ok(());
+            }
+            // ^ Home and For you, and a popup or form of Home's own over a chat, take their own
+            // keys; `q` or `Esc` on Home ends `wsx chat`.
+            if home.view.is_none() || home.overlay() {
                 if home.key(&action) {
                     self.should_quit = true;
                 }
+                return Ok(());
+            }
+            let Some(view) = &mut home.view else {
                 return Ok(());
             };
             // ^ The overview is read-only: it takes every key until `Esc`.
@@ -153,10 +175,14 @@ impl App {
                 return Ok(());
             }
             // ^ The region with the keys takes them (docs/tasks.md "TUI"); `^g` gives them to the
-            // rail from anywhere in the chat.
+            // sidebar from anywhere in the chat, and where none is drawn goes back to the list.
             use crate::chat_view::Region;
             if action == Action::ChatRail {
-                view.focus_rail();
+                if view.sidebar.get() {
+                    view.region = Region::Rail;
+                } else {
+                    home.close_view();
+                }
                 return Ok(());
             }
             let region = view.focus();
@@ -178,7 +204,9 @@ impl App {
             }
             match region {
                 Region::Rail => {
-                    view.rail_key(&action);
+                    if home.rail_key(&action) {
+                        self.should_quit = true;
+                    }
                     return Ok(());
                 }
                 Region::Task => {
@@ -187,7 +215,8 @@ impl App {
                 }
                 Region::Chat => {}
             }
-            let (beside, drawn) = (view.task_beside(), view.task_drawn());
+            let (beside, drawn, sidebar) =
+                (view.task_beside(), view.task_drawn(), view.sidebar.get());
             let mut leave = false;
             // ^ `o` and `t` are the overview and the chat's tasks only where the chat types
             // nothing; `tab` there gives the keys to a task shown beside it.
@@ -211,7 +240,10 @@ impl App {
             }
             // ^ A session link (Enter on it) is entered as `S` enters a shell.
             let session = view.chat.session.take();
-            if leave {
+            // ^ Esc from the chat goes back to the sidebar where one is drawn, else to the list.
+            if let (true, Some(view)) = (leave && sidebar, &mut home.view) {
+                view.region = Region::Rail;
+            } else if leave {
                 home.close_view();
             }
             if let Some(id) = session {

@@ -7,6 +7,7 @@ use super::{
     text::{self, cells, hard_wrap, truncate_to_width, wrap_cells},
     theme,
 };
+use crate::chat_areas::Areas;
 use crate::task_chat::{
     diagram_key, links, mermaid_at, parts, ChatScreen, Focus, Item, Part, THREAD_LINK,
 };
@@ -26,7 +27,7 @@ use wsx_core::task::chat_host::Level;
 /// Below this width a To check row drops where to look.
 const WHERE_MIN_WIDTH: usize = 100;
 
-pub fn render(frame: &mut Frame, area: Rect, chat: &ChatScreen) {
+pub fn render(frame: &mut Frame, area: Rect, chat: &ChatScreen, areas: &Areas) {
     frame.render_widget(Clear, area);
     let inner = Rect {
         x: area.x.saturating_add(1),
@@ -99,17 +100,17 @@ pub fn render(frame: &mut Frame, area: Rect, chat: &ChatScreen) {
     frame.render_widget(Paragraph::new(top), row(0, top_height));
     // ^ Newest at the bottom: a short chat sits on the items, not under the heading.
     let shown = (body.len() as u16).min(chat_height);
-    frame.render_widget(
-        Paragraph::new(body),
-        row(top_height + chat_height - shown, shown),
-    );
+    let messages = row(top_height + chat_height - shown, shown);
+    frame.render_widget(Paragraph::new(body), messages);
+    areas.messages.set(messages);
+    areas.first.set(first);
     let item_offset = item_selected
         .map(|line| (line + 2).saturating_sub(items_height as usize))
         .unwrap_or(0) as u16;
-    frame.render_widget(
-        Paragraph::new(items).scroll((item_offset, 0)),
-        row(top_height + chat_height, items_height),
-    );
+    let items_area = row(top_height + chat_height, items_height);
+    frame.render_widget(Paragraph::new(items).scroll((item_offset, 0)), items_area);
+    areas.items.set(items_area);
+    areas.items_offset.set(usize::from(item_offset));
     let composer_top = inner.height - composer_height;
     frame.render_widget(Paragraph::new(composed), row(composer_top, composer_height));
     if let Some((column, line)) = cursor {
@@ -450,25 +451,29 @@ pub fn chat_lines(
     marked: Option<u64>,
     opened: &HashSet<String>,
     bars: &HashMap<String, String>,
-) -> (Vec<Line<'static>>, Option<usize>) {
+) -> (Vec<Line<'static>>, Option<usize>, Hits) {
+    let mut hits = Hits::new();
     // ^ A thread's bar: one line under its row, the row's last link.
-    let bar_line =
-        |lines: &mut Vec<Line<'static>>, selected_line: &mut Option<usize>, row: &ChatRow| {
-            let Some(bar) = bars.get(&row.key) else {
-                return;
-            };
-            let on = selected == Some((row.unix_ms, THREAD_LINK));
-            if on {
-                *selected_line = Some(lines.len());
-            }
-            lines.push(Line::from(vec![
-                Span::raw("  "),
-                Span::styled(
-                    truncate_to_width(bar, width.saturating_sub(2).max(1)),
-                    link_style(on),
-                ),
-            ]));
+    let bar_line = |lines: &mut Vec<Line<'static>>,
+                    selected_line: &mut Option<usize>,
+                    hits: &mut Hits,
+                    row: &ChatRow| {
+        let Some(bar) = bars.get(&row.key) else {
+            return;
         };
+        let on = selected == Some((row.unix_ms, THREAD_LINK));
+        if on {
+            *selected_line = Some(lines.len());
+        }
+        let shown = truncate_to_width(bar, width.saturating_sub(2).max(1));
+        hits.entry(lines.len())
+            .or_default()
+            .push((2..2 + shown.chars().count(), (row.unix_ms, THREAD_LINK)));
+        lines.push(Line::from(vec![
+            Span::raw("  "),
+            Span::styled(shown, link_style(on)),
+        ]));
+    };
     let role = |row: &ChatRow| {
         (row.author == Some(Speaker::Agent))
             .then(|| Span::styled(" (lead)", Style::default().fg(theme::TEXT_SUBTLE)))
@@ -520,8 +525,14 @@ pub fn chat_lines(
             if on {
                 selected_line = Some(lines.len());
             }
-            lines.extend(muted_lines(row, width, opened.contains(&row.key), on));
-            bar_line(&mut lines, &mut selected_line, row);
+            let (muted, link) = muted_lines(row, width, opened.contains(&row.key), on);
+            if let Some(columns) = link {
+                hits.entry(lines.len())
+                    .or_default()
+                    .push((columns, (row.unix_ms, 0)));
+            }
+            lines.extend(muted);
+            bar_line(&mut lines, &mut selected_line, &mut hits, row);
             continue;
         }
         if index > 0 {
@@ -584,6 +595,9 @@ pub fn chat_lines(
                 selected_line = Some(lines.len());
             }
             let shown = truncate_to_width(quote, width.saturating_sub(4).max(1));
+            hits.entry(lines.len())
+                .or_default()
+                .push((4..4 + shown.chars().count(), (row.unix_ms, 0)));
             lines.push(Line::from(vec![
                 Span::styled("  ▎ ", Style::default().fg(theme::TEXT_SUBTLE)),
                 Span::styled(shown, style),
@@ -634,6 +648,7 @@ pub fn chat_lines(
                 push_shown(
                     &mut lines,
                     &mut selected_line,
+                    &mut hits,
                     shown,
                     bar,
                     row.unix_ms,
@@ -673,22 +688,28 @@ pub fn chat_lines(
             push_shown(
                 &mut lines,
                 &mut selected_line,
+                &mut hits,
                 shown,
                 bar,
                 row.unix_ms,
                 selected,
             );
         }
-        bar_line(&mut lines, &mut selected_line, row);
+        bar_line(&mut lines, &mut selected_line, &mut hits, row);
     }
-    (lines, selected_line)
+    (lines, selected_line, hits)
 }
+
+/// Where the links of a line are, by line: the columns each takes and the link (a message's time
+/// and its place in the message, as `ChatScreen::link`). A click reads it (`ChatScreen::link_at`).
+pub type Hits = HashMap<usize, Vec<(Range<usize>, (u64, usize))>>;
 
 /// A message's shown pieces as lines after its bar (or indent), links styled and the
 /// selected one's line noted.
 fn push_shown(
     lines: &mut Vec<Line<'static>>,
     selected_line: &mut Option<usize>,
+    hits: &mut Hits,
     shown: Vec<chat_table::Shown>,
     bar: Option<Color>,
     unix_ms: u64,
@@ -699,6 +720,7 @@ fn push_shown(
             Some(color) => Span::styled("│ ", Style::default().fg(color)),
             None => Span::raw("  "),
         }];
+        let mut column = 2;
         for (link, run) in chunk_by_link(&part) {
             let style = match link {
                 None => base,
@@ -707,9 +729,13 @@ fn push_shown(
                     if on {
                         *selected_line = Some(lines.len());
                     }
+                    hits.entry(lines.len())
+                        .or_default()
+                        .push((column..column + run.chars().count(), (unix_ms, link)));
                     link_style(on)
                 }
             };
+            column += run.chars().count();
             spans.push(Span::styled(run, style));
         }
         lines.push(Line::from(spans));
@@ -731,7 +757,12 @@ fn link_style(on: bool) -> Style {
     }
 }
 
-fn muted_lines(row: &ChatRow, width: usize, open: bool, on: bool) -> Vec<Line<'static>> {
+fn muted_lines(
+    row: &ChatRow,
+    width: usize,
+    open: bool,
+    on: bool,
+) -> (Vec<Line<'static>>, Option<Range<usize>>) {
     let faint = Style::default().fg(theme::TEXT_MUTED);
     let more = match row.kind {
         RowKind::Quiet => row.first_sentence.is_some(),
@@ -767,8 +798,11 @@ fn muted_lines(row: &ChatRow, width: usize, open: bool, on: bool) -> Vec<Line<'s
             style,
         ));
     }
+    let mut columns = None;
     if more {
         spans.push(Span::raw("  "));
+        let start: usize = spans.iter().map(|span| span.width()).sum();
+        columns = Some(start..start + word.len());
         spans.push(Span::styled(word, link));
     }
     let mut lines = vec![Line::from(spans)];
@@ -789,7 +823,7 @@ fn muted_lines(row: &ChatRow, width: usize, open: bool, on: bool) -> Vec<Line<'s
             }
         }
     }
-    lines
+    (lines, columns)
 }
 
 /// The marks of an event: its task, its new state in the tone `status::tone` names, and its
@@ -1032,16 +1066,32 @@ fn item_lines(chat: &ChatScreen, width: usize) -> (Vec<Line<'static>>, Option<us
     }
     // ^ The selected item's rows are lit across the width, as a selected task row is.
     if let Some(start) = selected {
-        let rows = match chat.items.get(chat.selected) {
-            Some(Item::Check(item)) => 2 + usize::from(!item.captures.is_empty()),
-            _ => 1,
-        };
+        let rows = chat.items.get(chat.selected).map_or(1, item_rows);
         for line in &mut lines[start..start + rows] {
             let pad = width.saturating_sub(line.width());
             line.spans.push(Span::raw(" ".repeat(pad)));
         }
     }
     (lines, selected)
+}
+
+/// How many lines `item_lines` draws for `item`.
+fn item_rows(item: &Item) -> usize {
+    match item {
+        Item::Check(item) => 2 + usize::from(!item.captures.is_empty()),
+        _ => 1,
+    }
+}
+
+/// The item that `item_lines` draws on `line` (the blank line above them is line 0).
+pub fn item_at(items: &[Item], line: usize) -> Option<usize> {
+    let mut start = 1;
+    items.iter().position(|item| {
+        let end = start + item_rows(item);
+        let found = (start..end).contains(&line);
+        start = end;
+        found
+    })
 }
 
 /// The most lines the message line grows to (`⌥⏎`); the cursor's line stays in view.

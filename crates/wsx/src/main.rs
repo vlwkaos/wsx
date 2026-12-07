@@ -3,6 +3,7 @@
 
 mod action;
 mod app;
+mod chat_areas;
 mod chat_view;
 mod cli;
 mod event;

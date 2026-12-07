@@ -31,6 +31,8 @@ use wsx_core::task::{
     thread, view,
 };
 
+/// Lines one wheel step scrolls.
+const WHEEL_LINES: i32 = 3;
 /// The host answers its status at once; a slower answer leaves the shown state as it was.
 const STATUS_TIMEOUT: Duration = Duration::from_secs(2);
 
@@ -521,6 +523,7 @@ struct Wrapped {
     marked: Option<u64>,
     lines: Arc<Vec<Line<'static>>>,
     selected: Option<usize>,
+    hits: crate::ui::task_chat::Hits,
     found: Option<(String, Found)>,
 }
 
@@ -773,6 +776,54 @@ impl ChatScreen {
         let count = self.items.len();
         if count > 0 {
             self.selected = (self.selected as isize + delta).rem_euclid(count as isize) as usize;
+        }
+    }
+
+    /// The link drawn at column `col` of wrapped line `line`.
+    fn link_at(&self, line: usize, col: usize) -> Option<(u64, usize)> {
+        let cache = self.wrapped.borrow();
+        let hits = cache.as_ref()?.hits.get(&line)?;
+        hits.iter()
+            .find(|(columns, _)| columns.contains(&col))
+            .map(|(_, link)| *link)
+    }
+
+    /// A click on the chat's messages: the keys go to them, and on a link it opens as Enter does.
+    pub fn click_message(&mut self, line: usize, col: usize) {
+        self.give_keys();
+        if let Some(link) = self.link_at(line, col) {
+            self.link = Some(link);
+            self.open_link();
+        }
+    }
+
+    /// A click on an item under the messages: the item is selected.
+    pub fn click_item(&mut self, line: usize) {
+        self.give_keys();
+        if let Some(at) = crate::ui::task_chat::item_at(&self.items, line) {
+            self.selected = at;
+        }
+    }
+
+    /// The keys go to the messages: a message line or a find in the middle is left as it is.
+    pub fn give_keys(&mut self) {
+        if matches!(self.focus, Focus::Compose | Focus::Find) {
+            self.focus = Focus::Chat;
+        }
+    }
+
+    /// The wheel: the messages scroll, the message line having the keys or not; a file or the
+    /// media list in place of them scrolls by its own keys.
+    pub fn wheel(&mut self, delta: i8) {
+        let lines = i32::from(delta) * WHEEL_LINES;
+        match self.focus {
+            Focus::File => self.scroll_file(lines),
+            Focus::Media => self.media_key(&match delta < 0 {
+                true => Action::NavigateUp,
+                false => Action::NavigateDown,
+            }),
+            // ^ Up shows older lines: the scroll counts up from the newest.
+            _ => self.scroll_by(-lines),
         }
     }
 
@@ -1441,7 +1492,7 @@ impl ChatScreen {
             cache.width == width && cache.link == self.link && cache.marked == self.marked
         });
         if !fresh {
-            let (lines, selected) = crate::ui::task_chat::chat_lines(
+            let (lines, selected, hits) = crate::ui::task_chat::chat_lines(
                 &self.rows,
                 width,
                 self.link,
@@ -1455,6 +1506,7 @@ impl ChatScreen {
                 marked: self.marked,
                 lines: Arc::new(lines),
                 selected,
+                hits,
                 found: None,
             });
         }

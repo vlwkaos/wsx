@@ -14,6 +14,9 @@ terminal_sidebar = "compact"
 terminal_title_position = "bottom"
 port_visibility = "non_agentic"
 attention_priority = "blocked_first"
+
+[chat]
+wide_columns = 110   # `wsx chat`: from this width the chat list is a sidebar and the selected chat shows beside it
 ```
 
 ## Refresh

@@ -5236,3 +5236,200 @@ fn chat_mode_follows_when_nothing_is_open() {
     app.terminal_return.as_mut().unwrap().1.close_chat = Some(0);
     assert!(!app.follow_is_safe_now());
 }
+
+/// A chat-mode app with two chats on Home, drawn once at `width` columns, so the areas the
+/// mouse reads are the ones of a frame.
+fn chats_app(width: u16) -> (App, Tui) {
+    let mut app = make_navigation_test_app();
+    app.open_chats();
+    let Mode::Chats { home } = &mut app.mode else {
+        panic!("chat mode")
+    };
+    let row = |chat: &str, at: u64| crate::home::ChatRow {
+        chat: chat.into(),
+        project: 0,
+        shown: chat.into(),
+        projects: vec!["navigation".into()],
+        main: false,
+        counts: Default::default(),
+        last_unix_ms: at,
+        line: format!("{chat} said hello"),
+        asks: false,
+    };
+    home.chats = vec![row("shared", 20), row("plain", 10)];
+    home.loaded = true;
+    draw_chats(&mut app, width);
+    (app, workspace_terminal())
+}
+
+/// Draw the app at `width` columns: its areas are those of the frame; the screen is returned.
+fn draw_chats(app: &mut App, width: u16) -> ratatui::buffer::Buffer {
+    let mut screen = ratatui::Terminal::new(ratatui::backend::TestBackend::new(width, 30)).unwrap();
+    screen.draw(|frame| crate::ui::render(frame, app)).unwrap();
+    screen.backend().buffer().clone()
+}
+
+fn chats_home(app: &mut App) -> &mut crate::home::Home {
+    let Mode::Chats { home } = &mut app.mode else {
+        panic!("chat mode")
+    };
+    home
+}
+
+/// A click on a row of Home opens that chat; Esc brings the list back.
+#[test]
+fn a_click_on_a_home_row_opens_that_chat() {
+    let (mut app, mut terminal) = chats_app(80);
+    let list = chats_home(&mut app).areas.list.get();
+    assert!(list.height > 4, "Home drew its list");
+    // ^ Two lines a row: the second row starts two lines down.
+    app.dispatch(
+        Action::MouseClick {
+            col: list.x + 2,
+            row: list.y + 2,
+        },
+        &mut terminal,
+    )
+    .unwrap();
+    let home = chats_home(&mut app);
+    let view = home.view.as_ref().expect("the chat opened");
+    assert_eq!(view.chat.chat.as_deref(), Some("plain"));
+    assert_eq!(home.selected, 1);
+}
+
+/// The wheel over the messages scrolls them while the message line has the keys; the wheel over
+/// the list moves the list.
+#[test]
+fn the_wheel_scrolls_the_region_under_the_pointer() {
+    use wsx_core::task::chat::{chat_rows, Names};
+    let (mut app, mut terminal) = chats_app(80);
+    let list = chats_home(&mut app).areas.list.get();
+    app.dispatch(
+        Action::MouseScroll {
+            col: list.x,
+            row: list.y,
+            delta: 1,
+        },
+        &mut terminal,
+    )
+    .unwrap();
+    assert_eq!(chats_home(&mut app).selected, 1, "the wheel moved the list");
+    chats_home(&mut app).open(0, Some("plain".into()));
+    let log: Vec<_> = (0..40)
+        .map(|n| {
+            serde_json::from_value(serde_json::json!({
+                "unix_ms": 100 + n, "kind": "message", "id": n + 1, "from": "owner",
+                "text": format!("message {n}"),
+            }))
+            .unwrap()
+        })
+        .collect();
+    let refs: Vec<&_> = log.iter().collect();
+    let view = chats_home(&mut app).view.as_mut().unwrap();
+    view.chat.rows = chat_rows(&refs, &[], &[], &[], &Names { own: "Atlas" });
+    view.chat.loaded = true;
+    view.chat.focus = crate::task_chat::Focus::Compose;
+    draw_chats(&mut app, 80);
+    let messages = chats_home(&mut app).areas.messages.get();
+    assert!(messages.height > 0, "the messages were drawn");
+    app.dispatch(
+        Action::MouseScroll {
+            col: messages.x + 2,
+            row: messages.y + 1,
+            delta: -1,
+        },
+        &mut terminal,
+    )
+    .unwrap();
+    let chat = &chats_home(&mut app).view.as_ref().unwrap().chat;
+    assert!(chat.scroll > 0, "the wheel scrolled up to older lines");
+    assert_eq!(
+        chat.focus,
+        crate::task_chat::Focus::Compose,
+        "the message line kept the keys"
+    );
+}
+
+/// A click on a `#N` link in a message shows that task, as Enter on it does.
+#[test]
+fn a_click_on_a_link_opens_it() {
+    use wsx_core::task::chat::{chat_rows, Names};
+    let (mut app, mut terminal) = chats_app(80);
+    chats_home(&mut app).open(0, Some("plain".into()));
+    let log: Vec<wsx_core::task::chat_host::ChatEntry> = vec![serde_json::from_value(
+        serde_json::json!({ "unix_ms": 100, "kind": "message", "id": 1, "from": "owner",
+                            "text": "see #7 for it" }),
+    )
+    .unwrap()];
+    let refs: Vec<&_> = log.iter().collect();
+    let view = chats_home(&mut app).view.as_mut().unwrap();
+    view.chat.rows = chat_rows(&refs, &[], &[], &[], &Names { own: "Atlas" });
+    view.chat.loaded = true;
+    draw_chats(&mut app, 80);
+    let messages = chats_home(&mut app).areas.messages.get();
+    // ^ The body line is the message's last: `  see #7 for it`, the link at columns 6 and 7.
+    let line = messages.y + messages.height - 1;
+    app.dispatch(
+        Action::MouseClick {
+            col: messages.x + 7,
+            row: line,
+        },
+        &mut terminal,
+    )
+    .unwrap();
+    let view = chats_home(&mut app).view.as_ref().unwrap();
+    assert_eq!(view.detail, Some(7), "the task of the link opened");
+}
+
+/// From `chat.wide_columns` Home's list is a sidebar of the chats only, the selected one shown
+/// beside it; the wheel over the sidebar moves the chat shown, a click gives the chat the keys.
+#[test]
+fn a_wide_terminal_lists_the_chats_beside_the_open_one() {
+    let (mut app, mut terminal) = chats_app(160);
+    let home = chats_home(&mut app);
+    assert!(home.wide.get(), "the sidebar was drawn");
+    assert!(
+        home.sync_preview(),
+        "the selected row's chat opened beside it"
+    );
+    let view = home.view.as_ref().unwrap();
+    assert_eq!(view.chat.chat.as_deref(), Some("shared"));
+    let screen = draw_chats(&mut app, 160);
+    let view = chats_home(&mut app).view.as_ref().unwrap();
+    assert_eq!(view.focus(), crate::chat_view::Region::Rail);
+    let list = chats_home(&mut app).areas.list.get();
+    assert_eq!(list.x, 1, "the list is the sidebar, at the left");
+    let screen: String = (0..80)
+        .map(|x| screen[(x, list.y)].symbol().to_string())
+        .collect();
+    assert!(screen.contains("shared"), "{screen}");
+    // ^ The wheel over the sidebar moves the selection, and the chat shown follows it.
+    app.dispatch(
+        Action::MouseScroll {
+            col: list.x + 1,
+            row: list.y,
+            delta: 1,
+        },
+        &mut terminal,
+    )
+    .unwrap();
+    let view = chats_home(&mut app).view.as_ref().unwrap();
+    assert_eq!(view.chat.chat.as_deref(), Some("plain"));
+    assert_eq!(
+        view.focus(),
+        crate::chat_view::Region::Rail,
+        "keys stay on the sidebar"
+    );
+    // ^ A click on a row shows its chat and gives it the keys.
+    app.dispatch(
+        Action::MouseClick {
+            col: list.x + 1,
+            row: list.y,
+        },
+        &mut terminal,
+    )
+    .unwrap();
+    let view = chats_home(&mut app).view.as_ref().unwrap();
+    assert_eq!(view.chat.chat.as_deref(), Some("shared"));
+    assert_eq!(view.focus(), crate::chat_view::Region::Chat);
+}

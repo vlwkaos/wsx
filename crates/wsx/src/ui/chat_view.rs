@@ -1,16 +1,17 @@
-//! The open chat of chat mode: the chat, the rail of its project, the chat's tasks over it and a
+//! The open chat of chat mode: the chat, the chat's tasks over it and a
 //! task's detail beside it, read-only. ref: docs/tasks.md "TUI"
 use super::{
     text::{fit, hard_wrap, truncate_to_width, wrap_cells},
     theme,
 };
-use crate::chat_view::{ChatView, Overview, Region, TaskRow, BESIDE_MIN, RAIL_WIDTH};
+use crate::chat_areas::Areas;
+use crate::chat_view::{ChatView, Overview, Region, TaskRow, BESIDE_MIN};
 use ratatui::{
     layout::Rect,
     prelude::Stylize,
-    style::{Color, Modifier, Style},
+    style::{Color, Style},
     text::{Line, Span},
-    widgets::{Block, Borders, Clear, Padding, Paragraph, Wrap},
+    widgets::{Block, Borders, Clear, Paragraph, Wrap},
     Frame,
 };
 use serde::Deserialize;
@@ -58,65 +59,49 @@ pub fn detail_hints(view: &ChatView) -> Vec<String> {
     hints
 }
 
-/// The open chat with the rail, its tasks and a task opened from it (docs/tasks.md "TUI"). The rail shows
-/// from `RAIL_MIN` columns, the task beside the chat from `BESIDE_MIN`; narrower, the region with
-/// the keys fills the pane. The width is kept for the keys (`ChatView::width`).
-pub fn render(frame: &mut Frame, area: Rect, view: &ChatView) {
+/// The open chat with its tasks and a task opened from it (docs/tasks.md "TUI"). The task shows
+/// beside the chat from `BESIDE_MIN` columns of the pane (the pane is what the sidebar leaves);
+/// narrower, the region with the keys fills it. The width is kept for the keys (`ChatView::width`).
+pub fn render(frame: &mut Frame, area: Rect, view: &ChatView, areas: &Areas) {
     let chat = &view.chat;
     view.width.set(area.width);
     let wide = area.width >= BESIDE_MIN;
-    match view.focus() {
-        Region::Rail if !view.rail_shown() => return render_rail(frame, area, view),
-        Region::Task if !wide => return render_task_beside(frame, area, view),
-        _ => {}
+    if view.focus() == Region::Task && !wide {
+        areas.task.set(area);
+        return render_task_beside(frame, area, view);
     }
-    let mut rest = area;
-    if view.rail_shown() {
-        render_rail(
-            frame,
-            Rect {
-                width: RAIL_WIDTH,
-                ..area
-            },
-            view,
-        );
-        rest = Rect {
-            x: area.x + RAIL_WIDTH,
-            width: area.width - RAIL_WIDTH,
-            ..area
-        };
-    }
+    let rest = area;
     if view.task_beside() && wide {
         let chat_width = rest.width * 2 / 5;
-        super::task_chat::render(
-            frame,
+        let (chat_area, task_area) = (
             Rect {
                 width: chat_width,
                 ..rest
             },
-            chat,
-        );
-        render_task_beside(
-            frame,
             Rect {
                 x: rest.x + chat_width,
                 width: rest.width - chat_width,
                 ..rest
             },
-            view,
         );
+        areas.chat.set(chat_area);
+        areas.task.set(task_area);
+        super::task_chat::render(frame, chat_area, chat, areas);
+        render_task_beside(frame, task_area, view);
     } else {
-        super::task_chat::render(frame, rest, chat);
+        areas.chat.set(rest);
+        super::task_chat::render(frame, rest, chat, areas);
     }
     if view.tasks.is_some() {
-        render_chat_tasks(frame, rest, view);
+        render_chat_tasks(frame, rest, view, areas);
     }
 }
 
 /// The chat's own open tasks over it (`t`): number, title and status, the selected one marked.
-fn render_chat_tasks(frame: &mut Frame, area: Rect, view: &ChatView) {
+fn render_chat_tasks(frame: &mut Frame, area: Rect, view: &ChatView, areas: &Areas) {
     let rows = view.chat_tasks();
     let popup = super::popup_upper(area, area.width.min(80), rows.len().max(1) as u16 + 2);
+    areas.tasks.set(popup);
     frame.render_widget(Clear, popup);
     let hints = Line::styled(
         " Enter detail  Esc close ",
@@ -166,72 +151,6 @@ fn render_chat_tasks(frame: &mut Frame, area: Rect, view: &ChatView) {
     frame.render_widget(Paragraph::new(lines), body);
 }
 
-/// A chat's name, then the marks of its counts, in `width` cells: the list's chat rows and the
-/// rail draw it alike.
-fn named_with_marks(
-    name: &str,
-    counts: &wsx_core::task::needs::ChatCounts,
-    width: usize,
-    style: Style,
-) -> Vec<Span<'static>> {
-    let marks = super::workspace_tree::tray_marks(counts.running, counts.needs, counts.check);
-    let marks_width: usize = marks.iter().map(|mark| mark.content.chars().count()).sum();
-    let mut spans = vec![Span::styled(
-        fit(name, width.saturating_sub(1 + marks_width)),
-        style,
-    )];
-    spans.extend(marks);
-    spans
-}
-
-/// The chat rail: "Chats", then an item a row, the open chat marked `▸` and the selected one
-/// reversed while the rail has the keys, kept in view; each item's marks after its name. A rule
-/// on its right side, in the accent while it has the keys.
-fn render_rail(frame: &mut Frame, area: Rect, view: &ChatView) {
-    frame.render_widget(Clear, area);
-    let focused = view.focus() == Region::Rail;
-    let color = if focused {
-        theme::ACCENT
-    } else {
-        theme::TEXT_SUBTLE
-    };
-    let block = Block::default()
-        .borders(Borders::RIGHT)
-        .border_style(Style::default().fg(color))
-        .padding(Padding::left(1));
-    let inner = block.inner(area);
-    frame.render_widget(block, area);
-    let width = inner.width as usize;
-    let items = view.rail_items();
-    let current = view.rail_current();
-    let selected = view.rail.min(items.len().saturating_sub(1));
-    let heading = vec![
-        Line::styled("Chats", Style::default().fg(color).bold()),
-        Line::raw(""),
-    ];
-    let (mut lines, mut selected_line) = (Vec::new(), 0);
-    for (index, item) in items.iter().enumerate() {
-        let mark = if current == Some(index) { "▸ " } else { "  " };
-        let mut style = Style::default().fg(theme::TEXT);
-        if focused && index == selected {
-            style = style.add_modifier(Modifier::REVERSED);
-            selected_line = lines.len();
-        }
-        lines.push(Line::from(named_with_marks(
-            &format!("{mark}{}", item.title),
-            &item.counts,
-            width,
-            style,
-        )));
-    }
-    let heading_height = heading.len() as u16;
-    frame.render_widget(Paragraph::new(heading), inner);
-    // ^ More chats than rows: the selected one stays in view, as the chat's items do.
-    let body = below(inner, usize::from(heading_height));
-    let offset = (selected_line + 1).saturating_sub(usize::from(body.height)) as u16;
-    frame.render_widget(Paragraph::new(lines).scroll((offset, 0)), body);
-}
-
 /// The task beside the chat (`ChatView::open_task`): its number and title, the action line,
 /// then its detail, after a rule in the accent while it has the keys. ref: docs/tasks.md "TUI"
 pub fn render_task_beside(frame: &mut Frame, area: Rect, view: &ChatView) {
@@ -277,8 +196,15 @@ pub fn render_task_beside(frame: &mut Frame, area: Rect, view: &ChatView) {
 /// The overview as written: headings bold, a fenced block (mermaid too) muted with its
 /// fences subtle, long lines wrapped. `Overview <project>` and the lines shown, as `3-30/64`,
 /// head it.
-pub fn render_overview(frame: &mut Frame, area: Rect, project: &str, overview: &Overview) {
+pub fn render_overview(
+    frame: &mut Frame,
+    area: Rect,
+    project: &str,
+    overview: &Overview,
+    areas: &Areas,
+) {
     frame.render_widget(Clear, area);
+    areas.overlay.set(area);
     let inner = Rect {
         x: area.x.saturating_add(1),
         width: area.width.saturating_sub(2),
