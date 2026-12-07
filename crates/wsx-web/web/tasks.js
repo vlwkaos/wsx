@@ -702,6 +702,10 @@ function Sheet({ label, fit = false, side = false, onClose, children }) {
     return () => { if (node.open) node.close(); };
   }, []);
   const cancel = (event) => { event.preventDefault(); onClose(); };
+  // ^ A dialog beside the chat is not modal and gets no cancel: Escape from inside it closes it.
+  useKey(beside, (event) => {
+    if (event.key === "Escape" && !event.defaultPrevented && event.target.closest?.("dialog") === dialog.current) cancel(event);
+  });
   const backdrop = (event) => { if (event.target === dialog.current) onClose(); };
   // ^ A drag down on the sheet's top or its bar moves it with the finger; past 80 px it closes.
   const drag = {
