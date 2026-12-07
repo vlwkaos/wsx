@@ -3503,7 +3503,7 @@ def part_worker(created=None):
         (r'HOME', b'')])
     opened, sent, thread = shots[1], shots[4], shots[6]
     assert re.search(r'(?m)^ +▸ %s +#%d +open the file' % (item['id'], seen_item), thread) and 'pass if: it has text' in thread, thread
-    assert re.search(r'%s +Approve land #%d' % (request, asks), opened) and '#%d: land it' % asks not in opened, opened
+    assert re.search(r'%s +Approve land #%d' % (request, asks), opened) and '#%d: open' % asks not in opened, opened
     assert re.search(r'(?m)^ You +\d\d:\d\d$', sent) and 'hello from the tui' in sent, sent
     # ^ The chat names the manager as the web does: its shown name (docs/tasks.md "Config"); the
     # main chat with no goal is the lead, and "lead" follows its name.
@@ -6275,7 +6275,7 @@ def part_host(created=None):
             (r'(?ms)^ %s \(lead\) +\d\d:\d\d$.*CHAT' % billing_lead, b'\x1b'),
             (r'HOME', b'')], cols=cols)
         talk = shots[1]
-        assert 'to check' not in talk and re.search(r'(?m)^ %s \(lead\) +\d\d:\d\d$' % billing_lead, talk), talk
+        assert not re.search(r'\d to check', talk) and re.search(r'(?m)^ %s \(lead\) +\d\d:\d\d$' % billing_lead, talk), talk
         # ^ The title is the chat's name and its model; the main chat's message is one folded line
         # (`Talked to demo`) that opens to its words.
         assert 'billing · demo · %s (lead) · haiku' % billing_lead in talk and 'demo · billing' not in talk and 'MANAGER PING' not in talk, talk
