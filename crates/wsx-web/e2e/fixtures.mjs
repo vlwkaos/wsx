@@ -9,7 +9,7 @@ import net from "node:net";
 import path from "node:path";
 
 const ROOT = path.resolve(import.meta.dirname, "../../..");
-export const BIN = path.join(ROOT, "target/debug");
+const BIN = path.join(ROOT, "target/debug");
 
 const freePort = () => new Promise((done, failed) => {
   const server = net.createServer().once("error", failed);
@@ -99,6 +99,8 @@ async function setUp(root, undo, stop) {
     WSX_SOCKET: path.join(root, "d.sock"),
     // ^ wsxd ends with this worker, also when the worker is killed.
     WSX_EXIT_WITH_PID: String(process.pid),
+    // ^ A task's turn starts at once, whatever the Mac's load (as `common::Fixture` of the Rust tests).
+    WSX_SCENARIO_SLOTS: "1",
   });
   // ^ Bounded: a hung wsx call fails the test instead of holding the worker.
   const run = (program, args, input) => execFileSync(program, args, { cwd: project, env, input, encoding: "utf8", stdio: ["pipe", "pipe", "pipe"], timeout: 30_000 });

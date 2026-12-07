@@ -23,5 +23,6 @@ pnpm exec playwright show-trace ../../../.work/e2e/results/<test>/trace.zip
 - Tests drive the page as a person does: replies from the fake lead, a finger on the phone, the wheel
   on the desktop. No DOM is injected and no app code is called from a test; a scroll made from a
   test script (`scrollIntoView`) says why at its line. `notify-settings.spec.mjs` also stubs the
-  browser's permission, subscription and platform, and hands `sw.js` its push and its tap.
+  browser's permission, subscription and platform, hands `sw.js` its push and its tap, and for iOS
+  keeps two notices of one tag in a list of its own.
 - New web checks go here (AGENTS.md "Test placement"); `scripts/web-*-check.mjs` only shrink.
