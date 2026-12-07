@@ -1592,6 +1592,8 @@ await evaluate("dispatchEvent(new PageTransitionEvent('pageshow', { persisted: t
 await runs("after a pageshow from the back-forward cache", ".log .typing .typing-dot");
 // ^ The reply is a row of its own after the dots go: the next check reads the chat once it is in (it follows the end).
 await until(`!document.querySelector('.log .typing') && ${replies} > ${beforeLong}`, "the long turn did not end with its reply", 400);
+// ^ A reply in a thread is counted with its bar: wait until the chat stops growing, so the sheet check below sees only what the sheet does.
+for (let last = -1, same = 0; same < 4;) { const height = await evaluate("document.querySelector('.log').scrollHeight"); same = height === last ? same + 1 : 0; last = height; await pause(150); }
 
 phase("The task sheet: a chip or a reservoir row opens it over the ");
 // --- The task sheet: a chip or a reservoir row opens it over the chat, and the chat does not
