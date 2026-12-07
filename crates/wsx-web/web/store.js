@@ -230,8 +230,7 @@ export function parseRoute(hash) {
   }
   // ^ `#/settings/secrets?add=<project>/<NAME>`: an agent's link to a list's field (docs/secrets.md "Agents").
   if (first === "settings") {
-    const [sub, query = ""] = (second ?? "").split("?");
-    return { screen: first, sub, add: new URLSearchParams(hash.split("?")[1] ?? query).get("add") };
+    return { screen: first, sub: second?.split("?")[0], add: new URLSearchParams(hash.split("?")[1] ?? "").get("add") };
   }
   if (first === "projects" || first === "machine") return { screen: first };
   if (first === "for-you") return { screen: "foryou" };

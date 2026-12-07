@@ -206,7 +206,8 @@ pub fn pair(named: Option<&str>, passkey: bool) -> Result<()> {
         else {
             anyhow::bail!("wsxd gave no passkey code");
         };
-        println!("passkey code for '{}': {code}", site.id);
+        // ^ wsxd's code, not the site's: any paired device of this wsx may use it once.
+        println!("passkey code: {code}");
         println!(
             "on the paired device open {}{}#/settings/secrets, choose Set up passkey and enter it within {} minutes",
             site.public.origin,

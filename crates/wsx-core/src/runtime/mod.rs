@@ -11,7 +11,7 @@ mod review;
 
 pub(crate) use client::lost_to_handoff;
 pub use client::{
-    ensure_available, ensure_background_available, lifecycle_marker_path, new_client_id,
+    ensure_available, ensure_background_available, lifecycle_marker_path, new_client_id, peer_pid,
     pending_upgrade, process_identity, recover_daemon, restart_daemon, upgrade_failure,
     write_lifecycle_marker, Availability, Client, DaemonRestart, DaemonStatus, EventMonitor,
     EventSignal, PendingUpgrade, RawTerminalStream, TerminalStream,

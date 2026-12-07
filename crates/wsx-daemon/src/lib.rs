@@ -108,13 +108,17 @@ const HANDOFF_RESTORE_WORKERS: usize = 4;
 /// wsxd holds the secret store in memory: no core file, and no debugger of the same user,
 /// copies it (docs/secrets.md "Storage"). Its routine supervisors hold values too.
 pub fn guard_memory() {
-    let none = libc::rlimit {
-        rlim_cur: 0,
-        rlim_max: 0,
-    };
     // SAFETY: plain system calls on this process.
     unsafe {
-        libc::setrlimit(libc::RLIMIT_CORE, &none);
+        // ^ The soft limit only: the shells and commands it starts inherit it, and the owner may
+        // raise theirs again (`ulimit -c`).
+        let mut core = libc::rlimit {
+            rlim_cur: 0,
+            rlim_max: 0,
+        };
+        libc::getrlimit(libc::RLIMIT_CORE, &mut core);
+        core.rlim_cur = 0;
+        libc::setrlimit(libc::RLIMIT_CORE, &core);
         #[cfg(target_os = "macos")]
         libc::ptrace(libc::PT_DENY_ATTACH, 0, std::ptr::null_mut(), 0);
         #[cfg(target_os = "linux")]

@@ -9,6 +9,7 @@ use std::{
     sync::{Arc, Condvar, Mutex, OnceLock, Weak},
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
+use wsx_core::runtime::{ApiError, PaneId};
 use wsx_core::{
     process::{run_bounded, Bound, Options, Stderr},
     secret::{
@@ -38,7 +39,7 @@ impl Peer {
     /// The peer of `stream`. A sandboxed peer counts only when wsxd itself runs outside a
     /// sandbox; inside one (a test in a task's boundary) all its peers share it.
     pub(crate) fn of(stream: &std::os::unix::net::UnixStream, actor: Option<String>) -> Self {
-        let pid = peer_pid(stream).unwrap_or(-1);
+        let pid = wsx_core::runtime::peer_pid(stream).unwrap_or(-1);
         Self {
             pid,
             sandboxed: !self_sandboxed() && (pid <= 0 || sandboxed(pid)),
@@ -62,42 +63,6 @@ impl Peer {
 
 fn current_peer() -> Option<Peer> {
     PEER.with(|peer| peer.borrow().clone())
-}
-
-#[cfg(target_os = "macos")]
-fn peer_pid(stream: &std::os::unix::net::UnixStream) -> Option<i32> {
-    use std::os::fd::AsRawFd;
-    let mut pid: libc::pid_t = 0;
-    let mut length = std::mem::size_of::<libc::pid_t>() as libc::socklen_t;
-    // SAFETY: LOCAL_PEERPID writes one pid_t into `pid`.
-    let status = unsafe {
-        libc::getsockopt(
-            stream.as_raw_fd(),
-            libc::SOL_LOCAL,
-            libc::LOCAL_PEERPID,
-            (&mut pid as *mut libc::pid_t).cast(),
-            &mut length,
-        )
-    };
-    (status == 0).then_some(pid)
-}
-
-#[cfg(not(target_os = "macos"))]
-fn peer_pid(stream: &std::os::unix::net::UnixStream) -> Option<i32> {
-    use std::os::fd::AsRawFd;
-    let mut credentials: libc::ucred = unsafe { std::mem::zeroed() };
-    let mut length = std::mem::size_of::<libc::ucred>() as libc::socklen_t;
-    // SAFETY: SO_PEERCRED writes one ucred into `credentials`.
-    let status = unsafe {
-        libc::getsockopt(
-            stream.as_raw_fd(),
-            libc::SOL_SOCKET,
-            libc::SO_PEERCRED,
-            (&mut credentials as *mut libc::ucred).cast(),
-            &mut length,
-        )
-    };
-    (status == 0).then_some(credentials.pid)
 }
 
 /// Whether Seatbelt confines `pid`.
@@ -295,6 +260,11 @@ fn list_of(path: &Path) -> Option<String> {
     })
 }
 
+/// `known` and the canonical `path` name one folder, also through a symlink.
+fn same_path(known: &Path, path: &Path) -> bool {
+    known == path || known.canonicalize().is_ok_and(|known| known == path)
+}
+
 fn known_list(path: &Path) -> Option<String> {
     let daemon = DAEMON.get().and_then(Weak::upgrade)?;
     let state = lock(&daemon.state);
@@ -302,12 +272,12 @@ fn known_list(path: &Path) -> Option<String> {
     let project = persisted
         .projects
         .iter()
-        .find(|project| project.path == path)
+        .find(|project| same_path(&project.path, path))
         .or_else(|| {
             let worktree = persisted
                 .worktrees
                 .iter()
-                .find(|worktree| worktree.path == *path)?;
+                .find(|worktree| same_path(&worktree.path, path))?;
             persisted
                 .projects
                 .iter()
@@ -341,16 +311,66 @@ pub(crate) fn session_env(cwd: &Path) -> Vec<(String, String)> {
     let Some(list) = list_of(cwd) else {
         return Vec::new();
     };
-    let Ok(loaded) = store().loaded.try_lock() else {
-        return Vec::new();
-    };
-    match &*loaded {
+    // ^ Never waits for the item's first read (a Keychain prompt after a rebuild).
+    match &*lock(&store().loaded) {
         Loaded::Ready(document) if document.sessions(&list) => document
             .env(Some(&list))
             .into_iter()
             .map(|(name, value)| (name, value.to_string()))
             .collect(),
         _ => Vec::new(),
+    }
+}
+
+/// A sandboxed peer, or one acting for an agent, neither types into nor reads a pane of a
+/// project whose new sessions get its values (docs/secrets.md "The model").
+pub(crate) fn guard_panes(daemon: &Daemon, panes: &[PaneId]) -> Result<(), ApiError> {
+    let Some(who) = current_peer().and_then(|peer| peer.refusal()) else {
+        return Ok(());
+    };
+    let lists: Vec<String> = {
+        let state = lock(&daemon.state);
+        let persisted = &state.persisted;
+        panes
+            .iter()
+            .filter_map(|pane| {
+                let session = persisted
+                    .panes
+                    .iter()
+                    .find(|known| known.pane.id == *pane)?
+                    .pane
+                    .session_id;
+                let worktree = persisted
+                    .sessions
+                    .iter()
+                    .find(|known| known.id == session)?
+                    .worktree_id;
+                let project = persisted
+                    .worktrees
+                    .iter()
+                    .find(|known| known.id == worktree)?
+                    .project_id;
+                let project = persisted
+                    .projects
+                    .iter()
+                    .find(|known| known.id == project)?;
+                Some(wsx_core::task::store::project_id(
+                    &project.name,
+                    &project.path,
+                ))
+            })
+            .collect()
+    };
+    match &*lock(&store().loaded) {
+        Loaded::Ready(document) if lists.iter().any(|list| document.sessions(list)) => {
+            Err(ApiError::new(
+                "secret_refused",
+                format!(
+                    "a {who} neither types into nor reads a session that has a project's secrets"
+                ),
+            ))
+        }
+        _ => Ok(()),
     }
 }
 
@@ -438,7 +458,9 @@ fn handle_inner(action: Action) -> Result<Response, SecretError> {
                 .ok_or_else(|| error(ErrorKind::ConfirmRequired, "this device has no passkey"))?;
             let challenge = passkey::encode(&random::<32>());
             let mut pending = lock(&store().challenges);
-            pending.retain(|pending| pending.expires > Instant::now());
+            // ^ One challenge per device at a time: a new one replaces the one before.
+            pending
+                .retain(|pending| pending.expires > Instant::now() && pending.device != device.id);
             pending.push(Pending {
                 challenge: challenge.clone(),
                 device: device.id,
@@ -790,6 +812,8 @@ fn run(
         project_env(project)
     };
     let redactor = Redactor::new(&values);
+    // ^ The answer must fit one wsxd response.
+    let tail_bytes = tail_bytes.min(wsx_core::runtime::MAX_RESPONSE_BYTES / 4);
     let mut command = std::process::Command::new(program);
     command
         .args(args)

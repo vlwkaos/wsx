@@ -561,8 +561,8 @@ fn run_in_wsxd(
             timed_out: true, ..
         } => Err(std::io::ErrorKind::TimedOut.into()),
         Response::Ran { exit, output, .. } => Ok(std::process::Output {
-            // ^ A command a signal ended has no code: it reads as a failure.
-            status: std::process::ExitStatus::from_raw(exit.unwrap_or(1) << 8),
+            // ^ A command a signal ended has no code, as when it ran here (SIGKILL's wait status).
+            status: std::process::ExitStatus::from_raw(exit.map_or(9, |code| code << 8)),
             stdout: output.into_bytes(),
             stderr: Vec::new(),
         }),

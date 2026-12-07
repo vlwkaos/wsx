@@ -121,6 +121,8 @@ Claude and Pi write their own transcripts (`~/.claude/projects`, Pi's session fo
 - **Limits.** Names match `[A-Z_][A-Z0-9_]{0,63}`. A value is at most 64 KiB, and the item at most 512 KiB.
 - **Reads and writes.** wsxd reads the item once at start and keeps the document in memory, `zeroize`d on drop. A change rewrites the item in place (`SecItemUpdate`), with no temporary file.
 - **wsxd's memory.** wsxd sets `RLIMIT_CORE` to 0 and calls `ptrace(PT_DENY_ATTACH)`, so neither a core file nor a same-user debugger copies its memory.
+- **Panes.** A sandboxed peer, or one with an actor, also neither acquires, views nor sends a prompt to a pane of a project whose switch is on (`secret::guard_panes`).
+- **Audit.** A refusal repeated by one peer moves its line's time; refusals leave first when the audit is full.
 - **Unreadable item.** An item that exists but cannot be read (the prompt was denied) is an error that names it. wsxd never writes over it. Routines and panels then run without values; a deploy gets none either and `wsx secret list` names the error.
 - **A sandboxed wsxd.** The item trusts the `wsxd` binary, so an agent that started that binary itself would read every value. A wsxd inside a sandbox therefore never opens the login keychain: only a keychain file `WSX_SECRET_KEYCHAIN` names, outside `~/Library/Keychains` (the tests' throwaway keychain).
 - **Loading.** wsxd reads the item on a thread of its own as it starts, so a Keychain prompt after a rebuild holds no client. A routine, a panel or a deploy waits for it; a new session does not and starts without values until it is read.
@@ -180,7 +182,7 @@ stateDiagram-v2
 - `secrets_read`: names, Show, Copy;
 - `secrets_write`: set, replace, remove, and the sessions switch.
 
-The web server enforces both bits. Global shows only on a site that reaches every project (`projects = "all"`): its values go to all of them. wsxd checks every passkey assertion itself, against the public key in the store. So the web server relays a confirm but cannot make one.
+The web server enforces both bits; a reveal needs `secrets_read` even with `secrets_write`. Global shows only on a site that reaches every project (`projects = "all"`): its values go to all of them. wsxd checks every passkey assertion itself, against the public key in the store. So the web server relays a confirm but cannot make one: no value leaves wsxd for it without the device's signature. It is still a process of the owner's outside any sandbox, so it could write as the CLI does. The page cannot show what a passkey prompt confirms: the passkey stops a stolen cookie, not a server that is no longer wsx's.
 
 | Route | Needs | Answer |
 |---|---|---|

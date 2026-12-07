@@ -509,6 +509,15 @@ async fn logout(State(app): State<Shared>, Paired(device): Paired) -> Outcome<Re
     if let Some(push) = &app.push {
         push.unsubscribe(&device.id);
     }
+    // ^ Its passkey goes with it (docs/secrets.md "Web"); a wsxd that does not answer keeps it.
+    let _ = blocking(|| {
+        secret::request(
+            &app.client,
+            secret::Action::PasskeyRemove {
+                device: app.site.passkey_device(&device.id),
+            },
+        )
+    });
     let cookie = format!(
         "{}=; Path={}; HttpOnly; SameSite=Strict; Max-Age=0",
         app.site.cookie_name(),
@@ -2366,9 +2375,9 @@ async fn push_mute(
 }
 
 // ---- Secrets: names for `secrets_read`, each value and each Save behind the device's passkey,
-// which wsxd checks itself. A body is parsed, wiped and never logged. ref: docs/secrets.md "Web"
+// which wsxd checks itself. No body is logged; a Save's is wiped once parsed. ref: docs/secrets.md "Web"
 
-use wsx_core::secret::{self as secret, Action as SecretAction, Response as SecretAnswer};
+use wsx_core::secret::{self, Action as SecretAction, Response as SecretAnswer};
 
 fn secret_device(app: &App, device: &Device) -> secret::Device {
     secret::Device {
@@ -2392,29 +2401,45 @@ fn secret_call(app: &App, action: SecretAction) -> Outcome<SecretAnswer> {
     })
 }
 
-fn allow_secrets(app: &App, write: bool) -> Outcome<()> {
-    match write {
-        true => allow(app, Capability::SecretsWrite, "changing secrets"),
-        false if app.site.allows(Capability::SecretsWrite) => Ok(()),
+/// The names: either secrets capability. A value needs `secrets_read`, a change `secrets_write`.
+fn allow_names(app: &App) -> Outcome<()> {
+    match app.site.allows(Capability::SecretsWrite) {
+        true => Ok(()),
         false => allow(app, Capability::SecretsRead, "secrets"),
     }
 }
 
-/// The lists this site reaches: Global only on a site that reaches every project (a value
-/// there goes to all of them), a project's when the site grants it.
-fn secret_list_reached(app: &App, list: &str) -> Outcome<()> {
+fn unexpected() -> Fault {
+    Fault::new(502, "unexpected", "wsxd answered something else")
+}
+
+/// The lists this site reaches, by id: Global only on a site that reaches every project (a
+/// value there goes to all of them), and each project the site grants.
+fn reached_lists(app: &App) -> Outcome<Vec<(String, String)>> {
     let grant = app.site.access.grant();
-    let reached = match list {
-        secret::GLOBAL => matches!(grant, crate::site::Grant::All),
-        id => crate::site::config_or_fault()?
-            .projects
-            .iter()
-            .any(|project| {
-                wsx_core::task::store::project_id(&project.name, &project.path) == id
-                    && grant.grants(&project.path)
-            }),
-    };
-    reached.then_some(()).ok_or_else(Fault::not_found)
+    let mut lists: Vec<(String, String)> = crate::site::config_or_fault()?
+        .projects
+        .iter()
+        .filter(|project| grant.grants(&project.path))
+        .map(|project| {
+            (
+                wsx_core::task::store::project_id(&project.name, &project.path),
+                project.name.clone(),
+            )
+        })
+        .collect();
+    if matches!(grant, crate::site::Grant::All) {
+        lists.insert(0, (secret::GLOBAL.into(), "Global".into()));
+    }
+    Ok(lists)
+}
+
+fn secret_list_reached(app: &App, list: &str) -> Outcome<()> {
+    reached_lists(app)?
+        .iter()
+        .any(|(id, _)| id == list)
+        .then_some(())
+        .ok_or_else(Fault::not_found)
 }
 
 /// A JSON body with values in it: parsed, then the received bytes wiped.
@@ -2428,35 +2453,46 @@ fn secret_body<T: serde::de::DeserializeOwned>(body: Bytes) -> Outcome<T> {
 }
 
 async fn secrets_list(State(app): State<Shared>, Paired(device): Paired) -> Outcome<Json<Value>> {
-    allow_secrets(&app, false)?;
+    allow_names(&app)?;
     let SecretAnswer::Lists {
         lists,
         audit,
         passkeys,
     } = secret_call(&app, SecretAction::List { log: false })?
     else {
-        return Err(Fault::new(
-            502,
-            "unexpected",
-            "wsxd answered something else",
-        ));
+        return Err(unexpected());
     };
+    let reached = reached_lists(&app)?;
+    let reaches = |list: &str| reached.iter().any(|(id, _)| id == list);
+    let global = reaches(secret::GLOBAL);
     let lists: Vec<_> = lists
         .into_iter()
-        .filter(|list| secret_list_reached(&app, &list.list).is_ok())
-        .collect();
-    let grant = app.site.access.grant();
-    let projects: Vec<Value> = crate::site::config_or_fault()?
-        .projects
-        .iter()
-        .filter(|project| grant.grants(&project.path))
-        .map(|project| {
-            json!({ "id": wsx_core::task::store::project_id(&project.name, &project.path), "name": project.name })
+        .filter(|list| reaches(&list.list))
+        .map(|mut list| {
+            // ^ That Global holds a name is Global's, which this site may not reach.
+            if !global {
+                list.names
+                    .iter_mut()
+                    .for_each(|name| name.overrides = false);
+            }
+            list
         })
         .collect();
+    let projects: Vec<Value> = reached
+        .iter()
+        .filter(|(id, _)| id != secret::GLOBAL)
+        .map(|(id, name)| json!({ "id": id, "name": name }))
+        .collect();
+    // ^ A passkey's line (no list) names a device of any site: only for a site that reaches all.
     let recent: Vec<_> = audit
         .into_iter()
-        .filter(|line| line.list.is_empty() || secret_list_reached(&app, &line.list).is_ok())
+        .filter(|line| {
+            if line.list.is_empty() {
+                global
+            } else {
+                reaches(&line.list)
+            }
+        })
         .collect();
     Ok(Json(json!({
         "lists": lists,
@@ -2484,11 +2520,11 @@ async fn secrets_challenge(
 ) -> Outcome<Json<Value>> {
     match &body.purpose {
         secret::Purpose::Reveal { list, .. } => {
-            allow_secrets(&app, false)?;
+            allow(&app, Capability::SecretsRead, "showing secrets")?;
             secret_list_reached(&app, list)?;
         }
         secret::Purpose::Save { .. } => {
-            allow_secrets(&app, true)?;
+            allow(&app, Capability::SecretsWrite, "changing secrets")?;
             secret_list_reached(&app, body.list.as_deref().unwrap_or_default())?;
         }
     }
@@ -2530,7 +2566,7 @@ async fn secrets_reveal(
     Paired(device): Paired,
     Json(body): Json<RevealBody>,
 ) -> Outcome<Json<Value>> {
-    allow_secrets(&app, false)?;
+    allow(&app, Capability::SecretsRead, "showing secrets")?;
     secret_list_reached(&app, &body.list)?;
     match secret_call(
         &app,
@@ -2568,7 +2604,7 @@ async fn secrets_save(
     Paired(device): Paired,
     body: Bytes,
 ) -> Outcome<Json<Value>> {
-    allow_secrets(&app, true)?;
+    allow(&app, Capability::SecretsWrite, "changing secrets")?;
     let body: SaveBody = secret_body(body)?;
     secret_list_reached(&app, &body.list)?;
     match secret_call(
@@ -2608,7 +2644,7 @@ async fn secrets_passkey(
     Paired(device): Paired,
     Json(body): Json<PasskeyBody>,
 ) -> Outcome<Json<Value>> {
-    allow_secrets(&app, false)?;
+    allow_names(&app)?;
     secret_call(
         &app,
         SecretAction::PasskeyRegister {

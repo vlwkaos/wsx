@@ -173,10 +173,30 @@ impl Document {
         self.projects.get(project).is_some_and(|list| list.sessions)
     }
 
+    /// Keep `line`. A refusal repeated from the same peer moves the last one's time instead,
+    /// and refusals go first when the audit is full, so a sandboxed peer cannot push the
+    /// owner's own lines out.
     pub fn audit(&mut self, line: AuditLine) {
+        if line.action == AuditAction::Refused {
+            if let Some(last) = self.audit.iter_mut().rev().find(|known| {
+                known.action == AuditAction::Refused
+                    && known.by == line.by
+                    && known.list == line.list
+                    && known.name == line.name
+            }) {
+                last.unix_ms = line.unix_ms;
+                return;
+            }
+        }
         self.audit.push(line);
-        let excess = self.audit.len().saturating_sub(MAX_AUDIT_LINES);
-        self.audit.drain(..excess);
+        while self.audit.len() > MAX_AUDIT_LINES {
+            let oldest = self
+                .audit
+                .iter()
+                .position(|known| known.action == AuditAction::Refused)
+                .unwrap_or(0);
+            self.audit.remove(oldest);
+        }
     }
 }
 

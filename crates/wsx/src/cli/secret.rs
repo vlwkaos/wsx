@@ -154,13 +154,20 @@ fn read_value(name: &str) -> Result<Value> {
     Ok(Value::new(text))
 }
 
-/// One line from the terminal with echo off, restored after.
+/// One line from the terminal with echo off, restored after, also when reading fails.
 fn read_hidden(text: &mut String) -> Result<()> {
     use std::os::fd::AsRawFd;
+    struct Restore(i32, libc::termios);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            // SAFETY: the terminal's own settings, read before they changed.
+            unsafe { libc::tcsetattr(self.0, libc::TCSANOW, &self.1) };
+        }
+    }
     let stdin = std::io::stdin();
     let fd = stdin.as_raw_fd();
-    // SAFETY: termios of this process's own terminal, put back before returning.
-    let saved = unsafe {
+    // SAFETY: termios of this process's own terminal.
+    let _restore = unsafe {
         let mut saved: libc::termios = std::mem::zeroed();
         anyhow::ensure!(
             libc::tcgetattr(fd, &mut saved) == 0,
@@ -169,13 +176,13 @@ fn read_hidden(text: &mut String) -> Result<()> {
         let mut quiet = saved;
         quiet.c_lflag &= !libc::ECHO;
         quiet.c_lflag |= libc::ECHONL;
-        libc::tcsetattr(fd, libc::TCSANOW, &quiet);
-        saved
+        anyhow::ensure!(
+            libc::tcsetattr(fd, libc::TCSANOW, &quiet) == 0,
+            "cannot turn the terminal's echo off, so no value is read from it"
+        );
+        Restore(fd, saved)
     };
-    let read = stdin.read_line(text);
-    // SAFETY: as above.
-    unsafe { libc::tcsetattr(fd, libc::TCSANOW, &saved) };
-    read.context("cannot read the value")?;
+    stdin.read_line(text).context("cannot read the value")?;
     Ok(())
 }
 
@@ -249,11 +256,17 @@ fn list(project: Option<&str>, global: bool, json: bool, log: bool) -> Result<()
     Ok(())
 }
 
+/// Whether a broker host runs this command for an agent (`WSX_TASK_ACTOR`).
+fn for_agent() -> bool {
+    std::env::var(wsx_core::task::owner::ACTOR_ENV).is_ok_and(|actor| !actor.is_empty())
+}
+
 /// For an agent (the broker host runs this command with `WSX_TASK_ACTOR`): exit 2 when the
 /// project's new sessions get its secrets, so no agent starts, types into or reads such a
-/// session (docs/secrets.md "The model").
+/// session (docs/secrets.md "The model"). wsxd refuses the same itself (`secret::guard_panes`);
+/// this says why, with the broker's exit code.
 pub(crate) fn refuse_agent_session(project: &str, path: &Path) -> Result<()> {
-    if std::env::var(wsx_core::task::owner::ACTOR_ENV).is_ok_and(|actor| !actor.is_empty()) {
+    if for_agent() {
         let id = wsx_core::task::store::project_id(project, path);
         let on = matches!(
             send(Action::List { log: false })?,
@@ -272,7 +285,7 @@ pub(crate) fn refuse_agent_session(project: &str, path: &Path) -> Result<()> {
 
 /// [`refuse_agent_session`] for the session or pane `selector` names.
 pub(crate) fn refuse_agent_pane(selector: &str, scope: &SessionScope) -> Result<()> {
-    if std::env::var(wsx_core::task::owner::ACTOR_ENV).is_err() {
+    if !for_agent() {
         return Ok(());
     }
     let snapshot = ops::runtime_snapshot(&runtime::Client::local())?;

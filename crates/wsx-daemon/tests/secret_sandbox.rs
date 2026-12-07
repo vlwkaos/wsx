@@ -63,6 +63,20 @@ fn a_sandboxed_peer_gets_no_value_and_makes_no_change() {
         "the sandboxed session got a value"
     );
 
+    // ^ Nor does it read an owner session of that project.
+    let owner = fixture.json(&["session", "create", "-p", "demo", "--json"]);
+    let peek = sandboxed(&[
+        "session",
+        "peek",
+        &owner["session_id"].to_string(),
+        "-p",
+        "demo",
+    ]);
+    assert!(
+        !peek.status.success() && String::from_utf8_lossy(&peek.stderr).contains("secrets"),
+        "{peek:?}"
+    );
+
     let refused = sandboxed(&["secret", "set", "STOLEN", "--global"]);
     assert!(!refused.status.success(), "{refused:?}");
     assert!(

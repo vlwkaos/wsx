@@ -43,9 +43,9 @@ def journey(**parts):
     if sys.platform != 'darwin':
         return
     c = SimpleNamespace(**parts)
-    ports = {name: c.free_port() for name in ('keys', 'plain')}
+    ports = {name: c.free_port() for name in ('keys', 'plain', 'writer')}
     files = {}
-    for name, capabilities in (('keys', '"secrets_read", "secrets_write"'), ('plain', '"chat_send"')):
+    for name, capabilities in (('keys', '"secrets_read", "secrets_write"'), ('plain', '"chat_send"'), ('writer', '"secrets_write"')):
         files[name] = c.site_file(name, (
             'id = "%s"\nname = "%s"\nport = %d\npublic_origin = "http://localhost:%d"\npanels = ["chat"]\ntheme = "default"\n'
             '[access]\nprojects = "all"\ncapabilities = [%s]\n[secrets]\nhide_after = 30\n') % (name, name, ports[name], ports[name], capabilities))
@@ -55,7 +55,7 @@ def journey(**parts):
                                    stdout=subprocess.DEVNULL, stderr=(c.work / (name + '.log')).open('a')))
         sites[name] = c.Site(ports[name], '', 'http://localhost:%d' % ports[name])
         c.wait(lambda: _up(sites[name]), name + ' site', 20)
-    keys, plain = sites['keys'], sites['plain']
+    keys, plain, writer = sites['keys'], sites['plain'], sites['writer']
     for name, site in sites.items():
         code = c.cli('web', 'pair', '--site', files[name]).stdout.splitlines()[0].rsplit(' ', 1)[1]
         status, headers, body = site.request('POST', '/api/pair', {'code': code.lower(), 'name': name + ' phone'}, raw=True)
@@ -113,7 +113,10 @@ def journey(**parts):
     assert status == 401 and body['error']['code'] == 'confirm_failed', 'a reused challenge: %s' % body
     status, body = keys.request('POST', '/api/secrets/reveal', {'list': 'global', 'name': 'GITHUB_TOKEN', 'assertion': assertion(reveal, forge=True)})
     assert status == 401 and body['error']['code'] == 'confirm_failed', 'a forged assertion: %s' % body
-    c.ok('secrets: a reveal answers 401 without an assertion, for a reused challenge and a forged one, and 200 no-store with one')
+    assert writer.request('GET', '/api/secrets')[0] == 200
+    assert writer.request('POST', '/api/secrets/challenge', {'purpose': reveal})[0] == 403, 'secrets_write alone shows no value'
+    c.ok('secrets: a reveal answers 401 without an assertion, for a reused challenge and a forged one, and 200 no-store with one; '
+         'secrets_write alone reveals nothing')
 
     good = [{'name': 'NEW_TOKEN', 'value': NEW}, {'name': 'GITHUB_TOKEN', 'value': OWN + '_gh'}]
     bad = good + [{'name': 'bad name', 'value': 'whatever-value'}]
@@ -138,6 +141,11 @@ def journey(**parts):
             assert value.encode() not in stored.read_bytes(), stored
     c.ok('secrets: a Save answers 403 without secrets_write, 401 without an assertion, stores none with a bad change, '
          'and one audit line per change; the server log and its state hold no value')
+
+    # ^ Unpairing drops the device's passkey.
+    assert keys.request('POST', '/api/logout', {})[0] == 200
+    assert 'Passkey keys phone' in c.cli('secret', 'list', '--log').stdout
+    c.ok('secrets: unpairing a device drops its passkey')
 
     if c.browser:
         code = c.cli('web', 'pair', '--site', files['keys']).stdout.splitlines()[0].rsplit(' ', 1)[1]

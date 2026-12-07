@@ -114,7 +114,7 @@ pub(super) fn allowed(argv: &[String], policy: Policy) -> Result<()> {
 fn secret_allowed(argv: &[String], policy: Policy) -> Result<()> {
     if !argv
         .get(1)
-        .is_some_and(|sub| sub == "list" || sub.starts_with('-'))
+        .is_some_and(|sub| ["list", "-h", "--help"].contains(&sub.as_str()))
     {
         bail!("{SECRET_OWNER}");
     }

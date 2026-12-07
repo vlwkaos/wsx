@@ -31,12 +31,39 @@ fn keychain() -> io::Result<Option<std::path::PathBuf>> {
             "a sandboxed wsxd does not open the login keychain",
         ));
     };
-    let login = real_home().join("Library/Keychains");
-    let resolved = path
-        .parent()
-        .and_then(|parent| parent.canonicalize().ok())
-        .unwrap_or_default();
-    if resolved.starts_with(login.canonicalize().unwrap_or(login)) {
+    // ^ By the file itself: a symlink or a hard link elsewhere to a login keychain is refused too.
+    let keychains = real_home().join("Library/Keychains");
+    let file = std::fs::metadata(&path).ok();
+    let canonical = path.canonicalize().unwrap_or_else(|_| path.clone());
+    let login_file = |entry: &std::path::Path| {
+        std::fs::metadata(entry)
+            .ok()
+            .zip(file.as_ref())
+            .is_some_and(|(login, file)| {
+                use std::os::unix::fs::MetadataExt;
+                login.dev() == file.dev() && login.ino() == file.ino()
+            })
+    };
+    let mut known = Vec::new();
+    for dir in [keychains.clone()].into_iter().chain(
+        std::fs::read_dir(&keychains)
+            .into_iter()
+            .flatten()
+            .flatten()
+            .map(|entry| entry.path())
+            .filter(|entry| entry.is_dir()),
+    ) {
+        known.extend(
+            std::fs::read_dir(dir)
+                .into_iter()
+                .flatten()
+                .flatten()
+                .map(|entry| entry.path()),
+        );
+    }
+    if canonical.starts_with(keychains.canonicalize().unwrap_or(keychains))
+        || known.iter().any(|entry| login_file(entry))
+    {
         return Err(io::Error::new(
             io::ErrorKind::PermissionDenied,
             "a sandboxed wsxd opens no keychain of ~/Library/Keychains",
@@ -338,7 +365,7 @@ mod imp {
             .args(args)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
-            .stderr(Stdio::null())
+            .stderr(Stdio::piped())
             .spawn()
             .map_err(|error| {
                 io::Error::new(
@@ -361,8 +388,23 @@ mod imp {
             .take()
             .expect("piped")
             .read_to_end(&mut bytes)?;
+        let mut said = String::new();
+        let _ = child
+            .stderr
+            .take()
+            .expect("piped")
+            .read_to_string(&mut said);
         let status = child.wait()?;
-        Ok((status.success() && !bytes.is_empty()).then_some(bytes))
+        match (status.success(), bytes.is_empty(), said.trim().is_empty()) {
+            (true, false, _) => Ok(Some(bytes)),
+            // ^ Not found: no output and no error. Anything else is an unreadable item, never
+            // one to write over.
+            (_, true, true) => Ok(None),
+            _ => Err(io::Error::other(format!(
+                "the Secret Service item '{SERVICE}' cannot be read: {}",
+                said.trim()
+            ))),
+        }
     }
 
     pub(super) fn write(path: &Option<PathBuf>, bytes: &[u8]) -> io::Result<()> {

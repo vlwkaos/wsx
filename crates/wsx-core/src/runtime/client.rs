@@ -848,7 +848,7 @@ fn validate_peer_owner(_stream: &UnixStream) -> io::Result<()> {
 // ^ docs/daemon-live-upgrade.md "A stuck handoff": the kernel names the process that serves a
 // connection. Its UID and start time come from the kernel too.
 #[cfg(target_os = "macos")]
-fn peer_pid(stream: &UnixStream) -> io::Result<libc::pid_t> {
+pub fn peer_pid(stream: &UnixStream) -> io::Result<libc::pid_t> {
     let mut pid: libc::pid_t = 0;
     let mut length = std::mem::size_of::<libc::pid_t>() as libc::socklen_t;
     // ^ The kernel writes at most `length` bytes into this pid_t.
@@ -895,7 +895,7 @@ pub fn process_identity(pid: libc::pid_t) -> io::Result<(libc::uid_t, u128)> {
 }
 
 #[cfg(target_os = "linux")]
-fn peer_pid(stream: &UnixStream) -> io::Result<libc::pid_t> {
+pub fn peer_pid(stream: &UnixStream) -> io::Result<libc::pid_t> {
     let mut credentials: libc::ucred = unsafe { std::mem::zeroed() };
     let mut length = std::mem::size_of::<libc::ucred>() as libc::socklen_t;
     // ^ The kernel writes at most `length` bytes into this ucred.

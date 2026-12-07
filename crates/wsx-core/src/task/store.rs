@@ -1003,8 +1003,11 @@ pub fn adopt_deploy_lock(project_id: &str, fd: i32) -> Result<File> {
         );
     }
     // ^ Not handed on again: a wsxd this run starts would hold the lock after the run ends.
+    // SAFETY: fcntl only sets a flag of the open descriptor fstat checked above.
+    if unsafe { libc::fcntl(fd, libc::F_SETFD, libc::FD_CLOEXEC) } != 0 {
+        bail!("cannot keep descriptor {fd} to this process");
+    }
     // SAFETY: `fd` is open (fstat passed) and this process owns it from here on.
-    unsafe { libc::fcntl(fd, libc::F_SETFD, libc::FD_CLOEXEC) };
     Ok(unsafe { <File as std::os::unix::io::FromRawFd>::from_raw_fd(fd) })
 }
 

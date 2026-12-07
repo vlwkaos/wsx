@@ -51,6 +51,14 @@ pub(crate) fn handle_inner(daemon: &Arc<Daemon>, request: Request) -> Result<Res
     {
         return Err(api("daemon_replacing", "wsxd live handoff is in progress"));
     }
+    // ^ An agent's prompt into a pane is typing into it (docs/secrets.md "The model").
+    if let Request::AgentExchangeCreate { pane_id, .. }
+    | Request::AgentExchangeCreateStashingDraft { pane_id, .. }
+    | Request::AgentExchangeCreateKeyed { pane_id, .. }
+    | Request::AgentSteer { pane_id, .. } = &request
+    {
+        crate::secret::guard_panes(daemon, &[*pane_id])?;
+    }
     match request {
         Request::Hello { protocol, .. } => {
             if protocol != PROTOCOL_VERSION {
@@ -170,6 +178,7 @@ pub(crate) fn handle_inner(daemon: &Arc<Daemon>, request: Request) -> Result<Res
             client_id,
             takeover,
         } => {
+            crate::secret::guard_panes(daemon, &[pane_id])?;
             let (revision, _) = acquire_terminal_lease(daemon, pane_id, client_id, takeover)?;
             Ok(Response::Ack { revision })
         }
@@ -206,8 +215,14 @@ pub(crate) fn handle_inner(daemon: &Arc<Daemon>, request: Request) -> Result<Res
             request_claude_reconcile(daemon, pane_id, key_interrupts_agent(&key));
             Ok(Response::Ack { revision })
         }
-        Request::View { pane_ids } => view(daemon, pane_ids),
-        Request::Frames { pane_ids } => frames(daemon, pane_ids),
+        Request::View { pane_ids } => {
+            crate::secret::guard_panes(daemon, &pane_ids)?;
+            view(daemon, pane_ids)
+        }
+        Request::Frames { pane_ids } => {
+            crate::secret::guard_panes(daemon, &pane_ids)?;
+            frames(daemon, pane_ids)
+        }
         Request::AgentReport {
             pane_id,
             runtime_generation,

@@ -723,7 +723,6 @@ struct RunSpec {
     /// Gets `stdout.log`, `stderr.log`, `pid` and at the end `result.json`.
     dir: PathBuf,
     /// The project's secrets: set for the command, and redacted from its output.
-    #[serde(default)]
     env: Vec<(String, wsx_core::secret::Value)>,
 }
 

@@ -615,6 +615,9 @@ pub(crate) fn serve_client(mut stream: UnixStream, daemon: Arc<Daemon>) -> io::R
                 continue;
             }
         };
+        if let Err(error) = crate::secret::guard_panes(&daemon, &[lease.0]) {
+            return write_response(&mut stream, Response::Error(error));
+        }
         return serve_terminal_stream(stream, daemon, kind, lease, size);
     }
     Ok(())
