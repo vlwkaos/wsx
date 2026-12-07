@@ -119,8 +119,13 @@ def run(wsx, wsxd, claude, model, work, owned):
     deadline = time.monotonic() + 600
     reply = None
     while reply is None and time.monotonic() < deadline:
-        reply = next((e for e in cli('chat', 'read')['entries']
-                      if e['kind'] == 'reply' and asked['id'] in e['to']), None)
+        entries = cli('chat', 'read')['entries']
+        reply = next((e for e in entries if e['kind'] == 'reply' and asked['id'] in e['to']), None)
+        # ^ An account at its usage limit says nothing about this tree: EX_TEMPFAIL, whose result a
+        # check-run never keeps (docs/tasks.md "Check-run").
+        if reply is None and any(e['kind'] == 'limit' and e.get('until') for e in entries):
+            print('cannot run now: the lead hit its usage limit\n' + no_reply_detail(stream, state))
+            sys.exit(75)
         time.sleep(1)
     assert reply, 'no reply in 10 minutes\n' + no_reply_detail(stream, state)
     page = next(state.glob('wsx/tasks/*/overview.md'))
