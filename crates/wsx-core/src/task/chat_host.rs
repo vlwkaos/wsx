@@ -710,8 +710,9 @@ pub struct LimitHold {
     /// in full. ref: docs/tasks.md "Agents"
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub switched: bool,
-    /// The agent's sign-in failed: the turn retries in a new agent process every `store::sign_in_retry_ms`, and
-    /// at once when the owner writes, until a sign-in lets it through. ref: docs/tasks.md "Chat host"
+    /// The agent's sign-in failed: the turn goes to a new agent process once the account's record
+    /// lets it (a refresh outside the boundary, or `store::sign_in_retry_ms`), until one gets
+    /// through. ref: docs/tasks.md "Chat host"
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub auth: bool,
     /// The failed sign-in's reason, until the owner is told: only once the account's record

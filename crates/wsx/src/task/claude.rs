@@ -937,9 +937,9 @@ fn rate_allows(info: &Value) -> bool {
 /// boundary, on the model the limit refused: the provider's answer, not the stored time, decides
 /// every wait. It also refreshes an expired token, which an agent inside the boundary cannot save
 /// to the keychain. An allowed answer removes the limit record; any answer of the provider's, a
-/// rejected limit too, ends the sign-in wait. Every waiting host calls this at each look; it runs in its own
-/// thread, at most once per period on the machine, and not for a reset that comes within the
-/// period. ref: docs/tasks.md "Agents"
+/// rejected limit too, ends the sign-in wait. Every waiting host calls this at each look; it runs
+/// in its own thread, at most once per period on the machine, and not for a reset that comes
+/// within the period. ref: docs/tasks.md "Agents"
 pub fn probe_account() {
     let now = now_unix_ms();
     let every = probe_every_ms();
@@ -977,7 +977,9 @@ fn run_probe(model: &str) {
         reap: true,
     };
     // ^ A call that could not run is one that did not go through.
-    let stdout = run_bounded(&mut command, &options).map_or_else(|_| Vec::new(), |run| run.stdout);
+    let stdout = run_bounded(&mut command, &options)
+        .map(|run| run.stdout)
+        .unwrap_or_default();
     let now = now_unix_ms();
     // ^ Only a signed-in call gets the account's limit answered.
     let (mut allowed, mut signed_in) = (false, false);

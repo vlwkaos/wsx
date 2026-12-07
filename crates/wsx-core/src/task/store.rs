@@ -587,10 +587,10 @@ struct SignIn {
 }
 
 impl SignIn {
-    /// A refresh went through within the retry period: another one now would not help.
-    fn just_refreshed(&self, now_ms: u64) -> bool {
+    /// The refresh that went through within the retry period: another one now would not help.
+    fn recent_refresh(&self, now_ms: u64) -> Option<u64> {
         self.refreshed_ms
-            .is_some_and(|at| at.saturating_add(sign_in_retry_ms()) > now_ms)
+            .filter(|at| at.saturating_add(sign_in_retry_ms()) > now_ms)
     }
 }
 
@@ -613,19 +613,16 @@ fn write_sign_in(account: &str, record: SignIn) -> Result<()> {
 /// the retry time, makes the sign-in the owner's to fix.
 pub fn mark_sign_in_failed(account: &str, now_ms: u64) -> Result<()> {
     let old = read_sign_in(account);
-    let refused = old.is_some_and(|old| match old.refreshed_ms {
-        Some(_) => old.just_refreshed(now_ms),
-        None => old.refused || old.until_ms <= now_ms,
-    });
+    let refreshed_ms = old.and_then(|old| old.recent_refresh(now_ms));
+    let retry_failed = old
+        .is_some_and(|old| old.refreshed_ms.is_none() && (old.refused || old.until_ms <= now_ms));
     write_sign_in(
         account,
         SignIn {
             since_ms: old.map_or(now_ms, |old| old.since_ms.min(now_ms)),
             until_ms: now_ms + sign_in_retry_ms(),
-            refused,
-            refreshed_ms: old
-                .filter(|old| old.just_refreshed(now_ms))
-                .and_then(|old| old.refreshed_ms),
+            refused: refreshed_ms.is_some() || retry_failed,
+            refreshed_ms,
         },
     )
 }
@@ -633,7 +630,7 @@ pub fn mark_sign_in_failed(account: &str, now_ms: u64) -> Result<()> {
 /// Whether a refresh outside the boundary may help `account`'s failed sign-in now: one is on
 /// record, and none went through within the retry period.
 pub fn sign_in_refresh_due(account: &str, now_ms: u64) -> bool {
-    read_sign_in(account).is_some_and(|record| !record.just_refreshed(now_ms))
+    read_sign_in(account).is_some_and(|record| record.recent_refresh(now_ms).is_none())
 }
 
 /// A refresh outside the boundary answered. One that went through ends the wait, and the record
@@ -643,7 +640,7 @@ pub fn note_sign_in_refresh(account: &str, went_through: bool, now_ms: u64) -> R
     let Some(mut record) = read_sign_in(account) else {
         return Ok(());
     };
-    if record.just_refreshed(now_ms) || (!went_through && record.refused) {
+    if record.recent_refresh(now_ms).is_some() || (!went_through && record.refused) {
         return Ok(());
     }
     if went_through {

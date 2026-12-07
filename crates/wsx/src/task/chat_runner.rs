@@ -1274,12 +1274,12 @@ impl ChatRunner {
             Next::Stay => {
                 if let Some(hold) = self.state.limit.as_mut().filter(|hold| now < hold.until_ms) {
                     hold.until_ms = now;
-                    let lifted = if hold.auth {
+                    let why = if hold.auth {
                         "the sign-in is tried again"
                     } else {
                         "the usage limit has lifted"
                     };
-                    self.say(&format!("{lifted}: the chat continues"));
+                    self.say(&format!("{why}: the chat continues"));
                     self.save();
                 }
                 false
@@ -1354,13 +1354,13 @@ impl ChatRunner {
     /// Tell the owner to sign in again, once per hold and only when the account's record asks:
     /// for Claude, after a refresh outside the boundary did not help. ref: docs/tasks.md "Chat host"
     fn ask_sign_in(&mut self) {
-        if store::sign_in_asks_owner(&self.account()).is_none() {
-            return;
-        }
+        let account = self.account();
         let Some(hold) = self.state.limit.as_mut() else {
             return;
         };
-        let (Some(reason), until_ms) = (hold.untold.take(), hold.until_ms) else {
+        let until_ms = hold.until_ms;
+        let asks = |_: &mut String| store::sign_in_asks_owner(&account).is_some();
+        let Some(reason) = hold.untold.take_if(asks) else {
             return;
         };
         self.save();
@@ -2118,10 +2118,8 @@ impl ChatRunner {
                 }
                 let was_auth = self.state.limit.as_ref().is_some_and(|hold| hold.auth);
                 self.refused(until_ms, attempt, to, now);
-                if let Some(hold) = self.state.limit.as_mut().filter(|hold| hold.auth) {
-                    if !was_auth {
-                        hold.untold = Some(reason);
-                    }
+                if let Some(hold) = self.state.limit.as_mut().filter(|h| h.auth && !was_auth) {
+                    hold.untold = Some(reason);
                 }
                 self.ask_sign_in();
                 self.save();
