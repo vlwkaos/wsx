@@ -9,6 +9,20 @@ Design of task 602 (owner, wsx chat, 2026-12-07). Builds on the threads of #589.
 | Retold by the lead | 30 lines that ask, a lead reply names the task within 60 min | **27 of 30** (25 of 30 within 30 min) |
 | To check next to a retelling | 8 tasks with To check items | **6 of 8** also had a lead reply that asks, pings or shows a picture |
 
+## Decided (owner, wsx 6685): build it, with the threads' messages rule
+
+The owner answered the open questions and asked to build now. **Decisions 1-9 below are agreed**: quiet rows stay, option buttons, Pass / Fail / Reply in the thread with For you listing the item and opening the thread; the summary report, the `changed` field, "Live" from the deploy ledger, the title as a heading under a short bar, and the check-run wait sentence. The owner adds the problems to solve and one rule: **the main chat piles up too fast, and async replies jumble the flow; messages stay in their thread** (memory rule `thread-messages-stay`; it replaces part of [task-threads.md](../task-threads.md), which is updated in place).
+
+| Part | What is built | Design |
+|---|---|---|
+| a | A lead reply that answers messages in several places is split into one row per answered message, each in the place of the message it answers. Read-time split of the stored text at its `> <first line>` quotes: no stored per-part `to`; old logs follow | [task-threads.md "A reply to messages in several places is split"](../task-threads.md) |
+| b | A thread that asks again moves no row. The main chat shows each thread once, as its root's bar with the state (asks you / lead working / done). **The root does not move when the thread has news**: moving is the jumble; the Threads list and its pill carry the news. Replay: 2 of the answers to an ask had the thread's root more than 15 rows above the chat's end, and each is one tap from the list | same |
+| c | A Threads list (web pill and list, TUI `T`) of threads that ask, wait for the lead or have an unread reply; one `thread_read{key}` log entry when the owner opens an unread thread | same |
+| d | Rows the main chat no longer adds: housekeeping runs, reminder posts per task (table in task-threads.md) | same |
+| e | The summary report, the title heading and the running sheet (below) | this README |
+
+The replay numbers are in "How it is checked"; the captures of the build replace the mockups there.
+
 ## Audit: every path by which a task reaches the owner
 
 | # | Path | Code owner | In 14 days |

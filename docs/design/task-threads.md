@@ -15,12 +15,14 @@ Design of task 589 (owner wsx 6419 and 6325; replaces the task thread of task 58
 
 A task's event lines fold into one row, the task row (**t**), and that row opens the task's sheet. A task's talk does not move into a thread.
 
+**Messages stay in their thread** (owner, wsx 6685; the memory rule `thread-messages-stay`; the problems were a main chat that piles up too fast and replies that jumble the flow). The lead's answer to a thread message goes into that thread even when one turn answers messages in several places (the reply is split, below). A thread that asks again moves no row: the main chat shows each thread once, as its root's bar with the thread's state. A way back in lists the open and unread threads (Threads view). A reminder, a housekeeping line and a task's lines update one row in place instead of adding rows (Volume of the main chat).
+
 **A thread is a view.** Its id is its root row's id. A row belongs to a thread through a link the log already stores: `quote`, `check`, or a reply's `to`. No command opens, names, moves, merges or closes a thread, and no record stores one.
 
 | | Topic threads (#507, deleted in #550) | Task threads (#580, not built) | These threads |
 |---|---|---|---|
 | Made by | `task thread`, `--thread`, a placing turn | `wsx task new` | the owner's reply, or a row that asks |
-| Stored | `thread` on rows, tasks and memory records; thread events | nothing new | nothing new |
+| Stored | `thread` on rows, tasks and memory records; thread events | nothing new | one small log entry `thread_read{key}` when the owner opens a thread with an unread reply; nothing else |
 | Placed by | a model turn | the task id | `quote`, `check`, `to` |
 | Ends | closed or merged by hand | its task is done | its ask is answered |
 | Replay (14 days): owner answers with the question out of reach | | 21 of 22 | 1 of 22 |
@@ -29,7 +31,7 @@ A task's event lines fold into one row, the task row (**t**), and that row opens
 
 ```mermaid
 stateDiagram-v2
-  state "asks you (row at the chat's end, in For you)" as Asks
+  state "asks you (the root's bar says so; in For you and the Threads list)" as Asks
   state "with the lead" as Lead
   state "closed (the bar under its root)" as Closed
   [*] --> Asks: a row asks the owner
@@ -47,7 +49,7 @@ This is the one lifecycle; wsx-core derives the state from the log, nothing stor
 | Row | Its place |
 |---|---|
 | The owner's message | the thread of the row it quotes or answers (`quote`, `check`); written in a thread, it is a quote of the root; otherwise the chat |
-| The lead's reply | the thread of the owner messages in its `to`; with owner messages in two places (7 of 181 in 14 days) it stays in the chat, with a thread chip for each |
+| The lead's reply | the thread of the owner messages in its `to`; with owner messages in several places it is split into one row per answered message, each in that message's place (below) |
 | An event line of a task | the task row |
 | Talk with other chats, notes | the chat, as today |
 
@@ -58,12 +60,37 @@ This is the one lifecycle; wsx-core derives the state from the log, nothing stor
 | In the main chat | Shows | Opens |
 |---|---|---|
 | A thread's root | its bar: reply count, newest words, age | the thread |
-| A thread that asks you | one row at the chat's end: the root's first words and the ask. It moves to the end when the thread asks again and goes when answered | the thread at the ask |
+| A thread that asks you | no row of its own: its root's bar reads "Asks you", a dot when a reply is unread; the root stays where it is | the thread at the ask |
 | `#n` in words | the task chip (`withChips`, as today) | the task's sheet |
 | `message <id>` in words | a thread chip with the root's first words | the thread, or the row when it has none |
 | A task | the task row: state, newest words, age | the task's sheet |
 
-A lead reply in a thread that asks nothing only raises the bar's count. Slack's lesson ([research](chat-threads-research.md)) is that hidden replies get lost, so only an ask leaves the thread.
+A lead reply in a thread raises the bar's count and sets its state. Slack's lesson ([research](chat-threads-research.md)) is that hidden replies get lost; Slack's answer is the Threads view, and so is this one: nothing leaves the thread, and the Threads list brings the owner back to it. The earlier rule (the asking row moves to the chat's end) is replaced: moving rows is what jumbled the flow, and the list and the pill carry the news.
+
+### A reply to messages in several places is split
+
+One lead turn often answers messages in the main chat and in a thread (reply 6681 to 6677 in the chat and 6678 in a thread). The lead's instructions require one `> message <id>` marker per answered message; the host turns each marker into `> <the message's first line>` when it stores the reply (`resolve_quote`, `inline_quotes`). `thread::split_reply` cuts the stored text at those quote lines, one part per answered message, and each part is a row in the place of the message it answers (key `reply-<id>`, then `reply-<id>-<n>`; its `quoted_id` names that message). Words before the first quote join the first part; the ask flag and approvals stay with the last part. **Nothing is stored for it**: the split is made when rows are read, so old logs split the same way. A reply whose text quotes fewer than two of the messages (written before the rule, or answering a message with no words of its own) stays one row where it was. The part that is the answer to a thread message never sits in the main chat. #604 changes how a turn's text blocks become the stored reply (`agent.rs` `turn_text`); the split reads the stored text, so it needs nothing of it.
+
+### Threads view and unread
+
+A thread is listed when its root's state is **asks you** or **lead working**, or when it has a reply the owner has not read. Order: asks you, unread, working, then the newest. The state is derived (`thread::set_states`): asks when a row of the thread asks, working when its newest row is the owner's, else done. **Unread** is derived too (`thread::mark_unread`): the newest lead row is newer than the owner's last row in the thread and than the thread's last `thread_read{key}` entry. Opening a thread with an unread reply writes that one entry (`wsx chat read-thread <key>`, web `POST api/tasks/<project>/threads/<key>/read`, the TUI's `chat::mark_read`); nothing else is stored, no per-reply mark. Web: a Threads pill in the composer row opens the list over the chat, a row opens its thread. TUI: `T` lists, Enter opens, Esc returns. A To check thread is not listed here (its item is in For you).
+
+### Volume of the main chat
+
+What adds rows today (the replay's 452 main rows before), and what is done about each:
+
+| Adds a row | Before (14 days) | Cut |
+|---|---|---|
+| Owner and lead messages | 148 | no: they are the conversation; a split reply puts its parts where they belong |
+| Housekeeping lines `pruned: ...` | 149 of 186 lines | a run of them is one row, "(+N earlier)" |
+| A task's event lines | 37 (folded since #589) | one row per task (unchanged) |
+| Reminder posts "#N waits on you for 4 h" | 44, 36 of them reminders | a post about a task replaces that task's row: the newest only, so the age updates in place |
+| Talked-to cards | 42 | no: each is a lead-to-lead exchange the owner may want to read |
+| Notes (new conversation, stopped) | 20 | no |
+| Quiet lead replies | 12 | no |
+| Thread replies and asks | in the chat before | now in their threads; the root shows a bar |
+
+A task's talk and asks live in the task's thread and sheet, with its one row in the chat.
 
 **For you** and the owner-wait push open a thread at the asking row (`#/c/<chat>/thread/<root id>`, beside `#/c/<chat>/task/<n>` in `store.js`; the row marked as found). A task that waits opens its sheet, as today.
 
@@ -192,7 +219,7 @@ a: a reply opens a thread. b: a task is a thread (#580). c: a row that asks the 
 
 | | Where |
 |---|---|
-| Rule | `crates/wsx-core/src/task/thread.rs` (`place`, `in_main`, `rows_of`, `bars`), run at the end of `chat::chat_rows`; a row's `thread` is its root's key |
+| Rule | `crates/wsx-core/src/task/thread.rs` (`place`, `split_reply`, `set_states`, `mark_unread`, `listed`, `in_main`, `rows_of`, `bars`, `fold_tasks`), run at the end of `chat::chat_rows` (`mark_unread` in `chat::page`); a row's `thread` is its root's key, a root has `thread_state` and `unread` |
 | Proof | `crates/wsx-core/tests/chat_threads.rs` (the three cases on one log), `crates/wsx/src/task_chat.rs` test (the TUI opens a bar's thread, Esc returns), `measure.py --built` |
 | Web | `threads.js`: the bar, the thread sheet with its own composer (beside the chat at ≥ 900 px, over it on a phone), route `#/c/<chat>/thread/<row key>`; For you, the chat's For you tray and the ask and warn pushes open it |
 | TUI | a bar under a root is a link (`[`/`]`, Enter); the thread shows in place of the chat, `<chat> › Thread`; Esc goes back; Enter on an open question opens its thread |
