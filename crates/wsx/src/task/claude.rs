@@ -6,6 +6,7 @@ use super::agent::{
     Block, Launch, TurnResult, UsageLimit,
 };
 use super::boundary::Boundary;
+use crate::ui::chat_markdown::{mentions, Mark};
 use anyhow::{Context, Result};
 use serde_json::{json, Value};
 use std::io::Read;
@@ -107,7 +108,16 @@ pub(super) fn skills_note(link: Option<&Path>) -> String {
     let Some(link) = link else {
         return String::new();
     };
-    let mut names: Vec<String> = std::fs::read_dir(link)
+    format!(
+        "The owner's skills are not listed: read `{}/<name>/SKILL.md` when one fits. Skills: {}. ",
+        link.display(),
+        skill_names(link).join(", ")
+    )
+}
+
+/// The names of the skills in the folder `skills`, sorted: the folders that hold a `SKILL.md`.
+fn skill_names(skills: &Path) -> Vec<String> {
+    let mut names: Vec<String> = std::fs::read_dir(skills)
         .into_iter()
         .flatten()
         .flatten()
@@ -115,11 +125,30 @@ pub(super) fn skills_note(link: Option<&Path>) -> String {
         .filter_map(|entry| entry.file_name().into_string().ok())
         .collect();
     names.sort();
-    format!(
-        "The owner's skills are not listed: read `{}/<name>/SKILL.md` when one fits. Skills: {}. ",
-        link.display(),
-        names.join(", ")
-    )
+    names
+}
+
+/// A step's prompt as the owner reads it: each `owner:<name>` skill is `/<name>`.
+pub(super) fn shown_prompt(step: &WorkflowStep) -> String {
+    let names: Vec<String> = step.skills().into_iter().map(String::from).collect();
+    written(&step.prompt, &names, "/")
+}
+
+/// A prompt the owner typed, as a step stores it: `/<name>` of a skill the owner has is
+/// `owner:<name>`, what `WorkflowStep::skills` reads.
+pub(super) fn stored_prompt(prompt: &str, root: Option<&Path>) -> String {
+    let names = owner_skills(root).map_or_else(Vec::new, |folder| skill_names(&folder));
+    written(prompt, &names, "owner:")
+}
+
+fn written(prompt: &str, names: &[String], mark: &str) -> String {
+    mentions(prompt, names)
+        .into_iter()
+        .map(|(words, found)| match found {
+            Mark::Skill(name) => format!("{mark}{name}"),
+            _ => words.to_string(),
+        })
+        .collect()
 }
 
 /// The files of the skills `names` behind the link in the task folder `folder`, those the
@@ -153,7 +182,7 @@ pub(super) fn missing_skills(steps: &[WorkflowStep], root: Option<&Path>) -> Vec
                 .as_ref()
                 .is_some_and(|dir| dir.join(name).join("SKILL.md").is_file());
             let line = format!(
-                "step {:?} names owner:{name}, but the owner's skills folder has no {name}/SKILL.md",
+                "step {:?} names /{name}, but the owner's skills folder has no {name}/SKILL.md",
                 step.name
             );
             if !have && !missing.contains(&line) {
@@ -1034,8 +1063,8 @@ mod skill_tests {
         ];
         let missing = missing_skills(&steps, Some(&root));
         assert_eq!(missing.len(), 2, "{missing:?}");
-        assert!(missing[0].starts_with("step \"plan\" names owner:gone,"));
-        assert!(missing[1].starts_with("step \"review\" names owner:backpressure,"));
+        assert!(missing[0].starts_with("step \"plan\" names /gone,"));
+        assert!(missing[1].starts_with("step \"review\" names /backpressure,"));
         std::fs::remove_dir_all(&root).expect("clean up");
     }
 }

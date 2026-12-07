@@ -342,6 +342,38 @@ fn sent_back(fixture: &Fixture, task: &Value) -> usize {
         .count()
 }
 
+/// A message's `/vet` reaches the chat's agent as typed: its instructions name the skill `vet`,
+/// the one name there is for it (no agent loads a plugin that would prefix it).
+// ref: docs/tasks.md "Skills"
+#[test]
+fn a_skill_word_in_a_message_reaches_the_chat_agent_by_its_bare_name() {
+    let fixture = Fixture::new();
+    owner_skills(&fixture.root.join("home/.claude/skills"), &["vet"]);
+    let made = fixture.wsx(&["chat", "new", "alpha"]);
+    assert!(made.status.success(), "{made:?}");
+    chat_runs_in(&fixture, "alpha", "/vet this");
+    let turns: String = fs::read_dir(fixture.root.join("home/.claude/fake-sessions"))
+        .expect("the agent's turns")
+        .map(|entry| fs::read_to_string(entry.expect("entry").path()).expect("turns"))
+        .collect();
+    // ^ One JSON line per turn: the message under its heading.
+    assert!(
+        turns.contains("):\\n/vet this") && !turns.contains("owner:vet"),
+        "{turns}"
+    );
+    let instructions = fixture
+        .traces()
+        .into_iter()
+        .find(|trace| trace["actor"] == "chat:alpha" && trace["instructions"].is_string())
+        .expect("the chat's launch");
+    assert!(
+        instructions["instructions"]
+            .as_str()
+            .is_some_and(|text| text.contains("/<name>/SKILL.md` when one fits. Skills: vet. ")),
+        "{instructions}"
+    );
+}
+
 // ref: docs/tasks.md "Skills", "Workflow"
 #[test]
 fn a_worker_reads_the_owners_skills_by_path_and_a_missed_review_skill_goes_back_once() {
@@ -443,10 +475,10 @@ fn the_review_check_follows_the_skill_the_review_step_names() {
     );
     let refused = fixture.refusal(&["task", "new", "WORK f.txt"]);
     assert!(
-        refused.contains("\"review\"") && refused.contains("owner:backpressure"),
+        refused.contains("\"review\"") && refused.contains("/backpressure"),
         "{refused}"
     );
-    assert!(!refused.contains("owner:simplify"), "{refused}");
+    assert!(!refused.contains("/simplify"), "{refused}");
     // ^ A step left out is not checked.
     let skipped = new_id(&fixture, &["--skip", "review", "WORK g.txt"]);
     assert_eq!(
@@ -473,12 +505,12 @@ fn a_workflow_step_is_changed_in_place_by_the_owner_or_on_the_owners_word() {
     assert!(
         shown["missing"][0]
             .as_str()
-            .is_some_and(|line| line.contains("owner:backpressure")),
+            .is_some_and(|line| line.contains("names /backpressure")),
         "{shown}"
     );
     let step = ["project", "workflow", "step", "review"];
     let refused = fixture.refusal(&[&step[..], &["Run owner:gone.", "--global"]].concat());
-    assert!(refused.contains("owner:gone"), "{refused}");
+    assert!(refused.contains("names /gone"), "{refused}");
     // ^ The project names no step of its own, so there is none of its to change.
     let refused = fixture.refusal(&[&step[..], &["Run owner:vet."]].concat());
     assert!(refused.contains("--global"), "{refused}");
@@ -488,6 +520,16 @@ fn a_workflow_step_is_changed_in_place_by_the_owner_or_on_the_owners_word() {
     assert!(changed.status.success(), "{changed:?}");
     let vetted = written.replace("Run owner:backpressure.", "\"Run owner:vet.\"");
     assert_eq!(read(), vetted);
+    // ^ The owner types and reads `/vet`; the file keeps `owner:vet`.
+    let changed = fixture.wsx(&[&step[..], &["Run /vet.", "--global"]].concat());
+    assert!(changed.status.success(), "{changed:?}");
+    assert_eq!(read(), vetted);
+    let shown = fixture.wsx(&["project", "workflow", "show", "--global"]);
+    let shown = String::from_utf8_lossy(&shown.stdout);
+    assert!(
+        shown.contains("review:\nRun /vet.") && !shown.contains("owner:"),
+        "{shown}"
+    );
 
     let command = "wsx project workflow step build 'Make it.' --global -p demo";
     let reply = chat_runs_in(&fixture, "demo", &format!("RUN {command}"));

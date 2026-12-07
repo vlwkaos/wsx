@@ -34,7 +34,7 @@ p, h1, h2 { margin: 0; }
 /* iOS zooms the page when a focused field's font is smaller than font-size-field.
    The terminal's own input field is invisible, so only its computed size matters. */
 @media (pointer: coarse) {
-  input, select, textarea, textarea.code, .terminal .xterm .xterm-helper-textarea { font-size: var(--font-size-field); }
+  input, select, textarea, textarea.code, .composer-mirror, .terminal .xterm .xterm-helper-textarea { font-size: var(--font-size-field); }
 }
 
 /* Hook: .app, .rail, .tabbar — the two layouts. Phone: screens over a bottom tab bar.
@@ -850,13 +850,13 @@ body[data-short] .app:not([data-wide]) .slash { max-height: calc(var(--size-cont
 .question-keys .note { padding: 0; color: var(--color-accent); }
 .question-keys a.link-action { margin-left: auto; }
 .question :disabled { opacity: var(--opacity-disabled); }
-/* The field and, behind it, the mirror that colours a command token: same box and text. */
+/* The field and, behind it, the mirror that colours a command or skill word: same box and text. */
 .composer-input { position: relative; flex: 1; min-width: 0; display: flex; }
 .composer-mirror {
   position: absolute; inset: 0; padding: var(--space-3) var(--space-2); overflow: hidden; pointer-events: none;
-  font-size: var(--font-size-field); line-height: var(--line-height); white-space: pre-wrap; overflow-wrap: break-word;
+  line-height: var(--line-height); white-space: pre-wrap; overflow-wrap: break-word;
 }
-.composer-token { color: var(--color-accent); }
+.composer-token, .skill-word { color: var(--color-accent); }
 .composer-input[data-token] .composer-field { color: transparent; caret-color: var(--color-text); }
 .composer-field {
   flex: 1; min-width: 0; min-height: var(--size-control); padding: var(--space-3) var(--space-2);

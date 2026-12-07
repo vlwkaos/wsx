@@ -526,7 +526,7 @@ pub fn render_line_form(frame: &mut Frame, area: Rect, form: &LineForm) {
         let body = Rect::new(popup.x + 1, popup.y + 1 + row as u16, popup.width - 2, 1);
         let text = format!("{}{}", state.prompt, state.buffer);
         let at = state.prompt.len() + state.cursor;
-        let (lines, cursor) = super::text::soft_wrap(&text, at, usize::from(body.width), 1);
+        let (lines, cursor, _) = super::text::soft_wrap(&text, at, usize::from(body.width), 1);
         frame.render_widget(Paragraph::new(lines.join("")), body);
         if row == form.at {
             let x = body.x + cursor.0.min(body.width.saturating_sub(1));
@@ -584,7 +584,7 @@ pub fn render_new_chat(
         Line::styled(truncate_to_width(&text, width), style)
     };
     let mut lines: Vec<Line> = Vec::new();
-    for (at, (rows, _)) in [&name, &goal].into_iter().enumerate() {
+    for (at, (rows, _, _)) in [&name, &goal].into_iter().enumerate() {
         lines.extend(rows.iter().map(|row| field(at, row.clone())));
     }
     if form.agents_rows() == 4 {

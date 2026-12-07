@@ -1,13 +1,16 @@
 # A skill word stands out in a chat
 
-Status: waiting for the owner to pick A, B or C (#610). Nothing is built.
+Status: built as A (#610; the owner left the pick to the lead, wsx 6913). The rule lives in
+[web-client-tasks.md](../../web-client-tasks.md) "Project screen". Since the owner's question (wsx
+6905) a skill reads `/vet` everywhere, also where it was written `owner:vet`; the reply in these
+older pictures still shows `/owner:vet`.
 
-The pictures are the real web client and `wsx chat` on a throwaway wsx; `render.mjs` writes each
-option into the served files and paints it over the terminal's cells.
+The pictures are mockups made before the build: the real web client and `wsx chat` on a throwaway
+wsx, with each option painted on.
 
 | | Message | Message line | Terminal |
 |---|---|---|---|
-| **A, the pick** | accent text | accent text | accent text |
+| **A, built** | accent text | accent text | accent text |
 | B | chip like `#602` | fill with no padding | accent text on grey cells |
 | C | accent text on a faint accent fill | the same | accent text on blue cells |
 
@@ -35,26 +38,5 @@ Why A:
 
 ![while /ve is typed, terminal](tui-typing.png)
 
-## Which words
-
-- `/name` or `/owner:name`, where `name` is in the list `/` offers.
-- At the start of a message or after a space; a `.` or `,` after it is not part of it.
-- Never in code, in a link or in a path (`docs/vet/notes.md`).
-
-Unchanged: `@wsx-ui` is plain text in a message today, and stays so. The web's accent (mint) and
-the terminal's (blue) are each surface's own accent.
-
-## Build, after the pick
-
-```mermaid
-flowchart LR
-  pick[owner picks] --> web[web] --> tui[terminal] --> check[tests and the tasks check]
-```
-
-- Web: `withChips` (`task-words.js`) also cuts out skill words. The names come from `loadMentions`,
-  which moves there from `tasks.js` so they load when a chat opens, not at the first `/`.
-  `ManagerComposer` passes `ComposerBox` a `mirror` cut by the same function.
-- Terminal: `mentions` (`ui/chat_markdown.rs`) also returns skill words, with the names
-  `mentions::Sources` reads; the message line in `ui/task_chat.rs` colours them too.
-- Proof: one test per surface (a skill is coloured; an unknown `/word`, a path and code are not),
-  and the web `tasks` check reads the class on the page.
+The web's accent (mint) and the terminal's (blue) are each surface's own accent. `@wsx-ui` is plain
+text in a message, as before.

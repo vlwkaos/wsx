@@ -22,7 +22,7 @@ pub struct Sources {
     pub tasks: Vec<TaskRow>,
     /// Each other open chat: its id, its shown name, its agent's and its project.
     pub chats: Vec<(String, String, String, String)>,
-    /// Name and description, read when `/` is first typed.
+    /// Name and description, read when first asked for.
     skills: OnceCell<Vec<(String, String)>>,
 }
 
@@ -56,6 +56,17 @@ fn within<'a, T>(items: &'a [T], query: &str, words: impl Fn(&T) -> String) -> V
 }
 
 impl Sources {
+    /// Name and description of each of the owner's skills; `main` is the project's checkout.
+    fn skills(&self, main: &Path) -> &[(String, String)] {
+        self.skills.get_or_init(|| wsx_web::owner_skills(main))
+    }
+
+    /// The names alone, what a message's skill words are read against.
+    pub fn skill_names(&self, main: &Path) -> Vec<String> {
+        let skills = self.skills(main).iter();
+        skills.map(|(name, _)| name.clone()).collect()
+    }
+
     /// The list of `mark` for `query`; `main` is the project's checkout, for its skills.
     pub fn offers(&self, mark: char, query: &str, main: &Path) -> Vec<Offer> {
         let query = query.to_lowercase();
@@ -88,18 +99,15 @@ impl Sources {
                 insert: format!("@{id} "),
             })
             .collect(),
-            _ => {
-                let skills = self.skills.get_or_init(|| wsx_web::owner_skills(main));
-                within(skills, &query, |(name, _)| name.clone())
-                    .into_iter()
-                    .map(|(name, description)| Offer {
-                        name: format!("/{name}"),
-                        lead: String::new(),
-                        note: description.clone(),
-                        insert: format!("/{name} "),
-                    })
-                    .collect()
-            }
+            _ => within(self.skills(main), &query, |(name, _)| name.clone())
+                .into_iter()
+                .map(|(name, description)| Offer {
+                    name: format!("/{name}"),
+                    lead: String::new(),
+                    note: description.clone(),
+                    insert: format!("/{name} "),
+                })
+                .collect(),
         }
     }
 }
@@ -117,5 +125,15 @@ mod tests {
         assert_eq!(typed("#1 done", 7), None, "the word after it has none");
         assert_eq!(typed("see /tmp/x", 10), None, "a path is no skill");
         assert_eq!(typed("한글 #", 8), Some(('#', "", 7)));
+    }
+
+    #[test]
+    fn the_skill_list_names_a_skill_with_no_prefix() {
+        let sources = Sources::default();
+        let skill = ("vet".to_string(), "Review".to_string());
+        sources.skills.set(vec![skill]).expect("not read yet");
+        let offers = sources.offers('/', "ve", Path::new("."));
+        let shown: Vec<_> = offers.iter().map(|o| (&*o.name, &*o.insert)).collect();
+        assert_eq!(shown, [("/vet", "/vet ")]);
     }
 }

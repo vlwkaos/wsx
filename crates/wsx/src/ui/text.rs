@@ -119,14 +119,15 @@ pub(super) fn wrap_cells(cells: &[Cell], width: usize) -> Vec<Vec<Cell>> {
 
 /// What a typed field shows: `text` broken into rows of at most `width` cells at its own line
 /// breaks and wherever a row fills, at most `most` rows (the cursor's row stays in view), and
-/// where byte `at` is, as `(column, row)` among the rows shown. A cursor at the end of a full row
+/// where byte `at` is, as `(column, row)` among the rows shown, and the byte the first shown row
+/// starts at. A cursor at the end of a full row
 /// is on the row after it. Wrapping, not cutting: what is typed stays readable.
 pub(super) fn soft_wrap(
     text: &str,
     at: usize,
     width: usize,
     most: usize,
-) -> (Vec<String>, (u16, u16)) {
+) -> (Vec<String>, (u16, u16), usize) {
     let width = width.max(1);
     let (mut rows, mut row, mut used, mut cursor) = (Vec::new(), String::new(), 0, (0, 0));
     for (index, char) in text.char_indices() {
@@ -156,8 +157,13 @@ pub(super) fn soft_wrap(
     rows.push(row);
     let most = most.max(1);
     let first = (cursor.0 + 1).saturating_sub(most);
+    // ^ Where the first shown row starts: the rows above it, each with the line break it ended at.
+    let from = rows[..first].iter().fold(0, |from, row: &String| {
+        let end = from + row.len();
+        end + usize::from(text[end..].starts_with('\n'))
+    });
     let shown: Vec<String> = rows.into_iter().skip(first).take(most).collect();
-    (shown, (cursor.1 as u16, (cursor.0 - first) as u16))
+    (shown, (cursor.1 as u16, (cursor.0 - first) as u16), from)
 }
 
 /// `text` cut into pieces of at most `width` cells, spaces kept.
@@ -185,28 +191,29 @@ mod tests {
     #[test]
     fn a_long_line_wraps_and_the_cursor_lands_on_its_wrapped_row() {
         let text = "> abcdefghij klmno";
-        let (rows, cursor) = soft_wrap(text, text.len(), 8, 5);
+        let (rows, cursor, _) = soft_wrap(text, text.len(), 8, 5);
         assert_eq!(rows, ["> abcdef", "ghij klm", "no"]);
         assert_eq!(cursor, (2, 2), "the end is on the third row, after `no`");
-        let (_, cursor) = soft_wrap(text, 10, 8, 5);
+        let (_, cursor, _) = soft_wrap(text, 10, 8, 5);
         assert_eq!(
             cursor,
             (2, 1),
             "byte 10 is `i`, the third char of the second row"
         );
-        let (rows, cursor) = soft_wrap("> abcdef", 8, 8, 5);
+        let (rows, cursor, _) = soft_wrap("> abcdef", 8, 8, 5);
         assert_eq!(
             (rows, cursor),
             (vec!["> abcdef".into(), String::new()], (0, 1))
         );
-        let (rows, cursor) = soft_wrap("one\ntwo\nthree\nfour", 19, 20, 2);
+        let (rows, cursor, from) = soft_wrap("one\ntwo\nthree\nfour", 19, 20, 2);
+        assert_eq!(from, 8, "`three` starts after the two rows left out");
         assert_eq!(
             rows,
             ["three", "four"],
             "the last rows, the cursor's among them"
         );
         assert_eq!(cursor, (4, 1));
-        let (rows, cursor) = soft_wrap("中文中文中", 15, 4, 5);
+        let (rows, cursor, _) = soft_wrap("中文中文中", 15, 4, 5);
         assert_eq!(
             (rows.len(), cursor),
             (3, (2, 2)),

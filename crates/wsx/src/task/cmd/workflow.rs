@@ -4,7 +4,7 @@
 use super::chat::lifecycle;
 use crate::runtime_util::print_json;
 use crate::task::args::WorkflowCmd;
-use crate::task::claude::{config_root, missing_skills};
+use crate::task::claude::{config_root, missing_skills, shown_prompt, stored_prompt};
 use crate::task::{acting_as_chat, project_entry};
 use anyhow::Result;
 use serde_json::json;
@@ -30,7 +30,7 @@ pub(crate) fn workflow(action: WorkflowCmd, project: Option<&str>, json: bool) -
             }
             println!("{}", file.display());
             for step in &steps {
-                println!("\n{}:\n{}", step.name, step.prompt);
+                println!("\n{}:\n{}", step.name, shown_prompt(step));
             }
             for line in missing {
                 println!("\nmissing: {line}");
@@ -54,11 +54,12 @@ pub(crate) fn workflow(action: WorkflowCmd, project: Option<&str>, json: bool) -
                     "a chat gives the prompt on standard input: `--prompt-file - < <file>`; nothing was written"
                 );
             }
+            let root = root_of(&main)?;
             let step = WorkflowStep {
                 name,
-                prompt: prompt.read(MAX_PROMPT_BYTES)?,
+                prompt: stored_prompt(&prompt.read(MAX_PROMPT_BYTES)?, root.as_deref()),
             };
-            let missing = missing_skills(std::slice::from_ref(&step), root_of(&main)?.as_deref());
+            let missing = missing_skills(std::slice::from_ref(&step), root.as_deref());
             if let Some(line) = missing.first() {
                 anyhow::bail!("{line}; nothing was written");
             }

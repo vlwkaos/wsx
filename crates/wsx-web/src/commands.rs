@@ -110,9 +110,9 @@ pub fn list(provider: &str, worktree: &Path, project: &Path) -> Listing {
     listing(provider == "claude", found, skipped)
 }
 
-/// The owner's skills a chat of `project` gets as `owner:<name>` (`<config root>/skills`),
-/// for the lead composer's `/` list. Skills only, same bounds as `list`.
-/// ref: docs/tasks.md "Chat host"
+/// The owner's skills a chat of `project` gets (`<config root>/skills`), for the lead composer's
+/// `/` list and the skill words of its messages. Skills only, same bounds as `list`.
+/// ref: docs/tasks.md "Skills"
 pub fn owner_skills(project: &Path) -> Listing {
     let mut found = Vec::new();
     let mut skipped = 0;

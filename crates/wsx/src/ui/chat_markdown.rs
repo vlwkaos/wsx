@@ -121,36 +121,79 @@ fn image_of(href: &str) -> Option<Target> {
     })
 }
 
-/// `words` as plain words and task mentions: `#N` (1 to 6 digits) after the start or a
-/// character that is not a letter, digit or `&`, and before one that is not a letter or digit.
-fn mentions(words: &str) -> Vec<(&str, Option<u64>)> {
+/// What a run of words is: plain, a task `#N`, or one of the owner's skills, by its name.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Mark<'a> {
+    Plain,
+    Task(u64),
+    Skill(&'a str),
+}
+
+/// `words` cut at its marks. A task is `#N` (1 to 6 digits) after the start or a character that
+/// is not a letter, digit or `&`, and before one that is not a letter or digit. A skill is
+/// `/<name>` (or the same with `owner:`, as a workflow step writes it) for a name in `skills`,
+/// at the start or after a space, never a part of a path.
+/// ^ The web's rule for a skill: wsx-web `web/task-words.js` `skillCuts`.
+pub(crate) fn mentions<'a>(words: &'a str, skills: &[String]) -> Vec<(&'a str, Mark<'a>)> {
     let (mut out, mut plain) = (Vec::new(), 0);
-    let bytes = words.as_bytes();
-    for (at, _) in words.match_indices('#') {
-        let digits = bytes[at + 1..]
-            .iter()
-            .take_while(|b| b.is_ascii_digit())
-            .count();
-        let end = at + 1 + digits;
-        let before = words[..at].chars().next_back();
-        let after = words[end..].chars().next();
-        let id = words[at + 1..end].parse::<u64>().ok().filter(|id| *id > 0);
-        let fits = (1..=6).contains(&digits)
-            && at >= plain
-            && before.is_none_or(|c| !c.is_alphanumeric() && c != '&')
-            && after.is_none_or(|c| !c.is_alphanumeric());
-        if let (true, Some(id)) = (fits, id) {
-            if plain < at {
-                out.push((&words[plain..at], None));
-            }
-            out.push((&words[at..end], Some(id)));
-            plain = end;
+    for (at, char) in words.char_indices() {
+        if at < plain {
+            continue;
         }
+        let before = words[..at].chars().next_back();
+        let found = match char {
+            '#' => task_at(&words[at..], before),
+            '/' | 'o' if before.is_none_or(char::is_whitespace) => skill_at(&words[at..], skills),
+            _ => None,
+        };
+        let Some((length, mark)) = found else {
+            continue;
+        };
+        if plain < at {
+            out.push((&words[plain..at], Mark::Plain));
+        }
+        out.push((&words[at..at + length], mark));
+        plain = at + length;
     }
     if plain < words.len() {
-        out.push((&words[plain..], None));
+        out.push((&words[plain..], Mark::Plain));
     }
     out
+}
+
+/// The task mention that starts `words`, and its bytes.
+fn task_at(words: &str, before: Option<char>) -> Option<(usize, Mark<'_>)> {
+    let digits = words[1..].bytes().take_while(u8::is_ascii_digit).count();
+    let end = 1 + digits;
+    let fits = (1..=6).contains(&digits)
+        && before.is_none_or(|c| !c.is_alphanumeric() && c != '&')
+        && words[end..]
+            .chars()
+            .next()
+            .is_none_or(|c| !c.is_alphanumeric());
+    let id = words[1..end].parse::<u64>().ok().filter(|id| *id > 0)?;
+    fits.then_some((end, Mark::Task(id)))
+}
+
+/// The skill word that starts `words`, and its bytes.
+fn skill_at<'a>(words: &'a str, skills: &[String]) -> Option<(usize, Mark<'a>)> {
+    let rest = match words.strip_prefix('/') {
+        Some(rest) => rest.strip_prefix("owner:").unwrap_or(rest),
+        None => words.strip_prefix("owner:")?,
+    };
+    let part = |c: char| c.is_ascii_alphanumeric() || c == '_' || c == '-';
+    let mut length = 0;
+    for (at, c) in rest.char_indices() {
+        // ^ A `.` or `:` belongs to the name only before more of it: a sentence ends with one.
+        let joins = matches!(c, '.' | ':') && length > 0 && rest[at + 1..].starts_with(part);
+        if !part(c) && !joins {
+            break;
+        }
+        length = at + 1;
+    }
+    let name = &rest[..length];
+    let known = !rest[length..].starts_with('/') && skills.iter().any(|skill| skill == name);
+    known.then_some((words.len() - rest.len() + length, Mark::Skill(name)))
 }
 
 /// The links of `markdown` in the order the text shows them, what `render` numbers.
@@ -159,9 +202,12 @@ pub fn targets(markdown: &str) -> Vec<Target> {
     // ^ Plain words are read whole: the parser may cut one run of text into several events.
     let flush = |plain: &mut String, out: &mut Vec<Target>| {
         out.extend(
-            mentions(plain)
+            mentions(plain, &[])
                 .into_iter()
-                .filter_map(|(_, id)| id.map(Target::Task)),
+                .filter_map(|(_, mark)| match mark {
+                    Mark::Task(id) => Some(Target::Task(id)),
+                    _ => None,
+                }),
         );
         plain.clear();
     };
@@ -199,11 +245,17 @@ pub fn targets(markdown: &str) -> Vec<Target> {
 }
 
 /// `markdown` as lines of at most `width` cells; its links are numbered from `first`. Also how
-/// many links it holds (`targets`).
-pub fn render(markdown: &str, width: usize, first: usize) -> (Vec<Vec<Cell>>, usize) {
+/// many links it holds (`targets`). A word of one of `skills` reads `/<name>` in the accent.
+pub fn render(
+    markdown: &str,
+    width: usize,
+    first: usize,
+    skills: &[String],
+) -> (Vec<Vec<Cell>>, usize) {
     let mut walker = Walker {
         width: width.max(1),
         first,
+        skills,
         ..Walker::default()
     };
     for event in Parser::new_ext(&parted(markdown), options()) {
@@ -224,7 +276,7 @@ pub fn plain(markdown: &str) -> String {
             markdown = format!("{words}{link}…").into();
         }
     }
-    let (lines, _) = render(&markdown, usize::MAX / 4, 0);
+    let (lines, _) = render(&markdown, usize::MAX / 4, 0, &[]);
     let words: Vec<String> = lines
         .iter()
         .map(|line| line.iter().map(|(char, ..)| *char).collect::<String>())
@@ -249,8 +301,10 @@ struct Table {
 }
 
 #[derive(Default)]
-struct Walker {
+struct Walker<'a> {
     width: usize,
+    /// The owner's skills, by name.
+    skills: &'a [String],
     /// The number the first link of the text has, and how many links the walker has numbered.
     first: usize,
     links: usize,
@@ -281,7 +335,7 @@ fn subtle() -> Style {
     Style::default().fg(theme::TEXT_SUBTLE)
 }
 
-impl Walker {
+impl Walker<'_> {
     fn event(&mut self, event: Event) {
         match event {
             Event::Text(text) => self.text(&text),
@@ -513,7 +567,8 @@ impl Walker {
         }
     }
 
-    /// Put the plain words read so far into the block: a `#N` in them is a task link.
+    /// Put the plain words read so far into the block: a `#N` in them is a task link, a skill
+    /// word reads `/<name>` in the accent.
     fn cut(&mut self) {
         if self.plain.is_empty() {
             return;
@@ -524,15 +579,16 @@ impl Walker {
             self.put(&plain, style);
             return;
         }
-        for (words, task) in mentions(&plain) {
-            if task.is_some() {
-                self.links += 1;
-                self.link = Some(self.first + self.links - 1);
-            }
-            let style = self.style();
-            self.put(words, style);
-            if task.is_some() {
-                self.link = None;
+        for (words, mark) in mentions(&plain, self.skills) {
+            match mark {
+                Mark::Plain => self.put(words, self.style()),
+                Mark::Task(_) => {
+                    self.links += 1;
+                    self.link = Some(self.first + self.links - 1);
+                    self.put(words, self.style());
+                    self.link = None;
+                }
+                Mark::Skill(name) => self.put(&format!("/{name}"), self.style().fg(theme::ACCENT)),
             }
         }
     }
@@ -680,7 +736,7 @@ mod tests {
     #[test]
     fn a_link_shows_its_words_and_keeps_its_target() {
         let md = "see [the page](https://example.com/a) and [notes](files/docs/n.md) and #12 and [s](session/4)";
-        let (lines, count) = render(md, 80, 0);
+        let (lines, count) = render(md, 80, 0, &[]);
         assert_eq!(
             text(&lines),
             ["see the page and notes and #12 and s"],
@@ -706,12 +762,42 @@ mod tests {
         assert_eq!(numbers, [0, 1, 2, 3]);
         assert!(links[0].2.add_modifier.contains(Modifier::UNDERLINED));
         // ^ A message with a quote above it numbers its links from 1.
-        let (lines, _) = render("[a](session/1)", 80, 1);
+        let (lines, _) = render("[a](session/1)", 80, 1, &[]);
         assert_eq!(lines[0][0].1, Some(1));
     }
 
     /// An address that opens nothing stays readable after its words.
     /// A row of a list shows a reply as plain words: no link syntax, no marks.
+    /// A skill word is in the accent and reads `/<name>`; an unknown word, a path and code stay as
+    /// written (the web's `skills.test.mjs`).
+    #[test]
+    fn a_skill_word_is_colored_and_a_path_or_code_is_not() {
+        let skills = ["vet".to_string(), "commit".to_string()];
+        let colored = |markdown: &str| {
+            let (lines, _) = render(markdown, 200, 0, &skills);
+            let runs: Vec<String> = runs(&lines[0])
+                .into_iter()
+                .filter(|(_, _, style)| style.fg == Some(theme::ACCENT))
+                .map(|(words, ..)| words.trim().to_string())
+                .collect();
+            (text(&lines).join(""), runs)
+        };
+        assert_eq!(
+            colored("/vet it, then /owner:commit. Run owner:vet"),
+            (
+                "/vet it, then /commit. Run /vet".to_string(),
+                vec!["/vet".into(), "/commit".into(), "/vet".into()]
+            )
+        );
+        for plain in [
+            "/tmp and /owner:gone",
+            "docs/vet/notes.md /vet/x /vet.md a/vet",
+        ] {
+            assert_eq!(colored(plain), (plain.to_string(), vec![]));
+        }
+        assert_eq!(colored("`/owner:vet`"), ("/owner:vet".to_string(), vec![]));
+    }
+
     #[test]
     fn plain_words_of_a_reply_for_a_list_row() {
         assert_eq!(
@@ -725,7 +811,7 @@ mod tests {
 
     #[test]
     fn an_address_that_opens_nothing_follows_its_words() {
-        let (lines, count) = render("[the file](task/3/src/a.rs)", 80, 0);
+        let (lines, count) = render("[the file](task/3/src/a.rs)", 80, 0, &[]);
         assert_eq!(text(&lines), ["the file (task/3/src/a.rs)"]);
         assert_eq!(count, 0);
         assert!(targets("[the file](task/3/src/a.rs)").is_empty());
@@ -737,6 +823,7 @@ mod tests {
             "## What changed\n\n**bold** and *italic* and `code` and ~~gone~~",
             80,
             0,
+            &[],
         );
         assert_eq!(
             text(&lines),
@@ -753,7 +840,7 @@ mod tests {
     #[test]
     fn lists_quotes_rules_and_fenced_code() {
         let md = "- one\n- two with a long tail of words that wraps\n  - nested\n\n1. first\n2. second\n\n> quoted\n\n---\n\n```rust\nlet a = 1;\n```";
-        let (lines, _) = render(md, 24, 0);
+        let (lines, _) = render(md, 24, 0, &[]);
         assert_eq!(
             text(&lines),
             [
@@ -822,7 +909,7 @@ mod tests {
     #[test]
     fn a_table_is_aligned_columns_with_links_in_its_cells() {
         let md = "| Key | Default |\n|:--|--:|\n| [limit](https://x.dev) | 10 |\n| minFree | 5 |";
-        let (lines, count) = render(md, 40, 0);
+        let (lines, count) = render(md, 40, 0, &[]);
         assert_eq!(
             text(&lines),
             [
@@ -845,7 +932,7 @@ mod tests {
     #[test]
     fn targets_follow_the_order_render_numbers_them() {
         let md = "#3 first\n\n- [a](https://a.dev) then #4\n- ![img](files/x.png)\n\n| h |\n|--|\n| [b](session/9) |\n\n`#5` is code, so is\n\n```\n#6\n```";
-        let (_, count) = render(md, 60, 0);
+        let (_, count) = render(md, 60, 0, &[]);
         let found = targets(md);
         assert_eq!(count, found.len());
         assert_eq!(

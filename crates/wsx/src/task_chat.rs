@@ -1957,6 +1957,11 @@ impl ChatScreen {
             .is_some_and(|cache| cache.from > 0)
     }
 
+    /// The owner's skills by name, as the `/` list has them.
+    pub(crate) fn skill_names(&self) -> Vec<String> {
+        self.mentions.skill_names(&self.main)
+    }
+
     /// Row `index` as lines at `width`: from the cache while nothing it shows changed.
     fn layout(&self, index: usize, width: usize) -> Arc<crate::ui::task_chat::RowLayout> {
         use std::hash::{Hash, Hasher};
@@ -2000,6 +2005,7 @@ impl ChatScreen {
             self.marked,
             &self.opened,
             &self.bars,
+            &self.skill_names(),
         ));
         self.laid.set(self.laid.get() + 1);
         layouts.insert(key, made.clone());

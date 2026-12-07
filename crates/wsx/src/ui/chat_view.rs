@@ -268,7 +268,7 @@ fn overview_lines(text: &str, width: usize) -> Vec<Line<'static>> {
             },
             Segment::Markdown(markdown) => markdown,
         };
-        let (shown, _) = super::chat_markdown::render(&markdown, width, 0);
+        let (shown, _) = super::chat_markdown::render(&markdown, width, 0, &[]);
         lines.extend(shown.iter().map(|cells| {
             Line::from(
                 super::task_chat::chunk_by_style(cells)

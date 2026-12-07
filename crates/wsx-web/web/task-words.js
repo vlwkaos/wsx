@@ -1,8 +1,9 @@
 // The words and marks of tasks, shared by the manager chat, the sheets and the lists: the stage
-// and status of a task in words and tone, the `#n` chip, and `withChips` (docs/web-client-tasks.md).
+// and status of a task in words and tone, the `#n` chip, the skill words and `withChips` (docs/web-client-tasks.md).
 // ^ Imports nothing from tasks.js, so the screens that show a task need not import the manager.
+import { api } from "./api.js";
 import { html, useEffect, useRef, useState } from "./lib.js";
-import { sheetHash, state, useStore } from "./store.js";
+import { sheetHash, state, update, useStore } from "./store.js";
 
 // Motion only where the user allows it (the no-preference block of app.css); under reduce,
 // nothing moves and nothing waits for an animation to end.
@@ -81,21 +82,53 @@ function StateMark({ task }) {
 export const TaskTitle = ({ title, id, state }) => html`
   <span class="row-title"><span class="row-label">${title}</span><span class="task-number">#${id}</span>${state && html`<span class="visually-hidden">, ${state}</span>`}</span>`;
 
+// The names of the owner's skills, read once per project when a screen first shows its words.
+const skillReads = new Set();
+function readSkills(project) {
+  if (skillReads.has(project)) return;
+  skillReads.add(project);
+  api(`api/tasks/${project}/mentions`).then(
+    (value) => update({ skills: { ...state.skills, [project]: value.skills.map((skill) => skill.name) } }),
+    // ^ Not read: the words stay plain; the next load of the page asks again.
+    () => {},
+  );
+}
+
+// `text` cut at its skill words: plain strings, and `{ word, name }` for `/<name>` (or the same
+// with `owner:`, as a workflow step writes it) of one of the owner's skills `names`, at the start
+// or after a space, never a part of a path (docs/web-client-tasks.md "Project screen").
+// ^ The terminal's rule: crates/wsx/src/ui/chat_markdown.rs `words`.
+export function skillCuts(text, names = []) {
+  const parts = [];
+  let from = 0;
+  for (const found of text.matchAll(/(?:\/(?:owner:)?|owner:)([\w-]+(?:[.:][\w-]+)*)(?![\w\/-])/g)) {
+    const [word, name] = found;
+    if (/\S/.test(text[found.index - 1] ?? "") || !names.includes(name)) continue;
+    parts.push(text.slice(from, found.index), { word, name });
+    from = found.index + word.length;
+  }
+  parts.push(text.slice(from));
+  return parts.filter((part) => part !== "");
+}
+
 // One text-to-nodes function per project and sender, so the markdown of a message is parsed
-// once: `#n` becomes a chip, "<project> #n" a chip of that granted project's task, and "project
-// overview" a link to it. `source` is the project whose manager wrote the text: its bare `#n`
+// once: `#n` becomes a chip, "<project> #n" a chip of that granted project's task, "project
+// overview" a link to it, and a skill word reads `/<name>` in the accent colour. `source` is the project whose manager wrote the text: its bare `#n`
 // is that project's task, and plain text when the site does not grant it
 // (docs/web-client-tasks.md "Project screen").
 const chipWords = new Map();
 const escaped = (name) => name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 export function withChips(project, source = null) {
   const named = state.projects.filter((other) => other.name).sort((left, right) => right.name.length - left.name.length);
-  const key = `${project}/${source}/${named.map((other) => `${other.id}:${other.name}`)}`;
+  const skills = state.skills[project];
+  if (!skills) readSkills(project);
+  const key = `${project}/${source}/${named.map((other) => `${other.id}:${other.name}`)}/${skills}`;
   if (!chipWords.has(key)) {
     // ^ Whose a bare `#n` is: this project's, the sender's, or none (a sender the site does not grant).
     const bareOwner = source == null ? project : named.find((other) => other.name === source)?.id;
     const find = new RegExp(`${named.length ? `(${named.map((other) => escaped(other.name)).join("|")})[ \\t]+#(\\d+)\\b` : "(?!)()()"}|#(\\d+)\\b|\\bproject overview\\b`, "gi");
     const chip = (owner, id) => html`<${TaskChip} project=${owner} id=${Number(id)} name=${owner === project ? "" : named.find((other) => other.id === owner).name} />`;
+    const skilled = (text) => skillCuts(text, skills).map((part) => typeof part === "string" ? part : html`<span class="skill-word">/${part.name}</span>`);
     chipWords.set(key, (text) => {
       const nodes = [];
       let from = 0;
@@ -120,7 +153,7 @@ export function withChips(project, source = null) {
         }
       }
       nodes.push(text.slice(from));
-      return nodes.filter((node) => node !== "");
+      return nodes.flatMap((node) => typeof node === "string" ? skilled(node) : [node]);
     });
   }
   return chipWords.get(key);

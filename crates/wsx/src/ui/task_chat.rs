@@ -601,7 +601,9 @@ fn clock(unix_ms: u64) -> String {
 /// limit or note as one muted line, and a run of quiet replies under the lead's name once
 /// (`chat_rows`). A link shows its words underlined, the selected one reversed; the second
 /// value is the line of the selected link. The heading of the `marked` message is reversed.
-/// `bars`: a thread's bar under its root, by row key (`ChatScreen::bars`), a link.
+/// `bars`: a thread's bar under its root, by row key (`ChatScreen::bars`), a link. `skills`: the
+/// names a message's skill words are read against.
+#[allow(clippy::too_many_arguments)]
 pub fn row_lines(
     rows: &[ChatRow],
     index: usize,
@@ -610,6 +612,7 @@ pub fn row_lines(
     marked: Option<u64>,
     opened: &HashSet<String>,
     bars: &HashMap<String, String>,
+    skills: &[String],
 ) -> RowLayout {
     let mut hits = Hits::new();
     // ^ A thread's bar: one line under its row, the row's last link.
@@ -833,8 +836,8 @@ pub fn row_lines(
                     shown
                 }
                 Segment::Markdown(markdown) => {
-                    let (shown, links) =
-                        chat_markdown::render(&markdown, width.saturating_sub(2).max(1), nth);
+                    let room = width.saturating_sub(2).max(1);
+                    let (shown, links) = chat_markdown::render(&markdown, room, nth, skills);
                     nth += links;
                     shown
                 }
@@ -1336,8 +1339,18 @@ fn composer(
     };
     let text = format!("{}{}", state.prompt, state.value());
     let at = state.prompt.len() + state.cursor;
-    let (rows, cursor) = text::soft_wrap(&text, at, width, most.min(room).max(1));
-    let mut lines: Vec<Line<'static>> = rows.into_iter().map(Line::raw).collect();
+    let (rows, cursor, mut from) = text::soft_wrap(&text, at, width, most.min(room).max(1));
+    // ^ A skill word of the message is in the accent, as typed, also where a row cuts it.
+    let skills = match chat.focus {
+        Focus::Compose => skill_ranges(&text, &chat.skill_names()),
+        _ => Vec::new(),
+    };
+    let mut lines: Vec<Line<'static>> = Vec::new();
+    for row in rows {
+        lines.push(colored_row(&row, from, &skills));
+        from += row.len();
+        from += usize::from(text[from..].starts_with('\n'));
+    }
     // ^ The find's count after its text: `2/5`, from the oldest match (docs/tasks.md "TUI").
     if chat.focus == Focus::Find && !chat.find.value().is_empty() {
         if let Some(last) = lines.last_mut() {
@@ -1349,6 +1362,35 @@ fn composer(
     }
     let cursor = (cursor.0, cursor.1 + u16::from(files.is_some()));
     (files.into_iter().chain(lines).collect(), Some(cursor))
+}
+
+/// The bytes of `text` that are skill words.
+fn skill_ranges(text: &str, skills: &[String]) -> Vec<Range<usize>> {
+    let mut end = 0;
+    chat_markdown::mentions(text, skills)
+        .into_iter()
+        .filter_map(|(words, mark)| {
+            end += words.len();
+            matches!(mark, chat_markdown::Mark::Skill(_)).then_some(end - words.len()..end)
+        })
+        .collect()
+}
+
+/// The row that starts at byte `from` of the typed text, its parts in `ranges` in the accent.
+fn colored_row(row: &str, from: usize, ranges: &[Range<usize>]) -> Line<'static> {
+    let (mut spans, mut done) = (Vec::new(), 0);
+    for range in ranges {
+        let within = |at: usize| at.saturating_sub(from).min(row.len());
+        let (start, end) = (within(range.start), within(range.end));
+        if start < end {
+            spans.push(Span::raw(row[done..start].to_string()));
+            let accent = Style::default().fg(theme::ACCENT);
+            spans.push(Span::styled(row[start..end].to_string(), accent));
+            done = end;
+        }
+    }
+    spans.push(Span::raw(row[done..].to_string()));
+    Line::from(spans)
 }
 
 /// An entry of the message line's list: its name, a chat's agent after it, then its note.
@@ -1438,5 +1480,21 @@ mod tests {
         assert_eq!(cut, ["↳ ", "● ", "asks you", " · 2 replies · Lemur: x"]);
         assert_eq!(split_bar("↳ done · 1 reply", "done").unwrap()[1], "");
         assert!(split_bar("↳ lead wor…", "asks you").is_none());
+    }
+    /// The message line colors a typed skill as typed, in each row it is cut into.
+    #[test]
+    fn the_message_line_colors_a_skill_word_across_its_rows() {
+        let text = "> go /vet /vetx";
+        let ranges = skill_ranges(text, &["vet".to_string()]);
+        assert_eq!((ranges.len(), ranges[0].clone()), (1, 5..9));
+        let accent = |line: Line| -> String {
+            let spans = line.spans.iter();
+            spans
+                .filter(|span| span.style.fg == Some(theme::ACCENT))
+                .map(|span| span.content.as_ref())
+                .collect()
+        };
+        assert_eq!(accent(colored_row("> go /v", 0, &ranges)), "/v");
+        assert_eq!(accent(colored_row("et /vet", 7, &ranges)), "et");
     }
 }
