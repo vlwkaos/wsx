@@ -799,6 +799,18 @@ mod tests {
                 "c",
             ]
         );
+        // ^ A lead's real reply: every table is drawn as one, and the items keep their numbers.
+        let path = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../scripts/fixtures/list-tables.md"
+        );
+        let reply = std::fs::read_to_string(path).unwrap();
+        let drawn = text(&render(&reply, 120, 0).0);
+        let raw = |line: &String| line.contains("|--") || line.contains("| wsx today |");
+        assert!(!drawn.iter().any(raw), "{drawn:#?}");
+        for item in ["1. What wsx does today", "4. Missing vs habit"] {
+            assert!(drawn.iter().any(|line| line == item), "{drawn:#?}");
+        }
     }
 
     /// A table is laid out as columns, its header bold; its cells keep their links.
