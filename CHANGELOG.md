@@ -15,7 +15,7 @@ Releases before 0.43.0 are on [GitHub Releases](https://github.com/vlwkaos/wsx/r
 - Tasks: `tasks.contracts` names the files of decided behavior; a land that changes one of their lines needs the owner, and one that only adds lines lands with a note.
 - Tasks: `tasks.land.mode: pr` lands a task by pushing its branch and opening its pull request with `gh`.
 - Tasks: the hourly prune removes an entry of a checkout's `.work` that nothing changed for `tasks.prune.scratchDays` (default 3, 0 off), such as mock images and old run folders, and posts a `pruned:` line.
-- TUI: from 130 columns the chat has a rail of chats (`^g` gives it the keys); a `#N` in a message opens that task beside the chat; `⌥Enter` starts a new line; a mermaid block is drawn as a Unicode diagram as Pi draws it (`lovely-mermaid`), a left-to-right flowchart too wide for the chat top to bottom.
+- TUI: from 130 columns the chat has a rail of chats (`^g` gives it the keys); a `#N` in a message opens that task beside the chat; `⌥Enter` starts a new line; a mermaid block is drawn as a Unicode diagram when it fits.
 
 ### Changed
 
@@ -80,7 +80,7 @@ Releases before 0.43.0 are on [GitHub Releases](https://github.com/vlwkaos/wsx/r
 - TUI: from 130 columns the chat has a rail of chats on its left (the manager, the open chats with their counts, For you). `^g` gives it the keys; `Enter` opens a chat. With a task open, `tab` goes chat, task, rail.
 - TUI: `⌥Enter` in the chat's message line starts a new line; the line grows to 5 rows.
 - TUI: a `#N` in a chat message is a link. `Enter` opens that task beside the chat (from 120 columns; narrower, it fills the pane) with its detail and actions; `tab` moves the keys between the chat and the task, and `Esc` closes it.
-- TUI: a mermaid block in the chat or the project overview is drawn as a Unicode diagram when it fits the width (the `mermaid-text` crate). Otherwise it is one link, `▸ diagram not drawn`, and `Enter` shows its source.
+- TUI: a mermaid block in the chat or the project overview is drawn as a Unicode diagram, coloured by part, by Pi's renderer (`lovely-mermaid`); a left-to-right flowchart too wide for it is drawn top to bottom. One that does not fit or does not fully parse is one link, `▸ diagram not drawn`, which says why, and `Enter` shows its source.
 - Tasks: a ready task under auto land with checks gets a review job instead of the manager's review. Its host starts one fresh agent of the manager's settings (role `reviewer`, read-only on the working copy) with `wsx task review`'s text and `report.md`; it answers `land`, and the host lands, or `changes` with at most 10 findings, which go to the worker as a turn. After 2 rounds of changes, or with no verdict, the owner lands it. The log has `review{revision, round, verdict, findings, agent, usage}` (its spend counts as the task's `review` part), and the status reads "Ready, under review". A task without checks, or with `land.auto: false`, waits for the owner, also one the manager created. See docs/tasks.md "Review".
 - Tasks: a task's events start no manager turn. They reach the chat at once and its agent with its next turn. A plan and a paused task are the owner's: they show under *For you*, push, and remind after 4 h ("Plan ready, waiting for you", "Paused, waiting for you").
 - Tasks: a revision's report lists the `assert` lines it removed or changed ("Edited test checks", at most 10), so a change that passes by editing its tests shows at review.

@@ -1,7 +1,7 @@
 //! A mermaid block as the chat and the overview show it: drawn as Pi's TUI draws it
 //! (`wsx_mermaid`), coloured by part, only when all of it parsed and it fits the width.
 //! ref: docs/tasks.md "TUI"
-use super::{text::cells, theme};
+use super::theme;
 use ratatui::{
     prelude::Stylize,
     style::Style,
@@ -28,7 +28,7 @@ pub(super) fn draw(source: &str, width: usize) -> Result<Drawn, Option<String>> 
         return Err(Some(format!("{first}{more}")));
     }
     let rows = lines(art);
-    let needs = rows.iter().map(width_of).max().ok_or(None)?;
+    let needs = rows.iter().map(Line::width).max().ok_or(None)?;
     if needs <= width {
         return Ok(Drawn {
             rows,
@@ -39,13 +39,9 @@ pub(super) fn draw(source: &str, width: usize) -> Result<Drawn, Option<String>> 
         .and_then(|source| wsx_mermaid::render(&source))
         .filter(|art| art.warnings.is_empty())
         .map(lines)
-        .filter(|rows| rows.iter().all(|row| width_of(row) <= width))
+        .filter(|rows| rows.iter().all(|row| row.width() <= width))
         .map(|rows| Drawn { rows, turned: true })
         .ok_or_else(|| Some(format!("needs {needs} columns, {width} available")))
-}
-
-fn width_of(row: &Line) -> usize {
-    row.spans.iter().map(|span| cells(&span.content)).sum()
 }
 
 fn lines(art: Art) -> Vec<Line<'static>> {
@@ -111,7 +107,7 @@ mod tests {
                 let source = lines[..end].join("\n");
                 for width in [1, 80, 120] {
                     if let Ok(drawn) = draw(&source, width) {
-                        let widest = drawn.rows.iter().map(width_of).max();
+                        let widest = drawn.rows.iter().map(Line::width).max();
                         assert!(widest <= Some(width), "{width}: {source}");
                     }
                 }

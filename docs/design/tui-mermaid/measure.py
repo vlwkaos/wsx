@@ -1,5 +1,5 @@
-"""README.md's counts for today's renderer and Pi's: every mermaid block of the wsx chats' logs and of
-this repository's docs, drawn by `mermaid-text` (what wsx runs) and by `lovely-mermaid` (what Pi runs;
+"""README.md's counts for the renderer wsx had and Pi's: every mermaid block of the wsx chats' logs and of
+this repository's docs, drawn by `mermaid-text` (what wsx ran) and by `lovely-mermaid` (what Pi runs;
 needs node and an installed Pi, for the measurement only). The blocks stay under .work/tui-mermaid:
 chat text does not enter the repository.
 
