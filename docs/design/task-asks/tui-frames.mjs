@@ -100,7 +100,67 @@ function forYou(cols) {
   ];
 }
 
-const FRAMES = { chat, thread, look, "for-you": forYou };
+// The landed task's report (README "Summary report"): the stored results of #589 and #600.
+const bullet = (text, cols, mark = "•") => wrap(text, cols, "    ").map((line, index) => index === 0 ? `  ${mark} ${line.trimStart()}` : line);
+const REPORTS = {
+  589: {
+    title: "Design: threads from the owner's ping-pong problem", state: "{ok|Landed}  01:38", facts: "a7969e13 · 10 commits · 59 files · +1258 −470",
+    live: "Live since 08:18 · deploy 28738643, after 3 failed deploys", talk: 3,
+    changed: ["A reply or an ask opens a thread; a task shows as one row.", "A thread opens beside the chat on a wide page and over it on a phone, with its own box.",
+      "An open question shows last in the chat; For you, the tray and pushes open its thread.", "The TUI does the same: a row's bar opens the thread and Esc goes back."],
+    proof: [["TUI: a reload keeps scroll and link, opening a thread resets them", "cargo nextest run -p wsx a_roots_bar_opens: 1 passed"], ["Web chat journey after the routine and ask handler split", "python3 -B scripts/test-web-client.py --part chat: exit 0"]], proofMore: 2,
+    left: ["Not covered by a test: tapping a routine in the tray to move the chat to its run.", "A `message <id>` mention is not drawn as a thread chip, the TUI has no To check thread, and there is no TUI capture."], leftMore: 0,
+  },
+  600: {
+    title: "Fix two load-timing test flakes", state: "{ok|Landed}  07:35", facts: "28738643 · 2 commits · 4 files · +136 −23", live: "Live since 08:18 · deploy 28738643", talk: 2,
+    changed: ["Two test flakes fixed at their cause; the third has none found yet.", "A cleanup pass no longer removes the copy of a task that is being created (the \"cannot start claude\" error).",
+      "The cold-start scenario no longer races the keep-warm timer.", "The next failure of the 30 s detached-run timeout prints what is needed to trace it."],
+    proof: [["The task scenario on 28738643", "python3 -B scripts/scenario.py task: exit 0"]], proofMore: 0,
+    left: ["The 30 s detached-run timeout in task_deploy_records.rs: cause unknown.", "The new-inode first-start delay on macOS (about 1.2 to 13.7 s) is an unproven hazard."], leftMore: 2,
+  },
+};
+function report(id) {
+  return (cols) => {
+    const r = REPORTS[id];
+    return [
+      `{blue|wsx} › {blue|#${id}} ${r.title} · {ok|landed}`,
+      "",
+      `{ok|●} ${r.state}`,
+      `  {dim|${r.facts}}`,
+      `  {ok|✓ ${r.live}}`,
+      "",
+      "{blue|What changed}",
+      ...r.changed.flatMap((line) => bullet(line, cols)),
+      "",
+      "{blue|Proof}",
+      `  {ok|✓} 4 checks passed {dim|· fmt, build, clippy, tests}`,
+      ...r.proof.flatMap(([check]) => bullet(check, cols, "{ok|✓}")),
+      ...(r.proofMore ? [`  {dim|${r.proofMore} more proofs}`] : []),
+      "",
+      `{blue|Left open} {dim|· ${r.left.length + r.leftMore}}`,
+      ...r.left.flatMap((line) => bullet(line, cols)),
+      ...(r.leftMore ? [`  {dim|${r.leftMore} more}`] : []),
+      "",
+      `{dim|▸ Messages · ${r.talk}    ▸ History}`,
+      bar("TASK (m)essages (h)istory (j/k)scroll (o)pen proof Esc: back", cols),
+    ];
+  };
+}
+
+function landed(cols) {
+  const row = (id, title, line, age) => [fit(`{dim|○} ${title} #${id}`, `{dim|Live  ${age}}`, cols), fit(`    {dim|${line}}`, "", cols)];
+  return [
+    "{blue|wsx} · opus high", "{dim|Lead of wsx}", "",
+    "{you|You}  {dim|08:20}", "  What landed since the morning?", "",
+    "{lead|wsx}  {dim|08:21}", ...wrap("Both are live. Open a row for its report.", cols), "",
+    ...row(589, "Design: threads from the owner's ping-pong problem", REPORTS[589].changed[0], "08:18"),
+    ...row(600, "Fix two load-timing test flakes", REPORTS[600].changed[0], "08:18"),
+    "", "{dim|> press i to write a message}",
+    bar("CHAT (i)message (/)find (r)reply Enter: open the report", cols),
+  ];
+}
+
+const FRAMES = { chat, thread, look, "for-you": forYou, landed, report: report(589), report600: report(600) };
 export const NAMES = Object.keys(FRAMES);
 export const frame = (name, cols) => FRAMES[name](cols);
 export { plain };

@@ -36,8 +36,8 @@ const Bubble = ({ who, author, time, lead, children }) => html`
 const Words = (props) => html`<${Bubble} ...${props}><div class="bubble-body"><${Markdown} text=${props.text} words=${chips} prose /></div><//>`;
 
 // One row per task. Quiet: the title, the state, nothing to do. Asks: what to do first, for which task.
-const TaskRow = ({ id, title, state, words, age, mark, running, todo }) => html`
-  <a class="thread-row" href="#" data-asks=${todo ? "" : null} data-quiet=${todo ? null : ""}>
+const TaskRow = ({ id, title, state, words, age, mark, running, todo, says }) => html`
+  <a class="thread-row" href="#" data-asks=${todo ? "" : null} data-quiet=${todo ? null : ""} data-says=${says ? "" : null}>
     <span class="thread-main">
       ${todo
         ? html`<span class="thread-title thread-do"><${Icon} name="reply" /><span>#${id}: ${todo}</span></span>
@@ -60,7 +60,7 @@ const Composer = ({ placeholder, pills }) => {
       </div>`} />`;
 };
 
-const Main = ({ children }) => html`
+const Main = ({ children, bare }) => html`
   <div class="page manager">
     <header class="bar">
       <button class="icon-button" type="button" aria-label="Back to home"><${Icon} name="back" /></button>
@@ -69,7 +69,7 @@ const Main = ({ children }) => html`
     </header>
     <div class="chat">
       <div class="log-wrap"><div class="log" role="log" aria-label="Conversation with wsx" tabindex="0">${children}</div></div>
-      <${Composer} placeholder="Message wsx" pills />
+      ${!bare && html`<${Composer} placeholder="Message wsx" pills />`}
     </div>
   </div>`;
 
@@ -140,6 +140,92 @@ const Look = () => html`
     <//>
   <//>`;
 
+// The landed task's report, from the stored results of #589 and #600 (README "Summary report"). `changed` is
+// written here as a worker would under the new rule; the rest is what wsx stores (log, ledger, checks).
+const REPORTS = {
+  589: {
+    id: 589, title: "Design: threads from the owner's ping-pong problem", landed: "01:38", commit: "a7969e13", span: "10 commits · 59 files · +1258 −470",
+    live: "Live since 08:18 · deploy 28738643, after 3 failed deploys", talk: 3,
+    changed: [
+      "A reply or an ask opens a thread; a task shows as one row.",
+      "A thread opens beside the chat on a wide page and over it on a phone, with its own box.",
+      "An open question shows last in the chat; For you, the tray and pushes open its thread.",
+      "The TUI does the same: a row's bar opens the thread and Esc goes back.",
+    ],
+    checks: ["4 checks passed", "fmt, build, clippy, tests"],
+    proof: [["TUI: a reload keeps scroll and link, opening a thread resets them", "cargo nextest run -p wsx a_roots_bar_opens: 1 passed"],
+      ["Web chat journey after the routine and ask handler split", "python3 -B scripts/test-web-client.py --part chat: exit 0"]],
+    proofMore: 2,
+    left: ["Not covered by a test: tapping a routine in the tray to move the chat to its run.", "A `message <id>` mention is not drawn as a thread chip, the TUI has no To check thread, and there is no TUI capture."],
+  },
+  600: {
+    id: 600, title: "Fix two load-timing test flakes", landed: "07:35", commit: "28738643", span: "2 commits · 4 files · +136 −23",
+    live: "Live since 08:18 · deploy 28738643", talk: 2,
+    changed: [
+      "Two test flakes fixed at their cause; the third has none found yet.",
+      "A cleanup pass no longer removes the copy of a task that is being created (the \"cannot start claude\" error).",
+      "The cold-start scenario no longer races the keep-warm timer.",
+      "The next failure of the 30 s detached-run timeout prints what is needed to trace it.",
+    ],
+    checks: ["4 checks passed", "fmt, build, clippy, tests"],
+    proof: [["The task scenario on 28738643", "python3 -B scripts/scenario.py task: exit 0"]],
+    proofMore: 0,
+    left: ["The 30 s detached-run timeout in task_deploy_records.rs: cause unknown.", "The new-inode first-start delay on macOS (about 1.2 to 13.7 s) is an unproven hazard.",
+      "Smoke failed on f322378f (\"the TUI asked no project question\"); not in this change.", "Checks 1-4 have no answer on 28738643; check 4 passed on f322378f."],
+  },
+};
+const Fold = ({ title, note, children }) => html`
+  <details class="task-section task-fold"><summary class="task-heading fold-head"><${Icon} name="chevron" />${title}${note && html`<span class="fold-note"> · ${note}</span>`}</summary>${children}</details>`;
+// The top of the task sheet for a landed task: four blocks open, Messages and History folded.
+const Report = ({ id }) => {
+  const r = REPORTS[id];
+  const dialog = useRef();
+  useEffect(() => { dialog.current.showModal(); document.activeElement.blur(); dialog.current.querySelector(".scroll").scrollTop = 0; }, []);
+  const shown = id === 600 ? 2 : r.left.length;
+  return html`
+    <dialog class="task-sheet" ref=${dialog} aria-label=${`#${r.id} ${r.title}`}>
+      <div class="task-sheet-top"><span class="sheet-grip" aria-hidden="true"></span></div>
+      <div class="page task-page">
+        <${SheetBar}><span class="bar-label">#${r.id} ${r.title}</span><//>
+        <div class="scroll">
+          <section class="story" aria-label="Where this task stands">
+            <p class="story-state"><span class="mark" data-tone="done" aria-hidden="true"></span><span class="progress-health" data-tone="done">Landed</span> · <span class="progress-age">${r.landed}</span></p>
+            <p class="report-facts"><code>${r.commit}</code> · ${r.span}</p>
+            <p class="report-live"><${Icon} name="pass" />${r.live}</p>
+          </section>
+          <section class="task-section" aria-label="What changed">
+            <h2 class="task-heading">What changed</h2>
+            <ul class="report-list">${r.changed.map((line) => html`<li key=${line}>${line}</li>`)}</ul>
+          </section>
+          <section class="task-section" aria-label="Proof">
+            <h2 class="task-heading">Proof</h2>
+            <ul class="report-list report-proof">
+              <li class="report-ok"><${Icon} name="pass" /><span><b>${r.checks[0]}</b><span class="fold-note"> · ${r.checks[1]}</span></span></li>
+              ${r.proof.map(([check, command]) => html`<li key=${check}><${Icon} name="pass" /><a class="report-link" href="#" title=${command}>${check}</a></li>`)}
+            </ul>
+            ${r.proofMore > 0 && html`<p class="report-more">${r.proofMore} more proofs</p>`}
+          </section>
+          <section class="task-section" aria-label="Left open">
+            <h2 class="task-heading">Left open<span class="fold-note"> · ${r.left.length}</span></h2>
+            <ul class="report-list">${r.left.slice(0, shown).map((line) => html`<li key=${line}>${line}</li>`)}</ul>
+            ${r.left.length > shown && html`<p class="report-more">${r.left.length - shown} more</p>`}
+          </section>
+          <${Fold} title="Messages" note=${r.talk} />
+          <${Fold} title="History" />
+        </div>
+      </div>
+    </dialog>`;
+};
+
+// The chat after both landed: a landed task keeps its one row, its line the first line of "What changed".
+const Landed = () => html`
+  <${Main} bare=${screen !== "landed"}>
+    <${Words} who="owner" time="08:20" text="What landed since the morning?" />
+    <${Words} who="manager" author="wsx" lead time="08:21" text="Both are live. Open a row for its report." />
+    <${TaskRow} id=${589} title="Design: threads from the owner's ping-pong problem" mark="done" state="Live" says words=${REPORTS[589].changed[0]} age="08:18" />
+    <${TaskRow} id=${600} title="Fix two load-timing test flakes" mark="done" state="Live" says words=${REPORTS[600].changed[0]} age="08:18" />
+  <//>`;
+
 // For you: one row per task that needs the owner, its first words what to do; a tap opens its thread.
 const ForYou = () => html`
   <div class="page manager">
@@ -163,8 +249,8 @@ const Rail = () => html`
     </ul></div>
   </aside>`;
 
-const SCREENS = { chat: Chat, thread: Chat, check: Chat, foryou: ForYou };
-const SHEETS = { thread: Question, check: Look };
+const SCREENS = { chat: Chat, thread: Chat, check: Chat, foryou: ForYou, landed: Landed, report: Landed, report600: Landed };
+const SHEETS = { thread: Question, check: Look, report: () => html`<${Report} id=${589} />`, report600: () => html`<${Report} id=${600} />` };
 const body = () => html`
   <main class="screen" id="main">${html`<${SCREENS[screen]} />`}</main>
   ${SHEETS[screen] && html`<${SHEETS[screen]} />`}`;

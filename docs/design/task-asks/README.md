@@ -1,6 +1,6 @@
 # Task asks: one row in the chat, everything else in the task's thread
 
-Design of task 602 (owner, wsx chat, 2026-12-07). Builds on the threads of #589. Nothing is built; this is for the owner to agree to or change.
+Design of task 602 (owner, wsx chat, 2026-12-07). Builds on the threads of #589. Nothing is built; this is for the owner to agree to or change. Two asks: one row per task and the ask in its thread (below), and a summary report a landed task opens to, so "what landed" is answered at a glance (section "Summary report of a landed task").
 
 | Part | Measured before any build (14 days of the `wsx` chat, `audit.py`) | Result |
 |---|---|---|
@@ -101,7 +101,102 @@ Made with the web client's own components and `app.css` (`mock.js`, new rules on
 | Thread of #601 | ![](tui-look-80.png) | ![](tui-look-160.png) |
 | For you | ![](tui-for-you-80.png) | ![](tui-for-you-160.png) |
 
-## How it is checked
+## Summary report of a landed task
+
+Second ask (owner, wsx 6672, with a phone screenshot of #589's sheet: "Landed", then folded "More", "Report · 4 checks passed · To check: 0 items · 2 left open", "Messages · 3", "History"): "cant know what landed in glance because everything is folded". Mockups only; nothing is built.
+
+![](report-390-dark.png) ![](report-390-light.png) ![](report600-390-dark.png) ![](report600-390-light.png)
+
+### The problem, from the stored results
+
+| Fact | Source | Number |
+|---|---|---|
+| A landed task's sheet opens on "Landed" and nothing else (`task.js` `TaskStory`: the summary of a landed task is in the folded More, `Report` is a fold) | `crates/wsx-web/web/task.js` 243-256, `story.js` | 3 folds to open |
+| The result shown is the last turn's: `result.json` holds one result, and a task of steps (plan, build, review) ends with the review's | `audit-report.py`, `log.jsonl` of 26 tasks landed in 14 days | 24 of 26 landed with 3 or more results |
+| That last summary reports a step, not the change ("All four review points are fixed", "I ran the simplify review", "Both reruns pass", "Assuming: ..."): the first 70 characters name a review, a rebase, a check, a pass, a commit, or open with I/We/Assuming | same script, a proxy, not hand-read | 21 of 26 |
+| The two that say what changed are the two with one result (#581, #592) | same | 2 of 26 |
+
+Real examples: #589's stored summary is "All four review points are fixed and committed in a7969e13." plus a table of review fixes; #600's is "I ran the simplify review ... found nothing to change". Neither says what the task did.
+
+### Research: what good tools show first
+
+| Tool (read for this) | First screen | Taken |
+|---|---|---|
+| GitHub merged PR (cli/cli #15239, read with `gh pr view`) | Title with a state, the author's description (what and why), one line of checks ("9 successful checks", opens to the list), "+21 −24 in 4 files"; commits and files are tabs | One line of checks; the diffstat as one line; the detail behind it |
+| The same repo's PR template | "Describe the change, rationale, and evidence ... Do not narrate how the pull request was produced" | The rule a worker's result needs; it is the cause below |
+| GitHub release notes (cli/cli v2.106.1, `gh release view`; docs "automatically generated release notes") | Groups, one line per change, each a link; no story of how | "What changed" is a list of one-line points, each in the reader's words |
+| Actions run summary (docs on `GITHUB_STEP_SUMMARY`; `gh run view`) | Verdict and trigger first, jobs as ✓ lines with times, then a markdown summary the job wrote "so key results are visible without opening the logs" | Verdict first; proof as ✓ lines |
+| Linear's issue page | Not read: the docs URL answered 404, so nothing is claimed from it | |
+
+What the good ones share: the verdict and the change come before the process; proof is a count with a way in; the detail is one tap away, never the answer.
+
+### The report: four blocks, open, in this order
+
+The sheet's top (and, for a landed task, what its thread opens to):
+
+| Block | Line | Comes from (all stored today unless marked) |
+|---|---|---|
+| State | `● Landed · 01:38` | `record.state` and the log's `landed{commit}` with its `unix_ms`; the word is `wsx_core::task::status` (one wording) |
+| | `a7969e13 · 10 commits · 59 files · +1258 −470` | the `landed` commit; commit count and diffstat of `report.rs` `render_changes` (git, written by wsx); `revision.paths_total` |
+| | `✓ Live since 08:18 · deploy 28738643, after 3 failed deploys` | ledger `deploy_status` (`deploys.jsonl`: kind, commit, exit, unix_ms). Derived, nothing stored: live = a successful deploy whose commit has the landed commit as an ancestor (`git merge-base --is-ancestor`, as `copy::unlanded_commits` already reads git there); failed deploys counted between. No deploy command set: no line. #589 shows a later deploy (of #600's commit) that holds it |
+| What changed | 2-4 plain lines | **`WorkerResult.changed`, new** (below) |
+| Proof | `✓ 4 checks passed · fmt, build, clippy, tests` | the log's last `checks{results}` through `report::checks_line`; a failure reads `✕ 1 of 4 checks failed: cargo nextest ...` in the danger tone |
+| | up to 2 evidence lines, each a link to its proof; "2 more proofs" | `result.evidence[{check, proof}]`: the `check` is the line, the `proof` (command or capture path) is what the link opens |
+| Left open | each item; "2 more" | `result.left_open[]`; with open To check items, one row each with Pass / Fail / Reply (`checks.jsonl`, the same row as in the thread). The block is absent when both are empty |
+| Folded | `Messages · 3`, `History` | `detail.talk`, `detail.timeline`: unchanged. `Decisions · 2` joins History |
+
+Not a block: the checks' full output (behind "4 checks passed"), the memo (the lead's), `notes`, the old `Report` fold, the summary in `More`.
+
+An open task shows the same top with its own state: `Ready · not landed` and the Land / Answer buttons under it, proof so far, left open so far. A failed one shows the failed check first.
+
+### Where it lives: the sheet's top, and the thread opens to it
+
+The report is the **top of the task's sheet**, not an item in the thread. A thread is a conversation in time order: asks, answers, To check items; its first item scrolls away as it grows, and the report must not (it changes with each revision, r2 to r3). So one surface per task: the report on top, the thread's items under it (Messages, the ask, To check). From the chat, a landed task's row opens that surface (as an asking row opens its thread, same open/close as #589); its chat row carries the first line of "What changed" after the state word, so the chat answers "what landed" per task without opening anything:
+
+![](landed-390-dark.png) ![](landed-390-light.png)
+
+### The cause, and the change at its owner
+
+`summary` serves two readers with one text: the lead and the owner now ("what I did this turn, what I need"), and the owner later ("what this task changed"). A worker writes it for the turn, and the last turn is a review. Its instructions say "Write the summary and the report by this rule" with the presentation rule ("do not ... narrate what you did"), yet 21 of 26 still open with a step, because nothing names what the summary must hold for the later reader and each turn is asked only for its own step. Changing the display cannot fix that: a sheet can only show what was written.
+
+| Change | Where | What |
+|---|---|---|
+| New field `changed` | `WorkerResult` (`task/mod.rs`) and its JSON schema (`required` list ~1400), `docs/tasks.md` "Result schema" | 1-4 lines, each at most 100 characters, the first at most 70 (it is the chat row's line). Missing reads as empty (as `memo` does); proposed: a `done` result with it empty is sent back once |
+| The rule | worker instructions, `crates/wsx/src/task/claude.rs` (the "Write the summary and the report by this rule" paragraph and `steps_note`) | "`changed` is what the whole task now does for the owner, in the owner's words: the behaviour, not the files or your steps. No 'I ran', 'fixed review points' or 'passed'. Every step rewrites it for the whole task, so the last step's is the task's. `evidence` and `left_open` likewise cover the whole task, not the step" |
+| Older tasks | `report.rs` | A result without `changed` shows the commit subjects of `## Changes` (wsx's git facts) as What changed, until every open task has run with the field; then that branch goes |
+
+Other fields are fine as stored: `evidence` and `left_open` are good when the step rule above is followed (they are today per turn, which is the same cause: #589's `left_open` is the review turn's). `decisions` feed `changed` in the worker's own writing and stay in the folded `Decisions`. `memo` and `notes` do not belong on the report.
+
+`changed` in the mockups is written here as a worker would under the new rule, from the stored build and review results; every other line is what the log, the ledger and `result.json` hold today.
+
+### What is deleted, and what is added
+
+Deleted: the `Report` fold (`PARTS`, `partBody`, `checkNote`, `reportNote` in `task.js`), the summary and "Decided:" text in `More` (`story.js` `TaskStory`) for a landed task, the report's `Evidence`/`To check` headings as separate folds. Added: `changed` (one string list), one derived line (`live`), the report block (web and TUI). Stored anew: `changed` only.
+
+Files after agreement: `crates/wsx-core/src/task/{mod,report,ledger,view}.rs` (field, schema, live fact, the detail JSON), `crates/wsx/src/task/claude.rs` (the rule), `crates/wsx-web/web/{task,story,tasks,bubbles}.js` and `app.css` (the top, the row's line), `crates/wsx/src/ui/task_chat.rs` (the TUI report and row line; Assuming: the TUI has no landed-task view today, since a search of `crates/wsx/src/ui` for the sheet's words found none), `docs/tasks.md`, `docs/web-client-tasks.md`.
+
+| Web | 390 px dark | 390 px light | 1280 px dark | 1280 px light |
+|---|---|---|---|---|
+| Chat, two landed rows | ![](landed-390-dark.png) | ![](landed-390-light.png) | ![](landed-1280-dark.png) | ![](landed-1280-light.png) |
+| #589 report | ![](report-390-dark.png) | ![](report-390-light.png) | ![](report-1280-dark.png) | ![](report-1280-light.png) |
+| #600 report | ![](report600-390-dark.png) | ![](report600-390-light.png) | ![](report600-1280-dark.png) | ![](report600-1280-light.png) |
+
+| TUI | 80 columns | 160 columns |
+|---|---|---|
+| Chat, two landed rows | ![](tui-landed-80.png) | ![](tui-landed-160.png) |
+| #589 report | ![](tui-report-80.png) | ![](tui-report-160.png) |
+| #600 report | ![](tui-report600-80.png) | ![](tui-report600-160.png) |
+
+At 390 px #600's report shows all four blocks on the first screen; #589's shows state, What changed, Proof and the first Left open item (its two left-open items are long). Nothing is behind a tap except Messages, History and "more".
+
+### How it is checked
+
+- **`audit-report.py` decides the rule's effect**, run on the tasks landed after the build, over the same kind of 14 days: first lines that report a step, not the change, 21 of 26 → at most 3 of the first 26 after (the `changed` text is what is counted, with the same proxy); landed tasks with `changed` set 0 → all; a `changed` first line over 70 characters 0.
+- An integration test on a stored task fixture (a landed task with a deploy that holds its commit, one with a failed deploy only, a failed check, a left-open item, an open To check): the detail JSON has the four blocks' facts; no deploy command gives no live line.
+- A web part test (`--part chat`) opens a landed row and finds the four headings without a tap; a TUI test in `task_chat.rs` does the same.
+- Built captures replace these mockups at the same sizes.
+
+## How it is checked (task asks)
 
 - **Replay decides.** The built rule runs on the same 14 days (`wsx-core` example, as `chat_threads` does for #589) and prints: task status lines drawn as their own line, tasks that reach the owner in two or more places, lead replies that retell a need. Pass when: status lines for tasks that need nothing 151 → 0 (a quiet row updates in place); tasks in two or more places 14 of 17 → 0; lead replies that retell a task ask 27 → 0 in the chat (they sit in the thread).
 - An integration test on one log fixture (a question with pictures, a To check, an approval, a quiet task): one chat row per task; the open one last; the thread holds the rest.
@@ -113,3 +208,7 @@ Made with the web client's own components and `app.css` (`mock.js`, new rules on
 1. **Quiet rows stay.** A task that needs nothing keeps one muted row in place (state shown, no line per change). Alternative: no row at all until it needs you. Recommended: keep the row, so a running task is still visible.
 2. **Option buttons** are read from a list in the ask and send their words as a reply. Alternative: no buttons, only the box. Recommended: buttons; they cost nothing stored.
 3. **Pass / Fail / Reply only in the thread**, not in For you. Recommended: fewer places to answer.
+4. **The summary report** (above): the sheet's top, with the thread under it, not a first thread item. Recommended: one surface per task.
+5. **A new `changed` field** (1-4 lines) in the worker's result, rather than only rewording the `summary` rule. Recommended: the field; the chat row and the report need the lines apart, and an empty one can be asked for. Alternative: no new field, first paragraph of `summary` by rule (nothing to enforce, it breaks on the next narrating worker).
+6. **"Live" in the row and the report** needs the deploy ledger (a derived fact, nothing stored). Recommended: show it where a deploy command is set; where none is, the word stays "Landed".
+7. **Older tasks** show the commit subjects as What changed until the field is everywhere. Alternative: show nothing for them.

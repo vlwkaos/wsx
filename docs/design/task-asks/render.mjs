@@ -63,7 +63,7 @@ let failed = 0;
 for (const [width, height, scale] of [[390, 844, 2], [1280, 800, 1]]) {
   await page.viewport(width, height, scale);
   for (scheme of ["dark", "light"]) {
-    for (const screen of ["chat", "thread", "check", "foryou"]) {
+    for (const screen of (process.env.ONLY ?? "chat,thread,check,foryou,landed,report,report600").split(",")) {
       const name = `${screen}-${width}-${scheme}`;
       await open(`${base}/docs/design/task-asks/mock.html?screen=${screen}${width >= 900 ? "&wide" : ""}&at=${name}`,
         "window.mockReady && [...document.images].every((image) => image.complete && image.naturalWidth)");
@@ -80,7 +80,7 @@ for (const [width, height, scale] of [[390, 844, 2], [1280, 800, 1]]) {
 }
 
 for (const cols of [80, 160]) {
-  for (const name of NAMES) {
+  for (const name of NAMES.filter((name) => !process.env.ONLY || process.env.ONLY.split(",").includes(name))) {
     const rows = frame(name, cols).length;
     await page.viewport(Math.ceil(cols * 8.43) + 32, rows * 20 + 32, 2);
     await open(`${base}/tui?frame=${name}&cols=${cols}`, "true");

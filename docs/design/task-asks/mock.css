@@ -46,3 +46,16 @@
 .ask-item { border-top: var(--border-width) solid var(--color-hairline); padding-top: var(--space-2); margin-top: var(--space-2); }
 .ask-item p { margin: 0; }
 .ask-item .pass-if { font-size: var(--font-size-sm); color: var(--color-muted); }
+
+/* The landed task's report: facts under the state, four short blocks, one line a point. */
+.report-facts, .report-live { margin: 0; font-size: var(--font-size-sm); color: var(--color-muted); }
+.report-live { display: flex; align-items: center; gap: var(--space-1); color: var(--color-accent); }
+.report-live > .icon { flex: 0 0 auto; width: var(--space-3); height: var(--space-3); }
+.report-list { margin: 0; padding: 0 var(--space-4) 0 calc(var(--space-4) + var(--space-4)); display: flex; flex-direction: column; gap: var(--space-2); }
+.report-proof { list-style: none; padding-left: var(--space-4); }
+.report-proof li { display: flex; gap: var(--space-2); align-items: flex-start; }
+.report-proof .icon { flex: 0 0 auto; margin-top: var(--space-2); width: var(--space-3); height: var(--space-3); color: var(--color-accent); }
+.report-link { display: flex; align-items: center; min-height: var(--size-control); color: var(--color-accent); text-decoration: none; min-width: 0; }
+.report-more { margin: var(--space-1) 0 0; padding: 0 var(--space-4); font-size: var(--font-size-sm); color: var(--color-muted); }
+.thread-row[data-says] .thread-line { white-space: normal; }
+.thread-row[data-says] .thread-title > span:last-child { white-space: normal; }
