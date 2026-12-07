@@ -556,7 +556,10 @@ pub fn fold_progress(log: &mut [ChatEntry]) {
     let mut lines: Vec<String> = Vec::new();
     for entry in log {
         match &mut entry.event {
-            ChatEvent::Agent { text, said: false } => lines.push(plain(text)),
+            // ^ Short lines (a bare `Read`) are no evidence of a paragraph.
+            ChatEvent::Agent { text, said: false } if text.chars().count() > 8 => {
+                lines.push(plain(text))
+            }
             ChatEvent::Reply { text, .. } => {
                 let seen = std::mem::take(&mut lines);
                 if let Some(cut) = progress_cut(text, &seen) {
@@ -571,17 +574,15 @@ pub fn fold_progress(log: &mut [ChatEntry]) {
 /// The leading progress paragraphs of the reply `text` (after its quote line), or None.
 fn progress_cut(text: &str, seen: &[String]) -> Option<std::ops::Range<usize>> {
     let start = text.len() - split_quote(text).1.len();
+    // ^ The index of the newest line a paragraph is the start of (or starts with): smaller is newer.
     let hit = |paragraph: &str| {
         let paragraph = plain(paragraph);
-        let long = |line: &&String| line.chars().count() > 8;
-        // ^ Newest line first: the smaller index is the newer.
-        (!paragraph.is_empty())
-            .then(|| {
-                seen.iter().rev().filter(long).position(|line| {
-                    line.starts_with(paragraph.as_str()) || paragraph.starts_with(line.as_str())
-                })
-            })
-            .flatten()
+        if paragraph.is_empty() {
+            return None;
+        }
+        seen.iter().rev().position(|line| {
+            line.starts_with(paragraph.as_str()) || paragraph.starts_with(line.as_str())
+        })
     };
     let newest = text[start..].split("\n\n").filter_map(hit).min()?;
     let mut at = start;
