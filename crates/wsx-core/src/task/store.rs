@@ -637,19 +637,22 @@ pub fn sign_in_refresh_due(account: &str, now_ms: u64) -> bool {
 }
 
 /// A refresh outside the boundary answered. One that went through ends the wait, and the record
-/// stays until a turn succeeds; a failed one leaves the sign-in to the owner.
+/// stays until a turn succeeds; a failed one leaves the sign-in to the owner. Right after one
+/// that went through, no answer changes the record.
 pub fn note_sign_in_refresh(account: &str, went_through: bool, now_ms: u64) -> Result<()> {
     let Some(mut record) = read_sign_in(account) else {
         return Ok(());
     };
-    if went_through && !record.just_refreshed(now_ms) {
+    if record.just_refreshed(now_ms) || (!went_through && record.refused) {
+        return Ok(());
+    }
+    if went_through {
+        record.refused = false;
         record.until_ms = now_ms;
         record.refreshed_ms = Some(now_ms);
-    } else if !went_through && !record.refused {
+    } else {
         record.refused = true;
         record.until_ms = now_ms + sign_in_retry_ms();
-    } else {
-        return Ok(());
     }
     write_sign_in(account, record)
 }

@@ -231,8 +231,8 @@ fn one_rule_decides_the_stage_the_counts_the_push_and_the_band() {
         "a sign-in no refresh fixed pushes, also past its retry time"
     );
     store::mark_sign_in_failed("claude", 9_000).unwrap();
-    assert_eq!(needs::sign_in_failed_since(record), Some(1_000));
+    assert_eq!(needs::sign_in_asks_owner(record), Some(1_000));
     store::clear_sign_in_failed("claude");
-    assert!(!pushes() && needs::sign_in_failed_since(record).is_none());
+    assert!(!pushes() && needs::sign_in_asks_owner(record).is_none());
     let _ = fs::remove_dir_all(&state);
 }

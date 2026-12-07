@@ -915,14 +915,14 @@ fn progress_text(item: &Value) -> Option<(String, bool)> {
 /// How often one host on the machine asks Claude whether a usage limit or a failed sign-in on
 /// record still holds (`WSX_TEST_LIMIT_PROBE_SECS` for `scripts/test-task.py`), and how long
 /// that call may take: less than the period, so probes never overlap. ref: docs/tasks.md "Agents"
-const LIMIT_PROBE_EVERY_MS: u64 = 30_000;
-const LIMIT_PROBE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(25);
+const PROBE_EVERY_MS: u64 = 30_000;
+const PROBE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(25);
 
-fn limit_probe_every_ms() -> u64 {
+fn probe_every_ms() -> u64 {
     std::env::var("WSX_TEST_LIMIT_PROBE_SECS")
         .ok()
         .and_then(|secs| secs.parse::<u64>().ok())
-        .map_or(LIMIT_PROBE_EVERY_MS, |secs| secs * 1000)
+        .map_or(PROBE_EVERY_MS, |secs| secs * 1000)
 }
 
 /// Claude's rate limit event says the account takes calls.
@@ -936,13 +936,13 @@ fn rate_allows(info: &Value) -> bool {
 /// While Claude's usage limit or a failed sign-in is on record, make one tiny call outside the
 /// boundary, on the model the limit refused: the provider's answer, not the stored time, decides
 /// every wait. It also refreshes an expired token, which an agent inside the boundary cannot save
-/// to the keychain. An allowed answer removes the limit record and ends the sign-in wait, so
-/// every waiting host resumes. Every waiting host calls this at each look; it runs in its own
+/// to the keychain. An allowed answer removes the limit record; any answer of the provider's, a
+/// rejected limit too, ends the sign-in wait. Every waiting host calls this at each look; it runs in its own
 /// thread, at most once per period on the machine, and not for a reset that comes within the
 /// period. ref: docs/tasks.md "Agents"
 pub fn probe_account() {
     let now = now_unix_ms();
-    let every = limit_probe_every_ms();
+    let every = probe_every_ms();
     let limit = store::account_limit("claude", now).filter(|l| l.until_ms > now + every);
     if limit.is_none() && !store::sign_in_refresh_due("claude", now) {
         return;
@@ -971,7 +971,7 @@ fn run_probe(model: &str) {
         .arg("Reply with the word ok.")
         .stdin(std::process::Stdio::null());
     let options = Options {
-        timeout: LIMIT_PROBE_TIMEOUT,
+        timeout: PROBE_TIMEOUT,
         stdout: Bound::Tail(256 * 1024),
         stderr: Stderr::Null,
         reap: true,
@@ -979,7 +979,8 @@ fn run_probe(model: &str) {
     // ^ A call that could not run is one that did not go through.
     let stdout = run_bounded(&mut command, &options).map_or_else(|_| Vec::new(), |run| run.stdout);
     let now = now_unix_ms();
-    let mut allowed = false;
+    // ^ Only a signed-in call gets the account's limit answered.
+    let (mut allowed, mut signed_in) = (false, false);
     for line in stdout.split(|byte| *byte == b'\n') {
         let Ok(value) = serde_json::from_slice::<Value>(line) else {
             continue;
@@ -989,6 +990,7 @@ fn run_probe(model: &str) {
                 let info = &value["rate_limit_info"];
                 let _ = store::note_rate_limit("claude", info, now);
                 allowed |= rate_allows(info);
+                signed_in = true;
             }
             Some("result") => allowed |= value["is_error"] == false,
             _ => {}
@@ -998,7 +1000,7 @@ fn run_probe(model: &str) {
         store::clear_limit("claude");
     }
     // ^ A failed write leaves the wait, which retries by its time.
-    let _ = store::note_sign_in_refresh("claude", allowed, now);
+    let _ = store::note_sign_in_refresh("claude", allowed || signed_in, now);
 }
 
 #[cfg(test)]

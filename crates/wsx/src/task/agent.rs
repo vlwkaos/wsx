@@ -538,6 +538,9 @@ pub fn record_limit(
         .window
         .as_deref()
         .map(|window| store::LimitSource { window, model });
+    // ^ A provider's limit answers a signed-in account: a failed sign-in on record is over, so no
+    // probe the limit rejects reads as one that cannot sign in.
+    store::clear_sign_in_failed(&account(adapter, model));
     let message = store::mark_limited(&account(adapter, model), until_ms, now_ms, backoff, source)
         .err()
         .map(|error| format!("cannot record the usage limit: {error:#}"));

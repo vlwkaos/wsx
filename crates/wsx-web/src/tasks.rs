@@ -1454,7 +1454,7 @@ pub struct Watch {
     /// Each task's (state, revision) when last seen, by project; a project seen for the
     /// first time, as at a server start, notifies nothing.
     seen: HashMap<u64, HashMap<u32, (TaskState, u32)>>,
-    /// The failed sign-in each task was pushed for, by its start (`needs::sign_in_failed_since`):
+    /// The failed sign-in each task was pushed for, by its start (`needs::sign_in_asks_owner`):
     /// each retry moves the task through working and back, and pushes nothing new.
     signed_out: HashMap<(u64, u32), u64>,
     /// Approval requests already seen, by project.
@@ -1579,7 +1579,7 @@ fn notice(scope: &Scope, watch: &mut Watch) {
         // it can come to ask the owner while the task's state stays the same.
         let signed_out = record
             .waits_on(WaitOn::Limit)
-            .then(|| needs::sign_in_failed_since(&record))
+            .then(|| needs::sign_in_asks_owner(&record))
             .flatten();
         if (before != Some(now) || signed_out.is_some())
             && needs::pushes(needs::stage(&dir, &record, land_auto), &record)

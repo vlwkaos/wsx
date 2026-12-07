@@ -64,12 +64,12 @@ pub fn stage(dir: &TaskDir, record: &TaskRecord, land_auto: bool) -> Stage {
 /// page shows it) or a failed one.
 pub fn pushes(stage: Stage, record: &TaskRecord) -> bool {
     stage.need() == Some(NeedKind::Waiting)
-        && (!record.waits_on(WaitOn::Limit) || sign_in_failed_since(record).is_some())
+        && (!record.waits_on(WaitOn::Limit) || sign_in_asks_owner(record).is_some())
 }
 
 /// When the failed sign-in of a task's account began, once it asks the owner: one failure from
 /// the first try to the success, so a reader pushes it once (`pushes`). ref: docs/tasks.md "Agents"
-pub fn sign_in_failed_since(record: &TaskRecord) -> Option<u64> {
+pub fn sign_in_asks_owner(record: &TaskRecord) -> Option<u64> {
     store::sign_in_asks_owner(&store::account(&record.adapter, &record.model))
 }
 
