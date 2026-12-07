@@ -2182,7 +2182,8 @@ await until("(document.querySelector('.task-sheet .progress-health')?.textConten
 told = await story();
 // ^ The core's sentence (docs/tasks.md "Status"); only the web knows the deploy fact.
 if (told.next !== "On main; the last deploy does not have it yet.") await fail(`the top of a done task reads ${JSON.stringify(told)}`);
-await until("[...document.querySelectorAll('.task-sheet .scroll > .task-section > .task-heading')].some((node) => node.textContent === 'To check · 1 open')", "#2's item is not open under To check, outside the folds", 60);
+// ^ A landed task's open items are rows of its Left open block, outside the folds (docs/design/task-asks/README.md "Report").
+await until("[...document.querySelectorAll('.task-sheet .scroll > .task-section[aria-label=\"Left open\"]')].some((node) => node.querySelectorAll('.check-item').length === 1 && /Left open · [1-9]/.test(node.querySelector('.task-heading').textContent))", "#2's item is not open under Left open, outside the folds", 60);
 const offers = await evaluate("[...document.querySelectorAll('.task-sheet .scroll > .task-section .check-item .check-act')].map((node) => node.title).join()");
 if (await count(".task-sheet .progress, .task-sheet .progress-now, .task-sheet .progress-steps")) await fail("a finished task still shows the progress view, its steps or a now line");
 if (offers !== "Reply,Fail,Pass") await fail(`#2's item offers ${offers}`);
