@@ -1238,7 +1238,7 @@ async fn tasks_chat_close(
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct RenameInput {
-    title: String,
+    title: Option<String>,
     lead: Option<String>,
 }
 
@@ -1250,8 +1250,8 @@ async fn tasks_chat_rename(
 ) -> Outcome<Json<Value>> {
     tasks_allowed(&app, true)?;
     act_budget(&app, &device)?;
-    with_scope(&app, project, |_| {
-        crate::tasks::rename_chat(&name, &input.title, input.lead.as_deref())
+    with_scope(&app, project, |scope| {
+        crate::tasks::rename_chat(scope, &name, input.title.as_deref(), input.lead.as_deref())
     })
     .map(Json)
 }
@@ -1263,7 +1263,10 @@ async fn tasks_chat_dismiss(
 ) -> Outcome<Json<Value>> {
     tasks_allowed(&app, true)?;
     act_budget(&app, &device)?;
-    with_scope(&app, project, |_| crate::tasks::dismiss_chat(&name)).map(Json)
+    with_scope(&app, project, |scope| {
+        crate::tasks::dismiss_chat(scope, &name)
+    })
+    .map(Json)
 }
 
 #[derive(Deserialize)]
@@ -1280,8 +1283,8 @@ async fn tasks_chat_folder(
 ) -> Outcome<Json<Value>> {
     tasks_allowed(&app, true)?;
     act_budget(&app, &device)?;
-    with_scope(&app, project, |_| {
-        crate::tasks::set_chat_folder(&name, input.folder.as_deref())
+    with_scope(&app, project, |scope| {
+        crate::tasks::set_chat_folder(scope, &name, input.folder.as_deref())
     })
     .map(Json)
 }

@@ -608,17 +608,21 @@ function ProjectShell({ project }) {
     aria-label="Shell" title="Shell"><${Icon} name="terminal" /></button>`;
 }
 
-// The top row's ⋯: the project's sessions, usage, media and files; the header's tools (find,
-// overview, panels, shell) stay icons at every width.
-function More({ project }) {
+// The top row's ⋯: the project's sessions, usage, media and files, and the rename of its first
+// chat's agent; the header's tools (find, overview, panels, shell) stay icons at every width.
+function More({ project, manager, onRenamed }) {
   const files = shows("files") && can("files_read");
+  const [editing, setEditing] = useState(false);
   return html`
     <${MoreMenu}>
       <a role="menuitem" href=${`#/p/${project.id}/sessions`}>Sessions</a>
       <a role="menuitem" href=${sheetHash(project.id, "usage")}>Usage</a>
       <a role="menuitem" href=${sheetHash(project.id, "media")}>Media</a>
       ${files && html`<a role="menuitem" href=${`#/p/${project.id}/files`}>Files</a>`}
-    </${MoreMenu}>`;
+      ${can("task_act") && manager?.id && html`<button type="button" role="menuitem" onClick=${() => setEditing(true)}>Rename chat</button>`}
+    </${MoreMenu}>
+    ${editing && html`<${RenameSheet} project=${project.id} chat=${manager.id} value=${null} lead=${manager.name}
+      onDone=${onRenamed} onClose=${() => setEditing(false)} />`}`;
 }
 
 // ^ A chat's ⋯ menu: the owner renames it and its agent (the names Home and the room show; its id,
@@ -647,20 +651,21 @@ function ChatMore({ project, chat, shown, lead, onRenamed }) {
 
 // ^ The Rename chat sheet: the names are posted to api/tasks/<project>/chats/<chat>/rename; the
 // server says why it refuses one. The agent's name goes only when changed: a picked word that is
-// saved as it reads stays picked.
+// saved as it reads stays picked. `value` null is a project's first chat, named by its project:
+// the sheet names only its agent.
 function RenameSheet({ project, chat, value, lead = "", onDone, onClose }) {
   const dialog = useRef();
   const field = useRef();
   const named = useRef();
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
-  useEffect(() => { dialog.current.showModal(); field.current.focus(); field.current.select(); }, []);
+  useEffect(() => { dialog.current.showModal(); const first = field.current ?? named.current; first.focus(); first.select(); }, []);
   const submit = async (event) => {
     event.preventDefault();
     setBusy(true);
     setError("");
     try {
-      await api(`api/tasks/${project}/chats/${encodeURIComponent(chat)}/rename`, { method: "POST", json: { title: field.current.value, lead: named.current.value.trim() === lead ? undefined : named.current.value } });
+      await api(`api/tasks/${project}/chats/${encodeURIComponent(chat)}/rename`, { method: "POST", json: { title: field.current?.value, lead: named.current.value.trim() === lead ? undefined : named.current.value } });
     } catch (failure) {
       setError(failure.message);
       setBusy(false);
@@ -674,10 +679,10 @@ function RenameSheet({ project, chat, value, lead = "", onDone, onClose }) {
     <dialog class="sheet" ref=${dialog} aria-labelledby="rename-chat-title" onClose=${onClose}>
       <form onSubmit=${submit} noValidate>
         <h2 class="sheet-title" id="rename-chat-title">Rename chat</h2>
-        <label class="field">Name
+        ${value !== null && html`<label class="field">Name
           <input class="input" type="text" name="title" ref=${field} value=${value} placeholder=${chat} maxlength="40" autocomplete="off" enterkeyhint="done" />
           <span class="field-note">Shown on Home and in the chat. The chat keeps its id ${chat}, so links still work. Empty shows the id.</span>
-        </label>
+        </label>`}
         <label class="field">Lead's name
           <input class="input" type="text" name="lead" ref=${named} value=${lead} maxlength="24" autocomplete="off" enterkeyhint="done" />
           <span class="field-note">Who speaks in this chat${lead && `, read as ${lead} (lead)`}. Empty goes back to the word it was given.</span>
@@ -1073,7 +1078,7 @@ export function Manager({ project: id, sheet = null, task = null, item = null, c
           <a class="icon-button" href=${sheetHash(id, "page")} aria-label="Overview" title="Overview"><${Icon} name="overview" /></a>
           <${PanelsButton} project=${id} />
           <${ProjectShell} project=${project} />
-          <${More} project=${project} />`}
+          <${More} project=${project} manager=${chat?.manager} onRenamed=${reread} />`}
         ${room && can("task_act") && html`<${ChatMore} project=${id} chat=${room} shown=${chat?.manager.shown ?? room} lead=${chat?.manager.name} onRenamed=${reread} />`}
       </div>
     </header>`;

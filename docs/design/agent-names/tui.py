@@ -1,6 +1,6 @@
-"""The built TUI over render.mjs's fixture: `wsx chat`'s Home at 80 columns, written as an HTML
-page of the painted cells. render.mjs runs it (`render.mjs tui`).
-Arguments: the wsx binary, the project folder, the HTML file to write.
+"""The built TUI over render.mjs's fixture: `wsx chat`'s Home and a chat's `@` list at 80 columns,
+each written as an HTML page of the painted cells. render.mjs runs it (`render.mjs tui`).
+Arguments: the wsx binary, the project folder, the HTML files of Home and of the list.
 """
 import html
 import os
@@ -10,14 +10,14 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[3] / 'scripts'))
 from tui_pty import TuiPty  # noqa: E402
 
-wsx, project, out = sys.argv[1:]
+wsx, project, home_page, at_page = sys.argv[1:]
 
 
 def hex_of(colour, plain):
     return '#%02x%02x%02x' % colour if isinstance(colour, tuple) else plain
 
 
-def write():
+def write(out):
     rows = []
     for inks, fills in zip(tui.cells(colors=True), tui.cells()):
         spans = []
@@ -39,6 +39,13 @@ def write():
 tui = TuiPty([wsx, 'chat'], project, dict(os.environ), rows=14, cols=80)
 try:
     tui.wait_text(r'Juniper', 'Home did not list the chats', idle=1)
-    write()
+    write(home_page)
+    # ^ Open the first row's chat, write a message line and ask for the other chats.
+    tui.send(b'\r')
+    tui.wait_text(r'press i to write a message', 'the chat did not open', idle=1)
+    tui.send(b'i')
+    tui.send(b'@')
+    tui.wait_text(r'Disk limits · Otter', 'the @ list names no agent', idle=1)
+    write(at_page)
 finally:
     tui.close(b'\x01q')

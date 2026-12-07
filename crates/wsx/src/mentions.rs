@@ -6,10 +6,12 @@ use std::{cell::OnceCell, path::Path};
 /// The most entries a list holds, as the web's.
 const MOST: usize = 50;
 
-/// One entry of a list: what it is called, the words after it, and what a pick types.
+/// One entry of a list: what it is called, a chat's agent, the words after it, and what a pick types.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Offer {
     pub name: String,
+    /// Empty for what has no agent.
+    pub lead: String,
     pub note: String,
     pub insert: String,
 }
@@ -18,8 +20,8 @@ pub struct Offer {
 #[derive(Default)]
 pub struct Sources {
     pub tasks: Vec<TaskRow>,
-    /// Each other open chat: its id, its shown name and its project.
-    pub chats: Vec<(String, String, String)>,
+    /// Each other open chat: its id, its shown name, its agent's and its project.
+    pub chats: Vec<(String, String, String, String)>,
     /// Name and description, read when `/` is first typed.
     skills: OnceCell<Vec<(String, String)>>,
 }
@@ -70,16 +72,18 @@ impl Sources {
                 .take(MOST)
                 .map(|task| Offer {
                     name: format!("#{} {}", task.id, task.title),
+                    lead: String::new(),
                     note: task.status.clone(),
                     insert: format!("#{} ", task.id),
                 })
                 .collect(),
-            '@' => within(&self.chats, &query, |(id, shown, _)| {
+            '@' => within(&self.chats, &query, |(id, shown, ..)| {
                 format!("{id} {shown}")
             })
             .into_iter()
-            .map(|(id, shown, project)| Offer {
+            .map(|(id, shown, lead, project)| Offer {
                 name: shown.clone(),
+                lead: lead.clone(),
                 note: format!("@{id} · {project}"),
                 insert: format!("@{id} "),
             })
@@ -90,6 +94,7 @@ impl Sources {
                     .into_iter()
                     .map(|(name, description)| Offer {
                         name: format!("/{name}"),
+                        lead: String::new(),
                         note: description.clone(),
                         insert: format!("/{name} "),
                     })

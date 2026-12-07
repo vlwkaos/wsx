@@ -155,6 +155,15 @@ The web's selected row (a chat open beside the side list) is one block on `--col
 
 ![the open chat's row in the side list](home-open-lead-1280.png)
 
-The `@` list:
+The `@` list, on the web and in the terminal:
 
 ![@ list](at-lead-390.png)
+
+![the terminal's @ list](tui-at.png)
+
+The main chat's ⋯ has *Rename chat* too; its sheet asks for the lead's name alone, as the chat is
+named by its project:
+
+| the menu | the sheet |
+| --- | --- |
+| ![the main chat's menu](main-menu-lead-390.png) | ![the main chat's sheet](main-rename-lead-390.png) |

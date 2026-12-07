@@ -1351,10 +1351,17 @@ fn composer(
     (files.into_iter().chain(lines).collect(), Some(cursor))
 }
 
-/// An entry of the message line's list: its name, then its note.
+/// An entry of the message line's list: its name, a chat's agent after it, then its note.
 fn offer_line(offer: &Offer, width: usize, chosen: bool) -> Line<'static> {
     let name = truncate_to_width(&offer.name, width.saturating_sub(2));
-    let room = width.saturating_sub(4 + cells(&name));
+    let lead = match offer.lead.is_empty() {
+        true => String::new(),
+        false => truncate_to_width(
+            &format!(" · {}", offer.lead),
+            width.saturating_sub(2 + cells(&name)),
+        ),
+    };
+    let room = width.saturating_sub(4 + cells(&name) + cells(&lead));
     let note = truncate_to_width(&offer.note, room);
     // ^ A chosen entry is all in the text color: the muted one is lost on the selection.
     let muted = if chosen {
@@ -1365,6 +1372,7 @@ fn offer_line(offer: &Offer, width: usize, chosen: bool) -> Line<'static> {
     let line = Line::from(vec![
         Span::raw("  "),
         Span::styled(name, Style::default().fg(theme::TEXT)),
+        Span::styled(lead, Style::default().fg(muted)),
         Span::styled(format!("  {note}"), Style::default().fg(muted)),
     ]);
     match chosen {

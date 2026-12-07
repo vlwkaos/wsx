@@ -924,7 +924,10 @@ impl Home {
             .iter()
             .map(|row| (row, &self.projects[row.project].0))
             .filter(|(row, project)| !view.shows(project, (!row.main).then_some(row.chat.as_str())))
-            .map(|(row, project)| (row.chat.clone(), row.shown.clone(), project.clone()))
+            .map(|(row, project)| {
+                let (chat, shown) = (row.chat.clone(), row.shown.clone());
+                (chat, shown, row.lead.clone(), project.clone())
+            })
             .collect();
     }
 

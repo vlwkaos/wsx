@@ -1,7 +1,7 @@
 // Renders the pictures of README.md "The owner's two asks": the web client of target/debug/wsx on a
 // fixture wsx of its own under .work/names-mock, at 390 px (2x) and 1280 px.
 //   cargo build -p wsx -p wsx-daemon && node docs/design/agent-names/render.mjs [home|tui]
-// `home`: only the Home rows; `tui`: only the TUI's Home (tui.py), from the same fixture.
+// `home`: only the Home rows; `tui`: only the TUI's Home and `@` list (tui.py), from the same fixture.
 // Inside a task boundary Chrome cannot start its own sandbox: point CHROME_BIN at a script that
 // adds --no-sandbox.
 import { execFileSync, spawn, spawnSync } from "node:child_process";
@@ -116,14 +116,16 @@ const stop = () => {
 process.on("exit", stop);
 
 if (onlyTui) {
-  const file = path.join(work, "tui-home.html");
-  execFileSync("python3", ["-B", path.join(here, "tui.py"), wsx, projects[0].folder, file], { env, stdio: "inherit" });
+  const screens = ["tui-home", "tui-at"].map((name) => ({ name, file: path.join(work, `${name}.html`) }));
+  execFileSync("python3", ["-B", path.join(here, "tui.py"), wsx, projects[0].folder, ...screens.map((screen) => screen.file)], { env, stdio: "inherit" });
   const page = await launch({ captures: here, prefix: "", timeoutSeconds: 60 });
   await page.viewport(1200, 800, 2);
-  await page.send("Page.navigate", { url: `file://${file}` });
-  await page.until("!!document.querySelector('pre')", "the screen did not load");
-  const box = await page.evaluate("(({ width, height }) => ({ width, height }))(document.querySelector('pre').getBoundingClientRect())");
-  await page.capture("tui-home", { x: 0, y: 0, ...box, scale: 1 });
+  for (const { name, file } of screens) {
+    await page.send("Page.navigate", { url: `file://${file}` });
+    await page.until(`location.href.endsWith("${name}.html") && !!document.querySelector('pre')`, "the screen did not load");
+    const box = await page.evaluate("(({ width, height }) => ({ width, height }))(document.querySelector('pre').getBoundingClientRect())");
+    await page.capture(name, { x: 0, y: 0, ...box, scale: 1 });
+  }
   await page.cleanup();
   process.exit(0);
 }
@@ -135,12 +137,15 @@ for (let turn = 0; ; turn += 1) {
   await pause(250);
 }
 
-// Home at both widths; the Rename sheet and the `@` list at 390 px (the lower part of the phone).
+// Home at both widths; the Rename sheet, the main chat's menu and sheet, and the `@` list at
+// 390 px (the lower part of the phone for the list).
 const shots = [
   ["home", [["390", 390, 844, 2], ["1280", 1280, 800, 1]]],
   // ^ The side list with a chat open: its row is the selected one.
   ["home-open", [["1280", 1280, 800, 1]]],
   ["rename", [["390", 390, 844, 2]]],
+  ["main-menu", [["390", 390, 844, 2]]],
+  ["main-rename", [["390", 390, 844, 2]]],
   ["at", [["390", 390, 844, 2]]],
 ];
 const page = await launch({ captures: here, prefix: "", timeoutSeconds: 120 });
@@ -159,14 +164,21 @@ for (const [kind, sizes] of shots) {
     } else if (kind === "home-open") {
       await page.go("#/c/lead-set-limits");
       await page.until("!!document.querySelector('.home-rows .row-link[aria-current=page]')", "the open chat's row is not marked");
-    } else if (kind === "rename") {
-      await page.go("#/c/lead-set-limits");
+    } else if (kind !== "at") {
+      // ^ `wsx` is its project's main chat: its sheet has the lead's name alone.
+      // ^ From Home: the route may be the one already shown, with the menu of the shot before it open.
+      await page.go("#/");
+      await page.go(kind === "rename" ? "#/c/lead-set-limits" : "#/c/wsx");
       await page.until("!!document.querySelector('.bar .more-button')", "the chat has no ⋯ menu");
       await page.evaluate("document.querySelector('.bar .more-button').click()");
       await page.until("[...document.querySelectorAll('[role=menuitem]')].some((node) => node.textContent === 'Rename chat')", "the menu did not open");
-      await page.evaluate("[...document.querySelectorAll('[role=menuitem]')].find((node) => node.textContent === 'Rename chat').click()");
-      await page.until("!!document.querySelector('dialog[open] input[name=title]')", "the sheet did not open");
+      if (kind !== "main-menu") {
+        await page.evaluate("[...document.querySelectorAll('[role=menuitem]')].find((node) => node.textContent === 'Rename chat').click()");
+        await page.until("!!document.querySelector('dialog[open] input[name=lead]')", "the sheet did not open");
+        if (kind === "main-rename" && await page.evaluate("!!document.querySelector('dialog[open] input[name=title]')")) throw new Error("the main chat's sheet asks for a name of the chat");
+      }
     } else {
+      await page.go("#/");
       await page.go("#/c/wsx");
       await page.until("!!document.querySelector('.composer textarea')", "the chat did not show");
       await page.evaluate("(() => { const field = document.querySelector('.composer textarea'); field.focus(); })()");

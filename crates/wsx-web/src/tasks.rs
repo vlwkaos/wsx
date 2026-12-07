@@ -143,11 +143,18 @@ fn chat_busy(dir: Option<&ChatDir>) -> bool {
     dir.and_then(chat_status).is_some_and(|status| status.busy)
 }
 
+/// The chat a request of `scope`'s project names: an open chat that runs in it
+/// (`chats::open_chat_in`). Every route that takes a chat's name looks it up here.
+fn chat_in(scope: &Scope, name: &str, status: u16, code: &'static str) -> Outcome<ChatDir> {
+    task::chats::open_chat_in(&scope.store, name)
+        .map_err(|error| Fault::new(status, code, format!("{error:#}")))
+}
+
 /// The chat `chat` looks through: its folder, or the main chat's for `None`.
 fn viewer_dir(scope: &Scope, chat: Option<&str>) -> Option<ChatDir> {
     match chat {
         None => ChatDir::main(&scope.store).ok().flatten(),
-        Some(chat) => task::chats::open_chat(chat).ok(),
+        Some(chat) => chat_in(scope, chat, 404, "not_found").ok(),
     }
 }
 
@@ -158,11 +165,10 @@ pub fn overview(app: &App, scope: &Scope) -> Value {
     overview_of(app, scope, None)
 }
 
-/// `overview_of` for a chat the page asked for: an unknown or closed one is 404.
+/// `overview_of` for a chat the page asked for: an unknown, a closed or another project's is 404.
 pub fn chat_overview(app: &App, scope: &Scope, chat: Option<&str>) -> Outcome<Value> {
     if let Some(chat) = chat {
-        task::chats::open_chat(chat)
-            .map_err(|error| Fault::new(404, "not_found", format!("{error:#}")))?;
+        chat_in(scope, chat, 404, "not_found")?;
     }
     Ok(overview_of(app, scope, chat))
 }
@@ -805,10 +811,7 @@ pub fn chat(
     let mut manager = json!({ "shown": chat.unwrap_or(&scope.name), "name": shown });
     let dir = match chat {
         None => ChatDir::main(&scope.store).map_err(internal)?,
-        Some(chat) => Some(
-            task::chats::open_chat(chat)
-                .map_err(|error| Fault::new(404, "not_found", format!("{error:#}")))?,
-        ),
+        Some(chat) => Some(chat_in(scope, chat, 404, "not_found")?),
     };
     let Some(dir) = dir else {
         return Ok(
@@ -1001,27 +1004,37 @@ pub fn new_chat(
 /// The owner closes an open chat from its header menu; its log and notes stay (docs/tasks.md
 /// "Chats"). An unknown or a closed name is refused. Closing the main chat leaves the project with none.
 pub fn close_chat(app: &App, scope: &Scope, name: &str) -> Outcome<Value> {
+    chat_in(scope, name, 409, "invalid_chat")?;
     let wsx = std::env::current_exe().map_err(|error| internal(error.into()))?;
     owner::close_chat((&scope.name, &scope.path), &wsx, name, launcher(app, scope))
         .map_err(|error| Fault::new(409, "invalid_chat", format!("{error:#}")))?;
     Ok(json!({ "ok": true, "chat": name, "state": "closed" }))
 }
 
-/// The owner sets (or, empty, clears) the name a chat is shown by and, with `lead`, its agent's
-/// name; its id stays (docs/tasks.md "Chats"). A name that breaks the rule is 400 `invalid_title`
-/// with the reason; an unknown or a closed name, or the first chat, is 409.
-pub fn rename_chat(name: &str, title: &str, lead: Option<&str>) -> Outcome<Value> {
-    task::chats::checked_title(title)
+/// The owner sets (or, empty, clears) the name a chat is shown by (`title`) and its agent's
+/// (`lead`); None leaves one as it is, and the id stays (docs/tasks.md "Chats"). A name that
+/// breaks the rule is 400 `invalid_title` with the reason; an unknown or a closed chat, or a
+/// title for the first chat, is 409.
+pub fn rename_chat(
+    scope: &Scope,
+    name: &str,
+    title: Option<&str>,
+    lead: Option<&str>,
+) -> Outcome<Value> {
+    title
+        .map_or(Ok(""), task::chats::checked_title)
         .and(lead.map_or(Ok(""), task::chats::checked_lead))
         .map_err(|error| Fault::new(400, "invalid_title", format!("{error:#}")))?;
-    let (title, lead) = task::chats::rename(name, Some(title), lead)
+    chat_in(scope, name, 409, "invalid_chat")?;
+    let (title, lead) = task::chats::rename(name, title, lead)
         .map_err(|error| Fault::new(409, "invalid_chat", format!("{error:#}")))?;
     Ok(json!({ "ok": true, "chat": name, "title": title, "lead": lead }))
 }
 
 /// The owner dismisses an open chat's row from Home; the chat, its repo and its tasks go on
 /// (`chats_home`, docs/tasks.md "Chats"). An unknown or a closed name is refused.
-pub fn dismiss_chat(name: &str) -> Outcome<Value> {
+pub fn dismiss_chat(scope: &Scope, name: &str) -> Outcome<Value> {
+    chat_in(scope, name, 409, "invalid_chat")?;
     task::chats_home::dismiss(name, task::now_unix_ms())
         .map_err(|error| Fault::new(409, "invalid_chat", format!("{error:#}")))?;
     Ok(json!({ "ok": true, "chat": name, "listed": false }))
@@ -1029,7 +1042,8 @@ pub fn dismiss_chat(name: &str) -> Outcome<Value> {
 
 /// The owner puts an open chat in a Home folder, or in none (`folder` null). An unknown or a
 /// closed name, or a bad folder name, is refused (`chats_home::set_folder`).
-pub fn set_chat_folder(name: &str, folder: Option<&str>) -> Outcome<Value> {
+pub fn set_chat_folder(scope: &Scope, name: &str, folder: Option<&str>) -> Outcome<Value> {
+    chat_in(scope, name, 409, "invalid_chat")?;
     task::chats_home::set_folder(name, folder)
         .map_err(|error| Fault::new(409, "invalid_chat", format!("{error:#}")))?;
     Ok(json!({ "ok": true, "chat": name, "folder": folder.map(str::trim) }))
@@ -1428,6 +1442,9 @@ fn launcher<'a>(
 /// run.
 pub fn say(app: &App, scope: &Scope, chat: Option<&str>, text: &str) -> Outcome<Value> {
     let text = message(text, "the message")?;
+    if let Some(chat) = chat {
+        chat_in(scope, chat, 404, "not_found")?;
+    }
     let wsx = std::env::current_exe().map_err(|error| internal(error.into()))?;
     let launch = launcher(app, scope);
     let response = owner::say(

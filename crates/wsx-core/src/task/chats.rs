@@ -133,8 +133,22 @@ pub fn route_rule(text: &str) -> Result<Option<Route>> {
 pub fn open_chat(name: &str) -> Result<ChatDir> {
     match ChatDir::existing(name)? {
         Some(dir) if is_open(&dir) => Ok(dir),
-        _ => bail!("there is no open chat {name}; `wsx chat list` names them"),
+        _ => bail!(no_open_chat(name)),
     }
+}
+
+/// `open_chat` for a caller whose reach is one project: the chat must run in it (`repos`, its own
+/// or one it joined). Another project's chat is answered as no chat is.
+pub fn open_chat_in(project_id: &str, name: &str) -> Result<ChatDir> {
+    let dir = open_chat(name)?;
+    if !repos(&dir).iter().any(|repo| repo == project_id) {
+        bail!(no_open_chat(name));
+    }
+    Ok(dir)
+}
+
+fn no_open_chat(name: &str) -> String {
+    format!("there is no open chat {name}; `wsx chat list` names them")
 }
 
 /// The names of the open chats of the machine: a task made in one repo by a chat of another
