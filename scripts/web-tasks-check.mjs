@@ -3388,10 +3388,13 @@ for (const wide of [false, true]) {
   const billingLead = await evaluate(`fetch('api/tasks/${project}/chat?chat=billing').then((r) => r.json()).then((data) => data.manager.name)`);
   if (!speakers.includes(shownName) || !speakers.includes(billingLead) || speakers.includes("billing") || speakers.includes(await homeOf(project))) await fail(`the chat's speakers are ${speakers}, not the leads ${shownName} and ${billingLead}`);
   if (!wide) {
-    const answered = await count(".log .bubble[data-side=in]");
+    // ^ The page's message starts billing's host, which answers the appended message first: only the answer to STATUS
+    // and the end of its turn leave the bar its model for the wide pass ("typing" hides it). billing holds an older
+    // STATUS and answer, so the new bubble of the owner is asked for too.
+    const asked = await count(".log .bubble[data-side=out]");
     await typeInto(".composer-field", "STATUS");
     await click(".composer-send");
-    await until(`document.querySelectorAll('.log .bubble[data-side=in]').length > ${answered}`, "the chat did not answer the page", 60);
+    await until(`document.querySelectorAll('.log .bubble[data-side=out]').length > ${asked} && ${answeredOpen}`, "the chat did not answer the page", 300);
     // ^ The new bubble slides up from opacity 0 (app.css `.bubble[data-fresh]`), and the lint counts an element's
     // opacity into its text colour: the author and the time of a bubble caught at its first frame are 1.00:1
     // (run 43724397337). Wait for the page to stop moving, then for the bubble to be opaque.
