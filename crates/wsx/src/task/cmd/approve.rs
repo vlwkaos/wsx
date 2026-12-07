@@ -233,14 +233,15 @@ pub(crate) fn approve(project: Option<&str>, id: &str, json: bool) -> Result<()>
         print_json(&json!({
             "approval": id,
             "approved": true,
-            "ok": approved.ok,
+            "ok": approved.ok(),
+            "state": approved.state,
             "outcome": approved.outcome,
             "result": approved.result,
         }))?;
     } else {
         println!("{id} approved; {}", approved.outcome);
     }
-    if !approved.ok {
+    if !approved.ok() {
         bail!(
             "the approved {} failed; the decision and its outcome are recorded",
             action.map_or("action", action_name)

@@ -55,10 +55,11 @@ function announce(name, action, answer) {
   toast(`${name}: ${answer.message || "done"}`);
 }
 
-// An approved action that did not run is a failure the owner acts on: it stays until
-// dismissed. Decisions seen before this page loaded say nothing, and neither does one the
+// An approved action that failed or did not run is a failure the owner acts on: it stays until
+// dismissed. A run under way is neither; its end is a line in the chat. Decisions seen before this page loaded say nothing, and neither does one the
 // owner gave in the chat: the manager runs that action itself and replies with its result.
 const seenDecisions = new Map();
+const FAILURES = new Set(["failed", "not_run"]);
 export function noteDecisions(overview) {
   const known = seenDecisions.get(overview.project);
   // ^ A decision seen stays seen: an older read that comes late, or one that lacks it for a moment, does not make it new again.
@@ -66,8 +67,10 @@ export function noteDecisions(overview) {
   if (!known) return;
   for (const decision of overview.decisions ?? []) {
     if (known.has(decision.approval) || !decision.approved || decision.owner_said != null
-      || decision.outcome?.startsWith("done")) continue;
-    const what = [decision.action, decision.task != null && `#${decision.task}`].filter(Boolean).join(" ");
+      || !FAILURES.has(decision.state)) continue;
+    const what = decision.action === "run"
+      ? `run ${decision.approval} (session run-${decision.approval})`
+      : [decision.action, decision.task != null && `#${decision.task}`].filter(Boolean).join(" ");
     toast(`${what.charAt(0).toUpperCase()}${what.slice(1)} did not run: ${decision.outcome}`, { failure: true });
   }
 }

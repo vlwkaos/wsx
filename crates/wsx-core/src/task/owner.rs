@@ -4,6 +4,7 @@
 
 use super::chat_host::{
     pending_approvals, waiting_approvals, ApprovalAction, ApprovalLine, ChatRequest, ChatResponse,
+    DecisionResult, DecisionState,
 };
 use super::store::{self, ChatDir, TaskDir};
 use super::{call_socket, now_unix_ms, MAX_MESSAGE_BYTES};
@@ -545,16 +546,16 @@ pub fn carried(
 
 /// A decided request in words, from its label: "Approved land #3", "Denied land #4",
 /// "Dropped land #4: #4 is closed".
-pub fn decision_words(label: &str, approved: bool, outcome: &str) -> String {
-    match (approved, outcome.strip_prefix(DROPPED)) {
+pub fn decision_words(label: &str, approved: bool, result: &DecisionResult) -> String {
+    match (approved, result.state) {
         (true, _) => label.replacen("Approve", "Approved", 1),
-        (false, Some(why)) => format!("{}: {why}", label.replacen("Approve", "Dropped", 1)),
-        (false, None) => label.replacen("Approve", "Denied", 1),
+        (false, DecisionState::Dropped) => {
+            let dropped = label.replacen("Approve", "Dropped", 1);
+            format!("{dropped}: {}", result.why())
+        }
+        (false, _) => label.replacen("Approve", "Denied", 1),
     }
 }
-
-/// The outcome of a request wsx settled itself because its task moved on: "dropped; <why>".
-pub const DROPPED: &str = "dropped; ";
 
 /// Why a pending request no longer applies: its task left or moved past the revision it
 /// names. ref: docs/tasks.md "Approvals"
@@ -581,9 +582,9 @@ pub fn find_request<'a>(lines: &'a [ApprovalLine], id: &str) -> Result<&'a Appro
             let decided = lines.iter().rev().find_map(|line| match line {
                 ApprovalLine::Decision {
                     id: decided,
-                    outcome,
+                    result,
                     ..
-                } if decided == id => Some(outcome),
+                } if decided == id => Some(&result.outcome),
                 _ => None,
             });
             let waiting = waiting_approvals(lines)
@@ -610,10 +611,17 @@ pub fn find_request<'a>(lines: &'a [ApprovalLine], id: &str) -> Result<&'a Appro
 
 /// What an approved action did.
 pub struct Approved {
-    pub ok: bool,
+    pub state: DecisionState,
     pub outcome: String,
     /// The action's own `--json` answer, or null.
     pub result: serde_json::Value,
+}
+
+impl Approved {
+    /// It ran, or is under way.
+    pub fn ok(&self) -> bool {
+        matches!(self.state, DecisionState::Done | DecisionState::Running)
+    }
 }
 
 /// Run an approved request's action as its own `wsx task` command, without the actor
@@ -686,7 +694,8 @@ fn run_request(
         let now = TaskDir::open(project_id, task)?.read_record()?.revision;
         if now != revision {
             let outcome = format!("not run: #{task} moved from r{revision} to r{now}; ask again");
-            decide(project_id, id, true, None, &outcome, owner_said)?;
+            let result = DecisionResult::new(DecisionState::NotRun, outcome.as_str());
+            decide(project_id, id, true, None, result, owner_said)?;
             bail!("{outcome}");
         }
     }
@@ -754,14 +763,27 @@ fn run_request(
                 .map(|state| format!("state {state}"))
         })
         .unwrap_or_else(|| String::from_utf8_lossy(&output.stderr).trim().to_string());
-    let ok = output.status.success();
-    let outcome = format!("{}: {said}", if ok { "done" } else { "failed" });
-    decide(project_id, id, true, None, &outcome, owner_said)?;
+    let (state, word) = if output.status.success() {
+        (DecisionState::Done, "done")
+    } else {
+        (DecisionState::Failed, "failed")
+    };
+    let decided = DecisionResult::new(state, format!("{word}: {said}"));
+    let outcome = decided.outcome.clone();
+    decide(project_id, id, true, None, decided, owner_said)?;
     Ok(Approved {
-        ok,
+        state,
         outcome,
         result,
     })
+}
+
+/// The decision of a run that starts: where it runs, and its command.
+fn running_in_session(id: &str, argv: &[String]) -> DecisionResult {
+    DecisionResult::new(
+        DecisionState::Running,
+        format!("running in session run-{id}: {}", command_line(argv)),
+    )
 }
 
 /// Start an approved run in a session of the project's main checkout: the pane runs
@@ -778,8 +800,9 @@ fn start_run(
     owner_said: Option<u64>,
 ) -> Result<Approved> {
     let Some(run) = run else {
-        let outcome = "not run: the request names no command".to_string();
-        decide(project_id, id, true, None, &outcome, owner_said)?;
+        let outcome = "not run: the request names no command";
+        let result = DecisionResult::new(DecisionState::NotRun, outcome);
+        decide(project_id, id, true, None, result, owner_said)?;
         bail!("{outcome}");
     };
     let (config, _) = crate::config::global::GlobalConfig::load()?;
@@ -792,8 +815,9 @@ fn start_run(
         name.into(),
     ];
     // ^ The decision comes first: the pane's `ran` refuses a request that is not approved.
-    let outcome = format!("running in session run-{id}: {}", command_line(&run.argv));
-    decide(project_id, id, true, None, &outcome, owner_said)?;
+    let decided = running_in_session(id, &run.argv);
+    let outcome = decided.outcome.clone();
+    decide(project_id, id, true, None, decided, owner_said)?;
     let started = crate::ops::create_session_launch(
         &crate::runtime::Client::local(),
         &config,
@@ -804,7 +828,7 @@ fn start_run(
     );
     match started {
         Ok(_) => Ok(Approved {
-            ok: true,
+            state: DecisionState::Running,
             outcome,
             result: serde_json::Value::Null,
         }),
@@ -821,7 +845,7 @@ fn start_run(
                 },
             )?;
             Ok(Approved {
-                ok: false,
+                state: DecisionState::NotRun,
                 outcome: said,
                 result: serde_json::Value::Null,
             })
@@ -863,20 +887,15 @@ pub fn deny(name: &str, main: &Path, id: &str, note: Option<String>) -> Result<(
     {
         bail!("the note is larger than the limit of {MAX_MESSAGE_BYTES} bytes");
     }
-    decide(&project_id, id, false, note, "denied", None)
+    let result = DecisionResult::new(DecisionState::NotRun, "denied");
+    decide(&project_id, id, false, note, result, None)
 }
 
 /// Settle a pending request that no longer applies, with why; the chat host tells the
 /// lead and the owner in the chat.
 pub fn drop_request(project_id: &str, id: &str, why: &str) -> Result<()> {
-    decide(
-        project_id,
-        id,
-        false,
-        None,
-        &format!("{DROPPED}{why}"),
-        None,
-    )
+    let result = DecisionResult::dropped(why);
+    decide(project_id, id, false, None, result, None)
 }
 
 /// Record a request the owner approved by asking for it in the chat: the lead names the
@@ -892,7 +911,10 @@ pub fn approve_by_message(project_id: &str, request: ApprovalLine, said: u64) ->
             id: id.clone(),
             approved: true,
             note: None,
-            outcome: format!("approved by owner message {said}"),
+            result: DecisionResult::new(
+                DecisionState::Running,
+                format!("approved by owner message {said}"),
+            ),
             owner_said: Some(said),
             unix_ms: now_unix_ms(),
         },
@@ -947,16 +969,17 @@ fn decide(
     id: &str,
     approved: bool,
     note: Option<String>,
-    outcome: &str,
+    mut result: DecisionResult,
     owner_said: Option<u64>,
 ) -> Result<()> {
+    result.outcome = result.outcome.chars().take(MAX_OUTCOME_CHARS).collect();
     store::append_approval(
         project_id,
         ApprovalLine::Decision {
             id: id.into(),
             approved,
             note,
-            outcome: outcome.chars().take(MAX_OUTCOME_CHARS).collect(),
+            result,
             owner_said,
             unix_ms: now_unix_ms(),
         },
@@ -1001,5 +1024,42 @@ mod tests {
         host.join().unwrap();
         std::fs::remove_file(path).unwrap();
         assert_eq!((answer.message.as_str(), starts), ("taken", 3));
+    }
+
+    #[test]
+    fn a_decision_is_read_by_its_state_and_an_older_line_by_its_words() {
+        let read = |fields: serde_json::Value| {
+            let mut line =
+                serde_json::json!({"kind": "decision", "id": "a2", "approved": true, "unix_ms": 1});
+            line.as_object_mut()
+                .unwrap()
+                .extend(fields.as_object().unwrap().clone());
+            match serde_json::from_value(line).unwrap() {
+                ApprovalLine::Decision { result, .. } => result,
+                other => panic!("not a decision: {other:?}"),
+            }
+        };
+        // ^ What `start_run` records, written and read again.
+        let started = running_in_session("a2", &["sleep".into(), "1".into()]);
+        assert_eq!(started.state, DecisionState::Running);
+        assert_eq!(read(serde_json::to_value(&started).unwrap()), started);
+        for (words, state) in [
+            ("done", DecisionState::Done),
+            ("done: landed", DecisionState::Done),
+            ("failed: no remote", DecisionState::Failed),
+            ("running in session run-a2: make", DecisionState::Running),
+            ("approved by owner message 7", DecisionState::Running),
+            ("not run: #3 moved from r1 to r2", DecisionState::NotRun),
+            ("denied", DecisionState::NotRun),
+            ("dropped; #3 is closed", DecisionState::Dropped),
+        ] {
+            let old = read(serde_json::json!({ "outcome": words }));
+            assert_eq!((old.state, old.outcome.as_str()), (state, words));
+        }
+        let dropped = read(serde_json::json!({ "outcome": "dropped; #3 is closed" }));
+        assert_eq!(
+            decision_words("Approve land #3", false, &dropped),
+            "Dropped land #3: #3 is closed"
+        );
     }
 }

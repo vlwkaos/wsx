@@ -198,7 +198,7 @@ A text file a message carries (a `text/` type in its attachment, [web-client-cha
 
 ## Notices
 
-`Notices` in `ui.js`. One notice at a time lies over the screen under the top row and takes no layout. "Connection lost. Reconnecting…" shows when the event stream stays away 5 s (`QUIET_MS` in `api.js`) until it is back. An outcome (a saved file, an add, a landing that rebased) clears itself after 4 s. A failure the owner acts on stays with *Dismiss*: an approved action that did not run (only decisions given since the page loaded and not given in the chat, `owner_said`), and a failed upgrade of the running `wsxd` ([daemon-live-upgrade.md](daemon-live-upgrade.md) "A failed automatic upgrade"), once per reason. An action whose outcome the chat shows as a status line gives no notice; form errors stay beside the form.
+`Notices` in `ui.js`. One notice at a time lies over the screen under the top row and takes no layout. "Connection lost. Reconnecting…" shows when the event stream stays away 5 s (`QUIET_MS` in `api.js`) until it is back. An outcome (a saved file, an add, a landing that rebased) clears itself after 4 s. A failure the owner acts on stays with *Dismiss*: an approved action that failed or did not run (`state` `failed` or `not_run`, never a run under way; only decisions given since the page loaded and not given in the chat, `owner_said`), and a failed upgrade of the running `wsxd` ([daemon-live-upgrade.md](daemon-live-upgrade.md) "A failed automatic upgrade"), once per reason. An action whose outcome the chat shows as a status line gives no notice; form errors stay beside the form.
 
 ## Live updates
 

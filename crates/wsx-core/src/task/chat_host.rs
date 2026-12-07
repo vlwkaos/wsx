@@ -819,14 +819,85 @@ pub enum ApprovalLine {
         approved: bool,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         note: Option<String>,
-        /// What running the approved action said, or why it was not run.
-        outcome: String,
+        #[serde(flatten)]
+        result: DecisionResult,
         /// The owner message of the lead's turn that approved it: the owner asked for
         /// the action in the chat, so no button was needed. ref: docs/tasks.md "Approvals"
         #[serde(default, skip_serializing_if = "Option::is_none")]
         owner_said: Option<u64>,
         unix_ms: u64,
     },
+}
+
+/// Where a decided request stands. Readers decide by this, never by the words.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DecisionState {
+    Done,
+    /// Under way: a run in its session, whose end is a `Ran` line, or an action the lead
+    /// runs itself after the owner's message.
+    Running,
+    Failed,
+    /// Nothing ran: refused when it was to run, or denied (`approved` false).
+    NotRun,
+    /// wsx settled it itself because it no longer applies.
+    Dropped,
+}
+
+/// A decision's state, and in words what the action said or why nothing ran.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(from = "StoredResult")]
+pub struct DecisionResult {
+    pub state: DecisionState,
+    pub outcome: String,
+}
+
+const DROPPED: &str = "dropped; ";
+
+impl DecisionResult {
+    pub fn new(state: DecisionState, outcome: impl Into<String>) -> Self {
+        Self {
+            state,
+            outcome: outcome.into(),
+        }
+    }
+
+    pub fn dropped(why: &str) -> Self {
+        Self::new(DecisionState::Dropped, format!("{DROPPED}{why}"))
+    }
+
+    /// A dropped request's reason, without the words' "dropped; " lead.
+    pub fn why(&self) -> &str {
+        self.outcome.strip_prefix(DROPPED).unwrap_or(&self.outcome)
+    }
+}
+
+#[derive(Deserialize)]
+struct StoredResult {
+    state: Option<DecisionState>,
+    outcome: String,
+}
+
+impl From<StoredResult> for DecisionResult {
+    fn from(stored: StoredResult) -> Self {
+        let StoredResult { state, outcome } = stored;
+        // ^ A line written before the state was: its words say it. Read so here only.
+        let state = state.unwrap_or_else(|| {
+            let starts = |lead: &str| outcome.starts_with(lead);
+            if starts("done") {
+                DecisionState::Done
+            } else if starts("failed") {
+                DecisionState::Failed
+            } else if starts("running in session ") || starts("approved by owner message ") {
+                DecisionState::Running
+            } else if starts(DROPPED) {
+                DecisionState::Dropped
+            } else {
+                DecisionState::NotRun
+            }
+        });
+        Self { state, outcome }
+    }
 }
 
 impl ApprovalLine {

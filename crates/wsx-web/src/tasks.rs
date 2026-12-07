@@ -456,7 +456,7 @@ fn resolutions(
     for (at, line) in lines.iter().enumerate() {
         let ApprovalLine::Decision {
             approved,
-            outcome,
+            result,
             unix_ms,
             ..
         } = line
@@ -471,7 +471,7 @@ fn resolutions(
         rows.push((
             *unix_ms,
             task,
-            owner::decision_words(&label, *approved, outcome),
+            owner::decision_words(&label, *approved, result),
             false,
         ));
     }
@@ -505,7 +505,7 @@ fn decisions(lines: &[ApprovalLine]) -> Value {
                 id,
                 approved,
                 note,
-                outcome,
+                result,
                 owner_said,
                 unix_ms,
             } = line
@@ -519,7 +519,8 @@ fn decisions(lines: &[ApprovalLine]) -> Value {
                 _ => None,
             };
             Some(json!({
-                "approval": id, "approved": approved, "note": note, "outcome": outcome,
+                "approval": id, "approved": approved, "note": note,
+                "state": result.state, "outcome": result.outcome,
                 "unix_ms": unix_ms, "owner_said": owner_said,
                 "action": asked.map(|(action, _)| action),
                 "task": asked.and_then(|(_, task)| task),
@@ -1414,9 +1415,9 @@ pub fn approve(app: &Arc<App>, scope: Scope, id: &str) -> Outcome<Value> {
         let decided = lines.iter().rev().find_map(|line| match line {
             ApprovalLine::Decision {
                 id: decided,
-                outcome,
+                result,
                 ..
-            } if decided == id => Some(outcome),
+            } if decided == id => Some(&result.outcome),
             _ => None,
         });
         return match decided {

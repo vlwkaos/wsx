@@ -686,7 +686,7 @@ wsx chat approve a3 -p <project> --json            # run the action as the owner
 wsx chat deny a3 [--note <text>] -p <project> --json
 ```
 
-Both, `hand`, and `hand --back` without `--owner-said`, refuse an agent (`WSX_TASK_ACTOR` set). A second Approve answers what happened. `approve` refuses a land for a moved-on task (ask again); else it runs the command without the actor mark and records `decision{id, approved, note, outcome}`, which reaches the chat as an event. Writers lock the file.
+Both, `hand`, and `hand --back` without `--owner-said`, refuse an agent (`WSX_TASK_ACTOR` set). A second Approve answers what happened. `approve` refuses a land for a moved-on task (ask again); else it runs the command without the actor mark and records `decision{id, approved, note, state, outcome}`, which reaches the chat as an event. `state` is `done`, `running` (a run in its session, or an action the lead runs on the owner's message), `failed`, `not_run` (also a deny) or `dropped`: every reader decides by it, and `outcome` is only words (a line stored without a `state` is read by them, `DecisionResult` in `chat_host.rs`). Writers lock the file.
 
 This guards against an agent's mistakes; it is not a security boundary: anything running as the owner can unset `WSX_TASK_ACTOR`.
 

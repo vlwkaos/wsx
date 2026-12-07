@@ -22,7 +22,7 @@ use wsx_core::stale;
 use wsx_core::task::build;
 use wsx_core::task::chat_host::{
     decided_request, open_requests, ApprovalLine, Author, ChatRequest, ChatResponse, Checkin,
-    Level, RepoState, Seen, Short,
+    DecisionState, Level, RepoState, Seen, Short,
 };
 use wsx_core::task::replace::Binary;
 use wsx_core::task::stall;
@@ -638,7 +638,7 @@ impl Repo {
                 id,
                 approved,
                 note,
-                outcome,
+                result,
                 owner_said,
                 ..
             } = &lines[*at]
@@ -666,10 +666,16 @@ impl Repo {
                 ),
                 _ => String::new(),
             };
-            let (verdict, short) = match (approved, outcome.strip_prefix(owner::DROPPED)) {
-                (true, _) => (format!("approved; {outcome}"), format!("Approved {asked}")),
-                (false, Some(why)) => (outcome.clone(), format!("Dropped {asked}: {why}")),
-                (false, None) => (
+            let (verdict, short) = match (approved, result.state) {
+                (true, _) => (
+                    format!("approved; {}", result.outcome),
+                    format!("Approved {asked}"),
+                ),
+                (false, DecisionState::Dropped) => (
+                    result.outcome.clone(),
+                    format!("Dropped {asked}: {}", result.why()),
+                ),
+                (false, _) => (
                     format!("denied; {}", note.as_deref().unwrap_or("no note")),
                     format!("Denied {asked}"),
                 ),
