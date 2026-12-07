@@ -940,22 +940,23 @@ fn call_retrying(
     let deadline = std::time::Instant::now() + grace;
     loop {
         match call_socket(socket, request, timeout) {
-            Err(error)
-                if std::time::Instant::now() < deadline
-                    && io_kind(&error).is_some_and(|kind| {
-                        matches!(
-                            kind,
-                            std::io::ErrorKind::NotFound
-                                | std::io::ErrorKind::ConnectionRefused
-                                | std::io::ErrorKind::UnexpectedEof
-                        )
-                    }) =>
-            {
+            Err(error) if std::time::Instant::now() < deadline && not_taken(&error) => {
                 std::thread::sleep(std::time::Duration::from_millis(100));
             }
             answer => return answer,
         }
     }
+}
+
+/// Whether a `call_socket` error says the host did not take the request: none listens, it ended
+/// before the request was written (a broken pipe, or macOS's "not connected" at the shutdown),
+/// or it closed with no answer.
+fn not_taken(error: &anyhow::Error) -> bool {
+    use std::io::ErrorKind::*;
+    matches!(
+        io_kind(error),
+        Some(NotFound | ConnectionRefused | BrokenPipe | NotConnected | UnexpectedEof)
+    )
 }
 
 fn io_kind(error: &anyhow::Error) -> Option<std::io::ErrorKind> {

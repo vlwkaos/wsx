@@ -317,7 +317,7 @@ fn worker_instructions(record: &TaskRecord, workflow: &TaskWorkflow, skills: &st
          You run inside wsx's boundary and nothing asks you for permission: write where \
          the work needs, listen on 127.0.0.1, open a PTY. The boundary refuses the owner's \
          secrets, wsx's config and state, other tasks' copies and the default branch's ref \
-         (wsx lands). Keep your work in this working copy. `ps` and `top` cannot run in it: use `pgrep -lf <pattern>` or `lsof -p <pid>`. \
+         (wsx lands). Keep your work in this working copy. {setuid} \
          When you cannot continue, return status blocked and say what you need: the chat that \
          owns the task answers, else the owner. The first line of a blocked summary, and a question \
          that ends a done one, is what the reader must do, in at most 70 characters (`pick a layout`, \
@@ -334,6 +334,7 @@ fn worker_instructions(record: &TaskRecord, workflow: &TaskWorkflow, skills: &st
          {steps}Write the summary and the report by this rule. {presentation}",
         record.branch,
         steps = steps_note(record),
+        setuid = super::boundary::SETUID_NOTE,
         presentation = wsx_core::integration::PRESENTATION.trim_end(),
         build = workflow.build,
         checks = check_run_note(record),

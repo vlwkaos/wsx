@@ -109,8 +109,7 @@ pub(super) fn instructions(
          task on `hand`, but give it back with `wsx task hand <n> --back --owner-said <id>` when the \
          owner's message of this turn asks. `wsx chat checkin` wakes you for a wait no event reports.\n\n\
          Memory. Use read-only git and the skills that fit; check rather than guess: before \
-         acting on a request read the code, its git history, docs/design and `wsx memory search`. `ps` and `top` cannot run in your boundary: use \
-         `pgrep -lf <pattern>` or `lsof -p <pid>`. {skills}Record each rule or choice the owner decides at once with `wsx memory add \
+         acting on a request read the code, its git history, docs/design and `wsx memory search`. {setuid} {skills}Record each rule or choice the owner decides at once with `wsx memory add \
          --kind rule`; {decisions} and {context} are written from those records: never edit them. The \
          project overview {overview} is the owner's one-screen picture: goal, open tasks as a mermaid \
          graph, live plans, open questions; update a section in place.\n\n\
@@ -130,6 +129,7 @@ pub(super) fn instructions(
             false => format!("{} ", workflow.review),
         },
         reach = role.reach_line(),
+        setuid = super::boundary::SETUID_NOTE,
         routine_guard = wsx_core::secret::ROUTINE_GUARD,
         value_rule = wsx_core::secret::VALUE_RULE,
         presentation = wsx_core::integration::PRESENTATION.trim_end(),

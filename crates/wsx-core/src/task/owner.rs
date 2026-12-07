@@ -158,9 +158,10 @@ pub fn say(
 }
 
 /// Send `request` to the chat host `start` answers with. A host that answered the start check
-/// may leave (idle past its linger) before the request reaches it: no host, or one that closed
-/// with no answer. A host counts a message it takes as activity, so it answers before it can
-/// leave: such an error means it did not take this one, and `start` starts it again.
+/// may leave (idle past its linger) before the request reaches it: on an error that says it did
+/// not take the request (`not_taken`), `start` starts it again. A host counts what it takes as
+/// activity, so it does not leave idle before it answers; one that dies or execs a new binary
+/// between logging a message and answering would get it twice.
 fn send_starting(
     mut start: impl FnMut() -> Result<PathBuf>,
     request: &ChatRequest,
@@ -168,13 +169,7 @@ fn send_starting(
     let mut tries = 0;
     loop {
         match call_socket(&start()?, request, HOST_TIMEOUT) {
-            Err(error)
-                if tries < 2
-                    && (super::no_host(&error)
-                        || super::io_kind(&error) == Some(std::io::ErrorKind::UnexpectedEof)) =>
-            {
-                tries += 1;
-            }
+            Err(error) if tries < 2 && super::not_taken(&error) => tries += 1,
             answer => return answer,
         }
     }

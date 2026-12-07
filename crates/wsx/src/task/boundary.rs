@@ -23,6 +23,9 @@ use wsx_core::task::{chats, local};
 use wsx_core::task::{copy, store, TaskRecord};
 
 const SANDBOX_EXEC: &str = "/usr/bin/sandbox-exec";
+/// What every agent is told of a refusal it meets by habit: Seatbelt refuses a setuid exec.
+pub const SETUID_NOTE: &str =
+    "`ps` and `top` cannot run inside the boundary: use `pgrep -lf <pattern>` or `lsof -p <pid>`.";
 /// Home folders that hold the owner's secrets: no agent reads or writes them.
 const SECRETS: [&str; 3] = [".ssh", ".aws", ".gnupg"];
 /// What a strict profile hides besides the secrets above.
