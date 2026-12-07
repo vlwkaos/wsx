@@ -102,6 +102,8 @@ fn engine() -> rquickjs::Result<Context> {
 
 /// `source` drawn; none for a diagram type the renderer does not draw, a source in which nothing
 /// parsed, or one it fails on. The source is a string handed to the renderer, never run as code.
+/// A renderer failure is a thrown JavaScript error, not a Rust panic, so the caller's thread needs
+/// no guard.
 pub fn render(source: &str) -> Option<Art> {
     ENGINE.with(|engine| {
         engine.as_ref()?.with(|ctx| {

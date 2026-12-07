@@ -14,4 +14,4 @@ serde_json = { workspace = true }
 # ^ QuickJS (C) with bindings for both release targets; the module loader only.
 rquickjs = { version = "=0.15.0", features = ["loader"] }
 # ^ Stands in for `Intl.Segmenter`, which QuickJS does not have (already in the build by ratatui).
-unicode-segmentation = "1"
+unicode-segmentation = "=1.12.0"

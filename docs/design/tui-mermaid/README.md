@@ -109,8 +109,9 @@ flowchart TD
 - Kinds drawn: flowchart, state, sequence, class, ER, pie, mindmap, timeline and git graph. Gantt,
   journey, quadrant, sankey, XY, packet, requirement, architecture and block diagrams, which
   `mermaid-text` also drew, show their source, as in Pi. None is among the 174.
-- No time limit on a drawing: the renderer caps nodes, edges and canvas size, but a 40,000-character
-  label takes 0.15 s and a 1,000,000-character one 3.9 s (release build, this Mac).
+- No time or memory limit on a drawing: the renderer caps nodes, edges and canvas size. Blocks of
+  0.2 to 1 MB in eleven shapes took at most 2.4 s and 65 MB; a 1,000,000-character label takes 3.9 s
+  (release build, this Mac).
 
 ## Binary size
 

@@ -46,8 +46,8 @@ tasks:
     # ^ Each scenario names every path whose output its journey reads, not its crate edges: the
     # task, web and boundary journeys drive the real task host, manager and wsxd through the CLI,
     # and task and smoke drive the TUI.
-    task: [crates/wsx, crates/wsx-core, crates/wsx-daemon, crates/wsx-terminal, scripts/test-task.py,
-      "scripts/fake-*", scripts/scenario.py, scripts/tui_pty.py, scripts/wsxd_client.py, scripts/sections.py]
+    task: [crates/wsx, crates/wsx-core, crates/wsx-daemon, crates/wsx-mermaid, crates/wsx-terminal,
+      scripts/test-task.py, "scripts/fake-*", scripts/scenario.py, scripts/tui_pty.py, scripts/wsxd_client.py, scripts/sections.py]
     web: [crates/wsx-web, crates/wsx-core, crates/wsx-daemon, crates/wsx-terminal, crates/wsx/src/task,
       crates/wsx/src/cli, crates/wsx/src/cli.rs, crates/wsx/src/main.rs, scripts/test-web-client.py,
       "scripts/*-check.mjs", scripts/web-cdp.mjs, "scripts/design-lint*", "scripts/fake-*",
