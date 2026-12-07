@@ -46,10 +46,15 @@ fn chat_dir(fixture: &Fixture, chat: &str) -> PathBuf {
     fixture.root.join("state/wsx/tasks/chats").join(chat)
 }
 
-/// A private chat `secret` with a line of the owner's in its log, as its host writes it.
+/// A private chat `secret`.
 fn secret_chat(fixture: &Fixture) {
     let made = fixture.wsx(&["chat", "new", "secret", "--agent", "local", "--private"]);
     assert!(made.status.success(), "{made:?}");
+}
+
+/// A line of the owner's in the private chat's log, as its host writes it. Not for a chat whose
+/// host runs: the line would be a message no turn took.
+fn secret_line(fixture: &Fixture) {
     let line = json!({"unix_ms": 1_700_000_000_000u64, "kind": "message", "id": 1, "from": "owner",
                       "text": format!("The {SECRET} plan is Thursday")});
     std::fs::write(
@@ -97,6 +102,7 @@ fn a_private_chat_needs_a_local_agent_and_is_never_the_main_chat() {
 fn another_chat_finds_no_line_of_a_private_chat() {
     let fixture = fixture(9);
     secret_chat(&fixture);
+    secret_line(&fixture);
     // ^ The same word in an ordinary chat is found: the miss below is the flag's.
     let made = fixture.wsx(&["chat", "new", "open"]);
     assert!(made.status.success(), "{made:?}");
@@ -124,6 +130,7 @@ fn another_chat_finds_no_line_of_a_private_chat() {
 fn a_claude_agent_reads_nothing_of_a_private_chat() {
     let fixture = fixture(9);
     secret_chat(&fixture);
+    secret_line(&fixture);
     let goal = fixture.root.join("goal.md");
     std::fs::write(&goal, format!("Keep the {SECRET} notes\n")).unwrap();
     assert!(fixture
