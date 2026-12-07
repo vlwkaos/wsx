@@ -2,7 +2,7 @@
 //! ref: docs/tasks.md "TUI"
 use super::{
     chat_view::muted,
-    text::{fit, truncate_to_width},
+    text::{fit, truncate_to_width, wrap_cells},
     theme,
 };
 use crate::{
@@ -32,7 +32,7 @@ pub fn render(frame: &mut Frame, area: Rect, home: &Home) {
     if let Some(usage) = &home.usage {
         return render_usage(frame, inner, usage);
     }
-    let mut lines: Vec<Line> = note(home, width).into_iter().collect();
+    let mut lines = note(home, width);
     lines.push(Line::raw(""));
     let chrome = lines.len();
     let listed = match home.screen {
@@ -99,10 +99,10 @@ pub fn render_sidebar(frame: &mut Frame, area: Rect, home: &Home) {
         .padding(Padding::left(1));
     let inner = block.inner(area);
     frame.render_widget(block, area);
-    let mut lines: Vec<Line> = note(home, usize::from(inner.width)).into_iter().collect();
+    let lines = note(home, usize::from(inner.width));
     let chrome = lines.len();
     let listed = chat_lines(home, usize::from(inner.width));
-    frame.render_widget(Paragraph::new(std::mem::take(&mut lines)), inner);
+    frame.render_widget(Paragraph::new(lines), inner);
     render_list(frame, below(inner, chrome), listed, home);
 }
 
@@ -152,7 +152,7 @@ fn tabs(home: &Home) -> Line<'static> {
 
 /// The line under the tabs: a close waiting for `y`, how the last action ended, or a read that
 /// failed; none when nothing.
-fn note(home: &Home, width: usize) -> Option<Line<'static>> {
+fn note(home: &Home, width: usize) -> Vec<Line<'static>> {
     let (words, color) = match (home.closing(), &home.notice, &home.error) {
         (Some(chat), ..) => (
             format!("Close {chat}? Its log and notes stay; New chat with the same name opens it again. (y)es  (n)o"),
@@ -163,12 +163,20 @@ fn note(home: &Home, width: usize) -> Option<Line<'static>> {
             if *failed { theme::ERROR } else { theme::SUCCESS },
         ),
         (None, None, Some(error)) => (format!("Could not read tasks: {error}"), theme::ERROR),
-        _ => return None,
+        _ => return Vec::new(),
     };
-    Some(Line::styled(
-        truncate_to_width(&words, width),
-        Style::default().fg(color),
-    ))
+    // ^ Wrapped, not cut: a question ends with its keys.
+    let cells: Vec<_> = words
+        .chars()
+        .map(|char| (char, None, Style::default()))
+        .collect();
+    wrap_cells(&cells, width)
+        .into_iter()
+        .map(|line| {
+            let words: String = line.into_iter().map(|(char, ..)| char).collect();
+            Line::styled(words, Style::default().fg(color))
+        })
+        .collect()
 }
 
 /// How long ago `unix_ms` was, in one short word: 5m, 3h, 2d.

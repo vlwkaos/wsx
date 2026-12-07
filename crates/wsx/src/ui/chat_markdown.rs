@@ -55,6 +55,38 @@ fn options() -> Options {
     Options::ENABLE_TABLES | Options::ENABLE_STRIKETHROUGH | Options::ENABLE_TASKLISTS
 }
 
+/// `markdown` with its unindented tables parted from the text around them by blank lines. A
+/// lead writes a table's header right under a list item's line, which CommonMark reads as the
+/// item's own words, and GFM makes the next line a row even without a `|`; the web's rule is a
+/// table there (docs/web-client-chat.md "Markdown"). Fenced code stays as written.
+fn parted(markdown: &str) -> String {
+    let delimiter = |line: &str| {
+        let line = line.trim();
+        line.contains('|') && line.contains('-') && line.chars().all(|c| "|-: ".contains(c))
+    };
+    let lines: Vec<&str> = markdown.lines().collect();
+    let (mut out, mut fenced, mut table) = (Vec::new(), false, false);
+    for (at, line) in lines.iter().enumerate() {
+        let fence = line.trim_start().starts_with("```") || line.trim_start().starts_with("~~~");
+        let starts = !fenced
+            && line.contains('|')
+            && !line.starts_with([' ', '\t', '>'])
+            && lines.get(at + 1).is_some_and(|next| delimiter(next));
+        if (table && !line.contains('|')) || (!table && starts) {
+            if out
+                .last()
+                .is_some_and(|last: &&str| !last.trim().is_empty())
+            {
+                out.push("");
+            }
+            table = starts;
+        }
+        fenced ^= fence;
+        out.push(line);
+    }
+    out.join("\n")
+}
+
 /// What a link address opens: a session, a file of the main checkout, a web address. Anything
 /// else (`task/<n>/<path>`, a relative address) is no target: its words show, then the address.
 fn target_of(href: &str) -> Option<Target> {
@@ -127,7 +159,7 @@ pub fn targets(markdown: &str) -> Vec<Target> {
     };
     let mut links = 0;
     let mut code = false;
-    for event in Parser::new_ext(markdown, options()) {
+    for event in Parser::new_ext(&parted(markdown), options()) {
         match event {
             Event::Text(text) if !code && links == 0 && !image => plain.push_str(&text),
             Event::Start(Tag::Link { dest_url, .. }) => {
@@ -166,7 +198,7 @@ pub fn render(markdown: &str, width: usize, first: usize) -> (Vec<Vec<Cell>>, us
         first,
         ..Walker::default()
     };
-    for event in Parser::new_ext(markdown, options()) {
+    for event in Parser::new_ext(&parted(markdown), options()) {
         walker.event(event);
     }
     walker.flush();
@@ -731,6 +763,34 @@ mod tests {
                 "",
                 "rust",
                 "let a = 1;",
+            ]
+        );
+    }
+
+    /// A table a lead writes right under a list item's line, not indented to it, is a table
+    /// after that item, a line without `|` ends it and the next item keeps its number; the
+    /// same lines in a fenced block stay as written.
+    #[test]
+    fn a_table_right_under_a_list_item_is_a_table() {
+        let md = "1. today\n| Key | Value |\n|---|---|\n| one | 1 |\nThat is all.\n\n2. next\n\n```\n1. a\n| b |\n|---|\nc\n```";
+        let (lines, _) = render(md, 40, 0);
+        assert_eq!(
+            text(&lines),
+            [
+                "1. today",
+                "",
+                "Key │ Value",
+                "────┼──────",
+                "one │ 1",
+                "",
+                "That is all.",
+                "",
+                "2. next",
+                "",
+                "1. a",
+                "| b |",
+                "|---|",
+                "c",
             ]
         );
     }

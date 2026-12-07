@@ -5473,6 +5473,37 @@ fn a_wide_terminal_lists_the_chats_beside_the_open_one() {
     assert_eq!(view.focus(), crate::chat_view::Region::Chat);
 }
 
+/// The question before a chat closes is wrapped, not cut: its keys show in the narrow sidebar of
+/// a wide Home and on a Home of 80 columns.
+#[test]
+fn the_close_question_shows_whole_on_home() {
+    for width in [160, 80] {
+        let (mut app, mut terminal) = chats_app(width);
+        chats_home(&mut app).sync_preview();
+        draw_chats(&mut app, width);
+        app.dispatch(Action::Delete, &mut terminal).unwrap();
+        let screen = draw_chats(&mut app, width);
+        let list = chats_home(&mut app).areas.list.get();
+        let text: Vec<String> = (0..list.y)
+            .map(|y| {
+                (list.x..list.right())
+                    .map(|x| screen[(x, y)].symbol().to_string())
+                    .collect()
+            })
+            .collect();
+        let words = text
+            .join(" ")
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" ");
+        assert!(
+            words.contains("Close shared? Its log and notes stay;")
+                && words.ends_with("(y)es (n)o"),
+            "{width}: {words}"
+        );
+    }
+}
+
 /// A web link in a message shows its words, and a click on it says where it goes: the address on
 /// the chat's status line; nothing leaves through wsx.
 #[test]

@@ -1906,11 +1906,34 @@ def smoke_tui(wsx=WSX, tui_env=None, args=()):
     return TuiPty([str(wsx), *args], PROJECT, tui_env or {k: v for k, v in env.items() if k != "WSX_PANE_ID"})
 
 
+def screen_columns(text):
+    """The rows between the tabs and the footer as (sidebar, rest). From `chat.wide_columns` chat
+    mode draws the sidebar's border from the first of them to the last and the selected chat right
+    of it (docs/tasks.md "Sidebar and markdown"); narrower there is no sidebar."""
+    rows = text.splitlines()[1:-1]
+    edge = next((at for at, char in enumerate(rows[0]) if char == "│" and rows[-1][at:at + 1] == "│"), None) if rows else None
+    if edge is None:
+        return [], rows
+    return [row[:edge] for row in rows], [row[edge + 1:] for row in rows]
+
+
+def footer_mode(tui):
+    """The footer's first word, which says where the keys go: HOME the list alone, CHATS the
+    sidebar, LEAD or CHAT the chat."""
+    shown = [row for row in tui.text().splitlines() if row.strip()]
+    return shown[-1].split()[0] if shown else ""
+
+
+def in_chat(tui, name, mode):
+    """The keys are in the chat `name`: its heading is the pane's first row."""
+    rows = screen_columns(tui.text())[1]
+    return footer_mode(tui) == mode and bool(rows) and rows[0].strip().startswith(f"{name} ·")
+
+
 def home_names(tui):
-    """The chats Home lists, top down: two lines a chat, the name first (docs/tasks.md "TUI"). From
-    `chat.wide_columns` the list is the sidebar, whose first chat is on the line under the tabs."""
-    lines = tui.text().splitlines()[1:]
-    return [line.split()[0] for line in lines if re.match(r" \S", line) and not line.startswith((" HOME", " Home", " FOR"))]
+    """The chats Home or its sidebar lists, top down: two lines a chat, the name first (docs/tasks.md "TUI")."""
+    sidebar, rows = screen_columns(tui.text())
+    return [line.split()[0] for line in sidebar or rows if re.match(r" \S", line)]
 
 
 def home_select(tui, name):
@@ -1923,7 +1946,7 @@ def open_chat(name):
     tui = smoke_tui(args=["chat"], tui_env={**{k: v for k, v in env.items() if k != "WSX_PANE_ID"}, "WSX_TRACE_READ_LOG": "1"})
     home_select(tui, name)
     tui.send(b"\r")
-    wait_for(lambda: "write a message" in tui.text(), lambda: f"{name}'s chat did not open:\n{tui.text()}", seconds=60)
+    wait_for(lambda: in_chat(tui, name, "LEAD"), lambda: f"{name}'s chat did not open:\n{tui.text()}", seconds=60)
     return tui
 
 
@@ -2179,7 +2202,7 @@ try:
             "five_hour": {"utilization": 0.25, "resetsAt": now + 3600, "status": "allowed"},
             "seven_day": {"utilization": 0.47, "resetsAt": now + 3 * 86400, "status": "allowed"}}}}))
     session_tui, remove_tui = remove_tui, smoke_tui(args=["chat"])
-    wait_for(lambda: "HOME" in remove_tui.text(), "wsx chat opened no Home", seconds=60)
+    wait_for(lambda: re.search(r"Home\s+For you", remove_tui.text()), "wsx chat opened no Home", seconds=60)
     remove_tui.send(b"u")
     wait_for(lambda: "All projects" in remove_tui.text(), "Home's usage showed no all-projects spend", seconds=60)
     all_projects = next(row.strip() for row in remove_tui.text().splitlines() if "All projects" in row)
@@ -2258,9 +2281,6 @@ try:
     remove_tui.resize(24, 80)
     wait_for(lambda: re.search(r"(?s)State .*Waits on .*Goes .*Checks +3 passed, 1 failed: cargo nextest run.*To check +1 item.*Result +Rows show", remove_tui.text()),
              lambda: f"the 80x24 detail does not show the glance rows:\n{remove_tui.text()}", seconds=60)
-    screen = remove_tui.text().splitlines()
-    at = lambda word: next((n + 1 for n, line in enumerate(screen) if line.strip().startswith(word)), None)
-    print(f"TUI detail at 80x24: State on row {at('State')}, Result on row {at('Result')}, Next on row {at('Next')}, Details on row {at('Details')} of 24")
     remove_tui.resize(40, 120)
     # ^ The resize clears the screen before the redraw: wait for the wide detail, so the Esc check
     # below does not pass on the cleared screen and send `j` while the Esc is still read (Alt+j).
@@ -2281,12 +2301,11 @@ try:
     # quiet reply under the manager's name, the recap answer tagged, a peer, a rotation with its
     # reason, an asking reply and a stop, both by the shown name. The recap request and the ping
     # show nothing.
-    def pane(row):
-        # ^ A wide terminal shows the chat list as a sidebar left of the chat (docs/tasks.md).
-        return row.split("│", 1)[1] if "│" in row else row
+    def pane_rows():
+        return [row.strip() for row in screen_columns(remove_tui.text())[1] if row.strip()]
     def rows_in_order(expected):
         chat_screen = remove_tui.text()
-        shown = [pane(row).strip() for row in chat_screen.splitlines() if pane(row).strip()]
+        shown = pane_rows()
         found, at_row = [], 0
         for pattern in expected:
             at_row = next((n for n in range(at_row, len(shown)) if re.search(pattern, shown[n].lstrip("│ "))), None)
@@ -2311,11 +2330,11 @@ try:
     # ^ The 200 keys scroll one line each: "Where is #3?" shows one line before the owner header
     # above it, so the top is reached when that header row is on the screen too.
     def chat_top_shown():
-        shown = [pane(row).strip() for row in remove_tui.text().splitlines() if pane(row).strip()]
+        shown = pane_rows()
         at_row = next((n for n, row in enumerate(shown) if row.startswith("Where is #3?")), None)
         return at_row is not None and at_row > 0 and re.search(r"^You\s+\d\d:\d\d", shown[at_row - 1]) is not None
     def question_in_chat():
-        return any(re.search(r"^Should I land #4\?", pane(row).strip().lstrip("│ ")) for row in remove_tui.text().splitlines())
+        return any(re.search(r"^Should I land #4\?", row.lstrip("│ ")) for row in pane_rows())
     remove_tui.send(b"k" * 200)
     wait_for(chat_top_shown, lambda: f"k did not scroll the TUI chat to its top:\n{remove_tui.text()}", seconds=60)
     assert not question_in_chat(), remove_tui.text()
@@ -2345,12 +2364,8 @@ try:
     # key: a chat names its peer in `wsx chat say`. The two messages of "elsewhere" are one line.
     assert "(P)eer chat" not in remove_tui.text() and "Hello from elsewhere" not in remove_tui.text(), remove_tui.text()
     remove_tui.send(b"\x1b")
-    # ^ From `chat.wide_columns` Home shows the selected chat beside its list, message line and
-    # all: the footer's mode says where the keys go.
-    def footer_mode():
-        shown = [row for row in remove_tui.text().splitlines() if row.strip()]
-        return shown[-1].split()[0] if shown else ""
-    wait_for(lambda: footer_mode() == "HOME", lambda: f"Esc did not close the manager chat:\n{remove_tui.text()}", seconds=60)
+    # ^ The chat stays beside the sidebar; the footer's mode says the keys left it.
+    wait_for(lambda: footer_mode(remove_tui) == "CHATS", lambda: f"Esc did not close the manager chat:\n{remove_tui.text()}", seconds=60)
     remove_tui.close(b"q")
     remove_tui = session_tui
     # A routine's last run in the TUI (docs/tasks.md "Routines", "TUI"): the detail (Enter on the
@@ -2392,7 +2407,10 @@ try:
     # New chat (docs/tasks.md "TUI", "Chats"): `n` on Home opens a form with a name and a goal (and
     # an agent when [[agents]] has entries) for the project of the row selected. The line under them
     # gives the name's rule and, as it is typed, why it is refused (a bad name, an open one, none);
-    # a name makes the chat, opens it titled by its name, and Home shows its row with its goal.
+    # a name makes the chat, opens it titled by its name, and the sidebar shows its row with its goal.
+    def sidebar_words():
+        # ^ A narrow sidebar wraps its question and its notice: the words are read as one line.
+        return " ".join(" ".join(screen_columns(remove_tui.text())[0]).split())
     session_tui, remove_tui = remove_tui, smoke_tui(args=["chat"])
     home_select(remove_tui, "keep-me")
     remove_tui.send(b"n")
@@ -2404,10 +2422,11 @@ try:
     wait_for(lambda: "from a letter" in remove_tui.text() and "name: 9lives" in remove_tui.text() and "┌ New chat" in remove_tui.text(),
              lambda: f"a bad name showed no refusal:\n{remove_tui.text()}", seconds=60)
     remove_tui.send(b"\x7f" * 6 + b"QA\tCheck the notes\r")
-    wait_for(lambda: "press i to write a message" in remove_tui.text() and re.search(r"(?m)^\s*qa\s", remove_tui.text()),
+    # ^ Its row is listed and the new chat still has the keys, not the row selected before.
+    wait_for(lambda: "qa" in home_names(remove_tui) and in_chat(remove_tui, "qa", "CHAT"),
              lambda: f"a name did not open the new chat titled by its name:\n{remove_tui.text()}", seconds=60)
     remove_tui.send(b"\x1b")
-    wait_for(lambda: footer_mode() == "HOME" and "Check the notes" in remove_tui.text(),
+    wait_for(lambda: footer_mode(remove_tui) == "CHATS" and "Check the notes" in sidebar_words(),
              lambda: f"Home does not show the new chat with its goal:\n{remove_tui.text()}", seconds=60)
     remove_tui.send(b"n")
     wait_for(lambda: "┌ New chat" in remove_tui.text(), "n opened no form again", seconds=60)
@@ -2424,15 +2443,15 @@ try:
     # drops it, `y` closes it through `chats::close`; the row goes and `chat list` has it closed.
     wait_for(lambda: "qa" in home_names(remove_tui), lambda: f"no chat row to close:\n{remove_tui.text()}", seconds=30)
     remove_tui.send(b"k" * 10 + b"j" * home_names(remove_tui).index("qa"))
-    asks = "Close qa? Its log and notes stay; New chat with the same name opens it again. (y)es  (n)o"
+    asks = "Close qa? Its log and notes stay; New chat with the same name opens it again. (y)es (n)o"
     remove_tui.send(b"d")
-    wait_for(lambda: asks in remove_tui.text(), lambda: f"d did not ask to close qa:\n{remove_tui.text()}", seconds=60)
+    wait_for(lambda: asks in sidebar_words(), lambda: f"d did not ask to close qa:\n{remove_tui.text()}", seconds=60)
     remove_tui.send(b"n")
-    wait_for(lambda: asks not in remove_tui.text() and "Check the notes" in remove_tui.text(), "n did not drop the close", seconds=60)
+    wait_for(lambda: "Close qa?" not in sidebar_words() and "Check the notes" in sidebar_words(), "n did not drop the close", seconds=60)
     remove_tui.send(b"d")
-    wait_for(lambda: asks in remove_tui.text(), "d did not ask again", seconds=60)
+    wait_for(lambda: asks in sidebar_words(), "d did not ask again", seconds=60)
     remove_tui.send(b"y")
-    wait_for(lambda: "chat qa is closed" in remove_tui.text() and "Check the notes" not in remove_tui.text(),
+    wait_for(lambda: "chat qa is closed" in sidebar_words() and "Check the notes" not in remove_tui.text(),
              lambda: f"y did not close qa and drop its row:\n{remove_tui.text()}", seconds=60)
     listed = wsx("chat", "list", "-p", "keep-me", "--json")
     assert listed.returncode == 0 and {row["name"]: row["state"] for row in json.loads(listed.stdout)["chats"]}.get("qa") == "closed", listed.stdout + listed.stderr
@@ -2509,7 +2528,7 @@ try:
     wait_for(lambda: "Help: Chats" not in remove_tui.text(), "Esc did not close the chat mode help", seconds=60)
     time.sleep(0.5)
     remove_tui.send(b"\r")
-    wait_for(lambda: "press i to write a message" in remove_tui.text() or "Press i to write" in remove_tui.text(), "Enter opened no manager chat", seconds=60)
+    wait_for(lambda: in_chat(remove_tui, "keep-me", "LEAD"), lambda: f"Enter opened no manager chat:\n{remove_tui.text()}", seconds=60)
     screen_key(b"i?", r"> \?", "? in the message line was not text")
     assert "Help" not in remove_tui.text(), remove_tui.text()
     remove_tui.send(b"\x1b[200~one\ntwo\x1b[201~")
@@ -2517,7 +2536,9 @@ try:
     remove_tui.send(b"\x1b")
     time.sleep(0.5)
     remove_tui.send(b"\x1b")
-    wait_for(lambda: "> ?one two" not in remove_tui.text(), "Esc did not leave the chat", seconds=60)
+    # ^ The keys are back on the sidebar; the chat beside it keeps the unsent line.
+    wait_for(lambda: footer_mode(remove_tui) == "CHATS" and "> ?one two" in remove_tui.text(),
+             lambda: f"Esc did not leave the chat with its unsent line:\n{remove_tui.text()}", seconds=60)
     remove_tui.close(b"q")
     remove_tui = session_tui
     # The chat of a manager log of about 7.5
@@ -2585,7 +2606,8 @@ try:
         remove_tui.send(mark.encode())
         # ^ A wait that fails says whether the TUI is alive and what it shows: the CI log of a
         # piped run carries no timing, and a hang and a slow redraw look alike without them.
-        wait_for(lambda: mark in remove_tui.text(),
+        # ^ The mark can wrap over two rows of the composer.
+        wait_for(lambda: mark in "".join(row.strip() for row in screen_columns(remove_tui.text())[1]),
                  lambda: f"the composer did not show the end of part {part} of a 20 KB paste "
                          f"(TUI exit status {remove_tui.proc.poll()}, {time.monotonic() - started:.0f} s):\n{remove_tui.text()}",
                  seconds=180)
@@ -2646,19 +2668,19 @@ try:
                 return rows
         return None
 
-    pages = chat_pages()
+    pages = ["\n".join(screen_columns(page)[1]) for page in chat_pages()]
     everything = "\n".join(pages)
     for header, first_cells in ((r"Step of the owner's flow\s+│ wsx today", "Separate worktree/branch per piece of work"),
                                 (r"^\s*Need\s+│ Supported way", "CI on the task's own branch"),
                                 (r"PR gives\s+│ Needed for solo ir\?", "CI on the branch before main"),
-                                (r"Item\s+│ Kind\s+│ Smallest change", "One task per piece of work, retries via `add`")):
+                                (r"Item\s+│ Kind\s+│ Smallest change", "One task per piece of work,")):
         rows = table_rows(pages, header)
         assert rows and any(first_cells in row for row in rows), f"no aligned table under {header}:\n{everything}"
     assert "|---" not in everything and not re.search(r"\| wsx today \|", everything), everything
     assert re.search(r"^\s*1\. What wsx does today$", everything, re.M) and re.search(r"^\s*4\. Missing vs habit$", everything, re.M), everything
     plain_rows = table_rows(pages, r"Key\s+│ Value")
     assert plain_rows and re.search(r"one\s+│ 1", plain_rows[0]), everything
-    for shown in ("- first bullet", "- second bullet", "1. only item", "A paragraph after the list."):
+    for shown in ("• first bullet", "• second bullet", "1. only item", "A paragraph after the list."):
         assert re.search(rf"^\s*{re.escape(shown)}$", everything, re.M), f"{shown!r} changed:\n{everything}"
     # A width where the three-column table does not fit even shrunk: one record per row.
     remove_tui.resize(40, 26)
@@ -2668,7 +2690,7 @@ try:
     remove_tui.resize(40, 120)
     time.sleep(1)
     remove_tui.send(b"\x1b")
-    wait_for(lambda: "HOME" in remove_tui.text(), "Esc did not close the manager chat", seconds=60)
+    wait_for(lambda: footer_mode(remove_tui) == "CHATS", lambda: f"Esc did not close the manager chat:\n{remove_tui.text()}", seconds=60)
     remove_tui.close(b"q")
     remove_tui = session_tui
     remove_from_tui("halt-me", b"H")

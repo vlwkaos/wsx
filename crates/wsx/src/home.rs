@@ -130,6 +130,9 @@ pub struct Home {
     pub loaded: bool,
     /// The chat a row opened, over the screen it came from.
     pub view: Option<Box<ChatView>>,
+    /// The chat New chat made and its project, until a read lists its row and selects it, or
+    /// the owner selects a row: till then the chat shown stays (`sync_preview`).
+    made: Option<(String, usize)>,
     /// The chat list was drawn as a sidebar in the last frame (`ui::home::render`): the chat of
     /// the selected row shows beside it (`sync_preview`).
     pub wide: Cell<bool>,
@@ -167,6 +170,7 @@ impl Home {
             error: None,
             loaded: false,
             view: None,
+            made: None,
             wide: Cell::new(false),
             areas: Areas::default(),
             drafts: HashMap::new(),
@@ -377,6 +381,12 @@ impl Home {
             })
             .unwrap_or(self.selected)
             .min(self.len().saturating_sub(1));
+        if let Some(at) = self.made.as_ref().and_then(|(chat, project)| {
+            let made = |row: &ChatRow| row.chat == *chat && row.project == *project;
+            self.chats.iter().position(made)
+        }) {
+            self.point(at);
+        }
         if self.tucked(self.selected) {
             self.selected = self.head(self.selected);
         }
@@ -421,7 +431,12 @@ impl Home {
             Screen::ForYou => Screen::Routines,
             Screen::Routines => Screen::Home,
         };
-        self.selected = 0;
+        self.point(0);
+    }
+
+    /// The row at `at` is the selected one.
+    fn point(&mut self, at: usize) {
+        (self.selected, self.made) = (at, None);
     }
 
     pub fn select(&mut self, delta: isize) {
@@ -436,7 +451,7 @@ impl Home {
                 at = next;
             }
         }
-        self.selected = at;
+        self.point(at);
     }
 
     /// The first row of the folder of chat row `at`; the rows of a folder are together.
@@ -551,7 +566,7 @@ impl Home {
                 crate::task_new_chat::Outcome::Cancel => self.new_chat = None,
                 crate::task_new_chat::Outcome::Done(chat) => {
                     self.new_chat = None;
-                    self.open(project, Some(chat));
+                    self.show_made(project, chat);
                 }
             }
             return false;
@@ -613,7 +628,7 @@ impl Home {
     /// it moves; the keys stay where they were (the sidebar's, when nothing was open). True when
     /// the chat shown changed.
     pub fn sync_preview(&mut self) -> bool {
-        if !self.wide.get() || self.screen != Screen::Home {
+        if !self.wide.get() || self.screen != Screen::Home || self.made.is_some() {
             return false;
         }
         let Some(row) = self
@@ -634,8 +649,6 @@ impl Home {
         let (region, sidebar) = self.view.as_ref().map_or((Region::Rail, true), |view| {
             (view.region, view.sidebar.get())
         });
-        // ^ Moving down the list reads nothing again: only Esc and a close ask for a fresh read.
-        self.drop_view();
         self.open(index, chat);
         // ^ The next frame draws the sidebar again; a key before it finds the same layout.
         if let Some(view) = &mut self.view {
@@ -671,11 +684,11 @@ impl Home {
             match (spot, wheel) {
                 (Some(Spot::List(_)), Some(delta)) => self.select(isize::from(delta)),
                 (Some(Spot::List(Some(at))), None) => {
-                    self.selected = at;
+                    self.point(at);
                     self.open_selected();
                 }
                 (Some(Spot::Heading(at)), None) => {
-                    self.selected = at;
+                    self.point(at);
                     self.fold(None);
                 }
                 (Some(Spot::Heading(_)), Some(delta)) => self.select(isize::from(delta)),
@@ -701,12 +714,12 @@ impl Home {
                 self.sync_preview();
             }
             (Some(Spot::Heading(at)), None) => {
-                self.selected = at;
+                self.point(at);
                 self.fold(None);
                 self.sync_preview();
             }
             (Some(Spot::List(Some(at))), None) => {
-                self.selected = at;
+                self.point(at);
                 // ^ The sidebar's row: its chat shows beside it, and a click is an Enter on it.
                 if self.stands(at) {
                     self.fold(Some(false));
@@ -865,7 +878,6 @@ impl Home {
         }
     }
 
-    /// Show `chat` (none: the lead) of project `project` over the screen.
     /// Nothing the owner is in the middle of: no form, popup or unsent line, here or in the chat
     /// shown. A new process (`follow_is_safe_now`) would lose any of them.
     pub fn is_idle(&self) -> bool {
@@ -882,11 +894,21 @@ impl Home {
             && self.view.as_ref().is_none_or(|view| view.is_idle())
     }
 
+    /// Show `chat` (none: the lead) of project `project` over the screen.
     pub fn open(&mut self, project: usize, chat: Option<String>) {
+        // ^ A chat already shown goes with its unsent line kept. Nothing is read again for it:
+        // only Esc and a close ask for a fresh read.
+        self.drop_view();
         let (name, path) = self.projects[project].clone();
         let drafts = self.drafts.remove(&name).unwrap_or_default();
         self.view = Some(Box::new(ChatView::new(name, path, chat, drafts)));
         self.share_chats();
+    }
+
+    /// The chat New chat just made: shown at once, selected when a read lists it.
+    fn show_made(&mut self, project: usize, chat: String) {
+        self.made = Some((chat.clone(), project));
+        self.open(project, Some(chat));
     }
 
     /// The open chat's `@` list: every other listed chat.
@@ -1247,5 +1269,33 @@ mod tests {
             (items[0].chat.as_str(), items[0].kind.as_str()),
             ("wsx", "ask")
         );
+    }
+
+    /// A wide Home keeps the chat New chat made beside the list until a read lists its row,
+    /// which is then the selected one; the unsent line of the chat it covers is kept.
+    #[test]
+    fn a_new_chat_stays_shown_beside_a_wide_home() {
+        let mut home = Home::new(vec![("wsx".into(), "/nonexistent".into())]);
+        let list = |home: &mut Home, chats: Value| {
+            home.reads[0].ledger = Some(json!({ "chats": chats }));
+            home.rebuild();
+        };
+        let shown = |home: &Home| home.view.as_ref().and_then(|view| view.chat.chat.clone());
+        home.wide.set(true);
+        list(&mut home, json!([chat("wsx", "wsx", true, 20)]));
+        assert!(home.sync_preview());
+        home.view.as_mut().unwrap().chat.composer =
+            crate::ui::input::InputState::with_value("> ", "half".into());
+        home.show_made(0, "qa".into());
+        assert!(!home.sync_preview(), "the new chat stays");
+        assert_eq!(shown(&home).as_deref(), Some("qa"));
+        let both = json!([chat("wsx", "wsx", true, 20), chat("qa", "wsx", false, 0)]);
+        list(&mut home, both);
+        assert_eq!(home.chats[home.selected].chat, "qa");
+        assert!(!home.sync_preview());
+        home.select(-1);
+        assert!(home.sync_preview(), "the chat shown follows a move again");
+        let view = home.view.as_ref().unwrap();
+        assert_eq!(view.chat.composer.value(), "half");
     }
 }
