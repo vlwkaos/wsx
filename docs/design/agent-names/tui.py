@@ -15,20 +15,24 @@ wsx, project, home_now_file, home_file = sys.argv[1:]
 LEADS = {'web-polish': 'Fennel', 'Disk limits': 'Otter', 'wsx': 'Juniper', 'webapp': 'Basalt'}
 SUBTLE, MUTED, TEXT = '#636c7b', '#8f98a6', '#e0e5ed'
 # ^ The colours of crates/wsx/src/ui/theme.rs: TEXT_SUBTLE, TEXT_MUTED, TEXT.
+SELECTED, ACCENT = '#242b37', '#6699ff'
+# ^ ROW_SELECTED, the session list's selection (`theme::selected_row`); ACCENT, the mode badge.
 
 
 def write(out, drawn=None):
-    rows = []
-    for at, (inks, fills) in enumerate(zip(tui.cells(colors=True), tui.cells())):
+    rows, screen = [], tui.cells()
+    for at, (inks, fills) in enumerate(zip(tui.cells(colors=True), screen)):
         if drawn and at in drawn:
-            rows.append(''.join('<span style="color:%s%s%s">%s</span>' % (ink, ';font-weight:bold' if bold else '', ';background:#7aa2f7' if fill else '', html.escape(text))
+            rows.append(''.join('<span style="color:%s%s%s">%s</span>' % (ink, ';font-weight:bold' if bold else '', ';background:%s' % SELECTED if fill else '', html.escape(text))
                                 for ink, bold, text, fill in drawn[at]))
             continue
         spans = []
         for (char, colour), (_, _, filled) in zip(inks, fills):
             ink = '#%02x%02x%02x' % colour if colour else '#d0d0d0'
-            # ^ The screen keeps only whether a cell is filled (the mode badge), not the fill's colour.
-            style = 'color:%s%s' % (ink, ';background:#7aa2f7' if filled else '')
+            # ^ The screen keeps only whether a cell is filled, not the fill's colour: the tabs' line and
+            # the mode badge's are filled with the accent, a list row with the selection's.
+            fill = ACCENT if at in (0, len(screen) - 1) else SELECTED
+            style = 'color:%s%s' % (ink, ';background:%s' % fill if filled else '')
             if spans and spans[-1][0] == style:
                 spans[-1][1] += char
             else:
@@ -36,6 +40,8 @@ def write(out, drawn=None):
         rows.append(''.join('<span style="%s">%s</span>' % (style, html.escape(text)) for style, text in spans))
     Path(out).write_text(
         '<!doctype html><meta charset="utf-8"><body style="margin:0;background:#101012">'
+        # ^ A terminal fills a cell's whole height: so does a span, or two filled lines show a gap.
+        '<style>pre span{display:inline-block;height:18px;vertical-align:top}</style>'
         '<pre style="display:inline-block;margin:0;padding:12px;font:14px/18px Menlo,monospace">%s</pre>' % '\n'.join(rows))
 
 
@@ -53,15 +59,16 @@ def mock_home(width=80):
         name, private, projects, when = first.groups()
         status = lines[at + 1].strip()
         rest = ('%s · ' % projects if projects else '') + status
-        fill = not drawn  # the first row is the selected one: the screen's own fill
-        left = [(TEXT, True, name, fill), (TEXT if fill else MUTED, False, ' · ' + LEADS[name], fill)]
+        fill = not drawn  # the first chat is the selected one: one block, both lines, indent included
+        left = [(TEXT, True, name, fill), (MUTED, False, ' · ' + LEADS[name], fill)]
         if private:
-            left.append((TEXT if fill else MUTED, False, ' private', fill))
-        cells = sum(len(part[2]) for part in left)
-        pad = width - 3 - cells - len(when)
+            left.append((SUBTLE, False, ' private', fill))
+        block = width - 3  # the row's width as the screen paints it, after the one-cell margin
+        pad = block - sum(len(part[2]) for part in left) - len(when)
         drawn[at] = [(TEXT, False, ' ', False)] + left + [(TEXT, False, ' ' * pad, fill), (SUBTLE, False, when, fill)]
-        room = width - 5
-        drawn[at + 1] = [(TEXT, False, '   ', False), (TEXT if fill else MUTED, False, rest if len(rest) <= room else rest[:room - 1] + '…', fill)]
+        room = block - 2
+        cut = rest if len(rest) <= room else rest[:room - 1] + '…'
+        drawn[at + 1] = [(TEXT, False, ' ', False), (MUTED, False, ('  ' + cut).ljust(block), fill)]
         at += 2
     return drawn
 

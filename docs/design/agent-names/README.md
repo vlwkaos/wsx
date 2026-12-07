@@ -95,7 +95,7 @@ instructions, and is the same after the agent restarts) and by `wsx task check-r
 The first set (today-*, main-*, home-*, chat-*, main-typing, tui-*) came from a build that had the
 names written into the served files in memory. `render.mjs` now runs the real build (the names are
 in its fixture's `chat.json`) and writes only the two new asks into the served files in memory;
-`node docs/design/agent-names/render.mjs` renders them (`... home` only the Home rows), `... tui` the TUI Home with `tui.py`. The design
+`node docs/design/agent-names/render.mjs` renders them (`... home` only the Home rows and the open chat's), `... tui` the TUI Home with `tui.py`. The design
 lint's one error, the talk line's 36 px toggle, is on today's page too.
 
 ## Roomier `@` and `#` pick lists
@@ -154,6 +154,16 @@ TUI, `wsx chat`, 80 columns, as it is now and as drawn. The TUI shows the word `
 | now | drawn |
 |---|---|
 | ![TUI Home now](tui-home-now.png) | ![TUI Home](tui-home.png) |
+
+The selected chat is one block ("the highlight looks kinda bad"): both lines, indent included, across
+the full row, on the session list's selection background (`ROW_SELECTED`, `theme::selected_row`),
+each word in its own colour. Today line 2 is filled only as far as its text and every word turns to
+the text colour (`ui/home.rs` `selected_line`).
+
+The web's selected row (a chat open beside the side list) is already one block, on
+`--color-raised`; Home rows have no hover style.
+
+![the open chat's row in the side list](home-open-lead-1280.png)
 
 The `@` list:
 

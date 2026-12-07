@@ -209,6 +209,8 @@ for (let turn = 0; ; turn += 1) {
 // Home at both widths; the Rename sheet and the `@` list at 390 px (the lower part of the phone).
 const shots = [
   ["home", [["390", 390, 844, 2], ["1280", 1280, 800, 1]]],
+  // ^ The side list with a chat open: its row is the selected one.
+  ["home-open", [["1280", 1280, 800, 1]]],
   ["rename", [["390", 390, 844, 2]]],
   ["at", [["390", 390, 844, 2]]],
 ];
@@ -221,12 +223,16 @@ for (const wanted of onlyHome ? ["lead"] : ["now", "lead"]) {
   const linter = designLint({ evaluate: page.evaluate, captures: work, file: wanted });
   for (const [kind, sizes] of shots) {
     if (kind === "rename" && wanted === "now") continue;
-    if (onlyHome && kind !== "home") continue;
+    if (onlyHome && !kind.startsWith("home")) continue;
+    if (kind === "home-open" && wanted === "now") continue;
     for (const [size, width, height, scale] of sizes) {
       await page.viewport(width, height, scale);
       if (kind === "home") {
         await page.go("#/");
         await page.until("document.querySelectorAll('.home-rows .row-link').length >= 4", "Home did not show");
+      } else if (kind === "home-open") {
+        await page.go("#/c/lead-set-limits");
+        await page.until("!!document.querySelector('.home-rows .row-link[aria-current=page]')", "the open chat's row is not marked");
       } else if (kind === "rename") {
         await page.go("#/c/lead-set-limits");
         await page.until("!!document.querySelector('.bar .more-button')", "the chat has no ⋯ menu");
