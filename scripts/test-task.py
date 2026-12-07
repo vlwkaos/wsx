@@ -807,7 +807,7 @@ def default_manager_model():
     configure((project / 'wsx.config.yml').read_text().replace('model: fake-manager, ', ''), 'default manager model')
 
 
-def manager_up(created):
+def manager_up(created, chat_closed=False):
     """Section 20: the manager starts and answers. A part run alone starts it again."""
 
     def stop_repo_service():
@@ -820,11 +820,12 @@ def manager_up(created):
 
     # 20. The manager: started by the first say, answers from the ledger, acts through wsx task.
     mark('20')
-    # ^ No manager model exists before the config below, so the repo service holds the event lines of sections 1 to 18 and retries
-    # every 10 s: a try between the config and the first say would send them first (the say is not message 1). A service that
-    # starts with no `repo.json` takes what happened as its baseline, not news.
+    # ^ The say below must be the chat's message 1. A service that starts with no `repo.json` takes what happened as its
+    # baseline, not news; the chat part_core closed opens again only once the old service is gone.
     stop_repo_service()
     (Path(created['task_dir']).parent / 'repo.json').unlink(missing_ok=True)
+    if chat_closed:
+        cli('chat', 'new', 'demo')
     configure((project / 'wsx.config.yml').read_text()
               + '  chats: { model: fake-manager, eventModel: fake-events, rotateTokens: 100000 }\n'
                 '  lead: { name: "  Atlas ", model: same, rotateTokens: 100000 }\n'
@@ -2122,6 +2123,9 @@ def part_core(created=None):
     # refusals, the records, the orphaned copy and the skip rules are in crates/wsx/tests/task_deploy_records.rs;
     # what stays needs this fixture's wsxd (no ssh agent of its own) and leaves the records that 18 and 21 read.
     mark('17')
+    # ^ A deploy ends by starting the repo's service, which sends its event lines to the main chat once they are quiet
+    # (1.5 s here): with no open chat it drops them, however long sections 17 and 18 take.
+    cli('chat', 'close', 'demo')
     store_up(created)
     configure(DEPLOY_CONFIG, 'deploy config')
     # ^ The one open item of section 16 would stop the release below; a skip closes it.
@@ -2168,7 +2172,7 @@ def part_core(created=None):
     for n in (ready_task, blocked_task):
         js('task', 'close', n, '--discard')
 
-    manager_up(created)
+    manager_up(created, chat_closed=True)
 
     # 21. Events: task state changes reach the manager, merged while it is busy; an owner
     mark('21')
