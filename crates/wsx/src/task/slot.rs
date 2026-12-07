@@ -167,8 +167,12 @@ pub fn admit(
     label: &str,
     load_since: &mut Option<Instant>,
 ) -> Result<Taken, String> {
-    // ^ The probe's lock goes as the file closes; a timing run that holds it refuses the probe.
-    if alone_lock(&store::state_dir()).is_ok_and(|lock| !try_lock(&lock)) {
+    // ^ A shared lock, so two looks at once never refuse each other; only a timing run's exclusive
+    // one refuses it. It goes as the file closes.
+    // SAFETY: the descriptor is open for the life of `lock`.
+    if alone_lock(&store::state_dir()).is_ok_and(|lock| unsafe {
+        libc::flock(lock.as_raw_fd(), libc::LOCK_SH | libc::LOCK_NB) != 0
+    }) {
         return Err("queued: a timing run has the Mac to itself".into());
     }
     let lane = want.lane;
