@@ -49,7 +49,7 @@ The web side of lead mode ([tasks.md](tasks.md)). The server reads the task stor
 
 `crates/wsx-web/web/home.js`, `#/` with `task_view`.
 
-**For you.** The row on top of Home, "N items in M chats: x questions, y approvals, w to land, z checks" (`ForYouRow`; hidden at 0; *stopped* counts failed or blocked tasks), opens `#/for-you` (`foryou.js`): every item that waits for the owner in every chat, a band per chat, with the rows and actions of the chat's For you pill; Answer, Reply and the item's words open the chat with its list at the item. Home's N, the list's rows and the sum of the chats' `counts` (`needs` + `check`) are one set (`needs::for_you`).
+**For you.** The row on top of Home, "N items in M chats: x questions, y approvals, w to land, v to close, z checks" (`ForYouRow`; hidden at 0; *stopped* counts failed or blocked tasks), opens `#/for-you` (`foryou.js`): every item that waits for the owner in every chat, a band per chat, with the rows and actions of the chat's For you pill; Answer, Reply and the item's words open the chat with its list at the item. Home's N, the list's rows and the sum of the chats' `counts` (`needs` + `check`) are one set (`needs::for_you`).
 
 **Rows.** One row per listed chat, as a messenger lists them; projects are not rows. The project's main chat is its row, named by the project; every other open chat has its own row. A chat is listed (`chats_home::listed`) until the owner dismisses it (a slide left shows *Dismiss*, with `task_act`); the chat, project and tasks go on. A message the owner would read after the dismissal lists it again (their own, a reply that is not quiet, a `say` of another chat, events that wake it; not a rotation, hold, ping or an event that starts no turn), and so does opening it again.
 

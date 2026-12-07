@@ -3696,7 +3696,7 @@ if (await count(".chat-row .news-mark")) await fail("a chat read on this device 
   await untilApi(`fetch('api/tasks/for-you').then((r) => r.json()).then((served) => served.some((entry) => entry.chat === "ui")
     && document.querySelector('${youRow} .row-context')?.textContent.includes(\`in \${served.length} chats\`))`, "Home's For you row never counted the staged ui approval", 30);
   const homeWords = await evaluate(`document.querySelector('${youRow} .row-context').textContent`);
-  const [, homeItems, homeChats] = /^(\d+) items? in (\d+) chats?: \d+ (?:questions?|approvals?|to land|checks?|stopped)/.exec(homeWords) ?? [];
+  const [, homeItems, homeChats] = /^(\d+) items? in (\d+) chats?: \d+ (?:questions?|approvals?|to land|to close|checks?|stopped)/.exec(homeWords) ?? [];
   if (!homeItems || Number(homeChats) < 2) await fail(`Home's For you row reads ${JSON.stringify(homeWords)}`);
   const served = await evaluate("fetch('api/tasks/for-you').then((r) => r.json())");
   const entryItems = (entry) => entry.needs.length + entry.asks.length + entry.check_items.length;

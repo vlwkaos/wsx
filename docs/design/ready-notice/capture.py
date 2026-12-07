@@ -1,11 +1,13 @@
 #!/usr/bin/env python3
-"""Stages two ready tasks (#1 with two To check items, #2 with none) in a wsx of their own under .work/rn and captures
-them as main shows them: the web at 390 and 1280 px (capture.mjs) and the TUI (scripts/tui_pty.py), into today/; then the proposed words drawn onto the same screens, into mock/.
+"""Stages three ready tasks (#1 with two To check items, #2 with none, #3 that changed nothing) in a wsx of their own
+under .work/rn and captures them: the web at 390 and 1280 px (capture.mjs) and the TUI (scripts/tui_pty.py), into built/.
+Then it ends two of them the way the screens offer: Close in the web's thread of #3, and `L`, `y` in the TUI's thread of #2.
 `wsx` creates the tasks; their Ready state is written into the store here, as a task agent cannot start inside another
 sandbox. Build first (`cargo build -p wsx -p wsx-daemon`), then, from the repository:
     python3 -B docs/design/ready-notice/capture.py"""
 import json
 import os
+import re
 import shutil
 import socket
 import subprocess
@@ -18,10 +20,9 @@ ROOT = HERE.parents[2]
 sys.path.insert(0, str(ROOT / "scripts"))
 from tui_pty import TuiPty  # noqa: E402
 
-work, out, mock = ROOT / ".work/rn", HERE / "today", HERE / "mock"
+work, out = ROOT / ".work/rn", HERE / "built"
 shutil.rmtree(work, ignore_errors=True)
 out.mkdir(exist_ok=True)
-mock.mkdir(exist_ok=True)
 for name in ("w/state", "w/config", "h", "demo", "t"):
     (work / name).mkdir(parents=True, mode=0o700)
 demo = work / "demo"
@@ -65,54 +66,14 @@ TASKS = [
         "summary": "A failed push is sent once more after a minute; a second failure is logged. The checks pass.",
         "verify": [],
     },
+    {
+        "title": "Why the search is slow",
+        "commits": [],
+        "changed": [],
+        "summary": "The search reads every log on each key: an index of titles would fix it. Nothing was changed.",
+        "verify": [],
+    },
 ]
-
-# ^ Option A's words over the TUI's own cells: each screen row that holds the left text gets the right one, in its style.
-PROPOSED = [
-    ("▸ asks you  #1: land it, or say what to change", "▸ asks you  #1: open, check 2 things, then Land"),
-    ("  asks you  #2: land it, or say what to change", "  asks you  #2: open and Land, nothing to check"),
-    ("#1: land it, or say what to change", "#1: open, check 2 things, then Land"),
-    ("#2: land it, or say what to change", "#2: open and Land, nothing to check"),
-    ("asks you · Search finds a chat by its title", "asks you · 2 commits, 3 files · Search finds a chat by its title"),
-    ("asks you · A failed push is sent once more", "asks you · 1 commit, 1 file · A failed push is sent once more"),
-    ("! #1 Search finds a chat by its title", "! #1: open, check 2 things, then Land · Search finds a chat by its title"),
-    ("! #2 A failed push is sent once more", "! #2: open and Land, nothing to check · A failed push is sent once more"),
-    ("#1 Search finds a chat by its title", "#1: open, check 2 things, then Land"),
-    ("(i)message  (/)find", "(L)and  (i)message  (/)find"),
-]
-CHECK_ROWS = {"#1: open, check 2 things, then Land": "First: The title fits one line in a search row on a phone",
-              "#2: open and Land, nothing to check": "The checks passed"}
-
-
-def proposed(rows):
-    thread = any("› Thread" in "".join(cell[0] for cell in row) for row in rows)
-    shown = []
-    for row in rows:
-        text = "".join(cell[0] for cell in row)
-        # ^ The To check items under the ask show their pictures: the ask names none.
-        if thread and text.strip() in ("shot1.png", "shot2.png"):
-            continue
-        for old, new in PROPOSED:
-            at = text.find(old)
-            if at < 0 or (old.startswith("(i)") and not thread):
-                continue
-            style = row[at][1:]
-            row = (row[:at] + [[char, *style] for char in new] + row[at + len(old):])[:100]
-            text = "".join(cell[0] for cell in row)
-            break
-        shown.append(row)
-        # ^ The chat row's second line, new: what to check.
-        check = CHECK_ROWS.get(text.strip())
-        if check:
-            style = next(cell for cell in row if cell[0] != " ")[1:3]
-            shown.append([[char, *style, False] for char in f" {check}".ljust(100)])
-    # ^ The screen keeps its height: blank rows under the head go or come.
-    while len(shown) > len(rows):
-        del shown[next(at for at in range(3, len(shown)) if all(cell[0] == " " for cell in shown[at]))]
-    while len(shown) < len(rows):
-        shown.insert(3, [[" ", None, None, False]] * 100)
-    return shown
-
 
 daemon = web = None
 try:
@@ -144,9 +105,9 @@ try:
             paths += files
         commit = run("git", "rev-parse", "HEAD", cwd=copy).strip()
         run("git", "update-ref", f"refs/wsx/task/{number}/r1", commit, cwd=copy)
-        entered = now - (3 - number) * 4 * 60_000
+        entered = now - (len(TASKS) + 1 - number) * 4 * 60_000
         made = entered - 20 * 60_000
-        record.update(state="ready", revision=1, paths=paths, paths_total=len(paths), created_unix_ms=made, state_unix_ms=entered,
+        record.update(state="ready", revision=1, paths=paths, paths_total=len(paths), commits=len(task["commits"]), created_unix_ms=made, state_unix_ms=entered,
                       updated_unix_ms=entered)
         record.pop("waiting", None)
         (folder / "task.json").write_text(json.dumps(record))
@@ -192,14 +153,19 @@ try:
     chrome.chmod(0o755)
     node = shutil.which("node")
     browser = {**os.environ, "CHROME_BIN": str(chrome), "WSX_TEST_WORK": str(work)}
-    subprocess.run([node, str(HERE / "capture.mjs"), f"http://127.0.0.1:{port}", code, str(out)], cwd=ROOT, env=browser, check=True, timeout=300)
 
-    cells, drawn = work / "tui", work / "tui-mock"
+    cells = work / "tui"
     cells.mkdir()
-    drawn.mkdir()
-    tui = TuiPty([str(ROOT / "target/debug/wsx"), "chat"], str(demo), env, rows=30, cols=100)
 
-    def save(name):
+    def state(number):
+        return json.loads((store / str(number) / "task.json").read_text())["state"]
+
+    def open_chat():
+        tui = TuiPty([str(ROOT / "target/debug/wsx"), "chat"], str(demo), env, rows=30, cols=100)
+        tui.wait_text(r"demo", "Home shows no chat row", seconds=30, idle=0.5)
+        return tui
+
+    def save(tui, name):
         time.sleep(0.8)
         with tui.view.lock:
             rows = [[[char, style[2], style[1] or None, style[0]] for char, style in zip(line, styles)]
@@ -207,33 +173,69 @@ try:
         while rows and all(cell[0] == " " and not cell[2] for cell in rows[-1]):
             rows.pop()
         (cells / f"tui-{name}-100.json").write_text(json.dumps(rows))
-        (drawn / f"tui-{name}-a-100.json").write_text(json.dumps(proposed(rows)))
         print(f"--- {name}\n{tui.text()}")
 
-    try:
-        tui.wait_text(r"demo", "Home shows no chat row", seconds=30, idle=0.5)
-        save("home")
-        tui.send("\t")
-        tui.wait_text(r"#1", "For you did not open", seconds=10, idle=0.5)
-        save("foryou")
-        for _ in range(2):  # ^ past Routines, back to Home
-            tui.send("\t")
-            time.sleep(0.5)
-        tui.send("\r")
-        tui.wait_text(r"press i|\(i\)message", "the chat did not open", seconds=30, idle=0.5)
-        save("chat")
-        for number, down in ((2, 0), (1, 1)):  # ^ the Threads list is newest first
+    def thread(tui, number):
+        # ^ The Threads list's order follows what happened last: try its rows until the task's thread shows.
+        for down in range(len(TASKS) + 1):
             tui.send("T")
             tui.wait_text(r"Threads\s+\d", "the Threads list did not open", seconds=10, idle=0.3)
             tui.send("j" * down + "\r")
-            tui.wait_text(rf"#{number} \(lead\)", f"the thread of #{number} did not open", seconds=10, idle=0.5)
-            save(f"thread-{number}")
+            time.sleep(1)
+            if re.search(rf"#{number} \(lead\)", tui.text()):
+                return
             tui.send("\x1b")
             time.sleep(0.8)
+        raise AssertionError(f"the thread of #{number} did not open:\n{tui.text()}")
+
+    def enter(tui):
+        tui.send("\r")
+        tui.wait_text(r"press i|\(i\)message", "the chat did not open", seconds=30, idle=0.5)
+
+    tui = open_chat()
+    try:
+        save(tui, "home")
+        tui.send("\t")
+        tui.wait_text(r"#1", "For you did not open", seconds=10, idle=0.5)
+        save(tui, "foryou")
+        for _ in range(2):  # ^ past Routines, back to Home
+            tui.send("\t")
+            time.sleep(0.5)
+        enter(tui)
+        save(tui, "chat")
+        for number in (3, 2, 1):
+            thread(tui, number)
+            save(tui, f"thread-{number}")
+            tui.send("\x1b")
+            time.sleep(0.8)
+        thread(tui, 1)
+        tui.send("L")
+        tui.wait_text(r"Land #1\? \(y\)es", "L did not ask to land", seconds=10, idle=0.5)
+        save(tui, "thread-1-L")
+        tui.send("n")
     finally:
         tui.close()
-    for source, target in ((cells, out), (drawn, mock)):
-        subprocess.run([node, str(HERE / "capture.mjs"), "--tui", str(source), str(target)], cwd=ROOT, env=browser, check=True, timeout=120)
+
+    subprocess.run([node, str(HERE / "capture.mjs"), f"http://127.0.0.1:{port}", code, str(out)], cwd=ROOT, env=browser, check=True, timeout=300)
+    assert state(3) == "closed", state(3)
+    print("web Close on #3: closed")
+
+    tui = open_chat()
+    try:
+        enter(tui)
+        thread(tui, 2)
+        tui.send("L")
+        tui.wait_text(r"Land #2\? \(y\)es", "L did not ask to land", seconds=10, idle=0.5)
+        tui.send("y")
+        deadline = time.monotonic() + 60
+        while state(2) != "landed":
+            assert time.monotonic() < deadline, (state(2), tui.text())
+            time.sleep(0.5)
+        print("TUI L then y on #2: landed")
+    finally:
+        tui.close()
+    assert state(1) == "ready", state(1)
+    subprocess.run([node, str(HERE / "capture.mjs"), "--tui", str(cells), str(out)], cwd=ROOT, env=browser, check=True, timeout=120)
 finally:
     if web:
         web.terminate()
