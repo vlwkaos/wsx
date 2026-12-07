@@ -177,8 +177,8 @@ pub fn links(rows: &[ChatRow], bars: &HashMap<String, String>) -> Links {
     found
 }
 
-/// The bar under each thread root the main chat shows, and the way into its thread under an
-/// open ask, by row key (wsx-core `thread::bars`).
+/// The bar under each thread root the main chat shows, by row key (wsx-core `thread::bars`):
+/// the thread's state, its replies and the newest one; a dot marks an unread reply.
 fn thread_bars(all: &[ChatRow], shown: &[ChatRow]) -> HashMap<String, String> {
     let bars = thread::bars(all);
     shown
@@ -186,18 +186,28 @@ fn thread_bars(all: &[ChatRow], shown: &[ChatRow]) -> HashMap<String, String> {
         .filter_map(|row| {
             let text = match bars.get(row.key.as_str()) {
                 Some(bar) => format!(
-                    "↳ {} {} · {}: {}",
+                    "↳ {}{} · {} {} · {}: {}",
+                    if bar.unread { "● " } else { "" },
+                    state_words(bar.state),
                     bar.replies,
                     if bar.replies == 1 { "reply" } else { "replies" },
                     bar.newest.name.as_deref().unwrap_or("You"),
                     bar.newest.text.lines().next().unwrap_or_default()
                 ),
-                None if row.thread.is_some() => "↳ In a thread: Enter opens it".to_string(),
                 None => return None,
             };
             Some((row.key.clone(), text))
         })
         .collect()
+}
+
+/// What a thread's state says, as the bar and the Threads list show it.
+pub fn state_words(state: Option<thread::ThreadState>) -> &'static str {
+    match state {
+        Some(thread::ThreadState::Asks) => "asks you",
+        Some(thread::ThreadState::Working) => "lead working",
+        _ => "done",
+    }
 }
 
 /// The project's media archive in place of the chat (`wsx_core::task::media`): one page after
@@ -333,6 +343,8 @@ pub enum Focus {
     File,
     /// The project's media list, in place of the chat (`ChatScreen::media`).
     Media,
+    /// The open and unread threads, in place of the chat (`ChatScreen::threads`).
+    Threads,
     Confirm {
         id: String,
         label: String,
@@ -405,7 +417,7 @@ pub struct ChatScreen {
     /// The rows shown: the main chat, or the thread `thread` (wsx-core `thread`).
     pub rows: Vec<ChatRow>,
     /// Every row read, of the main chat and its threads.
-    all: Vec<ChatRow>,
+    pub all: Vec<ChatRow>,
     older: Older,
     /// The thread shown in place of the main chat, by a row key in it; Esc goes back.
     pub thread: Option<String>,
@@ -440,6 +452,8 @@ pub struct ChatScreen {
     pub task: Option<u64>,
     pub file: Option<FileView>,
     pub media: Option<MediaList>,
+    /// The Threads list in place of the chat (`T`): the selected row of `thread::listed`.
+    pub threads: Option<usize>,
     pub composer: InputState,
     /// What the next message carries, and what the one being sent carries until it has gone.
     pub files: Vec<Attached>,
@@ -548,6 +562,7 @@ impl ChatScreen {
             file: None,
             media: None,
             older: Older::default(),
+            threads: None,
             composer: InputState::new("> "),
             files: Vec::new(),
             sending: Vec::new(),
@@ -817,6 +832,27 @@ impl ChatScreen {
 
     /// Show the thread of the row `key`, or the main chat again with none, from its newest row.
     fn open_thread(&mut self, key: Option<String>) {
+        // ^ Opening a thread with an unread reply reads it (`wsx chat read-thread`).
+        let unread = key.as_deref().and_then(|key| {
+            let root = self.all.iter().find(|row| row.key == key)?;
+            let root = root.thread.as_deref().unwrap_or(&root.key);
+            self.all
+                .iter()
+                .find(|row| row.key == root && row.unread)
+                .map(|row| row.key.clone())
+        });
+        if let Some(root) = unread {
+            self.run(format!("Reading {root}"), move |_, _, store| {
+                let done = ChatDir::main(&store).and_then(|dir| {
+                    let dir = dir.ok_or_else(|| anyhow::anyhow!("no chat"))?;
+                    chat::mark_read(&dir, &root)
+                });
+                match done {
+                    Ok(()) => (String::new(), false, None),
+                    Err(error) => (format!("Not marked read: {error:#}"), true, None),
+                }
+            });
+        }
         self.thread = key;
         self.link = None;
         self.scroll = 0;
@@ -1210,6 +1246,7 @@ impl ChatScreen {
                 }
             },
             Focus::Media => self.media_key(action),
+            Focus::Threads => self.threads_key(action),
             Focus::File => match action {
                 Action::InputEscape => self.close_file(),
                 Action::InputChar('j') | Action::NavigateDown => self.scroll_file(1),
@@ -1282,6 +1319,10 @@ impl ChatScreen {
             (Action::InputEscape, _) => return false,
             (Action::InputChar('/'), _) => self.open_find(),
             (Action::InputChar('m'), _) => self.open_media(),
+            (Action::InputChar('T'), _) => {
+                self.threads = Some(0);
+                self.focus = Focus::Threads;
+            }
             (Action::InputChar('['), _) => self.step_link(-1),
             (Action::InputChar(']'), _) => self.step_link(1),
             (Action::Select, _) if self.link.is_some() => self.open_link(),
@@ -1489,6 +1530,34 @@ impl ChatScreen {
         } else {
             Focus::Chat
         };
+    }
+
+    /// The Threads list's keys: j/k move, Enter opens the thread, Esc goes back to the chat.
+    fn threads_key(&mut self, action: &Action) {
+        let list = thread::listed(&self.all);
+        let Some(selected) = self.threads.as_mut() else {
+            self.focus = Focus::Chat;
+            return;
+        };
+        match action {
+            Action::InputEscape => {
+                self.threads = None;
+                self.focus = Focus::Chat;
+            }
+            Action::InputChar('j') | Action::NavigateDown => {
+                *selected = (*selected + 1).min(list.len().saturating_sub(1))
+            }
+            Action::InputChar('k') | Action::NavigateUp => *selected = selected.saturating_sub(1),
+            Action::Select => {
+                let key = list.get(*selected).map(|row| row.key.clone());
+                self.threads = None;
+                self.focus = Focus::Chat;
+                if key.is_some() {
+                    self.open_thread(key);
+                }
+            }
+            _ => {}
+        }
     }
 
     /// Show the project's media in place of the chat (`m`).
@@ -2128,7 +2197,10 @@ mod tests {
             chat.rows.iter().map(|row| row.key.clone()).collect()
         };
         assert_eq!(keys(&chat), ["message-1", "reply-2"]);
-        assert_eq!(chat.bars["reply-2"], "↳ 2 replies · Atlas: #3 and #4.");
+        assert_eq!(
+            chat.bars["reply-2"],
+            "↳ done · 2 replies · Atlas: #3 and #4."
+        );
         let (ms, nth, _) = links(&chat.rows, &chat.bars)
             .into_iter()
             .find(|(.., target)| *target == Target::Thread("reply-2".into()))
@@ -2150,6 +2222,38 @@ mod tests {
         assert_eq!(
             (chat.thread.as_deref(), keys(&chat)),
             (None, vec!["message-1".to_string(), "reply-2".to_string()])
+        );
+    }
+
+    /// `T` lists the threads that ask the owner or wait for the lead, the one the lead has not
+    /// answered first; Enter opens the selected thread, Esc goes back to the chat.
+    #[test]
+    fn t_lists_the_open_threads_and_enter_opens_one() {
+        let log: Vec<ChatEntry> = [
+            serde_json::json!({ "unix_ms": 100, "kind": "message", "id": 1, "from": "owner", "text": "status?" }),
+            serde_json::json!({ "unix_ms": 110, "kind": "reply", "id": 2, "to": [1], "text": "Two tasks run." }),
+            serde_json::json!({ "unix_ms": 120, "kind": "message", "id": 3, "from": "owner", "text": "> Two tasks run.\n\nwhich?", "quote": 2 }),
+        ]
+        .into_iter()
+        .map(|line| serde_json::from_value(line).unwrap())
+        .collect();
+        let refs: Vec<&ChatEntry> = log.iter().collect();
+        let mut chat = ChatScreen::new("p".into(), PathBuf::from("/nonexistent"), None);
+        chat.all = chat_rows(&refs, &[], &[], &[], &Names { own: "Atlas" });
+        chat.show_rows();
+        assert_eq!(
+            chat.bars["reply-2"],
+            "↳ lead working · 1 reply · You: which?"
+        );
+        assert!(chat.key(&Action::InputChar('T')));
+        assert_eq!(
+            (chat.threads, matches!(chat.focus, Focus::Threads)),
+            (Some(0), true)
+        );
+        assert!(chat.key(&Action::Select));
+        assert_eq!(
+            (chat.threads, chat.thread.as_deref()),
+            (None, Some("reply-2"))
         );
     }
 }

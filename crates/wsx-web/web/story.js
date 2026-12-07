@@ -206,6 +206,23 @@ function Flow({ project, detail }) {
     <${Chain} project=${project} detail=${detail} />`;
 }
 
+// What a running task shows without a tap: what it waits on and why (the status sentence), what it
+// will deliver (the `changed` lines of its last result, the plan step's) and its check runs so far
+// (docs/design/task-asks/README.md "A running task").
+function Running({ detail, words }) {
+  const will = detail.result?.changed ?? [];
+  const waits = detail.status.waits_on ? detail.status.rest : "";
+  const checks = detail.checks ?? [];
+  const failed = checks.filter((check) => check.exit !== 0).length;
+  if (!waits && !will.length && !checks.length) return null;
+  return html`
+    ${waits && html`<div class="task-block"><h2 class="task-heading">Waiting on</h2><p>${waits}</p></div>`}
+    ${will.length > 0 && html`<div class="task-block"><h2 class="task-heading">Will deliver</h2>
+      <ul class="report-list">${will.map((line) => html`<li key=${line}><${Markdown} text=${line} words=${words} /></li>`)}</ul></div>`}
+    ${checks.length > 0 && html`<div class="task-block"><h2 class="task-heading">Checks so far</h2>
+      <p>${failed ? `${checks.length - failed} of ${checks.length} checks passed` : `${checks.length} checks passed`}</p></div>`}`;
+}
+
 // The top of the task sheet, under the title: the state in one line, the question when the task
 // asks the owner, the worker's summary with its decisions when the task waits for the owner's land
 // (else in More), the actions (`children`) and More with the rest: the model, where it goes and
@@ -222,10 +239,13 @@ export function TaskStory({ project, detail, words, children }) {
     </div>`;
   // ^ A ready task (held too) waits for the owner: what the worker did is what to read before Land.
   const waits = detail.state === "ready";
+  const open = ["working", "checking", "waiting"].includes(detail.state);
   return html`
     <section class="story" aria-label="Where this task stands">
+      ${detail.title && html`<h1 class="story-title">${detail.title}</h1>`}
       <${State} detail=${detail} words=${words} />
       ${waits && text}
+      ${open && html`<${Running} detail=${detail} words=${words} />`}
       ${children}
       <details class="task-fold story-fold">
         <summary class="fold-head"><${Icon} name="chevron" />More</summary>
@@ -233,7 +253,7 @@ export function TaskStory({ project, detail, words, children }) {
           ${model && html`<p class="progress-model" title="Model">${model}</p>`}
           <${Flow} project=${project} detail=${detail} />
           ${rest && html`<p class="story-next">${rest}</p>`}
-          ${!waits && text}
+          ${!waits && detail.state !== "landed" && text}
         </div>
       </details>
     </section>`;

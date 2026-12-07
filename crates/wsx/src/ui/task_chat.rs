@@ -67,6 +67,9 @@ pub fn render(frame: &mut Frame, area: Rect, chat: &ChatScreen, areas: &Areas) {
     if let Some(list) = &chat.media {
         return render_media(frame, inner, list, top);
     }
+    if let Some(selected) = chat.threads {
+        return render_threads(frame, inner, chat, selected, top);
+    }
     // ^ The rows to lay out: the view, what is scrolled past and a margin of rows more (every
     // row is at least a line, so these rows hold more lines than that).
     let height = usize::from(chat_height);
@@ -179,6 +182,69 @@ pub fn render(frame: &mut Frame, area: Rect, chat: &ChatScreen, areas: &Areas) {
             inner.y + composer_top + line,
         ));
     }
+}
+
+/// The Threads list in place of the chat: a row for each thread that asks you, has an unread reply
+/// or waits for the lead (wsx-core `thread::listed`): its state, its first words and its age.
+fn render_threads(
+    frame: &mut Frame,
+    inner: Rect,
+    chat: &ChatScreen,
+    selected: usize,
+    mut top: Vec<Line<'static>>,
+) {
+    let width = inner.width as usize;
+    let height = usize::from(inner.height.saturating_sub(top.len() as u16));
+    let list = wsx_core::task::thread::listed(&chat.all);
+    top[1] = Line::styled(
+        truncate_to_width(&format!("Threads  {}", list.len()), width),
+        Style::default().fg(theme::TEXT_MUTED),
+    );
+    let mut lines: Vec<Line> = Vec::new();
+    if list.is_empty() {
+        lines.push(Line::styled(
+            "No open or unread threads",
+            Style::default().fg(theme::TEXT_MUTED),
+        ));
+    }
+    let first = (selected + 1).saturating_sub(height);
+    for (index, row) in list.iter().enumerate().skip(first).take(height) {
+        let head = format!(
+            "{}{}{:<13}",
+            if index == selected { "▸ " } else { "  " },
+            if row.unread { "● " } else { "  " },
+            crate::task_chat::state_words(row.thread_state),
+        );
+        let words = row
+            .quote
+            .as_deref()
+            .unwrap_or(&row.text)
+            .lines()
+            .next()
+            .unwrap_or_default();
+        let text = truncate_to_width(words, width.saturating_sub(head.chars().count()));
+        let style = if index == selected {
+            theme::selected_row(false)
+        } else {
+            Style::default()
+        };
+        lines.push(Line::styled(format!("{head}{text}"), style));
+    }
+    frame.render_widget(
+        Paragraph::new(top.clone()),
+        Rect {
+            height: top.len() as u16,
+            ..inner
+        },
+    );
+    frame.render_widget(
+        Paragraph::new(lines),
+        Rect {
+            y: inner.y + top.len() as u16,
+            height: height as u16,
+            ..inner
+        },
+    );
 }
 
 /// The media list in place of the chat: the filters on the line under the heading, then a row
@@ -351,6 +417,11 @@ pub fn hints(chat: &ChatScreen) -> Vec<String> {
             hints.extend(["(j/k)select".into(), "Esc: back".into()]);
             hints
         }
+        Focus::Threads => vec![
+            "Enter: open".into(),
+            "(j/k)select".into(),
+            "Esc: back".into(),
+        ],
         Focus::Confirm { .. } => vec!["(y)es".into(), "(n)o".into()],
         Focus::Chat => {
             if chat.around.is_some() && chat.find.value().is_empty() {
@@ -404,6 +475,7 @@ pub fn hints(chat: &ChatScreen) -> Vec<String> {
                 "(j/k)scroll".into(),
                 "(o)verview".into(),
                 "(m)edia".into(),
+                "(T)hreads".into(),
                 "(?)help".into(),
             ]);
             hints
@@ -1224,7 +1296,7 @@ fn composer_line(chat: &ChatScreen, width: usize) -> Line<'static> {
             )),
             Span::styled(find_count(chat), Style::default().fg(theme::TEXT_MUTED)),
         ]),
-        Focus::File | Focus::Media => Line::raw(""),
+        Focus::File | Focus::Media | Focus::Threads => Line::raw(""),
         Focus::Confirm { label, approve, .. } => {
             let words = if *approve {
                 label.clone()

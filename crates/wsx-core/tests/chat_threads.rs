@@ -6,7 +6,7 @@ use serde_json::json;
 use std::collections::HashSet;
 use wsx_core::task::chat::{chat_rows, Names, OpenAsk, RowKind};
 use wsx_core::task::chat_host::ChatEntry;
-use wsx_core::task::thread::{bars, in_main, rows_of};
+use wsx_core::task::thread::{bars, in_main, listed, mark_unread, rows_of, ThreadState};
 
 #[test]
 fn a_reply_an_ask_and_a_task_place_rows_in_threads() {
@@ -57,7 +57,7 @@ fn a_reply_an_ask_and_a_task_place_rows_in_threads() {
         .map(|row| row.text.as_str())
         .collect();
     assert_eq!(lines, ["#3 landed", "#5 started"]);
-    // ^ The main chat: no reply of a thread but its open ask, which comes last.
+    // ^ The main chat: no reply of a thread, not even its open ask: the root's bar shows it.
     let mut shown: HashSet<&str> = rows.iter().map(|row| row.key.as_str()).collect();
     shown.insert("check-c4");
     let main: Vec<&str> = rows
@@ -72,8 +72,7 @@ fn a_reply_an_ask_and_a_task_place_rows_in_threads() {
             "reply-2",
             "reply-7",
             "message-10-0",
-            "message-12-0",
-            "reply-9"
+            "message-12-0"
         ]
     );
     // ^ The thread view: its root, then its replies; a row's key opens the thread it is in.
@@ -88,4 +87,133 @@ fn a_reply_an_ask_and_a_task_place_rows_in_threads() {
         (2, "reply-4")
     );
     assert_eq!(bars["check-c4"].replies, 1);
+    // ^ The thread that asks is `Asks`, the one the lead answered last `Done`.
+    assert_eq!(bars["reply-7"].state, Some(ThreadState::Asks));
+    assert_eq!(bars["reply-2"].state, Some(ThreadState::Done));
+}
+
+fn entries(lines: &[serde_json::Value]) -> Vec<ChatEntry> {
+    lines
+        .iter()
+        .map(|line| serde_json::from_value(line.clone()).unwrap())
+        .collect()
+}
+
+#[test]
+fn a_reply_to_messages_in_two_places_is_split_into_one_row_each() {
+    let log = entries(&[
+        json!({ "unix_ms": 100, "kind": "message", "id": 1, "from": "owner", "text": "status?" }),
+        json!({ "unix_ms": 110, "kind": "reply", "id": 2, "to": [1], "text": "Two tasks run." }),
+        json!({ "unix_ms": 120, "kind": "message", "id": 3, "from": "owner", "text": "> Two tasks run.\n\nand the deploy?", "quote": 2 }),
+        json!({ "unix_ms": 130, "kind": "message", "id": 4, "from": "owner", "text": "also: the build?" }),
+        // ^ One turn answers 3 (in the thread) and 4 (in the main chat); the host wrote each
+        // marker as the first line of the message it names.
+        json!({ "unix_ms": 140, "kind": "reply", "id": 5, "to": [3, 4], "quote": 3, "text": "> and the deploy?\n\nThe deploy is live.\n\n> also: the build?\n\nThe build passes." }),
+        // ^ A reply that answers one place stays whole; so does one whose quotes are gone.
+        json!({ "unix_ms": 150, "kind": "message", "id": 6, "from": "owner", "text": "ok" }),
+        json!({ "unix_ms": 160, "kind": "reply", "id": 7, "to": [3, 6], "text": "Both are fine." }),
+    ]);
+    let refs: Vec<&ChatEntry> = log.iter().collect();
+    let rows = chat_rows(&refs, &[], &[], &[], &Names { own: "Atlas" });
+    let row = |key: &str| {
+        rows.iter()
+            .find(|row| row.key == key)
+            .unwrap_or_else(|| panic!("{key}: {rows:#?}"))
+    };
+    assert_eq!(row("reply-5").thread.as_deref(), Some("reply-2"));
+    assert_eq!(
+        (
+            row("reply-5").quoted.as_deref(),
+            row("reply-5").text.as_str()
+        ),
+        (Some("and the deploy?"), "The deploy is live.")
+    );
+    assert_eq!(row("reply-5-1").thread, None);
+    assert_eq!(row("reply-5-1").quoted_id, Some(4));
+    assert_eq!(row("reply-5-1").text, "The build passes.");
+    assert_eq!(row("reply-7").text, "Both are fine.");
+    assert_eq!(row("reply-7").thread, None);
+    // ^ No reply that answers a thread's message is left in the main chat.
+    let shown: HashSet<&str> = rows.iter().map(|row| row.key.as_str()).collect();
+    let main: Vec<&str> = rows
+        .iter()
+        .filter(|row| in_main(row, &shown))
+        .map(|row| row.key.as_str())
+        .collect();
+    assert_eq!(
+        main,
+        [
+            "message-1",
+            "reply-2",
+            "message-4",
+            "reply-5-1",
+            "message-6",
+            "reply-7"
+        ]
+    );
+}
+
+#[test]
+fn an_unread_reply_lists_its_thread_until_the_owner_reads_it() {
+    let log = entries(&[
+        json!({ "unix_ms": 100, "kind": "message", "id": 1, "from": "owner", "text": "status?" }),
+        json!({ "unix_ms": 110, "kind": "reply", "id": 2, "to": [1], "text": "Two tasks run." }),
+        json!({ "unix_ms": 120, "kind": "message", "id": 3, "from": "owner", "text": "> Two tasks run.\n\nwhich?", "quote": 2 }),
+        json!({ "unix_ms": 130, "kind": "reply", "id": 4, "to": [3], "text": "#3 and #4." }),
+        json!({ "unix_ms": 140, "kind": "reply", "id": 5, "to": [1], "asks": true, "text": "Land #3?" }),
+        json!({ "unix_ms": 150, "kind": "message", "id": 6, "from": "owner", "text": "> Land #3?\n\nwhen it is green", "quote": 5 }),
+    ]);
+    let refs: Vec<&ChatEntry> = log.iter().collect();
+    let mut rows = chat_rows(&refs, &[], &[], &[], &Names { own: "Atlas" });
+    mark_unread(&mut rows, &log);
+    let keys = |rows: &[wsx_core::task::chat::ChatRow]| {
+        listed(rows)
+            .iter()
+            .map(|row| (row.key.clone(), row.thread_state))
+            .collect::<Vec<_>>()
+    };
+    // ^ reply-2's thread has the lead's newest reply (130) after the owner's last (120); reply-5's is the owner's.
+    assert_eq!(
+        keys(&rows),
+        [
+            ("reply-2".into(), Some(ThreadState::Done)),
+            ("reply-5".into(), Some(ThreadState::Working))
+        ]
+    );
+    // ^ Reading it clears the mark; the one the lead has not answered stays listed.
+    let mut log = log;
+    log.push(
+        serde_json::from_value(json!({ "unix_ms": 200, "kind": "thread_read", "key": "reply-2" }))
+            .unwrap(),
+    );
+    let refs: Vec<&ChatEntry> = log.iter().collect();
+    let mut rows = chat_rows(&refs, &[], &[], &[], &Names { own: "Atlas" });
+    mark_unread(&mut rows, &log);
+    assert_eq!(
+        keys(&rows),
+        [("reply-5".into(), Some(ThreadState::Working))]
+    );
+}
+
+#[test]
+fn a_reminder_and_housekeeping_update_a_row_in_place() {
+    let log = entries(&[
+        json!({ "unix_ms": 100, "kind": "message", "id": 1, "from": "events", "text": "#7 waiting", "short": [{ "task": 7, "text": "#7 waiting" }] }),
+        json!({ "unix_ms": 110, "kind": "reply", "id": 2, "to": [1], "post": true, "text": "wsx #7 waits on you for 4 h: a question" }),
+        json!({ "unix_ms": 120, "kind": "message", "id": 3, "from": "events", "text": "#7 waiting", "short": [{ "task": 7, "text": "#7 waiting" }] }),
+        json!({ "unix_ms": 130, "kind": "reply", "id": 4, "to": [3], "post": true, "text": "wsx #7 waits on you for 8 h: a question" }),
+        json!({ "unix_ms": 140, "kind": "message", "id": 5, "from": "events", "text": "pruned: removed a.log" }),
+        json!({ "unix_ms": 150, "kind": "message", "id": 6, "from": "events", "text": "pruned: removed b.log" }),
+    ]);
+    let refs: Vec<&ChatEntry> = log.iter().collect();
+    let rows = chat_rows(&refs, &[], &[], &[], &Names { own: "Atlas" });
+    let texts: Vec<&str> = rows.iter().map(|row| row.text.as_str()).collect();
+    assert_eq!(
+        texts,
+        [
+            "wsx #7 waits on you for 8 h: a question",
+            "pruned: removed b.log (+1 earlier)"
+        ],
+        "{rows:#?}"
+    );
 }

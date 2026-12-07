@@ -7,8 +7,8 @@ import { SheetBar } from "./ui.js";
 import { runs } from "./bubbles.js";
 
 // The main chat's rows and each thread's bar (reply count and newest reply), by root key. A row in
-// a thread stays out of the main chat unless it is the thread's open ask (wsx-core put it last) or
-// its root is not among `rows`.
+// a thread stays out of the main chat, also the one that asks: its root's bar says so. A row whose
+// root is not among `rows` stays.
 export function threadsOf(rows) {
   const keys = new Set(rows.map((row) => row.key));
   const bars = new Map();
@@ -22,9 +22,9 @@ export function threadsOf(rows) {
   // ^ A root's bar is in its fields, so a drawn root is drawn again when its thread grows (tasks.js `useRowNodes`).
   for (const [key, bar] of bars) {
     const root = rows.find((row) => row.key === key);
-    if (root) root.bar = `${bar.replies} ${bar.newest.key}`;
+    if (root) root.bar = `${bar.replies} ${bar.newest.key} ${root.thread_state} ${root.unread}`;
   }
-  return { main: rows.filter((row) => !row.thread || row.asks || !keys.has(row.thread)), bars };
+  return { main: rows.filter((row) => !row.thread || !keys.has(row.thread)), bars };
 }
 
 // The rows of the thread `key` names: its root, then its replies in time order.
@@ -45,22 +45,31 @@ export function threadReply(rows, key) {
   return root?.id != null ? { line: root.quote ?? root.text, id: root.id } : null;
 }
 
-// Under a thread's root, its bar: the reply count, the newest reply's writer and words and its
-// age; on a thread's open ask in the main chat, the way into its thread. A tap opens the thread.
+// What a thread's state says in its bar (wsx-core `ThreadState`, set on the root row).
+export const STATE_WORDS = { asks: "Asks you", working: "Lead working", done: "Done" };
+
+// The threads the Threads list shows, from the root rows wsx-core marked: the ones that ask the
+// owner, then the unread ones, then those waiting for the lead; the newest first.
+export function listedThreads(rows) {
+  const rank = (row) => row.thread_state === "asks" ? 0 : row.unread ? 1 : 2;
+  return rows.filter((row) => row.unread || row.thread_state === "asks" || row.thread_state === "working")
+    .sort((left, right) => rank(left) - rank(right) || right.unix_ms - left.unix_ms);
+}
+
+// Under a thread's root, its bar: the thread's state, the reply count, the newest reply's writer
+// and words and its age. A tap opens the thread.
 export function ThreadLink({ row, bar, onOpen }) {
   if (bar) {
     const newest = bar.newest;
     const words = (newest.text || newest.item?.check || "").split("\n")[0];
     return html`
-      <button class="thread-bar" type="button" onClick=${() => onOpen(row.key)} aria-label=${`Open the thread: ${bar.replies} ${bar.replies === 1 ? "reply" : "replies"}`}>
-        <span class="thread-count">${bar.replies} ${bar.replies === 1 ? "reply" : "replies"}</span>
+      <button class="thread-bar" type="button" data-state=${row.thread_state} data-unread=${row.unread ? "" : null} onClick=${() => onOpen(row.key)}
+        aria-label=${`Open the thread: ${STATE_WORDS[row.thread_state] ?? ""}, ${bar.replies} ${bar.replies === 1 ? "reply" : "replies"}${row.unread ? ", unread" : ""}`}>
+        ${row.unread && html`<span class="thread-unread" aria-hidden="true"></span>`}
+        <span class="thread-count">${STATE_WORDS[row.thread_state] ? `${STATE_WORDS[row.thread_state]} · ` : ""}${bar.replies} ${bar.replies === 1 ? "reply" : "replies"}</span>
         <span class="thread-newest"><b>${newest.name ?? "You"}</b> ${words}</span>
         <span class="thread-age">${ago(Date.now() - newest.at)}</span>
       </button>`;
-  }
-  if (row.thread && row.asks) {
-    return html`<button class="thread-bar" type="button" data-asks="" onClick=${() => onOpen(row.thread)}>
-      <span class="thread-count">In a thread</span><span class="thread-newest">Answer there</span></button>`;
   }
   return null;
 }

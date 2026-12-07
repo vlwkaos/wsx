@@ -28,7 +28,9 @@ use anyhow::{bail, Context, Result};
 pub use args::{ChatGroup, Common, Invocation, ProjectGroup, TaskCmd};
 use args::{DeployArgs, ReleaseArgs};
 use cmd::approve::{approve, deny};
-use cmd::chat::{boundary_profile, chat, chat_command, dismiss, lead_command, say_command, search};
+use cmd::chat::{
+    boundary_profile, chat, chat_command, dismiss, lead_command, read_thread, say_command, search,
+};
 use cmd::check::check;
 use cmd::commit::commit;
 use cmd::deploy::{deploy, deployed, push, sync};
@@ -176,6 +178,7 @@ pub fn run(command: Invocation, common: Common) -> Result<()> {
             json,
         ),
         Invocation::Chat(ChatGroup::Dismiss { id }) => dismiss(project, id, json),
+        Invocation::Chat(ChatGroup::ReadThread { key }) => read_thread(project, &key, json),
         // ^ Under a task host's broker the CLI forwards it before parsing (broker.rs).
         Invocation::Task(TaskCmd::CheckRun { .. }) => {
             bail!("`wsx task check-run` runs only inside a task's worker, through its host")

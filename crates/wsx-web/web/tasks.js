@@ -3,10 +3,10 @@
 // task's or the project overview's sheet over the chat (docs/web-client-tasks.md). Fixed actions
 // go straight to wsx.
 import { api } from "./api.js";
-import { html, Icon, keepIn, plural, readMap, useCoalescedLoad, useEffect, useFollowEnd, useLayoutEffect, useNow, useRef, useState } from "./lib.js";
+import { ago, html, Icon, keepIn, plural, readMap, useCoalescedLoad, useEffect, useFollowEnd, useLayoutEffect, useMemo, useNow, useRef, useState } from "./lib.js";
 import { can, chatHash, goBack, leaveFor, sheetHash, shows, state, touch, update, useEventLoad, useStore } from "./store.js";
 import { Back, confirmDialog, MoreMenu, PrivateMark, toast, useWide } from "./ui.js";
-import { ThreadLink, ThreadPage, threadReply, threadsOf } from "./threads.js";
+import { listedThreads, STATE_WORDS, ThreadLink, ThreadPage, threadReply, threadsOf } from "./threads.js";
 import { ComposerBox, grow, JumpButton, Suggestions, useDraft, useListKeys, useRecent, withNewLine } from "./chat.js";
 import { Bubble, CheckBubble, conversation, Dots, Fold, leadSpeaksLast, QuietReply, StatusLine, TalkLine, Typing } from "./bubbles.js";
 import { FindBar, FindButton } from "./find.js";
@@ -236,7 +236,7 @@ function RoutineRow({ project, row, now, onList, onRun }) {
 // server's order, then the To check items, each with its actions), Tasks (every open task in
 // its chain, under the band of the chain's head) or Routines. Done tasks are in none of them. A cleared row leaves and the focus moves to the next row's action,
 // or to the composer after the last one. A question's label opens its thread; a routine's moves the chat to its run.
-function Reservoir({ project, open, items, tasks, waiting, checks, routines, onRoutines, look, onLooked, onMention, onReply, onShow, onRun, onClose, onOpenList }) {
+function Reservoir({ project, open, items, tasks, waiting, checks, threads, routines, onRoutines, look, onLooked, onMention, onReply, onShow, onRun, onThread, onClose, onOpenList }) {
   const node = useRef();
   // ^ A focus inside the list would fall to the body when the list goes: it goes to the open pill.
   const close = () => {
@@ -318,6 +318,12 @@ function Reservoir({ project, open, items, tasks, waiting, checks, routines, onR
               <ul class="reservoir-list" aria-label="For you">
                 ${needRows.map(({ item, key, leaving }) => html`<${NeedRow} key=${key} project=${project} item=${item} index=${items.indexOf(item)} onActing=${onActing} onFailed=${onFailed} onMention=${onMention} onReply=${onReply} onShow=${onShow} leaving=${leaving} />`)}
                 ${checkRows.map(({ item, key, leaving }) => html`<${CheckingRow} key=${key} project=${project} item=${item} index=${checks.indexOf(item)} onActing=${onActing} onFailed=${onFailed} onReply=${onReply} leaving=${leaving} />`)}
+              </ul>` : null}
+            ${open === "threads" ? html`
+              <ul class="reservoir-list" aria-label="Threads">
+                ${threads.map((row) => html`<${ListRow} key=${row.key} rowKey=${row.key} icon="reply" tone=${row.thread_state === "asks" ? "attention" : null}
+                  label=${(row.quote ?? row.text).split("\n")[0]} context=${[STATE_WORDS[row.thread_state], row.unread && "unread", ago(Date.now() - row.unix_ms)].filter(Boolean).join(" · ")}
+                  onOpen=${() => onThread(row.key)} openLabel=${`Open the thread: ${(row.quote ?? row.text).split("\n")[0]}`} />`)}
               </ul>` : null}
             ${open === "routines" ? html`
               ${routines.error ? html`<p class="error empty" role="alert">${routines.error}</p>` : null}
@@ -942,7 +948,15 @@ export function Manager({ project: id, sheet = null, task = null, item = null, c
   // ^ What waits for the owner is the needs and the open questions (docs/web-client-tasks.md "Project screen").
   const waitingForYou = needing(overview);
   const [routineList, setRoutineList] = useRoutines(id, !room && chatIn, chat?.rows?.at(-1)?.key);
-  const counts = trayCounts(overview, routineList?.counts);
+  // ^ A chat's Threads list is read from the rows the page holds (`listedThreads`); the rows are made below.
+  const threadRows = useMemo(() => listedThreads(chat?.rows ?? []), [chat?.rows]);
+  // ^ Opening a thread with a reply not read yet reads it (`wsx chat read-thread`); another chat's threads are not marked.
+  const opened = sheet === "thread" && !room ? (chat?.rows ?? []).find((row) => row.key === item)?.thread ?? item : null;
+  const unreadOpened = opened && (chat?.rows ?? []).some((row) => row.key === opened && row.unread);
+  useEffect(() => {
+    if (unreadOpened) api(`api/tasks/${id}/threads/${opened}/read`, { method: "POST", json: {} }).catch(() => {});
+  }, [unreadOpened, opened]);
+  const counts = { ...trayCounts(overview, routineList?.counts), threads: threadRows.length, threadsAsk: threadRows.some((row) => row.thread_state === "asks") };
   const chatName = room ?? overview?.main_chat;
   const [tray, toggleTray, setTray] = useTray(counts);
   const [look, setLook] = useState(null);
@@ -1048,7 +1062,7 @@ export function Manager({ project: id, sheet = null, task = null, item = null, c
   // ^ The header sits at the bottom, above the composer, when this device chose it (settings.js).
   const low = store.bar === "bottom";
   // ^ The open list is the top of the composer's card; a device that cannot act shows it over the pills.
-  const reservoir = html`<${Reservoir} project=${id} open=${tray} onClose=${() => toggleTray(tray)} look=${look} onLooked=${() => setLook(null)} items=${waitingForYou} tasks=${overview?.tasks ?? []} waiting=${overview?.waiting ?? []} checks=${overview?.check_items ?? []} routines=${routineList ?? { routines: [] }} onRoutines=${setRoutineList} onMention=${mention} onReply=${(line, of) => openThread(/^c\d+$/.test(of) ? `check-${of}` : `reply-${of}`)} onShow=${(of) => openThread(`reply-${of}`)} onRun=${goToReply} onOpenList=${setTray} />`;
+  const reservoir = html`<${Reservoir} project=${id} open=${tray} onClose=${() => toggleTray(tray)} look=${look} onLooked=${() => setLook(null)} items=${waitingForYou} tasks=${overview?.tasks ?? []} waiting=${overview?.waiting ?? []} checks=${overview?.check_items ?? []} threads=${threadRows} onThread=${(key) => { setTray(null); openThread(key); }} routines=${routineList ?? { routines: [] }} onRoutines=${setRoutineList} onMention=${mention} onReply=${(line, of) => openThread(/^c\d+$/.test(of) ? `check-${of}` : `reply-${of}`)} onShow=${(of) => openThread(`reply-${of}`)} onRun=${goToReply} onOpenList=${setTray} />`;
   return html`
     <div class="page manager" data-beside=${(wide && sheet === "thread") || undefined}>
       ${!low && header}

@@ -5,7 +5,23 @@
 
 use super::chat::{ChatRow, RowKind, Speaker};
 use super::chat_host::{ChatEntry, ChatEvent};
+use serde::Serialize;
 use std::collections::{HashMap, HashSet};
+
+/// Where a thread stands, derived from its rows: nothing stores it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ThreadState {
+    /// A row of it asks the owner (an open question, a pushed need).
+    Asks,
+    /// The owner wrote last: the lead has not answered.
+    Working,
+    /// The lead wrote last and nothing asks.
+    Done,
+}
+
+/// A housekeeping line of wsx's cleanup passes; a run of them folds into one row (`fold_tasks`).
+const PRUNED: &str = "pruned: ";
 
 /// The thread key of a To check item: the web draws the item as a row of this key.
 pub fn check_key(id: &str) -> String {
@@ -17,9 +33,12 @@ pub fn check_key(id: &str) -> String {
 /// - an owner message is in the thread of the row it quotes (that row is then a root), of the
 ///   To check item it answers, or, with no quote, of the ask right before it (a lead reply
 ///   that asks or a post, with no owner message since and not dismissed); else in the main chat;
-/// - a lead reply is where the owner messages it answers (`to`) are, when they are in one
-///   place; else in the main chat;
-/// - a thread's open ask is moved to the chat's end, where the main chat shows it.
+/// - a lead reply is where the owner messages it answers (`to`) are; one that answers messages
+///   in several places is split at its `> <message's first line>` quotes into one row per
+///   message, each in that message's place (`split_reply`); an answer with no such quote stays
+///   in the main chat;
+/// - a thread's open ask stays in its thread; the main chat shows the thread once, as its root's
+///   bar with the thread's state (`ChatRow::thread_state`).
 pub(super) fn place(rows: &mut Vec<ChatRow>, entries: &[&ChatEntry]) {
     fold_tasks(rows);
     // ^ A reply's `to`, and whether it asks the owner: a question, or a post (a pushed need).
@@ -44,6 +63,7 @@ pub(super) fn place(rows: &mut Vec<ChatRow>, entries: &[&ChatEntry]) {
     // ^ The rows a quote can root a thread on, by id; and the ask since the last owner message.
     let mut at: HashMap<u64, usize> = HashMap::new();
     let mut ask: Option<(u64, usize)> = None;
+    let mut splits: Vec<(usize, Vec<ChatRow>)> = Vec::new();
     for index in 0..rows.len() {
         let row = &rows[index];
         let Some(id) = row.id else { continue };
@@ -67,6 +87,15 @@ pub(super) fn place(rows: &mut Vec<ChatRow>, entries: &[&ChatEntry]) {
                     .filter(|&&answered| rows[answered].author == Some(Speaker::Owner))
                     .map(|&answered| rows[answered].thread.clone())
                     .collect();
+                if places.len() > 1 {
+                    let answered: Vec<usize> =
+                        to.iter().filter_map(|id| at.get(id).copied()).collect();
+                    if let Some(parts) = split_reply(&rows[index], &answered, rows) {
+                        splits.push((index, parts));
+                        at.entry(id).or_insert(index);
+                        continue;
+                    }
+                }
                 if asks {
                     ask = Some((id, index));
                 }
@@ -82,32 +111,221 @@ pub(super) fn place(rows: &mut Vec<ChatRow>, entries: &[&ChatEntry]) {
         }
         rows[index].thread = thread;
     }
-    let (asking, mut rest): (Vec<ChatRow>, Vec<ChatRow>) = std::mem::take(rows)
-        .into_iter()
-        .partition(|row| row.thread.is_some() && row.asks);
-    rest.extend(asking);
-    *rows = rest;
+    for (index, parts) in splits.into_iter().rev() {
+        rows.splice(index..=index, parts);
+    }
+    set_states(rows);
 }
 
-/// Keep only the newest event line of each task: the task row, which opens the task.
+/// A reply that answers owner messages in several places, as one row per answered message: the
+/// reply's text is cut at each line `> <first line of a message>` (the quote the host wrote
+/// for its `> message <id>` marker), and each part, with that quote as its own, is in the place
+/// of the message it answers. Words before the first quote join the first part. `None` when
+/// fewer than two of the messages are quoted in the text: the reply stays whole. Nothing is
+/// stored for it: an old log splits the same way.
+fn split_reply(row: &ChatRow, answered: &[usize], rows: &[ChatRow]) -> Option<Vec<ChatRow>> {
+    let whole = match &row.quoted {
+        Some(quoted) => format!("> {quoted}\n\n{}", row.text),
+        None => row.text.clone(),
+    };
+    let lines: Vec<&str> = whole.split('\n').collect();
+    let mut found: Vec<(usize, usize)> = Vec::new();
+    for &message in answered {
+        let Some(quote) = rows[message].quote.as_deref() else {
+            continue;
+        };
+        let marker = format!("> {quote}");
+        let at = (0..lines.len()).find(|at| {
+            lines[*at].trim_end() == marker && !found.iter().any(|(line, _)| line == at)
+        });
+        if let Some(at) = at {
+            found.push((at, message));
+        }
+    }
+    found.sort_unstable();
+    let places: HashSet<&Option<String>> = found.iter().map(|(_, m)| &rows[*m].thread).collect();
+    if found.len() < 2 || places.len() < 2 {
+        return None;
+    }
+    let preamble = lines[..found[0].0].join("\n").trim().to_string();
+    let last = found.len() - 1;
+    Some(
+        found
+            .iter()
+            .enumerate()
+            .map(|(n, &(from, message))| {
+                let to = found.get(n + 1).map_or(lines.len(), |next| next.0);
+                let mut text = lines[from + 1..to].join("\n").trim().to_string();
+                if n == 0 && !preamble.is_empty() {
+                    text = format!("{preamble}\n\n{text}");
+                }
+                ChatRow {
+                    key: if n == 0 {
+                        row.key.clone()
+                    } else {
+                        format!("{}-{n}", row.key)
+                    },
+                    quoted: rows[message].quote.clone(),
+                    quoted_id: rows[message].id,
+                    quoted_check: None,
+                    text,
+                    thread: rows[message].thread.clone(),
+                    asks: row.asks && n == last,
+                    approvals: if n == last {
+                        row.approvals.clone()
+                    } else {
+                        Vec::new()
+                    },
+                    ..row.clone()
+                }
+            })
+            .collect(),
+    )
+}
+
+/// Set `thread_state` on each root that has replies: `Asks` when a row of the thread asks, else
+/// `Working` when its newest row is the owner's (or waits in the queue), else `Done`.
+fn set_states(rows: &mut [ChatRow]) {
+    let mut members: HashMap<String, Vec<usize>> = HashMap::new();
+    for (index, row) in rows.iter().enumerate() {
+        if let Some(root) = &row.thread {
+            members.entry(root.clone()).or_default().push(index);
+        }
+    }
+    for (root, replies) in members {
+        let Some(at) = rows.iter().position(|row| row.key == root) else {
+            continue;
+        };
+        let group: Vec<&ChatRow> = replies
+            .iter()
+            .map(|&i| &rows[i])
+            .chain([&rows[at]])
+            .collect();
+        let newest = group.iter().max_by_key(|row| row.unix_ms).copied();
+        let state = if group.iter().any(|row| row.asks) {
+            ThreadState::Asks
+        } else if newest.is_some_and(|row| row.author == Some(Speaker::Owner) || row.queued) {
+            ThreadState::Working
+        } else {
+            ThreadState::Done
+        };
+        rows[at].thread_state = Some(state);
+    }
+}
+
+/// Set `unread` on each thread root whose newest lead row is newer than the owner's last row in
+/// the thread and than the thread's last `ThreadRead` of `log` (`chat::mark_read`). `log` is the
+/// whole log: a mark is no row, so the chat's window does not hold it.
+pub fn mark_unread(rows: &mut [ChatRow], log: &[ChatEntry]) {
+    let mut read: HashMap<&str, u64> = HashMap::new();
+    for entry in log {
+        if let ChatEvent::ThreadRead { key } = &entry.event {
+            read.insert(key, entry.unix_ms);
+        }
+    }
+    let roots: Vec<(usize, String)> = rows
+        .iter()
+        .enumerate()
+        .filter(|(_, row)| row.thread_state.is_some())
+        .map(|(index, row)| (index, row.key.clone()))
+        .collect();
+    for (at, root) in roots {
+        let seen = read.get(root.as_str()).copied().unwrap_or(0);
+        let own = |row: &&ChatRow| row.author == Some(Speaker::Owner);
+        let members = || {
+            rows.iter()
+                .filter(|row| row.thread.as_deref() == Some(&root))
+        };
+        let lead = members()
+            .filter(|row| !own(row))
+            .map(|row| row.unix_ms)
+            .max();
+        let owner = members()
+            .filter(own)
+            .map(|row| row.unix_ms)
+            .max()
+            .unwrap_or(0);
+        rows[at].unread = lead.is_some_and(|lead| lead > owner.max(seen));
+    }
+}
+
+/// The threads to list: roots that ask the owner, wait for the lead or have an unread reply,
+/// asking first, then unread, then working, the newest first.
+pub fn listed(rows: &[ChatRow]) -> Vec<&ChatRow> {
+    let rank = |row: &ChatRow| match row.thread_state {
+        Some(ThreadState::Asks) => 0,
+        _ if row.unread => 1,
+        _ => 2,
+    };
+    let mut list: Vec<&ChatRow> = rows
+        .iter()
+        .filter(|row| {
+            row.unread
+                || matches!(
+                    row.thread_state,
+                    Some(ThreadState::Asks | ThreadState::Working)
+                )
+        })
+        .collect();
+    list.sort_by_key(|row| (rank(row), std::cmp::Reverse(row.unix_ms)));
+    list
+}
+
+/// Keep only the newest row of each task among its event lines and the posts about it (a
+/// reminder "#598 waits on you" is the task's row again, not a new one), and fold a run of
+/// `pruned:` housekeeping lines into its newest, which says how many it holds.
 fn fold_tasks(rows: &mut Vec<ChatRow>) {
+    let about = |row: &ChatRow| {
+        (row.kind == RowKind::Line || row.post)
+            .then_some(row.task)
+            .flatten()
+    };
     let mut seen = HashSet::new();
     let mut keep: Vec<bool> = rows
         .iter()
         .rev()
-        .map(|row| row.kind != RowKind::Line || row.task.is_none_or(|task| seen.insert(task)))
+        .map(|row| about(row).is_none_or(|task| seen.insert(task)))
         .collect();
     keep.reverse();
     let mut keep = keep.into_iter();
     rows.retain(|_| keep.next().unwrap_or(true));
+    let pruned = |row: &ChatRow| {
+        row.kind == RowKind::Line && row.task.is_none() && row.text.starts_with(PRUNED)
+    };
+    let mut run = 0;
+    let mut folded: Vec<ChatRow> = Vec::with_capacity(rows.len());
+    for row in std::mem::take(rows) {
+        if pruned(&row) {
+            if folded.last().is_some_and(pruned) {
+                run += 1;
+                folded.pop();
+            } else {
+                run = 0;
+            }
+            let more = if run > 0 {
+                format!(" (+{run} earlier)")
+            } else {
+                String::new()
+            };
+            let text = row.text.split(" (+").next().unwrap_or_default().to_string();
+            folded.push(ChatRow {
+                text: format!("{text}{more}"),
+                ..row
+            });
+        } else {
+            folded.push(row);
+        }
+    }
+    *rows = folded;
 }
 
-/// Whether `row` shows in the main chat: it is in no thread, it is a thread's open ask, or its
-/// root is not among `shown` (the keys of the rows and To check items the chat draws).
+/// Whether `row` shows in the main chat: it is in no thread, or its root is not among `shown`
+/// (the keys of the rows and To check items the chat draws). A thread that asks shows as its
+/// root's bar, where the root is.
 pub fn in_main(row: &ChatRow, shown: &HashSet<&str>) -> bool {
     row.thread
         .as_deref()
-        .is_none_or(|root| row.asks || !shown.contains(root))
+        .is_none_or(|root| !shown.contains(root))
 }
 
 /// The rows of the thread that `key` names: its root's key, or the key of a row in it. The
@@ -131,6 +349,8 @@ pub fn rows_of<'a>(rows: &'a [ChatRow], key: &str) -> Vec<&'a ChatRow> {
 pub struct Bar<'a> {
     pub replies: usize,
     pub newest: &'a ChatRow,
+    pub state: Option<ThreadState>,
+    pub unread: bool,
 }
 
 /// The bar of each thread with replies, by its root's key.
@@ -143,10 +363,17 @@ pub fn bars(rows: &[ChatRow]) -> HashMap<&str, Bar<'_>> {
         let bar = bars.entry(root).or_insert(Bar {
             replies: 0,
             newest: row,
+            state: None,
+            unread: false,
         });
         bar.replies += 1;
         if row.unix_ms >= bar.newest.unix_ms {
             bar.newest = row;
+        }
+    }
+    for row in rows {
+        if let Some(bar) = bars.get_mut(row.key.as_str()) {
+            (bar.state, bar.unread) = (row.thread_state, row.unread);
         }
     }
     bars

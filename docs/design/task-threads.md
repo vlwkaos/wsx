@@ -221,11 +221,11 @@ a: a reply opens a thread. b: a task is a thread (#580). c: a row that asks the 
 |---|---|
 | Rule | `crates/wsx-core/src/task/thread.rs` (`place`, `split_reply`, `set_states`, `mark_unread`, `listed`, `in_main`, `rows_of`, `bars`, `fold_tasks`), run at the end of `chat::chat_rows` (`mark_unread` in `chat::page`); a row's `thread` is its root's key, a root has `thread_state` and `unread` |
 | Proof | `crates/wsx-core/tests/chat_threads.rs` (the three cases on one log), `crates/wsx/src/task_chat.rs` test (the TUI opens a bar's thread, Esc returns), `measure.py --built` |
-| Web | `threads.js`: the bar, the thread sheet with its own composer (beside the chat at ≥ 900 px, over it on a phone), route `#/c/<chat>/thread/<row key>`; For you, the chat's For you tray and the ask and warn pushes open it |
-| TUI | a bar under a root is a link (`[`/`]`, Enter); the thread shows in place of the chat, `<chat> › Thread`; Esc goes back; Enter on an open question opens its thread |
+| Web | `threads.js`: the bar with the thread's state and an unread dot, the Threads pill and list (`listedThreads`; opening an unread thread posts `api/tasks/<project>/threads/<key>/read`), the thread sheet with its own composer (beside the chat at ≥ 900 px, over it on a phone), route `#/c/<chat>/thread/<row key>`; For you, the chat's For you tray and the ask and warn pushes open it |
+| TUI | a bar under a root (`↳ asks you · 2 replies · ...`, a dot when unread) is a link (`[`/`]`, Enter); `T` lists the threads (`thread::listed`), Enter opens one; the thread shows in place of the chat, `<chat> › Thread`; Esc goes back; Enter on an open question opens its thread |
 | Not built | a `message <id>` mention as a thread chip in words; a To check item's thread in the TUI (its replies stay in the chat there, as the item is no chat row) |
 
-Captures of this build on a staged log ([stage-built.py](task-threads/stage-built.py), [capture-built.mjs](task-threads/capture-built.mjs)):
+Captures of the first build (before 6685: the open ask moved to the chat's end; the current ones are in [task-asks/README.md](task-asks/README.md) "Built, and what the replay says") on a staged log ([stage-built.py](task-threads/stage-built.py), [capture-built.mjs](task-threads/capture-built.mjs)):
 
 | Screen | 390 px | 1280 px |
 |---|---|---|

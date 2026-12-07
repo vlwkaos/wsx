@@ -1295,6 +1295,11 @@ pub fn dismiss(scope: &Scope, id: u64) -> Outcome<Value> {
     run_wsx(scope, vec!["chat".into(), "dismiss".into(), id.to_string()])
 }
 
+/// The owner read a thread: `wsx chat read-thread <key>` (docs/design/task-threads.md "Threads view").
+pub fn read_thread(scope: &Scope, key: &str) -> Outcome<Value> {
+    run_wsx(scope, vec!["chat".into(), "read-thread".into(), key.into()])
+}
+
 /// `wsx task <command> <task>`: `hand` and `handback` (`hand --back`) open and close the hand
 /// session the way the CLI does (docs/tasks.md "By hand").
 pub fn run_task(scope: &Scope, command: &str, task: u32) -> Outcome<Value> {

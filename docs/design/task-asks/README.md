@@ -21,7 +21,37 @@ The owner answered the open questions and asked to build now. **Decisions 1-9 be
 | d | Rows the main chat no longer adds: housekeeping runs, reminder posts per task (table in task-threads.md) | same |
 | e | The summary report, the title heading and the running sheet (below) | this README |
 
-The replay numbers are in "How it is checked"; the captures of the build replace the mockups there.
+### Built, and what the replay says
+
+`python3 -I docs/design/task-asks/replay.py rows.json` over the rows `chat_rows` draws for the last 14 days of the `wsx` chat (`cargo run -q -p wsx-core --example chat_threads`, the main build and this one):
+
+| Measure (14 days, 7 Dec) | Before | After |
+|---|---|---|
+| Rows in the main chat | 452 | **349** (-23%) |
+| of them task lines and housekeeping lines | 186 | 119 (`pruned:` runs fold) |
+| of them reminder posts "#N waits on you ..." | 44 | **5** (one row per task) |
+| Lead replies in the main chat that answer a thread message | 10 | **5**: replies written before the rule that do not quote the thread's message, so there is no line to cut at; a reply with one quote per answered message splits (3 did) |
+| Answers to an ask whose thread root sat more than 15 rows above the chat's end | 2 | 2: no row moves now; each is one tap from the Threads list |
+| Thread roots with a state (asks you needs the server's open asks; the replay has none) | none | 22 done, 5 lead working |
+
+The "should be 0" of the lead replies is 5 on old logs and 0 for a reply that follows the lead's rule (one `> message <id>` per answered message; `instructions.rs` now says it in one sentence). The root is not moved when a thread has news: the replay shows only 2 cases where the move would have mattered, and moving rows is what jumbled the chat.
+
+Captures of the build on a staged log ([stage-built.py](stage-built.py), [capture-built.mjs](capture-built.mjs), [capture-tui.py](capture-tui.py)): a reply split into two rows (one in the thread, one in the chat), a thread that asks (its root reads "Asks you · 2 replies" and stays where it is), a reminder that replaced its task's row, three `pruned:` lines in one row, and the Threads list.
+
+| Screen | 390 px | 1280 px |
+|---|---|---|
+| The chat | ![](built/chat-390-dark.png) [light](built/chat-390-light.png) | [dark](built/chat-1280-dark.png), [light](built/chat-1280-light.png) |
+| The Threads list over the chat | ![](built/threads-390-dark.png) [light](built/threads-390-light.png) | [dark](built/threads-1280-dark.png), [light](built/threads-1280-light.png) |
+| A thread opened from the list | ![](built/thread-390-dark.png) [light](built/thread-390-light.png) | [dark](built/thread-1280-dark.png), [light](built/thread-1280-light.png) |
+
+| TUI | 80 columns | 160 columns |
+|---|---|---|
+| Chat mode | ![](built/tui-chat-80.png) | ![](built/tui-chat-160.png) |
+| `T`: the Threads list | ![](built/tui-threads-80.png) | ![](built/tui-threads-160.png) |
+| Enter: the thread | ![](built/tui-thread-80.png) | ![](built/tui-thread-160.png) |
+
+**Built: the thread rules above (a-d), the title under a short bar, the landed report and the running blocks in the web sheet (`LandedReport`, `Running`), the `changed` field and its rule in the worker's instructions. Not built, left for a next task: the needs-you row of a task with "#N: what to do" as its first line, option buttons from a list in the ask, one For you row kind and one push wording for them, the lead no longer retelling a task's ask in chat, the landed row's one line of "what changed" in the chat, the TUI report and the "Waiting on" sentence of a worker's own check-run, and captures of the report sheet (its mockups above stay).**
+
 
 ## Audit: every path by which a task reaches the owner
 

@@ -308,6 +308,20 @@ pub(crate) fn dismiss(project: Option<&str>, id: u64, json: bool) -> Result<()> 
     Ok(())
 }
 
+/// `wsx chat read-thread <key>`: the owner read the thread of the root row `key`; it is no longer
+/// listed as unread. ref: docs/design/task-threads.md "Threads view"
+pub(crate) fn read_thread(project: Option<&str>, key: &str, json: bool) -> Result<()> {
+    owner_only("chat read-thread")?;
+    let (name, main) = project_entry(project)?;
+    let dir = chats::open_main(&store::project_id(&name, &main))?;
+    chat::mark_read(&dir, key)?;
+    if json {
+        return print_json(&json!({ "ok": true }));
+    }
+    println!("thread {key} read");
+    Ok(())
+}
+
 /// `wsx chat new|list|close|goal|main`: the owner's; a chat's agent opens and closes a chat when
 /// the owner's message of its turn asks (`--owner-said`, as for `land`). ref: docs/tasks.md "Chats"
 pub(crate) fn chat_command(action: ChatCmd, project: Option<&str>, json: bool) -> Result<()> {

@@ -1,4 +1,4 @@
-// The three trays of a project (For you, Tasks, Routines): their icon, count and
+// The trays of a project (For you, Tasks, Threads, Routines): their icon, count and
 // tone. The composer shows them as pills that open lists (tasks.js `Pills`), Home as icons beside
 // a row's name (`TrayIcons`): one definition, so the two agree (docs/web-client-tasks.md
 // "Project screen", "Home").
@@ -12,6 +12,8 @@ export const TRAYS = [
   // ^ For you: what the owner answers, approves or checks (the server's `needs` and `check`); Tasks: every open task.
   { key: "you", icon: "unchecked", label: "For you", count: (c) => c.needs + c.check, words: (c) => `${c.needs + c.check} for you` },
   { key: "tasks", icon: "play", label: "Tasks", count: (c) => c.open, words: (c) => `${c.open} ${c.open === 1 ? "task" : "tasks"}` },
+  // ^ Threads: the open threads and those with a reply not read yet (threads.js `listedThreads`); only a chat's page has it.
+  { key: "threads", icon: "reply", label: "Threads", count: (c) => c.threads ?? 0, words: (c) => `${c.threads} ${c.threads === 1 ? "thread" : "threads"}`, tone: (c) => c.threadsAsk ? "attention" : null },
   { key: "routines", icon: "routines", label: "Routines", count: (c) => c.routines.on, shown: (c) => c.routines.total > 0, words: (c) => routineWords(c.routines), tone: (c) => c.routines.tone },
 ];
 export const present = (counts, tray) => tray.shown ? tray.shown(counts) : tray.count(counts) > 0;

@@ -308,6 +308,11 @@ fn worker_instructions(record: &TaskRecord, workflow: &TaskWorkflow, skills: &st
          project knowledge a later task needs, a few lines at most: when you learned a \
          project convention, a gotcha or a decision and its reason, the memo must say it. \
          Leave the memo empty only when you learned none. \
+         `changed` is what the whole task now does for the owner, in the owner's words: one to \
+         four plain lines, the first at most 70 characters, the behavior and not the files or your \
+         steps (never 'I ran', 'review points fixed' or 'passed'). Each step writes it again for the \
+         whole task, so the last step's is the task's; `evidence` and `left_open` cover the whole task \
+         too. A plan step writes what the task will deliver. \
          {checks}\
          You run inside wsx's boundary and nothing asks you for permission: write where \
          the work needs, listen on 127.0.0.1, open a PTY. The boundary refuses the owner's \

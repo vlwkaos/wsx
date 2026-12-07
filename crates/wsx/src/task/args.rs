@@ -393,6 +393,9 @@ pub enum ChatGroup {
     },
     /// The owner dismisses an open question of the lead by its reply id: it asks no more (owner)
     Dismiss { id: u64 },
+    /// The owner read a thread of the chat: it is no longer listed as unread, by its root's
+    /// row key such as `reply-2` (owner)
+    ReadThread { key: String },
     /// Wake the lead once, `--in` a time or `--at` a local time, with `--why` as its event;
     /// a new check-in replaces the last one. It is no routine (docs/tasks.md "Check-in")
     Checkin {
@@ -610,6 +613,7 @@ impl Invocation {
                 ChatGroup::Checkin { .. } => &[Routine],
                 ChatGroup::Manage(_)
                 | ChatGroup::Dismiss { .. }
+                | ChatGroup::ReadThread { .. }
                 | ChatGroup::Approve { .. }
                 | ChatGroup::Deny { .. } => &[Approve],
             },

@@ -6,7 +6,7 @@ import { clock, html, Icon, Loading, plural, short, useCoalescedLoad, useEffect,
 import { can, useEventLoad, useStore } from "./store.js";
 import { Markdown } from "./markdown.js";
 import { act } from "./task-api.js";
-import { TaskChip, TaskTitle, withChips } from "./task-words.js";
+import { statusTone, TaskChip, withChips } from "./task-words.js";
 import { Bubble } from "./bubbles.js";
 import { quoteSplit } from "./reply.js";
 import { SheetBar } from "./ui.js";
@@ -88,6 +88,43 @@ function reportNote(report, detail, toCheckAbove) {
   return [checks, check && `To check: ${check}`, left && `${left} left open`].filter(Boolean).join(" · ");
 }
 
+// The subjects of the commits `## Changes` lists (wsx's own git facts), for a task whose result has
+// no `changed` yet: `<sha> <subject> (task n)` as the subject alone.
+const commitSubjects = (body = "") => body.split("\n").filter((line) => /^[0-9a-f]{7,} /.test(line)).map((line) => line.replace(/^[0-9a-f]+ /, "").replace(/ \(task \d+\)$/, "").split(": ").slice(1).join(": ") || line);
+
+// The top of a landed task's sheet, open: what changed in the worker's `changed` lines, whether it is
+// live (the ledger's deploy), what proves it and what is left open (docs/design/task-asks/README.md).
+function LandedReport({ project, detail, report, words, checkRows, openChecks }) {
+  const entries = detail.timeline.entries;
+  const commit = entries.findLast((entry) => entry.kind === "landed")?.commit;
+  const files = entries.findLast((entry) => entry.kind === "revision")?.paths_total;
+  const changed = detail.result?.changed?.length ? detail.result.changed : commitSubjects(report.Changes);
+  const evidence = detail.result?.evidence ?? [];
+  const checks = report.Evidence?.split("\n")[0].replace(/\.$/, "").replace(/ \(`tasks.checks`\)$/, "");
+  const left = detail.result?.left_open ?? [];
+  const deploy = detail.deploy;
+  const live = deploy?.configured ? (deploy.deployed ? "Live" : "Landed, not deployed yet") : null;
+  const list = (lines) => html`<ul class="report-list">${lines.map((line) => html`<li key=${line}><${Markdown} text=${line} words=${words} /></li>`)}</ul>`;
+  return html`
+    <section class="task-section report-facts" aria-label="Landed">
+      <p class="report-line">${commit && html`<code>${short(commit)}</code>`}${files != null && ` · ${plural(files, "file")}`}</p>
+      ${live && html`<p class="report-live" data-live=${deploy.deployed ? "" : null}><${Icon} name="pass" />${live}</p>`}
+    </section>
+    ${changed.length > 0 && html`
+      <section class="task-section" aria-label="What changed"><h2 class="task-heading">What changed</h2>${list(changed)}</section>`}
+    ${(checks || evidence.length > 0) && html`
+      <section class="task-section" aria-label="Proof"><h2 class="task-heading">Proof</h2>
+        <ul class="report-list report-proof">
+          ${checks && html`<li><${Icon} name="pass" /><b>${checks}</b></li>`}
+          ${evidence.slice(0, 2).map((item) => html`<li key=${item.check}><${Icon} name="pass" /><span title=${item.proof}>${item.check}</span></li>`)}
+        </ul>
+        ${evidence.length > 2 && html`<p class="note report-more">${evidence.length - 2} more proofs, in History</p>`}
+      </section>`}
+    ${(left.length > 0 || openChecks) && html`
+      <section class="task-section" aria-label="Left open"><h2 class="task-heading">Left open<span class="fold-note"> · ${left.length + (openChecks ? detail.to_check.filter((item) => item.state === "open").length : 0)}</span></h2>
+        ${left.length > 0 && list(left)}${openChecks && checkRows}</section>`}`;
+}
+
 // An action's error, kept while the page re-renders.
 function useAction(project, task) {
   const [busy, setBusy] = useState("");
@@ -162,7 +199,7 @@ export function TaskPage({ project, task, onClose, onMention, onReply, grip }) {
 
   const top = html`
     <${SheetBar} grip=${grip} onClose=${onClose}>
-      ${detail?.title ? html`<${TaskTitle} title=${detail.title} id=${task} />` : html`<span class="bar-label">#${task}</span>`}
+      <span class="bar-label">#${task}</span>${detail?.status && html`<span class="bar-state" data-tone=${statusTone(detail)}>${detail.status.label}</span>`}
     </${SheetBar}>`;
   if (!detail) return html`<div class="page">${top}${failure ? html`<p class="error empty">${failure}</p>` : html`<${Loading} />`}</div>`;
 
@@ -208,7 +245,8 @@ export function TaskPage({ project, task, onClose, onMention, onReply, grip }) {
   const entries = detail.timeline.entries;
   // ^ Open items are the owner's to act on, so they stay outside the folds.
   const toCheck = detail.to_check.some((item) => item.state === "open");
-  const parts = PARTS.filter((title) => report[title] != null && !(toCheck && title === "To check"));
+  const landed = detail.state === "landed";
+  const parts = landed ? [] : PARTS.filter((title) => report[title] != null && !(toCheck && title === "To check"));
   const reportNoted = reportNote(report, detail, toCheck);
   const checkRows = html`
     <ul class="check-list">${detail.to_check.map((item) => html`
@@ -224,7 +262,8 @@ export function TaskPage({ project, task, onClose, onMention, onReply, grip }) {
             ${blocked}
           </div>` : null}</${TaskStory}>
 
-        ${toCheck && html`
+        ${landed && html`<${LandedReport} project=${project} detail=${detail} report=${report} words=${words} checkRows=${checkRows} openChecks=${toCheck} />`}
+        ${toCheck && !landed && html`
           <section class="task-section" aria-label="To check">
             <h2 class="task-heading">To check<span class="fold-note"> · ${checkNote("", detail)}</span></h2>
             ${checkRows}

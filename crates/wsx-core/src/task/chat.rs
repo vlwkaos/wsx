@@ -199,6 +199,7 @@ fn in_chat(entry: &ChatEntry) -> bool {
             | ChatEvent::Agent { .. }
             | ChatEvent::Ping { .. }
             | ChatEvent::Answered { .. }
+            | ChatEvent::ThreadRead { .. }
     )
 }
 
@@ -455,6 +456,11 @@ pub fn dismiss(dir: &ChatDir, id: u64, now: u64) -> Result<()> {
     dir.append(ChatEvent::Answered { id })
 }
 
+/// The owner read the thread whose root row has the key `key` (`wsx chat read-thread`).
+pub fn mark_read(dir: &ChatDir, key: &str) -> Result<()> {
+    dir.append(ChatEvent::ThreadRead { key: key.into() })
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum RowKind {
@@ -612,6 +618,13 @@ pub struct ChatRow {
     /// main chat does not, except an open ask (docs/design/task-threads.md "Threads").
     #[serde(skip_serializing_if = "Option::is_none")]
     pub thread: Option<String>,
+    /// On a thread's root: where the thread stands (`thread::set_states`); the main chat shows it
+    /// in the root's bar.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub thread_state: Option<super::thread::ThreadState>,
+    /// On a thread's root: a lead reply the owner has not read (`thread::mark_unread`).
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub unread: bool,
 }
 
 impl ChatRow {
@@ -641,6 +654,8 @@ impl ChatRow {
             danger: false,
             queued: false,
             thread: None,
+            thread_state: None,
+            unread: false,
         }
     }
 
@@ -753,13 +768,14 @@ pub fn page(
         .collect();
     let mut entries: Vec<ChatEntry> = entries.into_iter().cloned().collect();
     entries.iter_mut().for_each(&mut edit);
-    let rows = chat_rows(
+    let mut rows = chat_rows(
         &entries.iter().collect::<Vec<_>>(),
         &approvals,
         &asks,
         &waiting_ids(&log),
         names,
     );
+    super::thread::mark_unread(&mut rows, &log);
     Ok(Page {
         log,
         entries,
@@ -1225,11 +1241,28 @@ fn reply_row(
             )
         });
     }
+    // ^ A pushed need is about the task whose event it answers: its row is that task's again.
+    let task = post
+        .then(|| {
+            to.iter()
+                .rev()
+                .find_map(|id| match said.get(id) {
+                    Some(ChatEvent::Message { short, .. }) => short
+                        .iter()
+                        .rev()
+                        .find_map(Token::of)
+                        .map(|token| token.task),
+                    _ => None,
+                })
+                .or_else(|| waiting_task(text))
+        })
+        .flatten();
     Some(ChatRow {
         tag: to
             .iter()
             .any(|id| recaps.contains(id))
             .then(|| "Recap".into()),
+        task,
         asks: asking,
         post: *post,
         level: *level,
@@ -1243,6 +1276,16 @@ fn reply_row(
             text,
         )
     })
+}
+
+/// The task a reminder post names: "wsx #598 waits on you for 4 h 0 min: ..." (`needs::pushes`).
+fn waiting_task(text: &str) -> Option<u32> {
+    let digits = text.strip_prefix("wsx #")?;
+    digits
+        .split(|c: char| !c.is_ascii_digit())
+        .next()?
+        .parse()
+        .ok()
 }
 
 /// The row of what the lead itself did: a message it sent, a pause, a new conversation or a

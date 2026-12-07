@@ -130,6 +130,10 @@ pub fn router(app: Shared) -> Router {
                 post(task_decide),
             )
             .route("/api/tasks/{project}/asks/{id}/dismiss", post(task_dismiss))
+            .route(
+                "/api/tasks/{project}/threads/{key}/read",
+                post(task_thread_read),
+            )
             .route("/api/tasks/{project}/checks", get(tasks_checks))
             .route(
                 "/api/tasks/{project}/checks/{id}/{decision}",
@@ -1818,6 +1822,21 @@ async fn task_dismiss(
     act_budget(&app, &device)?;
     with_scope_long(&app, project, move |scope| {
         crate::tasks::dismiss(&scope, id)
+    })
+    .await
+    .map(Json)
+}
+
+/// The owner read a thread (docs/design/task-threads.md "Threads view").
+async fn task_thread_read(
+    State(app): State<Shared>,
+    Paired(device): Paired,
+    UrlPath((project, key)): UrlPath<(u64, String)>,
+) -> Outcome<Json<Value>> {
+    tasks_allowed(&app, true)?;
+    act_budget(&app, &device)?;
+    with_scope_long(&app, project, move |scope| {
+        crate::tasks::read_thread(&scope, &key)
     })
     .await
     .map(Json)

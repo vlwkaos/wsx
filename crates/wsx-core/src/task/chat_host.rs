@@ -215,6 +215,9 @@ pub enum ChatEvent {
     /// The owner dismissed the question of reply `id` (`wsx chat dismiss`): it asks no more.
     /// No turn reads it. ref: docs/tasks.md "Chat host"
     Answered { id: u64 },
+    /// The owner read the thread whose root row has the key `key` (`wsx chat read-thread`). No turn
+    /// reads it; it is no row (`thread::mark_unread`).
+    ThreadRead { key: String },
     /// This chat forked the owner's message `message` into the new chat `to` (the owner's
     /// `/new`): that chat starts on it. No turn reads it. ref: docs/tasks.md "Lead"
     Forked { to: String, message: u64 },

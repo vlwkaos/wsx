@@ -1267,6 +1267,11 @@ pub struct WorkerResult {
     pub status: String,
     pub summary: String,
     pub decisions: Vec<Decision>,
+    /// What the whole task now does for the owner, in the owner's words: one to four lines, the
+    /// first at most 70 characters (the chat row's line). Every step writes it again for the whole
+    /// task, so the last step's is the task's. Missing reads as empty.
+    /// ref: docs/design/task-asks/README.md "Summary report of a landed task"
+    pub changed: Vec<String>,
     /// What the worker proved, each with the command or capture that shows it.
     pub evidence: Vec<Evidence>,
     /// Only how it looks or feels, with a capture; without one, a real device or real data.
@@ -1429,10 +1434,11 @@ pub fn worker_result_schema() -> serde_json::Value {
     serde_json::json!({
         "type": "object",
         "additionalProperties": false,
-        "required": ["status", "summary", "decisions", "evidence", "human_verify", "left_open", "artifacts", "notes", "memo"],
+        "required": ["status", "summary", "changed", "decisions", "evidence", "human_verify", "left_open", "artifacts", "notes", "memo"],
         "properties": {
             "status": { "type": "string", "enum": ["done", "blocked", "waits_on", "failed"] },
             "summary": text,
+            "changed": { "type": "array", "items": text },
             "decisions": { "type": "array", "items": pair("choice", "reason") },
             "evidence": { "type": "array", "items": pair("check", "proof") },
             "human_verify": { "type": "array", "items": {

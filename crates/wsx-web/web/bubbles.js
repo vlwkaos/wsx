@@ -40,9 +40,7 @@ export function conversation(entries, resolutions, approvals = [], checks = [], 
     rows.push({ kind: "line", at: resolution.unix_ms, key: `res-${resolution.unix_ms}-${resolution.text}`, text: resolution.text, task: resolution.task });
   });
   for (const item of checks) rows.push({ kind: "check", at: item.added_unix_ms, key: `check-${item.id}`, item });
-  // ^ A thread's open ask stays last, where wsx-core `thread::place` put it.
-  const last = (row) => Boolean(row.thread && row.asks);
-  rows.sort((left, right) => last(left) - last(right) || left.at - right.at);
+  rows.sort((left, right) => left.at - right.at);
   // ^ Quiet replies in a row name the manager once.
   rows.forEach((row, index) => {
     const before = rows[index - 1];
