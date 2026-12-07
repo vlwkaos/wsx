@@ -11,8 +11,8 @@ const [siteUrl, code, sessionId, captures, daemonSocket, paneId, keysTrace, serv
 const cdp = await launch({
   captures, prefix: "terminal-", timeoutSeconds: 210,
 });
-const { send, evaluate, until, viewport, capture, fail, cleanup, problems, keyboard, setMotion } = cdp;
-const linter = designLint({ evaluate, setMotion, captures, file: "terminal" });
+const { send, evaluate, until, viewport, capture, fail, cleanup, problems, keyboard } = cdp;
+const linter = designLint({ evaluate, captures, file: "terminal" });
 // wsxd's protocol version, read from its source (crates/wsx-core/src/runtime/protocol.rs).
 const PROTOCOL = Number(/PROTOCOL_VERSION: u32 = (\d+);/.exec(fs.readFileSync(new URL("../crates/wsx-core/src/runtime/protocol.rs", import.meta.url), "utf8"))[1]);
 const HELLO = `${JSON.stringify({ method: "hello", params: { protocol: PROTOCOL } })}\n`;

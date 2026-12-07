@@ -8,7 +8,7 @@ use super::chat_host::{
 use super::store::{self, ChatDir, TaskDir};
 use super::{call_socket, now_unix_ms, MAX_MESSAGE_BYTES};
 use anyhow::{bail, Context, Result};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 /// Set to `manager` for the lead's agent; its commands then ask instead of acting.
@@ -151,14 +151,23 @@ pub fn say(
     from: Option<super::chat_host::Author>,
     short: Vec<super::chat_host::Short>,
 ) -> Result<ChatResponse> {
-    let request = ChatRequest::Say { text, from, short };
-    // ^ A host that answered the start check may leave (idle past its linger) before the request
-    // reaches it: no host, or one that closed with no answer. A host that took the request has
-    // work and does not leave, so such an error means the request was not taken: start it again.
+    send_starting(
+        || Ok(ensure_lead(name, main, wsx, chat, &launch)?.1.socket_path()),
+        &ChatRequest::Say { text, from, short },
+    )
+}
+
+/// Send `request` to the chat host `start` answers with. A host that answered the start check
+/// may leave (idle past its linger) before the request reaches it: no host, or one that closed
+/// with no answer. A host counts a message it takes as activity, so it answers before it can
+/// leave: such an error means it did not take this one, and `start` starts it again.
+fn send_starting(
+    mut start: impl FnMut() -> Result<PathBuf>,
+    request: &ChatRequest,
+) -> Result<ChatResponse> {
     let mut tries = 0;
     loop {
-        let (_, dir) = ensure_lead(name, main, wsx, chat, &launch)?;
-        match call_socket(&dir.socket_path(), &request, HOST_TIMEOUT) {
+        match call_socket(&start()?, request, HOST_TIMEOUT) {
             Err(error)
                 if tries < 2
                     && (super::no_host(&error)
@@ -360,11 +369,9 @@ pub fn post(
     text: String,
     level: Option<super::chat_host::Level>,
 ) -> Result<ChatResponse> {
-    let (_, dir) = ensure_lead(name, main, wsx, None, launch)?;
-    call_socket(
-        &dir.socket_path(),
+    send_starting(
+        || Ok(ensure_lead(name, main, wsx, None, &launch)?.1.socket_path()),
         &ChatRequest::Post { event, text, level },
-        HOST_TIMEOUT,
     )
 }
 
@@ -960,4 +967,44 @@ fn decide(
         },
     )
     .map(drop)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::{Read, Write};
+    use std::os::unix::net::UnixListener;
+
+    #[test]
+    fn a_request_a_leaving_host_did_not_take_goes_to_the_host_started_again() {
+        let dir = std::env::current_dir().unwrap().join(".work/s");
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join(format!("say-{}", std::process::id()));
+        let _ = std::fs::remove_file(&path);
+        let listener = UnixListener::bind(&path).unwrap();
+        // ^ The first connection is closed unanswered, as by a host that exits; the next is answered.
+        let host = std::thread::spawn(move || {
+            for answer in ["", r#"{"ok":true,"busy":false,"message":"taken"}"#] {
+                let (mut stream, _) = listener.accept().unwrap();
+                stream.read_to_end(&mut Vec::new()).unwrap();
+                stream.write_all(answer.as_bytes()).unwrap();
+            }
+        });
+        let mut starts = 0;
+        // ^ The first start's host has left already: no socket.
+        let answer = send_starting(
+            || {
+                starts += 1;
+                Ok(match starts {
+                    1 => dir.join("gone"),
+                    _ => path.clone(),
+                })
+            },
+            &ChatRequest::Status,
+        )
+        .unwrap();
+        host.join().unwrap();
+        std::fs::remove_file(path).unwrap();
+        assert_eq!((answer.message.as_str(), starts), ("taken", 3));
+    }
 }

@@ -13,10 +13,10 @@ import { designLint, launch, pair } from "./web-cdp.mjs";
 
 const [adminUrl, adminCode, ownerUrl, ownerCode, captures, project, scopedUrl, scopedCode, pagerUrl, pagerCode] = process.argv.slice(2);
 const cdp = await launch({ captures, prefix: "panels-", timeoutSeconds: 120 });
-const { send, evaluate, until, viewport, capture, fail, cleanup, problems, setMotion } = cdp;
+const { send, evaluate, until, viewport, capture, fail, cleanup, problems } = cdp;
 
 const open = (url, code) => pair(cdp, url, code, { ready: ".home-row" });
-const linter = designLint({ evaluate, setMotion, captures, file: "panels" });
+const linter = designLint({ evaluate, captures, file: "panels" });
 const run = () => evaluate("/device run (\\d+)/.exec(document.querySelector('.panel-output')?.textContent ?? '')?.[1] ?? null");
 
 await viewport(390, 844, 2);

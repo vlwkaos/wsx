@@ -34,7 +34,7 @@ export function mobileAudit() {
 // 1280x800 only, and records the screen; `finish(fail)` writes `design-lint-<file>.json` into the
 // captures folder, prints the warns as a count and the first few, and fails once with every
 // un-kept error, so a run shows all of them. Warns never fail.
-export function designLint({ evaluate, setMotion, captures, file }) {
+export function designLint({ evaluate, captures, file }) {
   const here = (name) => fileURLToPath(new URL(name, import.meta.url));
   const source = fs.readFileSync(here("./design-lint.js"), "utf8");
   const keep = JSON.parse(fs.readFileSync(here("./design-lint-keep.json"), "utf8"));
@@ -48,19 +48,15 @@ export function designLint({ evaluate, setMotion, captures, file }) {
   async function lint(name) {
     const [width, height] = await evaluate("[innerWidth, innerHeight]");
     if (!((width === 390 && height === 844) || (width === 1280 && height === 800))) return;
-    // ^ A row that arrives, a tone that fades or a count that pops is mid-way in colour and place; a count that changes mounts a new one, whose `pop` starts at opacity 0
-    // ^ (home-long-name: `.tray-count` 1.11:1 under load). The lint reads the settled page: under `reduce` the stylesheet starts no CSS motion beneath it.
-    // ^ A script-driven animation that began before is finite: wait for it, also while `pending` before its first frame (CI run 43036504860: chat contrast 1.00:1).
-    const motion = await setMotion("reduce");
-    for (let waited = 0; waited < 40 && await evaluate("document.getAnimations().some((animation) => (animation.playState === 'running' || animation.playState === 'pending') && animation.effect?.getComputedTiming().iterations !== Infinity)"); waited++) await pause(100);
     await evaluate(`globalThis.DESIGN_LINT = ${JSON.stringify({ touch: width < 600, gutter: 16, keep })}`);
     // ^ A closed <details> keeps its content measurable: hide it for the lint, as it is for the reader.
     // ^ Under a modal dialog the page is covered and inert: only the dialog is measured, as the reader sees it (a bubble of the chat under a task sheet sat beside a fold heading, task 534).
     // ^ A constructed sheet, not a <style> element: the page's CSP blocks inline styles.
     await evaluate("(() => { const sheet = new CSSStyleSheet(); sheet.replaceSync('details:not([open]) > :not(summary) { display: none !important; } :root:has(dialog:modal) :not(dialog:modal, dialog:modal *, :has(dialog:modal)) { display: none !important; }'); window.designLintSheet = sheet; document.adoptedStyleSheets = [...document.adoptedStyleSheets, sheet]; })()");
-    const result = await evaluate(source);
+    // ^ A row that arrives, a tone that fades or a count that pops is mid-way in colour and place (home-long-name: `.tray-count` 1.11:1 under load; CI run 43036504860: chat contrast 1.00:1).
+    // ^ Each finite animation and transition, also a pending one, ends in the same task that measures: a wait before it misses one that a redraw starts afterwards.
+    const result = await evaluate(`for (const animation of document.getAnimations()) if (animation.effect?.getComputedTiming().iterations !== Infinity) animation.finish();\n${source}`);
     await evaluate("document.adoptedStyleSheets = document.adoptedStyleSheets.filter((sheet) => sheet !== window.designLintSheet)");
-    await setMotion(motion);
     const scheme = await evaluate("document.documentElement.dataset.scheme ?? 'dark'");
     const screen = { screen: name, size: `${width}x${height}`, scheme, counts: result.counts, findings: result.findings };
     screens.push(screen);
@@ -345,13 +341,8 @@ export async function launch({ captures, prefix, timeoutSeconds }) {
   for (const domain of ["Page", "Runtime", "Log", "Network"]) await send(`${domain}.enable`);
   // prefers-reduced-motion: "reduce" or "no-preference". The page starts at no-preference, as
   // this Mac's Chrome reports it: a CI runner's Chrome reports the runner's own setting.
-  // It answers the value it replaced, so a caller restores it.
-  let motion = "no-preference";
-  const setMotion = async (value) => {
-    await send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-reduced-motion", value }] });
-    return [motion, motion = value][0];
-  };
-  await setMotion(motion);
+  const setMotion = (value) => send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-reduced-motion", value }] });
+  await setMotion("no-preference");
 
   async function evaluate(expression) {
     const { result, exceptionDetails } = await send("Runtime.evaluate", { expression, awaitPromise: true, returnByValue: true });

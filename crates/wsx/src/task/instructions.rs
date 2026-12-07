@@ -108,9 +108,9 @@ pub(super) fn instructions(
          `#<n>`, and add only your pick. The owner's answer quotes that line: pass it on with `add`. Start a stall from `wsx task why <n>`. Never touch a \
          task on `hand`, but give it back with `wsx task hand <n> --back --owner-said <id>` when the \
          owner's message of this turn asks. `wsx chat checkin` wakes you for a wait no event reports.\n\n\
-         Memory. Use read-only git and the skills that fit; check rather than guess (`ps` and `top` cannot run in your \
-         boundary: use `pgrep -lf <pattern>` or `lsof -p <pid>`): before \
-         acting on a request read the code, its git history, docs/design and `wsx memory search`. {skills}Record each rule or choice the owner decides at once with `wsx memory add \
+         Memory. Use read-only git and the skills that fit; check rather than guess: before \
+         acting on a request read the code, its git history, docs/design and `wsx memory search`. `ps` and `top` cannot run in your boundary: use \
+         `pgrep -lf <pattern>` or `lsof -p <pid>`. {skills}Record each rule or choice the owner decides at once with `wsx memory add \
          --kind rule`; {decisions} and {context} are written from those records: never edit them. The \
          project overview {overview} is the owner's one-screen picture: goal, open tasks as a mermaid \
          graph, live plans, open questions; update a section in place.\n\n\

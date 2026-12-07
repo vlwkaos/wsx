@@ -516,6 +516,8 @@ impl ChatRunner {
                 };
                 if refusal.is_none() {
                     self.post(event, text, level);
+                    // ^ As a message: the host answers before it can leave (`owner::send_starting`).
+                    self.last_activity = Instant::now();
                 }
                 ChatResponse {
                     ok: refusal.is_none(),
