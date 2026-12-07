@@ -1,6 +1,6 @@
-# Reply and progress (task 604: built on the proposal below; the owner's choice is still open)
+# Reply and progress (task 604: built)
 
-Status: the build step ran before the owner answered. Two choices are built as proposed and wait for the owner: progress hidden after the turn (not one muted line under the reply), and no name label on the typing bubble when the lead's own bubble is right above. Either is a small change in `bubbles.js` / `chat.rs`.
+Decided by the lead from the owner's words (6685: the main chat piles up too fast and reads as verbose): after a turn the progress lines are hidden, with no muted line under the reply; they stay in the log as `Agent` events. The typing bubble leaves out the lead's name only when the lead's own bubble is the chat's last row, with no other speaker's row between (`leadSpeaksLast` in `web/lib.js`, tested in `tests/typing.test.mjs`: joined, and not joined after an owner message, also one still sending). The mockup shows both: "turn done" (the owner wrote after the reply: name stays) and "lead's bubble is the last row" (joined).
 
 Mockups: [web 390 px dark](reply-progress/web-390-dark.png), [light](reply-progress/web-390-light.png), [TUI 80 columns](reply-progress/tui-80.png); sources `web.html`, `tui.html`, `mock.css`, `render.mjs`.
 Counts: `analysis/analyze.py`, `analysis/agentmatch.py` (they read the owner's chat logs and Claude's session transcripts; not run by any check).
@@ -52,15 +52,12 @@ Cut tried and rejected: "every block before a tool call" (rule A). It matches th
 | bubble of a finished reply | progress glued on top | answer only; progress hidden in the chat, kept in the log (`wsx chat read`, search) |
 | live, web | three dots under a repeated label | the latest progress line (one muted line, clipped) and the dots; a tool step is not shown |
 | live, TUI | `Beaver (lead) is working: Bash git commit -m ...` (last step, also a command) | the latest progress line; a command only until the first line |
-| label | `Beaver` again under the lead's last bubble | no label when the row above is the same lead's bubble |
+| label | `Beaver` again under the lead's last bubble | no label only when the chat's last row is the same lead's bubble; an owner message between keeps it |
 
 Why hidden after the turn, not one muted line: the reply already says the outcome, and rule task-asks-one-flow says not to retell the same in two places. A folded line must say something useful; "Three blank lines before def store; trimming to two" is not useful to the owner once the commit is reported.
-Alternative the owner may prefer: one muted line under the reply with the last progress line. Say so and it is a small change in the same two places.
 
 ## Build (after agreement)
 - `agent.rs`: `turn_text(blocks: &[Block], fallback)` with `Block { text, tool_after }`; claude and pi record whether a tool call came after each block; a test per case below.
 - `chat_host.rs`: `ChatEvent::Agent { text, said }` (`said` default false, not written when false) so the bubble and the status line show a line, not a tool step; `activity` prefers the last said line. The quiet limit is exported as the progress limit.
 - `chat.rs`: the read-time pass; `bubbles.js` `Typing`: the progress line, and no label after the same lead's bubble; `task_chat.rs` unchanged except it reads the new `activity`.
 - Unit tests on `turn_text`: #206 (answer, tool call, short closing line: both stay), #572 (progress, then two markers: progress leaves, markers stay), this capture (progress, tool, answer: the answer alone). Plus one test on the read-time pass with the log of this capture. A web check only if the label rule cannot be shown by a unit test.
-
-Question for the owner: hidden after the turn (proposed), or one muted line under the reply?

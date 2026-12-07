@@ -3,7 +3,7 @@
 // task's or the project overview's sheet over the chat (docs/web-client-tasks.md). Fixed actions
 // go straight to wsx.
 import { api } from "./api.js";
-import { html, Icon, keepIn, plural, readMap, useCoalescedLoad, useEffect, useFollowEnd, useLayoutEffect, useNow, useRef, useState } from "./lib.js";
+import { html, Icon, keepIn, plural, readMap, useCoalescedLoad, useEffect, useFollowEnd, useLayoutEffect, leadSpeaksLast, useNow, useRef, useState } from "./lib.js";
 import { can, chatHash, goBack, leaveFor, sheetHash, shows, state, touch, update, useEventLoad, useStore } from "./store.js";
 import { Back, confirmDialog, MoreMenu, toast, useWide } from "./ui.js";
 import { ThreadLink, ThreadPage, threadReply, threadsOf } from "./threads.js";
@@ -1064,7 +1064,7 @@ export function Manager({ project: id, sheet = null, task = null, item = null, c
               : "No messages yet. Ask for a task or a status; the answer comes from the ledger."}</p>` : null}
             ${earlier}
             ${withNewLine(recent, firstNew, show)}
-            ${typing && html`<${Typing} name=${names.lead} line=${chat?.activity} joined=${rows.at(-1)?.kind === "message" && rows.at(-1).author === "manager"} />`}
+            ${typing && html`<${Typing} name=${names.lead} line=${chat?.activity} joined=${leadSpeaksLast(rows)} />`}
           </div>
           ${away && html`<${JumpButton} unread=${unread} onClick=${around != null ? newest : toEnd} />`}
         </div>

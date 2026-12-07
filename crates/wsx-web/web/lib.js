@@ -69,6 +69,11 @@ export function ago(ms) {
 }
 
 // A message's time: the clock today, the date and the clock before.
+// Whether the lead's own bubble is the last row of the chat, with no other speaker's row after
+// it: the typing bubble then joins it and leaves out the name (an owner message, even one still
+// sending, puts the name back).
+export const leadSpeaksLast = (rows) => rows.at(-1)?.kind === "message" && rows.at(-1).author === "manager";
+
 export function clock(ms) {
   const date = new Date(ms);
   const time = date.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });

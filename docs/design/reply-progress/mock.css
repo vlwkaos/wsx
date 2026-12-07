@@ -1,6 +1,6 @@
 /* Only what this mockup adds to ../web-polish/mock.css: the three states, the progress line in the typing bubble, and the joined bubble. */
 body > main section { display: none; flex-direction: column; gap: var(--space-4); }
-body[data-state="before"] section[data-state="before"], body[data-state="running"] section[data-state="running"], body[data-state="done"] section[data-state="done"] { display: flex; }
+body[data-state="before"] section[data-state="before"], body[data-state="running"] section[data-state="running"], body[data-state="done"] section[data-state="done"], body[data-state="joined"] section[data-state="joined"] { display: flex; }
 .box p { margin: 0 0 var(--space-2); } .box p:last-child { margin: 0; }
 code { font-family: ui-monospace, Menlo, monospace; font-size: .92em; }
 .typing-box { align-items: center; gap: var(--space-2); max-width: calc(100% - var(--space-4)); }

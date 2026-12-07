@@ -1,15 +1,16 @@
-//! The web client's interaction recognizers (web/interact.js), checked by `interact.test.mjs`
-//! under Node's own test runner: plain functions, no browser.
+//! The web client's plain functions, checked under Node's own test runner with no browser: the
+//! interaction recognizers (web/interact.js, `interact.test.mjs`) and when the typing bubble joins
+//! the lead's (web/lib.js `leadSpeaksLast`, `typing.test.mjs`).
 
 use std::path::Path;
 use std::process::Command;
 
 #[test]
 fn interaction_recognizers() {
-    let test = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/interact.test.mjs");
+    let tests = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests");
     let output = Command::new("node")
         .arg("--test")
-        .arg(&test)
+        .args(["interact.test.mjs", "typing.test.mjs"].map(|name| tests.join(name)))
         .output()
         .expect("node runs the web client's unit tests");
     assert!(
