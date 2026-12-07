@@ -3,7 +3,7 @@
 // ^ Imports nothing from tasks.js, so the screens that show a task need not import the manager.
 import { api } from "./api.js";
 import { html, useEffect, useRef, useState } from "./lib.js";
-import { sheetHash, state, update, useStore } from "./store.js";
+import { can, sheetHash, state, update, useStore } from "./store.js";
 
 // Motion only where the user allows it (the no-preference block of app.css); under reduce,
 // nothing moves and nothing waits for an animation to end.
@@ -83,9 +83,10 @@ export const TaskTitle = ({ title, id, state }) => html`
   <span class="row-title"><span class="row-label">${title}</span><span class="task-number">#${id}</span>${state && html`<span class="visually-hidden">, ${state}</span>`}</span>`;
 
 // The names of the owner's skills, read once per project when a screen first shows its words.
+// ^ The list needs task_act, as the composer it fills: a device that only views asks for nothing.
 const skillReads = new Set();
 function readSkills(project) {
-  if (skillReads.has(project)) return;
+  if (!can("task_act") || skillReads.has(project)) return;
   skillReads.add(project);
   api(`api/tasks/${project}/mentions`).then(
     (value) => update({ skills: { ...state.skills, [project]: value.skills.map((skill) => skill.name) } }),
