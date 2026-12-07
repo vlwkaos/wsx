@@ -2901,7 +2901,7 @@ if (left.some((ask) => ask.id === plansQuestion.id) || left.length !== openAsks.
 const chatAsks = await evaluate(`fetch('api/tasks/${plansArg}/chat').then((r) => r.json()).then((data) => data.asks)`);
 if (JSON.stringify(chatAsks) !== JSON.stringify(left.map((ask) => ask.id))) await fail(`the chat's asks ${JSON.stringify(chatAsks)} differ from the overview's ${JSON.stringify(left)}`);
 await until(`!document.querySelector('.log [data-key="reply-${plansQuestion.id}"][data-asks], .log [data-key="reply-${plansQuestion.id}"] [data-asks]')`, "the dismissed question's bubble keeps its border");
-// ^ A message written in a thread stays there with the lead's answer; Home's row names the thread of that answer and opens it.
+// ^ A message written in a thread stays there with the lead's answer; Home's row names the thread of that answer and opens it. Read there, it keeps no dot and no place in Threads.
 await go(`${plansChat}/thread/reply-${plansQuestion.id}`);
 const mainSaid = "[...document.querySelectorAll('.log:not(.thread-log) .bubble')].filter((node) => node.textContent.includes('from the thread')).length";
 await typeInto(".thread-page .composer-field", "SLOW STATUS from the thread");
@@ -2913,6 +2913,8 @@ await click(`.row[data-key="${plans}"] a`);
 await until(`location.hash.endsWith('/thread/reply-${plansQuestion.id}') && [...document.querySelectorAll('.thread-log .bubble')].some((node) => node.textContent.includes('open:'))`, "Home's row did not open the thread with the answer", 100);
 if (await evaluate(mainSaid)) await fail("a message written in a thread shows in the main chat");
 await go(plansChat);
+await until(`(() => { const bar = document.querySelector('.log:not(.thread-log) [data-key="reply-${plansQuestion.id}"] .thread-bar'); return !!bar && !('unread' in bar.dataset); })()`, "a thread read here keeps its unread dot", 100);
+await until(`(() => { const list = document.querySelector('.reservoir-list[aria-label=Threads]'), pill = document.querySelector('.pill[data-kind=threads]'); if (!list) { pill?.click(); return false; } const gone = !list.querySelector('[data-key="reply-${plansQuestion.id}"]'); if (gone) pill.click(); return gone; })()`, "a thread read here is still counted in Threads", 50);
 phase("A tap on a quote whose message is not among the rows (docs/w");
 // --- A tap on a quote whose message is not among the rows (docs/web-client-chat.md "Replies"):
 // plans' first older turn (message 5001, test-web-client.py) is past the rows the page holds, so

@@ -178,7 +178,9 @@ pub fn run(command: Invocation, common: Common) -> Result<()> {
             json,
         ),
         Invocation::Chat(ChatGroup::Dismiss { id }) => dismiss(project, id, json),
-        Invocation::Chat(ChatGroup::ReadThread { key }) => read_thread(project, &key, json),
+        Invocation::Chat(ChatGroup::ReadThread { key, chat }) => {
+            read_thread(project, chat.as_deref(), &key, json)
+        }
         // ^ Under a task host's broker the CLI forwards it before parsing (broker.rs).
         Invocation::Task(TaskCmd::CheckRun { .. }) => {
             bail!("`wsx task check-run` runs only inside a task's worker, through its host")

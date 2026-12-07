@@ -305,7 +305,8 @@ fn build_overview(
         .as_ref()
         .and_then(|dir| dir.read_tail(MANAGER_TAIL_BYTES).ok())
         .unwrap_or_default();
-    let last_reply = newest_news(&tail);
+    let every_check = checks::read(&scope.store).unwrap_or_default();
+    let last_reply = newest_news(&tail, &every_check);
     // ^ The open questions: the home row shows the chat's "Asks you" while one is open, the
     // reservoir lists them (docs/web-client-tasks.md "Home").
     let asks: Vec<&task::chat::OpenAsk> = mine
@@ -315,11 +316,7 @@ fn build_overview(
             _ => None,
         })
         .collect();
-    let check_items = task::chats::checks_of(
-        &scope.store,
-        checks::read(&scope.store).unwrap_or_default(),
-        viewer,
-    );
+    let check_items = task::chats::checks_of(&scope.store, every_check, viewer);
     // ^ The open items as the Project screen's To check list shows them: a row each, which
     // opens the sheet at the item (docs/web-client-tasks.md "Project screen").
     let open_checks: Vec<Value> = check_items
@@ -887,7 +884,7 @@ pub fn chat(
 /// The newest reply of a chat that counts as news (when, text): one that is not quiet. A ping and
 /// the owner's own message are none. The project's home row and a chat's contact both use it
 /// (docs/web-client-tasks.md "Home", "Chats").
-fn newest_news(tail: &[ChatEntry]) -> Option<News> {
+fn newest_news(tail: &[ChatEntry], checks: &[checks::CheckItem]) -> Option<News> {
     tail.iter().rev().find_map(|entry| match &entry.event {
         ChatEvent::Reply {
             id,
@@ -895,7 +892,7 @@ fn newest_news(tail: &[ChatEntry]) -> Option<News> {
             quiet: false,
             ..
         } => {
-            let (words, thread) = task::thread::preview(tail, *id, text, LAST_REPLY_CHARS);
+            let (words, thread) = task::thread::preview(tail, *id, text, checks, LAST_REPLY_CHARS);
             Some(News {
                 unix_ms: entry.unix_ms,
                 text: words,
@@ -1327,9 +1324,12 @@ pub fn dismiss(scope: &Scope, id: u64) -> Outcome<Value> {
     run_wsx(scope, vec!["chat".into(), "dismiss".into(), id.to_string()])
 }
 
-/// The owner read a thread: `wsx chat read-thread <key>` (docs/design/task-threads.md "Threads view").
-pub fn read_thread(scope: &Scope, key: &str) -> Outcome<Value> {
-    run_wsx(scope, vec!["chat".into(), "read-thread".into(), key.into()])
+/// The owner read a thread of the chat `chat`, else of the main one: `wsx chat read-thread <key>`
+/// (docs/design/task-threads.md "Threads view").
+pub fn read_thread(scope: &Scope, key: &str, chat: Option<&str>) -> Outcome<Value> {
+    let mut argv = vec!["chat".into(), "read-thread".into(), key.into()];
+    argv.extend(chat.map(|chat| format!("--chat={chat}")));
+    run_wsx(scope, argv)
 }
 
 /// `wsx task <command> <task>`: `hand` and `handback` (`hand --back`) open and close the hand
@@ -1694,7 +1694,8 @@ fn wrote(scope: &Scope, watch: &mut Watch) {
         watch.replies.entry(key).or_default();
         if let Some(newest) = news {
             // ^ A reply in a thread is not in the chat the push opens: it says which, and opens it.
-            let within = task::thread::thread_of(&log, newest);
+            let checks = checks::read(&scope.store).unwrap_or_default();
+            let within = task::thread::thread_of(&log, newest, &checks);
             let line = match (private, &within) {
                 (true, _) => PRIVATE_PUSH.to_string(),
                 (false, None) => format!("{name} wrote to you"),

@@ -966,10 +966,15 @@ const REPLY_TAIL_BYTES: u64 = 64 * 1024;
 fn last_reply(dir: &ChatDir) -> Option<(String, Option<String>)> {
     use super::chat_host::ChatEvent;
     let tail = dir.read_tail(REPLY_TAIL_BYTES).unwrap_or_default();
+    let checks = super::checks::read(&dir.project_id).unwrap_or_default();
     tail.iter().rev().find_map(|entry| match &entry.event {
-        ChatEvent::Reply { id, text, .. } => {
-            Some(super::thread::preview(&tail, *id, text, LAST_REPLY_CHARS))
-        }
+        ChatEvent::Reply { id, text, .. } => Some(super::thread::preview(
+            &tail,
+            *id,
+            text,
+            &checks,
+            LAST_REPLY_CHARS,
+        )),
         _ => None,
     })
 }

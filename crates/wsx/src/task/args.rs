@@ -395,7 +395,11 @@ pub enum ChatGroup {
     Dismiss { id: u64 },
     /// The owner read a thread of the chat: it is no longer listed as unread, by its root's
     /// row key such as `reply-2` (owner)
-    ReadThread { key: String },
+    ReadThread {
+        key: String,
+        #[arg(long, value_name = "NAME")]
+        chat: Option<String>,
+    },
     /// Wake the lead once, `--in` a time or `--at` a local time, with `--why` as its event;
     /// a new check-in replaces the last one. It is no routine (docs/tasks.md "Check-in")
     Checkin {

@@ -122,7 +122,7 @@ fn a_reply_an_ask_and_a_task_place_rows_in_threads() {
     assert_eq!(bars["task-5"].state, Some(ThreadState::Done));
     assert_eq!(bars["reply-2"].state, Some(ThreadState::Working));
     // ^ Outside the chat a reply in a thread is named with it.
-    let said = |id, text: &str| preview(&log, id, text, 120);
+    let said = |id, text: &str| preview(&log, id, text, &[], 120);
     assert_eq!(
         said(9, "Which check?"),
         ("in thread: #3 · Which check?".into(), Some("task-3".into()))
@@ -297,6 +297,14 @@ fn a_tasks_check_items_and_the_talk_about_them_are_one_thread_under_its_row() {
         item("c2", "replied"),
         item("c3", "open"),
     ];
+    // ^ Outside the chat, a reply about a To check item is named by the item's task.
+    assert_eq!(
+        preview(&log, 5, "It is one thread now.", &items, 120),
+        (
+            "in thread: #7 · It is one thread now.".into(),
+            Some("task-7".into())
+        )
+    );
     let refs: Vec<&ChatEntry> = log.iter().collect();
     let mut rows = chat_rows(&refs, &[], &[], &[], &Names { own: "Atlas" });
     group_checks(&mut rows, &items);

@@ -782,7 +782,7 @@ function useManagerLog(id, room) {
     const again = new Map(next.rows.map((row) => [row.key, row]));
     // ^ A task has one line, the newest read's: a thread's root is keyed by its task.
     const retold = new Set(next.rows.filter((row) => row.kind === "line" && row.task != null).map((row) => row.task));
-    const kept = taken.filter((row) => again.has(row.key) || row.kind !== "line" || !retold.has(row.task)).map((row) => again.get(row.key) ?? row);
+    const kept = shown.current.filter((row) => !row.queued && (again.has(row.key) || row.kind !== "line" || !retold.has(row.task))).map((row) => again.get(row.key) ?? row);
     const keys = new Set(kept.map((row) => row.key));
     const joined = [...kept, ...next.rows.filter((row) => !keys.has(row.key))];
     if (search.current.read) shown.current = joined;
@@ -813,13 +813,18 @@ function useManagerLog(id, room) {
     aim({ around: null });
     load();
   };
+  // ^ A thread's read mark is no entry a read after an id brings, so its root loses the mark here.
+  const seen = (key) => {
+    shown.current = shown.current.map((row) => row.key === key ? { ...row, unread: false } : row);
+    setChat((now) => now && { ...now, rows: shown.current });
+  };
   // ^ The find's words, as typed: the chat reads again for them.
   const findWords = (words) => {
     search.current.words = words.trim();
     if (search.current.words !== search.current.read) load();
   };
   const { around, readAround, words, read } = search.current;
-  return { reread: load, chat, failure, around, aroundRead: around != null && readAround === around, finding, setFinding, cut: cut.current, loading: words !== read, jump, back, findWords };
+  return { reread: load, seen, chat, failure, around, aroundRead: around != null && readAround === around, finding, setFinding, cut: cut.current, loading: words !== read, jump, back, findWords };
 }
 
 // ^ A read rebuilds every row from the entries it keeps: a row whose fields are the ones it was
@@ -878,7 +883,7 @@ export function Manager({ project: id, sheet = null, task = null, item = null, c
   const store = useStore();
   const project = store.projects.find((candidate) => candidate.id === id);
   const overview = useOverview(id, room);
-  const { reread, chat, failure, around, aroundRead, finding, setFinding, cut, loading, jump, back, findWords } = useManagerLog(id, room);
+  const { reread, seen, chat, failure, around, aroundRead, finding, setFinding, cut, loading, jump, back, findWords } = useManagerLog(id, room);
   // ^ The To check items, each a bubble at the time it was added; read again when the open
   // count changes (a new item, a pass or a fail).
   const [checkItems, setCheckItems] = useState(null);
@@ -949,11 +954,11 @@ export function Manager({ project: id, sheet = null, task = null, item = null, c
   // ^ A chat's Threads list is read from the rows the page holds (`listedThreads`), with a waiting task's row as the chat draws it.
   const threadRows = useMemo(() => listedThreads(conversation(chat?.rows ?? [], [], [], [], [], chat?.needs ?? [])
     .flatMap((row) => row.kind === "fold" ? row.rows : [row])), [chat?.rows, chat?.needs]);
-  // ^ Opening a thread with a reply not read yet reads it (`wsx chat read-thread`); another chat's threads are not marked.
-  const opened = sheet === "thread" && !room ? (chat?.rows ?? []).find((row) => row.key === item)?.thread ?? item : null;
+  // ^ Opening a thread with a reply not read yet reads it (`wsx chat read-thread`).
+  const opened = sheet === "thread" ? (chat?.rows ?? []).find((row) => row.key === item)?.thread ?? item : null;
   const unreadOpened = opened && (chat?.rows ?? []).some((row) => row.key === opened && row.unread);
   useEffect(() => {
-    if (unreadOpened) api(`api/tasks/${id}/threads/${opened}/read`, { method: "POST", json: {} }).catch(() => {});
+    if (unreadOpened) api(`api/tasks/${id}/threads/${opened}/read`, { method: "POST", json: { ...(room && { chat: room }) } }).then(() => seen(opened), () => {});
   }, [unreadOpened, opened]);
   // ^ A task that stops waiting may say nothing in the chat: its row goes with the next read.
   const asked = (overview?.task_asks ?? []).map((need) => need.line).join();

@@ -1833,16 +1833,24 @@ async fn task_dismiss(
     .map(Json)
 }
 
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ThreadReadInput {
+    /// The chat the page shows; none is the main chat.
+    chat: Option<String>,
+}
+
 /// The owner read a thread (docs/design/task-threads.md "Threads view").
 async fn task_thread_read(
     State(app): State<Shared>,
     Paired(device): Paired,
     UrlPath((project, key)): UrlPath<(u64, String)>,
+    Json(input): Json<ThreadReadInput>,
 ) -> Outcome<Json<Value>> {
     tasks_allowed(&app, true)?;
     act_budget(&app, &device)?;
     with_scope_long(&app, project, move |scope| {
-        crate::tasks::read_thread(&scope, &key)
+        crate::tasks::read_thread(&scope, &key, input.chat.as_deref())
     })
     .await
     .map(Json)

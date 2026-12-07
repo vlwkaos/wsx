@@ -847,8 +847,9 @@ impl ChatScreen {
                 .map(|row| row.key.clone())
         });
         if let Some(root) = unread {
+            let chat = self.chat.clone();
             self.run(format!("Reading {root}"), move |_, _, store| {
-                let done = ChatDir::main(&store).and_then(|dir| {
+                let done = ChatDir::existing_in(&store, chat.as_deref()).and_then(|dir| {
                     let dir = dir.ok_or_else(|| anyhow::anyhow!("no chat"))?;
                     chat::mark_read(&dir, &root)
                 });

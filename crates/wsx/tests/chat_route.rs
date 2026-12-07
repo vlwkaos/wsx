@@ -269,3 +269,23 @@ fn taken_here(fixture: &Fixture, text: &str) {
     say(fixture, None, text);
     taken(fixture, "demo", text);
 }
+
+/// A task's thread key is the same in every chat of a project: reading it in one chat marks that
+/// chat's alone.
+#[test]
+fn a_thread_is_read_in_the_chat_it_is_in() {
+    let fixture = Fixture::new();
+    let made = fixture.wsx(&["chat", "new", "side"]);
+    assert!(made.status.success(), "{made:?}");
+    let read = fixture.wsx(&["chat", "read-thread", "task-1", "--chat", "side"]);
+    assert!(read.status.success(), "{read:?}");
+    let marked = |chat: &str| {
+        let log = fixture
+            .root
+            .join(format!("state/wsx/tasks/chats/{chat}/log.jsonl"));
+        let raw = std::fs::read_to_string(log).unwrap_or_default();
+        raw.contains("thread_read")
+    };
+    assert!(marked("side") && !marked("demo"));
+    fixture.refusal(&["chat", "read-thread", "task-1", "--chat", "none"]);
+}

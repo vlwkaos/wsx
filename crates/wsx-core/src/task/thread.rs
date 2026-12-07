@@ -214,10 +214,11 @@ fn add_roots(rows: &mut Vec<ChatRow>) {
 
 /// The thread reply `id` of `log` is in, as its key and the first words of its root; none for a
 /// reply the main chat shows. The one rule of every place that names a reply outside its chat.
-pub fn thread_of(log: &[ChatEntry], id: u64) -> Option<(String, String)> {
+/// `checks`: the project's To check items, so a reply about one is in its task's thread.
+pub fn thread_of(log: &[ChatEntry], id: u64, checks: &[CheckItem]) -> Option<(String, String)> {
     let entries: Vec<&ChatEntry> = log.iter().collect();
     let mut rows = chat_rows(&entries, &[], &[], &[], &Names { own: "" });
-    group_checks(&mut rows, &[]);
+    group_checks(&mut rows, checks);
     let key = rows
         .iter()
         .find(|row| row.id == Some(id) && row.thread.is_some())?
@@ -245,9 +246,15 @@ fn first_words(text: &str, chars: usize) -> String {
 
 /// A reply as one line outside its chat (Home's row and its news): its first words, and for one
 /// in a thread (`thread_of`), `in thread: <root>` ahead of them and the key a tap opens.
-pub fn preview(log: &[ChatEntry], id: u64, text: &str, chars: usize) -> (String, Option<String>) {
+pub fn preview(
+    log: &[ChatEntry],
+    id: u64,
+    text: &str,
+    checks: &[CheckItem],
+    chars: usize,
+) -> (String, Option<String>) {
     let words = first_words(text, chars);
-    match thread_of(log, id) {
+    match thread_of(log, id, checks) {
         Some((key, root)) => {
             let said = format!("in thread: {root} · {words}");
             (clip(&said, chars), Some(key))

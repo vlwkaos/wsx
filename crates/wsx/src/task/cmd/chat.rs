@@ -311,10 +311,21 @@ pub(crate) fn dismiss(project: Option<&str>, id: u64, json: bool) -> Result<()> 
 
 /// `wsx chat read-thread <key>`: the owner read the thread of the root row `key`; it is no longer
 /// listed as unread. ref: docs/design/task-threads.md "Threads view"
-pub(crate) fn read_thread(project: Option<&str>, key: &str, json: bool) -> Result<()> {
+pub(crate) fn read_thread(
+    project: Option<&str>,
+    chat: Option<&str>,
+    key: &str,
+    json: bool,
+) -> Result<()> {
     owner_only("chat read-thread")?;
     let (name, main) = project_entry(project)?;
-    let dir = chats::open_main(&store::project_id(&name, &main))?;
+    let project_id = store::project_id(&name, &main);
+    let dir = match chat {
+        None => chats::open_main(&project_id)?,
+        Some(chat) => ChatDir::existing(chat)?
+            .filter(|dir| dir.project_id == project_id)
+            .with_context(|| format!("the project has no chat {chat}"))?,
+    };
     chat::mark_read(&dir, key)?;
     if json {
         return print_json(&json!({ "ok": true }));
