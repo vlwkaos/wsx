@@ -566,6 +566,9 @@ fn render_overlay(frame: &mut Frame, area: Rect, app: &mut App) {
             home.areas
                 .window_margin
                 .set(usize::from(app.config.chat.window_margin));
+            home.areas
+                .page_entries
+                .set(usize::from(app.config.chat.page_entries));
             let mut rest = area;
             if wide {
                 let side = home::sidebar_width(area.width);

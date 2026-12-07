@@ -15,7 +15,7 @@ use std::collections::{HashMap, HashSet};
 
 /// Most entries the chat shows at once.
 pub const CHAT_ENTRIES: usize = 200;
-/// A window around a message shows this many chat entries before it.
+/// A window around a message shows this many chat entries before it, unless the asker says.
 const AROUND_BEFORE: usize = 40;
 /// A question older than this asks no more (docs/tasks.md "Chat host").
 pub const ASKS_WITHIN_MS: u64 = 7 * 24 * 3600 * 1000;
@@ -90,9 +90,10 @@ pub enum Window<'a> {
     /// From the oldest entry whose row shows these words (case-insensitive) to the end, so a
     /// find in the chat reaches every match; the tail when none does.
     Find(&'a str),
-    /// `CHAT_ENTRIES` from `AROUND_BEFORE` chat entries before message `id`, at any age the log
-    /// keeps (every rolled file is read); the tail when `id` is not in the log.
-    Around(u64),
+    /// `CHAT_ENTRIES` from `before` chat entries before message `id` (more when needed to reach
+    /// `id`, and back to a message or reply), at any age the log keeps (every rolled file is
+    /// read); the tail when `id` is not in the log. `Around(id, before)`.
+    Around(u64, usize),
 }
 
 impl<'a> Window<'a> {
@@ -101,7 +102,7 @@ impl<'a> Window<'a> {
     pub fn new(find: Option<&'a str>, after: Option<u64>, around: Option<u64>) -> Self {
         match (find.filter(|words| !words.trim().is_empty()), around, after) {
             (Some(words), ..) => Self::Find(words),
-            (None, Some(around), _) => Self::Around(around),
+            (None, Some(around), _) => Self::Around(around, AROUND_BEFORE),
             (None, None, Some(after)) => Self::After(after),
             (None, None, None) => Self::Tail,
         }
@@ -111,12 +112,14 @@ impl<'a> Window<'a> {
 /// The entries a chat needs from the log's end: its window and the lead's last step
 /// (`activity`). The open questions are `asking`'s.
 pub fn read_chat(dir: &ChatDir, window: &Window) -> Result<Vec<ChatEntry>> {
-    if let Window::Around(id) = window {
+    if let Window::Around(id, before) = window {
         // ^ Ids grow: an entry below `id` and none at it means the message is not in the log.
         // Else enough entries before it, or the oldest file's start, end the read.
         return dir.read_around(FIRST_READ_BYTES, |log| {
             match log.iter().position(|entry| entry.id() == Some(*id)) {
-                Some(at) => log[..at].iter().filter(|e| in_chat(e)).count() >= AROUND_BEFORE,
+                Some(at) => (log[..at].iter().filter(|e| in_chat(e)).rev())
+                    .skip(before.saturating_sub(1))
+                    .any(|e| e.id().is_some()),
                 None => log
                     .iter()
                     .any(|entry| entry.id().is_some_and(|at| at < *id)),
@@ -130,7 +133,7 @@ pub fn read_chat(dir: &ChatDir, window: &Window) -> Result<Vec<ChatEntry>> {
             Window::After(id) => log
                 .iter()
                 .any(|entry| entry.id().is_some_and(|at| at <= *id)),
-            Window::Find(_) | Window::Around(_) => false,
+            Window::Find(_) | Window::Around(..) => false,
         };
         shown
             && log.iter().any(|entry| {
@@ -231,12 +234,17 @@ pub fn chat_window<'a>(
     window: &Window,
     names: &Names,
 ) -> (Vec<&'a ChatEntry>, usize) {
-    if let Window::Around(id) = window {
+    if let Window::Around(id, before) = window {
         if let Some(at) = log.iter().position(|entry| entry.id() == Some(*id)) {
-            let before = log[..at].iter().filter(|e| in_chat(e)).count();
-            let skipped = before.saturating_sub(AROUND_BEFORE);
-            let entries = log.iter().filter(|e| in_chat(e));
-            let entries = entries.skip(skipped).take(CHAT_ENTRIES).collect();
+            let entries: Vec<&ChatEntry> = log.iter().filter(|e| in_chat(e)).collect();
+            let at = log[..at].iter().filter(|e| in_chat(e)).count();
+            let mut skipped = at.saturating_sub(*before);
+            // ^ From a message or reply: the next older page is read around the oldest id shown.
+            while skipped > 0 && entries[skipped].id().is_none() {
+                skipped -= 1;
+            }
+            let shown = CHAT_ENTRIES.max(at - skipped + 1);
+            let entries = entries.into_iter().skip(skipped).take(shown).collect();
             return (divider_first(log, entries), skipped);
         }
     }
@@ -252,7 +260,7 @@ pub fn chat_window<'a>(
             Some(start) => (start, usize::MAX),
             None => (0, CHAT_ENTRIES),
         },
-        Window::Around(_) => (0, CHAT_ENTRIES),
+        Window::Around(..) => (0, CHAT_ENTRIES),
     };
     let mut entries: Vec<&ChatEntry> = log[start..].iter().filter(|e| in_chat(e)).collect();
     let skipped = entries.len().saturating_sub(limit);
@@ -1414,4 +1422,31 @@ fn grouped(n: u64) -> String {
         out.push(digit);
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// An older page starts at a message or reply, so the next page has an older id to read
+    /// around, and a page past `CHAT_ENTRIES` still reaches the message it is read around.
+    #[test]
+    fn a_page_around_a_message_starts_at_an_id_and_reaches_it() {
+        let entry = |mut value: serde_json::Value| {
+            value["unix_ms"] = 1.into();
+            serde_json::from_value::<ChatEntry>(value).unwrap()
+        };
+        let message = |id: u64| {
+            entry(serde_json::json!({"kind": "message", "id": id, "from": "owner", "text": "m"}))
+        };
+        let event = || entry(serde_json::json!({"kind": "rotated", "tokens": 1}));
+        let log = [message(1), event(), event(), message(2)];
+        let (page, skipped) = chat_window(&log, &Window::Around(2, 1), &Names { own: "p" });
+        assert_eq!((page[0].id(), page.len(), skipped), (Some(1), 4, 0));
+
+        let log: Vec<ChatEntry> = (1..=300).map(message).collect();
+        let (page, skipped) = chat_window(&log, &Window::Around(300, 250), &Names { own: "p" });
+        assert_eq!((page.len(), skipped), (251, 49));
+        assert_eq!(page.last().and_then(|entry| entry.id()), Some(300));
+    }
 }

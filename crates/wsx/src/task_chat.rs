@@ -454,6 +454,8 @@ pub struct ChatScreen {
     pub found: usize,
     /// The chat's width and height in the last frame: a key finds matches as they are drawn.
     pub area: Cell<(usize, u16)>,
+    /// `chat.page_entries`, as the last frame had it.
+    pub page_entries: Cell<usize>,
     /// ^ The find the chat reads for: from the oldest message that shows it, so a find reaches
     /// every match (`Window::Find`, docs/tasks.md "TUI"); empty is the newest part.
     searched: String,
@@ -555,6 +557,7 @@ impl ChatScreen {
             find: InputState::new("/"),
             found: 0,
             area: Cell::new((0, 0)),
+            page_entries: Cell::default(),
             searched: String::new(),
             around: None,
             jump_due: false,
@@ -606,7 +609,8 @@ impl ChatScreen {
             let status = Self::host_status(&store, chat.as_deref());
             let now = store::stamp(&store);
             let view = (last.as_ref() != Some(&now)).then(|| {
-                let view = read(&project, &store, &main, dir.as_ref(), (&searched, around))
+                let window = Window::new(Some(&searched), None, around);
+                let view = read(&project, &store, &main, dir.as_ref(), &window)
                     .map_err(|error| format!("{error:#}"));
                 (now, view)
             });
@@ -680,9 +684,11 @@ impl ChatScreen {
         self.older.pending = Some(rx);
         let (project, store, main) = (self.project.clone(), self.store.clone(), self.main.clone());
         let chat = self.chat.clone();
+        let entries = self.page_entries.get().max(1);
         std::thread::spawn(move || {
             let dir = ChatDir::existing_in(&store, chat.as_deref()).ok().flatten();
-            let page = read(&project, &store, &main, dir.as_ref(), ("", Some(from)))
+            let window = Window::Around(from, entries);
+            let page = read(&project, &store, &main, dir.as_ref(), &window)
                 .map_err(|error| format!("{error:#}"));
             let _ = tx.send(page);
         });
@@ -1069,9 +1075,8 @@ fn read(
     store: &str,
     main: &Path,
     dir: Option<&ChatDir>,
-    (searched, around): (&str, Option<u64>),
+    window: &Window,
 ) -> anyhow::Result<View> {
-    let window = Window::new(Some(searched), None, around);
     let settings = load_task_config(main).unwrap_or_default();
     let Reading {
         page:
@@ -1084,7 +1089,7 @@ fn read(
             },
         approvals,
         items: checked,
-    } = chat::read_for(dir, (project, store), &settings, &window, |_| {})?;
+    } = chat::read_for(dir, (project, store), &settings, window, |_| {})?;
     let home = settings.lead_shown_name(project);
     let (shown, name) = dir.map_or_else(
         || (project.to_string(), home.to_string()),
@@ -1911,6 +1916,7 @@ mod tests {
         let areas = crate::chat_areas::Areas::default();
         areas.composer_lines.set(5);
         areas.window_margin.set(40);
+        areas.page_entries.set(100);
         let mut screen =
             ratatui::Terminal::new(ratatui::backend::TestBackend::new(60, 20)).unwrap();
         let mut draw = |chat: &ChatScreen| -> Vec<String> {
@@ -1936,7 +1942,7 @@ mod tests {
             "{before:#?}"
         );
         wait(&mut chat, &|chat| chat.older.pending.is_none());
-        assert!(first(&chat) < Some(251), "older entries are loaded");
+        assert_eq!(first(&chat), Some(151), "one page of `page_entries` older");
         assert_eq!(draw(&chat), before, "the lines in view stay");
         // ^ A later read of the newest part keeps what was paged in.
         let loaded = chat.rows.len();

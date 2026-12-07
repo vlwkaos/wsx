@@ -383,6 +383,9 @@ pub struct ChatConfig {
     /// The rows beyond the view that stay laid out: a long chat lays out the newest rows, the view
     /// and this many more, and the rest as it is scrolled to.
     pub window_margin: u16,
+    /// The older entries one page reads from the log when a chat is scrolled to the top of what
+    /// is loaded.
+    pub page_entries: u16,
     /// The web site whose media store keeps what chat mode attaches; needed only where more
     /// than one site file exists.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -395,6 +398,7 @@ impl Default for ChatConfig {
             wide_columns: 110,
             composer_lines: 5,
             window_margin: 40,
+            page_entries: 40,
             site: None,
         }
     }

@@ -86,7 +86,8 @@ fn dropped(text: &str) -> Vec<PathBuf> {
     }
 }
 
-fn is_media(path: &Path) -> bool {
+/// A file whose first bytes are a picture, PDF, sound or video.
+pub(crate) fn is_media(path: &Path) -> bool {
     // ^ `is_file` first: opening a FIFO would wait for a writer.
     if !path.is_absolute() || !path.is_file() {
         return false;

@@ -360,7 +360,7 @@ fn check_words(store: &Store, new: &NewRecord, words: &str) -> Result<(), Error>
         }
     }
     let entries = match dir {
-        Some(dir) => io(read_chat(&dir, &Window::Around(id)))?,
+        Some(dir) => io(read_chat(&dir, &Window::new(None, None, Some(id))))?,
         None => Vec::new(),
     };
     let squeeze = |t: &str| t.split_whitespace().collect::<Vec<_>>().join(" ");

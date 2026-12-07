@@ -60,6 +60,7 @@ pub fn render(frame: &mut Frame, area: Rect, chat: &ChatScreen, areas: &Areas) {
     let rule = u16::from(offers_height > 0 && room > items_height + offers_height);
     let chat_height = room - items_height - offers_height - rule;
     chat.area.set((width, chat_height));
+    chat.page_entries.set(areas.page_entries.get());
     if let Some(file) = &chat.file {
         return render_file(frame, inner, file, top);
     }
