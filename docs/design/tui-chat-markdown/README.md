@@ -1,18 +1,35 @@
 # TUI chat mode: mouse, markdown, parity with the web (task 598)
 
-## Built so far (real captures, colour)
+Real captures are **built-\*** (`wsx chat` in a private PTY, `capture.py`, a fixture wsx under
+`.work/tui-chat-markdown`); **today-\*** are the same screens before the build; **new-\*** are the
+hand-drawn plan mockups (`mock.py`) of what is not built yet (images). Rerun
+`cargo build -p wsx -p wsx-daemon && python3 -B docs/design/tui-chat-markdown/capture.py`.
 
-The sidebar (the chats only, every project's), the mouse (one map of the last frame's areas) and
-the markdown renderer are built; **built-\*** are real captures of this build, in a private PTY.
-Not built yet: busy indicator, composer wrap, images, the windowed renderer, task row words,
-unread marks, attachments, Routines in chat mode (see the task's summary).
+## Decisions (the lead's answers to the four questions)
 
-| | 80 columns | 160 columns |
-|---|---|---|
-| a message with a link, bold, code, list, quote, table | ![](built-markdown-80.png) | ![](built-markdown-160.png) |
-| Home | ![](built-home-80.png) | ![](built-home-160.png) |
-| the message line | ![](built-compose-80.png) | ![](built-compose-160.png) |
-| a chat with events | ![](built-events-80.png) | ![](built-events-160.png) |
+1. The wide layout starts at a setting: `[chat] wide_columns` in the global file, default 110.
+2. A web link shows its address on the status line, and the terminal opens it through OSC 8
+   (`hyperlink.rs`, only on terminals that read it); wsx itself opens no web address.
+3. Unread marks are one store with the web: the per-thread read mark #602 builds, not a cache file
+   of the TUI's own. Not built until #602 has landed (it is not in this tree).
+4. Parity with the web is the goal: Attachments and Routines are built, push is phone-only and
+   left out, the session queue only if the web has it.
+
+## Status of the plan
+
+| # | Item | State | Where / proof |
+|---|---|---|---|
+| 1 | Mouse in every screen, one map | built | `chat_areas.rs` `Areas::at`; app tests for Home click, wheel over messages while composing, links, sidebar, tasks border |
+| 2 | One markdown renderer | built | `ui/chat_markdown.rs` (pulldown-cmark); renderer unit tests; tables folded in (`chat_table.rs` is layout only) |
+| 4 | Working indicator on Home and For you | built | `Home::set_busy` from the chat host's status (the call the chat itself reads); app test; a static mark (`●`), no timer of its own: #606's refresh owner has not landed, so it moves with each check |
+| 5 | Soft-wrapped message line, find, New chat form | built | `text::soft_wrap`; `chat.composer_lines` (default 5); unit test of the cursor's wrapped row, app test |
+| 6 | Wide layout, one sidebar | built | `Home::sync_preview`, `ui::home::render_sidebar` (one area, own border); `chat.wide_columns` |
+| 7 | Images: `o` in the media page, a clickable image line | built | `open_file.rs` (one helper), `Target::Image`; tests. Inline pixels stay a proposal (below) |
+| 8 | Windowed per-row renderer | built in memory | `ChatScreen::layout` caches each row's lines; the newest rows, the view and `chat.window_margin` are laid out, older rows as it is scrolled to; the 20,000-message test prints the times. Not built: paging older entries from the log (no core read mode for "before"; `Window::Around` replaces the tail) |
+| 9 | Task rows in `wsx_core::task::status` words | already so | a muted event row shows `Token` (core's, #589's fold: the status label, the checks); the chat's tasks list shows `status.label · flow.phrase` (`chat_view::rows`) |
+| 10 | Unread marks | not built | waits on #602's per-thread store |
+| 10 | Routines in chat mode | built | a Routines screen (`Tab` from For you): the ledgers' `routines`, `r` runs, `e` turns on or off through wsxd's scheduler |
+| 10 | Attachments | not built | the upload store is `wsx-web`'s media store; the TUI needs the pick-a-file flow and a call into it: a decision on who owns the store |
 
 ## Plan pictures (before the build)
 
@@ -35,8 +52,7 @@ shows its text, as a link (an OSC 8 hyperlink where the terminal has it); `**bol
 
 ## 2 The message line wraps (item 5)
 
-Soft-wrapped to the width, growing up to the composer limit (`COMPOSER_LINES`, 5 today; a setting
-after the build, per the no-fixed-numbers rule); the cursor moves by wrapped line (`↑` `↓`); the
+Soft-wrapped to the width, growing up to `chat.composer_lines` (default 5); the cursor moves by wrapped line (`↑` `↓`); the
 find line and the New chat form wrap the same way. Today the line stays one row and scrolls sideways.
 
 | | 80 columns | 160 columns |
@@ -62,7 +78,7 @@ The chat's status line starts with it: `⠹ Thistle (lead) is working: editing �
 
 ## 4 Wide layout (item 6)
 
-From a width that is a setting (proposed `chat.wideColumns`, default 110) chat mode is two panes
+From a width that is a setting (`chat.wide_columns`, default 110) chat mode is two panes
 like session mode and the web at 1280 px: the chat list at the left (Home, `Tab` for For you), the
 selected row's chat live at the right while `j`/`k` move; `Enter` or a click gives the keys to the
 chat, `Esc` back to the list. The chat view's rail (`Region::Rail`) and the Home list become this
@@ -135,9 +151,10 @@ flowchart LR
 ```
 
 A link step or a find mark re-lays only its rows. A frame lays out the rows in view plus a margin
-(setting, proposed `chat.windowMargin`), with the page size a setting too (`chat.pageRows`).
-Scrolling to the top of what is loaded pages older entries in with the reader `wsx chat read`
-and the web use (no second reader), keeping the view still. Find still reaches every match
+(`chat.window_margin`, default 40 rows).
+Scrolling to the top of what is laid out lays out the older rows already read, keeping the view
+still (a scroll counts from the newest line). Reading older entries than the tail from the log
+needs a core read mode and is not built. Find still reaches every match
 through `Window::Find`. Verified by a test on a generated 20,000-message chat: layout count after
 a scroll and after a link step is at most the rows in view plus the margin, and the times of the
 first frame and a scroll are printed.
@@ -146,14 +163,14 @@ first frame and a scroll are printed.
 
 | Area | Web has | TUI has today | Plan |
 |---|---|---|---|
-| Home rows | name, tray counts, time, unread (accent mark, bold line), typing dots, accent while it asks | name, `…N !N ✓N`, time, accent while it asks, line 2 | build: busy mark (3); unread mark and bold line, the TUI keeping its own read marks in its cache (the web's are per device); trays stay the `…N !N ✓N` marks |
+| Home rows | name, tray counts, time, unread (accent mark, bold line), typing dots, accent while it asks | name, `…N !N ✓N`, time, accent while it asks, line 2 | build: busy mark (3); unread mark and bold line from #602's one per-thread read store, shared with the web (not built until #602 lands); trays stay the `…N !N ✓N` marks |
 | Folders | headings per folder, fold, a sheet to set one (`chats_home::folder`) | `docs/tasks.md` says the TUI lists the sections; `ui/home.rs` never calls `chats_home::sections` | build: headings and folds in the list; `f` sets one (a one-line form) |
 | For you | row on top of Home, a page with a band per chat | the For you tab, same items, `Enter` opens the chat at the item | none |
 | Chat transcript | markdown, tables, mermaid, quotes, links, talk lines, events | tables, mermaid, quotes, `#N` and session links, talk lines, events as `#N state` | build: markdown (1), task rows (6), windowed (8) |
 | Working / typing | dots on the row and in the chat | a status line without motion | build (3) |
 | Composer lists | `#` tasks, `@` chats, `/` skills above the field (`/api/tasks/<p>/mentions`) | none; `a` on a task sets `#<n> ` | build: the same three lists. The list the web reads is built in `wsx-web/src/tasks.rs` (`mentions`); it moves into `wsx-core` so both read one |
 | Input | wraps to six lines | one line, sideways | build: wraps (2) |
-| Attachments, paste as file | attach, paste uploads, pasted text over 30 lines attached | a bracketed paste is typed text | does not fit: the upload store is the web server's media store, which `wsx-core` cannot read (`task/media.rs` header) and no upload op exists outside `wsx-web` |
+| Attachments, paste as file | attach, paste uploads, pasted text over 30 lines attached | a bracketed paste is typed text; the media page lists uploads and `o` opens one | to build: the lead decided Attachments; the store is `wsx-web`'s (`task/media.rs` header), so the TUI calls into it; not built yet |
 | Approvals, To check, questions | buttons, captures viewer | `y` `n`, `p` `f` `r` `x`, `r` `d` | none; captures open through the image line (5) |
 | Task sheet | State, Waits on, chain, owner actions | the same beside the chat | none |
 | Media | tiles, viewer | list, text detail | build: `o` opens (5) |
@@ -161,15 +178,8 @@ first frame and a scroll are printed.
 | Overview, usage | page, usage | `o`, `u` | markdown renderer (1) |
 | New, close, dismiss | sheet, `⋯`, slide | `n`, `d`, `x` | none |
 | Rename chat | `⋯` Rename | CLI only | build: `R` (a one-line form, `wsx chat rename`) |
-| Routines | tray and a list | in session mode's tree only | not built: the mode is the command and there is no switch between modes (rule tui-modes-by-command); a routine form is session mode's |
+| Routines | tray and a list | in session mode's tree only | built: the Routines screen of chat mode (list, run now, on or off) |
 | Queue, Send again, Stop | the session chat's | the lead chat's `waiting` line | not in scope: those are the session chat's, not the lead chat's |
 | Push notifications | service worker | none | does not fit: no browser; a terminal bell on a new need is cheap and left out until asked |
 | Threads (rule a+c+t) | not built in the web either | not built | #589's |
 | Mouse | all of it | none in chat mode | build (7) |
-
-## Questions for the owner
-
-1. **Wide width.** Proposed default 110 columns for the two panes (`chat.wideColumns`, a lead-settable key like #571's reclaim key). Right?
-2. **A web link** (`[text](https://…)`): the text shows as a link and `[`/`]` step to it, but `Enter` and a click only show the address on the status line and leave opening to the terminal's OSC 8 (a private chat must send nothing out through wsx, #597). Open it with the system viewer too?
-3. **Unread marks** in the TUI are per `wsx chat` install (a cache file), not shared with the web's per-device marks. Fine?
-4. **Not built:** attachments, Routines, push, session-chat queue. Any of them wanted anyway?
