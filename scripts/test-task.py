@@ -1940,7 +1940,8 @@ def part_core(created=None):
     # ^ For you holds what waits, by chat: the tasks that wait for the owner, as the ledger's `for_you`.
     assert {asking, failing} <= {item['task'] for item in you_items if item['kind'] not in ('approval', 'ask', 'check')}, you_items
     # ^ Home reads on while a chat shows, so the count is the ledger's of the moment, not of before the screens.
-    assert re.search(r'For you %d' % len(js('chat', 'ledger')['for_you']), you) and next(i['label'] for i in you_items if i['task'] == asking)[:40] in you, you
+    now_items = js('chat', 'ledger')['for_you']
+    assert re.search(r'For you %d' % len(now_items), you) and next(i['label'] for i in you_items if i['task'] == asking)[:40] in you, (you, [(i['task'], i['kind']) for i in you_items], [(i['task'], i['kind']) for i in now_items])
     for n in (asking, failing):
         js('task', 'close', n, '--discard')
     for n in (d1, d2, d3):

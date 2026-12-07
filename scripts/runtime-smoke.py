@@ -2281,9 +2281,12 @@ try:
     # quiet reply under the manager's name, the recap answer tagged, a peer, a rotation with its
     # reason, an asking reply and a stop, both by the shown name. The recap request and the ping
     # show nothing.
+    def pane(row):
+        # ^ A wide terminal shows the chat list as a sidebar left of the chat (docs/tasks.md).
+        return row.split("│", 1)[1] if "│" in row else row
     def rows_in_order(expected):
         chat_screen = remove_tui.text()
-        shown = [row.strip() for row in chat_screen.splitlines() if row.strip()]
+        shown = [pane(row).strip() for row in chat_screen.splitlines() if pane(row).strip()]
         found, at_row = [], 0
         for pattern in expected:
             at_row = next((n for n in range(at_row, len(shown)) if re.search(pattern, shown[n].lstrip("│ "))), None)
@@ -2308,11 +2311,11 @@ try:
     # ^ The 200 keys scroll one line each: "Where is #3?" shows one line before the owner header
     # above it, so the top is reached when that header row is on the screen too.
     def chat_top_shown():
-        shown = [row.strip().lstrip("│ ") for row in remove_tui.text().splitlines() if row.strip()]
+        shown = [pane(row).strip() for row in remove_tui.text().splitlines() if pane(row).strip()]
         at_row = next((n for n, row in enumerate(shown) if row.startswith("Where is #3?")), None)
         return at_row is not None and at_row > 0 and re.search(r"^You\s+\d\d:\d\d", shown[at_row - 1]) is not None
     def question_in_chat():
-        return any(re.search(r"^Should I land #4\?", row.strip().lstrip("│ ")) for row in remove_tui.text().splitlines())
+        return any(re.search(r"^Should I land #4\?", pane(row).strip()) for row in remove_tui.text().splitlines())
     remove_tui.send(b"k" * 200)
     wait_for(chat_top_shown, lambda: f"k did not scroll the TUI chat to its top:\n{remove_tui.text()}", seconds=60)
     assert not question_in_chat(), remove_tui.text()

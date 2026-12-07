@@ -1669,6 +1669,7 @@ fn age(unix_ms: u64) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::time::Instant;
     use wsx_core::task::chat::{chat_rows, Names};
     use wsx_core::task::chat_host::ChatEntry;
 
