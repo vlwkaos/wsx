@@ -151,12 +151,24 @@ pub fn say(
     from: Option<super::chat_host::Author>,
     short: Vec<super::chat_host::Short>,
 ) -> Result<ChatResponse> {
-    let (_, dir) = ensure_lead(name, main, wsx, chat, launch)?;
-    call_socket(
-        &dir.socket_path(),
-        &ChatRequest::Say { text, from, short },
-        HOST_TIMEOUT,
-    )
+    let request = ChatRequest::Say { text, from, short };
+    // ^ A host that answered the start check may leave (idle past its linger) before the request
+    // reaches it: no host, or one that closed with no answer. A host that took the request has
+    // work and does not leave, so such an error means the request was not taken: start it again.
+    let mut tries = 0;
+    loop {
+        let (_, dir) = ensure_lead(name, main, wsx, chat, &launch)?;
+        match call_socket(&dir.socket_path(), &request, HOST_TIMEOUT) {
+            Err(error)
+                if tries < 2
+                    && (super::no_host(&error)
+                        || super::io_kind(&error) == Some(std::io::ErrorKind::UnexpectedEof)) =>
+            {
+                tries += 1;
+            }
+            answer => return answer,
+        }
+    }
 }
 
 /// How a chat closed: its hand-back reached the main chat, there is no main chat to take its

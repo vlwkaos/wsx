@@ -4837,7 +4837,8 @@ def part_deploy(created=None):
         rows = [r for r in js('chat', 'ledger')['open'] if r['id'] in pair]
         return next((r for r in rows if r['state'] == 'checking' and (r['waiting'] or {}).get('on') == 'check_slot'), None)
 
-    slot_config(3)
+    # ^ The first run holds the slot until `release`, so the second queues however long its task takes to start.
+    slot_config(60)
     pair = [js('task', 'new', 'WORK slot%d.txt' % i)['id'] for i in (1, 2)]
     queued = wait(lambda: queued_row(pair), 'a queued check run', 30)
     assert queued['waiting']['reason'].startswith('queued for the check slot behind demo t'), queued
@@ -4846,12 +4847,14 @@ def part_deploy(created=None):
     assert queued['status']['waits_on']['kind'] == 'queue' and queued['flow']['place']['band'] == 'waiting', queued
     assert queued['flow']['phrase'].startswith('queued ') and queued['flow']['waits_on'] == queued['status']['waits_on'], queued['flow']
     assert re.match(r'Waiting for the check slot for [^:]+: #\d+ runs its checks now(, \d+ more tasks? ahead)?\. Its checks start when the slot is free\.$', queued['status']['sentence']), queued['status']
+    release.touch()
     for n in pair:
         assert wait_state(n, 'ready', 'failed')['state'] == 'ready'
         assert 'waiting' not in show(n)['record']
     assert [e['reason'] for e in log(queued['id']) if e['kind'] == 'check_queued'], log(queued['id'])
     first, second = sorted((slot_marks()[copy_name(n)] for n in pair), key=lambda span: span['start'])
     assert first['end'] <= second['start'], (first, second)
+    release.unlink()
     for n in pair:
         js('task', 'close', n, '--discard')
     slot_spans.unlink()
