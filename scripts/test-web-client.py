@@ -1062,7 +1062,8 @@ def killed_daemon_leaves_no_agent(work, wsx, wsxd):
         assert created['type'] == 'created', created
         pid_file = folder / 'a.pid'
         deadline = time.monotonic() + 10
-        while not pid_file.exists() and time.monotonic() < deadline:
+        # ^ The actor's write_text makes the file before it writes the pid: wait for the digits.
+        while not (pid_file.exists() and pid_file.read_text().strip()) and time.monotonic() < deadline:
             time.sleep(0.05)
         agent = int(pid_file.read_text())
         assert alive(agent), 'the fixture agent did not start'
