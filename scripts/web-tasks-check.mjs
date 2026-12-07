@@ -945,8 +945,8 @@ const listLook = async (kind) => {
 const looks = { tasks: await listLook("tasks"), you: await listLook("you") };
 if (!/^#\d+$/.test(looks.tasks.number) || !looks.tasks.after || !looks.you.after) await fail(`a row's number does not follow its title: ${JSON.stringify(looks)}`);
 await openReservoir();
-// ^ The open list reads its tasks ahead: a row's sheet shows its content in the frame it opens,
-// with no loading step, on a phone and a wide screen.
+// ^ A task's row opens its thread with the ask in the frame it opens, with no loading step, on a
+// phone and a wide screen.
 for (const [width, height, scale] of [[390, 844, 2], [1280, 800, 1]]) {
   await resize([width, height, scale]);
   await openReservoir();
@@ -954,8 +954,8 @@ for (const [width, height, scale] of [[390, 844, 2], [1280, 800, 1]]) {
   await until("globalThis.wsxFetching === 0", "the read ahead of the tasks did not end");
   const atOnce = await evaluate(`new Promise((done) => { ${rowOf("#2")}.querySelector('.row-open').click();
     requestAnimationFrame(() => requestAnimationFrame(() => done({ open: !!document.querySelector('dialog.task-sheet'),
-      loading: !!document.querySelector('dialog.task-sheet .loading'), story: !!document.querySelector('dialog.task-sheet .story') }))); })`);
-  if (!atOnce.open || atOnce.loading || !atOnce.story) await fail(`a need's sheet did not show its content at once at ${width} px: ${JSON.stringify(atOnce)}`);
+      loading: !!document.querySelector('dialog.task-sheet .loading'), ask: !!document.querySelector('dialog.task-sheet .ask-bubble') }))); })`);
+  if (!atOnce.open || atOnce.loading || !atOnce.ask) await fail(`a need's sheet did not show its content at once at ${width} px: ${JSON.stringify(atOnce)}`);
   await shot(`need-open-${width}`, ".composer-send");
   await closeSheet("a need's sheet", chat);
   for (const scheme of ["dark", "light"]) { await inScheme(scheme); await shot(`list-you-${width}-${scheme}`, ".composer-send"); }
