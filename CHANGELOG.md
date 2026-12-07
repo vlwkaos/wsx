@@ -15,7 +15,7 @@ Releases before 0.43.0 are on [GitHub Releases](https://github.com/vlwkaos/wsx/r
 - Tasks: `tasks.contracts` names the files of decided behavior; a land that changes one of their lines needs the owner, and one that only adds lines lands with a note.
 - Tasks: `tasks.land.mode: pr` lands a task by pushing its branch and opening its pull request with `gh`.
 - Tasks: the hourly prune removes an entry of a checkout's `.work` that nothing changed for `tasks.prune.scratchDays` (default 3, 0 off), such as mock images and old run folders, and posts a `pruned:` line.
-- TUI: from 130 columns the chat has a rail of chats (`^g` gives it the keys); a `#N` in a message opens that task beside the chat; `⌥Enter` starts a new line; a mermaid block is drawn as a Unicode diagram when it fits.
+- TUI: from 130 columns the chat has a rail of chats (`^g` gives it the keys); a `#N` in a message opens that task beside the chat; `⌥Enter` starts a new line; a mermaid block is drawn as a Unicode diagram as Pi draws it (`lovely-mermaid`), a left-to-right flowchart too wide for the chat top to bottom.
 
 ### Changed
 

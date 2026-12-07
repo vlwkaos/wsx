@@ -1,0 +1,666 @@
+[
+ {
+  "source": "flowchart LR\n  O[You] -->|say| L[Lead]\n  L -->|wsx task new| W[Worker: plan, build, review]\n  W -->|checks pass| R[Review job]\n  R -->|land| D[Default branch]\n  D -->|deploy if set| S[Site]\n  L -.->|Needs you, To check| O",
+  "art": {
+   "plain": [
+    "                                    ┌──────────────────────┐",
+    "┌─────┐ say  ┌──────┐ wsx task new  │ Worker: plan, build, │ checks pass  ┌────────────┐ land  ┌────────────────┐ deploy if set  ┌──────┐",
+    "│ You ├─────▶│ Lead ├──────────────▶│        review        ├─────────────▶│ Review job ├──────▶│ Default branch ├───────────────▶│ Site │",
+    "└─────┘      └───┬──┘               └──────────────────────┘              └────────────┘       └────────────────┘                └──────┘",
+    "   ▲             ╎",
+    "   └╌╌╌╌╌╌╌╌╌╌╌╌╌┘"
+   ],
+   "warnings": []
+  }
+ },
+ {
+  "source": "flowchart LR\n  req[\"request thread\"] -->|state lock| enc[\"validate, serialize, assign, publish\"]\n  enc --> sub[\"Saver::submit: ticket\"]\n  sub --> wait[\"handle: wait for the ticket, no lock held\"]\n  saver[\"saver thread\"] -->|newest bytes win| disk[\"write, rename, sync\"]\n  disk --> wait --> reply",
+  "art": {
+   "plain": [
+    "                                     ┌──────────────────────┐",
+    "┌────────────────┐ state lock        │ validate, serialize, │",
+    "│ request thread ├──────────────────▶│   assign, publish    ├┐                                ┌──────────────────────┐",
+    "└────────────────┘                   └──────────────────────┘│   ┌───────────────────────┐    │ handle: wait for the │    ┌───────┐",
+    "                                                             └──▶│ Saver::submit: ticket ├───▶│ ticket, no lock held ├───▶│ reply │",
+    "                                                                 └───────────────────────┘    └──────────────────────┘    └───────┘",
+    "┌──────────────┐   newest bytes win  ┌─────────────────────┐                                              ▲",
+    "│ saver thread ├────────────────────▶│ write, rename, sync │                                              │",
+    "└──────────────┘                     └──────────┬──────────┘                                              │",
+    "                                                │                                                         │",
+    "                                                └─────────────────────────────────────────────────────────┘"
+   ],
+   "warnings": []
+  }
+ },
+ {
+  "source": "stateDiagram-v2\n  [*] --> unnamed: chat made before this change\n  [*] --> named: chats create picks a free word\n  unnamed --> named: first read, once\n  named --> named: agent restart or rotation\n  named --> closed: chat closed\n  closed --> named: reopened, a new word only if taken",
+  "art": {
+   "plain": [
+    "                               ╭───╮",
+    "                               │ ● │",
+    "                               ╰─┬─╯",
+    "                                 ├─────────────────────────────────────────────────────────────┐",
+    "                                 ▼chat made before this change                                 │",
+    "                            ╭─────────╮                                                        │",
+    "                            │ unnamed │                                                        │",
+    "                            ╰────┬────╯                                                        │",
+    "                               ┌─┼─────────────────────────────────────────────────────────────┘",
+    "   chats create picks a free w…▼ ▼first read, once",
+    "                             ╭───────╮",
+    "                             │ named │",
+    "                             ╰───┬┬──╯",
+    "                                 ││▲▲  agent restart or rotation",
+    "                                 │╰─╯",
+    "                                 │ │",
+    "                                 ▼chat closed",
+    "                            ╭──────┴─╮",
+    "                            │ closed │",
+    "                            ╰────────╯"
+   ],
+   "warnings": []
+  }
+ },
+ {
+  "source": "flowchart LR\n  M[\"manifest.json\"] --> D[\"wsxd: discover, validate\"]\n  M --> W[\"wsx web serve: serves web/\"]\n  D -->|\"sidecar request + store_dir\"| P[\"plugin command\"]\n  P -->|rows| T[\"TUI terminal_right\"]\n  W --> F[\"sandboxed iframe\"]\n  F <-->|postMessage| H[\"host page: plugin.js\"]\n  H -->|store| W\n  W --> K[(\"(state dir)/plugins/(id)/(project-id)/\")]\n  P --> K\n  H -->|\"run, after the owner's tap\"| W\n  W -->|plugin_run| D\n  D -->|\"panel::run, main checkout\"| X[\"project command\"]",
+  "art": {
+   "plain": [
+    "                                                                                                                                              rows  ┌────────────────────┐",
+    "                                                                                                                                             ┌─────▶│ TUI terminal_right │",
+    "                                                                                        sidecar request + store_dir  ┌────────────────┐      │      └────────────────────┘",
+    "                                                                                       ┌────────────────────────────▶│ plugin command ├──────┤",
+    "                                                                                       │                             └────────────────┘      │      ╭────────────────────╮",
+    "                     ┌───────────────────────┐             ┌──────────────────┐        │                                                     │      │       (state       │",
+    "                     │ wsx web serve: serves │┌───────────▶│ sandboxed iframe ◄────────┼┐                            ┌─────────────────┐     └─────▶│ dir)/plugins/(id)/ │",
+    "┌───────────────┐┌──▶│         web/          ├┤            └──────────────────┘        ├┼───────────────────────────▶│ project command │            │   (project-id)/    │",
+    "│ manifest.json ├┤   └───────────┬───────────┘│                                        ││                            └─────────────────┘            ╰────────────────────╯",
+    "└───────────────┘│               ▲            │plugin_run  ┌──────────────────────────┐││                                                                      ▲",
+    "                 └───────────────┼────────────┴───────────▶│ wsxd: discover, validate ├┘│postMessage                 ┌──────────────────────┐                  │",
+    "                                 │                         └──────────────────────────┘ └───────────────────────────▶│ host page: plugin.js │                  │",
+    "                                 │                                                                                   └───────────┬──────────┘                  │",
+    "                                 │                                                                                               │                             │",
+    "                                 ├──────────────────────────────── store / run, after the owne… ─────────────────────────────────┤                             │",
+    "                                 ├───────────────────────────────────────────────────────────────────────────────────────────────┘                             │",
+    "                                 └─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┘"
+   ],
+   "warnings": []
+  }
+ },
+ {
+  "source": "flowchart LR\n  record[task.json + log.jsonl] --> status[status::status and needs::stage]\n  result[result.json] --> checks[checks.jsonl To check]\n  status --> attention[needs::Attention]\n  approvals[approvals.jsonl] --> attention\n  checks --> attention\n  asks[chat logs: open questions] --> attention\n  attention --> web[web overview, Home, For you]\n  attention --> tui[TUI Workspace marks]\n  attention --> ledger[ledger for_you and chat rows]",
+  "art": {
+   "plain": [
+    "┌───────────────────────┐",
+    "│ task.json + log.jsonl ├┐                                                        ┌─────────────────────────┐",
+    "└───────────────────────┘│                                                        │ web overview, Home, For │",
+    "                         │                                                    ┌──▶│           you           │",
+    "┌─────────────┐          │   ┌────────────────────┐                           │   └─────────────────────────┘",
+    "│ result.json ├──────────┼┐  │ status::status and │                           │",
+    "└─────────────┘          └┼─▶│    needs::stage    ├───┐                       │",
+    "                          │  └────────────────────┘   │   ┌──────────────────┐│   ┌─────────────────────┐",
+    "┌─────────────────┐       │                           ├──▶│ needs::Attention ├┼──▶│ TUI Workspace marks │",
+    "│ approvals.jsonl │       │  ┌───────────────────────┐│   └──────────────────┘│   └─────────────────────┘",
+    "└────────┬────────┘       └─▶│ checks.jsonl To check ├┘             ▲         │   ┌─────────────────────────┐",
+    "┌─────────────────┐          └───────────────────────┘              │         │   │ ledger for_you and chat │",
+    "│ chat logs: open │                                                 │         └──▶│          rows           │",
+    "│    questions    │                                                 │             └─────────────────────────┘",
+    "└────────┬────────┘                                                 │",
+    "         │                                                          │",
+    "         └──────────────────────────────────────────────────────────┘"
+   ],
+   "warnings": []
+  }
+ },
+ {
+  "source": "stateDiagram-v2\n  main: chat at level L\n  fork: fork thread (agent below L)\n  pending: fork's changes pending\n  main --> fork: owner opens a side chat, or a limit\n  fork --> pending: opens a task, writes a record\n  pending --> main: L agent back, reviews (accept or reject)\n  fork --> closed: owner closes it or it goes quiet",
+  "art": {
+   "plain": [
+    "       ╭─────────────────╮  L agent back, reviews (acce…",
+    "       │ chat at level L │◄──────────────────────────────────────────┐",
+    "       ╰────────┬────────╯                                           │",
+    "                │                                                    │",
+    "                ▼owner opens a side chat, or…                        │",
+    "  ╭──────────────────────────╮                                       │",
+    "  │ fork thread (agent below │                                       │",
+    "  │            L)            │                                       │",
+    "  ╰─────────────┬────────────╯                                       │",
+    "     ┌──────────┴─────────┐                                          │",
+    "     ▼owner closes it or i▼opens a task, writes a reco…              │",
+    "╭────────╮   ╭────────────────────────╮                              │",
+    "│ closed │   │ fork's changes pending ├──────────────────────────────┘",
+    "╰────────╯   ╰────────────────────────╯"
+   ],
+   "warnings": []
+  }
+ },
+ {
+  "source": "flowchart TD\n  A[run wants the scenarios lane] --> S[sample: load per core, free RAM, free disk]\n  S --> P{free PTYs under this run's need?}\n  P -->|yes| W\n  P -->|no| D{decide}\n  D -->|first run: load under 2.5/core, or waited 15 min| G[Go: take the slot, run here]\n  D -->|beside others: load under 1.5/core, RAM and disk for one more, newest run 90 s old| G\n  D -->|none of these| W[Wait: ticket in the queue, reason says why]\n  W --> D\n  D -->|urgent run, local wait longer than a CI round| C[Ci: reason in status]\n  G --> X{scenario.py}\n  X -->|tool missing: exit 69| C\n  X -->|ran| R[result]\n  C --> R",
+  "art": {
+   "plain": [
+    " ┌─────────────────────────┐",
+    " │ run wants the scenarios │",
+    " │          lane           │",
+    " └────────────┬────────────┘",
+    "              │",
+    "              ▼",
+    " ┌────────────────────────┐",
+    " │ sample: load per core, │",
+    " │  free RAM, free disk   │",
+    " └────────────┬───────────┘",
+    "              │",
+    "              ▼",
+    "  ╔══════════════════════╗",
+    "  ║ free PTYs under this ║",
+    "  ║     run's need?      ║",
+    "  ╚═══════════╤══════════╝",
+    "              ├───────────────────────────────────────────┐",
+    "              ▼yes                                        │",
+    " ┌────────────────────────┐                               │",
+    " │  Wait: ticket in the   │                               │",
+    " │ queue, reason says why │                               │",
+    " └────────────┬───────────┘                               │",
+    "              │ ▲─────────────────────────────────────────┘",
+    "              ▼ ▼no",
+    "         ╔══════╧═╗",
+    "         ║ decide ║",
+    "         ╚════╤═══╝",
+    "              ├────────────────────────────────────────────┐",
+    "              ▼first run: load under 2.5/c…                │",
+    " ┌────────────────────────┐                                │",
+    " │ Go: take the slot, run │                                │",
+    " │          here          │                                │",
+    " └────────────┬───────────┘                                │",
+    "              │                                            │",
+    "              ▼                                            │",
+    "       ╔═════════════╗                                     │",
+    "       ║ scenario.py ║                                     │",
+    "       ╚══════╤══════╝                                     │",
+    "              ├───────────────────────────────────────────┐│",
+    "            ┌─┼───────────────────────────────────────────┼┘",
+    "urgent run, ▼ ▼tool missing: exit 69                      │",
+    "  ┌──────────────────────┐                                │",
+    "  │ Ci: reason in status │                                │",
+    "  └───────────┬──────────┘                                │",
+    "              │ ┌─────────────────────────────────────────┘",
+    "              ▼ ▼ran",
+    "         ┌────────┐",
+    "         │ result │",
+    "         └────────┘"
+   ],
+   "warnings": []
+  }
+ },
+ {
+  "source": "stateDiagram-v2\n    [*] --> Quiet: the task starts\n    Quiet --> Open: a stop, a To check, an approval asks the owner\n    Open --> Open: it asks again: the row moves to the chat's end\n    Open --> Quiet: answered, passed or failed, approved, or the task closes\n    Quiet --> [*]: landed or closed",
+  "art": {
+   "plain": [
+    "                                                     ╭───╮",
+    "                                                     │ ● │",
+    "                                                     ╰─┬─╯",
+    "                                                       │",
+    "                                                       ▼the task starts",
+    "                                                   ╭───────╮",
+    "                                                   │ Quiet │",
+    "                                                   ╰───┬───╯",
+    "                                                       │ ▲answered, passed or failed,…",
+    "                                     ┌─────────────────┼─┘",
+    "                                   ┌─┼─────────────────┴────────────────────┐",
+    "                                   ▼a│stop, a To check, an appr…            │",
+    "                               ╭─────┴╮                                     ▼landed or closed",
+    "                               │ Open │                                   ╭───╮",
+    "                               ╰────┬─╯                                   │ ● │",
+    "                                    │▲  it asks again: the row move…      ╰───╯",
+    "                                    ╰╯"
+   ],
+   "warnings": []
+  }
+ },
+ {
+  "source": "flowchart LR\n  M[wsx makes a thing] -->|written first| R[owner's record: task, chat or project service]\n  R --> P[one cleanup pass in the project service]\n  W[what exists: files, git, wsxd sessions, processes] --> P\n  P -->|owner ended| E[end it: stop, then remove, then forget]\n  P -->|step failed| R2[stays in the record, retried next pass]\n  P -->|exists, no record| F[flag once, or end if it matches wsx's own naming]",
+  "art": {
+   "plain": [
+    "                                                                                                                          ┌─────────────────────┐",
+    "                                                                                                       owner ended        │ end it: stop, then  │",
+    "                                                                                                      ┌──────────────────▶│ remove, then forget │",
+    "                                                                                                      │                   └─────────────────────┘",
+    "┌───────────────────┐                                                                                 │",
+    "│ wsx makes a thing ├───────┐               ┌─────────────────────────┐    ┌─────────────────────────┐│                   ┌──────────────────────┐",
+    "└───────────────────┘       │written first  │  owner's record: task,  │    │ one cleanup pass in the ││step failed        │ stays in the record, │",
+    "┌──────────────────────────┐└──────────────▶│ chat or project service ├───▶│     project service     ├┼──────────────────▶│  retried next pass   │",
+    "│ what exists: files, git, │                └─────────────────────────┘    └─────────────────────────┘│                   └──────────────────────┘",
+    "│ wsxd sessions, processes │                                                            ▲             │",
+    "└─────────────┬────────────┘                                                            │             │                   ┌──────────────────────────┐",
+    "              │                                                                         │             │exists, no record  │ flag once, or end if it  │",
+    "              │                                                                         │             └──────────────────▶│ matches wsx's own naming │",
+    "              │                                                                         │                                 └──────────────────────────┘",
+    "              │                                                                         │",
+    "              └─────────────────────────────────────────────────────────────────────────┘"
+   ],
+   "warnings": []
+  }
+ },
+ {
+  "source": "stateDiagram-v2\n  state \"asks you (the root's bar says so; in For you and the Threads list)\" as Asks\n  state \"with the lead\" as Lead\n  state \"closed (the bar under its root)\" as Closed\n  [*] --> Asks: a row asks the owner\n  [*] --> Lead: the owner replies to a row\n  Asks --> Lead: the owner answers in it\n  Lead --> Asks: the lead's reply in it asks\n  Lead --> Closed: the lead's reply in it asks nothing\n  Asks --> Closed: item decided or withdrawn\n  Closed --> Lead: the owner replies in it again\n  Closed --> Asks: the lead asks in it again",
+  "art": {
+   "plain": [
+    "            ╭───╮",
+    "            │ ● │",
+    "            ╰─┬─╯",
+    "              ├─────────────────────────────────────────┐",
+    "              ▼a row asks the owner                     │",
+    "╭──────────────────────────╮                            │",
+    "│ asks you (the root's bar │    the lead asks in it agai│",
+    "│ says so; in For you and  │◄───────────────────────────┼─┐",
+    "│    the Threads list)     │                            │ │",
+    "╰─────────────┬────────────╯                            │ │",
+    "              │ ▲the lead's reply in it asks            │ │",
+    "              ├─┼───────────────────────────────────────┼┐│",
+    "            ┌─┼─┼───────────────────────────────────────┘││",
+    "the owner re▼ ▼the owner answers in it                   ││",
+    "      ╭─────────┴─────╮                                  ││",
+    "      │ with the lead │                                  ││",
+    "      ╰───────┬───────╯                                  ││",
+    "            ┌─┼─▲────────────────────────────────────────┘│",
+    "item decided▼ ▼the lead's reply in it asks…               │",
+    "  ╭─────────────┴─────────╮                               │",
+    "  │ closed (the bar under │                               │",
+    "  │       its root)       ├───────────────────────────────┘",
+    "  ╰───────────────────────╯"
+   ],
+   "warnings": []
+  }
+ },
+ {
+  "source": "stateDiagram-v2\n  state \"open, not asked (captures only)\" as Quiet\n  state \"open, asked (in For you)\" as Asked\n  state \"fix task\" as Fix\n  state \"add to the same task\" as Add\n  [*] --> Quiet: ready (collect_verify)\n  Quiet --> Asked: deploy succeeded and holds its commit\n  Quiet --> Asked: held task, preview up\n  Quiet --> withdrawn: newer revision or discard\n  Asked --> passed: check pass\n  Asked --> skipped: check skip, or a reply of x\n  Asked --> replied: a reply with words\n  Asked --> failed: check fail\n  failed --> Fix: the change is live\n  failed --> Add: held, not landed",
+  "art": {
+   "plain": [
+    "                               ╭───╮",
+    "                               │ ● │",
+    "                               ╰─┬─╯",
+    "                                 │",
+    "                                 ▼ready (collect_verify)",
+    "                        ╭─────────────────╮",
+    "                        │ open, not asked │",
+    "                        │ (captures only) │",
+    "                        ╰────────┬────────╯",
+    "                         ┌───────┴───────────────┐",
+    "                         ▼deploy succeeded and ho▼ds …",
+    "           ╭──────────────────────────╮    ╭───────────╮",
+    "           │ open, asked (in For you) │    │ withdrawn │",
+    "           ╰─────────────┬────────────╯    ╰───────────╯",
+    "     ┌─────────────┬─────┴───────┬────────────┐",
+    "     ▼check pass   ▼check skip, o▼aa reply of ▼check fail",
+    "╭────────╮    ╭─────────╮   ╭─────────╮  ╭────────╮",
+    "│ passed │    │ skipped │   │ replied │  │ failed │",
+    "╰────────╯    ╰─────────╯   ╰─────────╯  ╰────┬───╯",
+    "                                    ┌─────────┴──────────┐",
+    "                                    ▼the change is live  ▼held, not landed",
+    "                              ╭──────────╮   ╭──────────────────────╮",
+    "                              │ fix task │   │ add to the same task │",
+    "                              ╰──────────╯   ╰──────────────────────╯"
+   ],
+   "warnings": []
+  }
+ },
+ {
+  "source": "stateDiagram-v2\n  [*] --> off: task held and ready\n  off --> starting: owner taps Try\n  starting --> up: ready URL answers\n  starting --> off: command exits, or 180 s\n  up --> off: new revision, land, hold off, close, 60 min idle, Stop",
+  "art": {
+   "plain": [
+    "    ╭───╮",
+    "    │ ● │",
+    "    ╰─┬─╯",
+    "      │",
+    "      ▼task held and ready",
+    "new╭─────╮",
+    "   │ off │◄───────────────────────────────┐",
+    "   ╰──┬──╯                                │",
+    "      │ ▲command exits, or 180 s          │",
+    "      ▼owner taps Try                     │",
+    "╭───────┴──╮                              │",
+    "│ starting │                              │",
+    "╰─────┬────╯                              │",
+    "      │                                   │",
+    "      ▼ready URL answers                  │",
+    "   ╭────╮                                 │",
+    "   │ up ├─────────────────────────────────┘",
+    "   ╰────╯"
+   ],
+   "warnings": []
+  }
+ },
+ {
+  "source": "flowchart LR\n    H[Home] -- Tab --> F[For you]\n    F -- Tab or Esc --> H\n    H -- Enter --> C[Chat]\n    F -- Enter, at the item --> C\n    C -- Esc --> H\n    C -- t --> T[the chat's tasks]\n    T -- Enter --> D[Task beside the chat]\n    D -- Esc --> C",
+  "art": {
+   "plain": [
+    "┌──────┐ Tab  ┌─────────┐ Enter, at the item  ┌──────┐ t  ┌──────────────────┐ Enter  ┌──────────────────────┐",
+    "│ Home ├─────▶│ For you ├────────────────────▶│ Chat ├───▶│ the chat's tasks ├───────▶│ Task beside the chat │",
+    "└───┬──┘      └────┬────┘                     └───┬──┘    └──────────────────┘        └───────────┬──────────┘",
+    "    ▲              │                              ▲                                               │",
+    "    ├ Tab or Esc ──┘                              ├───────────────────── Esc ─────────────────────┘",
+    "    ├─────────────────── Enter ───────────────────┤",
+    "    └──────────────────── Esc ────────────────────┘"
+   ],
+   "warnings": []
+  }
+ },
+ {
+  "source": "flowchart TD\n  B[mermaid block, the room in columns] --> D[wsx_mermaid render]\n  D -->|fits, no warnings| A[the drawing in colour, source link]\n  D -->|too wide, flowchart LR or RL| T[draw again top to bottom]\n  D -->|too wide, any other| N[link: needs N columns]\n  D -->|warnings or no drawing| X[link: diagram not drawn]\n  T -->|fits| R[the drawing, drawn top to bottom, source link]\n  T -->|too wide| N",
+  "art": {
+   "plain": [
+    "                                  ┌─────────────────────────┐",
+    "                                  │ mermaid block, the room │",
+    "                                  │       in columns        │",
+    "                                  └────────────┬────────────┘",
+    "                                               │",
+    "                                               ▼",
+    "                                    ┌────────────────────┐",
+    "                                    │ wsx_mermaid render │",
+    "                                    └──────────┬─────────┘",
+    "             ┌─────────────────────────────┬───┴──────────────────────────┬──────────────────────────────────┐",
+    "             ▼fits, no warnings            ▼too wide, flowchart LR or RL  ▼warnings or no drawing            │",
+    "┌────────────────────────┐   ┌──────────────────────────┐    ┌─────────────────────────┐                     │",
+    "│ the drawing in colour, │   │ draw again top to bottom │    │ link: diagram not drawn │                     │",
+    "│      source link       │   └─────────────┬────────────┘    └─────────────────────────┘                     │",
+    "└────────────────────────┘                 │                                                                 │",
+    "                             ┌─────────────┴─────────┐                                                       │",
+    "                             │                       │       ┌───────────────────────────────────────────────┘",
+    "                             ▼fits           too wide▼       ▼too wide, any other",
+    "                ┌────────────────────────┐   ┌───────────────────────┐",
+    "                │ the drawing, drawn top │   │ link: needs N columns │",
+    "                │ to bottom, source link │   └───────────────────────┘",
+    "                └────────────────────────┘"
+   ],
+   "warnings": []
+  }
+ },
+ {
+  "source": "flowchart TD\n  D[drain answers: wsxd events, reads, terminal stream] --> R{needs_redraw or a mode check?}\n  R -->|yes| F[draw one frame]\n  R -->|no| W\n  F --> W[\"wait for input: answer_ms while a terminal streams or within answer_window_ms of a key, else tick_ms\"]\n  W -->|input| K[handle every queued input, up to input_batch: a key only moves state and sets needs_redraw]\n  W -->|timeout| T\n  K --> T[\"tick: a new selection asks Read::Selection now; Refresh::pass gives this pass's Due\"]\n  T --> S[each screen polls with Due and starts its read off the UI thread]\n  S --> D",
+  "art": {
+   "plain": [
+    " ┌─────────────────────────┐",
+    " │   drain answers: wsxd   │",
+    " │ events, reads, terminal │◄──────────┐",
+    " │         stream          │           │",
+    " └────────────┬────────────┘           │",
+    "              │                        │",
+    "              ▼                        │",
+    " ╔════════════════════════╗            │",
+    " ║ needs_redraw or a mode ║            │",
+    " ║         check?         ║            │",
+    " ╚════════════╤═══════════╝            │",
+    "              ├──────────────────────┐ │",
+    "              ▼yes                   │ │",
+    "     ┌────────────────┐              │ │",
+    "     │ draw one frame │              │ │",
+    "     └────────┬───────┘              │ │",
+    "              │      ┌───────────────┘ │",
+    "              ▼      ▼no               │",
+    "┌──────────────────────────┐           │",
+    "│     wait for input:      │           │",
+    "│    answer_ms while a     │           │",
+    "│   terminal streams or    │           │",
+    "│ within answer_window_ms… │           │",
+    "└─────────────┬────────────┘           │",
+    "              ├───────────────────────┐│",
+    "              ▼input                  ││",
+    " ┌─────────────────────────┐          ││",
+    " │   handle every queued   │          ││",
+    " │      input, up to       │          ││",
+    " │ input_batch: a key only │          ││",
+    " │  moves state and sets…  │          ││",
+    " └────────────┬────────────┘          ││",
+    "              │      ┌────────────────┘│",
+    "              ▼      ▼timeout          │",
+    "┌──────────────────────────┐           │",
+    "│  tick: a new selection   │           │",
+    "│   asks Read::Selection   │           │",
+    "│ now; Refresh::pass gives │           │",
+    "│     this pass's Due      │           │",
+    "└─────────────┬────────────┘           │",
+    "              │                        │",
+    "              ▼                        │",
+    " ┌─────────────────────────┐           │",
+    " │ each screen polls with  │           │",
+    " │ Due and starts its read ├───────────┘",
+    " │    off the UI thread    │",
+    " └─────────────────────────┘"
+   ],
+   "warnings": []
+  }
+ },
+ {
+  "source": "stateDiagram-v2\n    [*] --> Stored: set (CLI stdin, or the web field + passkey)\n    Stored --> Stored: set again replaces\n    Stored --> InEnv: wsxd starts a project command or an owner session\n    InEnv --> Stored: the process ends, its output redacted\n    Stored --> Shown: web Show or Copy + passkey\n    Shown --> Stored: Hide, hide_after, page hidden, route change\n    Stored --> [*]: remove (CLI, or web + passkey)",
+  "art": {
+   "plain": [
+    "                        ╭───╮",
+    "                        │ ● │",
+    "                        ╰─┬─╯",
+    "                          │",
+    "                          ▼set (CLI stdin, or the web …",
+    "                     ╭────────╮",
+    "                     │ Stored │",
+    "                     ╰────┬┬──╯",
+    "                          ││▲▲  set again replaces",
+    "                          │╰─╯",
+    "                          │││",
+    "                 ┌────────┼┼┤",
+    "               ┌─┼────────┴┼┼────────┐",
+    "               ▼wsxd starts▼a project▼comma…",
+    "           ╭─────┴─╮   ╭────┴──╮   ╭───╮",
+    "           │ InEnv │   │ Shown │   │ ● │",
+    "           ╰───────╯   ╰───────╯   ╰───╯"
+   ],
+   "warnings": []
+  }
+ },
+ {
+  "source": "sequenceDiagram\n    participant P as Page\n    participant S as wsx web serve\n    participant D as wsxd\n    P->>S: POST challenge (cookie, secrets_read)\n    S->>D: challenge\n    D-->>S: one-use challenge, 60 s\n    S-->>P: challenge\n    P->>P: navigator.credentials.get, user verified\n    P->>S: POST reveal {list, name, assertion}\n    S->>D: reveal + assertion\n    D->>D: check signature, challenge, origin, UV, counter, then audit line\n    D-->>S: value\n    S-->>P: value, no-store\n    P->>P: show or copy, drop on hide",
+  "art": {
+   "plain": [
+    "┌──────┐                                   ┌───────────────┐            ┌──────┐",
+    "│ Page │                                   │ wsx web serve │            │ wsxd │",
+    "└───┬──┘                                   └───────┬───────┘            └───┬──┘",
+    "    │                                              │                        │",
+    "    │    POST challenge (cookie, secrets_read)     │                        │",
+    "    ├─────────────────────────────────────────────▶│                        │",
+    "    │                                              │                        │",
+    "    │                                              │       challenge        │",
+    "    │                                              ├───────────────────────▶│",
+    "    │                                              │                        │",
+    "    │                                              │one-use challenge, 60 s │",
+    "    │                                              │◄╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌┤",
+    "    │                                              │                        │",
+    "    │                  challenge                   │                        │",
+    "    │◄╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌┤                        │",
+    "    │                                              │                        │",
+    "    ├──╮                                           │                        │",
+    "    │  │ navigator.credentials.get, user verified  │                        │",
+    "    │◄─╯                                           │                        │",
+    "    │                                              │                        │",
+    "    │     POST reveal {list, name, assertion}      │                        │",
+    "    ├─────────────────────────────────────────────▶│                        │",
+    "    │                                              │                        │",
+    "    │                                              │   reveal + assertion   │",
+    "    │                                              ├───────────────────────▶│",
+    "    │                                              │                        │",
+    "    │                                              │                        ├──╮",
+    "    │                                              │                        │  │ check signature, challenge, origin, UV, counter, then audit line",
+    "    │                                              │                        │◄─╯",
+    "    │                                              │                        │",
+    "    │                                              │         value          │",
+    "    │                                              │◄╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌┤",
+    "    │                                              │                        │",
+    "    │               value, no-store                │                        │",
+    "    │◄╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌┤                        │",
+    "    │                                              │                        │",
+    "    ├──╮                                           │                        │",
+    "    │  │ show or copy, drop on hide                │                        │",
+    "    │◄─╯                                           │                        │",
+    "    │                                              │                        │",
+    "┌───┴──┐                                   ┌───────┴───────┐            ┌───┴──┐",
+    "│ Page │                                   │ wsx web serve │            │ wsxd │",
+    "└──────┘                                   └───────────────┘            └──────┘"
+   ],
+   "warnings": []
+  }
+ },
+ {
+  "source": "stateDiagram-v2\n    [*] --> asked: wsx project run -- argv\n    asked --> running: owner Approve (TUI, web, wsx chat approve)\n    asked --> denied: owner Deny\n    running --> ended: session run-a<n> in the main checkout runs argv on its terminal\n    ended --> [*]: Ran line (exit, last 40 lines) to the asker\n    denied --> [*]: decision event to the asker",
+  "art": {
+   "plain": [
+    "          ╭───╮",
+    "          │ ● │",
+    "          ╰─┬─╯",
+    "            │",
+    "            ▼wsx project run -- argv",
+    "        ╭───────╮",
+    "        │ asked │",
+    "        ╰───┬───╯",
+    "      ┌─────┴──────┐",
+    "      ▼owner Approv▼o(TUI, web, ws…",
+    " ╭─────────╮  ╭────────╮",
+    " │ running │  │ denied │",
+    " ╰────┬────╯  ╰────┬───╯",
+    "      └─────┐      └─────────────────────────────────┐",
+    "            ▼session run-a<n> in the mai…            │",
+    "        ╭───────╮                                    │",
+    "        │ ended │                                    │",
+    "        ╰───┬───╯                                    │",
+    "           ┌┼────────────────────────────────────────┘",
+    "decision ev▼▼Ran line (exit, last 40 lin…",
+    "          ╭───╮",
+    "          │ ● │",
+    "          ╰───╯"
+   ],
+   "warnings": []
+  }
+ },
+ {
+  "source": "flowchart LR\n  subgraph Host\n    a[daemon] -->|stream| b[client]\n  end\n  b --> c{ok?}",
+  "art": {
+   "plain": [
+    "┌ Host ───────────────────────┐",
+    "│                             │",
+    "│┌────────┐ stream  ┌────────┐│    ╔═════╗",
+    "││ daemon ├────────▶│ client │├───▶║ ok? ║",
+    "│└────────┘         └────────┘│    ╚═════╝",
+    "└─────────────────────────────┘"
+   ],
+   "warnings": []
+  }
+ },
+ {
+  "source": "flowchart TD\n  a[\"설정을 읽는다\"] -->|예| b[\"👨‍👩‍👧 family 🇰🇷\"]\n  a -.->|é| c[ﾊﾝｶｸ ＡＢ]",
+  "art": {
+   "plain": [
+    "         ┌───────────────┐",
+    "         │ 설정을 읽는다 │",
+    "         └───────┬───────┘",
+    "        ┌────────┴╌╌╌╌╌╌╌╌┐",
+    "        ▼예               ▼é",
+    "┌──────────────┐    ┌───────────┐",
+    "│ 👨‍👩‍👧 family 🇰🇷 │    │ ﾊﾝｶｸ ＡＢ │",
+    "└──────────────┘    └───────────┘"
+   ],
+   "warnings": []
+  }
+ },
+ {
+  "source": "classDiagram\n  class Task { +id: u64\n +land() }\n  Task <|-- Chat",
+  "art": {
+   "plain": [
+    "┌──────┐",
+    "│ Task │",
+    "└───△──┘",
+    "    │",
+    "    │",
+    "┌──────┐",
+    "│ Chat │",
+    "└──────┘"
+   ],
+   "warnings": [
+    "dropped, unreadable statement: \"+land() }\""
+   ]
+  }
+ },
+ {
+  "source": "erDiagram\n  PROJECT ||--o{ TASK : holds",
+  "art": {
+   "plain": [
+    " ┌─────────┐",
+    " │ PROJECT │",
+    " └────┬────┘",
+    "      │1",
+    "      │holds",
+    "      │*",
+    "  ┌──────┐",
+    "  │ TASK │",
+    "  └──────┘"
+   ],
+   "warnings": []
+  }
+ },
+ {
+  "source": "pie title Blocks\n  \"LR\" : 146\n  \"state\" : 15",
+  "art": {
+   "plain": [
+    "             Blocks",
+    "LR     ██████████████████▏░  91%",
+    "state  █▉░░░░░░░░░░░░░░░░░░   9%"
+   ],
+   "warnings": []
+  }
+ },
+ {
+  "source": "mindmap\n  root((wsx))\n    tui\n    web",
+  "art": {
+   "plain": [
+    "wsx",
+    "├── tui",
+    "└── web"
+   ],
+   "warnings": []
+  }
+ },
+ {
+  "source": "timeline\n  title Release\n  0.42 : chat\n  0.43 : web",
+  "art": {
+   "plain": [
+    "── Release ──",
+    "0.42 ─ chat",
+    "0.43 ─ web"
+   ],
+   "warnings": []
+  }
+ },
+ {
+  "source": "gitGraph\n  commit\n  branch wsx\n  commit\n  checkout main\n  merge wsx",
+  "art": {
+   "plain": [
+    "●   (main) ⇐ wsx",
+    "├─┐",
+    "│ ● c1 (wsx)",
+    "├─┘",
+    "●   c0"
+   ],
+   "warnings": []
+  }
+ },
+ {
+  "source": "zenuml\n  title Demo",
+  "art": null
+ },
+ {
+  "source": "flowchart TD\n  a[one; two] --> b",
+  "art": {
+   "plain": [
+    " ┌─────┐   ┌─────┐",
+    " │ one │   │ two │",
+    " └─────┘   └─────┘"
+   ],
+   "warnings": [
+    "node \"a\": label is missing its closing `]`",
+    "dropped, expected a link: \"] --> b\""
+   ]
+  }
+ }
+]

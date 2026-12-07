@@ -775,7 +775,8 @@ pub fn row_lines(
         for segment in chat_markdown::segments(&body) {
             let shown = match segment {
                 // ^ A mermaid block is drawn when it fits (`diagram::draw`), its source one link
-                // under it; one that does not draw is that link alone. The link shows the source.
+                // under it; one that does not draw is that link alone, which says why. The link
+                // shows the source.
                 // `links` counts the block as one link the same way (`message_targets`).
                 Segment::Mermaid(diagram) => {
                     let key = diagram_key(&row.key, diagrams);
@@ -784,19 +785,35 @@ pub fn row_lines(
                     let open = opened.contains(&key);
                     let count = diagram.lines().count();
                     let drawn = diagram::draw(&diagram, room);
-                    let label = match (open, drawn.is_some()) {
-                        (true, _) => format!("▾ mermaid source ({count} lines)"),
-                        (false, true) => format!("▸ mermaid source ({count} lines)"),
-                        (false, false) => format!("▸ diagram not drawn (mermaid, {count} lines)"),
+                    let mark = if open { "▾" } else { "▸" };
+                    let label = match &drawn {
+                        Ok(drawn) if drawn.turned => {
+                            format!("{mark} mermaid source ({count} lines), drawn top to bottom")
+                        }
+                        Err(Some(why)) if !open => format!("▸ diagram not drawn: {why}"),
+                        Err(None) if !open => {
+                            format!("▸ diagram not drawn (mermaid, {count} lines)")
+                        }
+                        _ => format!("{mark} mermaid source ({count} lines)"),
                     };
                     let muted = Style::default().fg(theme::TEXT_MUTED);
                     let plain = |text: String| -> Vec<text::Cell> {
                         text.chars().map(|char| (char, None, muted)).collect()
                     };
-                    let mut shown: Vec<Vec<text::Cell>> =
-                        drawn.unwrap_or_default().into_iter().map(plain).collect();
+                    let rows = drawn.map(|drawn| drawn.rows).unwrap_or_default();
+                    let mut shown: Vec<Vec<text::Cell>> = rows
+                        .iter()
+                        .map(|row| {
+                            let spans = row.spans.iter();
+                            spans
+                                .flat_map(|span| {
+                                    span.content.chars().map(|char| (char, None, span.style))
+                                })
+                                .collect()
+                        })
+                        .collect();
                     shown.push(
-                        label
+                        truncate_to_width(&label, room)
                             .chars()
                             .map(|char| (char, Some(nth), link_style(false)))
                             .collect(),

@@ -256,14 +256,14 @@ fn overview_lines(text: &str, width: usize) -> Vec<Line<'static>> {
     for segment in super::chat_markdown::segments(text) {
         let markdown = match segment {
             Segment::Mermaid(diagram) => match super::diagram::draw(&diagram, width) {
-                Some(rows) => {
-                    lines.extend(
-                        rows.into_iter()
-                            .map(|row| Line::styled(row, Style::default().fg(theme::TEXT_MUTED))),
-                    );
+                Ok(drawn) => {
+                    lines.extend(drawn.rows);
+                    if drawn.turned {
+                        lines.push(muted("Drawn top to bottom to fit"));
+                    }
                     continue;
                 }
-                None => format!("```mermaid\n{diagram}\n```"),
+                Err(_) => format!("```mermaid\n{diagram}\n```"),
             },
             Segment::Markdown(markdown) => markdown,
         };

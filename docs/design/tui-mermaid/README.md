@@ -1,29 +1,24 @@
 # TUI chat: mermaid drawings (task 612)
 
 The owner (wsx 6886): "the transcript diagram mermaid rendering is a bit weird? can we take it from
-pi's (or pyg's) version?" Nothing is built yet: this waits on the owner's pick.
+pi's (or pyg's) version?"
 
-**Pick: run Pi's own renderer, `lovely-mermaid` 0.3.3, inside wsx** on an embedded JavaScript engine
-(QuickJS). No node, no translation: it drew all 174 test blocks exactly as node does.
+**Built (wsx 6913): wsx runs Pi's own renderer, `lovely-mermaid` 0.3.3,** on an embedded JavaScript
+engine (QuickJS, `crates/wsx-mermaid`). No node, no translation: it drew all 174 test blocks exactly
+as node does.
 
 ## Pictures
 
-Real `wsx chat` in a private terminal (`capture.py`). "Today" is this branch's build. "Pi" is a
-throwaway build that put `lovely-mermaid`'s drawing into the chat, with Pi's colouring by part
-(box lines muted, edges accent) in wsx's own colours. The blocks are from this repository's docs.
+Real `wsx chat` in a private terminal (`capture.py`), blocks from this repository's docs. "Before" is
+the `mermaid-text` build.
 
-| | today | Pi's drawing |
+| | before | now |
 |---|---|---|
-| left to right, with labels | ![](today-left-right.png) | ![](pi-left-right.png) |
-| top down, with decisions | ![](today-top-down.png) | ![](pi-top-down.png) |
-| state diagram | ![](today-state.png) | ![](pi-state.png) |
-
-At 80 columns neither fits the left-to-right one. The web already redraws such a flowchart top to
-bottom (`docs/web-client-chat.md` "Diagrams"); the build does the same in the terminal.
-
-| today, 80 columns | Pi, 80 columns | Pi, drawn top to bottom |
-|---|---|---|
-| ![](today-narrow.png) | ![](pi-narrow.png) | ![](pi-narrow-top-down.png) |
+| left to right, with labels | ![](today-left-right.png) | ![](built-left-right.png) |
+| top down, with decisions | ![](today-top-down.png) | ![](built-top-down.png) |
+| state diagram | ![](today-state.png) | ![](built-state.png) |
+| 80 columns: drawn top to bottom, as the web does | ![](today-narrow.png) | ![](built-narrow.png) |
+| a sequence diagram wider than the chat | | ![](built-too-wide.png) |
 
 ## All blocks
 
@@ -91,11 +86,11 @@ Measured for the pick: QuickJS starts in 6 ms and draws a block in 1.6 ms at the
 most (release build, this Mac). `rquickjs` 0.15 ships bindings for both release targets
 (`aarch64` and `x86_64` Apple) and needs Rust 1.87.
 
-## If picked: how it works and how it is proved
+## How it works and how it is proved
 
 ```mermaid
 flowchart TD
-  B[mermaid block, the room in columns] --> D[wsx_mermaid draw]
+  B[mermaid block, the room in columns] --> D[wsx_mermaid render]
   D -->|fits, no warnings| A[the drawing in colour, source link]
   D -->|too wide, flowchart LR or RL| T[draw again top to bottom]
   D -->|too wide, any other| N[link: needs N columns]
@@ -104,26 +99,20 @@ flowchart TD
   T -->|too wide| N
 ```
 
-- `ui/diagram.rs` stays the one owner for the chat and the overview; `mermaid-text` leaves the build.
+- `ui/diagram.rs` is the one owner for the chat and the overview. Colours by part, as Pi's: box lines
+  muted, edges and titles accent, labels plain. Mermaid `classDef` colours are not applied.
 - Mermaid source reaches the engine as a string argument and is never run as code.
-- Tests: this repository's docs blocks draw as `lovely-mermaid` does (art written once with node);
-  each of them, and each cut off at every line, ends within the width or at the source, with no panic;
-  `capture.py` retakes the pictures.
-- `THIRD-PARTY-NOTICES.md` gains `lovely-mermaid` (with SpaceXAI, whose renderer it began from),
-  `rquickjs` and QuickJS.
-- Kinds drawn become flowchart, state, sequence, class, ER, pie, mindmap, timeline and git graph.
-  Gantt, journey, quadrant, sankey, XY, packet, requirement, architecture and block diagrams, which
-  `mermaid-text` also draws, would show their source, as in Pi. None is among the 174.
-
-Wording for `docs/tasks.md` "TUI" (held by other tasks), in place of "a `mermaid` block that fits …
-(`ui/diagram.rs`, on a worker thread)":
-
-> a `mermaid` block draws as Pi draws it (`lovely-mermaid`, run by `crates/wsx-mermaid`), its source
-> behind a link under it; a left-to-right flowchart too wide for the chat is drawn top to bottom; one
-> that does not fit or does not fully parse is only the link, which says why (`ui/diagram.rs`).
+- `crates/wsx-mermaid/tests/golden.rs`: this repository's docs blocks, and a few for the other kinds
+  and for wide characters, draw as under node (`golden.mjs` writes them). `ui/diagram.rs` tests: each,
+  also cut off at every line, ends within the width or at the source link, with no panic.
+- A version bump: `scripts/vendor-lovely-mermaid.sh`, then `golden.mjs`.
+- Kinds drawn: flowchart, state, sequence, class, ER, pie, mindmap, timeline and git graph. Gantt,
+  journey, quadrant, sankey, XY, packet, requirement, architecture and block diagrams, which
+  `mermaid-text` also drew, show their source, as in Pi. None is among the 174.
+- No time limit on a drawing: the renderer caps nodes, edges and canvas size, but a 40,000-character
+  label takes 0.15 s and a 1,000,000-character one 3.9 s (release build, this Mac).
 
 ## Not checked
 
-- pyg's copy: its checkout is not at the path the `pyg` shell command names, so Pi's installed one was
-  the reference.
+- pyg's copy: Pi's installed one was the reference (wsx 6913 accepts it).
 - A Linux build with `rquickjs`: wsx releases macOS only.

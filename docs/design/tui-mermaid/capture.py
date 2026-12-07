@@ -2,7 +2,7 @@
 a fixture wsx of its own under .work/tui-mermaid. Each shows one chat reply holding one mermaid block
 of this repository's docs, drawn by the wsx binary given.
 
-    cargo build -p wsx -p wsx-daemon && python3 -B docs/design/tui-mermaid/capture.py today
+    cargo build -p wsx -p wsx-daemon && python3 -B docs/design/tui-mermaid/capture.py built
 
 argv: the pictures' prefix, then the binary (default target/debug/wsx).
 Inside a task boundary Chrome cannot start its own sandbox: it runs with --no-sandbox.
@@ -26,12 +26,13 @@ work = root / '.work/tui-mermaid'
 fixture = work / 'f'
 prefix = sys.argv[1]
 wsx = Path(sys.argv[2]).resolve() if len(sys.argv) > 2 else root / 'target/debug/wsx'
-# name: (document, columns, rows)
+# name: (document, which of its mermaid blocks, columns, rows)
 SHOTS = {
-    'left-right': ('docs/design/tui-home/README.md', 124, 24),
-    'top-down': ('docs/design/tui-refresh/README.md', 124, 96),
-    'state': ('docs/design/model-levels.md', 124, 30),
-    'narrow': ('docs/design/tui-home/README.md', 80, 50),
+    'left-right': ('docs/design/tui-home/README.md', 0, 124, 24),
+    'top-down': ('docs/design/tui-refresh/README.md', 0, 124, 96),
+    'state': ('docs/design/model-levels.md', 0, 124, 30),
+    'narrow': ('docs/design/tui-home/README.md', 0, 80, 50),
+    'too-wide': ('docs/secrets.md', 1, 100, 24),
 }
 
 shutil.rmtree(fixture, ignore_errors=True)
@@ -63,8 +64,8 @@ git('commit', '-q', '-m', 'start')
 subprocess.run([str(wsx), 'chat', 'new', 'wsx', '-p', 'wsx'], cwd=project, env=env, check=True, capture_output=True)
 
 
-def block(document):
-    return re.search(r'^```mermaid\n(.*?)^```', (root / document).read_text(), re.S | re.M).group(1)
+def block(document, nth):
+    return re.findall(r'^```mermaid\n(.*?)^```', (root / document).read_text(), re.S | re.M)[nth]
 
 
 def paint(tui, out):
@@ -85,12 +86,12 @@ def paint(tui, out):
 
 
 chrome = '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'
-for name, (document, cols, rows) in SHOTS.items():
+for name, (document, nth, cols, rows) in SHOTS.items():
     now = int(time.time() * 1000)
     entries = [{'kind': 'message', 'id': 1, 'from': 'owner', 'text': 'How does it move?'},
                {'kind': 'delivered', 'ids': [1]},
                {'kind': 'reply', 'id': 2, 'to': [1], 'quiet': False, 'asks': False,
-                'text': 'Like this.\n\n```mermaid\n%s```' % block(document)}]
+                'text': 'Like this.\n\n```mermaid\n%s```' % block(document, nth)}]
     (wsx_home / 'state/tasks/chats/wsx/log.jsonl').write_text(
         ''.join(json.dumps({**entry, 'unix_ms': now - 60_000 + i}) + '\n' for i, entry in enumerate(entries)))
     tui = TuiPty([str(wsx), 'chat'], project, dict(env), rows=rows, cols=cols)

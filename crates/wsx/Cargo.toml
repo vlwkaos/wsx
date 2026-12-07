@@ -17,6 +17,7 @@ path = "src/main.rs"
 [dependencies]
 wsx-core = { path = "../wsx-core", version = "=0.43.0" }
 wsx-web = { path = "../wsx-web", version = "=0.43.0" }
+wsx-mermaid = { path = "../wsx-mermaid", version = "=0.43.0" }
 
 ratatui = { workspace = true }
 crossterm = { workspace = true }
@@ -27,7 +28,6 @@ dirs = { workspace = true }
 glob = { workspace = true }
 libc = { workspace = true }
 base64 = { workspace = true }
-mermaid-text = { workspace = true }
 pulldown-cmark = { workspace = true }
 clap = { workspace = true }
 serde_json = { workspace = true }

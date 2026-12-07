@@ -6,6 +6,7 @@ members = [
     "crates/wsx-terminal",
     "crates/wsx-daemon",
     "crates/wsx-web",
+    "crates/wsx-mermaid",
     "tools/xtask",
 ]
 exclude = ["vendor/portable-pty"]
@@ -28,8 +29,6 @@ dirs = "5"
 glob = "0.3"
 libc = "0.2"
 base64 = "=0.22.1"
-# ^ Mermaid blocks as Unicode diagrams in the TUI chat and overview; vetted 2026-11-23 (MIT, forbid(unsafe), no processes).
-mermaid-text = "=0.58.0"
 # ^ The chat's and the overview's markdown: the parser only (no HTML writer, no getopts).
 pulldown-cmark = { version = "=0.13.6", default-features = false }
 
@@ -45,3 +44,6 @@ clap = { version = "4", features = ["derive"] }
 # debugger that needs locals: CARGO_PROFILE_DEV_DEBUG=full.
 [profile.dev]
 debug = "line-tables-only"
+# ^ QuickJS is C that runs the mermaid renderer: unoptimized, one drawing takes many times longer.
+[profile.dev.package.rquickjs-sys]
+opt-level = 3

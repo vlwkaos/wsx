@@ -1,0 +1,17 @@
+[package]
+name = "wsx-mermaid"
+description = "Mermaid source as Unicode terminal diagrams: lovely-mermaid on QuickJS"
+version.workspace = true
+edition.workspace = true
+# ^ lovely-mermaid/ is Apache-2.0 (THIRD-PARTY-NOTICES.md).
+license = "MIT AND Apache-2.0"
+repository.workspace = true
+publish = false
+
+[dependencies]
+serde = { workspace = true }
+serde_json = { workspace = true }
+# ^ QuickJS (C) with bindings for both release targets; the module loader only.
+rquickjs = { version = "=0.15.0", features = ["loader"] }
+# ^ Stands in for `Intl.Segmenter`, which QuickJS does not have (already in the build by ratatui).
+unicode-segmentation = "1"

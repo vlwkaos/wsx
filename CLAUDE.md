@@ -25,6 +25,7 @@ Tests that open a PTY or a Unix socket fail inside a command sandbox. Rerun them
 - `crates/wsx-daemon/` — `wsxd`: state, leases, streams, agent lifecycle, live handoff.
 - `crates/wsx/` — TUI (`app.rs`, `ui/`) and CLI (`cli.rs`).
 - `crates/wsx-web/` — hosted web client behind `wsx web serve`: `src/` server, `web/` browser files embedded as written (`docs/web-client.md`).
+- `crates/wsx-mermaid/` — the TUI chat's mermaid drawings: `lovely-mermaid`'s released JavaScript (vendored, pinned by `scripts/vendor-lovely-mermaid.sh`) on QuickJS.
 
 ## Where to look
 
