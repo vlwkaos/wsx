@@ -356,7 +356,8 @@ impl Home {
         let (region, sidebar) = self.view.as_ref().map_or((Region::Rail, true), |view| {
             (view.region, view.sidebar.get())
         });
-        self.close_view();
+        // ^ Moving down the list reads nothing again: only Esc and a close ask for a fresh read.
+        self.drop_view();
         self.open(index, chat);
         // ^ The next frame draws the sidebar again; a key before it finds the same layout.
         if let Some(view) = &mut self.view {
@@ -536,12 +537,20 @@ impl Home {
 
     /// `Esc` in the chat: back to the screen, keeping the unsent line.
     pub fn close_view(&mut self) {
-        if let Some(view) = self.view.take() {
-            let (name, drafts) = view.into_drafts();
-            self.drafts.insert(name, drafts);
+        if self.drop_view() {
             // ^ What the chat changed shows at once.
             self.read_now = true;
         }
+    }
+
+    /// The open chat goes, its unsent lines kept; true when there was one.
+    fn drop_view(&mut self) -> bool {
+        let Some(view) = self.view.take() else {
+            return false;
+        };
+        let (name, drafts) = view.into_drafts();
+        self.drafts.insert(name, drafts);
+        true
     }
 
     /// `n`: the New chat form in the selected row's project (the first without a row), whose

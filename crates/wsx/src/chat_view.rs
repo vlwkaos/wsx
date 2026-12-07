@@ -493,7 +493,7 @@ impl ChatView {
         self.ledger.as_ref().and_then(main_chat)
     }
 
-    /// A chat by its key: the main chat's name is the lead (none), as `open_chat(None)`
+    /// A chat by its key: the main chat's name is the lead (none), as `Home::open(project, None)`
     /// opens it.
     fn chat_key(&self, chat: Option<&str>) -> Option<String> {
         chat.filter(|name| Some(*name) != self.main_chat())
