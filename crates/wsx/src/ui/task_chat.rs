@@ -1167,10 +1167,16 @@ fn offer_line(offer: &Offer, width: usize, chosen: bool) -> Line<'static> {
     let name = truncate_to_width(&offer.name, width.saturating_sub(2));
     let room = width.saturating_sub(4 + cells(&name));
     let note = truncate_to_width(&offer.note, room);
+    // ^ A chosen entry is all in the text color: the muted one is lost on the selection.
+    let muted = if chosen {
+        theme::TEXT
+    } else {
+        theme::TEXT_MUTED
+    };
     let line = Line::from(vec![
         Span::raw("  "),
         Span::styled(name, Style::default().fg(theme::TEXT)),
-        Span::styled(format!("  {note}"), Style::default().fg(theme::TEXT_MUTED)),
+        Span::styled(format!("  {note}"), Style::default().fg(muted)),
     ]);
     match chosen {
         true => line.patch_style(theme::selected_row(false)),

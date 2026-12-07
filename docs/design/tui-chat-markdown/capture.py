@@ -1,6 +1,5 @@
-"""The pictures of README.md. `wsx chat` today (real captures from a fixture wsx of its own under
-.work/tui-chat-markdown, in a private PTY, scripts/tui_pty.py) and the planned screens (mock.py,
-drawn by hand: no code of the plan exists yet), at 80 and 160 columns.
+"""The built-* pictures of README.md: real captures of `wsx chat` from a fixture wsx of its own under
+.work/tui-chat-markdown, in a private PTY (scripts/tui_pty.py), at 80 and 160 columns.
     cargo build -p wsx -p wsx-daemon && python3 -B docs/design/tui-chat-markdown/capture.py
 Inside a task boundary Chrome cannot start its own sandbox: it runs with --no-sandbox.
 """
@@ -161,16 +160,27 @@ if __name__ == '__main__':
             ('built-compose', r'ENDWORD', ''),
         ])
         shoot(cols, ROWS, [('', r'HOME|CHATS', 'j'), ('', r'HOME|CHATS', '\r'), ('built-events', r'#12', '')])
-    sys.path.insert(0, str(here))
-    import mock  # noqa: E402
+    # ^ Folders last: they change Home's order, which the steps above go by.
+    for chat in ('lead-set-limits', 'release'):
+        (chats / chat / 'folder').write_text('Later')
     for cols in (80, 160):
-        for name, cells in mock.screens(cols, ROWS).items():
-            paint(cells, work / ('%s-%d.html' % (name, cols)))
+        shoot(cols, ROWS, [
+            ('built-folders', r'▾ Later', 'h'),
+            ('built-folded', r'▸ Later \(2\)', 'j'),
+            ('', r'▸ Later', '\r'),
+            ('', r'press i to write', 'iPlease ask @'),
+            ('built-lists', r'@release|@webapp|@lead', ''),
+        ])
     chrome = '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'
-    for page in sorted(work.glob('*.html')):
+    for page in sorted(work.glob('built-*.html')):
         cols = int(page.stem.rsplit('-', 1)[1])
-        subprocess.run([chrome, '--headless=new', '--no-sandbox', '--disable-gpu', '--hide-scrollbars',
-                        '--window-size=%d,%d' % (cols * 8.45 + 30, ROWS * 18 + 30),
-                        '--screenshot=%s' % (here / (page.stem + '.png')), 'file://%s' % page],
-                       check=True, capture_output=True)
+        # ^ A headless screenshot fails now and then: it is taken again.
+        for attempt in range(5):
+            shot = subprocess.run([chrome, '--headless=new', '--no-sandbox', '--disable-gpu', '--hide-scrollbars',
+                                   '--window-size=%d,%d' % (cols * 8.45 + 30, ROWS * 18 + 30),
+                                   '--screenshot=%s' % (here / (page.stem + '.png')), 'file://%s' % page],
+                                  capture_output=True)
+            if shot.returncode == 0:
+                break
+        shot.check_returncode()
     print(sorted(p.name for p in here.glob('*.png')))

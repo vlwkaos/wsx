@@ -813,8 +813,6 @@ fn status_bar_view(app: &App) -> StatusBarView {
                         "(n)ew chat".into(),
                         "(d)close chat".into(),
                         "(x)dismiss".into(),
-                        "(R)ename".into(),
-                        "(g)folder".into(),
                     ]);
                 }
                 hints.extend([

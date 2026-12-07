@@ -176,7 +176,15 @@ pub fn render(markdown: &str, width: usize, first: usize) -> (Vec<Vec<Cell>>, us
 /// `markdown` as one line of plain words: what a row of a list shows of a reply (`[the page](url)`
 /// reads `the page`, `**bold**` reads `bold`), its lines joined by a space.
 pub fn plain(markdown: &str) -> String {
-    let (lines, _) = render(markdown, usize::MAX / 4, 0);
+    // ^ A row's reply is clipped (`chats::LAST_REPLY_CHARS`): a link cut in its address would
+    // show as written, so only its words are kept.
+    let mut markdown = std::borrow::Cow::from(markdown);
+    if let Some((before, address)) = markdown.rsplit_once("](") {
+        if let Some((words, link)) = before.rsplit_once('[').filter(|_| !address.contains(')')) {
+            markdown = format!("{words}{link}…").into();
+        }
+    }
+    let (lines, _) = render(&markdown, usize::MAX / 4, 0);
     let words: Vec<String> = lines
         .iter()
         .map(|line| line.iter().map(|(char, ..)| *char).collect::<String>())
@@ -671,6 +679,8 @@ mod tests {
             "Done. See the page and the notes. • next"
         );
         assert_eq!(plain(""), "");
+        // ^ Clipped inside a link's address: the words, not the syntax.
+        assert_eq!(plain("see [the notes](https://exa…"), "see the notes…");
     }
 
     #[test]
