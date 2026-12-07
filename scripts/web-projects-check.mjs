@@ -9,8 +9,8 @@ import { designLint, launch, pair, pause } from "./web-cdp.mjs";
 
 const [adminUrl, adminCode, viewerUrl, viewerCode, captures, repo, busy] = process.argv.slice(2);
 const cdp = await launch({ captures, prefix: "projects-", timeoutSeconds: 200 });
-const { send, evaluate, until, viewport, capture, fail, cleanup, problems } = cdp;
-const linter = designLint({ evaluate, captures, file: "projects" });
+const { send, evaluate, until, viewport, capture, fail, cleanup, problems, setMotion } = cdp;
+const linter = designLint({ evaluate, setMotion, captures, file: "projects" });
 const name = path.basename(repo);
 // ^ Home lists a project by its main chat's row; the Projects page (`#/projects`, one step from Sessions) lists the projects and removes them.
 const rows = "[...document.querySelectorAll('.home-rows > .row:has(.home-row)')]";

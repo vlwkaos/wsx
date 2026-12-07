@@ -161,7 +161,7 @@ Motion shows that something arrived, changed or left; nothing moves for its own 
 
 ## Design lint
 
-The browser checks run the design linter of the ui-view-standards skill (`scripts/design-lint.js`, a vendored copy with its hash and date in two header lines; rules in the skill's `reference/LINT.md`) through `designLint()` in `scripts/web-cdp.mjs`, at 390 × 844 (touch) and 1280 × 800, on the screens the browser checks capture. A check fails on every un-kept error and counts warnings; a finding that is intended design goes in `scripts/design-lint-keep.json` as `{rule, selector, reason}`. Each check writes `design-lint-<check>.json` into the captures folder.
+The browser checks run the design linter of the ui-view-standards skill (`scripts/design-lint.js`, a vendored copy with its hash and date in two header lines; rules in the skill's `reference/LINT.md`) through `designLint()` in `scripts/web-cdp.mjs`, at 390 × 844 (touch) and 1280 × 800, on the screens the browser checks capture, under emulated `prefers-reduced-motion: reduce` so no CSS motion (a count's `pop`) is caught mid-frame. A check fails on every un-kept error and counts warnings; a finding that is intended design goes in `scripts/design-lint-keep.json` as `{rule, selector, reason}`. Each check writes `design-lint-<check>.json` into the captures folder.
 
 ## Zoom
 

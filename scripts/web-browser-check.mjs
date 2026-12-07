@@ -20,7 +20,7 @@ const { send, evaluate, until, untilApi, viewport, capture, fail, cleanup, probl
 const auditSource = auditPath ? fs.readFileSync(auditPath, "utf8") : null;
 const mobileSource = mobileAudit().source;
 // The main screens that get the design lint (scripts/design-lint.js), at 390x844 and 1280x800 only.
-const linter = designLint({ evaluate, captures, file: "browser" });
+const linter = designLint({ evaluate, setMotion, captures, file: "browser" });
 const LINTED = new Set(["inbox", "inbox-light", "projects", "projects-light", "project", "project-light", "chat-end", "chat-end-light",
   "files", "files-markdown", "settings", "settings-light", "settings-ui-light", "settings-ui-dark", "chat-queue-gaps", "chat-sent-gaps"]);
 const SIZES = [[320, 568, 2], [390, 844, 2], [1280, 800, 1]];

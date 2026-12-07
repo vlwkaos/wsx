@@ -41,7 +41,7 @@ const auditSource = auditPath ? fs.readFileSync(auditPath, "utf8") : null;
 const { file: mobilePath, source: mobileSource } = mobileAudit();
 if (!mobileSource) await fail(`no mobile audit at ${mobilePath}; set WSX_MOBILE_AUDIT`);
 // The main screens that get the design lint (scripts/design-lint.js), at 390x844 and 1280x800 only.
-const linter = designLint({ evaluate, captures, file: "tasks" });
+const linter = designLint({ evaluate, setMotion, captures, file: "tasks" });
 // ^ The server's bucket (`Paired`, burst 120, 240 a minute) lets 360 requests through in one minute from full;
 // the page's own busiest 60 s stays under 300, so the check's reads and a refill still fit (before #482: 329).
 const REQUESTS_PER_MINUTE = 300;
