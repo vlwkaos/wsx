@@ -4858,7 +4858,6 @@ def part_deploy(created=None):
     for n in pair:
         js('task', 'close', n, '--discard')
     slot_spans.unlink()
-    slot_config(60)
     pair = [js('task', 'new', 'WORK slot%d.txt' % i)['id'] for i in (3, 4)]
     holder_copy = wait(lambda: next(iter(slot_marks()), None), 'the first check run starts', 30)
     holder = next(n for n in pair if copy_name(n) == holder_copy)
