@@ -3,6 +3,7 @@
 //! owner's message and decisions, also run off it. ref: docs/tasks.md "TUI"
 use crate::{
     action::Action,
+    open_file,
     refresh::{self, Due},
     ui::{input::InputState, text_form::dispatch_text_edit},
 };
@@ -55,6 +56,13 @@ pub enum Target {
     More(String),
     /// A task named as `#N`: it opens the task beside the chat (`ChatScreen::task`).
     Task(u64),
+    /// An image a message shows (`![alt](files/<path>)`, `![alt](task/<n>/<path>)`): Enter and a
+    /// click open the file in the system's viewer (`open_file`). `task` is the open task whose
+    /// working copy holds it; none is the main checkout.
+    Image {
+        task: Option<u32>,
+        path: String,
+    },
     /// A web address (`https:`, `http:`, `mailto:`): Enter and a click show it on the status line;
     /// a terminal that reads OSC 8 opens it from the text (`hyperlink`). wsx opens nothing itself.
     Url(String),
@@ -227,7 +235,8 @@ const FILE_BYTES: u64 = 256 * 1024;
 
 /// The lines of `relative`, a file of `main` (never under `.git`, none through a link out of it),
 /// at most `FILE_BYTES` of it.
-fn read_file(main: &Path, relative: &str) -> Result<Vec<String>, String> {
+/// The file `relative` of `root`, resolved: nothing under `.git`, no `..`, no symlink out of `root`.
+fn inside(root: &Path, relative: &str) -> Result<PathBuf, String> {
     let path = Path::new(relative);
     let normal = path
         .components()
@@ -235,7 +244,7 @@ fn read_file(main: &Path, relative: &str) -> Result<Vec<String>, String> {
     if !normal {
         return Err("not a file of the project".into());
     }
-    let root = main.canonicalize().map_err(|error| error.to_string())?;
+    let root = root.canonicalize().map_err(|error| error.to_string())?;
     let real = root
         .join(path)
         .canonicalize()
@@ -243,6 +252,11 @@ fn read_file(main: &Path, relative: &str) -> Result<Vec<String>, String> {
     if !real.starts_with(&root) || !real.is_file() {
         return Err("not a file of the project".into());
     }
+    Ok(real)
+}
+
+fn read_file(main: &Path, relative: &str) -> Result<Vec<String>, String> {
+    let real = inside(main, relative)?;
     let mut bytes = Vec::new();
     std::fs::File::open(&real)
         .and_then(|file| file.take(FILE_BYTES + 1).read_to_end(&mut bytes))
@@ -1109,6 +1123,15 @@ impl ChatScreen {
             Some(Target::Session(id)) => self.session = Some(id),
             Some(Target::Task(id)) => self.task = Some(id),
             Some(Target::Url(url)) => self.notice = Some((url, false)),
+            Some(Target::Image { task, path }) => {
+                let opened = self
+                    .image_path(task, &path)
+                    .and_then(|file| open_file::file(&file));
+                self.notice = Some(match opened {
+                    Ok(()) => (format!("Opened {path}"), false),
+                    Err(error) => (format!("{path}: {error}"), true),
+                });
+            }
             Some(Target::Thread(key)) => self.open_thread(Some(key)),
             Some(Target::File(path)) => match read_file(&self.main, &path) {
                 Ok(lines) => {
@@ -1298,6 +1321,7 @@ impl ChatScreen {
             }
             Action::InputChar('n') if list.next.is_some() => self.read_media(true),
             Action::Select => self.open_media_item(),
+            Action::InputChar('o') => self.open_media_file(),
             _ => {}
         }
     }
@@ -1319,6 +1343,50 @@ impl ChatScreen {
             max_scroll: Cell::new(0),
         });
         self.focus = Focus::File;
+    }
+
+    /// Where an image a message shows is: the main checkout's, or an open task's working copy.
+    fn image_path(&self, task: Option<u32>, relative: &str) -> Result<PathBuf, String> {
+        let root = match task {
+            None => self.main.clone(),
+            Some(task) => store::TaskDir::open(&self.store, task)
+                .and_then(|dir| dir.read_record())
+                .map(|record| record.working_copy)
+                .map_err(|error| format!("task #{task}: {error:#}"))?,
+        };
+        inside(&root, relative)
+    }
+
+    /// Where a media item's file is: a capture in its task's folder, a linked or uploaded file in
+    /// the main checkout. None when it has no path.
+    fn media_path(&self, item: &media::Item) -> Option<PathBuf> {
+        let path = item.path.as_deref()?;
+        match item.source {
+            media::Source::Capture => store::TaskDir::open(&self.store, item.task?)
+                .ok()
+                .map(|dir| dir.file(path)),
+            _ => Some(self.main.join(path)),
+        }
+    }
+
+    /// `o` on a media item: its file in the system's viewer.
+    fn open_media_file(&mut self) {
+        let Some(item) = self
+            .media
+            .as_ref()
+            .and_then(|list| list.items.get(list.selected))
+        else {
+            return;
+        };
+        let opened = match (self.media_path(item), item.gone) {
+            (_, true) => Err("the file is gone".to_string()),
+            (None, _) => Err("this item has no file".to_string()),
+            (Some(path), false) => open_file::file(&path),
+        };
+        self.notice = Some(match opened {
+            Ok(()) => ("Opened the file".into(), false),
+            Err(error) => (error, true),
+        });
     }
 
     /// What a media item is and where its file is: the TUI shows no pixels, so the path is the
@@ -1344,13 +1412,7 @@ impl ChatScreen {
             lines.push(format!("verdict: {verdict:?}").to_lowercase());
         }
         lines.push(format!("posted {} ago", age(item.unix_ms)));
-        let path = item.path.as_deref().and_then(|path| match item.source {
-            media::Source::Capture => store::TaskDir::open(&self.store, item.task?)
-                .ok()
-                .map(|dir| dir.file(path)),
-            _ => Some(self.main.join(path)),
-        });
-        match (path, item.gone) {
+        match (self.media_path(item), item.gone) {
             (Some(path), false) => lines.push(format!("file: {}", path.display())),
             (_, true) => lines.push("removed: the file is gone".into()),
             _ => {}

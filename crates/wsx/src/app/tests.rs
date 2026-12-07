@@ -5571,3 +5571,46 @@ fn a_long_message_wraps_in_the_message_line_with_the_cursor_on_its_row() {
     let cursor = screen.get_cursor_position().unwrap();
     assert_eq!((cursor.x, cursor.y), (1 + 74, first + 1));
 }
+
+/// An image line in a message is a link: a click opens its file through the one opener; a file
+/// that is not there, or outside the project, is said on the status line and nothing starts.
+#[test]
+fn a_click_on_an_image_line_goes_to_the_opener() {
+    use wsx_core::task::chat::{chat_rows, Names};
+    let (mut app, mut terminal) = chats_app(80);
+    chats_home(&mut app).open(0, Some("plain".into()));
+    let log: Vec<wsx_core::task::chat_host::ChatEntry> = vec![serde_json::from_value(
+        serde_json::json!({ "unix_ms": 100, "kind": "message", "id": 1, "from": "owner",
+                            "text": "![the shot](files/docs/none.png)\n\n![out](files/../secret.png)" }),
+    )
+    .unwrap()];
+    let refs: Vec<&_> = log.iter().collect();
+    let view = chats_home(&mut app).view.as_mut().unwrap();
+    view.chat.rows = chat_rows(&refs, &[], &[], &[], &Names { own: "Atlas" });
+    view.chat.loaded = true;
+    draw_chats(&mut app, 80);
+    let messages = chats_home(&mut app).areas.messages.get();
+    let last = messages.y + messages.height - 1;
+    for (row, said) in [
+        (last - 2, "docs/none.png: "),
+        (last, "../secret.png: not a file of the project"),
+    ] {
+        app.dispatch(
+            Action::MouseClick {
+                col: messages.x + 4,
+                row,
+            },
+            &mut terminal,
+        )
+        .unwrap();
+        let notice = chats_home(&mut app)
+            .view
+            .as_ref()
+            .unwrap()
+            .chat
+            .notice
+            .clone();
+        let (words, failed) = notice.expect("the click said something");
+        assert!(failed && words.starts_with(said), "{words}");
+    }
+}

@@ -70,6 +70,17 @@ fn target_of(href: &str) -> Option<Target> {
         .then(|| Target::Url(href.to_string()))
 }
 
+/// What an image's address opens: a file of the main checkout or of an open task's working copy.
+fn image_of(href: &str) -> Option<Target> {
+    if let Some(path) = chat::file_href(href) {
+        return Some(Target::Image { task: None, path });
+    }
+    chat::task_file_href(href).map(|(task, path)| Target::Image {
+        task: Some(task),
+        path,
+    })
+}
+
 /// `words` as plain words and task mentions: `#N` (1 to 6 digits) after the start or a
 /// character that is not a letter, digit or `&`, and before one that is not a letter or digit.
 fn mentions(words: &str) -> Vec<(&str, Option<u64>)> {
@@ -126,10 +137,9 @@ pub fn targets(markdown: &str) -> Vec<Target> {
             }
             Event::Start(Tag::Image { dest_url, .. }) => {
                 flush(&mut plain, &mut out);
-                image = chat::file_href(&dest_url).is_some();
-                if image {
-                    out.extend(target_of(&dest_url));
-                }
+                let target = image_of(&dest_url);
+                image = target.is_some();
+                out.extend(target);
             }
             Event::End(TagEnd::Link) => links -= 1,
             Event::End(TagEnd::Image) => image = false,
@@ -336,7 +346,7 @@ impl Walker {
             Tag::Image { dest_url, .. } => {
                 // ^ The TUI shows no picture: an image of a file is a link whose words are its
                 // address; any other keeps its alt words.
-                if let Some(Target::File(path)) = target_of(&dest_url) {
+                if let Some(Target::Image { path, .. }) = image_of(&dest_url) {
                     self.links += 1;
                     self.link = Some(self.first + self.links - 1);
                     let style = self.style();
@@ -725,7 +735,10 @@ mod tests {
                 Target::Task(3),
                 Target::Url("https://a.dev".into()),
                 Target::Task(4),
-                Target::File("x.png".into()),
+                Target::Image {
+                    task: None,
+                    path: "x.png".into(),
+                },
                 Target::Session(9),
             ]
         );

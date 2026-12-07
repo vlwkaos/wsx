@@ -10,6 +10,7 @@ mod event;
 mod follow;
 mod home;
 mod hyperlink;
+mod open_file;
 mod panel_view;
 mod refresh;
 mod review;

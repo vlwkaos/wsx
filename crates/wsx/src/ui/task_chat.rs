@@ -298,7 +298,12 @@ pub fn hints(chat: &ChatScreen) -> Vec<String> {
             "Esc: back".into(),
         ],
         Focus::Media => {
-            let mut hints = vec!["Enter: details".into(), "(v)kind".into(), "(t)ask".into()];
+            let mut hints = vec![
+                "Enter: details".into(),
+                "(o)pen".into(),
+                "(v)kind".into(),
+                "(t)ask".into(),
+            ];
             if chat.media.as_ref().is_some_and(|list| list.next.is_some()) {
                 hints.push("n: more".into());
             }
