@@ -211,7 +211,6 @@ export function TaskPage({ project, task, onClose, onMention, onReply, grip }) {
   // ^ Words on every width: the sheet's actions are few, and × and ✓ mean Fail and Pass in To check.
   // ^ One filled button: the decision the owner is asked for (Pass, Approve, Answer; Land only when no Answer waits).
   const decision = actions.includes("answer") ? "answer" : actions.includes("pass") ? "pass" : detail.approvals.length ? "approve" : "land";
-  // ^ A task that changed nothing has Close where Land would be (wsx-core `view::owner_actions`).
   const button = (label, onClick, { decides, ...extra } = {}) => html`
     <button class=${decides ? "button button-primary" : "button"} type="button" disabled=${busy} onClick=${onClick} ...${extra}>${label}</button>`;
   // ^ The story above says what each action is for; the row holds the buttons alone.
@@ -233,6 +232,7 @@ export function TaskPage({ project, task, onClose, onMention, onReply, grip }) {
       onMention(task);
     }, { "aria-label": `Answer #${task}: mention it in the chat`, decides: decision === "answer" }),
     actions.includes("land") && button(action.busy === "land" ? "Landing…" : "Land", () => action.run("land"), { decides: decision === "land" }),
+    // ^ A task that changed nothing has Close where Land would be (wsx-core `view::owner_actions`).
     actions.includes("close") && button(action.busy === "close" ? "Closing…" : "Close", () => action.run("close"), { decides: decision === "land" }),
     // ^ By hand: the owner's own session in the task's copy, with the worker's conversation.
     // ^ The tooltip says the rest (docs/web-client-tasks.md "Task sheet").

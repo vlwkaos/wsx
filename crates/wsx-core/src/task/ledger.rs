@@ -98,6 +98,9 @@ pub fn for_agent(mut ledger: Value) -> Value {
             .is_some_and(|chat| private.iter().any(|name| name == chat))
         {
             item["label"] = "".into();
+            if let Some(title) = item.get_mut("title") {
+                *title = "".into();
+            }
         }
     }
     ledger

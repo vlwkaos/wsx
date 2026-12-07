@@ -6,7 +6,7 @@ use serde_json::{json, Value};
 use std::fs;
 use wsx_core::task::checks::{self, CheckItem};
 use wsx_core::task::store::{TaskDir, RECORD_FILE, RESULT_FILE};
-use wsx_core::task::{chats, needs, status, view, LogEvent, ReviewVerdict, TaskState};
+use wsx_core::task::{chats, ledger, needs, status, view, LogEvent, ReviewVerdict, TaskState};
 
 const PROJECT: &str = "demo-0a1b2c3d";
 
@@ -23,7 +23,7 @@ fn ready(extra: Value) -> TaskDir {
         "default_branch": "main", "base": "abc", "branch": "wsx/t", "working_copy": "/p-t",
         "pane_id": null, "adapter": "claude", "model": "m", "checks": ["true"],
         "agent_session": null, "state": "ready", "revision": 1, "paths_total": 3, "commits": 2,
-        "created_by": "owner", "created_unix_ms": 1, "updated_unix_ms": 2,
+        "created_by": "owner", "created_unix_ms": 1, "updated_unix_ms": 2, "title": "Find by title",
     });
     record
         .as_object_mut()
@@ -176,6 +176,16 @@ fn each_kind_of_ready_task_says_what_to_do_check_and_land() {
     let you = needs::Attention::read(PROJECT, false).items;
     let first = you.iter().find(|item| item.task == Some(two.id)).unwrap();
     assert_eq!(first.label, "#1: open, check 2 things, then Land");
-    assert!(first.title.is_some());
+    let title = first.title.clone().expect("the title beside the words");
+
+    // An agent reads neither the words nor the title of what waits in a private chat.
+    let hidden = ledger::for_agent(json!({
+        "chats": [{ "name": first.chat, "private": true }], "for_you": you,
+    }));
+    let hidden = hidden["for_you"].to_string();
+    assert!(
+        !hidden.contains(&title) && !hidden.contains("then Land"),
+        "{hidden}"
+    );
     let _ = fs::remove_dir_all(&state);
 }

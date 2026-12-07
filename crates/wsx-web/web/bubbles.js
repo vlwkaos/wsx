@@ -54,9 +54,9 @@ export function conversation(entries, resolutions, approvals = [], checks = [], 
     // ^ The lead's own reply in the thread is the ask: no second copy of its words.
     const told = need.ask == null ? -1 : rows.findIndex((row) => row.id === need.ask && row.thread === key);
     // ^ A land is asked above the task's To check items, which the host adds just before it.
-    const when_asked = need.kind !== "land" ? need.since_unix_ms
+    const askedAt = need.kind !== "land" ? need.since_unix_ms
       : Math.min(need.since_unix_ms, ...rows.filter((row) => row.kind === "check" && row.thread === key).map((row) => row.at - 1));
-    if (told < 0) rows.push({ kind: "ask", key: `ask-${key}`, thread: key, at: when_asked, name: `#${need.task}`, text: need.text, attachments: need.attachments, need });
+    if (told < 0) rows.push({ kind: "ask", key: `ask-${key}`, thread: key, at: askedAt, name: `#${need.task}`, text: need.text, attachments: need.attachments, need });
     else rows[told] = { ...rows[told], kind: "ask", need };
   }
   rows.sort((left, right) => left.at - right.at);
