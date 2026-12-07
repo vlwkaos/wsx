@@ -954,9 +954,8 @@ impl Home {
         self.made = None;
         let (name, path) = self.projects[project].clone();
         let drafts = self.drafts.remove(&name).unwrap_or_default();
-        let folded = self.folded_items.contains(&(name.clone(), chat.clone()));
         let mut view = ChatView::new(name, path, chat, drafts);
-        view.chat.folded = folded;
+        view.chat.folded = self.folded_items.contains(&fold_key(&view));
         self.view = Some(Box::new(view));
         self.share_chats();
     }
@@ -997,8 +996,7 @@ impl Home {
         let Some(view) = self.view.take() else {
             return false;
         };
-        // ^ The name `open` was given, as `open` looks it up.
-        let key = (view.project.clone(), view.chat.chat.clone());
+        let key = fold_key(&view);
         match view.chat.folded {
             true => self.folded_items.insert(key),
             false => self.folded_items.remove(&key),
@@ -1154,6 +1152,11 @@ impl UsageView {
         }
         true
     }
+}
+
+/// An open chat's key in `Home::folded_items`: its project and the name `open` was given.
+fn fold_key(view: &ChatView) -> (String, Option<String>) {
+    (view.project.clone(), view.chat.chat.clone())
 }
 
 /// The rows of Home and the items of For you from each project's ledger (`None`: not read yet).

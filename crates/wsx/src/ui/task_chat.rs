@@ -1298,6 +1298,7 @@ fn item_lines(chat: &ChatScreen, width: usize) -> (Vec<Line<'static>>, Option<us
 
 /// The folded items: what waits, as counts, in the attention color while something asks the
 /// owner; a part with none is left out. ref: docs/tasks.md "TUI"
+/// ^ Not `heading`'s counts: that puts waits under approvals and counts only questions as asks.
 fn folded_line(chat: &ChatScreen, width: usize) -> Line<'static> {
     let count = |of: fn(&Item) -> bool| chat.items.iter().filter(|item| of(item)).count();
     let asks = count(|item| match item {
@@ -1307,8 +1308,9 @@ fn folded_line(chat: &ChatScreen, width: usize) -> Line<'static> {
     });
     let approvals = count(|item| matches!(item, Item::Approval { .. }));
     let waits = count(|item| matches!(item, Item::Waiting { .. }));
-    // ^ The main chat holds its To check items as task rows: count the items, as the heading does.
-    let all = match chat.thread {
+    // ^ Outside a task's thread the To check items are behind task rows: count the items, as the
+    // heading does.
+    let all = match chat.thread_task() {
         Some(_) => &chat.items,
         None => &chat.every,
     };

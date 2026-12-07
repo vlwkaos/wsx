@@ -6395,6 +6395,20 @@ fn a_dash_folds_the_chats_items_to_their_counts() {
     let chat = &chats_home(&mut app).view.as_ref().unwrap().chat;
     assert_eq!((chat.composer.value(), chat.folded), ("-", true));
     press(&mut app, Action::InputEscape);
+    press(&mut app, Action::InputChar('/'));
+    press(&mut app, Action::InputChar('-'));
+    let chat = &chats_home(&mut app).view.as_ref().unwrap().chat;
+    assert_eq!((chat.find.value(), chat.folded), ("-", true));
+    press(&mut app, Action::InputEscape);
+
+    // ^ A reply's thread has the chat's rows under it, not a task's items: the same counts.
+    chats_home(&mut app).view.as_mut().unwrap().chat.thread = Some("reply-1".into());
+    let threaded = screen(&mut app);
+    assert!(
+        threaded.contains("▸ 1 asks you · 1 approval · 1 to check  (-) show"),
+        "{threaded}"
+    );
+    chats_home(&mut app).view.as_mut().unwrap().chat.thread = None;
 
     press(&mut app, Action::InputEscape);
     assert!(chats_home(&mut app).view.is_none(), "back on Home");

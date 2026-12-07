@@ -19,6 +19,7 @@ Releases before 0.43.0 are on [GitHub Releases](https://github.com/vlwkaos/wsx/r
 - Tasks: the hourly prune removes an entry of a checkout's `.work` that nothing changed for `tasks.prune.scratchDays` (default 3, 0 off), such as mock images and old run folders, and posts a `pruned:` line.
 - TUI: from 130 columns the chat has a rail of chats (`^g` gives it the keys); a `#N` in a message opens that task beside the chat; `⌥Enter` starts a new line; a mermaid block is drawn as a Unicode diagram when it fits.
 - Web: a chat's `⋯` renames the chat and its lead, and the main chat's its lead, in a sheet from the bottom.
+- TUI: `-` in the chat folds the items under it to one line of counts (`▸ 2 ask you · 12 to check  (-) show`) and shows them again; each chat keeps its fold until `wsx chat` ends.
 
 ### Changed
 

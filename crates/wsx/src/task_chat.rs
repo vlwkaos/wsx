@@ -871,7 +871,7 @@ impl ChatScreen {
     }
 
     /// The task of the open thread (`task-<n>`).
-    fn thread_task(&self) -> Option<u32> {
+    pub fn thread_task(&self) -> Option<u32> {
         self.thread.as_deref()?.strip_prefix("task-")?.parse().ok()
     }
 
