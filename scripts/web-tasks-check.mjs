@@ -1575,8 +1575,8 @@ await until(`!document.querySelector('.log .typing') && ${replies} > ${beforeLon
 for (let last = -1, same = 0; same < 4;) { const height = await evaluate("document.querySelector('.log').scrollHeight"); same = height === last ? same + 1 : 0; last = height; await pause(150); }
 
 phase("The task sheet: a chip or a reservoir row opens it over the ");
-// --- The task sheet: a chip or a reservoir row opens it over the chat, and the chat does not
-// scroll; Escape, Back and a swipe down close it, the composer keeps its draft and gets the
+// --- The task sheet: a chip opens it over the chat, a reservoir row its thread, and the chat does
+// not scroll; Escape, Back and a swipe down close it, the composer keeps its draft and gets the
 // focus back.
 const logTop = () => evaluate("document.querySelector('.log').scrollTop");
 await evaluate("document.querySelector('.log').scrollTop = 40");
@@ -1584,7 +1584,14 @@ await pause(200);
 const top0 = await logTop();
 await openReservoir();
 await evaluate(`${rowOf("#2")}.querySelector('.row-open').click()`);
-await until(`location.hash === '${chat}/task/2' && !!document.querySelector('dialog.task-sheet[open] .story')`, "a reservoir row did not open the task sheet");
+await until(`location.hash === '${chat}/thread/task-2' && !!document.querySelector('dialog.task-sheet[open] .thread-page')`, "a reservoir row did not open the task's thread");
+if (await logTop() !== top0) await fail(`a row moved the chat from ${top0} to ${await logTop()}`);
+await closeSheet("the thread a row opened", chat);
+await closeReservoir();
+if (await logTop() !== top0) await fail(`closing the sheet moved the chat from ${top0} to ${await logTop()}`);
+await evaluate("[...document.querySelectorAll('.log .task-chip')].find((chip) => chip.textContent.trim() === '#2').click()");
+await until(`location.hash === '${chat}/task/2' && !!document.querySelector('dialog.task-sheet[open] .story')`, "a chip did not open the task sheet");
+if (await logTop() !== top0) await fail(`a chip moved the chat from ${top0} to ${await logTop()}`);
 // ^ The sheet's agent: the detail's `agent` field and its words beside the health.
 const sheetAgent = await evaluate(`fetch('api/tasks/${project}/t/2').then((r) => r.json()).then((view) => view.agent)`);
 if (!sheetAgent?.model || "fallback" in sheetAgent) await fail(`the task detail's agent is ${JSON.stringify(sheetAgent)}`);
@@ -1592,13 +1599,6 @@ if (!sheetAgent.effort || (await text(".task-sheet .progress-model"))[0] !== `${
 // ^ The task's usage line (docs/web-client-tasks.md "Task sheet").
 const usageLine = (await text(".task-sheet .task-usage"))[0] ?? "";
 if (!/^Usage: \$\d+\.\d\d · in \d+k? · cache \S+ read \/ \S+ write · out \S+ · \d+ turns?$/.test(usageLine)) await fail(`the task's usage line reads ${usageLine}`);
-if (await logTop() !== top0) await fail(`a row moved the chat from ${top0} to ${await logTop()}`);
-await closeSheet("the sheet a row opened", chat);
-await closeReservoir();
-if (await logTop() !== top0) await fail(`closing the sheet moved the chat from ${top0} to ${await logTop()}`);
-await evaluate("[...document.querySelectorAll('.log .task-chip')].find((chip) => chip.textContent.trim() === '#2').click()");
-await until(`location.hash === '${chat}/task/2' && !!document.querySelector('dialog.task-sheet[open] .story')`, "a chip did not open the task sheet");
-if (await logTop() !== top0) await fail(`a chip moved the chat from ${top0} to ${await logTop()}`);
 await closeSheet("the sheet a chip opened");
 await click(".jump");
 await until(atEnd, "Jump to latest did not return to the end");

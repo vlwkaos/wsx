@@ -114,6 +114,7 @@ Releases before 0.43.0 are on [GitHub Releases](https://github.com/vlwkaos/wsx/r
 
 - Tasks: a Claude token that expires no longer fails a task or chat turn. Inside the agent boundary the new token cannot be saved to the keychain, so the host refreshes it outside and sends the turn again; you are asked to sign in only when that does not help.
 - Web: a task that waited for you after you answered it showed twice in its chat, in place of the line that said it got the answer.
+- Web: after you answered a task and it waited for you again, its chat showed it twice, and the line saying it got the answer was gone.
 - Tasks: when a chat asked another chat something for the owner, its reply passing the answer on was a muted line. It is now a bubble: the answer is logged with `for_owner`, the owner messages of the turn that asked, and `wsx chat read --json` lists the `bubbles`. A consult from a turn with only events stays muted, and so do replies already logged.
 - Tasks: a chat host that had just started could be closed by the cleanup pass of a repo service starting beside it, so the owner's message waited with no answer. wsxd listed a new session as exited until its program ran.
 - Deploys: when a deploy or release fails or is killed, what it left in its copy's `.work` (a test's diagnostics) is kept at `<main checkout>/.work/<copy's name>` (with `-<unix ms>` added when that name is taken), named at the end of its output, instead of going with the copy. A run copy no longer gets the main checkout's `.work`.
