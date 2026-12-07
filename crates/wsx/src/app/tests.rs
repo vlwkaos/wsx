@@ -5255,6 +5255,7 @@ fn chats_app(width: u16) -> (App, Tui) {
         last_unix_ms: at,
         line: format!("{chat} said hello"),
         asks: false,
+        busy: false,
     };
     home.chats = vec![row("shared", 20), row("plain", 10)];
     home.loaded = true;
@@ -5499,5 +5500,36 @@ fn usage_shows_over_the_sidebar_at_a_wide_width() {
     assert!(
         !text.contains("press i to write"),
         "the chat is not drawn over it"
+    );
+}
+
+/// A chat whose lead works shows the working mark on its Home row, and only on its row; the host
+/// is asked once for each chat of a check (the web's `busy`).
+#[test]
+fn a_busy_chat_shows_the_working_mark_on_its_home_row() {
+    let (mut app, _terminal) = chats_app(80);
+    let row_text = |screen: &ratatui::buffer::Buffer, y: u16| -> String {
+        (0..80)
+            .map(|x| screen[(x, y)].symbol().to_string())
+            .collect()
+    };
+    let list = chats_home(&mut app).areas.list.get();
+    let quiet = draw_chats(&mut app, 80);
+    assert!(
+        !row_text(&quiet, list.y + 1).contains('●'),
+        "nothing works yet"
+    );
+    let changed = chats_home(&mut app).set_busy([(0, "plain".to_string())].into());
+    assert!(changed);
+    let busy = draw_chats(&mut app, 80);
+    assert!(
+        !row_text(&busy, list.y + 1).contains('●'),
+        "the first row's lead is idle"
+    );
+    let second = row_text(&busy, list.y + 3);
+    assert!(second.contains("● plain said hello"), "{second}");
+    assert!(
+        !chats_home(&mut app).set_busy([(0, "plain".to_string())].into()),
+        "the same answer changes nothing"
     );
 }

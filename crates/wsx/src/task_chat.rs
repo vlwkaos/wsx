@@ -486,6 +486,24 @@ impl ChatScreen {
         chat
     }
 
+    /// A chat host's answer to its status: `Some(None)` when the chat's lead is not running, none
+    /// when the host did not answer in time (what is shown stays). What the chat shows as working
+    /// and what Home's rows mark (the web's `busy` reads the same call).
+    pub fn host_status(store: &str, chat: Option<&str>) -> Option<Option<ChatResponse>> {
+        let Some(dir) = ChatDir::existing_in(store, chat).ok().flatten() else {
+            return Some(None);
+        };
+        match call_socket::<_, ChatResponse>(
+            &dir.socket_path(),
+            &ChatRequest::Status,
+            STATUS_TIMEOUT,
+        ) {
+            Ok(status) => Some(Some(status)),
+            Err(error) if no_host(&error) => Some(None),
+            Err(_) => None,
+        }
+    }
+
     fn check(&mut self) {
         let (tx, rx) = mpsc::sync_channel(1);
         let (store, last, chat) = (self.store.clone(), self.stamp.clone(), self.chat.clone());
@@ -494,18 +512,7 @@ impl ChatScreen {
         self.pending = Some(rx);
         std::thread::spawn(move || {
             let dir = ChatDir::existing_in(&store, chat.as_deref()).ok().flatten();
-            let status = match &dir {
-                None => Some(None),
-                Some(dir) => match call_socket::<_, ChatResponse>(
-                    &dir.socket_path(),
-                    &ChatRequest::Status,
-                    STATUS_TIMEOUT,
-                ) {
-                    Ok(status) => Some(Some(status)),
-                    Err(error) if no_host(&error) => Some(None),
-                    Err(_) => None,
-                },
-            };
+            let status = Self::host_status(&store, chat.as_deref());
             let now = store::stamp(&store);
             let view = (last.as_ref() != Some(&now)).then(|| {
                 let view = read(&project, &store, &main, dir.as_ref(), (&searched, around))

@@ -21,6 +21,9 @@ use serde::Deserialize;
 use serde_json::Value;
 use wsx_core::task::usage::{self, Usage};
 
+/// Before the line of a chat whose lead is working.
+const WORKING_MARK: &str = "● ";
+
 pub fn render(frame: &mut Frame, area: Rect, home: &Home) {
     frame.render_widget(Clear, area);
     let inner = Rect {
@@ -229,17 +232,21 @@ fn chat_lines(home: &Home, width: usize) -> Listed {
             format!(" {when}"),
             Style::default().fg(theme::TEXT_SUBTLE),
         ));
-        let second = Line::styled(
-            format!(
-                "  {}",
-                truncate_to_width(&row.line, width.saturating_sub(2))
+        // ^ A working lead is marked before the line, as the web's typing dots: one glyph, the
+        // working tone; it moves with each check (no timer of its own).
+        let mark = if row.busy { WORKING_MARK } else { "" };
+        let second = Line::from(vec![
+            Span::raw("  "),
+            Span::styled(mark, Style::default().fg(theme::WORKING)),
+            Span::styled(
+                truncate_to_width(&row.line, width.saturating_sub(2 + mark.chars().count())),
+                Style::default().fg(if row.asks {
+                    theme::WARNING
+                } else {
+                    theme::TEXT_MUTED
+                }),
             ),
-            Style::default().fg(if row.asks {
-                theme::WARNING
-            } else {
-                theme::TEXT_MUTED
-            }),
-        );
+        ]);
         let (first, second) = (Line::from(first), second);
         if selected {
             lines.push(selected_line(first));
@@ -284,10 +291,17 @@ fn you_lines(home: &Home, width: usize) -> Listed {
             if at > 0 {
                 lines.push(Line::raw(""));
             }
-            lines.push(Line::styled(
-                truncate_to_width(&item.shown, width),
+            let mut heading = vec![Span::styled(
+                truncate_to_width(&item.shown, width.saturating_sub(2)),
                 Style::default().fg(theme::TEXT).bold(),
-            ));
+            )];
+            if home.is_busy(item.project, &item.chat) {
+                heading.push(Span::styled(
+                    format!(" {}", WORKING_MARK.trim_end()),
+                    Style::default().fg(theme::WORKING),
+                ));
+            }
+            lines.push(Line::from(heading));
             // ^ A band's heading and the gap above it belong to no item.
             owners.resize(lines.len(), None);
         }

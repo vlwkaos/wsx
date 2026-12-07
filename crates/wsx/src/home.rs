@@ -9,7 +9,12 @@ use crate::{
     refresh::{self, Due},
 };
 use serde_json::Value;
-use std::{cell::Cell, collections::HashMap, path::PathBuf, sync::mpsc};
+use std::{
+    cell::Cell,
+    collections::{HashMap, HashSet},
+    path::PathBuf,
+    sync::mpsc,
+};
 use wsx_core::task::{
     chats_home, ledger,
     needs::ChatCounts,
@@ -43,6 +48,8 @@ pub struct ChatRow {
     pub asks: bool,
     /// A private chat (`chats::open_rows`): the row says so.
     pub private: bool,
+    /// The chat's lead is working now (its host's status, as the web's Home reads `busy`).
+    pub busy: bool,
 }
 
 /// One item that waits for the owner (`Attention::items`), under its chat.
@@ -67,6 +74,9 @@ struct Read {
 /// A thread's answer: for each project the new stamp and ledger, none when it did not change.
 type Reads = Vec<Option<(Stamp, Result<Value, String>)>>;
 
+/// A check's answer: the ledger reads, and the chats whose lead is working now (project, chat).
+type Answer = (Reads, HashSet<(usize, String)>);
+
 /// The spend screen (`u`): every project's spend and Claude's limits, by day.
 pub struct UsageView {
     pub spend: Option<Value>,
@@ -80,13 +90,15 @@ pub struct UsageView {
 pub struct Home {
     pub projects: Vec<(String, PathBuf)>,
     reads: Vec<Read>,
-    pending: Option<mpsc::Receiver<Reads>>,
+    pending: Option<mpsc::Receiver<Answer>>,
     /// Read the stores in the next pass, not at the next `Read::Chats`.
     read_now: bool,
     pub screen: Screen,
     pub chats: Vec<ChatRow>,
     pub items: Vec<YouRow>,
     pub selected: usize,
+    /// The chats whose lead is working, by project index and chat: the last check's answer.
+    busy: HashSet<(usize, String)>,
     pub error: Option<String>,
     /// Whether every project was read once: before that Home says it loads.
     pub loaded: bool,
@@ -119,6 +131,7 @@ impl Home {
             chats: Vec::new(),
             items: Vec::new(),
             selected: 0,
+            busy: HashSet::new(),
             error: None,
             loaded: false,
             view: None,
@@ -149,6 +162,13 @@ impl Home {
             .zip(&self.reads)
             .map(|((name, path), read)| (name.clone(), path.clone(), read.stamp.clone()))
             .collect();
+        // ^ The rows the last read listed: each one's host is asked whether its lead works.
+        let rows: Vec<(usize, String, bool)> = self
+            .chats
+            .iter()
+            .map(|row| (row.project, row.chat.clone(), row.main))
+            .collect();
+        let stores: Vec<String> = (0..self.projects.len()).map(|at| self.store(at)).collect();
         self.pending = Some(rx);
         std::thread::spawn(move || {
             let reads: Reads = todo
@@ -162,7 +182,19 @@ impl Home {
                     })
                 })
                 .collect();
-            let _ = tx.send(reads);
+            let busy = rows
+                .into_iter()
+                .filter(|(project, chat, main)| {
+                    crate::task_chat::ChatScreen::host_status(
+                        &stores[*project],
+                        (!main).then_some(chat.as_str()),
+                    )
+                    .flatten()
+                    .is_some_and(|status| status.busy)
+                })
+                .map(|(project, chat, _)| (project, chat))
+                .collect();
+            let _ = tx.send((reads, busy));
         });
     }
 
@@ -173,9 +205,10 @@ impl Home {
         changed |= self.sync_preview();
         if let Some(rx) = &self.pending {
             match rx.try_recv() {
-                Ok(reads) => {
+                Ok((reads, busy)) => {
                     self.pending = None;
                     changed |= self.apply(reads);
+                    changed |= self.set_busy(busy);
                 }
                 Err(mpsc::TryRecvError::Empty) => {}
                 Err(mpsc::TryRecvError::Disconnected) => self.pending = None,
@@ -184,6 +217,25 @@ impl Home {
             self.check();
         }
         changed | self.poll_usage(due)
+    }
+
+    /// The chats whose lead works now; the rows mark them. True when that changed.
+    pub fn set_busy(&mut self, busy: HashSet<(usize, String)>) -> bool {
+        let changed = busy != self.busy;
+        self.busy = busy;
+        self.mark_busy();
+        changed
+    }
+
+    /// The lead of `chat` (of project `project`) is working now.
+    pub fn is_busy(&self, project: usize, chat: &str) -> bool {
+        self.busy.contains(&(project, chat.to_string()))
+    }
+
+    fn mark_busy(&mut self) {
+        for row in &mut self.chats {
+            row.busy = self.busy.contains(&(row.project, row.chat.clone()));
+        }
     }
 
     fn apply(&mut self, reads: Reads) -> bool {
@@ -216,6 +268,7 @@ impl Home {
         let ledgers: Vec<Option<&Value>> =
             self.reads.iter().map(|read| read.ledger.as_ref()).collect();
         (self.chats, self.items) = build(&self.projects, &ledgers);
+        self.mark_busy();
         self.selected = before
             .and_then(|(chat, project)| match self.screen {
                 Screen::Home => self
@@ -756,6 +809,7 @@ fn build(
                     line: line(chat, first, &counts),
                     asks: first.is_some_and(|item| item["kind"] == "ask"),
                     private: chat["private"] == true,
+                    busy: false,
                     shown,
                     counts,
                 });
