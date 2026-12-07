@@ -5504,6 +5504,303 @@ fn the_close_question_shows_whole_on_home() {
     }
 }
 
+/// Home's usage (`u`) sums every project in one line with Claude's limit, and `a` counts one
+/// agent of the 7 days (docs/tasks.md "Usage").
+#[test]
+fn usage_sums_every_project_and_a_counts_one_agent() {
+    use wsx_core::task::store::{self, ChatDir};
+    let home = std::env::temp_dir().join(format!("wsx-usage-{}", std::process::id()));
+    // SAFETY: nextest runs this test in its own process; nothing else reads the environment.
+    unsafe { std::env::set_var("WSX_HOME", &home) };
+    let now = wsx_core::task::now_unix_ms();
+    let projects: Vec<(String, std::path::PathBuf)> = ["one", "two"]
+        .map(|name| (name.into(), format!("/tmp/{name}").into()))
+        .into();
+    for ((name, path), (micro, adapter)) in
+        projects.iter().zip([(30_000, "claude"), (12_000, "pi")])
+    {
+        let dir = ChatDir::open_as(&store::project_id(name, path), name).unwrap();
+        store::set_main_chat(&store::project_id(name, path), name).unwrap();
+        let reply = serde_json::json!({ "kind": "reply", "id": 1, "to": [], "text": "ok",
+            "usage": { "cost_micro_usd": micro, "turns": 1, "adapter": adapter, "model": "m1" } });
+        dir.append(serde_json::from_value(reply).unwrap()).unwrap();
+    }
+    let window = |used: f64, secs: u64| serde_json::json!({ "utilization": used, "resetsAt": now / 1000 + secs, "status": "allowed" });
+    store::note_rate_limit(
+        "claude",
+        &serde_json::json!({ "unifiedWindows": {
+            "five_hour": window(0.25, 3600), "seven_day": window(0.47, 3 * 86_400) } }),
+        now,
+    )
+    .unwrap();
+    let (mut app, mut terminal) = chats_app(120);
+    chats_home(&mut app).projects = projects;
+    app.dispatch(Action::AddRoutine, &mut terminal).unwrap();
+    let until = |app: &mut App, words: &str| -> String {
+        let started = std::time::Instant::now();
+        loop {
+            chats_home(app).poll(Default::default());
+            let screen = draw_chats(app, 120);
+            let text: String = (0..30)
+                .flat_map(|y| (0..120).map(move |x| (x, y)))
+                .map(|(x, y)| screen[(x, y)].symbol().to_string())
+                .collect();
+            if text.contains(words) {
+                return text;
+            }
+            assert!(started.elapsed().as_secs() < 20, "{words}: {text}");
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+    };
+    let text = until(
+        &mut app,
+        "All projects Today $0.04 (chats $0.04) · 7 days $0.04 (chats $0.04)",
+    );
+    assert!(
+        text.contains("Claude limit 5 hours 25%, resets ") && text.contains("· 7 days 47%"),
+        "{text}"
+    );
+    app.dispatch(Action::NextActive, &mut terminal).unwrap();
+    until(&mut app, "All projects Today $0.03");
+}
+
+/// The New chat form refuses a bad, empty or open name and makes a good one; in the chat `?` is
+/// text, `PgUp` `PgDn` `g` `G` page, an unsent line stays beside the list, and a line of 20 KB
+/// draws at once (a wrap that cuts one character at a time takes seconds).
+#[test]
+fn a_new_chat_is_made_from_the_form_and_its_keys_work() {
+    let home = std::env::temp_dir().join(format!("wsx-new-chat-{}", std::process::id()));
+    // SAFETY: nextest runs this test in its own process; nothing else reads the environment.
+    unsafe { std::env::set_var("WSX_HOME", &home) };
+    let (mut app, mut terminal) = chats_app(160);
+    let mut press = |app: &mut App, actions: Vec<Action>| {
+        for action in actions {
+            app.dispatch(action, &mut terminal).unwrap();
+        }
+    };
+    let typed = |words: &str| words.chars().map(Action::InputChar).collect::<Vec<_>>();
+    let shown = |app: &mut App| -> String {
+        let screen = draw_chats(app, 160);
+        (0..30)
+            .map(|y| {
+                (0..160)
+                    .map(|x| screen[(x, y)].symbol())
+                    .collect::<String>()
+            })
+            .collect::<Vec<_>>()
+            .join("\n")
+    };
+    press(&mut app, vec![Action::NextAttention]);
+    press(&mut app, typed("9lives"));
+    press(&mut app, vec![Action::Select]);
+    assert!(shown(&mut app).contains("from a letter"));
+    press(&mut app, (0..6).map(|_| Action::InputBackspace).collect());
+    press(&mut app, vec![Action::Select]);
+    assert!(shown(&mut app).contains("name: required"));
+    press(&mut app, typed("QA"));
+    press(&mut app, vec![Action::InputTab]);
+    press(&mut app, typed("Check the notes"));
+    press(&mut app, vec![Action::Select]);
+    let view = chats_home(&mut app)
+        .view
+        .as_ref()
+        .expect("the new chat opened");
+    assert_eq!(view.chat.chat.as_deref(), Some("qa"));
+    assert!(chats_home(&mut app).new_chat.is_none());
+    press(&mut app, vec![Action::InputEscape, Action::NextAttention]);
+    press(&mut app, typed("qa"));
+    press(&mut app, vec![Action::Select]);
+    assert!(shown(&mut app).contains("qa: already open"));
+    press(&mut app, vec![Action::InputEscape, Action::Help]);
+    let help = shown(&mut app);
+    assert!(
+        help.contains("Help: Chats") && help.contains("Home and For you"),
+        "{help}"
+    );
+    press(&mut app, vec![Action::InputEscape]);
+    assert!(!shown(&mut app).contains("Help: Chats"));
+
+    chats_home(&mut app).open(0, Some("plain".into()));
+    let log: Vec<wsx_core::task::chat_host::ChatEntry> = (0..60)
+        .map(|n| {
+            serde_json::from_value(serde_json::json!({ "unix_ms": 100 + n, "kind": "message",
+                "id": n + 1, "from": "owner", "text": format!("entry-{n:02}") }))
+            .unwrap()
+        })
+        .collect();
+    let view = chats_home(&mut app).view.as_mut().unwrap();
+    view.chat.rows = wsx_core::task::chat::chat_rows(
+        &log.iter().collect::<Vec<_>>(),
+        &[],
+        &[],
+        &[],
+        &wsx_core::task::chat::Names { own: "Atlas" },
+    );
+    view.chat.loaded = true;
+    assert!(shown(&mut app).contains("entry-59"));
+    for (key, newest, oldest) in [
+        (Action::PageUp, false, false),
+        (Action::PageDown, true, false),
+        (Action::InputChar('g'), false, true),
+        (Action::InputChar('G'), true, false),
+    ] {
+        press(&mut app, vec![key.clone()]);
+        let screen = shown(&mut app);
+        assert_eq!(
+            (screen.contains("entry-59"), screen.contains("entry-00")),
+            (newest, oldest),
+            "{key:?}: {screen}"
+        );
+    }
+    press(&mut app, typed("i?"));
+    press(&mut app, vec![Action::Paste("one\ntwo".into())]);
+    let screen = shown(&mut app);
+    assert!(
+        screen.contains("> ?one") && !screen.contains("Help: Chats"),
+        "{screen}"
+    );
+    press(&mut app, vec![Action::InputEscape, Action::InputEscape]);
+    let view = chats_home(&mut app).view.as_ref().unwrap();
+    assert_eq!(view.focus(), crate::chat_view::Region::Rail);
+    assert!(shown(&mut app).contains("> ?one"), "the unsent line stays");
+
+    press(&mut app, vec![Action::Select, Action::InputChar('i')]);
+    let view = chats_home(&mut app).view.as_mut().unwrap();
+    view.chat.composer =
+        crate::ui::input::InputState::with_value("> ", "paste0123 ".repeat(2000) + "<<end>>");
+    let started = std::time::Instant::now();
+    let screen = shown(&mut app);
+    // ^ The end of the line is on screen; the mark may wrap.
+    assert!(screen.contains("<<end"), "{screen}");
+    assert!(
+        started.elapsed().as_secs() < 2,
+        "a 20 KB line drew in {:?}",
+        started.elapsed()
+    );
+}
+
+/// A chat's log as the TUI draws it (docs/tasks.md "TUI"), and its open question: the older of two
+/// the owner's unquoted message left, which `Enter` opens as a thread, `r` quotes and `d` dismisses
+/// in this chat's own log, not the main chat's.
+#[test]
+fn a_chat_draws_each_kind_of_row_and_its_open_question_takes_keys() {
+    use wsx_core::task::store::{self, ChatDir};
+    let home = std::env::temp_dir().join(format!("wsx-chat-rows-{}", std::process::id()));
+    // SAFETY: nextest runs this test in its own process; nothing else reads the environment.
+    unsafe { std::env::set_var("WSX_HOME", &home) };
+    let project = std::path::Path::new("/tmp/navigation");
+    let dir = ChatDir::open_as(&store::project_id("navigation", project), "plain").unwrap();
+    for entry in serde_json::json!([
+        { "kind": "message", "id": 10, "from": "owner", "text": "Where is #3?" },
+        { "kind": "delivered", "ids": [10] },
+        { "kind": "message", "id": 11, "from": "events", "text": "#3 landed r2: Chat rows",
+          "short": [{ "text": "#3 done", "task": 3, "state": "landed", "checks": [4, 4] }] },
+        { "kind": "reply", "id": 12, "to": [11], "text": "#3 is on main.", "quiet": true },
+        { "kind": "message", "id": 13, "from": "recap", "text": "RECAP REQUEST" },
+        { "kind": "reply", "id": 14, "to": [13], "text": "Quiet day: one landing." },
+        { "kind": "message", "id": 15, "from": "manager:elsewhere", "text": "Hello from elsewhere." },
+        { "kind": "ping", "usage": { "cost_micro_usd": 0, "turns": 1 } },
+        { "kind": "rotated", "tokens": 152000, "reason": "the launch changed" },
+        { "kind": "reply", "id": 16, "to": [10], "text": "Should I land #4?", "asks": true },
+        { "kind": "reply", "id": 17, "to": [10], "text": "Shall I deploy it too?", "asks": true },
+        { "kind": "message", "id": 18, "from": "owner", "text": "Not yet." },
+        { "kind": "stopped", "reason": "agent exited" },
+        { "kind": "stopped", "reason": "agent exited" },
+    ])
+    .as_array()
+    .unwrap()
+    {
+        dir.append(serde_json::from_value(entry.clone()).unwrap())
+            .unwrap();
+    }
+    let (mut app, mut terminal) = chats_app(80);
+    chats_home(&mut app).open(0, Some("plain".into()));
+    let mut screen = ratatui::Terminal::new(ratatui::backend::TestBackend::new(80, 60)).unwrap();
+    let mut draw = |app: &mut App| -> Vec<String> {
+        screen.draw(|frame| crate::ui::render(frame, app)).unwrap();
+        let buffer = screen.backend().buffer();
+        (0..60)
+            .map(|y| (0..80).map(|x| buffer[(x, y)].symbol()).collect())
+            .collect()
+    };
+    let mut until = |app: &mut App, label: &str, done: &dyn Fn(&str) -> bool| -> Vec<String> {
+        let started = std::time::Instant::now();
+        loop {
+            if let Some(view) = &mut chats_home(app).view {
+                view.poll(Default::default());
+            }
+            let rows = draw(app);
+            if done(&rows.join("\n")) {
+                return rows;
+            }
+            assert!(started.elapsed().as_secs() < 20, "{label}: {rows:#?}");
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+    };
+    let rows = until(&mut app, "the chat's log", &|text| {
+        text.contains("stopped 2")
+    });
+    let mut at = 0;
+    for words in [
+        &["Where is #3?"][..],
+        &["#3 landed", "4 of 4 checks"],
+        &["#3 is on main."],
+        &["Recap"],
+        &["Quiet day: one landing."],
+        &["Talked to elsewhere", "Show"],
+        &["New conversation: the launch changed"],
+        &["Should I land #4?"],
+        &["Shall I deploy it too?"],
+        &["stopped 2 times: agent exited"],
+        &["waiting", "Not yet."],
+    ] {
+        at += rows[at..]
+            .iter()
+            .position(|row| words.iter().all(|word| row.contains(word)))
+            .unwrap_or_else(|| panic!("no row {words:?} from line {at}: {rows:#?}"))
+            + 1;
+    }
+    let text = rows.join("\n");
+    assert!(
+        !text.contains("RECAP REQUEST") && !text.contains("Hello from elsewhere"),
+        "{text}"
+    );
+    let item = |text: &str| text.lines().any(|line| line.contains("▸ asks"));
+    assert!(
+        rows.iter()
+            .any(|row| row.contains("▸ asks") && row.contains("Should I land #4?")),
+        "{text}"
+    );
+    assert!(
+        text.contains("(r)eply") && text.contains("(d)ismiss"),
+        "{text}"
+    );
+    app.dispatch(Action::Select, &mut terminal).unwrap();
+    until(&mut app, "Enter opens the question's thread", &|text| {
+        text.contains("› Thread")
+    });
+    app.dispatch(Action::InputChar('r'), &mut terminal).unwrap();
+    until(&mut app, "r quotes the question", &|text| {
+        text.contains("Reply to “Should I land #4?”:")
+    });
+    app.dispatch(Action::InputEscape, &mut terminal).unwrap();
+    until(&mut app, "Esc drops the reply", &|text| {
+        !text.contains("Reply to") && text.contains("› Thread")
+    });
+    app.dispatch(Action::InputChar('d'), &mut terminal).unwrap();
+    until(&mut app, "d dismisses the question", &|text| !item(text));
+    let answered: Vec<u64> = dir
+        .read_log()
+        .unwrap()
+        .into_iter()
+        .filter_map(|entry| match entry.event {
+            wsx_core::task::chat_host::ChatEvent::Answered { id } => Some(id),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(answered, [16]);
+}
+
 /// A web link in a message shows its words, and a click on it says where it goes: the address on
 /// the chat's status line; nothing leaves through wsx.
 #[test]

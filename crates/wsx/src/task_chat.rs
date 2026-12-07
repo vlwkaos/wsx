@@ -1132,8 +1132,9 @@ impl ChatScreen {
 
     /// Dismiss the open question of reply `id`, as `wsx chat dismiss` does.
     fn dismiss(&mut self, id: u64) {
+        let chat = self.chat.clone();
         self.run(format!("Dismissing {id}"), move |_, _, store| {
-            let done = ChatDir::main(&store).and_then(|dir| {
+            let done = ChatDir::existing_in(&store, chat.as_deref()).and_then(|dir| {
                 let dir = dir.ok_or_else(|| anyhow::anyhow!("no chat"))?;
                 chat::dismiss(&dir, id, wsx_core::task::now_unix_ms())
             });

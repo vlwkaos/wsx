@@ -1,7 +1,6 @@
 #!/usr/bin/env python3
 import atexit
 import fcntl
-import hashlib
 import json
 import os
 from pathlib import Path
@@ -126,21 +125,6 @@ git("commit", "-q", "--allow-empty", "-m", "head")
 SOCKET = STATE / "wsx" / "wsx.sock"
 DAEMON = Path(os.environ.get("WSX_SMOKE_DAEMON", ROOT / "target" / "debug" / "wsxd"))
 WSX = Path(os.environ.get("WSX_SMOKE_WSX", ROOT / "target" / "debug" / "wsx"))
-
-
-def home_folder(name, path):
-    """Stage the main chat of a repo in the store layout of docs/tasks.md "Chats": `tasks/chats/<name>/` with its
-    `chat.json`, and `home.json` in the repo's own store folder. Returns the chat's folder."""
-    project_id = f"{name}-{hashlib.sha256(str(path).encode()).hexdigest()[:8]}"
-    store = STATE / "wsx" / "tasks" / project_id
-    folder = STATE / "wsx" / "tasks" / "chats" / name
-    for each in (store, folder):
-        each.mkdir(parents=True, exist_ok=True)
-        each.chmod(0o700)
-    folder.parent.chmod(0o700)
-    (store / "home.json").write_text(json.dumps({"chat": name}))
-    (folder / "chat.json").write_text(json.dumps({"repos": [project_id]}))
-    return folder
 
 
 def raw_call(payload):
@@ -1901,53 +1885,9 @@ def settled_cursor():
     return cursor_terminal()
 
 
-def smoke_tui(wsx=WSX, tui_env=None, args=()):
+def smoke_tui(wsx=WSX, tui_env=None):
     # ^ The WSX_PANE_ID of this run would make the TUI a pane of a session.
-    return TuiPty([str(wsx), *args], PROJECT, tui_env or {k: v for k, v in env.items() if k != "WSX_PANE_ID"})
-
-
-def screen_columns(text):
-    """The rows between the tabs and the footer as (sidebar, rest). From `chat.wide_columns` chat
-    mode draws the sidebar's border from the first of them to the last and the selected chat right
-    of it (docs/tasks.md "Sidebar and markdown"); narrower there is no sidebar."""
-    rows = text.splitlines()[1:-1]
-    edge = next((at for at, char in enumerate(rows[0]) if char == "│" and rows[-1][at:at + 1] == "│"), None) if rows else None
-    if edge is None:
-        return [], rows
-    return [row[:edge] for row in rows], [row[edge + 1:] for row in rows]
-
-
-def footer_mode(tui):
-    """The footer's first word, which says where the keys go: HOME the list alone, CHATS the
-    sidebar, LEAD or CHAT the chat."""
-    shown = [row for row in tui.text().splitlines() if row.strip()]
-    return shown[-1].split()[0] if shown else ""
-
-
-def in_chat(tui, name, mode):
-    """The keys are in the chat `name`: its heading is the pane's first row."""
-    rows = screen_columns(tui.text())[1]
-    return footer_mode(tui) == mode and bool(rows) and rows[0].strip().startswith(f"{name} ·")
-
-
-def home_names(tui):
-    """The chats Home or its sidebar lists, top down: two lines a chat, the name first (docs/tasks.md "TUI")."""
-    sidebar, rows = screen_columns(tui.text())
-    return [line.split()[0] for line in sidebar or rows if re.match(r" \S", line)]
-
-
-def home_select(tui, name):
-    wait_for(lambda: name in home_names(tui), lambda: f"Home did not list {name}:\n{tui.text()}", seconds=60)
-    tui.send(b"j" * home_names(tui).index(name))
-
-
-def open_chat(name):
-    """`wsx chat` with the chat of Home's row `name` open (a project's main chat is named by it)."""
-    tui = smoke_tui(args=["chat"], tui_env={**{k: v for k, v in env.items() if k != "WSX_PANE_ID"}, "WSX_TRACE_READ_LOG": "1"})
-    home_select(tui, name)
-    tui.send(b"\r")
-    wait_for(lambda: in_chat(tui, name, "LEAD"), lambda: f"{name}'s chat did not open:\n{tui.text()}", seconds=60)
-    return tui
+    return TuiPty([str(wsx)], PROJECT, tui_env or {k: v for k, v in env.items() if k != "WSX_PANE_ID"})
 
 
 tui = smoke_tui()
@@ -2131,9 +2071,7 @@ for name, folder in removal.items():
 with (CONFIG_DIR / "config-v2.toml").open("a") as config_file:
     for name, folder in removal.items():
         config_file.write(f"[[projects]]\nname = \"{name}\"\npath = {json.dumps(str(folder))}\n")
-# ^ WSX_TRACE_READ_LOG: the TUI writes one stderr line per whole-log read to its ui-stderr.log (tui.rs
-# stderr_aside); the 7.5 MiB step counts them.
-remove_tui = smoke_tui(tui_env={**{k: v for k, v in env.items() if k != "WSX_PANE_ID"}, "WSX_TRACE_READ_LOG": "1"})
+remove_tui = smoke_tui()
 
 
 def project_sessions(name):
@@ -2184,190 +2122,6 @@ try:
             assert created["type"] == "created", created
         assert sorted(project_sessions(name)) == ["shell", f"task-{name}"], project_sessions(name)
     wait_for(lambda: "halt-me" in remove_tui.text(), "the TUI did not list halt-me", seconds=60)
-    # The TUI's Home (`u`) sums the usage of every project (docs/tasks.md "TUI"): two
-    # projects with a manager reply each, 0.03 and 0.012 USD today, show as $0.04 in one line.
-    # ^ The store id is `<name>-<first 8 hex of sha256(path)>` (wsx-core task/store.rs `project_id`).
-    # Each reply names its adapter and model, so `a` counts one agent (docs/tasks.md "Usage").
-    for name, micro, adapter, model in (("halt-me", 30000, "claude", "m1"), ("keep-me", 12000, "pi", "local")):
-        manager = home_folder(name, removal[name])
-        (manager / "log.jsonl").write_text(json.dumps(
-            {"unix_ms": int(time.time() * 1000), "kind": "reply", "id": 1, "to": [], "text": "ok",
-             "usage": {"cost_micro_usd": micro, "turns": 1, "adapter": adapter, "model": model}}) + "\n")
-    # ^ Claude's newest limit state, as `claude.rs` keeps a rate_limit_event (`store::note_rate_limit`).
-    agents = STATE / "wsx" / "tasks" / "agents"
-    agents.mkdir(parents=True, exist_ok=True, mode=0o700)
-    now = int(time.time())
-    (agents / "claude.rate.json").write_text(json.dumps({"unix_ms": now * 1000, "info": {
-        "status": "allowed", "resetsAt": now + 3600, "rateLimitType": "five_hour", "unifiedWindows": {
-            "five_hour": {"utilization": 0.25, "resetsAt": now + 3600, "status": "allowed"},
-            "seven_day": {"utilization": 0.47, "resetsAt": now + 3 * 86400, "status": "allowed"}}}}))
-    session_tui, remove_tui = remove_tui, smoke_tui(args=["chat"])
-    wait_for(lambda: re.search(r"Home\s+For you", remove_tui.text()), "wsx chat opened no Home", seconds=60)
-    remove_tui.send(b"u")
-    wait_for(lambda: "All projects" in remove_tui.text(), "Home's usage showed no all-projects spend", seconds=60)
-    all_projects = next(row.strip() for row in remove_tui.text().splitlines() if "All projects" in row)
-    assert re.search(r"All projects Today \$0\.04 \(chats \$0\.04\) · 7 days \$0\.04 \(chats \$0\.04\)", all_projects), all_projects
-    limit = next((row.strip() for row in remove_tui.text().splitlines() if "Claude limit" in row), "")
-    assert re.search(r"Claude limit 5 hours 25%, resets \d\d:\d\d · 7 days 47%", limit), remove_tui.text()
-    # ^ `a` counts the first agent of the 7 days, `claude`: only halt-me's 0.03 USD.
-    remove_tui.send(b"a")
-    wait_for(lambda: "All projects Today $0.03" in remove_tui.text(), "a did not count one agent", seconds=60)
-    remove_tui.send(b"q")
-    wait_for(lambda: "All projects" not in remove_tui.text(), "q did not close the usage", seconds=60)
-    remove_tui.close(b"q")
-    remove_tui = session_tui
-    # The TUI's manager chat renders wsx-core `chat_rows`, the rows the web gets (docs/tasks.md
-    # "TUI"): keep-me's manager is named Atlas, and its log holds each kind of row.
-    (removal["keep-me"] / "wsx.config.yml").write_text("tasks:\n  lead:\n    name: Atlas\n")
-    at = int(time.time() * 1000) - 600_000
-    chat_log = [
-        {"kind": "message", "id": 10, "from": "owner", "text": "Where is #3?"},
-        # ^ A turn took it (reply 16 answers it); only message 18 below is still waiting.
-        {"kind": "delivered", "ids": [10]},
-        {"kind": "message", "id": 11, "from": "events", "text": "#3 landed r2: Chat rows; worker says: done",
-         "short": [{"text": "#3 done", "task": 3, "state": "landed", "checks": [4, 4]}]},
-        {"kind": "reply", "id": 12, "to": [11], "text": "#3 is on main.", "quiet": True},
-        {"kind": "message", "id": 13, "from": "recap", "text": "RECAP REQUEST"},
-        {"kind": "reply", "id": 14, "to": [13], "text": "Quiet day: one landing."},
-        {"kind": "message", "id": 15, "from": "manager:elsewhere", "text": "Hello from elsewhere."},
-        {"kind": "message", "id": 19, "from": "manager:elsewhere", "text": "And one more."},
-        # ^ Thirty chats, one line each ("Talked to ..."), so the question is more than a screen below the chat's top.
-        *[{"kind": "message", "id": 30 + n, "from": f"manager:peer{n}", "text": f"Filler line {n}."} for n in range(30)],
-        {"kind": "ping", "usage": {"cost_micro_usd": 0, "turns": 1}},
-        {"kind": "rotated", "tokens": 152000, "reason": "the launch changed"},
-        {"kind": "reply", "id": 16, "to": [10], "text": "Should I land #4?", "asks": True},
-        {"kind": "reply", "id": 17, "to": [10], "text": "Shall I deploy it too?", "asks": True},
-        {"kind": "message", "id": 18, "from": "owner", "text": "Not yet."},
-        # ^ Two stops of one reason, nothing between: one row with the count. The stopped manager
-        # holds, so the owner message no turn took is a waiting line after it (`waiting_ids`).
-        {"kind": "stopped", "reason": "agent exited"},
-        {"kind": "stopped", "reason": "agent exited"},
-    ]
-    keep_log = home_folder("keep-me", removal["keep-me"]) / "log.jsonl"
-    with keep_log.open("a") as log_file:
-        for n, entry in enumerate(chat_log):
-            log_file.write(json.dumps({"unix_ms": at + n * 1000, **entry}) + "\n")
-    # A task that waits for another (`wsx task after`): the chat's task list adds the reason after
-    # the label, the detail's Waits on row names the task and why, and the detail of the task waited
-    # for says where it goes and lists who waits in its Chain (docs/tasks.md "TUI").
-    keep_store = keep_log.parent.parent.parent / json.loads((keep_log.parent / "chat.json").read_text())["repos"][0]
-    now_ms = int(time.time() * 1000)
-    for number, state, after in ((1, "working", None), (2, "ready", {"task": 1, "text": "WORK x.txt", "since_unix_ms": now_ms, "because": "check"})):
-        record = {"id": number, "project": "keep-me", "project_id": keep_store.name, "project_path": str(removal["keep-me"]),
-                  "default_branch": "main", "base": "0" * 40, "branch": f"wsx/t{number}", "working_copy": str(removal["keep-me"]),
-                  "pane_id": None, "adapter": "claude", "model": "m1", "checks": [], "agent_session": None, "state": state,
-                  "revision": 1, "created_unix_ms": now_ms, "updated_unix_ms": now_ms, "state_unix_ms": now_ms}
-        if after:
-            record["after"] = after
-        (keep_store / str(number)).mkdir(mode=0o700)
-        (keep_store / str(number) / "task.json").write_text(json.dumps(record))
-        (keep_store / str(number) / "log.jsonl").write_text("")
-    # ^ #2's result: a summary and four checks, one failed, as a real task has them.
-    (keep_store / "2" / "result.json").write_text(json.dumps({
-        "result": {"status": "done", "summary": "Rows show where each task goes. " * 5, "human_verify": [{"check": "the row", "where": "Home", "captures": [], "poster": "", "pass_if": "it reads"}]},
-        "checks": [{"command": command, "exit": exit} for command, exit in (("cargo fmt --check", 0), ("cargo build", 0), ("cargo clippy", 0), ("cargo nextest run", 1))]}))
-    session_tui, remove_tui = remove_tui, open_chat("keep-me")
-    remove_tui.send(b"t")
-    wait_for(lambda: re.search(r"#2 .*Waiting for #1 to land · its checks fail", remove_tui.text()),
-             lambda: f"the chat's tasks did not give the reason of the wait:\n{remove_tui.text()}", seconds=60)
-    # ^ The chat's tasks are in the chain order: #1 (working), #2 under it. `j` selects #2.
-    remove_tui.send(b"j\r")
-    # ^ A narrow detail wraps the sentence: the words are read with their line breaks as one space.
-    wait_for(lambda: "Its checks fail" in " ".join(remove_tui.text().split())
-             and re.search(r"Waits on\s+#1 to land, its checks fail", remove_tui.text()) and re.search(r"Goes\s+into main", remove_tui.text())
-             and re.search(r"(?s)Chain.*?#1.*?>\s*#2", remove_tui.text()),
-             lambda: f"the detail did not give the reason:\n{remove_tui.text()}", seconds=60)
-    # ^ At 80x24 the glance rows show above the fold; the per-check lines wait under Details.
-    remove_tui.resize(24, 80)
-    wait_for(lambda: re.search(r"(?s)State .*Waits on .*Goes .*Checks +3 passed, 1 failed: cargo nextest run.*To check +1 item.*Result +Rows show", remove_tui.text()),
-             lambda: f"the 80x24 detail does not show the glance rows:\n{remove_tui.text()}", seconds=60)
-    remove_tui.resize(40, 120)
-    # ^ The resize clears the screen before the redraw: wait for the wide detail, so the Esc check
-    # below does not pass on the cleared screen and send `j` while the Esc is still read (Alt+j).
-    wait_for(lambda: re.search(r"Waits on\s+#1 to land, its checks fail", remove_tui.text()) and "Details" in remove_tui.text(),
-             lambda: f"the detail did not redraw at 40x120:\n{remove_tui.text()}", seconds=60)
-    remove_tui.send(b"\x1b")
-    wait_for(lambda: "Its checks fail" not in " ".join(remove_tui.text().split()),
-             "Esc did not close the detail", seconds=60)
-    remove_tui.send(b"t\r")
-    wait_for(lambda: re.search(r"(?s)Chain.*?>\s*#1.*?#2", remove_tui.text()) and re.search(r"Goes\s+into main", remove_tui.text()),
-             lambda: f"the detail of #1 did not list who waits for it in its Chain:\n{remove_tui.text()}", seconds=60)
-    remove_tui.send(b"\x1b")
-    wait_for(lambda: "Chain" not in remove_tui.text(), "Esc did not close the detail of #1", seconds=60)
-    shutil.rmtree(keep_store / "1")
-    shutil.rmtree(keep_store / "2")
-    wait_for(lambda: "Atlas stopped 2 times: agent exited" in remove_tui.text(), "the TUI chat did not show keep-me's log", seconds=60)
-    # ^ Each row in order, by its kind and shown name: an owner message, a short event line, a
-    # quiet reply under the manager's name, the recap answer tagged, a peer, a rotation with its
-    # reason, an asking reply and a stop, both by the shown name. The recap request and the ping
-    # show nothing.
-    def pane_rows():
-        return [row.strip() for row in screen_columns(remove_tui.text())[1] if row.strip()]
-    def rows_in_order(expected):
-        chat_screen = remove_tui.text()
-        shown = pane_rows()
-        found, at_row = [], 0
-        for pattern in expected:
-            at_row = next((n for n in range(at_row, len(shown)) if re.search(pattern, shown[n].lstrip("│ "))), None)
-            assert at_row is not None, f"the TUI chat has no row {pattern} after {found}:\n{chat_screen}"
-            found.append(pattern)
-            at_row += 1
-        assert "RECAP REQUEST" not in chat_screen and "Manager" not in chat_screen and "r2:" not in chat_screen, chat_screen
-    # ^ The open question's row under the chat leaves no room for the first rows; they are
-    # read after the scroll to the top below.
-    rows_in_order([r"^New conversation: the launch changed; the ledger carries the state\.$",
-                   r"^Atlas \(lead\)\s+\d\d:\d\d", r"^Should I land #4\?", r"^Shall I deploy it too\?",
-                   r"^Atlas stopped 2 times: agent exited$", r"^You\s+waiting\s+Not yet\.$"])
-    # ^ Two questions, then an owner message with no quote: it answers the newer one only; the
-    # older one waits under the chat, counted in the heading. `r` starts a reply that quotes
-    # it, Esc drops that, and `d` dismisses it (docs/tasks.md "Questions" under "Chat host").
-    chat_screen = remove_tui.text()
-    assert "1 question  0 to check  0 approvals" in chat_screen, chat_screen
-    assert re.search(r"▸ asks +Should I land #4\?", chat_screen) and not re.search(r"asks +Shall I deploy", chat_screen), chat_screen
-    assert "(r)eply" in chat_screen and "(d)ismiss" in chat_screen, chat_screen
-    # ^ Enter on the question item opens its thread in place of the chat (docs/tasks.md "TUI"):
-    # from the top of the chat, where the item's own line is the only place the question shows.
-    # ^ The 200 keys scroll one line each: "Where is #3?" shows one line before the owner header
-    # above it, so the top is reached when that header row is on the screen too.
-    def chat_top_shown():
-        shown = pane_rows()
-        at_row = next((n for n, row in enumerate(shown) if row.startswith("Where is #3?")), None)
-        return at_row is not None and at_row > 0 and re.search(r"^You\s+\d\d:\d\d", shown[at_row - 1]) is not None
-    def question_in_chat():
-        return any(re.search(r"^Should I land #4\?", row.lstrip("│ ")) for row in pane_rows())
-    remove_tui.send(b"k" * 200)
-    wait_for(chat_top_shown, lambda: f"k did not scroll the TUI chat to its top:\n{remove_tui.text()}", seconds=60)
-    assert not question_in_chat(), remove_tui.text()
-    remove_tui.send(b"\r")
-    wait_for(lambda: "› Thread" in remove_tui.text() and question_in_chat(),
-             lambda: f"Enter on the question item did not open its thread:\n{remove_tui.text()}", seconds=60)
-    remove_tui.send(b"r")
-    wait_for(lambda: "Reply to “Should I land #4?”:" in remove_tui.text(), "r did not start a reply to the question", seconds=60)
-    remove_tui.send(b"\x1b")
-    wait_for(lambda: "Reply to" not in remove_tui.text(), "Esc did not drop the reply", seconds=60)
-    remove_tui.send(b"d")
-    wait_for(lambda: "1 question" not in remove_tui.text() and "▸ asks" not in remove_tui.text(),
-             "d did not dismiss the open question", seconds=60)
-    assert [json.loads(line)["id"] for line in keep_log.read_text().splitlines()
-            if '"kind":"answered"' in line] == [16], keep_log.read_text()[-400:]
-    remove_tui.send(b"\x1b")
-    wait_for(lambda: "› Thread" not in remove_tui.text(),
-             lambda: f"Esc did not leave the thread for the chat:\n{remove_tui.text()}", seconds=60)
-    # ^ The chat opens at its end; on a short screen the first rows are above it, and k scrolls
-    # up one line at a time to the top.
-    remove_tui.send(b"k" * 200)
-    wait_for(chat_top_shown, lambda: f"k did not scroll the TUI chat to its top:\n{remove_tui.text()}", seconds=60)
-    rows_in_order([r"^You\s+\d\d:\d\d", r"^Where is #3\?", r"^#3 landed 4 of 4 checks$", r"^Atlas \(lead\)$",
-                   r"^#3 landed 4 of 4 checks\s+#3 is on main\.$", r"^Atlas \(lead\)\s+Recap\s+\d\d:\d\d", r"^Quiet day: one landing\.",
-                   r"^Talked to elsewhere\s+Show$", r"^Talked to peer0\s+Show$"])
-    # ^ What another chat said folds to one line per chat that opens to the words; there is no peer
-    # key: a chat names its peer in `wsx chat say`. The two messages of "elsewhere" are one line.
-    assert "(P)eer chat" not in remove_tui.text() and "Hello from elsewhere" not in remove_tui.text(), remove_tui.text()
-    remove_tui.send(b"\x1b")
-    # ^ The chat stays beside the sidebar; the footer's mode says the keys left it.
-    wait_for(lambda: footer_mode(remove_tui) == "CHATS", lambda: f"Esc did not close the manager chat:\n{remove_tui.text()}", seconds=60)
-    remove_tui.close(b"q")
-    remove_tui = session_tui
     # A routine's last run in the TUI (docs/tasks.md "Routines", "TUI"): the detail (Enter on the
     # routine) words the last run; Enter or Esc closes it.
     keep_path = str(removal["keep-me"])
@@ -2404,78 +2158,16 @@ try:
     assert "Message:" not in remove_tui.text() and "(⏎)message" not in remove_tui.text(), remove_tui.text()
     remove_tui.send(b"\r")
     wait_for(lambda: "Esc: close" not in remove_tui.text(), "Enter on a routine did not close its detail", seconds=60)
-    # New chat (docs/tasks.md "TUI", "Chats"): `n` on Home opens a form with a name and a goal (and
-    # an agent when [[agents]] has entries) for the project of the row selected. The line under them
-    # gives the name's rule and, as it is typed, why it is refused (a bad name, an open one, none);
-    # a name makes the chat, opens it titled by its name, and the sidebar shows its row with its goal.
-    def sidebar_words():
-        # ^ A narrow sidebar wraps its question and its notice: the words are read as one line.
-        return " ".join(" ".join(screen_columns(remove_tui.text())[0]).split())
-    session_tui, remove_tui = remove_tui, smoke_tui(args=["chat"])
-    home_select(remove_tui, "keep-me")
-    remove_tui.send(b"n")
-    wait_for(lambda: "New chat" in remove_tui.text() and "name:" in remove_tui.text() and "goal:" in remove_tui.text(),
-             lambda: f"n opened no New chat form:\n{remove_tui.text()}", seconds=60)
-    assert "up to 24" in remove_tui.text(), remove_tui.text()
-    remove_tui.send(b"9lives\r")
-    # The refusal shows from the first key; wait for the whole name, the rest of the keys still arrive.
-    wait_for(lambda: "from a letter" in remove_tui.text() and "name: 9lives" in remove_tui.text() and "┌ New chat" in remove_tui.text(),
-             lambda: f"a bad name showed no refusal:\n{remove_tui.text()}", seconds=60)
-    remove_tui.send(b"\x7f" * 6 + b"QA\tCheck the notes\r")
-    # ^ Its row is listed and the new chat still has the keys, not the row selected before.
-    wait_for(lambda: "qa" in home_names(remove_tui) and in_chat(remove_tui, "qa", "CHAT"),
-             lambda: f"a name did not open the new chat titled by its name:\n{remove_tui.text()}", seconds=60)
-    remove_tui.send(b"\x1b")
-    wait_for(lambda: footer_mode(remove_tui) == "CHATS" and "Check the notes" in sidebar_words(),
-             lambda: f"Home does not show the new chat with its goal:\n{remove_tui.text()}", seconds=60)
-    remove_tui.send(b"n")
-    wait_for(lambda: "┌ New chat" in remove_tui.text(), "n opened no form again", seconds=60)
-    remove_tui.send(b"\x1b")
-    wait_for(lambda: "┌ New chat" not in remove_tui.text(), "Esc did not close the form", seconds=60)
-    # ^ An open name and no name are refused in the form, which stays.
-    remove_tui.send(b"n" + b"qa\r")
-    wait_for(lambda: "qa: already open" in remove_tui.text(), lambda: f"an open name showed no refusal:\n{remove_tui.text()}", seconds=60)
-    remove_tui.send(b"\x7f\x7f\r")
-    wait_for(lambda: "name: required" in remove_tui.text(), lambda: f"no name showed no refusal:\n{remove_tui.text()}", seconds=60)
-    remove_tui.send(b"\x1b")
-    wait_for(lambda: "┌ New chat" not in remove_tui.text(), "Esc did not close the form after the refusals", seconds=60)
-    # Close chat (docs/tasks.md "Chats"): `d` on the row named qa (Home orders rows by the newest message) asks with the web's words, `n`
-    # drops it, `y` closes it through `chats::close`; the row goes and `chat list` has it closed.
-    wait_for(lambda: "qa" in home_names(remove_tui), lambda: f"no chat row to close:\n{remove_tui.text()}", seconds=30)
-    remove_tui.send(b"k" * 10 + b"j" * home_names(remove_tui).index("qa"))
-    asks = "Close qa? Its log and notes stay; New chat with the same name opens it again. (y)es (n)o"
-    remove_tui.send(b"d")
-    wait_for(lambda: asks in sidebar_words(), lambda: f"d did not ask to close qa:\n{remove_tui.text()}", seconds=60)
-    remove_tui.send(b"n")
-    wait_for(lambda: "Close qa?" not in sidebar_words() and "Check the notes" in sidebar_words(), "n did not drop the close", seconds=60)
-    remove_tui.send(b"d")
-    wait_for(lambda: asks in sidebar_words(), "d did not ask again", seconds=60)
-    remove_tui.send(b"y")
-    wait_for(lambda: "chat qa is closed" in sidebar_words() and "Check the notes" not in remove_tui.text(),
-             lambda: f"y did not close qa and drop its row:\n{remove_tui.text()}", seconds=60)
-    listed = wsx("chat", "list", "-p", "keep-me", "--json")
-    assert listed.returncode == 0 and {row["name"]: row["state"] for row in json.loads(listed.stdout)["chats"]}.get("qa") == "closed", listed.stdout + listed.stderr
-    remove_tui.close(b"q")
-    remove_tui = session_tui
     # The keys the footers and the help name work in the
     # real TUI. The help scrolls to its last section at 40 rows; the footers list the project and
-    # routine keys; a bracketed paste lands in the `p` path and the chat line; a routine runs now
-    # and turns off and on from its row; the chat pages. (An Esc followed at once by a key reads as Alt.)
-    def settled(before=None, quiet=0.5, change=5):
-        # ^ The screen once the TUI stopped drawing: after a key the first changed frame can be half
-        # drawn, and a loaded host repaints late. Waits up to `change` s for a screen other than
-        # `before`, then until the output paused for `quiet` s, and returns the text. A screen that
-        # a key leaves as it was gets the `quiet` s the TUI needs to start drawing.
-        deadline = time.monotonic() + change
-        time.sleep(quiet)
-        while before is not None and remove_tui.text() == before and time.monotonic() < deadline:
-            time.sleep(0.05)
-        return remove_tui.wait_text(lambda text: True, "the TUI kept drawing", seconds=60, idle=quiet)
-
+    # routine keys; a bracketed paste and a burst of keys land in the `p` path; a routine runs now
+    # and turns off and on from its row. (An Esc followed at once by a key reads as Alt.)
     def screen_key(keys, found, message):
+        # ^ After a key the first changed frame can be half drawn: wait until the output paused.
         remove_tui.send(keys)
         wait_for(lambda: re.search(found, remove_tui.text()), lambda: f"{message}:\n{remove_tui.text()}", seconds=60)
-        settled()
+        time.sleep(0.5)
+        remove_tui.wait_text(lambda text: True, "the TUI kept drawing", seconds=60, idle=0.5)
     select_in_tui("keep-me")
     footer_row = lambda: next(line for line in reversed(remove_tui.text().splitlines()) if line.startswith(" WORKSPACE"))
     wait_for(lambda: "(e)dit" in footer_row() and "(v/M)panels" in footer_row(), lambda: f"the project footer lacks the edit and panels keys:\n{footer_row()}", seconds=60)
@@ -2492,6 +2184,11 @@ try:
     wait_for(lambda: "project:" in remove_tui.text(), "p opened no path prompt", seconds=60)
     remove_tui.send(b"\x1b[200~/tmp/pasted\npath\x1b[201~")
     wait_for(lambda: "project: /tmp/pasted path" in remove_tui.text(), lambda: f"a paste did not land in the path prompt:\n{remove_tui.text()}", seconds=60)
+    # ^ Keys typed in one burst of more than crossterm's 1 KiB read (a terminal without bracketed
+    # paste) all arrive: its default Linux source stalled after the first read
+    # (crossterm-rs/crossterm#1142), so the TUI uses its use-dev-tty source there (crates/wsx/Cargo.toml).
+    remove_tui.send(b"x" * 4000 + b"<<end>>")
+    wait_for(lambda: "<<end" in remove_tui.text(), lambda: f"a burst of 4,000 keys stalled:\n{remove_tui.text()}", seconds=120)
     remove_tui.send(b"\x1b")
     wait_for(lambda: "project:" not in remove_tui.text(), "Esc did not close the path prompt", seconds=60)
     time.sleep(0.5)
@@ -2520,183 +2217,9 @@ try:
     remove_tui.send(b" ")
     wait_for(lambda: "Routine 'quiet' is on" in remove_tui.text(), lambda: f"Space did not turn the routine on:\n{remove_tui.text()}", seconds=60)
     wait_for(lambda: routine_state("quiet")["routine"]["enabled"] is True, "the routine stayed off in the scheduler", seconds=60)
-    session_tui, remove_tui = remove_tui, smoke_tui(args=["chat"])
-    home_select(remove_tui, "keep-me")
-    screen_key(b"?", r"Help: Chats", "? on Home opened no help for it")
-    assert "Home and For you" in remove_tui.text(), remove_tui.text()
-    remove_tui.send(b"\x1b")
-    wait_for(lambda: "Help: Chats" not in remove_tui.text(), "Esc did not close the chat mode help", seconds=60)
-    time.sleep(0.5)
-    remove_tui.send(b"\r")
-    wait_for(lambda: in_chat(remove_tui, "keep-me", "LEAD"), lambda: f"Enter opened no manager chat:\n{remove_tui.text()}", seconds=60)
-    screen_key(b"i?", r"> \?", "? in the message line was not text")
-    assert "Help" not in remove_tui.text(), remove_tui.text()
-    remove_tui.send(b"\x1b[200~one\ntwo\x1b[201~")
-    wait_for(lambda: "> ?one two" in remove_tui.text(), lambda: f"a paste did not land in the chat line:\n{remove_tui.text()}", seconds=60)
-    remove_tui.send(b"\x1b")
-    time.sleep(0.5)
-    remove_tui.send(b"\x1b")
-    # ^ The keys are back on the sidebar; the chat beside it keeps the unsent line.
-    wait_for(lambda: footer_mode(remove_tui) == "CHATS" and "> ?one two" in remove_tui.text(),
-             lambda: f"Esc did not leave the chat with its unsent line:\n{remove_tui.text()}", seconds=60)
-    remove_tui.close(b"q")
-    remove_tui = session_tui
-    # The chat of a manager log of about 7.5
-    # MiB (the log rolls over at 8 MiB) reads only the end of it, and a 20 KB line in the
-    # composer costs the same as a short one. The find in the chat is in scripts/test-task.py.
-    MiB = 1024 * 1024
-    halt_log = home_folder("halt-me", removal["halt-me"]) / "log.jsonl"
-    filler = "lorem ipsum dolor sit amet " * 11
-    filler_count = 0
-    base = int(time.time() * 1000) - 7_200_000
-    with halt_log.open("a") as log_file:
-        while log_file.tell() < 7.5 * MiB:
-            text = f"old-{filler_count:05d} " + filler
-            log_file.write(json.dumps({"unix_ms": base + filler_count, "kind": "message", "id": 100 + filler_count,
-                                       "from": "owner", "text": text}) + "\n")
-            filler_count += 1
-        log_file.write(json.dumps({"unix_ms": base + filler_count, "kind": "message", "id": 100 + filler_count,
-                                   "from": "owner", "text": "LAST-ENTRY-0"}) + "\n")
-    assert 7 * MiB < halt_log.stat().st_size < 8 * MiB - 64 * 1024, halt_log.stat().st_size
-    session_tui, remove_tui = remove_tui, open_chat("halt-me")
-    wait_for(lambda: "LAST-ENTRY-0" in remove_tui.text(), "the TUI chat did not show the end of the 7.5 MiB log", seconds=120)
-    # ^ From here only the chat's own refresh reads the log.
-    # dirs::cache_dir: the home's Library/Caches on macOS, XDG_CACHE_HOME elsewhere.
-    ui_stderr = next((p for p in (HOME / "Library/Caches/wsx/ui-stderr.log", WORK / "cache/wsx/ui-stderr.log") if p.exists()), None)
-    assert ui_stderr, "the TUI wrote no ui-stderr.log"
-    traced_from = ui_stderr.stat().st_size
-    started = time.monotonic()
-    with halt_log.open("a") as log_file:
-        log_file.write(json.dumps({"unix_ms": base + filler_count + 1, "kind": "message", "id": 100 + filler_count + 1,
-                                   "from": "owner", "text": "LAST-ENTRY-1"}) + "\n")
-    wait_for(lambda: "LAST-ENTRY-1" in remove_tui.text(), "the chat did not show the new entry", seconds=60)
-    refresh = time.monotonic() - started
-    print(f"smoke: the chat of a {halt_log.stat().st_size / MiB:.1f} MiB log refreshed in {refresh:.2f} s", flush=True)
-    # ^ What a whole-log read costs (about 20,000 entries here) depends on the machine's load, so the
-    # seconds above are information only. The proof is that the TUI made no whole-log read of this chat.
-    traced = ui_stderr.read_bytes()[traced_from:].decode(errors="replace").splitlines()
-    whole_reads = [line for line in traced if line.startswith("wsx-trace read_log ") and line.endswith("/chats/halt-me")]
-    assert not whole_reads, f"the chat read the whole 7.5 MiB log {len(whole_reads)} times: {whole_reads[:2]}"
-    # PgUp and PgDn page the chat, `g` goes to the oldest
-    # loaded row and `G` back to the newest.
-    for keys, shown, message in ((b"\x1b[5~", False, "PgUp did not scroll the chat a page"),
-                                 (b"\x1b[6~", True, "PgDn did not scroll the chat back"),
-                                 (b"g", False, "g did not go to the oldest loaded row"),
-                                 (b"G", True, "G did not go to the newest row")):
-        remove_tui.send(keys)
-        wait_for(lambda: ("LAST-ENTRY-1" in remove_tui.text()) == shown, lambda: f"{message}:\n{remove_tui.text()}", seconds=60)
-        text = settled()
-        if keys == b"g":
-            assert re.search(r"old-\d{5}", text), text
-    # ^ A 20 KB line typed (a terminal without bracketed paste sends a paste as keys), in ten
-    # parts of 2,000 characters, each ending in a mark that shows when the TUI has taken the
-    # part. Each key costs one redraw (the first part sets the cost of that), so the last part
-    # must take about as long as the first; a cost that grows with the line (the old loop, which
-    # cut the line one character at a time) makes it take many times as long. Each part is more
-    # than crossterm's 1 KiB read: its default Linux source stalled after the first read
-    # (crossterm-rs/crossterm#1142), so the TUI uses its use-dev-tty source there
-    # (crates/wsx/Cargo.toml). macOS keeps the default source: its pty queue holds 1,022 bytes.
-    remove_tui.send(b"i")
-    wait_for(lambda: "Enter: send" in remove_tui.text(), "i did not open the composer", seconds=60)
-    part_seconds = []
-    for part in range(10):
-        mark = f"<<{part}>>"
-        started = time.monotonic()
-        remove_tui.send(("paste0123 " * 199 + "paste012 ").encode())
-        remove_tui.send(mark.encode())
-        # ^ A wait that fails says whether the TUI is alive and what it shows: the CI log of a
-        # piped run carries no timing, and a hang and a slow redraw look alike without them.
-        # ^ The mark can wrap over two rows of the composer.
-        wait_for(lambda: mark in "".join(row.strip() for row in screen_columns(remove_tui.text())[1]),
-                 lambda: f"the composer did not show the end of part {part} of a 20 KB paste "
-                         f"(TUI exit status {remove_tui.proc.poll()}, {time.monotonic() - started:.0f} s):\n{remove_tui.text()}",
-                 seconds=180)
-        part_seconds.append(time.monotonic() - started)
-        print(f"smoke: part {part} of the 20 KB line shown after {part_seconds[-1]:.1f} s", flush=True)
-    print("smoke: 20 KB typed in the composer, seconds per 2,000 characters: " + " ".join(f"{sec:.1f}" for sec in part_seconds), flush=True)
-    assert part_seconds[-1] < 3 * part_seconds[0] + 2, part_seconds
-    # ^ Two Escs in one write read as Alt-Esc: the first leaves the composer, the second the chat.
-    remove_tui.send(b"\x1b")
-    wait_for(lambda: "Enter: send" not in remove_tui.text(), "Esc did not leave the composer", seconds=60)
-    # A manager's reply whose numbered items each have a table under
-    # them, not indented (scripts/fixtures/list-tables.md), shows each table as aligned columns in
-    # the chat; so do a plain table, a plain list and a list followed by a paragraph, as before.
-    list_tables = (ROOT / "scripts" / "fixtures" / "list-tables.md").read_text().rstrip("\n")
-    plain_shapes = "Plain shapes:\n\n| Key | Value |\n|---|---|\n| one | 1 |\n\n- first bullet\n- second bullet\n\n1. only item\n\nA paragraph after the list."
-    with halt_log.open("a") as log_file:
-        for step, text in enumerate((list_tables, plain_shapes), start=2):
-            log_file.write(json.dumps({"unix_ms": base + filler_count + step, "kind": "reply", "id": 100 + filler_count + step,
-                                       "to": [100 + filler_count], "text": text}) + "\n")
-    wait_for(lambda: "Plain shapes:" in remove_tui.text(), lambda: f"the chat did not show the replies with tables:\n{remove_tui.text()}", seconds=60)
-
-    def chat_pages():
-        # ^ The newest screen, then each page up to the oldest loaded row: each one a settled screen,
-        # and the end is a settled screen equal to the page before.
-        remove_tui.send(b"G")
-        pages = [settled()]
-        for _ in range(9):
-            remove_tui.send(b"\x1b[5~")
-            page = settled(pages[-1])
-            if page == pages[-1]:
-                break
-            pages.append(page)
-        remove_tui.send(b"G")
-        settled()
-        return pages
-
-    def table_rows(pages, header):
-        # ^ The rows of the table under a header line, on one screen: the rule line under the
-        # header has its crossings where the header has its bars, every row line has its bars
-        # there too, and the first line after the table has none. A frame border at the screen's
-        # edge does not count. Returns the row lines, none when no screen shows the table.
-        edge = remove_tui.cols - 1
-        for page in pages:
-            lines = page.splitlines()
-            for at, line in enumerate(lines[:-1]):
-                if not re.search(header, line):
-                    continue
-                bars = [i for i, char in enumerate(line[:edge]) if char == "│" and i > 0]
-                crossings = [i for i, char in enumerate(lines[at + 1][:edge]) if char == "┼" and i > 0]
-                if not crossings or crossings != bars:
-                    continue
-                rows = []
-                for row in lines[at + 2:]:
-                    if not any(char in "│┼" for char in row[1:edge]):
-                        break
-                    assert all(row[i : i + 1] in ("│", "┼") for i in crossings), f"a row is off the columns {crossings}: {row!r}\n{page}"
-                    rows.append(row)
-                return rows
-        return None
-
-    pages = ["\n".join(screen_columns(page)[1]) for page in chat_pages()]
-    everything = "\n".join(pages)
-    for header, *first_cells in ((r"Step of the owner's flow\s+│ wsx today", "Separate worktree/branch per piece of work"),
-                                (r"^\s*Need\s+│ Supported way", "CI on the task's own branch"),
-                                (r"PR gives\s+│ Needed for solo ir\?", "CI on the branch before main"),
-                                (r"Item\s+│ Kind\s+│ Smallest change", "One task per piece of work,", "retries via add")):
-        rows = table_rows(pages, header)
-        assert rows and all(any(cell in row for row in rows) for cell in first_cells), f"no aligned table under {header}:\n{everything}"
-    assert "|---" not in everything and not re.search(r"\| wsx today \|", everything), everything
-    assert re.search(r"^\s*1\. What wsx does today$", everything, re.M) and re.search(r"^\s*4\. Missing vs habit$", everything, re.M), everything
-    plain_rows = table_rows(pages, r"Key\s+│ Value")
-    assert plain_rows and re.search(r"one\s+│ 1", plain_rows[0]), everything
-    for shown in ("• first bullet", "• second bullet", "1. only item", "A paragraph after the list."):
-        assert re.search(rf"^\s*{re.escape(shown)}$", everything, re.M), f"{shown!r} changed:\n{everything}"
-    # A width where the three-column table does not fit even shrunk: one record per row.
-    remove_tui.resize(40, 26)
-    time.sleep(1)
-    narrow = "\n".join(chat_pages())
-    assert re.search(r"^\s*Kind: Manager habit\s*$", narrow, re.M), narrow
-    remove_tui.resize(40, 120)
-    time.sleep(1)
-    remove_tui.send(b"\x1b")
-    wait_for(lambda: footer_mode(remove_tui) == "CHATS", lambda: f"Esc did not close the manager chat:\n{remove_tui.text()}", seconds=60)
-    remove_tui.close(b"q")
-    remove_tui = session_tui
     remove_from_tui("halt-me", b"H")
     wait_for(lambda: "halt-me" not in config_names(), "H did not unregister halt-me")
     wait_for(lambda: project_sessions("halt-me") == [], "H did not halt the sessions of halt-me")
-    # ^ Closing qa handed back to the main chat and started its host beside the staged session (`task-keep-me-2`).
     assert {"shell", "task-keep-me"} <= set(project_sessions("keep-me")), f"H halted another project's sessions: {project_sessions('keep-me')}"
     remove_from_tui("keep-me", b"y")
     wait_for(lambda: "keep-me" not in config_names(), "y did not unregister keep-me")

@@ -1172,7 +1172,7 @@ await until(`!!document.querySelector('.home-rows > .row:has(.home-row)') && ${h
 await go(askingChat);
 await until(`!!${asking}`, "the chat did not come back after Home", 100);
 await openReservoir();
-await evaluate(`window.answerLine = ${statusLines}.find((node) => /#1 got an answer/.test(node.textContent))`);
+await until(`!!(window.answerLine = ${statusLines}.find((node) => /#1 got an answer/.test(node.textContent)))`, "the answer's status line is not back", 60);
 let moved = await clearRow("Approve land #3", "Approve");
 if (await evaluate("[...document.querySelectorAll('.notice')].some((node) => /Approved land #3/.test(node.textContent))")) await fail("a notice repeats the status line of Approve");
 await until(`!${rowOf("Approve land #3")} && !${rowOf("#3")}`, "the reservoir kept the approved landing", 300);

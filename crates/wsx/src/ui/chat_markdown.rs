@@ -819,6 +819,9 @@ mod tests {
         assert_eq!(count, 1);
         assert!(lines[0][0].2.add_modifier.contains(Modifier::BOLD));
         assert!(lines[2][0].1.is_some(), "the cell's link");
+        // ^ Too narrow for columns even shrunk: one record a row.
+        let (records, _) = render(md, 9, 0);
+        assert_eq!(text(&records)[..3], ["limit", "Default:", "10"]);
     }
 
     /// The links `targets` finds are the ones `render` numbers, in the same order.

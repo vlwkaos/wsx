@@ -505,3 +505,54 @@ fn state_color(state: &str) -> Color {
         _ => theme::TEXT_MUTED,
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A task that waits for another: what the owner needs first, one row each, then "Details";
+    /// its Chain lists both with the shown one marked. ref: docs/tasks.md "TUI"
+    #[test]
+    fn a_waiting_tasks_detail_gives_its_reason_first_and_its_chain() {
+        let task = serde_json::json!({ "id": 2, "title": "Rows", "state": "ready",
+            "status": { "label": "Waiting for #1 to land" },
+            "flow": { "after": { "task": 1, "because": "its checks fail" }, "into": "main",
+                      "place": { "root": 1, "depth": 1 } },
+            "checks": [{ "command": "cargo build", "outcome": "passed" },
+                       { "command": "cargo nextest run", "outcome": "failed" }],
+            "human_verify": 1, "summary": "Rows show where each task goes." });
+        let first = serde_json::json!({ "id": 1, "title": "Base", "state": "working",
+            "flow": { "place": { "root": 1, "depth": 0 } } });
+        let rows = crate::chat_view::rows(&serde_json::json!({ "open": [first, task.clone()] }));
+        let lines: Vec<String> = detail(&task, &rows)
+            .iter()
+            .map(|line| {
+                line.spans
+                    .iter()
+                    .map(|span| span.content.as_ref())
+                    .collect()
+            })
+            .collect();
+        let mut at = 0;
+        for (label, words) in [
+            ("State", "Waiting for #1 to land"),
+            ("Waits on", "#1 to land, its checks fail"),
+            ("Goes", "into main"),
+            ("Checks", "1 passed, 1 failed: cargo nextest run"),
+            ("To check", "1 item"),
+            ("Result", "Rows show where each task goes."),
+            ("Chain", ""),
+            ("  #1 Base", ""),
+            ("> #2 Rows", ""),
+            ("Details", ""),
+        ] {
+            at += lines[at..]
+                .iter()
+                .position(|line| {
+                    line.trim_start().starts_with(label.trim_start()) && line.contains(words)
+                })
+                .unwrap_or_else(|| panic!("no {label} row from line {at}: {lines:#?}"))
+                + 1;
+        }
+    }
+}

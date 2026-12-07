@@ -2887,8 +2887,10 @@ def part_core(created=None):
     trend.write_bytes(b'\x89PNG\r\n\x1a\n' + b'\0' * 32)
     subprocess.run([str(wsx), 'task', 'post', '-p', 'demo', '--title', 'studio missing'], env=env, cwd=project,
                    input='Missing: ![gone](files/.studio-data/gone.jpg)\n', text=True, check=True)
+    # ^ The step waits for the chat's bar by its first hint: the bar drops hints from its end, so
+    # `(m)edia` is not on it once the chat has links (the pictures above are links).
     listed = chat_screens(wsx, env, project, [
-        (r'HOME', b'\r'), (r'\(m\)edia', b'm'),
+        (r'HOME', b'\r'), (r'(?m)^ LEAD +\(i\)message', b'm'),
         (r'Media +all +all tasks +1/\d+', b'\r'),
         (r'(?s)files/\.studio-data/gone\.jpg +\d+/\d+.*removed: the file is gone', b'\x1b'),
         (r'Media +all +all tasks', b'j\r'),
