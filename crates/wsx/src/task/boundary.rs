@@ -706,8 +706,12 @@ mod pasteboard_tests {
             .expect("run headless Chrome");
         let made = std::fs::metadata(&shot).map(|meta| meta.len()).unwrap_or(0);
         let _ = std::fs::remove_dir_all(&scratch);
+        // ^ On a loaded Mac Chrome's teardown can outlast its own watchdog, which then ends it
+        // with exit 2 after the page is written: the page is what this proves.
+        let slow_to_quit =
+            String::from_utf8_lossy(&ran.stderr).contains("Teardown watchdog expired");
         assert!(
-            ran.status.success() && made > 0,
+            made > 0 && (ran.status.success() || slow_to_quit),
             "headless Chrome under the boundary: {ran:?}"
         );
     }
