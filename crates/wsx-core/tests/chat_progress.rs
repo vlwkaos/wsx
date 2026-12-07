@@ -67,3 +67,39 @@ fn activity_shows_the_last_line_the_agent_wrote_not_a_step() {
     // ^ No line yet: the last step is shown, as before.
     assert_eq!(activity(&entries[1..]), Some("Bash git commit -m x"));
 }
+
+#[test]
+fn the_chat_and_its_tail_read_an_old_reply_without_its_progress() {
+    use wsx_core::task::chat::{page, Names, Window};
+    use wsx_core::task::store::ChatDir;
+    let path = std::env::temp_dir().join(format!("wsx-chat-progress-{}", std::process::id()));
+    std::fs::create_dir_all(&path).unwrap();
+    let lines = [
+        json!({ "unix_ms": 1, "kind": "message", "id": 1, "from": "owner", "text": "commit" }),
+        json!({ "unix_ms": 2, "kind": "agent", "text": "Trimming to two blank lines, then committing." }),
+        json!({ "unix_ms": 3, "kind": "agent", "text": "I committed the files as befcf1e." }),
+        json!({ "unix_ms": 4, "kind": "reply", "id": 2, "to": [1], "text": "Trimming to two blank lines, then committing.\n\nI committed the files as befcf1e." }),
+    ];
+    let text: String = lines.iter().map(|line| format!("{line}\n")).collect();
+    std::fs::write(path.join("log.jsonl"), text).unwrap();
+    let dir = ChatDir {
+        project_id: "p".into(),
+        path: path.clone(),
+        chat: "manager".into(),
+    };
+    let rows = page(
+        &dir,
+        &Window::Tail,
+        &Names { own: "manager" },
+        &[],
+        10,
+        |_| {},
+    )
+    .unwrap()
+    .rows;
+    let reply = rows.iter().find(|row| row.key == "reply-2").unwrap();
+    assert_eq!(reply.text, "I committed the files as befcf1e.");
+    let tail = dir.read_tail(1 << 20).unwrap();
+    assert_eq!(replies(&tail), ["I committed the files as befcf1e."]);
+    std::fs::remove_dir_all(path).unwrap();
+}

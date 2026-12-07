@@ -550,7 +550,7 @@ fn plain(text: &str) -> String {
 /// no `said` one: those exist only from the turns that wrote clean replies) is progress and
 /// leaves the text, except the paragraph of the newest such line, which is the reply's own
 /// first line (the last block is logged as a line too). On 263 turns checked against Claude's
-/// own transcripts it cut exactly what they show. Called by `chat::read_chat`; the log keeps
+/// own transcripts it cut exactly what they show. Called by the windowed readers of the log (`ChatDir::read_back_where`, `read_all_where`, so the chat, its tail and the home rows); the log keeps
 /// the stored text. ref: docs/tasks.md "Reply text"
 pub fn fold_progress(log: &mut [ChatEntry]) {
     let mut lines: Vec<String> = Vec::new();
