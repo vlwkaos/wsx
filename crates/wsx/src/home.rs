@@ -997,10 +997,8 @@ impl Home {
         let Some(view) = self.view.take() else {
             return false;
         };
-        let key = (
-            view.project.clone(),
-            view.chat_key(view.chat.chat.as_deref()),
-        );
+        // ^ The name `open` was given, as `open` looks it up.
+        let key = (view.project.clone(), view.chat.chat.clone());
         match view.chat.folded {
             true => self.folded_items.insert(key),
             false => self.folded_items.remove(&key),

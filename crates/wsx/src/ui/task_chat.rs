@@ -1317,42 +1317,27 @@ fn folded_line(chat: &ChatScreen, width: usize) -> Line<'static> {
         .filter(|item| matches!(item, Item::Check(_)))
         .count();
     let words: Vec<String> = [
-        (asks, if asks == 1 { "asks you" } else { "ask you" }),
-        (
-            approvals,
-            if approvals == 1 {
-                "approval"
-            } else {
-                "approvals"
-            },
-        ),
-        (checks, "to check"),
-        (
-            waits,
-            if waits == 1 {
-                "waits to land"
-            } else {
-                "wait to land"
-            },
-        ),
+        (asks, "asks you", "ask you"),
+        (approvals, "approval", "approvals"),
+        (checks, "to check", "to check"),
+        (waits, "waits to land", "wait to land"),
     ]
     .iter()
-    .filter(|(n, _)| *n > 0)
-    .map(|(n, word)| format!("{n} {word}"))
+    .filter(|(n, ..)| *n > 0)
+    .map(|(n, one, many)| format!("{n} {}", if *n == 1 { one } else { many }))
     .collect();
     let color = match asks + approvals + checks {
         0 => theme::TEXT_MUTED,
         _ => theme::IDLE,
     };
+    const SHOW: &str = "  (-) show";
+    let counts = format!("▸ {}", words.join(" · "));
     Line::from(vec![
         Span::styled(
-            truncate_to_width(
-                &format!("▸ {}", words.join(" · ")),
-                width.saturating_sub(10),
-            ),
+            truncate_to_width(&counts, width.saturating_sub(SHOW.len())),
             Style::default().fg(color),
         ),
-        Span::styled("  (-) show", Style::default().fg(theme::TEXT_MUTED)),
+        Span::styled(SHOW, Style::default().fg(theme::TEXT_MUTED)),
     ])
 }
 
