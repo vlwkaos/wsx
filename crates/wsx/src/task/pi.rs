@@ -5,7 +5,7 @@ use super::agent::{
     end_stream, note_blocks, read_json_lines, read_lines, thinking_chars, turn_text, AgentLine,
     AgentProcess, Block, Launch, TurnResult, UsageLimit,
 };
-use super::claude::reads_simplify;
+use super::claude::skill_read;
 use super::floor;
 use anyhow::{Context, Result};
 use serde_json::{json, Value};
@@ -339,8 +339,8 @@ struct Run {
     said: Vec<Block>,
     /// The characters of the run's assistant thinking.
     thought: usize,
-    /// A `read` of the simplify skill came in the run.
-    simplified: bool,
+    /// The skills the run `read` by path.
+    skills_read: Vec<String>,
     stop: String,
     error: String,
 }
@@ -365,11 +365,14 @@ impl Run {
             }
             "tool_execution_start" => {
                 let name = value.get("toolName")?.as_str()?;
-                self.simplified |= name == "read"
-                    && value
-                        .pointer("/args/path")
-                        .and_then(Value::as_str)
-                        .is_some_and(reads_simplify);
+                if let Some(skill) = value
+                    .pointer("/args/path")
+                    .and_then(Value::as_str)
+                    .and_then(skill_read)
+                    .filter(|_| name == "read")
+                {
+                    self.skills_read.push(skill.to_string());
+                }
                 let text = match value.get("args").and_then(key_argument) {
                     Some(argument) => format!("{name} {}", clip(&argument, PROGRESS_CHARS)),
                     None => name.to_string(),
@@ -468,7 +471,7 @@ impl Run {
             usage,
             background: 0,
             thought: run.thought,
-            simplified: run.simplified,
+            skills_read: run.skills_read,
         }
     }
 }

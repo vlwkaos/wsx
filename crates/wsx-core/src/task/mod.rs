@@ -362,15 +362,23 @@ pub struct TaskRecord {
     /// `task new --plan`: the first result is a plan, with no checks; set until it arrives.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub plan: bool,
-    /// `task new --size small`: exempt from the simplify check (docs/tasks.md "Workflow").
+    /// `task new --size small`: exempt from the review skill check (docs/tasks.md "Workflow").
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub small: bool,
-    /// The agent read the simplify skill's file in this task, seen in its own stream.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub simplified: bool,
-    /// The host sent the worker back once to run the simplify skill.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub simplify_asked: bool,
+    /// The agent read a skill file the review step names, seen in its own stream.
+    #[serde(
+        default,
+        alias = "simplified",
+        skip_serializing_if = "std::ops::Not::not"
+    )]
+    pub reviewed: bool,
+    /// The host sent the worker back once to run the review skill.
+    #[serde(
+        default,
+        alias = "simplify_asked",
+        skip_serializing_if = "std::ops::Not::not"
+    )]
+    pub review_asked: bool,
     /// Set while the state is `waiting`, on `check_slot` while checks wait for the slot, and on
     /// `land_stopped` while a ready task's landing stopped. Only `move_to` writes it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -640,8 +648,9 @@ pub enum TurnTrigger {
     CheckRetry,
     /// Human Verify items the worker proves itself.
     Verify,
-    /// The one turn that asks the worker to run the simplify skill.
-    Simplify,
+    /// The one turn that asks the worker to run the review skill.
+    #[serde(alias = "simplify")]
+    ReviewSkill,
     /// A `check-run`'s answer: a failure after the result reopens the task.
     CheckRun,
     /// A landing's rebase conflict.
@@ -709,8 +718,8 @@ pub struct LogEntry {
     pub event: LogEvent,
 }
 
-/// What the ready event and status say of a worker that did not run the simplify skill.
-pub const SIMPLIFY_MISSING: &str = "simplify did not run";
+/// What the ready event and status say of a worker that did not run the review skill.
+pub const REVIEW_MISSING: &str = "review skill did not run";
 
 impl TaskRecord {
     /// The chat that owns the task, for `chats::owner`: the one it moved to, else its maker.
@@ -718,10 +727,18 @@ impl TaskRecord {
         self.moved_to.as_deref().or(self.created_by.chat())
     }
 
-    /// The worker was sent back to run the simplify skill and still did not.
-    /// ref: docs/tasks.md "Workflow"
-    pub fn simplify_missing(&self) -> bool {
-        self.simplify_asked && !self.simplified
+    /// The owner skills the `review` step names: a read of any one is the review's proof.
+    /// None when there is no such step or it names none. ref: docs/tasks.md "Workflow"
+    pub fn review_skills(&self) -> Vec<&str> {
+        self.steps
+            .iter()
+            .find(|step| step.name == "review")
+            .map_or_else(Vec::new, |step| step.skills())
+    }
+
+    /// The worker was sent back to run the review skill and still did not.
+    pub fn review_missing(&self) -> bool {
+        self.review_asked && !self.reviewed
     }
 
     /// The one write of `state` and `waiting`: a move the table (`TaskState::may_move`) has, with

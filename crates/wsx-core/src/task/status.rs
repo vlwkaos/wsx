@@ -821,8 +821,8 @@ fn ready(
         0 => "no checks prove it".to_string(),
         total => format!("checks {passed} of {total} passed"),
     };
-    if record.simplify_missing() {
-        checks.push_str(&format!("; {}", super::SIMPLIFY_MISSING));
+    if record.review_missing() {
+        checks.push_str(&format!("; {}", super::REVIEW_MISSING));
     }
     if record.nothing_to_land() {
         return words(

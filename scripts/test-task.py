@@ -5096,15 +5096,15 @@ def part_deploy(created=None):
     time.sleep(1)
     assert kinds(twice, 'checks', 'revision') == ['checks', 'revision'], log(twice)
     js('task', 'close', twice, '--discard')
-    # 32ak. The simplify check (docs/tasks.md "Workflow"): a full task whose owner has the
-    # simplify skill and whose worker never read it is sent back once, and the ready event names it
+    # 32ak. The review skill check (docs/tasks.md "Workflow"): a full task whose review step names
+    # `owner:simplify`, which the owner has, and whose worker never read it is sent back once, and the ready event names it
     # when it still did not; one that reads it goes ready at once; a small task is not checked.
     mark('32ak')
     simplify_skill = profile_root / 'skills/simplify'
     simplify_skill.mkdir(parents=True)
     (simplify_skill / 'SKILL.md').write_text('---\nname: simplify\ndescription: fixture\n---\nx\n')
-    configure(LAND_CONFIG + '  workflow:\n    steps:\n      - {name: build, prompt: build it}\n',
-              'simplify check')
+    configure(LAND_CONFIG + '  workflow:\n    steps:\n      - {name: build, prompt: build it}\n      - {name: review, prompt: Run owner:simplify}\n',
+              'review skill check')
     never = js('task', 'new', 'WORK never.txt')['id']
     ran = js('task', 'new', 'WORK ran.txt SIMPLIFY')['id']
     late = js('task', 'new', 'WORK late.txt SIMPLIFYLATE')['id']
@@ -5112,19 +5112,19 @@ def part_deploy(created=None):
     named = js('task', 'new', '--size', 'small', 'WORK named.txt NAMEDHV')['id']
     for n in (never, ran, late, small, named):
         assert wait_state(n, 'ready', 'failed')['state'] == 'ready', log(n)
-    asked = lambda n: [e for e in log(n) if e['kind'] == 'result' and e.get('trigger') == 'simplify']
+    asked = lambda n: [e for e in log(n) if e['kind'] == 'result' and e.get('trigger') == 'review_skill']
     assert (len(asked(never)), len(asked(late))) == (1, 1) and not asked(ran) and not asked(small), \
         [log(n) for n in (never, ran, late, small)]
-    sent = [t for t in traces() if 'The simplify skill did not run' in str(t.get('message'))]
+    sent = [t for t in traces() if 'The review skill did not run' in str(t.get('message'))]
     assert len(sent) == 2 and all('/skills-plugin/skills/simplify/SKILL.md' in t['message'] for t in sent), sent
     ready_line = lambda n: wait(lambda: [line for e in events_with('#%d ready r1' % n) for line in e['text'].split('\n')
                                          if line.startswith('#%d ready r1' % n)], 'the ready event of #%d' % n, 30)[0]
-    assert '; simplify did not run' in ready_line(never), manager_entries()[-6:]
-    assert 'simplify did not run' not in ' '.join(ready_line(n) for n in (ran, late, small))
+    assert '; review skill did not run' in ready_line(never), manager_entries()[-6:]
+    assert 'review skill did not run' not in ' '.join(ready_line(n) for n in (ran, late, small))
     # An item naming an image file it has no capture of: the ready event says so.
     assert 'a To check item names tasks-390x844-home-dark.png but has no capture of it' in ready_line(named), manager_entries()[-6:]
-    assert 'simplify did not run' in show(never)['status']['sentence'], show(never)['status']
-    assert 'simplify did not run' not in show(late)['status']['sentence'], show(late)['status']
+    assert 'review skill did not run' in show(never)['status']['sentence'], show(never)['status']
+    assert 'review skill did not run' not in show(late)['status']['sentence'], show(late)['status']
     for n in (never, ran, late, small, named):
         js('task', 'close', n, '--discard')
     shutil.rmtree(profile_root / 'skills')

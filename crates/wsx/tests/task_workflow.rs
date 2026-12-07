@@ -2,7 +2,7 @@
 //! names none, the host sends each step as its own turn and runs the checks after the last;
 //! `--skip` and `--size` leave steps out; the first turn opens with the start set of the task's
 //! files (docs/memory.md "Start set"); every worker reads the owner's skills by path, and a full
-//! task that never read the simplify skill is sent back once (docs/tasks.md "Skills"). Real host
+//! task that never read the skill its review step names is sent back once (docs/tasks.md "Skills"). Real host
 //! binary, fake Claude and Pi (`scripts/fake-claude-stream.py`, `scripts/fake-pi-rpc.py`).
 
 #![cfg(target_os = "macos")]
@@ -333,32 +333,38 @@ fn owner_skills(folder: &Path, names: &[&str]) {
     }
 }
 
-/// How often the host sent the task back to run the simplify skill.
+/// How often the host sent the task back to run the review skill.
 fn sent_back(fixture: &Fixture, task: &Value) -> usize {
     fixture
         .entries(task)
         .iter()
-        .filter(|entry| entry["kind"] == "result" && entry["trigger"] == "simplify")
+        .filter(|entry| entry["kind"] == "result" && entry["trigger"] == "review_skill")
         .count()
 }
 
 // ref: docs/tasks.md "Skills", "Workflow"
 #[test]
-fn a_worker_reads_the_owners_skills_by_path_and_a_missed_simplify_goes_back_once() {
+fn a_worker_reads_the_owners_skills_by_path_and_a_missed_review_skill_goes_back_once() {
     let fixture = Fixture::new();
     owner_skills(
         &fixture.root.join("home/.claude/skills"),
         &["simplify", "scribe"],
     );
-    owner_steps(&fixture, &[("build", "Build it.")]);
+    owner_steps(
+        &fixture,
+        &[
+            ("build", "Build it."),
+            ("review", "Run owner:simplify on your diff."),
+        ],
+    );
     let missed = new_id(&fixture, &["WORK a.txt"]);
     let missed = ready(&fixture, &missed);
     assert_eq!(sent_back(&fixture, &missed), 1);
-    assert_eq!(missed["record"]["simplify_asked"], true);
+    assert_eq!(missed["record"]["review_asked"], true);
     let read = new_id(&fixture, &["SIMPLIFY WORK b.txt"]);
     let read = ready(&fixture, &read);
     assert_eq!(sent_back(&fixture, &read), 0);
-    assert_eq!(read["record"]["simplified"], true);
+    assert_eq!(read["record"]["reviewed"], true);
 
     let launch = fixture
         .traces()
@@ -386,6 +392,66 @@ fn a_worker_reads_the_owners_skills_by_path_and_a_missed_simplify_goes_back_once
     assert!(
         argv.contains(&"--disable-slash-commands") && !argv.contains(&"--plugin-dir"),
         "{argv:?}"
+    );
+}
+
+/// The review step names the skill the owner has: a renamed skill moves the check with it, and
+/// a name the owner does not have refuses the task before any worker runs.
+// ref: docs/tasks.md "Workflow"
+#[test]
+fn the_review_check_follows_the_skill_the_review_step_names() {
+    let fixture = Fixture::new();
+    owner_skills(
+        &fixture.root.join("home/.claude/skills"),
+        &["simplify", "vet"],
+    );
+    owner_steps(
+        &fixture,
+        &[
+            ("build", "Build it."),
+            ("review", "Run owner:simplify, then owner:vet post."),
+        ],
+    );
+    // ^ Any one of the skills the step names counts.
+    let read = new_id(&fixture, &["SKILL vet WORK c.txt"]);
+    let read = ready(&fixture, &read);
+    assert_eq!(sent_back(&fixture, &read), 0);
+    assert_eq!(read["record"]["reviewed"], true);
+    owner_steps(
+        &fixture,
+        &[("build", "Build it."), ("review", "Run owner:vet.")],
+    );
+    let other = new_id(&fixture, &["SIMPLIFY WORK d.txt"]);
+    let other = ready(&fixture, &other);
+    assert_eq!(
+        sent_back(&fixture, &other),
+        1,
+        "simplify is not the review skill now"
+    );
+    let none = new_id(&fixture, &["WORK e.txt"]);
+    let none = ready(&fixture, &none);
+    assert_eq!(sent_back(&fixture, &none), 1);
+    owner_steps(
+        &fixture,
+        &[
+            ("build", "Build it."),
+            (
+                "review",
+                "Run owner:simplify, then owner:backpressure post.",
+            ),
+        ],
+    );
+    let refused = fixture.refusal(&["task", "new", "WORK f.txt"]);
+    assert!(
+        refused.contains("\"review\"") && refused.contains("owner:backpressure"),
+        "{refused}"
+    );
+    assert!(!refused.contains("owner:simplify"), "{refused}");
+    // ^ A step left out is not checked.
+    let skipped = new_id(&fixture, &["--skip", "review", "WORK g.txt"]);
+    assert_eq!(
+        ready(&fixture, &skipped)["record"]["review_asked"],
+        serde_json::Value::Null
     );
 }
 

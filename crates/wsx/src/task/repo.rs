@@ -1303,10 +1303,10 @@ impl Repo {
                         record.id
                     ));
                 }
-                // ^ The worker was sent back once and still did not run the simplify skill.
+                // ^ The worker was sent back once and still did not run the review skill.
                 // ref: docs/tasks.md "Workflow"
-                if record.state == TaskState::Ready && record.simplify_missing() {
-                    summary.push_str(&format!("; {}", wsx_core::task::SIMPLIFY_MISSING));
+                if record.state == TaskState::Ready && record.review_missing() {
+                    summary.push_str(&format!("; {}", wsx_core::task::REVIEW_MISSING));
                 }
                 // ^ An item that names an image file it has no capture of: the owner never sees it.
                 if record.state == TaskState::Ready {

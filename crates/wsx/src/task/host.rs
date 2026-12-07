@@ -862,6 +862,11 @@ impl Host {
                 .is_none()
     }
 
+    /// The files of the skills the review step names that the owner has (`TaskRecord::review_skills`).
+    fn review_files(&self) -> Vec<std::path::PathBuf> {
+        super::claude::skill_files(&self.dir.path, &self.record.review_skills())
+    }
+
     /// The step that waits for the `after` task to land, for a task parked `--because files`
     /// or `check` whose steps have a `plan`: the one after it. Every step before it runs at
     /// once; `needs` and a `--plan` task wait whole. ref: docs/tasks.md "After another task"
@@ -1901,8 +1906,13 @@ impl Host {
         if self.pinging() {
             return self.on_ping(turn);
         }
-        if turn.simplified && !self.record.simplified {
-            self.record.simplified = true;
+        if !self.record.reviewed
+            && turn
+                .skills_read
+                .iter()
+                .any(|read| self.record.review_skills().contains(&read.as_str()))
+        {
+            self.record.reviewed = true;
             self.save();
         }
         // ^ A result is the agent answering again, also one that waits for background jobs.
@@ -2202,13 +2212,12 @@ impl Host {
             build_waits: self.build_step() == Some(step + 1),
             // ^ The agent's stream is the record of a read skill; a second miss shows in the
             // ready event.
-            simplify_unrun: !self.record.small
-                && !self.record.steps.is_empty()
-                && !self.record.simplified
-                && !self.record.simplify_asked
+            review_unrun: !self.record.small
+                && !self.record.reviewed
+                && !self.record.review_asked
                 && self.pending.is_empty()
-                && super::claude::simplify_skill(&self.dir.path).is_some()
-                // ^ No change to the repository: nothing to simplify.
+                && !self.review_files().is_empty()
+                // ^ No change to the repository: nothing to review.
                 && !matches!(self.delivery(&result), Some(Ok(_))),
             // ^ What a test, an assert or a capture shows is the worker's to prove: such an
             // item goes back once, within the check retries. ref: docs/tasks.md "To check"
@@ -2259,18 +2268,22 @@ impl Host {
                 text.extend(self.step_text());
                 self.start_turn(&text.join("\n\n"), TurnTrigger::Step);
             }
-            SettleTo::Simplify => {
-                self.record.simplify_asked = true;
+            SettleTo::ReviewSkill => {
+                self.record.review_asked = true;
                 self.save();
-                self.say("simplify did not run: sent back to the worker");
-                let file = super::claude::simplify_skill(&self.dir.path).unwrap_or_default();
+                self.say("review skill did not run: sent back to the worker");
+                let files: Vec<String> = self
+                    .review_files()
+                    .iter()
+                    .map(|file| format!("`{}`", file.display()))
+                    .collect();
                 let text = format!(
-                    "The simplify skill did not run in this task. Read `{}` with your file \
-                     read tool and follow it on your changes now, commit what it changes, then \
-                     finish as before.",
-                    file.display()
+                    "The review skill did not run in this task. Read {} with your file read \
+                     tool (one is enough) and follow it on your changes now, commit what it \
+                     changes, then finish as before.",
+                    files.join(" or ")
                 );
-                self.start_turn(&text, TurnTrigger::Simplify);
+                self.start_turn(&text, TurnTrigger::ReviewSkill);
             }
             SettleTo::Verify => {
                 self.check_retries += 1;

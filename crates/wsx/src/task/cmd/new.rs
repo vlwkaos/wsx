@@ -4,6 +4,7 @@ use crate::cli::{load_full_workspace, resolve_project};
 use crate::runtime_util::print_json;
 
 use crate::task::args::NewArgs;
+use crate::task::claude::missing_skills;
 use crate::task::{actor, ask_host, ask_host_ok, wait_for_host};
 use anyhow::{bail, Context, Result};
 use serde_json::json;
@@ -222,7 +223,7 @@ pub(crate) fn create(task: NewTask) -> Result<(TaskDir, TaskRecord, Option<TaskS
     let settings = load_task_config(&project.path)
         .map_err(|error| anyhow::anyhow!("{error}; no task was created"))?;
     // ^ A missing profile folder would fail the host's start after the ID is taken.
-    config
+    let root = config
         .claude_config_dir(&project.path)
         .map_err(|error| anyhow::anyhow!("{error}; no task was created"))?;
     let (model, effort) = match steps {
@@ -235,17 +236,24 @@ pub(crate) fn create(task: NewTask) -> Result<(TaskDir, TaskRecord, Option<TaskS
     let small = matches!(steps, Steps::Small);
     let steps = match steps {
         Steps::None => Vec::new(),
-        Steps::Skip(skip) => folded_steps(without_steps(&settings.workflow.steps, &skip)?),
+        Steps::Skip(skip) => without_steps(&settings.workflow.steps, &skip)?,
         // ^ Kept before the fold, so the build gets the context and memo words.
-        Steps::Small => folded_steps(
-            settings
-                .workflow
-                .steps
-                .into_iter()
-                .filter(|step| [FOLDED_CONTEXT, "build", FOLDED_MEMO].contains(&step.name.as_str()))
-                .collect(),
-        ),
+        Steps::Small => settings
+            .workflow
+            .steps
+            .into_iter()
+            .filter(|step| [FOLDED_CONTEXT, "build", FOLDED_MEMO].contains(&step.name.as_str()))
+            .collect(),
     };
+    // ^ A step that names an owner skill the owner does not have would be skipped by its
+    // worker without a word. ref: docs/tasks.md "Workflow"
+    if let Some((step, name)) = missing_skills(&steps, root.as_deref()).first() {
+        bail!(
+            "tasks.workflow.steps: step {step:?} names owner:{name}, but the owner's skills \
+             folder has no {name}/SKILL.md; no task was created"
+        );
+    }
+    let steps = folded_steps(steps);
     let project_id = store::project_id(&project.name, &project.path);
     crate::task::refuse_stopped(&project_id, "new task")?;
     let parent = into
@@ -354,8 +362,8 @@ pub(crate) fn create(task: NewTask) -> Result<(TaskDir, TaskRecord, Option<TaskS
         parent: into,
         plan,
         small,
-        simplified: false,
-        simplify_asked: false,
+        reviewed: false,
+        review_asked: false,
         waiting: None,
         created_unix_ms: now,
         updated_unix_ms: now,

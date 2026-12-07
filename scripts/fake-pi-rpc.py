@@ -207,9 +207,10 @@ def main():
         cost = float(own[own.index('PICOST') + 1]) if 'PICOST' in own else 0.001
         context = int(own[own.index('PICTX') + 1]) if 'PICTX' in own else 100
         if worker:
-            if 'SIMPLIFY' in words and skills:
-                emit({'type': 'tool_execution_start', 'toolCallId': 's1', 'toolName': 'read',
-                      'args': {'path': skills.group(1) + '/simplify/SKILL.md'}})
+            for name in (['simplify'] if 'SIMPLIFY' in words else []) + [words[i + 1] for i, w in enumerate(words[:-1]) if w == 'SKILL']:
+                if skills:
+                    emit({'type': 'tool_execution_start', 'toolCallId': 's1', 'toolName': 'read',
+                          'args': {'path': skills.group(1) + '/%s/SKILL.md' % name}})
             if 'LEAK' in words:
                 leak(session)
             if 'WORK' in words:

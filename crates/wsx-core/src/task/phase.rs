@@ -66,8 +66,8 @@ pub struct Settle<'a> {
     pub more_steps: bool,
     /// The next step is the build that waits for the `--after` task to land.
     pub build_waits: bool,
-    /// The owner has the simplify skill, the worker never read it and was not asked yet.
-    pub simplify_unrun: bool,
+    /// The review step names a skill the owner has, the worker never read it and was not asked yet.
+    pub review_unrun: bool,
     /// The result has human_verify items the worker proves, within the check retries.
     pub verify_unproven: bool,
     /// The checks of an earlier result still run.
@@ -87,8 +87,8 @@ pub enum SettleTo {
     Step,
     /// The next step is the build: it waits for the `--after` task.
     BuildWaits,
-    /// Back to the worker once, to run the simplify skill.
-    Simplify,
+    /// Back to the worker once, to run the review skill.
+    ReviewSkill,
     /// Back to the worker, to prove its human_verify items.
     Verify,
     /// The running checks of an earlier result answer this one.
@@ -106,7 +106,7 @@ pub fn settle_to(s: &Settle) -> SettleTo {
         _ if s.plan => SettleTo::Plan,
         _ if done && s.more_steps && s.build_waits => SettleTo::BuildWaits,
         _ if done && s.more_steps => SettleTo::Step,
-        _ if done && s.simplify_unrun => SettleTo::Simplify,
+        _ if done && s.review_unrun => SettleTo::ReviewSkill,
         _ if done && s.verify_unproven => SettleTo::Verify,
         _ if s.checks_out => SettleTo::JoinChecks,
         _ => SettleTo::Checks,

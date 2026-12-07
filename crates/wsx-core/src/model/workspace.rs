@@ -208,6 +208,24 @@ pub struct WorkflowStep {
     pub prompt: String,
 }
 
+impl WorkflowStep {
+    /// The owner skills the prompt names, each written `owner:<name>`: the one reading of a
+    /// workflow's skills. ref: docs/tasks.md "Workflow"
+    pub fn skills(&self) -> Vec<&str> {
+        self.prompt
+            .split("owner:")
+            .skip(1)
+            .map(|rest| {
+                let end = rest
+                    .find(|c: char| !(c.is_ascii_alphanumeric() || c == '-' || c == '_'))
+                    .unwrap_or(rest.len());
+                &rest[..end]
+            })
+            .filter(|name| !name.is_empty())
+            .collect()
+    }
+}
+
 impl Default for TaskWorkflow {
     fn default() -> Self {
         Self {
@@ -451,9 +469,23 @@ pub(crate) fn canonical_session_slug(project_name: &str, worktree_path: &Path) -
 #[cfg(test)]
 mod tests {
     use super::{
-        canonical_session_slug, DefaultSessionConfig, ProjectConfig, WorktreeInitialSession,
+        canonical_session_slug, DefaultSessionConfig, ProjectConfig, WorkflowStep,
+        WorktreeInitialSession,
     };
     use std::path::Path;
+
+    #[test]
+    fn a_step_names_the_owner_skills_its_prompt_writes() {
+        let step = |prompt: &str| WorkflowStep {
+            name: "review".into(),
+            prompt: prompt.into(),
+        };
+        assert_eq!(
+            step("Run owner:simplify on your diff, then owner:vet post. owner: none").skills(),
+            ["simplify", "vet"]
+        );
+        assert!(step("Review it.").skills().is_empty());
+    }
 
     #[test]
     fn initial_session_preserves_surface_defaults_until_explicitly_configured() {

@@ -13,7 +13,7 @@ use std::path::{Path, PathBuf};
 use std::sync::mpsc::Sender;
 use wsx_core::config::global::GlobalConfig;
 use wsx_core::config::project::load_task_config;
-use wsx_core::model::workspace::TaskWorkflow;
+use wsx_core::model::workspace::{TaskWorkflow, WorkflowStep};
 use wsx_core::task::chat_host::LINE_CHARS;
 use wsx_core::task::policy::Role;
 use wsx_core::task::view::clip;
@@ -32,7 +32,6 @@ pub struct ClaudeAgent {
 /// The link to the owner's skills in a task's or chat's folder. The name stays from the Claude
 /// plugin it was: a resumed conversation's prompt names this path.
 const SKILLS_LINK: &str = "skills-plugin/skills";
-const SIMPLIFY_SKILL: &str = "simplify/SKILL.md";
 
 /// The agent account of the project at `project`: its profile's `CLAUDE_CONFIG_DIR`, None
 /// for the host's own. A config wsx cannot read stops the start: a guess could pick the
@@ -123,15 +122,43 @@ pub(super) fn skills_note(link: Option<&Path>) -> String {
     )
 }
 
-/// The simplify skill's file behind the link in the task folder `folder`, when the owner has it.
-pub(super) fn simplify_skill(folder: &Path) -> Option<PathBuf> {
-    Some(folder.join(SKILLS_LINK).join(SIMPLIFY_SKILL)).filter(|file| file.is_file())
+/// The files of the skills `names` behind the link in the task folder `folder`, those the
+/// owner has.
+pub(super) fn skill_files(folder: &Path, names: &[&str]) -> Vec<PathBuf> {
+    let link = folder.join(SKILLS_LINK);
+    let files = names.iter().map(|name| link.join(name).join("SKILL.md"));
+    files.filter(|file| file.is_file()).collect()
 }
 
-/// A file read of that file, by the path the agent's instructions give: how an adapter's
-/// stream shows that the agent took up the simplify skill. ref: docs/tasks.md "Workflow"
-pub(super) fn reads_simplify(path: &str) -> bool {
-    Path::new(path).ends_with(Path::new(SKILLS_LINK).join(SIMPLIFY_SKILL))
+/// The skill a file read names, by the path the agent's instructions give: how an adapter's
+/// stream shows that the agent took up a skill. ref: docs/tasks.md "Workflow"
+pub(super) fn skill_read(path: &str) -> Option<&str> {
+    let file = Path::new(path);
+    let skill = file.parent().filter(|_| file.ends_with("SKILL.md"))?;
+    skill
+        .parent()?
+        .ends_with(SKILLS_LINK)
+        .then(|| skill.file_name()?.to_str())?
+}
+
+/// The `owner:<name>` skills the workflow `steps` name that the owner does not have, as
+/// (step, name): the one check of a workflow against `owner_skills(root)`, for both adapters.
+/// ref: docs/tasks.md "Workflow"
+pub(super) fn missing_skills(steps: &[WorkflowStep], root: Option<&Path>) -> Vec<(String, String)> {
+    let folder = owner_skills(root);
+    let mut missing = Vec::new();
+    for step in steps {
+        for name in step.skills() {
+            let have = folder
+                .as_ref()
+                .is_some_and(|dir| dir.join(name).join("SKILL.md").is_file());
+            let entry = (step.name.clone(), name.to_string());
+            if !have && !missing.contains(&entry) {
+                missing.push(entry);
+            }
+        }
+    }
+    missing
 }
 
 impl Launch {
@@ -563,8 +590,8 @@ struct Turns {
     said: Vec<Block>,
     /// The characters of the turn's main-conversation thinking so far.
     thought: usize,
-    /// A `Read` of the simplify skill came in the turn.
-    simplified: bool,
+    /// The skills the turn `Read` by path.
+    skills_read: Vec<String>,
 }
 
 impl Turns {
@@ -667,7 +694,9 @@ fn parse_line(value: &Value, turns: &mut Turns) -> Option<AgentLine> {
                 return None;
             }
             let content = value.pointer("/message/content")?.as_array()?;
-            turns.simplified |= content.iter().any(runs_simplify);
+            turns
+                .skills_read
+                .extend(content.iter().filter_map(read_skill));
             // ^ An API error's words are the result's reason, not a reply; a subagent's are no
             // reply of this conversation.
             if !is_subagent(value) && !value["isApiErrorMessage"].as_bool().unwrap_or(false) {
@@ -708,7 +737,7 @@ fn parse_line(value: &Value, turns: &mut Turns) -> Option<AgentLine> {
                 limit: usage_limit(value, turns.resets_at.take(), turns.window.take()),
                 background: turns.background,
                 thought: std::mem::take(&mut turns.thought),
-                simplified: std::mem::take(&mut turns.simplified),
+                skills_read: std::mem::take(&mut turns.skills_read),
                 is_error,
                 subtype: str_field(value, "subtype"),
                 text,
@@ -727,14 +756,11 @@ fn parse_line(value: &Value, turns: &mut Turns) -> Option<AgentLine> {
     }
 }
 
-/// A `tool_use` of `Read` on the simplify skill.
-fn runs_simplify(item: &Value) -> bool {
-    item["type"] == "tool_use"
-        && item["name"] == "Read"
-        && item
-            .pointer("/input/file_path")
-            .and_then(Value::as_str)
-            .is_some_and(reads_simplify)
+/// The skill a `tool_use` of `Read` takes up.
+fn read_skill(item: &Value) -> Option<String> {
+    let path = item.pointer("/input/file_path")?.as_str()?;
+    (item["type"] == "tool_use" && item["name"] == "Read")
+        .then(|| skill_read(path).map(str::to_string))?
 }
 
 /// The result's `usage` sums every model call of the turn and `total_cost_usd` counts the
@@ -958,5 +984,43 @@ fn run_limit_probe(model: &str) {
     }
     if allowed {
         store::clear_limit("claude");
+    }
+}
+
+#[cfg(test)]
+mod skill_tests {
+    use super::{missing_skills, skill_read};
+    use wsx_core::model::workspace::WorkflowStep;
+
+    #[test]
+    fn a_read_names_the_skill_of_the_listed_path_only() {
+        let listed = "/t/1/skills-plugin/skills";
+        assert_eq!(skill_read(&format!("{listed}/vet/SKILL.md")), Some("vet"));
+        assert_eq!(skill_read(&format!("{listed}/vet/notes.md")), None);
+        assert_eq!(skill_read("/elsewhere/vet/SKILL.md"), None);
+    }
+
+    #[test]
+    fn a_step_naming_a_skill_the_owner_lacks_is_missing_once() {
+        let root = std::env::temp_dir().join(format!("wsx-skills-{}", std::process::id()));
+        let have = root.join("skills/vet");
+        std::fs::create_dir_all(&have).expect("skill folder");
+        std::fs::write(have.join("SKILL.md"), "x").expect("skill file");
+        let step = |name: &str, prompt: &str| WorkflowStep {
+            name: name.into(),
+            prompt: prompt.into(),
+        };
+        let steps = [
+            step("plan", "Use owner:vet and owner:gone and owner:gone."),
+            step("review", "Run owner:backpressure."),
+        ];
+        assert_eq!(
+            missing_skills(&steps, Some(&root)),
+            [
+                ("plan".to_string(), "gone".to_string()),
+                ("review".to_string(), "backpressure".to_string())
+            ]
+        );
+        std::fs::remove_dir_all(&root).expect("clean up");
     }
 }

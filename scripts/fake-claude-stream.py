@@ -56,7 +56,7 @@ Each user message is a small script of words:
   OWNERQ       (worker) the summary's last line is a question for the owner
   THREEQ       (worker) end the turn blocked, the summary three numbered questions on lines of their own
   SIMPLIFY     (worker) a Read of the simplify skill's SKILL.md in the turn; SIMPLIFYLATE does it only in
-               the host's send-back ("The simplify skill did not run ...")
+               the host's send-back ("The review skill did not run ..."); SKILL <name> reads that skill's SKILL.md
   REVIEWNO, REVIEWMUTE, REVIEWWRITE  (in a task's prompt) what its review job answers: see `review_turn`
 The host's request for handoff notes ("Write <path> for that fresh conversation") makes it
 write "NOTES from the fixture" to <path>; "for that conversation" (the task goes home) too.
@@ -764,14 +764,18 @@ def main():
             # gave up at 10 minutes mid-run, and its ready task joined the owner's counts (2026-11-23).
             while not os.path.exists(release) and time.monotonic() < deadline:
                 time.sleep(0.2)
-        # ^ A worker reads the simplify skill by the path its instructions give: SIMPLIFY in a turn,
-        # or, after SIMPLIFYLATE, in the turn that is the host's send-back (docs/tasks.md "Workflow").
+        # ^ A worker reads a skill by the path its instructions give: SIMPLIFY (the simplify skill)
+        # or SKILL <name> in a turn, or, after SIMPLIFYLATE, in the turn that is the host's
+        # send-back (docs/tasks.md "Workflow").
         LATE_SIMPLIFY = LATE_SIMPLIFY or 'SIMPLIFYLATE' in words
-        if project is None and ('SIMPLIFY' in words or (LATE_SIMPLIFY and 'The simplify skill did not run' in text)):
-            skill = instructions.split('not listed: read `', 1)[1].split('/<name>/', 1)[0] + '/simplify/SKILL.md'
-            emit({'type': 'assistant', 'message': {'content': [
-                {'type': 'tool_use', 'id': 'skill-1', 'name': 'Read', 'input': {'file_path': skill}}]}})
-            tool_result('skill-1', 'ok', False)
+        reads = ['simplify'] if 'SIMPLIFY' in words or (LATE_SIMPLIFY and 'The review skill did not run' in text) else []
+        reads += [words[i + 1] for i, word in enumerate(words[:-1]) if word == 'SKILL']
+        if project is None:
+            for name in reads:
+                skill = instructions.split('not listed: read `', 1)[1].split('/<name>/', 1)[0] + '/%s/SKILL.md' % name
+                emit({'type': 'assistant', 'message': {'content': [
+                    {'type': 'tool_use', 'id': 'skill-1', 'name': 'Read', 'input': {'file_path': skill}}]}})
+                tool_result('skill-1', 'ok', False)
         denials = []
         if 'NEEDS' in words:
             rule = words[words.index('NEEDS') + 1]
