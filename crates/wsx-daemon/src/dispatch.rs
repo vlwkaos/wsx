@@ -51,13 +51,26 @@ pub(crate) fn handle_inner(daemon: &Arc<Daemon>, request: Request) -> Result<Res
     {
         return Err(api("daemon_replacing", "wsxd live handoff is in progress"));
     }
-    // ^ An agent's prompt into a pane is typing into it (docs/secrets.md "The model").
-    if let Request::AgentExchangeCreate { pane_id, .. }
-    | Request::AgentExchangeCreateStashingDraft { pane_id, .. }
-    | Request::AgentExchangeCreateKeyed { pane_id, .. }
-    | Request::AgentSteer { pane_id, .. } = &request
-    {
-        crate::secret::guard_panes(daemon, &[*pane_id])?;
+    // ^ An agent's prompt into a pane is typing into it, and an exchange's wait reads the pane
+    // (docs/secrets.md "The model").
+    let target = match &request {
+        Request::AgentExchangeCreate { pane_id, .. }
+        | Request::AgentExchangeCreateStashingDraft { pane_id, .. }
+        | Request::AgentExchangeCreateKeyed { pane_id, .. }
+        | Request::AgentSteer { pane_id, .. } => Some(*pane_id),
+        Request::AgentExchangeContinue { exchange_id, .. }
+        | Request::AgentExchangeContinueStashingDraft { exchange_id, .. }
+        | Request::AgentExchangeContinueKeyed { exchange_id, .. }
+        | Request::AgentExchangeWait { exchange_id, .. } => lock(&daemon.state)
+            .persisted
+            .agent_exchanges
+            .iter()
+            .find(|exchange| exchange.id == *exchange_id)
+            .map(|exchange| exchange.pane_id),
+        _ => None,
+    };
+    if let Some(pane) = target {
+        crate::secret::guard_panes(daemon, &[pane])?;
     }
     match request {
         Request::Hello { protocol, .. } => {

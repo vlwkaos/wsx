@@ -155,14 +155,19 @@ fn only_a_confirmed_reveal_carries_a_value() {
     // ^ A Save's challenge confirms no reveal.
     let other = challenge(Purpose::Save { digest: "0".into() });
     answers.push(handle(reveal_action(Some(key.assertion(&other)))));
+    // ^ A sandboxed peer gets no challenge, so it voids none of the owner's.
+    let pending = challenge(reveal.clone());
     Peer {
         pid: 2,
         sandboxed: true,
         actor: None,
     }
     .enter();
-    let refused = challenge(reveal.clone());
-    answers.push(handle(reveal_action(Some(key.assertion(&refused)))));
+    answers.push(handle(Action::Challenge {
+        device: device(),
+        purpose: reveal.clone(),
+    }));
+    answers.push(handle(reveal_action(Some(key.assertion(&pending)))));
     answers.push(handle(Action::Set {
         list: GLOBAL.into(),
         changes: vec![Change {
@@ -175,6 +180,8 @@ fn only_a_confirmed_reveal_carries_a_value() {
         assertion: None,
     }));
     owner();
+    let after = handle(reveal_action(Some(key.assertion(&pending))));
+    assert!(matches!(after, Response::Value { .. }), "{after:?}");
     answers.push(handle(Action::List { log: true }));
 
     let Response::Value { value, .. } = &shown else {
@@ -202,6 +209,7 @@ fn only_a_confirmed_reveal_carries_a_value() {
             ErrorKind::ConfirmFailed,
             ErrorKind::ConfirmFailed,
             ErrorKind::ConfirmFailed,
+            ErrorKind::Refused,
             ErrorKind::Refused,
             ErrorKind::Refused,
         ]

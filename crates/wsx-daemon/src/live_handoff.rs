@@ -113,10 +113,14 @@ pub(crate) fn perform_live_handoff(
         // ^ docs/daemon-state-store.md "Live handoff": the file is current, then this daemon
         // writes nothing more unless the handoff rolls back.
         daemon.saver.hold();
-        let (persisted, generations) = {
+        let (persisted, generations, secret_panes) = {
             let state = lock(&daemon.state);
             submit_state(&daemon.saver, &state.persisted)?;
-            (state.persisted.clone(), state.runtime_generations.clone())
+            (
+                state.persisted.clone(),
+                state.runtime_generations.clone(),
+                state.secret_panes.clone(),
+            )
         };
         daemon.saver.flush_held()?;
         let export = |pane_id: &PaneId, runtime: &TerminalRuntime| {
@@ -125,6 +129,7 @@ pub(crate) fn perform_live_handoff(
                 .map(|state| handoff::PaneHandoff {
                     state,
                     runtime_generation: generations.get(pane_id).cloned(),
+                    secrets: secret_panes.contains(pane_id),
                 })
                 .map_err(|error| io::Error::other(format!("pane {}: {error}", pane_id.0)))
         };
@@ -307,6 +312,13 @@ pub(crate) fn restore_handoff_runtimes(
             ));
         }
     }
+    lock(&daemon.state).secret_panes.extend(
+        panes
+            .iter()
+            .chain(&exited_panes)
+            .filter(|pane| pane.secrets)
+            .map(|pane| pane.state.pane_id),
+    );
     // ^ An exited pane comes back as its last screen, without a process
     // (docs/daemon-live-upgrade.md "Exited panes").
     let exited = exited_panes

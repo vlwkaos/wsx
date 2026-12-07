@@ -334,6 +334,9 @@ struct State {
     terminal_operation_locks: HashMap<PaneId, Arc<Mutex<()>>>,
     listening_ports: HashMap<PaneId, Vec<u16>>,
     foreground_jobs: HashSet<PaneId>,
+    /// Panes whose process started with a project's secret values in its environment
+    /// (docs/secrets.md "The model"). A live handoff carries it; a new process sets it again.
+    secret_panes: HashSet<PaneId>,
     leases: HashMap<PaneId, Lease>,
     transferred_streams: VecDeque<StreamLease>,
     events: VecDeque<Event>,

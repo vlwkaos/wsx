@@ -30,6 +30,9 @@ pub(super) struct PaneHandoff {
     pub state: wsx_terminal::TerminalHandoffState,
     #[serde(default)]
     pub runtime_generation: Option<String>,
+    /// The pane's process holds secret values (docs/secrets.md "The model").
+    #[serde(default)]
+    pub secrets: bool,
 }
 
 #[cfg(unix)]

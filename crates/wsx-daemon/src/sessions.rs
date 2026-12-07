@@ -803,6 +803,14 @@ pub(crate) fn spawn_runtime(
     let mut environment = terminal_agent_environment(pane_id, &runtime_generation);
     let secrets = crate::secret::session_env(cwd);
     let carried = secrets.len();
+    {
+        let mut state = lock(&daemon.state);
+        if carried > 0 {
+            state.secret_panes.insert(pane_id);
+        } else {
+            state.secret_panes.remove(&pane_id);
+        }
+    }
     environment.extend(secrets);
     let runtime = TerminalRuntime::spawn(
         pane_id,

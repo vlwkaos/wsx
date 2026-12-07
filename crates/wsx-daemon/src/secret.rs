@@ -42,6 +42,15 @@ impl Peer {
         }
     }
 
+    #[cfg(test)]
+    pub(crate) fn acting_for(actor: &str) -> Self {
+        Self {
+            pid: 1,
+            sandboxed: false,
+            actor: Some(actor.into()),
+        }
+    }
+
     pub(crate) fn enter(self) {
         PEER.with(|peer| *peer.borrow_mut() = Some(self));
     }
@@ -317,56 +326,21 @@ pub(crate) fn session_env(cwd: &Path) -> Vec<(String, String)> {
     }
 }
 
-/// A sandboxed peer, or one acting for an agent, neither types into nor reads a pane of a
-/// project whose new sessions get its values (docs/secrets.md "The model").
+/// A sandboxed peer, or one acting for an agent, neither types into nor reads a pane whose
+/// process started with secret values (docs/secrets.md "The model"). It holds them whatever
+/// the switch or the store says now.
 pub(crate) fn guard_panes(daemon: &Daemon, panes: &[PaneId]) -> Result<(), ApiError> {
     let Some(who) = current_peer().and_then(|peer| peer.refusal()) else {
         return Ok(());
     };
-    let lists: Vec<String> = {
-        let state = lock(&daemon.state);
-        let persisted = &state.persisted;
-        panes
-            .iter()
-            .filter_map(|pane| {
-                let session = persisted
-                    .panes
-                    .iter()
-                    .find(|known| known.pane.id == *pane)?
-                    .pane
-                    .session_id;
-                let worktree = persisted
-                    .sessions
-                    .iter()
-                    .find(|known| known.id == session)?
-                    .worktree_id;
-                let project = persisted
-                    .worktrees
-                    .iter()
-                    .find(|known| known.id == worktree)?
-                    .project_id;
-                let project = persisted
-                    .projects
-                    .iter()
-                    .find(|known| known.id == project)?;
-                Some(wsx_core::task::store::project_id(
-                    &project.name,
-                    &project.path,
-                ))
-            })
-            .collect()
-    };
-    match &*lock(&store().loaded) {
-        Loaded::Ready(document) if lists.iter().any(|list| document.sessions(list)) => {
-            Err(ApiError::new(
-                "secret_refused",
-                format!(
-                    "a {who} neither types into nor reads a session that has a project's secrets"
-                ),
-            ))
-        }
-        _ => Ok(()),
+    let state = lock(&daemon.state);
+    if panes.iter().any(|pane| state.secret_panes.contains(pane)) {
+        return Err(ApiError::new(
+            "secret_refused",
+            format!("a {who} neither types into nor reads a session that has a project's secrets"),
+        ));
     }
+    Ok(())
 }
 
 fn now_ms() -> u64 {
@@ -445,29 +419,40 @@ fn handle_inner(action: Action) -> Result<Response, SecretError> {
                 Ok(Response::Value { name, value })
             })
         }
-        Action::Challenge { device, purpose } => with_document(false, |document| {
-            let key = document
-                .passkeys
-                .iter()
-                .find(|key| key.device == device.id)
-                .ok_or_else(|| error(ErrorKind::ConfirmRequired, "this device has no passkey"))?;
-            let challenge = passkey::encode(&random::<32>());
-            let mut pending = lock(&store().challenges);
-            // ^ One challenge per device at a time: a new one replaces the one before.
-            pending
-                .retain(|pending| pending.expires > Instant::now() && pending.device != device.id);
-            pending.push(Pending {
-                challenge: challenge.clone(),
-                device: device.id,
-                purpose,
-                expires: Instant::now() + Duration::from_secs(CHALLENGE_SECONDS),
-            });
-            Ok(Response::Challenge {
-                challenge,
-                credential_id: key.credential_id.clone(),
-                rp_id: key.rp_id.clone(),
+        Action::Challenge { device, purpose } => {
+            // ^ A new challenge replaces the device's pending one, so it would void the owner's.
+            let (list, name) = match &purpose {
+                Purpose::Reveal { list, name } => (list.as_str(), name.as_str()),
+                Purpose::Save { .. } => ("", "challenge"),
+            };
+            refuse(&peer, list, name)?;
+            with_document(false, |document| {
+                let key = document
+                    .passkeys
+                    .iter()
+                    .find(|key| key.device == device.id)
+                    .ok_or_else(|| {
+                        error(ErrorKind::ConfirmRequired, "this device has no passkey")
+                    })?;
+                let challenge = passkey::encode(&random::<32>());
+                let mut pending = lock(&store().challenges);
+                // ^ One challenge per device at a time: a new one replaces the one before.
+                pending.retain(|pending| {
+                    pending.expires > Instant::now() && pending.device != device.id
+                });
+                pending.push(Pending {
+                    challenge: challenge.clone(),
+                    device: device.id,
+                    purpose,
+                    expires: Instant::now() + Duration::from_secs(CHALLENGE_SECONDS),
+                });
+                Ok(Response::Challenge {
+                    challenge,
+                    credential_id: key.credential_id.clone(),
+                    rp_id: key.rp_id.clone(),
+                })
             })
-        }),
+        }
         Action::PasskeyCode => {
             refuse(&peer, "", "passkey code")?;
             const LETTERS: &[u8] = b"ABCDEFGHJKLMNPQRSTUVWXYZ23456789";

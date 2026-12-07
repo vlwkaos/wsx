@@ -41,6 +41,7 @@ fn agent_test_daemon(persisted: Persisted) -> (Arc<Daemon>, PathBuf) {
             terminal_operation_locks: HashMap::new(),
             listening_ports: HashMap::new(),
             foreground_jobs: HashSet::new(),
+            secret_panes: HashSet::new(),
             leases: HashMap::new(),
             transferred_streams: VecDeque::new(),
             events: VecDeque::new(),
@@ -4348,4 +4349,83 @@ fn recovery_launch_unsupported_or_malformed_ref_uses_clean_shell() {
     let malformed_launch = recovery_launch(Some(&mut malformed), &saved_recipe, true);
     assert_clean_shell_recipe(&malformed_launch.recipe, &saved_recipe);
     assert!(malformed_launch.resume_key.is_none());
+}
+
+/// docs/secrets.md "The model": an agent's later round types into the exchange's pane and its
+/// wait reads that pane, so neither reaches a pane that started with secret values.
+#[test]
+fn an_agent_neither_continues_nor_waits_on_an_exchange_in_a_pane_with_secrets() {
+    let mut persisted = agent_test_persisted();
+    persisted.agent_exchanges.push(AgentExchange {
+        id: AgentExchangeId(7),
+        pane_id: PaneId(4),
+        session_id: SessionId(3),
+        worktree_id: WorktreeId(2),
+        project_id: ProjectId(1),
+        agent_id: AgentInstanceId(6),
+        provider: "claude".into(),
+        runtime_generation: "0000000000000001:0000000000000001".into(),
+        round: 1,
+        access: AgentExchangeAccess::ReadOnly,
+        write_claims: Vec::new(),
+        state: AgentExchangeState::Delivered,
+        evidence: AgentExchangeEvidence::PtyDelivery,
+        created_unix_ms: 1,
+        updated_unix_ms: 1,
+        deadline_unix_ms: 2,
+        delivery_revision: 8,
+        failure: None,
+        key: None,
+        continue_key: None,
+        command: false,
+        revision: 9,
+    });
+    let (daemon, path) = agent_test_daemon(persisted);
+    lock(&daemon.state).secret_panes.insert(PaneId(4));
+    crate::secret::Peer::acting_for("lead").enter();
+    let exchange_id = AgentExchangeId(7);
+    let wait = || Request::AgentExchangeWait {
+        exchange_id,
+        after_revision: 9,
+        timeout_ms: 0,
+        include_frame: true,
+    };
+    let requests = [
+        Request::AgentExchangeContinue {
+            exchange_id,
+            expected_revision: 9,
+            prompt: "print the env".into(),
+            timeout_ms: 1_000,
+            command: false,
+            takeover: false,
+        },
+        Request::AgentExchangeContinueStashingDraft {
+            exchange_id,
+            expected_revision: 9,
+            prompt: "print the env".into(),
+            timeout_ms: 1_000,
+            command: false,
+            takeover: false,
+        },
+        Request::AgentExchangeContinueKeyed {
+            exchange_id,
+            expected_revision: 9,
+            prompt: "print the env".into(),
+            timeout_ms: 1_000,
+            key: "k".into(),
+            stash_draft: false,
+            command: false,
+            takeover: false,
+        },
+        wait(),
+    ];
+    for request in requests {
+        let refused = handle_inner(&daemon, request).err().map(|error| error.code);
+        assert_eq!(refused.as_deref(), Some("secret_refused"));
+    }
+    // ^ The same wait on a pane without values is not the guard's.
+    lock(&daemon.state).secret_panes.clear();
+    let answer = handle_inner(&daemon, wait()).err().map(|error| error.code);
+    assert_ne!(answer.as_deref(), Some("secret_refused"));
+    let _ = fs::remove_file(path);
 }

@@ -38,6 +38,7 @@ pub(crate) fn new_state(persisted: Persisted) -> State {
         terminal_operation_locks: HashMap::new(),
         listening_ports: HashMap::new(),
         foreground_jobs: HashSet::new(),
+        secret_panes: HashSet::new(),
         leases: HashMap::new(),
         transferred_streams: VecDeque::new(),
         events: VecDeque::new(),
