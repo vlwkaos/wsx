@@ -5890,3 +5890,86 @@ fn the_routines_screen_lists_the_routines_in_words() {
     app.dispatch(Action::InputEscape, &mut terminal).unwrap();
     assert_eq!(chats_home(&mut app).screen, crate::home::Screen::Home);
 }
+
+/// A long paste into the message line is kept in the web site's media store and named on its own
+/// row; the message sent ends with the block the web writes, and reads as the file's name.
+#[test]
+fn a_long_paste_is_attached_through_the_sites_media_store() {
+    use std::os::unix::fs::PermissionsExt;
+    let home = std::env::temp_dir().join(format!("wsx-attach-{}", std::process::id()));
+    std::fs::create_dir_all(home.join("config/web")).unwrap();
+    // ^ Safe: nextest runs each test in its own process.
+    unsafe { std::env::set_var("WSX_HOME", &home) };
+    let (mut app, mut terminal) = chats_app(80);
+    chats_home(&mut app).open(0, Some("plain".into()));
+    let mut press = |app: &mut App, action: Action| app.dispatch(action, &mut terminal).unwrap();
+    let chat = |app: &mut App| {
+        let view = chats_home(app).view.as_mut().unwrap();
+        (
+            view.chat.files.clone(),
+            view.chat.composer.value().to_string(),
+        )
+    };
+    press(&mut app, Action::InputChar('i'));
+    let long = "a line of a log\n".repeat(40);
+
+    // ^ With no site there is no store: the paste is text, and the status line says why.
+    press(&mut app, Action::Paste(long.clone()));
+    let (files, typed) = chat(&mut app);
+    assert!(
+        files.is_empty() && typed.starts_with("a line of a log"),
+        "{typed}"
+    );
+    let view = chats_home(&mut app).view.as_mut().unwrap();
+    assert!(view
+        .chat
+        .notice
+        .as_ref()
+        .unwrap()
+        .0
+        .starts_with("Pasted as text:"));
+    view.chat.composer = crate::ui::input::InputState::new("> ");
+
+    let site = home.join("config/web/owner.toml");
+    std::fs::write(
+        &site,
+        include_str!("../../../../docs/examples/wsx.site.toml").replace("<tailnet>", "example"),
+    )
+    .unwrap();
+    std::fs::set_permissions(&site, std::fs::Permissions::from_mode(0o600)).unwrap();
+    press(&mut app, Action::Paste(long.clone()));
+    let (files, typed) = chat(&mut app);
+    assert_eq!((files.len(), typed.as_str()), (1, ""));
+    let screen: String = draw_chats(&mut app, 80)
+        .content()
+        .iter()
+        .map(|cell| cell.symbol())
+        .collect();
+    assert!(screen.contains("+ pasted text, 40 lines"), "{screen}");
+
+    let block = crate::attach::block(&files).unwrap();
+    let (_, stored) = block.split_once("[attached files]\n").unwrap();
+    let (path, name) = stored.split_once(" (").unwrap();
+    assert_eq!(std::fs::read_to_string(path).unwrap(), long);
+    let row: wsx_core::task::chat_host::ChatEntry = serde_json::from_value(serde_json::json!({
+        "unix_ms": 100, "kind": "message", "id": 1, "from": "owner",
+        "text": format!("see this{block}"),
+    }))
+    .unwrap();
+    let rows = wsx_core::task::chat::chat_rows(
+        &[&row],
+        &[],
+        &[],
+        &[],
+        &wsx_core::task::chat::Names { own: "Atlas" },
+    );
+    assert_eq!(
+        crate::task_chat::shown_text(&rows[0]),
+        format!("see this\n\nAttached: `{}`", name.trim_end_matches(')'))
+    );
+
+    // ^ Backspace on the empty line drops it.
+    press(&mut app, Action::InputBackspace);
+    assert!(chat(&mut app).0.is_empty());
+    let _ = std::fs::remove_dir_all(home);
+}

@@ -13,22 +13,17 @@ the pictures. **built-\*** are real captures of `wsx chat` from a fixture wsx in
 3. Unread marks are one store with the web: the per-thread read mark #602 builds, not a cache file
    of the TUI's own. #602 has not landed, so they are not built.
 4. Parity with the web is the goal; push is phone-only and left out.
+5. The media store has one owner, `wsx_core::media_store`, whose index on disk is the only truth
+   (docs/web-client.md "Media"); the web server and the TUI both call it.
+6. In a terminal a path is also something to talk about: only a picture, PDF, sound or video path
+   attaches; another stays text, so the agent reads and edits that file itself.
 
 ## Not built
 
 | Item | Why |
 |---|---|
-| Attachments, paste as file | The media store has one writer. `wsx web serve` holds its index in memory, writes `index.json` whole and, on open, deletes every file the index does not list (`wsx-web/src/media.rs`), so a TUI that wrote there would lose entries and break an upload in progress. **To decide: who owns the store** (below). Until then a path typed or dragged into the message line reaches the agent as text |
 | Unread marks | waits on #602 (decision 3) |
 | Inline images | a proposal (below); the image line opens the file |
-
-The store's owner, one of:
-
-| Choice | Cost |
-|---|---|
-| a. the store takes a file lock and reads the index again around each write (recommended) | a change in `wsx-web`'s store only; the TUI calls `ingest` and `prompt_line` as the web's chat does. A machine with several sites needs one named for the TUI |
-| b. `wsxd` owns the store | the web and the TUI both ask the daemon: a protocol change |
-| c. the TUI uploads to the running web server | needs the server running and a device paired for the TUI |
 
 ## Pictures
 
@@ -47,6 +42,7 @@ The store's owner, one of:
 | the `@` list | ![](built-lists-80.png) | ![](built-lists-160.png) |
 | a working lead, its row | ![](built-busy-home-80.png) | ![](built-busy-home-160.png) |
 | a working lead, its chat | ![](built-busy-chat-80.png) | ![](built-busy-chat-160.png) |
+| attached files (sent above, waiting below) | ![](built-attach-80.png) | ![](built-attach-160.png) |
 
 The working lead is a stand-in on the chat host's socket that answers `busy`: the task's boundary
 starts no host.
@@ -85,7 +81,7 @@ Detection cannot be reliable in both places, so inline images stay a proposal.
 | Working / typing | dots on the row and in the chat | the spinner on the row and on the status line |
 | Composer lists | `#` tasks, `@` chats, `/` skills | the same three |
 | Input | wraps to six lines | wraps to `chat.composer_lines` |
-| Attachments, paste as file | yes | no (above) |
+| Attachments, paste as file | picker, drop, paste | a dropped media file, a long paste (no picker, no clipboard image) |
 | Approvals, To check, questions | buttons, captures viewer | keys; captures open in the system viewer |
 | Task sheet | state, chain, owner actions | beside the chat |
 | Media | tiles, viewer | a list; `o` opens the file |

@@ -192,6 +192,25 @@ if __name__ == '__main__':
             ('built-busy-home', spinner, '\r'),
             ('built-busy-chat', 'is working', ''),
         ])
+    # ^ Attachments: the fixture's one web site is the store; a sent message with a file above, a
+    # dropped picture and a long paste on the message line.
+    site = wsx_home / 'config/web/owner.toml'
+    site.write_text((root / 'docs/examples/wsx.site.toml').read_text().replace('<tailnet>', 'example'))
+    site.chmod(0o600)
+    picture = fixture / 'failing form.png'
+    picture.write_bytes(b'\x89PNG\r\n\x1a\n' + bytes(3000))
+    log('wsx', [(1, owner(5, 'The form fails like this.\n\n[attached files]\n/m/%s.png (form.png)' % ('0' * 64))),
+                (1, delivered(5))])
+    paste = lambda text: '\x1b[200~%s\x1b[201~' % text
+    for cols in (80, 160):
+        shoot(cols, ROWS, [
+            ('', r'HOME|CHATS', '\r'),
+            ('', r'press i to write', 'i'),
+            ('', r'Attached:', paste(str(picture).replace(' ', '\\ '))),
+            ('', r'KB\)', paste('error: the form check failed\r' * 40)),
+            ('', r'pasted text', 'Why does it fail?'),
+            ('built-attach', r'Why does it fail', ''),
+        ])
     # ^ Folders last: they change Home's order, which the steps above go by.
     for chat in ('lead-set-limits', 'release'):
         (chats / chat / 'folder').write_text('Later')

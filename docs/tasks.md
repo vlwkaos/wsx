@@ -475,6 +475,7 @@ Each project's ledger is read again when a store file changed (`store::watched_f
 | `P` | the chat of the other project whose lead wrote the peer message nearest the bottom of the view |
 | `^g` | keys to the sidebar (from `chat.wide_columns`; narrower, back to Home). On it `j`/`k` move and the chat beside follows, `Enter` gives the chat the keys, `Tab` goes to For you, `n` `d` `x` `u` `?` as on Home, `Esc` leaves `wsx chat` |
 | `i`, `Enter` | write; `Enter` sends as `wsx chat say` (starting the lead), `⌥Enter` is a new line. An unsent line stays per chat while `wsx chat` runs; a failed send comes back to it |
+| paste | into the message line: text. A text over 2000 characters or 30 lines (the web's rule), and a paste that is only the paths of pictures, PDFs, sound or video (a file dropped on the terminal), are attached instead: kept in the web site's media store ([web-client.md](web-client.md) "Media"; `[chat] site` names the site where there are several), shown on a row above the line, dropped by `⌫` at the line's start, and sent as the web's `[attached files]` block, which a message shows as the files' names. Without a store the paste stays text and the status line says why |
 | `/` | find, case-insensitive, over the whole chat (`Window::Find`); `n`/`N` step, `Esc` clears |
 | `[` `]`, `Enter` | select a link, open it |
 | `Tab`, then `p` `f` `r` `x` | a To check item: pass, fail, reply, skip |

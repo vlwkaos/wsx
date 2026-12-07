@@ -1143,6 +1143,18 @@ fn composer(
     room: usize,
     most: usize,
 ) -> (Vec<Line<'static>>, Option<(u16, u16)>) {
+    // ^ What the message carries shows on its own row above it.
+    let files = match chat.focus {
+        Focus::Chat | Focus::Compose if !chat.files.is_empty() => {
+            let names: Vec<&str> = chat.files.iter().map(|file| file.label.as_str()).collect();
+            Some(muted(&truncate_to_width(
+                &format!("+ {}  (⌫ drops the last)", names.join("  + ")),
+                width,
+            )))
+        }
+        _ => None,
+    };
+    let room = room.saturating_sub(usize::from(files.is_some()));
     let typing = match &chat.focus {
         Focus::Compose => Some(&chat.composer),
         Focus::Find => Some(&chat.find),
@@ -1150,7 +1162,7 @@ fn composer(
     };
     let Some(state) = typing else {
         let line = composer_line(chat, width);
-        return (vec![line], None);
+        return (files.into_iter().chain([line]).collect(), None);
     };
     let text = format!("{}{}", state.prompt, state.value());
     let at = state.prompt.len() + state.cursor;
@@ -1165,7 +1177,8 @@ fn composer(
             ));
         }
     }
-    (lines, Some(cursor))
+    let cursor = (cursor.0, cursor.1 + u16::from(files.is_some()));
+    (files.into_iter().chain(lines).collect(), Some(cursor))
 }
 
 /// An entry of the message line's list: its name, then its note.

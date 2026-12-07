@@ -372,7 +372,7 @@ struct MemoryWire {
 }
 
 /// `[chat]` of the global file: chat mode's layout.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct ChatConfig {
     /// From this many columns the chat list is a sidebar and the selected chat shows beside it.
@@ -383,6 +383,10 @@ pub struct ChatConfig {
     /// The rows beyond the view that stay laid out: a long chat lays out the newest rows, the view
     /// and this many more, and the rest as it is scrolled to.
     pub window_margin: u16,
+    /// The web site whose media store keeps what chat mode attaches; needed only where more
+    /// than one site file exists.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub site: Option<String>,
 }
 
 impl Default for ChatConfig {
@@ -391,6 +395,7 @@ impl Default for ChatConfig {
             wide_columns: 110,
             composer_lines: 5,
             window_margin: 40,
+            site: None,
         }
     }
 }

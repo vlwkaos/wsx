@@ -165,7 +165,9 @@ const CHATS: &[&str] = &[
     "  ⌥Enter        New line",
     "  Esc           Back to the chat",
     "  ?             Types a question mark",
-    "  paste         Inserts the text",
+    "  paste         Text; a long one is attached as a file",
+    "  drop a file   Attaches a picture, PDF, sound or video",
+    "  ⌫ at start    Drops the last attachment",
 ];
 
 /// The popup over what shows now, when the Workspace or chat mode has it open.

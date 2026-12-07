@@ -33,7 +33,7 @@ use std::{
     sync::{Arc, Mutex},
     time::Duration,
 };
-use wsx_core::media_store::Media;
+use wsx_core::media_store::{Entry, Media};
 
 /// How long open event streams and terminals may keep a stopping server.
 const SHUTDOWN_GRACE: Duration = Duration::from_secs(2);
@@ -106,6 +106,23 @@ impl App {
 }
 
 pub use open::open;
+
+/// The media store of the site named, or of the only one: chat mode's attachments go there, so
+/// the web shows them.
+pub fn media_store(named: Option<&str>) -> Result<Media> {
+    let site = site::Site::load(&site::Site::resolve(named)?)?;
+    Ok(Media::open(&site.state_dir, site.media)?)
+}
+
+/// The entry with its compact copy, when its type's copy is quick (a PDF's). A video's takes
+/// minutes: a message does not wait for it and names the original.
+pub fn quick_copy(media: &Media, entry: Entry) -> Entry {
+    let quick = |ext: &str| compact::handles(ext) && !compact::is_slow(ext);
+    match media.claim_prepare(&entry.hash, quick) {
+        Some(claimed) => compact::prepare(media, &claimed.hash, &claimed.ext).unwrap_or(claimed),
+        None => entry,
+    }
+}
 
 /// The owner's skills a chat of `project` gets (`/` in a composer): each name and description.
 pub fn owner_skills(project: &std::path::Path) -> Vec<(String, String)> {

@@ -3,6 +3,7 @@
 //! owner's message and decisions, also run off it. ref: docs/tasks.md "TUI"
 use crate::{
     action::Action,
+    attach::{self, Attached},
     mentions::{self, Offer, Sources},
     open_file,
     refresh::{self, Due},
@@ -95,11 +96,22 @@ pub fn mermaid_at(lines: &[&str]) -> Option<(String, usize)> {
     Some((body.join("\n"), end.map_or(lines.len(), |end| end + 1)))
 }
 
-/// A message's words as the chat shows them: a stand-in's reply names itself first.
+/// A message's words as the chat shows them: a stand-in's reply names itself first, and the
+/// store paths of attached files read as their names.
 pub fn shown_text(row: &ChatRow) -> String {
-    match &row.provisional {
+    let text = match &row.provisional {
         Some(agent) => format!("Stand-in {agent}, not checked: {}", row.text),
         None => row.text.clone(),
+    };
+    let files = media::attached_files(&text);
+    match text.rsplit_once(&format!("\n\n{}\n", media::ATTACHMENT_HEADER)) {
+        Some((body, _)) if !files.is_empty() => {
+            let names: Vec<String> = files.iter().map(|(_, name)| format!("`{name}`")).collect();
+            format!("{body}\n\nAttached: {}", names.join(" "))
+                .trim_start()
+                .to_string()
+        }
+        _ => text,
     }
 }
 
@@ -429,6 +441,9 @@ pub struct ChatScreen {
     pub file: Option<FileView>,
     pub media: Option<MediaList>,
     pub composer: InputState,
+    /// What the next message carries, and what the one being sent carries until it has gone.
+    pub files: Vec<Attached>,
+    sending: Vec<Attached>,
     /// What the message line's lists read, the selected entry, and whether Esc shut the list.
     pub mentions: Sources,
     pub offer: usize,
@@ -532,6 +547,8 @@ impl ChatScreen {
             media: None,
             older: Older::default(),
             composer: InputState::new("> "),
+            files: Vec::new(),
+            sending: Vec::new(),
             mentions: Sources::default(),
             offer: 0,
             offers_shut: false,
@@ -611,7 +628,11 @@ impl ChatScreen {
                 self.answer = None;
                 self.acting = None;
                 self.notice = Some((words, failed));
-                // ^ A message that did not go keeps its words for another try.
+                // ^ A message that did not go keeps its words and files for another try.
+                let sent = std::mem::take(&mut self.sending);
+                if unsent.is_some() {
+                    self.files.splice(0..0, sent);
+                }
                 if let Some(text) = unsent.filter(|_| self.composer.value().is_empty()) {
                     self.composer = InputState::with_value("> ", text);
                 }
@@ -931,7 +952,7 @@ impl ChatScreen {
     /// Send the composer's text as `wsx chat say` does, starting the lead when needed.
     pub fn send(&mut self) {
         let mut text = self.composer.value().trim().to_string();
-        if text.is_empty() || self.acting.is_some() {
+        if (text.is_empty() && self.files.is_empty()) || self.acting.is_some() {
             return;
         }
         // ^ The owner's quote format: the web's say route writes the same.
@@ -942,21 +963,25 @@ impl ChatScreen {
         self.composer = InputState::new("> ");
         self.scroll = 0;
         let chat = self.chat.clone();
+        self.sending = std::mem::take(&mut self.files);
+        let files = self.sending.clone();
         self.run("Sending".into(), move |project, main, _| {
-            let said = std::env::current_exe()
-                .map_err(anyhow::Error::from)
-                .and_then(|exe| {
-                    owner::say(
-                        &project,
-                        &main,
-                        &exe,
-                        chat.as_deref(),
-                        crate::task::launch_chat(&main),
-                        text.clone(),
-                        None,
-                        Vec::new(),
-                    )
-                });
+            let said = attach::block(&files).and_then(|files| {
+                std::env::current_exe()
+                    .map_err(anyhow::Error::from)
+                    .and_then(|exe| {
+                        owner::say(
+                            &project,
+                            &main,
+                            &exe,
+                            chat.as_deref(),
+                            crate::task::launch_chat(&main),
+                            format!("{text}{files}"),
+                            None,
+                            Vec::new(),
+                        )
+                    })
+            });
             match said {
                 Ok(response) if response.ok => ("Sent".into(), false, None),
                 Ok(response) => (
@@ -1146,6 +1171,10 @@ impl ChatScreen {
                 }
                 Action::InputEscape if !self.offers().is_empty() => self.offers_shut = true,
                 Action::Select => self.send(),
+                Action::Paste(text) if self.attach(text) => {}
+                Action::InputBackspace if self.composer.cursor == 0 && !self.files.is_empty() => {
+                    self.files.pop();
+                }
                 Action::InputNewline => self.composer.insert_char('\n'),
                 Action::InputEscape => {
                     // ^ Esc drops what the message would answer, not its words.
@@ -1191,6 +1220,22 @@ impl ChatScreen {
             },
         }
         true
+    }
+
+    /// Take a paste as files when it is one (`attach::from_paste`). False: it is text, also
+    /// when the store refused it.
+    fn attach(&mut self, text: &str) -> bool {
+        match attach::from_paste(text) {
+            Some(Ok(files)) => {
+                self.files.extend(files);
+                true
+            }
+            Some(Err(error)) => {
+                self.notice = Some((format!("Pasted as text: {error:#}"), true));
+                false
+            }
+            None => false,
+        }
     }
 
     /// The list the word at the cursor opens (`#`, `@`, `/`), empty when none shows.
