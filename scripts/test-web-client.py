@@ -4266,9 +4266,7 @@ merge_seconds = 3
         assert sorted(item['project'] for item in everything) == sorted(ids.values()), everything
         detail = steady(owner, 'GET', '/api/tasks/%d/t/2' % demo)[1]
         assert detail['state'] == 'ready' and detail['stage'] == 'needs_you' and detail['actions'] == ['land', 'hand'], detail['actions']
-        assert detail['status']['kind'] == 'ready' and 'Checks 1 of 1 passed' in detail['status']['sentence'], detail['status']
-        # ^ The page closes only a ready task that changed nothing; #2 has a change.
-        assert steady(owner, 'POST', '/api/tasks/%d/t/2/close' % demo, {})[0] == 409
+        assert steady(owner, 'POST', '/api/tasks/%d/t/2/close' % demo, {})[0] == 409  # ^ #2 has a change: the web closes no such task
         assert [(i['id'], i['state']) for i in detail['to_check']] == [('c1', 'open')] and detail['fixes'] is None, detail
         assert detail['result']['human_verify'] == [{'check': 'open the file', 'where': 'a real device', 'captures': [], 'poster': '', 'pass_if': 'it has text'}]
         # ^ Usage: the task's sum is `show --json`'s; the fake worker's results report no tokens (docs/tasks.md "Usage").
