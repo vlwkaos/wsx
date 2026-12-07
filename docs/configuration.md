@@ -28,6 +28,7 @@ answer_window_ms = 250   # how long after a key
 input_batch = 64         # most queued inputs handled before one frame
 selection_ms = 500       # selected session's preview, selected worktree's git
 animation_ms = 500       # working spinner
+cursor_ms = 500          # save of a moved cursor
 chats_ms = 1000          # chat mode's stores
 panels_ms = 1000         # a running panel and its age
 retry_ms = 10000         # a failed panel read

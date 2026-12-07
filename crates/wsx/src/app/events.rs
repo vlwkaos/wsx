@@ -275,13 +275,14 @@ impl App {
         if due.has(Read::Asks) {
             self.spawn_chat_asks();
         }
+        // ^ A moved cursor is saved on its own clock, not per key: a key writes no file, and
+        // without a snapshot apply nothing else writes it before the workspace read
+        // (docs/ui-state-ownership.md "Selected row").
+        if due.has(Read::Cursor) && self.tree_selected != self.cache_cursor.0 {
+            self.mark_dirty();
+            self.write_cache_if_dirty();
+        }
         if due.has(Read::Selection) {
-            // ^ A moved cursor is saved here, not per key: without a snapshot apply nothing
-            // else writes it before the workspace read (docs/ui-state-ownership.md "Selected row").
-            if self.tree_selected != self.cache_cursor.0 {
-                self.mark_dirty();
-                self.write_cache_if_dirty();
-            }
             self.spawn_runtime_capture();
             self.spawn_plugin_view();
             self.spawn_git_local_for_selected();

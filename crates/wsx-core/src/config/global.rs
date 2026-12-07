@@ -275,6 +275,8 @@ pub struct RefreshConfig {
     pub selection_ms: u64,
     /// A working agent's spinner.
     pub animation_ms: u64,
+    /// The save of a moved cursor to the cache file.
+    pub cursor_ms: u64,
     /// Chat mode's stores: Home, a chat, its ledger.
     pub chats_ms: u64,
     /// A panel whose run is in flight, and its age.
@@ -304,6 +306,7 @@ impl Default for RefreshConfig {
             input_batch: 64,
             selection_ms: 500,
             animation_ms: 500,
+            cursor_ms: 500,
             chats_ms: 1000,
             panels_ms: 1000,
             retry_ms: 10_000,

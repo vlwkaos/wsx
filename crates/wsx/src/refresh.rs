@@ -9,6 +9,7 @@ use wsx_core::config::global::RefreshConfig;
 pub enum Read {
     Selection,
     Animation,
+    Cursor,
     Chats,
     Panels,
     Retry,
@@ -20,9 +21,10 @@ pub enum Read {
     Usage,
 }
 
-const READS: [Read; 11] = [
+const READS: [Read; 12] = [
     Read::Selection,
     Read::Animation,
+    Read::Cursor,
     Read::Chats,
     Read::Panels,
     Read::Retry,
@@ -84,6 +86,7 @@ impl Refresh {
         let ms = match read {
             Read::Selection => c.selection_ms,
             Read::Animation => c.animation_ms,
+            Read::Cursor => c.cursor_ms,
             Read::Chats => c.chats_ms,
             Read::Panels => c.panels_ms,
             Read::Retry => c.retry_ms,
