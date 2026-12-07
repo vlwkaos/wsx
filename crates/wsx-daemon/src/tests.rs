@@ -4352,7 +4352,7 @@ fn recovery_launch_unsupported_or_malformed_ref_uses_clean_shell() {
 }
 
 /// docs/secrets.md "The model": an agent's later round types into the exchange's pane and its
-/// wait reads that pane, so neither reaches a pane that started with secret values.
+/// wait or get reads that pane, so none reaches a pane that started with secret values.
 #[test]
 fn an_agent_neither_continues_nor_waits_on_an_exchange_in_a_pane_with_secrets() {
     let mut persisted = agent_test_persisted();
@@ -4418,6 +4418,10 @@ fn an_agent_neither_continues_nor_waits_on_an_exchange_in_a_pane_with_secrets() 
             takeover: false,
         },
         wait(),
+        Request::AgentExchangeGet {
+            exchange_id,
+            include_frame: true,
+        },
     ];
     for request in requests {
         let refused = handle_inner(&daemon, request).err().map(|error| error.code);

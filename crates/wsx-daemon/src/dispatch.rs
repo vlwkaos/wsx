@@ -51,8 +51,8 @@ pub(crate) fn handle_inner(daemon: &Arc<Daemon>, request: Request) -> Result<Res
     {
         return Err(api("daemon_replacing", "wsxd live handoff is in progress"));
     }
-    // ^ An agent's prompt into a pane is typing into it, and an exchange's wait reads the pane
-    // (docs/secrets.md "The model").
+    // ^ An agent's prompt into a pane is typing into it, and an exchange's wait or get reads
+    // the pane (docs/secrets.md "The model").
     let target = match &request {
         Request::AgentExchangeCreate { pane_id, .. }
         | Request::AgentExchangeCreateStashingDraft { pane_id, .. }
@@ -61,7 +61,8 @@ pub(crate) fn handle_inner(daemon: &Arc<Daemon>, request: Request) -> Result<Res
         Request::AgentExchangeContinue { exchange_id, .. }
         | Request::AgentExchangeContinueStashingDraft { exchange_id, .. }
         | Request::AgentExchangeContinueKeyed { exchange_id, .. }
-        | Request::AgentExchangeWait { exchange_id, .. } => lock(&daemon.state)
+        | Request::AgentExchangeWait { exchange_id, .. }
+        | Request::AgentExchangeGet { exchange_id, .. } => lock(&daemon.state)
             .persisted
             .agent_exchanges
             .iter()
