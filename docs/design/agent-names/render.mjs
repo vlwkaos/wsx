@@ -2,6 +2,7 @@
 // fixture wsx of its own under .work/names-mock, at 390 px (2x) and 1280 px.
 //   cargo build -p wsx -p wsx-daemon && node docs/design/agent-names/render.mjs [home|tui]
 // `home`: only the Home rows; `tui`: only the TUI's Home and `@` list (tui.py), from the same fixture.
+// It fails when the `@` lists or the Rename sheet do not read as the pictures say, and prints what it read.
 // Inside a task boundary Chrome cannot start its own sandbox: point CHROME_BIN at a script that
 // adds --no-sandbox.
 import { execFileSync, spawn, spawnSync } from "node:child_process";
@@ -152,6 +153,23 @@ const page = await launch({ captures: here, prefix: "", timeoutSeconds: 120 });
 await page.viewport(390, 844, 2);
 await pair(page, `${origin}/`, cli("web", "pair", "--site", "mock").split("\n")[0].split(" ").at(-1));
 const linter = designLint({ evaluate: page.evaluate, captures: work, file: "names" });
+const same = (what, read, expected) => {
+  if (JSON.stringify(read) !== JSON.stringify(expected)) throw new Error(`${what}: ${JSON.stringify(read)}, not ${JSON.stringify(expected)}`);
+  console.log(`${what}: ${JSON.stringify(read)}`);
+};
+const sheetFields = () => page.evaluate("[...document.querySelectorAll('dialog[open] input')].map((input) => `${input.labels[0]?.firstChild.textContent.trim()} = ${input.value}`)");
+const openRename = async (chat) => {
+  // ^ From Home: the route may be the one already shown, with the menu of the shot before it open.
+  await page.go("#/");
+  await page.go(`#/c/${chat}`);
+  await page.until("!!document.querySelector('.bar .more-button')", "the chat has no ⋯ menu");
+  await page.evaluate("document.querySelector('.bar .more-button').click()");
+  await page.until("[...document.querySelectorAll('[role=menuitem]')].some((node) => node.textContent === 'Rename chat')", "the menu did not open");
+};
+const openSheet = async () => {
+  await page.evaluate("[...document.querySelectorAll('[role=menuitem]')].find((node) => node.textContent === 'Rename chat').click()");
+  await page.until("!!document.querySelector('dialog[open] input[name=lead]')", "the sheet did not open");
+};
 for (const [kind, sizes] of shots) {
   if (onlyHome && !kind.startsWith("home")) continue;
   for (const [size, width, height, scale] of sizes) {
@@ -166,16 +184,11 @@ for (const [kind, sizes] of shots) {
       await page.until("!!document.querySelector('.home-rows .row-link[aria-current=page]')", "the open chat's row is not marked");
     } else if (kind !== "at") {
       // ^ `wsx` is its project's main chat: its sheet has the lead's name alone.
-      // ^ From Home: the route may be the one already shown, with the menu of the shot before it open.
-      await page.go("#/");
-      await page.go(kind === "rename" ? "#/c/lead-set-limits" : "#/c/wsx");
-      await page.until("!!document.querySelector('.bar .more-button')", "the chat has no ⋯ menu");
-      await page.evaluate("document.querySelector('.bar .more-button').click()");
-      await page.until("[...document.querySelectorAll('[role=menuitem]')].some((node) => node.textContent === 'Rename chat')", "the menu did not open");
+      await openRename(kind === "rename" ? "lead-set-limits" : "wsx");
       if (kind !== "main-menu") {
-        await page.evaluate("[...document.querySelectorAll('[role=menuitem]')].find((node) => node.textContent === 'Rename chat').click()");
-        await page.until("!!document.querySelector('dialog[open] input[name=lead]')", "the sheet did not open");
+        await openSheet();
         if (kind === "main-rename" && await page.evaluate("!!document.querySelector('dialog[open] input[name=title]')")) throw new Error("the main chat's sheet asks for a name of the chat");
+        same(`${kind} sheet fields`, await sheetFields(), kind === "rename" ? ["Name = Disk limits", "Lead's name = Otter"] : ["Lead's name = Juniper"]);
       }
     } else {
       await page.go("#/");
@@ -184,6 +197,8 @@ for (const [kind, sizes] of shots) {
       await page.evaluate("(() => { const field = document.querySelector('.composer textarea'); field.focus(); })()");
       await page.send("Input.insertText", { text: "@" });
       await page.until("document.querySelectorAll('.slash-option[data-two]').length >= 3", "the @ list did not show");
+      same("web @ list, line 1 of each chat", await page.evaluate("[...document.querySelectorAll('.slash-option[data-two] .slash-name')].map((node) => node.textContent).sort()"),
+        ["Disk limits · Otter", "web-polish · Fennel", "webapp · Basalt"]);
     }
     await animationsEnded(page.until);
     await pause(600);
@@ -194,6 +209,22 @@ for (const [kind, sizes] of shots) {
   }
 }
 await linter.finish(async (message) => console.log(message));
+// The sheet's second field, saved: `chat.json` and Home take the name; saved empty, the picked word is back.
+if (!onlyHome) {
+  await page.viewport(390, 844, 2);
+  await pause(600);
+  for (const [typed, shown] of [["Wren", "Wren"], ["", "Otter"]]) {
+    await openRename("lead-set-limits");
+    await openSheet();
+    await page.evaluate(`(() => { const field = document.querySelector('dialog[open] input[name=lead]'); field.value = ${JSON.stringify(typed)}; field.form.requestSubmit(); })()`);
+    await page.until("!document.querySelector('dialog[open] input[name=lead]')", "the sheet did not close on save");
+    const stored = JSON.parse(fs.readFileSync(path.join(wsxHome, "state/tasks/chats/lead-set-limits/chat.json"), "utf8"));
+    await page.go("#/");
+    const row = "[...document.querySelectorAll('.chat-row .row-name')].map((node) => node.textContent).find((text) => text.startsWith('Disk limits'))";
+    await page.until(`${row} === ${JSON.stringify(`Disk limits · ${shown}`)}`, `Home does not name the lead ${shown}`);
+    same(`sheet saved with Lead's name ${JSON.stringify(typed)}: chat.json owner_lead, lead and the Home row`, [stored.owner_lead ?? "", stored.lead, await page.evaluate(row)], [typed, "Otter", `Disk limits · ${shown}`]);
+  }
+}
 if (page.problems.length) console.log(page.problems.join("\n"));
 await page.cleanup();
 process.exit(process.exitCode ?? 0);

@@ -46,6 +46,10 @@ try:
     tui.send(b'i')
     tui.send(b'@')
     tui.wait_text(r'Disk limits · Otter', 'the @ list names no agent', idle=1)
+    for line in ('Disk limits · Otter', 'wsx · Juniper', 'webapp · Basalt'):
+        row = next((row.strip() for row in tui.text().splitlines() if line in row), None)
+        assert row, 'the @ list has no entry %r:\n%s' % (line, tui.text())
+        print('terminal @ entry: %s' % ' '.join(row.split()))
     write(at_page)
 finally:
     tui.close(b'\x01q')
