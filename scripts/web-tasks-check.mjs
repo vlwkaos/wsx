@@ -3356,7 +3356,7 @@ for (const wide of [false, true]) {
   // ^ Home lists the open chat as a row of its own: its name, its reply alone on line 2 (no project name),
   // no dot before this device opened its chat; a click opens the chat.
   await go("#/");
-  const chatRow = `[...document.querySelectorAll('.home-rows .chat-row')].find((r) => r.querySelector('.row-name').firstChild.textContent === 'billing')`;
+  const chatRow = `[...document.querySelectorAll('.home-rows .chat-row')].find((r) => r.querySelector('.row-name')?.firstChild.textContent === 'billing')`;
   await until(`!!(${chatRow})`, "Home lists no billing chat");
   const listed = await evaluate(`(() => { const row = ${chatRow}; return { name: row.querySelector('.row-name').firstChild.textContent, label: row.getAttribute('aria-label'), lines: [...row.querySelector('.row-main').children].map((line) => line.className.split(' ')[0]).join(), projects: row.querySelector('.row-proj')?.textContent ?? '', context: row.querySelector('.row-context').textContent.trim(), dots: row.querySelectorAll('.news-mark').length }; })()`);
   if (listed.name !== "billing" || (!wide && listed.dots)) await fail(`Home lists the chat as ${JSON.stringify(listed)}, not billing of ${projectName}`);
@@ -3410,7 +3410,7 @@ if (await count(".chat-row .news-mark")) await fail("a chat read on this device 
 // Dismiss: a slide to the left shows it on a chat's row; the row leaves Home at once while the chat,
 // its project and the project's tasks go on; a message brings the row back (docs/web-client-tasks.md "Home").
 {
-  const billing = `[...document.querySelectorAll('.home-rows > .row:has(.chat-row)')].find((r) => r.querySelector('.row-name').firstChild.textContent === 'billing')`;
+  const billing = `[...document.querySelectorAll('.home-rows > .row:has(.chat-row)')].find((r) => r.querySelector('.row-name')?.firstChild.textContent === 'billing')`;
   const overview = () => evaluate(`fetch('api/tasks/${project}').then((r) => r.json()).then((data) => ({ tasks: data.tasks.length, working: data.working, billing: data.chats.find((chat) => chat.name === 'billing')?.listed }))`);
   const rowsOf = () => evaluate(`fetch('api/tasks/${project}/chat?chat=billing').then((r) => r.json()).then((data) => data.rows.length)`);
   await resize([390, 844, 2]);
