@@ -2604,7 +2604,7 @@ capabilities = ["terminal_view"]
         media_dir = work / 'state/wsx/web/root/media'
         assert steady(root, 'GET', urls[0])[0] == 404, 'oldest entry was not evicted at quota'
         assert steady(root, 'GET', urls[1])[1] == blobs[1] and steady(root, 'GET', urls[2])[1] == blobs[2]
-        assert sorted(p.suffix for p in media_dir.iterdir()) == ['.json', '.png', '.png']
+        assert sorted(p.suffix for p in media_dir.iterdir()) == ['.json', '.lock', '.png', '.png']
         max_age = int(steady(root, 'GET', urls[2], raw=True)[1]['cache-control'].split('max-age=')[1].split(',')[0])
         assert 0 < max_age <= 4
         wait(lambda: steady(root, 'GET', urls[1])[0] == 404 and steady(root, 'GET', urls[2])[0] == 404, 'the entries expired')
