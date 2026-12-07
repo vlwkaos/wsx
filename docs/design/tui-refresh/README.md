@@ -42,6 +42,6 @@ flowchart TD
 ```
 
 - One owner per shown state: the lead's working or not running is the host's; a late answer is no news. A session dot is wsxd's.
-- A read starts on its interval or at once when asked (`Refresh::soon`): a new selection, a written store, a frame read for a selection that moved meanwhile.
+- A read starts on its interval or at once when asked (`Refresh::soon`): a new selection, a written store, a frame read for a selection that moved meanwhile. Only what is shown reads at once: the selected worktree's network fetch is `Read::Fetch`, which nothing asks early, so a held key starts at most one per `selection_ms`.
 - Linux reads input through `/dev/tty`, which finds nothing in a zero wait, so there a frame follows each input as before.
 - No key waits on I/O: every read runs on a thread and its answer comes back by channel; `crates/wsx/tests/tui_refresh.rs` holds the three checks (a late status, a host that never answers, a move onto an unseen session).

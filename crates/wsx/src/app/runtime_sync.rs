@@ -628,7 +628,7 @@ impl App {
         }
     }
 
-    /// Git fetch trigger — called on each `Read::Selection` pass.
+    /// Git fetch trigger — called on each `Read::Fetch` pass (never at once on a move).
     pub(super) fn tick_git_fetch(&mut self) {
         let Some((pi, wi)) = self.selected_worktree_indices() else {
             return;

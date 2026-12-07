@@ -8,6 +8,9 @@ use wsx_core::config::global::RefreshConfig;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Read {
     Selection,
+    /// The selected worktree's network fetch: `Selection`'s interval, never asked at once, so
+    /// a held key passing many worktrees starts no fetch per worktree.
+    Fetch,
     Animation,
     Cursor,
     Chats,
@@ -21,8 +24,9 @@ pub enum Read {
     Usage,
 }
 
-const READS: [Read; 12] = [
+const READS: [Read; 13] = [
     Read::Selection,
+    Read::Fetch,
     Read::Animation,
     Read::Cursor,
     Read::Chats,
@@ -84,7 +88,7 @@ impl Refresh {
     fn every(&self, read: Read) -> Duration {
         let c = &self.config;
         let ms = match read {
-            Read::Selection => c.selection_ms,
+            Read::Selection | Read::Fetch => c.selection_ms,
             Read::Animation => c.animation_ms,
             Read::Cursor => c.cursor_ms,
             Read::Chats => c.chats_ms,
@@ -107,6 +111,7 @@ impl Refresh {
 
     /// Read `read` in the next pass, whatever its clock says.
     pub fn soon(&mut self, read: Read) {
+        debug_assert!(read != Read::Fetch, "a fetch runs on its clock only");
         self.soon |= read.bit();
     }
 
@@ -151,16 +156,19 @@ impl Refresh {
     }
 
     /// How long the loop waits for input: short while a terminal streams or a key's answers
-    /// are due, else the tick.
+    /// are due, else the tick. At least 1 ms, so a zero in the config cannot spin the loop.
     pub fn wait(&self, streaming: bool) -> Duration {
         let answers = self
             .answers_until
             .is_some_and(|until| Instant::now() < until);
-        Duration::from_millis(if streaming || answers {
-            self.config.answer_ms
-        } else {
-            self.config.tick_ms
-        })
+        Duration::from_millis(
+            if streaming || answers {
+                self.config.answer_ms
+            } else {
+                self.config.tick_ms
+            }
+            .max(1),
+        )
     }
 }
 
@@ -206,6 +214,26 @@ mod tests {
         });
         assert_eq!(refresh.wait(false), Duration::from_millis(100));
         assert_eq!(refresh.wait(true), Duration::from_millis(4));
+        refresh.configure(RefreshConfig {
+            tick_ms: 0,
+            answer_ms: 0,
+            ..refresh.config
+        });
+        assert_eq!(
+            refresh.wait(false),
+            Duration::from_millis(1),
+            "a zero tick spins"
+        );
+        assert_eq!(
+            refresh.wait(true),
+            Duration::from_millis(1),
+            "a zero answer spins"
+        );
+        refresh.configure(RefreshConfig {
+            probe_ms: 30,
+            answer_window_ms: 200,
+            ..RefreshConfig::default()
+        });
         std::thread::sleep(Duration::from_millis(35));
         refresh.pass();
         assert!(refresh.probe_due());

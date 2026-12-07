@@ -18,7 +18,7 @@ attention_priority = "blocked_first"
 
 ## Refresh
 
-How often the TUI reads each source again and how long it waits for input, in milliseconds; one clock for every screen ([design](design/tui-refresh/README.md)). Moving the selection reads its preview at once.
+How often the TUI reads each source again and how long it waits for input, in milliseconds; one clock for every screen ([design](design/tui-refresh/README.md)). Moving the selection reads its preview at once; the selected worktree's `git fetch` waits for `selection_ms`. A wait below 1 ms (`tick_ms`, `answer_ms`) counts as 1 ms.
 
 ```toml
 [refresh]
@@ -26,7 +26,7 @@ tick_ms = 100            # longest wait for input
 answer_ms = 4            # wait while a terminal streams or a key's reads answer
 answer_window_ms = 250   # how long after a key
 input_batch = 64         # most queued inputs handled before one frame
-selection_ms = 500       # selected session's preview, selected worktree's git
+selection_ms = 500       # selected session's preview, selected worktree's git and fetch
 animation_ms = 500       # working spinner
 cursor_ms = 500          # save of a moved cursor
 chats_ms = 1000          # chat mode's stores

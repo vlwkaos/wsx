@@ -286,6 +286,8 @@ impl App {
             self.spawn_runtime_capture();
             self.spawn_plugin_view();
             self.spawn_git_local_for_selected();
+        }
+        if due.has(Read::Fetch) {
             self.tick_git_fetch();
         }
         if due.has(Read::Animation) && (!self.jobs.is_empty() || self.has_working_agent()) {
