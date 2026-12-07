@@ -766,8 +766,8 @@ await evaluate("document.querySelector('.log').scrollTop = 0");
 await until("!!document.querySelector('.jump')", "no jump button after scrolling the manager chat up");
 await click(".jump");
 await until(`!document.querySelector('.jump') && ${atEnd}`, "Jump to latest did not go to the end of the manager chat");
-// A landed task is the muted line "#7 landed" (the state chip after the task link).
-await until(`${statusSays(7, "landed")} && ${statusSays(8, "landed")}`, "the landed tasks have no muted line");
+// A landed task with things to check is its needs-you row, not a muted "#7 landed" line.
+await until("[7, 8].every((n) => document.querySelector(`.log .need-line[data-key=task-${n}]`))", "the landed tasks with things to check have no row");
 // ^ A task's lines are one, its newest (docs/tasks.md, threads): #5 was ready, then closed, and shows
 // "#5 closed" alone, never also "#5 ready" or its resolution "#5 was closed and discarded".
 await until(statusSays(5, "closed"), "#5's close left no muted line");

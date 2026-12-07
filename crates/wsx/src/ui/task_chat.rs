@@ -462,8 +462,9 @@ pub fn hints(chat: &ChatScreen) -> Vec<String> {
             if let Some(need) = chat.thread_need().filter(|need| !need.options.is_empty()) {
                 hints.push(format!("(1-{})choose", need.options.len()));
             }
+            // ^ A waiting task's keys go last: the footer of a narrow screen keeps Esc and scroll.
+            let on_task = matches!(chat.selected_item(), Some(Item::Task { .. }));
             match chat.selected_item() {
-                Some(Item::Task { .. }) => hints.push("Enter: open".into()),
                 Some(Item::Check(_)) => {
                     hints.extend(["(p)ass".into(), "(f)ail".into(), "(r)eply".into()])
                 }
@@ -473,9 +474,9 @@ pub fn hints(chat: &ChatScreen) -> Vec<String> {
                 Some(Item::Ask { .. }) => {
                     hints.extend(["(r)eply".into(), "(d)ismiss".into(), "Enter: show".into()])
                 }
-                Some(Item::Waiting { .. }) | None => {}
+                Some(Item::Task { .. } | Item::Waiting { .. }) | None => {}
             }
-            if chat.items.len() > 1 {
+            if chat.items.len() > 1 && !on_task {
                 hints.push("(tab)next".into());
             }
             // ^ The overview goes last: an 80-column footer drops it before Esc and scroll.
@@ -488,6 +489,10 @@ pub fn hints(chat: &ChatScreen) -> Vec<String> {
                 "(T)hreads".into(),
                 "(?)help".into(),
             ]);
+            if on_task {
+                hints.push("Enter: open".into());
+                hints.extend((chat.items.len() > 1).then(|| "(tab)next".into()));
+            }
             hints
         }
     }
