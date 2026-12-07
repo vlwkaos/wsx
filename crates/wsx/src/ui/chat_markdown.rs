@@ -65,10 +65,10 @@ fn parted(markdown: &str) -> String {
         line.contains('|') && line.contains('-') && line.chars().all(|c| "|-: ".contains(c))
     };
     let lines: Vec<&str> = markdown.lines().collect();
-    let (mut out, mut fenced, mut table) = (Vec::new(), false, false);
+    // ^ `fence` is the run that opened the code block: only such a run closes it.
+    let (mut out, mut fence, mut table) = (Vec::new(), None::<&str>, false);
     for (at, line) in lines.iter().enumerate() {
-        let fence = line.trim_start().starts_with("```") || line.trim_start().starts_with("~~~");
-        let starts = !fenced
+        let starts = fence.is_none()
             && line.contains('|')
             && !line.starts_with([' ', '\t', '>'])
             && lines.get(at + 1).is_some_and(|next| delimiter(next));
@@ -81,7 +81,13 @@ fn parted(markdown: &str) -> String {
             }
             table = starts;
         }
-        fenced ^= fence;
+        let code = line.trim_start();
+        let run = &code[..code.len() - code.trim_start_matches(['`', '~']).len()];
+        match fence {
+            None if run.starts_with("```") || run.starts_with("~~~") => fence = Some(run),
+            Some(open) if run.starts_with(open) => fence = None,
+            _ => {}
+        }
         out.push(line);
     }
     out.join("\n")
@@ -772,7 +778,7 @@ mod tests {
     /// same lines in a fenced block stay as written.
     #[test]
     fn a_table_right_under_a_list_item_is_a_table() {
-        let md = "1. today\n| Key | Value |\n|---|---|\n| one | 1 |\nThat is all.\n\n2. next\n\n```\n1. a\n| b |\n|---|\nc\n```";
+        let md = "1. today\n| Key | Value |\n|---|---|\n| one | 1 |\nThat is all.\n\n2. next\n\n~~~\n```\n| b |\n|---|\nc\n~~~";
         let (lines, _) = render(md, 40, 0);
         assert_eq!(
             text(&lines),
@@ -787,7 +793,7 @@ mod tests {
                 "",
                 "2. next",
                 "",
-                "1. a",
+                "```",
                 "| b |",
                 "|---|",
                 "c",

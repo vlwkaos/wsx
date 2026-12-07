@@ -2670,12 +2670,12 @@ try:
 
     pages = ["\n".join(screen_columns(page)[1]) for page in chat_pages()]
     everything = "\n".join(pages)
-    for header, first_cells in ((r"Step of the owner's flow\s+│ wsx today", "Separate worktree/branch per piece of work"),
+    for header, *first_cells in ((r"Step of the owner's flow\s+│ wsx today", "Separate worktree/branch per piece of work"),
                                 (r"^\s*Need\s+│ Supported way", "CI on the task's own branch"),
                                 (r"PR gives\s+│ Needed for solo ir\?", "CI on the branch before main"),
-                                (r"Item\s+│ Kind\s+│ Smallest change", "One task per piece of work,")):
+                                (r"Item\s+│ Kind\s+│ Smallest change", "One task per piece of work,", "retries via add")):
         rows = table_rows(pages, header)
-        assert rows and any(first_cells in row for row in rows), f"no aligned table under {header}:\n{everything}"
+        assert rows and all(any(cell in row for row in rows) for cell in first_cells), f"no aligned table under {header}:\n{everything}"
     assert "|---" not in everything and not re.search(r"\| wsx today \|", everything), everything
     assert re.search(r"^\s*1\. What wsx does today$", everything, re.M) and re.search(r"^\s*4\. Missing vs habit$", everything, re.M), everything
     plain_rows = table_rows(pages, r"Key\s+│ Value")

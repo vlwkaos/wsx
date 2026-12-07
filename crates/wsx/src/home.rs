@@ -131,7 +131,7 @@ pub struct Home {
     /// The chat a row opened, over the screen it came from.
     pub view: Option<Box<ChatView>>,
     /// The chat New chat made and its project, until a read lists its row and selects it, or
-    /// the owner selects a row: till then the chat shown stays (`sync_preview`).
+    /// the owner selects a row or opens a chat: till then the chat shown stays (`sync_preview`).
     made: Option<(String, usize)>,
     /// The chat list was drawn as a sidebar in the last frame (`ui::home::render`): the chat of
     /// the selected row shows beside it (`sync_preview`).
@@ -896,9 +896,10 @@ impl Home {
 
     /// Show `chat` (none: the lead) of project `project` over the screen.
     pub fn open(&mut self, project: usize, chat: Option<String>) {
-        // ^ A chat already shown goes with its unsent line kept. Nothing is read again for it:
-        // only Esc and a close ask for a fresh read.
+        // ^ A chat already shown goes with its unsent line kept. The list is not read again for
+        // it: only Esc and a close ask for that.
         self.drop_view();
+        self.made = None;
         let (name, path) = self.projects[project].clone();
         let drafts = self.drafts.remove(&name).unwrap_or_default();
         self.view = Some(Box::new(ChatView::new(name, path, chat, drafts)));
@@ -907,8 +908,8 @@ impl Home {
 
     /// The chat New chat just made: shown at once, selected when a read lists it.
     fn show_made(&mut self, project: usize, chat: String) {
-        self.made = Some((chat.clone(), project));
-        self.open(project, Some(chat));
+        self.open(project, Some(chat.clone()));
+        self.made = Some((chat, project));
     }
 
     /// The open chat's `@` list: every other listed chat.
@@ -1297,5 +1298,12 @@ mod tests {
         assert!(home.sync_preview(), "the chat shown follows a move again");
         let view = home.view.as_ref().unwrap();
         assert_eq!(view.chat.composer.value(), "half");
+        // ^ A chat the owner opened before the new one is listed is their selection.
+        home.show_made(0, "docs".into());
+        home.open(0, None);
+        let mut all = vec![chat("wsx", "wsx", true, 20), chat("qa", "wsx", false, 0)];
+        all.push(chat("docs", "wsx", false, 0));
+        list(&mut home, Value::Array(all));
+        assert_eq!(home.chats[home.selected].chat, "wsx");
     }
 }

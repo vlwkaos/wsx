@@ -165,13 +165,15 @@ fn note(home: &Home, width: usize) -> Vec<Line<'static>> {
         (None, None, Some(error)) => (format!("Could not read tasks: {error}"), theme::ERROR),
         _ => return Vec::new(),
     };
-    // ^ Wrapped, not cut: a question ends with its keys.
+    // ^ Wrapped, not cut: a question ends with its keys. Six rows hold the longest question; a
+    // longer error leaves the list its room.
     let cells: Vec<_> = words
         .chars()
         .map(|char| (char, None, Style::default()))
         .collect();
     wrap_cells(&cells, width)
         .into_iter()
+        .take(6)
         .map(|line| {
             let words: String = line.into_iter().map(|(char, ..)| char).collect();
             Line::styled(words, Style::default().fg(color))
