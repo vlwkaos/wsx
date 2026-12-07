@@ -102,3 +102,39 @@ fn a_read_after_an_id_hangs_no_approval_on_a_later_quiet_reply() {
     );
     std::fs::remove_dir_all(&path).unwrap();
 }
+
+#[test]
+fn an_approval_asked_after_its_turn_replied_shows_on_that_reply_at_once() {
+    // ^ kaos 99-102: the turn replied, then Claude's own turn (a background job ended) asked a1
+    // and ended with no reply; the next reply belongs to the owner's later message.
+    let request: ApprovalLine = serde_json::from_value(
+        json!({ "kind": "request", "id": "a1", "action": "run", "chat": "kaos", "unix_ms": 350 }),
+    )
+    .unwrap();
+    let names = Names { own: "lead" };
+    let turn = [
+        json!({ "unix_ms": 100, "kind": "message", "id": 1, "from": "events", "text": "#7 waiting r0" }),
+        json!({ "unix_ms": 300, "kind": "reply", "id": 2, "to": [1], "text": "Downloading it myself." }),
+    ];
+    let later = [
+        json!({ "unix_ms": 400, "kind": "message", "id": 3, "from": "owner", "text": "downloaded?" }),
+        json!({ "unix_ms": 500, "kind": "reply", "id": 4, "to": [3], "text": "Not yet: approve a1?" }),
+    ];
+    for (what, log) in [
+        ("before the owner writes", turn.to_vec()),
+        (
+            "after the next turn",
+            turn.iter().chain(&later).cloned().collect(),
+        ),
+    ] {
+        let log = entries(&log);
+        let refs: Vec<&ChatEntry> = log.iter().collect();
+        let rows = chat_rows(&refs, &[&request], &[], &[], &names);
+        let tagged: Vec<_> = rows
+            .iter()
+            .filter(|row| !row.approvals.is_empty())
+            .collect();
+        assert_eq!(tagged.len(), 1, "{what}: {rows:?}");
+        assert_eq!(tagged[0].id, Some(2), "{what}: {rows:?}");
+    }
+}

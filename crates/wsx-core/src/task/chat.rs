@@ -587,7 +587,7 @@ pub struct ChatRow {
     /// A post's level (`wsx task post --level warn|bad`): the chats show its word and color.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub level: Option<Level>,
-    /// The pending approvals this reply carries: each goes to the first agent reply at or after it (a post carries none).
+    /// The pending approvals this reply carries: each goes to the reply of the turn that asked, else the newest reply before it (`carrier`; a post carries none).
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub approvals: Vec<String>,
     /// A stand-in agent wrote this reply: its name.
@@ -801,13 +801,35 @@ pub fn waiting_ids(log: &[ChatEntry]) -> Vec<u64> {
         .collect()
 }
 
-/// The index in `entries` of the reply that carries an approval requested at `at`: the first
-/// agent reply at or after it. A post (`wsx task post`, the digest, the session news) is wsx's
-/// own line, written with no turn, and asks for nothing.
+/// The index in `entries` of the reply that carries an approval requested at `at`: the reply of
+/// the turn that asked, the first agent reply at or after it that answers no message logged after
+/// it. A request with no such reply (a turn still running, or Claude's own turn after a
+/// background job, which may end with no reply) goes to the newest agent reply before it, so the
+/// owner sees it at once. A post (`wsx task post`, the digest, the session news) is wsx's own
+/// line, written with no turn, and asks for nothing. ref: docs/tasks.md "Approvals"
 fn carrier<'a>(entries: impl IntoIterator<Item = &'a ChatEntry>, at: u64) -> Option<usize> {
-    entries.into_iter().position(|entry| {
-        matches!(entry.event, ChatEvent::Reply { post: false, .. }) && entry.unix_ms >= at
-    })
+    let entries: Vec<&ChatEntry> = entries.into_iter().collect();
+    let reply = |entry: &ChatEntry| matches!(entry.event, ChatEvent::Reply { post: false, .. });
+    let later: HashSet<u64> = entries
+        .iter()
+        .filter(|entry| entry.unix_ms > at)
+        .filter_map(|entry| match &entry.event {
+            ChatEvent::Message { id, .. } => Some(*id),
+            _ => None,
+        })
+        .collect();
+    entries
+        .iter()
+        .position(|entry| reply(entry) && entry.unix_ms >= at)
+        .filter(|&index| match &entries[index].event {
+            ChatEvent::Reply { to, .. } => !to.iter().any(|id| later.contains(id)),
+            _ => false,
+        })
+        .or_else(|| {
+            entries
+                .iter()
+                .rposition(|entry| reply(entry) && entry.unix_ms < at)
+        })
 }
 
 /// The chat window's entries (`chat_window`) as rows. `approvals`: the pending approvals
