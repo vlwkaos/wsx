@@ -1,5 +1,6 @@
 // Layout orchestration
 
+pub mod chat_markdown;
 mod chat_table;
 pub mod chat_view;
 pub mod config_modal;

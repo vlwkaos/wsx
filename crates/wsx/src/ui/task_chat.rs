@@ -1,16 +1,14 @@
 //! The chat: the conversation with the newest at the bottom, the owner's open
 //! items under it and the message line last. ref: docs/tasks.md "TUI"
 use super::{
-    chat_table,
+    chat_markdown::{self, Segment},
     chat_view::muted,
     diagram,
     text::{self, cells, hard_wrap, truncate_to_width, wrap_cells},
     theme,
 };
 use crate::chat_areas::Areas;
-use crate::task_chat::{
-    diagram_key, links, mermaid_at, parts, ChatScreen, Focus, Item, Part, THREAD_LINK,
-};
+use crate::task_chat::{diagram_key, links, ChatScreen, Focus, Item, THREAD_LINK};
 use ratatui::{
     layout::Rect,
     prelude::Stylize,
@@ -222,10 +220,13 @@ fn render_file(
         .lines
         .iter()
         .flat_map(|line| {
-            let cells: Vec<(char, Option<usize>)> = line.chars().map(|char| (char, None)).collect();
+            let cells: Vec<text::Cell> = line
+                .chars()
+                .map(|char| (char, None, Style::default()))
+                .collect();
             wrap_cells(&cells, width)
         })
-        .map(|cells| Line::raw(cells.into_iter().map(|(char, _)| char).collect::<String>()))
+        .map(|cells| Line::raw(cells.into_iter().map(|(char, ..)| char).collect::<String>()))
         .collect();
     let max = lines.len().saturating_sub(usize::from(height));
     file.max_scroll.set(max);
@@ -605,84 +606,52 @@ pub fn chat_lines(
             nth = 1;
         }
         let body = crate::task_chat::shown_text(row);
-        let source: Vec<&str> = body.lines().collect();
-        let (mut at, mut fenced, mut diagrams) = (0, false, 0);
-        while at < source.len() {
-            // ^ A mermaid block is drawn when it fits (`diagram::draw`), its source one link
-            // under it; one that does not draw is that link alone. The link shows the source.
-            // `links` counts the block as one link the same way (`message_targets`).
-            if let Some((diagram, used)) = (!fenced).then(|| mermaid_at(&source[at..])).flatten() {
-                at += used;
-                let key = diagram_key(&row.key, diagrams);
-                diagrams += 1;
-                let room = width.saturating_sub(2).max(1);
-                let open = opened.contains(&key);
-                let count = diagram.lines().count();
-                let drawn = diagram::draw(&diagram, room);
-                let label = match (open, drawn.is_some()) {
-                    (true, _) => format!("▾ mermaid source ({count} lines)"),
-                    (false, true) => format!("▸ mermaid source ({count} lines)"),
-                    (false, false) => format!("▸ diagram not drawn (mermaid, {count} lines)"),
-                };
-                let plain = |text: String| -> Vec<text::Cell> {
-                    text.chars().map(|char| (char, None)).collect()
-                };
-                let mut shown: Vec<chat_table::Shown> = drawn
-                    .unwrap_or_default()
-                    .into_iter()
-                    .map(|row| (plain(row), Style::default().fg(theme::TEXT_MUTED)))
-                    .collect();
-                shown.push((
-                    label.chars().map(|char| (char, Some(nth))).collect(),
-                    Style::default(),
-                ));
-                nth += 1;
-                if open {
-                    shown.extend(
-                        diagram
-                            .lines()
-                            .flat_map(|line| hard_wrap(line, room))
-                            .map(|line| (plain(line), Style::default().fg(theme::TEXT_MUTED))),
+        let mut diagrams = 0;
+        for segment in chat_markdown::segments(&body) {
+            let shown = match segment {
+                // ^ A mermaid block is drawn when it fits (`diagram::draw`), its source one link
+                // under it; one that does not draw is that link alone. The link shows the source.
+                // `links` counts the block as one link the same way (`message_targets`).
+                Segment::Mermaid(diagram) => {
+                    let key = diagram_key(&row.key, diagrams);
+                    diagrams += 1;
+                    let room = width.saturating_sub(2).max(1);
+                    let open = opened.contains(&key);
+                    let count = diagram.lines().count();
+                    let drawn = diagram::draw(&diagram, room);
+                    let label = match (open, drawn.is_some()) {
+                        (true, _) => format!("▾ mermaid source ({count} lines)"),
+                        (false, true) => format!("▸ mermaid source ({count} lines)"),
+                        (false, false) => format!("▸ diagram not drawn (mermaid, {count} lines)"),
+                    };
+                    let muted = Style::default().fg(theme::TEXT_MUTED);
+                    let plain = |text: String| -> Vec<text::Cell> {
+                        text.chars().map(|char| (char, None, muted)).collect()
+                    };
+                    let mut shown: Vec<Vec<text::Cell>> =
+                        drawn.unwrap_or_default().into_iter().map(plain).collect();
+                    shown.push(
+                        label
+                            .chars()
+                            .map(|char| (char, Some(nth), link_style(false)))
+                            .collect(),
                     );
+                    nth += 1;
+                    if open {
+                        shown.extend(
+                            diagram
+                                .lines()
+                                .flat_map(|line| hard_wrap(line, room))
+                                .map(plain),
+                        );
+                    }
+                    shown
                 }
-                push_shown(
-                    &mut lines,
-                    &mut selected_line,
-                    &mut hits,
-                    shown,
-                    bar,
-                    row.unix_ms,
-                    selected,
-                );
-                continue;
-            }
-            // ^ The table rule of `chat_table` holds anywhere but in a fenced block, which shows
-            // as written.
-            if source[at].trim_start().starts_with("```") {
-                fenced = !fenced;
-            }
-            let table = if fenced {
-                None
-            } else {
-                chat_table::read(&source[at..])
-            };
-            let shown: Vec<chat_table::Shown> = match table {
-                Some(table) => {
-                    at += table.len;
-                    let rows: Vec<Vec<_>> = table
-                        .rows
-                        .iter()
-                        .map(|row| row.iter().map(|cell| link_cells(cell, &mut nth)).collect())
-                        .collect();
-                    chat_table::lines(&rows, &table.aligns, width.saturating_sub(2).max(1))
-                }
-                None => {
-                    let cells = link_cells(source[at], &mut nth);
-                    at += 1;
-                    wrap_cells(&cells, width.saturating_sub(2).max(1))
-                        .into_iter()
-                        .map(|part| (part, Style::default()))
-                        .collect()
+                Segment::Markdown(markdown) => {
+                    let (shown, links) =
+                        chat_markdown::render(&markdown, width.saturating_sub(2).max(1), nth);
+                    nth += links;
+                    shown
                 }
             };
             push_shown(
@@ -704,26 +673,26 @@ pub fn chat_lines(
 /// and its place in the message, as `ChatScreen::link`). A click reads it (`ChatScreen::link_at`).
 pub type Hits = HashMap<usize, Vec<(Range<usize>, (u64, usize))>>;
 
-/// A message's shown pieces as lines after its bar (or indent), links styled and the
-/// selected one's line noted.
+/// A message's shown lines after its bar (or indent), links styled and the selected one's line
+/// noted. A link keeps the style of its words and gains the reversed one while it is selected.
 fn push_shown(
     lines: &mut Vec<Line<'static>>,
     selected_line: &mut Option<usize>,
     hits: &mut Hits,
-    shown: Vec<chat_table::Shown>,
+    shown: Vec<Vec<text::Cell>>,
     bar: Option<Color>,
     unix_ms: u64,
     selected: Option<(u64, usize)>,
 ) {
-    for (part, base) in shown {
+    for part in shown {
         let mut spans = vec![match bar {
             Some(color) => Span::styled("│ ", Style::default().fg(color)),
             None => Span::raw("  "),
         }];
         let mut column = 2;
-        for (link, run) in chunk_by_link(&part) {
+        for (link, style, run) in chunk_by_style(&part) {
             let style = match link {
-                None => base,
+                None => style,
                 Some(link) => {
                     let on = selected == Some((unix_ms, link));
                     if on {
@@ -732,7 +701,10 @@ fn push_shown(
                     hits.entry(lines.len())
                         .or_default()
                         .push((column..column + run.chars().count(), (unix_ms, link)));
-                    link_style(on)
+                    match on {
+                        true => style.add_modifier(Modifier::REVERSED),
+                        false => style,
+                    }
                 }
             };
             column += run.chars().count();
@@ -816,9 +788,12 @@ fn muted_lines(
             _ => vec![row.text.clone()],
         };
         for paragraph in said.iter().flat_map(|said| said.lines()) {
-            let cells: Vec<_> = paragraph.chars().map(|char| (char, None)).collect();
+            let cells: Vec<text::Cell> = paragraph
+                .chars()
+                .map(|char| (char, None, Style::default()))
+                .collect();
             for part in wrap_cells(&cells, width.saturating_sub(2).max(1)) {
-                let text: String = part.into_iter().map(|(char, _)| char).collect();
+                let text: String = part.into_iter().map(|(char, ..)| char).collect();
                 lines.push(Line::from(vec![Span::raw("  "), Span::styled(text, faint)]));
             }
         }
@@ -863,29 +838,13 @@ fn token_spans(tokens: &[Token]) -> Vec<Span<'static>> {
     spans
 }
 
-/// `text` as chars, each with the link it belongs to (numbered from `nth` on), so a link that
-/// wraps stays one.
-fn link_cells(text: &str, nth: &mut usize) -> Vec<(char, Option<usize>)> {
-    let mut cells = Vec::new();
-    for part in parts(text) {
-        match part {
-            Part::Text(words) => cells.extend(words.chars().map(|c| (c, None))),
-            Part::Link { label, .. } => {
-                cells.extend(label.chars().map(|c| (c, Some(*nth))));
-                *nth += 1;
-            }
-        }
-    }
-    cells
-}
-
-/// `cells` as runs of one link (or none): the link's index and the run's text.
-fn chunk_by_link(cells: &[(char, Option<usize>)]) -> Vec<(Option<usize>, String)> {
-    let mut runs: Vec<(Option<usize>, String)> = Vec::new();
-    for (char, link) in cells {
+/// `cells` as runs of one link (or none) and one style: the link's index, the style and the text.
+pub(super) fn chunk_by_style(cells: &[text::Cell]) -> Vec<(Option<usize>, Style, String)> {
+    let mut runs: Vec<(Option<usize>, Style, String)> = Vec::new();
+    for (char, link, style) in cells {
         match runs.last_mut() {
-            Some((last, text)) if last == link => text.push(*char),
-            _ => runs.push((*link, char.to_string())),
+            Some((last, was, text)) if last == link && was == style => text.push(*char),
+            _ => runs.push((*link, *style, char.to_string())),
         }
     }
     runs

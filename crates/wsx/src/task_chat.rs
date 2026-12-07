@@ -55,6 +55,9 @@ pub enum Target {
     More(String),
     /// A task named as `#N`: it opens the task beside the chat (`ChatScreen::task`).
     Task(u64),
+    /// A web address (`https:`, `http:`, `mailto:`): Enter and a click show it on the status line;
+    /// a terminal with hyperlinks opens it from the text (OSC 8). Nothing leaves through wsx.
+    Url(String),
     /// A thread root's bar, or an open ask's way into its thread: it shows the thread in place
     /// of the chat (`ChatScreen::thread`). The row's key.
     Thread(String),
@@ -62,102 +65,6 @@ pub enum Target {
 
 /// The place of a row's thread bar among its links: after all of them (`links`, `chat_lines`).
 pub const THREAD_LINK: usize = usize::MAX;
-
-/// A piece of a message: plain words, or a link `[label](session/<id>)` / `[label](files/<path>)`.
-/// An image `![alt](files/<path>)` is a link whose label is its address: the TUI shows no
-/// picture. Any other link stays plain words as written.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Part<'a> {
-    Text(&'a str),
-    Link { label: &'a str, target: Target },
-}
-
-fn target_of(href: &str) -> Option<Target> {
-    if let Some(id) = href.strip_prefix("session/") {
-        return id.parse().ok().map(Target::Session);
-    }
-    chat::file_href(href).map(Target::File)
-}
-
-/// `text` as plain words and links, in order.
-pub fn parts(text: &str) -> Vec<Part<'_>> {
-    let (mut out, mut plain, mut from) = (Vec::new(), 0, 0);
-    while let Some(open) = text[from..].find('[').map(|at| from + at) {
-        from = open + 1;
-        let Some(close) = text[from..].find(']').map(|at| from + at) else {
-            break;
-        };
-        let Some(href) = text[close + 1..].strip_prefix('(') else {
-            continue;
-        };
-        let Some(end) = href.find(')') else {
-            continue;
-        };
-        let image = open > 0 && text.as_bytes()[open - 1] == b'!';
-        let label = if image {
-            &href[..end]
-        } else {
-            &text[from..close]
-        };
-        let target = target_of(&href[..end]);
-        match target {
-            Some(target) if !label.is_empty() && !text[from..close].contains(['[', '\n']) => {
-                let lead = open - usize::from(image);
-                if plain < lead {
-                    out.push(Part::Text(&text[plain..lead]));
-                }
-                out.push(Part::Link { label, target });
-                plain = close + 2 + end + 1;
-                from = plain;
-            }
-            _ => {}
-        }
-    }
-    if plain < text.len() {
-        out.push(Part::Text(&text[plain..]));
-    }
-    out.into_iter()
-        .flat_map(|part| match part {
-            Part::Text(words) => mentions(words),
-            link => vec![link],
-        })
-        .collect()
-}
-
-/// `words` as plain words and task mentions: `#N` (1 to 6 digits) after the start or a
-/// character that is not a letter, digit or `&`, and before one that is not a letter or digit.
-fn mentions(words: &str) -> Vec<Part<'_>> {
-    let (mut out, mut plain) = (Vec::new(), 0);
-    let bytes = words.as_bytes();
-    for (at, _) in words.match_indices('#') {
-        let digits = bytes[at + 1..]
-            .iter()
-            .take_while(|b| b.is_ascii_digit())
-            .count();
-        let end = at + 1 + digits;
-        let before = words[..at].chars().next_back();
-        let after = words[end..].chars().next();
-        let id = words[at + 1..end].parse::<u64>().ok().filter(|id| *id > 0);
-        let fits = (1..=6).contains(&digits)
-            && at >= plain
-            && before.is_none_or(|c| !c.is_alphanumeric() && c != '&')
-            && after.is_none_or(|c| !c.is_alphanumeric());
-        if let (true, Some(id)) = (fits, id) {
-            if plain < at {
-                out.push(Part::Text(&words[plain..at]));
-            }
-            out.push(Part::Link {
-                label: &words[at..end],
-                target: Target::Task(id),
-            });
-            plain = end;
-        }
-    }
-    if plain < words.len() {
-        out.push(Part::Text(&words[plain..]));
-    }
-    out
-}
 
 /// A fenced mermaid block that opens at `lines[0]` (not inside another fence): its source and
 /// how many lines it takes, both fences included; an unclosed block runs to the end. The chat
@@ -192,28 +99,21 @@ pub fn diagram_key(row: &str, nth: usize) -> String {
     format!("{row}#diagram{nth}")
 }
 
-/// A message's links in order, line by line as `chat_lines` draws them: a mermaid block is one
-/// link (`Target::More` of its `diagram_key`), any other line its `parts`.
+/// A message's links in order, as `chat_lines` draws them: a mermaid block is one link
+/// (`Target::More` of its `diagram_key`), the markdown between them its own (`chat_markdown`).
 fn message_targets(key: &str, text: &str) -> Vec<Target> {
-    let lines: Vec<&str> = text.lines().collect();
-    let (mut found, mut at, mut fenced, mut diagrams) = (Vec::new(), 0, false, 0);
-    while at < lines.len() {
-        if !fenced {
-            if let Some((_, used)) = mermaid_at(&lines[at..]) {
+    let mut found = Vec::new();
+    let mut diagrams = 0;
+    for segment in crate::ui::chat_markdown::segments(text) {
+        match segment {
+            crate::ui::chat_markdown::Segment::Mermaid(_) => {
                 found.push(Target::More(diagram_key(key, diagrams)));
                 diagrams += 1;
-                at += used;
-                continue;
+            }
+            crate::ui::chat_markdown::Segment::Markdown(markdown) => {
+                found.extend(crate::ui::chat_markdown::targets(&markdown))
             }
         }
-        if lines[at].trim_start().starts_with("```") {
-            fenced = !fenced;
-        }
-        found.extend(parts(lines[at]).into_iter().filter_map(|part| match part {
-            Part::Link { target, .. } => Some(target),
-            Part::Text(_) => None,
-        }));
-        at += 1;
     }
     found
 }
@@ -1179,6 +1079,7 @@ impl ChatScreen {
         match target {
             Some(Target::Session(id)) => self.session = Some(id),
             Some(Target::Task(id)) => self.task = Some(id),
+            Some(Target::Url(url)) => self.notice = Some((url, false)),
             Some(Target::Thread(key)) => self.open_thread(Some(key)),
             Some(Target::File(path)) => match read_file(&self.main, &path) {
                 Ok(lines) => {

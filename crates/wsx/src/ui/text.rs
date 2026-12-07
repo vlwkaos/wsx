@@ -4,8 +4,8 @@ use ratatui::{
     text::{Line, Span},
 };
 
-/// A char with the link of the chat it belongs to.
-pub(super) type Cell = (char, Option<usize>);
+/// A char with the link of the chat it belongs to and its style.
+pub(super) type Cell = (char, Option<usize>, Style);
 
 /// Display cells `text` takes.
 pub(super) fn cells(text: &str) -> usize {
@@ -47,7 +47,7 @@ fn size_of(char: char) -> usize {
 
 /// Display cells of `cells`.
 pub(super) fn width_of(cells: &[Cell]) -> usize {
-    cells.iter().map(|(char, _)| size_of(*char)).sum()
+    cells.iter().map(|(char, ..)| size_of(*char)).sum()
 }
 
 /// Appends `word` to `line`, starting a new line in `lines` whenever the next char would
@@ -73,16 +73,18 @@ fn split_cells(
 /// `cells` broken at spaces into lines of at most `width` cells; a longer word is split.
 pub(super) fn wrap_cells(cells: &[Cell], width: usize) -> Vec<Vec<Cell>> {
     let (mut lines, mut line, mut used) = (Vec::new(), Vec::new(), 0);
-    for word in cells.split(|(char, _)| *char == ' ') {
-        let size: usize = word.iter().map(|(char, _)| size_of(*char)).sum();
+    for word in cells.split(|(char, ..)| *char == ' ') {
+        let size: usize = word.iter().map(|(char, ..)| size_of(*char)).sum();
         if used + usize::from(used > 0) + size <= width {
             if used > 0 {
                 // ^ The space inside a link belongs to it, so its underline runs on.
-                let inside = match (line.last(), word.first()) {
-                    (Some((_, before)), Some((_, after))) if before == after => *after,
-                    _ => None,
+                let space = match (line.last(), word.first()) {
+                    (Some((_, before, style)), Some((_, after, _))) if before == after => {
+                        (' ', *after, *style)
+                    }
+                    _ => (' ', None, Style::default()),
                 };
-                line.push((' ', inside));
+                line.push(space);
                 used += 1;
             }
             line.extend_from_slice(word);
@@ -101,13 +103,16 @@ pub(super) fn wrap_cells(cells: &[Cell], width: usize) -> Vec<Vec<Cell>> {
 
 /// `text` cut into pieces of at most `width` cells, spaces kept.
 pub(super) fn hard_wrap(text: &str, width: usize) -> Vec<String> {
-    let cells: Vec<Cell> = text.chars().map(|char| (char, None)).collect();
+    let cells: Vec<Cell> = text
+        .chars()
+        .map(|char| (char, None, Style::default()))
+        .collect();
     let (mut lines, mut line, mut used) = (Vec::new(), Vec::new(), 0);
     split_cells(&mut lines, &mut line, &mut used, &cells, width);
     lines.push(line);
     lines
         .into_iter()
-        .map(|line| line.into_iter().map(|(char, _)| char).collect())
+        .map(|line| line.into_iter().map(|(char, ..)| char).collect())
         .collect()
 }
 

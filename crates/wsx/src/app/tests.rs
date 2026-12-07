@@ -5433,3 +5433,45 @@ fn a_wide_terminal_lists_the_chats_beside_the_open_one() {
     assert_eq!(view.chat.chat.as_deref(), Some("shared"));
     assert_eq!(view.focus(), crate::chat_view::Region::Chat);
 }
+
+/// A web link in a message shows its words, and a click on it says where it goes: the address on
+/// the chat's status line; nothing leaves through wsx.
+#[test]
+fn a_click_on_a_web_link_shows_its_address() {
+    use wsx_core::task::chat::{chat_rows, Names};
+    let (mut app, mut terminal) = chats_app(80);
+    chats_home(&mut app).open(0, Some("plain".into()));
+    let log: Vec<wsx_core::task::chat_host::ChatEntry> = vec![serde_json::from_value(
+        serde_json::json!({ "unix_ms": 100, "kind": "message", "id": 1, "from": "owner",
+                            "text": "read [the notes](https://example.com/notes) now" }),
+    )
+    .unwrap()];
+    let refs: Vec<&_> = log.iter().collect();
+    let view = chats_home(&mut app).view.as_mut().unwrap();
+    view.chat.rows = chat_rows(&refs, &[], &[], &[], &Names { own: "Atlas" });
+    view.chat.loaded = true;
+    let screen = draw_chats(&mut app, 80);
+    let messages = chats_home(&mut app).areas.messages.get();
+    let line = messages.y + messages.height - 1;
+    let words: String = (0..80)
+        .map(|x| screen[(x, line)].symbol().to_string())
+        .collect();
+    assert!(words.contains("read the notes now"), "{words}");
+    assert!(
+        !words.contains("https"),
+        "the address is not drawn: {words}"
+    );
+    app.dispatch(
+        Action::MouseClick {
+            col: messages.x + 9,
+            row: line,
+        },
+        &mut terminal,
+    )
+    .unwrap();
+    let chat = &chats_home(&mut app).view.as_ref().unwrap().chat;
+    assert_eq!(
+        chat.notice,
+        Some(("https://example.com/notes".to_string(), false))
+    );
+}

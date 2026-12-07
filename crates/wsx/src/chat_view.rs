@@ -29,8 +29,7 @@ pub enum Region {
 /// A check's answer: none when nothing is due, else the new stamp and the ledger read when it changed.
 type Read = Option<(Stamp, Result<Value, String>)>;
 
-/// The project's `overview.md` in a read-only scroll view, markdown as written (a mermaid
-/// graph reads as the code block it is). ref: docs/tasks.md "TUI"
+/// The project's `overview.md` in a read-only scroll view, drawn as markdown (`ui::chat_markdown`). ref: docs/tasks.md "TUI"
 pub struct Overview {
     /// The file's text; none when the file is missing or unread.
     pub text: Result<Option<String>, String>,

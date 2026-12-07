@@ -30,6 +30,8 @@ libc = "0.2"
 base64 = "=0.22.1"
 # ^ Mermaid blocks as Unicode diagrams in the TUI chat and overview; vetted 2026-11-23 (MIT, forbid(unsafe), no processes).
 mermaid-text = "=0.58.0"
+# ^ The chat's and the overview's markdown: the parser only (no HTML writer, no getopts).
+pulldown-cmark = { version = "=0.13.6", default-features = false }
 
 # Binary-only
 ratatui = { version = "0.29", features = ["crossterm"] }

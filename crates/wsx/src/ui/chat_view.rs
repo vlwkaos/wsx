@@ -1,7 +1,8 @@
 //! The open chat of chat mode: the chat, the chat's tasks over it and a
 //! task's detail beside it, read-only. ref: docs/tasks.md "TUI"
 use super::{
-    text::{fit, hard_wrap, truncate_to_width, wrap_cells},
+    chat_markdown::Segment,
+    text::{fit, truncate_to_width},
     theme,
 };
 use crate::chat_areas::Areas;
@@ -193,8 +194,7 @@ pub fn render_task_beside(frame: &mut Frame, area: Rect, view: &ChatView) {
     frame.render_widget(body, below(inner, chrome));
 }
 
-/// The overview as written: headings bold, a fenced block (mermaid too) muted with its
-/// fences subtle, long lines wrapped. `Overview <project>` and the lines shown, as `3-30/64`,
+/// The overview as the chat draws markdown (`overview_lines`), long lines wrapped. `Overview <project>` and the lines shown, as `3-30/64`,
 /// head it.
 pub fn render_overview(
     frame: &mut Frame,
@@ -249,64 +249,35 @@ pub fn render_overview(
     frame.render_widget(Paragraph::new(lines).scroll((first, 0)), below(inner, 2));
 }
 
-/// The text's lines for `width` cells. A fenced block keeps its spaces and breaks at the
-/// edge; other lines wrap at spaces.
+/// The text's lines for `width` cells, as the chat draws a message (`chat_markdown`): a mermaid
+/// block that draws in the width shows as its diagram (`diagram::draw`), one that does not as code.
 fn overview_lines(text: &str, width: usize) -> Vec<Line<'static>> {
-    let mut fenced = false;
     let mut lines = Vec::new();
-    let source: Vec<&str> = text.lines().collect();
-    let mut at = 0;
-    while at < source.len() {
-        // ^ A mermaid block that draws in the width shows as its diagram, as in the chat
-        // (`diagram::draw`); one that does not keeps its source below.
-        if let Some((diagram, used)) = (!fenced)
-            .then(|| crate::task_chat::mermaid_at(&source[at..]))
-            .flatten()
-        {
-            if let Some(rows) = super::diagram::draw(&diagram, width) {
-                at += used;
-                lines.extend(
-                    rows.into_iter()
-                        .map(|row| Line::styled(row, Style::default().fg(theme::TEXT_MUTED))),
-                );
-                continue;
-            }
-        }
-        let line = source[at];
-        at += 1;
-        let fence = line.trim_start().starts_with("```");
-        let (style, pieces) = if fence {
-            fenced = !fenced;
-            (
-                Style::default().fg(theme::TEXT_SUBTLE),
-                vec![line.to_string()],
-            )
-        } else if fenced {
-            (
-                Style::default().fg(theme::TEXT_MUTED),
-                hard_wrap(line, width),
-            )
-        } else if line.starts_with('#') {
-            (Style::default().fg(theme::ACCENT).bold(), wrap(line, width))
-        } else {
-            (Style::default().fg(theme::TEXT), wrap(line, width))
+    for segment in super::chat_markdown::segments(text) {
+        let markdown = match segment {
+            Segment::Mermaid(diagram) => match super::diagram::draw(&diagram, width) {
+                Some(rows) => {
+                    lines.extend(
+                        rows.into_iter()
+                            .map(|row| Line::styled(row, Style::default().fg(theme::TEXT_MUTED))),
+                    );
+                    continue;
+                }
+                None => format!("```mermaid\n{diagram}\n```"),
+            },
+            Segment::Markdown(markdown) => markdown,
         };
-        lines.extend(
-            pieces
-                .into_iter()
-                .map(|piece| Line::styled(truncate_to_width(&piece, width), style)),
-        );
+        let (shown, _) = super::chat_markdown::render(&markdown, width, 0);
+        lines.extend(shown.iter().map(|cells| {
+            Line::from(
+                super::task_chat::chunk_by_style(cells)
+                    .into_iter()
+                    .map(|(_, style, run)| Span::styled(run, style))
+                    .collect::<Vec<_>>(),
+            )
+        }));
     }
     lines
-}
-
-/// `text` broken at spaces into lines of at most `width` cells.
-fn wrap(text: &str, width: usize) -> Vec<String> {
-    let cells: Vec<_> = text.chars().map(|char| (char, None)).collect();
-    wrap_cells(&cells, width)
-        .into_iter()
-        .map(|line| line.into_iter().map(|(char, _)| char).collect())
-        .collect()
 }
 
 fn below(area: Rect, rows: usize) -> Rect {
