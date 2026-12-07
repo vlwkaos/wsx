@@ -7,7 +7,7 @@
 //! plain session does (main checkout, any signal). An untrusted agent (Pi with
 //! any model, Claude on another endpoint) gets the strict profile of `wsx_core::task::policy`
 //! instead: the same denials plus writes only in its own folders, the network only to the
-//! loopback (its provider through the egress proxy of `egress.rs`) and no privilege tools.
+//! loopback (its provider through the egress proxy of `egress.rs`; a private chat's agent: its model's port only) and no privilege tools.
 //! ref: docs/tasks.md "Permissions"
 // ^ Claude Code (https://code.claude.com/docs/en/sandboxing) and Codex
 // (https://developers.openai.com/codex/security) confine commands the same way on macOS:
@@ -194,11 +194,12 @@ impl Boundary {
         let mut deny_read = secrets;
         // ^ The folders of the private chats: no other agent reads their logs, notes or files
         // (docs/tasks.md "Private chats"). One made after this launch is open until the next.
+        let own_real = real(own);
         deny_read.extend(
             chats::private_dirs()
                 .iter()
                 .map(|dir| real(dir))
-                .filter(|dir| dir != &real(own)),
+                .filter(|dir| *dir != own_real),
         );
         if policy.strict() {
             // ^ What the strict profile adds to the secrets: the owner's other credentials
