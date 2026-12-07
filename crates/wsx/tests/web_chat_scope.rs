@@ -70,8 +70,11 @@ impl Site {
 
     /// The id of project `name`, from the first `workspace` event.
     fn project_id(&self, name: &str) -> u64 {
+        // ^ The stream pings while it is quiet, so no read times out: the wait has its own end.
+        let deadline = Instant::now() + Duration::from_secs(30);
         for line in self.send("GET", "/api/events", None).lines() {
             let line = line.expect("an event line");
+            assert!(Instant::now() < deadline, "no project {name}; last: {line}");
             let Some(data) = line.strip_prefix("data:") else {
                 continue;
             };
@@ -153,7 +156,7 @@ fn serve(fixture: &Fixture) -> (Server, Site) {
     let code = printed
         .lines()
         .next()
-        .and_then(|line| line.split(' ').last());
+        .and_then(|line| line.split(' ').next_back());
     let mut site = Site {
         port,
         cookie: String::new(),
@@ -174,6 +177,9 @@ fn serve(fixture: &Fixture) -> (Server, Site) {
 fn a_chat_of_another_project_is_not_reached_and_the_main_agent_is_named() {
     let fixture = Fixture::new();
     add_calm(&fixture);
+    // ^ wsxd lists the registered projects after a wsx client syncs them.
+    let synced = fixture.wsx(&["status", "--json"]);
+    assert!(synced.status.success(), "{synced:?}");
     let (_server, site) = serve(&fixture);
     let base = format!("/api/tasks/{}", site.project_id("demo"));
 
