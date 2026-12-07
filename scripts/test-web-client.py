@@ -1061,8 +1061,7 @@ def killed_daemon_leaves_no_agent(work, wsx, wsxd):
             'command': [sys.executable, str(folder / 'actor.py'), str(folder / 'a.jsonl'), str(folder / 'a.trace'), str(folder)]})
         assert created['type'] == 'created', created
         pid_file = folder / 'a.pid'
-        deadline = time.monotonic() + 10
-        # ^ The actor's write_text makes the file before it writes the pid: wait for the digits.
+        deadline = time.monotonic() + 10  # write_text makes the file before it writes the pid: wait for the digits
         while not (pid_file.exists() and pid_file.read_text().strip()) and time.monotonic() < deadline:
             time.sleep(0.05)
         agent = int(pid_file.read_text())
