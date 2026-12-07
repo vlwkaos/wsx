@@ -1286,7 +1286,8 @@ impl ChatRunner {
             }
             Next::Wait(until_ms) => {
                 let announce = self.state.limit.is_none();
-                self.hold_on_account(until_ms, 0, ids, events, announce, now);
+                let auth = store::sign_in_failed_until(&self.account(), now).is_some();
+                self.hold_on_account(until_ms, 0, ids, events, announce, auth);
                 self.ask_sign_in();
                 self.stand_in();
                 true
@@ -1300,9 +1301,9 @@ impl ChatRunner {
     }
 
     /// The account refused the turn (a usage limit or a failed sign-in, on record until
-    /// `until_ms`, the `attempt`-th in a row); the turn's `ids` are held.
-    /// ref: docs/tasks.md "Agents"
-    fn refused(&mut self, until_ms: u64, attempt: u32, ids: Vec<u64>, now: u64) {
+    /// `until_ms`, the `attempt`-th in a row); the turn's `ids` are held. `auth`: the turn's
+    /// result says which, whatever the record reads by now. ref: docs/tasks.md "Agents"
+    fn refused(&mut self, until_ms: u64, attempt: u32, ids: Vec<u64>, auth: bool, now: u64) {
         let events = self.turn_events;
         self.say(&limit::wait_reason(
             &self.adapter,
@@ -1310,7 +1311,7 @@ impl ChatRunner {
             until_ms,
             now,
         ));
-        self.hold_on_account(until_ms, attempt, ids, events, true, now);
+        self.hold_on_account(until_ms, attempt, ids, events, true, auth);
     }
 
     /// Hold the turn `ids` on the own account until its record ends (`until_ms` as it reads
@@ -1322,9 +1323,8 @@ impl ChatRunner {
         ids: Vec<u64>,
         events: bool,
         announce: bool,
-        now: u64,
+        auth: bool,
     ) {
-        let auth = store::sign_in_failed_until(&self.account(), now).is_some();
         // ^ A sign-in's try must run in a new process: the running one keeps its credentials.
         if let Some(agent) = auth.then(|| self.agent.take()).flatten() {
             agent.stop();
@@ -1346,7 +1346,7 @@ impl ChatRunner {
         // the saved hold: whoever sees the entry finds the hold in the state.
         if announce && !auth {
             self.log(ChatEvent::Limit {
-                until: Some(self.held_until(until_ms, now)),
+                until: Some(self.held_until(until_ms, now_unix_ms())),
             });
         }
     }
@@ -2096,7 +2096,7 @@ impl ChatRunner {
             if let Some(message) = problem {
                 self.say(&message);
             }
-            self.refused(until_ms, attempt, to, now);
+            self.refused(until_ms, attempt, to, false, now);
             self.save();
             self.report(runtime::AgentState::Idle);
             return;
@@ -2112,18 +2112,13 @@ impl ChatRunner {
             // the account, and its record decides where (`refused`), as for a limit; the next
             // try is a new process. The owner hears "Sign in again" once per hold.
             if agent::auth_failed(&result.text) {
-                // ^ Stopped here, whatever the record reads afterwards: the refresh started
-                // below may already have ended the wait, and the record may not be writable.
-                if let Some(agent) = self.agent.take() {
-                    agent.stop();
-                }
                 let (until_ms, problem) = agent::record_sign_in_failed(&adapter, &model, now);
                 if let Some(message) = problem {
                     self.say(&message);
                 }
                 let was_auth = self.state.limit.as_ref().is_some_and(|hold| hold.auth);
-                self.refused(until_ms, attempt, to, now);
-                if let Some(hold) = self.state.limit.as_mut().filter(|h| h.auth && !was_auth) {
+                self.refused(until_ms, attempt, to, true, now);
+                if let Some(hold) = self.state.limit.as_mut().filter(|_| !was_auth) {
                     hold.untold = Some(reason);
                 }
                 self.ask_sign_in();

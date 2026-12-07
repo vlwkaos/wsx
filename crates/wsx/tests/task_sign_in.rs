@@ -130,8 +130,8 @@ fn a_refresh_that_fails_leaves_the_sign_in_to_the_owner() {
                 .is_some_and(|reason| reason.contains("Sign in again"))
     });
 
-    // ^ A failed turn stops the chat's agent whatever the record says: with one that cannot be
-    // written, each try is still a new process.
+    // ^ The failed turn, not the record, makes the hold a sign-in's: with a record that cannot be
+    // written, the message still goes again in full (so it fails again), each time in a new process.
     let launched = || {
         let traces = fixture.traces();
         traces.iter().filter(|t| t["launch"] == true).count()
