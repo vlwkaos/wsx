@@ -5120,7 +5120,8 @@ def part_deploy(created=None):
     ready_line = lambda n: wait(lambda: [line for e in events_with('#%d ready r1' % n) for line in e['text'].split('\n')
                                          if line.startswith('#%d ready r1' % n)], 'the ready event of #%d' % n, 30)[0]
     assert '; review skill did not run' in ready_line(never), manager_entries()[-6:]
-    assert 'review skill did not run' not in ' '.join(ready_line(n) for n in (ran, late, small))
+    # ^ The fake worker's summary echoes the send-back's words, so the ready event's own `; ` joint is the mark.
+    assert '; review skill did not run' not in ' '.join(ready_line(n) for n in (ran, late, small))
     # An item naming an image file it has no capture of: the ready event says so.
     assert 'a To check item names tasks-390x844-home-dark.png but has no capture of it' in ready_line(named), manager_entries()[-6:]
     assert 'review skill did not run' in show(never)['status']['sentence'], show(never)['status']
