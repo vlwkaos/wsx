@@ -494,7 +494,10 @@ fn a_strict_pi_worker_reads_the_owners_skills_inside_its_boundary() {
         ),
     )
     .expect("write the project config");
-    owner_steps(&fixture, &[("build", "Build it.")]);
+    owner_steps(
+        &fixture,
+        &[("build", "Build it."), ("review", "Run owner:simplify.")],
+    );
     // ^ The skill by the path the task's folder lists, then a file beside the skills folder.
     let probe = fixture.root.join("probe.py");
     fs::write(
@@ -595,7 +598,7 @@ fn a_strict_pi_worker_reads_the_owners_skills_inside_its_boundary() {
         "{launch}"
     );
     // ^ Pi's `read` of the file counts as Claude's `Read` does.
-    assert_eq!(task["record"]["simplified"], true);
+    assert_eq!(task["record"]["reviewed"], true);
     assert_eq!(sent_back(&fixture, &task), 0);
 
     // ^ Whoever writes `~/.claude` chooses where a link there leads: the next launch follows
