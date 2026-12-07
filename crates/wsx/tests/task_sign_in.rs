@@ -129,4 +129,15 @@ fn a_refresh_that_fails_leaves_the_sign_in_to_the_owner() {
                 .as_str()
                 .is_some_and(|reason| reason.contains("Sign in again"))
     });
+
+    // ^ A failed turn stops the chat's agent whatever the record says: with one that cannot be
+    // written, each try is still a new process.
+    let launched = || {
+        let traces = fixture.traces();
+        traces.iter().filter(|t| t["launch"] == true).count()
+    };
+    let before = launched();
+    fs::remove_file(&record).expect("the record");
+    fs::create_dir(&record).expect("a record that cannot be written");
+    chat_until(&fixture, |_| launched() >= before + 3);
 }

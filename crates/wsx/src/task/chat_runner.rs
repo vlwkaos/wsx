@@ -2112,6 +2112,11 @@ impl ChatRunner {
             // the account, and its record decides where (`refused`), as for a limit; the next
             // try is a new process. The owner hears "Sign in again" once per hold.
             if agent::auth_failed(&result.text) {
+                // ^ Stopped here, whatever the record reads afterwards: the refresh started
+                // below may already have ended the wait, and the record may not be writable.
+                if let Some(agent) = self.agent.take() {
+                    agent.stop();
+                }
                 let (until_ms, problem) = agent::record_sign_in_failed(&adapter, &model, now);
                 if let Some(message) = problem {
                     self.say(&message);
