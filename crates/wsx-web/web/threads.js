@@ -35,13 +35,15 @@ export function rowsOf(rows, key) {
 }
 
 // What a message in the thread `key` quotes, so the lead's reply and wsx-core keep it there: the
-// newest lead row with an id, else its To check item, else its root.
+// newest lead row with an id, else its newest To check item (a task's thread, `task-<n>`, has its
+// task's line as root, which a message cannot quote into the thread), else its root.
 export function threadReply(rows, key) {
   const shown = rowsOf(rows, key);
   const lead = shown.findLast((row) => row.author !== "owner" && row.id != null && row.quote);
   if (lead) return { line: lead.quote, id: lead.id };
+  const item = shown.findLast((row) => row.kind === "check")?.item;
+  if (item) return { line: item.check, check: item.id };
   const root = shown[0];
-  if (root?.kind === "check") return { line: root.item.check, check: root.item.id };
   return root?.id != null ? { line: root.quote ?? root.text, id: root.id } : null;
 }
 

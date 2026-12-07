@@ -4,7 +4,7 @@
 //! ref: docs/design/task-threads.md "Threads"
 
 use super::chat::{ChatRow, RowKind, Speaker};
-use super::chat_host::{ChatEntry, ChatEvent};
+use super::chat_host::{quote_of, ChatEntry, ChatEvent};
 use super::checks::{CheckItem, CheckState};
 use serde::Serialize;
 use std::collections::{HashMap, HashSet};
@@ -70,6 +70,9 @@ pub(super) fn place(rows: &mut Vec<ChatRow>, entries: &[&ChatEntry]) {
     let mut at: HashMap<u64, usize> = HashMap::new();
     let mut ask: Option<(u64, usize)> = None;
     let mut splits: Vec<(usize, Vec<ChatRow>)> = Vec::new();
+    // ^ A split reply's parts, by id: each part's first line and the thread it is in (its own
+    // key when it is a root of the main chat), where a later quote of the reply lands.
+    let mut parts_of: HashMap<u64, Vec<(String, String)>> = HashMap::new();
     for index in 0..rows.len() {
         let row = &rows[index];
         let Some(id) = row.id else { continue };
@@ -80,7 +83,15 @@ pub(super) fn place(rows: &mut Vec<ChatRow>, entries: &[&ChatEntry]) {
                     .filter(|(id, _)| dismissed.get(id).is_none_or(|at| *at > row.unix_ms));
                 match (&row.quoted_check, row.quoted_id, &row.quoted) {
                     (Some(check), _, _) => Some(check_key(check)),
-                    (None, Some(quoted), _) => at.get(&quoted).map(|&root| key_of(&rows[root])),
+                    (None, Some(quoted), words) => match parts_of.get(&quoted) {
+                        // ^ The part the quote's words are of, else the last one.
+                        Some(parts) => parts
+                            .iter()
+                            .find(|(first, _)| words.as_deref() == Some(first))
+                            .or(parts.last())
+                            .map(|(_, place)| place.clone()),
+                        None => at.get(&quoted).map(|&root| key_of(&rows[root])),
+                    },
                     (None, None, None) => asked.map(|(_, asking)| key_of(&rows[asking])),
                     (None, None, Some(_)) => None,
                 }
@@ -97,8 +108,11 @@ pub(super) fn place(rows: &mut Vec<ChatRow>, entries: &[&ChatEntry]) {
                     let answered: Vec<usize> =
                         to.iter().filter_map(|id| at.get(id).copied()).collect();
                     if let Some(parts) = split_reply(&rows[index], &answered, rows) {
+                        let places = parts
+                            .iter()
+                            .map(|part| (part.quote.clone().unwrap_or_default(), key_of(part)));
+                        parts_of.insert(id, places.collect());
                         splits.push((index, parts));
-                        at.entry(id).or_insert(index);
                         continue;
                     }
                 }
@@ -174,6 +188,8 @@ fn split_reply(row: &ChatRow, answered: &[usize], rows: &[ChatRow]) -> Option<Ve
                     quoted: rows[message].quote.clone(),
                     quoted_id: rows[message].id,
                     quoted_check: None,
+                    // ^ A Reply on a part quotes the part's words: its later messages find it.
+                    quote: Some(quote_of(&text)).filter(|quote| !quote.is_empty()),
                     text,
                     thread: rows[message].thread.clone(),
                     asks: row.asks && n == last,

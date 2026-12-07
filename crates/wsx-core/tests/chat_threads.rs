@@ -115,6 +115,10 @@ fn a_reply_to_messages_in_two_places_is_split_into_one_row_each() {
         // ^ A reply that answers one place stays whole; so does one whose quotes are gone.
         json!({ "unix_ms": 150, "kind": "message", "id": 6, "from": "owner", "text": "ok" }),
         json!({ "unix_ms": 160, "kind": "reply", "id": 7, "to": [3, 6], "text": "Both are fine." }),
+        // ^ The owner replies to reply 5: the Reply on either part sends id 5, and its line says the part.
+        json!({ "unix_ms": 170, "kind": "message", "id": 8, "from": "owner", "quote": 5, "text": "> The build passes.\n\nthanks" }),
+        json!({ "unix_ms": 180, "kind": "message", "id": 9, "from": "owner", "quote": 5, "text": "> The deploy is live.\n\nwhen?" }),
+        json!({ "unix_ms": 190, "kind": "message", "id": 10, "from": "owner", "quote": 5, "text": "> a line that is in no part\n\nhm" }),
     ]);
     let refs: Vec<&ChatEntry> = log.iter().collect();
     let rows = chat_rows(&refs, &[], &[], &[], &Names { own: "Atlas" });
@@ -154,6 +158,20 @@ fn a_reply_to_messages_in_two_places_is_split_into_one_row_each() {
             "reply-7"
         ]
     );
+    // ^ Each message is in its part's place: a part of the main chat is the root of its thread, a
+    // part in reply-2's thread has its message there, an unknown line goes to the last part. None
+    // is in a thread inside a thread, and each shows in a thread view.
+    assert_eq!(row("message-8").thread.as_deref(), Some("reply-5-1"));
+    assert_eq!(row("message-9").thread.as_deref(), Some("reply-2"));
+    assert_eq!(row("message-10").thread.as_deref(), Some("reply-5-1"));
+    let keys = |root: &str| -> Vec<&str> {
+        rows_of(&rows, root)
+            .iter()
+            .map(|row| row.key.as_str())
+            .collect()
+    };
+    assert_eq!(keys("reply-5-1"), ["reply-5-1", "message-8", "message-10"]);
+    assert!(keys("reply-2").contains(&"message-9"));
 }
 
 #[test]
@@ -273,6 +291,20 @@ fn a_tasks_check_items_and_the_talk_about_them_are_one_thread_under_its_row() {
     );
     let bar = &bars(&rows)["task-7"];
     assert_eq!((bar.replies, bar.state), (4, Some(ThreadState::Asks)));
+    // ^ A message written in the thread itself quotes its newest item (`check`), what the web's
+    // thread composer and the TUI send: it is in the task's thread, and so is the lead's answer.
+    let mut more = log.clone();
+    more.extend(entries(&[
+        json!({ "unix_ms": 170, "kind": "message", "id": 8, "from": "owner", "text": "> item c3\n\nand the last one?", "check": "c3" }),
+        json!({ "unix_ms": 180, "kind": "reply", "id": 9, "to": [8], "text": "> and the last one?\n\nIt is open." }),
+    ]));
+    let refs_more: Vec<&ChatEntry> = more.iter().collect();
+    let mut again = chat_rows(&refs_more, &[], &[], &[], &Names { own: "Atlas" });
+    group_checks(&mut again, &items);
+    for key in ["message-8", "reply-9"] {
+        let row = again.iter().find(|row| row.key == key).unwrap();
+        assert_eq!(row.thread.as_deref(), Some("task-7"), "{key}");
+    }
     // ^ All decided: the same thread, no item waits.
     let done = [
         item("c1", "passed"),

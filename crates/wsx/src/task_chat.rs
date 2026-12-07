@@ -862,13 +862,27 @@ impl ChatScreen {
     /// What a message written in the open thread quotes, so it stays there: its newest lead
     /// row, else its root.
     fn thread_answers(&self) -> Option<(String, Answers)> {
-        self.thread.as_ref()?;
-        let row = self
+        let key = self.thread.as_ref()?;
+        let lead = self
             .rows
             .iter()
             .rev()
-            .find(|row| row.author != Some(chat::Speaker::Owner) && row.id.is_some())
-            .or(self.rows.first())?;
+            .find(|row| row.author != Some(chat::Speaker::Owner) && row.id.is_some());
+        // ^ A task's To check thread (`task-<n>`) has its task's line as its root, which an owner
+        // message cannot quote into the thread: the newest open item it answers is the quote.
+        let task = key
+            .strip_prefix("task-")
+            .and_then(|n| n.parse::<u32>().ok());
+        if let (None, Some(task)) = (lead, task) {
+            let item = self.items.iter().rev().find_map(|item| match item {
+                Item::Check(item) if item.task == task => Some(item),
+                _ => None,
+            });
+            if let Some(item) = item {
+                return Some((item.check.clone(), Answers::Check(item.id.clone())));
+            }
+        }
+        let row = lead.or(self.rows.first())?;
         Some((
             row.quote.clone().unwrap_or_default(),
             Answers::Message(row.id?),
@@ -2223,6 +2237,26 @@ mod tests {
             (chat.thread.as_deref(), keys(&chat)),
             (None, vec!["message-1".to_string(), "reply-2".to_string()])
         );
+    }
+
+    /// A message written in a task's To check thread (`task-<n>`, its line the root) quotes the
+    /// task's newest open item, so it stays in the thread.
+    #[test]
+    fn a_message_in_a_tasks_check_thread_answers_its_item() {
+        let item: CheckItem = serde_json::from_value(serde_json::json!({ "id": "c3", "task": 7,
+            "revision": 1, "commit": "abc", "check": "item three", "pass_if": "it is", "state": "open",
+            "unix_ms": 90, "added_unix_ms": 90 }))
+        .unwrap();
+        let mut chat = ChatScreen::new("p".into(), PathBuf::from("/nonexistent"), None);
+        chat.items = vec![Item::Check(Box::new(item))];
+        chat.thread = Some("task-7".into());
+        let (quote, answers) = chat.thread_answers().unwrap();
+        assert_eq!(
+            (quote.as_str(), answers),
+            ("item three", Answers::Check("c3".into()))
+        );
+        chat.thread = Some("task-8".into());
+        assert!(chat.thread_answers().is_none());
     }
 
     /// `T` lists the threads that ask the owner or wait for the lead, the one the lead has not
