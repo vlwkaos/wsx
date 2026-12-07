@@ -79,7 +79,7 @@ pub fn endpoint(url: &str) -> Option<Endpoint> {
 
 /// The loopback port of the model an agent runs, when it runs on this Mac: the one port a
 /// private chat's profile reaches.
-pub fn model_port(adapter: &str, model: &str) -> Option<u16> {
+fn model_port(adapter: &str, model: &str) -> Option<u16> {
     if adapter != "pi" {
         return None;
     }
