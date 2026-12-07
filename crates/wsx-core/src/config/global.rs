@@ -635,6 +635,7 @@ struct GlobalConfigWire {
     memory: MemoryWire,
     #[serde(default)]
     refresh: RefreshConfig,
+    #[serde(default)]
     chat: ChatConfig,
 }
 
