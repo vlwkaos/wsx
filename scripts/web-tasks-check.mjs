@@ -3036,9 +3036,10 @@ await evaluate(`(() => {
 const switches = () => evaluate("Object.fromEntries([...document.querySelectorAll('.options input[role=switch]')].map((node) => [node.name, node.checked]))");
 const settled = (what) => until("![...document.querySelectorAll('.options input[role=switch]')].some((node) => node.disabled)", `${what}: the switches stayed disabled`);
 const status = () => evaluate("document.querySelector('.option-status')?.textContent ?? ''");
-const desktopAgent = await evaluate("navigator.userAgent");
-const wearAgent = (userAgent) => send("Emulation.setUserAgentOverride", { userAgent });
-await wearAgent("Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0 Mobile Safari/537.36");
+// ^ The platform changes with the agent: a Mac's `MacIntel` on a touch viewport reads as an iPad.
+const desktop = await evaluate("({ userAgent: navigator.userAgent, platform: navigator.platform })");
+const wearAgent = (userAgent, platform) => send("Emulation.setUserAgentOverride", { userAgent, platform });
+await wearAgent("Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0 Mobile Safari/537.36", "Linux armv81");
 const sounds = () => evaluate("[...document.querySelectorAll('.option-sound input:checked')].map((node) => `${node.name}=${node.value}`).join()");
 await go("#/settings");
 await until("document.querySelectorAll('.options input[role=switch]').length === 3", "Settings does not show the three switches");
@@ -3114,9 +3115,10 @@ for (const next of [[1280, 800, 1], [390, 844, 2]]) {
     await pause(100);
   }
   const deliver = (data) => send("ServiceWorker.deliverPushMessage", { origin, registrationId: worker().registrationId, data: JSON.stringify(data) });
-  const shown = (want) => until(`navigator.serviceWorker.ready.then((registration) => registration.getNotifications())
-    .then((all) => JSON.stringify(all.map((notice) => [notice.title, notice.silent]).sort()) === ${JSON.stringify(JSON.stringify(want))})`, `the notices are not ${JSON.stringify(want)}`);
+  const notices = "navigator.serviceWorker.ready.then((registration) => registration.getNotifications()).then((all) => JSON.stringify(all.map((notice) => [notice.title, notice.silent]).sort()))";
+  const shown = (want) => until(`${notices}.then((now) => now === ${JSON.stringify(JSON.stringify(want))})`, async () => `the notices are ${await evaluate(notices)}, not ${JSON.stringify(want)}`);
   await deliver({ title: "quiet", tag: "check-quiet", silent: true });
+  await shown([["quiet", true]]);
   await deliver({ title: "first", tag: "check-remind", silent: false, replace: true });
   await shown([["first", false], ["quiet", true]]);
   await deliver({ title: "next", tag: "check-remind", silent: false, replace: true });
@@ -3124,13 +3126,13 @@ for (const next of [[1280, 800, 1], [390, 844, 2]]) {
   await evaluate("navigator.serviceWorker.ready.then((registration) => registration.getNotifications()).then((all) => all.forEach((notice) => notice.close()))");
 }
 // iPhone offers no sound choice and says where the sound is set.
-await wearAgent("Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1");
+await wearAgent("Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1", "iPhone");
 await go("#/sessions");
 await go("#/settings");
 await until("!document.querySelector('.option-sound') && document.querySelector('[aria-label=Notifications] .option-note')?.textContent.startsWith('On iPhone the sound is set in iOS Settings > Notifications > ')",
   "iPhone still offers a sound, or does not say where it is set");
 await shot("settings-notifications-iphone");
-await wearAgent(desktopAgent);
+await wearAgent(desktop.userAgent, desktop.platform);
 // Mute a session from its menu; Settings counts it and unmutes it.
 await go("#/sessions");
 await until("[...document.querySelectorAll('a[href*=\"#/s/\"]')].some((node) => node.textContent.includes('old chat'))", "the inbox does not list old chat");
