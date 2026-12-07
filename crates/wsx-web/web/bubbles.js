@@ -53,7 +53,10 @@ export function conversation(entries, resolutions, approvals = [], checks = [], 
     if (need.kind === "check") continue;
     // ^ The lead's own reply in the thread is the ask: no second copy of its words.
     const told = need.ask == null ? -1 : rows.findIndex((row) => row.id === need.ask && row.thread === key);
-    if (told < 0) rows.push({ kind: "ask", key: `ask-${key}`, thread: key, at: need.since_unix_ms, name: `#${need.task}`, text: need.text, attachments: need.attachments, need });
+    // ^ A land is asked above the task's To check items, which the host adds just before it.
+    const when_asked = need.kind !== "land" ? need.since_unix_ms
+      : Math.min(need.since_unix_ms, ...rows.filter((row) => row.kind === "check" && row.thread === key).map((row) => row.at - 1));
+    if (told < 0) rows.push({ kind: "ask", key: `ask-${key}`, thread: key, at: when_asked, name: `#${need.task}`, text: need.text, attachments: need.attachments, need });
     else rows[told] = { ...rows[told], kind: "ask", need };
   }
   rows.sort((left, right) => left.at - right.at);
@@ -294,14 +297,15 @@ export function StatusLine({ project, row, fresh }) {
   return html`<p class="status-line" data-id=${row.id ?? null} data-fresh=${fresh ? "" : null}>${body}${row.note && html` <span class="status-note">${row.note}</span>`}</p>`;
 }
 
-// The row of a task that waits for the owner: what to do first, then its title and how long it
-// has waited. A tap opens its thread, where the ask is whole.
+// The row of a task that waits for the owner: what to do first, what to check, then what lands, its
+// title and how long it has waited. A tap opens its thread, where the ask is whole.
 export function NeedLine({ row, fresh, onOpen }) {
-  const { line, title, since_unix_ms: since } = row.need;
+  const { line, check, lands, title, since_unix_ms: since } = row.need;
   return html`
     <button class="need-line" type="button" data-key=${row.key} data-at=${row.at} data-fresh=${fresh ? "" : null} onClick=${() => onOpen(row.key)}>
       <span class="need-what">${line}</span>
-      <span class="need-sub"><b>Asks you</b> · ${title} · ${ago(Date.now() - since)}</span>
+      ${check && html`<span class="need-check">${check}</span>`}
+      <span class="need-sub"><b>Asks you</b>${lands && ` · ${lands}`} · ${title} · ${ago(Date.now() - since)}</span>
     </button>`;
 }
 

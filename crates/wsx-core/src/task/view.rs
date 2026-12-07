@@ -395,7 +395,11 @@ pub fn owner_actions(
             // ^ A pending approval of this task is the owner's deed to decide: no second
             // button for the same land beside Approve.
             if status_kind != Some("approval") {
-                actions.push("land");
+                // ^ A ready task that changed nothing ends with a plain close.
+                actions.push(match status_kind {
+                    Some("unchanged") => "close",
+                    _ => "land",
+                });
             }
             actions.push("hand");
         }

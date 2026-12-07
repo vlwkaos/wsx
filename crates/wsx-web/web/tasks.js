@@ -113,10 +113,12 @@ function useRowAction(key, id, index, onActing, onFailed) {
   return [status, run, refresh];
 }
 
-// A task that waits for the owner, one row each in For you: what to do, then its title. A tap
-// opens its thread, where the ask is whole and is answered (docs/web-client-tasks.md "Project screen").
+// A task that waits for the owner, one row each in For you: what to do, what lands with its title,
+// then what to check. A tap opens its thread, where the ask is whole and is answered
+// (docs/web-client-tasks.md "Project screen").
 export const TaskAskRow = ({ need, onOpen, leaving }) => html`
-  <${ListRow} rowKey=${itemKey(need)} leaving=${leaving} task=${need.task} label=${need.line.replace(/^#\d+: /, "")} context=${need.title}
+  <${ListRow} rowKey=${itemKey(need)} leaving=${leaving} task=${need.task} label=${need.line.replace(/^#\d+: /, "")}
+    context=${[need.lands ? `${need.lands} · ${need.title}` : need.title, need.check]}
     onOpen=${() => onOpen(`task-${need.task}`)} openLabel=${`Open the thread: ${need.line}`} />`;
 
 // An approval or an open question in For you, with its actions: an approval reads as the action it
@@ -164,6 +166,7 @@ function AskActions({ project, room, need, onFail }) {
   const land = need.kind !== "land" ? null
     : trial?.stage === "live" ? [button("Fail: tell the chat", onFail, "danger"), button("Pass and land", () => run(() => act(project, item, "pass")), "accent")]
     : trial ? html`<span class="row-context" role="status">Going live…</span>`
+    : need.close ? button("Close", () => run(() => act(project, item, "close")), "accent")
     : button("Land", () => run(() => act(project, item, "land")), "accent");
   return html`
     ${need.options.length > 0 && html`<div class="ask-options" role="group" aria-label="Choices">${need.options.map((option) => button(option, () => send(option)))}</div>`}

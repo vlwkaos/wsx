@@ -902,14 +902,13 @@ const rowWords = listedRows.map((row) => `${row[0]} ${row[3]}`);
 // first sentence ("did: WORK b.txt").
 // ^ The For you list: one row for each task that waits (what to do, then its title; no button, its
 // thread has them), the most urgent first, then the approvals with theirs (#3, #4: that row alone).
-const asks = await evaluate(`fetch('api/tasks/${project}').then((r) => r.json()).then((data) => data.task_asks.map((ask) => ['#' + ask.task, ask.line.replace(/^#\\d+: /, ''), ask.title, '', ask.kind]))`);
+const asks = await evaluate(`fetch('api/tasks/${project}').then((r) => r.json()).then((data) => data.task_asks.map((ask) => ['#' + ask.task, ask.line.replace(/^#\\d+: /, ''), ask.lands ? ask.lands + ' · ' + ask.title : ask.title, '', ask.kind]))`);
 if (asks.map((ask) => `${ask[0]} ${ask[4]}`).slice(0, 2).join("|") !== "#1 waiting|#2 land" || asks.slice(2).some((ask) => ask[4] !== "check")) await fail(`the tasks that wait are ${JSON.stringify(asks)}`);
 const expectedRows = [...asks.map((ask) => `${ask[0]} `), " Deny+Approve", " Deny+Approve"];
 if (rowWords.join("|") !== expectedRows.join("|")) await fail(`the For you rows are ${JSON.stringify(listedRows)}`);
 if (JSON.stringify(listedRows.slice(0, asks.length)) !== JSON.stringify(asks.map((ask) => ask.slice(0, 4)))) await fail(`the task rows are ${JSON.stringify(listedRows)}, not ${JSON.stringify(asks)}`);
 const approvalsAt = asks.length;
-if (listedRows[approvalsAt][1] !== "Approve land #3" || listedRows[approvalsAt + 1][1] !== "Approve land #4" || listedRows[approvalsAt][2] !== "did: WORK b.txt"
-  || listedRows[1][1] !== "land it, or say what to change") await fail(`the Needs you rows read ${JSON.stringify(listedRows)}`);
+if (listedRows[approvalsAt][1] !== "Approve land #3" || listedRows[approvalsAt + 1][1] !== "Approve land #4" || listedRows[approvalsAt][2] !== "did: WORK b.txt") await fail(`the Needs you rows read ${JSON.stringify(listedRows)}`);
 // ^ One list at a time: a tap on another pill switches, a tap on the open pill closes.
 await click(".pill[data-kind=tasks]");
 await until("!!document.querySelector('.reservoir-list[aria-label=Tasks]') && !document.querySelector('.reservoir-list[aria-label=\"For you\"]')", "a tap on Tasks did not switch the list");
@@ -2100,7 +2099,7 @@ await go(page(2));
 await until("document.querySelectorAll('dialog.task-sheet[open] .task-section.task-fold').length >= 1", "the task sheet did not show the folded report");
 let told = await story();
 if (told.steps || told.summary !== "did: WORK a.txt HV" || !/^Checks 1 of 1 passed\. Land it to put it on main\.$/.test(told.next)) await fail(`the top of a ready task reads ${JSON.stringify(told)}`);
-if (await sheetState() !== "Ready, waiting for you to land it") await fail(`a ready task's state reads ${await sheetState()}`);
+if (!(await sheetState()).startsWith("Ready: ")) await fail(`a ready task's state reads ${await sheetState()}`);
 // ^ The top bar is short: the number and the state word; the whole title is the heading under it (docs/design/task-asks/README.md).
 const sheetTitle = await evaluate("(() => { const bar = document.querySelector('.task-sheet .bar'); return [bar.querySelector('.bar-label')?.textContent, !!bar.querySelector('.bar-state'), document.querySelector('.task-sheet .story-title')?.textContent ?? '']; })()");
 if (sheetTitle[0] !== "#2" || !sheetTitle[1] || !sheetTitle[2]) await fail(`the sheet's top row reads ${JSON.stringify(sheetTitle)}`);
@@ -2969,7 +2968,7 @@ await click(".composer-send");
 await go(`#/p/${plans}/t/1`);
 await until("document.querySelectorAll('.task-talk .bubble').length === 1", "the answer is not a bubble", 60);
 if (await evaluate("document.querySelector('.task-talk .bubble').dataset.side") !== "out") await fail("the answer is not the owner's bubble");
-await until(`(document.querySelector('.task-sheet .progress-health')?.textContent ?? '') === 'Ready, waiting for you to land it' && ${hasNext("Land")}`, "#1 did not get ready after the answer", 120);
+await until(`(document.querySelector('.task-sheet .progress-health')?.textContent ?? '').startsWith('Ready: ') && ${hasNext("Land")}`, "#1 did not get ready after the answer", 120);
 await closeSheet("the waiting sheet", plansChat);
 // ^ Closing the sheet gives the composer the focus.
 await until("document.activeElement?.classList.contains('composer-field') && !document.activeElement.closest('dialog')", "closing the sheet did not focus the composer");
@@ -3125,7 +3124,7 @@ phase("Progress: the top of an open task's sheet at 390x844, for ea");
     now: document.querySelector('.progress-now')?.textContent ?? '', next: document.querySelector('.story-next')?.textContent ?? '',
     bar: document.querySelector('.task-sheet .bar-state')?.textContent ?? '', sheet: document.querySelector('dialog.task-sheet').innerText })`);
   const shows = async (task, state, want) => {
-    await until(`document.querySelector('.progress-health')?.textContent === ${JSON.stringify(want.health)}`, `plans #${task} never read ${want.health}`, 60);
+    await until(want.health instanceof RegExp ? `${want.health}.test(document.querySelector('.progress-health')?.textContent ?? '')` : `document.querySelector('.progress-health')?.textContent === ${JSON.stringify(want.health)}`, `plans #${task} never read ${want.health}`, 60);
     const seen = await top();
     for (const [name, value] of Object.entries(want)) {
       if (value instanceof RegExp ? !value.test(seen[name]) : seen[name] !== value) await fail(`${state}: ${name} reads ${JSON.stringify(seen[name])}, not ${value}`);
@@ -3207,7 +3206,7 @@ phase("Progress: the top of an open task's sheet at 390x844, for ea");
   // Ready: no steps row (it shows while the task works); the age is how long the state has lasted.
   fs.writeFileSync(release, "go");
   await stateIs(working, "ready");
-  await shows(working, "ready", { health: "Ready, waiting for you to land it", steps: "", age: /^(now|\d+[mhd] ago)$/, now: "" });
+  await shows(working, "ready", { health: /^Ready: /, steps: "", age: /^(now|\d+[mhd] ago)$/, now: "" });
   // ^ The sheet clears its timer in an effect after the render: wait for it, do not read once.
   await until("[...window.__timers.values()].filter((delay) => delay === 30000).length === 0", "a ready task's sheet still has an age timer");
 
@@ -3697,7 +3696,7 @@ if (await count(".chat-row .news-mark")) await fail("a chat read on this device 
   await untilApi(`fetch('api/tasks/for-you').then((r) => r.json()).then((served) => served.some((entry) => entry.chat === "ui")
     && document.querySelector('${youRow} .row-context')?.textContent.includes(\`in \${served.length} chats\`))`, "Home's For you row never counted the staged ui approval", 30);
   const homeWords = await evaluate(`document.querySelector('${youRow} .row-context').textContent`);
-  const [, homeItems, homeChats] = /^(\d+) items? in (\d+) chats?: \d+ (?:questions?|approvals?|checks?|stopped)/.exec(homeWords) ?? [];
+  const [, homeItems, homeChats] = /^(\d+) items? in (\d+) chats?: \d+ (?:questions?|approvals?|to land|checks?|stopped)/.exec(homeWords) ?? [];
   if (!homeItems || Number(homeChats) < 2) await fail(`Home's For you row reads ${JSON.stringify(homeWords)}`);
   const served = await evaluate("fetch('api/tasks/for-you').then((r) => r.json())");
   const entryItems = (entry) => entry.needs.length + entry.asks.length + entry.check_items.length;
@@ -3992,12 +3991,12 @@ await toLatest("390 px");
 const asked = await say('RUN wsx task new "WORK z.txt" --files z.txt -p ui');
 if (asked !== 200) await fail(`the manager was not asked for a task: ${asked}`);
 await openReservoir("you");
-await until(`!![...document.querySelectorAll('.reservoir-list[aria-label="For you"] .need')].find((row) => /z\\.txt/.test(row.textContent) && /land it, or say what to change/.test(row.textContent))`, "a manager-created ready task is not under For you with the land words", 900);
+await until(`!![...document.querySelectorAll('.reservoir-list[aria-label="For you"] .need')].find((row) => /z\\.txt/.test(row.textContent) && /then Land|and Land/.test(row.textContent))`, "a manager-created ready task is not under For you with the land words", 900);
 // ^ The manager turn, the worker's build and its checks on a loaded CI runner took over 30 s once.
 {
   const id = Number((await evaluate(`[...document.querySelectorAll('.reservoir-list[aria-label="For you"] .need')].find((row) => /z\\.txt/.test(row.textContent)).querySelector('.task-number').textContent.match(/#\\d+/)[0]`)).replace("#", ""));
   const json = await evaluate(`fetch('api/tasks/${project}/t/${id}').then((r) => r.json()).then((view) => view.status)`);
-  if (json.kind !== "ready" || json.label !== "Ready, waiting for you to land it") await fail(`the manager-created ready task reads ${JSON.stringify(json)}`);
+  if (json.kind !== "ready") await fail(`the manager-created ready task reads ${JSON.stringify(json)}`);
 }
 phase("An overview over the cap: the sheet cuts it to 60 lines and ");
 // --- An overview over the cap: the sheet cuts it to 60 lines and 4,000 characters and says so.

@@ -456,6 +456,10 @@ pub fn hints(chat: &ChatScreen) -> Vec<String> {
                 ];
             }
             let mut hints = vec!["(i)message".into(), "(/)find".into()];
+            if let Some(need) = chat.thread_need().filter(|need| need.kind == "land") {
+                let hint = if need.close { "(L) close" } else { "(L)and" };
+                hints.insert(0, hint.into());
+            }
             if !chat.links().is_empty() {
                 hints.push("([/])link".into());
             }
@@ -960,18 +964,19 @@ fn muted_lines(
         (_, true) => "Hide",
     };
     let link = link_style(on);
-    // ^ A task that waits for the owner: what to do first, then its title.
-    if let Some(title) = &row.need {
+    // ^ A task that waits for the owner: what to do first, what to check, then what lands.
+    if let Some(about) = &row.need {
         let what = truncate_to_width(&row.text, width);
         let state = "asks you";
-        let rest = truncate_to_width(&format!(" · {title}"), width.saturating_sub(state.len()));
-        let lines = vec![
-            Line::styled(what, Style::default().fg(theme::TEXT).bold()),
-            Line::from(vec![
-                Span::styled(state, Style::default().fg(theme::IDLE)),
-                Span::styled(rest, faint),
-            ]),
-        ];
+        let rest = truncate_to_width(&format!(" · {about}"), width.saturating_sub(state.len()));
+        let mut lines = vec![Line::styled(what, Style::default().fg(theme::TEXT).bold())];
+        if let Some(check) = &row.note {
+            lines.push(Line::styled(truncate_to_width(check, width), faint));
+        }
+        lines.push(Line::from(vec![
+            Span::styled(state, Style::default().fg(theme::IDLE)),
+            Span::styled(rest, faint),
+        ]));
         return (lines, None);
     }
     let mut spans = token_spans(&row.tokens);

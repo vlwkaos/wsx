@@ -517,7 +517,11 @@ pub fn mark_needs(rows: &mut Vec<ChatRow>, needs: &[TaskNeed]) {
         root.key = key.clone();
         root.task = Some(need.task);
         root.text = need.line.clone();
-        root.need = Some(need.title.clone());
+        root.note = Some(need.check.clone()).filter(|check| !check.is_empty());
+        root.need = Some(match need.lands.as_str() {
+            "" => need.title.clone(),
+            lands => format!("{lands} · {}", need.title),
+        });
         root.tokens.clear();
         root.thread = None;
         root.thread_state = Some(ThreadState::Asks);

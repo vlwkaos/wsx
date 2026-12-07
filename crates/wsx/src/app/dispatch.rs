@@ -224,6 +224,7 @@ impl App {
                 view.open_overview();
             } else if quiet && view.chat.media.is_none() && action == Action::InputChar('t') {
                 view.open_tasks();
+            } else if quiet && action == Action::InputChar('L') && view.thread_land() {
             } else if quiet && action == Action::InputTab && beside {
                 view.region = Region::Task;
             } else if !view.chat.key(&action) {

@@ -349,6 +349,7 @@ pub(crate) fn create(task: NewTask) -> Result<(TaskDir, TaskRecord, Option<TaskS
         revision: 0,
         paths: Vec::new(),
         paths_total: 0,
+        commits: 0,
         files,
         title,
         fixes,

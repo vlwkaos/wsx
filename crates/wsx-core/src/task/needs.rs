@@ -120,6 +120,14 @@ pub struct TaskNeed {
     /// "#598: pick 4 layout choices".
     pub line: String,
     pub title: String,
+    /// Of a task that waits to land (`status::ReadyAsk`): what to check first, and what lands.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub check: String,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub lands: String,
+    /// It changed nothing: its button is Close, not Land.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub close: bool,
     pub since_unix_ms: u64,
     /// The ask whole, in markdown, its pictures as `task/<n>/<path>`; empty for To check items.
     pub text: String,
@@ -139,7 +147,7 @@ const OPTION_CHARS: usize = 80;
 const PICTURES: [&str; 4] = [".png", ".jpg", ".jpeg", ".webp"];
 
 /// The first line of `text` as "what to do": no markdown marks, no `#<n>:` of its own.
-fn what(task: u32, text: &str) -> Option<String> {
+pub(super) fn what(task: u32, text: &str) -> Option<String> {
     let line = text
         .lines()
         .map(|line| line.trim_start_matches(['#', '>', '-', '*', ' ']).trim())
@@ -221,17 +229,36 @@ fn task_need(dir: &TaskDir, record: &TaskRecord, kind: NeedKind) -> TaskNeed {
     // ^ A stop the lead could not answer is asked in the lead's own words.
     let lead = status::lead_ask(record);
     let led = lead.as_ref().map(|ask| split_quote(&ask.text).1);
+    // ^ A question, the lead's or the result's own, keeps its words.
+    let ready = (kind == NeedKind::Land && led.is_none() && !asked).then(|| {
+        let outcomes = result.as_ref().map(view::check_outcomes);
+        status::ready_ask(dir, record, &outcomes.unwrap_or_default())
+    });
     let words = match kind {
         _ if led.is_some() => what(record.id, led.unwrap_or_default()),
         NeedKind::Waiting => what(record.id, reason.unwrap_or_default()),
         NeedKind::Land if asked => what(record.id, reason.unwrap_or_default()),
-        NeedKind::Land => Some("land it, or say what to change".into()),
+        NeedKind::Land => ready.as_ref().map(|ready| ready.row.clone()),
         NeedKind::Failed => Some("read why it failed".into()),
     };
     // ^ A question at the end of a done result is read with the whole summary above it.
     let whole = led.or_else(|| reason.filter(|_| !asked)).unwrap_or(summary);
     let (mut text, options) = split_options(whole);
-    text.push_str(&pictures(record, result.as_ref()));
+    if let Some(ready) = &ready {
+        let lands = match ready.lands.as_str() {
+            "" => String::new(),
+            lands => format!("Lands {lands} {}.\n\n", status::target(record)),
+        };
+        text = format!("**{}**\n\n{lands}{text}", ready.head);
+    }
+    // ^ An open To check item shows its own pictures in the thread: not a second time here.
+    let checked = checks::open_items(&record.project_id).unwrap_or_default();
+    if !checked.iter().any(|item| item.task == record.id) {
+        text.push_str(&pictures(record, result.as_ref()));
+    }
+    let (check, lands, close) = ready.map_or_else(Default::default, |ready| {
+        (ready.check, ready.lands, ready.close)
+    });
     TaskNeed {
         task: record.id,
         kind: kind.name(),
@@ -241,6 +268,9 @@ fn task_need(dir: &TaskDir, record: &TaskRecord, kind: NeedKind) -> TaskNeed {
             words.unwrap_or_else(|| "answer it".into())
         ),
         title: view::readable_title(dir, record).unwrap_or_default(),
+        check,
+        lands,
+        close,
         since_unix_ms: lead.as_ref().map_or_else(
             || record.state_unix_ms.max(record.created_unix_ms),
             |ask| ask.unix_ms,
@@ -300,6 +330,9 @@ pub fn task_needs(project_id: &str, land_auto: bool) -> Vec<(String, TaskNeed)> 
                     kind: "check",
                     line: format!("#{}: {words}", item.task),
                     title: title.unwrap_or_default(),
+                    check: String::new(),
+                    lands: String::new(),
+                    close: false,
                     since_unix_ms: item.added_unix_ms,
                     text: String::new(),
                     options: Vec::new(),
@@ -355,7 +388,10 @@ pub struct YouItem {
     pub kind: &'static str,
     pub rank: u8,
     pub task: Option<u32>,
+    /// A task's is its row's words (`TaskNeed::line`), with its `title` beside it.
     pub label: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
     #[serde(skip)]
     pub source: YouSource,
 }
@@ -430,13 +466,14 @@ impl Attention {
                 if approving.contains(&record.id) {
                     continue;
                 }
-                let title = view::readable_title(&dir, &record).unwrap_or_default();
+                let need = task_need(&dir, &record, kind);
                 attention.items.push(YouItem {
                     chat: owner.to_string(),
                     kind: kind.name(),
                     rank: kind.rank(),
                     task: Some(record.id),
-                    label: format!("#{} {title}", record.id),
+                    label: need.line,
+                    title: Some(need.title),
                     source: YouSource::Task(record.id),
                 });
             }
@@ -468,6 +505,7 @@ impl Attention {
                     rank,
                     task,
                     label,
+                    title: None,
                     source,
                 });
             };

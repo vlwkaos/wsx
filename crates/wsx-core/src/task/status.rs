@@ -4,6 +4,8 @@
 //! them: they test the record. ref: docs/tasks.md "Status"
 
 use super::chat_host::ApprovalLine;
+use super::checks::{self, CheckState};
+use super::needs::what;
 use super::store::TaskDir;
 use super::view::{check_outcomes, clip, read_result, resolving_conflict};
 use super::{AfterKind, LogEvent, ReviewVerdict, TaskRecord, TaskState, WaitOn, Waiting};
@@ -20,7 +22,7 @@ pub struct Status {
     /// Which row of the table in docs/tasks.md "Status" matched: "check_slot", "review",
     /// "owner". A client picks its tone or icon by it, never by the words.
     pub kind: &'static str,
-    /// "Waiting for the check slot", "Ready, under review".
+    /// "Waiting for the check slot", "Ready: check 2 things, then Land".
     pub label: String,
     /// The label, how long, the facts and what comes next: "Waiting for the scenario test
     /// slot for 4 min: #233 runs its scenario tests now, 2 more tasks ahead. Its scenario
@@ -866,16 +868,6 @@ fn ready(
     if record.review_missing() {
         checks.push_str(&format!("; {}", super::REVIEW_MISSING));
     }
-    if record.nothing_to_land() {
-        return words(
-            "ready",
-            "Ready, nothing to land",
-            Some(entered),
-            &checks,
-            "It changed nothing in the repository: close it when you are done with it.",
-            now_ms,
-        );
-    }
     if waits_on.is_some_and(|on| on.kind == Holder::Review) {
         return words(
             "review",
@@ -901,14 +893,169 @@ fn ready(
             _ => checks.push_str("; the review ended without a verdict"),
         }
     }
-    words(
-        "ready",
-        "Ready, waiting for you to land it",
-        Some(entered),
-        &checks,
-        &format!("Land it to put it on {}.", record.default_branch),
-        now_ms,
-    )
+    let ask = ready_ask(dir, record, &outcomes);
+    if !ask.lands.is_empty() {
+        checks.push_str(&format!("; it lands {} {}", ask.lands, target(record)));
+    }
+    // ^ The label says what to do; the sentence says it after the time, so `rest` starts at
+    // the checks.
+    let mut status = words("ready", "Ready", Some(entered), "", "", now_ms);
+    status.sentence.pop();
+    status.sentence.push_str(&format!(": {}", ask.label));
+    status.head_len = status.sentence.len();
+    status.sentence.push_str(&format!(
+        ". {}.",
+        upper_first(&checks).trim_end_matches('.')
+    ));
+    status.label = format!("Ready: {}", ask.label);
+    // ^ A plain close ends it, not a land (`view::owner_actions`).
+    if ask.close {
+        status.kind = "unchanged";
+    }
+    status
+}
+
+/// What a ready task asks of the owner: the one place of these words. The chat's row, For you,
+/// Home, the task's thread and its status all read them. ref: docs/tasks.md "Ready"
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ReadyAsk {
+    /// After the task's number in its row: "open, check 2 things, then Land".
+    pub row: String,
+    /// After "Ready: " where the task is already open.
+    pub label: String,
+    /// The first line of the ask in the task's thread.
+    pub head: String,
+    /// "First: <item>", or what there is to know instead; empty for none.
+    pub check: String,
+    /// "2 commits, 3 files"; empty when nothing lands.
+    pub lands: String,
+    /// It changed nothing: a close ends it.
+    pub close: bool,
+}
+
+/// Where a ready task's change goes: "on main", or "into #4" for a child.
+pub fn target(record: &TaskRecord) -> String {
+    match record.parent {
+        Some(parent) => format!("into #{parent}"),
+        None => format!("on {}", record.default_branch),
+    }
+}
+
+/// `outcomes`: what wsx ran on the revision (`view::check_outcomes`).
+pub fn ready_ask(
+    dir: &TaskDir,
+    record: &TaskRecord,
+    outcomes: &[(String, &'static str)],
+) -> ReadyAsk {
+    let items: Vec<_> = checks::read(&record.project_id)
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|item| item.task == record.id)
+        .collect();
+    let open: Vec<_> = items
+        .iter()
+        .filter(|item| item.state == CheckState::Open)
+        .collect();
+    let short = |text: &str| what(record.id, text).unwrap_or_default();
+    let unchanged = record.nothing_to_land();
+    let lands = match (record.paths_total, record.commits) {
+        (0, _) => String::new(),
+        (files, 0) => count(files as usize, "file"),
+        (files, commits) => format!(
+            "{}, {}",
+            count(commits as usize, "commit"),
+            count(files as usize, "file")
+        ),
+    };
+    let ask = |row: &str, label: &str, head: &str, check: String| ReadyAsk {
+        row: row.into(),
+        label: label.into(),
+        head: head.into(),
+        check,
+        lands: lands.clone(),
+        close: false,
+    };
+    if let Some(waiting) = &record.waiting {
+        if waiting.on == WaitOn::LandStopped {
+            return ask(
+                "open: the land stopped",
+                "the land stopped",
+                "The land stopped.",
+                short(&waiting.reason),
+            );
+        }
+    }
+    if let Some(hold) = &record.hold {
+        return ask(
+            "open, try it, then Land",
+            "try it, then Land",
+            &format!("Try it, then Land: {}", hold.trim()),
+            short(hold),
+        );
+    }
+    if let Some((verdict, findings)) = last_review(dir, record.revision) {
+        let did = match verdict {
+            ReviewVerdict::Land => None,
+            ReviewVerdict::Changes => Some("the review did not pass"),
+            ReviewVerdict::None => Some("the review gave no verdict"),
+        };
+        if let Some(did) = did {
+            let first = findings.first().map_or("", String::as_str);
+            let head = format!("{}: {}", upper_first(did), first.trim());
+            return ask(
+                &format!("open: {did}"),
+                did,
+                head.trim_end_matches([':', ' ']),
+                short(first),
+            );
+        }
+    }
+    let (end, close) = match unchanged {
+        true => ("close it", true),
+        false => ("Land", false),
+    };
+    let found = match open.as_slice() {
+        [] if unchanged => ask(
+            "open and close it, it changed nothing",
+            "close it, it changed nothing",
+            "Close it: it changed nothing.",
+            String::new(),
+        ),
+        [] if !items.is_empty() => ask(
+            "open and Land",
+            "Land it",
+            &format!("Land it: all {} checked.", items.len()),
+            format!("All {} checked", items.len()),
+        ),
+        [] => {
+            let passed = outcomes.iter().filter(|(_, o)| *o == "passed").count();
+            let ran = match outcomes.len() {
+                0 => "no checks ran".to_string(),
+                total if total == passed => "the checks passed".into(),
+                total => format!("{passed} of {total} checks passed"),
+            };
+            ask(
+                "open and Land, nothing to check",
+                "Land it, nothing to check",
+                &format!("Land it: nothing to check, {ran}."),
+                upper_first(&ran),
+            )
+        }
+        [first, ..] => {
+            let things = count(open.len(), "thing");
+            let check = match open.len() {
+                1 => short(&first.check),
+                _ => format!("First: {}", short(&first.check)),
+            };
+            ask(
+                &format!("open, check {things}, then {end}"),
+                &format!("check {things}, then {end}"),
+                &format!("Check the {things} below, then {end}."),
+                check,
+            )
+        }
+    };
+    ReadyAsk { close, ..found }
 }
 
 /// The checks after a result wait for the machine's check slot, since their `check_queued`.

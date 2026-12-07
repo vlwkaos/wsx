@@ -1103,7 +1103,12 @@ fn build(
                         project,
                         shown: shown.clone(),
                         kind: item["kind"].as_str().unwrap_or_default().to_string(),
-                        label: item["label"].as_str().unwrap_or_default().to_string(),
+                        label: [&item["label"], &item["title"]]
+                            .into_iter()
+                            .filter_map(Value::as_str)
+                            .filter(|words| !words.is_empty())
+                            .collect::<Vec<_>>()
+                            .join(" · "),
                         task: item["task"].as_u64().unwrap_or_default(),
                     });
                 }

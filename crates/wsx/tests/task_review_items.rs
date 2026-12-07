@@ -164,7 +164,7 @@ fn a_ready_task_with_nothing_to_land_waits_for_one_plain_close() {
         let id = fixture.new_task(&prompt);
         let task = fixture.settled(&id);
         assert_eq!(task["state"], "ready", "{}", fixture.log(&task));
-        assert_eq!(task["status"]["label"], "Ready, nothing to land", "{task}");
+        assert_eq!(task["status"]["kind"], "unchanged", "{task}");
         let entries = fixture.entries(&task);
         assert_eq!(
             count(&entries, "undelivered"),

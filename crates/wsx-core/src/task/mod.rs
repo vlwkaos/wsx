@@ -329,6 +329,9 @@ pub struct TaskRecord {
     pub paths: Vec<String>,
     #[serde(default)]
     pub paths_total: u32,
+    /// The commits of `base..r<revision>`; 0 in a record from before this field.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub commits: u32,
     /// `task new --files` and `task add --files`: the globs of the paths it expects to
     /// change; overlaps use them with `paths` (docs/tasks.md "Store").
     #[serde(default, skip_serializing_if = "Vec::is_empty")]

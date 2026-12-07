@@ -4776,6 +4776,8 @@ impl Host {
             self.record.base = base;
         }
         let (paths, paths_total) = copy::changed_paths(working_copy, &self.record.base, &commit)?;
+        self.record.commits =
+            copy::commits_after(working_copy, Some(&self.record.base), &commit).unwrap_or_default();
         self.record.revision = revision;
         self.record.paths = paths;
         self.record.paths_total = paths_total;

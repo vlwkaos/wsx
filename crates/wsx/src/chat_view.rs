@@ -392,7 +392,7 @@ impl ChatView {
         let offered =
             |names: &[&'static str]| names.iter().copied().find(|name| actions.contains(name));
         match action {
-            Action::Land => self.confirm = offered(&["land"]),
+            Action::Land => self.confirm = offered(&["land", "close"]),
             Action::ConfirmHalt => self.confirm = offered(&["handback", "hand"]),
             Action::NextActive => {
                 if actions.contains(&"answer") {
@@ -403,6 +403,21 @@ impl ChatView {
             }
             _ => return false,
         }
+        true
+    }
+
+    /// `L` in the thread of a task that waits to land: its task page, with that page's own
+    /// question.
+    pub fn thread_land(&mut self) -> bool {
+        let need = self.chat.thread_need().filter(|need| need.kind == "land");
+        let Some(id) = need.map(|need| u64::from(need.task)) else {
+            return false;
+        };
+        if self.chat.media.is_some() {
+            return false;
+        }
+        self.open_task(id);
+        self.detail_key(&Action::Land);
         true
     }
 
@@ -514,6 +529,7 @@ impl ChatView {
         }
         let doing = match what {
             "land" => "Landing",
+            "close" => "Closing",
             "hand" => "Taking over",
             _ => "Handing back",
         };

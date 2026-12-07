@@ -128,8 +128,9 @@ export function withChips(project, source = null) {
 
 export const KIND_TONE = { waiting: "attention", failed: "danger", blocked: "attention", approval: "attention", land: "accent", ask: "accent" };
 // One open item in words, as the owner would read it: "#4 Waiting for your answer · after #2",
-// "Approve land #3"; a task's `flow` phrase follows its label (wsx-core `view::flow`). The words are the server's `status` (wsx-core task::status, docs/tasks.md "Status").
-export const needWords = (item) => item.kind === "approval" || item.kind === "ask" ? item.label
+// "Approve land #3"; a task's `flow` phrase follows its label (wsx-core `view::flow`). The words are the server's `status` (wsx-core task::status, docs/tasks.md "Status"). A task that
+// waits to land reads as its chat row does (`line`, wsx-core `status::ready_ask`).
+export const needWords = (item) => item.line ? item.line : item.kind === "approval" || item.kind === "ask" ? item.label
   : [`#${item.task} ${item.status.label}`, item.flow?.phrase].filter(Boolean).join(" · ");
 export const needTone = (item) => KIND_TONE[item.kind];
 

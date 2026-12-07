@@ -595,8 +595,8 @@ pub struct ChatRow {
     /// goes to its bubble, else to the To check list at it.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub quoted_check: Option<String>,
-    /// On the row of a task that waits for the owner (`thread::mark_needs`): its title, under
-    /// the `text` that says what to do.
+    /// On the row of a task that waits for the owner (`thread::mark_needs`): what lands and its
+    /// title, under the `text` that says what to do and the `note` that says what to check.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub need: Option<String>,
     /// On a landed task's line: what changed, the first line of its result's `changed`.

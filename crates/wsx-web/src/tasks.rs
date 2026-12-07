@@ -220,6 +220,12 @@ fn build_overview(
     let mut titles: HashMap<u32, String> = HashMap::new();
     let land_auto = settings.is_some_and(|settings| settings.land_auto);
     let chains = Chains::of(&tasks, land_auto);
+    // ^ The tasks that wait for the owner, one each: the For you list's rows and the push's words.
+    let asked: Vec<needs::TaskNeed> = needs::task_needs(&scope.store, land_auto)
+        .into_iter()
+        .filter(|(chat, _)| chat == viewer.name())
+        .map(|(_, need)| need)
+        .collect();
     // ^ Task status words weigh every pending approval; the lists below are the viewing chat's own
     // (`chats::Viewer`): a task, an approval or a To check item shows in the chat that owns it only.
     let all_approvals = store::read_approvals(&scope.store).unwrap_or_default();
@@ -279,6 +285,10 @@ fn build_overview(
             continue;
         };
         let (rank, mut row) = (need.rank, item(need.kind));
+        // ^ Home reads a task to land as its chat row does.
+        if need.kind == "land" {
+            row["line"] = json!(need.label);
+        }
         if let Some(waiting) = &record.waiting {
             row["waiting"] = json!(waiting);
         }
@@ -332,8 +342,14 @@ fn build_overview(
         let key = news.thread.as_deref();
         key.is_some_and(|key| task::thread::read_since(&tail, key, news.unix_ms))
     };
+    // ^ An item of a task that waits to land is part of that task's row, not a message of its own.
     let news = check_items
-        .last()
+        .iter()
+        .rfind(|item| {
+            !asked
+                .iter()
+                .any(|need| need.task == item.task && need.kind != "check")
+        })
         .map(|item| News {
             unix_ms: item.added_unix_ms,
             text: format!("To check: {}", item.check),
@@ -383,12 +399,7 @@ fn build_overview(
         // ^ What the owner checks of landed tasks (docs/tasks.md "To check").
         "to_check": open_checks.len(),
         "check_items": open_checks,
-        // ^ The tasks that wait for the owner, one each: the For you list's rows and the push's words.
-        "task_asks": needs::task_needs(&scope.store, land_auto)
-            .into_iter()
-            .filter(|(chat, _)| chat == viewer.name())
-            .map(|(_, need)| need)
-            .collect::<Vec<_>>(),
+        "task_asks": asked,
         "tasks": listed.into_iter().map(|(_, _, row)| row).collect::<Vec<_>>(),
         "decisions": decisions(&approvals),
         "resolutions": resolutions(&check_items, &tasks, &approvals, now),
@@ -1339,8 +1350,8 @@ pub fn read_thread(scope: &Scope, key: &str, chat: Option<&str>) -> Outcome<Valu
     run_wsx(scope, argv)
 }
 
-/// `wsx task <command> <task>`: `hand` and `handback` (`hand --back`) open and close the hand
-/// session the way the CLI does (docs/tasks.md "By hand").
+/// `wsx task <command> <task>`: `close`, and `hand` and `handback` (`hand --back`), which open and
+/// close the hand session the way the CLI does (docs/tasks.md "By hand").
 pub fn run_task(scope: &Scope, command: &str, task: u32) -> Outcome<Value> {
     run_wsx(scope, view::action_argv(command, task.into()))
 }
