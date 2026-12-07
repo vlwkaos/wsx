@@ -206,6 +206,8 @@ pub struct Home {
     pub areas: Areas,
     /// Unsent message lines of the chats left, by project and chat (none: the lead).
     drafts: HashMap<String, HashMap<Option<String>, String>>,
+    /// The chats left with their items folded, by project and chat; kept while `wsx chat` runs.
+    folded_items: HashSet<(String, Option<String>)>,
     /// The New chat form (`n`) and the project it makes the chat in.
     pub new_chat: Option<(usize, crate::task_new_chat::NewChat)>,
     pub line: Option<LineForm>,
@@ -240,6 +242,7 @@ impl Home {
             wide: Cell::new(false),
             areas: Areas::default(),
             drafts: HashMap::new(),
+            folded_items: HashSet::new(),
             new_chat: None,
             line: None,
             folded: HashSet::new(),
@@ -951,7 +954,10 @@ impl Home {
         self.made = None;
         let (name, path) = self.projects[project].clone();
         let drafts = self.drafts.remove(&name).unwrap_or_default();
-        self.view = Some(Box::new(ChatView::new(name, path, chat, drafts)));
+        let folded = self.folded_items.contains(&(name.clone(), chat.clone()));
+        let mut view = ChatView::new(name, path, chat, drafts);
+        view.chat.folded = folded;
+        self.view = Some(Box::new(view));
         self.share_chats();
     }
 
@@ -986,10 +992,18 @@ impl Home {
         }
     }
 
-    /// The open chat goes, its unsent lines kept; true when there was one.
+    /// The open chat goes, its unsent lines and its fold kept; true when there was one.
     fn drop_view(&mut self) -> bool {
         let Some(view) = self.view.take() else {
             return false;
+        };
+        let key = (
+            view.project.clone(),
+            view.chat_key(view.chat.chat.as_deref()),
+        );
+        match view.chat.folded {
+            true => self.folded_items.insert(key),
+            false => self.folded_items.remove(&key),
         };
         let (name, drafts) = view.into_drafts();
         self.drafts.insert(name, drafts);

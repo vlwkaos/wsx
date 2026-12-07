@@ -77,5 +77,12 @@ for cols, rows in ((80, 30), (160, 36)):
                 tui.send('-')
                 tui.wait_text(r'3 to check  \(-\) show', 'the thread did not fold', idle=1)
                 write(tui, 'thread-folded-%d' % cols)
+                # ^ Leave the thread, then the chat, and open it again: it is still folded.
+                tui.send('\x1b')
+                tui.wait_text(r'2 ask you', 'the main chat did not stay folded', idle=0.5)
+                tui.send('\x1b')
+                tui.wait_text(r'HOME', 'Home did not come back', idle=0.5)
+                tui.send('\r')
+                print(tui.wait_text(r'2 ask you · 12 to check', 'the fold was not kept for the chat', idle=1))
     finally:
         tui.close()

@@ -442,6 +442,9 @@ pub struct ChatScreen {
     /// Every item read; `items` are the ones of the view (`show_items`).
     pub every: Vec<Item>,
     pub selected: usize,
+    /// The items show as one line of counts (`-`); no key acts on one then. `Home` keeps it
+    /// for each chat (`Home::folded_items`).
+    pub folded: bool,
     pub loaded: bool,
     pub running: bool,
     pub busy: bool,
@@ -559,6 +562,7 @@ impl ChatScreen {
             items: Vec::new(),
             every: Vec::new(),
             selected: 0,
+            folded: false,
             loaded: false,
             running: false,
             busy: false,
@@ -941,12 +945,12 @@ impl ChatScreen {
     }
 
     pub fn selected_item(&self) -> Option<&Item> {
-        self.items.get(self.selected)
+        self.items.get(self.selected).filter(|_| !self.folded)
     }
 
     pub fn select(&mut self, delta: isize) {
         let count = self.items.len();
-        if count > 0 {
+        if count > 0 && !self.folded {
             self.selected = (self.selected as isize + delta).rem_euclid(count as isize) as usize;
         }
     }
@@ -991,10 +995,14 @@ impl ChatScreen {
         }
     }
 
-    /// A click on an item under the messages: the item is selected.
+    /// A click on an item under the messages: the item is selected; on the folded line the
+    /// items show again.
     pub fn click_item(&mut self, line: usize) {
         self.give_keys();
-        if let Some(at) = crate::ui::task_chat::item_at(&self.items, line) {
+        if self.folded {
+            // ^ Line 0 is the blank line above it.
+            self.folded = line != 1;
+        } else if let Some(at) = crate::ui::task_chat::item_at(&self.items, line) {
             self.selected = at;
         }
     }
@@ -1398,6 +1406,7 @@ impl ChatScreen {
             (Action::InputEscape, _) if self.thread.is_some() => self.open_thread(None),
             (Action::InputEscape, _) => return false,
             (Action::InputChar('/'), _) => self.open_find(),
+            (Action::InputChar('-'), _) if !self.items.is_empty() => self.folded = !self.folded,
             (Action::InputChar('m'), _) => self.open_media(),
             (Action::InputChar('T'), _) => {
                 self.threads = Some(0);
@@ -1540,7 +1549,7 @@ impl ChatScreen {
             self.open_thread(Some(format!("task-{task}")));
         }
         match self.items.iter().position(|item| item.id() == check) {
-            Some(at) => self.selected = at,
+            Some(at) => (self.selected, self.folded) = (at, false),
             None => self.notice = Some((format!("{check} is not open to check any more."), true)),
         }
     }

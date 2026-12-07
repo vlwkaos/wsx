@@ -145,6 +145,7 @@ const CHATS: &[&str] = &[
     "  o             Project overview",
     "  S             Shell",
     "  Tab           Next item to answer; with a task open, the task",
+    "  -             Fold the items under the chat to their counts, or show them",
     "  ^g            Sidebar (wide terminal): j/k move, Enter writes; else Home",
     "  Mouse         Wheel scrolls what is under it; click selects, opens a link",
     "  p / f / r     To check: pass, fail, reply (x skips)",

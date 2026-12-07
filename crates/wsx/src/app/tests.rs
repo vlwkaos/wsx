@@ -6330,3 +6330,90 @@ fn a_long_paste_is_attached_through_the_sites_media_store() {
     assert!(chat(&mut app).0.is_empty());
     let _ = std::fs::remove_dir_all(home);
 }
+
+/// `-` in the chat folds the items under it to a line of counts, and no key acts on a hidden
+/// one; in the message line it is a character. The chat stays folded when left and opened again.
+#[test]
+fn a_dash_folds_the_chats_items_to_their_counts() {
+    use crate::task_chat::{Focus, Item};
+    let (mut app, mut terminal) = chats_app(80);
+    let mut press = |app: &mut App, action: Action| app.dispatch(action, &mut terminal).unwrap();
+    let screen = |app: &mut App| -> String {
+        let drawn = draw_chats(app, 80);
+        drawn.content.iter().map(|cell| cell.symbol()).collect()
+    };
+    let need = |task: u32, kind: &'static str, line: &str| Item::Task {
+        key: format!("task-{task}"),
+        need: Box::new(wsx_core::task::needs::TaskNeed {
+            task,
+            kind,
+            line: line.into(),
+            title: String::new(),
+            since_unix_ms: 0,
+            text: String::new(),
+            options: Vec::new(),
+            ask: None,
+        }),
+    };
+    let check = Item::Check(Box::new(
+        serde_json::from_value(serde_json::json!({
+            "id": "c1", "task": 4, "revision": 1, "commit": "a", "check": "the row is one block",
+            "pass_if": "it is", "state": "open", "unix_ms": 1,
+        }))
+        .unwrap(),
+    ));
+    let approval = Item::Approval {
+        id: "a1".into(),
+        label: "push main".into(),
+    };
+    chats_home(&mut app).open(0, Some("plain".into()));
+    let chat = &mut chats_home(&mut app).view.as_mut().unwrap().chat;
+    chat.loaded = true;
+    chat.items = vec![
+        approval.clone(),
+        need(2, "land", "#2: land it, or say what to change"),
+        need(4, "check", "#4: check the row is one block"),
+    ];
+    chat.every = chat.items.iter().cloned().chain([check]).collect();
+    assert!(screen(&mut app).contains("#2: land it"));
+
+    press(&mut app, Action::InputChar('-'));
+    let folded = screen(&mut app);
+    assert!(
+        folded.contains("▸ 1 asks you · 1 approval · 1 to check  (-) show"),
+        "{folded}"
+    );
+    assert!(!folded.contains("#2: land it") && !folded.contains("push main"));
+    // ^ The approval was selected: folded, `y` asks nothing and `Tab` moves nothing.
+    press(&mut app, Action::InputChar('y'));
+    press(&mut app, Action::InputTab);
+    let chat = &chats_home(&mut app).view.as_ref().unwrap().chat;
+    assert_eq!((&chat.focus, chat.selected), (&Focus::Chat, 0));
+
+    press(&mut app, Action::InputChar('i'));
+    press(&mut app, Action::InputChar('-'));
+    let chat = &chats_home(&mut app).view.as_ref().unwrap().chat;
+    assert_eq!((chat.composer.value(), chat.folded), ("-", true));
+    press(&mut app, Action::InputEscape);
+
+    press(&mut app, Action::InputEscape);
+    assert!(chats_home(&mut app).view.is_none(), "back on Home");
+    chats_home(&mut app).open(0, Some("shared".into()));
+    assert!(!chats_home(&mut app).view.as_ref().unwrap().chat.folded);
+    chats_home(&mut app).open(0, Some("plain".into()));
+    let chat = &mut chats_home(&mut app).view.as_mut().unwrap().chat;
+    assert!(chat.folded, "the chat kept its fold");
+
+    // ^ A click on the line shows the items.
+    chat.items = vec![approval];
+    screen(&mut app);
+    let items = chats_home(&mut app).areas.items.get();
+    press(
+        &mut app,
+        Action::MouseClick {
+            col: items.x + 2,
+            row: items.y + 1,
+        },
+    );
+    assert!(screen(&mut app).contains("push main"));
+}

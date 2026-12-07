@@ -1,7 +1,7 @@
 // Renders README.md's pictures: the real TUI of target/debug/wsx in a PTY (tui.py) over a fixture
 // wsx of its own under .work/items-fold, at 80 and 160 columns.
 //   cargo build -p wsx -p wsx-daemon && node docs/design/tui-items-fold/render.mjs now|proposal
-// `now`: the build as it is. `proposal`: a build with the fold, which also presses `-`.
+// `now`: a build without the fold. `proposal`: a build with it, which also presses `-`.
 // The fixture's task records are written by hand: real ones wait on this machine's load.
 // Inside a task boundary Chrome cannot start its own sandbox: point CHROME_BIN at a script that
 // adds --no-sandbox.

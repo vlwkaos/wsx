@@ -1,8 +1,8 @@
 # Fold the items under the terminal chat with `-`
 
-Proposal (wsx 6885). Not built yet: the `proposal-*` pictures are the real TUI from a temporary build that is not committed.
+Built (wsx 6885, agreed in wsx 6913); the contract is [tasks.md](../../tasks.md) "TUI". The `now-*` pictures are from before it, the `proposal-*` ones from the build.
 
-## What is under the chat today
+## What was under the chat
 
 The block is `item_lines` (`crates/wsx/src/ui/task_chat.rs`), nothing else. Fixture: one working task, one ready, one that asks, 12 To check items on five landed tasks.
 
@@ -16,7 +16,7 @@ The block is `item_lines` (`crates/wsx/src/ui/task_chat.rs`), nothing else. Fixt
 
 In a task's thread: ![](now-thread-80.png)
 
-## Proposal
+## Folded and open
 
 | | 80 columns | 160 columns |
 |---|---|---|
@@ -42,16 +42,8 @@ stateDiagram-v2
 
 **Web:** it has no such block. The same things are behind the *For you* pill by the message box, closed until tapped ([web-client-tasks.md](../../web-client-tasks.md) "Project screen"). Nothing to change there.
 
-## Build, once agreed
+## Verified
 
-| What | Where |
-|---|---|
-| `folded`; `-` in `chat_key`; `selected_item` and `select` give nothing while folded; `show_check` opens it | `task_chat.rs` |
-| the count line; `(-)fold` / `(-)show`; a click on the line | `ui/task_chat.rs` |
-| which chats are folded: `open` sets it, `drop_view` keeps it | `home.rs` |
-| the key in `?` | `ui/help.rs` |
-| the contract and the web note | `docs/tasks.md` "TUI" |
-
-Verified by a test in `app/tests.rs` (folded: rows gone, count line stays; `-` in the message line types a dash) and by `render.mjs proposal` on the real build.
+`a_dash_folds_the_chats_items_to_their_counts` (`app/tests.rs`): the count line replaces the rows, `y` and `Tab` act on nothing, `-` in the message line types a dash, the chat keeps its fold, a click shows the items. `render.mjs proposal` presses the same keys in a real PTY and reopens the chat.
 
 Pictures: `cargo build -p wsx -p wsx-daemon && node docs/design/tui-items-fold/render.mjs now|proposal`.

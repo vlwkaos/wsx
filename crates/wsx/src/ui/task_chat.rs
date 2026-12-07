@@ -481,8 +481,11 @@ pub fn hints(chat: &ChatScreen) -> Vec<String> {
                 }
                 Some(Item::Task { .. } | Item::Waiting { .. }) | None => {}
             }
-            if chat.items.len() > 1 && !on_task {
+            if chat.items.len() > 1 && !on_task && !chat.folded {
                 hints.push("(tab)next".into());
+            }
+            if !chat.items.is_empty() {
+                hints.push(if chat.folded { "(-)show" } else { "(-)fold" }.into());
             }
             // ^ The overview goes last: an 80-column footer drops it before Esc and scroll.
             // ^ A thread with choices has one key more: Esc comes ahead of the shell's.
@@ -1169,6 +1172,11 @@ fn item_lines(chat: &ChatScreen, width: usize) -> (Vec<Line<'static>>, Option<us
     }
     // ^ A blank line sets the items apart from the chat above them.
     lines.push(Line::raw(""));
+    if chat.folded {
+        lines.push(folded_line(chat, width));
+        // ^ A pane with room for one line shows the counts, not the blank line.
+        return (lines, Some(0));
+    }
     let mut selected = None;
     for (index, item) in chat.items.iter().enumerate() {
         let start = lines.len();
@@ -1286,6 +1294,66 @@ fn item_lines(chat: &ChatScreen, width: usize) -> (Vec<Line<'static>>, Option<us
         }
     }
     (lines, selected)
+}
+
+/// The folded items: what waits, as counts, in the attention color while something asks the
+/// owner; a part with none is left out. ref: docs/tasks.md "TUI"
+fn folded_line(chat: &ChatScreen, width: usize) -> Line<'static> {
+    let count = |of: fn(&Item) -> bool| chat.items.iter().filter(|item| of(item)).count();
+    let asks = count(|item| match item {
+        Item::Task { need, .. } => need.kind != "check",
+        Item::Ask { .. } => true,
+        _ => false,
+    });
+    let approvals = count(|item| matches!(item, Item::Approval { .. }));
+    let waits = count(|item| matches!(item, Item::Waiting { .. }));
+    // ^ The main chat holds its To check items as task rows: count the items, as the heading does.
+    let all = match chat.thread {
+        Some(_) => &chat.items,
+        None => &chat.every,
+    };
+    let checks = all
+        .iter()
+        .filter(|item| matches!(item, Item::Check(_)))
+        .count();
+    let words: Vec<String> = [
+        (asks, if asks == 1 { "asks you" } else { "ask you" }),
+        (
+            approvals,
+            if approvals == 1 {
+                "approval"
+            } else {
+                "approvals"
+            },
+        ),
+        (checks, "to check"),
+        (
+            waits,
+            if waits == 1 {
+                "waits to land"
+            } else {
+                "wait to land"
+            },
+        ),
+    ]
+    .iter()
+    .filter(|(n, _)| *n > 0)
+    .map(|(n, word)| format!("{n} {word}"))
+    .collect();
+    let color = match asks + approvals + checks {
+        0 => theme::TEXT_MUTED,
+        _ => theme::IDLE,
+    };
+    Line::from(vec![
+        Span::styled(
+            truncate_to_width(
+                &format!("▸ {}", words.join(" · ")),
+                width.saturating_sub(10),
+            ),
+            Style::default().fg(color),
+        ),
+        Span::styled("  (-) show", Style::default().fg(theme::TEXT_MUTED)),
+    ])
 }
 
 /// How many lines `item_lines` draws for `item`.
