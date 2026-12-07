@@ -6,7 +6,6 @@ use crate::{
     chat::{self, Fault, Outcome},
     devices::Device,
     events::Message,
-    media::MediaError,
     push::{Choices, SubscriptionInput},
     sandbox::{SandboxError, MAX_TEXT_BYTES},
     site::{Capability, Panel},
@@ -39,6 +38,7 @@ use std::{
     time::{Duration, Instant},
 };
 use tokio_stream::{wrappers::ReceiverStream, StreamExt};
+use wsx_core::media_store::MediaError;
 use wsx_core::runtime::{Request as Daemon, Response as DaemonResponse};
 
 const CSP: &str = "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' blob:; \
@@ -1735,7 +1735,7 @@ fn capture_response(
 }
 
 /// `Content-Disposition: attachment` for a saved copy. The name has no quote or control
-/// character (media::clean_name, task capture names). RFC 6266: an ASCII fallback plus the
+/// character (the media store's `clean_name`, task capture names). RFC 6266: an ASCII fallback plus the
 /// exact UTF-8 name.
 fn attachment_disposition(name: &str) -> String {
     let ascii: String = name
@@ -1862,14 +1862,18 @@ async fn media_put(
     let entry = blocking(|| app.media.finish(upload, name)).map_err(media_fault)?;
     // ^ A PDF's copy takes under a second: the answer waits for it. A video's takes minutes:
     // the answer says `preparing` and the page asks `media_state` until it is done.
-    let entry = match app.media.claim_prepare(&entry.hash) {
+    let entry = match app
+        .media
+        .claim_prepare(&entry.hash, crate::compact::handles)
+    {
         Some(claimed) if crate::compact::is_slow(&claimed.ext) => {
             let (app, hash, ext) = (app.clone(), claimed.hash.clone(), claimed.ext.clone());
-            tokio::task::spawn_blocking(move || app.media.prepare(&hash, &ext));
+            tokio::task::spawn_blocking(move || crate::compact::prepare(&app.media, &hash, &ext));
             claimed
         }
         Some(claimed) => {
-            blocking(|| app.media.prepare(&claimed.hash, &claimed.ext)).unwrap_or(claimed)
+            blocking(|| crate::compact::prepare(&app.media, &claimed.hash, &claimed.ext))
+                .unwrap_or(claimed)
         }
         None => entry,
     };
@@ -2123,7 +2127,7 @@ async fn file_image(
             .read(path, wsx_core::panel::MAX_IMAGE_BYTES)
             .map_err(sandbox_fault)
     })?;
-    if crate::media::sniff(&bytes).map(|(_, mime)| mime) != Some(kind) {
+    if wsx_core::media_store::sniff(&bytes).map(|(_, mime)| mime) != Some(kind) {
         return Err(Fault::new(
             415,
             "not_an_image",

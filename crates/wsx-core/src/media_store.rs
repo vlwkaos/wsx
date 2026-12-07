@@ -1,21 +1,60 @@
-//! Per-site, content-addressed media store. See docs/web-client.md "Media".
+//! Per-site, content-addressed media store: the one owner of `<state dir>/media`. `wsx web
+//! serve` and the TUI both go through it. See docs/web-client.md "Media".
 //! ^ A URL names the SHA-256 of the bytes, so a browser may cache it as immutable.
-//! An entry lives from its first upload until the TTL or quota removes it.
-use crate::compact::{self, Compact};
-use crate::devices::{hex, now_unix, private_dir, random_bytes, write_private};
-use crate::site::MediaLimits;
-use anyhow::Result;
+//! ^ The index on disk is the only truth: no process keeps a copy of it, and every write and
+//! cleanup takes the store's lock and reads it again, so processes can share one store.
+use crate::fs_util::{flock, write_atomic, AtomicWrite};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::{
+    collections::HashSet,
     fs::{self, File, OpenOptions},
-    io::{Read, Write},
-    os::unix::fs::OpenOptionsExt,
+    io::{self, Read, Write},
+    os::{
+        fd::AsRawFd,
+        unix::fs::{DirBuilderExt, OpenOptionsExt},
+    },
     path::{Path, PathBuf},
-    sync::Mutex,
+    sync::{Mutex, MutexGuard, PoisonError},
+    time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
 const MAX_TEXT_BYTES: u64 = 1024 * 1024;
+const INDEX: &str = "index.json";
+const LOCK: &str = "index.lock";
+/// A file no entry lists is a stray once untouched this long. A younger one may be another
+/// process's upload or copy in the making, which each end far sooner.
+const STRAY_AGE: Duration = Duration::from_secs(3600);
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields, default)]
+pub struct Limits {
+    pub max_file_bytes: u64,
+    pub quota_bytes: u64,
+    pub ttl_seconds: u64,
+}
+
+impl Default for Limits {
+    fn default() -> Self {
+        Self {
+            max_file_bytes: 25 * 1024 * 1024,
+            quota_bytes: 1024 * 1024 * 1024,
+            ttl_seconds: 7 * 24 * 3600,
+        }
+    }
+}
+
+/// The compact copy of one entry. `files` are names in the media directory; the first one is
+/// what the prompt names.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Compact {
+    pub files: Vec<String>,
+    /// What the copy holds, as the prompt line says it.
+    pub summary: String,
+    /// When the original is worth opening.
+    pub original_for: String,
+    pub size: u64,
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Entry {
@@ -25,10 +64,10 @@ pub struct Entry {
     pub name: String,
     pub size: u64,
     pub created_unix: u64,
-    /// The compact copy an agent reads first (`compact.rs`); freed with the entry.
+    /// The compact copy an agent reads first (wsx-web's `compact.rs`); freed with the entry.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub compact: Option<Compact>,
-    /// The copy is being made now (in memory only: a restart loses the job and its files).
+    /// This process is making the copy now (never stored: a restart loses the job).
     #[serde(skip)]
     pub preparing: bool,
 }
@@ -64,8 +103,9 @@ pub enum MediaError {
 
 pub struct Media {
     dir: PathBuf,
-    limits: MediaLimits,
-    index: Mutex<Vec<Entry>>,
+    limits: Limits,
+    /// The copies this process is making: a claim, not part of the index.
+    preparing: Mutex<HashSet<String>>,
 }
 
 /// One in-progress upload. Dropping it removes the partial file.
@@ -104,41 +144,16 @@ impl Drop for Upload {
 }
 
 impl Media {
-    pub fn open(state_dir: &Path, limits: MediaLimits) -> Result<Self> {
+    pub fn open(state_dir: &Path, limits: Limits) -> io::Result<Self> {
         let dir = state_dir.join("media");
-        private_dir(&dir)?;
-        let mut index: Vec<Entry> = fs::read(dir.join("index.json"))
-            .ok()
-            .and_then(|bytes| serde_json::from_slice(&bytes).ok())
-            .unwrap_or_default();
-        // The index is the authority; drop rows whose file is gone and files with no row.
-        index.retain(|entry| dir.join(entry.file_name()).is_file());
-        // A copy with a missing file is dropped whole; the original stays.
-        for entry in index.iter_mut() {
-            let broken = entry
-                .compact
-                .as_ref()
-                .is_some_and(|copy| copy.files.iter().any(|name| !dir.join(name).exists()));
-            if broken {
-                for name in entry.compact.take().iter().flat_map(|copy| &copy.files) {
-                    compact::remove(&dir, name);
-                }
-            }
-        }
-        for item in fs::read_dir(&dir)?.flatten() {
-            let name = item.file_name().to_string_lossy().into_owned();
-            let known = name == "index.json"
-                || index
-                    .iter()
-                    .any(|entry| entry.files().any(|file| file == name));
-            if !known {
-                compact::remove(&dir, &name);
-            }
-        }
+        fs::DirBuilder::new()
+            .recursive(true)
+            .mode(0o700)
+            .create(&dir)?;
         let media = Self {
             dir,
             limits,
-            index: Mutex::new(index),
+            preparing: Mutex::default(),
         };
         media.sweep();
         Ok(media)
@@ -156,35 +171,108 @@ impl Media {
         self.limits.max_file_bytes
     }
 
-    fn save(&self, index: &[Entry]) {
-        if let Ok(bytes) = serde_json::to_vec(index) {
-            let _ = write_private(&self.dir.join("index.json"), &bytes);
+    /// The index as it is on disk now. One that cannot be read is an error, never an empty
+    /// store: a cleanup would then take every file for a stray.
+    fn read(&self) -> io::Result<Vec<Entry>> {
+        match fs::read(self.dir.join(INDEX)) {
+            Ok(bytes) => serde_json::from_slice(&bytes).map_err(io::Error::from),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(Vec::new()),
+            Err(error) => Err(error),
+        }
+    }
+
+    fn entries(&self) -> Vec<Entry> {
+        let mut index = self.read().unwrap_or_default();
+        let preparing = self.claims();
+        for entry in &mut index {
+            entry.preparing = preparing.contains(&entry.hash);
+        }
+        index
+    }
+
+    fn claims(&self) -> MutexGuard<'_, HashSet<String>> {
+        self.preparing
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// The only way to write: under the store's lock, on the index just read.
+    fn change<T>(&self, edit: impl FnOnce(&mut Vec<Entry>) -> T) -> io::Result<T> {
+        let lock = OpenOptions::new()
+            .create(true)
+            .truncate(false)
+            .write(true)
+            .mode(0o600)
+            .open(self.dir.join(LOCK))?;
+        flock(lock.as_raw_fd(), false)?;
+        let mut index = self.read()?;
+        let before = serde_json::to_vec(&index)?;
+        let answer = edit(&mut index);
+        let after = serde_json::to_vec(&index)?;
+        if after != before {
+            let options = AtomicWrite::replace().mode(0o600);
+            write_atomic(&self.dir.join(INDEX), &after, options)?;
+        }
+        Ok(answer)
+    }
+
+    fn delete(&self, name: &str) {
+        let path = self.dir.join(name);
+        if path.is_dir() {
+            let _ = fs::remove_dir_all(path);
+        } else {
+            let _ = fs::remove_file(path);
         }
     }
 
     fn remove(&self, index: &mut Vec<Entry>, position: usize) {
-        let entry = index.remove(position);
-        for name in entry.files() {
-            compact::remove(&self.dir, &name);
+        for name in index.remove(position).files() {
+            self.delete(&name);
         }
     }
 
-    /// Remove expired entries. Called by the server's sweeper and before each write.
-    pub fn sweep(&self) -> usize {
-        let mut index = crate::locked(&self.index);
+    /// Inside `change`: expired entries, entries whose file is gone, copies with a missing
+    /// file (the original stays) and old strays go.
+    fn clean(&self, index: &mut Vec<Entry>) {
         let cutoff = now_unix().saturating_sub(self.limits.ttl_seconds);
-        let before = index.len();
         while let Some(position) = index.iter().position(|entry| entry.created_unix <= cutoff) {
-            self.remove(&mut index, position);
+            self.remove(index, position);
         }
-        if index.len() != before {
-            self.save(&index);
+        index.retain(|entry| self.path(entry).is_file());
+        for entry in index.iter_mut() {
+            let broken = entry
+                .compact
+                .as_ref()
+                .is_some_and(|copy| copy.files.iter().any(|name| !self.dir.join(name).exists()));
+            if broken {
+                for name in entry.compact.take().iter().flat_map(|copy| &copy.files) {
+                    self.delete(name);
+                }
+            }
         }
-        before - index.len()
+        let listed: HashSet<String> = index.iter().flat_map(Entry::files).collect();
+        for item in fs::read_dir(&self.dir).into_iter().flatten().flatten() {
+            let name = item.file_name().to_string_lossy().into_owned();
+            let old = item
+                .metadata()
+                .and_then(|metadata| metadata.modified())
+                .is_ok_and(|at| at.elapsed().is_ok_and(|age| age >= STRAY_AGE));
+            if old && name != INDEX && name != LOCK && !listed.contains(&name) {
+                self.delete(&name);
+            }
+        }
+    }
+
+    /// Remove what is expired or stray. Called by the server's sweeper and on open.
+    pub fn sweep(&self) {
+        let _ = self.change(|index| self.clean(index));
     }
 
     pub fn begin(&self) -> Result<Upload, MediaError> {
-        let nonce = random_bytes::<8>().map_err(|_| MediaError::Io)?;
+        let mut nonce = [0u8; 8];
+        File::open("/dev/urandom")
+            .and_then(|mut source| source.read_exact(&mut nonce))
+            .map_err(|_| MediaError::Io)?;
         let path = self.dir.join(format!("upload-{}.part", hex(&nonce)));
         let file = OpenOptions::new()
             .write(true)
@@ -240,31 +328,30 @@ impl Media {
             return Err(MediaError::UnsupportedType);
         }
         let hash = hex(&upload.hasher.clone().finalize());
-        self.sweep();
-        let mut index = crate::locked(&self.index);
-        // The same bytes again: keep the entry and restart its TTL, so a file that
-        // was just attached is not removed moments later.
-        if let Some(existing) = index.iter_mut().find(|entry| entry.hash == hash) {
-            existing.created_unix = now_unix();
-            let existing = existing.clone();
-            self.save(&index);
-            return Ok(existing);
-        }
-        self.make_room(&mut index, upload.size, "");
-        let entry = Entry {
-            hash,
-            ext: ext.to_owned(),
-            mime: mime.to_owned(),
-            name,
-            size: upload.size,
-            created_unix: now_unix(),
-            compact: None,
-            preparing: false,
-        };
-        fs::rename(&upload.path, self.path(&entry)).map_err(|_| MediaError::Io)?;
-        index.push(entry.clone());
-        self.save(&index);
-        Ok(entry)
+        self.change(|index| {
+            self.clean(index);
+            // The same bytes again: keep the entry and restart its TTL, so a file that
+            // was just attached is not removed moments later.
+            if let Some(existing) = index.iter_mut().find(|entry| entry.hash == hash) {
+                existing.created_unix = now_unix();
+                return Ok(existing.clone());
+            }
+            self.make_room(index, upload.size, "");
+            let entry = Entry {
+                hash,
+                ext: ext.to_owned(),
+                mime: mime.to_owned(),
+                name,
+                size: upload.size,
+                created_unix: now_unix(),
+                compact: None,
+                preparing: false,
+            };
+            fs::rename(&upload.path, self.path(&entry)).map_err(|_| MediaError::Io)?;
+            index.push(entry.clone());
+            Ok(entry)
+        })
+        .map_err(|_| MediaError::Io)?
     }
 
     /// Oldest first (never `keep`) until `extra` more bytes fit. `max_file_bytes <=
@@ -281,52 +368,48 @@ impl Media {
         }
     }
 
-    /// Claim the making of an entry's compact copy: the entry when a handler exists, it has
-    /// no copy and no one makes one. The claimer then calls `prepare`, which ends it.
-    pub fn claim_prepare(&self, hash: &str) -> Option<Entry> {
-        let mut index = crate::locked(&self.index);
-        let row = index.iter_mut().find(|row| row.hash == hash)?;
-        if row.compact.is_some() || row.preparing || !compact::handles(&row.ext) {
+    /// Claim the making of an entry's compact copy: the entry when `handles` its type, it has
+    /// no copy and this process makes none. The claimer then calls `prepare`, which ends it.
+    pub fn claim_prepare(&self, hash: &str, handles: impl Fn(&str) -> bool) -> Option<Entry> {
+        let mut row = self.by_hash(hash)?;
+        if row.compact.is_some() || !handles(&row.ext) || !self.claims().insert(hash.to_owned()) {
             return None;
         }
         row.preparing = true;
-        Some(row.clone())
+        Some(row)
     }
 
-    /// Make the entry's compact copy outside the index lock (a tool can take minutes), then
-    /// record it and end the claim, with or without a copy. An entry removed meanwhile takes
-    /// its new copy with it.
-    pub fn prepare(&self, hash: &str, ext: &str) -> Option<Entry> {
-        self.attach_copy(hash, || compact::make(&self.dir, hash, ext))
-    }
-
-    /// `prepare` with the copy's maker given. The claim ends also when `make` panics: a
-    /// guard clears `preparing`, or the page would ask `media_state` for ever.
-    fn attach_copy(&self, hash: &str, make: impl FnOnce() -> Option<Compact>) -> Option<Entry> {
+    /// Make the entry's compact copy in the media directory outside the lock (a tool can take
+    /// minutes), then record it and end the claim, with or without a copy. An entry removed
+    /// meanwhile takes its new copy with it. The claim ends also when `make` panics, or the
+    /// page would ask `media_state` for ever.
+    pub fn prepare(
+        &self,
+        hash: &str,
+        make: impl FnOnce(&Path) -> Option<Compact>,
+    ) -> Option<Entry> {
         struct EndClaim<'a>(&'a Media, &'a str);
         impl Drop for EndClaim<'_> {
             fn drop(&mut self) {
-                let mut index = crate::locked(&self.0.index);
-                if let Some(row) = index.iter_mut().find(|row| row.hash == self.1) {
-                    row.preparing = false;
-                }
+                self.0.claims().remove(self.1);
             }
         }
         let _claim = EndClaim(self, hash);
-        let copy = make();
-        let mut index = crate::locked(&self.index);
-        let Some(row) = index.iter_mut().find(|row| row.hash == hash) else {
-            copy.iter()
-                .flat_map(|copy| &copy.files)
-                .for_each(|name| compact::remove(&self.dir, name));
-            return None;
-        };
-        row.preparing = false;
-        row.compact = copy;
-        let entry = row.clone();
-        self.make_room(&mut index, 0, hash);
-        self.save(&index);
-        Some(entry)
+        let copy = make(&self.dir);
+        self.change(|index| {
+            let Some(row) = index.iter_mut().find(|row| row.hash == hash) else {
+                copy.iter()
+                    .flat_map(|copy| &copy.files)
+                    .for_each(|name| self.delete(name));
+                return None;
+            };
+            row.compact = copy;
+            let entry = row.clone();
+            self.make_room(index, 0, hash);
+            Some(entry)
+        })
+        .ok()
+        .flatten()
     }
 
     /// The prompt line of an attachment: `path (name)`; with a compact copy that path
@@ -370,22 +453,19 @@ impl Media {
 
     /// Look up `<hash>.<ext>`. Returns the entry and the seconds it has left.
     pub fn get(&self, file_name: &str) -> Option<(Entry, u64)> {
-        let index = crate::locked(&self.index);
-        let entry = index
-            .iter()
-            .find(|entry| entry.file_name() == file_name)?
-            .clone();
+        let entry = self
+            .entries()
+            .into_iter()
+            .find(|entry| entry.file_name() == file_name)?;
         let age = now_unix().saturating_sub(entry.created_unix);
         (age < self.limits.ttl_seconds).then(|| (entry, self.limits.ttl_seconds - age))
     }
 
     pub fn by_hash(&self, hash: &str) -> Option<Entry> {
-        let index = crate::locked(&self.index);
         let cutoff = now_unix().saturating_sub(self.limits.ttl_seconds);
-        index
-            .iter()
+        self.entries()
+            .into_iter()
             .find(|entry| entry.hash == hash && entry.created_unix > cutoff)
-            .cloned()
     }
 
     /// The entry a prompt line names (`prompt_line`): the stored path of the original,
@@ -415,7 +495,7 @@ fn clean_name(name: &str) -> String {
 }
 
 /// Allowlist by content signature. The upload's own name and Content-Type are ignored.
-pub(crate) fn sniff(head: &[u8]) -> Option<(&'static str, &'static str)> {
+pub fn sniff(head: &[u8]) -> Option<(&'static str, &'static str)> {
     let at = |offset: usize, magic: &[u8]| head.get(offset..offset + magic.len()) == Some(magic);
     if at(0, b"\x89PNG\r\n\x1a\n") {
         Some(("png", "image/png"))
@@ -440,55 +520,54 @@ pub(crate) fn sniff(head: &[u8]) -> Option<(&'static str, &'static str)> {
     }
 }
 
+fn now_unix() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |elapsed| elapsed.as_secs())
+}
+
+fn hex(bytes: &[u8]) -> String {
+    bytes.iter().map(|byte| format!("{byte:02x}")).collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use std::panic::{catch_unwind, AssertUnwindSafe};
 
-    fn store() -> (Media, PathBuf) {
-        let root = std::env::temp_dir().join(format!(
-            "wsx-media-test-{}-{}",
-            std::process::id(),
-            now_unix()
-        ));
-        let media = Media::open(&root, MediaLimits::default()).unwrap();
-        (media, root)
-    }
-
-    fn pdf(media: &Media) -> Entry {
-        let mut upload = media.begin().unwrap();
-        upload.write(b"%PDF-1.4 a real enough file").unwrap();
-        media.finish(upload, "doc.pdf").unwrap()
-    }
-
     /// A copy that fails, one that panics and one with no files all end the claim, so the
     /// chip stops polling; the prompt line of the empty copy names the original.
     #[test]
     fn a_failed_or_panicking_copy_clears_preparing() {
-        let (media, root) = store();
-        let entry = pdf(&media);
+        let root = std::env::temp_dir().join(format!("wsx-media-claim-{}", std::process::id()));
+        let media = Media::open(&root, Limits::default()).unwrap();
+        let mut upload = media.begin().unwrap();
+        upload.write(b"%PDF-1.4 a real enough file").unwrap();
+        let entry = media.finish(upload, "doc.pdf").unwrap();
         let preparing = || media.by_hash(&entry.hash).unwrap().preparing;
+        let claim = || media.claim_prepare(&entry.hash, |ext| ext == "pdf");
 
-        assert!(media.claim_prepare(&entry.hash).is_some());
+        assert!(claim().is_some());
         assert!(preparing());
-        assert!(media.attach_copy(&entry.hash, || None).is_some());
+        assert!(claim().is_none(), "one maker at a time");
+        assert!(media.prepare(&entry.hash, |_| None).is_some());
         assert!(!preparing());
 
-        assert!(media.claim_prepare(&entry.hash).is_some());
+        assert!(claim().is_some());
         let panicked = catch_unwind(AssertUnwindSafe(|| {
-            media.attach_copy(&entry.hash, || panic!("whisper died"))
+            media.prepare(&entry.hash, |_| panic!("whisper died"))
         }));
         assert!(panicked.is_err());
         assert!(!preparing());
 
-        assert!(media.claim_prepare(&entry.hash).is_some());
+        assert!(claim().is_some());
         let empty = Compact {
             files: Vec::new(),
             summary: "none".to_owned(),
             original_for: "all".to_owned(),
             size: 0,
         };
-        let entry = media.attach_copy(&entry.hash, || Some(empty)).unwrap();
+        let entry = media.prepare(&entry.hash, |_| Some(empty)).unwrap();
         assert!(!preparing());
         assert_eq!(
             media.prompt_line(&entry),

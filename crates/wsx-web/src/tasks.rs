@@ -752,7 +752,7 @@ pub fn chat(
     scope: &Scope,
     chat: Option<&str>,
     (after, find, around): (Option<u64>, Option<&str>, Option<u64>),
-    media: &crate::media::Media,
+    media: &wsx_core::media_store::Media,
     granted: &dyn Fn(&str) -> Vec<chat::Attachment>,
 ) -> Outcome<Value> {
     // ^ The first chat stays `manager` inside.

@@ -4,7 +4,6 @@
 //! reader of a pane's screen is `question.rs`, for a blocked agent's dialog.
 use crate::queue::{Round, Settled};
 use crate::{
-    media::Media,
     sandbox::Root,
     site::{Access, Capability, Site},
     App,
@@ -19,6 +18,7 @@ use std::{
 };
 use wsx_core::{
     integration::memory::{Item, ItemKind, Reader, ToolStatus},
+    media_store::Media,
     runtime::{
         AgentExchange, AgentExchangeAccess, AgentExchangeEvidence, AgentExchangeState,
         AgentSessionRefKind, AgentState, Client, Pane, PaneId, Project, Request, Response,
@@ -260,8 +260,8 @@ pub struct Attachment {
     pub poster: Option<String>,
 }
 
-impl From<crate::media::Entry> for Attachment {
-    fn from(entry: crate::media::Entry) -> Self {
+impl From<wsx_core::media_store::Entry> for Attachment {
+    fn from(entry: wsx_core::media_store::Entry) -> Self {
         Self {
             url: format!("media/{}", entry.file_name()),
             image: entry.is_image(),
@@ -581,7 +581,7 @@ impl Chat {
         media: &Media,
         fresh: bool,
         only_shown: bool,
-    ) -> Option<crate::media::Entry> {
+    ) -> Option<wsx_core::media_store::Entry> {
         if private_name(relative) {
             return None;
         }

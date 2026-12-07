@@ -10,7 +10,6 @@ mod compact;
 mod devices;
 mod events;
 mod http;
-mod media;
 mod open;
 mod panels;
 mod projects;
@@ -34,6 +33,7 @@ use std::{
     sync::{Arc, Mutex},
     time::Duration,
 };
+use wsx_core::media_store::Media;
 
 /// How long open event streams and terminals may keep a stopping server.
 const SHUTDOWN_GRACE: Duration = Duration::from_secs(2);
@@ -46,7 +46,7 @@ pub(crate) fn locked<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
 pub(crate) struct App {
     site: site::Site,
     devices: devices::Devices,
-    media: media::Media,
+    media: Media,
     push: Option<push::Push>,
     /// One pinned root per granted project that was opened, by canonical path.
     roots: Mutex<HashMap<std::path::PathBuf, Arc<sandbox::Root>>>,
@@ -121,7 +121,7 @@ pub fn serve(named: Option<&str>) -> Result<()> {
     let site = site::Site::load(&site::Site::resolve(named)?)?;
     let app = Arc::new(App {
         devices: devices::Devices::open(&site.state_dir)?,
-        media: media::Media::open(&site.state_dir, site.media.clone())?,
+        media: Media::open(&site.state_dir, site.media.clone())?,
         push: site
             .push
             .as_ref()

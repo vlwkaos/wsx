@@ -3,8 +3,7 @@
 //! handler, a missing tool, a timeout or a bad file gives `None`, and the prompt then names
 //! the original only. Nothing here fails an upload.
 //! ^ The copy lives in the media directory under the original's hash, so it is
-//! content-addressed and removed with its entry (`Media::remove`).
-use serde::{Deserialize, Serialize};
+//! content-addressed and removed with its entry (`wsx_core::media_store`).
 use std::{
     ffi::OsStr,
     fs,
@@ -13,7 +12,10 @@ use std::{
     sync::Mutex,
     time::Duration,
 };
-use wsx_core::process::{run_bounded, Bound, Options, Stderr};
+use wsx_core::{
+    media_store::{Compact, Entry, Media},
+    process::{run_bounded, Bound, Options, Stderr},
+};
 
 /// A text page with fewer letters and digits than this counts as having no text.
 const PAGE_TEXT_MIN: usize = 10;
@@ -30,27 +32,20 @@ const WHISPER_TIME: Duration = Duration::from_secs(150);
 /// One video conversion at a time: whisper and ffmpeg use all cores.
 static VIDEO_TURN: Mutex<()> = Mutex::new(());
 
-/// The compact copy of one media entry. `files` are names in the media directory (a file
-/// of the media directory); the first one is what the prompt names.
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct Compact {
-    pub files: Vec<String>,
-    /// What the copy holds, as the prompt line says it.
-    pub summary: String,
-    /// When the original is worth opening.
-    pub original_for: String,
-    pub size: u64,
-}
-
 /// Make the compact copy of `<dir>/<hash>.<ext>`, or none when the type has no handler
 /// or the copy cannot be made.
-pub fn make(dir: &Path, hash: &str, ext: &str) -> Option<Compact> {
+fn make(dir: &Path, hash: &str, ext: &str) -> Option<Compact> {
     let original = dir.join(format!("{hash}.{ext}"));
     match ext {
         "pdf" => pdf(&original, dir, hash),
         "mp4" | "webm" => video(&original, dir, hash, ext),
         _ => None,
     }
+}
+
+/// Make and record the copy of an entry claimed with `Media::claim_prepare`.
+pub fn prepare(media: &Media, hash: &str, ext: &str) -> Option<Entry> {
+    media.prepare(hash, |dir| make(dir, hash, ext))
 }
 
 /// Whether an upload of this type has a handler.
@@ -61,16 +56,6 @@ pub fn handles(ext: &str) -> bool {
 /// A handler that can take minutes (whisper): its copy is made after the upload answers.
 pub fn is_slow(ext: &str) -> bool {
     matches!(ext, "mp4" | "webm")
-}
-
-/// Remove the files of a copy, also a partly made one.
-pub fn remove(dir: &Path, name: &str) {
-    let path = dir.join(name);
-    if path.is_dir() {
-        let _ = fs::remove_dir_all(path);
-    } else {
-        let _ = fs::remove_file(path);
-    }
 }
 
 fn size_of(dir: &Path, files: &[String]) -> u64 {

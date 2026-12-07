@@ -10,6 +10,7 @@ use std::{
     path::{Path, PathBuf},
 };
 use wsx_core::config::global::GlobalConfig;
+use wsx_core::media_store::Limits as MediaLimits;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Deserialize, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -237,24 +238,6 @@ pub fn global_config() -> Option<GlobalConfig> {
         Err(error) => {
             eprintln!("wsx web: cannot read the wsx config: {error:#}");
             None
-        }
-    }
-}
-
-#[derive(Debug, Clone, Deserialize)]
-#[serde(deny_unknown_fields, default)]
-pub struct MediaLimits {
-    pub max_file_bytes: u64,
-    pub quota_bytes: u64,
-    pub ttl_seconds: u64,
-}
-
-impl Default for MediaLimits {
-    fn default() -> Self {
-        Self {
-            max_file_bytes: 25 * 1024 * 1024,
-            quota_bytes: 1024 * 1024 * 1024,
-            ttl_seconds: 7 * 24 * 3600,
         }
     }
 }
