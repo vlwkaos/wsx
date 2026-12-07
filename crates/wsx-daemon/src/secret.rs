@@ -10,15 +10,10 @@ use std::{
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 use wsx_core::runtime::{ApiError, PaneId};
-use wsx_core::{
-    process::{run_bounded, Bound, Options, Stderr},
-    secret::{
-        redact::{redact_tail, Redactor},
-        save_digest, Action, Assertion, AuditAction, AuditLine, Device, Document, ErrorKind,
-        ListView, NameView, Passkey, Purpose, Response, Saved, SecretError, Value,
-        CHALLENGE_SECONDS, DOCUMENT_VERSION, GLOBAL, MAX_ITEM_BYTES, MAX_VALUE_BYTES,
-        PASSKEY_CODE_SECONDS,
-    },
+use wsx_core::secret::{
+    save_digest, Action, Assertion, AuditAction, AuditLine, Device, Document, ErrorKind, ListView,
+    NameView, Passkey, Purpose, Response, Saved, SecretError, Value, CHALLENGE_SECONDS,
+    DOCUMENT_VERSION, GLOBAL, MAX_ITEM_BYTES, MAX_VALUE_BYTES, PASSKEY_CODE_SECONDS,
 };
 use zeroize::Zeroizing;
 
@@ -559,8 +554,7 @@ fn handle_inner(action: Action) -> Result<Response, SecretError> {
             cwd,
             env,
             timeout_ms,
-            tail_bytes,
-        } => run(&peer, &project, &argv, &cwd, &env, timeout_ms, tail_bytes),
+        } => run(&peer, &project, argv, cwd, env, timeout_ms),
     }
 }
 
@@ -784,20 +778,20 @@ fn set(
     })
 }
 
-/// A deploy or release: run with the project's values (none for a sandboxed peer), and answer
-/// with its exit and the redacted end of its output.
+/// A deploy or release: started with the project's values (none for a sandboxed peer)
+/// through a supervisor that outlives this wsxd, which writes its output redacted
+/// (`routine::start_deploy`).
 fn run(
     peer: &Peer,
     project: &Path,
-    argv: &[String],
-    cwd: &Path,
-    env: &[(String, String)],
+    argv: Vec<String>,
+    cwd: PathBuf,
+    env: Vec<(String, String)>,
     timeout_ms: u64,
-    tail_bytes: usize,
 ) -> Result<Response, SecretError> {
-    let Some((program, args)) = argv.split_first() else {
+    if argv.is_empty() {
         return Err(error(ErrorKind::Invalid, "a run needs a command"));
-    };
+    }
     if list_of(project).is_none() {
         return Err(error(
             ErrorKind::NotFound,
@@ -811,35 +805,14 @@ fn run(
     } else {
         project_env(project)
     };
-    let redactor = Redactor::new(&values);
-    // ^ The answer must fit one wsxd response.
-    let tail_bytes = tail_bytes.min(wsx_core::runtime::MAX_RESPONSE_BYTES / 4);
-    let mut command = std::process::Command::new(program);
-    command
-        .args(args)
-        .current_dir(cwd)
-        .env_clear()
-        .envs(env.iter().map(|(name, value)| (name, value)))
-        .envs(values.iter().map(|(name, value)| (name.as_str(), &**value)))
-        .stdin(std::process::Stdio::null());
-    let ran = run_bounded(
-        &mut command,
-        &Options {
-            timeout: Duration::from_millis(timeout_ms),
-            stdout: Bound::Tail(tail_bytes + redactor.holdback()),
-            stderr: Stderr::Merge,
-            reap: true,
-        },
-    )
-    .map_err(|error| {
-        SecretError::new(ErrorKind::Invalid, format!("cannot run {program}: {error}"))
-    })?;
-    let output = redact_tail(&redactor, &ran.stdout, tail_bytes);
-    Ok(Response::Ran {
-        exit: (!ran.timed_out).then(|| ran.status.code()).flatten(),
-        timed_out: ran.timed_out,
-        output: String::from_utf8_lossy(&output).trim_end().to_string(),
-    })
+    let (dir, pid) = crate::routine::start_deploy(project, argv, (cwd, env, timeout_ms), values)
+        .map_err(|failure| {
+            error(
+                ErrorKind::Unavailable,
+                format!("cannot start the run: {failure}"),
+            )
+        })?;
+    Ok(Response::Started { dir, pid })
 }
 
 #[cfg(test)]

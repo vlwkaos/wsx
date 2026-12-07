@@ -5118,15 +5118,18 @@ pub(super) fn light(command: &str) -> bool {
 /// A project command's environment: no `WSX_*` variable from the caller, so its tests act as
 /// the owner, not as the worker or lead that started it. Checks and deploys share it. `WSX_HOME`
 /// stays: it names which wsx this is, not who acts (docs/daemon-discovery.md "Folders").
-pub(super) fn clean_env(process: &mut std::process::Command) {
-    for name in dropped_env() {
+/// An error when wsxd cannot name the stored secrets: the check does not start then.
+pub(super) fn clean_env(process: &mut std::process::Command) -> Result<(), String> {
+    for name in dropped_env()? {
         process.env_remove(name);
     }
+    Ok(())
 }
 
-/// This process's environment without what `clean_env` drops, for a command wsxd starts.
+/// This process's environment without what `clean_env` drops, for a command wsxd starts. A
+/// deploy gets the project's values anyway, so stored names wsxd cannot list stay.
 pub(super) fn kept_env() -> Vec<(String, String)> {
-    let dropped = dropped_env();
+    let dropped = dropped_env().unwrap_or_else(|_| wsx_env());
     std::env::vars()
         .filter(|(name, _)| !dropped.iter().any(|drop| drop == name))
         .collect()
@@ -5135,15 +5138,21 @@ pub(super) fn kept_env() -> Vec<(String, String)> {
 /// `WSX_*` but `WSX_HOME`, and every stored secret's name: a check gets no secret, also when
 /// this host was started from a session that has the project's values (docs/secrets.md
 /// "Who gets a value").
-fn dropped_env() -> Vec<String> {
-    let mut names: Vec<String> = std::env::vars_os()
+fn dropped_env() -> Result<Vec<String>, String> {
+    let mut names = wsx_env();
+    let stored =
+        wsx_core::secret::stored_names(&wsx_core::runtime::Client::local()).map_err(|error| {
+            format!("wsxd cannot name the stored secrets this host may hold: {error}")
+        })?;
+    names.extend(stored);
+    Ok(names)
+}
+
+fn wsx_env() -> Vec<String> {
+    std::env::vars_os()
         .map(|(name, _)| name.to_string_lossy().into_owned())
         .filter(|name| name.starts_with("WSX_") && name != wsx_core::folders::WSX_HOME_ENV)
-        .collect();
-    names.extend(wsx_core::secret::stored_names(
-        &wsx_core::runtime::Client::local(),
-    ));
-    names
+        .collect()
 }
 
 /// The mark of one check run of `owner` (`process::OWNER_ENV`): `<owner>:check:<pid>-<n>`.
@@ -5173,7 +5182,17 @@ pub(super) fn run_check(
         .args(["-c", &format!("exec >'{quoted}' 2>&1\n{command}")])
         .current_dir(working_copy)
         .stdin(std::process::Stdio::null());
-    clean_env(&mut process);
+    if let Err(error) = clean_env(&mut process) {
+        return CheckResult {
+            command: command.into(),
+            exit: None,
+            timed_out: false,
+            output: format!("the check did not start: {error}"),
+            ms: 0,
+            queued_ms: 0,
+            stored: false,
+        };
+    }
     process.envs(env).env(wsx_core::process::OWNER_ENV, mark);
     // ^ The pipes get only what the shell says before its redirection, such as a log it
     // cannot open; then no earlier run's log stands in for this one.

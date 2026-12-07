@@ -534,10 +534,10 @@ pub(crate) fn deploy(
     Ok(())
 }
 
-/// The last successful deploy and release and how many default-branch commits each lacks.
 /// The deploy or release command, started by wsxd with the project's secrets in its
-/// environment; the answer is its exit and the end of its output, redacted by wsxd
-/// (docs/secrets.md "Who gets a value"). A timeout is `TimedOut`, as a run here was.
+/// environment, through a supervisor that outlives wsxd: a deploy may restart it. The answer
+/// is its exit and the end of its output, redacted by the supervisor (docs/secrets.md "Who
+/// gets a value"). A timeout is `TimedOut`, as a run here was.
 fn run_in_wsxd(
     main: &Path,
     command: &str,
@@ -554,24 +554,67 @@ fn run_in_wsxd(
         cwd: cwd.to_path_buf(),
         env,
         timeout_ms: DEPLOY_TIMEOUT.as_millis() as u64,
-        tail_bytes: host::CHECK_OUTPUT_BYTES,
     };
-    match wsx_core::secret::request(&client, action).map_err(std::io::Error::other)? {
-        Response::Ran {
-            timed_out: true, ..
-        } => Err(std::io::ErrorKind::TimedOut.into()),
-        Response::Ran { exit, output, .. } => Ok(std::process::Output {
-            // ^ A command a signal ended has no code, as when it ran here (SIGKILL's wait status).
-            status: std::process::ExitStatus::from_raw(exit.map_or(9, |code| code << 8)),
-            stdout: output.into_bytes(),
-            stderr: Vec::new(),
-        }),
-        other => Err(std::io::Error::other(format!(
-            "unexpected wsxd answer: {other:?}"
-        ))),
+    let (dir, pid) =
+        match wsx_core::secret::request(&client, action).map_err(std::io::Error::other)? {
+            Response::Started { dir, pid } => (dir, pid),
+            other => {
+                return Err(std::io::Error::other(format!(
+                    "unexpected wsxd answer: {other:?}"
+                )))
+            }
+        };
+    let result = run_result(&dir, pid);
+    let output = file_tail(&dir.join("stdout.log"), host::CHECK_OUTPUT_BYTES);
+    let _ = std::fs::remove_dir_all(&dir);
+    let result = result?;
+    if result.spawn_failed {
+        return Err(std::io::Error::other(result.final_output));
+    }
+    if result.timed_out {
+        return Err(std::io::ErrorKind::TimedOut.into());
+    }
+    Ok(std::process::Output {
+        // ^ A command a signal ended has no code, as when it ran here (SIGKILL's wait status).
+        status: std::process::ExitStatus::from_raw(result.exit_code.map_or(9, |code| code << 8)),
+        stdout: output,
+        stderr: Vec::new(),
+    })
+}
+
+/// The run's `result.json` once its supervisor `pid` writes it; an error when the supervisor
+/// ended without one, or ran well past the deploy's time.
+fn run_result(dir: &Path, pid: u32) -> std::io::Result<wsx_core::routine::RunResult> {
+    let deadline = Instant::now() + DEPLOY_TIMEOUT + Duration::from_secs(60);
+    loop {
+        if let Some(result) = wsx_core::routine::read_result(dir) {
+            return Ok(result);
+        }
+        // ^ kill(pid, 0): EPERM is a process too; only ESRCH means it is gone.
+        let alive = unsafe { libc::kill(pid as i32, 0) } == 0
+            || std::io::Error::last_os_error().raw_os_error() == Some(libc::EPERM);
+        if !alive {
+            return wsx_core::routine::read_result(dir).ok_or_else(|| {
+                std::io::Error::other(format!(
+                    "its supervisor (pid {pid}) ended without a result in {}",
+                    dir.display()
+                ))
+            });
+        }
+        if Instant::now() >= deadline {
+            return Err(std::io::ErrorKind::TimedOut.into());
+        }
+        std::thread::sleep(Duration::from_millis(200));
     }
 }
 
+/// The last `keep` bytes of the file at `path`; none when it cannot be read.
+fn file_tail(path: &Path, keep: usize) -> Vec<u8> {
+    let bytes = std::fs::read(path).unwrap_or_default();
+    bytes[bytes.len().saturating_sub(keep)..].to_vec()
+}
+
+/// The last successful deploy and release and how many default-branch commits each lacks.
 pub(crate) fn deployed(project: Option<&str>, json: bool) -> Result<()> {
     let (project_name, main) = project_entry(project)?;
     let settings = load_task_config(&main).map_err(|error| anyhow::anyhow!(error))?;

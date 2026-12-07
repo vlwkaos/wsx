@@ -457,7 +457,7 @@ impl Scheduler {
                     continue;
                 }
                 let dir = run.stdout_path.parent().unwrap_or(Path::new("/"));
-                if let Some(result) = read_result(dir) {
+                if let Some(result) = wsx_core::routine::read_result(dir) {
                     // ^ The routine's codes as they stand now: an edit during a run counts.
                     let codes = findings.get(run.routine.as_str()).copied().unwrap_or(&[]);
                     run.status = match (result.spawn_failed, result.exit_code) {
@@ -541,6 +541,7 @@ impl Scheduler {
             payload,
             dir,
             env: crate::secret::project_env(&data.project_path),
+            deploy: None,
         };
         let spawned = spawn_supervisor(&data.project_path, &spec);
         let record = data
@@ -724,18 +725,63 @@ struct RunSpec {
     dir: PathBuf,
     /// The project's secrets: set for the command, and redacted from its output.
     env: Vec<(String, wsx_core::secret::Value)>,
+    #[serde(default)]
+    deploy: Option<Deploy>,
 }
 
+/// A deploy or release (docs/secrets.md "Who gets a value"): unlike a routine, it runs in
+/// its own folder with only the caller's environment and the values, its stderr goes into
+/// `stdout.log` in order, and its group is ended after `timeout_ms`.
 #[derive(Serialize, Deserialize)]
-struct RunResult {
-    exit_code: Option<i32>,
-    spawn_failed: bool,
-    final_output: String,
-    finished_epoch: i64,
+struct Deploy {
+    cwd: PathBuf,
+    env: Vec<(String, String)>,
+    timeout_ms: u64,
 }
 
-fn read_result(dir: &Path) -> Option<RunResult> {
-    serde_json::from_slice(&fs::read(dir.join("result.json")).ok()?).ok()
+/// Deploy folders a caller never removed (it was killed) go after a day.
+const DEPLOY_DIR_AGE: Duration = Duration::from_secs(24 * 60 * 60);
+
+/// Start a deploy or release with `values` through a supervisor in its own process group, so
+/// it outlives this wsxd, which the deploy may restart (`wsx daemon restart`). The caller
+/// waits for the folder's `result.json` and removes the folder.
+pub(crate) fn start_deploy(
+    project: &Path,
+    argv: Vec<String>,
+    deploy: (PathBuf, Vec<(String, String)>, u64),
+    values: Vec<(String, wsx_core::secret::Value)>,
+) -> io::Result<(PathBuf, u32)> {
+    let root = SCHEDULER
+        .get()
+        .map(|scheduler| scheduler.root.join("deploys"))
+        .ok_or_else(|| io::Error::other("wsxd's scheduler did not start"))?;
+    for old in fs::read_dir(&root).into_iter().flatten().flatten() {
+        let age = old.metadata().and_then(|meta| meta.modified()).ok();
+        if age.and_then(|at| at.elapsed().ok()) > Some(DEPLOY_DIR_AGE) {
+            let _ = fs::remove_dir_all(old.path());
+        }
+    }
+    let nanos = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_nanos();
+    let (cwd, env, timeout_ms) = deploy;
+    let spec = RunSpec {
+        argv,
+        input: None,
+        payload: None,
+        dir: root.join(format!("{}-{nanos}", now_epoch())),
+        env: values,
+        deploy: Some(Deploy {
+            cwd,
+            env,
+            timeout_ms,
+        }),
+    };
+    let mut child = spawn_supervisor(project, &spec)?;
+    let pid = child.id();
+    thread::spawn(move || child.wait());
+    Ok((spec.dir, pid))
 }
 
 fn spawn_supervisor(project: &Path, spec: &RunSpec) -> io::Result<Child> {
@@ -792,11 +838,24 @@ pub fn run_routine_run(mut arguments: impl Iterator<Item = OsString>) -> io::Res
     let (stdout_file, mut stderr_file) = (create(&stdout_path)?, create(&stderr_path)?);
     let pid_path = spec.dir.join("pid");
     let mut command = Command::new(program);
-    command
-        .args(args)
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
+    command.args(args).stdin(Stdio::piped());
+    // ^ A deploy's output is one stream in the order it was written, as a check's is.
+    let merged = match &spec.deploy {
+        Some(deploy) => {
+            let (reader, writer) = io::pipe()?;
+            command
+                .current_dir(&deploy.cwd)
+                .env_clear()
+                .envs(deploy.env.iter().map(|(name, value)| (name, value)))
+                .stdout(writer.try_clone()?)
+                .stderr(writer);
+            Some(reader)
+        }
+        None => {
+            command.stdout(Stdio::piped()).stderr(Stdio::piped());
+            None
+        }
+    };
     // ^ The command names itself in `pid` while still in the supervisor's group, then takes its
     // own group, so a cancel at any moment reaches it (see `cancel`). The supervisor has no
     // other thread yet, so this child may allocate.
@@ -826,16 +885,19 @@ pub fn run_routine_run(mut arguments: impl Iterator<Item = OsString>) -> io::Res
             .map(|(name, value)| (name.as_str(), &**value)),
     );
     // ^ wsxd keeps the environment of its first shell: a routine's git and ssh get the
-    // agent that answers, as wsx's push does. ref: docs/tasks.md "Push"
-    if let (Some(socket), _) = wsx_core::git::ssh_agent() {
-        command.env("SSH_AUTH_SOCK", socket);
+    // agent that answers, as wsx's push does; a deploy's caller chose it. ref: docs/tasks.md "Push"
+    if spec.deploy.is_none() {
+        if let (Some(socket), _) = wsx_core::git::ssh_agent() {
+            command.env("SSH_AUTH_SOCK", socket);
+        }
     }
-    let finish = |exit_code, spawn_failed, final_output| {
-        let result = RunResult {
+    let finish = |exit_code, spawn_failed, final_output, timed_out| {
+        let result = wsx_core::routine::RunResult {
             exit_code,
             spawn_failed,
             final_output,
             finished_epoch: now_epoch(),
+            timed_out,
         };
         let bytes = serde_json::to_vec(&result).map_err(io::Error::other)?;
         wsx_core::fs_util::write_atomic(
@@ -849,30 +911,54 @@ pub fn run_routine_run(mut arguments: impl Iterator<Item = OsString>) -> io::Res
         Err(error) => {
             let message = format!("{program}: {error}");
             stderr_file.write_all(message.as_bytes())?;
-            return finish(None, true, message);
+            return finish(None, true, message, false);
         }
     };
+    // ^ The command holds the merged pipe's write ends now; this process must not, or the
+    // output never ends.
+    drop(command);
     let pid = child.id() as i32;
     let drain = |source: Box<dyn Read + Send>, target: fs::File| {
         let redactor = redactor.clone();
         thread::spawn(move || copy_bounded(source, target, redactor))
     };
-    let out = drain(Box::new(child.stdout.take().expect("piped")), stdout_file);
-    let err = drain(Box::new(child.stderr.take().expect("piped")), stderr_file);
+    let drains = match merged {
+        Some(reader) => vec![drain(Box::new(reader), stdout_file)],
+        None => vec![
+            drain(Box::new(child.stdout.take().expect("piped")), stdout_file),
+            drain(Box::new(child.stderr.take().expect("piped")), stderr_file),
+        ],
+    };
     if let (Some(mut stdin), Some(input)) = (child.stdin.take(), spec.input.as_deref()) {
         // ^ A command that does not read its prompt closes the pipe; that is not a failure.
         let _ = stdin.write_all(input.as_bytes());
     }
-    let status = child.wait()?;
+    let deadline = spec
+        .deploy
+        .as_ref()
+        .map(|deploy| Instant::now() + Duration::from_millis(deploy.timeout_ms));
+    let (status, timed_out) = loop {
+        match (child.try_wait()?, deadline) {
+            (Some(status), _) => break (status.code(), false),
+            (None, None) => break (child.wait()?.code(), false),
+            (None, Some(deadline)) if Instant::now() >= deadline => {
+                terminate_group(pid, GROUP_GRACE);
+                let _ = child.wait();
+                break (None, true);
+            }
+            (None, Some(_)) => thread::sleep(Duration::from_millis(100)),
+        }
+    };
     // ^ What the command left in its group would hold the output pipes open.
     terminate_group(pid, GROUP_GRACE);
-    let _ = out.join();
-    let _ = err.join();
+    for drain in drains {
+        let _ = drain.join();
+    }
     let output = match file_tail(&stdout_path) {
         tail if tail.trim().is_empty() => file_tail(&stderr_path),
         tail => tail,
     };
-    finish(status.code(), false, output)
+    finish(status, false, output, timed_out)
 }
 
 /// Copy all of `source` with its secrets redacted, keeping the first part and the last

@@ -393,8 +393,10 @@ pub(crate) fn create(task: NewTask) -> Result<(TaskDir, TaskRecord, Option<TaskS
             project_id.clone(),
             id.to_string(),
         ];
+        // ^ The task's host acts for its worker: it gets no secret (docs/secrets.md "Who gets
+        // a value").
         ops::create_session_launch(
-            &runtime::Client::local(),
+            &runtime::Client::local().acting_for(&format!("task-{id}")),
             &config,
             &record.working_copy,
             format!("task-{id}"),

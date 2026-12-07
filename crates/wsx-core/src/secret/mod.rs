@@ -319,8 +319,9 @@ pub enum Action {
     PasskeyRemove {
         device: String,
     },
-    /// Run a project's deploy or release command with its values; the answer is its exit and
-    /// its output's redacted tail.
+    /// Start a project's deploy or release command with its values, through a supervisor in
+    /// its own process group that outlives wsxd (a deploy may restart it); the answer is
+    /// `Started`, and the run's folder gets its redacted output and `result.json`.
     Run {
         project: PathBuf,
         argv: Vec<String>,
@@ -328,7 +329,6 @@ pub enum Action {
         #[serde(default)]
         env: Vec<(String, String)>,
         timeout_ms: u64,
-        tail_bytes: usize,
     },
 }
 
@@ -389,10 +389,11 @@ pub enum Response {
         expires_unix_ms: u64,
     },
     Done,
-    Ran {
-        exit: Option<i32>,
-        timed_out: bool,
-        output: String,
+    /// A `Run` started: its folder holds `stdout.log` (stdout and stderr, redacted) and, when
+    /// it ends, `result.json` (`RunResult`); `pid` is its supervisor's.
+    Started {
+        dir: PathBuf,
+        pid: u32,
     },
     Error(SecretError),
 }
@@ -458,14 +459,59 @@ pub fn request(client: &crate::runtime::Client, action: Action) -> Result<Respon
     }
 }
 
-/// Every stored name, for a process that must not carry one (a check). Empty when wsxd does
-/// not answer: then it holds no store this process could have inherited from.
-pub fn stored_names(client: &crate::runtime::Client) -> Vec<String> {
-    match request(client, Action::List { log: false }) {
-        Ok(Response::Lists { lists, .. }) => lists
+/// Every stored name, for a process that must not carry one (a check). Empty when no wsxd
+/// runs (no socket, or none listens) or it has no store: sessions end with their wsxd, so no
+/// process inherited a value from it. Any other failure (the store still loading behind a Keychain prompt, or
+/// unreadable) is an error: the caller may hold values it cannot name.
+pub fn stored_names(client: &crate::runtime::Client) -> Result<Vec<String>, SecretError> {
+    let action = Action::List { log: false };
+    match client.call(&crate::runtime::Request::Secret { action }) {
+        Ok(crate::runtime::Response::Secret(Response::Lists { lists, .. })) => Ok(lists
             .into_iter()
             .flat_map(|list| list.names.into_iter().map(|name| name.name))
-            .collect(),
-        _ => Vec::new(),
+            .collect()),
+        Err(error)
+            if matches!(
+                error.kind(),
+                std::io::ErrorKind::NotFound | std::io::ErrorKind::ConnectionRefused
+            ) =>
+        {
+            Ok(Vec::new())
+        }
+        // ^ A wsxd from before the store does not know the request: it gave no value.
+        Ok(crate::runtime::Response::Error(error)) if error.code == "invalid_json" => {
+            Ok(Vec::new())
+        }
+        Ok(crate::runtime::Response::Secret(Response::Error(error))) => Err(error),
+        Ok(other) => Err(SecretError::new(
+            ErrorKind::Unavailable,
+            format!("unexpected wsxd answer: {other:?}"),
+        )),
+        Err(error) => Err(SecretError::new(
+            ErrorKind::Unavailable,
+            format!("wsxd at {}: {error}", client.socket().display()),
+        )),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// No wsxd: no process inherited a value, so a check drops none. A wsxd that cannot be
+    /// asked (here a socket path that is no socket) is an error: the check does not start.
+    #[test]
+    fn stored_names_are_empty_only_when_no_wsxd_runs() {
+        let dir = std::env::temp_dir().join(format!("wsx-names-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("a folder");
+        let missing = crate::runtime::Client::new(dir.join("none.sock"));
+        assert_eq!(
+            stored_names(&missing).expect("no wsxd"),
+            Vec::<String>::new()
+        );
+        std::fs::write(dir.join("file.sock"), b"").expect("a file");
+        let broken = crate::runtime::Client::new(dir.join("file.sock"));
+        assert!(stored_names(&broken).is_err());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

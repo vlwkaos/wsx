@@ -184,6 +184,24 @@ pub struct RunRecord {
     pub stderr_path: PathBuf,
 }
 
+/// What a run's supervisor writes to `result.json` in its folder when its command ends (a
+/// routine's run, or a deploy wsxd started: docs/secrets.md "Who gets a value").
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RunResult {
+    pub exit_code: Option<i32>,
+    pub spawn_failed: bool,
+    pub final_output: String,
+    pub finished_epoch: i64,
+    /// A deploy's command ran past its time and its group was ended.
+    #[serde(default)]
+    pub timed_out: bool,
+}
+
+/// The `result.json` of the run in `dir`, once its supervisor wrote it.
+pub fn read_result(dir: &std::path::Path) -> Option<RunResult> {
+    serde_json::from_slice(&std::fs::read(dir.join("result.json")).ok()?).ok()
+}
+
 /// `exit 3`, or `no exit code`.
 pub fn exit_words(exit: Option<i32>) -> String {
     exit.map_or("no exit code".into(), |code| format!("exit {code}"))

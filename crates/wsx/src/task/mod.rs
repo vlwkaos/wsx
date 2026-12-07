@@ -319,11 +319,12 @@ fn ask_host_ok(dir: &TaskDir, request: &HostRequest) -> Result<HostResponse> {
 }
 
 /// Create the lead's or a chat's hidden session (its label), starting wsxd when it does
-/// not run.
+/// not run. It acts for the chat: it gets no secret, whatever the project's switch says
+/// (docs/secrets.md "Who gets a value").
 pub(crate) fn launch_chat(main: &Path) -> impl Fn(String, Vec<String>) -> Result<()> + '_ {
     move |label, argv| {
         ops::create_session_launch(
-            &runtime::Client::local(),
+            &runtime::Client::local().acting_for(&format!("chat {label}")),
             &load_config()?,
             main,
             label,

@@ -21,11 +21,20 @@ const DEPLOY_KEY: &str = "dk_live_5Gt9QwE2rT7yU4iO";
 const PRINT: &str = r#"echo "whole $DEPLOY_KEY"; printf %s "$DEPLOY_KEY" | cut -c1-9 | tr -d "\n"; sleep 0.3; printf %s "$DEPLOY_KEY" | cut -c10-; echo "gh $(printf %s "$GITHUB_TOKEN" | shasum | cut -c1-40)""#;
 const REDACTED: &str = "whole ‹DEPLOY_KEY›\n‹DEPLOY_KEY›\n";
 
+/// The deploy fails first (exit 3, its output kept). Run again, it restarts the fixture's wsxd,
+/// which started it, and prints once more after that: a deploy outlives the wsxd it ran under.
+/// A deploy's environment has no `WSX_*` but `WSX_HOME`, so it names the fixture's own.
 fn config() -> String {
+    let deploy = format!(
+        "{PRINT}; if [ -e {{root}}/t/deployed-once ]; then WSX_SOCKET={{root}}/d.sock WSX_DAEMON_BIN={} \
+         WSX_SECRET_KEYCHAIN={{root}}/t/secrets.keychain-db WSX_EXIT_WITH_PID={} {} daemon restart \
+         && echo \"restarted $DEPLOY_KEY\"; exit $?; fi; touch {{root}}/t/deployed-once; exit 3",
+        env!("CARGO_BIN_EXE_wsxd"),
+        std::process::id(),
+        secret::wsx_binary().display(),
+    );
     format!(
-        "  checks:\n    - \"env\"\n  deploy:\n    command: {:?}\n    approve: true\npanels:\n  - name: leak\n    command: [\"/bin/sh\", \"-c\", {:?}]\n",
-        format!("{PRINT}; exit 3"),
-        PRINT
+        "  checks:\n    - \"env\"\n  deploy:\n    command: {deploy:?}\n    approve: true\npanels:\n  - name: leak\n    command: [\"/bin/sh\", \"-c\", {PRINT:?}]\n",
     )
 }
 
@@ -204,6 +213,29 @@ fn values_reach_project_commands_and_nothing_stored_holds_one() {
         "add the agent routine\nRUN wsx project routine add agent --cron '0 0 1 1 *' --arg=/bin/sh --arg=-c --arg='echo \"agent $DEPLOY_KEY\"' --owner-said OWNER_SAID -p demo --json",
     );
     assert!(added.contains("-> 0 "), "{added}");
+    // ^ The chat's own session is wsx's, not the owner's: with demo's switch on, its runner, and
+    // every command its broker runs for the agent, has no stored name.
+    let processes = fixture
+        .command(Path::new("/bin/ps"))
+        .args(["-wwEAx", "-o", "command="])
+        .output()
+        .expect("run ps");
+    let home = format!("HOME={}", fixture.root.join("home").display());
+    let runners: Vec<String> = String::from_utf8_lossy(&processes.stdout)
+        .lines()
+        .filter(|line| line.contains(" task chat-host ") && line.contains(&home))
+        .map(str::to_string)
+        .collect();
+    assert!(
+        !runners.is_empty(),
+        "no chat runner with its environment: {processes:?}"
+    );
+    for runner in &runners {
+        assert!(
+            !runner.contains(" GITHUB_TOKEN=") && !runner.contains(" DEPLOY_KEY="),
+            "{runner}"
+        );
+    }
     fixture.ok(&["routine", "run", "agent", "-p", "demo"]);
     let agent = routine_output(&fixture, "agent ");
     assert_eq!(agent.trim(), "agent ‹DEPLOY_KEY›");
@@ -282,6 +314,26 @@ fn values_reach_project_commands_and_nothing_stored_holds_one() {
             log.display()
         );
     }
+
+    // ^ A deploy that restarts wsxd: its supervisor is no child of a connection, so the run
+    // goes on, is recorded as a success, and its output is redacted.
+    fixture.ok(&[
+        "project", "deploy", "-p", "demo", "--commit", "main", "--json",
+    ]);
+    fixture.wait("the restarting deploy's success", || {
+        let status = fixture.json(&["project", "deployed", "-p", "demo", "--json"]);
+        status["deploy"]["commit"].as_str().map(|_| ())
+    });
+    let restarted = fixture.wait("the deploy's output", || {
+        fixture
+            .files_holding(&fixture.root, "restarted ‹".as_bytes())
+            .into_iter()
+            .find_map(|path| fs::read_to_string(path).ok())
+    });
+    assert!(
+        restarted.contains("restarted ‹DEPLOY_KEY›") && restarted.contains(REDACTED.trim_end()),
+        "{restarted}"
+    );
 
     // ^ Nothing stored holds a value: wsx's state, the checkouts' .work, task copies, $TMPDIR
     // (the throwaway keychain in it too, which holds them encrypted).

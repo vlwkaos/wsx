@@ -471,6 +471,7 @@ fn intentional_stop_marker_disables_background_recovery() {
         ensure_background_available(&Client {
             socket: path.clone(),
             automatic_start: true,
+            actor: None,
         })
         .unwrap_err()
         .kind(),
