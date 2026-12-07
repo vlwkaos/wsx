@@ -26,9 +26,13 @@ test("a skill word is coloured and reads /<name>, with or without the owner: pre
 });
 
 test("an unknown word, a path and a mark inside a word stay as written", () => {
-  for (const text of ["/tmp and /owner:gone", "docs/vet/notes.md /vet/x /vet.md", "a/vet re/owner:vet owner:12"]) {
+  for (const text of ["/tmp and /owner:gone", "docs/vet/notes.md /vet/x /vet.md /vet.md/x", "a/vet re/owner:vet owner:12"]) {
     assert.deepEqual(skillCuts(text, NAMES), [text]);
   }
+});
+
+test("a link's words keep a skill word as written", () => {
+  assert.deepEqual(withChips(1)("/owner:vet", true), ["/owner:vet"]);
 });
 
 test("the message line colours a word as typed", () => {

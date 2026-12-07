@@ -791,11 +791,13 @@ mod tests {
         );
         for plain in [
             "/tmp and /owner:gone",
-            "docs/vet/notes.md /vet/x /vet.md a/vet",
+            "docs/vet/notes.md /vet/x /vet.md /vet.md/x a/vet",
         ] {
             assert_eq!(colored(plain), (plain.to_string(), vec![]));
         }
         assert_eq!(colored("`/owner:vet`"), ("/owner:vet".to_string(), vec![]));
+        // ^ A link's words are in the accent as a link: a skill word there stays as written.
+        assert_eq!(colored("[/owner:vet](session/1)").0, "/owner:vet");
     }
 
     #[test]

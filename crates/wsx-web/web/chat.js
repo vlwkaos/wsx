@@ -484,10 +484,23 @@ export function useDraft(field, files, { text, key, ready = true, filesChanged, 
   };
 }
 
+// The overlay behind a transparent field that draws its accent words, scrolled as the field is.
+function Mirror({ field, children }) {
+  const mirror = useRef();
+  useLayoutEffect(() => {
+    const follow = () => { mirror.current.scrollTop = field.current.scrollTop; };
+    follow();
+    const input = field.current;
+    input.addEventListener("scroll", follow);
+    return () => input.removeEventListener("scroll", follow);
+  });
+  return html`<div class="composer-mirror" ref=${mirror} aria-hidden="true">${children}${"\u200b"}</div>`;
+}
+
 // ^ The one composer of a session's chat and a project's chat (docs/web-client-chat.md "Composer"):
 // the open Tasks, For you or Routines list (`tray`), the files, an error, the open suggestion list, then the card: a quote, attach, the pills, the field
 // and Send. `draft` is what useDraft gives; `list` the open list or nothing, `active` its active
-// option's id; `mirror` the overlay that draws a command token; `field` the rest of the textarea's props.
+// option's id; `mirror` what the overlay behind the field draws (a command or skill word); `field` the rest of the textarea's props.
 export const ComposerBox = ({ shell, tray, files, draft, list, active, quote, onQuote, pills, mirror, inputRef, field, send, sendLabel, disabled, onSend }) => html`
   <div class="composer" data-shell=${shell ? "" : null}>
     ${tray}
@@ -499,7 +512,7 @@ export const ComposerBox = ({ shell, tray, files, draft, list, active, quote, on
       <${AttachButton} onFiles=${draft.upload} />
       ${pills}
       <div class="composer-input" data-token=${mirror ? "" : null}>
-        ${mirror}
+        ${mirror && html`<${Mirror} field=${inputRef}>${mirror}<//>`}
         <textarea class="composer-field" ref=${inputRef} rows="1" role="combobox" aria-autocomplete="list" aria-expanded=${Boolean(list)}
           aria-controls=${list ? "slash-list" : null} aria-activedescendant=${active} onPaste=${pasteFiles(draft.upload)} onFocus=${isolate} onBlur=${release}
           ...${field}></textarea>
@@ -515,7 +528,6 @@ function Composer({ session, working, reply, onReply, onSent }) {
   const [, renew] = useState(0);
   const [busy, setBusy] = useState(false);
   const field = useRef();
-  const mirror = useRef();
   // ^ An agent that exited is started again by the next message (docs/web-client-chat.md "Conversations").
   const resumes = !session.agent?.attached && Boolean(session.conversation);
   const ready = (Boolean(session.agent?.attached && session.agent.prompt) || resumes) && !session.exited;
@@ -606,11 +618,10 @@ function Composer({ session, working, reply, onReply, onSent }) {
     <${ComposerBox} shell=${shellMode} files=${draft} draft=${drafting} quote=${reply} onQuote=${() => onReply(null)} inputRef=${field}
       list=${listOpen && html`<${CommandList} listing=${listing} matches=${matches} active=${active} onPick=${pick} onHover=${setActive} />`}
       active=${listOpen && matches.length ? `slash-${active}` : null}
-      mirror=${token && html`<div class="composer-mirror" ref=${mirror} aria-hidden="true"><span class="composer-token">${token}</span>${draft.text.slice(token.length)}${"​"}</div>`}
+      mirror=${token && html`<span class="composer-token">${token}</span>${draft.text.slice(token.length)}`}
       field=${{
         "aria-label": "Message", disabled: !ready, onKeyDown: keydown,
         placeholder: !ready ? "Cannot receive messages" : resumes ? "Message · resumes the conversation" : "Message",
-        onScroll: () => { if (mirror.current) mirror.current.scrollTop = field.current.scrollTop; },
         onInput: () => { changed(field.current.value); grow(field.current); },
       }}
       send=${sendWord} sendLabel=${shellMode ? "Run in the shell" : null}

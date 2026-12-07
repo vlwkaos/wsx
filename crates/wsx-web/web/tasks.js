@@ -451,11 +451,9 @@ function ManagerComposer({ project, room, thread = null, busy: thinking, reply, 
       .map((skill) => ({ key: skill.name, name: `/${skill.name}`, description: skill.description, source: "skill", insert: `/${skill.name} ` }));
   const listOpen = Boolean(options);
   useLayoutEffect(() => { if (listOpen) document.getElementById(`slash-${active}`)?.scrollIntoView({ block: "nearest" }); }, [active, listOpen]);
-  // ^ A skill word shows in the accent colour (an overlay behind the transparent field), as typed.
-  const mirror = useRef();
+  // ^ A skill word shows in the accent colour (the overlay behind the transparent field), as typed.
   const cuts = skillCuts(text, store.skills[project]);
   const coloured = cuts.some((part) => typeof part !== "string");
-  useLayoutEffect(() => { if (mirror.current) mirror.current.scrollTop = field.current.scrollTop; });
   const changed = () => {
     const node = field.current;
     setText(node.value);
@@ -504,7 +502,7 @@ function ManagerComposer({ project, room, thread = null, busy: thinking, reply, 
   };
   return html`
     <${ComposerBox} files=${files} draft=${drafting} quote=${thread ? null : reply?.line} onQuote=${() => onReply(null)} pills=${pills} tray=${tray} inputRef=${field}
-      mirror=${coloured && html`<div class="composer-mirror" ref=${mirror} aria-hidden="true">${cuts.map((part) => typeof part === "string" ? part : html`<span class="composer-token">${part.word}</span>`)}${"\u200b"}</div>`}
+      mirror=${coloured && cuts.map((part) => typeof part === "string" ? part : html`<span class="composer-token">${part.word}</span>`)}
       list=${listOpen && html`<${Suggestions} label=${LIST_LABELS[mark]} active=${active} onHover=${setActive} onPick=${pick}
         options=${options}
         notes=${[!options.length && emptyNote(mark, tasks, mentions, failed, () => setAttempt((count) => count + 1)), mark === "#" && foldedNote(tasks, typed.query)]} />`}
@@ -512,7 +510,6 @@ function ManagerComposer({ project, room, thread = null, busy: thinking, reply, 
       field=${{
         "aria-label": `Message to ${room ?? "the lead"}`, placeholder: "Message · # task @ chat / skill",
         onInput: changed, onKeyDown: keydown, onKeyUp: () => setCaret(field.current.selectionStart), onClick: () => setCaret(field.current.selectionStart),
-        onScroll: () => { if (mirror.current) mirror.current.scrollTop = field.current.scrollTop; },
       }}
       send=${thinking ? "Queue" : "Send"} disabled=${busy || files.uploads.length > 0} onSend=${send} />`;
 }

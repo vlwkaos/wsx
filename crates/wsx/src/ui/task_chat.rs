@@ -1339,18 +1339,17 @@ fn composer(
     };
     let text = format!("{}{}", state.prompt, state.value());
     let at = state.prompt.len() + state.cursor;
-    let (rows, cursor, mut from) = text::soft_wrap(&text, at, width, most.min(room).max(1));
+    let (rows, cursor, starts) = text::soft_wrap(&text, at, width, most.min(room).max(1));
     // ^ A skill word of the message is in the accent, as typed, also where a row cuts it.
     let skills = match chat.focus {
         Focus::Compose => skill_ranges(&text, &chat.skill_names()),
         _ => Vec::new(),
     };
-    let mut lines: Vec<Line<'static>> = Vec::new();
-    for row in rows {
-        lines.push(colored_row(&row, from, &skills));
-        from += row.len();
-        from += usize::from(text[from..].starts_with('\n'));
-    }
+    let mut lines: Vec<Line<'static>> = rows
+        .iter()
+        .zip(starts)
+        .map(|(row, from)| colored_row(row, from, &skills))
+        .collect();
     // ^ The find's count after its text: `2/5`, from the oldest match (docs/tasks.md "TUI").
     if chat.focus == Focus::Find && !chat.find.value().is_empty() {
         if let Some(last) = lines.last_mut() {

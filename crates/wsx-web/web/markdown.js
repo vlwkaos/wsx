@@ -174,7 +174,7 @@ function inline(tokens, files, words, relative) {
         push(h(token.tag, null, children));
       }
     } else if (token.type === "text") {
-      for (const node of words ? words(token.content) : [token.content]) push(node);
+      for (const node of words ? words(token.content, linked > 0) : [token.content]) push(node);
     } else if (token.type === "code_inline") {
       push(html`<code>${token.content}</code>`);
     } else if (token.type === "softbreak") {

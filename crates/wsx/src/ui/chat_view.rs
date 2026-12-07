@@ -203,6 +203,7 @@ pub fn render_overview(
     project: &str,
     overview: &Overview,
     areas: &Areas,
+    skills: &[String],
 ) {
     frame.render_widget(Clear, area);
     areas.overlay.set(area);
@@ -216,7 +217,7 @@ pub fn render_overview(
     }
     let width = inner.width as usize;
     let lines = match &overview.text {
-        Ok(Some(text)) => overview_lines(text, width),
+        Ok(Some(text)) => overview_lines(text, width, skills),
         Ok(None) => vec![muted("No overview yet")],
         Err(error) => vec![Line::styled(
             truncate_to_width(&format!("Could not read the overview: {error}"), width),
@@ -252,7 +253,7 @@ pub fn render_overview(
 
 /// The text's lines for `width` cells, as the chat draws a message (`chat_markdown`): a mermaid
 /// block that draws in the width shows as its diagram (`diagram::draw`), one that does not as code.
-fn overview_lines(text: &str, width: usize) -> Vec<Line<'static>> {
+fn overview_lines(text: &str, width: usize, skills: &[String]) -> Vec<Line<'static>> {
     let mut lines = Vec::new();
     for segment in super::chat_markdown::segments(text) {
         let markdown = match segment {
@@ -268,7 +269,7 @@ fn overview_lines(text: &str, width: usize) -> Vec<Line<'static>> {
             },
             Segment::Markdown(markdown) => markdown,
         };
-        let (shown, _) = super::chat_markdown::render(&markdown, width, 0, &[]);
+        let (shown, _) = super::chat_markdown::render(&markdown, width, 0, skills);
         lines.extend(shown.iter().map(|cells| {
             Line::from(
                 super::task_chat::chunk_by_style(cells)

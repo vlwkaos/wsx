@@ -598,6 +598,7 @@ fn render_overlay(frame: &mut Frame, area: Rect, app: &mut App) {
                             &view.project,
                             overview,
                             &home.areas,
+                            &view.chat.skill_names(),
                         ),
                         None => chat_view::render(frame, rest, view, &home.areas),
                     }

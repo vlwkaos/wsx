@@ -98,11 +98,11 @@ function readSkills(project) {
 // `text` cut at its skill words: plain strings, and `{ word, name }` for `/<name>` (or the same
 // with `owner:`, as a workflow step writes it) of one of the owner's skills `names`, at the start
 // or after a space, never a part of a path (docs/web-client-tasks.md "Project screen").
-// ^ The terminal's rule: crates/wsx/src/ui/chat_markdown.rs `words`.
+// ^ The terminal's rule: crates/wsx/src/ui/chat_markdown.rs `mentions`.
 export function skillCuts(text, names = []) {
   const parts = [];
   let from = 0;
-  for (const found of text.matchAll(/(?:\/(?:owner:)?|owner:)([\w-]+(?:[.:][\w-]+)*)(?![\w\/-])/g)) {
+  for (const found of text.matchAll(/(?:\/(?:owner:)?|owner:)([\w-]+(?:[.:][\w-]+)*)(?![\w\/-]|[.:][\w-])/g)) {
     const [word, name] = found;
     if (/\S/.test(text[found.index - 1] ?? "") || !names.includes(name)) continue;
     parts.push(text.slice(from, found.index), { word, name });
@@ -114,8 +114,8 @@ export function skillCuts(text, names = []) {
 
 // One text-to-nodes function per project and sender, so the markdown of a message is parsed
 // once: `#n` becomes a chip, "<project> #n" a chip of that granted project's task, "project
-// overview" a link to it, and a skill word reads `/<name>` in the accent colour. `source` is the project whose manager wrote the text: its bare `#n`
-// is that project's task, and plain text when the site does not grant it
+// overview" a link to it, and a skill word reads `/<name>` in the accent colour. `source` is the
+// project whose manager wrote the text: its bare `#n` is that project's task, and plain text when the site does not grant it
 // (docs/web-client-tasks.md "Project screen").
 const chipWords = new Map();
 const escaped = (name) => name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
@@ -129,8 +129,9 @@ export function withChips(project, source = null) {
     const bareOwner = source == null ? project : named.find((other) => other.name === source)?.id;
     const find = new RegExp(`${named.length ? `(${named.map((other) => escaped(other.name)).join("|")})[ \\t]+#(\\d+)\\b` : "(?!)()()"}|#(\\d+)\\b|\\bproject overview\\b`, "gi");
     const chip = (owner, id) => html`<${TaskChip} project=${owner} id=${Number(id)} name=${owner === project ? "" : named.find((other) => other.id === owner).name} />`;
-    const skilled = (text) => skillCuts(text, skills).map((part) => typeof part === "string" ? part : html`<span class="skill-word">/${part.name}</span>`);
-    chipWords.set(key, (text) => {
+    const skilled = (text, linked) => skillCuts(text, linked ? [] : skills).map((part) => typeof part === "string" ? part : html`<span class="skill-word">/${part.name}</span>`);
+    // ^ `linked`: the text is a link's words (markdown.js `inline`), where a skill stays as written.
+    chipWords.set(key, (text, linked) => {
       const nodes = [];
       let from = 0;
       find.lastIndex = 0;
@@ -154,7 +155,7 @@ export function withChips(project, source = null) {
         }
       }
       nodes.push(text.slice(from));
-      return nodes.flatMap((node) => typeof node === "string" ? skilled(node) : [node]);
+      return nodes.flatMap((node) => typeof node === "string" ? skilled(node, linked) : [node]);
     });
   }
   return chipWords.get(key);
