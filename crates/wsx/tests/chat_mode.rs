@@ -149,7 +149,8 @@ fn a_big_chat_reads_only_its_end_and_closes_from_its_row() {
     command.arg("chat").env("WSX_TRACE_READ_LOG", "1");
     let mut tui = Pty::start(command);
     tui.wait(0, "HOME");
-    tui.wait(0, "side · demo");
+    // ^ The one row that is no main chat: its second line starts with its project.
+    tui.wait(0, "demo · ");
     let mark = tui.mark();
     tui.send("\r");
     // ^ One word: an unchanged space is not written again.
