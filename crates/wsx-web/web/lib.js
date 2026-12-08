@@ -396,7 +396,20 @@ export function useFollowEnd(name, ready) {
     restore.current = null;
     atEnd.current = true;
     setAway(false);
-    if (node.current) node.current.scrollTop = node.current.scrollHeight;
+    const element = node.current;
+    if (!element) return settle();
+    element.scrollTop = element.scrollHeight;
+    // ^ iOS keeps a momentum scroll going over a scrollTop set during it: its next scroll event
+    // read as the reader's left the end again, and the button came back. Hidden overflow ends the
+    // momentum; only where the scrollbar takes no width (overlay), so nothing shifts for a frame.
+    if (element.offsetWidth === element.clientWidth) {
+      element.style.overflowY = "hidden";
+      requestAnimationFrame(() => {
+        element.style.overflowY = "";
+        element.scrollTop = element.scrollHeight;
+        settle();
+      });
+    }
     settle();
   };
   // ^ A move the page makes for the reader (a find's current match): the log leaves the end
