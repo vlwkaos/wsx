@@ -496,19 +496,22 @@ fn render_usage(frame: &mut Frame, inner: Rect, usage: &UsageView) {
     frame.render_widget(Paragraph::new(lines), inner);
 }
 
-/// The New chat form over the list: a line each for the name, the goal and, when the config
-/// has entries, the agent; a refusal under them. ref: docs/tasks.md "TUI"
+/// The form of a chat's row (`LineForm`), a line per field.
 pub fn render_line_form(frame: &mut Frame, area: Rect, form: &LineForm) {
-    let popup = super::popup_upper(area, area.width.min(64), 3);
+    let both = form.fields.len() > 1;
+    let rows = form.fields.len() as u16;
+    let popup = super::popup_upper(area, area.width.min(64), 2 + rows);
     frame.render_widget(Clear, popup);
-    let title = match form.folder {
-        true => format!(" Folder of {} ", form.chat),
-        false => format!(" Rename {} ", form.chat),
+    let title = match (form.folder, both) {
+        (true, _) => format!(" Folder of {} ", form.chat),
+        (false, true) => " Rename chat and lead ".to_string(),
+        (false, false) => " Rename lead ".to_string(),
     };
+    let next = if both { "  Tab next" } else { "" };
     let hints = Line::from(vec![
         Span::styled(" Enter save", Style::default().fg(theme::TEXT)),
         Span::styled(
-            "  empty clears  Esc cancel ",
+            format!("{next}  empty clears  Esc cancel "),
             Style::default().fg(theme::TEXT_MUTED),
         ),
     ]);
@@ -516,18 +519,24 @@ pub fn render_line_form(frame: &mut Frame, area: Rect, form: &LineForm) {
         super::popup_block(Line::from(title), hints, Style::default().fg(theme::ACCENT)),
         popup,
     );
-    if popup.width < 4 || popup.height < 3 {
+    if popup.width < 4 || popup.height < 2 + rows {
         return;
     }
-    let body = Rect::new(popup.x + 1, popup.y + 1, popup.width - 2, 1);
-    let state = &form.input;
-    let text = format!("{}{}", state.prompt, state.buffer);
-    let at = state.prompt.len() + state.cursor;
-    let (rows, cursor) = super::text::soft_wrap(&text, at, usize::from(body.width), 1);
-    frame.render_widget(Paragraph::new(rows.join("")), body);
-    frame.set_cursor_position((body.x + cursor.0.min(body.width.saturating_sub(1)), body.y));
+    for (row, state) in form.fields.iter().enumerate() {
+        let body = Rect::new(popup.x + 1, popup.y + 1 + row as u16, popup.width - 2, 1);
+        let text = format!("{}{}", state.prompt, state.buffer);
+        let at = state.prompt.len() + state.cursor;
+        let (lines, cursor) = super::text::soft_wrap(&text, at, usize::from(body.width), 1);
+        frame.render_widget(Paragraph::new(lines.join("")), body);
+        if row == form.at {
+            let x = body.x + cursor.0.min(body.width.saturating_sub(1));
+            frame.set_cursor_position((x, body.y));
+        }
+    }
 }
 
+/// The New chat form over the list: a line each for the name, the goal and, when the config
+/// has entries, the agent; a refusal under them. ref: docs/tasks.md "TUI"
 pub fn render_new_chat(
     frame: &mut Frame,
     area: Rect,

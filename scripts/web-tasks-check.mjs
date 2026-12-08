@@ -3561,10 +3561,10 @@ if (await count(".chat-row .news-mark")) await fail("a chat read on this device 
   if (!(await text(".bar-projects").then((words) => words[0])).startsWith("plans, calm · ")) await fail(`the room header's projects: ${await text(".bar-projects")}`);
   for (const scheme of ["dark", "light"]) { await inScheme(scheme); await shot(`chat-room-projects-${scheme}`); }
   await inScheme("dark");
-  // ^ Rename chat in the ⋯ menu, before Close chat: the sheet, then the room and Home read the new name.
+  // ^ Rename chat and lead in the ⋯ menu, before Close chat: the sheet, then the room and Home read the new name.
   await click(".bar .more-button");
-  if ((await evaluate("[...document.querySelectorAll('.bar .more-menu [role=menuitem]')].map((item) => item.textContent.trim()).join()")) !== "Rename chat,Close chat") await fail("the chat's ⋯ menu is not Rename chat, Close chat");
-  await evaluate("[...document.querySelectorAll('.bar .more-menu [role=menuitem]')].find((item) => item.textContent.trim() === 'Rename chat').click()");
+  if ((await evaluate("[...document.querySelectorAll('.bar .more-menu [role=menuitem]')].map((item) => item.textContent.trim()).join()")) !== "Rename chat and lead,Close chat") await fail("the chat's ⋯ menu is not Rename chat and lead, Close chat");
+  await evaluate("[...document.querySelectorAll('.bar .more-menu [role=menuitem]')].find((item) => item.textContent.trim() === 'Rename chat and lead').click()");
   await until("!!document.querySelector('dialog[open] input[name=title]')", "Rename chat opened no sheet");
   for (const scheme of ["dark", "light"]) { await inScheme(scheme); await shot(`rename-chat-${scheme}`); }
   await inScheme("dark");
@@ -3815,7 +3815,7 @@ if (await count(".chat-row .news-mark")) await fail("a chat read on this device 
   await until("document.querySelector('.bar-label')?.textContent === 'qa' && !!document.querySelector('.bar .more-button')", "the qa chat has no ⋯ menu");
   await click(".bar .more-button");
   // ^ The open menu renders after the click: wait for its items, not one read.
-  await until("[...document.querySelectorAll('.bar .more-menu [role=menuitem]')].map((item) => item.textContent.trim()).join() === 'Rename chat,Close chat'", async () => `the qa chat's menu is ${await menuItems()}`);
+  await until("[...document.querySelectorAll('.bar .more-menu [role=menuitem]')].map((item) => item.textContent.trim()).join() === 'Rename chat and lead,Close chat'", async () => `the qa chat's menu is ${await menuItems()}`);
   await evaluate("[...document.querySelectorAll('.bar .more-menu [role=menuitem]')].find((item) => item.textContent.trim() === 'Close chat').click()");
   await until(`!!document.querySelector('${sheet} #dialog-title')`, "Close chat asked nothing");
   const asks = await evaluate(`({ title: document.querySelector('${sheet} #dialog-title').textContent, text: document.querySelector('${sheet} p').textContent,

@@ -619,7 +619,7 @@ function More({ project, manager, onRenamed }) {
       <a role="menuitem" href=${sheetHash(project.id, "usage")}>Usage</a>
       <a role="menuitem" href=${sheetHash(project.id, "media")}>Media</a>
       ${files && html`<a role="menuitem" href=${`#/p/${project.id}/files`}>Files</a>`}
-      ${can("task_act") && manager?.id && html`<button type="button" role="menuitem" onClick=${() => setEditing(true)}>Rename chat</button>`}
+      ${can("task_act") && manager?.id && html`<button type="button" role="menuitem" onClick=${() => setEditing(true)}>Rename lead</button>`}
     </${MoreMenu}>
     ${editing && html`<${RenameSheet} project=${project.id} chat=${manager.id} value=${null} lead=${manager.name}
       onDone=${onRenamed} onClose=${() => setEditing(false)} />`}`;
@@ -642,24 +642,24 @@ function ChatMore({ project, chat, shown, lead, onRenamed }) {
   };
   return html`
     <${MoreMenu}>
-      <button type="button" role="menuitem" onClick=${() => setEditing(true)}>Rename chat</button>
+      <button type="button" role="menuitem" onClick=${() => setEditing(true)}>Rename chat and lead</button>
       <button type="button" role="menuitem" onClick=${close}>Close chat</button>
     </${MoreMenu}>
     ${editing && html`<${RenameSheet} project=${project} chat=${chat} value=${shown === chat ? "" : shown} lead=${lead}
       onDone=${onRenamed} onClose=${() => setEditing(false)} />`}`;
 }
 
-// ^ The Rename chat sheet: the names are posted to api/tasks/<project>/chats/<chat>/rename; the
+// ^ The rename card: the names are posted to api/tasks/<project>/chats/<chat>/rename; the
 // server says why it refuses one. The agent's name goes only when changed: a picked word that is
 // saved as it reads stays picked. `value` null is a project's first chat, named by its project:
-// the sheet names only its agent.
+// the card names only its agent.
 function RenameSheet({ project, chat, value, lead = "", onDone, onClose }) {
   const dialog = useRef();
   const field = useRef();
   const named = useRef();
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
-  useEffect(() => { dialog.current.showModal(); const first = field.current ?? named.current; first.focus(); first.select(); }, []);
+  useEffect(() => { dialog.current.showModal(); (field.current ?? named.current).focus(); }, []);
   const submit = async (event) => {
     event.preventDefault();
     setBusy(true);
@@ -678,14 +678,14 @@ function RenameSheet({ project, chat, value, lead = "", onDone, onClose }) {
   return html`
     <dialog class="sheet" ref=${dialog} aria-labelledby="rename-chat-title" onClose=${onClose}>
       <form onSubmit=${submit} noValidate>
-        <h2 class="sheet-title" id="rename-chat-title">Rename chat</h2>
+        <h2 class="sheet-title" id="rename-chat-title">${value === null ? "Rename lead" : "Rename chat and lead"}</h2>
         ${value !== null && html`<label class="field">Name
           <input class="input" type="text" name="title" ref=${field} value=${value} placeholder=${chat} maxlength="40" autocomplete="off" enterkeyhint="done" />
-          <span class="field-note">Shown on Home and in the chat. The chat keeps its id ${chat}, so links still work. Empty shows the id.</span>
+          <span class="field-note">Links keep the id ${chat}</span>
         </label>`}
         <label class="field">Lead's name
           <input class="input" type="text" name="lead" ref=${named} value=${lead} maxlength="24" autocomplete="off" enterkeyhint="done" />
-          <span class="field-note">Who speaks in this chat${lead && `, read as ${lead} (lead)`}. Empty goes back to the word it was given.</span>
+          <span class="field-note">Empty: the word it was given</span>
         </label>
         <p class="error" role="alert">${error}</p>
         <div class="actions sheet-actions">

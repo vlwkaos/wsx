@@ -94,7 +94,7 @@ instructions, and is the same after the agent restarts) and by `wsx task check-r
 The first set (today-*, main-*, home-*, chat-*, main-typing, tui-main, tui-chat) came from a build
 that had the names written into the served files in memory. `render.mjs` renders the pictures of the
 two asks from the real build (the names are in its fixture's `chat.json`): `node
-docs/design/agent-names/render.mjs` the web's, `... tui` the TUI Home with `tui.py`.
+docs/design/agent-names/render.mjs` the web's, `... tui` the TUI's with `tui.py`.
 
 ## Roomier `@` and `#` pick lists
 
@@ -117,13 +117,11 @@ include the lead name too". The pictures are of the build.
 
 ### 1. The owner can name the lead
 
-The Rename chat sheet has a second field, *Lead's name*; `wsx chat rename <chat> [title] --lead
-<name>` does the same. `wsx_core::task::chats` writes it into `chat.json` as `owner_lead`, beside the
-picked word (`lead`), which stays unique among the open chats; an owner-chosen name may repeat. Empty
-goes back to the picked word. A name is one trimmed line, at most 24 characters. The main chat's ⋯
-menu has no Rename chat: its lead is named by the command or `tasks.lead.name`.
-
-![Rename chat sheet with both fields](rename-lead-390.png)
+`wsx chat rename <chat> [title] --lead <name>`, the web's rename card and the terminal's `R` name the
+lead. `wsx_core::task::chats` writes it into `chat.json` as `owner_lead`, beside the picked word
+(`lead`), which stays unique among the open chats; an owner-chosen name may repeat. Empty goes back to
+the picked word. A name is one trimmed line, at most 24 characters. The screens:
+[Rename](#rename).
 
 ### 2. The chat's name includes its lead's, and the Home row is two lines
 
@@ -161,34 +159,28 @@ The `@` list, on the web and in the terminal:
 
 ![the terminal's @ list](tui-at.png)
 
-The main chat's ⋯ has *Rename chat* too; its sheet asks for the lead's name alone, as the chat is
-named by its project:
+## Rename
 
-| the menu | the sheet |
-| --- | --- |
-| ![the main chat's menu](main-menu-lead-390.png) | ![the main chat's sheet](main-rename-lead-390.png) |
+The owner's pick of three drawn options (wsx 7033): the centered card New chat uses, Cancel and Save.
 
-## Rename, three options (not built; waits for the owner's pick)
+| | main chat | other chats |
+|---|---|---|
+| ⋯ item and card title | Rename lead | Rename chat and lead |
+| Fields | Lead's name | Name, Lead's name |
+| Terminal `R` | the lead | both, `Tab` between |
 
-Mockups over the real build: `render.mjs rename` (`rename-options.mjs` changes the page in place,
-`tui.py` paints the terminal popups).
+Every form's field: one focus mark (its border turns accent, no outer ring), the cursor after the
+value with nothing selected, the value in the text colour. A click or tap puts the cursor where it
+points.
 
-| | A: bottom sheet (recommended) | B: card, tidied | C: bottom sheet, one name each |
+| menu | card | main chat's menu | main chat's card |
 |---|---|---|---|
-| Looks like | Usage, task and To check sheets | New chat's card, as today | as A |
-| Menu, main chat | Rename lead | Rename lead | Rename lead |
-| Menu, other chat | Rename chat and lead | Rename chat and lead | Rename chat; Rename lead |
-| Buttons | Back, Save | Cancel, Save | Back, Save |
-| Terminal `R` | both names, Tab between; main chat: the lead | as A | `R` chat, `L` lead |
-| Picture | ![A](rename-option-a.png) | ![B](rename-option-b.png) | ![C](rename-option-c.png) |
+| ![menu](menu-lead-390.png) | ![card](rename-lead-390.png) | ![main menu](main-menu-lead-390.png) | ![main card](main-rename-lead-390.png) |
 
-In all three:
-- One focus mark: the field's border turns accent, with no outer ring (as the message box).
-- No selected text; the cursor sits at the end.
-- Typed values are in the text colour. Today they take the label's grey and read as placeholders.
-- The two field rules would also change New chat's and Add project's fields.
+| New chat | Add project |
+|---|---|
+| ![New chat's field](new-chat-lead-390.png) | ![Add project's field](add-project-lead-390.png) |
 
-Today ([pictures](rename-today.png)): New chat is the same centered card the rename uses. In the
-terminal `R` renames only the chat and refuses on the main chat.
+![terminal: R on a chat](tui-rename.png)
 
-![Terminal: today and the options](rename-tui.png)
+![terminal: R on a main chat](tui-main-rename.png)

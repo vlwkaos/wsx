@@ -1,8 +1,9 @@
 // Renders the pictures of README.md "The owner's two asks": the web client of target/debug/wsx on a
 // fixture wsx of its own under .work/names-mock, at 390 px (2x) and 1280 px.
-//   cargo build -p wsx -p wsx-daemon && node docs/design/agent-names/render.mjs [home|tui|rename]
-// `home`: only the Home rows; `tui`: only the TUI's Home and `@` list (tui.py), from the same fixture.
-// It fails when the `@` lists or the Rename sheet do not read as the pictures say, and prints what it read.
+//   cargo build -p wsx -p wsx-daemon && node docs/design/agent-names/render.mjs [home|tui]
+// `home`: only the Home rows; `tui`: only the TUI's Home, `@` list
+// and rename popups (tui.py), from the same fixture.
+// It fails when the `@` lists, the rename card or a form's focused field do not read as the pictures say, and prints what it read.
 // Inside a task boundary Chrome cannot start its own sandbox: point CHROME_BIN at a script that
 // adds --no-sandbox.
 import { execFileSync, spawn, spawnSync } from "node:child_process";
@@ -11,7 +12,6 @@ import net from "node:net";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { animationsEnded, designLint, launch, pair, pause } from "../../../scripts/web-cdp.mjs";
-import { renameOptions } from "./rename-options.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const root = path.resolve(here, "../../..");
@@ -20,7 +20,6 @@ const fixture = path.join(work, "f");
 const wsx = path.join(root, "target/debug/wsx");
 const onlyTui = process.argv.includes("tui");
 const onlyHome = process.argv.includes("home");
-const onlyRename = process.argv.includes("rename");
 
 // The lead names, by chat id; a project's first chat has the project's name as its id.
 const NAMES = { wsx: "Juniper", "lead-set-limits": "Otter", "web-polish": "Fennel", webapp: "Basalt" };
@@ -105,7 +104,7 @@ theme = "default"
 
 [access]
 projects = "all"
-capabilities = ["chat_send", "chat_answer", "task_view", "task_act"]
+capabilities = ["chat_send", "chat_answer", "task_view", "task_act", "terminal_view", "terminal_input"]
 `, { mode: 0o600 });
 
 cli("daemon", "recover");
@@ -119,7 +118,7 @@ const stop = () => {
 process.on("exit", stop);
 
 if (onlyTui) {
-  const screens = ["tui-home", "tui-at"].map((name) => ({ name, file: path.join(work, `${name}.html`) }));
+  const screens = ["tui-home", "tui-at", "tui-rename", "tui-main-rename"].map((name) => ({ name, file: path.join(work, `${name}.html`) }));
   execFileSync("python3", ["-B", path.join(here, "tui.py"), wsx, projects[0].folder, ...screens.map((screen) => screen.file)], { env, stdio: "inherit" });
   const page = await launch({ captures: here, prefix: "", timeoutSeconds: 60 });
   await page.viewport(1200, 800, 2);
@@ -140,49 +139,45 @@ for (let turn = 0; ; turn += 1) {
   await pause(250);
 }
 
-// Home at both widths; the Rename sheet, the main chat's menu and sheet, and the `@` list at
-// 390 px (the lower part of the phone for the list).
+// Home at both widths; at 390 px a chat's menu and rename card, the main chat's, New chat's and Add
+// project's fields, and the `@` list (the lower part of the phone for the list).
 const shots = [
   ["home", [["390", 390, 844, 2], ["1280", 1280, 800, 1]]],
   // ^ The side list with a chat open: its row is the selected one.
   ["home-open", [["1280", 1280, 800, 1]]],
+  ["menu", [["390", 390, 844, 2]]],
   ["rename", [["390", 390, 844, 2]]],
   ["main-menu", [["390", 390, 844, 2]]],
   ["main-rename", [["390", 390, 844, 2]]],
+  ["new-chat", [["390", 390, 844, 2]]],
+  ["add-project", [["390", 390, 844, 2]]],
   ["at", [["390", 390, 844, 2]]],
 ];
 const page = await launch({ captures: here, prefix: "", timeoutSeconds: 120 });
 await page.viewport(390, 844, 2);
 await pair(page, `${origin}/`, cli("web", "pair", "--site", "mock").split("\n")[0].split(" ").at(-1));
-if (onlyRename) {
-  await renameOptions({ page, work });
-  const terminal = path.join(work, "rename-tui.html");
-  execFileSync("python3", ["-B", path.join(here, "tui.py"), wsx, projects[0].folder, terminal], { env, stdio: "inherit" });
-  await page.viewport(1500, 1200, 2);
-  await page.send("Page.navigate", { url: `file://${terminal}` });
-  await page.until("location.href.endsWith('rename-tui.html') && !!document.getElementById('all')", "the terminal screens did not load");
-  const box = await page.evaluate("(({ width, height }) => ({ width, height }))(document.getElementById('all').getBoundingClientRect())");
-  await page.capture("rename-tui", { x: 0, y: 0, ...box, scale: 1 });
-  console.log("rename-tui.png");
-  await page.cleanup();
-  process.exit(0);
-}
 const linter = designLint({ evaluate: page.evaluate, captures: work, file: "names" });
 const same = (what, read, expected) => {
   if (JSON.stringify(read) !== JSON.stringify(expected)) throw new Error(`${what}: ${JSON.stringify(read)}, not ${JSON.stringify(expected)}`);
   console.log(`${what}: ${JSON.stringify(read)}`);
 };
 const sheetFields = () => page.evaluate("[...document.querySelectorAll('dialog[open] input')].map((input) => `${input.labels[0]?.firstChild.textContent.trim()} = ${input.value}`)");
+// The focused field: one mark (its border in the accent, no ring), the caret after the value with
+// nothing selected, the value in the text colour.
+const focused = async (what) => same(`${what}: focused field`, await page.evaluate(`(() => { const field = document.activeElement, style = getComputedStyle(field);
+  const token = (name) => { const probe = document.body.appendChild(document.createElement("i")); probe.style.color = \`var(\${name})\`; const color = getComputedStyle(probe).color; probe.remove(); return color; };
+  return [field.name, style.outlineColor === "rgba(0, 0, 0, 0)", style.borderTopColor === token("--color-accent"), field.selectionStart === field.value.length && field.selectionEnd === field.value.length, style.color === token("--color-text")]; })()`), [what, true, true, true, true]);
+const renameItem = "[...document.querySelectorAll('[role=menuitem]')].find((node) => node.textContent.startsWith('Rename'))";
 const openRename = async (chat) => {
   // ^ From Home: the route may be the one already shown, with the menu of the shot before it open.
   await page.go("#/");
   await page.go(`#/c/${chat}`);
   await page.until("!!document.querySelector('.bar .more-button')", "the chat has no ⋯ menu");
   await page.evaluate("document.querySelector('.bar .more-button').click()");
-  await page.until("[...document.querySelectorAll('[role=menuitem]')].some((node) => node.textContent === 'Rename chat')", "the menu did not open");
+  await page.until(`!!${renameItem}`, "the menu did not open");
 };
 const openSheet = async () => {
-  await page.evaluate("[...document.querySelectorAll('[role=menuitem]')].find((node) => node.textContent === 'Rename chat').click()");
+  await page.evaluate(`${renameItem}.click()`);
   await page.until("!!document.querySelector('dialog[open] input[name=lead]')", "the sheet did not open");
 };
 for (const [kind, sizes] of shots) {
@@ -197,13 +192,34 @@ for (const [kind, sizes] of shots) {
     } else if (kind === "home-open") {
       await page.go("#/c/lead-set-limits");
       await page.until("!!document.querySelector('.home-rows .row-link[aria-current=page]')", "the open chat's row is not marked");
+    } else if (kind === "new-chat" || kind === "add-project") {
+      await page.go("#/c/wsx");
+      await page.go("#/");
+      await page.until("!!document.querySelector('.new-chat')", "Home has no New chat");
+      await page.evaluate("document.querySelector('.new-chat').click()");
+      await page.until("document.activeElement?.name === 'name'", "New chat did not open");
+      if (kind === "add-project") {
+        await page.evaluate("(() => { const list = document.querySelector('dialog[open] select[name=project]'); list.value = 'add'; list.dispatchEvent(new Event('change', { bubbles: true })); })()");
+        await page.until("document.activeElement?.name === 'path'", "Add project did not open");
+      }
+      await page.send("Input.insertText", { text: kind === "new-chat" ? "research" : "~/ws" });
+      await focused(kind === "new-chat" ? "name" : "path");
     } else if (kind !== "at") {
       // ^ `wsx` is its project's main chat: its sheet has the lead's name alone.
-      await openRename(kind === "rename" ? "lead-set-limits" : "wsx");
-      if (kind !== "main-menu") {
+      await openRename(kind.startsWith("main") ? "wsx" : "lead-set-limits");
+      const items = await page.evaluate("[...document.querySelectorAll('[role=menuitem]')].map((node) => node.textContent).filter((text) => text.startsWith('Rename'))");
+      same(`${kind}: rename item`, items, [kind.startsWith("main") ? "Rename lead" : "Rename chat and lead"]);
+      if (kind.endsWith("rename")) {
         await openSheet();
         if (kind === "main-rename" && await page.evaluate("!!document.querySelector('dialog[open] input[name=title]')")) throw new Error("the main chat's sheet asks for a name of the chat");
-        same(`${kind} sheet fields`, await sheetFields(), kind === "rename" ? ["Name = Disk limits", "Lead's name = Otter"] : ["Lead's name = Juniper"]);
+        same(`${kind} card fields`, await sheetFields(), kind === "rename" ? ["Name = Disk limits", "Lead's name = Otter"] : ["Lead's name = Juniper"]);
+        same(`${kind} card title`, await page.evaluate("document.querySelector('dialog[open] .sheet-title').textContent"), kind === "rename" ? "Rename chat and lead" : "Rename lead");
+        await focused(kind === "rename" ? "title" : "lead");
+        if (kind === "rename") {
+          await page.key("Tab", 9);
+          await pause(200);
+          await focused("lead");
+        }
       }
     } else {
       await page.go("#/");

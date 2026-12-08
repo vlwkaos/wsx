@@ -5965,8 +5965,9 @@ fn a_folder_folds_to_its_heading_and_a_click_opens_it() {
     assert!(screen(&mut app).contains("shared said hello"));
 }
 
-/// `R` renames the selected chat and `g` puts it in a folder, each by a one-line form that
-/// writes what `wsx chat rename` and the web's folder sheet write; a refusal keeps the form.
+/// `R` renames the selected chat and its agent (`Tab` between; a main chat the agent alone) and
+/// `g` puts it in a folder, each by a form that writes what `wsx chat rename` and the web's folder
+/// sheet write; a name left as it reads is not saved, and a refusal keeps the form.
 #[test]
 fn a_chat_is_renamed_and_foldered_from_its_row() {
     use wsx_core::task::{chats, chats_home as folders, store};
@@ -5976,6 +5977,10 @@ fn a_chat_is_renamed_and_foldered_from_its_row() {
     let dir = store::ChatDir::open_as(&store::project_id("navigation", &state), "plain").unwrap();
     let (mut app, mut terminal) = chats_app(80);
     chats_home(&mut app).selected = 1;
+    let screen = |app: &mut App| -> String {
+        let buffer = draw_chats(app, 80);
+        buffer.content.iter().map(|cell| cell.symbol()).collect()
+    };
     let mut press = |app: &mut App, actions: Vec<Action>| {
         for action in actions {
             app.dispatch(action, &mut terminal).unwrap();
@@ -5983,12 +5988,32 @@ fn a_chat_is_renamed_and_foldered_from_its_row() {
     };
     press(&mut app, vec![Action::Refresh]);
     assert_eq!(
-        chats_home(&mut app).line.as_ref().unwrap().input.value(),
+        chats_home(&mut app).line.as_ref().unwrap().fields[0].value(),
         "plain"
     );
     press(&mut app, vec![Action::InputChar('!'), Action::Select]);
     assert_eq!(chats::title(&dir), "plain!");
+    assert_ne!(chats::lead_name_in(&dir), "Otter", "an untouched name");
     assert!(chats_home(&mut app).line.is_none());
+    press(&mut app, vec![Action::Refresh]);
+    let drawn = screen(&mut app);
+    assert!(drawn.contains("Rename chat and lead") && drawn.contains("lead: Otter"));
+    press(
+        &mut app,
+        vec![Action::InputTab, Action::InputChar('s'), Action::Select],
+    );
+    assert_eq!(chats::lead_name_in(&dir), "Otters");
+    // ^ A project's first chat is named by its project: the form has its agent's name alone.
+    let main = store::ChatDir::open_as(&dir.project_id, "shared").unwrap();
+    chats_home(&mut app).chats[0].main = true;
+    chats_home(&mut app).selected = 0;
+    press(&mut app, vec![Action::Refresh]);
+    let drawn = screen(&mut app);
+    assert!(drawn.contains(" Rename lead ") && !drawn.contains("name: "));
+    press(&mut app, vec![Action::InputChar('2'), Action::Select]);
+    assert_eq!(chats::lead_name_in(&main), "Otter2");
+    assert_eq!(chats::title(&main), "");
+    chats_home(&mut app).selected = 1;
     press(&mut app, vec![Action::AssignGroup]);
     press(&mut app, "ops".chars().map(Action::InputChar).collect());
     press(&mut app, vec![Action::Select]);

@@ -124,7 +124,7 @@ const CHATS: &[&str] = &[
     "  n             New chat in the row's project: name, goal, agent",
     "  d             Close the chat selected (y confirms; its log and notes stay)",
     "  x             Dismiss the row; a new message lists it again",
-    "  R             Rename the chat (empty: its id again)",
+    "  R             Rename chat and lead (Tab: next field)",
     "  g             Put the chat in a folder (empty: none)",
     "  h/l / Space   Fold or open the row's folder",
     "  u             Usage of every project (u again: cost or tokens; a: agent)",

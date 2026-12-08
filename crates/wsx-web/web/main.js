@@ -21,6 +21,12 @@ import { viewImageLinks } from "./viewer.js";
 import { listen } from "./interact.js";
 
 
+// ^ A form's field takes the caret after its value, nothing selected, also when Tab brings it (the
+// browser selects all then). A click or a tap keeps the place it points at.
+document.addEventListener("focusin", ({ target }) => {
+  if (target.matches(".field :is(input[type=text], textarea)")) target.setSelectionRange(target.value.length, target.value.length);
+});
+
 // ^ iOS Safari and an installed PWA keep the layout viewport when the keyboard opens:
 // only the visual viewport shrinks, and it can move down the page. While a field takes
 // typing, the page is pinned to the visual viewport, so a composer or key row sits on the

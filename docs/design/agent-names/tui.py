@@ -1,8 +1,8 @@
 """The built TUI over render.mjs's fixture: `wsx chat`'s Home and a chat's `@` list at 80 columns,
-each written as an HTML page of the painted cells. render.mjs runs it (`render.mjs tui`).
-Arguments: the wsx binary, the project folder, the HTML files of Home and of the list.
-With one HTML file (`render.mjs rename`): the rename popup as built, beside the options of README.md
-"Rename, three options" painted over the same screen (mockups, not the build).
+and the two rename popups, each written as an HTML page of the painted cells. render.mjs runs it
+(`render.mjs tui`).
+Arguments: the wsx binary, the project folder, the HTML files of Home, of the list, of a chat's
+rename popup and of a main chat's.
 """
 import html
 import os
@@ -12,8 +12,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[3] / 'scripts'))
 from tui_pty import TuiPty  # noqa: E402
 
-wsx, project, home_page, *rest = sys.argv[1:]
-at_page = rest[0] if rest else None
+wsx, project, home_page, at_page, chat_page, main_page = sys.argv[1:]
 
 
 def hex_of(colour, plain):
@@ -43,53 +42,42 @@ def write(out, body=None):
         + (body or pre(tui.cells(colors=True), tui.cells())))
 
 
-def popup(title, fields, hints):
-    """The screen's rename popup painted again with `title`, a line per field and `hints`, in the
-    colours of the built one."""
+def at_cursor():
+    """The screen's cells with the terminal's cursor painted: it marks the field that takes the keys."""
     inks, fills = [list(row) for row in tui.cells(colors=True)], [list(row) for row in tui.cells()]
-    rows = tui.text().splitlines()
-    top = next(y for y, row in enumerate(rows) if '┌ Rename' in row)
-    left, right = rows[top].index('┌'), rows[top].index('┐')
-    under = rows[top + 2]
-    border, name = inks[top][left][1], inks[top][left + 2][1]
-    text = inks[top + 1][left + 1][1]
-    strong, muted = inks[top + 2][under.index('Enter')][1], inks[top + 2][under.index('empty')][1]
-    width = right - left - 1
-
-    def put(y, parts):
-        x = left
-        for chars, colour in parts:
-            for char in chars:
-                inks[y][x], fills[y][x] = (char, colour), (char, False, fills[top][left][2])
-                x += 1
-
-    put(top, [('┌', border), (title, name), ('─' * (width - len(title)), border), ('┐', border)])
-    for line, field in enumerate(fields, 1):
-        put(top + line, [('│', border), (field.ljust(width), text), ('│', border)])
-    bottom = top + len(fields) + 1
-    put(bottom, [('└', border), ('─' * (width - len(hints) - 1), border), (hints[:11], strong), (hints[11:] + ' ', muted), ('┘', border)])
+    y, x = tui.view.row, tui.view.col
+    inks[y][x] = (inks[y][x][0], (0x10, 0x10, 0x12))
+    fills[y][x] = (fills[y][x][0], False, (0xd0, 0xd0, 0xd0))
     return pre(inks, fills)
 
 
-def rename_options(out):
-    one = ' Enter save  empty clears  Esc cancel'
-    two = ' Enter save  Tab next  empty clears  Esc cancel'
-    tui.send(b'j')
-    tui.send(b'R')
-    tui.wait_text(r'Rename lead-set-limits', 'R opened no rename popup', idle=1)
-    shown = [('Today: R (the chat name only)', pre(tui.cells(colors=True), tui.cells())), None,
-             ('A and B: R, one popup for both names', popup(' Rename chat and lead ', ['name: Disk limits', 'lead: Otter'], two)),
-             ('A and B: R on the main chat', popup(' Rename lead ', ['lead: Juniper'], one)),
-             ('C: R renames the chat, L the lead', popup(' Rename lead ', ['lead: Otter'], one))]
+def renames(chat_page, main_page):
+    """`R` on a chat and on a main chat; a lead's name typed after `Tab` and saved by real keys shows
+    on Home. Leaves the first row selected."""
+    def key(keys, shows):
+        tui.send(keys)
+        tui.wait_text(shows, 'after %r the screen has no %r' % (keys, shows), idle=1)
+
+    shut = r'(?s)\A(?!.*┌ Rename)'
+    key(b'j', 'Disk limits')
+    key(b'R', r'(?s)Rename chat and lead.*name: Disk limits.*lead: Otter.*Tab next')
+    write(chat_page, at_cursor())
+    key(b'\t', 'lead: Otter')
+    key(b'x', 'lead: Otterx')
+    key(b'\r', 'Disk limits · Otterx')
+    print('terminal: R, Tab, x, Enter: Home reads Disk limits · Otterx')
+    key(b'R', 'lead: Otterx')
+    key(b'\t', 'lead: Otterx')
+    key(b'\x7f', r'lead: Otter(?!x)')
+    key(b'\r', r'(?s)\A(?!.*Otterx)')
+    key(b'j', 'Juniper')
+    key(b'R', r'(?s)┌ Rename lead .*lead: Juniper')
+    assert 'name:' not in tui.text(), 'the main chat asks for a name of the chat'
+    write(main_page, at_cursor())
     # ^ Esc alone: a key sent with it reads as Alt and the key.
-    tui.send(b'\x1b')
-    tui.wait_text(r'(?s)\A(?!.*┌ Rename)', 'Esc left the popup', idle=1)
-    tui.send(b'j')
-    tui.send(b'R')
-    tui.wait_text(r'is named by its project', 'R on the main chat did not say why', idle=1)
-    shown[1] = ('Today: R on the main chat (refused)', pre(tui.cells(colors=True), tui.cells()))
-    write(out, '<div id="all" style="display:inline-grid;grid-template-columns:auto auto;gap:16px;padding:16px;background:#3a3a40">%s</div>' % ''.join(
-        '<figure style="margin:0;color:#fff;font:15px -apple-system,sans-serif"><figcaption style="padding:0 0 6px">%s</figcaption>%s</figure>' % item for item in shown))
+    key(b'\x1b', shut)
+    key(b'k', 'Juniper')
+    key(b'k', 'Juniper')
 
 
 def contrast(one, other):
@@ -119,10 +107,8 @@ def look(entry, chosen):
 tui = TuiPty([wsx, 'chat'], project, dict(os.environ), rows=14, cols=80)
 try:
     tui.wait_text(r'Juniper', 'Home did not list the chats', idle=1)
-    if not at_page:
-        rename_options(home_page)
-        sys.exit(0)
     write(home_page)
+    renames(chat_page, main_page)
     # ^ Open the first row's chat, write a message line and ask for the other chats.
     tui.send(b'\r')
     tui.wait_text(r'press i to write a message', 'the chat did not open', idle=1)

@@ -7,7 +7,10 @@ use crate::{
     chat_areas::{Areas, Spot},
     chat_view::{ChatView, Region},
     refresh::{self, Due},
-    ui::{input::InputState, text_form::dispatch_text_edit},
+    ui::{
+        input::InputState,
+        text_form::{dispatch_text_edit, TextForm},
+    },
 };
 use serde_json::Value;
 use std::{
@@ -72,11 +75,72 @@ pub struct ChatRow {
     pub folder: Option<String>,
 }
 
-/// The one-line form of a chat's row: `R` renames the chat, `g` puts it in a folder.
+/// The form of a chat's row: `R` renames the chat and its agent, `g` puts it in a folder.
 pub struct LineForm {
     pub chat: String,
     pub folder: bool,
-    pub input: InputState,
+    /// The folder, or the chat's name and its agent's; a main chat has its agent's alone.
+    pub fields: Vec<InputState>,
+    /// The field that takes the keys.
+    pub at: usize,
+    /// The fields' values as the form opened: a name left as it reads is not saved.
+    opened: Vec<String>,
+}
+
+impl LineForm {
+    fn new(chat: String, folder: bool, fields: Vec<(&str, String)>) -> Self {
+        let opened = fields.iter().map(|(_, value)| value.clone()).collect();
+        let fields = fields
+            .into_iter()
+            .map(|(prompt, value)| InputState::with_value(prompt, value))
+            .collect();
+        Self {
+            chat,
+            folder,
+            fields,
+            at: 0,
+            opened,
+        }
+    }
+
+    fn save(&self) -> anyhow::Result<()> {
+        if self.folder {
+            let value = self.fields[0].value().trim();
+            return chats_home::set_folder(&self.chat, (!value.is_empty()).then_some(value));
+        }
+        let changed = |at: usize| {
+            let value = self.fields[at].value().trim();
+            (value != self.opened[at]).then_some(value)
+        };
+        // ^ The agent's name is the last field; the chat's, when it has one, the first.
+        let lead = self.fields.len() - 1;
+        let title = (lead > 0).then(|| changed(0)).flatten();
+        chats::rename(&self.chat, title, changed(lead)).map(drop)
+    }
+}
+
+impl TextForm for LineForm {
+    fn accepts_text(&self) -> bool {
+        true
+    }
+    fn insert(&mut self, c: char) {
+        self.fields[self.at].insert_char(c);
+    }
+    fn backspace(&mut self) {
+        self.fields[self.at].backspace();
+    }
+    fn cursor_left(&mut self) {
+        self.fields[self.at].cursor_left();
+    }
+    fn cursor_right(&mut self) {
+        self.fields[self.at].cursor_right();
+    }
+    fn focus_next(&mut self) {
+        self.at = (self.at + 1) % self.fields.len();
+    }
+    fn focus_prev(&mut self) {
+        self.at = (self.at + self.fields.len() - 1) % self.fields.len();
+    }
 }
 
 /// One item that waits for the owner (`Attention::items`), under its chat.
@@ -497,53 +561,36 @@ impl Home {
         let Some(row) = self.selected_chat() else {
             return;
         };
-        if row.main && !folder {
-            let words = format!(
-                "{} is the project's first chat: it is named by its project",
-                row.shown
-            );
-            self.notice = Some((words, true));
-            return;
-        }
-        let (prompt, value) = match folder {
-            true => ("folder: ", row.folder.clone().unwrap_or_default()),
-            false => ("name: ", row.shown.clone()),
+        let fields = match folder {
+            true => vec![("folder: ", row.folder.clone().unwrap_or_default())],
+            false => {
+                let name = (!row.main).then(|| ("name: ", row.shown.clone()));
+                let lead = ("lead: ", row.lead.clone());
+                name.into_iter().chain([lead]).collect()
+            }
         };
-        self.line = Some(LineForm {
-            chat: row.chat.clone(),
-            folder,
-            input: InputState::with_value(prompt, value),
-        });
+        self.line = Some(LineForm::new(row.chat.clone(), folder, fields));
     }
 
-    /// A key of the one-line form: `Enter` saves as `wsx chat rename` and the web's folder sheet
-    /// do (an empty line clears), a refusal keeps the form and says why.
+    /// A key of the row's form: `Enter` saves as `wsx chat rename` and the web's folder sheet
+    /// do (an empty field clears), a refusal keeps the form and says why.
     fn line_key(&mut self, action: &Action) {
         let Some(mut form) = self.line.take() else {
             return;
         };
         match action {
             Action::InputEscape => return,
-            Action::Select => {
-                let value = form.input.value().trim();
-                let saved = match form.folder {
-                    true => {
-                        chats_home::set_folder(&form.chat, (!value.is_empty()).then_some(value))
-                    }
-                    false => chats::rename(&form.chat, Some(value), None).map(drop),
-                };
-                match saved {
-                    Ok(()) => {
-                        self.notice = None;
-                        self.read_now = true;
-                        self.reads.iter_mut().for_each(|read| read.stamp = None);
-                        return;
-                    }
-                    Err(error) => self.notice = Some((format!("{error:#}"), true)),
+            Action::Select => match form.save() {
+                Ok(()) => {
+                    self.notice = None;
+                    self.read_now = true;
+                    self.reads.iter_mut().for_each(|read| read.stamp = None);
+                    return;
                 }
-            }
+                Err(error) => self.notice = Some((format!("{error:#}"), true)),
+            },
             _ => {
-                dispatch_text_edit(&mut form.input, action);
+                dispatch_text_edit(&mut form, action);
             }
         }
         self.line = Some(form);

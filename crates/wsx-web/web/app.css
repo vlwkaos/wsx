@@ -347,6 +347,8 @@ button.row-open { padding: var(--space-2) 0; border: 0; background: none; text-a
 }
 textarea.input { padding: var(--space-2) var(--space-3); resize: vertical; }
 .input:disabled { opacity: 0.5; }
+/* One focus mark, as the composer's: the field's own border, no ring outside it. */
+.input:focus-visible { outline-color: transparent; border-color: var(--color-accent); }
 .actions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-3); padding: var(--space-2) var(--space-4); }
 
 /* Hook: .bar, .switch — the one top row of a session or of the files screen. */
@@ -1480,8 +1482,9 @@ body[data-keyboard] .task-sheet { padding-bottom: 0; }
 .pair-form { width: 100%; max-width: calc(var(--size-rail) * 1.2); margin: 0 auto; display: flex; flex-direction: column; gap: var(--space-4); }
 .pair-form .title { padding: 0; }
 .field { display: flex; flex-direction: column; gap: var(--space-1); font-size: var(--font-size-sm); color: var(--color-muted); }
-#pair-code { font-family: var(--font-mono); font-size: max(var(--font-size-field), var(--font-size-title)); text-transform: uppercase; color: var(--color-text); }
-#pair-name { color: var(--color-text); }
+/* A typed value reads in the text colour, not its label's. */
+.field .input { color: var(--color-text); }
+#pair-code { font-family: var(--font-mono); font-size: max(var(--font-size-field), var(--font-size-title)); text-transform: uppercase; }
 .sheet {
   width: min(100% - 2 * var(--space-4), calc(var(--size-rail) * 1.2)); padding: var(--space-4);
   border: var(--border-width) solid var(--color-hairline); border-radius: var(--radius-sheet);
