@@ -782,6 +782,8 @@ div.steps .steps-summary { cursor: default; }
 .app .composer-input { order: -1; flex-basis: 100%; }
 /* ^ Pills under the field: a gap between them (a composer without pills stays compact). */
 .app .composer-row:has(.pills) .composer-input { margin-bottom: var(--space-1); }
+/* ^ The pills are shorter than attach and Send: centred on their line, not on its bottom, so the three icons share one middle. */
+.app .composer-row > .pills { align-self: center; }
 .app .composer-field, .app .composer-mirror { min-height: 0; padding: 0; }
 .app .composer .composer-send {
   margin-left: auto; margin-right: calc(-1 * var(--button-hit)); width: var(--size-control); padding: 0;
