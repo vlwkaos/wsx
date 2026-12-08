@@ -3,7 +3,7 @@
 //   cargo build -p wsx -p wsx-daemon && node docs/design/agent-names/render.mjs [home|tui]
 // `home`: only the Home rows; `tui`: only the TUI's Home, `@` list
 // and rename popups (tui.py), from the same fixture.
-// It fails when the `@` lists, the rename card or a form's focused field do not read as the pictures say, and prints what it read.
+// It fails when the `@` lists, the rename sheet or a form's focused field do not read as the pictures say, and prints what it read.
 // Inside a task boundary Chrome cannot start its own sandbox: point CHROME_BIN at a script that
 // adds --no-sandbox.
 import { execFileSync, spawn, spawnSync } from "node:child_process";
@@ -139,7 +139,7 @@ for (let turn = 0; ; turn += 1) {
   await pause(250);
 }
 
-// Home at both widths; at 390 px a chat's menu and rename card, the main chat's, New chat's and Add
+// Home at both widths; at 390 px a chat's menu and rename sheet, the main chat's, New chat's and Add
 // project's fields, and the `@` list (the lower part of the phone for the list).
 const shots = [
   ["home", [["390", 390, 844, 2], ["1280", 1280, 800, 1]]],
@@ -212,8 +212,8 @@ for (const [kind, sizes] of shots) {
       if (kind.endsWith("rename")) {
         await openSheet();
         if (kind === "main-rename" && await page.evaluate("!!document.querySelector('dialog[open] input[name=title]')")) throw new Error("the main chat's sheet asks for a name of the chat");
-        same(`${kind} card fields`, await sheetFields(), kind === "rename" ? ["Name = Disk limits", "Lead's name = Otter"] : ["Lead's name = Juniper"]);
-        same(`${kind} card title`, await page.evaluate("document.querySelector('dialog[open] .sheet-title').textContent"), kind === "rename" ? "Rename chat and lead" : "Rename lead");
+        same(`${kind} sheet fields`, await sheetFields(), kind === "rename" ? ["Name = Disk limits", "Lead's name = Otter"] : ["Lead's name = Juniper"]);
+        same(`${kind} sheet title`, await page.evaluate("document.querySelector('dialog.task-sheet[open] .bar-label').textContent"), kind === "rename" ? "Rename chat and lead" : "Rename lead");
         await focused(kind === "rename" ? "title" : "lead");
         if (kind === "rename") {
           await page.key("Tab", 9);
@@ -244,6 +244,17 @@ await linter.finish(async (message) => console.log(message));
 if (!onlyHome) {
   await page.viewport(390, 844, 2);
   await pause(600);
+  // A refused Save says why and keeps what was typed.
+  const long = "x".repeat(30);
+  await openRename("lead-set-limits");
+  await openSheet();
+  await page.evaluate(`(() => { const field = document.querySelector('dialog[open] input[name=lead]'); field.value = ${JSON.stringify(long)}; field.form.requestSubmit(); })()`);
+  await page.until("!!document.querySelector('dialog[open] .error')?.textContent", "the refusal was not said");
+  same("a refused Save keeps the typed name", await page.evaluate("document.querySelector('dialog[open] input[name=lead]').value"), long);
+  const at = await page.evaluate("location.hash");
+  await page.evaluate("document.querySelector('dialog.task-sheet[open] .bar .icon-button').click()");
+  await page.until("!document.querySelector('dialog[open]')", "Back did not close the sheet");
+  same("Back closes the sheet over the same chat", await page.evaluate("location.hash"), at);
   for (const [typed, shown] of [["Wren", "Wren"], ["", "Otter"]]) {
     await openRename("lead-set-limits");
     await openSheet();

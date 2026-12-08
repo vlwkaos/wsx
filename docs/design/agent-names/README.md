@@ -117,7 +117,7 @@ include the lead name too". The pictures are of the build.
 
 ### 1. The owner can name the lead
 
-`wsx chat rename <chat> [title] --lead <name>`, the web's rename card and the terminal's `R` name the
+`wsx chat rename <chat> [title] --lead <name>`, the web's rename sheet and the terminal's `R` name the
 lead. `wsx_core::task::chats` writes it into `chat.json` as `owner_lead`, beside the picked word
 (`lead`), which stays unique among the open chats; an owner-chosen name may repeat. Empty goes back to
 the picked word. A name is one trimmed line, at most 24 characters. The screens:
@@ -161,11 +161,12 @@ The `@` list, on the web and in the terminal:
 
 ## Rename
 
-The owner's pick of three drawn options (wsx 7033): the centered card New chat uses, Cancel and Save.
+The owner's pick of three drawn options (wsx 7062): option A, the bottom sheet the Usage, task and To check
+sheets use, with Back and Save. On a wide screen it opens at the right, as those do.
 
 | | main chat | other chats |
 |---|---|---|
-| ⋯ item and card title | Rename lead | Rename chat and lead |
+| ⋯ item and sheet title | Rename lead | Rename chat and lead |
 | Fields | Lead's name | Name, Lead's name |
 | Terminal `R` | the lead | both, `Tab` between |
 
@@ -173,9 +174,9 @@ Every form's field: one focus mark (its border turns accent, no outer ring), the
 value with nothing selected, the value in the text colour. A click or tap puts the cursor where it
 points.
 
-| menu | card | main chat's menu | main chat's card |
+| menu | sheet | main chat's menu | main chat's sheet |
 |---|---|---|---|
-| ![menu](menu-lead-390.png) | ![card](rename-lead-390.png) | ![main menu](main-menu-lead-390.png) | ![main card](main-rename-lead-390.png) |
+| ![menu](menu-lead-390.png) | ![sheet](rename-lead-390.png) | ![main menu](main-menu-lead-390.png) | ![main sheet](main-rename-lead-390.png) |
 
 | New chat | Add project |
 |---|---|

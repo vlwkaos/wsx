@@ -5,7 +5,7 @@
 import { api } from "./api.js";
 import { ago, html, Icon, keepIn, plural, readMap, useCoalescedLoad, useEffect, useFollowEnd, useLayoutEffect, useMemo, useNow, useRef, useState } from "./lib.js";
 import { can, chatHash, goBack, leaveFor, sheetHash, shows, state, touch, useEventLoad, useStore } from "./store.js";
-import { Back, confirmDialog, MoreMenu, PrivateMark, toast, useWide } from "./ui.js";
+import { Back, confirmDialog, MoreMenu, PrivateMark, SheetPage, toast, useWide } from "./ui.js";
 import { listedThreads, STATE_WORDS, ThreadLink, ThreadPage, threadReply, threadsOf } from "./threads.js";
 import { ComposerBox, grow, JumpButton, Suggestions, useDraft, useListKeys, useRecent, withNewLine } from "./chat.js";
 import { AskBubble, Bubble, CheckBubble, conversation, Dots, Fold, leadSpeaksLast, NeedLine, QuietReply, StatusLine, TalkLine, Typing } from "./bubbles.js";
@@ -614,26 +614,22 @@ function ProjectShell({ project }) {
 
 // The top row's ⋯: the project's sessions, usage, media and files, and the rename of its first
 // chat's agent; the header's tools (find, overview, panels, shell) stay icons at every width.
-function More({ project, manager, onRenamed }) {
+function More({ project, manager, onRename }) {
   const files = shows("files") && can("files_read");
-  const [editing, setEditing] = useState(false);
   return html`
     <${MoreMenu}>
       <a role="menuitem" href=${`#/p/${project.id}/sessions`}>Sessions</a>
       <a role="menuitem" href=${sheetHash(project.id, "usage")}>Usage</a>
       <a role="menuitem" href=${sheetHash(project.id, "media")}>Media</a>
       ${files && html`<a role="menuitem" href=${`#/p/${project.id}/files`}>Files</a>`}
-      ${can("task_act") && manager?.id && html`<button type="button" role="menuitem" onClick=${() => setEditing(true)}>Rename lead</button>`}
-    </${MoreMenu}>
-    ${editing && html`<${RenameSheet} project=${project.id} chat=${manager.id} value=${null} lead=${manager.name}
-      onDone=${onRenamed} onClose=${() => setEditing(false)} />`}`;
+      ${can("task_act") && manager?.id && html`<button type="button" role="menuitem" onClick=${onRename}>Rename lead</button>`}
+    </${MoreMenu}>`;
 }
 
 // ^ A chat's ⋯ menu: the owner renames it and its agent (the names Home and the room show; its id,
 // its links and `say --to` stay) and closes it (docs/tasks.md "Chats", `chats::close`), after one confirm, and the
 // page goes to Home, where its row is gone.
-function ChatMore({ project, chat, shown, lead, onRenamed }) {
-  const [editing, setEditing] = useState(false);
+function ChatMore({ project, chat, shown, onRename }) {
   const close = async () => {
     const sure = await confirmDialog({ title: `Close ${shown}?`, text: "Its log and notes stay; New chat with the same name opens it again.", confirm: "Close chat" });
     if (!sure) return;
@@ -646,24 +642,23 @@ function ChatMore({ project, chat, shown, lead, onRenamed }) {
   };
   return html`
     <${MoreMenu}>
-      <button type="button" role="menuitem" onClick=${() => setEditing(true)}>Rename chat and lead</button>
+      <button type="button" role="menuitem" onClick=${onRename}>Rename chat and lead</button>
       <button type="button" role="menuitem" onClick=${close}>Close chat</button>
-    </${MoreMenu}>
-    ${editing && html`<${RenameSheet} project=${project} chat=${chat} value=${shown === chat ? "" : shown} lead=${lead}
-      onDone=${onRenamed} onClose=${() => setEditing(false)} />`}`;
+    </${MoreMenu}>`;
 }
 
-// ^ The rename card: the names are posted to api/tasks/<project>/chats/<chat>/rename; the
-// server says why it refuses one. The agent's name goes only when changed: a picked word that is
-// saved as it reads stays picked. `value` null is a project's first chat, named by its project:
-// the card names only its agent.
+// ^ The rename sheet, over the chat as the Usage sheet is: the names are posted to
+// api/tasks/<project>/chats/<chat>/rename; the server says why it refuses one. The agent's name
+// goes only when changed: a picked word that is saved as it reads stays picked. `value` null is a
+// project's first chat, named by its project: the sheet names only its agent. The fields take
+// `defaultValue`, so a render under the open sheet (the chat is live) keeps what was typed; the
+// sheet opens only with the chat read, so the names are there when the caret goes after them.
 function RenameSheet({ project, chat, value, lead = "", onDone, onClose }) {
-  const dialog = useRef();
   const field = useRef();
   const named = useRef();
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
-  useEffect(() => { dialog.current.showModal(); (field.current ?? named.current).focus(); }, []);
+  const title = value === null ? "Rename lead" : "Rename chat and lead";
   const submit = async (event) => {
     event.preventDefault();
     setBusy(true);
@@ -675,29 +670,30 @@ function RenameSheet({ project, chat, value, lead = "", onDone, onClose }) {
       setBusy(false);
       return;
     }
-    dialog.current.close();
+    onClose();
     loadTasks(project);
     onDone();
   };
   return html`
-    <dialog class="sheet" ref=${dialog} aria-labelledby="rename-chat-title" onClose=${onClose}>
-      <form onSubmit=${submit} noValidate>
-        <h2 class="sheet-title" id="rename-chat-title">${value === null ? "Rename lead" : "Rename chat and lead"}</h2>
-        ${value !== null && html`<label class="field">Name
-          <input class="input" type="text" name="title" ref=${field} value=${value} placeholder=${chat} maxlength="40" autocomplete="off" enterkeyhint="done" />
-          <span class="field-note">Links keep the id ${chat}</span>
-        </label>`}
-        <label class="field">Lead's name
-          <input class="input" type="text" name="lead" ref=${named} value=${lead} maxlength="24" autocomplete="off" enterkeyhint="done" />
-          <span class="field-note">Empty: the word it was given</span>
-        </label>
-        <p class="error" role="alert">${error}</p>
-        <div class="actions sheet-actions">
-          <button class="button" type="button" onClick=${() => dialog.current.close()}>Cancel</button>
-          <button class="button button-primary" type="submit" disabled=${busy}>Save</button>
-        </div>
-      </form>
-    </dialog>`;
+    <${Sheet} label=${title} fit onClose=${onClose}>
+      ${(grip) => html`
+        <${SheetPage} grip=${grip} onClose=${onClose} bar=${html`<span class="bar-label">${title}</span>`}>
+          <form class="task-body rename" onSubmit=${submit} noValidate>
+            ${value !== null && html`<label class="field">Name
+              <input class="input" type="text" name="title" ref=${field} defaultValue=${value} autofocus placeholder=${chat} maxlength="40" autocomplete="off" enterkeyhint="done" />
+              <span class="field-note">Links keep the id ${chat}</span>
+            </label>`}
+            <label class="field">Lead's name
+              <input class="input" type="text" name="lead" ref=${named} defaultValue=${lead} autofocus=${value === null} maxlength="24" autocomplete="off" enterkeyhint="done" />
+              <span class="field-note">Empty: the word it was given</span>
+            </label>
+            <p class="error" role="alert">${error}</p>
+            <div class="actions sheet-actions">
+              <button class="button button-primary" type="submit" disabled=${busy}>Save</button>
+            </div>
+          </form>
+        </${SheetPage}>`}
+    </${Sheet}>`;
 }
 
 // A task or the project overview over the chat, about 85% of the height (a `fit` sheet only as
@@ -925,6 +921,7 @@ export function Manager({ project: id, sheet = null, task = null, item = null, c
   }, [id, room, toCheck, roomRows, noted, chatIn]);
   const ready = Boolean(chat) && checkItems !== null;
   const [sent, setSent] = useState(null);
+  const [renaming, setRenaming] = useState(false);
   const place = [`project-${id}`, room && `c-${room}`].filter(Boolean).join("-");
   const { log, node: logNode, away, unread, since, scrolled, toEnd, reveal } = useFollowEnd(place, ready);
   const field = useRef();
@@ -1082,8 +1079,8 @@ export function Manager({ project: id, sheet = null, task = null, item = null, c
           <a class="icon-button" href=${sheetHash(id, "page")} aria-label="Overview" title="Overview"><${Icon} name="overview" /></a>
           <${PanelsButton} project=${id} />
           <${ProjectShell} project=${project} />
-          <${More} project=${project} manager=${chat?.manager} onRenamed=${reread} />`}
-        ${room && can("task_act") && html`<${ChatMore} project=${id} chat=${room} shown=${chat?.manager.shown ?? room} lead=${chat?.manager.name} onRenamed=${reread} />`}
+          <${More} project=${project} manager=${chat?.manager} onRename=${() => setRenaming(true)} />`}
+        ${room && can("task_act") && html`<${ChatMore} project=${id} chat=${room} shown=${chat?.manager.shown ?? room} onRename=${() => setRenaming(true)} />`}
       </div>
     </header>`;
   // ^ The header sits at the bottom, above the composer, when this device chose it (settings.js).
@@ -1122,6 +1119,8 @@ export function Manager({ project: id, sheet = null, task = null, item = null, c
           onSent=${(message) => { toEnd(); setSent(message); back(); }} />`}
       </div>
       ${menu}
+      ${renaming && chat && html`<${RenameSheet} project=${id} chat=${room ?? chat.manager.id} lead=${chat.manager.name}
+        value=${room ? ((chat.manager.shown ?? room) === room ? "" : chat.manager.shown) : null} onDone=${reread} onClose=${() => setRenaming(false)} />`}
       ${over && html`
         <${Sheet} key=${`${sheet}${task ?? ""}`} label=${task != null ? `${over.label} #${task}` : over.label} fit=${over.fit} side=${over.side} onClose=${leave}>
           ${(grip) => html`<${over.Page} project=${id} task=${task} item=${item} onClose=${leave} onMention=${answer} onReply=${replyFrom} grip=${grip} room=${room}
