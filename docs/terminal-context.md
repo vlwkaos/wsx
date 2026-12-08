@@ -50,13 +50,8 @@ wsxd starts each pane with `CLAUDE_CODE_NO_FLICKER=1` unless the daemon's enviro
 
 Why: Claude's inline renderer redraws its live area at the new width on every resize, and the rows already in the scrollback cannot be erased, so a reply taller than the screen leaves a full copy in the scrollback each time ([anthropics/claude-code#103181](https://github.com/anthropics/claude-code/issues/103181), seen with Claude Code 2.1.308 on 2026-10-23). A phone at Fit size and a desktop window resize a pane often. Clearing the scrollback on resize was rejected: Claude reprints only part of a long conversation, so the rest would be lost.
 
-What changes: the conversation scrolls inside Claude (wheel, PgUp/PgDn; a drag in the web terminal sends wheel reports), not in the pane's scrollback. `Ctrl+O` then `[` writes it to the scrollback when needed. Select-to-copy inside Claude copies to the host's clipboard. `runtime-smoke.py` checks the variable in a new pane.
+What changes: the conversation scrolls inside Claude (wheel, PgUp/PgDn; a drag in the web terminal sends wheel reports), not in the pane's scrollback. `Ctrl+O` then `[` writes it to the scrollback when needed. Select-to-copy inside Claude copies to the host's clipboard.
 
 ## Verification
 
-```sh
-cargo build --locked -p wsx -p wsx-daemon
-python3 -B scripts/test-terminal-context.py --keep
-```
-
-The tmux journey uses a repository-local HOME and synthetic agents, makes no model calls, and `--keep` retains its review captures. Whether the strip reads well is a human check.
+Whether the strip reads well is a human check.

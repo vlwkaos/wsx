@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Model-free stand-in for `pi --mode rpc`, used by test-task.py as a fallback agent.
+"""Model-free stand-in for `pi --mode rpc`, used by the task tests as a fallback agent.
 
 Each `prompt` command is one run. `PIREFUSE <file>` refuses the prompt command itself with the words
 of <file>, as Pi does without an API key: no run follows. `PIHANG <file>` starts a run that writes nothing
@@ -32,7 +32,7 @@ TRACE = os.environ.get('FAKE_CLAUDE_TRACE') or os.path.join(os.getcwd(), '..', '
 
 def memory_probe():
     """What a worker's `wsx memory` calls answer through its host's broker: the exit code and the
-    first words of each answer, for scenario 27m of test-task.py."""
+    first words of each answer."""
     calls = [
         ('search', ['wsx', 'memory', 'search', 'seed', '--json'], None),
         ('add_episode', ['wsx', 'memory', 'add', '--kind', 'episode', '--slug', 'worker-note', '--text-file', '-',

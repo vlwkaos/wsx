@@ -9,7 +9,7 @@
 #   scripts/dev.sh reset    stop, then delete .work/dev
 # The installed wsx and its live sessions are never touched: a newer client against the installed
 # wsxd would hand that daemon over to this build (AGENTS.md "Daemon lifecycle coordination").
-# A device whose main wsx is the dev build itself deploys with scripts/deploy-web-live.sh instead.
+# A device whose main wsx is the dev build itself deploys with scripts/live.sh instead.
 set -euo pipefail
 
 REPO="$(cd "$(dirname "$0")/.." && pwd)"

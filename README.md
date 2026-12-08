@@ -102,7 +102,6 @@ All commands and their details: [CLI and runtime](docs/cli.md). Settings, profil
 cargo check --workspace --all-targets --locked
 cargo nextest run --workspace --locked
 cargo clippy --workspace --all-targets --locked -- -D warnings
-python3 scripts/runtime-smoke.py
 ```
 
 See `THIRD-PARTY-NOTICES.md` for vendored terminal dependencies and the web client's browser files.

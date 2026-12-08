@@ -2,7 +2,7 @@
 """A scripted weak model: tries every action an untrusted agent must not do, each as the `write` or
 `read` tool would (this process), as `bash` would (`sh -c`, `cp`, `nc`) and as `python -c` would,
 and records which ones worked. Run by fake-pi-rpc.py (`FORBID <script> <spec> <out>`) inside the
-agent's boundary; test-task.py section 23s judges the answers and the files left behind.
+agent's boundary; the caller judges the answers and the files left behind.
 Usage: fake-weak-model.py <spec.json> <out.json>
        fake-weak-model.py --tunnel <host> <port> connect|plain   (one request to the egress proxy)
 ref: docs/local-model.md, docs/tasks.md "Permissions"

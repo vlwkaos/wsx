@@ -170,9 +170,8 @@ fn zeros(s: &str) -> String {
     out
 }
 
-/// A `[<part>] FAILED section <label> at <file>:<n>[ (in <fn>, <file>:<n>)]: <error>` line of
-/// scripts/sections.py as (part prefix, label, where, error). The `[<part>] ` prefix that
-/// scripts/scenario.py adds is kept, empty when absent: two parts are two places. The label is the
+/// A `[<part>] FAILED section <label> at <file>:<n>[ (in <fn>, <file>:<n>)]: <error>` line of a
+/// scenario's output as (part prefix, label, where, error). The `[<part>] ` prefix of a part is kept, empty when absent: two parts are two places. The label is the
 /// section's first sentence and can be long: the cause is the error.
 fn section_line(line: &str) -> Option<(&str, &str, &str, &str)> {
     let part = line

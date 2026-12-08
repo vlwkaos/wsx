@@ -67,7 +67,7 @@ POLL = 5
 WORK_ROOT = Path.home() / '.cache/ed'  # the arms' folders, <run time>/<case>/<arm letter>; see the docstring
 ARM_FOLDER = {'solo': 's', 'desk': 'd', 'desk-opus-lead': 'o'}
 # ^ Short names: tests and scenarios bind Unix sockets under the workbench (target/routine-it-<pid>-<n>/a/,
-# .work/runtime-smoke/home/.local/state/wsx/wsx.sock), and a socket path has at most 103 bytes. The
+# .work/<run>/home/.local/state/wsx/wsx.sock), and a socket path has at most 103 bytes. The
 # workbench `~/.cache/ed/115025/154b/o-t1` is 17 bytes longer than this checkout's path; a longer one
 # failed every check or scenario that binds one.
 

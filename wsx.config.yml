@@ -11,8 +11,8 @@ tasks:
   env:
     CARGO_INCREMENTAL: "0"
   minFreeGb: 3
-  # ^ Fast checks after each result and each land. The slow end-to-end scripts are the
-  # scenarios below, run by the worker whose change touches their area.
+  # ^ Fast checks after each result and each land. The scenarios below run when a change touches
+  # their area.
   checks:
     - cargo fmt --all --check
     - cargo build -p wsx -p wsx-daemon
@@ -25,64 +25,42 @@ tasks:
   # ^ A trial from 2026-11-04 for 8 landed tasks, judged on cost per landed task and reverts
   # against the 11-04 baseline ($2.38, 5.5 turns). The manager passes --model opus for large work.
   agent: { rotateTokens: 200000, model: sonnet }
-  # ^ The end-to-end scripts. After a done result the task host runs each one whose
+  # ^ The scenario scripts. After a done result the task host runs each one whose
   # `scenarioPaths` name a path the task's commits changed; a changed path that no scenario and no
-  # `scenarioFree` glob names runs every one with paths. A scenario without paths runs only when a
-  # worker names it. Each builds the binaries it runs first.
-  # `task` and `web` run on this Mac first (scripts/scenario.py, one process for each part). The
-  # lane's width follows the load, free RAM and free disk, and runs start in order of urgency (a run
-  # another task waits for first). A run goes to GitHub Actions only when this Mac cannot run it
-  # (free disk under `minFreeGb` after the cleanup, or a tool is missing), or when an urgent run
-  # would wait here longer than a CI round. The task's status says why. A run also waits while
-  # the Mac has fewer free PTYs than a round needs (`schedule::run_ptys`).
+  # `scenarioFree` glob names runs every one with paths. Each builds the binaries it runs first.
+  # No full end-to-end journey and no check of screen text (AGENTS.md "Test placement").
   # ref: docs/design/scheduler.md, docs/tasks.md "Scenarios"
   scenarios:
-    task: python3 -B scripts/scenario.py task
-    web: python3 -B scripts/scenario.py web
-    smoke: cargo build -p wsx -p wsx-daemon && python3 -B scripts/runtime-smoke.py
     boundary: cargo build -p wsx -p wsx-daemon && python3 -B scripts/test-manager-boundary.py
     memory: cargo build -p wsx && python3 -B scripts/test-memory.py "target/debug/wsx memory"
   scenarioPaths:
-    # ^ Each scenario names every path whose output its journey reads, not its crate edges: the
-    # task, web and boundary journeys drive the real task host, manager and wsxd through the CLI,
-    # and task and smoke drive the TUI.
-    task: [crates/wsx, crates/wsx-core, crates/wsx-daemon, crates/wsx-mermaid, crates/wsx-terminal,
-      scripts/test-task.py, "scripts/fake-*", scripts/scenario.py, scripts/tui_pty.py, scripts/wsxd_client.py, scripts/sections.py]
-    web: [crates/wsx-web, crates/wsx-core, crates/wsx-daemon, crates/wsx-terminal, crates/wsx/src/task,
-      crates/wsx/src/cli, crates/wsx/src/cli.rs, crates/wsx/src/main.rs, scripts/test-web-client.py,
-      "scripts/*-check.mjs", scripts/web-cdp.mjs, "scripts/design-lint*", "scripts/fake-*",
-      scripts/scenario.py, scripts/wsxd_client.py, scripts/sections.py]
-    smoke: [crates/wsx, crates/wsx-core, crates/wsx-daemon, crates/wsx-terminal,
-      scripts/runtime-smoke.py, scripts/tui_pty.py, scripts/wsxd_client.py]
+    # ^ Each scenario names every path whose output it reads, not its crate edges.
     boundary: [crates/wsx/src/task, crates/wsx/src/cli, crates/wsx/src/cli.rs, crates/wsx/src/main.rs,
       crates/wsx-core, crates/wsx-daemon, crates/wsx-terminal, scripts/test-manager-boundary.py]
     memory: [crates/wsx-core/src/memory, crates/wsx/src/cli/memory.rs, scripts/test-memory.py,
       scripts/fake-memory-backend.py]
-  # ^ Changed paths that need no scenario: with only these, no scenario runs.
-  scenarioFree: [docs, knowledge, .github, scripts, "*.md", "**/*.md", wsx.config.yml,
-    Cargo.toml, Cargo.lock, "crates/*/Cargo.toml", "crates/*/tests"]
+  # ^ Changed paths that need no scenario: with only these, no scenario runs. A scenario's own
+  # paths still run it; the rest of the crates are proven by the checks above.
+  scenarioFree: [docs, knowledge, .github, scripts, crates, vendor, "*.md", "**/*.md",
+    wsx.config.yml, Cargo.toml, Cargo.lock]
   # ^ The project's words for each stage (docs/tasks.md "Workflow").
   workflow:
     # ^ The steps (context, plan, build, review, memo) are the owner's, in ~/.config/wsx/wsx.config.yml.
     build: >-
       Follow CLAUDE.md and AGENTS.md. Keep the change lean: reuse what exists, remove what your
-      change makes dead; prefer removing code to adding it. Prove a change with an integration
-      test when one proves it as well; touch a scenario assert only for a core contract or a bug
-      that came back, never for a label or a layout. A scenario never holds your result: when
-      its failure comes back as your next turn, fix the code, or the assert if your change was
-      the decided behavior. `task` and `web`
-      run on this machine, their parts at once; their captures come back to
-      .work/web-captures. In your own copy only `python3 -B
-      scripts/test-web-client.py --part chat` (no --browser) runs, in about 5 min; the task
-      scenario, the `tasks` part and --browser need the host's check-run. After a rebase or
+      change makes dead; prefer removing code to adding it. Prove each change with an integration
+      test at the feature's owner (AGENTS.md "Test placement"): no full end-to-end journey and no
+      check of screen text; a screen's general design goes through the design lint. A scenario
+      never holds your result: when its failure comes back as your next turn, fix the code, or
+      the assert if your change was the decided behavior. After a rebase or
       a conflict fix run no check-run: the host's checks follow. Never commit knowledge/: it
       is git-ignored.
   deploy:
-    command: sh scripts/deploy-web-live.sh
+    command: sh scripts/live.sh deploy
     auto: true
     quietMinutes: 0
   # ^ Owner (wsx 7037): what lands goes live at once; a deploy that runs makes the next lands wait for it, then one deploy takes them all.
-  # ^ Publishes the version of one main commit: the 0.31 handoff proof, the push, the tag and
+  # ^ Publishes the version of one main commit: the push, the tag and
   # release.yml, which tests first (scripts/release.sh). The owner approves each release.
   release:
     command: sh scripts/release.sh

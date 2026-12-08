@@ -325,8 +325,8 @@ A `ready` revision that changed nothing (`paths_total` 0) is never reviewed or l
 
 - By paths: after a `done` result on a clean tree (not a plan, not stopped, no run pending) the host runs, in the background, each scenario whose `scenarioPaths` name a path the task changed and that has no kept result on this tree. A changed path that no `scenarioPaths` and no `tasks.scenarioFree` glob names (or a change past 500 paths) runs every scenario with paths; a change only `scenarioFree` names runs none (`copy::touched_scenarios`). A land is no wait for them: one still out goes on, and with none for the landed commit they start at the land (a pull request or a child's land starts none). `wsx task close` follows the run's end; a failure posts `#N landed, but check-run <names> failed on <commit>` with the end of its output to the owner's chat, which wakes it, since the task has no turn left to reopen.
 - Outside the change: a named scenario whose paths name none of the changed paths does not fail the task when it fails: the host records evidence `wsx task check-run <names> failed outside the task's changed paths: <line>` and the lead gets one event a day to start one fix task. No automatic rerun.
-- Where: scenarios run on this machine; the checks of one run run at once, and `scripts/scenario.py <name>` builds and runs a scenario's parts at once. `scripts/sections.py` reports every `FAILED section` and `SKIPPED section`. A scenario goes to GitHub Actions (`WSX_SCENARIO_ON=ci`, `scripts/ci-scenario.py`; `check_queued` says `went to CI: <why>`) only when disk is under `tasks.minFreeGb` after cleanup, a tool is missing (`scenario.py` exits 69), or an urgent run would wait longer than a CI round (25 min). CI also runs for main and release tags.
-- Parts: `wsx task check-run web --part tasks` reruns one part of exactly one scenario (letters, digits, `-`, `_`; passed as `WSX_SCENARIO_PART`). A part's pass is not kept and records no evidence, and its answer gets a worker turn. `web` has `chat` and `tasks`, `task` has `core`, `worker` and `host`.
+- Where: scenarios run on this machine; the checks of one run run at once. The host sets `WSX_SCENARIO_ON=ci` (`check_queued` says `went to CI: <why>`) only when disk is under `tasks.minFreeGb` after cleanup, the command exited 69 (a tool is missing), or an urgent run would wait longer than a CI round (25 min); the scenario's command decides where it runs then.
+- Parts: `wsx task check-run <name> --part <part>` reruns one part of exactly one scenario (letters, digits, `-`, `_`; passed as `WSX_SCENARIO_PART`). A part's pass is not kept and records no evidence, and its answer gets a worker turn.
 
 **Shared failure.** A check that fails the same way in two tasks fails on main: `task::failure` keys the command and its cause line (first `FAILED section`, else the last `FAIL`/`AssertionError`/error line, digits normalized; timeouts and full disks give none) and compares it with the project's other tasks of the last 24 h. With two or more, the lead gets one event a day that starts no turn, `checks fail the same way in #a, #b, likely on main: ...`, and the worker's answer says they are not its to fix.
 
@@ -789,7 +789,7 @@ wsx project deployed -p <project> --json
 - `release` refuses while To check items are open, as `deploy` does with `tasks.deploy.public: true`; a non-public deploy ends "<n> to check on the deployed site". `release --owner-said <id>` runs with open items and ends "still to check on the release: c34, c35".
 - The command runs with `/bin/sh -c` in a temporary detached copy `<repo>-<kind>-<pid>` of the commit (default: the default tip), never a task's copy, with no `WSX_*` variables except `WSX_DEPLOY_COMMIT`, plus `SSH_AUTH_SOCK` from `git::ssh_agent` ("Push"), killed with its group after 2 h; then `cargo clean` and removal; the copy of a killed run is removed by the cleanup pass ("Close"). A run copy gets none of the main checkout's `.work`. When a run fails or is killed, what it left in its copy's `.work` (a scenario's diagnostics) moves to `<main>/.work/<copy's name>` (with `-<unix ms>` added when an earlier run's folder has that name, as process ids are reused) before the copy goes: the run's output ends by naming that folder, and the "Scratch" rule of the cleanup pass removes it (`scratchDays: 0` keeps it). Like the rest of the main checkout's `.work` it is cloned into new task copies, so a deploy command leaves no secret there.
 - The record `{kind, commit, exit, unix_ms, duration_ms}` goes to `tasks/<project-id>/deploys.jsonl` (rolls past 4 MiB to `deploys.1.jsonl`; readers see the last MiB). Output keeps the last 8 KiB per stream (`follow-up.log` for a run by hand); a failure stores it as `output`. `deployed` gives per kind `configured`, the last successful commit, `behind`, `failed_since` and `failed` (`{commit, exit, unix_ms, output}`, last 40 lines, 4 KiB).
-- wsx's own commands are `scripts/deploy-web-live.sh` (log `.work/web-live/deploy.log`; gates on the smoke, the live handoff and the touched scenarios) and `scripts/release.sh` (release flow in `AGENTS.md`).
+- wsx's own commands are `scripts/live.sh deploy` (log `.work/web-live/deploy.log`; no test gate: every land already passed `tasks.checks`) and `scripts/release.sh` (release flow in `AGENTS.md`).
 
 ## Approved runs
 
@@ -924,8 +924,4 @@ Defaults: adapter `claude`; worker and chat model `opus` (`task new --model` ove
 
 ## Verify
 
-```sh
-cargo build -p wsx -p wsx-daemon && python3 scripts/test-task.py
-```
-
-The script runs an isolated wsxd with `scripts/fake-claude-stream.py` as `claude`.
+`cargo nextest run --workspace --locked`: the task host's integration tests in `crates/wsx/tests` run an isolated wsxd with `scripts/fake-claude-stream.py` as `claude`.

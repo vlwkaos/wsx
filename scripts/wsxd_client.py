@@ -20,8 +20,8 @@ BUFFERS = weakref.WeakKeyDictionary()
 
 
 def end_on_sigterm():
-    """Make SIGTERM raise SystemExit, so a run that scripts/scenario.py stops (SIGTERM to its process
-    group) or that is stopped by hand still runs its `finally`: its wsxd stops, `reap` ends its
+    """Make SIGTERM raise SystemExit, so a run stopped by SIGTERM to its process
+    group or by hand still runs its `finally`: its wsxd stops, `reap` ends its
     agents and its folder is removed. With Python's default handler the process ends at once and
     leaves all three behind."""
     signal.signal(signal.SIGTERM, lambda *_: sys.exit(143))

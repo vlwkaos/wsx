@@ -178,5 +178,3 @@ A refusal exits 2 and names the cause. The host sets `WSX_MEMORY_RULES=deny` for
 ## Proof
 
 - `python3 -B scripts/test-memory.py "<command prefix>"` runs the contract against any program, for example `"target/debug/wsx memory"`, in a temp home with no `NOTEVAULT_ROOT` or `WSX_*` of the caller. For wsx it also covers the notes views, the sweep, transcripts, the search backend (`scripts/fake-memory-backend.py`) and the start set.
-- `scripts/test-task.py` covers the broker's permissions (sections 23m and 27m), the first prompt of a worker, the fact a landed task leaves and the rotation episode.
-- CI runs the contract in the `task` scenario's `core` part, so `wsx task check-run task` proves it.

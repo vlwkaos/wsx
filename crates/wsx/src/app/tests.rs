@@ -1073,7 +1073,7 @@ fn terminal_sidebar_toggle_is_process_local_and_resizes_the_active_stream() {
 }
 
 // ^ A prefix typed while a session switch connects survives the reply that ends the wait:
-// the release scenario (scripts/test-terminal-context.py) sends C-a then an arrow at once.
+// a terminal can send C-a then an arrow at once.
 #[test]
 fn a_pending_prefix_survives_the_entry_that_activates() {
     use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};

@@ -16,4 +16,3 @@ A terminal resize also clears the mode inside libghostty-vt. That is why a resiz
 
 ## Verification
 
-`scripts/runtime-smoke.py` starts a real PTY session, subscribes, then lets the child print `CSI ? 2026 h` followed by text and never release the mode. The stream must deliver the text within three seconds. Before the repair the frame stayed blank. On the raw stream it checks that the bytes before an open update arrive at once, that the update arrives only after it ends and in one message, and that an update that never ends arrives after its bound.

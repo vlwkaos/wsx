@@ -53,7 +53,7 @@ A successor that exits before it takes the handoff ends the wait at once ("the n
 
 ## A successor that dies
 
-The commit moves the PTYs to the successor. The source waits for the successor's `owned` as long as the successor runs (up to 30 seconds). When the successor exits first, no other process reads the PTYs, so the source takes them back: it restores its process groups, readers and socket and keeps serving, with `last_handoff_error` step `owned`. A successor that runs but stays silent still counts as the owner, because two PTY readers would be worse. A source before revision 35 leaves after half a second, so a successor that exits later takes every session with it. Only a successor (`__wsx_handoff_import`) reads `WSX_HANDOFF_FAULT=after_commit`: it exits right after the commit, so `scripts/runtime-smoke.py` can end it at that point.
+The commit moves the PTYs to the successor. The source waits for the successor's `owned` as long as the successor runs (up to 30 seconds). When the successor exits first, no other process reads the PTYs, so the source takes them back: it restores its process groups, readers and socket and keeps serving, with `last_handoff_error` step `owned`. A successor that runs but stays silent still counts as the owner, because two PTY readers would be worse. A source before revision 35 leaves after half a second, so a successor that exits later takes every session with it. Only a successor (`__wsx_handoff_import`) reads `WSX_HANDOFF_FAULT=after_commit`: it exits right after the commit.
 
 ## A stuck handoff
 
@@ -104,7 +104,7 @@ The start path is the path the shell resolved, for example the Homebrew link in 
 
 `wsx daemon restart` gives one answer for every caller (CLI, deploy script, release, test): `restarted`, `deferred` (the owner must act, or recovery outlasted the wait; the restart still continues by itself), `unsupported`, `not_running` or an error that names a handoff that rolled back. A caller does not ask again on `deferred`. A handoff can begin under the command, for example the pending one of an earlier `deferred`: it closes the listener, so a call reads EOF, `ECONNRESET`, a missing socket or `daemon_replacing`. `restart_with_binary` then waits for the marker (see "Transition marker") and asks once more, because `PrepareHandoff` for one target is idempotent.
 
-`wsx daemon restart --if-needed` is the question "is the live wsxd the installed build?". It compares the `binary_id` of the lifecycle status with the installed `wsxd`. A match answers `current` and asks nothing. Otherwise it restarts as above, waits up to 60 seconds when only another TUI blocks, and exits non-zero with the reason on any other `deferred`, on `unsupported` and on a rolled back handoff. A refusal for too many panes names the counts: a handoff carries at most 64 running panes. `--close-exited` answers that refusal once: it closes the sessions whose panes have all exited (`wsx daemon close-exited`, `SessionClose` for each; a session with a live pane stays) and asks again. Exited panes do not count (see "Exited panes"); a wsxd from before that rule counts them, which is what `--close-exited` is for. `scripts/deploy-web-live.sh` runs it last with `--close-exited`, and logs the closed count, the pid and the ptmx fds before and after, because `wsx web serve` never replaces wsxd and a client replaces it only for a newer daemon revision, not for a newer build of the same revision.
+`wsx daemon restart --if-needed` is the question "is the live wsxd the installed build?". It compares the `binary_id` of the lifecycle status with the installed `wsxd`. A match answers `current` and asks nothing. Otherwise it restarts as above, waits up to 60 seconds when only another TUI blocks, and exits non-zero with the reason on any other `deferred`, on `unsupported` and on a rolled back handoff. A refusal for too many panes names the counts: a handoff carries at most 64 running panes. `--close-exited` answers that refusal once: it closes the sessions whose panes have all exited (`wsx daemon close-exited`, `SessionClose` for each; a session with a live pane stays) and asks again. Exited panes do not count (see "Exited panes"); a wsxd from before that rule counts them, which is what `--close-exited` is for. `scripts/live.sh deploy` runs it last with `--close-exited`, and logs the closed count, the pid and the ptmx fds before and after, because `wsx web serve` never replaces wsxd and a client replaces it only for a newer daemon revision, not for a newer build of the same revision.
 
 `wsx daemon stop` ends every program in every session. It refuses while a session has a running terminal, prints the number, and names `wsx daemon restart`. `--force` stops anyway. A daemon that cannot report its sessions also needs `--force`.
 
@@ -145,16 +145,3 @@ A source daemon before revision 32 cannot send an exited pane, so its upgrade fa
 ## Verification
 
 - `crates/wsx-daemon/tests/live_handoff.rs`: a handoff under live monitors and an open terminal stream, a restart into the same build, exited panes, and a target that exits at once.
-- `scripts/test-terminal-context.py`: a real TUI in Terminal mode through a refused stop, a same-build restart, a broken new install and the re-exec; its upgrade screen and failed upgrade with `--next-wsx` and `--released-wsx`.
-- `scripts/runtime-smoke.py`: package-manager installs under live sessions, a successor that dies after the commit, a rollback that cannot bind, a stuck daemon ended by `stop --force` (`WSX_SMOKE_RELEASED_DIR` runs them from a release), and a request of a later release.
-
-```bash
-# A build with a higher daemon revision upgrades by running once; without it the script copies this build.
-python3 scripts/test-terminal-context.py --next-wsx <dir>/wsx --next-daemon <dir>/wsxd
-# The previous release: its daemon and its open TUI keep two sessions through the upgrade.
-python3 scripts/test-terminal-context.py --released-wsx <path>/wsx --released-daemon <path>/wsxd
-```
-
-`scripts/terminal-context-check.sh` runs it in the check slot with the newest older Homebrew release, or without the released leg and a printed reason. `scripts/deploy-web-live.sh` runs it after every land and `scripts/release.sh` before a release.
-
-A released `wsx` computes its own socket paths: before 0.42 the TUI connects to asched's `daemon-v1.sock`, in `ASCHED_ROOT` or `HOME/Library/Application Support/asched`. That is 107 bytes under a release copy (`wsx-release-<pid>`), so the script gives the released leg a short `ASCHED_ROOT` and checks the length of every socket it makes.

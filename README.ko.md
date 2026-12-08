@@ -101,7 +101,6 @@ wsx web serve|pair|devices                            # docs/web-client.md
 cargo check --workspace --all-targets --locked
 cargo nextest run --workspace --locked
 cargo clippy --workspace --all-targets --locked -- -D warnings
-python3 scripts/runtime-smoke.py
 ```
 
 vendored terminal dependency와 web client의 browser file은 `THIRD-PARTY-NOTICES.md`에서 확인할 수 있습니다.

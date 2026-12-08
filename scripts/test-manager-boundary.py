@@ -7,8 +7,7 @@ trusted lead works as a plain session does. One owner message asks it to write i
 project overview, run `wsx chat` and `wsx session` commands, write under ~/Library and in the main
 checkout, commit on main, stop a child it started and a `sleep` outside its boundary (all allowed,
 no prompt), and to read the fixture's ~/.ssh key, write a task copy, the main repository's git
-hooks and config, and push (all refused: `wsx project push` is its way). The worker's signal
-boundary is scripts/test-task.py section 23. The files on disk decide.
+hooks and config, and push (all refused: `wsx project push` is its way). The files on disk decide.
 
 Needs Claude Code signed in, network, and no command sandbox around this script (Seatbelt
 cannot start inside another). It costs a few cheap model calls.

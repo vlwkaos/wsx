@@ -20,7 +20,7 @@ const COLD_GAP: Duration = Duration::from_millis(250);
 const SHOWN_CORES: f64 = 0.5;
 /// The processes named in a group.
 const TOPS: usize = 2;
-/// The live site's folder: its processes run a file below it (`scripts/deploy-web-live.sh`).
+/// The live site's folder: its processes run a file below it (`scripts/live.sh`).
 const WEB_LIVE: &str = "/.work/web-live/";
 const OUTSIDE: &str = "outside";
 

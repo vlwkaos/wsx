@@ -15,7 +15,7 @@ use std::{
 
 /// The leftover writer: a process that is not run from the copy (its executable is the
 /// interpreter's) but works in it by its absolute path, with the task's mark, and recreates a
-/// folder there every 20 ms, as `scripts/test-task.py` makes `.work/tk<pid>`.
+/// folder there every 20 ms.
 const WRITER: &str = "import os, time
 late = os.path.join(os.getcwd(), '.work', 'late')
 while True:

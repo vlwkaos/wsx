@@ -192,8 +192,8 @@ pub enum TaskCmd {
     },
     #[command(hide = true)]
     Host { project_id: String, task: String },
-    /// Runs a command in the machine's scenario lane, as a task's scenario does: the deploy's
-    /// smoke test and the release's live handoff wait here for the Mac's load (docs/design/scheduler.md).
+    /// Runs a command in the machine's scenario lane, as a task's scenario does: it waits
+    /// here for the Mac's load (docs/design/scheduler.md).
     #[command(hide = true)]
     Slot {
         /// A timing measurement: no slot is taken; the command gets the Mac to itself.
@@ -204,7 +204,7 @@ pub enum TaskCmd {
     },
     /// Prints `name<TAB>command` for each `tasks.scenarios` entry with paths that the change from
     /// `--since` to HEAD of the current folder touches; with no `--since`, or one git does not
-    /// know, every such scenario. The deploy gate runs them (scripts/deploy-web-live.sh).
+    /// know, every such scenario, for a project's deploy command to run.
     #[command(hide = true)]
     TouchedScenarios {
         #[arg(long)]

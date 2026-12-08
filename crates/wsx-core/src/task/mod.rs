@@ -801,7 +801,7 @@ fn default_check_timeout_secs() -> u64 {
 }
 
 /// `default`, or the seconds in the variable `var`: a timer's test setting, for the task
-/// scenario only, which would otherwise wait the real time. ref: scripts/test-task.py
+/// tests only, which would otherwise wait the real time.
 pub fn test_secs(var: &str, default: std::time::Duration) -> std::time::Duration {
     std::env::var(var)
         .ok()

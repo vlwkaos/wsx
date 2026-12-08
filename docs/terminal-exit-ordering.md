@@ -19,7 +19,5 @@ Two TUI facts make the restart safe. The exited pane's frame is dropped at once 
 ## Verification
 
 - `tests::natural_exit_waits_for_final_pty_effects_to_drain` joins the production waiter before supplying final VT bytes. It verifies that reaping alone cannot publish exit and that final effects remain available when reader EOF publishes exit.
-- `scripts/runtime-smoke.py` exercises an actual Unix PTY and persistent terminal stream. A child emits OSC 52 and immediately exits; the client must receive `clipboard_write` before `exited`. The Linux CI failure reproduced the reversed boundary. The assertion is not relaxed.
-- `scripts/runtime-smoke.py` keeps a real TUI in Terminal mode on a shell, types `exit`, waits for the notice, presses Enter and reads the restarted shell's answer to a typed line.
 - `wsx-daemon::live_handoff ended_and_closed_sessions_give_their_pty_back_also_through_a_handoff` counts the daemon's `/dev/ptmx` descriptors: ended sessions, a handoff and closed sessions leave none.
 - Terminal unit tests also cover FIFO bounds, synchronization, selection, process-group ownership and live handoff. Exact-commit Linux/macOS CI remains the release gate.

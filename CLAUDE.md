@@ -11,8 +11,6 @@ Release rules, verified gotchas and the recurring audit axes are in @AGENTS.md.
 cargo build -p wsx -p wsx-daemon          # adjacent target/debug/wsx and wsxd
 cargo nextest run --workspace --locked    # unit and integration tests
 cargo test --workspace --locked --doc     # doctests
-python3 scripts/runtime-smoke.py          # real PTY and stream scenarios; rebuild both binaries first
-python3 -B scripts/test-web-client.py     # hosted web client journey; add --browser for headless Chrome
 scripts/dev.sh [web|env|stop|reset]       # this build as a separate wsx (own wsxd, web on :4699, TUI) under .work/dev
 ```
 

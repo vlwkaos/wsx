@@ -148,4 +148,4 @@ A project's panel about the machine has `scope: machine`. It is still a project'
 - TUI (`panel_view.rs`, `ui/panels.rs`): `v` on a project opens its panels. `Tab`/`l` and `h` switch, `j`/`k` scroll, `R` runs it now, `Esc`, `q`, `v` and `M` close.
 - A `doc` is drawn in both: web cards per section (`role="meter"` bars, a table that scrolls sideways) and TUI boxed sections with `█░` bars; the notice shows above it.
 
-Daemon revision 44 adds `format`, revision 45 `scope`, revision 46 the built-in panel, revision 51 the `cards` item. Proof: `scripts/runtime-smoke.py` ("panels in wsxd", "panels in the TUI", also `scope`, the `links` panel and the `cards` panel, the built-in panel against `sysctl` and `statvfs`, and `M` with and without a project's machine panels), `scripts/test-web-client.py --part tasks` (`api/machine`) and `scripts/web-panels-check.mjs` (links and cards on a site with and without `files_read`; the card with a project's text, failing and document panels, and on a site whose project declares none).
+Daemon revision 44 adds `format`, revision 45 `scope`, revision 46 the built-in panel, revision 51 the `cards` item.

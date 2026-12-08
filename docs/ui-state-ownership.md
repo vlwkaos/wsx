@@ -67,11 +67,11 @@ On macOS `dirs::cache_dir` and `dirs::config_dir` follow `HOME`, not `XDG_*`, so
 
 ## Selected row
 
-A runtime refresh and the timed collapse of stale projects keep the cursor on the same row by its identity (`App::cursor_identity` before, `App::restore_cursor` after, in `apply_projected_snapshot` and the `refresh.workspace_ms` read), not by its row number. A snapshot older than one the window already applied, or than a restart it sent, is not applied. Task hosts open and close sessions and worktrees all the time, so a row number alone would move the view to another session. Only when the selected row is gone does the cursor stay at the row number, clamped to the list. `scripts/runtime-smoke.py` drives a TUI in a PTY: a session above the viewed one closes, a new one opens below it, wsxd hands off, and the cursor in the cache stays on the viewed session.
+A runtime refresh and the timed collapse of stale projects keep the cursor on the same row by its identity (`App::cursor_identity` before, `App::restore_cursor` after, in `apply_projected_snapshot` and the `refresh.workspace_ms` read), not by its row number. A snapshot older than one the window already applied, or than a restart it sent, is not applied. Task hosts open and close sessions and worktrees all the time, so a row number alone would move the view to another session. Only when the selected row is gone does the cursor stay at the row number, clamped to the list.
 
 ## Runtime refresh
 
-The TUI event monitor (`EventMonitor` in `wsx-core` runtime/client.rs) asks for a new snapshot only for an event other than `terminal.changed`. The daemon publishes `terminal.changed` for every PTY read, and no snapshot field derives from output: foreground jobs have `pane_activity.changed`, exits have `exited`. So a busy pane makes no TUI fetch a snapshot. The web server still reads `terminal.changed` for questions and activities. The daemon's accept loop waits in poll(2) on its socket, so a new connection gets its hello at once instead of after a sleep of up to 20 ms. `scripts/runtime-smoke.py` counts the TUI's draws while one pane prints without pause and times a new connection's hello.
+The TUI event monitor (`EventMonitor` in `wsx-core` runtime/client.rs) asks for a new snapshot only for an event other than `terminal.changed`. The daemon publishes `terminal.changed` for every PTY read, and no snapshot field derives from output: foreground jobs have `pane_activity.changed`, exits have `exited`. So a busy pane makes no TUI fetch a snapshot. The web server still reads `terminal.changed` for questions and activities. The daemon's accept loop waits in poll(2) on its socket, so a new connection gets its hello at once instead of after a sleep of up to 20 ms.
 
 ## Folded status
 

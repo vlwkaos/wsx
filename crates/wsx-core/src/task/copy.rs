@@ -395,8 +395,8 @@ pub fn touched_scenarios(
     touched_since(repo, Some(&base), head, config)
 }
 
-/// `touched_scenarios` for the change from `since` to `head`: the deploy gate's tests on the
-/// default branch since its last good deploy (`wsx task touched-scenarios`). No `since`, or one
+/// `touched_scenarios` for the change from `since` to `head`: the scenarios a deploy command may
+/// run for the default branch's change since its last good deploy (`wsx task touched-scenarios`). No `since`, or one
 /// git does not know (a first deploy, a rewritten history), touches every scenario with paths.
 pub fn touched_since(
     repo: &Path,

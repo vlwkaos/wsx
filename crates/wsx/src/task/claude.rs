@@ -913,7 +913,7 @@ fn progress_text(item: &Value) -> Option<(String, bool)> {
 }
 
 /// How often one host on the machine asks Claude whether a usage limit or a failed sign-in on
-/// record still holds (`WSX_TEST_LIMIT_PROBE_SECS` for `scripts/test-task.py`), and how long
+/// record still holds (`WSX_TEST_LIMIT_PROBE_SECS` in tests), and how long
 /// that call may take: less than the period, so probes never overlap. ref: docs/tasks.md "Agents"
 const PROBE_EVERY_MS: u64 = 30_000;
 const PROBE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(25);

@@ -55,5 +55,4 @@ A program that stops reading its input fills the PTY's input queue. A stream's i
 
 ## Verification
 
-- `scripts/runtime-smoke.py`: replay then exact bytes, resize with replay, refusal without takeover, takeover, keep-size subscribe, slow subscriber, `resync`, exit ordering, and the terminal latency gate.
 - `crates/wsx-daemon/tests/live_handoff.rs`: a raw stream ends with `daemon_handoff`, and the successor replays the restored screen and keeps the PTY.

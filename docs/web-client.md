@@ -296,14 +296,4 @@ An `.html` or `.htm` file opens as a page, with the same **Source** (the text an
 
 ## Verification
 
-```sh
-cargo build --locked -p wsx -p wsx-daemon
-python3 -B scripts/test-web-client.py [--part all|chat|tasks] [--browser] [--captures <dir>]
-```
-
-Each part runs against its own isolated `wsxd`, real PTYs and served sites, with fixture agents (`scripts/fake-claude-stream.py` as `claude`) and no model calls:
-
-- **chat:** pairing and devices, every API route with its capability and refusals, queue, timeline, conversations, Web Push through `scripts/web-push-fixture.mjs`, terminal WebSockets.
-- **tasks:** a fixture task store, every task action through the API, To check, the chat, approvals and task pushes.
-- **`--browser`:** adds the `scripts/web-*-check.mjs` checks in an installed Chrome at phone and desktop sizes, captures in `.work/web-captures/` or `--captures`.
-A run fails after 35 min (`RUN_SECONDS`) with every thread's stack, and cleans up; SIGINT and SIGTERM clean up too. A SIGKILL cannot, so each helper runs in its own process group with a reaper process that ends them, `wsx task reap <folder>` stops processes that left the groups, and a later run reaps a dead run's folder (`sweep`).
+`cargo nextest run --workspace --locked` runs the web server's integration tests (`crates/wsx-web/tests`, `crates/wsx/tests/web_chat_scope.rs`). A page's general design is checked by the design lint over a rendered page, never by its exact text (AGENTS.md "Test placement").

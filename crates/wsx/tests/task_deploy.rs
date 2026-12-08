@@ -549,7 +549,7 @@ fn waiting_pushes_replace_one_another_and_run_one_at_a_time() {
     assert_eq!(origin_tip(), newer, "{}{}", text(&one), text(&two));
 }
 
-/// The deploy gate's list: `wsx task touched-scenarios` prints `name<TAB>command` for each
+/// A deploy command's list: `wsx task touched-scenarios` prints `name<TAB>command` for each
 /// scenario with paths that the change since `--since` touches, nothing for a change no scenario
 /// reads, and every scenario with paths when the commit is missing or git does not know it
 /// (docs/tasks.md "Deploy and release").

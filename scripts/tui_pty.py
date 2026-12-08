@@ -1,4 +1,5 @@
-"""The real TUI in a private PTY for scripts/runtime-smoke.py and scripts/test-task.py.
+"""The real TUI in a private PTY for the design pictures under docs/design (never a test:
+AGENTS.md "Test placement").
 
 `TuiPty` starts a program on a PTY, reads its output in a thread (a full PTY blocks the
 program's draw, and then its keys) and keeps the screen the output paints.

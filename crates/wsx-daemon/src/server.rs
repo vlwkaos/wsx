@@ -147,7 +147,7 @@ pub(crate) fn run_daemon(import: Option<handoff::Received>) -> io::Result<()> {
         write_lifecycle_marker(&daemon.lifecycle_path, "ready")?;
         handoff::report_ready(&mut stream)?;
         handoff::wait_commit(&mut stream)?;
-        // ^ docs/daemon-live-upgrade.md "A successor that dies": scripts/runtime-smoke.py
+        // ^ docs/daemon-live-upgrade.md "A successor that dies": a test
         // ends a successor here, after the commit and before `owned`, which no outside
         // signal can time. Read only by a successor, never by a daemon that starts cold.
         if std::env::var_os("WSX_HANDOFF_FAULT").is_some_and(|fault| fault == "after_commit") {

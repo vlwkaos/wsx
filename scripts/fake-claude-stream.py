@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Model-free stand-in for `claude -p --input-format stream-json` used by test-task.py.
+"""Model-free stand-in for `claude -p --input-format stream-json` used by the task tests.
 
 Each user message is a small script of words:
   SLOW         take about 2 s and accept steers during the turn
@@ -125,7 +125,7 @@ TRACE = os.environ.get('FAKE_CLAUDE_TRACE') or os.path.join(os.getcwd(), '..', '
 
 def memory_probe():
     """What a worker's `wsx memory` calls answer through its host's broker: the exit code and the
-    first words of each answer, for scenario 27m of test-task.py."""
+    first words of each answer."""
     calls = [
         ('search', ['wsx', 'memory', 'search', 'seed', '--json'], None),
         ('add_episode', ['wsx', 'memory', 'add', '--kind', 'episode', '--slug', 'worker-note', '--text-file', '-',

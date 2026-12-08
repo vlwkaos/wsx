@@ -34,7 +34,6 @@ git clone -q "$root/origin.git" "$root/work" 2>/dev/null
 cd "$root/work"
 mkdir scripts
 cp "$here/release.sh" "$here/changelog-section.sh" scripts/
-printf '#!/bin/sh\nexit 0\n' > scripts/terminal-context-check.sh
 printf '[workspace.package]\nversion = "0.43.0"\n' > Cargo.toml
 printf '## [0.43.0]\n' > CHANGELOG.md
 git add -A; git commit -qm first

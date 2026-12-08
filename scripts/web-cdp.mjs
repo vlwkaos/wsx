@@ -1,5 +1,5 @@
 // A headless Chrome driven over the Chrome DevTools Protocol with Node's built-in
-// WebSocket. Shared by every web-*-check.mjs.
+// WebSocket. Used by the design pictures under docs/design (never a test).
 import { spawn } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
@@ -251,7 +251,7 @@ export async function launch({ captures, prefix, timeoutSeconds }) {
     process.exit(2);
   }
 
-  // In the run's folder when test-web-client.py runs this, so its next run can remove it
+  // In the run's folder when a caller names one, so its next run can remove it
   // even when this process was killed.
   const profile = fs.mkdtempSync(path.join(process.env.WSX_TEST_WORK ?? os.tmpdir(), "wsx-web-chrome-"));
   const browser = spawn(chrome, [

@@ -31,13 +31,11 @@ wsxd gives its panes `WSX_HOME` too, so a `wsx` in a pane reads the same config,
 
 wsxd gives each pane `WSX_SOCKET=<its socket>` and `WSX_AGENT_REPORT_BIN=<socket>.reporter`. A shell profile that changes `XDG_STATE_HOME` or `HOME` per directory (direnv, a work and a personal profile) does not move the `wsx` CLI, a nested TUI or a hook report in that pane to another daemon. To start a separate daemon from a pane, set `WSX_SOCKET` yourself.
 
-A script that copies its caller's environment and wants its own daemon removes `WSX_SOCKET` (as `scripts/runtime-smoke.py` does) or sets it.
+A script that copies its caller's environment and wants its own daemon removes `WSX_SOCKET` or sets it.
 
 ## Errors name the socket
 
 A failed connect reads `<ErrorKind> at <socket>: <error>`, for example `NotFound at /Users/me/.local/state/wsx/wsx.sock: No such file or directory (os error 2)`. The TUI's sticky "Runtime disconnected; retrying" notice shows that line, also before the first snapshot. The notice names one reason per outage; a failed restart joins it as `; restart failed: ...`. A path that is not the one the daemon uses means the client's environment differs from the daemon's.
-
-Verified by `scripts/runtime-smoke.py` (the "daemon-discovery" steps).
 
 ## Long paths
 
