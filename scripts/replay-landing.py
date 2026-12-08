@@ -278,6 +278,10 @@ def main():
     try:
         source = git("rev-parse", "--path-format=absolute", "--git-common-dir", cwd=ROOT)
         git("clone", "--quiet", "--shared", "--no-checkout", source, str(REPO), cwd=ROOT)
+        # ^ A clone with no checkout reads no .gitattributes, and CHANGELOG.md merges as
+        # union: without this the replay conflicts where a real rebase does not.
+        (REPO / ".git/info").mkdir(exist_ok=True)
+        (REPO / ".git/info/attributes").write_text(git("show", "origin/main:.gitattributes") + "\n")
         # ^ A task that landed on a parent task's branch never landed on main by itself.
         main_commits = set(git("rev-list", "origin/main").split())
         order = sorted((n for n in tasks if tasks[n]["landed"] in main_commits),
