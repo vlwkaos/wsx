@@ -119,11 +119,14 @@ deploy() {
   # ^ The deploy may run under the web server itself (an approval tapped in the web client), and pm2
   # kills the app's process tree on restart. Restart once `wsx project deploy` has recorded the deploy
   # and removed this temporary copy (at most 120 s), from a process outside that tree.
+  # ! In its own session: wsxd's run supervisor ends the deploy's process group when the deploy
+  # exits (wsx-daemon routine.rs `supervise`), which would end this wait before the restart.
   copy=$(pwd)
   log="$live/restart.log"
   # ^ cd out first: pm2 (node) exits with ENOENT when its working directory, this copy, is gone.
   cd "$live"
-  nohup sh -c 'i=0; while [ -d "$1" ] && [ $i -lt 120 ]; do sleep 1; i=$((i+1)); done
+  /usr/bin/perl -MPOSIX -e 'POSIX::setsid() or die "setsid: $!"; exec @ARGV or die "exec: $!"' \
+    sh -c 'i=0; while [ -d "$1" ] && [ $i -lt 120 ]; do sleep 1; i=$((i+1)); done
     date; echo "copy gone after ${i}s"; pm2 restart wsx-web; echo "pm2 exit $?"' \
     restart "$copy" >"$log" 2>&1 </dev/null &
   echo "wsx-web restarts after the deploy is recorded; see $log"
