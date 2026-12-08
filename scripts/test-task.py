@@ -3472,11 +3472,11 @@ def part_worker(created=None):
     checks_file = Path(show(seen_item)['report']).parent.parent / 'checks.jsonl'
 
     # The Workspace row marks what waits for the owner after the project's name: `!N` tasks and
-    # approvals (the ready task and its request, so 2 or more), `✓N` To check items (one), and `N`
+    # approvals (the ready task with its own request counts once, so 1), `✓N` To check items (one), and `N`
     # from the worktree row reaches the project row (docs/tasks.md "TUI"). Not `n`: this
     # project has agent sessions below its worktrees, which `n` would reach first.
     tui_screens(wsx, env, project, [
-        (r'(?s)[▼▶] demo !(?:[2-9]|\d\d) ✓%d\b.*~ main' % len(js('project', 'check')['open']), b'j'),
+        (r'(?s)[▼▶] demo !1 ✓%d\b.*~ main' % len(js('project', 'check')['open']), b'j'),
         (r'WORKSPACE +\(s\)ession', b'N'),
         (r'WORKSPACE +\(e\)dit +\(w\)orktree', b'')])
 
