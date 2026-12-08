@@ -1062,11 +1062,12 @@ export function Manager({ project: id, sheet = null, task = null, item = null, c
   // ^ A sheet's Answer goes to this window, also when another screen is under the sheet.
   const answer = (n, words) => { mention(n, words); leaveFor(here); };
   const replyFrom = (line, check) => { replyTo(line, check); leaveFor(here); };
+  const shown = chat?.manager.shown ?? room;
   const header = html`
     <header class="bar">
       <${Back} fallback=${room ? `#/p/${id}` : "#/"} />
       <div class="bar-title">
-        <span class="bar-label">${room ? chat?.manager.shown ?? room : project.name}</span>${chat?.manager.private ? html`<${PrivateMark} />` : null}
+        <span class="bar-label">${room ? shown : project.name}</span>${chat?.manager.private ? html`<${PrivateMark} />` : null}
         ${chat && html`<span class="bar-projects">${[room && chat.manager.projects?.join(", "), `${chat.manager.name} (lead)`].filter(Boolean).join(" · ")}</span>`}
         ${!managerWord && chat?.manager.agent && html`<span class="bar-model" title="Model">${agentWords(chat.manager.agent)}</span>`}
         ${managerWord && html`<span class="bar-state" key=${managerWord} data-tone=${typing ? "working" : "danger"}>${typing
@@ -1080,7 +1081,7 @@ export function Manager({ project: id, sheet = null, task = null, item = null, c
           <${PanelsButton} project=${id} />
           <${ProjectShell} project=${project} />
           <${More} project=${project} manager=${chat?.manager} onRename=${() => setRenaming(true)} />`}
-        ${room && can("task_act") && html`<${ChatMore} project=${id} chat=${room} shown=${chat?.manager.shown ?? room} onRename=${() => setRenaming(true)} />`}
+        ${room && can("task_act") && html`<${ChatMore} project=${id} chat=${room} shown=${shown} onRename=${() => setRenaming(true)} />`}
       </div>
     </header>`;
   // ^ The header sits at the bottom, above the composer, when this device chose it (settings.js).
@@ -1120,7 +1121,7 @@ export function Manager({ project: id, sheet = null, task = null, item = null, c
       </div>
       ${menu}
       ${renaming && chat && html`<${RenameSheet} project=${id} chat=${room ?? chat.manager.id} lead=${chat.manager.name}
-        value=${room ? ((chat.manager.shown ?? room) === room ? "" : chat.manager.shown) : null} onDone=${reread} onClose=${() => setRenaming(false)} />`}
+        value=${room ? (shown === room ? "" : shown) : null} onDone=${reread} onClose=${() => setRenaming(false)} />`}
       ${over && html`
         <${Sheet} key=${`${sheet}${task ?? ""}`} label=${task != null ? `${over.label} #${task}` : over.label} fit=${over.fit} side=${over.side} onClose=${leave}>
           ${(grip) => html`<${over.Page} project=${id} task=${task} item=${item} onClose=${leave} onMention=${answer} onReply=${replyFrom} grip=${grip} room=${room}
