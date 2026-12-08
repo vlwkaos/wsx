@@ -269,17 +269,19 @@ function blocks(tokens, files, words, relative) {
 // `prose` reads indented lines as text, not code (docs/web-client-chat.md "Markdown").
 export function Markdown({ text, files, words, relative, prose = false }) {
   const granted = files?.map((file) => file.hash + (file.src ?? "")).join() ?? "";
-  return useMemo(() => {
-    const env = {};
-    const tokens = (prose ? proseParser : parser).parse(text, env);
-    // markdown-it keeps a link's address on the opening token only.
-    for (const token of tokens) {
-      let href = null;
-      for (const child of token.children ?? []) {
-        if (child.type === "link_open") href = child.attrGet("href") ?? "";
-        else if (child.type === "link_close") child.meta = href;
-      }
+  return useMemo(() => markdownNodes(text, files, words, relative, prose), [text, granted, words, relative, prose]);
+}
+
+export function markdownNodes(text, files, words, relative, prose = false) {
+  const env = {};
+  const tokens = (prose ? proseParser : parser).parse(text, env);
+  // markdown-it keeps a link's address on the opening token only.
+  for (const token of tokens) {
+    let href = null;
+    for (const child of token.children ?? []) {
+      if (child.type === "link_open") href = child.attrGet("href") ?? "";
+      else if (child.type === "link_close") child.meta = href;
     }
-    return html`<div class="markdown" data-gallery>${blocks(tokens, files, words, relative)}</div>`;
-  }, [text, granted, words, relative, prose]);
+  }
+  return html`<div class="markdown" data-gallery>${blocks(tokens, files, words, relative)}</div>`;
 }

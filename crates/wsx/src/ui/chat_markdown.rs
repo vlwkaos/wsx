@@ -870,7 +870,7 @@ mod tests {
     #[test]
     fn a_table_right_under_a_list_item_is_a_table() {
         let md = "1. today\n| Key | Value |\n|---|---|\n| one | 1 |\nThat is all.\n\n2. next\n\n~~~\n```\n| b |\n|---|\nc\n~~~py\n| d |\n|---|\n~~~";
-        let (lines, _) = render(md, 40, 0);
+        let (lines, _) = render(md, 40, 0, &[]);
         assert_eq!(
             text(&lines),
             [
@@ -899,7 +899,7 @@ mod tests {
             "/../../scripts/fixtures/list-tables.md"
         );
         let reply = std::fs::read_to_string(path).unwrap();
-        let drawn = text(&render(&reply, 120, 0).0);
+        let drawn = text(&render(&reply, 120, 0, &[]).0);
         let raw = |line: &String| line.contains("|--") || line.contains("| wsx today |");
         assert!(!drawn.iter().any(raw), "{drawn:#?}");
         for item in ["1. What wsx does today", "4. Missing vs habit"] {
@@ -926,7 +926,7 @@ mod tests {
         assert!(lines[0][0].2.add_modifier.contains(Modifier::BOLD));
         assert!(lines[2][0].1.is_some(), "the cell's link");
         // ^ Too narrow for columns even shrunk: one record a row.
-        let (records, _) = render(md, 9, 0);
+        let (records, _) = render(md, 9, 0, &[]);
         assert_eq!(text(&records)[..3], ["limit", "Default:", "10"]);
     }
 
