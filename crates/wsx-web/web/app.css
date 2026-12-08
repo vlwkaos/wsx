@@ -419,6 +419,9 @@ html[data-bar="bottom"] .more-menu { top: auto; bottom: 100%; }
 /* A long log shows its newest rows; this shows more above (useRecent in chat.js). */
 .log-earlier { align-self: center; }
 .log:focus-visible { outline-offset: calc(-1 * var(--focus-width)); }
+/* A tap after typing counts as keyboard focus on iOS, which framed the whole conversation;
+   on a touch screen the log scrolls by touch and needs no ring. */
+@media (pointer: coarse) { .log:focus-visible { outline: none; } }
 /* Hook: .markdown, .code-block, .table-wrap — the agent's text as markdown.
    Wide content scrolls inside its own block; nothing widens the conversation. */
 .markdown { min-width: 0; line-height: var(--line-height-prose); overflow-wrap: anywhere; display: flex; flex-direction: column; }
