@@ -80,6 +80,8 @@ tasks:
   deploy:
     command: sh scripts/deploy-web-live.sh
     auto: true
+    quietMinutes: 0
+  # ^ Owner (wsx 7037): what lands goes live at once; a deploy that runs makes the next lands wait for it, then one deploy takes them all.
   # ^ Publishes the version of one main commit: the 0.31 handoff proof, the push, the tag and
   # release.yml, which tests first (scripts/release.sh). The owner approves each release.
   release:
