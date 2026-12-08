@@ -3716,17 +3716,18 @@ def part_worker(created=None):
     assert seen_names == [accent, plain], seen_names
     # `o` opens the project's overview.md read-only, from the list and from the chat: the text as
     # written, the mermaid graph drawn as a diagram; `j` and PageDown scroll, `Esc` returns to what
-    # was under it (docs/tasks.md "TUI"). The file is longer than the window.
+    # was under it (docs/tasks.md "TUI"). The file is longer than the window. A waiting task's
+    # `Enter: open` pushes the `(o)verview` hint off this width; the key still works.
     Path(page).write_text('# demo\n\n## Goal\n\nShip the overview view.\n\n## Tasks\n\n```mermaid\n'
                           'graph LR\n  one[Write it] --> two[Show it]\n```\n\n## Open questions\n\n'
                           + ''.join('Open question %d.\n' % n for n in range(1, 61)))
     seen = chat_screens(wsx, env, project, [
         (r'HOME', b'\r'),
-        (r'(?m)^ LEAD +.*\(j/k\)scroll +\(o\)verview', b'o'),
+        (r'(?m)^ LEAD +.*\(j/k\)scroll', b'o'),
         (r'(?m)^ OVERVIEW +\(j/k\)scroll +Esc: back', b'jjjjj'),
         (r'(?m)^ Overview demo +6-\d+/\d+$', b'\x1b[6~\x1b[6~\x1b[6~'),
         (r'Open question 60\.', b'\x1b'),
-        (r'(?m)^ LEAD +.*\(j/k\)scroll +\(o\)verview', b'\x1b'),
+        (r'(?m)^ LEAD +.*\(j/k\)scroll', b'\x1b'),
         (r'HOME', b'')])
     top, scrolled, bottom = seen[2], seen[3], seen[4]
     assert re.search(r'(?m)^ Overview demo +1-\d+/\d+$', top), top
