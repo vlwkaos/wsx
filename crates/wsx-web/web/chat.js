@@ -501,6 +501,8 @@ function Mirror({ field, children }) {
 // the open Tasks, For you or Routines list (`tray`), the files, an error, the open suggestion list, then the card: a quote, attach, the pills, the field
 // and Send. `draft` is what useDraft gives; `list` the open list or nothing, `active` its active
 // option's id; `mirror` what the overlay behind the field draws (a command or skill word); `field` the rest of the textarea's props.
+// ^ A press on Send keeps the focus in the field: a phone's keyboard that closed on it moved a
+// sheet's composer from under the finger before the click, so the message was not sent.
 export const ComposerBox = ({ shell, tray, files, draft, list, active, quote, onQuote, pills, mirror, inputRef, field, send, sendLabel, disabled, onSend }) => html`
   <div class="composer" data-shell=${shell ? "" : null}>
     ${tray}
@@ -517,7 +519,8 @@ export const ComposerBox = ({ shell, tray, files, draft, list, active, quote, on
           aria-controls=${list ? "slash-list" : null} aria-activedescendant=${active} onPaste=${pasteFiles(draft.upload)} onFocus=${isolate} onBlur=${release}
           ...${field}></textarea>
       </div>
-      <button class="button button-primary composer-send" type="button" aria-label=${sendLabel ?? send} disabled=${disabled} onClick=${onSend}>
+      <button class="button button-primary composer-send" type="button" aria-label=${sendLabel ?? send} disabled=${disabled}
+        onPointerDown=${(event) => event.preventDefault()} onClick=${onSend}>
         <span class="send-mark" aria-hidden="true"><${Icon} name="send" /></span><span class="send-text">${send}</span>
       </button>
     </div>

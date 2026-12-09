@@ -1014,10 +1014,15 @@ export function Manager({ project: id, sheet = null, task = null, item = null, c
   // ^ Another chat holds its own log only: the project's resolutions are the manager's (docs/tasks.md "Chats").
   // ^ The main chat leaves out the rows of threads (threads.js); a thread's sheet draws them.
   const everything = ready ? conversation(entries, room ? [] : overview?.resolutions ?? [], items, checkItems, chat?.asks ?? [], chat?.marks ?? []) : [];
+  // The sent message shows until the log has it: one sent in a thread among that thread's rows.
+  const pending = sent && !all.some((row) => row.kind === "message" && row.id === sent.id);
+  if (pending && sent.thread) {
+    const root = everything.find((row) => row.key === sent.thread)?.thread ?? sent.thread;
+    everything.push({ kind: "message", key: "sending", author: "owner", name: "You", at: Date.now(), thread: root, pending: true, ...quoteSplit(sent.text) });
+  }
   const { main: rows, bars } = threadsOf(everything);
   const openThread = (key) => { location.hash = sheetHash(id, "thread", key); };
-  // The sent message shows until the log has it.
-  if (sent && !all.some((row) => row.kind === "message" && row.id === sent.id)) {
+  if (pending && !sent.thread) {
     const last = rows.at(-1);
     const grouped = last?.kind === "message" && last.author === "owner";
     if (grouped) last.last = false;
@@ -1137,7 +1142,7 @@ export function Manager({ project: id, sheet = null, task = null, item = null, c
         <${Sheet} key=${`${sheet}${task ?? ""}`} label=${task != null ? `${over.label} #${task}` : over.label} fit=${over.fit} side=${over.side} onClose=${leave}>
           ${(grip) => html`<${over.Page} project=${id} task=${task} item=${item} onClose=${leave} onMention=${answer} onReply=${replyFrom} grip=${grip} room=${room}
             rows=${everything} draw=${draw} composer=${sheet === "thread" && can("task_act") && html`<${ManagerComposer} project=${id} room=${room} thread=${item} busy=${typing}
-              field=${threadField} reply=${threadReply(everything, item)} onReply=${() => {}} onSent=${() => {}} />`} />`}
+              field=${threadField} reply=${threadReply(everything, item)} onReply=${() => {}} onSent=${(message) => setSent({ ...message, thread: item })} />`} />`}
         </${Sheet}>`}
     </div>`;
 }
