@@ -742,7 +742,7 @@ pub fn row_lines(
         // ^ The approvals this reply asked and nobody decided, by the ids the items list names.
         if !row.approvals.is_empty() {
             heading.push(Span::styled(
-                format!("  Needs you: {}", row.approvals.join(", ")),
+                format!("  Your turn: {}", row.approvals.join(", ")),
                 Style::default().fg(theme::BLOCKED),
             ));
         }

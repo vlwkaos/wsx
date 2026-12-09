@@ -1202,8 +1202,9 @@ fn read(
             log, entries, rows, ..
         },
         approvals,
-        items: checked,
+        items: open,
         asks: owed,
+        checked: _,
     } = chat::read_for(dir, (project, store), &settings, window, |_| {})?;
     let home = settings.lead_shown_name(project);
     let (shown, name) = dir.map_or_else(
@@ -1232,7 +1233,7 @@ fn read(
             need: Box::new(turn.clone()),
         })
         .collect();
-    items.extend(checked.into_iter().map(|item| Item::Check(Box::new(item))));
+    items.extend(open.into_iter().map(|item| Item::Check(Box::new(item))));
     items.extend(
         pending_approvals(&approvals)
             .into_iter()

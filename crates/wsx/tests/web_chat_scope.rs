@@ -230,3 +230,108 @@ fn a_chat_of_another_project_is_not_reached_and_the_main_agent_is_named() {
         assert_eq!(named == "Rowan", !lead.is_empty(), "{answer}");
     }
 }
+
+/// A task of `demo`, written into its store as its host would leave it.
+fn staged(fixture: &Fixture, id: u32, state: &str, extra: Value) {
+    // ^ wsx names a project by its real path.
+    let project = fixture.root.join("project").canonicalize().unwrap();
+    let project_id = wsx_core::task::store::project_id("demo", &project);
+    let dir = fixture
+        .root
+        .join("state/wsx/tasks")
+        .join(&project_id)
+        .join(id.to_string());
+    fs::create_dir_all(&dir).unwrap();
+    let mut record = json!({
+        "id": id, "project": "demo", "project_id": project_id, "project_path": project,
+        "default_branch": "main", "base": "abc", "branch": format!("wsx/t{id}"),
+        "working_copy": "/p-t", "pane_id": null, "adapter": "claude", "model": "m",
+        "checks": [], "agent_session": null, "state": state, "revision": 0,
+        "title": format!("Task {id}"), "created_by": "owner",
+        "created_unix_ms": 1, "updated_unix_ms": 2,
+    });
+    record
+        .as_object_mut()
+        .unwrap()
+        .extend(extra.as_object().cloned().unwrap_or_default());
+    fs::write(dir.join("task.json"), record.to_string()).unwrap();
+}
+
+/// The page places nothing: the overview carries the For you rows and the counts that are them,
+/// and a chat read carries what is open, placed (`thread::open_now`), and its Threads list.
+#[test]
+fn the_server_sends_what_is_open_placed_and_counted() {
+    let fixture = Fixture::new();
+    let synced = fixture.wsx(&["status", "--json"]);
+    assert!(synced.status.success(), "{synced:?}");
+    let asks = json!({ "waiting": { "on": "owner", "reason": "Pick one\n\n- Wide\n- Narrow" } });
+    staged(&fixture, 1, "waiting", asks);
+    staged(&fixture, 2, "working", json!({}));
+    let (_server, site) = serve(&fixture);
+    let base = format!("/api/tasks/{}", site.project_id("demo"));
+    let get = |url: &str| -> Value {
+        let (status, _, body) = site.request("GET", &format!("{base}{url}"), None);
+        assert_eq!(status, 200, "{url}: {body}");
+        serde_json::from_str(&body).expect("JSON")
+    };
+
+    let overview = get("");
+    let rows: Vec<(&str, &str)> = overview["for_you"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|row| {
+            (
+                row["kind"].as_str().unwrap_or_default(),
+                row["thread"].as_str().unwrap_or_default(),
+            )
+        })
+        .collect();
+    assert_eq!(rows, [("question", "task-1")], "{overview}");
+    assert_eq!(overview["counts"]["turns"], 1, "{overview}");
+    let words: Vec<(u64, &str)> = overview["tasks"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|task| {
+            (
+                task["id"].as_u64().unwrap_or_default(),
+                task["stage"].as_str().unwrap_or_default(),
+            )
+        })
+        .collect();
+    assert!(words.contains(&(1, "your_turn")), "{words:?}");
+    assert!(words.contains(&(2, "in_progress")), "{words:?}");
+
+    let chat = get("/chat");
+    let placed: Vec<(&str, Option<&str>, &str)> = chat["marks"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|row| {
+            (
+                row["key"].as_str().unwrap_or_default(),
+                row["thread"].as_str(),
+                row["turn"]["kind"].as_str().unwrap_or_default(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        placed,
+        [
+            ("task-1", None, "question"),
+            ("ask-task-1-0", Some("task-1"), "question")
+        ],
+        "{chat}"
+    );
+    assert_eq!(chat["threads"][0]["key"], "task-1", "{chat}");
+    assert_eq!(chat["threads"][0]["thread_state"], "your_turn", "{chat}");
+    let (status, _, body) = site.request("GET", "/api/tasks/for-you", None);
+    assert_eq!(status, 200, "{body}");
+    let listed: Value = serde_json::from_str(&body).expect("JSON");
+    assert_eq!(
+        listed[0]["for_you"].as_array().map(Vec::len),
+        Some(1),
+        "{listed}"
+    );
+}

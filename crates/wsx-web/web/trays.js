@@ -11,7 +11,7 @@ export const TRAYS = [
   // ^ For you: what the owner answers, approves or checks (the server's `turns`); Tasks: every open task.
   { key: "you", icon: "unchecked", label: "For you", count: (c) => c.turns, words: (c) => `${c.turns} for you` },
   { key: "tasks", icon: "play", label: "Tasks", count: (c) => c.open, words: (c) => `${c.open} ${c.open === 1 ? "task" : "tasks"}` },
-  // ^ Threads: the open threads and those with a reply not read yet (threads.js `listedThreads`); only a chat's page has it.
+  // ^ Threads: the open threads and those with a reply not read yet (wsx-core `thread::listed`); only a chat's page has it.
   { key: "threads", icon: "reply", label: "Threads", count: (c) => c.threads ?? 0, words: (c) => `${c.threads} ${c.threads === 1 ? "thread" : "threads"}`, tone: (c) => c.threadsAsk ? "attention" : null },
   { key: "routines", icon: "routines", label: "Routines", count: (c) => c.routines.on, shown: (c) => c.routines.total > 0, words: (c) => routineWords(c.routines), tone: (c) => c.routines.tone },
 ];

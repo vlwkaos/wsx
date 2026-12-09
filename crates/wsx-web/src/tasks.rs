@@ -810,17 +810,9 @@ pub fn chat(
     let window = task::chat::Window::new(find, after, around);
     // ^ An owner message's files show as attachments, not as their paths.
     let mut attachments: HashMap<u64, Value> = HashMap::new();
-    let task::chat::Reading {
-        page,
-        approvals,
-        asks,
-        ..
-    } = task::chat::read_for(
-        Some(&dir),
-        (&scope.name, &scope.store),
-        &settings,
-        &window,
-        |entry| {
+    let mut read = |window: &task::chat::Window| {
+        let project = (scope.name.as_str(), scope.store.as_str());
+        task::chat::read_for(Some(&dir), project, &settings, window, |entry| {
             if let ChatEvent::Message {
                 id,
                 from: Author::Owner,
@@ -834,60 +826,59 @@ pub fn chat(
                     attachments.insert(*id, json!(files));
                 }
             }
-        },
-    )
-    .map_err(internal)?;
-    let activity = last_line(&page.log).map(str::to_string);
-    let rows: Vec<Value> = page
-        .rows
-        .into_iter()
-        .map(|row| {
-            // ^ The files an owner message carries; for any other message, the pictures and
-            // videos it links or shows (docs/web-client.md "Media").
-            let files = row
-                .id
-                .and_then(|id| attachments.get(&id))
-                .cloned()
-                .or_else(|| {
-                    (row.kind == task::chat::RowKind::Message)
-                        .then(|| granted(&row.text))
-                        .filter(|files| !files.is_empty())
-                        .map(|files| json!(files))
-                });
-            let mut value = serde_json::to_value(row).unwrap_or_default();
-            if let Some(files) = files {
-                value["attachments"] = files;
-            }
-            value
         })
-        .collect();
-    // ^ A thread that asks: its row and its asks, with their pictures (bubbles.js `conversation`).
-    let shown = |ask: &Ask| {
-        let files = granted(&ask.text);
-        let mut value = serde_json::to_value(ask).unwrap_or_default();
-        if !files.is_empty() {
-            value["attachments"] = json!(files);
+        .map_err(internal)
+    };
+    let task::chat::Reading {
+        page,
+        approvals,
+        asks,
+        checked,
+        ..
+    } = read(&window)?;
+    // ^ What is open is placed over the chat's newest part, whatever this read asked for.
+    let newest = match window {
+        task::chat::Window::Tail => page.rows.clone(),
+        _ => read(&task::chat::Window::Tail)?.page.rows,
+    };
+    let (marks, threads) = task::thread::open_now(newest, &asks, &checked);
+    let activity = last_line(&page.log).map(str::to_string);
+    let shown = |row: task::chat::ChatRow| {
+        // ^ The files an owner message carries; for any other message, the pictures and
+        // videos it links or shows (docs/web-client.md "Media").
+        let files = row
+            .id
+            .and_then(|id| attachments.get(&id))
+            .cloned()
+            .or_else(|| {
+                (row.kind == task::chat::RowKind::Message)
+                    .then(|| granted(&row.text))
+                    .filter(|files| !files.is_empty())
+                    .map(|files| json!(files))
+            });
+        let mut value = serde_json::to_value(row).unwrap_or_default();
+        if let Some(files) = files {
+            value["attachments"] = files;
+        }
+        // ^ An ask shows its own pictures, also one the lead's reply makes.
+        if let Some(turn) = value.get("turn").and_then(|turn| turn["text"].as_str()) {
+            let files = granted(turn);
+            if !files.is_empty() {
+                value["attachments"] = json!(files);
+            }
         }
         value
     };
-    let needs: Vec<Value> = needs::rows(&asks)
-        .iter()
-        .map(|turn| {
-            let mut value = shown(turn);
-            value["asks"] = asks
-                .iter()
-                .filter(|ask| ask.thread == turn.thread && ask.kind != AskKind::Check)
-                .map(shown)
-                .collect();
-            value
-        })
-        .collect();
+    let rows: Vec<Value> = page.rows.into_iter().map(shown).collect();
+    let marks: Vec<Value> = marks.into_iter().map(shown).collect();
+    let threads: Vec<Value> = threads.into_iter().map(shown).collect();
     let status = chat_status(&dir);
     let busy = status.as_ref().is_some_and(|status| status.busy);
     Ok(json!({
         "manager": manager,
         "rows": rows,
-        "needs": needs,
+        "marks": marks,
+        "threads": threads,
         "skipped": page.skipped,
         "asks": page.asks.iter().map(|ask| ask.id).collect::<Vec<_>>(),
         // ^ This chat's own pending approvals, as the overview lists the first chat's.

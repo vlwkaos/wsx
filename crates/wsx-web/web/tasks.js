@@ -6,7 +6,7 @@ import { api } from "./api.js";
 import { ago, html, Icon, keepIn, plural, readMap, useCoalescedLoad, useEffect, useFollowEnd, useLayoutEffect, useMemo, useNow, useRef, useState } from "./lib.js";
 import { backTarget, can, chatHash, goBack, leaveFor, sheetHash, shows, state, touch, useEventLoad, useStore } from "./store.js";
 import { Back, confirmDialog, MoreMenu, PrivateMark, SheetPage, toast, useWide } from "./ui.js";
-import { listedThreads, STATE_WORDS, ThreadLink, ThreadPage, threadReply, threadsOf } from "./threads.js";
+import { STATE_WORDS, ThreadLink, ThreadPage, threadReply, threadsOf } from "./threads.js";
 import { ComposerBox, grow, JumpButton, Suggestions, useDraft, useListKeys, useRecent, withNewLine } from "./chat.js";
 import { AskBubble, Bubble, CheckBubble, conversation, Dots, Fold, leadSpeaksLast, NeedLine, QuietReply, StatusLine, TalkLine, Typing } from "./bubbles.js";
 import { FindBar, FindButton } from "./find.js";
@@ -839,10 +839,12 @@ function useManagerLog(id, room) {
     aim({ around: null });
     load();
   };
-  // ^ A thread's read mark is no entry a read after an id brings, so its root loses the mark here.
+  // ^ A thread's read mark is no entry a read after an id brings, so its root loses the mark here;
+  // the next read brings the Threads list without it.
   const seen = (key) => {
     shown.current = shown.current.map((row) => row.key === key ? { ...row, unread: false } : row);
     setChat((now) => now && { ...now, rows: shown.current });
+    load();
   };
   // ^ The find's words, as typed: the chat reads again for them.
   const findWords = (words) => {
@@ -978,9 +980,8 @@ export function Manager({ project: id, sheet = null, task = null, item = null, c
   // ^ What waits for the owner, one row a thread (docs/web-client-tasks.md "Project screen").
   const waitingForYou = overview?.for_you ?? [];
   const [routineList, setRoutineList] = useRoutines(id, !room && chatIn, chat?.rows?.at(-1)?.key);
-  // ^ A chat's Threads list is read from the rows the page holds (`listedThreads`), with a waiting task's row as the chat draws it.
-  const threadRows = useMemo(() => listedThreads(conversation(chat?.rows ?? [], [], [], [], [], chat?.needs ?? [])
-    .flatMap((row) => row.kind === "fold" ? row.rows : [row])), [chat?.rows, chat?.needs]);
+  // ^ A chat's Threads list is the server's (wsx-core `thread::listed`), whole in every read.
+  const threadRows = chat?.threads ?? [];
   // ^ Opening a thread with a reply not read yet reads it (`wsx chat read-thread`).
   const opened = sheet === "thread" ? (chat?.rows ?? []).find((row) => row.key === item)?.thread ?? item : null;
   const unreadOpened = opened && (chat?.rows ?? []).some((row) => row.key === opened && row.unread);
@@ -1012,7 +1013,7 @@ export function Manager({ project: id, sheet = null, task = null, item = null, c
   const words = withChips(id);
   // ^ Another chat holds its own log only: the project's resolutions are the manager's (docs/tasks.md "Chats").
   // ^ The main chat leaves out the rows of threads (threads.js); a thread's sheet draws them.
-  const everything = ready ? conversation(entries, room ? [] : overview?.resolutions ?? [], items, checkItems, chat?.asks ?? [], chat?.needs ?? []) : [];
+  const everything = ready ? conversation(entries, room ? [] : overview?.resolutions ?? [], items, checkItems, chat?.asks ?? [], chat?.marks ?? []) : [];
   const { main: rows, bars } = threadsOf(everything);
   const openThread = (key) => { location.hash = sheetHash(id, "thread", key); };
   // The sent message shows until the log has it.
@@ -1057,7 +1058,7 @@ export function Manager({ project: id, sheet = null, task = null, item = null, c
     : row.kind === "check" ? html`<${CheckBubble} key=${row.key} project=${id} row=${row} names=${names} fresh=${isNew} onReply=${replyTo} link=${link} />`
     : row.kind === "need" ? (inThread ? null : [html`<${NeedLine} key=${row.key} row=${row} fresh=${isNew} onOpen=${openThread} />`, !/^(ask|check)-/.test(bars.get(row.key)?.newest.key) && link])
     : row.kind === "ask" ? html`<${AskBubble} key=${row.key} project=${id} row=${row} words=${words} fresh=${isNew}>
-        <${AskActions} project=${id} room=${room} need=${row.need} onFail=${() => threadField.current?.focus()} /></${AskBubble}>`
+        <${AskActions} project=${id} room=${room} need=${row.turn} onFail=${() => threadField.current?.focus()} /></${AskBubble}>`
     : html`<${Note} key=${row.key} row=${row} />`;
   };
   // ^ What the rows read besides their own fields: a new day (a row's time says its day once it is

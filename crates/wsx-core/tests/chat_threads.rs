@@ -7,8 +7,10 @@ use std::collections::HashSet;
 use wsx_core::task::chat::{chat_rows, Names, OpenAsk, RowKind};
 use wsx_core::task::chat_host::ChatEntry;
 use wsx_core::task::checks::CheckItem;
+use wsx_core::task::needs::{Ask, AskKind};
 use wsx_core::task::thread::{
-    bars, group_checks, in_main, listed, mark_unread, preview, read_since, rows_of, ThreadState,
+    bars, group_checks, in_main, listed, mark_unread, open_now, preview, read_since, rows_of,
+    ThreadState,
 };
 
 #[test]
@@ -364,4 +366,77 @@ fn a_tasks_check_items_and_the_talk_about_them_are_one_thread_under_its_row() {
         (root.text.as_str(), root.thread_state),
         ("#7 landed · all checked", Some(ThreadState::Done))
     );
+}
+
+/// A mark's key, thread, ask and To check item.
+type Placed<'a> = (&'a str, Option<&'a str>, Option<AskKind>, Option<&'a str>);
+
+/// The web places nothing: what it lays over its rows (`thread::open_now`) carries the task's
+/// row that asks, each ask in its thread, each To check item and the Threads list.
+#[test]
+fn what_is_open_comes_placed_with_its_rows() {
+    let log: Vec<ChatEntry> = [
+        json!({ "unix_ms": 100, "kind": "message", "id": 1, "from": "events", "text": "#7 ready", "short": [{ "task": 7, "text": "#7 ready" }] }),
+        json!({ "unix_ms": 110, "kind": "reply", "id": 2, "to": [1], "asks": true, "text": "#7 asks for a push too. Land it?" }),
+    ]
+    .iter()
+    .map(|line| serde_json::from_value(line.clone()).unwrap())
+    .collect();
+    let item: CheckItem = serde_json::from_value(json!({
+        "id": "c1", "task": 7, "revision": 1, "commit": "abc", "check": "the row",
+        "pass_if": "it is", "state": "open", "unix_ms": 90, "added_unix_ms": 90,
+    }))
+    .unwrap();
+    let ask = |kind: AskKind, since: u64, reply: Option<u64>, text: &str| Ask {
+        chat: "demo".into(),
+        kind,
+        task: Some(7),
+        thread: "task-7".into(),
+        line: "#7: land it".into(),
+        since_unix_ms: since,
+        ask: reply,
+        text: text.into(),
+        ..Ask::default()
+    };
+    // ^ In `Attention`'s order: the most urgent kind first.
+    let asks = [
+        ask(AskKind::Approval, 120, None, "Approve push of #7"),
+        ask(AskKind::Land, 110, Some(2), "Land it?"),
+        ask(AskKind::Check, 90, None, ""),
+    ];
+    let refs: Vec<&ChatEntry> = log.iter().collect();
+    let mut rows = chat_rows(&refs, &[], &[], &[], &Names { own: "Atlas" });
+    group_checks(&mut rows, std::slice::from_ref(&item));
+    let (marks, threads) = open_now(rows, &asks, &[item]);
+    let placed: Vec<Placed> = marks
+        .iter()
+        .map(|row| {
+            (
+                row.key.as_str(),
+                row.thread.as_deref(),
+                row.turn.as_ref().map(|turn| turn.kind),
+                row.check_item.as_deref(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        placed,
+        [
+            // ^ The task's one row, the lead's reply that asks the land, the approval, the item.
+            ("task-7", None, Some(AskKind::Approval), None),
+            ("reply-2", Some("task-7"), Some(AskKind::Land), None),
+            (
+                "ask-task-7-0",
+                Some("task-7"),
+                Some(AskKind::Approval),
+                None
+            ),
+            ("check-c1", Some("task-7"), None, Some("c1")),
+        ]
+    );
+    let listed: Vec<(&str, Option<ThreadState>)> = threads
+        .iter()
+        .map(|row| (row.key.as_str(), row.thread_state))
+        .collect();
+    assert_eq!(listed, [("task-7", Some(ThreadState::YourTurn))]);
 }

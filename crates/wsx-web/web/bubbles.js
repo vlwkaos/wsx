@@ -25,38 +25,27 @@ const leading = (row) => row.task != null && row.text.startsWith(`#${row.task} `
 // and "#3 was closed") shows once, as the event line (docs/web-client-tasks.md "Project screen").
 // `asks`: the ids of the open questions in the newest read (wsx-core `open_asks`), also for
 // rows an earlier read brought.
-export function conversation(entries, resolutions, approvals = [], checks = [], asks = [], needs = []) {
-  const rows = entries.map((row) => ({
+export function conversation(entries, resolutions, approvals = [], checks = [], asks = [], marks = []) {
+  const read = (row) => ({
     ...row, at: row.unix_ms, asks: row.id != null && asks.includes(row.id),
     approvals: row.approvals && approvals.filter((item) => row.approvals.includes(item.approval)),
-  }));
-  // ^ A task's items are in its thread, under the task's row (wsx-core `thread::group_checks`): the chat shows the row.
-  for (const item of checks) rows.push({ kind: "check", at: item.added_unix_ms, key: `check-${item.id}`, item, thread: `task-${item.task}` });
-  // ^ A thread that asks the owner says so on its root and holds its asks whole (wsx-core
-  // `thread::mark_asks`). `needs` is whole in every read, so an answered one goes.
-  for (const need of needs) {
-    const key = need.thread;
-    const task = key.startsWith("task-") ? need.task : null;
-    const at = rows.findLastIndex((row) => row.key === key || (task != null && row.task === task && (row.kind === "line" || row.post)));
-    const when = at < 0 ? need.since_unix_ms : rows[at].at;
-    // ^ A task's root says what to do; a message that asked stays as written.
-    const root = task != null || at < 0
-      ? { ...rows[at], kind: "need", key, task, at: when, unix_ms: when, text: need.line, need, thread: null, thread_state: "your_turn", post: false }
-      : { ...rows[at], thread: null, thread_state: "your_turn" };
-    if (at < 0) rows.push(root); else rows[at] = root;
-    for (const [nth, ask] of need.asks.entries()) {
-      // ^ The reply that asks is there already: no second copy of its words.
-      const told = ask.ask == null ? -1 : rows.findIndex((row) => row.id === ask.ask && (row.key === key || row.thread === key));
-      if (told >= 0) {
-        if (rows[told].thread === key) rows[told] = { ...rows[told], kind: "ask", need: ask };
-        continue;
-      }
-      if (!ask.text && !ask.options.length) continue;
-      // ^ A land is asked above the task's To check items, which the host adds just before it.
-      const askedAt = ask.kind !== "land" ? ask.since_unix_ms
-        : Math.min(ask.since_unix_ms, ...rows.filter((row) => row.kind === "check" && row.thread === key).map((row) => row.at - 1));
-      rows.push({ kind: "ask", key: `ask-${key}-${nth}`, thread: key, at: askedAt, name: ask.task != null ? `#${ask.task}` : "wsx", text: ask.text, attachments: ask.attachments, need: ask });
+  });
+  const rows = entries.map(read);
+  // ^ What is open now, placed by the server (wsx-core `thread::open_now`) and whole in every
+  // read, so an answered one goes. A mark takes the place of the row it names.
+  const items = new Map(checks.map((item) => [item.id, item]));
+  for (const mark of marks) {
+    if (mark.check_item) {
+      const item = items.get(mark.check_item);
+      if (item) rows.push({ ...mark, kind: "check", at: item.added_unix_ms, item });
+      continue;
     }
+    // ^ A task has one row: its root takes the place of the task's newest line.
+    const root = mark.turn && !mark.thread;
+    const at = rows.findLastIndex((row) => row.key === mark.key || (mark.id != null && row.id === mark.id && row.thread === mark.thread)
+      || (root && (row.kind === "line" || row.post) && row.task === mark.task));
+    const marked = { ...read(mark), kind: !mark.turn ? mark.kind : root ? "need" : "ask", post: false };
+    if (at < 0) rows.push(marked); else rows[at] = { ...rows[at], ...marked, at: rows[at].at };
   }
   // ^ After the needs: a resolution is no task's newest line, whatever its time (a waiting row put
   // there took the answer's line away and showed the task twice).
@@ -192,11 +181,11 @@ const relativeOf = (project) => {
 };
 
 // The approvals a manager reply asked for, as one small tag each under the bubble: it opens the
-// Needs you list at that approval's row, the one place to approve (docs/web-client-tasks.md
+// For you list at that approval's row (docs/web-client-tasks.md
 // "Project screen"). A decided approval is no longer in `items`, so its tag goes.
 const NeedTags = ({ items, onShow }) => items.map((item) => html`
-  <button class="bubble-need" type="button" key=${item.approval} onClick=${() => onShow(item.approval)} aria-label=${`Show in Needs you: ${item.label}`}>
-    <span>Needs you: ${item.label}</span>
+  <button class="bubble-need" type="button" key=${item.approval} onClick=${() => onShow(item.approval)} aria-label=${`Show in For you: ${item.label}`}>
+    <span>Your turn: ${item.label}</span>
   </button>`);
 
 // ^ The chat of a row's peer key as wsx-core's `Party::from_key` reads it: `chat:<name>`.
@@ -310,7 +299,7 @@ export function StatusLine({ project, row, fresh }) {
 // The row of a task that waits for the owner: what to do first, what to check, then what lands, its
 // title and how long it has waited. A tap opens its thread, where the ask is whole.
 export function NeedLine({ row, fresh, onOpen }) {
-  const { line, check, lands, title, since_unix_ms: since } = row.need;
+  const { line, check, lands, title, since_unix_ms: since } = row.turn;
   return html`
     <button class="need-line" type="button" data-key=${row.key} data-at=${row.at} data-fresh=${fresh ? "" : null} onClick=${() => onOpen(row.key)}>
       <span class="need-what">${line}</span>
@@ -325,7 +314,7 @@ export function AskBubble({ project, row, words, fresh, children }) {
   return html`
     <${Frame} side="in" speaker="manager" first last time=${clock(row.at)} attrs=${attrs}
       author=${html`<p class="bubble-author" aria-hidden="true">${row.name}</p>`} head=${html`<p class="bubble-tag">Your turn</p>`}>
-      <div class="bubble-body"><${Markdown} text=${row.text || row.need.line} files=${row.attachments} words=${words} relative=${relativeOf(project)} prose /></div>
+      <div class="bubble-body"><${Markdown} text=${row.turn.text || row.turn.line} files=${row.attachments} words=${words} relative=${relativeOf(project)} prose /></div>
       <${Attachments} files=${row.attachments} />
       ${children}
     <//>`;

@@ -512,8 +512,8 @@ pub fn group_checks(rows: &mut Vec<ChatRow>, items: &[CheckItem]) {
 }
 
 /// A thread that asks the owner says so on its root, and holds its asks whole. A task's root is
-/// one row saying what to do; another thread's is the message that asked. `asks` are the chat's
-/// (`needs::Attention::of`). For a view that reads the whole window each time (the TUI).
+/// one row saying what to do; another thread's is the message that asked. `rows`: the chat's
+/// newest window; `asks`: the chat's (`needs::Attention::of`).
 pub fn mark_asks(rows: &mut Vec<ChatRow>, asks: &[Ask]) {
     for turn in needs::rows(asks) {
         let key = turn.thread.clone();
@@ -543,6 +543,7 @@ pub fn mark_asks(rows: &mut Vec<ChatRow>, asks: &[Ask]) {
                 lands => format!("{lands} · {}", turn.title),
             });
             root.tokens.clear();
+            root.turn = Some(Box::new(turn.clone()));
         }
         // ^ A To check item is a row of the thread already.
         let own = asks
@@ -551,11 +552,17 @@ pub fn mark_asks(rows: &mut Vec<ChatRow>, asks: &[Ask]) {
         for (nth, ask) in own.enumerate() {
             // ^ The reply that asks is there already: no second copy of its words.
             let said = |row: &ChatRow| {
-                row.id == ask.ask && (row.key == key || row.thread.as_deref() == Some(&key))
+                ask.ask.is_some()
+                    && row.id == ask.ask
+                    && (row.key == key || row.thread.as_deref() == Some(&key))
             };
-            if (ask.text.is_empty() && ask.options.is_empty())
-                || (ask.ask.is_some() && rows.iter().any(said))
-            {
+            if let Some(reply) = rows.iter_mut().find(|row| said(row)) {
+                if reply.thread.is_some() {
+                    reply.turn = Some(Box::new(ask.clone()));
+                }
+                continue;
+            }
+            if ask.text.is_empty() && ask.options.is_empty() {
                 continue;
             }
             let choices: String = ask
@@ -567,18 +574,53 @@ pub fn mark_asks(rows: &mut Vec<ChatRow>, asks: &[Ask]) {
             let name = ask
                 .task
                 .map_or_else(|| "wsx".into(), |task| format!("#{task}"));
+            // ^ A land is asked above the task's To check items, which the host adds just before it.
+            let items = asks.iter().filter(|other| {
+                ask.kind == AskKind::Land && other.thread == key && other.kind == AskKind::Check
+            });
+            let asked_at = items
+                .map(|item| item.since_unix_ms.saturating_sub(1))
+                .fold(ask.since_unix_ms, u64::min);
             let mut row = ChatRow::line(
                 format!("ask-{key}-{nth}"),
-                ask.since_unix_ms,
+                asked_at,
                 format!("{}\n{choices}", ask.text).trim().to_string(),
             );
             row.kind = RowKind::Message;
             row.author = Some(Speaker::Agent);
             row.name = Some(name);
             row.thread = Some(key.clone());
+            row.turn = Some(Box::new(ask.clone()));
             rows.push(row);
         }
     }
+}
+
+/// What is open in a chat now, placed, for a view that holds the rows of earlier reads and
+/// replaces this with each read: the rows to lay over its own (a task's row that asks, an ask in
+/// its thread, a thread that asks, each To check item) and the Threads list. `rows`: the chat's
+/// newest window; `items`: every To check item of its tasks.
+pub fn open_now(
+    mut rows: Vec<ChatRow>,
+    asks: &[Ask],
+    items: &[CheckItem],
+) -> (Vec<ChatRow>, Vec<ChatRow>) {
+    mark_asks(&mut rows, asks);
+    let threads = listed(&rows).into_iter().cloned().collect();
+    let mut marks: Vec<ChatRow> = rows
+        .into_iter()
+        .filter(|row| {
+            row.turn.is_some()
+                || (row.thread.is_none() && row.thread_state == Some(ThreadState::YourTurn))
+        })
+        .collect();
+    marks.extend(items.iter().map(|item| {
+        let mut row = ChatRow::line(check_key(&item.id), item.added_unix_ms, String::new());
+        row.thread = Some(task_key(item.task));
+        row.check_item = Some(item.id.clone());
+        row
+    }));
+    (marks, threads)
 }
 
 /// A task's thread follows its task, not who wrote last: while the task is in progress the lead

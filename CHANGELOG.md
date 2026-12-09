@@ -24,6 +24,8 @@ Releases before 0.43.0 are on [GitHub Releases](https://github.com/vlwkaos/wsx/r
 
 ### Changed
 
+- Tasks (web and TUI): a task reads *Your turn*, *In progress*, *Stopped* or *Live* (deployed where the project has a deploy command, else landed), and a thread *Your turn*, *Lead working* or *Done*. For you counts one row for each thread that waits on you, and an approval of a task is in that task's thread.
+- Tasks: a task that cannot go on (blocked, failed, a plan, an interrupted turn, any later stop) goes to its chat first; you see it once the chat has tried, with *Try again* and *Close it*. A usage limit is no longer your turn, a question of a task that waits for another reaches its chat, and a *Fail* with no note starts a turn of its chat.
 - Chat (web and TUI): a skill of yours stands out in a message and in the message line, and reads `/<name>` where it was written `owner:<name>`; `wsx project workflow show` prints it so, and `workflow step` takes `/<name>`.
 - Tasks: every worker and chat has all of the owner's skills with no config, as names in its instructions whose `SKILL.md` it reads itself; `tasks.skills`, `tasks.skillsOnly` and `task new --skills` are removed.
 - Tasks: a chat's `wsx task close --discard` needs no approval. What a close drops (commits, uncommitted files) is first kept under `refs/wsx/dropped/` for `tasks.prune.droppedDays` (default 14), and the answer says how to restore it. A chat never closes a task on `hand`.

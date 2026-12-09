@@ -626,7 +626,14 @@ pub struct ChatRow {
     /// goes to its bubble, else to the To check list at it.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub quoted_check: Option<String>,
-    /// On the row of a task that waits for the owner (`thread::mark_needs`): what lands and its
+    /// What the row asks the owner (`thread::mark_asks`): of a task's root, its thread's row; of
+    /// a row in a thread, that ask.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub turn: Option<Box<super::needs::Ask>>,
+    /// The To check item the row is, of a view that draws it among the rows (`thread::open_now`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub check_item: Option<String>,
+    /// On the row of a task that waits for the owner (`thread::mark_asks`): what lands and its
     /// title, under the `text` that says what to do and the `note` that says what to check.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub need: Option<String>,
@@ -713,6 +720,8 @@ impl ChatRow {
             post: false,
             level: None,
             approvals: Vec::new(),
+            turn: None,
+            check_item: None,
             provisional: None,
             danger: false,
             queued: false,
@@ -747,6 +756,8 @@ pub struct Reading {
     pub items: Vec<CheckItem>,
     /// What this chat asks the owner (`needs::Attention::of`).
     pub asks: Vec<super::needs::Ask>,
+    /// Every To check item of the viewer's tasks, decided ones too.
+    pub checked: Vec<CheckItem>,
 }
 
 /// The one read of a chat for the web, the TUI and `wsx chat read`: the names the viewer sees
@@ -798,6 +809,7 @@ pub fn read_for(
         approvals,
         items,
         asks,
+        checked: every,
     })
 }
 

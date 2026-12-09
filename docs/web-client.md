@@ -249,7 +249,7 @@ The device's budget is 240 requests a minute (`Paired`, `crates/wsx-web/src/http
 
 The manifest has 192 and 512 px PNG icons. The service worker caches the shell and serves it when offline; API and media requests are never cached by it. A subscription endpoint must be on one of `push.service_origins` (default: FCM, Mozilla and Apple).
 
-- App badge: every push carries `badge`, the items that need the owner (listed blocked agent sessions plus each granted project's task `needs`). The service worker sets it on push, the page whenever its data changes, and clears it at 0 (`navigator.setAppBadge` where it exists).
+- App badge: every push carries `badge`, the items that need the owner (listed blocked agent sessions plus each granted project's task `counts.needs`). The service worker sets it on push, the page whenever its data changes, and clears it at 0 (`navigator.setAppBadge` where it exists).
 
 ## Notifications
 
