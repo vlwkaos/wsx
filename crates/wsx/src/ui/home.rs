@@ -1,4 +1,4 @@
-//! Chat mode's Home and For you, the New chat form over them, and the usage screen (`u`).
+//! Chat mode's Home (and its For you filter), the New chat form over them, and the usage screen (`u`).
 //! ref: docs/tasks.md "TUI"
 use super::{
     chat_view::muted,
@@ -37,7 +37,6 @@ pub fn render(frame: &mut Frame, area: Rect, home: &Home) {
     let chrome = lines.len();
     let listed = match home.screen {
         Screen::Home => chat_lines(home, width),
-        Screen::ForYou => you_lines(home, width),
         Screen::Routines => routine_lines(home, width),
     };
     frame.render_widget(Paragraph::new(lines), inner);
@@ -114,7 +113,7 @@ fn below(area: Rect, rows: usize) -> Rect {
     }
 }
 
-/// The header row: `Home` and `For you` with what waits, the shown one as a chip; nothing while a
+/// The header row: `Home`, `For you` with what waits and `Routines`, the shown one as a chip; nothing while a
 /// chat shows.
 pub fn render_header(frame: &mut Frame, area: Rect, home: &Home) {
     if (home.view.is_none() || home.wide.get()) && home.usage.is_none() {
@@ -123,20 +122,20 @@ pub fn render_header(frame: &mut Frame, area: Rect, home: &Home) {
 }
 
 fn tabs(home: &Home) -> Line<'static> {
-    let waiting = home.waiting();
+    let waiting = home.waiting;
     let tab = |name: String, shown: bool| match shown {
         true => Span::styled(format!(" {name} "), theme::group_chip(true)),
         false => Span::styled(format!(" {name} "), Style::default().fg(theme::TEXT)),
     };
     Line::from(vec![
-        tab("Home".into(), home.screen == Screen::Home),
+        tab("Home".into(), home.screen == Screen::Home && !home.you),
         Span::raw(" "),
         tab(
             match waiting {
                 0 => "For you".into(),
                 waiting => format!("For you {waiting}"),
             },
-            home.screen == Screen::ForYou,
+            home.screen == Screen::Home && home.you,
         ),
         Span::raw(" "),
         tab(
@@ -211,7 +210,13 @@ fn empty(home: &Home, words: &str) -> Listed {
 /// question's name is in the warning colour. The selected chat is one block over both lines.
 fn chat_lines(home: &Home, width: usize) -> Listed {
     if home.chats.is_empty() {
-        return empty(home, "No chats yet: (n)ew chat");
+        return empty(
+            home,
+            match home.you {
+                true => "Nothing waits for you",
+                false => "No chats yet: (n)ew chat",
+            },
+        );
     }
     let mut lines = Vec::new();
     let (mut owners, mut headings, mut selected_at) = (Vec::new(), Vec::new(), 0);
@@ -246,11 +251,7 @@ fn chat_lines(home: &Home, width: usize) -> Listed {
             selected_at = lines.len();
         }
         owners.extend([Some(at); 2]);
-        let marks = super::workspace_tree::tray_marks(
-            row.counts.running,
-            row.counts.needs,
-            row.counts.check,
-        );
+        let marks = for_you(row.counts.turns);
         let marks_width: usize = marks.iter().map(Span::width).sum();
         let when = age(row.last_unix_ms);
         let right = marks_width + 1 + when.chars().count();
@@ -272,8 +273,22 @@ fn chat_lines(home: &Home, width: usize) -> Listed {
             true => Span::raw(""),
             false => Span::styled(truncate_to_width(&format!(" · {}", row.lead), rest), quiet),
         };
-        let rest = rest.saturating_sub(lead.width()) + private.len();
-        let mut first = vec![name, lead, Span::styled(fit(private, rest), subtle)];
+        // ^ A working lead is marked beside its name (session mode's spinner in the working tone):
+        // the second line says what the chat needs, the mark says the lead is busy, nothing more.
+        let working = Span::styled(
+            match row.busy {
+                true => format!(" {}", home.areas.spinner.get()),
+                false => String::new(),
+            },
+            Style::default().fg(theme::WORKING),
+        );
+        let rest = rest.saturating_sub(lead.width() + working.width()) + private.len();
+        let mut first = vec![
+            name,
+            lead,
+            working,
+            Span::styled(fit(private, rest), subtle),
+        ];
         first.extend(marks);
         first.push(Span::styled(format!(" {when}"), subtle));
         let projects = match row.main {
@@ -281,16 +296,7 @@ fn chat_lines(home: &Home, width: usize) -> Listed {
             false => format!("  {} · ", row.projects.join(", ")),
         };
         let projects = Span::styled(truncate_to_width(&projects, block), quiet);
-        // ^ A working lead is marked before the line, as the web's typing dots: session mode's
-        // spinner in the working tone.
-        let mark = Span::styled(
-            match row.busy {
-                true => format!("{} ", home.areas.spinner.get()),
-                false => String::new(),
-            },
-            Style::default().fg(theme::WORKING),
-        );
-        let rest = block.saturating_sub(projects.width() + mark.width());
+        let rest = block.saturating_sub(projects.width());
         let said = Span::styled(
             truncate_to_width(&row.line, rest),
             Style::default().fg(tone(theme::TEXT_MUTED)),
@@ -298,7 +304,7 @@ fn chat_lines(home: &Home, width: usize) -> Listed {
         let pad = " ".repeat(rest.saturating_sub(said.width()));
         let both = [
             Line::from(first),
-            Line::from(vec![projects, mark, said, Span::raw(pad)]),
+            Line::from(vec![projects, said, Span::raw(pad)]),
         ];
         match selected {
             true => lines.extend(both.map(|line| line.patch_style(theme::selected_block()))),
@@ -310,6 +316,18 @@ fn chat_lines(home: &Home, width: usize) -> Listed {
         headings,
         lines,
         selected: Some(selected_at),
+    }
+}
+
+/// What waits for the owner in a row, in words in the attention color (`3 for you`), a space before
+/// it; nothing for none: the lead's work and the counts of kinds are the chat's, not Home's.
+fn for_you(turns: usize) -> Vec<Span<'static>> {
+    match turns {
+        0 => Vec::new(),
+        turns => vec![Span::styled(
+            format!(" {turns} for you"),
+            Style::default().fg(theme::WARNING),
+        )],
     }
 }
 
@@ -329,23 +347,21 @@ fn folder_line(home: &Home, at: usize, width: usize) -> Line<'static> {
     )];
     if folded {
         let rows = home.chats.iter().filter(|row| row.folder == *folder);
-        let (mut count, mut running, mut needs, mut check) = (0, 0, 0, 0);
+        let (mut count, mut turns) = (0, 0);
         for row in rows {
             count += 1;
-            running += row.counts.running;
-            needs += row.counts.needs;
-            check += row.counts.check;
+            turns += row.counts.turns;
         }
         spans.push(Span::styled(
             format!(" ({count})"),
             Style::default().fg(theme::TEXT_SUBTLE),
         ));
-        spans.extend(super::workspace_tree::tray_marks(running, needs, check));
+        spans.extend(for_you(turns));
     }
     Line::from(spans)
 }
 
-/// A selected line of one row (a For you item, a folded folder): the row style, and every word in
+/// A selected line of one row (a folded folder): the row style, and every word in
 /// the text color, which every mark's color would otherwise lose on the selection.
 fn selected_line(line: Line<'static>) -> Line<'static> {
     let spans: Vec<Span> = line
@@ -407,62 +423,6 @@ fn routine_lines(home: &Home, width: usize) -> Listed {
         headings: Vec::new(),
         lines,
         selected: Some(home.selected),
-    }
-}
-
-/// The For you list: a band per chat, an item a line under it with the mark of its kind.
-fn you_lines(home: &Home, width: usize) -> Listed {
-    if home.items.is_empty() {
-        return empty(home, "Nothing waits for you");
-    }
-    let (mut lines, mut chosen, mut owners) = (Vec::new(), 0, Vec::new());
-    for (at, item) in home.items.iter().enumerate() {
-        let new_band = at == 0 || {
-            let before = &home.items[at - 1];
-            (&before.chat, before.project) != (&item.chat, item.project)
-        };
-        if new_band {
-            if at > 0 {
-                lines.push(Line::raw(""));
-            }
-            let mut heading = vec![Span::styled(
-                truncate_to_width(&item.shown, width.saturating_sub(2)),
-                Style::default().fg(theme::TEXT).bold(),
-            )];
-            if home.is_busy(item.project, &item.chat) {
-                heading.push(Span::styled(
-                    format!(" {}", home.areas.spinner.get()),
-                    Style::default().fg(theme::WORKING),
-                ));
-            }
-            lines.push(Line::from(heading));
-            // ^ A band's heading and the gap above it belong to no item.
-            owners.resize(lines.len(), None);
-        }
-        let (mark, color) = match item.kind.as_str() {
-            "question" => ("?", theme::WARNING),
-            "check" => ("✓", theme::ACCENT),
-            _ => ("!", theme::WARNING),
-        };
-        let mut line = Line::from(vec![
-            Span::styled(format!("  {mark} "), Style::default().fg(color)),
-            Span::styled(
-                truncate_to_width(&item.label, width.saturating_sub(4)),
-                Style::default().fg(theme::TEXT),
-            ),
-        ]);
-        if at == home.selected {
-            chosen = lines.len();
-            line = selected_line(line);
-        }
-        lines.push(line);
-        owners.push(Some(at));
-    }
-    Listed {
-        lines,
-        selected: Some(chosen),
-        owners,
-        headings: Vec::new(),
     }
 }
 

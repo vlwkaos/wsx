@@ -29,8 +29,9 @@ use wsx_core::task::{
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Screen {
+    /// The open chats; with `Home::you` only those that wait for the owner (the web's For you, a
+    /// filter of its Threads list), in the same layout, sidebar included.
     Home,
-    ForYou,
     /// Every project's routines, from the ledgers' `routines` (the web's Routines list).
     Routines,
 }
@@ -140,18 +141,6 @@ impl TextForm for LineForm {
     }
 }
 
-/// One thread that waits for the owner (`needs::rows`), under its chat.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct YouRow {
-    pub chat: String,
-    pub project: usize,
-    pub shown: String,
-    pub kind: String,
-    pub label: String,
-    /// The task whose thread holds it; 0 for one in a message's thread.
-    pub task: u64,
-}
-
 /// What a project's last ledger read gave.
 #[derive(Default)]
 struct Read {
@@ -181,7 +170,10 @@ pub struct Home {
     read_now: bool,
     pub screen: Screen,
     pub chats: Vec<ChatRow>,
-    pub items: Vec<YouRow>,
+    /// Only the chats that wait for the owner (`Tab` from Home), the rows of `chats` in the same
+    /// layout; `waiting` counts the threads that wait in every chat.
+    pub you: bool,
+    pub waiting: usize,
     pub routines: Vec<RoutineRow>,
     /// What a routine action (`r` run now, `e` on or off) is doing, read off the UI thread.
     acting: Option<mpsc::Receiver<(String, bool)>>,
@@ -225,7 +217,8 @@ impl Home {
             read_now: false,
             screen: Screen::Home,
             chats: Vec::new(),
-            items: Vec::new(),
+            you: false,
+            waiting: 0,
             routines: Vec::new(),
             acting: None,
             selected: 0,
@@ -368,10 +361,6 @@ impl Home {
         chat || (listed
             && match self.screen {
                 Screen::Home => self.chats.iter().any(|row| row.busy),
-                Screen::ForYou => self
-                    .items
-                    .iter()
-                    .any(|item| self.is_busy(item.project, &item.chat)),
                 Screen::Routines => false,
             })
     }
@@ -382,11 +371,6 @@ impl Home {
         self.busy = busy;
         self.mark_busy();
         changed
-    }
-
-    /// The lead of `chat` (of project `project`) is working now.
-    pub fn is_busy(&self, project: usize, chat: &str) -> bool {
-        self.busy.contains(&(project, chat.to_string()))
     }
 
     fn mark_busy(&mut self) {
@@ -424,17 +408,17 @@ impl Home {
         let before = self.selected_target();
         let ledgers: Vec<Option<&Value>> =
             self.reads.iter().map(|read| read.ledger.as_ref()).collect();
-        (self.chats, self.items) = build(&self.projects, &ledgers);
+        self.chats = build(&self.projects, &ledgers);
+        self.waiting = self.chats.iter().map(|row| row.counts.turns).sum();
+        if self.you {
+            self.chats.retain(|row| row.counts.turns > 0);
+        }
         self.routines = routines_of(&ledgers);
         self.mark_busy();
         self.selected = before
             .and_then(|(chat, project)| match self.screen {
                 Screen::Home => self
                     .chats
-                    .iter()
-                    .position(|row| row.chat == chat && row.project == project),
-                Screen::ForYou => self
-                    .items
                     .iter()
                     .position(|row| row.chat == chat && row.project == project),
                 Screen::Routines => self
@@ -462,10 +446,6 @@ impl Home {
                 .chats
                 .get(self.selected)
                 .map(|row| (row.chat.clone(), row.project)),
-            Screen::ForYou => self
-                .items
-                .get(self.selected)
-                .map(|row| (row.chat.clone(), row.project)),
             Screen::Routines => self
                 .routines
                 .get(self.selected)
@@ -477,23 +457,18 @@ impl Home {
     pub fn len(&self) -> usize {
         match self.screen {
             Screen::Home => self.chats.len(),
-            Screen::ForYou => self.items.len(),
             Screen::Routines => self.routines.len(),
         }
     }
 
-    /// The marks of what waits for the owner, as the For you tab counts them.
-    pub fn waiting(&self) -> usize {
-        self.items.len()
-    }
-
-    /// `Tab`: Home, For you, Routines, Home again.
+    /// `Tab`: Home, For you (Home's chats that wait), Routines, Home again.
     pub fn switch(&mut self) {
-        self.screen = match self.screen {
-            Screen::Home => Screen::ForYou,
-            Screen::ForYou => Screen::Routines,
-            Screen::Routines => Screen::Home,
-        };
+        match (self.screen, self.you) {
+            (Screen::Home, false) => self.you = true,
+            (Screen::Home, true) => (self.screen, self.you) = (Screen::Routines, false),
+            (Screen::Routines, _) => self.screen = Screen::Home,
+        }
+        self.rebuild();
         self.point(0);
     }
 
@@ -647,8 +622,9 @@ impl Home {
             Action::Delete if self.screen == Screen::Home => {
                 self.close_chat = self.selected_chat().map(|_| self.selected);
             }
-            Action::InputEscape if self.screen != Screen::Home => {
-                self.screen = Screen::Home;
+            Action::InputEscape if self.screen != Screen::Home || self.you => {
+                (self.screen, self.you) = (Screen::Home, false);
+                self.rebuild();
                 self.selected = 0;
             }
             Action::SetAlias if self.screen == Screen::Routines => self.routine_action(false),
@@ -807,7 +783,7 @@ impl Home {
     }
 
     /// One key while the sidebar has the keys: the list's own, the chat beside it following the
-    /// selection. `Enter` gives the keys to the chat, `Tab` goes to For you. True when `wsx chat`
+    /// selection. `Enter` gives the keys to the chat, `Tab` shows the chats that wait for you. True when `wsx chat`
     /// ends (`Esc`).
     pub fn rail_key(&mut self, action: &Action) -> bool {
         match action {
@@ -822,8 +798,14 @@ impl Home {
                 false
             }
             Action::InputTab | Action::InputBackTab => {
-                self.close_view();
                 self.switch();
+                // ^ The chats that wait keep the sidebar; Routines fills the screen.
+                match self.screen {
+                    Screen::Home => {
+                        self.sync_preview();
+                    }
+                    Screen::Routines => self.close_view(),
+                }
                 false
             }
             _ => {
@@ -888,8 +870,7 @@ impl Home {
             .flatten()
     }
 
-    /// `Enter`: the chat of the row; on For you the chat that holds the item, with a task item's
-    /// task beside it.
+    /// `Enter`: the chat of the row.
     fn open_selected(&mut self) {
         match self.screen {
             Screen::Home if self.stands(self.selected) => self.fold(Some(false)),
@@ -900,19 +881,6 @@ impl Home {
                 }
             }
             Screen::Routines => {}
-            Screen::ForYou => {
-                let Some(row) = self.items.get(self.selected).cloned() else {
-                    return;
-                };
-                let main = self
-                    .chats
-                    .iter()
-                    .any(|chat| chat.main && chat.chat == row.chat && chat.project == row.project);
-                self.open(row.project, (!main).then_some(row.chat));
-                if let (Some(view), true) = (&mut self.view, row.task > 0) {
-                    view.open_task(row.task);
-                }
-            }
         }
     }
 
@@ -1134,14 +1102,11 @@ impl UsageView {
     }
 }
 
-/// The rows of Home and the items of For you from each project's ledger (`None`: not read yet).
-/// A chat is one row, under its main project or the first project it runs in; Home lists the
-/// chats that are listed, newest message first, and For you groups the items by chat.
-fn build(
-    projects: &[(String, PathBuf)],
-    ledgers: &[Option<&Value>],
-) -> (Vec<ChatRow>, Vec<YouRow>) {
-    let (mut chats, mut items) = (Vec::new(), Vec::new());
+/// The rows of Home from each project's ledger (`None`: not read yet). A chat is one row, under
+/// its main project or the first project it runs in; Home lists the chats that are listed,
+/// newest message first.
+fn build(projects: &[(String, PathBuf)], ledgers: &[Option<&Value>]) -> Vec<ChatRow> {
+    let mut chats = Vec::new();
     for (project, ((name, _), ledger)) in projects.iter().zip(ledgers).enumerate() {
         let Some(ledger) = ledger else {
             continue;
@@ -1161,26 +1126,6 @@ fn build(
             let shown = chat["shown"].as_str().unwrap_or(id).to_string();
             let counts: ChatCounts =
                 serde_json::from_value(chat["counts"].clone()).unwrap_or_default();
-            for item in ledger["for_you"].as_array().into_iter().flatten() {
-                if item["chat"] == chat["name"] {
-                    items.push(YouRow {
-                        chat: id.to_string(),
-                        project,
-                        shown: shown.clone(),
-                        kind: item["kind"].as_str().unwrap_or_default().to_string(),
-                        label: [&item["line"], &item["title"]]
-                            .into_iter()
-                            .filter_map(Value::as_str)
-                            .filter(|words| !words.is_empty())
-                            .collect::<Vec<_>>()
-                            .join(" · "),
-                        task: item["thread"]
-                            .as_str()
-                            .and_then(|key| key.strip_prefix("task-")?.parse().ok())
-                            .unwrap_or_default(),
-                    });
-                }
-            }
             if chat["listed"].as_bool().unwrap_or(true) {
                 let first = need(chat);
                 chats.push(ChatRow {
@@ -1208,12 +1153,10 @@ fn build(
     }
     chats.sort_by_key(|row| std::cmp::Reverse(row.last_unix_ms));
     // ^ Folders as the web's Home lists them: each where its newest chat is, no folder last.
-    let chats = chats_home::sections(chats, |row| row.folder.clone())
+    chats_home::sections(chats, |row| row.folder.clone())
         .into_iter()
         .flat_map(|section| section.items)
-        .collect();
-    items.sort_by(|a, b| (&a.shown, a.project).cmp(&(&b.shown, b.project)));
-    (chats, items)
+        .collect()
 }
 
 /// Every project's routines, in project order, from the ledgers' `routines` rows.
@@ -1302,7 +1245,7 @@ mod tests {
                           "for_you": [{ "chat": "wsx", "kind": "question", "line": "Friday or Monday?", "thread": "reply-3" }] });
         let app = json!({ "chats": [chat("app", "app", true, 30), chat("shared", "app", false, 40),
                                     json!({ "name": "gone", "shown": "gone", "projects": ["app"], "listed": false })] });
-        let (chats, items) = build(&projects, &[Some(&wsx), Some(&app)]);
+        let chats = build(&projects, &[Some(&wsx), Some(&app)]);
         let names: Vec<_> = chats
             .iter()
             .map(|row| (row.chat.as_str(), row.project))
@@ -1311,11 +1254,6 @@ mod tests {
         assert_eq!(chats[2].line, "Friday or Monday?");
         assert!(chats[2].asks);
         assert_eq!(chats[1].line, "app said");
-        assert_eq!(items.len(), 1);
-        assert_eq!(
-            (items[0].chat.as_str(), items[0].kind.as_str()),
-            ("wsx", "question")
-        );
     }
 
     /// A wide Home keeps the chat New chat made beside the list until a read lists its row,
@@ -1351,5 +1289,55 @@ mod tests {
         all.push(chat("docs", "wsx", false, 0));
         list(&mut home, Value::Array(all));
         assert_eq!(home.chats[home.selected].chat, "wsx");
+    }
+
+    /// `Tab` on Home goes to For you, Home's chats that wait for the owner, in the same layout (a
+    /// wide Home keeps its sidebar and the chat beside it follows), then Routines, then Home. `Esc`
+    /// on For you is Home. The rows say what waits in words.
+    #[test]
+    fn for_you_is_a_filter_of_home_and_keeps_the_sidebar() {
+        let mut home = Home::new(vec![("wsx".into(), "/nonexistent".into())]);
+        let waiting = |name: &str, turns: u32, at: u64| {
+            json!({ "name": name, "shown": name, "main": false, "projects": ["wsx"], "last_unix_ms": at,
+                    "counts": { "turns": turns, "needs": turns } })
+        };
+        home.reads[0].ledger = Some(
+            json!({ "chats": [waiting("qa", 0, 30), waiting("docs", 2, 20), waiting("ops", 1, 10)] }),
+        );
+        home.wide.set(true);
+        home.rebuild();
+        assert_eq!(home.waiting, 3);
+        assert_eq!(home.chats.len(), 3);
+        home.switch();
+        let names: Vec<_> = home.chats.iter().map(|row| row.chat.as_str()).collect();
+        assert_eq!(
+            (home.screen, home.you, names),
+            (Screen::Home, true, vec!["docs", "ops"])
+        );
+        assert!(
+            home.sync_preview(),
+            "the chat beside follows the filtered list"
+        );
+        assert_eq!(
+            home.view.as_ref().unwrap().chat.chat.as_deref(),
+            Some("docs")
+        );
+        // ^ A key of the sidebar: Tab goes on to Routines, which fills the screen; Esc is Home.
+        home.rail_key(&Action::InputTab);
+        assert_eq!(
+            (home.screen, home.you, home.view.is_none()),
+            (Screen::Routines, false, true)
+        );
+        home.switch();
+        assert_eq!(
+            (home.screen, home.you, home.chats.len()),
+            (Screen::Home, false, 3)
+        );
+        home.switch();
+        home.key(&Action::InputEscape);
+        assert_eq!(
+            (home.screen, home.you, home.chats.len()),
+            (Screen::Home, false, 3)
+        );
     }
 }

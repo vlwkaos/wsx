@@ -5280,6 +5280,96 @@ fn chats_home(app: &mut App) -> &mut crate::home::Home {
     home
 }
 
+/// A Home row says what waits for the owner in words, one count and none for zero, and the working
+/// lead's spinner stands beside the lead's name on the first line: the second line says what the
+/// chat needs and nothing there reads as a task in progress.
+#[test]
+fn a_home_row_says_what_waits_in_words_and_marks_the_working_lead_on_its_name() {
+    use wsx_core::task::needs::ChatCounts;
+    let (mut app, _terminal) = chats_app(80);
+    let home = chats_home(&mut app);
+    home.chats[0].counts = ChatCounts {
+        running: 1,
+        open: 3,
+        turns: 2,
+        needs: 1,
+        check: 1,
+        asks: 1,
+    };
+    home.chats[0].line = "#617: Pick A or B".into();
+    home.chats[0].busy = true;
+    let spinner = home.areas.spinner.get();
+    let buffer = draw_chats(&mut app, 80);
+    let lines: Vec<String> = (0..buffer.area.height)
+        .map(|y| {
+            (0..buffer.area.width)
+                .map(|x| buffer[(x, y)].symbol())
+                .collect()
+        })
+        .collect();
+    let first = lines
+        .iter()
+        .position(|line| line.contains("shared"))
+        .unwrap();
+    assert!(
+        lines[first].contains("2 for you") && lines[first].contains(spinner),
+        "{}",
+        lines[first]
+    );
+    assert!(
+        !lines[first].contains(['✓', '!', '…']),
+        "no icon marks: {}",
+        lines[first]
+    );
+    assert!(
+        lines[first + 1].contains("#617: Pick A or B") && !lines[first + 1].contains(spinner),
+        "{}",
+        lines[first + 1]
+    );
+    // ^ The row of the chat that waits for nothing has no count.
+    let quiet = lines
+        .iter()
+        .position(|line| line.contains("plain"))
+        .unwrap();
+    assert!(!lines[quiet].contains("for you"), "{}", lines[quiet]);
+}
+
+/// The chat's header shows one count of what waits for the owner, and nothing for none; the help
+/// names the keys the chat has.
+#[test]
+fn the_chat_header_shows_no_zero_counts_and_the_help_matches_the_keys() {
+    let (mut app, _terminal) = chats_app(80);
+    chats_home(&mut app).open(0, None);
+    let text = |buffer: &ratatui::buffer::Buffer| -> String {
+        (0..buffer.area.height)
+            .flat_map(|y| (0..buffer.area.width).map(move |x| (x, y)))
+            .map(|at| buffer[at].symbol())
+            .collect()
+    };
+    let drawn = text(&draw_chats(&mut app, 80));
+    assert!(
+        !["to check", "approval", "question", "for you"]
+            .iter()
+            .any(|word| drawn.contains(word)),
+        "{drawn}"
+    );
+    chats_home(&mut app).view.as_mut().unwrap().chat.every =
+        vec![crate::task_chat::Item::Approval {
+            id: "a1".into(),
+            label: "push main".into(),
+        }];
+    let drawn = text(&draw_chats(&mut app, 80));
+    assert!(
+        drawn.contains("1 for you") && !drawn.contains("to check"),
+        "{drawn}"
+    );
+    let help = crate::ui::help::CHATS.join("\n");
+    assert!(!help.contains("  P  "), "P has no handler in chat mode");
+    for key in ["  T  ", "  1-6  ", "For you", "Routines"] {
+        assert!(help.contains(key), "{key}");
+    }
+}
+
 /// A click on a row of Home opens that chat; Esc brings the list back.
 #[test]
 fn a_click_on_a_home_row_opens_that_chat() {
@@ -5905,9 +5995,11 @@ fn a_working_lead_turns_a_spinner_on_its_row_and_in_its_chat() {
         !row_text(&busy, list.y + 1).contains(first),
         "the first row's lead is idle"
     );
-    let second = row_text(&busy, list.y + 3);
+    // ^ The spinner stands beside the lead's name on the row's first line, not before its words.
+    let (name, second) = (row_text(&busy, list.y + 2), row_text(&busy, list.y + 3));
+    assert!(name.contains("plain") && name.contains(first), "{name}");
     assert!(
-        second.contains(&format!("{first} plain said hello")),
+        second.contains("plain said hello") && !second.contains(first),
         "{second}"
     );
     assert!(
@@ -5919,9 +6011,9 @@ fn a_working_lead_turns_a_spinner_on_its_row_and_in_its_chat() {
     let turned = draw_chats(&mut app, 80);
     let next = crate::app::SPINNER_FRAMES[1];
     assert!(
-        row_text(&turned, list.y + 3).contains(next),
+        row_text(&turned, list.y + 2).contains(next),
         "{}",
-        row_text(&turned, list.y + 3)
+        row_text(&turned, list.y + 2)
     );
     // ^ Inside the chat the status line starts with it.
     chats_home(&mut app).open(0, Some("plain".into()));
@@ -6221,6 +6313,9 @@ fn a_click_on_an_image_line_goes_to_the_opener() {
 #[test]
 fn the_routines_screen_lists_the_routines_in_words() {
     let (mut app, mut terminal) = chats_app(80);
+    // ^ Tab: Home, For you (the chats that wait), Routines.
+    app.dispatch(Action::InputTab, &mut terminal).unwrap();
+    app.dispatch(Action::InputTab, &mut terminal).unwrap();
     chats_home(&mut app).routines = vec![
         crate::home::RoutineRow {
             project: 0,
@@ -6243,8 +6338,6 @@ fn the_routines_screen_lists_the_routines_in_words() {
             last: None,
         },
     ];
-    app.dispatch(Action::InputTab, &mut terminal).unwrap();
-    app.dispatch(Action::InputTab, &mut terminal).unwrap();
     assert_eq!(chats_home(&mut app).screen, crate::home::Screen::Routines);
     let screen = draw_chats(&mut app, 80);
     let rows: Vec<String> = (0..6u16)
