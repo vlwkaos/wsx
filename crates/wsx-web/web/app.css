@@ -1161,8 +1161,9 @@ a.talk-name::after { content: ""; position: absolute; bottom: 0; left: 50%; tran
 .pill[data-tone="attention"] { color: var(--color-attention); }
 /* A device that cannot act has no composer: the pills have a bar of their own. */
 .pill-bar { flex: 0 0 auto; padding: var(--space-2) var(--column-inset); background: var(--color-surface); border-top: var(--border-width) solid var(--color-hairline); }
-/* ^ A pill says its word and its count, on every width: `Tasks 3`. */
-.pill-label { display: inline; }
+/* ^ The label follows the count from 900 px, in the bar of a device that cannot act and in a composer with three pills. */
+.pill-label { display: none; }
+.app[data-wide] .pill-bar .pill-label, .app[data-wide] .pills:not(.pill-bar) .pill-label { display: inline; }
 @media (hover: hover) { .pill:hover { background: var(--color-raised); } }
 /* With the keyboard up the reservoir steps aside while the `#` or `/` list is open. */
 body[data-keyboard] .chat:has(.slash) .reservoir { display: none; }

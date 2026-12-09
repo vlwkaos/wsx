@@ -163,7 +163,7 @@ function Pills({ counts, open, onToggle, bar = false }) {
         <button class="pill" type="button" key=${tray.key} data-kind=${tray.key} data-tone=${tray.tone?.(counts) ?? null} aria-pressed=${open === tray.key}
           aria-controls=${open === tray.key ? "reservoir-list" : null} aria-label=${trayWords(tray, counts)}
           onClick=${() => onToggle(tray.key)}>
-          <span class="pill-label" aria-hidden="true">${tray.label}</span><span class="pill-count"><${Tick} value=${tray.count(counts)} /></span>
+          <${Icon} name=${tray.icon} /><span class="pill-count"><${Tick} value=${tray.count(counts)} /></span><span class="pill-label" aria-hidden="true">${tray.label}</span>
         </button>`)}
     </div>`;
 }
