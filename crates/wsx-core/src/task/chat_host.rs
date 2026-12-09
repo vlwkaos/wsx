@@ -664,6 +664,9 @@ pub struct RepoState {
     pub decisions_seen: u64,
     /// Ends of approved runs (`Ran` lines) already turned into events. Absent: none yet.
     pub runs_seen: Option<u64>,
+    /// The `unix_ms` of the newest bare Fail of a To check item seen.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub checks_seen_ms: Option<u64>,
     /// The `unix_ms` of the newest deploy record already turned into events.
     pub deploys_seen_ms: Option<u64>,
     /// The `finished_epoch` of the newest routine run already turned into events.

@@ -1635,7 +1635,7 @@ fn notice(scope: &Scope, watch: &mut Watch) {
             .then(|| needs::sign_in_asks_owner(&record))
             .flatten();
         if (before != Some(now) || signed_out.is_some())
-            && needs::pushes(needs::stage(&dir, &record, land_auto), &record)
+            && needs::pushes(needs::stage(&dir, &record, land_auto))
         {
             let repeat = signed_out.is_some_and(|since| {
                 watch.signed_out.insert((scope.project, record.id), since) == Some(since)

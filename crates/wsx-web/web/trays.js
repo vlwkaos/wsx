@@ -42,9 +42,9 @@ export function TrayIcons({ counts }) {
 // The For you list of Home: what waits for the owner in every chat (`api/tasks/for-you`, one entry
 // for each chat that has anything: its `needs`, `asks` and `check_items`). A task, an approval and a
 // question each count as one item, a To check item too; the row's words sort them by what the owner does:
-// questions (a question, a task that waits for the owner's word), approvals, tasks to land or close, checks (a To check item) and stopped tasks (failed or blocked).
+// questions (a question, a task that waits for the owner's word), approvals, tasks to land or close, checks (a To check item) and stopped tasks.
 const WORD = { ask: ["question", "questions"], waiting: ["question", "questions"], approval: ["approval", "approvals"], land: ["to land", "to land"], unchanged: ["to close", "to close"],
-  failed: ["stopped", "stopped"], blocked: ["stopped", "stopped"] };
+  stopped: ["stopped", "stopped"] };
 const CHECK = ["check", "checks"];
 export const forYouItems = (chat) => [...needing(chat), ...(chat.check_items ?? []).map((item) => ({ ...item, kind: "check" }))];
 export function forYouWords(chats) {

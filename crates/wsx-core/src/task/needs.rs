@@ -40,8 +40,8 @@ impl Stage {
 }
 
 /// The one rule for "the owner is needed": an open task needs the owner when it waits on the
-/// owner (`status::waits_on`), or on disk or the usage limit, which nobody else can act on. Every
-/// count, list, band and push of a task reads this. ref: docs/tasks.md "Status"
+/// owner (`status::waits_on`), on disk or on a failed sign-in, which nobody else can act on.
+/// Every count, list, band and push of a task reads this. ref: docs/tasks.md "Status"
 pub fn stage(dir: &TaskDir, record: &TaskRecord, land_auto: bool) -> Stage {
     match record.state {
         TaskState::Landed => return Stage::Done,
@@ -50,21 +50,28 @@ pub fn stage(dir: &TaskDir, record: &TaskRecord, land_auto: bool) -> Stage {
         _ if record.waits_on(WaitOn::Hand) => return Stage::Working,
         _ => {}
     }
-    match status::waits_on(dir, record, land_auto) {
-        Some(on) if matches!(on.kind, Holder::Owner | Holder::Disk | Holder::Limit) => {
-            NeedKind::of(record.state).map_or(Stage::Working, Stage::NeedsYou)
-        }
-        _ => Stage::Working,
-    }
+    let kind = match status::waits_on(dir, record, land_auto).map(|on| on.kind) {
+        Some(Holder::Owner) => match status::lead_ask(record) {
+            // ^ The lead's question is a question, whatever stopped the task; a ready one's
+            // keeps the Land button.
+            Some(_) if record.state != TaskState::Ready => Some(NeedKind::Waiting),
+            None if status::stopped(dir, record) => Some(NeedKind::Stopped),
+            _ => NeedKind::of(record.state),
+        },
+        // ^ Only the owner can free the disk or sign an account in again. A usage limit ends by
+        // itself.
+        Some(Holder::Disk) => NeedKind::of(record.state),
+        Some(Holder::Limit) if sign_in_asks_owner(record).is_some() => NeedKind::of(record.state),
+        _ => None,
+    };
+    kind.map_or(Stage::Working, Stage::NeedsYou)
 }
 
 /// Whether a task that needs the owner is news for a push: an answer is asked of the owner, or
-/// its account's sign-in failed and only the owner can fix it (the task waits on its own agent,
-/// docs/tasks.md "Agents"). Not a usage limit (the host continues by itself), a ready task (the
-/// page shows it) or a failed one.
-pub fn pushes(stage: Stage, record: &TaskRecord) -> bool {
+/// its account's sign-in failed and only the owner can fix it. Not a ready task (the page shows
+/// it) or a stopped one (the reminder reaches it).
+pub fn pushes(stage: Stage) -> bool {
     stage.need() == Some(NeedKind::Waiting)
-        && (!record.waits_on(WaitOn::Limit) || sign_in_asks_owner(record).is_some())
 }
 
 /// When the failed sign-in of a task's account began, once it asks the owner: one failure from
@@ -77,7 +84,7 @@ pub fn sign_in_asks_owner(record: &TaskRecord) -> Option<u64> {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum NeedKind {
     Waiting,
-    Failed,
+    Stopped,
     Land,
 }
 
@@ -86,7 +93,7 @@ impl NeedKind {
     fn of(state: TaskState) -> Option<Self> {
         match state {
             TaskState::Waiting => Some(Self::Waiting),
-            TaskState::Failed => Some(Self::Failed),
+            TaskState::Failed => Some(Self::Stopped),
             TaskState::Ready => Some(Self::Land),
             _ => None,
         }
@@ -95,7 +102,7 @@ impl NeedKind {
     pub fn rank(self) -> u8 {
         match self {
             Self::Waiting => 0,
-            Self::Failed => 1,
+            Self::Stopped => 1,
             Self::Land => 3,
         }
     }
@@ -103,7 +110,7 @@ impl NeedKind {
     pub fn name(self) -> &'static str {
         match self {
             Self::Waiting => "waiting",
-            Self::Failed => "failed",
+            Self::Stopped => "stopped",
             Self::Land => "land",
         }
     }
@@ -217,6 +224,30 @@ fn pictures(record: &TaskRecord, result: Option<&serde_json::Value>) -> String {
     shown
 }
 
+/// The choices of a stopped task: each is sent to its chat as the owner's answer.
+const STOPPED_CHOICES: [&str; 2] = ["Try again", "Close it"];
+
+/// What a stopped task says: why in a line, and the whole the owner reads, which ends with what
+/// its lead did. Never empty.
+fn halted(record: &TaskRecord, summary: &str) -> (String, String) {
+    let why = match &record.waiting {
+        Some(waiting) if !waiting.reason.trim().is_empty() => waiting.reason.trim().to_string(),
+        _ if record.state == TaskState::Failed => "it failed".into(),
+        _ => "it cannot go on".into(),
+    };
+    let mut read = vec![why.clone()];
+    if record.state == TaskState::Failed && !summary.trim().is_empty() {
+        read.push(summary.trim().to_string());
+    }
+    // ^ A task of the owner's own has no lead, and someone's own stop asked none to try.
+    match status::lead_tried(record) {
+        Some(words) if words.trim().is_empty() => read.push("Its chat has not answered.".into()),
+        Some(words) => read.push(format!("Its chat said: {}", words.trim())),
+        None => {}
+    }
+    (why, read.join("\n\n"))
+}
+
 fn task_need(dir: &TaskDir, record: &TaskRecord, kind: NeedKind) -> TaskNeed {
     let result = view::read_result(dir);
     let summary = result
@@ -234,16 +265,22 @@ fn task_need(dir: &TaskDir, record: &TaskRecord, kind: NeedKind) -> TaskNeed {
         let outcomes = result.as_ref().map(view::check_outcomes);
         status::ready_ask(dir, record, &outcomes.unwrap_or_default())
     });
+    let halted = (kind == NeedKind::Stopped).then(|| halted(record, summary));
     let words = match kind {
         _ if led.is_some() => what(record.id, led.unwrap_or_default()),
         NeedKind::Waiting => what(record.id, reason.unwrap_or_default()),
         NeedKind::Land if asked => what(record.id, reason.unwrap_or_default()),
         NeedKind::Land => ready.as_ref().map(|ready| ready.row.clone()),
-        NeedKind::Failed => Some("read why it failed".into()),
+        NeedKind::Stopped => halted
+            .as_ref()
+            .and_then(|(why, _)| what(record.id, &format!("stopped: {why}"))),
     };
     // ^ A question at the end of a done result is read with the whole summary above it.
     let whole = led.or_else(|| reason.filter(|_| !asked)).unwrap_or(summary);
-    let (mut text, options) = split_options(whole);
+    let (mut text, mut options) = split_options(whole);
+    if let Some((_, read)) = halted {
+        (text, options) = (read, STOPPED_CHOICES.map(str::to_string).to_vec());
+    }
     if let Some(ready) = &ready {
         let lands = match ready.lands.as_str() {
             "" => String::new(),
@@ -344,7 +381,7 @@ pub fn task_needs(project_id: &str, land_auto: bool) -> Vec<(String, TaskNeed)> 
     // ^ The most urgent kind first, then the one that has waited longest; To check items last.
     let rank = |kind: &str| match kind {
         "waiting" => 0,
-        "failed" => 1,
+        "stopped" => 1,
         "land" => 3,
         _ => 4,
     };

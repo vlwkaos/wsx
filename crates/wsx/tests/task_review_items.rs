@@ -26,6 +26,17 @@ fn auto_land(extra: &str) -> Fixture {
     fixture
 }
 
+fn wait_for<T>(label: &str, mut test: impl FnMut() -> Option<T>) -> T {
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(40);
+    loop {
+        if let Some(value) = test() {
+            return value;
+        }
+        assert!(std::time::Instant::now() < deadline, "{label}: timeout");
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    }
+}
+
 fn count(entries: &[Value], kind: &str) -> usize {
     entries.iter().filter(|entry| entry["kind"] == kind).count()
 }
@@ -558,6 +569,38 @@ fn the_owner_passes_and_fails_items_and_a_fail_starts_a_linked_fix_task() {
         .map(|i| i["id"].as_str().unwrap().to_string())
         .collect();
     assert_eq!(open, ["c3"]);
+    // ^ A Fail with no words starts no task: the lead hears it and takes a turn.
+    let said = fixture.wsx(&["chat", "say", "hello"]);
+    assert!(said.status.success(), "{said:?}");
+    let chat_log = fixture.root.join("state/wsx/tasks/chats/demo/log.jsonl");
+    // ^ The repo's service takes what already happened as its baseline when it first starts.
+    wait_for("the repo service saved its first state", || {
+        fs::read_dir(fixture.root.join("state/wsx/tasks"))
+            .ok()?
+            .filter_map(Result::ok)
+            .any(|entry| {
+                fs::read_to_string(entry.path().join("repo.json"))
+                    .is_ok_and(|state| state.contains("checks_seen_ms"))
+            })
+            .then_some(())
+    });
+    let bare = fixture.json(&["project", "check", "fail", "c3", "--json"]);
+    assert_eq!(bare["changed"][0]["state"], "failed");
+    assert!(bare["changed"][0]["fix_task"].is_null(), "{bare}");
+    let event = wait_for("the fail reaches the lead", || {
+        fs::read_to_string(&chat_log)
+            .ok()?
+            .lines()
+            .filter_map(|line| serde_json::from_str::<Value>(line).ok())
+            .find(|entry| {
+                entry["from"] == "events"
+                    && entry["text"]
+                        .as_str()
+                        .is_some_and(|text| text.contains("check c3 failed by the owner"))
+            })
+    });
+    // ^ `wakes` is left out of a short that starts a turn.
+    assert!(event["short"][0].get("wakes").is_none(), "{event}");
     // ^ No checks prove the fix, so it waits ready; it has no commits and closes plainly.
     let closed = fixture.wsx(&["task", "close", &fix]);
     assert!(closed.status.success(), "{closed:?}");

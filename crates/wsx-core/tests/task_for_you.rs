@@ -179,7 +179,8 @@ fn the_list_and_the_counts_of_a_chat_agree() {
     let body = record(
         orphan.id,
         "waiting",
-        json!({ "moved_to": home.name(), "waiting": { "on": "owner", "reason": reason } }),
+        json!({ "moved_to": home.name(), "waiting": { "on": "owner", "reason": reason },
+            "state_unix_ms": wsx_core::task::now_unix_ms() }),
     );
     fs::write(orphan.file(RECORD_FILE), serde_json::to_vec(&body).unwrap()).unwrap();
     orphan

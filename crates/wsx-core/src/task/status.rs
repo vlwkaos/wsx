@@ -115,32 +115,39 @@ pub struct WaitsOn {
 /// The one rule of who an open task waits on, read from its `state`, `waiting`, `hold` and
 /// `after`; none for a landed or closed task. A ready task waits for its review job while the
 /// project lands by itself (`land_auto`, `tasks.land.auto`), checks prove it and no review of
-/// this revision has ended (`under_review`); else it waits on the owner, as a held one, a
-/// stopped landing, a plan and a failed task do; a wait on its check-run is the check's. One
-/// that waits for another task (`after`) waits on that task. A stop its chat was woken to
-/// answer (`wakes_its_chat`: blocked, an orphan, a result that asks, nothing to land) waits on
-/// that chat's lead, on the owner only while the lead asks the owner about it (`lead_ask`).
-/// ref: docs/tasks.md "Status", "Landing", "Review"
+/// this revision has ended (`under_review`); a held one and a stopped landing wait on the owner,
+/// a wait on its check-run is the check's. A stop its chat is woken to answer (`wakes_its_chat`:
+/// blocked, an orphan, an interrupted turn, a plan, a failure, a result that asks, nothing to
+/// land) waits on that chat's lead until the lead has tried (`lead_tried`) or asks the owner
+/// about it (`lead_ask`). One parked on another task (`after`) waits on that task, unless the
+/// lead asks. ref: docs/tasks.md "Status", "Landing", "Review"
 pub fn waits_on(dir: &TaskDir, record: &TaskRecord, land_auto: bool) -> Option<WaitsOn> {
-    let entered = record.state_unix_ms.max(record.created_unix_ms);
+    let entered = entered(record);
     let on = |kind| WaitsOn {
         kind,
         task: None,
         since_unix_ms: entered,
     };
-    let after = record.after.as_ref().map(|after| WaitsOn {
-        kind: Holder::Task,
-        task: Some(after.task),
-        since_unix_ms: after.since_unix_ms,
-    });
-    let answerer = || {
-        if lead_chat(record).is_none() || !wakes_its_chat(dir, record) {
-            return on(Holder::Owner);
-        }
-        lead_ask(record).map_or(on(Holder::Lead), |ask| WaitsOn {
+    let after = || {
+        record.after.as_ref().map(|after| WaitsOn {
+            kind: Holder::Task,
+            task: Some(after.task),
+            since_unix_ms: after.since_unix_ms,
+        })
+    };
+    let asked = || {
+        lead_ask(record).map(|ask| WaitsOn {
             kind: Holder::Owner,
             task: None,
             since_unix_ms: ask.unix_ms,
+        })
+    };
+    let answerer = || {
+        asked().unwrap_or_else(|| {
+            let leads = lead_chat(record).is_some()
+                && wakes_its_chat(dir, record)
+                && lead_tried(record).is_none();
+            on(if leads { Holder::Lead } else { Holder::Owner })
         })
     };
     Some(
@@ -161,22 +168,28 @@ pub fn waits_on(dir: &TaskDir, record: &TaskRecord, land_auto: bool) -> Option<W
             (_, Some(WaitOn::Load)) => on(Holder::Queue),
             (_, Some(WaitOn::Limit)) => on(Holder::Limit),
             (_, Some(WaitOn::Hand | WaitOn::LandStopped)) => on(Holder::Owner),
-            (_, Some(WaitOn::Plan)) => after.unwrap_or(on(Holder::Owner)),
+            (_, Some(WaitOn::Plan)) => asked().or_else(after).unwrap_or_else(answerer),
             (_, Some(WaitOn::Owner)) if owner_waits_after(dir, record) => {
-                after.unwrap_or(on(Holder::Owner))
+                asked().or_else(after).unwrap_or(on(Holder::Owner))
             }
             (_, Some(WaitOn::Owner | WaitOn::Asks)) => answerer(),
             (TaskState::Ready, None) if record.hold.is_some() => on(Holder::Owner),
-            (TaskState::Ready, None) => {
-                after.unwrap_or_else(|| match under_review(dir, record, land_auto) {
-                    true => on(Holder::Review),
-                    false => answerer(),
-                })
+            (TaskState::Ready, None) if record.after.is_some() => {
+                asked().or_else(after).unwrap_or(on(Holder::Owner))
             }
-            (TaskState::Failed, None) => on(Holder::Owner),
+            (TaskState::Ready, None) => match under_review(dir, record, land_auto) {
+                true => on(Holder::Review),
+                false => answerer(),
+            },
+            (TaskState::Failed, None) => answerer(),
             (TaskState::Working | TaskState::Waiting, None) => on(Holder::Host),
         },
     )
+}
+
+/// When the task entered its state; its creation in a record from before that field.
+fn entered(record: &TaskRecord) -> u64 {
+    record.state_unix_ms.max(record.created_unix_ms)
 }
 
 /// The open chat whose lead answers for the task (`chats::owner`), none when no chat is open.
@@ -188,15 +201,51 @@ fn lead_chat(record: &TaskRecord) -> Option<super::store::ChatDir> {
 }
 
 /// The open question to the owner by that lead about this task alone (`chat::named_task`),
-/// asked since the task stopped.
+/// asked since the task stopped. However old: it asks while the task stays so.
 pub fn lead_ask(record: &TaskRecord) -> Option<super::chat::OpenAsk> {
-    super::chat::asking(&lead_chat(record)?, super::now_unix_ms())
+    super::chat::asking_since(&lead_chat(record)?, record.state_unix_ms)
         .ok()?
         .into_iter()
         .rfind(|ask| {
             ask.unix_ms >= record.state_unix_ms
                 && super::chat::named_task(&ask.text) == Some(record.id)
         })
+}
+
+/// The lead's try at the task's stop: the words of its reply to an event of this task since the
+/// task entered its state, empty when it had `tasks.ownerReminder.firstHours` and gave none (a
+/// usage limit, a closed laptop). None while it may still try.
+/// ref: docs/design/owner-state/README.md "Who holds a stop"
+pub fn lead_tried(record: &TaskRecord) -> Option<String> {
+    let since = entered(record);
+    let chat = lead_chat(record)?;
+    if let Ok(Some(words)) = super::chat::lead_replied(&chat, record.id, since) {
+        return Some(words);
+    }
+    let hours = load_task_config(&record.project_path)
+        .unwrap_or_default()
+        .owner_reminder
+        .first_hours;
+    let waited = super::now_unix_ms().saturating_sub(since);
+    (waited >= hours.saturating_mul(3_600_000)).then(String::new)
+}
+
+/// Whether the owner's move on a task that waits on the owner and has no question is `Stopped`:
+/// its checks failed, someone stopped it, or its lead tried a stop and asks nothing. A task of
+/// the owner's own that stopped on its worker's question keeps the question.
+pub fn stopped(dir: &TaskDir, record: &TaskRecord) -> bool {
+    match (record.state, record.waiting.as_ref().map(|w| w.on)) {
+        (TaskState::Failed, _) => true,
+        (TaskState::Waiting, Some(WaitOn::Owner))
+            if stop_reason(dir).as_deref() == Some(STOPPED_BY_REQUEST) =>
+        {
+            true
+        }
+        (TaskState::Waiting, Some(WaitOn::Owner | WaitOn::Plan)) => {
+            wakes_its_chat(dir, record) && lead_chat(record).is_some()
+        }
+        _ => false,
+    }
 }
 
 /// Whether the task's project lands by itself (`tasks.land.auto`); an unreadable config does
@@ -378,7 +427,7 @@ fn status_of(
     waits_on: Option<WaitsOn>,
     now_ms: u64,
 ) -> Status {
-    let entered = record.state_unix_ms.max(record.created_unix_ms);
+    let entered = entered(record);
     let main = &record.default_branch;
     let approval = facts.approvals.iter().find_map(|line| match line {
         ApprovalLine::Request {
@@ -409,7 +458,28 @@ fn status_of(
         );
     }
     let lead = waits_on.is_some_and(|on| on.kind == Holder::Lead);
+    let tried = waits_on.is_some_and(|on| on.kind == Holder::Owner)
+        && record.state.is_open()
+        && stopped(dir, record)
+        && lead_ask(record).is_none();
     let mut status = match (record.state, record.waiting.as_ref()) {
+        (TaskState::Failed, _) if lead => words(
+            "lead",
+            "Waiting for its chat",
+            Some(entered),
+            "it failed",
+            "Its chat answers it, or asks you.",
+            now_ms,
+        ),
+        // ^ Someone's own stop keeps its words (`waiting_on`).
+        (TaskState::Waiting, Some(waiting)) if tried && stop_reason(dir).is_none() => words(
+            "stopped",
+            "Stopped",
+            Some(entered),
+            &waiting.reason,
+            "Try again or close it.",
+            now_ms,
+        ),
         (_, Some(waiting)) if lead => words(
             "lead",
             "Waiting for its chat",
@@ -558,14 +628,21 @@ pub fn answered_after_stop(dir: &TaskDir, record: &TaskRecord) -> bool {
             == Some(true)
 }
 
-/// Whether the task waits on the owner only in name: its worker is idle or blocked and the task
-/// waits for another to land (`after`). It asks nobody and wakes nobody; `waiting_on` says
-/// "Waiting for #m to land". A stop, or an interrupted host, is no such wait.
+/// Whether the task is parked on another (`after`): its worker is idle, or it was parked after
+/// its stop, which answers the stop. It asks nobody and wakes nobody; `waiting_on` says
+/// "Waiting for #m to land". A question asked while it already waited is a stop like any other,
+/// and so is a stop or an interrupted host.
 pub fn owner_waits_after(dir: &TaskDir, record: &TaskRecord) -> bool {
-    record.after.is_some()
-        && record.state == TaskState::Waiting
+    let Some(after) = &record.after else {
+        return false;
+    };
+    record.state == TaskState::Waiting
         && record.waits_on(WaitOn::Owner)
-        && stop_reason(dir).is_none()
+        && match turn_end(dir) {
+            Some(TurnEnd::Stopped(_)) => false,
+            Some(TurnEnd::Blocked | TurnEnd::Orphan) => after.since_unix_ms >= entered(record),
+            Some(TurnEnd::Result) | None => true,
+        }
 }
 
 /// The artifacts of a task that ended as delivered.
@@ -588,38 +665,50 @@ pub fn dropped(dir: &TaskDir) -> Option<super::Dropped> {
     .flatten()
 }
 
-/// How many times the chat that owns a task hears its worker stop on a need; from the next
-/// stop the owner decides, as after the review's rounds.
+/// How many stops of a task its lead may answer with `add`: from the next, its event tells it
+/// to ask the owner or close the task (`stops`).
 pub const CHAT_ANSWERS: usize = 2;
 
-/// Whether a task's new state starts a turn of the chat that owns it: its worker stopped on a
-/// need (a `blocked` result, or a done one that ends with a question, `WaitOn::Asks`), its
-/// wait lost its mover (`LogEvent::Orphan`), or it is ready with nothing to land where the
-/// project lands by itself (nothing else ends it), on a task a chat owns, at most `CHAT_ANSWERS` times. The chat answers with `add` or asks the owner. A
-/// stop, a host restart, a wait for another task and a task of the owner's own wake nobody. A
-/// closed owner's lines go to the main chat (`chats::owner`), which then answers in its place.
-/// ref: docs/tasks.md "Chat host"
+/// Whether a task's new state starts a turn of the chat that owns it: it cannot go on by itself.
+/// Its worker stopped on a need (a `blocked` result, or a done one that ends with a question,
+/// `WaitOn::Asks`), wrote a plan, lost its mover (`LogEvent::Orphan`) or its turn was
+/// interrupted, it failed, or it is ready with nothing to land where the project lands by itself.
+/// Every such stop, on a task a chat owns. The chat answers with `add`, closes it or asks the
+/// owner. A stop someone asked for, a wait for another task and a task of the owner's own wake
+/// nobody. A closed owner's lines go to the main chat (`chats::owner`), which then answers in its
+/// place. ref: docs/tasks.md "Chat host"
 pub fn wakes_its_chat(dir: &TaskDir, record: &TaskRecord) -> bool {
-    let auto = land_auto(record);
-    let stopped_on_a_need = match (record.state, record.waiting.as_ref().map(|w| w.on)) {
-        (TaskState::Ready, Some(WaitOn::Asks)) => true,
-        (TaskState::Ready, None) => {
-            record.nothing_to_land() && record.hold.is_none() && record.after.is_none() && auto
-        }
-        (TaskState::Waiting, Some(WaitOn::Owner)) if record.after.is_none() => {
-            matches!(turn_end(dir), Some(TurnEnd::Blocked | TurnEnd::Orphan))
-        }
-        _ => false,
-    };
-    if !stopped_on_a_need || record.owner_chat().is_none() {
+    if record.owner_chat().is_none() {
         return false;
     }
-    // ^ Each stop counts once: a `blocked` event, a done result whose summary asks (host.rs
-    // `on_result`), also one that went on to a next step, or, under auto land, a revision with
-    // nothing to land whose result asked nothing.
+    match (record.state, record.waiting.as_ref().map(|w| w.on)) {
+        (TaskState::Ready, Some(WaitOn::Asks)) | (TaskState::Failed, None) => true,
+        (TaskState::Ready, None) => {
+            record.nothing_to_land()
+                && record.hold.is_none()
+                && record.after.is_none()
+                && land_auto(record)
+        }
+        (TaskState::Waiting, Some(WaitOn::Plan)) => record.after.is_none(),
+        (TaskState::Waiting, Some(WaitOn::Owner)) => {
+            !owner_waits_after(dir, record)
+                && match turn_end(dir) {
+                    Some(TurnEnd::Blocked | TurnEnd::Orphan) => true,
+                    Some(TurnEnd::Stopped(reason)) => reason != STOPPED_BY_REQUEST,
+                    _ => false,
+                }
+        }
+        _ => false,
+    }
+}
+
+/// The task's stops on a need, each counted once: a `blocked` event, an orphan, a done result
+/// whose summary asks (host.rs `on_result`), also one that went on to a next step, or, under auto
+/// land, a revision with nothing to land whose result asked nothing.
+pub fn stops(dir: &TaskDir, record: &TaskRecord) -> usize {
+    let auto = land_auto(record);
     let mut asked = false;
-    let stops = dir
-        .read_log()
+    dir.read_log()
         .unwrap_or_default()
         .into_iter()
         .filter(|entry| match &entry.event {
@@ -634,8 +723,8 @@ pub fn wakes_its_chat(dir: &TaskDir, record: &TaskRecord) -> bool {
                 !std::mem::take(&mut asked) && *paths_total == 0 && auto
             }
             _ => false,
-        });
-    stops.count() <= CHAT_ANSWERS
+        })
+        .count()
 }
 
 /// The tone a chat draws a state word in (`Short::state`): the web's `data-tone` and the TUI's
@@ -696,7 +785,7 @@ fn waiting_on(
                 ),
                 // ^ A worker that answered blocked or idle while its task waits for another has
                 // no question: the wait for that task is the status.
-                None if record.after.is_some() => after_wait(record, now_ms),
+                None if owner_waits_after(dir, record) => after_wait(record, now_ms),
                 None => words(
                     "owner",
                     "Waiting for your answer",

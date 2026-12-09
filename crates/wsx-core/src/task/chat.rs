@@ -185,11 +185,6 @@ pub fn run_messages(dir: &ChatDir, runs: &[&RunRecord]) -> Vec<Option<u64>> {
 }
 
 /// Whether `log` reaches back past the questions that can still ask at `now`.
-fn reaches_asks(log: &[ChatEntry], now: u64) -> bool {
-    log.first()
-        .is_some_and(|entry| now.saturating_sub(entry.unix_ms) >= ASKS_WITHIN_MS)
-}
-
 /// `Delivered`, `Routed`, `Agent`, `Ping` and `Answered` entries are not conversation: they use
 /// no room.
 fn in_chat(entry: &ChatEntry) -> bool {
@@ -435,9 +430,17 @@ fn asked_in_turn(approvals: &[ApprovalLine], chat: &str, from: Option<u64>, to: 
 }
 
 /// The open questions of `dir`'s chat: the chats mark them, the Home row and the Workspace
-/// row show them in the accent, the TUI's items and the web's reservoir list them. Only the
-/// lines `open_asks` reads are parsed: on the wsx log, 7 days are 1 MB of it.
+/// row show them in the accent, the TUI's items and the web's reservoir list them.
 pub fn asking(dir: &ChatDir, now: u64) -> Result<Vec<OpenAsk>> {
+    let mut asks = asking_since(dir, now.saturating_sub(ASKS_WITHIN_MS))?;
+    asks.retain(|ask| now.saturating_sub(ask.unix_ms) < ASKS_WITHIN_MS);
+    Ok(asks)
+}
+
+/// The questions nobody answered, from the log read back to `since`: also older than
+/// `ASKS_WITHIN_MS`, for a task that stays stopped (`status::lead_ask`). Only the lines the walk
+/// reads are parsed: on the wsx log, 7 days are 1 MB of it.
+pub fn asking_since(dir: &ChatDir, since: u64) -> Result<Vec<OpenAsk>> {
     // ^ Where serde writes them: `unix_ms`, `kind` and a message's `from` first, a reply's
     // `asks` after its text, near the end (`ChatEvent`). A quote in a text is escaped, so a
     // text never holds these quoted words. The marks leave out the colon: a line written with
@@ -452,12 +455,40 @@ pub fn asking(dir: &ChatDir, now: u64) -> Result<Vec<OpenAsk>> {
                 && contains_bytes(tail, b"\"asks\"")
                 && contains_bytes(tail, b"true"))
     };
-    Ok(open_asks(
-        &dir.read_back_where(FIRST_READ_BYTES, keep, |log| reaches_asks(log, now))?,
-        &store::read_approvals(&dir.project_id).unwrap_or_default(),
-        &dir.chat,
-        now,
-    ))
+    let log = dir.read_back_where(FIRST_READ_BYTES, keep, |log| reaches(log, since))?;
+    let approvals = store::read_approvals(&dir.project_id).unwrap_or_default();
+    Ok(walk_asks(&log, &approvals, &dir.chat).0)
+}
+
+/// The lead's last reply to an event of task `task` since `since`; none while it gave none.
+pub fn lead_replied(dir: &ChatDir, task: u32, since: u64) -> Result<Option<String>> {
+    let keep = |line: &[u8]| {
+        let head = &line[..line.len().min(128)];
+        contains_bytes(head, b"\"reply\"")
+            || (contains_bytes(head, b"\"message\"") && contains_bytes(head, b"\"events\""))
+    };
+    let log = dir.read_back_where(FIRST_READ_BYTES, keep, |log| reaches(log, since))?;
+    let mut events = Vec::new();
+    let mut words = None;
+    for entry in log.iter().filter(|entry| entry.unix_ms >= since) {
+        match &entry.event {
+            ChatEvent::Message { id, short, .. }
+                if short.iter().any(|short| short.task == Some(task)) =>
+            {
+                events.push(*id);
+            }
+            ChatEvent::Reply { to, text, .. } if to.iter().any(|id| events.contains(id)) => {
+                words = Some(text.clone());
+            }
+            _ => {}
+        }
+    }
+    Ok(words)
+}
+
+/// Whether the log read so far goes back past `since`.
+fn reaches(log: &[ChatEntry], since: u64) -> bool {
+    log.first().is_some_and(|entry| entry.unix_ms <= since)
 }
 
 /// The owner dismisses the question of reply `id`: it asks no more, and no turn reads it.

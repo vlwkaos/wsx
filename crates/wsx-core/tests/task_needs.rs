@@ -10,6 +10,7 @@ use wsx_core::task::needs::{self, NeedKind};
 use wsx_core::task::stall;
 use wsx_core::task::store::{self, TaskDir, RECORD_FILE};
 use wsx_core::task::view;
+use wsx_core::task::{chat, chats, status, LogEvent};
 
 /// What the case is, its state, its creator, extra record fields, its kind of need, whether it pushes.
 type Case = (
@@ -62,7 +63,7 @@ fn one_rule_decides_the_stage_the_counts_the_push_and_the_band() {
         .unwrap()
         .extend(after.as_object().unwrap().clone());
     let held = json!({ "hold": "the owner tries it first" });
-    use NeedKind::{Failed, Land, Waiting};
+    use NeedKind::{Land, Stopped, Waiting};
     let cases: Vec<Case> = vec![
         ("an agent turn", "working", "owner", json!({}), None, false),
         ("checks run", "checking", "owner", json!({}), None, false),
@@ -87,7 +88,7 @@ fn one_rule_decides_the_stage_the_counts_the_push_and_the_band() {
             "waiting",
             "owner",
             waiting("limit"),
-            Some(Waiting),
+            None,
             false,
         ),
         (
@@ -165,7 +166,7 @@ fn one_rule_decides_the_stage_the_counts_the_push_and_the_band() {
             Some(Land),
             false,
         ),
-        ("failed", "failed", "owner", json!({}), Some(Failed), false),
+        ("failed", "failed", "owner", json!({}), Some(Stopped), false),
         ("landed", "landed", "owner", json!({}), None, false),
         ("closed", "closed", "owner", json!({}), None, false),
     ];
@@ -188,7 +189,7 @@ fn one_rule_decides_the_stage_the_counts_the_push_and_the_band() {
         let record = record.as_ref().unwrap();
         let stage = needs::stage(dir, record, false);
         assert_eq!(stage.need(), *kind, "{name}: {stage:?}");
-        assert_eq!(needs::pushes(stage, record), *pushes, "{name}");
+        assert_eq!(needs::pushes(stage), *pushes, "{name}");
         if record.state.is_open() {
             let band = chains.place(*id).unwrap().band;
             // ^ A chain that waits for the owner is Waiting: the For you list holds it.
@@ -244,7 +245,7 @@ fn one_rule_decides_the_stage_the_counts_the_push_and_the_band() {
         .unwrap()];
     let (dir, record) = tasks.iter().find(|(dir, _)| dir.id == limited).unwrap();
     let record = record.as_ref().unwrap();
-    let pushes = || needs::pushes(needs::stage(dir, record, false), record);
+    let pushes = || needs::pushes(needs::stage(dir, record, false));
     store::mark_sign_in_failed("claude", 1_000).unwrap();
     assert!(!pushes(), "no push while the host may refresh the sign-in");
     store::note_sign_in_refresh("claude", false, 2_000).unwrap();
@@ -264,5 +265,131 @@ fn one_rule_decides_the_stage_the_counts_the_push_and_the_band() {
     assert_eq!(needs::sign_in_asks_owner(record), Some(10_000));
     store::mark_sign_in_failed("claude", 10_002 + store::sign_in_retry_ms()).unwrap();
     assert_eq!(needs::sign_in_asks_owner(record), Some(10_000));
+    a_stop_is_never_nobodys_move();
     let _ = fs::remove_dir_all(&state);
+}
+
+/// The faults of the old rule, each as its own record (docs/design/owner-state/README.md): a
+/// stop is the lead's until the lead tried it or asks, then it is the owner's, and what the
+/// owner reads says what to do.
+fn a_stop_is_never_nobodys_move() {
+    const STOPS: &str = "stops-0a1b2c3d";
+    let chat = chats::create(STOPS, "stops", None, None, false).unwrap();
+    let now = wsx_core::task::now_unix_ms();
+    let said = |event: Value| chat.append(serde_json::from_value(event).unwrap()).unwrap();
+    // ^ A task of this chat that entered `state` at `since`, with the events of its log.
+    let made = |state: &str, since: u64, extra: Value, log: Vec<LogEvent>| {
+        let dir = TaskDir::allocate(STOPS).unwrap();
+        let mut body = record(dir.id, state, &format!("chat:{}", chat.name()), extra);
+        body["project_id"] = json!(STOPS);
+        body["state_unix_ms"] = json!(since);
+        fs::write(dir.file(RECORD_FILE), serde_json::to_vec(&body).unwrap()).unwrap();
+        for event in log {
+            dir.append(event).unwrap();
+        }
+        dir
+    };
+    let held = |dir: &TaskDir| {
+        let record = dir.read_record().unwrap();
+        let on = status::waits_on(dir, &record, false).unwrap().kind;
+        let need = needs::stage(dir, &record, false).need();
+        (on, need, status::wakes_its_chat(dir, &record))
+    };
+    let row = |dir: &TaskDir| {
+        needs::task_needs(STOPS, false)
+            .into_iter()
+            .map(|(_, need)| need)
+            .find(|need| need.task == dir.id)
+            .unwrap_or_else(|| panic!("#{} has no row", dir.id))
+    };
+    // ^ The task's event reaches the chat, and the lead answers it with `words`.
+    let mut next = 0;
+    let mut answered = |dir: &TaskDir, words: &str, asks: bool| {
+        next += 2;
+        said(
+            json!({ "kind": "message", "id": next - 1, "from": "events", "text": "it stopped",
+            "short": [{ "text": "waiting", "task": dir.id }] }),
+        );
+        said(json!({ "kind": "reply", "id": next, "to": [next - 1], "text": words, "asks": asks }));
+        next
+    };
+    let blocked = || LogEvent::Blocked { denials: vec![] };
+    let orphan = || LogEvent::Orphan {
+        reason: "no run is out".into(),
+    };
+    let after = |since: u64| {
+        let mut extra = waiting("owner");
+        extra["after"] =
+            json!({ "task": 9999, "text": "go", "since_unix_ms": since, "because": "needs" });
+        extra
+    };
+    use status::Holder::{Lead, Owner, Task};
+
+    // ^ A question of a task that already waited for another reaches the lead; a task parked
+    // after its question was answered by the park.
+    let asking = made("waiting", now - 1_000, after(1), vec![blocked()]);
+    assert_eq!(held(&asking), (Lead, None, true));
+    let parked = made("waiting", now - 1_000, after(now), vec![blocked()]);
+    assert_eq!(held(&parked), (Task, None, false));
+    answered(&parked, &format!("#{} Which one?", parked.id), true);
+    assert_eq!(held(&parked), (Owner, Some(NeedKind::Waiting), false));
+
+    // ^ A failed task is the lead's first; once it replied and the task is still failed, it is
+    // `Stopped`, and reads why, what the lead said and what to do.
+    let failed = made("failed", now - 1_000, json!({}), vec![]);
+    assert_eq!(held(&failed), (Lead, None, true));
+    answered(&failed, "I cannot fix this one.", false);
+    assert_eq!(held(&failed), (Owner, Some(NeedKind::Stopped), true));
+    let read = row(&failed);
+    assert_eq!(read.line, format!("#{}: stopped: it failed", failed.id));
+    assert!(read.text.contains("Its chat said: I cannot fix this one."));
+    assert_eq!(read.options, ["Try again", "Close it"]);
+
+    // ^ A dismissed question leaves the task with the owner, not with nobody.
+    let dismissed = made("waiting", now - 1_000, waiting("owner"), vec![blocked()]);
+    let ask = answered(&dismissed, &format!("#{} Go on?", dismissed.id), true);
+    assert_eq!(held(&dismissed).1, Some(NeedKind::Waiting));
+    chat::dismiss(&chat, ask, wsx_core::task::now_unix_ms()).unwrap();
+    assert_eq!(held(&dismissed), (Owner, Some(NeedKind::Stopped), true));
+
+    // ^ Past `CHAT_ANSWERS` stops the lead still holds it (kaos #9: one blocked, five orphans).
+    let log = vec![blocked(), orphan(), orphan(), orphan(), orphan(), orphan()];
+    let stuck = made("waiting", now - 1_000, waiting("owner"), log);
+    assert_eq!(held(&stuck), (Lead, None, true));
+    let record = stuck.read_record().unwrap();
+    assert_eq!(status::stops(&stuck, &record), 6);
+
+    // ^ A lead that does not answer within the reminder's first hours leaves it to the owner.
+    let silent = made("waiting", 1, waiting("owner"), vec![orphan()]);
+    assert_eq!(held(&silent).1, Some(NeedKind::Stopped));
+    let read = row(&silent);
+    assert!(
+        read.text.ends_with("Its chat has not answered."),
+        "{}",
+        read.text
+    );
+
+    // ^ An interrupted turn is the lead's to resume; a stop someone asked for is `Stopped`.
+    let stop = |reason: &str| LogEvent::Stopped {
+        reason: reason.into(),
+    };
+    let interrupted = made(
+        "waiting",
+        now - 1_000,
+        waiting("owner"),
+        vec![stop("the host restarted")],
+    );
+    assert_eq!(held(&interrupted), (Lead, None, true));
+    let asked_for = made(
+        "waiting",
+        now - 1_000,
+        waiting("owner"),
+        vec![stop(status::STOPPED_BY_REQUEST)],
+    );
+    assert_eq!(held(&asked_for), (Owner, Some(NeedKind::Stopped), false));
+
+    // ^ No row of the owner's is empty of what to do.
+    for (_, need) in needs::task_needs(STOPS, false) {
+        assert!(!need.text.is_empty() || need.kind == "land", "{need:?}");
+    }
 }

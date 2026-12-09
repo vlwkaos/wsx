@@ -161,7 +161,7 @@ export function withChips(project, source = null) {
   return chipWords.get(key);
 }
 
-export const KIND_TONE = { waiting: "attention", failed: "danger", blocked: "attention", approval: "attention", land: "accent", ask: "accent" };
+export const KIND_TONE = { waiting: "attention", stopped: "attention", approval: "attention", land: "accent", ask: "accent" };
 // One open item in words, as the owner would read it: "#4 Waiting for your answer · after #2",
 // "Approve land #3"; a task's `flow` phrase follows its label (wsx-core `view::flow`). The words are the server's `status` (wsx-core task::status, docs/tasks.md "Status"). A task that
 // waits to land reads as its chat row does (`line`, wsx-core `status::ready_ask`).
