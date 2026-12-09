@@ -15,7 +15,7 @@ but on macOS it cannot confine what it runs. Try its method by hand on
 | 1. Vet | Dependencies clean. Unsafe on the bare Mac, stops inside a wsx task |
 | 2. Method | Sound, but the proof covers only what the frozen checks exercise |
 | 3. Fit | 1.34M source tokens. Pilot part: `memory`, 34.7k |
-| 4. Pilot | Not run (blocked by step 1) |
+| 4. Pilot | nanolize not run (blocked by step 1). Its method by hand: [no go, −21%](../nanolize-pilot.md) (task 624) |
 | 5. Rollout | One task per part or repo. No wsx routine, no new wsx feature |
 
 ## 1. Vet

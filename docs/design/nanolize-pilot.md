@@ -3,6 +3,48 @@
 The pilot of the [nanolize](https://github.com/NVlabs/nanolize) method on
 `crates/wsx-core/src/memory`, with [memory.md](../memory.md) as the spec.
 
+## Verdict: no go
+
+**The rewrite passes every frozen check and cuts 21.2%; the bar is 30%.** wsx does not roll the
+method out to other parts or repos. The new checks stay; the rewrite is not kept.
+
+| File | Before | After |
+|---|---:|---:|
+| `backend.rs` | 6,027 | 4,423 |
+| `index.rs` | 6,462 | 5,257 |
+| `ir.rs` | 4,149 | 3,246 |
+| `manage.rs` | 7,593 | 5,725 |
+| `mod.rs` | 109 | 87 |
+| `record.rs` | 1,403 | 1,145 |
+| `start.rs` | 1,636 | 1,275 |
+| `store.rs` | 7,275 | 6,141 |
+| **Tokens** | **34,654** | **27,299** (−7,355; 10,397 needed) |
+| of them code | 27,381 | 24,247 (−11%) |
+| of them comments | 7,273 | 3,052 (−58%) |
+| Lines | 3,784 | 3,031 |
+| Changed callers | | none |
+
+Checks on the rewrite: `cargo fmt`, build, `clippy -D warnings`, the whole `nextest` suite and the
+`memory` scenario all pass (`wsx task check-run 1 2 3 4 memory`); no check file changed.
+
+### What stopped it
+
+- **Little was spare.** What went: a `Backend` trait over three types, own copies of the open, lock,
+  append and remove helpers, repeated record and hit building, public items no caller used.
+- **The rest is behaviour** that [memory.md](../memory.md) asks for (two engines, an external
+  backend, transcript search, the notes views, the deletion rule), and this pilot drops no feature.
+  nanolize counts dropped features as saving.
+- **Over half the cut is comments.** Deleting every comment would reach 30.03%, 10 tokens over the
+  bar. That measures the comments, not the design, so it was not done.
+
+### What the checks did not hold
+
+Reading the rewrite, three differences passed every check: some I/O error messages read otherwise,
+the search digest's append now syncs to disk, and exactly equal scores can order otherwise when a
+backend repeats a slug. A frozen check proves only what it exercises.
+
+The rewrite is the commit "memory: the pilot's rewrite" of task 624, reverted by the next one.
+
 ## Freeze (at `96e41917`)
 
 Tokens: `cl100k_base` (tiktoken 0.12.0) over the whole files; the module has no `#[cfg(test)]`.
