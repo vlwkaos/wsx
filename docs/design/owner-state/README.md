@@ -1,6 +1,6 @@
 # Owner state: one model for To check, For you and threads
 
-Proposal only, nothing is built. Owner wsx 7143. Holds the decisions 7125, 7130, 6638, 6639 and 6685. Every state, writer and screen today: [inventory.md](inventory.md).
+Steps 1-4 are built (owner wsx 7153, with the decisions at the end); step 5 is #620's. The rules as built are in [tasks.md](../../tasks.md) "Status", "Asks" and "Words"; the fault table and the inventory describe the code before the build. Owner wsx 7143. Holds the decisions 7125, 7130, 6638, 6639 and 6685. Every state, writer and screen today: [inventory.md](inventory.md).
 
 **The stored files stay. The faults are in the reading: the same fact is worked out two or three times, differently.** wsx-core gets one list of asks, and every screen reads it.
 
@@ -98,7 +98,7 @@ flowchart TD
 
 "The lead has tried" is read from the chat log: a lead reply to that task event after the task entered its state. No new field.
 
-## What is wrong today
+## What was wrong before the build
 
 | # | Fault | Proof |
 |---|---|---|
@@ -153,11 +153,17 @@ Fault 9 goes in step 1 if decision 2 is yes.
 | #619 Reply opens the thread | all of option A | approvals need a thread root too; the bar's state comes from core, not from who wrote last |
 | #620 chat reads like a chat | For you as a filter, four words, one colour, thread for an approval | "waiting on another task" is `In progress` only with no open ask; a stuck task is not `Stopped` in a list; landed with open items is `Your turn`; keep Approve and Deny only in the thread (7125, 6638: never two places); build after steps 1-2, or its screens count the wrong things |
 
-## Decisions for the owner
+## Decisions (owner wsx 7153)
 
-Each has a recommendation; steps 1-4 can start with it.
+1. A `Stopped` task is in For you, with the colour.
+2. A bare Fail wakes the lead.
+3. A stop the lead does not answer within `tasks.ownerReminder.firstHours` shows as `Stopped`.
+4. `Live` is per repository: deployed where the project has `tasks.deploy.command`, else landed. Lists read it from the deploy record (`deploys.jsonl`, field `live`).
 
-1. Is a `Stopped` task in For you, with the colour? **Yes**: only you can move it. (#620 asks the same.)
-2. Does a bare Fail wake the lead? **Yes**: nothing opens for you, and today the verdict reaches nobody.
-3. If the lead cannot answer (limit, closed chat), show `Stopped` after `tasks.ownerReminder.firstHours`? **Yes**: else the task is nobody's, which 7130's "only after the lead tried" does not cover.
-4. Does `Live` mean landed, or landed and deployed? **Landed**, with the deploy said in the thread: lists do not know the deploy today, only one task's sheet does (`server:662`).
+## What the build does differently
+
+| Proposed | Built | Why |
+|---|---|---|
+| a dismissed question wakes the lead again | the task is `Stopped` for the owner | the lead had its try; no new way to wake a chat |
+| `ChatCounts` needs, check and asks are replaced | kept, counted from the asks, plus `turns` (the For you rows) | the TUI marks and Home show them |
+| the web drops its copies of placement and thread listing | placement and the Threads list come from the server; the page still folds thread rows out of the main chat (`threadsOf`) | it draws the rows of several reads |

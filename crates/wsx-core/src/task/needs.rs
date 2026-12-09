@@ -69,7 +69,8 @@ impl Live {
     }
 
     pub fn has(&self, record: &TaskRecord) -> bool {
-        let Some(deploys) = &self.0 else {
+        // ^ A task that changed nothing in the repository has nothing a deploy could carry.
+        let Some(deploys) = self.0.as_ref().filter(|_| record.paths_total > 0) else {
             return true;
         };
         let started = |deploy: &DeployRecord| deploy.unix_ms.saturating_sub(deploy.duration_ms);
@@ -306,7 +307,7 @@ const STOPPED_CHOICES: [&str; 2] = ["Try again", "Close it"];
 
 /// What a stopped task says: why in a line, and the whole the owner reads, which ends with what
 /// its lead did. Never empty.
-fn halted(record: &TaskRecord, summary: &str) -> (String, String) {
+fn halted(dir: &TaskDir, record: &TaskRecord, summary: &str) -> (String, String) {
     let why = match &record.waiting {
         Some(waiting) if !waiting.reason.trim().is_empty() => waiting.reason.trim().to_string(),
         _ if record.state == TaskState::Failed => "it failed".into(),
@@ -317,7 +318,8 @@ fn halted(record: &TaskRecord, summary: &str) -> (String, String) {
         read.push(summary.trim().to_string());
     }
     // ^ A task of the owner's own has no lead, and someone's own stop asked none to try.
-    match status::lead_tried(record) {
+    let asked = status::wakes_its_chat(dir, record);
+    match asked.then(|| status::lead_tried(record)).flatten() {
         Some(words) if words.trim().is_empty() => read.push("Its chat has not answered.".into()),
         Some(words) => read.push(format!("Its chat said: {}", words.trim())),
         None => {}
@@ -343,7 +345,7 @@ fn task_ask(dir: &TaskDir, record: &TaskRecord, kind: AskKind) -> Ask {
         let outcomes = result.as_ref().map(view::check_outcomes);
         status::ready_ask(dir, record, &outcomes.unwrap_or_default())
     });
-    let halted = (kind == AskKind::Stopped).then(|| halted(record, summary));
+    let halted = (kind == AskKind::Stopped).then(|| halted(dir, record, summary));
     let words = match kind {
         _ if led.is_some() => what(record.id, led.unwrap_or_default()),
         AskKind::Land if asked => what(record.id, reason.unwrap_or_default()),

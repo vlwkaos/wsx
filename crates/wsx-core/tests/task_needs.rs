@@ -389,6 +389,15 @@ fn a_stop_is_never_nobodys_move() {
         vec![stop(status::STOPPED_BY_REQUEST)],
     );
     assert_eq!(held(&asked_for), (Owner, Some(AskKind::Stopped), false));
+    // ^ Nobody asked the lead to try a stop someone chose: it is not said to be silent.
+    let chosen = made(
+        "waiting",
+        1,
+        waiting("owner"),
+        vec![stop(status::STOPPED_BY_REQUEST)],
+    );
+    let read = row(&chosen).text;
+    assert!(!read.contains("Its chat"), "{read}");
 
     // ^ No row of the owner's is empty of what to do.
     for need in needs::Attention::read(STOPS, false).asks {
@@ -463,13 +472,20 @@ fn each_state_wait_and_ask_has_one_word(state: &std::path::Path) {
     )
     .unwrap();
     let settings = load_task_config(&project).unwrap();
-    let landed = |at: u64| {
-        let dir = made("landed", json!({ "state_unix_ms": at }), "/p");
+    let changed = |at: u64, paths: u32| {
+        let dir = made(
+            "landed",
+            json!({ "state_unix_ms": at, "paths_total": paths }),
+            "/p",
+        );
         dir.read_record().unwrap()
     };
+    let landed = |at: u64| changed(at, 1);
     let (early, late) = (landed(1_000), landed(9_000));
+    let delivered = changed(1_000, 0);
     let live = |record| needs::Live::read(WORDS, &settings).has(record);
     assert!(!live(&early), "nothing deployed yet");
+    assert!(live(&delivered), "a delivered task has nothing to deploy");
     let deploy = |unix_ms: u64, named: Option<Vec<u32>>| {
         let record = DeployRecord {
             kind: DeployKind::Deploy,

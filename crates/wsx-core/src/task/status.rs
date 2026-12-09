@@ -200,10 +200,19 @@ fn lead_chat(record: &TaskRecord) -> Option<super::store::ChatDir> {
     super::store::ChatDir::existing(chat).ok()?
 }
 
+/// How far back a chat log is read for what its lead did about a stop: a task that waits longer
+/// reads as one whose lead has not answered, and the log is not read whole at each look.
+const STOP_READ_MS: u64 = 30 * 24 * 3_600_000;
+
+fn since_stop(since: u64) -> u64 {
+    since.max(super::now_unix_ms().saturating_sub(STOP_READ_MS))
+}
+
 /// The open question to the owner by that lead about this task alone (`chat::named_task`),
-/// asked since the task stopped. However old: it asks while the task stays so.
+/// asked since the task stopped. Older than a chat question may be: it asks while the task stays
+/// so, up to `STOP_READ_MS`.
 pub fn lead_ask(record: &TaskRecord) -> Option<super::chat::OpenAsk> {
-    super::chat::asking_since(&lead_chat(record)?, record.state_unix_ms)
+    super::chat::asking_since(&lead_chat(record)?, since_stop(record.state_unix_ms))
         .ok()?
         .into_iter()
         .rfind(|ask| {
@@ -219,7 +228,7 @@ pub fn lead_ask(record: &TaskRecord) -> Option<super::chat::OpenAsk> {
 pub fn lead_tried(record: &TaskRecord) -> Option<String> {
     let since = entered(record);
     let chat = lead_chat(record)?;
-    if let Ok(Some(words)) = super::chat::lead_replied(&chat, record.id, since) {
+    if let Ok(Some(words)) = super::chat::lead_replied(&chat, record.id, since_stop(since)) {
         return Some(words);
     }
     let hours = load_task_config(&record.project_path)
