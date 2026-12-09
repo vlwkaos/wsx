@@ -9,6 +9,7 @@ temp HOME and state folder. The part that reads the store's log (old text kept, 
 runs when `status` names a folder with a records.jsonl, i.e. wsx's store; so does the search
 backend part, which runs wsx against scripts/fake-memory-backend.py.
 """
+import calendar
 import time
 import json
 import os
@@ -269,6 +270,9 @@ def backend_part():
     check(call('reindex')[0] == 0 and json.loads(open(calls).readlines()[-1])[0] == 'reindex', 'reindex reaches the backend')
     check(call('reindex', mode='exit3')[0] == 3, 'a backend that cannot reindex is exit 3')
 
+    json.dump([{'slug': 'loose', 'kind': 'fact', 'score': 7, 'excerpt': 'q' * 300}], open(hits, 'w'))
+    loose = next(h for h in json.loads(call('search', 'zebra')[1]) if h['slug'] == 'loose')
+    check((loose['scope'], loose['status'], loose['score'], loose['excerpt']) == (SCOPE, 'active', 1.0, 'q' * 240), loose)
     # recall: the top 5 by score of the top 20, backend and built-in together
     json.dump([hit('r%d' % n, 0.9 - n / 20) for n in range(8)], open(hits, 'w'))
     code, out, err = call('recall', 'zebra')
@@ -558,6 +562,86 @@ def sweep_part(pid):
     check('memory: deleted' not in said and (open(log).read(), os.stat(log).st_mtime_ns) == before, 'a second sweep writes nothing: ' + said)
 
 
+def outside_part(pid, project):
+    """Behaviour no part above noticed when it broke: who may write a rule, the capture of a landed
+    task, a task's result in search, a message's quote, and the refusals of the contract."""
+    tasks_root = os.path.join(ENV['XDG_STATE_HOME'], 'wsx', 'tasks')
+    deny = {'WSX_MEMORY_RULES': 'deny'}
+    new = lambda slug, kind, *more: ['add', '--kind', kind, '--slug', slug, '--text-file', '-', '--source', 'task:1', *more]
+    # an agent that cannot give the owner's word writes no rule, and changes or replaces none
+    for args in (new('denied', 'rule', '--verified-by', 'owner:1'), ('update', '--slug', 'sqlite', '--text-file', '-', '--source', 'task:1'),
+                 ('supersede', 'sqlite', 'ship-readme', '--source', 'task:1')):
+        said = exits(2, *args, text='Walrus words.', scope=pid, env=deny)
+        check('only a chat writes one' in said, said)
+    ok(*new('allowed', 'episode'), text='An episode needs no word of the owner: ocelot.', scope=pid, env=deny)
+
+    # capture of a landed task: a fact with the commit and the paths, one line, one record per memo
+    def task(n, state, **extra):
+        folder = os.path.join(tasks_root, pid, str(n))
+        os.makedirs(folder, mode=0o700)
+        record = {'id': n, 'project': 'proj', 'project_id': pid, 'project_path': project, 'default_branch': 'main', 'base': 'HEAD',
+                  'branch': 'wsx/t%d' % n, 'working_copy': folder, 'pane_id': None, 'adapter': 'claude', 'model': 'm', 'checks': [],
+                  'agent_session': None, 'state': state, 'revision': 1, 'created_unix_ms': 1, 'updated_unix_ms': 1, **extra}
+        open(os.path.join(folder, 'task.json'), 'w').write(json.dumps(record))
+        return folder
+    task(60, 'landed')
+    memo = 'Narwhal\n  memo ' + 'long ' * 80
+    capture = ['capture', '--task', '60', '--memo', memo, '--commit', 'abc1234', '--paths', 'src/a.rs,src/b.rs']
+    got = ok(*capture, scope=pid)
+    check((got['kind'], got['verified_by'], got['source'], got['commit'], got['paths']) ==
+          ('fact', 'task:60', 'task:60', 'abc1234', ['src/a.rs', 'src/b.rs']), got)
+    line = ' '.join(memo.split())
+    check(got['slug'].startswith('memo-60-') and len(got['text']) <= 240 and got['text'].endswith('…') and line.startswith(got['text'][:-1]), got)
+    check(ok(*capture, scope=pid)['slug'] == got['slug'], 'the same memo is one record')
+
+    # a task's result is searched; its newest result replaces the older one
+    folder = task(61, 'closed')
+    result = os.path.join(folder, 'result.json')
+    open(result, 'w').write(json.dumps({'result': {'summary': 'The okapi summary.', 'memo': 'tapir memo',
+        'decisions': [{'choice': 'Use pangolin', 'reason': 'small'}], 'left_open': ['Axolotl stays open']}}))
+    for word in ('okapi', 'tapir', 'pangolin', 'axolotl'):
+        found = ok('search', word, '--kind', 'result', scope=pid)
+        check([h['slug'] for h in found] == ['proj#61'] and found[0]['path'] == result, (word, found))
+    open(result, 'w').write(json.dumps({'result': {'summary': 'The capybara summary.'}}))
+    os.utime(result, (time.time() + 10, time.time() + 10))
+    check(ok('search', 'capybara', '--kind', 'result', scope=pid), 'the newer result is searched')
+    check(ok('search', 'axolotl', '--kind', 'result', scope=pid) == [], 'the older result is gone')
+
+    # a message of the main chat can be quoted by its id
+    chat_log = os.path.join(tasks_root, 'chats', 'proj', 'log.jsonl')
+    open(chat_log, 'a').write(json.dumps({'unix_ms': 2000, 'kind': 'message', 'id': 200, 'from': 'owner',
+                                          'text': 'The numbat needs a quote.'}, separators=(',', ':')) + '\n')
+    said = ok('search', 'numbat', '--kind', 'message', scope=pid)
+    check([(h['slug'], h.get('quote')) for h in said] == [('proj:200', '> message 200')], said)
+
+    # an imported rule with no known date shows none
+    log = os.path.join(tasks_root, pid, 'memory', 'records.jsonl')
+    open(log, 'a').write(json.dumps({'op': 'add', 'slug': 'undated-rule', 'kind': 'rule', 'status': 'active', 'text': 'Keep the gecko.',
+                                     'source': 'msg:1', 'updated': 1, 'undated': True}) + '\n')
+    ok(*new('after-undated', 'episode'), text='A write renders the views again.', scope=pid)
+    view = open(os.path.join(tasks_root, 'chats', 'proj', 'notes', 'decisions.md')).read()
+    check('- Keep the gecko.\n' in view, view)
+
+    # refusals, ties and several scopes
+    exits(2, 'search', 'gecko', '--kind', 'bogus', scope=pid)
+    exits(2, *new('two-titles', 'episode', '--title', 'one\ntwo'), text='x', scope=pid)
+    exits(2, *new('many-keywords', 'episode', '--keywords', ','.join('k%d' % n for n in range(33))), text='x', scope=pid)
+    exits(2, *new('many-paths', 'episode', '--paths', ','.join('p%d' % n for n in range(501))), text='x', scope=pid)
+    exits(2, 'update', '--slug', 'allowed', '--source', 'bogus', '--text-file', '-', text='x', scope=pid)
+    ok('update', '--slug', 'allowed', '--status', 'failed', '--lesson', 'No.', '--source', 'task:2', scope=pid)
+    exits(2, 'update', '--slug', 'allowed', '--source', 'task:2', '--text-file', '-', text='New text of a failed record.', scope=pid)
+    for slug, scope in (('tie-old', 'one'), ('tie-new', 'two')):
+        ok(*new(slug, 'episode'), text='A wombat sleeps.', scope=scope)
+        time.sleep(0.02)
+    both = ok('search', 'wombat', '--scope', 'one', scope='two')
+    check(sorted((h['scope'], h['slug']) for h in both) == [('one', 'tie-old'), ('two', 'tie-new')], both)
+    check('one --scope' in exits(2, 'status', '--scope', 'one', scope='two'), 'a command takes one scope')
+    ok(*new('first-kiwi', 'episode'), text='kiwi alpha', scope='ties')
+    time.sleep(0.02)
+    ok(*new('then-kiwi', 'episode'), text='kiwi gamma', scope='ties')
+    check([h['slug'] for h in ok('search', 'kiwi', scope='ties')] == ['then-kiwi', 'first-kiwi'], 'equal scores: the newer first')
+
+
 def ir_part(pid, project):
     """`memory.engine = "ir"` (docs/memory.md "Search backend"): the same contract ranked by the ir
     command over a corpus wsx writes, in wsx's own ir folder; Korean through the owner's ko preprocessor when they
@@ -633,6 +717,19 @@ def ir_part(pid, project):
     code, out, err = run('search', 'readme', '--kind', 'fact', scope=pid, env=bare)
     check(code == 0 and [h['slug'] for h in json.loads(out)] == ['readme'] and 'memory engine ir unavailable' in err, (code, out, err))
     check(json.loads(run('status', scope=pid, env=bare)[1]).get('backend_error'), 'status names why ir is unavailable')
+    # ^ The owner's `ko` preprocessor comes into wsx's ir config with `$IR_DIR` spelled out: a stand-in that
+    # echoes its lines, in a state folder of its own.
+    owner, state = os.path.join(TMP, 'owner-ir'), os.path.join(TMP, 'state-ko')
+    os.makedirs(owner)
+    open(os.path.join(owner, 'echo.sh'), 'w').write('#!/bin/sh\nexec cat\n')
+    os.chmod(os.path.join(owner, 'echo.sh'), 0o755)
+    open(os.path.join(owner, 'config.yml'), 'w').write('preprocessors:\n  ko: $IR_DIR/echo.sh\n')
+    lent = {'IR_CONFIG_DIR': owner, 'XDG_STATE_HOME': state}
+    run('add', '--kind', 'episode', '--slug', 'ibex', '--text-file', '-', '--source', 'task:1', text='An ibex climbs.', scope='kotest', env=lent)
+    code, out, err = run('search', 'ibex', scope='kotest', env=lent)
+    check(code == 0 and 'unavailable' not in err and [h['slug'] for h in json.loads(out)] == ['ibex'], (code, out, err))
+    kept = open(os.path.join(state, 'wsx', 'ir', 'config.yml')).read()
+    check(os.path.join(owner, 'echo.sh') in kept and '$IR_DIR' not in kept, kept)
 
 
 def project_scope():
@@ -673,6 +770,7 @@ def project_scope():
     mixed = ok('search', 'readme', scope=pid)
     check([h['slug'] for h in mixed] == ['readme', 'proj:notes/decisions.md'] or {h['slug'] for h in mixed} == {'readme', 'proj:notes/decisions.md'}, mixed)
     note = next(h for h in mixed if h['kind'] == 'decision')
+    check(note['unix_ms'] == calendar.timegm((2026, 11, 1, 0, 0, 0)) * 1000, 'a note line is dated by its own day: %s' % note)
     check(note['status'] == 'active' and note['scope'] == pid and note['path'].endswith('chats/proj/notes/decisions.md') and note['by'] == 'notes', note)
     check(all(0 < h['score'] <= 1 for h in mixed), mixed)
     # ^ One hit type: a transcript hit of `memory search` has the keys of a `task search` hit (`reference` is its slug).
@@ -687,6 +785,7 @@ def project_scope():
     backend_part()
     start_part(pid, project)
     sweep_part(pid)
+    outside_part(pid, project)
     ir_part(pid, project)
 
 
