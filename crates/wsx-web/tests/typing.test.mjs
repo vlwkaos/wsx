@@ -37,7 +37,7 @@ test("no rows, a muted line or another chat's bubble last keeps the name", () =>
 // ^ The page took the answer's line for the waiting task's newest one: the answer went and the task
 // showed twice (the web check's "the answer's status line is not back").
 test("a placed row keeps the approvals its reply carries, with their words", () => {
-  const reply = { kind: "message", key: "reply-2", id: 2, unix_ms: 10, text: "May I push?", approvals: ["a1"] };
+  const reply = { kind: "message", key: "reply-2", id: 2, unix_ms: 10, author: "manager", text: "May I push?", approvals: ["a1"] };
   const rows = conversation([reply], [], [{ approval: "a1", label: "Approve push" }], [], [], [{ ...reply, thread_state: "your_turn" }]);
   assert.deepEqual(rows.map((row) => [row.key, row.thread_state, row.approvals.map((item) => item.label)]),
     [["reply-2", "your_turn", ["Approve push"]]]);
