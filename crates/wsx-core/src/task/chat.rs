@@ -184,7 +184,6 @@ pub fn run_messages(dir: &ChatDir, runs: &[&RunRecord]) -> Vec<Option<u64>> {
         .collect()
 }
 
-/// Whether `log` reaches back past the questions that can still ask at `now`.
 /// `Delivered`, `Routed`, `Agent`, `Ping` and `Answered` entries are not conversation: they use
 /// no room.
 fn in_chat(entry: &ChatEntry) -> bool {

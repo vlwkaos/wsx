@@ -8,7 +8,7 @@ unless noted; `P` is `<project-id>`, `N` a task number.
 
 | State | Where | Writer | Readers | Lifetime |
 |---|---|---|---|---|
-| Task record, state and wait | `P/N/task.json` (`TaskRecord`) | the task host (`host.rs`); `store` for closes and moves | every view through `view::project_tasks`, `status::status`, `needs::stage` | until the folder is removed |
+| Task record, state and wait | `P/N/task.json` (`TaskRecord`) | the task host (`host.rs`); `store` for closes and moves | every view through `view::project_tasks`, `status::status`, `needs::own_ask`, `needs::word` | until the folder is removed |
 | Task log (events) | `P/N/log.jsonl` (`LogEvent`) | the task host, `store` | `history::timeline`, `report::compose`, usage, web detail | with the task |
 | Worker result | `P/N/result.json` (`WorkerResult`: summary, evidence, `human_verify`, `left_open`, memo, checks) | the host, from the worker's answer | `view::read_result`, web detail, `show --json`, the ready event | with the task |
 | Report | `P/N/report.md` (`report::render_changes`: git facts); read through `report::compose` | the host at each revision | web sheet (parsed by headings), review job, PR body, `show --json` | with the task; rewritten per revision |
@@ -53,7 +53,7 @@ unless noted; `P` is `<project-id>`, `N` a task number.
 
 ```mermaid
 flowchart LR
-  record[task.json + log.jsonl] --> status[status::status and needs::stage]
+  record[task.json + log.jsonl] --> status[status::status, needs::own_ask and needs::word]
   result[result.json] --> checks[checks.jsonl To check]
   status --> attention[needs::Attention]
   approvals[approvals.jsonl] --> attention

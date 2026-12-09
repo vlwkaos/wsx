@@ -54,7 +54,7 @@ const sameFields = (a, b) => {
 // A For you row that is answered in place, with its buttons: an approval, and a question that is
 // no task's. Every other row opens its thread.
 export const direct = (item) => item.kind === "approval" || (item.kind === "question" && !item.thread.startsWith("task-"));
-export const itemKey = (item) => item.kind === "approval" ? item.approval : direct(item) ? `ask-${item.ask}` : `${item.kind}-${item.task}`;
+export const itemKey = (item) => item.kind === "approval" ? item.approval : direct(item) ? `ask-${item.ask}` : item.thread;
 
 // Outcomes of actions, by `<project>/<item>`, kept across the cards' re-renders.
 const pending = new Map();
@@ -239,7 +239,7 @@ function RoutineRow({ project, row, now, onList, onRun }) {
 // then the approvals and questions with their actions), Tasks (every open task in
 // its chain, under the band of the chain's head) or Routines. Done tasks are in none of them. A cleared row leaves and the focus moves to the next row's action,
 // or to the composer after the last one. A question's label opens its thread; a routine's moves the chat to its run.
-function Reservoir({ project, open, items, checks, tasks, waiting, threads, routines, onRoutines, look, onLooked, onReply, onShow, onRun, onThread, onClose, onOpenList }) {
+function Reservoir({ project, open, items, tasks, waiting, threads, routines, onRoutines, look, onLooked, onReply, onShow, onRun, onThread, onClose, onOpenList }) {
   const node = useRef();
   // ^ A focus inside the list would fall to the body when the list goes: it goes to the open pill.
   const close = () => {
@@ -1098,7 +1098,7 @@ export function Manager({ project: id, sheet = null, task = null, item = null, c
   // ^ The header sits at the bottom, above the composer, when this device chose it (settings.js).
   const low = store.bar === "bottom";
   // ^ The open list is the top of the composer's card; a device that cannot act shows it over the pills.
-  const reservoir = html`<${Reservoir} project=${id} open=${tray} onClose=${() => toggleTray(tray)} look=${look} onLooked=${() => setLook(null)} items=${waitingForYou} checks=${overview?.check_items ?? []} tasks=${overview?.tasks ?? []} waiting=${overview?.waiting ?? []} threads=${threadRows} onThread=${(key) => { setTray(null); openThread(key); }} routines=${routineList ?? { routines: [] }} onRoutines=${setRoutineList} onReply=${(line, of) => openThread(of)} onShow=${openThread} onRun=${goToReply} onOpenList=${setTray} />`;
+  const reservoir = html`<${Reservoir} project=${id} open=${tray} onClose=${() => toggleTray(tray)} look=${look} onLooked=${() => setLook(null)} items=${waitingForYou} tasks=${overview?.tasks ?? []} waiting=${overview?.waiting ?? []} threads=${threadRows} onThread=${(key) => { setTray(null); openThread(key); }} routines=${routineList ?? { routines: [] }} onRoutines=${setRoutineList} onReply=${(line, of) => openThread(of)} onShow=${openThread} onRun=${goToReply} onOpenList=${setTray} />`;
   return html`
     <div class="page manager" data-beside=${(wide && sheet === "thread") || undefined}>
       ${!low && header}

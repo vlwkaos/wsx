@@ -1,6 +1,7 @@
 // When the typing bubble joins the lead's last bubble (web/bubbles.js `leadSpeaksLast`): only with the
 // lead's own bubble as the chat's last row; and that a waiting task's row takes no resolution's place
-// (`conversation`). Run by interact.rs with `node --test`.
+// (`conversation`); and that For you rows keep their own keys (web/tasks.js `itemKey`). Run by
+// interact.rs with `node --test`.
 import { register } from "node:module";
 import { test } from "node:test";
 import assert from "node:assert/strict";
@@ -15,6 +16,7 @@ register(`data:text/javascript,${encodeURIComponent(`
 const noop = new Proxy(function () {}, { get: () => noop, apply: () => noop });
 globalThis.markdownit = noop;
 const { conversation, leadSpeaksLast } = await import("../web/bubbles.js");
+const { itemKey } = await import("../web/tasks.js");
 
 const lead = { kind: "message", author: "manager" };
 const owner = { kind: "message", author: "owner" };
@@ -48,4 +50,9 @@ test("a waiting task's row stays one, and the answer it got stays its own line",
   const rows = conversation([root], [{ unix_ms: 1000, task: 1, text: "#1 got an answer" }], [], [], [], [{ key: "task-1", kind: "line", task: 1, unix_ms: 2000, text: "#1: land it", turn: { line: "#1: land it" } }]);
   assert.deepEqual(rows.filter((row) => row.kind !== "ask").map((row) => [row.kind, row.at, row.text]),
     [["line", 1000, "#1 got an answer"], ["need", 2000, "#1: land it"]]);
+});
+
+test("two questions that name no task, in two tasks' threads, are two For you rows", () => {
+  const question = (thread) => ({ kind: "question", thread, task: null, ask: 1 });
+  assert.notEqual(itemKey(question("task-1")), itemKey(question("task-2")));
 });
