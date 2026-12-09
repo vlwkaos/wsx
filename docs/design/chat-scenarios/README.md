@@ -1,6 +1,6 @@
 # One chat, each thing said once
 
-Status: built (#620; the owner agreed in wsx 7216 with the first pick of each choice: the lead's work notes go to the task's thread, `Talked to` cards stay, a failed deploy shows no line). Not built: the TUI's pinned items and folded line, the For you pill and page (see the task's result). This replaces #620's
+Status: built (#620; the owner agreed in wsx 7216 with the first pick of each choice: the lead's work notes go to the task's thread, `Talked to` cards stay, a failed deploy shows no line). Also built (wsx 7125/7130): For you is the Threads list on the owner's turn (no pill or page; Home's row opens it), and the TUI's items are cards in the chat (no pinned strip, no fold). This replaces #620's
 earlier mockups ([chat-timeline](../chat-timeline/README.md): the stage chip, one grey and the
 count of your turns stay as decided there) and #617's question where a running deploy shows
 ([deploy-running](../deploy-running/README.md): option B, one state line in the header, is used in
@@ -15,7 +15,7 @@ one other place: a task's own words are in its thread, what is up now is in the 
 line, and the lead's upkeep is the lead's. You get around with two words by the composer,
 `Threads` (what is your turn) and `Tasks`.
 
-Built: [built/](built/) holds captures of the real build (paused, quiet, away) from the same fixture logs as the `today` pictures, at 390 and 1280 px and in the TUI at 80 and 160 columns.
+Built: [built/](built/) holds captures of the real build of all nine scenes (paused, quiet, away, asked, check, answered, talk, live, deploying) from the same fixture logs as the `today` pictures, at 390 and 1280 px and in the TUI at 80 and 160 columns; `chat-390-rows.log` lists the rows each 390 px picture draws (the Threads list for `answered`).
 
 ## What the capture shows, and where each fault starts
 

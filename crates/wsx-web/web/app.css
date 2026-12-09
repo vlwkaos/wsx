@@ -1085,7 +1085,9 @@ a.talk-name::after { content: ""; position: absolute; bottom: 0; left: 50%; tran
    one line of the key size (the 44 px button's hit area overflows it). */
 .reservoir-list { list-style: none; margin: 0; padding: 0; }
 .reservoir-head { flex: 0 0 auto; min-height: var(--size-key); display: flex; align-items: center; justify-content: space-between; gap: var(--space-3); }
-.reservoir-title { font-weight: var(--font-weight-medium); }
+.reservoir-title { font-weight: var(--font-weight-medium); margin-right: auto; }
+/* The Threads filter (All, Your turn) stands beside the close button. */
+.reservoir-head .link-action { min-height: var(--size-key); padding-inline: var(--space-2); }
 /* ^ The close at the end of the heading: its glyph, not its drawn square, ends on the inset, as the attach glyph starts on it. */
 .reservoir-close { margin-right: calc(-1 * var(--space-3)); }
 /* A worktree head's icons: the glyph, not the drawn square, sits on the gutter, and the head stays one text line high. */

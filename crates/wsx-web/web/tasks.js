@@ -736,7 +736,7 @@ function useOverview(id, room) {
 // reservoir, and with a task or the page in the route its sheet over the chat. With `chat`, another
 // chat (#/p/<project>/c/<chat>): the same bubbles without the manager's reservoir, and with its own
 // approvals and To check items (docs/web-client-tasks.md "Chats").
-export function Manager({ project: id, sheet = null, task = null, item = null, chat: room = null, tray: asked = null }) {
+export function Manager({ project: id, sheet = null, task = null, item = null, chat: room = null, tray: linked = null }) {
   const store = useStore();
   const project = store.projects.find((candidate) => candidate.id === id);
   const overview = useOverview(id, room);
@@ -848,7 +848,7 @@ export function Manager({ project: id, sheet = null, task = null, item = null, c
   const chatName = room ?? overview?.main_chat;
   const [tray, toggleTray, setTray] = useTray(counts);
   // ^ A link to `#/c/<chat>/threads` (Home's For you) opens the Threads list on the owner's turn.
-  useEffect(() => { if (asked) setTray(asked); }, [asked]);
+  useEffect(() => { if (linked) setTray(linked); }, [linked]);
   const showNeed = () => setTray("threads");
 
   if (!project) {
