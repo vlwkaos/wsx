@@ -4,7 +4,7 @@
 // go straight to wsx.
 import { api } from "./api.js";
 import { ago, html, Icon, keepIn, plural, readMap, useCoalescedLoad, useEffect, useFollowEnd, useLayoutEffect, useMemo, useNow, useRef, useState } from "./lib.js";
-import { can, chatHash, goBack, leaveFor, sheetHash, shows, state, touch, useEventLoad, useStore } from "./store.js";
+import { backTarget, can, chatHash, goBack, leaveFor, sheetHash, shows, state, touch, useEventLoad, useStore } from "./store.js";
 import { Back, confirmDialog, MoreMenu, PrivateMark, SheetPage, toast, useWide } from "./ui.js";
 import { listedThreads, STATE_WORDS, ThreadLink, ThreadPage, threadReply, threadsOf } from "./threads.js";
 import { ComposerBox, grow, JumpButton, Suggestions, useDraft, useListKeys, useRecent, withNewLine } from "./chat.js";
@@ -1056,9 +1056,11 @@ export function Manager({ project: id, sheet = null, task = null, item = null, c
   // not today's, lib.js `clock`) and the project names (what `<project> #n` reads, `withChips`).
   const context = `${id} ${finding} ${wanted} ${names.lead} ${store.projects.map((other) => `${other.id}:${other.name}`)} ${new Date().toDateString()}`;
   const show = useRowNodes(rows, { ready, place, own: (row) => (sent && row.id === sent.id) || row.key === "sending", context, draw });
-  // ^ A sheet closes as Back does: to the entry under it, else to this window.
+  // ^ A sheet closes to the chat drawn under it: Back only when the entry before is this chat
+  // or another of its sheets. A thread opened from For you or Home closed to that screen, so
+  // closing it took the chat away too (2026-12-09); Back from the chat still returns there.
   const here = chatName ? chatHash(chatName) : `#/p/${id}`;
-  const leave = () => goBack(here);
+  const leave = () => (backTarget("").startsWith(`${here}/`) ? goBack(here) : leaveFor(here));
   // ^ A sheet's Answer goes to this window, also when another screen is under the sheet.
   const answer = (n, words) => { mention(n, words); leaveFor(here); };
   const replyFrom = (line, check) => { replyTo(line, check); leaveFor(here); };
