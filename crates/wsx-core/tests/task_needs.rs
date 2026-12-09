@@ -347,12 +347,21 @@ fn a_stop_is_never_nobodys_move() {
     assert!(read.text.contains("Its chat said: I cannot fix this one."));
     assert_eq!(read.options, ["Try again", "Close it"]);
 
-    // ^ A dismissed question leaves the task with the owner, not with nobody.
-    let dismissed = made("waiting", now - 1_000, waiting("owner"), vec![blocked()]);
+    // ^ A dismissed question leaves the task with the owner, not with nobody: an orphan is
+    // `Stopped`, a worker's question stays its question.
+    let dismissed = made("waiting", now - 1_000, waiting("owner"), vec![orphan()]);
     let ask = answered(&dismissed, &format!("#{} Go on?", dismissed.id), true);
     assert_eq!(held(&dismissed).1, Some(AskKind::Question));
     chat::dismiss(&chat, ask, wsx_core::task::now_unix_ms()).unwrap();
     assert_eq!(held(&dismissed), (Owner, Some(AskKind::Stopped), true));
+
+    // ^ A worker that stopped to ask keeps its question and choices when the lead did not
+    // answer in time: never Try again and Close it (wsx #619).
+    let mut extra = waiting("owner");
+    extra["waiting"]["reason"] = json!("Pick one\n\n- A\n- Keep it");
+    let question = made("waiting", 1, extra, vec![blocked()]);
+    assert_eq!(held(&question), (Owner, Some(AskKind::Question), true));
+    assert_eq!(row(&question).options, ["A", "Keep it"]);
 
     // ^ Past `CHAT_ANSWERS` stops the lead still holds it (kaos #9: one blocked, five orphans).
     let log = vec![blocked(), orphan(), orphan(), orphan(), orphan(), orphan()];

@@ -240,8 +240,9 @@ pub fn lead_tried(record: &TaskRecord) -> Option<String> {
 }
 
 /// Whether the owner's move on a task that waits on the owner and has no question is `Stopped`:
-/// its checks failed, someone stopped it, or its lead tried a stop and asks nothing. A task of
-/// the owner's own that stopped on its worker's question keeps the question.
+/// its checks failed, someone stopped it, or its lead tried a stop and asks nothing. A task
+/// whose worker stopped to ask (`blocked`) keeps the worker's question and its choices, whoever
+/// made it and whatever its lead did.
 pub fn stopped(dir: &TaskDir, record: &TaskRecord) -> bool {
     match (record.state, record.waiting.as_ref().map(|w| w.on)) {
         (TaskState::Failed, _) => true,
@@ -251,7 +252,9 @@ pub fn stopped(dir: &TaskDir, record: &TaskRecord) -> bool {
             true
         }
         (TaskState::Waiting, Some(WaitOn::Owner | WaitOn::Plan)) => {
-            wakes_its_chat(dir, record) && lead_chat(record).is_some()
+            wakes_its_chat(dir, record)
+                && lead_chat(record).is_some()
+                && !matches!(turn_end(dir), Some(TurnEnd::Blocked))
         }
         _ => false,
     }
