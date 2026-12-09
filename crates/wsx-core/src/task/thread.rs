@@ -58,8 +58,9 @@ pub(super) fn quoted_task(words: &str) -> Option<u32> {
 /// Place `rows` (time order, of `entries`) in threads (`ChatRow::thread`):
 /// - a task's event lines fold into one row, its newest;
 /// - an owner message is where it was written: in the thread it was sent from (the log's
-///   `thread`), of the To check item it answers or of the thread row it quotes; a quote of a row
-///   of the main chat written there stays in the main chat;
+///   `thread`: Reply on a message sends its thread's key), of the To check item it answers or of
+///   the thread row it quotes; a quote with no thread of a row of the main chat (an older log, no
+///   Reply writes one now) stays in the main chat;
 /// - a check-in or routine event about one task, and the lead's reply to it, are in that task's
 ///   thread, as is a question to the owner about one task that answers events;
 /// - a lead reply is where the owner messages it answers (`to`) are; one that answers messages
