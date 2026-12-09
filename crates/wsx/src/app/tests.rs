@@ -5706,7 +5706,7 @@ fn a_new_chat_is_made_from_the_form_and_its_keys_work() {
     press(&mut app, vec![Action::InputEscape, Action::Help]);
     let help = shown(&mut app);
     assert!(
-        help.contains("Help: Chats") && help.contains("Home and For you"),
+        help.contains("Help: Chats") && help.contains("Home (Tab: For you, Routines)"),
         "{help}"
     );
     press(&mut app, vec![Action::InputEscape]);
