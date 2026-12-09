@@ -80,8 +80,10 @@ def key(keys, shows):
 def thread():
     # ^ `r` on an open question: its thread opens with the message line focused.
     key(b'r', r'\bEnter: send')
+    # ^ Asserts: the header is the thread's, and the typed words reach the message line, not a command.
+    tui.wait_text(r'wsx › Thread', 'r did not open the thread', idle=1)
     tui.send(b'Wait for the review.')
-    time.sleep(0.5)
+    tui.wait_text(r'> Wait for the review\.', 'the message line did not take the words', idle=1)
     write('built-thread')
 
 
@@ -89,4 +91,10 @@ session(thread)
 # ^ The exchange written in the thread, and a later main-chat message: the main chat shows the root and its bar.
 AFTER = [(9, owner(3, '> ' + ASK + '\n\nWait for the review.', quote=4, thread='reply-4')), (9, delivered(3)), (8, reply(5, 3, 'Waiting: the review runs now.'))]
 stage(START + [(10, reply(4, 1, ASK, asks=True))] + AFTER + [(5, owner(6, 'What did the morning digest say about disk?')), (5, delivered(6)), (4, reply(7, 6, 'Disk is at 61 %; nothing to clean yet.'))])
-session(lambda: write('built-main'))
+def main_chat():
+    # ^ Assert: the main chat shows the root once, with its bar (state, count, newest reply).
+    tui.wait_text(r'done · 2 replies · Juniper: Waiting', 'the main chat shows no thread bar', idle=1)
+    write('built-main')
+
+
+session(main_chat)
