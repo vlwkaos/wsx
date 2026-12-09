@@ -69,7 +69,7 @@ function RowText({ name, lead, projects, asks, counts, last, now, line, news, ty
     <span class="row-main">
       <span class="row-head">
         <span class="row-work">
-          ${news ? html`<span class="news-mark" role="img" aria-label="New message"></span>` : null}<span class="row-label" data-tone=${asks ? "accent" : null}><span class="row-name">${name}${lead ? html`<span class="row-lead"> · ${lead}</span>` : null}</span>${asks ? html`<span class="visually-hidden">, Asks you</span>` : null}${isPrivate ? html`<${PrivateMark} />` : null}</span>
+          ${news ? html`<span class="news-mark" role="img" aria-label="New message"></span>` : null}<span class="row-label" data-tone=${asks ? "accent" : null}><span class="row-name">${name}${lead ? html`<span class="row-lead"> · ${lead}</span>` : null}</span>${asks ? html`<span class="visually-hidden">, Your turn</span>` : null}${isPrivate ? html`<${PrivateMark} />` : null}</span>
         </span>
         <${TrayIcons} counts=${counts} />
         ${last ? html`<span class="time">${ago(now - last)}</span>` : null}

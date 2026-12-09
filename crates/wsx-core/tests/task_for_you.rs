@@ -121,7 +121,7 @@ fn the_list_and_the_counts_of_a_chat_agree() {
     // ^ The count, the For you rows and the threads that say they ask are one number.
     let asking = rows
         .iter()
-        .filter(|row| row.thread_state == Some(thread::ThreadState::Asks))
+        .filter(|row| row.thread_state == Some(thread::ThreadState::YourTurn))
         .count();
     assert_eq!(
         (attention.counts[home.name()].turns, turns.len(), asking),
@@ -245,6 +245,30 @@ fn the_list_and_the_counts_of_a_chat_agree() {
         .map(|row| (row.key.as_str(), row.thread.as_deref()))
         .collect();
     assert_eq!(placed, [("reply-5", None), ("message-6", Some("reply-5"))]);
+
+    // ^ A task's thread follows its task: the lead wrote last, and the task still runs.
+    let running = TaskDir::allocate(PROJECT).unwrap();
+    let body = record(running.id, "working", json!({}));
+    fs::write(
+        running.file(RECORD_FILE),
+        serde_json::to_vec(&body).unwrap(),
+    )
+    .unwrap();
+    let key = thread::task_key(running.id);
+    said(
+        json!({ "kind": "message", "id": 7, "from": "owner", "text": "how is it?", "thread": key }),
+    );
+    said(json!({ "kind": "reply", "id": 8, "to": [7], "text": "Fine." }));
+    let read = chat::read_for(
+        Some(&home),
+        ("demo", PROJECT),
+        &Default::default(),
+        &chat::Window::Tail,
+        |_| {},
+    )
+    .unwrap();
+    let root = read.page.rows.iter().find(|row| row.key == key).unwrap();
+    assert_eq!(root.thread_state, Some(thread::ThreadState::LeadWorking));
 
     // ^ A project with no open chat (its tasks come from the CLI): no chat row and no For you
     // item, but its marks still count a failed task, a task at work and a pending approval.

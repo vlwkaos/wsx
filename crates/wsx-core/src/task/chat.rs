@@ -789,7 +789,9 @@ pub fn read_for(
     };
     note_landed(&mut page.rows, store_id);
     let asks = dir.map_or_else(Vec::new, |dir| {
-        super::needs::Attention::read(store_id, settings.land_auto).of(&dir.chat)
+        let attention = super::needs::Attention::read(store_id, settings.land_auto);
+        super::thread::follow_tasks(&mut page.rows, &attention.words);
+        attention.of(&dir.chat)
     });
     Ok(Reading {
         page,

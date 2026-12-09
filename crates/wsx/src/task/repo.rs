@@ -890,7 +890,12 @@ impl Repo {
                 json!({ "commit": record.commit, "exit": record.exit }),
             );
             if record.exit == Some(0) {
-                let live = self.made_live(&records, record);
+                let live = match record.live.as_deref() {
+                    Some(live) if !live.is_empty() => {
+                        format!(": {} live", view::task_list(live.to_vec()))
+                    }
+                    _ => String::new(),
+                };
                 let line = format!(
                     "{} of {:.12} succeeded after {} s{live}",
                     ledger::kind_name(record.kind),
@@ -918,45 +923,6 @@ impl Repo {
                 output_ends(record.output.as_deref().unwrap_or_default())
             );
             self.emit("", (line, Short::plain(&failed)));
-        }
-    }
-
-    /// ": #195, #197 live": the landed tasks a deploy or release of `deploy.commit` put live,
-    /// those whose landed commit it holds and the previous success of its kind did not. The
-    /// event says what is live, so no one has to read `deploys` for it.
-    /// ref: docs/tasks.md "Deploy and release"
-    fn made_live(
-        &self,
-        records: &[wsx_core::task::DeployRecord],
-        deploy: &wsx_core::task::DeployRecord,
-    ) -> String {
-        let previous = records
-            .iter()
-            .rev()
-            .find(|record| {
-                record.kind == deploy.kind
-                    && record.exit == Some(0)
-                    && record.unix_ms < deploy.unix_ms
-            })
-            .map(|record| record.commit.as_str());
-        let Ok(commits) = wsx_core::task::copy::commits_in(&self.main, previous, &deploy.commit)
-        else {
-            return String::new();
-        };
-        let mut live: Vec<u32> = project_tasks(&self.project_id)
-            .unwrap_or_default()
-            .iter()
-            .filter_map(|(dir, record)| record.as_ref().ok().map(|record| (dir, record)))
-            .filter(|(dir, record)| {
-                wsx_core::memory::manage::landed_commit(dir, record)
-                    .is_some_and(|commit| commits.contains(&commit))
-            })
-            .map(|(_, record)| record.id)
-            .collect();
-        live.sort_unstable();
-        match live.is_empty() {
-            true => String::new(),
-            false => format!(": {} live", view::task_list(live)),
         }
     }
 

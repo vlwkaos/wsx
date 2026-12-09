@@ -384,7 +384,7 @@ pub fn owner_actions(
     status_kind: Option<&str>,
 ) -> Vec<&'static str> {
     let mut actions = Vec::new();
-    if (matches!(waiting, Some(WaitOn::Owner | WaitOn::Asks)) && status_kind != Some("after"))
+    if (matches!(waiting, Some(WaitOn::Owner)) && status_kind != Some("after"))
         || state == TaskState::Failed
     {
         actions.push("answer");

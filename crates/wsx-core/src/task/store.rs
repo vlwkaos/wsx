@@ -1,7 +1,7 @@
 //! Files of one task under `$XDG_STATE_HOME/wsx/tasks/<project-id>/<n>/`.
 //! ref: docs/tasks.md "Store"
 
-use super::{now_unix_ms, text, LogEntry, LogEvent, MessageKind, TaskRecord, WaitOn};
+use super::{now_unix_ms, text, LogEntry, LogEvent, MessageKind, TaskRecord, TaskState, WaitOn};
 use crate::config::global::is_agent_name;
 use crate::model::workspace::OwnerReminderConfig;
 use anyhow::{anyhow, bail, Context, Result};
@@ -773,7 +773,7 @@ impl TaskDir {
         let Some(waiting) = record
             .waiting
             .as_mut()
-            .filter(|waiting| waiting.on == WaitOn::Owner)
+            .filter(|waiting| waiting.on == WaitOn::Owner && record.state == TaskState::Waiting)
         else {
             return false;
         };

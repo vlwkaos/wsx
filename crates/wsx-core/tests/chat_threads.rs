@@ -118,9 +118,9 @@ fn a_reply_an_ask_and_a_task_place_rows_in_threads() {
     );
     assert_eq!(bars["check-c4"].replies, 1);
     // ^ The thread that asks is `Asks`, the one the lead answered last `Done`.
-    assert_eq!(bars["task-3"].state, Some(ThreadState::Asks));
+    assert_eq!(bars["task-3"].state, Some(ThreadState::YourTurn));
     assert_eq!(bars["task-5"].state, Some(ThreadState::Done));
-    assert_eq!(bars["reply-2"].state, Some(ThreadState::Working));
+    assert_eq!(bars["reply-2"].state, Some(ThreadState::LeadWorking));
     // ^ Outside the chat a reply in a thread is named with it.
     let said = |id, text: &str| preview(&log, id, text, &[], 120);
     assert_eq!(
@@ -234,7 +234,7 @@ fn an_unread_reply_lists_its_thread_until_the_owner_reads_it() {
         keys(&rows),
         [
             ("reply-2".into(), Some(ThreadState::Done)),
-            ("reply-5".into(), Some(ThreadState::Working))
+            ("reply-5".into(), Some(ThreadState::LeadWorking))
         ]
     );
     // ^ Reading it clears the mark; the one the lead has not answered stays listed.
@@ -248,7 +248,7 @@ fn an_unread_reply_lists_its_thread_until_the_owner_reads_it() {
     mark_unread(&mut rows, &log);
     assert_eq!(
         keys(&rows),
-        [("reply-5".into(), Some(ThreadState::Working))]
+        [("reply-5".into(), Some(ThreadState::LeadWorking))]
     );
     // ^ Home's news of a reply in a thread ends with that read, and a later reply is news again.
     assert!(read_since(&log, "reply-2", 130) && !read_since(&log, "reply-2", 201));
@@ -336,7 +336,7 @@ fn a_tasks_check_items_and_the_talk_about_them_are_one_thread_under_its_row() {
         ]
     );
     let bar = &bars(&rows)["task-7"];
-    assert_eq!((bar.replies, bar.state), (4, Some(ThreadState::Asks)));
+    assert_eq!((bar.replies, bar.state), (4, Some(ThreadState::YourTurn)));
     // ^ A message written in the thread itself quotes its newest item (`check`), what the web's
     // thread composer and the TUI send: it is in the task's thread, and so is the lead's answer.
     let mut more = log.clone();

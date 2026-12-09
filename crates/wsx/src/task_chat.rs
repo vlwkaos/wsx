@@ -205,13 +205,13 @@ fn thread_bars(all: &[ChatRow], shown: &[ChatRow]) -> HashMap<String, String> {
         .collect()
 }
 
-/// What a thread's state says, as the bar and the Threads list show it.
-pub fn state_words(state: Option<thread::ThreadState>) -> &'static str {
-    match state {
-        Some(thread::ThreadState::Asks) => "asks you",
-        Some(thread::ThreadState::Working) => "lead working",
-        _ => "done",
-    }
+/// What a thread's state says, as the bar and the Threads list show it: the core's words, in
+/// the terminal's lower case.
+pub fn state_words(state: Option<thread::ThreadState>) -> String {
+    state
+        .unwrap_or(thread::ThreadState::Done)
+        .words()
+        .to_lowercase()
 }
 
 /// The project's media archive in place of the chat (`wsx_core::task::media`): one page after

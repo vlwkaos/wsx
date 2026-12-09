@@ -638,7 +638,7 @@ pub fn row_lines(
             .push((2..2 + cells(&text), (row.unix_ms, THREAD_LINK)));
         // ^ The state word has its tone, as the web's bar count has (`state_color`).
         let state = crate::task_chat::state_words(row.thread_state);
-        let spans = match split_bar(&text, state) {
+        let spans = match split_bar(&text, &state) {
             Some([arrow, dot, word, rest]) => vec![
                 Span::raw("  "),
                 Span::styled(arrow, link),
@@ -922,13 +922,13 @@ fn push_shown(
 /// events (`Token`), then its first sentence or all of it, with `More` when there is more; a
 /// talk as its heading and `Show`. An open row shows its words wrapped under it. `on`: the row's
 /// link (`More`, `Show`) is the selected one.
-/// A thread state's tone, as the web's bar shows it: asks you in the attention color
+/// A thread state's tone, as the web's bar shows it: your turn in the attention color
 /// (`token_spans`' "attention"), the lead working in the working color, done in the accent.
 fn state_color(state: Option<wsx_core::task::thread::ThreadState>) -> Color {
     use wsx_core::task::thread::ThreadState;
     match state {
-        Some(ThreadState::Asks) => theme::IDLE,
-        Some(ThreadState::Working) => theme::WORKING,
+        Some(ThreadState::YourTurn) => theme::IDLE,
+        Some(ThreadState::LeadWorking) => theme::WORKING,
         _ => theme::ACCENT,
     }
 }
@@ -974,7 +974,8 @@ fn muted_lines(
     // ^ A task that waits for the owner: what to do first, what to check, then what lands.
     if let Some(about) = &row.need {
         let what = truncate_to_width(&row.text, width);
-        let state = "asks you";
+        let state =
+            crate::task_chat::state_words(Some(wsx_core::task::thread::ThreadState::YourTurn));
         let rest = truncate_to_width(&format!(" · {about}"), width.saturating_sub(state.len()));
         let mut lines = vec![Line::styled(what, Style::default().fg(theme::TEXT).bold())];
         if let Some(check) = &row.note {
@@ -1194,7 +1195,7 @@ fn item_lines(chat: &ChatScreen, width: usize) -> (Vec<Line<'static>>, Option<us
                 Line::from(vec![
                     Span::raw(marker),
                     Span::styled(
-                        format!("{:<10}", "asks you"),
+                        format!("{:<10}", "your turn"),
                         Style::default().fg(theme::IDLE),
                     ),
                     Span::raw(truncate_to_width(&need.line, width.saturating_sub(12))),
@@ -1524,17 +1525,17 @@ mod tests {
     use super::*;
     use wsx_core::task::thread::ThreadState;
 
-    /// A bar's state word has the tone of its state (asks you the attention color, as the web's
+    /// A bar's state word has the tone of its state (your turn the attention color, as the web's
     /// bar count) and the unread dot the accent.
     #[test]
     fn a_bar_colors_its_state_word() {
-        assert_eq!(state_color(Some(ThreadState::Asks)), theme::IDLE);
-        assert_eq!(state_color(Some(ThreadState::Working)), theme::WORKING);
+        assert_eq!(state_color(Some(ThreadState::YourTurn)), theme::IDLE);
+        assert_eq!(state_color(Some(ThreadState::LeadWorking)), theme::WORKING);
         assert_eq!(state_color(Some(ThreadState::Done)), theme::ACCENT);
-        let cut = split_bar("↳ ● asks you · 2 replies · Lemur: x", "asks you").unwrap();
-        assert_eq!(cut, ["↳ ", "● ", "asks you", " · 2 replies · Lemur: x"]);
+        let cut = split_bar("↳ ● your turn · 2 replies · Lemur: x", "your turn").unwrap();
+        assert_eq!(cut, ["↳ ", "● ", "your turn", " · 2 replies · Lemur: x"]);
         assert_eq!(split_bar("↳ done · 1 reply", "done").unwrap()[1], "");
-        assert!(split_bar("↳ lead wor…", "asks you").is_none());
+        assert!(split_bar("↳ lead wor…", "your turn").is_none());
     }
     /// The message line colors a typed skill as typed, in each row it is cut into.
     #[test]

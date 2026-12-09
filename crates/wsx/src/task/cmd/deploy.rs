@@ -17,7 +17,7 @@ use wsx_core::ops;
 use wsx_core::runtime;
 use wsx_core::task::chat_host::{ApprovalAction, ApprovalLine};
 use wsx_core::task::checks::{self};
-use wsx_core::task::ledger::{default_ref, deploy_status, kind_name};
+use wsx_core::task::ledger::{default_ref, deploy_status, kind_name, made_live};
 use wsx_core::task::owner::{self};
 use wsx_core::task::view::short_commit;
 use wsx_core::task::{
@@ -495,9 +495,17 @@ pub(crate) fn deploy(
     }
     let exit = status.and_then(|status| status.code());
     let succeeded = status.is_some_and(|status| status.success());
+    let live = match succeeded {
+        true => {
+            let before = store::read_deploys(&project_id)?;
+            made_live(&project_id, &main, &before, kind, &commit)
+        }
+        false => None,
+    };
     let record = DeployRecord {
         kind,
         commit: commit.clone(),
+        live,
         exit,
         unix_ms: now_unix_ms(),
         duration_ms,

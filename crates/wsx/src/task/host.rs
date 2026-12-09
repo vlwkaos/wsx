@@ -868,7 +868,8 @@ impl Host {
     /// Whether the task was created with `new --after` and has not had its first turn: it
     /// waits on the owner only in name, with no conversation and no result.
     fn awaits_start(&self) -> bool {
-        self.record.waits_on(WaitOn::Owner)
+        self.record.state == TaskState::Waiting
+            && self.record.waits_on(WaitOn::Owner)
             && self.record.agent_session.is_none()
             && self
                 .dir
@@ -1038,7 +1039,7 @@ impl Host {
             }
             // ^ A stopped landing stays: its reason is the last landing event after the revision,
             // also in a record from before `WaitOn::LandStopped`. So does a question to the owner.
-            TaskState::Ready if self.record.waits_on(WaitOn::Asks) => {}
+            TaskState::Ready if self.record.waits_on(WaitOn::Owner) => {}
             TaskState::Ready => {
                 let waiting = self
                     .dir
@@ -2960,8 +2961,7 @@ impl Host {
             | WaitOn::Owner
             | WaitOn::Plan
             | WaitOn::Hand
-            | WaitOn::LandStopped
-            | WaitOn::Asks => return,
+            | WaitOn::LandStopped => return,
         };
         self.orphan(reason);
     }
@@ -3777,7 +3777,7 @@ impl Host {
                 self.move_to(
                     state,
                     Some(Waiting {
-                        on: WaitOn::Asks,
+                        on: WaitOn::Owner,
                         reason: question.trim().to_string(),
                         until_ms: None,
                     }),

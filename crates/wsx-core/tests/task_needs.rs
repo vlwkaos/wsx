@@ -1,16 +1,17 @@
-//! The one rule for "the owner is needed" (`needs::stage`): each state and wait of a task gives
+//! The one rule for "the owner is needed" (`needs::own_ask`): each state and wait of a task gives
 //! one answer, and the counts, the push and the list band read that answer and no rule of their
 //! own. Real records in a temp state folder, read through the store. ref: docs/tasks.md "Status"
 
 use serde_json::{json, Value};
 use std::fs;
+use wsx_core::config::project::load_task_config;
 use wsx_core::model::workspace::OwnerReminderConfig;
 use wsx_core::task::chains::{Band, Chains};
-use wsx_core::task::needs::{self, AskKind};
+use wsx_core::task::needs::{self, AskKind, Word};
 use wsx_core::task::stall;
 use wsx_core::task::store::{self, TaskDir, RECORD_FILE};
 use wsx_core::task::view;
-use wsx_core::task::{chat, chats, status, LogEvent};
+use wsx_core::task::{chat, chats, status, DeployKind, DeployRecord, LogEvent, WaitOn};
 
 /// What the case is, its state, its creator, extra record fields, its kind of need, whether it pushes.
 type Case = (
@@ -187,9 +188,9 @@ fn one_rule_decides_the_stage_the_counts_the_push_and_the_band() {
     for ((name, _, _, _, kind, pushes), id) in cases.iter().zip(&ids) {
         let (dir, record) = tasks.iter().find(|(dir, _)| dir.id == *id).unwrap();
         let record = record.as_ref().unwrap();
-        let stage = needs::stage(dir, record, false);
-        assert_eq!(stage.need(), *kind, "{name}: {stage:?}");
-        assert_eq!(needs::pushes(stage), *pushes, "{name}");
+        let own = needs::own_ask(dir, record, false);
+        assert_eq!(own, *kind, "{name}");
+        assert_eq!(needs::pushes(own), *pushes, "{name}");
         if record.state.is_open() {
             let band = chains.place(*id).unwrap().band;
             // ^ A chain that waits for the owner is Waiting: the For you list holds it.
@@ -245,7 +246,7 @@ fn one_rule_decides_the_stage_the_counts_the_push_and_the_band() {
         .unwrap()];
     let (dir, record) = tasks.iter().find(|(dir, _)| dir.id == limited).unwrap();
     let record = record.as_ref().unwrap();
-    let pushes = || needs::pushes(needs::stage(dir, record, false));
+    let pushes = || needs::pushes(needs::own_ask(dir, record, false));
     store::mark_sign_in_failed("claude", 1_000).unwrap();
     assert!(!pushes(), "no push while the host may refresh the sign-in");
     store::note_sign_in_refresh("claude", false, 2_000).unwrap();
@@ -266,6 +267,7 @@ fn one_rule_decides_the_stage_the_counts_the_push_and_the_band() {
     store::mark_sign_in_failed("claude", 10_002 + store::sign_in_retry_ms()).unwrap();
     assert_eq!(needs::sign_in_asks_owner(record), Some(10_000));
     a_stop_is_never_nobodys_move();
+    each_state_wait_and_ask_has_one_word(&state);
     let _ = fs::remove_dir_all(&state);
 }
 
@@ -292,7 +294,7 @@ fn a_stop_is_never_nobodys_move() {
     let held = |dir: &TaskDir| {
         let record = dir.read_record().unwrap();
         let on = status::waits_on(dir, &record, false).unwrap().kind;
-        let need = needs::stage(dir, &record, false).need();
+        let need = needs::own_ask(dir, &record, false);
         (on, need, status::wakes_its_chat(dir, &record))
     };
     let row = |dir: &TaskDir| {
@@ -395,4 +397,98 @@ fn a_stop_is_never_nobodys_move() {
             "{need:?}"
         );
     }
+}
+
+/// The word the owner reads, over every state, wait and open ask (docs/tasks.md "Words"), a
+/// record written before `asks` became `owner`, and `Live` where the project deploys.
+fn each_state_wait_and_ask_has_one_word(state: &std::path::Path) {
+    const WORDS: &str = "words-0a1b2c3d";
+    // ^ The sign-in the cases above failed would make a limit wait the owner's to fix.
+    store::clear_sign_in_failed("claude");
+    use Word::{Closed, InProgress, Live, Stopped, YourTurn};
+    let cases: [(&str, Option<&str>, Word); 15] = [
+        ("working", None, InProgress),
+        ("checking", None, InProgress),
+        ("waiting", Some("owner"), YourTurn),
+        ("waiting", Some("plan"), YourTurn),
+        ("waiting", Some("disk"), YourTurn),
+        ("waiting", Some("load"), InProgress),
+        ("waiting", Some("limit"), InProgress),
+        ("waiting", Some("check_run"), InProgress),
+        ("waiting", Some("hand"), InProgress),
+        ("ready", None, YourTurn),
+        ("ready", Some("asks"), YourTurn),
+        ("ready", Some("land_stopped"), YourTurn),
+        ("failed", None, Stopped),
+        ("landed", None, Live),
+        ("closed", None, Closed),
+    ];
+    let made = |task_state: &str, extra: Value, project_path: &str| {
+        let dir = TaskDir::allocate(WORDS).unwrap();
+        let mut body = record(dir.id, task_state, "owner", extra);
+        body["project_id"] = json!(WORDS);
+        body["project_path"] = json!(project_path);
+        fs::write(dir.file(RECORD_FILE), serde_json::to_vec(&body).unwrap()).unwrap();
+        dir
+    };
+    let dirs: Vec<TaskDir> = cases
+        .iter()
+        .map(|(task_state, on, _)| made(task_state, on.map_or(json!({}), waiting), "/p"))
+        .collect();
+    let words = needs::Attention::read(WORDS, false).words;
+    for ((task_state, on, word), dir) in cases.iter().zip(&dirs) {
+        let name = format!("{task_state} {on:?}");
+        assert_eq!(words[&dir.id], *word, "{name}");
+        // ^ Any open ask of the task makes it the owner's turn, whatever else holds it.
+        let record = dir.read_record().unwrap();
+        let own = needs::own_ask(dir, &record, false);
+        let ask = needs::Ask {
+            task: Some(dir.id),
+            kind: AskKind::Check,
+            ..Default::default()
+        };
+        let asked = needs::word(&record, own, &[ask], &Default::default());
+        assert_eq!(asked, YourTurn, "{name} with an ask");
+        if *on == Some("asks") {
+            assert!(record.waits_on(WaitOn::Owner), "an old record reads");
+        }
+    }
+
+    // ^ Where the project has a deploy command, a landed task is live once a deploy names it.
+    let project = state.join("deploys-here");
+    fs::create_dir_all(&project).unwrap();
+    fs::write(
+        project.join("wsx.config.yml"),
+        "tasks:\n  deploy:\n    command: \"true\"\n",
+    )
+    .unwrap();
+    let settings = load_task_config(&project).unwrap();
+    let landed = |at: u64| {
+        let dir = made("landed", json!({ "state_unix_ms": at }), "/p");
+        dir.read_record().unwrap()
+    };
+    let (early, late) = (landed(1_000), landed(9_000));
+    let live = |record| needs::Live::read(WORDS, &settings).has(record);
+    assert!(!live(&early), "nothing deployed yet");
+    let deploy = |unix_ms: u64, named: Option<Vec<u32>>| {
+        let record = DeployRecord {
+            kind: DeployKind::Deploy,
+            commit: "abc".into(),
+            exit: Some(0),
+            unix_ms,
+            duration_ms: 100,
+            output: None,
+            live: named,
+        };
+        store::append_deploy(WORDS, &record).unwrap();
+    };
+    deploy(500, Some(vec![]));
+    deploy(2_000, Some(vec![early.id]));
+    assert!(
+        live(&early) && !live(&late),
+        "the record names what is live"
+    );
+    // ^ A record from before it names tasks has what had landed when it started.
+    deploy(10_000, None);
+    assert!(live(&late));
 }

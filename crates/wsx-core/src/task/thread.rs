@@ -6,7 +6,7 @@
 use super::chat::{chat_rows, named_task, ChatRow, Names, RowKind, Speaker};
 use super::chat_host::{quote_of, split_quote, Author, ChatEntry, ChatEvent, Short};
 use super::checks::{CheckItem, CheckState};
-use super::needs::{self, Ask, AskKind};
+use super::needs::{self, Ask, AskKind, Word};
 use super::view::clip;
 use serde::Serialize;
 use std::collections::{HashMap, HashSet};
@@ -15,12 +15,22 @@ use std::collections::{HashMap, HashSet};
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ThreadState {
-    /// A row of it asks the owner (an open question, a pushed need).
-    Asks,
-    /// The owner wrote last: the lead has not answered.
-    Working,
-    /// The lead wrote last and nothing asks.
+    /// A row of it asks the owner.
+    YourTurn,
+    /// The owner wrote last, or its task is still in progress.
+    LeadWorking,
+    /// The lead wrote last, nothing asks and its task is not in progress.
     Done,
+}
+
+impl ThreadState {
+    pub fn words(self) -> &'static str {
+        match self {
+            Self::YourTurn => "Your turn",
+            Self::LeadWorking => "Lead working",
+            Self::Done => "Done",
+        }
+    }
 }
 
 /// How much of a thread root's first line names the thread outside its chat.
@@ -356,9 +366,9 @@ fn set_states(rows: &mut [ChatRow]) {
             .collect();
         let newest = group.iter().max_by_key(|row| row.unix_ms).copied();
         let state = if group.iter().any(|row| row.asks) {
-            ThreadState::Asks
+            ThreadState::YourTurn
         } else if newest.is_some_and(|row| row.author == Some(Speaker::Owner) || row.queued) {
-            ThreadState::Working
+            ThreadState::LeadWorking
         } else {
             ThreadState::Done
         };
@@ -415,7 +425,7 @@ pub fn read_since(log: &[ChatEntry], key: &str, unix_ms: u64) -> bool {
 /// asking first, then unread, then working, the newest first.
 pub fn listed(rows: &[ChatRow]) -> Vec<&ChatRow> {
     let rank = |row: &ChatRow| match row.thread_state {
-        Some(ThreadState::Asks) => 0,
+        Some(ThreadState::YourTurn) => 0,
         _ if row.unread => 1,
         _ => 2,
     };
@@ -425,7 +435,7 @@ pub fn listed(rows: &[ChatRow]) -> Vec<&ChatRow> {
             row.unread
                 || matches!(
                     row.thread_state,
-                    Some(ThreadState::Asks | ThreadState::Working)
+                    Some(ThreadState::YourTurn | ThreadState::LeadWorking)
                 )
         })
         .collect();
@@ -493,7 +503,7 @@ pub fn group_checks(rows: &mut Vec<ChatRow>, items: &[CheckItem]) {
             .unwrap_or_default();
         rows[at].thread = None;
         rows[at].thread_state = checked.then_some(if open > 0 {
-            ThreadState::Asks
+            ThreadState::YourTurn
         } else {
             ThreadState::Done
         });
@@ -520,7 +530,7 @@ pub fn mark_asks(rows: &mut Vec<ChatRow>, asks: &[Ask]) {
         });
         let root = &mut rows[at];
         root.thread = None;
-        root.thread_state = Some(ThreadState::Asks);
+        root.thread_state = Some(ThreadState::YourTurn);
         // ^ A message that asked stays as written.
         if task.is_some() {
             root.kind = RowKind::Line;
@@ -571,16 +581,33 @@ pub fn mark_asks(rows: &mut Vec<ChatRow>, asks: &[Ask]) {
     }
 }
 
+/// A task's thread follows its task, not who wrote last: while the task is in progress the lead
+/// is working, whatever it wrote.
+pub fn follow_tasks(rows: &mut [ChatRow], words: &HashMap<u32, Word>) {
+    for row in rows {
+        let task = row
+            .key
+            .strip_prefix("task-")
+            .and_then(|task| task.parse().ok());
+        let task = task.or_else(|| row.task.filter(|_| row.kind == RowKind::Line));
+        if row.thread_state == Some(ThreadState::Done)
+            && task.is_some_and(|task| words.get(&task) == Some(&Word::InProgress))
+        {
+            row.thread_state = Some(ThreadState::LeadWorking);
+        }
+    }
+}
+
 /// `set_states` for the threads that have replies, keeping `Asks` on a task's root that has open items.
 fn set_states_but_asking(rows: &mut [ChatRow]) {
     let asking: HashSet<String> = rows
         .iter()
-        .filter(|row| row.thread_state == Some(ThreadState::Asks))
+        .filter(|row| row.thread_state == Some(ThreadState::YourTurn))
         .map(|row| row.key.clone())
         .collect();
     set_states(rows);
     for row in rows.iter_mut().filter(|row| asking.contains(&row.key)) {
-        row.thread_state = Some(ThreadState::Asks);
+        row.thread_state = Some(ThreadState::YourTurn);
     }
 }
 

@@ -119,7 +119,7 @@ impl Chains {
                 Some(Holder::Task | Holder::Queue)
             );
             // ^ A chain that waits for the owner is Waiting: the For you list holds what waits for the owner.
-            match held || needs::stage(dir, record, land_auto).need().is_some() {
+            match held || needs::own_ask(dir, record, land_auto).is_some() {
                 true => Band::Waiting,
                 false => Band::Moving,
             }

@@ -24,12 +24,10 @@ function useAfter(flag, ms) {
   return after;
 }
 
-// The three states the owner sees, and the tone that repeats each (docs/web-client-tasks.md);
-// the server maps the store's states to them. Working has its own color.
-const STAGES = {
-  working: ["working", "working"], needs_you: ["needs you", "attention"], done: ["done", "muted"], closed: ["closed", "muted"],
-};
-export const taskStage = (task) => STAGES[task?.stage] ?? [task?.stage ?? "", "muted"];
+// A task's word, by whose move it is (wsx-core `needs::Word`, the server's `stage` and `word`),
+// and the tone that repeats it. Colour marks the owner's turn; working keeps its own.
+const STAGES = { your_turn: "attention", in_progress: "working", stopped: "attention", live: "muted", closed: "muted" };
+export const taskStage = (task) => [task?.word?.toLowerCase() ?? "", STAGES[task?.stage] ?? "muted"];
 export const taskLink = (project, task) => sheetHash(project, "task", task);
 
 // ^ A task whose worker's turn runs: nothing else holds it (the server's `status.waits_on`,

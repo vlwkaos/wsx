@@ -1,5 +1,5 @@
-//! What a project needs from the owner: the one rule (`stage`), the one list of asks (`Ask`) and
-//! its one reading (`Attention`) behind the web's For you and Home rows, the chat rows, the TUI's
+//! What a project needs from the owner: the one rule (`own_ask`), the one list of asks (`Ask`),
+//! the task words (`word`) and their one reading (`Attention`) behind the web's For you and Home rows, the chat rows, the TUI's
 //! items and Workspace marks, the ledger and the push. ref: docs/tasks.md "Asks"
 use super::{
     chat,
@@ -9,37 +9,101 @@ use super::{
     owner,
     status::{self, Holder},
     store::{self, ChatDir, TaskDir},
-    thread, view, TaskRecord, TaskState, WaitOn,
+    thread, view, DeployKind, DeployRecord, TaskRecord, TaskState, WaitOn,
 };
+use crate::config::project::load_task_config;
+use crate::model::workspace::TaskConfig;
 use std::cell::OnceCell;
 use std::collections::HashMap;
 
-/// The states the owner sees (docs/web-client-tasks.md); the store keeps the rest. A task
-/// that needs the owner says what it asks.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Stage {
-    Working,
-    NeedsYou(AskKind),
-    Done,
+/// The word the owner reads for a task, by whose move it is; the store keeps the rest.
+/// ref: docs/tasks.md "Words"
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Word {
+    YourTurn,
+    #[default]
+    InProgress,
+    /// Only the owner can move it on, and its lead has tried.
+    Stopped,
+    /// Landed, and deployed where the project has a deploy command.
+    Live,
+    /// Ended without landing: no list holds it.
     Closed,
 }
 
-impl Stage {
+impl Word {
     pub fn name(self) -> &'static str {
         match self {
-            Self::Working => "working",
-            Self::NeedsYou(_) => "needs_you",
-            Self::Done => "done",
+            Self::YourTurn => "your_turn",
+            Self::InProgress => "in_progress",
+            Self::Stopped => "stopped",
+            Self::Live => "live",
             Self::Closed => "closed",
         }
     }
 
-    /// What it asks, for a task that needs the owner.
-    pub fn need(self) -> Option<AskKind> {
+    pub fn words(self) -> &'static str {
         match self {
-            Self::NeedsYou(kind) => Some(kind),
-            _ => None,
+            Self::YourTurn => "Your turn",
+            Self::InProgress => "In progress",
+            Self::Stopped => "Stopped",
+            Self::Live => "Live",
+            Self::Closed => "Closed",
         }
+    }
+}
+
+/// Which landed tasks of a project are live: all of them where it has no deploy command
+/// (`tasks.deploy.command`), else those a successful deploy put live (`deploys.jsonl`).
+#[derive(Debug, Clone, Default)]
+pub struct Live(Option<Vec<DeployRecord>>);
+
+impl Live {
+    pub fn read(project_id: &str, settings: &TaskConfig) -> Self {
+        Self(settings.deploy_command.is_some().then(|| {
+            let mut records = store::read_deploys(project_id).unwrap_or_default();
+            records.retain(|deploy| deploy.kind == DeployKind::Deploy && deploy.exit == Some(0));
+            records
+        }))
+    }
+
+    pub fn has(&self, record: &TaskRecord) -> bool {
+        let Some(deploys) = &self.0 else {
+            return true;
+        };
+        let started = |deploy: &DeployRecord| deploy.unix_ms.saturating_sub(deploy.duration_ms);
+        let landed = record.state_unix_ms;
+        deploys
+            .iter()
+            .enumerate()
+            .any(|(nth, deploy)| match &deploy.live {
+                Some(live) => {
+                    // ^ Landed before the oldest deploy read: its own record is out of the window.
+                    live.contains(&record.id) || (nth == 0 && landed <= started(deploy))
+                }
+                // ^ A record from before `live`: a deploy that started after the land has it.
+                None => landed <= started(deploy),
+            })
+    }
+}
+
+/// The word of a task: `own` is what it asks by its record (`own_ask`), `asks` what the project
+/// asks (its approvals, questions and To check items count too).
+pub fn word(record: &TaskRecord, own: Option<AskKind>, asks: &[Ask], live: &Live) -> Word {
+    let of_task = asks.iter().filter(|ask| ask.task == Some(record.id));
+    let mut stopped = false;
+    for kind in own.into_iter().chain(of_task.map(|ask| ask.kind)) {
+        if kind != AskKind::Stopped {
+            return Word::YourTurn;
+        }
+        stopped = true;
+    }
+    match record.state {
+        _ if stopped => Word::Stopped,
+        TaskState::Closed => Word::Closed,
+        TaskState::Landed if live.has(record) => Word::Live,
+        _ => Word::InProgress,
     }
 }
 
@@ -85,18 +149,15 @@ impl AskKind {
     }
 }
 
-/// The one rule for "the owner is needed": an open task needs the owner when it waits on the
-/// owner (`status::waits_on`), on disk or on a failed sign-in, which nobody else can act on.
-/// Every count, list, band and push of a task reads this. ref: docs/tasks.md "Status"
-pub fn stage(dir: &TaskDir, record: &TaskRecord, land_auto: bool) -> Stage {
-    match record.state {
-        TaskState::Landed => return Stage::Done,
-        TaskState::Closed => return Stage::Closed,
-        // ^ The owner works on it: not a need of the owner, and not done.
-        _ if record.waits_on(WaitOn::Hand) => return Stage::Working,
-        _ => {}
+/// The one rule for what a task asks by its own record: an open task needs the owner when it
+/// waits on the owner (`status::waits_on`), on disk or on a failed sign-in, which nobody else can
+/// act on. Every count, list, band and push of a task reads this. ref: docs/tasks.md "Status"
+pub fn own_ask(dir: &TaskDir, record: &TaskRecord, land_auto: bool) -> Option<AskKind> {
+    // ^ Ended, or the owner works on it by hand.
+    if !record.state.is_open() || record.waits_on(WaitOn::Hand) {
+        return None;
     }
-    let kind = match status::waits_on(dir, record, land_auto).map(|on| on.kind) {
+    match status::waits_on(dir, record, land_auto).map(|on| on.kind) {
         Some(Holder::Owner) => match status::lead_ask(record) {
             // ^ The lead's question is a question, whatever stopped the task; a ready one's
             // keeps the Land button.
@@ -109,15 +170,13 @@ pub fn stage(dir: &TaskDir, record: &TaskRecord, land_auto: bool) -> Stage {
         Some(Holder::Disk) => Some(AskKind::Fix),
         Some(Holder::Limit) if sign_in_asks_owner(record).is_some() => Some(AskKind::Fix),
         _ => None,
-    };
-    kind.map_or(Stage::Working, Stage::NeedsYou)
+    }
 }
 
-/// Whether a task that needs the owner is news for a push: an answer is asked of the owner, or
-/// only the owner can fix what holds it. Not a ready task (the page shows it) or a stopped one
-/// (the reminder reaches it).
-pub fn pushes(stage: Stage) -> bool {
-    matches!(stage.need(), Some(AskKind::Question | AskKind::Fix))
+/// Whether what a task asks is news for a push: an answer, or what only the owner can fix. Not
+/// a ready task (the page shows it) or a stopped one (the reminder reaches it).
+pub fn pushes(own: Option<AskKind>) -> bool {
+    matches!(own, Some(AskKind::Question | AskKind::Fix))
 }
 
 /// When the failed sign-in of a task's account began, once it asks the owner: one failure from
@@ -274,7 +333,7 @@ fn task_ask(dir: &TaskDir, record: &TaskRecord, kind: AskKind) -> Ask {
         .and_then(|result| result["result"]["summary"].as_str())
         .unwrap_or_default();
     let waiting = record.waiting.as_ref();
-    let asked = waiting.is_some_and(|waiting| waiting.on == WaitOn::Asks);
+    let asked = record.state == TaskState::Ready && record.waits_on(WaitOn::Owner);
     let reason = waiting.map(|waiting| waiting.reason.as_str());
     // ^ A stop the lead could not answer is asked in the lead's own words.
     let lead = status::lead_ask(record);
@@ -458,6 +517,8 @@ pub struct Attention {
     /// What no open chat owns (a project whose main chat is closed or unset): in the project's
     /// total, in no chat's row and in no For you row.
     pub unowned: ChatCounts,
+    /// The word of every task of the project.
+    pub words: HashMap<u32, Word>,
 }
 
 /// The tasks with a pending approval of their own: such a task asks through the approval, with
@@ -482,13 +543,16 @@ impl Attention {
         let approving = approving(&approvals);
         // ^ The lead's questions that are a task's ask: not an ask of their own.
         let mut told: Vec<(String, u64)> = Vec::new();
+        // ^ Each task and what it asks by its record: its word needs the project's other asks too.
+        let mut tasks: Vec<(TaskRecord, Option<AskKind>)> = Vec::new();
         for (dir, record) in view::project_tasks(project_id).unwrap_or_default() {
             let Ok(record) = record else { continue };
             // ^ A task no open chat owns is nobody's ask, but the project's marks count it.
             let owner = chats::owner(record.owner_chat(), &open, main.as_deref())
                 .filter(|owner| dirs.iter().any(|dir| dir.chat == *owner));
-            let stage = stage(&dir, &record, land_auto);
-            if matches!(stage, Stage::Done | Stage::Closed) {
+            let own = own_ask(&dir, &record, land_auto);
+            tasks.push((record.clone(), own));
+            if !record.state.is_open() {
                 continue;
             }
             let counts = match owner {
@@ -496,8 +560,8 @@ impl Attention {
                 None => &mut attention.unowned,
             };
             counts.open += 1;
-            counts.running += usize::from(stage == Stage::Working);
-            let Some(kind) = stage.need() else { continue };
+            counts.running += usize::from(own.is_none());
+            let Some(kind) = own else { continue };
             let Some(owner) = owner else {
                 counts.needs += usize::from(!approving.contains(&record.id));
                 continue;
@@ -594,6 +658,15 @@ impl Attention {
         attention.unowned.running += waiting;
         attention.unowned.open += waiting;
         attention.unowned.check += checked.len().saturating_sub(owned_checks);
+        let settings = tasks
+            .first()
+            .map(|(record, _)| load_task_config(&record.project_path).unwrap_or_default());
+        let live =
+            settings.map_or_else(Live::default, |settings| Live::read(project_id, &settings));
+        attention.words = tasks
+            .iter()
+            .map(|(record, own)| (record.id, word(record, *own, &attention.asks, &live)))
+            .collect();
         attention
     }
 

@@ -148,7 +148,7 @@ export function NeedRow({ project, item, index, onActing, onFailed, onReply, onS
   }
   return html`
     <${ListRow} rowKey=${itemKey(item)} leaving=${leaving} icon=${asks ? "reply" : "unchecked"} tone=${KIND_TONE[item.kind]}
-      label=${item.label} context=${asks ? "Asks you" : item.why ?? item.title ?? item.url ?? item.commit ?? ""}
+      label=${item.label} context=${asks ? "Your turn" : item.why ?? item.title ?? item.url ?? item.commit ?? ""}
       href=${item.task != null ? taskLink(project, item.task) : null}
       onOpen=${asks ? () => onShow(item.thread) : null} openLabel=${`Show the question: ${item.label}`}
       actions=${actions} error=${status.error} />`;
@@ -249,7 +249,7 @@ function Reservoir({ project, open, items, checks, tasks, waiting, threads, rout
   // ^ The row whose action runs: a `tasks` event may remove it long before the answer comes.
   const cleared = useRef(null);
   // ^ A task that waits for the owner is in For you (`items`), not in this list: one row says how many wait.
-  const openTasks = tasks.filter((task) => task.flow?.place && !items.some((item) => item.task === task.id && (item.kind !== "approval" || task.stage === "needs_you")));
+  const openTasks = tasks.filter((task) => task.flow?.place && !items.some((item) => item.task === task.id && (item.kind !== "approval" || task.stage === "your_turn")));
   const taskAsks = items.filter((item) => !direct(item));
   const others = items.filter(direct);
   // ^ The count of the For you pill: its rows.
@@ -327,7 +327,7 @@ function Reservoir({ project, open, items, checks, tasks, waiting, threads, rout
               </ul>` : null}
             ${open === "threads" ? html`
               <ul class="reservoir-list" aria-label="Threads">
-                ${threads.map((row) => html`<${ListRow} key=${row.key} rowKey=${row.key} icon="reply" tone=${row.thread_state === "asks" ? "attention" : null}
+                ${threads.map((row) => html`<${ListRow} key=${row.key} rowKey=${row.key} icon="reply" tone=${row.thread_state === "your_turn" ? "attention" : null}
                   label=${(row.quote ?? row.text).split("\n")[0]} context=${[STATE_WORDS[row.thread_state], row.unread && "unread", ago(Date.now() - row.unix_ms)].filter(Boolean).join(" · ")}
                   onOpen=${() => onThread(row.key)} openLabel=${`Open the thread: ${(row.quote ?? row.text).split("\n")[0]}`} />`)}
               </ul>` : null}
@@ -398,7 +398,7 @@ const emptyNote = (mark, tasks, mentions, failed, retry) => mark === "#" ? (task
 // sentence. A task done or closed more than a day ago folds away until the text after `#` names
 // it (docs/web-client-tasks.md "Project screen").
 const DAY_MS = 86_400_000;
-const settled = (task) => ["done", "closed"].includes(task.stage) && Date.now() - task.updated_unix_ms > DAY_MS;
+const settled = (task) => ["live", "closed"].includes(task.stage) && Date.now() - task.updated_unix_ms > DAY_MS;
 const taskOptions = (tasks, query) => tasks
   .filter((task) => (query || !settled(task)) && (String(task.id).startsWith(query) || task.title.toLowerCase().includes(query))).slice(0, 50)
   .map((task) => ({ key: task.id, name: task.title, handle: `#${task.id}`, state: task.state, tone: task.tone, description: task.status?.sentence, insert: `#${task.id} ` }));
@@ -990,7 +990,7 @@ export function Manager({ project: id, sheet = null, task = null, item = null, c
   // ^ A task that stops waiting may say nothing in the chat: its row goes with the next read.
   const asked = (overview?.for_you ?? []).map((need) => need.line).join();
   useEffect(() => { if (!room && chat) reread(); }, [asked]);
-  const counts = { ...trayCounts(overview, routineList?.counts), threads: threadRows.length, threadsAsk: threadRows.some((row) => row.thread_state === "asks") };
+  const counts = { ...trayCounts(overview, routineList?.counts), threads: threadRows.length, threadsAsk: threadRows.some((row) => row.thread_state === "your_turn") };
   const chatName = room ?? overview?.main_chat;
   const [tray, toggleTray, setTray] = useTray(counts);
   const [look, setLook] = useState(null);

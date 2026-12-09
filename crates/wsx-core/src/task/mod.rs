@@ -124,7 +124,10 @@ impl TaskState {
 #[serde(rename_all = "snake_case")]
 pub enum WaitOn {
     /// An answer: the worker asked, was stopped, or its host restarted during a turn, or a wait
-    /// lost its mover (an orphan, `LogEvent::Orphan`).
+    /// lost its mover (an orphan, `LogEvent::Orphan`). Also a `ready` task whose worker's result
+    /// ends with a question for the owner (`asks_owner` of its summary): `reason` is the
+    /// question, and the next move out of `ready` ends it. ref: docs/tasks.md "Chat host"
+    #[serde(alias = "asks")]
     Owner,
     /// `tasks.minFreeGb` of free disk; the host resumes by itself.
     Disk,
@@ -150,10 +153,6 @@ pub enum WaitOn {
     /// A landing that started stopped (a dirty main checkout): the task stays `ready` and the
     /// owner lands it again once that is fixed; `reason` says why. ref: docs/tasks.md "Landing"
     LandStopped,
-    /// A ready task whose worker's result ends with a question for the owner (`asks_owner` of
-    /// its summary): the owner's need, never the review job's. `reason` is the question; the
-    /// next move out of `ready` ends it. ref: docs/tasks.md "Chat host"
-    Asks,
 }
 
 impl WaitOn {
@@ -168,7 +167,6 @@ impl WaitOn {
             Self::Limit => "limit",
             Self::CheckRun => "check_run",
             Self::LandStopped => "land_stopped",
-            Self::Asks => "asks",
         }
     }
 
@@ -178,7 +176,7 @@ impl WaitOn {
     pub fn by_host(self) -> bool {
         match self {
             Self::Disk | Self::Load | Self::Limit | Self::CheckRun | Self::CheckSlot => true,
-            Self::Owner | Self::Plan | Self::Hand | Self::LandStopped | Self::Asks => false,
+            Self::Owner | Self::Plan | Self::Hand | Self::LandStopped => false,
         }
     }
 }
@@ -754,7 +752,8 @@ impl TaskRecord {
         let held = match waiting.as_ref().map(|waiting| waiting.on) {
             None => to != TaskState::Waiting,
             Some(WaitOn::CheckSlot) => to != TaskState::Waiting,
-            Some(WaitOn::LandStopped | WaitOn::Asks) => to == TaskState::Ready,
+            Some(WaitOn::LandStopped) => to == TaskState::Ready,
+            Some(WaitOn::Owner) => matches!(to, TaskState::Waiting | TaskState::Ready),
             Some(_) => to == TaskState::Waiting,
         };
         let words = |state: TaskState, waiting: Option<&Waiting>| match waiting {
@@ -827,6 +826,10 @@ pub struct DeployRecord {
     /// The end of a failed command's output (stdout, then stderr).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub output: Option<String>,
+    /// The landed tasks a successful run put live (`ledger::made_live`); none in a failed run's
+    /// record, in one from before this field or when git could not say.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub live: Option<Vec<u32>>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

@@ -172,7 +172,7 @@ pub fn waits_on(dir: &TaskDir, record: &TaskRecord, land_auto: bool) -> Option<W
             (_, Some(WaitOn::Owner)) if owner_waits_after(dir, record) => {
                 asked().or_else(after).unwrap_or(on(Holder::Owner))
             }
-            (_, Some(WaitOn::Owner | WaitOn::Asks)) => answerer(),
+            (_, Some(WaitOn::Owner)) => answerer(),
             (TaskState::Ready, None) if record.hold.is_some() => on(Holder::Owner),
             (TaskState::Ready, None) if record.after.is_some() => {
                 asked().or_else(after).unwrap_or(on(Holder::Owner))
@@ -488,13 +488,13 @@ fn status_of(
             "Its chat answers it, or asks you.",
             now_ms,
         ),
-        // ^ A check wait holds in any state, a stopped landing and a question in Ready; every
+        // ^ A check wait holds in any state, a stopped landing and a question also in Ready; every
         // other wait only in Waiting.
         (state, Some(waiting))
             if state == TaskState::Waiting
                 || matches!(
                     waiting.on,
-                    WaitOn::CheckSlot | WaitOn::LandStopped | WaitOn::Asks
+                    WaitOn::CheckSlot | WaitOn::LandStopped | WaitOn::Owner
                 ) =>
         {
             waiting_on(dir, record, waiting, entered, now_ms)
@@ -671,7 +671,7 @@ pub const CHAT_ANSWERS: usize = 2;
 
 /// Whether a task's new state starts a turn of the chat that owns it: it cannot go on by itself.
 /// Its worker stopped on a need (a `blocked` result, or a done one that ends with a question,
-/// `WaitOn::Asks`), wrote a plan, lost its mover (`LogEvent::Orphan`) or its turn was
+/// a `ready` task that waits on the owner), wrote a plan, lost its mover (`LogEvent::Orphan`) or its turn was
 /// interrupted, it failed, or it is ready with nothing to land where the project lands by itself.
 /// Every such stop, on a task a chat owns. The chat answers with `add`, closes it or asks the
 /// owner. A stop someone asked for, a wait for another task and a task of the owner's own wake
@@ -682,7 +682,7 @@ pub fn wakes_its_chat(dir: &TaskDir, record: &TaskRecord) -> bool {
         return false;
     }
     match (record.state, record.waiting.as_ref().map(|w| w.on)) {
-        (TaskState::Ready, Some(WaitOn::Asks)) | (TaskState::Failed, None) => true,
+        (TaskState::Ready, Some(WaitOn::Owner)) | (TaskState::Failed, None) => true,
         (TaskState::Ready, None) => {
             record.nothing_to_land()
                 && record.hold.is_none()
@@ -732,7 +732,6 @@ pub fn stops(dir: &TaskDir, record: &TaskRecord) -> usize {
 pub fn tone(word: &str) -> Option<&'static str> {
     match word {
         "working" | "checking" => Some("working"),
-        "ready" | "waiting" => Some("attention"),
         "failed" => Some("danger"),
         "landed" => Some("accent"),
         _ => None,
@@ -757,7 +756,7 @@ fn waiting_on(
             "Land it again when that is fixed.",
             now_ms,
         ),
-        WaitOn::Asks => words(
+        WaitOn::Owner if record.state == TaskState::Ready => words(
             "owner",
             "Waiting for your answer",
             Some(entered),

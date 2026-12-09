@@ -52,13 +52,13 @@ export function threadReply(rows, key) {
 }
 
 // What a thread's state says in its bar (wsx-core `ThreadState`, set on the root row).
-export const STATE_WORDS = { asks: "Asks you", working: "Lead working", done: "Done" };
+export const STATE_WORDS = { your_turn: "Your turn", lead_working: "Lead working", done: "Done" };
 
 // The threads the Threads list shows, from the root rows wsx-core marked: the ones that ask the
 // owner, then the unread ones, then those waiting for the lead; the newest first.
 export function listedThreads(rows) {
-  const rank = (row) => row.thread_state === "asks" ? 0 : row.unread ? 1 : 2;
-  return rows.filter((row) => row.unread || row.thread_state === "asks" || row.thread_state === "working")
+  const rank = (row) => row.thread_state === "your_turn" ? 0 : row.unread ? 1 : 2;
+  return rows.filter((row) => row.unread || row.thread_state === "your_turn" || row.thread_state === "lead_working")
     .sort((left, right) => rank(left) - rank(right) || right.unix_ms - left.unix_ms);
 }
 

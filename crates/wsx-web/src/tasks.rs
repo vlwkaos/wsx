@@ -27,7 +27,7 @@ use wsx_core::task::{
         ChatEntry, ChatEvent, ChatRequest, ChatResponse,
     },
     checks, copy, ledger,
-    needs::{self, Ask, AskKind, Attention, Stage},
+    needs::{self, Ask, AskKind, Attention, Word},
     owner, stall, status,
     store::{self, ChatDir, TaskDir},
     view, HostRequest, LogEvent, MessageKind, TaskRecord, TaskState, WaitOn, MAX_MESSAGE_BYTES,
@@ -262,7 +262,7 @@ fn build_overview(
         };
         let status = status::status(dir, record, &facts, now);
         let flow = view::flow(record, &records, &status, &chains);
-        let stage = needs::stage(dir, record, land_auto);
+        let word = you.words.get(&record.id).copied().unwrap_or_default();
         titles.insert(record.id, title.clone());
         // ^ Chain order, then the closed tasks newest first (`chains::Chains`).
         let order = chains
@@ -274,7 +274,8 @@ fn build_overview(
             order,
             u64::MAX - record.updated_unix_ms,
             json!({
-                "id": record.id, "title": title, "state": record.state, "stage": stage.name(),
+                "id": record.id, "title": title, "state": record.state, "stage": word,
+                "word": word.words(),
                 "tone": status::tone(record.state.as_str()),
                 "revision": record.revision, "updated_unix_ms": record.updated_unix_ms,
                 "waiting": record.waiting,
@@ -283,7 +284,7 @@ fn build_overview(
                 "agent": record.state.is_open().then(|| view::task_agent(record)),
             }),
         ));
-        working += usize::from(stage == Stage::Working);
+        working += usize::from(record.state.is_open() && word == Word::InProgress);
     }
     // ^ This chat's own pending approvals, each with the web's fields: an approval's For you row
     // is one of them.
@@ -596,7 +597,13 @@ pub fn detail(scope: &Scope, task: u32, can_act: bool) -> Outcome<Value> {
     let settings = load_task_config(&scope.path);
     let land_auto = settings.as_ref().is_ok_and(|settings| settings.land_auto);
     summary["agent"] = view::task_agent(&record);
-    summary["stage"] = json!(needs::stage(&dir, &record, land_auto).name());
+    let word = Attention::read(&scope.store, land_auto)
+        .words
+        .get(&record.id)
+        .copied()
+        .unwrap_or_default();
+    summary["stage"] = json!(word);
+    summary["word"] = json!(word.words());
     summary["conflict"] =
         json!(record.state == TaskState::Working && view::resolving_conflict(&dir));
     if record.state == TaskState::Ready {
@@ -1616,7 +1623,7 @@ fn notice(scope: &Scope, watch: &mut Watch) {
             .then(|| needs::sign_in_asks_owner(&record))
             .flatten();
         if (before != Some(now) || signed_out.is_some())
-            && needs::pushes(needs::stage(&dir, &record, land_auto))
+            && needs::pushes(needs::own_ask(&dir, &record, land_auto))
         {
             let repeat = signed_out.is_some_and(|since| {
                 watch.signed_out.insert((scope.project, record.id), since) == Some(since)

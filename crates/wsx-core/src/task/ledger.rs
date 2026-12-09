@@ -7,7 +7,7 @@ use super::store::TaskDir;
 use super::view::{
     check_outcomes, clip, overlaps, project_tasks, read_result, task_agent, task_summary,
 };
-use super::{checks, copy, status, store, usage, DeployKind, TaskRecord, TaskState};
+use super::{checks, copy, status, store, usage, DeployKind, DeployRecord, TaskRecord, TaskState};
 use crate::config::project::load_task_config;
 use crate::model::workspace::TaskConfig;
 use crate::{ops, runtime, stale};
@@ -702,6 +702,36 @@ fn failed_tail(text: &str) -> String {
         start += 1;
     }
     tail[start..].to_string()
+}
+
+/// The landed tasks a deploy or release of `commit` puts live: those whose landed commit it
+/// holds and the previous success of its kind did not. `records`: the ones before this run. None
+/// when git cannot list them. ref: docs/tasks.md "Deploy and release"
+pub fn made_live(
+    project_id: &str,
+    main: &Path,
+    records: &[DeployRecord],
+    kind: DeployKind,
+    commit: &str,
+) -> Option<Vec<u32>> {
+    let previous = records
+        .iter()
+        .rev()
+        .find(|record| record.kind == kind && record.exit == Some(0))
+        .map(|record| record.commit.as_str());
+    let commits = copy::commits_in(main, previous, commit).ok()?;
+    let mut live: Vec<u32> = project_tasks(project_id)
+        .unwrap_or_default()
+        .iter()
+        .filter_map(|(dir, record)| record.as_ref().ok().map(|record| (dir, record)))
+        .filter(|(dir, record)| {
+            crate::memory::manage::landed_commit(dir, record)
+                .is_some_and(|commit| commits.contains(&commit))
+        })
+        .map(|(_, record)| record.id)
+        .collect();
+    live.sort_unstable();
+    Some(live)
 }
 
 /// The last successful deploy and release, how far each is behind the default branch,

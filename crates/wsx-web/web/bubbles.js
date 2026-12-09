@@ -41,8 +41,8 @@ export function conversation(entries, resolutions, approvals = [], checks = [], 
     const when = at < 0 ? need.since_unix_ms : rows[at].at;
     // ^ A task's root says what to do; a message that asked stays as written.
     const root = task != null || at < 0
-      ? { ...rows[at], kind: "need", key, task, at: when, unix_ms: when, text: need.line, need, thread: null, thread_state: "asks", post: false }
-      : { ...rows[at], thread: null, thread_state: "asks" };
+      ? { ...rows[at], kind: "need", key, task, at: when, unix_ms: when, text: need.line, need, thread: null, thread_state: "your_turn", post: false }
+      : { ...rows[at], thread: null, thread_state: "your_turn" };
     if (at < 0) rows.push(root); else rows[at] = root;
     for (const [nth, ask] of need.asks.entries()) {
       // ^ The reply that asks is there already: no second copy of its words.
@@ -246,7 +246,7 @@ export function Bubble({ project, row, words: home, fresh, onNeed, link }) {
     "data-at": row.pending ? null : row.at, "data-key": row.key, "data-in": out || row.pending ? null : "",
     "data-quote": row.quote ?? null, "data-id": row.quote != null ? row.id ?? null : null,
     "data-pending": row.pending ? "" : null, "data-asks": row.asks ? "" : null, "data-routine": row.post ? "" : null, "data-level": row.level ?? null,
-    "aria-label": `${row.name}${own ? ", lead" : ""}, ${clock(row.at)}${row.asks ? ", Asks you" : row.level ? `, ${tag}` : row.post ? ", Routine" : ""}`,
+    "aria-label": `${row.name}${own ? ", lead" : ""}, ${clock(row.at)}${row.asks ? ", Your turn" : row.level ? `, ${tag}` : row.post ? ", Routine" : ""}`,
   };
   return html`
     <${Frame} side=${out ? "out" : "in"} speaker=${peer == null ? row.author : "peer"} first=${row.first} last=${row.last}
@@ -315,16 +315,16 @@ export function NeedLine({ row, fresh, onOpen }) {
     <button class="need-line" type="button" data-key=${row.key} data-at=${row.at} data-fresh=${fresh ? "" : null} onClick=${() => onOpen(row.key)}>
       <span class="need-what">${line}</span>
       ${check && html`<span class="need-check">${check}</span>`}
-      <span class="need-sub"><b>Asks you</b>${lands && ` · ${lands}`} · ${title} · ${ago(Date.now() - since)}</span>
+      <span class="need-sub"><b>Your turn</b>${lands && ` · ${lands}`} · ${title} · ${ago(Date.now() - since)}</span>
     </button>`;
 }
 
 // A waiting task's ask, first in its thread: its words and pictures, then `children`, its buttons.
 export function AskBubble({ project, row, words, fresh, children }) {
-  const attrs = { class: "bubble ask-bubble", "data-fresh": fresh ? "" : null, "data-at": row.at, "data-key": row.key, "data-in": "", "aria-label": `${row.name} asks you, ${clock(row.at)}` };
+  const attrs = { class: "bubble ask-bubble", "data-fresh": fresh ? "" : null, "data-at": row.at, "data-key": row.key, "data-in": "", "aria-label": `${row.name}, your turn, ${clock(row.at)}` };
   return html`
     <${Frame} side="in" speaker="manager" first last time=${clock(row.at)} attrs=${attrs}
-      author=${html`<p class="bubble-author" aria-hidden="true">${row.name}</p>`} head=${html`<p class="bubble-tag">Asks you</p>`}>
+      author=${html`<p class="bubble-author" aria-hidden="true">${row.name}</p>`} head=${html`<p class="bubble-tag">Your turn</p>`}>
       <div class="bubble-body"><${Markdown} text=${row.text || row.need.line} files=${row.attachments} words=${words} relative=${relativeOf(project)} prose /></div>
       <${Attachments} files=${row.attachments} />
       ${children}
