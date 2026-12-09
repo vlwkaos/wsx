@@ -25,7 +25,9 @@ export function threadsOf(rows) {
     const root = rows.find((row) => row.key === key);
     if (root) root.bar = `${bar.replies} ${bar.newest.key} ${root.thread_state} ${root.unread}`;
   }
-  return { main: rows.filter((row) => !row.thread || (!keys.has(row.thread) && row.kind !== "check")), bars };
+  // ^ A task's root while it needs nothing of the owner has no row here (wsx-core `thread::quiet_root`).
+  const quiet = (row) => row.kind === "line" && row.key.startsWith("task-") && row.thread_state !== "your_turn";
+  return { main: rows.filter((row) => (!row.thread || (!keys.has(row.thread) && row.kind !== "check")) && !quiet(row)), bars };
 }
 
 // The rows of the thread `key` names: its root, then its replies in time order.

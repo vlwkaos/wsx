@@ -93,8 +93,7 @@ fn a_reply_an_ask_and_a_task_place_rows_in_threads() {
             "task-3",
             "message-13",
             "message-17",
-            "reply-18",
-            "task-5"
+            "reply-18"
         ]
     );
     // ^ The thread view: its root, then its replies; a row's key opens the thread it is in.

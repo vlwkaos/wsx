@@ -665,12 +665,21 @@ fn fold_tasks(rows: &mut Vec<ChatRow>) {
 }
 
 /// Whether `row` shows in the main chat: it is in no thread, or its root is not among `shown`
-/// (the keys of the rows and To check items the chat draws). A thread that asks shows as its
+/// (the keys of the rows and To check items the chat draws), and it is no quiet task root. A thread that asks shows as its
 /// root's bar, where the root is.
 pub fn in_main(row: &ChatRow, shown: &HashSet<&str>) -> bool {
     row.thread
         .as_deref()
         .is_none_or(|root| !shown.contains(root))
+        && !quiet_root(row)
+}
+
+/// A task's root row while the task needs nothing of the owner: its thread is in Threads and the
+/// task's page, and the chat draws no row for it. The root of a task that needs the owner is its card.
+pub fn quiet_root(row: &ChatRow) -> bool {
+    row.kind == RowKind::Line
+        && row.key.starts_with("task-")
+        && row.thread_state != Some(ThreadState::YourTurn)
 }
 
 /// The rows of the thread that `key` names: its root's key, or the key of a row in it. The

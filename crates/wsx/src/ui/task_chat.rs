@@ -1523,11 +1523,18 @@ mod tests {
         chat.loaded = true;
         let text = |chat: &ChatScreen| {
             let line = status(chat, 80, ' ');
-            line.spans.iter().map(|span| span.content.as_ref()).collect::<String>()
+            line.spans
+                .iter()
+                .map(|span| span.content.as_ref())
+                .collect::<String>()
         };
         assert_eq!(text(&chat), "");
         chat.paused_until = Some("13:30".into());
-        assert!(text(&chat).ends_with("paused until 13:30"), "{}", text(&chat));
+        assert!(
+            text(&chat).ends_with("paused until 13:30"),
+            "{}",
+            text(&chat)
+        );
         chat.busy = true;
         assert!(text(&chat).contains("is working"), "{}", text(&chat));
     }
