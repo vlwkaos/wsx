@@ -511,6 +511,9 @@ pub struct ChatScreen {
     /// The conversation's links (`links`), until its rows change.
     links_at: RefCell<Option<Arc<Links>>>,
     pub want: Cell<usize>,
+    /// The To check item `r` was pressed on (its id): what the next message written in its task's
+    /// thread answers, so the words close it as replied (wsx-core `checks::item_reply`).
+    answers_check: Option<String>,
     /// What runs now ("Sending", "Failing c3"), until its answer comes.
     pub acting: Option<String>,
     stamp: Option<Stamp>,
@@ -591,6 +594,7 @@ impl ChatScreen {
             around: None,
             jump_due: false,
             reveal_due: false,
+            answers_check: None,
             marked: None,
             opened: HashSet::new(),
             wrapped: RefCell::new(None),
@@ -837,6 +841,7 @@ impl ChatScreen {
 
     /// Show the thread of the row `key`, or the main chat again with none, from its newest row.
     fn open_thread(&mut self, key: Option<String>) {
+        self.answers_check = None;
         // ^ Opening a thread with an unread reply reads it (`wsx chat read-thread`).
         let unread = key.as_deref().and_then(|key| {
             let root = self.all.iter().find(|row| row.key == key)?;
@@ -909,6 +914,16 @@ impl ChatScreen {
     /// row, else, in a task's thread, what the task asks or its To check item, else its root.
     fn thread_answers(&self) -> Option<(String, Answers)> {
         self.thread.as_ref()?;
+        // ^ A reply to an item answers that item, not the newest one.
+        let tapped = self.answers_check.as_deref().and_then(|id| {
+            self.every.iter().find_map(|item| match item {
+                Item::Check(item) if item.id == id => Some(item),
+                _ => None,
+            })
+        });
+        if let Some(item) = tapped {
+            return Some((item.check.clone(), Answers::Check(item.id.clone())));
+        }
         let lead = self
             .rows
             .iter()
@@ -1063,13 +1078,21 @@ impl ChatScreen {
         if (text.is_empty() && self.files.is_empty()) || self.acting.is_some() {
             return;
         }
-        // ^ The owner's quote format: the web's say route writes the same.
-        if let Some((_, answers)) = self.thread_answers() {
-            text = answering(&text, Some(&answers));
-        }
-        text = written_in(text, self.thread.as_deref());
+        text = self.outgoing(text);
         self.composer = InputState::new("> ");
         self.say(text);
+    }
+
+    /// `text` as the host reads it: in the owner's quote format (the web's say route writes the
+    /// same) and in the open thread. What it answers is used once.
+    fn outgoing(&mut self, text: String) -> String {
+        let answers = self.thread_answers();
+        self.answers_check = None;
+        let text = match answers {
+            Some((_, answers)) => answering(&text, Some(&answers)),
+            None => text,
+        };
+        written_in(text, self.thread.as_deref())
     }
 
     /// Say `text` to the chat.
@@ -1111,8 +1134,9 @@ impl ChatScreen {
     }
 
     /// Reply: the thread of `key` opens with the message line focused (docs/design/task-threads/README.md).
-    fn reply_in(&mut self, key: String) {
+    fn reply_in(&mut self, key: String, check: Option<String>) {
         self.open_thread(Some(key));
+        self.answers_check = check;
         self.focus = Focus::Compose;
     }
 
@@ -1306,7 +1330,10 @@ impl ChatScreen {
                     self.files.pop();
                 }
                 Action::InputNewline => self.composer.insert_char('\n'),
-                Action::InputEscape => self.focus = Focus::Chat,
+                Action::InputEscape => {
+                    self.answers_check = None;
+                    self.focus = Focus::Chat
+                }
                 _ => {
                     if dispatch_text_edit(&mut self.composer, action)
                         && !matches!(action, Action::NavigateLeft | Action::NavigateRight)
@@ -1441,14 +1468,14 @@ impl ChatScreen {
             (Action::InputChar('i') | Action::Select, _) => self.focus = Focus::Compose,
             (Action::InputChar('p'), Some(Item::Check(_))) => self.close_check(CheckState::Passed),
             (Action::InputChar('f'), Some(Item::Check(_))) => self.close_check(CheckState::Failed),
-            // ^ A reply opens the item's thread with the message line focused: a To check item is in
-            // its task's thread, where the words close it as replied, its words the lead's note
-            // ("x" skips it, wsx-core `checks::item_reply`).
+            // ^ A reply opens the item's thread with the message line focused, the item kept as what
+            // the words answer: they close it as replied, its words the lead's note ("x" skips
+            // it, wsx-core `checks::item_reply`).
             (Action::InputChar('r'), Some(Item::Check(item))) => {
-                self.reply_in(thread::task_key(item.task))
+                self.reply_in(thread::task_key(item.task), Some(item.id))
             }
             (Action::InputChar('r'), Some(Item::Ask { id, .. })) => {
-                self.reply_in(format!("reply-{id}"))
+                self.reply_in(format!("reply-{id}"), None)
             }
             (Action::InputChar('d'), Some(Item::Ask { id, .. })) => self.dismiss(id),
             (Action::InputChar(key @ ('y' | 'n')), Some(Item::Approval { id, label })) => {
@@ -2373,6 +2400,47 @@ mod tests {
         chat.folded = true;
         chat.show_check("c3");
         assert_eq!(chat.selected_item().map(Item::id), Some("c3"));
+    }
+
+    /// `r` on a To check item opens its task's thread with the message line focused, and the next
+    /// message answers that item (`> check <id>`, which the host reads as a reply that closes it),
+    /// also when the thread holds a newer lead row.
+    #[test]
+    fn r_on_a_check_item_makes_the_message_answer_that_item() {
+        let item = |id: &str, check: &str| -> CheckItem {
+            serde_json::from_value(serde_json::json!({ "id": id, "task": 7,
+                "revision": 1, "commit": "abc", "check": check, "pass_if": "it is", "state": "open",
+                "unix_ms": 90, "added_unix_ms": 90 }))
+            .unwrap()
+        };
+        let mut chat = ChatScreen::new("p".into(), PathBuf::from("/nonexistent"), None);
+        chat.every = vec![
+            Item::Check(Box::new(item("c3", "item three"))),
+            Item::Check(Box::new(item("c4", "item four"))),
+        ];
+        chat.open_thread(Some("task-7".into()));
+        // ^ The thread holds a lead row with an id, which a message would quote otherwise.
+        let log: Vec<ChatEntry> = vec![serde_json::from_value(serde_json::json!(
+            { "unix_ms": 100, "kind": "reply", "id": 5, "to": [1], "text": "Both items are in." }))
+        .unwrap()];
+        let refs: Vec<&ChatEntry> = log.iter().collect();
+        assert_eq!(chat.selected_item().map(Item::id), Some("c3"));
+        assert!(chat.key(&Action::InputChar('r')));
+        assert!(matches!(chat.focus, Focus::Compose));
+        chat.rows = chat_rows(&refs, &[], &[], &[], &Names { own: "Atlas" });
+        let sent = chat.outgoing("fine".into());
+        let (thread, rest) = take_thread(sent);
+        assert_eq!(thread.as_deref(), Some("task-7"));
+        assert_eq!(rest, "> check c3\n\nfine");
+        assert!(matches!(
+            wsx_core::task::checks::item_reply("p", &rest, 9),
+            Some(wsx_core::task::checks::ItemReply::Words { .. })
+        ));
+        // ^ Used once: the next message quotes what the thread does.
+        assert!(matches!(
+            chat.thread_answers(),
+            Some((_, Answers::Message(5)))
+        ));
     }
 
     /// `T` lists the threads that ask the owner or wait for the lead, the one the lead has not

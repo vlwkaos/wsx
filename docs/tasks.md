@@ -382,7 +382,7 @@ There is no verdict per task: a task the checks prove lands, and what needs a pe
 - `check skip <id>...|--all` closes them as `skipped`: no verdict, no task, no longer holding a release.
 - `check fail <id>` closes one as `failed`; with `--note` it also starts a task "Fix: <check>" (`fixes: c<n>`, `fix_task`). Without one it starts no task: the repo service tells the task's chat, which takes a turn, and nothing opens for the owner.
 - `skip` and `fail` are the owner's: a chat's agent is refused. `pass` is refused too except `pass <id>... --owner-said <message>`, when the owner's message of the running turn says it is good and the item is clearly about it (see Approvals; `--all` stays refused). The row keeps `owner_said`.
-- The web's and TUI's *Pass* and *Fail* close at once. *Reply* opens the item's thread (`task-<n>`) with the composer in it: a reply is `wsx chat say` with `> check <id>`, an empty line and the words, read by `checks::item_reply`:
+- The web's and TUI's *Pass* and *Fail* close at once. *Reply* opens the item's thread (`task-<n>`) with the composer in it, which keeps that item as what the words answer (the web's `aimed`, the TUI's `answers_check`, used once): a reply is `wsx chat say` with `> check <id>`, an empty line and the words, read by `checks::item_reply`:
 
   | Item | Words | What happens |
   |---|---|---|

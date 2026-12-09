@@ -38,9 +38,10 @@ function Place({ where }) {
 // One item: the task chip with what the task did as its title, then the check, where to look,
 // its capture and when it passes as labeled lines. Reply, Fail and Pass are icons in one place
 // on every item: the bottom right on a phone, a column right of the words on a wide screen.
-// Pass and Fail close the item at once and open nothing. Reply opens the manager's composer as a
-// reply to the item (`onReply`, the quote `> check <id>`): the sent words close it as replied and
-// are the manager's note; a reply of only "x" skips it.
+// Pass and Fail close the item at once and open nothing. Reply opens the item's task thread with
+// its composer focused (`onReply`, tasks.js `replyTo`), which keeps this item as what the words
+// answer (`> check <id>`): the sent words close it as replied and are the manager's note; a reply
+// of only "x" skips it.
 // `revision` is the task's current one: an item of an older revision names its own.
 // `tag`: an `li` in the list, a `div` in its chat bubble (bubbles.js `CheckBubble`).
 export function CheckRow({ project, item: listed, revision, onChanged, onReply, tag = "li" }) {

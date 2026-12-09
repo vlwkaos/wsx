@@ -939,11 +939,22 @@ export function Manager({ project: id, sheet = null, task = null, item = null, c
   // ^ Reply on a message or a To check item opens its thread with the composer in it: a thread's root
   // is the message, or the thread it is already in (docs/design/task-threads.md); the main composer
   // writes new messages only.
+  // ^ A To check item's Reply keeps the item (`aimed`): the words sent in the thread close it as
+  // replied (`> check <id>`, wsx-core `checks::item_reply`), whatever the thread's newest row is.
   const focusThread = useRef(false);
+  const [aimed, setAimed] = useState(null);
+  const rootOf = (key) => everything.find((row) => row.key === key)?.thread ?? key;
   const replyTo = (line, id, key) => {
     const row = everything.find((row) => row.key === key || (row.kind === "check" && row.item.id === id));
+    const target = row ? row.thread ?? row.key : key ?? `check-${id}`;
+    setAimed(/^c\d+$/.test(id) ? { thread: target, line, check: id } : null);
+    // ^ The thread is open already: the route does not change, so the focus goes there at once.
+    if (sheet === "thread" && rootOf(item) === target) {
+      threadField.current?.focus();
+      return;
+    }
     focusThread.current = true;
-    openThread(row ? row.thread ?? row.key : key ?? `check-${id}`);
+    openThread(target);
   };
   const [logRef, menu] = useReply(replyTo, log);
   // ^ A task's Answer: the composer takes the mention as typed text, so its own input handler
@@ -981,6 +992,7 @@ export function Manager({ project: id, sheet = null, task = null, item = null, c
     focusThread.current = false;
     threadField.current?.focus();
   }, [sheet, item]);
+  useEffect(() => { if (sheet !== "thread") setAimed(null); }, [sheet]);
   const refocus = Boolean(over?.refocus);
   const refocusWas = useRef(refocus);
   useLayoutEffect(() => {
@@ -1152,7 +1164,8 @@ export function Manager({ project: id, sheet = null, task = null, item = null, c
         <${Sheet} key=${`${sheet}${task ?? ""}`} label=${task != null ? `${over.label} #${task}` : over.label} fit=${over.fit} side=${over.side} onClose=${leave}>
           ${(grip) => html`<${over.Page} project=${id} task=${task} item=${item} onClose=${leave} onMention=${answer} onReply=${replyTo} grip=${grip} room=${room}
             rows=${everything} draw=${draw} composer=${sheet === "thread" && can("task_act") && html`<${ManagerComposer} project=${id} room=${room} thread=${item} busy=${typing}
-              field=${threadField} reply=${threadReply(everything, item)} onSent=${(message) => setSent({ ...message, thread: item })} />`} />`}
+              field=${threadField} reply=${aimed?.thread === rootOf(item) ? aimed : threadReply(everything, item)}
+              onSent=${(message) => { setAimed(null); setSent({ ...message, thread: item }); }} />`} />`}
         </${Sheet}>`}
     </div>`;
 }
