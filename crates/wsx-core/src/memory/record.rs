@@ -1,46 +1,38 @@
-//! One record, one log line, and the fold of the log. ref: docs/memory.md "Record"
+//! One record and the fold of the log. ref: docs/memory.md "Record"
 
 use super::index::tokens;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
+use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
 use std::str::FromStr;
 
-pub(super) const MAX_TEXT_BYTES: usize = 4096;
-pub const EXCERPT_CHARS: usize = 240;
-/// A new text this close to an active record (Jaccard index of the word sets, cut as a search
-/// query is) is a duplicate.
+pub(super) const EXCERPT_CHARS: usize = 240;
+/// Word sets (cut as a query is) this close make a duplicate.
 const DUPLICATE_JACCARD: f64 = 0.9;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Kind {
     Rule,
     Fact,
+    #[default]
     Episode,
-}
-
-impl FromStr for Kind {
-    type Err = String;
-    fn from_str(value: &str) -> Result<Self, String> {
-        match value {
-            "rule" => Ok(Self::Rule),
-            "fact" => Ok(Self::Fact),
-            "episode" => Ok(Self::Episode),
-            _ => Err(format!("kind {value:?}: use rule, fact or episode")),
-        }
-    }
 }
 
 impl Kind {
     pub const ALL: [Kind; 3] = [Self::Rule, Self::Fact, Self::Episode];
 
     pub fn as_str(self) -> &'static str {
-        match self {
-            Self::Rule => "rule",
-            Self::Fact => "fact",
-            Self::Episode => "episode",
-        }
+        ["rule", "fact", "episode"][self as usize]
+    }
+}
+
+impl FromStr for Kind {
+    type Err = String;
+    fn from_str(value: &str) -> Result<Self, String> {
+        let found = Self::ALL.into_iter().find(|kind| kind.as_str() == value);
+        found.ok_or_else(|| format!("kind {value:?}: use rule, fact or episode"))
     }
 }
 
@@ -48,24 +40,17 @@ impl Kind {
 #[serde(rename_all = "lowercase")]
 pub enum Status {
     Active,
-    /// The answer of `supersede`: the old record as it was deleted. A store keeps none; an old
-    /// log's line is deleted by the sweep (`manage::sweep`).
+    /// Only the answer of `supersede`; the sweep deletes an old log's.
     Superseded,
     Failed,
 }
 
 impl Status {
     pub fn as_str(self) -> &'static str {
-        match self {
-            Self::Active => "active",
-            Self::Superseded => "superseded",
-            Self::Failed => "failed",
-        }
+        ["active", "superseded", "failed"][self as usize]
     }
 }
 
-/// The current state of a slug. A log line is the whole record after one op, so the old text of
-/// an update stays in the log and the fold is the last line of each slug.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Record {
     pub slug: String,
@@ -84,27 +69,23 @@ pub struct Record {
     pub superseded_by: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub lesson: Option<String>,
-    /// One line that says what the record is about; searched with the text.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub description: Option<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub keywords: Vec<String>,
-    /// wsx extension: the globs or paths the record is about. A landed task's fact holds its
-    /// diff's files; a later land deletes it when they are gone or its fact holds them all.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub paths: Vec<String>,
-    /// wsx extension, a `rule`'s: unix ms of the decision, which a view shows as its date. It
-    /// stays when the rule is replaced or its text changes; `updated` moves with each write.
+    /// A rule's date; unlike `updated` it stays when the rule changes.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub decided: Option<u64>,
-    /// wsx extension, a `rule`'s: the owner's own words, which a view shows in place of `text`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub words: Option<String>,
-    /// Fields of another writer that this one does not know; kept on every rewrite.
+    /// Another writer's fields, kept on every rewrite.
     #[serde(flatten)]
     pub extra: Map<String, Value>,
 }
 
+/// A log line is the whole record after one op, so the last line of a slug is its state.
 #[derive(Serialize, Deserialize)]
 pub(super) struct Line {
     pub op: String,
@@ -112,51 +93,44 @@ pub(super) struct Line {
     pub record: Record,
 }
 
-pub(super) struct Folded {
-    pub records: BTreeMap<String, Record>,
-    /// Lines that did not parse: a write cut short by a crash.
-    pub skipped: usize,
-}
-
-pub(super) fn fold(bytes: &[u8]) -> Folded {
-    let mut folded = Folded {
-        records: BTreeMap::new(),
-        skipped: 0,
-    };
+/// The current records, and the count of lines that did not parse.
+pub(super) fn fold(bytes: &[u8]) -> (BTreeMap<String, Record>, usize) {
+    let (mut records, mut skipped) = (BTreeMap::new(), 0);
     for line in bytes.split(|b| *b == b'\n').filter(|l| !l.is_empty()) {
         match serde_json::from_slice::<Line>(line) {
             Ok(line) => {
-                folded.records.insert(line.record.slug.clone(), line.record);
+                records.insert(line.record.slug.clone(), line.record);
             }
-            Err(_) => folded.skipped += 1,
+            Err(_) => skipped += 1,
         }
     }
-    folded
+    (records, skipped)
 }
 
-/// An active record of `kind` that `text` repeats: the same words in the same order after
-/// lowercasing, or a word set with a Jaccard index of 0.9 or more.
+pub(super) fn squeeze(text: &str) -> String {
+    text.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+pub(super) fn sha(text: &str) -> String {
+    let digest = Sha256::digest(text.as_bytes());
+    digest.iter().map(|b| format!("{b:02x}")).collect()
+}
+
 pub(super) fn duplicate<'a>(
     records: &'a BTreeMap<String, Record>,
     kind: Kind,
     text: &str,
 ) -> Option<&'a Record> {
-    let normal = |t: &str| {
-        t.to_lowercase()
-            .split_whitespace()
-            .collect::<Vec<_>>()
-            .join(" ")
-    };
-    let (wanted, new_words) = (normal(text), tokens(text));
-    records.values().find(|r| {
-        if r.status != Status::Active || r.kind != kind {
-            return false;
-        }
-        if normal(&r.text) == wanted {
-            return true;
-        }
-        let old = tokens(&r.text);
-        let union = old.union(&new_words).count();
-        union > 0 && old.intersection(&new_words).count() as f64 / union as f64 >= DUPLICATE_JACCARD
-    })
+    let normal = |t: &str| squeeze(&t.to_lowercase());
+    let (wanted, words) = (normal(text), tokens(text));
+    records
+        .values()
+        .filter(|r| r.status == Status::Active && r.kind == kind)
+        .find(|r| {
+            let old = tokens(&r.text);
+            let union = old.union(&words).count();
+            let shared = old.intersection(&words).count();
+            normal(&r.text) == wanted
+                || union > 0 && shared as f64 / union as f64 >= DUPLICATE_JACCARD
+        })
 }

@@ -1,22 +1,36 @@
-//! A scope's store: `records.jsonl` and its lock in one folder. ref: docs/memory.md "Store"
+//! A scope's store: `records.jsonl` and its lock in one folder. ref: docs/memory.md "Store behavior"
 
-use super::record::{duplicate, fold, Folded, Kind, Line, Record, Status, MAX_TEXT_BYTES};
+use super::index::Target;
+use super::record::{duplicate, fold, Kind, Line, Record, Status};
+use crate::fs_util::{private_dir, write_atomic, AtomicWrite};
 use crate::task::checks::{self, CheckState};
-use crate::task::store::{self as task_store, ChatDir, TaskDir};
+use crate::task::store::{
+    open_locked, open_nofollow, parse_task_number, project_dir, project_id, read_bounded_if_exists,
+    ChatDir, TaskDir,
+};
 use crate::task::{now_unix_ms, TaskState};
+use serde::Serialize;
+use std::collections::{BTreeMap, HashSet};
 use std::fmt;
 use std::fs::{self, File, OpenOptions};
-use std::io::{Read, Seek, SeekFrom, Write};
-use std::os::unix::fs::OpenOptionsExt;
-use std::os::unix::io::AsRawFd;
+use std::io::Write;
+use std::os::unix::fs::FileExt;
 use std::path::{Component, Path, PathBuf};
 
 const LOG_FILE: &str = "records.jsonl";
 const LOCK_FILE: &str = "records.lock";
-const MAX_SCOPE_BYTES: usize = 64;
 const MAX_LOG_BYTES: u64 = 64 * 1024 * 1024;
+const MAX_TEXT_BYTES: usize = 4096;
+const MAX_NAME_BYTES: usize = 64;
+const MAX_URL_BYTES: usize = 2048;
+const MAX_DESCRIPTION_BYTES: usize = 512;
+const MAX_KEYWORDS: usize = 32;
+const MAX_KEYWORD_BYTES: usize = 64;
+/// A landed task's diff, as `TaskRecord.paths`.
+const MAX_PATHS: usize = 500;
+const MAX_PATH_BYTES: usize = 32 * 1024;
 
-/// The failures of the contract; `code` is the exit code. ref: docs/memory.md "Exit codes"
+/// ref: docs/memory.md "Exit codes"
 #[derive(Debug)]
 pub enum Error {
     NotFound(String),
@@ -49,73 +63,101 @@ impl From<std::io::Error> for Error {
     }
 }
 
+impl From<serde_json::Error> for Error {
+    fn from(error: serde_json::Error) -> Self {
+        Self::Store(error.to_string())
+    }
+}
+
+impl From<anyhow::Error> for Error {
+    fn from(error: anyhow::Error) -> Self {
+        Self::Store(format!("{error:#}"))
+    }
+}
+
 type Result<T> = std::result::Result<T, Error>;
 
 pub(super) fn usage<T>(message: impl Into<String>) -> Result<T> {
     Err(Error::Usage(message.into()))
 }
 
-/// A scope name: `a-z`, `0-9`, `-` and `_`, 1 to 64 characters, not starting with `-`.
-pub fn validate_scope(value: &str) -> Result<()> {
-    let valid = !value.is_empty()
-        && value.len() <= MAX_SCOPE_BYTES
+macro_rules! ensure {
+    ($ok:expr, $($message:tt)*) => {
+        if !$ok {
+            return $crate::memory::store::usage(format!($($message)*));
+        }
+    };
+}
+pub(super) use ensure;
+
+fn is_name(value: &str, also: u8) -> bool {
+    !value.is_empty()
+        && value.len() <= MAX_NAME_BYTES
         && !value.starts_with('-')
         && value
             .bytes()
-            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-' || b == b'_');
-    match valid {
-        true => Ok(()),
-        false => usage(format!(
-            "{value:?}: use 1 to 64 of a-z, 0-9, - and _, not first -"
-        )),
-    }
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-' || b == also)
 }
 
-/// `task:<project>#<n>`: a task of another registered project, as the fact of a task that its
-/// lead ran there is verified (docs/memory.md "Capture"). The project's name and the number.
-pub fn foreign_task(value: &str) -> Option<(&str, &str)> {
-    value
-        .strip_prefix("task:")?
-        .rsplit_once('#')
-        .filter(|(name, number)| !name.is_empty() && !number.is_empty())
+pub fn validate_scope(value: &str) -> Result<()> {
+    ensure!(
+        is_name(value, b'_'),
+        "{value:?}: use 1 to 64 of a-z, 0-9, - and _, not first -"
+    );
+    Ok(())
 }
 
-/// The task store ID and folder of the registered project `name`.
-pub fn registered(name: &str) -> Option<(String, PathBuf)> {
-    let (config, _) = crate::config::global::GlobalConfig::load().ok()?;
-    let project = config
-        .projects
-        .iter()
-        .find(|project| project.name == name)?;
-    Some((
-        task_store::project_id(&project.name, &project.path),
-        project.path.clone(),
-    ))
-}
-
-/// A record slug: `a-z`, `0-9` and `-`, 1 to 64 characters, not starting with `-`; a `.` may
-/// stand inside (`release-0.10.0`), not first or last and not twice in a row.
-pub fn validate_slug(value: &str) -> Result<()> {
-    let valid = !value.is_empty()
-        && value.len() <= MAX_SCOPE_BYTES
-        && !value.starts_with(['-', '.'])
-        && !value.ends_with('.')
-        && !value.contains("..")
-        && value
-            .bytes()
-            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-' || b == b'.');
-    match valid {
-        true => Ok(()),
-        false => usage(format!(
-            "slug {value:?}: use 1 to 64 of a-z, 0-9, - and . (. inside only, not twice), not first -"
-        )),
-    }
+fn validate_slug(value: &str) -> Result<()> {
+    let dots = value.starts_with('.') || value.ends_with('.') || value.contains("..");
+    ensure!(
+        is_name(value, b'.') && !dots,
+        "slug {value:?}: use 1 to 64 of a-z, 0-9, - and . (. inside only, not twice), not first -"
+    );
+    Ok(())
 }
 
 fn memory_root() -> PathBuf {
     crate::runtime::state_dir().join("memory")
 }
 
+/// `file` under `root` by their real paths: a link under the root may point out of it.
+pub(super) fn inside(root: &Path, file: &str) -> Option<PathBuf> {
+    let path = fs::canonicalize(root.join(file)).ok()?;
+    path.starts_with(fs::canonicalize(root).ok()?)
+        .then_some(path)
+}
+
+/// Append `rows` as JSON lines in one write. A last line cut by a crash gets its newline first.
+pub(super) fn append_lines<T: Serialize>(path: &Path, rows: &[T]) -> Result<()> {
+    let mut file = open_nofollow(
+        path,
+        OpenOptions::new().read(true).append(true).create(true),
+    )?;
+    let mut bytes = Vec::new();
+    let len = file.metadata()?.len();
+    if len > 0 {
+        let mut last = [0];
+        file.read_exact_at(&mut last, len - 1)?;
+        if last != *b"\n" {
+            bytes.push(b'\n');
+        }
+    }
+    for row in rows {
+        serde_json::to_writer(&mut bytes, row)?;
+        bytes.push(b'\n');
+    }
+    file.write_all(&bytes)?;
+    Ok(file.sync_data()?)
+}
+
+pub(super) fn remove_if_exists(path: &Path) -> Result<()> {
+    match fs::remove_file(path) {
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e.into()),
+        _ => Ok(()),
+    }
+}
+
+#[derive(Default)]
 pub struct NewRecord {
     pub kind: Kind,
     pub slug: String,
@@ -126,9 +168,7 @@ pub struct NewRecord {
     pub commit: Option<String>,
     pub description: Option<String>,
     pub keywords: Vec<String>,
-    /// The paths or globs the record is about (docs/memory.md "Start set").
     pub paths: Vec<String>,
-    /// A rule's: the owner's words (the caller has checked them against the message).
     pub words: Option<String>,
 }
 
@@ -140,75 +180,65 @@ pub struct Patch {
     pub verified_by: Option<String>,
     pub commit: Option<String>,
     pub description: Option<String>,
-    /// Replaces the keywords when given.
     pub keywords: Option<Vec<String>>,
-    /// The lesson of a `--status failed` update (INVALIDATE).
+    /// The lesson of `--status failed`.
     pub fail: Option<String>,
 }
 
 pub struct Store {
     scope: String,
     dir: PathBuf,
-    /// A project scope: the task ID, for `task:` and `check:` in `verified_by`, and the
-    /// registered name, for the references of the project's transcripts.
+    /// A project scope: its task ID and registered name.
     project: Option<(String, String)>,
-    /// Where a relative `verified_by` path lives: the project path, else the current folder.
+    /// Where a relative `verified_by` lives: the project, else the current folder.
     root: PathBuf,
-    /// Whether a `rule` record may be written or changed (the lead's and a chat's).
     rules: bool,
-    /// Whether a search also reads the project's transcripts.
     transcripts: bool,
 }
 
 impl Store {
-    /// The store of a registered project: `tasks/<project-id>/memory/`.
     pub fn project(project_id: &str, name: &str, root: &Path) -> Result<Self> {
         validate_scope(project_id)?;
-        let dir = task_store::project_dir(project_id)
-            .map_err(|e| Error::Usage(e.to_string()))?
-            .join("memory");
-        Ok(Self {
-            scope: project_id.into(),
-            dir,
-            project: Some((project_id.into(), name.into())),
-            root: root.into(),
-            rules: true,
-            transcripts: true,
-        })
+        let dir = project_dir(project_id).map_err(|e| Error::Usage(e.to_string()))?;
+        let project = Some((project_id.into(), name.into()));
+        Ok(Self::at(project_id, dir.join("memory"), project, root))
     }
 
-    /// The store of `default` or another unbound name: `$XDG_STATE_HOME/wsx/memory/<name>/`.
+    /// `default` or another unbound name.
     pub fn named(name: &str, root: &Path) -> Result<Self> {
         validate_scope(name)?;
-        Ok(Self {
-            scope: name.into(),
-            dir: memory_root().join(name),
-            project: None,
+        Ok(Self::at(name, memory_root().join(name), None, root))
+    }
+
+    fn at(scope: &str, dir: PathBuf, project: Option<(String, String)>, root: &Path) -> Self {
+        Self {
+            scope: scope.into(),
+            dir,
+            project,
             root: root.into(),
             rules: true,
             transcripts: true,
-        })
+        }
     }
 
-    /// A store that refuses to add, change or replace a `rule` record: an agent that cannot
-    /// give the owner's word. ref: docs/memory.md "Agents"
+    /// For an agent that cannot give the owner's word. ref: docs/memory.md "Agents"
     pub fn without_rules(mut self) -> Self {
         self.rules = false;
         self
     }
 
-    /// A store whose search reads records only: an agent asking about another project's scope
-    /// gets its records, not what was said in that project's chats. ref: docs/memory.md "Agents"
+    /// For an agent of another project: its records, not what was said there.
     pub fn without_transcripts(mut self) -> Self {
         self.transcripts = false;
         self
     }
 
-    pub(super) fn may_write(&self, kind: Kind) -> Result<()> {
-        match kind == Kind::Rule && !self.rules {
-            true => usage("a rule needs the owner's word, so only a chat writes one"),
-            false => Ok(()),
-        }
+    fn may_write(&self, kind: Kind) -> Result<()> {
+        ensure!(
+            kind != Kind::Rule || self.rules,
+            "a rule needs the owner's word, so only a chat writes one"
+        );
+        Ok(())
     }
 
     pub fn scope(&self) -> &str {
@@ -219,160 +249,102 @@ impl Store {
         &self.dir
     }
 
-    /// Where the project's files are (a project scope), else the folder of the call.
     pub fn root(&self) -> &Path {
         &self.root
     }
 
-    /// The most bytes a record's text may hold in this store; `status` declares it, and a
-    /// reader takes it from there. ref: docs/memory.md "Limits"
+    /// ref: docs/memory.md "Limits"
     pub const fn text_bytes(&self) -> usize {
         MAX_TEXT_BYTES
     }
 
-    /// A project scope: its task ID and its registered name.
     pub fn project_ids(&self) -> Option<(&str, &str)> {
-        self.project
-            .as_ref()
-            .map(|(id, name)| (id.as_str(), name.as_str()))
+        let (id, name) = self.project.as_ref()?;
+        Some((id, name))
     }
 
-    /// The project whose transcripts a search of this store reads, if any.
-    pub fn transcripts_of(&self) -> Option<(&str, &str)> {
-        self.project_ids().filter(|_| self.transcripts)
+    /// The project whose transcripts a search of this store reads.
+    pub(super) fn transcripts(&self) -> Option<Target> {
+        self.project_ids()
+            .filter(|_| self.transcripts)
+            .map(Target::of)
     }
 
-    fn project_id(&self) -> Option<&str> {
-        self.project.as_ref().map(|(id, _)| id.as_str())
-    }
-
-    /// The file the records live in, as the `path` of a hit.
-    pub fn log_path(&self) -> PathBuf {
+    pub(super) fn log_path(&self) -> PathBuf {
         self.dir.join(LOG_FILE)
     }
 
-    /// The exclusive lock of the store, held until the file closes. `None` for a read of a
-    /// store that does not exist yet.
+    /// Held until the file closes; none for a read of a store that does not exist yet.
     fn lock(&self, create: bool) -> Result<Option<File>> {
         if create {
-            crate::fs_util::private_dir(&self.dir)?;
+            private_dir(&self.dir)?;
         } else if !self.dir.is_dir() {
             return Ok(None);
         }
-        let file = open(
-            &self.dir.join(LOCK_FILE),
-            OpenOptions::new().write(true).create(true),
-        )?;
-        crate::fs_util::flock(file.as_raw_fd(), false)?;
-        Ok(Some(file))
+        let options = &mut OpenOptions::new();
+        let path = self.dir.join(LOCK_FILE);
+        Ok(Some(open_locked(&path, options.write(true).create(true))?))
     }
 
-    /// The log's bytes; none when it does not exist yet.
     fn read_log(&self) -> Result<Vec<u8>> {
-        let mut bytes = Vec::new();
-        match open(&self.log_path(), OpenOptions::new().read(true)) {
-            Ok(file) => {
-                file.take(MAX_LOG_BYTES + 1).read_to_end(&mut bytes)?;
-                if bytes.len() as u64 > MAX_LOG_BYTES {
-                    return Err(Error::Store(format!(
-                        "{} is too large",
-                        self.log_path().display()
-                    )));
-                }
-            }
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-            Err(error) => return Err(error.into()),
-        }
-        Ok(bytes)
+        Ok(read_bounded_if_exists(&self.log_path(), MAX_LOG_BYTES)?.unwrap_or_default())
     }
 
-    /// The current records. A line that does not parse is skipped with a notice, never fatal.
-    fn load(&self) -> Result<Folded> {
-        let folded = fold(&self.read_log()?);
-        if folded.skipped > 0 {
+    /// A line that does not parse is skipped with a notice, never fatal.
+    fn load(&self) -> Result<BTreeMap<String, Record>> {
+        let (records, skipped) = fold(&self.read_log()?);
+        if skipped > 0 {
             eprintln!(
-                "wsx: memory: skipped {} unreadable line(s) in {}",
-                folded.skipped,
+                "wsx: memory: skipped {skipped} unreadable line(s) in {}",
                 self.log_path().display()
             );
         }
-        Ok(folded)
+        Ok(records)
     }
 
-    /// Append `record` as the state after `op`. A last line cut short by a crash gets its
-    /// newline first, so the new line is not glued to it. One `write` under the lock.
     fn append(&self, op: &str, record: &Record) -> Result<()> {
-        self.append_all(op, std::slice::from_ref(record))
+        let line = Line {
+            op: op.into(),
+            record: record.clone(),
+        };
+        append_lines(&self.log_path(), &[line])
     }
 
-    fn append_all(&self, op: &str, records: &[Record]) -> Result<()> {
-        let mut file = open(
-            &self.log_path(),
-            OpenOptions::new().read(true).append(true).create(true),
-        )?;
-        let len = file.metadata()?.len();
-        let mut bytes = Vec::new();
-        if len > 0 {
-            let mut last = [0u8; 1];
-            file.seek(SeekFrom::Start(len - 1))?;
-            file.read_exact(&mut last)?;
-            if last[0] != b'\n' {
-                bytes.push(b'\n');
-            }
-        }
-        for record in records {
-            let line = Line {
-                op: op.into(),
-                record: record.clone(),
-            };
-            bytes.extend(serde_json::to_vec(&line).map_err(|e| Error::Store(e.to_string()))?);
-            bytes.push(b'\n');
-        }
-        file.write_all(&bytes)?;
-        file.sync_data()?;
-        Ok(())
-    }
-
-    /// Add a record. A near duplicate returns the old record, and the flag is false: nothing
-    /// was written.
+    /// The flag is false for a near duplicate: the old record, nothing written.
     pub fn add(&self, new: NewRecord) -> Result<(Record, bool)> {
         validate_slug(&new.slug)?;
         self.may_write(new.kind)?;
         let text = self.check_text(&new.text)?;
         check_source(&new.source)?;
-        let description = new
-            .description
-            .as_deref()
-            .map(check_description)
-            .transpose()?;
+        let description = new.description.as_deref().map(check_description);
+        let description = description.transpose()?;
         let keywords = check_keywords(new.keywords)?;
         let paths = check_paths(new.paths)?;
-        if new.words.is_some() && new.kind != Kind::Rule {
-            return usage("the owner's words belong to a rule");
-        }
-        if matches!(new.title.as_deref(), Some(t) if t.contains('\n')) {
-            return usage("the title is one line");
-        }
-        match (&new.verified_by, new.kind) {
-            (None, Kind::Rule | Kind::Fact) => {
-                return usage(
-                    "a rule or fact needs --verified-by (owner:<id>, owner:transcript:<file>, a path, task:<n>, check:<id>)",
-                )
-            }
-            (Some(by), _) => self.check_verified_by(by)?,
-            _ => {}
+        ensure!(
+            new.words.is_none() || new.kind == Kind::Rule,
+            "the owner's words belong to a rule"
+        );
+        ensure!(
+            !new.title.as_deref().is_some_and(|t| t.contains('\n')),
+            "the title is one line"
+        );
+        match &new.verified_by {
+            Some(by) => self.check_verified_by(by)?,
+            None => ensure!(
+                new.kind == Kind::Episode,
+                "a rule or fact needs --verified-by (owner:<id>, owner:transcript:<file>, a path, task:<n>, check:<id>)"
+            ),
         }
         let _lock = self.lock(true)?;
-        let folded = self.load()?;
-        if let Some(old) = duplicate(&folded.records, new.kind, &text) {
+        let records = self.load()?;
+        if let Some(old) = duplicate(&records, new.kind, &text) {
             return Ok((old.clone(), false));
         }
-        if folded.records.contains_key(&new.slug) {
-            return usage(format!(
-                "slug {} exists with other text; use update",
-                new.slug
-            ));
-        }
+        ensure!(
+            !records.contains_key(&new.slug),
+            "slug {} exists with other text; use update",
+            new.slug
+        );
         let now = now_unix_ms();
         let record = Record {
             slug: new.slug,
@@ -389,54 +361,48 @@ impl Store {
             description,
             keywords,
             paths,
-            words: new.words,
             decided: (new.kind == Kind::Rule).then_some(now),
+            words: new.words,
             extra: Default::default(),
         };
         self.append("add", &record)?;
         Ok((record, true))
     }
 
-    /// Change a record; the old text stays in the log. `fail` is INVALIDATE.
+    /// The old text stays in the log.
     pub fn update(&self, patch: Patch) -> Result<Record> {
         check_source(&patch.source)?;
-        let text = patch
-            .text
-            .as_deref()
-            .map(|t| self.check_text(t))
-            .transpose()?;
-        let description = patch
-            .description
-            .as_deref()
-            .map(check_description)
-            .transpose()?;
+        let text = patch.text.as_deref().map(|t| self.check_text(t));
+        let text = text.transpose()?;
+        let description = patch.description.as_deref().map(check_description);
+        let description = description.transpose()?;
         let keywords = patch.keywords.map(check_keywords).transpose()?;
-        if text.is_none()
-            && patch.verified_by.is_none()
-            && patch.commit.is_none()
-            && patch.fail.is_none()
-            && description.is_none()
-            && keywords.is_none()
-        {
-            return usage(
-                "nothing to update: give --text-file, --verified-by, --commit, --description, --keywords or --status failed",
-            );
-        }
+        let changes = [
+            &text,
+            &patch.verified_by,
+            &patch.commit,
+            &patch.fail,
+            &description,
+        ];
+        ensure!(
+            keywords.is_some() || changes.iter().any(|c| c.is_some()),
+            "nothing to update: give --text-file, --verified-by, --commit, --description, --keywords or --status failed"
+        );
         if let Some(by) = &patch.verified_by {
             self.check_verified_by(by)?;
         }
-        if matches!(&patch.fail, Some(l) if l.trim().is_empty()) {
-            return usage("--status failed needs a --lesson");
-        }
+        ensure!(
+            !patch.fail.as_ref().is_some_and(|l| l.trim().is_empty()),
+            "--status failed needs a --lesson"
+        );
         let _lock = self.lock(true)?;
         let mut record = self.find(&patch.slug)?;
         self.may_write(record.kind)?;
-        if text.is_some() && record.status != Status::Active {
-            return usage(format!(
-                "{} is not active; its text stays as it was",
-                record.slug
-            ));
-        }
+        ensure!(
+            text.is_none() || record.status == Status::Active,
+            "{} is not active; its text stays as it was",
+            record.slug
+        );
         record.text = text.unwrap_or(record.text);
         record.verified_by = patch.verified_by.or(record.verified_by);
         record.commit = patch.commit.or(record.commit);
@@ -444,34 +410,27 @@ impl Store {
         record.keywords = keywords.unwrap_or(record.keywords);
         record.source = patch.source;
         record.updated = now_unix_ms();
-        let op = match patch.fail {
-            Some(lesson) => {
-                record.status = Status::Failed;
-                record.lesson = Some(lesson);
-                "invalidate"
-            }
-            None => "update",
-        };
+        let mut op = "update";
+        if let Some(lesson) = patch.fail {
+            record.status = Status::Failed;
+            record.lesson = Some(lesson);
+            op = "invalidate";
+        }
         self.append(op, &record)?;
         Ok(record)
     }
 
-    /// `old` is replaced by the active record `new`: it is deleted at once. The answer is `old`
-    /// as it was deleted, `superseded` by `new`. ref: docs/memory.md "Store behavior"
+    /// Deletes `old` at once and answers it as it was, `superseded` by `new`.
     pub fn supersede(&self, old: &str, new: &str, source: &str) -> Result<Record> {
         check_source(source)?;
-        if old == new {
-            return usage(format!("{old} cannot replace itself"));
-        }
+        ensure!(old != new, "{old} cannot replace itself");
         let _lock = self.lock(true)?;
-        let mut records = self.load()?.records;
+        let mut records = self.load()?;
         let mut record = records.remove(old).ok_or_else(|| self.missing(old))?;
         let newer = records.get(new).ok_or_else(|| self.missing(new))?;
         self.may_write(record.kind)?;
         self.may_write(newer.kind)?;
-        if newer.status != Status::Active {
-            return usage(format!("{new} must be active"));
-        }
+        ensure!(newer.status == Status::Active, "{new} must be active");
         self.remove(&mut |r: &Record| r.slug == old)?;
         record.status = Status::Superseded;
         record.superseded_by = Some(new.into());
@@ -480,10 +439,8 @@ impl Store {
         Ok(record)
     }
 
-    /// Delete every record `gone` picks, with all its lines, and return them: the one rewrite of
-    /// the log, under the store's lock. A store with nothing to delete is read, not written.
-    /// ref: docs/memory.md "Store behavior"
-    pub fn delete(&self, mut gone: impl FnMut(&Record) -> bool) -> Result<Vec<Record>> {
+    /// A store with nothing to delete is read, not written.
+    pub(super) fn delete(&self, mut gone: impl FnMut(&Record) -> bool) -> Result<Vec<Record>> {
         if !self.dir.is_dir() {
             return Ok(Vec::new());
         }
@@ -491,86 +448,67 @@ impl Store {
         self.remove(&mut gone)
     }
 
-    /// `delete` with the lock held: the log without the lines of the picked slugs, written to a
-    /// temp file and renamed over it. A line that does not parse stays as it is.
+    /// The one rewrite of the log: without any line of the picked slugs. Needs the lock.
     fn remove(&self, gone: &mut dyn FnMut(&Record) -> bool) -> Result<Vec<Record>> {
         #[derive(serde::Deserialize)]
         struct Slug {
             slug: String,
         }
         let bytes = self.read_log()?;
-        let deleted: Vec<Record> = fold(&bytes)
-            .records
-            .into_values()
-            .filter(|r| gone(r))
-            .collect();
+        let mut deleted: Vec<Record> = fold(&bytes).0.into_values().collect();
+        deleted.retain(|r| gone(r));
         if deleted.is_empty() {
             return Ok(deleted);
         }
-        let slugs: std::collections::HashSet<&str> =
-            deleted.iter().map(|r| r.slug.as_str()).collect();
-        let mut kept = Vec::with_capacity(bytes.len());
-        for line in bytes.split_inclusive(|b| *b == b'\n') {
-            let slug = serde_json::from_slice::<Slug>(line.trim_ascii_end()).ok();
-            if !slug.is_some_and(|s| slugs.contains(s.slug.as_str())) {
-                kept.extend_from_slice(line);
-            }
-        }
-        crate::fs_util::write_atomic(
-            &self.log_path(),
-            &kept,
-            crate::fs_util::AtomicWrite::replace().mode(0o600),
-        )?;
+        let slugs: HashSet<&str> = deleted.iter().map(|r| r.slug.as_str()).collect();
+        let kept: Vec<u8> = bytes
+            .split_inclusive(|b| *b == b'\n')
+            .filter(|line| {
+                let slug = serde_json::from_slice::<Slug>(line.trim_ascii_end());
+                !slug.is_ok_and(|s| slugs.contains(s.slug.as_str()))
+            })
+            .flatten()
+            .copied()
+            .collect();
+        write_atomic(&self.log_path(), &kept, AtomicWrite::replace().mode(0o600))?;
         Ok(deleted)
     }
 
-    /// Run `f` on the current records with the store locked, so no write lands meanwhile.
-    pub fn locked<T>(&self, f: impl FnOnce(&[Record]) -> Result<T>) -> Result<T> {
+    /// Run `f` while no write can land.
+    pub(super) fn locked<T>(&self, f: impl FnOnce(&[Record]) -> Result<T>) -> Result<T> {
         let _lock = self.lock(true)?;
-        let records: Vec<Record> = self.load()?.records.into_values().collect();
+        let records: Vec<Record> = self.load()?.into_values().collect();
         f(&records)
     }
 
-    /// Whether `by` would pass as a `verified_by` here.
-    pub fn can_verify(&self, by: &str) -> bool {
-        self.check_verified_by(by).is_ok()
+    /// A project scope with a chat: the main chat's `notes/`.
+    pub(super) fn notes_dir(&self) -> Option<PathBuf> {
+        let (id, _) = self.project_ids()?;
+        Some(ChatDir::main(id).ok().flatten()?.path.join("notes"))
     }
 
-    /// A project scope: the lead's `notes/` folder, when the project has a chat.
-    pub fn notes_dir(&self) -> Option<PathBuf> {
-        let id = self.project_id()?;
-        let dir = ChatDir::main(id).ok().flatten()?;
-        Some(dir.path.join("notes"))
-    }
-
-    /// One record by slug.
     pub fn get(&self, slug: &str) -> Result<Record> {
         let _lock = self.lock(false)?;
         self.find(slug)
     }
 
     fn find(&self, slug: &str) -> Result<Record> {
-        self.load()?
-            .records
-            .remove(slug)
-            .ok_or_else(|| self.missing(slug))
+        self.load()?.remove(slug).ok_or_else(|| self.missing(slug))
     }
 
     fn missing(&self, slug: &str) -> Error {
         Error::NotFound(format!("no record {slug} in scope {}", self.scope))
     }
 
-    /// Every current record, for the index to rank.
-    pub fn records(&self) -> Result<Vec<Record>> {
+    pub(super) fn records(&self) -> Result<Vec<Record>> {
         let _lock = self.lock(false)?;
-        Ok(self.load()?.records.into_values().collect())
+        Ok(self.load()?.into_values().collect())
     }
 
-    /// The count of records per status.
+    /// Per status: active, superseded, failed.
     pub fn counts(&self) -> Result<[usize; 3]> {
-        let _lock = self.lock(false)?;
         let mut counts = [0; 3];
-        for record in self.load()?.records.values() {
+        for record in self.records()? {
             counts[record.status as usize] += 1;
         }
         Ok(counts)
@@ -578,44 +516,39 @@ impl Store {
 
     fn check_text(&self, text: &str) -> Result<String> {
         let text = text.trim_end();
-        match text.len() {
-            0 => usage("the text is empty"),
-            n if n > self.text_bytes() => usage(format!(
-                "the text is {n} bytes; this store keeps at most {}",
-                self.text_bytes()
-            )),
-            _ => Ok(text.into()),
-        }
+        ensure!(!text.is_empty(), "the text is empty");
+        ensure!(
+            text.len() <= self.text_bytes(),
+            "the text is {} bytes; this store keeps at most {}",
+            text.len(),
+            self.text_bytes()
+        );
+        Ok(text.into())
     }
 
-    /// `owner:transcript:<ref>`: the owner's words outside wsx. `<ref>` is a path to an existing
-    /// transcript file, absolute or relative to the root, with `#L<line>` after it for a
-    /// line. The file is not read: a date or a name alone is no proof.
+    /// The file must exist and is not read: a date or a name alone is no proof.
     fn check_transcript(&self, reference: &str) -> Result<()> {
         let (path, line) = match reference.rsplit_once("#L") {
             Some((path, line)) => (path, Some(line)),
             None => (reference, None),
         };
-        if line.is_some_and(|l| l.parse::<u64>().ok().is_none_or(|n| n == 0)) {
-            return usage(format!(
-                "owner:transcript:{reference}: the line is #L<number> from 1"
-            ));
-        }
-        match path.is_empty() || !self.root.join(path).is_file() {
-            true => usage(format!(
-                "owner:transcript:{reference}: no such transcript file (a path, absolute or under {})",
-                self.root.display()
-            )),
-            false => Ok(()),
-        }
+        ensure!(
+            line.is_none_or(|l| l.parse::<u64>().ok().is_some_and(|n| n != 0)),
+            "owner:transcript:{reference}: the line is #L<number> from 1"
+        );
+        ensure!(
+            !path.is_empty() && self.root.join(path).is_file(),
+            "owner:transcript:{reference}: no such transcript file (a path, absolute or under {})",
+            self.root.display()
+        );
+        Ok(())
     }
 
-    /// `owner:<digits>` or `owner:transcript:<ref>`, `task:<n>` of a landed task, `check:<id>` of a passed item (the two
-    /// need a project scope), or a relative path that exists under the root.
-    fn check_verified_by(&self, value: &str) -> Result<()> {
-        let project = |what: &str| {
-            self.project_id()
-                .map_or_else(|| usage(format!("{what} needs a project scope")), Ok)
+    /// The forms of `verified_by` (docs/memory.md "Record").
+    pub(super) fn check_verified_by(&self, value: &str) -> Result<()> {
+        let project = |what: &str| match self.project_ids() {
+            Some((id, _)) => Ok(id.to_string()),
+            None => usage(format!("{what} needs a project scope")),
         };
         if let Some(url) = value.strip_prefix("url:") {
             return check_url(url);
@@ -624,107 +557,88 @@ impl Store {
             return self.check_transcript(reference);
         }
         if let Some(id) = value.strip_prefix("owner:") {
-            return match !id.is_empty() && id.bytes().all(|b| b.is_ascii_digit()) {
-                true => Ok(()),
-                false => usage(format!(
-                    "{value:?}: owner:<message id> or owner:transcript:<file>"
-                )),
-            };
-        }
-        if let Some(number) = value.strip_prefix("task:") {
-            let (id, number) = match foreign_task(value) {
-                Some((name, number)) => (
-                    registered(name).map(|(id, _)| id).ok_or_else(|| {
+            ensure!(
+                !id.is_empty() && id.bytes().all(|b| b.is_ascii_digit()),
+                "{value:?}: owner:<message id> or owner:transcript:<file>"
+            );
+        } else if let Some(task) = value.strip_prefix("task:") {
+            // ^ `task:<project>#<n>`: a task its lead ran in another registered project.
+            let (id, number) = match task.rsplit_once('#') {
+                Some((name, number)) if !name.is_empty() && !number.is_empty() => {
+                    let id = registered(name).ok_or_else(|| {
                         Error::Usage(format!("{value}: no registered project {name}"))
-                    })?,
-                    number,
-                ),
-                None => (project("task:<n>")?.to_string(), number),
+                    })?;
+                    (id, number)
+                }
+                _ => (project("task:<n>")?, task),
             };
-            let landed = task_store::parse_task_number(number)
+            let record = parse_task_number(number)
                 .and_then(|n| TaskDir::open(&id, n))
                 .and_then(|dir| dir.read_record())
-                .map_err(|e| Error::Usage(format!("{value}: {e}")))?
-                .state
-                == TaskState::Landed;
-            return if landed {
-                Ok(())
-            } else {
-                usage(format!("{value}: the task has not landed"))
-            };
-        }
-        if let Some(id) = value.strip_prefix("check:") {
-            let items =
-                checks::read(project("check:<id>")?).map_err(|e| Error::Store(e.to_string()))?;
-            return match items
-                .iter()
-                .any(|i| i.id == id && i.state == CheckState::Passed)
-            {
-                true => Ok(()),
-                false => usage(format!("{value}: no passed check item {id}")),
-            };
-        }
-        let relative = Path::new(value);
-        let plain = !value.is_empty()
-            && relative
+                .map_err(|e| Error::Usage(format!("{value}: {e}")))?;
+            ensure!(
+                record.state == TaskState::Landed,
+                "{value}: the task has not landed"
+            );
+        } else if let Some(id) = value.strip_prefix("check:") {
+            let items = checks::read(&project("check:<id>")?)?;
+            ensure!(
+                items
+                    .iter()
+                    .any(|i| i.id == id && i.state == CheckState::Passed),
+                "{value}: no passed check item {id}"
+            );
+        } else {
+            let plain = Path::new(value)
                 .components()
                 .all(|c| matches!(c, Component::Normal(_) | Component::CurDir));
-        if !plain {
-            return usage(format!(
+            ensure!(
+                !value.is_empty() && plain,
                 "{value:?}: use owner:<id>, owner:transcript:<file>, task:<n>, check:<id>, url:<https URL> or a relative path without .."
-            ));
-        }
-        // ^ A link under the root may point out of it: compare the real paths.
-        let inside = fs::canonicalize(self.root.join(relative))
-            .ok()
-            .zip(fs::canonicalize(&self.root).ok());
-        match inside {
-            Some((path, root)) if path.starts_with(&root) => Ok(()),
-            _ => usage(format!(
+            );
+            ensure!(
+                inside(&self.root, value).is_some(),
                 "{value}: no such path under {}",
                 self.root.display()
-            )),
+            );
         }
+        Ok(())
     }
+}
+
+fn registered(name: &str) -> Option<String> {
+    let (config, _) = crate::config::global::GlobalConfig::load().ok()?;
+    let project = config.projects.iter().find(|p| p.name == name)?;
+    Some(project_id(&project.name, &project.path))
 }
 
 fn check_source(source: &str) -> Result<()> {
     if let Some(url) = source.strip_prefix("url:") {
         return check_url(url);
     }
-    let ok = ["msg:", "task:", "path:", "transcript:"].iter().any(|p| {
-        source
-            .strip_prefix(p)
-            .is_some_and(|rest| !rest.trim().is_empty())
+    let known = ["msg:", "task:", "path:", "transcript:"].iter().any(|p| {
+        let rest = source.strip_prefix(p);
+        rest.is_some_and(|rest| !rest.trim().is_empty())
     });
-    match ok && !source.contains('\n') {
-        true => Ok(()),
-        false => usage(format!(
-            "source {source:?}: use msg:<id>, task:<n>, path:<file>, url:<https URL> or transcript:<ref>"
-        )),
-    }
+    ensure!(
+        known && !source.contains('\n'),
+        "source {source:?}: use msg:<id>, task:<n>, path:<file>, url:<https URL> or transcript:<ref>"
+    );
+    Ok(())
 }
 
-const MAX_URL_BYTES: usize = 2048;
-const MAX_DESCRIPTION_BYTES: usize = 512;
-const MAX_KEYWORDS: usize = 32;
-/// Paths one record keeps, and their bytes together: a landed task's diff, as `TaskRecord.paths`.
-const MAX_PATHS: usize = 500;
-const MAX_PATH_BYTES: usize = 32 * 1024;
-pub(super) const MAX_KEYWORD_BYTES: usize = 64;
-
-/// An http or https URL with a host name, as text: nothing is fetched. ref: docs/memory.md
+/// Checked as text; nothing is fetched.
 fn check_url(url: &str) -> Result<()> {
-    let bad = |why: &str| usage(format!("url:{url}: {why}"));
-    let Some(rest) = url
+    let rest = url
         .strip_prefix("https://")
-        .or_else(|| url.strip_prefix("http://"))
-    else {
-        return bad("only http and https");
+        .or_else(|| url.strip_prefix("http://"));
+    let Some(rest) = rest else {
+        return usage(format!("url:{url}: only http and https"));
     };
-    if url.len() > MAX_URL_BYTES || url.chars().any(|c| c.is_whitespace() || c.is_control()) {
-        return bad("no spaces, no control characters, at most 2048 bytes");
-    }
+    ensure!(
+        url.len() <= MAX_URL_BYTES && !url.chars().any(|c| c.is_whitespace() || c.is_control()),
+        "url:{url}: no spaces, no control characters, at most 2048 bytes"
+    );
     let authority = rest.split(['/', '?', '#']).next().unwrap_or_default();
     let (host, port) = match authority.rsplit_once(':') {
         Some((host, port)) => (host, Some(port)),
@@ -738,90 +652,83 @@ fn check_url(url: &str) -> Result<()> {
             .all(|b| b.is_ascii_alphanumeric() || b == b'.' || b == b'-');
     let port_ok =
         port.is_none_or(|p| (1..=5).contains(&p.len()) && p.bytes().all(|b| b.is_ascii_digit()));
-    match host_ok && port_ok {
-        true => Ok(()),
-        false => bad("no valid host (a name or an IPv4 address, no user name)"),
-    }
+    ensure!(
+        host_ok && port_ok,
+        "url:{url}: no valid host (a name or an IPv4 address, no user name)"
+    );
+    Ok(())
 }
 
 fn check_description(text: &str) -> Result<String> {
     let text = text.trim();
-    match text.is_empty() || text.contains('\n') || text.len() > MAX_DESCRIPTION_BYTES {
-        true => usage("the description is one line of 1 to 512 bytes"),
-        false => Ok(text.into()),
-    }
+    ensure!(
+        !text.is_empty() && !text.contains('\n') && text.len() <= MAX_DESCRIPTION_BYTES,
+        "the description is one line of 1 to 512 bytes"
+    );
+    Ok(text.into())
 }
 
-/// The keywords of a write: trimmed, empty ones dropped, no repeats.
+/// Trimmed, empty ones dropped, no repeats, each passing `check`.
+fn distinct(items: Vec<String>, check: impl Fn(&str) -> Result<()>) -> Result<Vec<String>> {
+    let mut out: Vec<String> = Vec::new();
+    for item in items.iter().map(|i| i.trim()).filter(|i| !i.is_empty()) {
+        check(item)?;
+        if !out.iter().any(|o| o == item) {
+            out.push(item.into());
+        }
+    }
+    Ok(out)
+}
+
 fn check_keywords(words: Vec<String>) -> Result<Vec<String>> {
-    let mut out: Vec<String> = Vec::new();
-    for word in words.iter().map(|w| w.trim()).filter(|w| !w.is_empty()) {
-        if word.len() > MAX_KEYWORD_BYTES || word.contains('\n') {
-            return usage("a keyword is one line of at most 64 bytes");
-        }
-        if !out.iter().any(|k| k == word) {
-            out.push(word.into());
-        }
-    }
-    match out.len() > MAX_KEYWORDS {
-        true => usage("at most 32 keywords"),
-        false => Ok(out),
-    }
+    let out = distinct(words, |word| {
+        ensure!(
+            word.len() <= MAX_KEYWORD_BYTES && !word.contains('\n'),
+            "a keyword is one line of at most 64 bytes"
+        );
+        Ok(())
+    })?;
+    ensure!(out.len() <= MAX_KEYWORDS, "at most 32 keywords");
+    Ok(out)
 }
 
-/// The paths of a write: relative, no `..`, nothing git would read as an option or a pathspec
-/// magic (`-`, `:`), no repeats, at most `MAX_PATHS` of `MAX_PATH_BYTES` together.
+/// Nothing git would read as an option or a pathspec magic (`-`, `:`).
 fn check_paths(paths: Vec<String>) -> Result<Vec<String>> {
-    let mut out: Vec<String> = Vec::new();
-    for path in paths.iter().map(|p| p.trim()).filter(|p| !p.is_empty()) {
+    let out = distinct(paths, |path| {
         let bad = path.starts_with(['/', '-', ':'])
             || path.chars().any(char::is_control)
             || path.split('/').any(|part| part == "..");
-        if bad {
-            return usage(format!(
-                "path {path:?}: relative to the project, no .., not starting with - or :"
-            ));
-        }
-        if !out.iter().any(|p| p == path) {
-            out.push(path.into());
-        }
-    }
-    match out.len() > MAX_PATHS || out.iter().map(String::len).sum::<usize>() > MAX_PATH_BYTES {
-        true => usage(format!(
-            "at most {MAX_PATHS} paths and {MAX_PATH_BYTES} bytes of them"
-        )),
-        false => Ok(out),
-    }
-}
-
-fn open(path: &Path, options: &mut OpenOptions) -> std::io::Result<File> {
-    options
-        .mode(0o600)
-        .custom_flags(libc::O_NOFOLLOW)
-        .open(path)
+        ensure!(
+            !bad,
+            "path {path:?}: relative to the project, no .., not starting with - or :"
+        );
+        Ok(())
+    })?;
+    ensure!(
+        out.len() <= MAX_PATHS && out.iter().map(String::len).sum::<usize>() <= MAX_PATH_BYTES,
+        "at most {MAX_PATHS} paths and {MAX_PATH_BYTES} bytes of them"
+    );
+    Ok(out)
 }
 
 /// `(scope, store folder)` of `default`, each project and each unbound name with a folder.
 pub fn known_scopes(project_ids: &[String]) -> Vec<(String, PathBuf)> {
-    let mut scopes = vec![("default".to_string(), memory_root().join("default"))];
-    for id in project_ids {
-        if let Ok(dir) = task_store::project_dir(id) {
-            scopes.push((id.clone(), dir.join("memory")));
-        }
-    }
-    let mut named: Vec<String> = fs::read_dir(memory_root())
+    let root = memory_root();
+    let mut named: Vec<String> = fs::read_dir(&root)
         .into_iter()
         .flatten()
         .flatten()
         .filter(|e| e.file_type().is_ok_and(|t| t.is_dir()))
         .filter_map(|e| e.file_name().into_string().ok())
-        .filter(|n| validate_scope(n).is_ok() && !scopes.iter().any(|(s, _)| s == n))
+        .filter(|n| validate_scope(n).is_ok() && n != "default" && !project_ids.contains(n))
         .collect();
     named.sort();
-    scopes.extend(
-        named
-            .into_iter()
-            .map(|n| (n.clone(), memory_root().join(n))),
-    );
-    scopes
+    let unbound = |name: String| (name.clone(), root.join(name));
+    let projects = project_ids
+        .iter()
+        .filter_map(|id| Some((id.clone(), project_dir(id).ok()?.join("memory"))));
+    std::iter::once(unbound("default".into()))
+        .chain(projects)
+        .chain(named.into_iter().map(unbound))
+        .collect()
 }
