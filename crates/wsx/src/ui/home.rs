@@ -502,10 +502,9 @@ pub fn render_line_form(frame: &mut Frame, area: Rect, form: &LineForm) {
     let rows = form.fields.len() as u16;
     let popup = super::popup_upper(area, area.width.min(64), 2 + rows);
     frame.render_widget(Clear, popup);
-    let title = match (form.folder, both) {
-        (true, _) => format!(" Folder of {} ", form.chat),
-        (false, true) => " Rename chat and lead ".to_string(),
-        (false, false) => " Rename lead ".to_string(),
+    let title = match form.folder {
+        true => format!(" Folder of {} ", form.chat),
+        false => " Rename chat and lead ".to_string(),
     };
     let next = if both { "  Tab next" } else { "" };
     let hints = Line::from(vec![

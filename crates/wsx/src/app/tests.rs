@@ -6003,16 +6003,28 @@ fn a_chat_is_renamed_and_foldered_from_its_row() {
         vec![Action::InputTab, Action::InputChar('s'), Action::Select],
     );
     assert_eq!(chats::lead_name_in(&dir), "Otters");
-    // ^ A project's first chat is named by its project: the form has its agent's name alone.
+    // ^ A project's first chat takes a name too; with none it reads as its project.
     let main = store::ChatDir::open_as(&dir.project_id, "shared").unwrap();
     chats_home(&mut app).chats[0].main = true;
     chats_home(&mut app).selected = 0;
     press(&mut app, vec![Action::Refresh]);
     let drawn = screen(&mut app);
-    assert!(drawn.contains(" Rename lead ") && !drawn.contains("name: "));
-    press(&mut app, vec![Action::InputChar('2'), Action::Select]);
+    assert!(drawn.contains(" Rename chat and lead ") && drawn.contains("name: "));
+    press(
+        &mut app,
+        vec![
+            Action::InputChar('2'),
+            Action::InputTab,
+            Action::InputChar('2'),
+            Action::Select,
+        ],
+    );
     assert_eq!(chats::lead_name_in(&main), "Otter2");
-    assert_eq!(chats::title(&main), "");
+    assert!(
+        chats::title(&main).ends_with('2'),
+        "{}",
+        chats::title(&main)
+    );
     chats_home(&mut app).selected = 1;
     press(&mut app, vec![Action::AssignGroup]);
     press(&mut app, "ops".chars().map(Action::InputChar).collect());

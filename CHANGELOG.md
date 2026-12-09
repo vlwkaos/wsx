@@ -6,6 +6,7 @@ Releases before 0.43.0 are on [GitHub Releases](https://github.com/vlwkaos/wsx/r
 
 ### Added
 
+- Chats: a project's main chat can be renamed like any chat (web ⋯ *Rename chat and lead*, TUI `R`, `wsx chat rename`); with no name it reads as its project.
 - Web: Settings > Notifications has a *Reminders* switch, and a switch that is on is *With sound* or *Silent* (an iPhone is told where iOS sets the sound). A task's next reminder replaces its last on the phone.
 - Tasks: `tasks.ownerReminder` (`enabled`, `firstHours`, `everyHours`) sets when you are reminded of a task that waits on you; Settings shows it.
 - Tasks: a worker whose deliverable belongs outside the repository lists it in `artifacts` and makes no commit; the task ends by itself as "Delivered".

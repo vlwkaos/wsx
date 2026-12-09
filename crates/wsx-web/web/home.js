@@ -82,8 +82,9 @@ function RowText({ name, lead, projects, asks, counts, last, now, line, news, ty
 
 // A chat's row, built from the chat's own row of the server (`overview.chats`), the same for every
 // chat: its state (typing, unread, asks, counts) and its status line, two lines for each. The
-// project's main chat (`.home-row`) is keyed and named by its project; any other (`.chat-row`) has
-// its shown name, and the projects it runs in before the status line. A slide to the left shows Dismiss;
+// project's main chat (`.home-row`) is keyed by its project; any other (`.chat-row`) has the
+// projects it runs in before the status line. Each shows its shown name (the project's for a main
+// chat with no title). A slide to the left shows Dismiss;
 // the ⋯ and a long press on a phone open the folder sheet.
 const FOLDED_KEY = "wsx-home-folded";
 function ChatRow({ row, current, now, onDismiss, onFolder }) {
@@ -99,7 +100,7 @@ function ChatRow({ row, current, now, onDismiss, onFolder }) {
     <li class=${slidable ? "row row-slide" : "row"} ref=${gestures} data-key=${main ? project.id : `${project.id}/c/${chat.name}`} data-news=${news ? "" : null}>
       <a class=${main ? "row-link list-row home-row" : "row-link list-row chat-row"} href=${line.thread ? `${chatHash(chat.name)}/thread/${line.thread}` : chatHash(chat.name)} aria-current=${current ? "page" : null}
         aria-label=${main ? null : [`Chat ${chat.shown} of ${projects}`, chat.lead && `lead ${chat.lead}`, news && "unread", ...shownTrays(counts).map((tray) => trayWords(tray, counts))].filter(Boolean).join(", ")}>
-        <${RowText} name=${main ? project.name : chat.shown} lead=${chat.lead} projects=${main ? null : projects} asks=${chat.asks > 0} counts=${counts}
+        <${RowText} name=${chat.shown} lead=${chat.lead} projects=${main ? null : projects} asks=${chat.asks > 0} counts=${counts}
           last=${row.last} now=${now} line=${line} news=${Boolean(news)} typing=${chat.busy ? chat.lead : null} isPrivate=${Boolean(chat.private)} />
       </a>
       ${slidable && html`<button class="row-more" type="button" aria-label=${`Folder of chat ${chat.shown}`} aria-haspopup="dialog" onClick=${() => onFolder(row)}><span aria-hidden="true">⋯</span></button>`}
@@ -146,7 +147,7 @@ function FolderSheet({ row, folders, onPick, onClose }) {
       <span class="folder-tick">${current === folder ? html`<${Icon} name="pass" />` : null}</span>${text}</button></li>`;
   return html`
     <dialog class="sheet" tabindex="-1" ref=${sheet} aria-labelledby="folder-title" onClose=${onClose}>
-      <h2 class="sheet-title" id="folder-title">${row.main ? row.project.name : row.chat.shown}</h2>
+      <h2 class="sheet-title" id="folder-title">${row.chat.shown}</h2>
       <ul class="folder-options" role="menu" aria-label="Folder">
         ${folders.map((folder) => option(folder, folder))}
         ${option(null, "No folder")}

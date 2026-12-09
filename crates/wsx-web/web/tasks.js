@@ -613,7 +613,7 @@ function ProjectShell({ project }) {
 }
 
 // The top row's ⋯: the project's sessions, usage, media and files, and the rename of its first
-// chat's agent; the header's tools (find, overview, panels, shell) stay icons at every width.
+// chat and its agent; the header's tools (find, overview, panels, shell) stay icons at every width.
 function More({ project, manager, onRename }) {
   const files = shows("files") && can("files_read");
   return html`
@@ -622,7 +622,7 @@ function More({ project, manager, onRename }) {
       <a role="menuitem" href=${sheetHash(project.id, "usage")}>Usage</a>
       <a role="menuitem" href=${sheetHash(project.id, "media")}>Media</a>
       ${files && html`<a role="menuitem" href=${`#/p/${project.id}/files`}>Files</a>`}
-      ${can("task_act") && manager?.id && html`<button type="button" role="menuitem" onClick=${onRename}>Rename lead</button>`}
+      ${can("task_act") && manager?.id && html`<button type="button" role="menuitem" onClick=${onRename}>Rename chat and lead</button>`}
     </${MoreMenu}>`;
 }
 
@@ -649,22 +649,23 @@ function ChatMore({ project, chat, shown, onRename }) {
 
 // ^ The rename sheet, over the chat as the Usage sheet is: the names are posted to
 // api/tasks/<project>/chats/<chat>/rename; the server says why it refuses one. The agent's name
-// goes only when changed: a picked word that is saved as it reads stays picked. `value` null is a
-// project's first chat, named by its project: the sheet names only its agent. The fields take
+// goes only when changed: a picked word that is saved as it reads stays picked. `value` is the
+// owner's name for the chat, empty for none; `fallback` what it reads then (its id, or the project
+// for a project's first chat). The fields take
 // `defaultValue`, so a render under the open sheet (the chat is live) keeps what was typed; the
 // sheet opens only with the chat read, so the names are there when the caret goes after them.
-function RenameSheet({ project, chat, value, lead = "", onDone, onClose }) {
+function RenameSheet({ project, chat, value, fallback, lead = "", onDone, onClose }) {
   const field = useRef();
   const named = useRef();
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
-  const title = value === null ? "Rename lead" : "Rename chat and lead";
+  const title = "Rename chat and lead";
   const submit = async (event) => {
     event.preventDefault();
     setBusy(true);
     setError("");
     try {
-      await api(`api/tasks/${project}/chats/${encodeURIComponent(chat)}/rename`, { method: "POST", json: { title: field.current?.value, lead: named.current.value.trim() === lead ? undefined : named.current.value } });
+      await api(`api/tasks/${project}/chats/${encodeURIComponent(chat)}/rename`, { method: "POST", json: { title: field.current.value, lead: named.current.value.trim() === lead ? undefined : named.current.value } });
     } catch (failure) {
       setError(failure.message);
       setBusy(false);
@@ -679,12 +680,12 @@ function RenameSheet({ project, chat, value, lead = "", onDone, onClose }) {
       ${(grip) => html`
         <${SheetPage} grip=${grip} onClose=${onClose} bar=${html`<span class="bar-label">${title}</span>`}>
           <form class="task-body rename" onSubmit=${submit} noValidate>
-            ${value !== null && html`<label class="field">Name
-              <input class="input" type="text" name="title" ref=${field} defaultValue=${value} autofocus placeholder=${chat} maxlength="40" autocomplete="off" enterkeyhint="done" />
+            <label class="field">Name
+              <input class="input" type="text" name="title" ref=${field} defaultValue=${value} autofocus placeholder=${fallback} maxlength="40" autocomplete="off" enterkeyhint="done" />
               <span class="field-note">Links keep the id ${chat}</span>
-            </label>`}
+            </label>
             <label class="field">Lead's name
-              <input class="input" type="text" name="lead" ref=${named} defaultValue=${lead} autofocus=${value === null} maxlength="24" autocomplete="off" enterkeyhint="done" />
+              <input class="input" type="text" name="lead" ref=${named} defaultValue=${lead} maxlength="24" autocomplete="off" enterkeyhint="done" />
               <span class="field-note">Empty: the word it was given</span>
             </label>
             <p class="error" role="alert">${error}</p>
@@ -1123,7 +1124,7 @@ export function Manager({ project: id, sheet = null, task = null, item = null, c
       </div>
       ${menu}
       ${renaming && chat && html`<${RenameSheet} project=${id} chat=${room ?? chat.manager.id} lead=${chat.manager.name}
-        value=${room ? (shown === room ? "" : shown) : null} onDone=${reread} onClose=${() => setRenaming(false)} />`}
+        fallback=${room ?? project?.name} value=${shown === (room ?? project?.name) ? "" : shown} onDone=${reread} onClose=${() => setRenaming(false)} />`}
       ${over && html`
         <${Sheet} key=${`${sheet}${task ?? ""}`} label=${task != null ? `${over.label} #${task}` : over.label} fit=${over.fit} side=${over.side} onClose=${leave}>
           ${(grip) => html`<${over.Page} project=${id} task=${task} item=${item} onClose=${leave} onMention=${answer} onReply=${replyFrom} grip=${grip} room=${room}

@@ -112,10 +112,7 @@ impl LineForm {
             let value = self.fields[at].value().trim();
             (value != self.opened[at]).then_some(value)
         };
-        // ^ The agent's name is the last field; the chat's, when it has one, the first.
-        let lead = self.fields.len() - 1;
-        let title = (lead > 0).then(|| changed(0)).flatten();
-        chats::rename(&self.chat, title, changed(lead)).map(drop)
+        chats::rename(&self.chat, changed(0), changed(1)).map(drop)
     }
 }
 
@@ -567,9 +564,7 @@ impl Home {
         let fields = match folder {
             true => vec![("folder: ", row.folder.clone().unwrap_or_default())],
             false => {
-                let name = (!row.main).then(|| ("name: ", row.shown.clone()));
-                let lead = ("lead: ", row.lead.clone());
-                name.into_iter().chain([lead]).collect()
+                vec![("name: ", row.shown.clone()), ("lead: ", row.lead.clone())]
             }
         };
         self.line = Some(LineForm::new(row.chat.clone(), folder, fields));

@@ -434,15 +434,12 @@ fn shown_of(title: &str, home: Option<&str>, id: &str) -> String {
 
 /// What the owner calls an open chat (`title`) and its agent (`lead`); the id, its folder and
 /// every reference stay. None leaves a name as it is; empty clears it, back to the id and to the
-/// word the agent was given. Returns the title kept and the agent's name. The repo's main chat is
-/// named by its project: a title for it is refused, a name for its agent is not.
+/// word the agent was given. Returns the title kept and the agent's name. The repo's main chat
+/// with no title is named by its project.
 pub fn rename(name: &str, title: Option<&str>, lead: Option<&str>) -> Result<(String, String)> {
     let title = title.map(checked_title).transpose()?;
     let lead = lead.map(checked_lead).transpose()?;
     let dir = open_chat(name)?;
-    if title.is_some() && dir.is_main() {
-        bail!("{name} is the project's first chat: it is named by its project");
-    }
     let file = change_file(&dir, |file| {
         if let Some(title) = title {
             file.title = title.to_string();
