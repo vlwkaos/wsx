@@ -15,6 +15,8 @@ one other place: a task's own words are in its thread, what is up now is in the 
 line, and the lead's upkeep is the lead's. You get around with two words by the composer,
 `Threads` (what is your turn) and `Tasks`.
 
+Built: [built/](built/) holds captures of the real build (paused, quiet, away) from the same fixture logs as the `today` pictures, at 390 and 1280 px and in the TUI at 80 and 160 columns.
+
 ## What the capture shows, and where each fault starts
 
 | # | You see | First state that goes wrong | Code | After |
