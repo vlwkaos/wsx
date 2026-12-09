@@ -421,9 +421,9 @@ function withMention(text, n) {
   return [text, /\s/.test(text[end]) ? end + 1 : end];
 }
 
-function ManagerComposer({ project, room, thread = null, busy: thinking, reply, onReply, onSent, field, pills, tray }) {
+function ManagerComposer({ project, room, thread = null, busy: thinking, reply, onSent, field, pills, tray }) {
   const store = useStore();
-  // ^ Another chat's draft is its own, and so is a thread's (`thread`: its key; its quote is fixed and not shown).
+  // ^ Another chat's draft is its own, and so is a thread's (`thread`: its key; `reply`, the quote that keeps the lead's answer there, is fixed and not shown).
   const draft = [project, room, thread].filter(Boolean).join("/");
   const [text, setText] = useState(() => readMap(DRAFTS_KEY)[draft] ?? "");
   const [caret, setCaret] = useState(0);
@@ -492,7 +492,6 @@ function ManagerComposer({ project, room, thread = null, busy: thinking, reply, 
       field.current.value = "";
       files.attachments = [];
       changed();
-      onReply(null);
       onSent({ id: answer.id, text });
     } catch (failure) {
       // The draft stays in the field; nothing was sent.
@@ -508,7 +507,7 @@ function ManagerComposer({ project, room, thread = null, busy: thinking, reply, 
     send();
   };
   return html`
-    <${ComposerBox} files=${files} draft=${drafting} quote=${thread ? null : reply?.line} onQuote=${() => onReply(null)} pills=${pills} tray=${tray} inputRef=${field}
+    <${ComposerBox} files=${files} draft=${drafting} pills=${pills} tray=${tray} inputRef=${field}
       mirror=${coloured && cuts.map((part) => typeof part === "string" ? part : html`<span class="composer-token">${part.word}</span>`)}
       list=${listOpen && html`<${Suggestions} label=${LIST_LABELS[mark]} active=${active} onHover=${setActive} onPick=${pick}
         options=${options}
@@ -937,9 +936,15 @@ export function Manager({ project: id, sheet = null, task = null, item = null, c
   const field = useRef();
   const threadField = useRef();
   const wide = useWide();
-  const [reply, setReply] = useState(null);
-  // ^ A message is quoted by its id, a To check item by its `c<n>` (`item_reply`, wsx-core).
-  const replyTo = (line, id) => { setReply(/^c\d+$/.test(id) ? { line, check: id } : { line, id: id ? Number(id) : null }); field.current?.focus(); };
+  // ^ Reply on a message or a To check item opens its thread with the composer in it: a thread's root
+  // is the message, or the thread it is already in (docs/design/task-threads.md); the main composer
+  // writes new messages only.
+  const focusThread = useRef(false);
+  const replyTo = (line, id, key) => {
+    const row = everything.find((row) => row.key === key || (row.kind === "check" && row.item.id === id));
+    focusThread.current = true;
+    openThread(row ? row.thread ?? row.key : key ?? `check-${id}`);
+  };
   const [logRef, menu] = useReply(replyTo, log);
   // ^ A task's Answer: the composer takes the mention as typed text, so its own input handler
   // keeps the draft (docs/web-client-tasks.md "Project screen").
@@ -970,6 +975,12 @@ export function Manager({ project: id, sheet = null, task = null, item = null, c
   // Closing the sheet gives the focus back to the composer, in the same commit: after a paint
   // it took the focus from a button tapped in the meantime (a reservoir row's Land).
   const over = SHEETS[sheet];
+  // ^ The thread a Reply opened has its composer focused, once the sheet has drawn it.
+  useEffect(() => {
+    if (sheet !== "thread" || !focusThread.current) return;
+    focusThread.current = false;
+    threadField.current?.focus();
+  }, [sheet, item]);
   const refocus = Boolean(over?.refocus);
   const refocusWas = useRef(refocus);
   useLayoutEffect(() => {
@@ -1077,7 +1088,6 @@ export function Manager({ project: id, sheet = null, task = null, item = null, c
   const leave = () => (backTarget("").startsWith(`${here}/`) ? goBack(here) : leaveFor(here));
   // ^ A sheet's Answer goes to this window, also when another screen is under the sheet.
   const answer = (n, words) => { mention(n, words); leaveFor(here); };
-  const replyFrom = (line, check) => { replyTo(line, check); leaveFor(here); };
   const shown = chat?.manager.shown ?? room;
   const header = html`
     <header class="bar">
@@ -1131,7 +1141,7 @@ export function Manager({ project: id, sheet = null, task = null, item = null, c
         ${!can("task_act") && reservoir}
         ${low && header}
         ${!can("task_act") && html`<${Pills} counts=${counts} open=${tray} onToggle=${toggleTray} bar />`}
-        ${can("task_act") && html`<${ManagerComposer} project=${id} room=${room} busy=${typing} field=${field} reply=${reply} onReply=${setReply}
+        ${can("task_act") && html`<${ManagerComposer} project=${id} room=${room} busy=${typing} field=${field}
           pills=${html`<${Pills} counts=${counts} open=${tray} onToggle=${toggleTray} />`} tray=${reservoir}
           onSent=${(message) => { toEnd(); setSent(message); back(); }} />`}
       </div>
@@ -1140,9 +1150,9 @@ export function Manager({ project: id, sheet = null, task = null, item = null, c
         fallback=${room ?? project?.name} value=${shown === (room ?? project?.name) ? "" : shown} onDone=${reread} onClose=${() => setRenaming(false)} />`}
       ${over && html`
         <${Sheet} key=${`${sheet}${task ?? ""}`} label=${task != null ? `${over.label} #${task}` : over.label} fit=${over.fit} side=${over.side} onClose=${leave}>
-          ${(grip) => html`<${over.Page} project=${id} task=${task} item=${item} onClose=${leave} onMention=${answer} onReply=${replyFrom} grip=${grip} room=${room}
+          ${(grip) => html`<${over.Page} project=${id} task=${task} item=${item} onClose=${leave} onMention=${answer} onReply=${replyTo} grip=${grip} room=${room}
             rows=${everything} draw=${draw} composer=${sheet === "thread" && can("task_act") && html`<${ManagerComposer} project=${id} room=${room} thread=${item} busy=${typing}
-              field=${threadField} reply=${threadReply(everything, item)} onReply=${() => {}} onSent=${(message) => setSent({ ...message, thread: item })} />`} />`}
+              field=${threadField} reply=${threadReply(everything, item)} onSent=${(message) => setSent({ ...message, thread: item })} />`} />`}
         </${Sheet}>`}
     </div>`;
 }

@@ -511,9 +511,6 @@ pub struct ChatScreen {
     /// The conversation's links (`links`), until its rows change.
     links_at: RefCell<Option<Arc<Links>>>,
     pub want: Cell<usize>,
-    /// What a message answers (`r` on an open question or a To check item): its line and what
-    /// it answers, sent with its quote (`chat_runner::answering`).
-    reply: Option<(String, Answers)>,
     /// What runs now ("Sending", "Failing c3"), until its answer comes.
     pub acting: Option<String>,
     stamp: Option<Stamp>,
@@ -593,7 +590,6 @@ impl ChatScreen {
             searched: String::new(),
             around: None,
             jump_due: false,
-            reply: None,
             reveal_due: false,
             marked: None,
             opened: HashSet::new(),
@@ -1068,7 +1064,7 @@ impl ChatScreen {
             return;
         }
         // ^ The owner's quote format: the web's say route writes the same.
-        if let Some((_, answers)) = self.reply.take().or_else(|| self.thread_answers()) {
+        if let Some((_, answers)) = self.thread_answers() {
             text = answering(&text, Some(&answers));
         }
         text = written_in(text, self.thread.as_deref());
@@ -1114,13 +1110,9 @@ impl ChatScreen {
         });
     }
 
-    /// The message line, focused, as an answer to `quote`.
-    fn reply_to(&mut self, quote: String, answers: Answers) {
-        self.composer = InputState::with_value(
-            format!("Reply to “{}”: ", view::clip(&quote, 40)),
-            self.composer.value().to_string(),
-        );
-        self.reply = Some((quote, answers));
+    /// Reply: the thread of `key` opens with the message line focused (docs/design/task-threads/README.md).
+    fn reply_in(&mut self, key: String) {
+        self.open_thread(Some(key));
         self.focus = Focus::Compose;
     }
 
@@ -1314,14 +1306,7 @@ impl ChatScreen {
                     self.files.pop();
                 }
                 Action::InputNewline => self.composer.insert_char('\n'),
-                Action::InputEscape => {
-                    // ^ Esc drops what the message would answer, not its words.
-                    if self.reply.take().is_some() {
-                        self.composer =
-                            InputState::with_value("> ", self.composer.value().to_string());
-                    }
-                    self.focus = Focus::Chat
-                }
+                Action::InputEscape => self.focus = Focus::Chat,
                 _ => {
                     if dispatch_text_edit(&mut self.composer, action)
                         && !matches!(action, Action::NavigateLeft | Action::NavigateRight)
@@ -1456,13 +1441,14 @@ impl ChatScreen {
             (Action::InputChar('i') | Action::Select, _) => self.focus = Focus::Compose,
             (Action::InputChar('p'), Some(Item::Check(_))) => self.close_check(CheckState::Passed),
             (Action::InputChar('f'), Some(Item::Check(_))) => self.close_check(CheckState::Failed),
-            // ^ A reply to an item closes it as replied, its words the lead's note; "x" skips
-            // it (wsx-core `checks::item_reply`).
+            // ^ A reply opens the item's thread with the message line focused: a To check item is in
+            // its task's thread, where the words close it as replied, its words the lead's note
+            // ("x" skips it, wsx-core `checks::item_reply`).
             (Action::InputChar('r'), Some(Item::Check(item))) => {
-                self.reply_to(item.check, Answers::Check(item.id))
+                self.reply_in(thread::task_key(item.task))
             }
-            (Action::InputChar('r'), Some(Item::Ask { id, quote, .. })) => {
-                self.reply_to(quote, Answers::Message(id))
+            (Action::InputChar('r'), Some(Item::Ask { id, .. })) => {
+                self.reply_in(format!("reply-{id}"))
             }
             (Action::InputChar('d'), Some(Item::Ask { id, .. })) => self.dismiss(id),
             (Action::InputChar(key @ ('y' | 'n')), Some(Item::Approval { id, label })) => {

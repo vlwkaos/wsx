@@ -10,7 +10,7 @@ Design of task 589 (owner wsx 6419 and 6325; replaces the task thread of task 58
 ## Threads
 
 **Rule.** A row opens a thread in two ways:
-- **a**: the owner replies to it (a quote, or Reply on a To check item);
+- **a**: the owner replies to it (Reply on a message, a question or a To check item opens its thread: the message is the root, or the thread it is already in);
 - **c**: it asks the owner (a lead reply with `asks`, a pushed need `post`, a To check item that is asked).
 
 A task's event lines fold into one row, the task row (**t**), and that row opens the task's sheet. A task's talk does not move into a thread.

@@ -24,6 +24,7 @@ Releases before 0.43.0 are on [GitHub Releases](https://github.com/vlwkaos/wsx/r
 
 ### Changed
 
+- Chats: Reply on a message (web double tap, terminal `r` on a question or To check item) opens that message's thread with the message line in it; what you write there and the lead's answer stay in it, and the chat's own message line writes new messages only. The session chat keeps its quote Reply.
 - Tasks (web and TUI): a task reads *Your turn*, *In progress*, *Stopped* or *Live* (deployed where the project has a deploy command, else landed), and a thread *Your turn*, *Lead working* or *Done*. For you counts one row for each thread that waits on you, and an approval of a task is in that task's thread.
 - Tasks: a task that cannot go on (blocked, failed, a plan, an interrupted turn, any later stop) goes to its chat first; you see it once the chat has tried, with *Try again* and *Close it*. A usage limit is no longer your turn, a question of a task that waits for another reaches its chat, and a *Fail* with no note starts a turn of its chat.
 - Chat (web and TUI): a skill of yours stands out in a message and in the message line, and reads `/<name>` where it was written `owner:<name>`; `wsx project workflow show` prints it so, and `workflow step` takes `/<name>`.

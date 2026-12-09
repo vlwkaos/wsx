@@ -5782,14 +5782,14 @@ fn a_chat_draws_each_kind_of_row_and_its_open_question_takes_keys() {
     until(&mut app, "Enter opens the question's thread", &|text| {
         text.contains("› Thread")
     });
+    // ^ `r` replies in the question's thread with the message line focused: a letter is typed
+    // there, not taken as a command (`d` would dismiss the question).
     app.dispatch(Action::InputChar('r'), &mut terminal).unwrap();
-    until(&mut app, "r quotes the question", &|text| {
-        text.contains("Reply to “Should I land #4?”:")
+    app.dispatch(Action::InputChar('d'), &mut terminal).unwrap();
+    until(&mut app, "r focuses the thread's message line", &|text| {
+        text.contains("› Thread") && text.contains("> d") && item(text)
     });
     app.dispatch(Action::InputEscape, &mut terminal).unwrap();
-    until(&mut app, "Esc drops the reply", &|text| {
-        !text.contains("Reply to") && text.contains("› Thread")
-    });
     app.dispatch(Action::InputChar('d'), &mut terminal).unwrap();
     until(&mut app, "d dismisses the question", &|text| !item(text));
     let answered: Vec<u64> = dir

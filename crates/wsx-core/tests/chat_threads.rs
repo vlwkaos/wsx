@@ -5,7 +5,7 @@
 use serde_json::json;
 use std::collections::HashSet;
 use wsx_core::task::chat::{chat_rows, Names, OpenAsk, RowKind};
-use wsx_core::task::chat_host::ChatEntry;
+use wsx_core::task::chat_host::{answering, take_thread, written_in, Answers, ChatEntry};
 use wsx_core::task::checks::CheckItem;
 use wsx_core::task::needs::{Ask, AskKind};
 use wsx_core::task::thread::{
@@ -439,4 +439,56 @@ fn what_is_open_comes_placed_with_its_rows() {
         .map(|row| (row.key.as_str(), row.thread_state))
         .collect();
     assert_eq!(listed, [("task-7", Some(ThreadState::YourTurn))]);
+}
+
+/// Reply on a message of the main chat opens that message's thread: what the owner writes there
+/// (the web's say route and the terminal write the same text) and the lead's answer to it stay in
+/// the thread, and the main chat shows the root once, with its bar. ref: docs/design/task-threads/README.md
+#[test]
+fn a_reply_from_the_main_chat_lands_in_that_messages_thread() {
+    for (root, quote, key) in [
+        (1, "status?", "message-1"),
+        (2, "Two tasks run.", "reply-2"),
+    ] {
+        let sent = written_in(
+            answering("which ones?", Some(&Answers::Message(root))),
+            Some(key),
+        );
+        let (thread, text) = take_thread(sent);
+        assert_eq!(thread.as_deref(), Some(key));
+        let log = entries(&[
+            json!({ "unix_ms": 100, "kind": "message", "id": 1, "from": "owner", "text": "status?" }),
+            json!({ "unix_ms": 110, "kind": "reply", "id": 2, "to": [1], "text": "Two tasks run." }),
+            json!({ "unix_ms": 120, "kind": "message", "id": 3, "from": "owner", "text": format!("> {quote}\n\n{text}"), "quote": root, "thread": thread }),
+            json!({ "unix_ms": 130, "kind": "reply", "id": 4, "to": [3], "text": "#3 and #4." }),
+            json!({ "unix_ms": 140, "kind": "message", "id": 5, "from": "owner", "text": "a new message" }),
+        ]);
+        let refs: Vec<&ChatEntry> = log.iter().collect();
+        let rows = chat_rows(&refs, &[], &[], &[], &Names { own: "Atlas" });
+        let place = |key: &str| {
+            rows.iter()
+                .find(|row| row.key == key)
+                .unwrap()
+                .thread
+                .as_deref()
+        };
+        assert_eq!(
+            (place("message-3"), place("reply-4")),
+            (Some(key), Some(key))
+        );
+        assert_eq!(
+            place("message-5"),
+            None,
+            "the main composer writes a new message"
+        );
+        let shown: HashSet<&str> = rows.iter().map(|row| row.key.as_str()).collect();
+        let main: Vec<&str> = rows
+            .iter()
+            .filter(|row| in_main(row, &shown))
+            .map(|row| row.key.as_str())
+            .collect();
+        assert_eq!(main, ["message-1", "reply-2", "message-5"]);
+        let bar = &bars(&rows)[key];
+        assert_eq!((bar.replies, bar.newest.key.as_str()), (2, "reply-4"));
+    }
 }

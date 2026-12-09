@@ -56,6 +56,16 @@ Deleted by it: the quote chip and `reply` state of the manager composer and `rep
 
 `CHROME_BIN=<a script adding --no-sandbox> node docs/design/task-threads/reply-pick/render.mjs` (after `cargo build -p wsx -p wsx-daemon`) writes them; `tui.py` paints the terminal's.
 
-## To decide
+## Built (the owner picked A, wsx 7197)
 
-Pick A (the proposal above) or keep Reply as it is. Two defaults, change them if you want: the session chat keeps its quote Reply (no threads there); the TUI replies only to a question or a To check item, as today (a cursor on every message would be new).
+Web: `replyTo` in `tasks.js` opens the thread (`openThread`) of the row's key, or its thread when it is in one, or the task's for a To check item, and `focusThread` focuses its composer; `reply.js`'s menu passes the row's `data-key`. The manager composer has no quote chip and no `reply` state; the thread composer's `reply` is the fixed quote that keeps the lead's answer there (`threadReply`). TUI: `r` calls `reply_in` (opens `reply-<id>` or the item's `task-<n>`, message line focused); `reply_to`, the `reply` field and the "Reply to “…”:" prompt are gone. Core: `place` is unchanged (a thread's `thread` key already places the message and the lead's answer); a quote of a main-chat row with no thread (an older log) still stays in the main chat. Kept as decided: the session chat's quote Reply, the TUI replying only to a question or a To check item. Proof: `a_reply_from_the_main_chat_lands_in_that_messages_thread` in `crates/wsx-core/tests/chat_threads.rs`; the pictures below come from the build.
+
+| Reply menu on a bubble | Reply opened the thread, composer focused | What is written there stays there | The main chat: root and its bar |
+|---|---|---|---|
+| ![menu](reply-built/built-1-menu.png) | ![thread](reply-built/built-2-thread.png) | ![exchange](reply-built/built-3-thread.png) | ![main chat](reply-built/built-4-main.png) |
+
+| TUI: `r` on a question | TUI main chat afterwards |
+|---|---|
+| ![thread](reply-built/tui-built-thread.png) | ![main](reply-built/tui-built-main.png) |
+
+`CHROME_BIN=<a script adding --no-sandbox> node docs/design/task-threads/reply-built/render.mjs` (after `cargo build -p wsx -p wsx-daemon`) writes them.

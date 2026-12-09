@@ -76,8 +76,8 @@ export const QuoteChip = ({ quote, onRemove }) => quote ? html`
     <button class="icon-button" type="button" title="Remove" aria-label="Remove the quote" onClick=${onRemove}><${Icon} name="fail" /></button>
   </div>` : null;
 
-// The log's double tap and its menu. `onReply(quote, id)` takes a row's quote and its id (a
-// string, or undefined). Returns the ref for the log element (it also fills `ref`) and the menu
+// The log's double tap and its menu. `onReply(quote, id, key)` takes a row's quote, its id (a
+// string, or undefined) and its key (`data-key`). Returns the ref for the log element (it also fills `ref`) and the menu
 // to render beside it.
 export function useReply(onReply, ref) {
   const [menu, setMenu] = useState(null);
@@ -107,7 +107,7 @@ function Menu({ menu, onReply, onClose }) {
   };
   return html`
     <div class="reply-menu" role="menu" aria-label="Message" ref=${node}>
-      <button role="menuitem" type="button" onClick=${() => { onClose(); onReply(menu.row.dataset.quote, menu.row.dataset.id); }}><${Icon} name="reply" />Reply</button>
+      <button role="menuitem" type="button" onClick=${() => { onClose(); onReply(menu.row.dataset.quote, menu.row.dataset.id, menu.row.dataset.key); }}><${Icon} name="reply" />Reply</button>
       <button role="menuitem" type="button" onClick=${copy}><${Icon} name="copy" />Copy</button>
     </div>`;
 }
