@@ -14,7 +14,9 @@ use std::time::{Duration, Instant};
 use wsx_core::config::project::load_task_config;
 use wsx_core::memory::{backend, index::Target};
 use wsx_core::task::chat::{self, Reading, RowKind, Window};
-use wsx_core::task::chat_host::{pending_approvals, Author, ChatRequest, ChatResponse, Party};
+use wsx_core::task::chat_host::{
+    pending_approvals, Author, ChatEntry, ChatEvent, ChatRequest, ChatResponse, Party,
+};
 use wsx_core::task::chats;
 use wsx_core::task::owner::{self};
 use wsx_core::task::store::ChatDir;
@@ -166,8 +168,10 @@ pub(crate) fn chat(
             "to_check": items.iter().map(|item| &item.id).collect::<Vec<_>>(),
         }));
     }
-    for row in &page.rows {
-        match (&row.name, row.id) {
+    // ^ The lead reads what wsx wrote for its upkeep too; the owner's chat shows none of it.
+    let mut lines: Vec<(u64, String)> = page.entries.iter().flat_map(upkeep_lines).collect();
+    lines.extend(page.rows.iter().map(|row| {
+        let line = match (&row.name, row.id) {
             (Some(name), Some(id)) => {
                 let flag = if row.asks {
                     " (asks)"
@@ -176,12 +180,42 @@ pub(crate) fn chat(
                 } else {
                     ""
                 };
-                println!("[{id}] {name}{flag}: {}", row.text)
+                format!("[{id}] {name}{flag}: {}", row.text)
             }
-            _ => println!("({})", row.text),
-        }
+            _ => format!("({})", row.text),
+        };
+        (row.unix_ms, line)
+    }));
+    lines.sort_by_key(|(at, _)| *at);
+    for (_, line) in lines {
+        println!("{line}");
     }
     Ok(())
+}
+
+/// What wsx wrote for its own upkeep, as `(words)` lines: an events message's lines, a new
+/// conversation, a usage limit and its end.
+fn upkeep_lines(entry: &ChatEntry) -> Vec<(u64, String)> {
+    let lines: Vec<String> = match &entry.event {
+        ChatEvent::Message {
+            from: Author::Events,
+            text,
+            ..
+        } => text.lines().map(str::to_string).collect(),
+        ChatEvent::Rotated { tokens, reason } => vec![match reason {
+            Some(reason) => format!("New conversation: {reason}"),
+            None => format!("New conversation after {tokens} tokens"),
+        }],
+        ChatEvent::Limit { until: Some(until) } => {
+            vec![format!("paused: usage limit, resumes at {until}")]
+        }
+        ChatEvent::Limit { until: None } => vec!["resumed".into()],
+        _ => Vec::new(),
+    };
+    lines
+        .into_iter()
+        .map(|line| (entry.unix_ms, format!("({line})")))
+        .collect()
 }
 
 /// `wsx chat search <words>`: ranked hits in one project or every registered one, each with

@@ -208,17 +208,16 @@ fn since_stop(since: u64) -> u64 {
     since.max(super::now_unix_ms().saturating_sub(STOP_READ_MS))
 }
 
-/// The open question to the owner by that lead about this task alone (`chat::named_task`),
-/// asked since the task stopped. Older than a chat question may be: it asks while the task stays
-/// so, up to `STOP_READ_MS`.
+/// The open question to the owner by that lead that answers an event of this task and names it
+/// alone (`chat::lead_asked`), asked since the task stopped. Older than a chat question may be: it
+/// asks while the task stays so, up to `STOP_READ_MS`.
 pub fn lead_ask(record: &TaskRecord) -> Option<super::chat::OpenAsk> {
-    super::chat::asking_since(&lead_chat(record)?, since_stop(record.state_unix_ms))
-        .ok()?
-        .into_iter()
-        .rfind(|ask| {
-            ask.unix_ms >= record.state_unix_ms
-                && super::chat::named_task(&ask.text) == Some(record.id)
-        })
+    super::chat::lead_asked(
+        &lead_chat(record)?,
+        record.id,
+        since_stop(record.state_unix_ms),
+    )
+    .ok()?
 }
 
 /// The lead's try at the task's stop: the words of its reply to an event of this task since the

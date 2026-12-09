@@ -194,5 +194,21 @@ fn each_kind_of_ready_task_says_what_to_do_check_and_land() {
         !hidden.contains(&title) && !hidden.contains("then Land"),
         "{hidden}"
     );
+    // Many captures: the first picture of each item, four of them, and where the rest are.
+    let many = ready(json!({}));
+    let human_verify: Vec<Value> = (0..6)
+        .map(|n| json!({ "check": format!("item {n}"), "captures": [format!("docs/{n}-a.png"), format!("docs/{n}-b.png")] }))
+        .collect();
+    let result = json!({ "revision": 1, "result": { "summary": "S.", "human_verify": human_verify },
+        "checks": [{ "command": "true", "exit": 0, "timed_out": false, "output": "" }] });
+    fs::write(many.file(RESULT_FILE), serde_json::to_vec(&result).unwrap()).unwrap();
+    let text = need(&many).text;
+    assert_eq!(text.matches("![").count(), 4, "{text}");
+    assert!(
+        text.contains(&format!("](task/{}/docs/3-a.png)", many.id)) && !text.contains("-b.png"),
+        "{text}"
+    );
+    assert!(text.ends_with("2 more in `docs`"), "{text}");
+
     let _ = fs::remove_dir_all(&state);
 }

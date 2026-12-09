@@ -241,7 +241,7 @@ pub fn chat_window<'a>(
             }
             let shown = CHAT_ENTRIES.max(at - skipped + 1);
             let entries = entries.into_iter().skip(skipped).take(shown).collect();
-            return (divider_first(log, entries), skipped);
+            return (entries, skipped);
         }
     }
     let (start, limit) = match window {
@@ -261,7 +261,7 @@ pub fn chat_window<'a>(
     let mut entries: Vec<&ChatEntry> = log[start..].iter().filter(|e| in_chat(e)).collect();
     let skipped = entries.len().saturating_sub(limit);
     entries.drain(..skipped);
-    (divider_first(log, entries), skipped)
+    (entries, skipped)
 }
 
 /// The oldest entry of `log` whose row shows `words`, case-insensitive: its author's name, its
@@ -459,16 +459,17 @@ pub fn asking_since(dir: &ChatDir, since: u64) -> Result<Vec<OpenAsk>> {
     Ok(walk_asks(&log, &approvals, &dir.chat).0)
 }
 
-/// The lead's last reply to an event of task `task` since `since`; none while it gave none.
-pub fn lead_replied(dir: &ChatDir, task: u32, since: u64) -> Result<Option<String>> {
+/// The lead's replies (id and words) to an event of task `task` since `since`, oldest first.
+fn replies_to_events(dir: &ChatDir, task: u32, since: u64) -> Result<Vec<(u64, String)>> {
     let keep = |line: &[u8]| {
         let head = &line[..line.len().min(128)];
         contains_bytes(head, b"\"reply\"")
-            || (contains_bytes(head, b"\"message\"") && contains_bytes(head, b"\"events\""))
+            || (contains_bytes(head, b"\"message\"")
+                && (contains_bytes(head, b"\"events\"") || contains_bytes(head, b"\"owner\"")))
     };
     let log = dir.read_back_where(FIRST_READ_BYTES, keep, |log| reaches(log, since))?;
     let mut events = Vec::new();
-    let mut words = None;
+    let mut replies = Vec::new();
     for entry in log.iter().filter(|entry| entry.unix_ms >= since) {
         match &entry.event {
             ChatEvent::Message { id, short, .. }
@@ -476,13 +477,40 @@ pub fn lead_replied(dir: &ChatDir, task: u32, since: u64) -> Result<Option<Strin
             {
                 events.push(*id);
             }
-            ChatEvent::Reply { to, text, .. } if to.iter().any(|id| events.contains(id)) => {
-                words = Some(text.clone());
+            ChatEvent::Reply { id, to, text, .. } if to.iter().any(|id| events.contains(id)) => {
+                replies.push((*id, text.clone()));
+            }
+            // ^ The owner's answer to the task's row hands the stop back to the lead: what it
+            // said before is not a try at the answer.
+            ChatEvent::Message {
+                from: Author::Owner,
+                text,
+                ..
+            } if split_quote(text).0.and_then(super::thread::quoted_task) == Some(task) => {
+                replies.clear();
             }
             _ => {}
         }
     }
-    Ok(words)
+    Ok(replies)
+}
+
+/// The lead's last reply to an event of task `task` since `since`; none while it gave none.
+pub fn lead_replied(dir: &ChatDir, task: u32, since: u64) -> Result<Option<String>> {
+    Ok(replies_to_events(dir, task, since)?
+        .pop()
+        .map(|(_, text)| text))
+}
+
+/// The open question of the lead that answers an event of task `task` and names it alone
+/// (`named_task`), the newest. A lead's answer in a thread about the task is not the task's ask.
+pub fn lead_asked(dir: &ChatDir, task: u32, since: u64) -> Result<Option<OpenAsk>> {
+    let answers = replies_to_events(dir, task, since)?;
+    Ok(asking_since(dir, since)?.into_iter().rfind(|ask| {
+        ask.unix_ms >= since
+            && named_task(&ask.text) == Some(task)
+            && answers.iter().any(|(id, _)| *id == ask.id)
+    }))
 }
 
 /// Whether the log read so far goes back past `since`.
@@ -510,7 +538,7 @@ pub enum RowKind {
     /// A message with its author: the owner's, a reply of the lead, what it sent another
     /// lead, or a message of another lead or a chat.
     Message,
-    /// A muted line of wsx: an event in its short form, or the usage limit.
+    /// A task's card, or the root of a thread the chat draws as a line.
     Line,
     /// A quiet reply: the lead's own work, a muted line under its name.
     Quiet,
@@ -1049,16 +1077,6 @@ pub fn chat_rows(
             _ => None,
         })
         .collect();
-    // ^ A posted event shows once, as the reply that says it to the owner (`post`); the log keeps
-    // the event for the lead (docs/tasks.md "Chat host").
-    let posted: HashSet<u64> = entries
-        .iter()
-        .filter_map(|entry| match &entry.event {
-            ChatEvent::Reply { to, post: true, .. } => Some(to.iter().copied()),
-            _ => None,
-        })
-        .flatten()
-        .collect();
     // ^ What each message is, so a reply knows what it answers (`bubble`).
     let said: HashMap<u64, &ChatEvent> = entries
         .iter()
@@ -1091,17 +1109,11 @@ pub fn chat_rows(
             continue;
         }
         match &entry.event {
+            // ^ wsx's own lines (events) are the lead's: the log keeps them, no row shows them.
             ChatEvent::Message {
                 from: Author::Events,
-                id,
                 ..
-            } if posted.contains(id) => {}
-            ChatEvent::Message {
-                from: Author::Events,
-                text,
-                short,
-                ..
-            } => event_rows(&mut rows, entry, text, short),
+            } => {}
             ChatEvent::Message { from, text, .. } => {
                 let row = message_row(entry, from, text);
                 match row {
@@ -1164,44 +1176,6 @@ fn without_ask_lines<'a>(entries: &[&'a ChatEntry]) -> Vec<&'a ChatEntry> {
             _ => true,
         })
         .collect()
-}
-
-/// The window `shown` of `log` in the order its rows show: a new conversation's divider goes
-/// directly above the first message it answers, one logged before the rotation and delivered in
-/// the first `Delivered` after it (the host rotates as it takes the waiting messages for a turn).
-/// The log keeps its order. A rotation at idle, one with a stop or pause between it and that
-/// message, or one whose message is outside the window keeps its place, so holds fold as before.
-/// ref: docs/tasks.md "Chat host" (New conversation)
-fn divider_first<'a>(log: &'a [ChatEntry], mut shown: Vec<&'a ChatEntry>) -> Vec<&'a ChatEntry> {
-    let place = |list: &[&ChatEntry], entry: &ChatEntry| {
-        list.iter().position(|item| std::ptr::eq(*item, entry))
-    };
-    for (at, rotated) in log.iter().enumerate() {
-        if !matches!(rotated.event, ChatEvent::Rotated { .. }) {
-            continue;
-        }
-        let Some(from) = place(&shown, rotated) else {
-            continue;
-        };
-        let Some(ids) = log[at + 1..].iter().find_map(|entry| match &entry.event {
-            ChatEvent::Delivered { ids } => Some(ids),
-            _ => None,
-        }) else {
-            continue;
-        };
-        let first = log[..at].iter().position(
-            |entry| matches!(&entry.event, ChatEvent::Message { id, .. } if ids.contains(id)),
-        );
-        let Some(first) = first.filter(|&first| !log[first..at].iter().any(held_kind)) else {
-            continue;
-        };
-        if place(&shown, &log[first]).is_some() {
-            let moved = shown.remove(from);
-            let to = place(&shown, &log[first]).unwrap_or(from);
-            shown.insert(to, moved);
-        }
-    }
-    shown
 }
 
 /// The key of an entry's row: its kind and id, else its time.
@@ -1298,40 +1272,6 @@ fn push_row(rows: &mut Vec<ChatRow>, row: ChatRow) {
     }
 }
 
-/// The lines of an events message, one row each unless the line repeats: a task's line is a repeat
-/// when it has the text of that task's latest line since the last message bubble (any time later);
-/// a line with no task, when it has the text of the row before it.
-fn event_rows(rows: &mut Vec<ChatRow>, entry: &ChatEntry, text: &str, short: &[Short]) {
-    // ^ A line logged before `short` shows its first clause.
-    let lines: Vec<Short> = match short.is_empty() {
-        false => short.to_vec(),
-        true => text
-            .lines()
-            .filter(|line| !line.trim().is_empty())
-            .map(Short::plain)
-            .collect(),
-    };
-    for (nth, line) in lines.into_iter().enumerate() {
-        // ^ A task's lines fold into its newest (`thread::place`); another line shows once in a run.
-        let repeat = line.task.is_none()
-            && rows
-                .last()
-                .is_some_and(|row| row.kind == RowKind::Line && row.text == line.text);
-        if !repeat {
-            rows.push(ChatRow {
-                task: line.task,
-                tokens: line.state.iter().filter_map(|_| Token::of(&line)).collect(),
-                ..ChatRow::new(
-                    RowKind::Line,
-                    format!("{}-{nth}", row_key(entry, "message")),
-                    entry,
-                    line.text,
-                )
-            });
-        }
-    }
-}
-
 /// The row of a chat reply. `approvals`: the ids of the pending approvals it carries. `said`:
 /// the messages of the window, which tell what the reply answers.
 ///
@@ -1362,6 +1302,11 @@ fn reply_row(
     else {
         return None;
     };
+    // ^ The phone reminder is a post only for the push watch (`waiting_task`): the owner's chat has
+    // the task's card.
+    if *post && waiting_task(text).is_some() {
+        return None;
+    }
     let asking = asks.iter().any(|ask| ask.id == *id);
     // ^ A reply to events keeps the rule of `quiet`: a long one, or one for the owner, is a
     // message. A reply only to another chat's words is its own work, unless they answer a
@@ -1484,29 +1429,6 @@ fn note_row(entry: &ChatEntry, names: &Names) -> Option<ChatRow> {
             names.own,
             text,
         ),
-        ChatEvent::Limit { until } => Some(ChatRow::new(
-            RowKind::Line,
-            row_key(entry, "limit"),
-            entry,
-            match until {
-                Some(until) => format!("{} paused: usage limit, resumes at {until}", names.own),
-                None => format!("{} resumed", names.own),
-            },
-        )),
-        ChatEvent::Rotated { tokens, reason } => Some(ChatRow::new(
-            RowKind::Note,
-            row_key(entry, "rotated"),
-            entry,
-            match reason {
-                Some(reason) => {
-                    format!("New conversation: {reason}; the ledger carries the state.")
-                }
-                None => format!(
-                    "New conversation after {} tokens; the ledger carries the state.",
-                    grouped(*tokens)
-                ),
-            },
-        )),
         ChatEvent::Stopped { reason } => Some(ChatRow {
             danger: true,
             ..ChatRow::new(
@@ -1584,69 +1506,50 @@ fn hold_rows(rows: &mut Vec<ChatRow>, run: &[&ChatEntry], names: &Names) {
     fold_segment(rows, &segment, reason, names);
 }
 
-/// One segment of `hold_rows`: `reason` is the stop's, none for a run of limits alone.
+/// One segment of `hold_rows`: `reason` is the stop's, none for a run of limits alone, which has
+/// no row (the header says the pause).
 fn fold_segment(
     rows: &mut Vec<ChatRow>,
     segment: &[&ChatEntry],
     reason: Option<&str>,
     names: &Names,
 ) {
-    let count =
-        |counts: fn(&ChatEvent) -> bool| segment.iter().filter(|e| counts(&e.event)).count();
-    let stops = count(|event| matches!(event, ChatEvent::Stopped { .. }));
-    let pauses = count(|event| matches!(event, ChatEvent::Limit { until: Some(_) }));
+    let stops = segment
+        .iter()
+        .filter(|entry| matches!(entry.event, ChatEvent::Stopped { .. }))
+        .count();
     let (Some(first), Some(last)) = (segment.first(), segment.last()) else {
         return;
     };
-    let times = if reason.is_some() { stops } else { pauses };
-    if times < 2 {
+    let Some(reason) = reason.filter(|_| stops >= 2) else {
         rows.extend(segment.iter().filter_map(|entry| note_row(entry, names)));
         return;
-    }
-    // ^ How the run ended: paused until a time, resumed, or neither (a stop with no pause).
-    let end = segment.iter().rev().find_map(|entry| match &entry.event {
+    };
+    // ^ How the run ended: paused until a time, or neither (a stop with no pause).
+    let until = segment.iter().rev().find_map(|entry| match &entry.event {
         ChatEvent::Limit { until } => Some(until.as_deref()),
         ChatEvent::Stopped { .. } => Some(None),
         _ => None,
     });
     let own = names.own;
-    let (text, kind) = match (reason, end) {
-        (Some(reason), Some(Some(until))) => (
-            format!("{own} stopped {times} times: {reason}; next try {until}"),
-            RowKind::Note,
-        ),
-        (Some(reason), _) => (
-            format!("{own} stopped {times} times: {reason}"),
-            RowKind::Note,
-        ),
-        (None, Some(Some(until))) => (
-            format!("{own} paused {times} times: usage limit, resumes at {until}"),
-            RowKind::Line,
-        ),
-        (None, _) => (
-            format!("{own} paused {times} times: usage limit"),
-            RowKind::Line,
-        ),
+    let text = match until {
+        Some(Some(until)) => format!("{own} stopped {stops} times: {reason}; next try {until}"),
+        _ => format!("{own} stopped {stops} times: {reason}"),
     };
     // ^ The first entry keys the row, the last gives its time: a run that grows keeps its row.
     rows.push(ChatRow {
-        danger: reason.is_some(),
+        danger: true,
         unix_ms: last.unix_ms,
-        ..ChatRow::new(kind, row_key(first, "held"), first, text)
+        ..ChatRow::new(RowKind::Note, row_key(first, "held"), first, text)
     });
 }
 
-/// `n` with a comma between each group of three digits: `152,000`.
-fn grouped(n: u64) -> String {
-    let digits = n.to_string();
-    let mut out = String::new();
-    for (at, digit) in digits.chars().enumerate() {
-        if at > 0 && (digits.len() - at).is_multiple_of(3) {
-            out.push(',');
-        }
-        out.push(digit);
-    }
-    out
+/// When the lead's usage limit lifts, while it lasts: the newest limit entry says a time.
+pub fn paused_until(log: &[ChatEntry]) -> Option<String> {
+    log.iter().rev().find_map(|entry| match &entry.event {
+        ChatEvent::Limit { until } => Some(until.clone()),
+        _ => None,
+    })?
 }
 
 #[cfg(test)]

@@ -273,31 +273,50 @@ fn split_options(text: &str) -> (String, Vec<String>) {
     (words.trim().to_string(), options)
 }
 
-/// The captures of the last result's To check items that are pictures in the working copy, as
-/// markdown images the chat serves (`task/<n>/<path>`).
+/// The most pictures an ask shows: one thread is a conversation, not a gallery.
+const ASK_PICTURES: usize = 4;
+
+/// What the owner picks from, of the last result's To check items: the first picture of each
+/// item, as markdown images the chat serves (`task/<n>/<path>`), at most `ASK_PICTURES`; the rest
+/// are named by the folder they are in.
 fn pictures(record: &TaskRecord, result: Option<&serde_json::Value>) -> String {
     let items = result.and_then(|result| result["result"]["human_verify"].as_array());
-    let mut shown = String::new();
+    let mut all: Vec<(String, &str)> = Vec::new();
     for item in items.into_iter().flatten() {
-        for capture in item["captures"].as_array().into_iter().flatten() {
-            let Some(path) = capture.as_str() else {
-                continue;
-            };
-            let path = std::path::Path::new(path);
-            let path = path.strip_prefix(&record.working_copy).unwrap_or(path);
-            let Some(path) = path.to_str().filter(|_| path.is_relative()) else {
-                continue;
-            };
-            if PICTURES.iter().any(|end| path.ends_with(end)) {
-                let alt = view::clip(item["check"].as_str().unwrap_or_default(), ASK_CHARS);
-                shown.push_str(&format!(
-                    "\n\n![{}](task/{}/{})",
-                    alt.replace(['[', ']'], ""),
-                    record.id,
-                    path.replace(' ', "%20")
-                ));
-            }
-        }
+        let first = item["captures"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .find_map(|capture| {
+                let path = std::path::Path::new(capture.as_str()?);
+                let path = path.strip_prefix(&record.working_copy).unwrap_or(path);
+                let path = path.to_str().filter(|_| path.is_relative())?;
+                PICTURES
+                    .iter()
+                    .any(|end| path.ends_with(end))
+                    .then(|| path.to_string())
+            });
+        all.extend(first.map(|path| (path, item["check"].as_str().unwrap_or_default())));
+    }
+    let mut shown = String::new();
+    for (path, check) in all.iter().take(ASK_PICTURES) {
+        let alt = view::clip(check, ASK_CHARS);
+        shown.push_str(&format!(
+            "\n\n![{}](task/{}/{})",
+            alt.replace(['[', ']'], ""),
+            record.id,
+            path.replace(' ', "%20")
+        ));
+    }
+    if let Some((path, _)) = all.get(ASK_PICTURES) {
+        let rest = all.len() - ASK_PICTURES;
+        let folder = std::path::Path::new(path)
+            .parent()
+            .and_then(|dir| dir.to_str());
+        shown.push_str(&format!(
+            "\n\n{rest} more in `{}`",
+            folder.filter(|dir| !dir.is_empty()).unwrap_or(".")
+        ));
     }
     shown
 }

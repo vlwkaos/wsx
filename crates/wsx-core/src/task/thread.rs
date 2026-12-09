@@ -36,9 +36,6 @@ impl ThreadState {
 /// How much of a thread root's first line names the thread outside its chat.
 const THREAD_WORDS: usize = 32;
 
-/// A housekeeping line of wsx's cleanup passes; a run of them folds into one row (`fold_tasks`).
-const PRUNED: &str = "pruned: ";
-
 /// The thread key of a To check item: the web draws the item as a row of this key.
 pub fn check_key(id: &str) -> String {
     format!("check-{id}")
@@ -56,13 +53,13 @@ pub(super) fn quoted_task(words: &str) -> Option<u32> {
 }
 
 /// Place `rows` (time order, of `entries`) in threads (`ChatRow::thread`):
-/// - a task's event lines fold into one row, its newest;
+/// - a post about a task folds into one row, its newest;
 /// - an owner message is where it was written: in the thread it was sent from (the log's
 ///   `thread`: Reply on a message sends its thread's key), of the To check item it answers or of
 ///   the thread row it quotes; a quote with no thread of a row of the main chat (an older log, no
 ///   Reply writes one now) stays in the main chat;
-/// - a check-in or routine event about one task, and the lead's reply to it, are in that task's
-///   thread, as is a question to the owner about one task that answers events;
+/// - the lead's reply to events about one task, and its question to the owner about one task that
+///   answers events, are in that task's thread;
 /// - a lead reply is where the owner messages it answers (`to`) are; one that answers messages
 ///   in several places is split at its `> <message's first line>` quotes into one row per
 ///   message, each in that message's place (`split_reply`); an answer with no such quote stays
@@ -84,10 +81,10 @@ pub(super) fn place(rows: &mut Vec<ChatRow>, entries: &[&ChatEntry]) {
             _ => None,
         })
         .collect();
-    // ^ Each events message: the one task all its lines are about, and whether a check-in or a
-    // routine result is among them.
+    // ^ Each events message: the one task all its lines are about (a check-in or a routine
+    // result names it in its words).
     let note = |line: &str| line.starts_with("check-in: ") || line.starts_with("routine ");
-    let events: HashMap<u64, (Option<u32>, bool)> = entries
+    let events: HashMap<u64, Option<u32>> = entries
         .iter()
         .filter_map(|entry| match &entry.event {
             ChatEvent::Message {
@@ -101,7 +98,7 @@ pub(super) fn place(rows: &mut Vec<ChatRow>, entries: &[&ChatEntry]) {
                 let of = |line: &Short| line.task.or(named.filter(|_| note(&line.text)));
                 let about = short.first().and_then(of);
                 let about = about.filter(|_| short.iter().all(|line| of(line) == about));
-                Some((*id, (about, short.iter().any(|line| note(&line.text)))))
+                Some((*id, about))
             }
             _ => None,
         })
@@ -176,16 +173,11 @@ pub(super) fn place(rows: &mut Vec<ChatRow>, entries: &[&ChatEntry]) {
                     1 => places.into_iter().next().flatten(),
                     0 if !to.is_empty() && to.iter().all(|id| events.contains_key(id)) => {
                         let one = events[&to[0]]
-                            .0
-                            .filter(|task| to.iter().all(|id| events[id].0 == Some(*task)));
-                        let noted = to.iter().any(|id| events[id].1);
-                        one.filter(|_| noted).or(about).map(task_key)
+                            .filter(|task| to.iter().all(|id| events[id] == Some(*task)));
+                        one.or(about).map(task_key)
                     }
                     _ => None,
                 }
-            }
-            (_, RowKind::Line) if row.task.is_none() && note(&row.text) => {
-                events.get(&id).and_then(|(about, _)| *about).map(task_key)
             }
             _ => None,
         };
@@ -654,52 +646,22 @@ fn set_states_but_asking(rows: &mut [ChatRow]) {
     }
 }
 
-/// Keep only the newest row of each task among its event lines and the posts about it (a
-/// reminder "#598 waits on you" is the task's row again, not a new one), and fold a run of
-/// `pruned:` housekeeping lines into its newest, which says how many it holds.
+/// Keep only the newest post about each task (a pushed need is the task's row again).
 fn fold_tasks(rows: &mut Vec<ChatRow>) {
-    let about = |row: &ChatRow| {
-        (row.kind == RowKind::Line || row.post)
-            .then_some(row.task)
-            .flatten()
-    };
     let mut seen = HashSet::new();
     let mut keep: Vec<bool> = rows
         .iter()
         .rev()
-        .map(|row| about(row).is_none_or(|task| seen.insert(task)))
+        .map(|row| {
+            row.post
+                .then_some(row.task)
+                .flatten()
+                .is_none_or(|task| seen.insert(task))
+        })
         .collect();
     keep.reverse();
     let mut keep = keep.into_iter();
     rows.retain(|_| keep.next().unwrap_or(true));
-    let pruned = |row: &ChatRow| {
-        row.kind == RowKind::Line && row.task.is_none() && row.text.starts_with(PRUNED)
-    };
-    let mut run = 0;
-    let mut folded: Vec<ChatRow> = Vec::with_capacity(rows.len());
-    for row in std::mem::take(rows) {
-        if pruned(&row) {
-            if folded.last().is_some_and(pruned) {
-                run += 1;
-                folded.pop();
-            } else {
-                run = 0;
-            }
-            let more = if run > 0 {
-                format!(" (+{run} earlier)")
-            } else {
-                String::new()
-            };
-            let text = row.text.split(" (+").next().unwrap_or_default().to_string();
-            folded.push(ChatRow {
-                text: format!("{text}{more}"),
-                ..row
-            });
-        } else {
-            folded.push(row);
-        }
-    }
-    *rows = folded;
 }
 
 /// Whether `row` shows in the main chat: it is in no thread, or its root is not among `shown`

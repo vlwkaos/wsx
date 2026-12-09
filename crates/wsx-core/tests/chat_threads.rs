@@ -4,7 +4,7 @@
 
 use serde_json::json;
 use std::collections::HashSet;
-use wsx_core::task::chat::{chat_rows, Names, OpenAsk, RowKind};
+use wsx_core::task::chat::{chat_rows, paused_until, waiting_task, Names, OpenAsk, RowKind};
 use wsx_core::task::chat_host::{answering, take_thread, written_in, Answers, ChatEntry};
 use wsx_core::task::checks::CheckItem;
 use wsx_core::task::needs::{Ask, AskKind};
@@ -70,23 +70,13 @@ fn a_reply_an_ask_and_a_task_place_rows_in_threads() {
     // ^ message-16 quotes a row of a thread, so it was written there.
     assert_eq!(thread("message-16"), Some("reply-2"));
     assert_eq!((thread("message-17"), thread("reply-18")), (None, None));
-    assert_eq!(thread("message-14-0"), Some("task-5"));
     assert_eq!(thread("reply-15"), Some("task-5"));
     assert_eq!(thread("message-11"), Some("check-c4"));
-    // ^ t: #3's lines are one row, its newest.
-    let lines: Vec<&str> = rows
+    // ^ wsx's own lines have no row: a task's card is made from its asks and threads.
+    assert!(rows
         .iter()
-        .filter(|row| row.kind == RowKind::Line)
-        .map(|row| row.text.as_str())
-        .collect();
-    assert_eq!(
-        lines,
-        [
-            "#3 landed",
-            "#5 started",
-            "check-in: demo #5: look at the memory"
-        ]
-    );
+        .all(|row| row.kind != RowKind::Line || row.task.is_some()));
+    assert!(rows.iter().all(|row| !row.key.starts_with("message-14")));
     // ^ The main chat: no reply of a thread, not even its open ask: the root's bar shows it.
     let mut shown: HashSet<&str> = rows.iter().map(|row| row.key.as_str()).collect();
     shown.insert("check-c4");
@@ -100,10 +90,10 @@ fn a_reply_an_ask_and_a_task_place_rows_in_threads() {
         [
             "message-1",
             "reply-2",
+            "task-3",
             "message-13",
             "message-17",
             "reply-18",
-            "task-3",
             "task-5"
         ]
     );
@@ -256,26 +246,34 @@ fn an_unread_reply_lists_its_thread_until_the_owner_reads_it() {
     assert!(read_since(&log, "reply-2", 130) && !read_since(&log, "reply-2", 201));
 }
 
+/// What wsx writes for its own upkeep is the lead's: the log keeps it, the owner's rows have none
+/// of it, and the pause is the header's.
 #[test]
-fn a_reminder_and_housekeeping_update_a_row_in_place() {
+fn the_owners_rows_hold_no_upkeep_and_the_pause_is_the_headers() {
     let log = entries(&[
-        json!({ "unix_ms": 100, "kind": "message", "id": 1, "from": "events", "text": "#7 waiting", "short": [{ "task": 7, "text": "#7 waiting" }] }),
-        json!({ "unix_ms": 110, "kind": "reply", "id": 2, "to": [1], "post": true, "text": "wsx #7 waits on you for 4 h: a question" }),
-        json!({ "unix_ms": 120, "kind": "message", "id": 3, "from": "events", "text": "#7 waiting", "short": [{ "task": 7, "text": "#7 waiting" }] }),
-        json!({ "unix_ms": 130, "kind": "reply", "id": 4, "to": [3], "post": true, "text": "wsx #7 waits on you for 8 h: a question" }),
+        json!({ "unix_ms": 100, "kind": "message", "id": 1, "from": "owner", "text": "hello" }),
+        json!({ "unix_ms": 101, "kind": "delivered", "ids": [1] }),
+        json!({ "unix_ms": 110, "kind": "message", "id": 2, "from": "events", "text": "#7 waiting", "short": [{ "task": 7, "text": "#7 waiting" }] }),
+        // ^ The phone reminder is a post for the push watch, not a row.
+        json!({ "unix_ms": 120, "kind": "reply", "id": 3, "to": [2], "post": true, "level": "warn", "text": "wsx #7 waits on you for 4 h: a question" }),
+        json!({ "unix_ms": 130, "kind": "message", "id": 4, "from": "events", "text": "check-in: demo #7: look; add to #7 when free", "short": [{ "text": "check-in: demo #7: look" }] }),
         json!({ "unix_ms": 140, "kind": "message", "id": 5, "from": "events", "text": "pruned: removed a.log" }),
-        json!({ "unix_ms": 150, "kind": "message", "id": 6, "from": "events", "text": "pruned: removed b.log" }),
+        json!({ "unix_ms": 150, "kind": "rotated", "tokens": 223000, "reason": "idle over 60 min" }),
+        json!({ "unix_ms": 160, "kind": "limit", "until": "13:30" }),
+        json!({ "unix_ms": 170, "kind": "reply", "id": 6, "to": [1], "text": "Hi." }),
     ]);
     let refs: Vec<&ChatEntry> = log.iter().collect();
     let rows = chat_rows(&refs, &[], &[], &[], &Names { own: "Atlas" });
-    let texts: Vec<&str> = rows.iter().map(|row| row.text.as_str()).collect();
+    let keys: Vec<&str> = rows.iter().map(|row| row.key.as_str()).collect();
+    assert_eq!(keys, ["message-1", "reply-6"], "{rows:#?}");
+    assert_eq!(paused_until(&log).as_deref(), Some("13:30"));
+    // ^ The pause ends with the limit's next entry, which says no time.
+    let mut resumed = log;
+    resumed.extend(entries(&[json!({ "unix_ms": 180, "kind": "limit" })]));
+    assert_eq!(paused_until(&resumed), None);
     assert_eq!(
-        texts,
-        [
-            "wsx #7 waits on you for 8 h: a question",
-            "pruned: removed b.log (+1 earlier)"
-        ],
-        "{rows:#?}"
+        waiting_task("wsx #7 waits on you for 4 h: a question"),
+        Some(7)
     );
 }
 
@@ -322,7 +320,7 @@ fn a_tasks_check_items_and_the_talk_about_them_are_one_thread_under_its_row() {
     for key in ["message-2", "message-3", "message-4", "reply-5"] {
         assert_eq!(thread(key), Some("task-7"), "{key}");
     }
-    // ^ The main chat: the task's one row (it says how many items wait), #8's line and the message.
+    // ^ The main chat: the task's one row (it says how many items wait) and the message.
     let shown: HashSet<&str> = rows.iter().map(|row| row.key.as_str()).collect();
     let main: Vec<(&str, &str)> = rows
         .iter()
@@ -331,11 +329,7 @@ fn a_tasks_check_items_and_the_talk_about_them_are_one_thread_under_its_row() {
         .collect();
     assert_eq!(
         main,
-        [
-            ("task-7", "#7 landed · 1 to check"),
-            ("message-6-0", "#8 started"),
-            ("message-7", "and #8?")
-        ]
+        [("task-7", "#7 · 1 to check"), ("message-7", "and #8?")]
     );
     let bar = &bars(&rows)["task-7"];
     assert_eq!((bar.replies, bar.state), (4, Some(ThreadState::YourTurn)));
@@ -364,7 +358,7 @@ fn a_tasks_check_items_and_the_talk_about_them_are_one_thread_under_its_row() {
     let root = rows.iter().find(|row| row.key == "task-7").unwrap();
     assert_eq!(
         (root.text.as_str(), root.thread_state),
-        ("#7 landed · all checked", Some(ThreadState::Done))
+        ("#7 · all checked", Some(ThreadState::Done))
     );
 }
 

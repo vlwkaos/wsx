@@ -215,21 +215,36 @@ fn the_list_and_the_counts_of_a_chat_agree() {
     let said =
         |event: serde_json::Value| home.append(serde_json::from_value(event).unwrap()).unwrap();
     let question = format!("#{} needs 18 GiB of free memory. Close an app?", orphan.id);
+    // ^ A question that answers no event of the task (a lead's answer in some thread that names
+    // it) is not the task's ask: the stop stays the lead's.
     said(json!({ "kind": "reply", "id": 3, "to": [], "text": question, "asks": true }));
+    let (on, reminded, _) = of_owner();
+    assert_eq!((on, reminded), (status::Holder::Lead, false));
+    let task = orphan.id;
+    said(
+        json!({ "kind": "message", "id": 30, "from": "events", "text": "stopped",
+        "short": [{ "task": task, "text": "stopped" }] }),
+    );
+    said(json!({ "kind": "reply", "id": 31, "to": [30], "text": question, "asks": true }));
     assert_eq!(of_owner(), (status::Holder::Owner, true, true));
     // ^ The task's row is the one ask: the lead's question is no second one.
     let asks = needs::Attention::read(PROJECT, false).asks;
-    let told: Vec<&needs::Ask> = asks.iter().filter(|ask| ask.ask == Some(3)).collect();
+    let told: Vec<&needs::Ask> = asks.iter().filter(|ask| ask.ask == Some(31)).collect();
     assert_eq!(told.len(), 1, "{asks:?}");
     let need = told[0].clone();
     assert_eq!(
         (need.line.as_str(), need.ask),
-        ("#3: needs 18 GiB of free memory. Close an app?", Some(3))
+        ("#3: needs 18 GiB of free memory. Close an app?", Some(31))
     );
     // ^ An answer to the row answers the question: the lead's turn again.
     let answer = format!("> {}\n\nlater", need.line);
-    said(json!({ "kind": "message", "id": 4, "from": "owner", "text": answer }));
-    assert_eq!(of_owner(), (status::Holder::Lead, false, false));
+    said(json!({ "kind": "message", "id": 32, "from": "owner", "text": answer }));
+    // ^ The task's row and the count go in the same read; the lead's earlier try is not a try at
+    // this answer. (The first question still names the task in the chat, as a chat question.)
+    let (on, reminded, _) = of_owner();
+    assert_eq!((on, reminded), (status::Holder::Lead, false));
+    let asks = needs::Attention::read(PROJECT, false).asks;
+    assert!(asks.iter().all(|ask| ask.ask != Some(31)), "{asks:?}");
 
     // ^ A read after an id places a message in the thread of the older row it quotes.
     said(json!({ "kind": "reply", "id": 5, "to": [], "text": "Two tasks run." }));
