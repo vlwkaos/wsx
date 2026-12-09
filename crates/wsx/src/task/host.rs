@@ -168,6 +168,15 @@ const ROTATE_NOTES: &str = "rotate-notes.md";
 /// At most this much of the notes goes into the fresh conversation's first turn.
 const MAX_ROTATE_NOTES_BYTES: u64 = 16 * 1024;
 /// The one turn a worker gets when its turn ended without a result.
+/// Why a worker's result cannot stand, if it cannot: a `waits_on` waits on nothing when no
+/// check-run is out (a background job of its own wakes the worker by itself). The one rule
+/// for a reported result and a turn's own. ref: docs/tasks.md "Check-run"
+fn result_refused(result: &WorkerResult, run_out: bool) -> Option<&'static str> {
+    (result.status == "waits_on" && !run_out).then_some(
+        "status waits_on needs a check-run out, and none is: return done, blocked or failed",
+    )
+}
+
 const RESULT_RETRY: &str = "Your turn ended without a result. Return your result now: \
 StructuredOutput is the last call of a turn, and nothing runs after it.";
 
@@ -2008,6 +2017,20 @@ impl Host {
             self.start_turn(RESULT_RETRY, TurnTrigger::ResultRetry);
             return;
         }
+        // ^ The same rule as `wsx task result -`, for a result the turn ended with: the worker
+        // corrects it once, else it settles as it is (an orphan its chat hears of).
+        if let Some(why) = structured
+            .as_ref()
+            .and_then(|result| result_refused(result, self.check_run.is_some()))
+            .filter(|_| !std::mem::replace(&mut self.result_asked, true))
+        {
+            self.say(&format!("the result was refused: {why}"));
+            self.start_turn(
+                &format!("Your result was refused: {why}. Return your result now."),
+                TurnTrigger::ResultRetry,
+            );
+            return;
+        }
         self.result_asked = false;
         self.background_wait = None;
         let mut result = structured.unwrap_or_else(|| WorkerResult {
@@ -2968,10 +2991,9 @@ impl Host {
         match serde_json::from_str::<serde_json::Value>(&text).map(|value| {
             let valid = serde_json::from_value::<WorkerResult>(value.clone()).map(|result| {
                 match result.status.as_str() {
-                    "done" | "blocked" | "failed" => Ok(()),
-                    "waits_on" if run_out => Ok(()),
-                    "waits_on" => Err("status waits_on needs a check-run out, and none is: \
-                         return done, blocked or failed"),
+                    "done" | "blocked" | "failed" | "waits_on" => {
+                        result_refused(&result, run_out).map_or(Ok(()), Err)
+                    }
                     _ => Err("status must be done, blocked, waits_on or failed"),
                 }
             });
