@@ -1,6 +1,6 @@
 # One chat, each thing said once
 
-Status: proposed (#620, widened by the owner in wsx 7209). Nothing is built. This replaces #620's
+Status: built (#620; the owner agreed in wsx 7216 with the first pick of each choice: the lead's work notes go to the task's thread, `Talked to` cards stay, a failed deploy shows no line). Not built: the TUI's pinned items and folded line, the For you pill and page (see the task's result). This replaces #620's
 earlier mockups ([chat-timeline](../chat-timeline/README.md): the stage chip, one grey and the
 count of your turns stay as decided there) and #617's question where a running deploy shows
 ([deploy-running](../deploy-running/README.md): option B, one state line in the header, is used in

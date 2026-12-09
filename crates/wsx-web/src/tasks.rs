@@ -36,15 +36,9 @@ use wsx_core::task::{
 const SUMMARY_CHARS: usize = 240;
 const TASKS_LISTED: usize = 200;
 const DECISIONS_SHOWN: usize = 5;
-const RESOLUTIONS_SHOWN: usize = 30;
-/// Resolutions come from the logs of the tasks changed most recently, within a week.
-const RESOLUTION_TASKS: usize = 30;
-const RESOLUTION_WITHIN_MS: u64 = 7 * 24 * 3600 * 1000;
 const LAST_REPLY_CHARS: usize = task::chats::LAST_REPLY_CHARS;
 /// The home row's last reply and activity come from this much of the lead log's end.
 const MANAGER_TAIL_BYTES: u64 = 64 * 1024;
-/// `resolutions` reads this much of each recent task's log end; a log within it is read whole.
-const RESOLUTION_LOG_BYTES: u64 = 256 * 1024;
 /// A cached overview is rebuilt after this long even when no file changed, for the words that
 /// count minutes (a slot wait).
 const OVERVIEW_TTL: Duration = Duration::from_secs(60);
@@ -386,7 +380,6 @@ fn build_overview(
         "check_items": open_checks,
         "tasks": listed.into_iter().map(|(_, _, row)| row).collect::<Vec<_>>(),
         "decisions": decisions(&approvals),
-        "resolutions": resolutions(&check_items, &tasks, &approvals, now),
         "last_reply": last_reply.map(|news| news.text),
         "news": news,
         // ^ The project's main chat (null when the owner set none), whose route is the project's
@@ -396,96 +389,6 @@ fn build_overview(
         "default_agent": settings.map(view::default_agent),
         "last_unix_ms": last_unix_ms,
     })
-}
-
-/// What the owner or the lead settled, newest first, one line each ("#4 may reach
-/// crates.io (owner)", "Approved land #3"): the chat shows a resolved card as this line.
-fn resolutions(
-    check_items: &[checks::CheckItem],
-    tasks: &[(TaskDir, anyhow::Result<TaskRecord>)],
-    lines: &[ApprovalLine],
-    now: u64,
-) -> Value {
-    let mut recent: Vec<(&TaskDir, &TaskRecord)> = tasks
-        .iter()
-        .filter_map(|(dir, record)| Some((dir, record.as_ref().ok()?)))
-        .filter(|(_, record)| now.saturating_sub(record.updated_unix_ms) < RESOLUTION_WITHIN_MS)
-        .collect();
-    recent.sort_by_key(|(_, record)| std::cmp::Reverse(record.updated_unix_ms));
-    recent.truncate(RESOLUTION_TASKS);
-    // ^ `closed`: the line says the task was closed, as its event line does too (bubbles.js).
-    let mut rows: Vec<(u64, Option<u32>, String, bool)> = Vec::new();
-    for (dir, record) in recent {
-        let id = record.id;
-        let mut blocked = false;
-        // ^ A log past the tail is cut at its start: an answer whose block is older is not listed.
-        for entry in dir.read_log_tail(RESOLUTION_LOG_BYTES).unwrap_or_default() {
-            let text = match &entry.event {
-                LogEvent::Blocked { .. } | LogEvent::Orphan { .. } => {
-                    blocked = true;
-                    continue;
-                }
-                LogEvent::Message {
-                    mode: task::MessageKind::Add,
-                    ..
-                } if blocked => format!("#{id} got an answer"),
-                // ^ A landing is the worker's "done" bubble in the chat, not a line.
-                LogEvent::Closed {
-                    discarded: true, ..
-                } => format!("#{id} was closed and discarded"),
-                LogEvent::Closed {
-                    discarded: false, ..
-                } => format!("#{id} was closed"),
-                LogEvent::Agent { .. } => continue,
-                _ => {
-                    blocked = false;
-                    continue;
-                }
-            };
-            blocked = false;
-            let closed = matches!(entry.event, LogEvent::Closed { .. });
-            rows.push((entry.unix_ms, Some(id), text, closed));
-        }
-    }
-    for (at, line) in lines.iter().enumerate() {
-        let ApprovalLine::Decision {
-            approved,
-            result,
-            unix_ms,
-            ..
-        } = line
-        else {
-            continue;
-        };
-        let Some(request @ ApprovalLine::Request { task, .. }) = decided_request(lines, at) else {
-            continue;
-        };
-        let task = *task;
-        let label = owner::approval_label(request);
-        rows.push((
-            *unix_ms,
-            task,
-            owner::decision_words(&label, *approved, result),
-            false,
-        ));
-    }
-    // ^ A failed check says which task fixes it; passes are the owner's own taps.
-    for item in check_items {
-        if let (checks::CheckState::Failed, Some(fix)) = (item.state, item.fix_task) {
-            rows.push((
-                item.unix_ms,
-                Some(item.task),
-                format!("#{} failed a check; #{fix} fixes it", item.task),
-                false,
-            ));
-        }
-    }
-    rows.sort_by_key(|(unix_ms, _, _, _)| std::cmp::Reverse(*unix_ms));
-    rows.truncate(RESOLUTIONS_SHOWN);
-    json!(rows
-        .into_iter()
-        .map(|(unix_ms, task, text, closed)| json!({ "unix_ms": unix_ms, "task": task, "text": text, "closed": closed }))
-        .collect::<Vec<_>>())
 }
 
 /// The latest decisions, newest first, with what was asked.
@@ -880,6 +783,7 @@ pub fn chat(
         "marks": marks,
         "threads": threads,
         "skipped": page.skipped,
+        "paused_until": task::chat::paused_until(&page.log),
         "asks": page.asks.iter().map(|ask| ask.id).collect::<Vec<_>>(),
         // ^ This chat's own pending approvals, as the overview lists the first chat's.
         "approvals": pending_approvals(&approvals)
@@ -1098,55 +1002,6 @@ pub fn routine_act(scope: &Scope, name: &str, action: &str) -> Outcome<Value> {
     };
     sent.map_err(|error| Fault::new(409, "refused", error.to_string()))?;
     Ok(routines(scope))
-}
-
-/// What happened since `after` (ms): the tasks that started, blocked, conflicted or got a new
-/// revision, those that entered a reported state (`view::REPORTED_STATES`: ready, failed,
-/// landed), and the lead's replies.
-pub fn since(scope: &Scope, after: u64) -> Value {
-    let mut found: HashMap<&'static str, Vec<u32>> = HashMap::new();
-    for (dir, record) in view::project_tasks(&scope.store).unwrap_or_default() {
-        let Ok(record) = record else { continue };
-        // ^ Every event below changes the record, so an older record has none of them.
-        if record.updated_unix_ms <= after {
-            continue;
-        }
-        let mut kinds: HashSet<&'static str> = HashSet::new();
-        if view::REPORTED_STATES.contains(&record.state) && record.state_unix_ms > after {
-            kinds.insert(record.state.as_str());
-        }
-        for entry in dir.read_log().unwrap_or_default() {
-            if entry.unix_ms <= after {
-                continue;
-            }
-            match entry.event {
-                LogEvent::Created { .. } => kinds.insert("started"),
-                LogEvent::Blocked { .. } | LogEvent::Orphan { .. } => kinds.insert("blocked"),
-                LogEvent::Conflict { .. } => kinds.insert("conflict"),
-                LogEvent::Revision { .. } => kinds.insert("revised"),
-                _ => false,
-            };
-        }
-        for kind in kinds {
-            found.entry(kind).or_default().push(record.id);
-        }
-    }
-    let replies = ChatDir::main(&scope.store)
-        .ok()
-        .flatten()
-        .and_then(|dir| dir.read_log().ok())
-        .map_or(0, |log| {
-            log.iter()
-                .filter(|entry| {
-                    entry.unix_ms > after
-                        && matches!(entry.event, ChatEvent::Reply { quiet: false, .. })
-                })
-                .count()
-        });
-    for ids in found.values_mut() {
-        ids.sort_unstable();
-    }
-    json!({ "after": after, "tasks": found, "replies": replies })
 }
 
 /// What the lead composer lists: the owner's skills (`/`) and the open chats of every granted

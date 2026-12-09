@@ -8,7 +8,7 @@ import { backTarget, can, chatHash, goBack, leaveFor, sheetHash, shows, state, t
 import { Back, confirmDialog, MoreMenu, PrivateMark, SheetPage, toast, useWide } from "./ui.js";
 import { STATE_WORDS, ThreadLink, ThreadPage, threadReply, threadsOf } from "./threads.js";
 import { ComposerBox, grow, JumpButton, Suggestions, useDraft, useListKeys, useRecent, withNewLine } from "./chat.js";
-import { AskBubble, Bubble, CheckBubble, conversation, Dots, Fold, leadSpeaksLast, NeedLine, QuietReply, StatusLine, TalkLine, Typing } from "./bubbles.js";
+import { AskBubble, Bubble, CheckBubble, conversation, Dots, leadSpeaksLast, managerState, NeedLine, QuietReply, StatusLine, TalkLine, Typing } from "./bubbles.js";
 import { FindBar, FindButton } from "./find.js";
 import { markFound, quoteSplit, useReply, withQuote } from "./reply.js";
 import { useGesture, useKey } from "./interact.js";
@@ -216,7 +216,7 @@ function Pills({ counts, open, onToggle, bar = false }) {
         <button class="pill" type="button" key=${tray.key} data-kind=${tray.key} data-tone=${tray.tone?.(counts) ?? null} aria-pressed=${open === tray.key}
           aria-controls=${open === tray.key ? "reservoir-list" : null} aria-label=${trayWords(tray, counts)}
           onClick=${() => onToggle(tray.key)}>
-          <${Icon} name=${tray.icon} /><span class="pill-count"><${Tick} value=${tray.count(counts)} /></span><span class="pill-label" aria-hidden="true">${tray.label}</span>
+          <span class="pill-label" aria-hidden="true">${tray.label}</span><span class="pill-count"><${Tick} value=${tray.count(counts)} /></span>
         </button>`)}
     </div>`;
 }
@@ -518,85 +518,6 @@ function ManagerComposer({ project, room, thread = null, busy: thinking, reply, 
         onInput: changed, onKeyDown: keydown, onKeyUp: () => setCaret(field.current.selectionStart), onClick: () => setCaret(field.current.selectionStart),
       }}
       send=${thinking ? "Queue" : "Send"} disabled=${busy || files.uploads.length > 0} onSend=${send} />`;
-}
-
-// When this device last left each project's screen, for "since you left".
-const LEFT_KEY = "wsx-project-left";
-const readLeft = () => readMap(LEFT_KEY);
-const noteLeft = (project) => keepIn(LEFT_KEY, project, Date.now());
-// Shorter absences are a glance away, not an absence.
-const AWAY_MS = 60_000;
-// ^ The word leads each group, so a phone shows what happened before any ids.
-const SINCE_WORDS = [["landed", "Landed"], ["ready", "Ready"], ["failed", "Failed"], ["blocked", "Blocked"], ["conflict", "Conflicted"], ["revised", "Revised"], ["started", "Started"]];
-// The line never cuts what happened: it wraps to two lines, and when a group's ids would need more
-// it shows the first ones and "+N more" (docs/web-client-tasks.md "Since you left").
-const SINCE_LINES = 2;
-
-// "Since you left": what the task logs say happened while this device was away from the
-// project, on opening it or on coming back to it. Nothing runs while away. It goes by itself
-// once the newest reply that came while away has been on screen, or the owner sent a message.
-// `reply` is the time of the newest message that is not the owner's.
-function SinceLine({ project, reply, sent }) {
-  const [since, setSince] = useState(null);
-  useEffect(() => {
-    const ask = () => {
-      const left = readLeft()[project];
-      if (left && Date.now() - left > AWAY_MS) {
-        api(`api/tasks/${project}/since`, { query: { after: left } }).then((data) => setSince({ ...data, left }), () => {});
-      }
-    };
-    const changed = () => (document.visibilityState === "hidden" ? noteLeft(project) : ask());
-    ask();
-    document.addEventListener("visibilitychange", changed);
-    return () => {
-      document.removeEventListener("visibilitychange", changed);
-      noteLeft(project);
-    };
-  }, [project]);
-  useEffect(() => { if (sent) setSince(null); }, [sent]);
-  // ids shown per group: all, then fewer, at last only the count, until the text fits SINCE_LINES
-  // lines. The cap belongs to one answer (`for`), so a new answer starts with all ids.
-  const [fit, setFit] = useState({ for: null, cap: null });
-  const cap = fit.for === since ? fit.cap : null;
-  const box = useRef(null);
-  const width = useRef(0);
-  useLayoutEffect(() => {
-    const text = box.current?.querySelector("p");
-    if (!text) return;
-    const most = Math.max(0, ...Object.values(since.tasks).map((ids) => ids.length));
-    const fits = text.scrollHeight <= SINCE_LINES * parseFloat(getComputedStyle(text).lineHeight) + 1;
-    if (!fits && (cap ?? most) > 0) setFit({ for: since, cap: (cap ?? most) - 1 });
-  }, [since, cap]);
-  useLayoutEffect(() => {
-    if (!box.current) return undefined;
-    const watch = new ResizeObserver(([one]) => {
-      const next = Math.round(one.contentRect.width);
-      if (width.current && next !== width.current) setFit({ for: null, cap: null });
-      width.current = next;
-    });
-    watch.observe(box.current);
-    return () => watch.disconnect();
-  }, [!since]);
-  const left = since?.left;
-  useEffect(() => {
-    if (!left || !reply || reply <= left) return undefined;
-    // ^ Bubbles of one entry share a time: the newest is the last of them.
-    const bubble = [...document.querySelectorAll(`.log .bubble[data-side="in"][data-at="${reply}"]`)].at(-1);
-    if (!bubble) return undefined;
-    const watch = new IntersectionObserver((seen) => { if (seen.some((one) => one.isIntersecting)) setSince(null); }, { root: bubble.closest(".log") });
-    watch.observe(bubble);
-    return () => watch.disconnect();
-  }, [left, reply]);
-  if (!since) return null;
-  const parts = SINCE_WORDS.filter(([key]) => since.tasks[key]?.length).map(([key, words]) => html`
-    <span key=${key}>${words} ${cap === 0 ? since.tasks[key].length : html`${since.tasks[key].slice(0, cap ?? undefined).map((id) => html`<a href=${taskLink(project, id)}>#${id}</a> `)}${cap && since.tasks[key].length > cap ? html`<span class="since-more">+${since.tasks[key].length - cap} more</span>` : ""}`}</span>`);
-  if (since.replies) parts.push(html`<span key="replies">${plural(since.replies, "reply", "replies")}</span>`);
-  if (!parts.length) return null;
-  return html`
-    <div class="since" role="status" ref=${box}>
-      <p>${parts.map((part, index) => html`${index ? " · " : ""}${part}`)}</p>
-      <button class="icon-button" type="button" title="Dismiss" aria-label="Dismiss" onClick=${() => setSince(null)}><${Icon} name="fail" /></button>
-    </div>`;
 }
 
 // The project's one shell in its main checkout, the one the TUI's `S` opens: the live one,
@@ -1014,7 +935,7 @@ export function Manager({ project: id, sheet = null, task = null, item = null, c
   // ^ A task that stops waiting may say nothing in the chat: its row goes with the next read.
   const asked = (overview?.for_you ?? []).map((need) => need.line).join();
   useEffect(() => { if (!room && chat) reread(); }, [asked]);
-  const counts = { ...trayCounts(overview, routineList?.counts), threads: threadRows.length, threadsAsk: threadRows.some((row) => row.thread_state === "your_turn") };
+  const counts = { ...trayCounts(overview, routineList?.counts), threads: threadRows.filter((row) => row.thread_state === "your_turn").length };
   const chatName = room ?? overview?.main_chat;
   const [tray, toggleTray, setTray] = useTray(counts);
   const [look, setLook] = useState(null);
@@ -1034,9 +955,8 @@ export function Manager({ project: id, sheet = null, task = null, item = null, c
   const waiting = all.filter((row) => row.queued);
   const items = room ? chat?.approvals ?? [] : overview?.approvals ?? [];
   const words = withChips(id);
-  // ^ Another chat holds its own log only: the project's resolutions are the manager's (docs/tasks.md "Chats").
   // ^ The main chat leaves out the rows of threads (threads.js); a thread's sheet draws them.
-  const everything = ready ? conversation(entries, room ? [] : overview?.resolutions ?? [], items, checkItems, chat?.asks ?? [], chat?.marks ?? []) : [];
+  const everything = ready ? conversation(entries, items, checkItems, chat?.asks ?? [], chat?.marks ?? []) : [];
   // The sent message shows until the log has it: one sent in a thread among that thread's rows.
   const pending = sent && !all.some((row) => row.kind === "message" && row.id === sent.id);
   if (pending && sent.thread) {
@@ -1057,23 +977,18 @@ export function Manager({ project: id, sheet = null, task = null, item = null, c
   // ^ A phone keeps back, the name and ⋯ in the top row; ⋯ holds the other tools (the Screens board).
   // ^ A question's label: its reply is among the rows and shows marked, else the chat reads
   // around it as a quote jump does (`jump`, a log without it says so in a toast).
-  // A line inside a closed fold opens it (`wanted`, read by `Fold`).
-  const [wanted, setWanted] = useState(null);
   const goToReply = (replyId) => {
-    setWanted(replyId);
     if (!showRow(replyId) && !all.some((row) => row.id === replyId)) jump(replyId);
   };
-  useLayoutEffect(() => {
-    if (wanted != null && (showRow(wanted) || (aroundRead && around === wanted))) setWanted(null);
-  }, [wanted, chat, aroundRead]);
   // ^ The typing bubble leaves in the commit that brings the reply: a bubble that stayed to fade
   // out would move the reply down when it went.
   const typing = Boolean(chat?.busy);
   // ^ The chat's agent, the lead (`manager.name`), is not the chat (`manager.shown`).
   const names = { lead: chat?.manager.name };
   const stopped = chat && !chat.running && entries.at(-1)?.danger;
-  // ^ The manager's state only when it matters: typing or stopped (docs/web-client-tasks.md "Project screen").
-  const managerWord = typing ? "typing" : stopped ? "stopped" : "";
+  // ^ The manager's state only when it matters: typing, stopped, or paused by a usage limit
+  // (docs/web-client-tasks.md "Project screen"). Colour marks only the owner's turn: danger for a stop.
+  const managerWord = managerState(chat, typing, stopped);
   // ^ `inThread`: drawn in a thread's sheet, where a root has no bar. A waiting task's row has one
   // once its thread holds more than the ask and its To check items, as the TUI's (`thread_bars`).
   const draw = (row, isNew, inThread = false) => {
@@ -1082,16 +997,15 @@ export function Manager({ project: id, sheet = null, task = null, item = null, c
     : row.kind === "line" ? html`<${StatusLine} key=${row.key} project=${id} row=${row} fresh=${isNew} />`
     : row.kind === "quiet" ? html`<${QuietReply} key=${row.key} project=${id} row=${row} words=${words} fresh=${isNew} link=${link} />`
     : row.kind === "talk" ? html`<${TalkLine} key=${row.key} project=${id} row=${row} words=${words} all=${finding} />`
-    : row.kind === "fold" ? html`<${Fold} key=${row.key} project=${id} row=${row} render=${show} all=${finding} want=${wanted} />`
     : row.kind === "check" ? html`<${CheckBubble} key=${row.key} project=${id} row=${row} names=${names} fresh=${isNew} onReply=${replyTo} link=${link} />`
-    : row.kind === "need" ? (inThread ? null : [html`<${NeedLine} key=${row.key} row=${row} fresh=${isNew} onOpen=${openThread} />`, !/^(ask|check)-/.test(bars.get(row.key)?.newest.key) && link])
+    : row.kind === "need" ? (inThread ? null : html`<${NeedLine} key=${row.key} row=${row} fresh=${isNew} onOpen=${openThread} />`)
     : row.kind === "ask" ? html`<${AskBubble} key=${row.key} project=${id} row=${row} words=${words} fresh=${isNew}>
         <${AskActions} project=${id} room=${room} need=${row.turn} onFail=${() => threadField.current?.focus()} /></${AskBubble}>`
     : html`<${Note} key=${row.key} row=${row} />`;
   };
   // ^ What the rows read besides their own fields: a new day (a row's time says its day once it is
   // not today's, lib.js `clock`) and the project names (what `<project> #n` reads, `withChips`).
-  const context = `${id} ${finding} ${wanted} ${names.lead} ${store.projects.map((other) => `${other.id}:${other.name}`)} ${new Date().toDateString()}`;
+  const context = `${id} ${finding} ${names.lead} ${store.projects.map((other) => `${other.id}:${other.name}`)} ${new Date().toDateString()}`;
   const show = useRowNodes(rows, { ready, place, own: (row) => (sent && row.id === sent.id) || row.key === "sending", context, draw });
   // ^ A sheet closes to the chat drawn under it: Back only when the entry before is this chat
   // or another of its sheets. A thread opened from For you or Home closed to that screen, so
@@ -1108,7 +1022,7 @@ export function Manager({ project: id, sheet = null, task = null, item = null, c
         <span class="bar-label">${room ? shown : project.name}</span>${chat?.manager.private ? html`<${PrivateMark} />` : null}
         ${chat && html`<span class="bar-projects">${[room && chat.manager.projects?.join(", "), `${chat.manager.name} (lead)`].filter(Boolean).join(" · ")}</span>`}
         ${!managerWord && chat?.manager.agent && html`<span class="bar-model" title="Model">${agentWords(chat.manager.agent)}</span>`}
-        ${managerWord && html`<span class="bar-state" key=${managerWord} data-tone=${typing ? "working" : "danger"}>${typing
+        ${managerWord && html`<span class="bar-state" key=${managerWord} data-tone=${typing ? "working" : stopped ? "danger" : null}>${typing
           ? html`<span class="typing-dots"><span class="visually-hidden">typing</span><${Dots} /></span>`
           : managerWord}</span>`}
       </div>
@@ -1131,7 +1045,6 @@ export function Manager({ project: id, sheet = null, task = null, item = null, c
       ${!low && header}
       <div class="chat">
         ${finding && html`<${FindBar} log=${logNode} reveal=${reveal} loading=${loading} onQuery=${findWords} onClose=${() => setFinding(false)} />`}
-        ${!room && html`<${SinceLine} project=${id} reply=${rows.findLast((row) => row.kind === "message" && row.author !== "owner")?.at} sent=${sent} />`}
         ${around != null && html`<p class="note around" role="status">Showing an earlier part of the conversation. <button class="link-action" type="button" onClick=${newest}>Back to newest</button></p>`}
         <div class="log-wrap">
           <div class="log" ref=${logRef} onScroll=${scrolled} role="log" aria-label=${`Conversation with ${room ?? "the lead"}`} tabindex="0">

@@ -625,7 +625,6 @@ div.steps .steps-summary { cursor: default; }
   .reservoir .need { animation: slide-up var(--motion-duration) var(--motion-easing); }
   .reservoir .need[data-leaving] { animation: row-out calc(var(--motion-duration) * 1.25) var(--motion-easing) forwards; }
   .bubble[data-fresh], .status-line[data-fresh], .reply-line[data-fresh] { animation: slide-up calc(var(--motion-duration) * 1.5) var(--motion-easing); }
-  .since { animation: since-in var(--motion-duration) var(--motion-easing); }
   /* ^ `backwards`: until the animation starts (the browser starts it a frame or two late under load) the sheet stays at its `from` value, not at its rest. */
   .task-sheet[open] { animation: sheet-in calc(var(--motion-duration) * 2) var(--motion-easing) backwards; }
   .app[data-wide] .task-sheet[open] { animation-name: sheet-in-side; }
@@ -639,7 +638,6 @@ div.steps .steps-summary { cursor: default; }
 @keyframes row-out { to { opacity: 0; transform: translateY(calc(-1 * var(--space-1))); } }
 @keyframes mark-settle { from { opacity: 0.5; transform: scale(1.9); } }
 @keyframes reveal { from { grid-template-rows: 0fr; opacity: 0; } to { grid-template-rows: 1fr; opacity: 1; } }
-@keyframes since-in { from { max-height: 0; opacity: 0; overflow: hidden; } to { max-height: calc(var(--size-control) * 2); opacity: 1; overflow: hidden; } }
 @keyframes sheet-in { from { translate: 0 100%; } }
 @keyframes sheet-in-side { from { translate: 100% 0; } }
 @keyframes pulse { 50% { opacity: var(--opacity-disabled); } }
@@ -898,14 +896,6 @@ body[data-short] .app:not([data-wide]) .slash { max-height: calc(var(--size-cont
 .manager .chat { --strip-share: 0.4; container-type: size; }
 /* ^ Some engines make a size container the containing block of its fixed descendants (task 129
    saw it), so the reply menu is rendered beside .chat, not in it (tasks.js). */
-.since {
-  flex: 0 0 auto; display: flex; align-items: center; gap: var(--space-2);
-  padding: var(--space-1) var(--column-inset, var(--space-4)); font-size: var(--font-size-sm);
-  background: var(--color-surface); border-bottom: var(--border-width) solid var(--color-hairline);
-}
-/* Wraps, never cut: tasks.js keeps it to two lines with "+N more"; the dismiss button stays beside it. */
-.since p { flex: 1; min-width: 0; overflow-wrap: anywhere; }
-.since a { color: var(--color-accent); }
 .need-error { padding: 0 var(--space-4) var(--space-2); }
 /* A message: author and time outside the box, the box itself the boundary. The owner's on the
    right on the raised color, the others' on the left on the surface with a hairline. */
@@ -967,7 +957,6 @@ a.bubble-author { align-self: flex-start; display: flex; align-items: center; mi
   border: var(--border-width) solid var(--color-attention); border-radius: var(--radius-control); background: var(--color-surface);
   color: var(--color-text); font: inherit; text-align: left; cursor: pointer;
 }
-.need-line + .thread-bar { align-self: flex-start; flex: 0 0 auto; margin-top: 0; }
 .need-what { font-weight: var(--font-weight-strong); overflow-wrap: anywhere; }
 .need-check { font-size: var(--font-size-sm); overflow-wrap: anywhere; }
 .need-sub { font-size: var(--font-size-sm); color: var(--color-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 100%; }
@@ -1032,7 +1021,6 @@ a.bubble-author { align-self: flex-start; display: flex; align-items: center; mi
   border: 0; border-radius: var(--radius-control); background: none; color: var(--color-muted); font: inherit; font-size: var(--font-size-sm); text-align: left; cursor: pointer;
 }
 /* ^ One quiet set with the lines and the times: the same size and tone; the count only a little heavier. */
-.fold-count { font-weight: var(--font-weight-medium); }
 /* Lines of that set that follow each other sit close, as bubbles of one author do; a bubble keeps the log's gap. */
 :is(.status-line, .reply-line, .fold:not(.talk)) + :is(.status-line, .reply-line, .fold:not(.talk)) { margin-top: calc(var(--space-1) - var(--space-3)); }
 @media (hover: hover) { .fold-toggle:hover { background: var(--color-raised); } }
@@ -1173,9 +1161,8 @@ a.talk-name::after { content: ""; position: absolute; bottom: 0; left: 50%; tran
 .pill[data-tone="attention"] { color: var(--color-attention); }
 /* A device that cannot act has no composer: the pills have a bar of their own. */
 .pill-bar { flex: 0 0 auto; padding: var(--space-2) var(--column-inset); background: var(--color-surface); border-top: var(--border-width) solid var(--color-hairline); }
-/* ^ The label follows the count from 900 px, in the bar of a device that cannot act and in a composer with three pills. */
-.pill-label { display: none; }
-.app[data-wide] .pill-bar .pill-label, .app[data-wide] .pills:not(.pill-bar) .pill-label { display: inline; }
+/* ^ A pill says its word and its count, on every width: `Tasks 3`. */
+.pill-label { display: inline; }
 @media (hover: hover) { .pill:hover { background: var(--color-raised); } }
 /* With the keyboard up the reservoir steps aside while the `#` or `/` list is open. */
 body[data-keyboard] .chat:has(.slash) .reservoir { display: none; }

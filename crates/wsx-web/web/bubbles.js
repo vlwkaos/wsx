@@ -1,7 +1,7 @@
 // The manager chat as messages: one bubble per owner message and manager reply, each with its
 // author and time, task changes as muted lines, one each, and the manager's replies to them as
 // lines under its name (docs/web-client-tasks.md "Project screen").
-import { ago, clock, html, Icon, useLayoutEffect, useState } from "./lib.js";
+import { ago, clock, html, Icon, useState } from "./lib.js";
 import { Markdown } from "./markdown.js";
 import { Attachments } from "./chat.js";
 import { Quote } from "./reply.js";
@@ -11,21 +11,18 @@ import { can, chatPlace, sessionLink, shows, state } from "./store.js";
 
 // Bubbles of one author closer together than this read as one group.
 const GROUP_MS = 5 * 60_000;
-// A resolution this close to an event line that says it too shows once.
-const NEAR_MS = 10 * 60_000;
 
 // ^ A line's leading task: the chip, and the words after it (wsx-core `chat_rows` sets `task`
 // only on a line that starts with it).
 const leading = (row) => row.task != null && row.text.startsWith(`#${row.task} `) ? row.text.slice(`#${row.task}`.length) : null;
 
 // The conversation in time order: the chat route's rows, which wsx-core `chat_rows` classifies
-// (kind, author and name, tag, short event lines, quiet replies, asks, post, quote), with the
-// resolutions, the To check items at the time each was added and the pending approvals each
-// reply carries. A resolution that an event line says too ("Approved land #3", or "#3 closed"
-// and "#3 was closed") shows once, as the event line (docs/web-client-tasks.md "Project screen").
+// (kind, author and name, tag, quiet replies, asks, post, quote), with the
+// To check items at the time each was added and the pending approvals each reply carries
+// (docs/web-client-tasks.md "Project screen").
 // `asks`: the ids of the open questions in the newest read (wsx-core `open_asks`), also for
 // rows an earlier read brought.
-export function conversation(entries, resolutions, approvals = [], checks = [], asks = [], marks = []) {
+export function conversation(entries, approvals = [], checks = [], asks = [], marks = []) {
   const read = (row) => ({
     ...row, at: row.unix_ms, asks: row.id != null && asks.includes(row.id),
     approvals: row.approvals && approvals.filter((item) => row.approvals.includes(item.approval)),
@@ -47,17 +44,6 @@ export function conversation(entries, resolutions, approvals = [], checks = [], 
     const marked = { ...read(mark), kind: !mark.turn ? mark.kind : root ? "need" : "ask", post: false };
     if (at < 0) rows.push(marked); else rows[at] = { ...rows[at], ...marked, at: rows[at].at };
   }
-  // ^ After the needs: a resolution is no task's newest line, whatever its time (a waiting row put
-  // there took the answer's line away and showed the task twice).
-  const said = rows.filter((row) => row.kind === "line");
-  resolutions.forEach((resolution) => {
-    const near = (row) => Math.abs(row.at - resolution.unix_ms) < NEAR_MS;
-    // ^ A close is a task change the events say too ("#7 closed", "#7 done"): the event line
-    // about that task stays. An answer or a failed check has no event line of its own.
-    const same = (row) => row.text === resolution.text || (resolution.closed && row.task === resolution.task);
-    if (said.some((row) => near(row) && same(row))) return;
-    rows.push({ kind: "line", at: resolution.unix_ms, key: `res-${resolution.unix_ms}-${resolution.text}`, text: resolution.text, task: resolution.task });
-  });
   rows.sort((left, right) => left.at - right.at);
   // ^ Quiet replies in a row name the manager once.
   rows.forEach((row, index) => {
@@ -98,63 +84,6 @@ export const Frame = ({ side, speaker, first, last, time, author, head, after, a
     ${after}
     ${last && time && html`<p class="bubble-time" aria-hidden="true">${time}</p>`}
   </article>`;
-
-// The muted rows: a task change and a reply to events. What the chats said to each other is a
-// card of its own (TalkLine), never folded with them.
-const MUTED = new Set(["line", "quiet"]);
-
-// ^ Event lines and quiet replies in a row, three or more, fold into one row: each task of the
-// rows it hides once with its newest words, and how many rows a tap shows. The run's last event
-// line and the replies after it stay below the fold, so the fold never names them
-// (docs/web-client-tasks.md "Project screen"). Of the main chat's rows (`threadsOf`), so no row
-// of a thread folds with them; a thread's root never folds, so its way in always shows.
-export function folded(rows) {
-  const muted = (row) => MUTED.has(row.kind) && !row.bar;
-  const out = [];
-  for (let start = 0; start < rows.length;) {
-    let end = start;
-    while (end < rows.length && muted(rows[end])) end++;
-    if (end === start) {
-      out.push(rows[start++]);
-      continue;
-    }
-    const run = rows.slice(start, end);
-    start = end;
-    const lastLine = run.findLastIndex((row) => row.kind === "line");
-    const tail = lastLine < 0 ? run.length - 1 : lastLine;
-    if (run.length < 3 || tail < 2) {
-      out.push(...run);
-      continue;
-    }
-    const chips = new Map();
-    for (const row of run.slice(0, tail)) {
-      const rest = row.kind === "line" ? (row.tokens?.[0]?.state ? ` ${row.tokens[0].state}` : leading(row)) : null;
-      if (rest != null) chips.set(String(row.task), rest);
-    }
-    if (run[tail].kind === "quiet") run[tail].first = true;
-    // ^ Keyed by the run's first row: a run that grows keeps its row and whether it is open.
-    out.push({ kind: "fold", key: `fold-${run[0].key}`, at: run[tail - 1].at, rows: run.slice(0, tail), chips: [...chips] }, ...run.slice(tail));
-  }
-  return out;
-}
-
-// A folded run: one tap shows its rows under it, rendered by `render`, another folds them.
-// `all`: open while a find runs, so its rows are searched (find.js).
-export function Fold({ project, row, render, all = false, want = null }) {
-  const [opened, setOpen] = useState(false);
-  // ^ A line that was asked for (a routine's message) opens the fold, and it stays open.
-  const holds = want != null && row.rows.some((each) => each.id === want);
-  useLayoutEffect(() => { if (holds) setOpen(true); }, [holds]);
-  const open = opened || all || holds;
-  return html`
-    <div class="fold" data-key=${row.key} data-at=${row.at}>
-      <button class="fold-toggle" type="button" aria-expanded=${open} onClick=${() => setOpen(!open)}>
-        ${row.chips.map(([task, rest]) => html`<span class="fold-chip" key=${task}><${TaskChip} project=${project} id=${Number(task)} plain />${rest}</span>`)}
-        <span class="fold-count">${open ? "Hide " : ""}${row.rows.length} updates</span>
-      </button>
-      ${open && row.rows.map(render)}
-    </div>`;
-}
 
 // ^ Another project's manager keeps one of the `color-peer-N` colors, from its project
 // (docs/web-themes.md "Tokens").
@@ -263,6 +192,9 @@ export function CheckBubble({ project, row, names, fresh, onReply, link }) {
 // Whether the lead's own bubble is the last row of the chat, with no other speaker's row after
 // it: the typing bubble then joins it and leaves out the name (an owner message, even one still
 // sending, puts the name back).
+// The header's second line while the lead is typing, stopped or paused by a usage limit
+// (wsx-core `chat::paused_until`); nothing otherwise.
+export const managerState = (chat, typing, stopped) => (typing ? "typing" : stopped ? "stopped" : chat?.paused_until ? `paused until ${chat.paused_until}` : "");
 export const leadSpeaksLast = (rows) => rows.at(-1)?.kind === "message" && rows.at(-1).author === "manager";
 
 // The manager writes: three dots, still where the user asked for less motion. `line` is the last

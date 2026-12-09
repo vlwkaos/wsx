@@ -4,7 +4,7 @@
 // `#/c/<chat>/thread/<key>`: a root's key, or the key of a row in it.
 import { ago, html } from "./lib.js";
 import { SheetBar } from "./ui.js";
-import { folded, runs } from "./bubbles.js";
+import { runs } from "./bubbles.js";
 
 // The main chat's rows and each thread's bar (reply count and newest reply), by root key. A row in
 // a thread stays out of the main chat, also the one that asks: its root's bar says so. A row whose
@@ -25,7 +25,7 @@ export function threadsOf(rows) {
     const root = rows.find((row) => row.key === key);
     if (root) root.bar = `${bar.replies} ${bar.newest.key} ${root.thread_state} ${root.unread}`;
   }
-  return { main: folded(rows.filter((row) => !row.thread || (!keys.has(row.thread) && row.kind !== "check"))), bars };
+  return { main: rows.filter((row) => !row.thread || (!keys.has(row.thread) && row.kind !== "check")), bars };
 }
 
 // The rows of the thread `key` names: its root, then its replies in time order.

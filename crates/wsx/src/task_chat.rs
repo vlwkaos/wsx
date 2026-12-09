@@ -371,6 +371,8 @@ struct View {
     private: bool,
     items: Vec<Item>,
     activity: Option<String>,
+    /// When the lead's usage limit lifts, while it lasts (wsx-core `chat::paused_until`).
+    paused_until: Option<String>,
     /// The agent in use, as `view::agent_label` writes it.
     agent: Option<String>,
     /// The oldest message of the window read, where the page above it is read around.
@@ -449,6 +451,7 @@ pub struct ChatScreen {
     pub running: bool,
     pub busy: bool,
     pub activity: Option<String>,
+    pub paused_until: Option<String>,
     pub agent: Option<String>,
     pub error: Option<String>,
     /// What the last message or decision answered; a failure stays until the next one.
@@ -567,6 +570,7 @@ impl ChatScreen {
             running: false,
             busy: false,
             activity: None,
+            paused_until: None,
             agent: None,
             error: None,
             notice: None,
@@ -794,6 +798,7 @@ impl ChatScreen {
                     self.arrive();
                 }
                 self.activity = view.activity;
+                self.paused_until = view.paused_until;
                 self.agent = view.agent;
                 // ^ A read for another find: read again.
                 self.stamp =
@@ -1285,6 +1290,7 @@ fn read(
         private: dir.is_some_and(wsx_core::task::chats::is_private),
         items,
         activity: activity(&log).map(str::to_string),
+        paused_until: wsx_core::task::chat::paused_until(&log),
         agent,
         oldest: entries.iter().filter_map(ChatEntry::id).min(),
     })

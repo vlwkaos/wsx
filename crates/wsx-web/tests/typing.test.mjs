@@ -15,7 +15,7 @@ register(`data:text/javascript,${encodeURIComponent(`
 // they load: a chain of no-ops stands in for the ones that are only called, never read, here.
 const noop = new Proxy(function () {}, { get: () => noop, apply: () => noop });
 globalThis.markdownit = noop;
-const { conversation, leadSpeaksLast } = await import("../web/bubbles.js");
+const { conversation, leadSpeaksLast, managerState } = await import("../web/bubbles.js");
 const { itemKey } = await import("../web/tasks.js");
 
 const lead = { kind: "message", author: "manager" };
@@ -40,16 +40,22 @@ test("no rows, a muted line or another chat's bubble last keeps the name", () =>
 // showed twice (the web check's "the answer's status line is not back").
 test("a placed row keeps the approvals its reply carries, with their words", () => {
   const reply = { kind: "message", key: "reply-2", id: 2, unix_ms: 10, author: "manager", text: "May I push?", approvals: ["a1"] };
-  const rows = conversation([reply], [], [{ approval: "a1", label: "Approve push" }], [], [], [{ ...reply, thread_state: "your_turn" }]);
+  const rows = conversation([reply], [{ approval: "a1", label: "Approve push" }], [], [], [{ ...reply, thread_state: "your_turn" }]);
   assert.deepEqual(rows.map((row) => [row.key, row.thread_state, row.approvals.map((item) => item.label)]),
     [["reply-2", "your_turn", ["Approve push"]]]);
 });
 
-test("a waiting task's row stays one, and the answer it got stays its own line", () => {
+test("a waiting task's row stays one: its root takes the place of the task's newest line", () => {
   const root = { kind: "line", key: "task-1", task: 1, unix_ms: 2000, text: "#1: land it" };
-  const rows = conversation([root], [{ unix_ms: 1000, task: 1, text: "#1 got an answer" }], [], [], [], [{ key: "task-1", kind: "line", task: 1, unix_ms: 2000, text: "#1: land it", turn: { line: "#1: land it" } }]);
-  assert.deepEqual(rows.filter((row) => row.kind !== "ask").map((row) => [row.kind, row.at, row.text]),
-    [["line", 1000, "#1 got an answer"], ["need", 2000, "#1: land it"]]);
+  const rows = conversation([root], [], [], [], [{ key: "task-1", kind: "line", task: 1, unix_ms: 2000, text: "#1: land it", turn: { line: "#1: land it" } }]);
+  assert.deepEqual(rows.map((row) => [row.kind, row.at, row.text]), [["need", 2000, "#1: land it"]]);
+});
+
+test("the header says the pause until its time, and typing and a stop first", () => {
+  assert.equal(managerState({ paused_until: "13:30" }, false, false), "paused until 13:30");
+  assert.equal(managerState({ paused_until: "13:30" }, true, false), "typing");
+  assert.equal(managerState({ paused_until: "13:30" }, false, true), "stopped");
+  assert.equal(managerState({ paused_until: null }, false, false), "");
 });
 
 test("two questions that name no task, in two tasks' threads, are two For you rows", () => {

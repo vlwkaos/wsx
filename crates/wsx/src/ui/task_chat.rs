@@ -512,23 +512,12 @@ pub fn hints(chat: &ChatScreen) -> Vec<String> {
 }
 
 /// the chat's name on the left, then its project (another chat), its agent's name and the agent in
-/// use, muted; the To check and approval counts on the right; another chat has none.
+/// use, muted; what waits for the owner as one count on the right; another chat has none.
 fn heading(chat: &ChatScreen, width: usize) -> Line<'static> {
-    let count = |of: fn(&Item) -> bool| chat.every.iter().filter(|item| of(item)).count();
-    let checks = count(|item| matches!(item, Item::Check(_)));
-    let asks = count(|item| matches!(item, Item::Ask { .. }));
-    let approvals = count(|item| matches!(item, Item::Approval { .. } | Item::Waiting { .. }));
-    let counts = match chat.chat {
-        Some(_) => String::new(),
-        None => format!(
-            "{}{checks} to check  {approvals} approval{}",
-            match asks {
-                0 => String::new(),
-                1 => "1 question  ".into(),
-                n => format!("{n} questions  "),
-            },
-            if approvals == 1 { "" } else { "s" }
-        ),
+    // ^ One count of what waits for the owner, not one for each kind.
+    let counts = match (&chat.chat, chat.every.len()) {
+        (None, n) if n > 0 => format!("{n} for you"),
+        _ => String::new(),
     };
     // ^ The chat is titled by its name, its agent is not (docs/tasks.md "Chats").
     let who = match chat.thread {
@@ -562,8 +551,8 @@ fn heading(chat: &ChatScreen, width: usize) -> Line<'static> {
     ])
 }
 
-/// A read failure, else what the last action said, else what runs, else whether the
-/// lead works or runs at all.
+/// A read failure, else what the last action said, else what runs, else the pause of a usage
+/// limit (the header's second line on the web).
 fn status(chat: &ChatScreen, width: usize, spinner: char) -> Line<'static> {
     let (text, color) = if let Some(error) = &chat.error {
         (format!("Could not read the chat: {error}"), theme::ERROR)
@@ -582,9 +571,9 @@ fn status(chat: &ChatScreen, width: usize, spinner: char) -> Line<'static> {
             format!("{spinner} {} (lead) is working: {doing}", chat.who()),
             theme::WORKING,
         )
-    } else if chat.loaded && !chat.running {
+    } else if let Some(until) = &chat.paused_until {
         (
-            format!("{} (lead) is not running; a message starts it", chat.who()),
+            format!("{} paused until {until}", chat.who()),
             theme::TEXT_MUTED,
         )
     } else {
@@ -1523,10 +1512,26 @@ fn composer_line(chat: &ChatScreen, width: usize) -> Line<'static> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::path::PathBuf;
     use wsx_core::task::thread::ThreadState;
 
     /// A bar's state word has the tone of its state (your turn the attention color, as the web's
     /// bar count) and the unread dot the accent.
+    #[test]
+    fn the_status_line_says_a_pause_until_its_time() {
+        let mut chat = ChatScreen::new("p".into(), PathBuf::from("/nonexistent"), None);
+        chat.loaded = true;
+        let text = |chat: &ChatScreen| {
+            let line = status(chat, 80, ' ');
+            line.spans.iter().map(|span| span.content.as_ref()).collect::<String>()
+        };
+        assert_eq!(text(&chat), "");
+        chat.paused_until = Some("13:30".into());
+        assert!(text(&chat).ends_with("paused until 13:30"), "{}", text(&chat));
+        chat.busy = true;
+        assert!(text(&chat).contains("is working"), "{}", text(&chat));
+    }
+
     #[test]
     fn a_bar_colors_its_state_word() {
         assert_eq!(state_color(Some(ThreadState::YourTurn)), theme::IDLE);

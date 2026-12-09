@@ -111,7 +111,6 @@ pub fn router(app: Shared) -> Router {
             )
             .route("/api/tasks/{project}", get(tasks_overview))
             .route("/api/tasks/{project}/chat", get(tasks_chat))
-            .route("/api/tasks/{project}/since", get(tasks_since))
             .route("/api/tasks/{project}/mentions", get(tasks_mentions))
             .route("/api/tasks/{project}/brief", get(tasks_brief))
             .route("/api/tasks/{project}/page", get(tasks_page))
@@ -1428,19 +1427,6 @@ async fn tasks_chat(
         )
         .map(Json)
     })
-}
-
-async fn tasks_since(
-    State(app): State<Shared>,
-    Paired(_): Paired,
-    UrlPath(project): UrlPath<u64>,
-    Query(query): Query<AfterQuery>,
-) -> Outcome<Json<Value>> {
-    tasks_allowed(&app, false)?;
-    let after = query
-        .after
-        .ok_or_else(|| Fault::new(400, "after_required", "since needs ?after=<unix ms>"))?;
-    with_scope(&app, project, |scope| Ok(crate::tasks::since(scope, after))).map(Json)
 }
 
 async fn tasks_mentions(
