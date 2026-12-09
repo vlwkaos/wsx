@@ -1,8 +1,12 @@
-//! What answers a search: the engine that ranks a scope (the built-in BM25 over its records and
-//! transcripts, or `ir`) and an external program that adds hits. Some engine always answers.
-//! ref: docs/memory.md "Search backend"
+//! Search backends of the `memory` contract: the engine that ranks a scope (the built-in BM25
+//! index over its records and transcripts, or `ir` with `memory.engine = "ir"`), and an external
+//! command that follows the contract's `search`, `reindex` and `status`. Some engine always
+//! answers: an ir that cannot run leaves it to the built-in with a notice; a backend adds hits,
+//! and a backend that fails (exit 3, 10 s, bad output) is named in a notice and left out.
+//! `lines` is the built-in over the transcripts alone, for `wsx chat search`; all answer with
+//! the one `Hit`. ref: docs/memory.md "Search backend"
 
-use super::index::{self, Doc, Kind, Target};
+use super::index::{self, Doc, Target};
 use super::ir::Ir;
 use super::record::{self, Record, Status, EXCERPT_CHARS};
 use super::store::{Error, Store};
@@ -12,19 +16,24 @@ use crate::task::chat_host::QUOTE_REF;
 use crate::task::text::first_line;
 use anyhow::bail;
 use serde::{Deserialize, Serialize};
-use serde_json::{json, Map, Value};
-use std::collections::HashSet;
-use std::path::Path;
+use serde_json::{Map, Value};
+use std::collections::HashMap;
 use std::process::Stdio;
 use std::str::FromStr;
 use std::time::Duration;
 
+/// How long a backend call may take.
 const BACKEND_TIMEOUT: Duration = Duration::from_secs(10);
+/// The longest answer read from a backend.
 const MAX_ANSWER_BYTES: usize = 4 << 20;
+/// Hits `recall` reads before it keeps the best of them, and how many it keeps.
 const RECALL_POOL: usize = 20;
 const RECALL_KEEP: usize = 5;
 
-/// A hit of the contract and of `wsx chat search` (docs/memory.md "Hit").
+/// A hit of the contract, and of `wsx chat search`. `kind` is a record kind, or for a transcript
+/// of a project the kind of the line (`message`, `reply`, `task`, `result`, `history`,
+/// `decision`, `memo`), with `project`, `chat`, `id`, `task`, `unix_ms`, `by`, `line`,
+/// `reference`, `quote` and `outcome` in `extra`; a reader ignores what it does not know.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Hit {
     pub slug: String,
@@ -46,16 +55,18 @@ fn active() -> String {
     Status::Active.as_str().into()
 }
 
-/// A record kind or a transcript kind.
+/// The `--kind` of a search: a record kind or a transcript kind.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct KindFilter(String);
 
 impl FromStr for KindFilter {
     type Err = String;
     fn from_str(value: &str) -> Result<Self, String> {
-        let records = record::Kind::ALL.iter().map(|kind| kind.as_str());
-        let lines = Kind::ALL.iter().map(|kind| kind.as_str());
-        let kinds: Vec<&str> = records.chain(lines).collect();
+        let kinds: Vec<&str> = record::Kind::ALL
+            .iter()
+            .map(|kind| kind.as_str())
+            .chain(index::Kind::ALL.iter().map(|kind| kind.as_str()))
+            .collect();
         match kinds.contains(&value) {
             true => Ok(Self(value.into())),
             false => Err(format!("kind {value:?}: use {}", kinds.join(", "))),
@@ -76,113 +87,120 @@ pub struct Query {
     pub kind: Option<KindFilter>,
 }
 
-impl Query {
-    fn takes(&self, kind: &str, status: &str) -> bool {
-        (self.include_inactive || status == Status::Active.as_str())
-            && self.kind.as_ref().is_none_or(|k| k.0 == kind)
-    }
-}
-
-/// What a backend declares in `status`.
+/// What a backend declares in `status` (`search` key); the built-in has neither.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(default)]
 pub struct Flags {
+    #[serde(default)]
     pub network: bool,
+    #[serde(default)]
     pub model: bool,
 }
 
-pub struct Engines {
-    engine: Engine,
-    /// The external program; empty is none.
-    backend: Vec<String>,
+/// One way to search a scope. An `Err` is the contract's exit code: `Store` is exit 3, the
+/// backend is unavailable.
+pub trait Backend {
+    fn name(&self) -> String;
+    fn search(&self, store: &Store, query: &Query) -> Result<Vec<Hit>, Error>;
+    fn reindex(&self, store: &Store) -> Result<(), Error>;
+    fn flags(&self, store: &Store) -> Result<Flags, Error>;
 }
 
-enum Engine {
-    Builtin,
-    Ir(Ir),
-    /// `ir` is configured and cannot run: why.
-    Missing(String),
+fn unavailable(message: impl Into<String>) -> Error {
+    Error::Store(message.into())
 }
 
-impl Engines {
-    pub fn configured() -> Self {
-        let config = GlobalConfig::load().map_or_else(
-            |error| {
-                eprintln!("wsx: cannot read the config ({error:#}); the built-in index answers");
-                MemoryConfig::default()
-            },
-            |(config, _)| config.memory,
+/// BM25 (`index::rank`) over the scope's records and, for a project scope, the project's
+/// transcripts; the score is the BM25 score over its limit for the query, so it is in 0..1.
+pub struct Builtin;
+
+impl Backend for Builtin {
+    fn name(&self) -> String {
+        "builtin".into()
+    }
+
+    fn search(&self, store: &Store, query: &Query) -> Result<Vec<Hit>, Error> {
+        let terms = index::terms(&query.words)
+            .map_err(|_| Error::Usage("the query has no words".into()))?;
+        let records = store.records()?;
+        let target = store.transcripts_of().map(|(id, name)| Target {
+            name: name.into(),
+            project_id: id.into(),
+        });
+        let docs = match &target {
+            Some(target) => index::gather(target, false, true).unwrap_or_else(|error| {
+                eprintln!(
+                    "wsx: memory: transcripts of {} not searched: {error:#}",
+                    target.name
+                );
+                Vec::new()
+            }),
+            None => Vec::new(),
+        };
+        let texts: Vec<String> = records.iter().map(searchable).collect();
+        let ranked = index::rank(
+            texts
+                .iter()
+                .map(String::as_str)
+                .chain(docs.iter().map(|d| d.text.as_str())),
+            &terms,
         );
-        let engine = match config.engine {
-            MemoryEngine::Builtin => Engine::Builtin,
-            MemoryEngine::Ir => {
-                Ir::open().map_or_else(|e| Engine::Missing(e.to_string()), Engine::Ir)
-            }
+        let wanted = query.kind.as_ref().map(|k| k.0.as_str());
+        // ^ Filters apply after the ranking: an inactive record still counts in the word statistics.
+        let kept = ranked
+            .scored
+            .into_iter()
+            .map(|(raw, at)| ((raw / ranked.bound).clamp(0.0, 1.0), at))
+            .filter(|(_, at)| match records.get(*at) {
+                Some(r) => {
+                    (query.include_inactive || r.status == Status::Active)
+                        && wanted.is_none_or(|k| k == r.kind.as_str())
+                }
+                None => {
+                    let doc = &docs[at - records.len()];
+                    wanted.is_none_or(|k| k == doc.kind.as_str())
+                }
+            })
+            .collect();
+        let newest = |at: usize| match records.get(at) {
+            Some(r) => r.updated,
+            None => docs[at - records.len()].at,
         };
-        Self {
-            engine,
-            backend: config.backend,
+        Ok(best(kept, newest, query.limit)
+            .into_iter()
+            .filter_map(|(score, at)| match (records.get(at), &target) {
+                (Some(r), _) => Some(record_hit(store, r, score)),
+                (None, Some(target)) => Some(line_hit(
+                    store.scope(),
+                    target,
+                    &docs[at - records.len()],
+                    score,
+                    Some(&target.name),
+                )),
+                (None, None) => None,
+            })
+            .collect())
+    }
+
+    /// Drops the project's digest and builds it again from the logs; a scope without
+    /// transcripts only checks that its log folds.
+    fn reindex(&self, store: &Store) -> Result<(), Error> {
+        store.counts()?;
+        if let Some((id, name)) = store.project_ids() {
+            let target = Target {
+                name: name.into(),
+                project_id: id.into(),
+            };
+            index::gather(&target, true, true).map_err(|e| unavailable(format!("{e:#}")))?;
         }
+        Ok(())
     }
 
-    /// ir's answer, or the notice, if any, with which the built-in must answer. A usage error
-    /// is the caller's.
-    fn ir<T>(
-        &self,
-        run: impl FnOnce(&Ir) -> Result<T, Error>,
-    ) -> Result<Result<T, Option<String>>, Error> {
-        let why = match &self.engine {
-            Engine::Builtin => return Ok(Err(None)),
-            Engine::Missing(why) => why.clone(),
-            Engine::Ir(ir) => match run(ir) {
-                Ok(done) => return Ok(Ok(done)),
-                Err(error @ Error::Usage(_)) => return Err(error),
-                Err(error) => error.to_string(),
-            },
-        };
-        Ok(Err(Some(format!(
-            "memory engine ir unavailable ({why}); the built-in answered"
-        ))))
+    fn flags(&self, _: &Store) -> Result<Flags, Error> {
+        Ok(Flags::default())
     }
 }
 
-/// BM25 over the records and transcripts, each score over the most the query could score.
-fn builtin(store: &Store, query: &Query) -> Result<Vec<Hit>, Error> {
-    let terms =
-        index::terms(&query.words).map_err(|_| Error::Usage("the query has no words".into()))?;
-    let records = store.records()?;
-    let target = store.transcripts();
-    let docs = target.as_ref().map_or_else(Vec::new, |target| {
-        index::gather(target, false, true).unwrap_or_else(|error| {
-            eprintln!(
-                "wsx: memory: transcripts of {} not searched: {error:#}",
-                target.name
-            );
-            Vec::new()
-        })
-    });
-    let texts: Vec<String> = records.iter().map(searchable).collect();
-    let texts = texts.iter().map(String::as_str);
-    let lines = docs.iter().map(|d| d.text.as_str());
-    let doc = |at: usize| &docs[at - records.len()];
-    // ^ Filters apply after the ranking: an inactive record still counts in the word statistics.
-    let mut scored = index::unit(index::rank(texts.chain(lines), &terms));
-    scored.retain(|(_, at)| match records.get(*at) {
-        Some(r) => query.takes(r.kind.as_str(), r.status.as_str()),
-        None => query.takes(doc(*at).kind.as_str(), Status::Active.as_str()),
-    });
-    let newest = |at: usize| records.get(at).map_or_else(|| doc(at).at, |r| r.updated);
-    Ok(best(scored, newest, query.limit)
-        .into_iter()
-        .filter_map(|(score, at)| match records.get(at) {
-            Some(r) => Some(record_hit(store, r, score)),
-            None => target
-                .as_ref()
-                .map(|target| line_hit(store.scope(), target, doc(at), score, Some(&target.name))),
-        })
-        .collect())
-}
-
+/// What a record is ranked by: its slug, title, description, keywords and text together.
 pub(super) fn searchable(r: &Record) -> String {
     format!(
         "{} {} {} {} {}",
@@ -194,18 +212,15 @@ pub(super) fn searchable(r: &Record) -> String {
     )
 }
 
-/// The keys of a hit that hold something.
-fn present(value: Value) -> Map<String, Value> {
-    let mut map: Map<String, Value> = serde_json::from_value(value).unwrap_or_default();
-    map.retain(|_, v| !v.is_null());
-    map
-}
-
-fn excerpt(text: &str) -> String {
-    text.chars().take(EXCERPT_CHARS).collect()
-}
-
+/// A record as a hit; its description and keywords ride along when it has them.
 pub(super) fn record_hit(store: &Store, r: &Record, score: f64) -> Hit {
+    let mut extra = Map::new();
+    if let Some(description) = &r.description {
+        extra.insert("description".into(), Value::from(description.as_str()));
+    }
+    if !r.keywords.is_empty() {
+        extra.insert("keywords".into(), Value::from(r.keywords.clone()));
+    }
     Hit {
         slug: r.slug.clone(),
         scope: store.scope().into(),
@@ -213,15 +228,13 @@ pub(super) fn record_hit(store: &Store, r: &Record, score: f64) -> Hit {
         kind: r.kind.as_str().into(),
         status: r.status.as_str().into(),
         score,
-        excerpt: excerpt(&r.text),
-        extra: present(json!({
-            "description": r.description,
-            "keywords": (!r.keywords.is_empty()).then_some(&r.keywords),
-        })),
+        excerpt: r.text.chars().take(EXCERPT_CHARS).collect(),
+        extra,
     }
 }
 
-/// A transcript line as a hit. `current` is the asker's project, whose main chat it can quote.
+/// A transcript line as a hit: the slug is its `reference`, and its other keys ride along.
+/// `current`: the project the asker works in, whose chat a hit can quote by id.
 pub(super) fn line_hit(
     scope: &str,
     target: &Target,
@@ -230,48 +243,57 @@ pub(super) fn line_hit(
     current: Option<&str>,
 ) -> Hit {
     let project = target.name.as_str();
-    // ^ The main chat's hits carry no chat name.
+    // ^ The repo's main chat is the lead's: its hits carry no chat name and can be quoted by id.
     let main = crate::task::store::main_chat(&target.project_id);
-    let chat = Some(doc.chat.as_str()).filter(|c| !c.is_empty() && main.as_deref() != Some(c));
-    let said = doc
-        .id
-        .filter(|_| matches!(doc.kind, Kind::Message | Kind::Reply));
-    let reference = match (said, doc.kind, doc.task) {
-        (Some(id), ..) => match chat {
+    let chat =
+        Some(doc.chat.as_str()).filter(|chat| !chat.is_empty() && main.as_deref() != Some(chat));
+    let reference = match (doc.kind, doc.id, doc.task) {
+        (index::Kind::Message | index::Kind::Reply, Some(id), _) => match chat {
             Some(chat) => format!("{project}:{chat}:{id}"),
             None => format!("{project}:{id}"),
         },
-        (_, Kind::Decision, _) => format!("{project}:notes/decisions.md"),
-        (_, Kind::Memo, _) => format!("{project}:notes/context.md"),
+        (index::Kind::Decision, ..) => format!("{project}:notes/decisions.md"),
+        (index::Kind::Memo, ..) => format!("{project}:notes/context.md"),
         (_, _, Some(task)) => format!("{project}#{task}"),
         _ => project.to_string(),
     };
-    let quote = said.filter(|_| chat.is_none() && current == Some(project));
+    let mut extra = Map::new();
+    extra.insert("project".into(), project.into());
+    if let Some(chat) = chat {
+        extra.insert("chat".into(), chat.into());
+    }
+    if let Some(id) = doc.id {
+        extra.insert("id".into(), id.into());
+    }
+    if let Some(task) = doc.task {
+        extra.insert("task".into(), task.into());
+        if let Some(outcome) = index::outcome(target, task) {
+            extra.insert("outcome".into(), outcome.into());
+        }
+    }
+    extra.insert("unix_ms".into(), doc.at.into());
+    extra.insert("by".into(), doc.by.as_str().into());
+    extra.insert("line".into(), first_line(&doc.text).into());
+    extra.insert("reference".into(), reference.as_str().into());
+    if let (index::Kind::Message | index::Kind::Reply, Some(id), None, true) =
+        (doc.kind, doc.id, chat, current == Some(project))
+    {
+        extra.insert("quote".into(), format!("{QUOTE_REF}{id}").into());
+    }
     Hit {
-        extra: present(json!({
-            "project": project,
-            "chat": chat,
-            "id": doc.id,
-            "task": doc.task,
-            "outcome": doc.task.and_then(|task| index::outcome(target, task)),
-            "unix_ms": doc.at,
-            "by": doc.by,
-            "line": first_line(&doc.text),
-            "reference": reference,
-            "quote": quote.map(|id| format!("{QUOTE_REF}{id}")),
-        })),
         slug: reference,
         scope: scope.into(),
         path: index::source_path(&target.project_id, doc),
         kind: doc.kind.as_str().into(),
         status: active(),
         score,
-        excerpt: excerpt(&doc.text),
+        excerpt: doc.text.chars().take(EXCERPT_CHARS).collect(),
+        extra,
     }
 }
 
-/// The best `limit` of `(score, position)`; equal scores go to the newer.
-pub(super) fn best(
+/// The best `limit` of `scored` (score, position), best first; equal scores go to the newer.
+fn best(
     mut scored: Vec<(f64, usize)>,
     newest: impl Fn(usize) -> u64,
     limit: usize,
@@ -284,18 +306,20 @@ pub(super) fn best(
 #[derive(Debug, Clone, Default, PartialEq, Serialize)]
 pub struct Found {
     pub hits: Vec<Hit>,
-    /// Records searched and the projects they came from.
+    /// Records searched and projects they came from.
     pub docs: usize,
     pub projects: usize,
-    /// A project that could not be read; the others are searched.
+    /// A project that could not be read, with the reason; the others are searched.
     pub problems: Vec<String>,
+    /// Why the configured engine did not answer (then the built-in did).
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub notices: Vec<String>,
 }
 
-/// `wsx chat search`: the transcript hits in `targets`, ranked by ir (each project's collection
-/// apart), else by the built-in's raw BM25 over all together. `only` keeps one task's lines.
-/// ref: docs/tasks.md "Search"
+/// The transcript hits for `words` in `targets`, best first, at most `limit`, ranked by the
+/// engine: ir's scores (0..1, each project's collection apart), else the built-in's raw BM25 over
+/// all projects together. `current`: the project the asker works in. `reindex` rebuilds the
+/// digests (and ir's corpus) first. `only` cuts the records to one task. ref: docs/tasks.md "Search"
 pub fn lines(
     engines: &Engines,
     targets: &[Target],
@@ -305,36 +329,68 @@ pub fn lines(
     reindex: bool,
     only: Option<u32>,
 ) -> anyhow::Result<Found> {
-    let ranked = engines.ir(|ir| {
-        let mut found = Found::default();
-        for target in targets {
-            let store = Store::project(&target.project_id, &target.name, Path::new("/"))?;
-            if reindex {
-                index::gather(target, true, true)?;
-                ir.reindex(&store)?;
-            }
-            let (hits, docs) = ir.lines(&store, words, limit, only, current)?;
-            found.projects += 1;
-            found.docs += docs;
-            found.hits.extend(hits);
-        }
-        found.hits.sort_by(|a, b| b.score.total_cmp(&a.score));
-        found.hits.truncate(limit);
-        Ok(found)
-    })?;
-    let why = match ranked {
-        Ok(found) => return Ok(found),
-        Err(why) => why,
+    let why = match &engines.engine {
+        Engine::Builtin => None,
+        Engine::Missing(why) => Some(why.clone()),
+        Engine::Ir(ir) => match ir_lines(ir, targets, current, words, limit, reindex, only) {
+            Ok(found) => return Ok(found),
+            Err(Error::Usage(message)) => bail!("{message}"),
+            Err(error) => Some(error.to_string()),
+        },
     };
+    let mut found = builtin_lines(targets, current, words, limit, reindex, only)?;
+    found.notices.extend(
+        why.map(|why| format!("memory engine ir unavailable ({why}); the built-in answered")),
+    );
+    Ok(found)
+}
+
+fn ir_lines(
+    ir: &Ir,
+    targets: &[Target],
+    current: Option<&str>,
+    words: &str,
+    limit: usize,
+    reindex: bool,
+    only: Option<u32>,
+) -> Result<Found, Error> {
+    let mut found = Found::default();
+    for target in targets {
+        let store = Store::project(&target.project_id, &target.name, std::path::Path::new("/"))?;
+        if reindex {
+            index::gather(target, true, true).map_err(|e| unavailable(format!("{e:#}")))?;
+            ir.reindex(&store)?;
+        }
+        let (hits, docs) = ir.lines(&store, words, limit, only, current)?;
+        found.projects += 1;
+        found.docs += docs;
+        found.hits.extend(hits);
+    }
+    found.hits.sort_by(|a, b| b.score.total_cmp(&a.score));
+    found.hits.truncate(limit);
+    Ok(found)
+}
+
+fn builtin_lines(
+    targets: &[Target],
+    current: Option<&str>,
+    words: &str,
+    limit: usize,
+    reindex: bool,
+    only: Option<u32>,
+) -> anyhow::Result<Found> {
     let terms = index::terms(words)?;
     let mut found = Found::default();
-    let mut docs: Vec<(&Target, Doc)> = Vec::new();
-    for target in targets {
+    let mut docs: Vec<(usize, Doc)> = Vec::new();
+    for (at, target) in targets.iter().enumerate() {
         match index::gather(target, reindex, false) {
-            Ok(mut list) => {
+            Ok(list) => {
                 found.projects += 1;
-                list.retain(|doc| only.is_none_or(|task| doc.task == Some(task)));
-                docs.extend(list.into_iter().map(|doc| (target, doc)));
+                docs.extend(
+                    list.into_iter()
+                        .filter(|doc| only.is_none_or(|task| doc.task == Some(task)))
+                        .map(|doc| (at, doc)),
+                );
             }
             Err(error) => found.problems.push(format!("{}: {error:#}", target.name)),
         }
@@ -344,19 +400,39 @@ pub fn lines(
         bail!("{}", found.problems.join("; "));
     }
     found.docs = docs.len();
-    let (scored, _) = index::rank(docs.iter().map(|(_, doc)| doc.text.as_str()), &terms);
-    found.hits = best(scored, |at| docs[at].1.at, limit)
+    let ranked = index::rank(docs.iter().map(|(_, doc)| doc.text.as_str()), &terms);
+    found.hits = best(ranked.scored, |at| docs[at].1.at, limit)
         .into_iter()
         .map(|(score, at)| {
             let (target, doc) = &docs[at];
+            let target = &targets[*target];
             line_hit(&target.project_id, target, doc, score, current)
         })
         .collect();
-    found.notices.extend(why);
     Ok(found)
 }
 
-/// Run `command` with no input; its output on exit 0, else why the store is unavailable.
+/// An external program that follows the contract, run as `<argv> <command> --scope S --json`.
+pub struct Command {
+    argv: Vec<String>,
+}
+
+impl Command {
+    /// None for an empty command line (no backend configured).
+    pub fn new(argv: Vec<String>) -> Option<Self> {
+        (!argv.is_empty()).then_some(Self { argv })
+    }
+
+    /// Run it with `args` for at most 10 s; its standard output on exit 0.
+    fn call(&self, args: &[&str]) -> Result<Vec<u8>, Error> {
+        let mut command = std::process::Command::new(&self.argv[0]);
+        command.args(&self.argv[1..]).args(args);
+        run(&mut command, &self.argv[0], BACKEND_TIMEOUT)
+    }
+}
+
+/// Run `command` for at most `timeout` with no input; its standard output on exit 0, else the
+/// store-unavailable error that names the exit and the tail of its stderr.
 pub(super) fn run(
     command: &mut std::process::Command,
     program: &str,
@@ -370,87 +446,191 @@ pub(super) fn run(
         reap: true,
     };
     let run = run_bounded(command, &options)
-        .map_err(|e| Error::Store(format!("cannot run {program}: {e}")))?;
+        .map_err(|e| unavailable(format!("cannot run {program}: {e}")))?;
     if run.timed_out {
-        let seconds = timeout.as_secs();
-        return Err(Error::Store(format!("no answer in {seconds} s")));
+        return Err(unavailable(format!("no answer in {} s", timeout.as_secs())));
     }
-    let ended = match run.status.code() {
-        Some(0) => return Ok(run.stdout),
-        Some(code) => format!("exit {code}"),
-        None => "ended by a signal".into(),
-    };
-    let said = String::from_utf8_lossy(&run.stderr);
-    Err(Error::Store(format!("{ended}: {}", said.trim())))
-}
-
-/// The external program, run as `<argv> <command> --scope S ...`.
-fn call(argv: &[String], args: &[&str]) -> Result<Vec<u8>, Error> {
-    let mut command = std::process::Command::new(&argv[0]);
-    command.args(&argv[1..]).args(args);
-    run(&mut command, &argv[0], BACKEND_TIMEOUT)
-}
-
-fn external(argv: &[String], store: &Store, query: &Query) -> Result<Vec<Hit>, Error> {
-    let limit = query.limit.to_string();
-    let mut args = vec!["search", "--scope", store.scope(), "--limit", &limit];
-    if query.include_inactive {
-        args.push("--include-inactive");
-    }
-    if let Some(KindFilter(kind)) = &query.kind {
-        args.extend(["--kind", kind]);
-    }
-    // ^ After `--` a query that starts with `-` is still a query.
-    args.extend(["--json", "--", &query.words]);
-    let mut hits: Vec<Hit> = serde_json::from_slice(&call(argv, &args)?)
-        .map_err(|e| Error::Store(format!("the answer is no list of hits: {e}")))?;
-    // ^ A backend may ignore the filters and the bounds.
-    hits.retain(|hit| hit.score.is_finite() && query.takes(&hit.kind, &hit.status));
-    for hit in &mut hits {
-        if hit.scope.is_empty() {
-            hit.scope = store.scope().into();
+    match run.status.code() {
+        Some(0) => Ok(run.stdout),
+        code => {
+            let said = String::from_utf8_lossy(&run.stderr);
+            Err(unavailable(match code {
+                Some(code) => format!("exit {code}: {}", said.trim()),
+                None => format!("ended by a signal: {}", said.trim()),
+            }))
         }
-        hit.score = hit.score.clamp(0.0, 1.0);
-        hit.excerpt = excerpt(&hit.excerpt);
     }
-    Ok(hits)
 }
 
+/// What answers a search: the engine `memory.engine` names, and the external program that
+/// adds hits. ref: docs/memory.md "Search backend"
+pub struct Engines {
+    engine: Engine,
+    command: Option<Command>,
+}
+
+enum Engine {
+    Builtin,
+    Ir(Ir),
+    /// `ir` is configured and cannot run: why, said with each answer of the built-in.
+    Missing(String),
+}
+
+impl Engines {
+    /// The built-in alone.
+    pub fn builtin() -> Self {
+        Self {
+            engine: Engine::Builtin,
+            command: None,
+        }
+    }
+
+    pub fn of(config: &MemoryConfig) -> Self {
+        Self {
+            engine: match config.engine {
+                MemoryEngine::Builtin => Engine::Builtin,
+                MemoryEngine::Ir => match Ir::open() {
+                    Ok(ir) => Engine::Ir(ir),
+                    Err(error) => Engine::Missing(error.to_string()),
+                },
+            },
+            command: Command::new(config.backend.clone()),
+        }
+    }
+
+    /// The owner's global config; one that cannot be read leaves the built-in alone, with a
+    /// notice on stderr.
+    pub fn configured() -> Self {
+        match GlobalConfig::load() {
+            Ok((config, _)) => Self::of(&config.memory),
+            Err(error) => {
+                eprintln!("wsx: cannot read the config ({error:#}); the built-in index answers");
+                Self::builtin()
+            }
+        }
+    }
+
+    /// The engine's hits for one store; a failed ir leaves the answer to the built-in.
+    fn rank(
+        &self,
+        store: &Store,
+        query: &Query,
+        notices: &mut Vec<String>,
+    ) -> Result<Vec<Hit>, Error> {
+        let why = match &self.engine {
+            Engine::Builtin => return Builtin.search(store, query),
+            Engine::Ir(ir) => match ir.search(store, query) {
+                Ok(hits) => return Ok(hits),
+                Err(error @ Error::Usage(_)) => return Err(error),
+                Err(error) => error.to_string(),
+            },
+            Engine::Missing(why) => why.clone(),
+        };
+        notices.push(format!(
+            "memory engine ir unavailable ({why}); the built-in answered"
+        ));
+        Builtin.search(store, query)
+    }
+}
+
+impl Backend for Command {
+    fn name(&self) -> String {
+        self.argv.join(" ")
+    }
+
+    fn search(&self, store: &Store, query: &Query) -> Result<Vec<Hit>, Error> {
+        let limit = query.limit.to_string();
+        let mut args = vec!["search", "--scope", store.scope(), "--limit", &limit];
+        if query.include_inactive {
+            args.push("--include-inactive");
+        }
+        if let Some(KindFilter(kind)) = &query.kind {
+            args.extend(["--kind", kind]);
+        }
+        // ^ After `--` a query that starts with `-` is still a query.
+        args.extend(["--json", "--", &query.words]);
+        let out = self.call(&args)?;
+        let mut hits: Vec<Hit> = serde_json::from_slice(&out)
+            .map_err(|e| unavailable(format!("the answer is no list of hits: {e}")))?;
+        hits.retain(|hit| {
+            hit.score.is_finite()
+                && (query.include_inactive || hit.status == "active")
+                && query.kind.as_ref().is_none_or(|k| k.0 == hit.kind)
+        });
+        for hit in &mut hits {
+            if hit.scope.is_empty() {
+                hit.scope = store.scope().into();
+            }
+            hit.score = hit.score.clamp(0.0, 1.0);
+            hit.excerpt = hit.excerpt.chars().take(EXCERPT_CHARS).collect();
+        }
+        Ok(hits)
+    }
+
+    fn reindex(&self, store: &Store) -> Result<(), Error> {
+        self.call(&["reindex", "--scope", store.scope(), "--json"])
+            .map(drop)
+    }
+
+    fn flags(&self, store: &Store) -> Result<Flags, Error> {
+        let out = self.call(&["status", "--scope", store.scope(), "--json"])?;
+        let status: Value = serde_json::from_slice(&out)
+            .map_err(|e| unavailable(format!("the status is no JSON: {e}")))?;
+        Ok(status
+            .get("search")
+            .and_then(|flags| serde_json::from_value(flags.clone()).ok())
+            .unwrap_or_default())
+    }
+}
+
+/// Hits of all stores, and what went wrong with the backend (a notice per failed call).
 pub struct Answer {
     pub hits: Vec<Hit>,
     pub notices: Vec<String>,
 }
 
-/// One hit per `(scope, slug)` with the higher score. A failed backend costs a notice.
+/// The built-in's hits and the backend's, one per `(scope, slug)` with the higher score, best
+/// first, at most `query.limit`. A backend that fails costs a notice, not the answer.
 pub fn search(stores: &[Store], engines: &Engines, query: &Query) -> Result<Answer, Error> {
-    let (mut hits, mut notices) = (Vec::new(), Vec::new());
+    let mut answer = Answer {
+        hits: Vec::new(),
+        notices: Vec::new(),
+    };
     for store in stores {
-        match engines.ir(|ir| ir.search(store, query))? {
-            Ok(found) => hits.extend(found),
-            Err(why) => {
-                notices.extend(why);
-                hits.extend(builtin(store, query)?);
+        let mut found = engines.rank(store, query, &mut answer.notices)?;
+        if let Some(backend) = &engines.command {
+            match backend.search(store, query) {
+                Ok(more) => found.extend(more),
+                Err(error) => answer.notices.push(format!(
+                    "memory backend {} unavailable ({error}); the built-in answered",
+                    backend.name()
+                )),
             }
         }
-        if !engines.backend.is_empty() {
-            match external(&engines.backend, store, query) {
-                Ok(more) => hits.extend(more),
-                Err(error) => notices.push(format!(
-                    "memory backend {} unavailable ({error}); the built-in answered",
-                    engines.backend.join(" ")
-                )),
+        answer.hits.extend(found);
+    }
+    let mut best: HashMap<(String, String), usize> = HashMap::new();
+    let mut kept: Vec<Hit> = Vec::new();
+    for hit in std::mem::take(&mut answer.hits) {
+        match best.get(&(hit.scope.clone(), hit.slug.clone())) {
+            Some(&at) if kept[at].score >= hit.score => {}
+            Some(&at) => kept[at] = hit,
+            None => {
+                best.insert((hit.scope.clone(), hit.slug.clone()), kept.len());
+                kept.push(hit);
             }
         }
     }
     // ^ A stable sort: equal scores keep the order they came in (the built-in first).
-    hits.sort_by(|a: &Hit, b| b.score.total_cmp(&a.score));
-    let mut seen = HashSet::new();
-    hits.retain(|hit| seen.insert((hit.scope.clone(), hit.slug.clone())));
-    hits.truncate(query.limit);
-    notices.dedup();
-    Ok(Answer { hits, notices })
+    kept.sort_by(|a, b| b.score.total_cmp(&a.score));
+    kept.truncate(query.limit);
+    answer.hits = kept;
+    answer.notices.dedup();
+    Ok(answer)
 }
 
+/// The best few hits for a question: the top 5 by score of the top 20 of a search. A model
+/// that reads those 20 comes in a later step.
 pub fn recall(stores: &[Store], engines: &Engines, question: &str) -> Result<Answer, Error> {
     let query = Query {
         words: question.into(),
@@ -463,45 +643,31 @@ pub fn recall(stores: &[Store], engines: &Engines, question: &str) -> Result<Ans
     Ok(answer)
 }
 
-/// For `status`: the backend's name, its flags, and why it cannot be reached.
+/// The backend `status` reports for `store`: its name, what it declares, and why it cannot be
+/// reached (then the built-in alone answers). With no external program, the engine.
 pub fn describe(store: &Store, engines: &Engines) -> (String, Flags, Option<String>) {
-    if !engines.backend.is_empty() {
-        let flags = call(
-            &engines.backend,
-            &["status", "--scope", store.scope(), "--json"],
-        )
-        .and_then(|out| {
-            serde_json::from_slice::<Value>(&out)
-                .map_err(|e| Error::Store(format!("the status is no JSON: {e}")))
-        })
-        .map(|status| Flags::deserialize(&status["search"]).unwrap_or_default());
-        let error = flags.as_ref().err().map(Error::to_string);
-        return (engines.backend.join(" "), flags.unwrap_or_default(), error);
+    match (&engines.command, &engines.engine) {
+        (Some(backend), _) => match backend.flags(store) {
+            Ok(flags) => (backend.name(), flags, None),
+            Err(error) => (backend.name(), Flags::default(), Some(error.to_string())),
+        },
+        (None, Engine::Builtin) => (Builtin.name(), Flags::default(), None),
+        (None, Engine::Ir(ir)) => (ir.name(), Flags::default(), None),
+        (None, Engine::Missing(why)) => ("ir".into(), Flags::default(), Some(why.clone())),
     }
-    let (name, error) = match &engines.engine {
-        Engine::Builtin => ("builtin", None),
-        Engine::Ir(_) => ("ir", None),
-        Engine::Missing(why) => ("ir", Some(why.clone())),
-    };
-    (name.into(), Flags::default(), error)
 }
 
-/// The digest first (ir's corpus reads it), then ir, then the external program.
+/// `reindex` for `store`: the built-in's digest (ir's corpus reads it too), then ir's corpus and
+/// index, then the backend's own index.
 pub fn reindex(store: &Store, engines: &Engines) -> Result<(), Error> {
-    store.counts()?;
-    if let Some(target) = store.project_ids().map(Target::of) {
-        index::gather(&target, true, true)?;
-    }
+    Builtin.reindex(store)?;
     match &engines.engine {
         Engine::Ir(ir) => ir.reindex(store)?,
-        Engine::Missing(why) => return Err(Error::Store(format!("memory engine ir: {why}"))),
+        Engine::Missing(why) => return Err(unavailable(format!("memory engine ir: {why}"))),
         Engine::Builtin => {}
     }
-    if !engines.backend.is_empty() {
-        call(
-            &engines.backend,
-            &["reindex", "--scope", store.scope(), "--json"],
-        )?;
-    }
-    Ok(())
+    engines
+        .command
+        .as_ref()
+        .map_or(Ok(()), |backend| backend.reindex(store))
 }
