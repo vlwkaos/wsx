@@ -440,7 +440,7 @@ fn you_lines(home: &Home, width: usize) -> Listed {
             owners.resize(lines.len(), None);
         }
         let (mark, color) = match item.kind.as_str() {
-            "ask" => ("?", theme::WARNING),
+            "question" => ("?", theme::WARNING),
             "check" => ("✓", theme::ACCENT),
             _ => ("!", theme::WARNING),
         };

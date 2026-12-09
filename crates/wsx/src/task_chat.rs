@@ -29,7 +29,7 @@ use wsx_core::task::{
     },
     checks::{self, CheckItem, CheckState},
     media::{self, Kind},
-    needs::TaskNeed,
+    needs::{self, Ask, AskKind},
     no_host, owner,
     store::{self, ChatDir, Stamp},
     thread, view,
@@ -313,7 +313,7 @@ pub enum Item {
     /// A task that waits for the owner, one each: Enter opens its thread (`key`, `task-<n>`).
     Task {
         key: String,
-        need: Box<TaskNeed>,
+        need: Box<Ask>,
     },
     Check(Box<CheckItem>),
     Approval {
@@ -876,10 +876,12 @@ impl ChatScreen {
     }
 
     /// What the task of the open thread asks, when it is more than its To check items.
-    pub fn thread_need(&self) -> Option<&TaskNeed> {
+    pub fn thread_need(&self) -> Option<&Ask> {
         let task = self.thread_task()?;
         self.every.iter().find_map(|item| match item {
-            Item::Task { need, .. } if need.task == task && need.kind != "check" => Some(&**need),
+            Item::Task { need, .. } if need.task == Some(task) && need.kind != AskKind::Check => {
+                Some(&**need)
+            }
             _ => None,
         })
     }
@@ -1196,17 +1198,12 @@ fn read(
 ) -> anyhow::Result<View> {
     let settings = load_task_config(main).unwrap_or_default();
     let Reading {
-        page:
-            Page {
-                log,
-                entries,
-                asks,
-                rows,
-                ..
-            },
+        page: Page {
+            log, entries, rows, ..
+        },
         approvals,
         items: checked,
-        needs,
+        asks: owed,
     } = chat::read_for(dir, (project, store), &settings, window, |_| {})?;
     let home = settings.lead_shown_name(project);
     let (shown, name) = dir.map_or_else(
@@ -1223,12 +1220,16 @@ fn read(
         .map(|dir| view::chat_agent(dir, &settings))
         .and_then(|agent| view::agent_label(&agent));
     let mut rows = rows;
-    thread::mark_needs(&mut rows, &needs);
-    let mut items: Vec<Item> = needs
-        .into_iter()
-        .map(|need| Item::Task {
-            key: format!("task-{}", need.task),
-            need: Box::new(need),
+    thread::mark_asks(&mut rows, &owed);
+    // ^ A task's thread is one item; its approval and To check items have their own keys.
+    let turns = needs::rows(&owed);
+    let in_task = |turn: &Ask| turn.thread.starts_with("task-");
+    let mut items: Vec<Item> = turns
+        .iter()
+        .filter(|turn| in_task(turn) && turn.kind != AskKind::Approval)
+        .map(|turn| Item::Task {
+            key: turn.thread.clone(),
+            need: Box::new(turn.clone()),
         })
         .collect();
     items.extend(checked.into_iter().map(|item| Item::Check(Box::new(item))));
@@ -1248,10 +1249,17 @@ fn read(
                 label: owner::waiting_label(line),
             }),
     );
-    items.extend(asks.into_iter().map(|ask| Item::Ask {
-        id: ask.id,
-        key: format!("ask-{}", ask.id),
-        quote: ask.quote,
+    // ^ A question a task's row asks is that row, never a second item.
+    let questions = turns
+        .iter()
+        .filter(|turn| !in_task(turn) && turn.kind == AskKind::Question);
+    items.extend(questions.filter_map(|turn| {
+        let id = turn.ask?;
+        Some(Item::Ask {
+            id,
+            key: format!("ask-{id}"),
+            quote: turn.line.clone(),
+        })
     }));
     Ok(View {
         rows,
@@ -2358,18 +2366,14 @@ mod tests {
         // ^ A task that asks is quoted by its line, which names it; Enter on its item opens it.
         chat.every.push(Item::Task {
             key: "task-8".into(),
-            need: Box::new(TaskNeed {
-                task: 8,
-                kind: "waiting",
+            need: Box::new(Ask {
+                task: Some(8),
+                thread: "task-8".into(),
                 line: "#8: pick a layout".into(),
                 title: "Layout".into(),
-                check: String::new(),
-                lands: String::new(),
-                close: false,
                 since_unix_ms: 90,
-                text: String::new(),
                 options: vec!["Wide".into()],
-                ask: None,
+                ..Ask::default()
             }),
         });
         chat.open_thread(None);

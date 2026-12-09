@@ -12,7 +12,7 @@ import { Suggestions, useListKeys } from "./chat.js";
 const counted = (count) => plural(count, "session");
 // How many task items wait for the owner in a project, after its session count.
 const waiting = (store, project) => {
-  const count = can("task_view") ? store.tasks[project.id]?.needs.length ?? 0 : 0;
+  const count = can("task_view") ? store.tasks[project.id]?.counts.needs ?? 0 : 0;
   return count ? ` · ${count} ${count === 1 ? "needs" : "need"} you` : "";
 };
 const filesLink = (project) => shows("files") && can("files_read") && html`

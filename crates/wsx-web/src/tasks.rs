@@ -27,7 +27,7 @@ use wsx_core::task::{
         ChatEntry, ChatEvent, ChatRequest, ChatResponse,
     },
     checks, copy, ledger,
-    needs::{self, Attention, Stage, YouSource, APPROVAL_RANK},
+    needs::{self, Ask, AskKind, Attention, Stage},
     owner, stall, status,
     store::{self, ChatDir, TaskDir},
     view, HostRequest, LogEvent, MessageKind, TaskRecord, TaskState, WaitOn, MAX_MESSAGE_BYTES,
@@ -230,27 +230,17 @@ fn build_overview(
     viewer: &task::chats::Viewer,
     you: &Attention,
 ) -> Value {
-    // ^ What waits for the owner in this chat is its For you items; the rows below add the web's fields.
-    let mine: Vec<&needs::YouItem> = you
-        .items
-        .iter()
-        .filter(|item| item.chat == viewer.name())
-        .collect();
+    // ^ What waits for the owner in this chat, and its For you rows (`needs::rows`).
+    let mine = you.of(viewer.name());
+    let turns = needs::rows(&mine);
     let tasks = view::project_tasks(&scope.store).unwrap_or_default();
     let records: Vec<&TaskRecord> = tasks.iter().filter_map(|(_, r)| r.as_ref().ok()).collect();
     let now = task::now_unix_ms();
-    let mut needs: Vec<(u8, u64, Value)> = Vec::new();
     let mut listed: Vec<(usize, u64, Value)> = Vec::new();
     let mut working = 0;
     let mut titles: HashMap<u32, String> = HashMap::new();
     let land_auto = settings.is_some_and(|settings| settings.land_auto);
     let chains = Chains::of(&tasks, land_auto);
-    // ^ The tasks that wait for the owner, one each: the For you list's rows and the push's words.
-    let asked: Vec<needs::TaskNeed> = needs::task_needs(&scope.store, land_auto)
-        .into_iter()
-        .filter(|(chat, _)| chat == viewer.name())
-        .map(|(_, need)| need)
-        .collect();
     // ^ Task status words weigh every pending approval; the lists below are the viewing chat's own
     // (`chats::Viewer`): a task, an approval or a To check item shows in the chat that owns it only.
     let all_approvals = store::read_approvals(&scope.store).unwrap_or_default();
@@ -293,42 +283,18 @@ fn build_overview(
                 "agent": record.state.is_open().then(|| view::task_agent(record)),
             }),
         ));
-        let item = |kind: &str| {
-            json!({
-                "kind": kind, "task": record.id, "title": title, "state": record.state, "status": status,
-                "flow": flow, "revision": record.revision, "unix_ms": record.updated_unix_ms,
-            })
-        };
-        if stage == Stage::Working {
-            working += 1;
-            continue;
-        }
-        let Some(need) = mine
-            .iter()
-            .find(|item| item.source == YouSource::Task(record.id))
-        else {
-            continue;
-        };
-        let (rank, mut row) = (need.rank, item(need.kind));
-        // ^ Home reads a task to land as its chat row does.
-        if need.kind == "land" {
-            row["line"] = json!(need.label);
-        }
-        if let Some(waiting) = &record.waiting {
-            row["waiting"] = json!(waiting);
-        }
-        needs.push((rank, record.updated_unix_ms, row));
+        working += usize::from(stage == Stage::Working);
     }
-    for line in pending.into_iter().filter(|line| {
-        mine.iter()
-            .any(|item| item.source == YouSource::Approval(line.id().to_string()))
-    }) {
-        if let Some(item) = approval_item(line, |task| titles.get(&task).cloned()) {
-            let unix_ms = item["unix_ms"].as_u64().unwrap_or_default();
-            needs.push((APPROVAL_RANK, unix_ms, item));
-        }
-    }
-    needs.sort_by_key(|(rank, order, _)| (*rank, *order));
+    // ^ This chat's own pending approvals, each with the web's fields: an approval's For you row
+    // is one of them.
+    let approvals_open: Vec<Value> = pending
+        .into_iter()
+        .filter_map(|line| approval_item(line, |task| titles.get(&task).cloned()))
+        .collect();
+    let for_you: Vec<Value> = turns
+        .iter()
+        .map(|turn| turn_row(turn, &approvals_open))
+        .collect();
     listed.sort_by_key(|(order, recent, _)| (*order, *recent));
     listed.truncate(TASKS_LISTED);
     // ^ The latest lead entry and reply, for the home row (docs/web-client-tasks.md "Home").
@@ -342,21 +308,15 @@ fn build_overview(
         .unwrap_or_default();
     let every_check = checks::read(&scope.store).unwrap_or_default();
     let last_reply = newest_news(&tail, &every_check);
-    // ^ The open questions: the home row shows the chat's "Asks you" while one is open, the
-    // reservoir lists them (docs/web-client-tasks.md "Home").
-    let asks: Vec<&task::chat::OpenAsk> = mine
-        .iter()
-        .filter_map(|item| match &item.source {
-            YouSource::Ask(ask) => Some(ask),
-            _ => None,
-        })
-        .collect();
     let check_items = task::chats::checks_of(&scope.store, every_check, viewer);
     // ^ The open items as the Project screen's To check list shows them: a row each, which
     // opens the sheet at the item (docs/web-client-tasks.md "Project screen").
     let open_checks: Vec<Value> = check_items
         .iter()
-        .filter(|item| mine.iter().any(|you| you.source == YouSource::Check(item.id.clone())))
+        .filter(|item| {
+            mine.iter()
+                .any(|ask| ask.kind == AskKind::Check && ask.id.as_deref() == Some(&item.id))
+        })
         .map(|item| json!({ "id": item.id, "task": item.task, "check": item.check, "pass_if": item.pass_if }))
         .collect();
     // ^ The newest message the chat counts as new: a reply that is not quiet or a To check
@@ -372,9 +332,9 @@ fn build_overview(
     let news = check_items
         .iter()
         .rfind(|item| {
-            !asked
+            !turns
                 .iter()
-                .any(|need| need.task == item.task && need.kind != "check")
+                .any(|turn| turn.task == Some(item.task) && turn.kind != AskKind::Check)
         })
         .map(|item| News {
             unix_ms: item.added_unix_ms,
@@ -400,15 +360,13 @@ fn build_overview(
         }))
         .chain(news.iter().chain(&last_reply).map(|news| news.unix_ms))
         .max();
-    // ^ The Running, Needs you and To check trays, as a chat row counts its own (`ChatCounts`).
+    // ^ The Tasks, For you and To check marks, as a chat row counts its own (`ChatCounts`).
     let counts = you.counts.get(viewer.name()).copied().unwrap_or_default();
     json!({
         "project": scope.project,
-        // ^ Most urgent first, then oldest: a need's `rank` is its kind's (`NeedKind::rank`).
-        "needs": needs.into_iter().map(|(rank, _, mut row)| {
-            row["rank"] = json!(rank);
-            row
-        }).collect::<Vec<_>>(),
+        // ^ The For you rows, the most urgent first, then the oldest (`needs::rows`).
+        "for_you": for_you,
+        "approvals": approvals_open,
         "working": working,
         "counts": counts,
         // ^ What the owner approved in the chat that runs when a task lands (docs/tasks.md "Approvals").
@@ -425,7 +383,6 @@ fn build_overview(
         // ^ What the owner checks of landed tasks (docs/tasks.md "To check").
         "to_check": open_checks.len(),
         "check_items": open_checks,
-        "task_asks": asked,
         "tasks": listed.into_iter().map(|(_, _, row)| row).collect::<Vec<_>>(),
         "decisions": decisions(&approvals),
         "resolutions": resolutions(&check_items, &tasks, &approvals, now),
@@ -436,7 +393,6 @@ fn build_overview(
         "main_chat": store::main_chat(&scope.store),
         // ^ The agent the New chat sheet's Default runs on.
         "default_agent": settings.map(view::default_agent),
-        "asks": asks,
         "last_unix_ms": last_unix_ms,
     })
 }
@@ -705,6 +661,19 @@ fn to_check_rows(dir: &TaskDir, items: &[checks::CheckItem], task: u32) -> Value
 
 /// A task's pending approvals; a request carries its label.
 /// A pending request as the page lists it among the needs, with its task's title (`task_of`).
+/// One For you row: the ask, with the fields of its approval when it is one.
+fn turn_row(turn: &Ask, approvals: &[Value]) -> Value {
+    let mut row = serde_json::to_value(turn).unwrap_or_default();
+    let own = approvals.iter().find(|item| {
+        turn.kind == AskKind::Approval && item["approval"].as_str() == turn.id.as_deref()
+    });
+    if let (Some(row), Some(Value::Object(own))) = (row.as_object_mut(), own) {
+        row.extend(own.clone());
+    }
+    row["label"] = json!(turn.line);
+    row
+}
+
 fn approval_item(line: &ApprovalLine, task_of: impl Fn(u32) -> Option<String>) -> Option<Value> {
     let ApprovalLine::Request {
         id,
@@ -837,7 +806,7 @@ pub fn chat(
     let task::chat::Reading {
         page,
         approvals,
-        needs,
+        asks,
         ..
     } = task::chat::read_for(
         Some(&dir),
@@ -885,15 +854,24 @@ pub fn chat(
             value
         })
         .collect();
-    // ^ A waiting task's row and its ask in the thread, with its pictures (bubbles.js `conversation`).
-    let needs: Vec<Value> = needs
-        .into_iter()
-        .map(|need| {
-            let files = granted(&need.text);
-            let mut value = serde_json::to_value(need).unwrap_or_default();
-            if !files.is_empty() {
-                value["attachments"] = json!(files);
-            }
+    // ^ A thread that asks: its row and its asks, with their pictures (bubbles.js `conversation`).
+    let shown = |ask: &Ask| {
+        let files = granted(&ask.text);
+        let mut value = serde_json::to_value(ask).unwrap_or_default();
+        if !files.is_empty() {
+            value["attachments"] = json!(files);
+        }
+        value
+    };
+    let needs: Vec<Value> = needs::rows(&asks)
+        .iter()
+        .map(|turn| {
+            let mut value = shown(turn);
+            value["asks"] = asks
+                .iter()
+                .filter(|ask| ask.thread == turn.thread && ask.kind != AskKind::Check)
+                .map(shown)
+                .collect();
             value
         })
         .collect();
@@ -977,8 +955,13 @@ fn chat_contacts(
             false => overview_in(app, scope, Some(dir.name()), you),
         };
         row["news"] = own["news"].clone();
-        row["asks"] = json!(own["asks"].as_array().map_or(0, Vec::len));
-        row["first"] = own["needs"].get(0).cloned().unwrap_or(Value::Null);
+        row["asks"] = own["counts"]["asks"].clone();
+        let first = own["for_you"].as_array().into_iter().flatten();
+        row["first"] = first
+            .into_iter()
+            .find(|turn| turn["kind"] != "check")
+            .cloned()
+            .unwrap_or(Value::Null);
         row["busy"] = json!(false);
         row
     })
@@ -1563,42 +1546,40 @@ struct Open {
 
 /// The items of "A chat needs me" in an overview, in its order (docs/web-client.md
 /// "Notifications"): `#4: pick a layout`, `Approve land #5`, `2 to check`. A task's words are its
-/// row's (`needs::TaskNeed::line`) and open its thread in `chat`, or the project's own.
+/// row's (`needs::Ask::line`) and open its thread in `chat`, or the project's own.
 fn attention(project: u64, chat: Option<&str>, overview: &Value) -> Vec<Open> {
     let mut open = Vec::new();
-    let thread = |task: u32| match chat {
+    let thread = |task: u64| match chat {
         Some(chat) => format!("#/c/{chat}/thread/task-{task}"),
         None => format!("#/p/{project}/thread/task-{task}"),
     };
-    let line_of = |task: u64| {
-        let asks = overview["task_asks"].as_array().into_iter().flatten();
-        let mut found = asks.filter(|ask| ask["task"].as_u64() == Some(task));
-        found.next().and_then(|ask| ask["line"].as_str())
-    };
-    for need in overview["needs"].as_array().into_iter().flatten() {
-        let task = need["task"].as_u64().map(|task| task as u32);
-        let url = match task {
-            Some(task) => thread(task),
-            None => format!("#/p/{project}"),
-        };
-        let (key, line) = match (need["kind"].as_str(), task) {
-            (Some("waiting"), Some(task)) => (
-                Key::Task(task),
-                line_of(task.into()).unwrap_or_default().to_string(),
-            ),
-            (Some("approval"), _) => (
-                Key::Approval(need["approval"].as_str().unwrap_or("").to_owned()),
-                need["label"].as_str().unwrap_or("").to_owned(),
-            ),
-            _ => continue,
-        };
+    let turns = || overview["for_you"].as_array().into_iter().flatten();
+    let url = |task: Option<u64>| task.map_or_else(|| format!("#/p/{project}"), thread);
+    for turn in turns() {
+        let task = turn["task"].as_u64();
+        if let (Some("question" | "fix"), Some(task_id)) = (turn["kind"].as_str(), task) {
+            open.push(Open {
+                key: Key::Task(task_id as u32),
+                line: turn["line"].as_str().unwrap_or_default().to_string(),
+                url: url(task),
+                count: 1,
+            });
+        }
+    }
+    // ^ Each request, also one behind a more urgent ask of its thread.
+    for request in overview["approvals"].as_array().into_iter().flatten() {
         open.push(Open {
-            key,
-            line,
-            url,
+            key: Key::Approval(request["approval"].as_str().unwrap_or("").to_owned()),
+            line: request["label"].as_str().unwrap_or("").to_owned(),
+            url: url(request["task"].as_u64()),
             count: 1,
         });
     }
+    let line_of = |task: u64| {
+        turns()
+            .find(|turn| turn["task"].as_u64() == Some(task))
+            .and_then(|turn| turn["line"].as_str())
+    };
     let checks = overview["to_check"].as_u64().unwrap_or(0) as usize;
     if checks > 0 {
         // ^ Items of one task say that task's line.
@@ -1917,7 +1898,10 @@ fn flush_needs(app: &Arc<App>, watch: &Watch, new: Vec<(u64, Key)>, badge: usize
 fn watch_overview(app: &Arc<App>, scope: &Scope, watch: &mut Watch) {
     let overview = overview(app, scope);
     let mut text = overview.to_string();
-    let mut needs = overview["needs"].as_array().map_or(0, Vec::len);
+    // ^ The badge counts what asks more than a look at To check items: those fold into the
+    // push's own line.
+    let waits = |body: &Value| body["counts"]["needs"].as_u64().unwrap_or(0) as usize;
+    let mut needs = waits(&overview);
     let mut open = attention(scope.project, None, &overview);
     // ^ What the open chats own needs the owner too: the push and the badge count it (a chat's
     // To check items fold into the project's one line).
@@ -1929,7 +1913,7 @@ fn watch_overview(app: &Arc<App>, scope: &Scope, watch: &mut Watch) {
         let own = overview_of(app, scope, Some(name));
         // ^ A change of what a chat owns is published as a `tasks` event too: its page reads its own overview again.
         text.push_str(&own.to_string());
-        needs += own["needs"].as_array().map_or(0, Vec::len);
+        needs += waits(&own);
         let private = chat["private"] == true;
         for mut item in attention(scope.project, Some(name), &own) {
             if private {
@@ -2154,7 +2138,7 @@ pub fn overviews(app: &App) -> Outcome<Value> {
 }
 
 /// What waits for the owner in every open chat of every granted project, one entry per chat that
-/// has anything: the chat's own `needs`, `asks` and `check_items` as its overview has them, so the
+/// has anything: the chat's own `for_you` rows as its overview has them, so the
 /// For you list of Home holds the rows of each chat's For you pill and its count is the sum of
 /// the chats' `counts` (docs/web-client-tasks.md "Home").
 pub fn for_you(app: &App) -> Outcome<Value> {
@@ -2163,9 +2147,7 @@ pub fn for_you(app: &App) -> Outcome<Value> {
     for scope in scopes(&snapshot, &app.site.access) {
         let project = overview(app, &scope);
         for row in project["chats"].as_array().into_iter().flatten() {
-            let waits = ["needs", "check"]
-                .iter()
-                .any(|kind| row["counts"][kind].as_u64().unwrap_or_default() > 0);
+            let waits = row["counts"]["turns"].as_u64().unwrap_or_default() > 0;
             // ^ A chat that runs in several projects is one entry, under its first.
             let own =
                 row["main"] == true || row["projects"][0].as_str() == Some(scope.name.as_str());
@@ -2179,8 +2161,7 @@ pub fn for_you(app: &App) -> Outcome<Value> {
             };
             chats.push(json!({
                 "project": scope.project, "chat": name, "shown": row["shown"], "main": row["main"],
-                "needs": body["needs"], "asks": body["asks"], "check_items": body["check_items"],
-                "task_asks": body["task_asks"],
+                "for_you": body["for_you"],
             }));
         }
     }

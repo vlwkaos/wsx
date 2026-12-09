@@ -7,6 +7,7 @@ use crate::{
 };
 use serde_json::Value;
 use std::{cell::Cell, path::PathBuf, sync::mpsc};
+use wsx_core::task::needs::AskKind;
 use wsx_core::task::{
     ledger, owner,
     store::{self, Stamp},
@@ -409,8 +410,11 @@ impl ChatView {
     /// `L` in the thread of a task that waits to land: its task page, with that page's own
     /// question.
     pub fn thread_land(&mut self) -> bool {
-        let need = self.chat.thread_need().filter(|need| need.kind == "land");
-        let Some(id) = need.map(|need| u64::from(need.task)) else {
+        let need = self
+            .chat
+            .thread_need()
+            .filter(|need| need.kind == AskKind::Land);
+        let Some(id) = need.and_then(|need| need.task).map(u64::from) else {
             return false;
         };
         if self.chat.media.is_some() {

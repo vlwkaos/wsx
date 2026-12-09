@@ -53,12 +53,11 @@ fn items(task: u32, state: &str, words: &[&str]) {
     checks::change(PROJECT, |_| Ok(new)).unwrap();
 }
 
-fn need(dir: &TaskDir) -> needs::TaskNeed {
-    needs::task_needs(PROJECT, false)
+fn need(dir: &TaskDir) -> needs::Ask {
+    needs::rows(&needs::Attention::read(PROJECT, false).asks)
         .into_iter()
-        .find(|(_, need)| need.task == dir.id)
+        .find(|need| need.task == Some(dir.id))
         .unwrap_or_else(|| panic!("#{} is no need", dir.id))
-        .1
 }
 
 fn label(dir: &TaskDir) -> (String, &'static str) {
@@ -180,10 +179,11 @@ fn each_kind_of_ready_task_says_what_to_do_check_and_land() {
     assert_eq!(said.check, "the test is missing");
 
     // For you has the row's words, with the title beside them.
-    let you = needs::Attention::read(PROJECT, false).items;
+    let you = needs::rows(&needs::Attention::read(PROJECT, false).asks);
     let first = you.iter().find(|item| item.task == Some(two.id)).unwrap();
-    assert_eq!(first.label, "#1: open, check 2 things, then Land");
-    let title = first.title.clone().expect("the title beside the words");
+    assert_eq!(first.line, "#1: open, check 2 things, then Land");
+    let title = first.title.clone();
+    assert!(!title.is_empty(), "the title beside the words");
 
     // An agent reads neither the words nor the title of what waits in a private chat.
     let hidden = ledger::for_agent(json!({

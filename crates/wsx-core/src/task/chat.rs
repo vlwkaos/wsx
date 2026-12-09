@@ -745,8 +745,8 @@ pub struct Reading {
     pub approvals: Vec<ApprovalLine>,
     /// The open To check items of the tasks this chat owns.
     pub items: Vec<CheckItem>,
-    /// The tasks of this chat that wait for the owner (`needs::task_needs`).
-    pub needs: Vec<super::needs::TaskNeed>,
+    /// What this chat asks the owner (`needs::Attention::of`).
+    pub asks: Vec<super::needs::Ask>,
 }
 
 /// The one read of a chat for the web, the TUI and `wsx chat read`: the names the viewer sees
@@ -788,16 +788,14 @@ pub fn read_for(
         None => Page::default(),
     };
     note_landed(&mut page.rows, store_id);
-    let needs = super::needs::task_needs(store_id, settings.land_auto)
-        .into_iter()
-        .filter(|(chat, _)| dir.is_some_and(|dir| dir.chat == *chat))
-        .map(|(_, need)| need)
-        .collect();
+    let asks = dir.map_or_else(Vec::new, |dir| {
+        super::needs::Attention::read(store_id, settings.land_auto).of(&dir.chat)
+    });
     Ok(Reading {
         page,
         approvals,
         items,
-        needs,
+        asks,
     })
 }
 
@@ -1006,6 +1004,11 @@ fn carrier<'a>(entries: impl IntoIterator<Item = &'a ChatEntry>, at: u64) -> Opt
                 .iter()
                 .rposition(|entry| reply(entry) && entry.unix_ms < at)
         })
+}
+
+/// The id of the reply that asked a request made at `at` (`carrier`).
+pub(super) fn asked_by(log: &[ChatEntry], at: u64) -> Option<u64> {
+    carrier(log, at).and_then(|index| log[index].id())
 }
 
 /// The chat window's entries (`chat_window`) as rows. `approvals`: the pending approvals

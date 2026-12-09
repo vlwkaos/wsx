@@ -377,7 +377,7 @@ pub const QUOTE_REF: &str = "> message ";
 pub enum Answers {
     Message(u64),
     Check(String),
-    /// A task's row, by its line `#<n>: <what to do>` (`needs::TaskNeed::line`).
+    /// A task's row, by its line `#<n>: <what to do>` (`needs::Ask::line`).
     Line(String),
 }
 

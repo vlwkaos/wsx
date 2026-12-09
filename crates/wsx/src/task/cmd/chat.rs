@@ -140,7 +140,7 @@ pub(crate) fn chat(
         page,
         approvals,
         items,
-        needs: _,
+        asks: _,
     } = chat::read_for(
         dir.as_ref(),
         (&name, &project_id),

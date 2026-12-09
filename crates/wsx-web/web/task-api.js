@@ -79,10 +79,10 @@ export function noteDecisions(overview) {
 export async function act(project, item, action) {
   const path = item.kind === "approval"
     ? `api/tasks/${project}/approvals/${item.approval}/${action}`
-    : item.kind === "ask" ? `api/tasks/${project}/asks/${item.id}/${action}`
+    : item.kind === "question" ? `api/tasks/${project}/asks/${item.ask}/${action}`
     : `api/tasks/${project}/t/${item.task}/${action}`;
   const answer = await api(path, { method: "POST", json: {} });
-  const name = item.kind === "approval" || item.kind === "ask" ? item.label : `#${item.task}`;
+  const name = item.kind === "approval" || item.kind === "question" ? item.label : `#${item.task}`;
   announce(name, action, answer);
   await loadTasks(project);
   return answer;

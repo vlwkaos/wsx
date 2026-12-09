@@ -5,8 +5,7 @@ import { html, Loading, plural } from "./lib.js";
 import { Back } from "./ui.js";
 import { threadHash, useStore } from "./store.js";
 import { useForYou } from "./task-api.js";
-import { itemKey, NeedRow, TaskAskRow } from "./tasks.js";
-import { needing } from "./task-words.js";
+import { direct, itemKey, NeedRow, TaskAskRow } from "./tasks.js";
 import { forYouWords } from "./trays.js";
 
 const none = () => {};
@@ -24,13 +23,13 @@ export function ForYou() {
         <ul class="reservoir-list" aria-label="For you">
           ${chats.map((entry) => {
             const project = store.projects.find((each) => each.id === entry.project);
-            const others = needing(entry).filter((item) => item.kind === "approval" || item.kind === "ask");
+            const others = entry.for_you.filter(direct);
             const thread = (key) => { location.hash = threadHash(entry.chat, key); };
             return html`
               <li class="reservoir-band" data-band="chat" key=${`band-${entry.project}-${entry.chat}`}>${project?.name} › ${entry.shown ?? entry.chat}</li>
-              ${(entry.task_asks ?? []).map((need) => html`<${TaskAskRow} key=${`${entry.project}-${itemKey(need)}`} need=${need} onOpen=${thread} />`)}
+              ${entry.for_you.filter((item) => !direct(item)).map((need) => html`<${TaskAskRow} key=${`${entry.project}-${itemKey(need)}`} need=${need} onOpen=${thread} />`)}
               ${others.map((item, index) => html`<${NeedRow} key=${`${entry.project}-${itemKey(item)}`} project=${entry.project} item=${item} index=${index} onActing=${none} onFailed=${none}
-                onReply=${() => thread(`reply-${item.id}`)} onShow=${() => thread(`reply-${item.id}`)} />`)}`;
+                onReply=${() => thread(item.thread)} onShow=${() => thread(item.thread)} />`)}`;
           })}
         </ul>
       </div>`;

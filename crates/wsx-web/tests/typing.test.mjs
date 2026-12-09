@@ -38,7 +38,7 @@ test("no rows, a muted line or another chat's bubble last keeps the name", () =>
 // showed twice (the web check's "the answer's status line is not back").
 test("a waiting task's row stays one, and the answer it got stays its own line", () => {
   const root = { kind: "line", key: "task-1", task: 1, unix_ms: 2000, text: "#1: land it" };
-  const rows = conversation([root], [{ unix_ms: 1000, task: 1, text: "#1 got an answer" }], [], [], [], [{ task: 1, line: "#1: land it", since_unix_ms: 2000 }]);
+  const rows = conversation([root], [{ unix_ms: 1000, task: 1, text: "#1 got an answer" }], [], [], [], [{ task: 1, thread: "task-1", line: "#1: land it", since_unix_ms: 2000, asks: [] }]);
   assert.deepEqual(rows.filter((row) => row.kind !== "ask").map((row) => [row.kind, row.at, row.text]),
     [["line", 1000, "#1 got an answer"], ["need", 2000, "#1: land it"]]);
 });

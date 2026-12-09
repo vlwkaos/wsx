@@ -140,7 +140,7 @@ impl TextForm for LineForm {
     }
 }
 
-/// One item that waits for the owner (`Attention::items`), under its chat.
+/// One thread that waits for the owner (`needs::rows`), under its chat.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct YouRow {
     pub chat: String,
@@ -148,7 +148,7 @@ pub struct YouRow {
     pub shown: String,
     pub kind: String,
     pub label: String,
-    /// The task a task item is about; 0 for an approval, a question and a To check item.
+    /// The task whose thread holds it; 0 for one in a message's thread.
     pub task: u64,
 }
 
@@ -1188,13 +1188,16 @@ fn build(
                         project,
                         shown: shown.clone(),
                         kind: item["kind"].as_str().unwrap_or_default().to_string(),
-                        label: [&item["label"], &item["title"]]
+                        label: [&item["line"], &item["title"]]
                             .into_iter()
                             .filter_map(Value::as_str)
                             .filter(|words| !words.is_empty())
                             .collect::<Vec<_>>()
                             .join(" · "),
-                        task: item["task"].as_u64().unwrap_or_default(),
+                        task: item["thread"]
+                            .as_str()
+                            .and_then(|key| key.strip_prefix("task-")?.parse().ok())
+                            .unwrap_or_default(),
                     });
                 }
             }
@@ -1213,7 +1216,7 @@ fn build(
                     main: chat["main"] == true,
                     last_unix_ms: chat["last_unix_ms"].as_u64().unwrap_or(0),
                     line: line(chat, first, &counts),
-                    asks: first.is_some_and(|item| item["kind"] == "ask"),
+                    asks: first.is_some_and(|item| item["kind"] == "question"),
                     private: chat["private"] == true,
                     busy: false,
                     folder: chat["folder"].as_str().map(str::to_string),
@@ -1271,7 +1274,7 @@ fn line(chat: &Value, need: Option<&Value>, counts: &ChatCounts) -> String {
     // ^ A reply and a goal are markdown: the row shows their words, not the link syntax.
     let plain = crate::ui::chat_markdown::plain;
     match (
-        need.and_then(|item| item["label"].as_str()),
+        need.and_then(|item| item["line"].as_str()),
         text("last_reply"),
         text("goal"),
     ) {
@@ -1316,7 +1319,7 @@ mod tests {
     fn home_lists_the_chats_of_every_project_newest_first() {
         let projects = vec![("wsx".into(), "/a".into()), ("app".into(), "/b".into())];
         let wsx = json!({ "chats": [chat("wsx", "wsx", true, 10), chat("shared", "app", false, 40)],
-                          "for_you": [{ "chat": "wsx", "kind": "ask", "label": "Friday or Monday?", "task": null }] });
+                          "for_you": [{ "chat": "wsx", "kind": "question", "line": "Friday or Monday?", "thread": "reply-3" }] });
         let app = json!({ "chats": [chat("app", "app", true, 30), chat("shared", "app", false, 40),
                                     json!({ "name": "gone", "shown": "gone", "projects": ["app"], "listed": false })] });
         let (chats, items) = build(&projects, &[Some(&wsx), Some(&app)]);
@@ -1331,7 +1334,7 @@ mod tests {
         assert_eq!(items.len(), 1);
         assert_eq!(
             (items[0].chat.as_str(), items[0].kind.as_str()),
-            ("wsx", "ask")
+            ("wsx", "question")
         );
     }
 

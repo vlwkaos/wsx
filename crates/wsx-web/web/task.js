@@ -186,7 +186,7 @@ export function TaskPage({ project, task, onClose, onMention, onReply, grip }) {
   useEventLoad(["task", "manager"], load, (detail) => detail.project == null || (detail.project === project && (detail.task == null || detail.task === task)), [project, task]);
   // An approval or a decision changes the overview, not this task's files.
   const overview = store.tasks[project];
-  useEffect(() => { if (detail) load(); }, [overview?.decisions?.[0]?.approval, overview?.needs?.length]);
+  useEffect(() => { if (detail) load(); }, [overview?.decisions?.[0]?.approval, overview?.for_you?.length]);
   // ^ A wait's sentence counts its minutes, and a wait raises no event: read it again each minute.
   const since = detail?.status?.since_unix_ms;
   useEffect(() => {

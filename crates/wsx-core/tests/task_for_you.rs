@@ -1,15 +1,15 @@
 //! The For you list and the chat's pill counts are one answer (`needs::Attention`):
 //! a chat with one task that waits for an answer, one approval, one open question and one To check
-//! item has four items, three of them needs and one check, and the counts say the same, also summed for the project (the TUI's Workspace marks, the web's Home). Real files
+//! item asks in as many threads as the counts say, also summed for the project (the TUI's Workspace marks, the web's Home). Real files
 //! in a temp state folder, read through the store. A task that waits is one row that says what to
-//! do (`needs::task_needs`), and an answer that quotes it is in its thread. ref: docs/web-client-tasks.md "Home"
+//! do (`needs::rows`), and an answer that quotes it is in its thread. ref: docs/web-client-tasks.md "Home"
 
 use serde_json::json;
 use std::fs;
 use wsx_core::task::chat_host::{ApprovalLine, ChatEvent};
 use wsx_core::task::chats;
 use wsx_core::task::checks::{self, CheckItem};
-use wsx_core::task::needs::{self, YouSource};
+use wsx_core::task::needs;
 use wsx_core::task::store::{self, TaskDir, RECORD_FILE, RESULT_FILE};
 use wsx_core::task::{chat, stall, status, thread, LogEvent};
 
@@ -81,23 +81,27 @@ fn the_list_and_the_counts_of_a_chat_agree() {
     home.append(ask).unwrap();
 
     let attention = needs::Attention::read(PROJECT, false);
-    let you = attention.items.clone();
-    let mut kinds: Vec<&str> = you.iter().map(|item| item.kind).collect();
-    kinds.sort_unstable();
-    assert_eq!(kinds, ["approval", "ask", "check", "waiting"], "{you:?}");
-    assert!(you.iter().all(|item| item.chat == home.name()), "{you:?}");
-    assert!(you
-        .iter()
-        .any(|item| item.source == YouSource::Task(waits.id)));
+    let you = attention.of(home.name());
+    let kinds: Vec<&str> = you.iter().map(|ask| ask.kind.name()).collect();
+    assert_eq!(
+        kinds,
+        ["question", "question", "approval", "check"],
+        "{you:?}"
+    );
 
-    // ^ One entry per task: what to do first, the choices apart, the pictures of its copy.
-    let tasks = needs::task_needs(PROJECT, false);
-    let lines: Vec<&str> = tasks.iter().map(|(_, need)| need.line.as_str()).collect();
+    // ^ One row per thread that asks: the deploy request is in the thread of the reply that asked.
+    let turns = needs::rows(&you);
+    let lines: Vec<&str> = turns.iter().map(|turn| turn.line.as_str()).collect();
     assert_eq!(
         lines,
-        ["#1: Pick a layout for the list", "#2: check look at it"]
+        [
+            "#1: Pick a layout for the list",
+            "Which one?",
+            "#2: check look at it"
+        ]
     );
-    let asked = &tasks[0].1;
+    assert_eq!(you[2].thread, "reply-1", "{you:?}");
+    let asked = &turns[0];
     assert_eq!(asked.options, ["Wide rows", "Two columns"]);
     assert_eq!(
         asked.text,
@@ -113,8 +117,16 @@ fn the_list_and_the_counts_of_a_chat_agree() {
     let names = chat::Names { own: "Atlas" };
     let mut rows = chat::chat_rows(&log.iter().collect::<Vec<_>>(), &[], &[], &[], &names);
     thread::group_checks(&mut rows, &[]);
-    let needs: Vec<_> = tasks.into_iter().map(|(_, need)| need).collect();
-    thread::mark_needs(&mut rows, &needs);
+    thread::mark_asks(&mut rows, &you);
+    // ^ The count, the For you rows and the threads that say they ask are one number.
+    let asking = rows
+        .iter()
+        .filter(|row| row.thread_state == Some(thread::ThreadState::Asks))
+        .count();
+    assert_eq!(
+        (attention.counts[home.name()].turns, turns.len(), asking),
+        (3, 3, 3)
+    );
     let shown: Vec<&str> = thread::rows_of(&rows, "task-1")
         .iter()
         .map(|row| row.text.as_str())
@@ -147,30 +159,32 @@ fn the_list_and_the_counts_of_a_chat_agree() {
         "one open chat: the project's marks are its pills"
     );
     assert_eq!(
-        (own.needs, own.check),
-        (
-            you.iter().filter(|item| item.kind != "check").count(),
-            you.iter().filter(|item| item.kind == "check").count()
-        ),
-        "{own:?} {you:?}"
+        (own.needs, own.check, own.asks, own.open),
+        (2, 1, 2, 1),
+        "{own:?}"
     );
-    assert_eq!((own.needs, own.check, own.open), (3, 1, 1), "{own:?}");
-    // ^ A task with a pending approval of its own is that one row: its approval, counted once.
+    // ^ A task with a pending approval of its own asks through it, in the task's thread, and not
+    // a second time.
     let land: ApprovalLine = serde_json::from_value(
         json!({ "kind": "request", "id": "", "action": "land", "task": waits.id, "unix_ms": 7 }),
     )
     .unwrap();
     store::append_approval(PROJECT, land).unwrap();
-    let both = needs::Attention::read(PROJECT, false);
-    let own = both.counts[home.name()];
-    assert_eq!((own.needs, own.open), (3, 1), "{own:?}");
-    assert!(
-        !both.items.iter().any(|item| item.task == Some(waits.id)),
-        "{both:?}"
-    );
-    assert!(!needs::task_needs(PROJECT, false)
+    let both = needs::Attention::read(PROJECT, false).of(home.name());
+    let of_task: Vec<(&str, &str)> = both
         .iter()
-        .any(|(_, need)| need.task == waits.id));
+        .filter(|ask| ask.task == Some(waits.id))
+        .map(|ask| (ask.kind.name(), ask.thread.as_str()))
+        .collect();
+    assert_eq!(of_task, [("approval", "task-1")], "{both:?}");
+    let log = home.read_log().unwrap();
+    let mut rows = chat::chat_rows(&log.iter().collect::<Vec<_>>(), &[], &[], &[], &names);
+    thread::mark_asks(&mut rows, &both);
+    let in_thread = thread::rows_of(&rows, "task-1");
+    assert!(
+        in_thread.iter().any(|row| row.text.contains("land #1")),
+        "{in_thread:?}"
+    );
 
     // ^ A stop its chat is woken to answer (an orphan) waits on the lead: no For you row and no
     // reminder of the owner's, until the lead asks the owner about it.
@@ -193,8 +207,8 @@ fn the_list_and_the_counts_of_a_chat_agree() {
         let on = status::waits_on(&orphan, &record, false).unwrap().kind;
         let reminded =
             stall::owner_wait(&orphan, &record, &Default::default(), u64::MAX / 2).is_some();
-        let items = needs::Attention::read(PROJECT, false).items;
-        let row = items.iter().any(|item| item.task == Some(orphan.id));
+        let asks = needs::Attention::read(PROJECT, false).asks;
+        let row = asks.iter().any(|ask| ask.task == Some(orphan.id));
         (on, reminded, row)
     };
     assert_eq!(of_owner(), (status::Holder::Lead, false, false));
@@ -203,14 +217,11 @@ fn the_list_and_the_counts_of_a_chat_agree() {
     let question = format!("#{} needs 18 GiB of free memory. Close an app?", orphan.id);
     said(json!({ "kind": "reply", "id": 3, "to": [], "text": question, "asks": true }));
     assert_eq!(of_owner(), (status::Holder::Owner, true, true));
-    // ^ The task's row is the one item: the lead's question is no second one.
-    let items = needs::Attention::read(PROJECT, false).items;
-    assert_eq!(items.iter().filter(|item| item.kind == "ask").count(), 1);
-    let need = needs::task_needs(PROJECT, false)
-        .into_iter()
-        .find(|(_, need)| need.task == orphan.id)
-        .unwrap()
-        .1;
+    // ^ The task's row is the one ask: the lead's question is no second one.
+    let asks = needs::Attention::read(PROJECT, false).asks;
+    let told: Vec<&needs::Ask> = asks.iter().filter(|ask| ask.ask == Some(3)).collect();
+    assert_eq!(told.len(), 1, "{asks:?}");
+    let need = told[0].clone();
     assert_eq!(
         (need.line.as_str(), need.ask),
         ("#3: needs 18 GiB of free memory. Close an app?", Some(3))
@@ -251,7 +262,7 @@ fn the_list_and_the_counts_of_a_chat_agree() {
     store::append_approval(other, request).unwrap();
     let loose = needs::Attention::read(other, false);
     assert!(
-        loose.items.is_empty() && loose.counts.is_empty(),
+        loose.asks.is_empty() && loose.counts.is_empty(),
         "{loose:?}"
     );
     let all = loose.total();

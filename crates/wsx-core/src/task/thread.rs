@@ -6,7 +6,7 @@
 use super::chat::{chat_rows, named_task, ChatRow, Names, RowKind, Speaker};
 use super::chat_host::{quote_of, split_quote, Author, ChatEntry, ChatEvent, Short};
 use super::checks::{CheckItem, CheckState};
-use super::needs::TaskNeed;
+use super::needs::{self, Ask, AskKind};
 use super::view::clip;
 use serde::Serialize;
 use std::collections::{HashMap, HashSet};
@@ -39,7 +39,7 @@ pub fn task_key(task: u32) -> String {
     format!("task-{task}")
 }
 
-/// The task a quoted `#<n>: <what to do>` names (`needs::TaskNeed::line`).
+/// The task a quoted `#<n>: <what to do>` names (`needs::Ask::line`).
 pub(super) fn quoted_task(words: &str) -> Option<u32> {
     let (task, _) = words.strip_prefix('#')?.split_once(':')?;
     task.parse().ok()
@@ -232,6 +232,11 @@ pub fn thread_of(log: &[ChatEntry], id: u64, checks: &[CheckItem]) -> Option<(St
             .map_or_else(String::new, |row| first_words(&row.text, THREAD_WORDS)),
     };
     Some((key, root))
+}
+
+/// The key of the thread that holds reply `id`: the one it is placed in, else the one it roots.
+pub fn of_reply(log: &[ChatEntry], id: u64, checks: &[CheckItem]) -> String {
+    thread_of(log, id, checks).map_or_else(|| format!("reply-{id}"), |(key, _)| key)
 }
 
 fn first_words(text: &str, chars: usize) -> String {
@@ -496,58 +501,73 @@ pub fn group_checks(rows: &mut Vec<ChatRow>, items: &[CheckItem]) {
     set_states_but_asking(rows);
 }
 
-/// A task that waits for the owner is one row saying what to do, and its thread holds the ask
-/// whole. For a view that reads the whole window each time (the TUI); the web does the same with
-/// the `needs` of its chat read.
-pub fn mark_needs(rows: &mut Vec<ChatRow>, needs: &[TaskNeed]) {
-    for need in needs {
-        let key = task_key(need.task);
+/// A thread that asks the owner says so on its root, and holds its asks whole. A task's root is
+/// one row saying what to do; another thread's is the message that asked. `asks` are the chat's
+/// (`needs::Attention::of`). For a view that reads the whole window each time (the TUI).
+pub fn mark_asks(rows: &mut Vec<ChatRow>, asks: &[Ask]) {
+    for turn in needs::rows(asks) {
+        let key = turn.thread.clone();
+        let task = key.strip_prefix("task-").and_then(|task| task.parse().ok());
         let about = |row: &ChatRow| {
             row.key == key
-                || (row.task == Some(need.task) && (row.kind == RowKind::Line || row.post))
+                || (task.is_some() && row.task == task && (row.kind == RowKind::Line || row.post))
         };
         let at = rows.iter().rposition(about).unwrap_or_else(|| {
-            let at = rows.partition_point(|row| row.unix_ms <= need.since_unix_ms);
-            let root = ChatRow::line(key.clone(), need.since_unix_ms, String::new());
+            let at = rows.partition_point(|row| row.unix_ms <= turn.since_unix_ms);
+            let root = ChatRow::line(key.clone(), turn.since_unix_ms, turn.line.clone());
             rows.insert(at, root);
             at
         });
         let root = &mut rows[at];
-        root.kind = RowKind::Line;
-        root.key = key.clone();
-        root.task = Some(need.task);
-        root.text = need.line.clone();
-        root.note = Some(need.check.clone()).filter(|check| !check.is_empty());
-        root.need = Some(match need.lands.as_str() {
-            "" => need.title.clone(),
-            lands => format!("{lands} · {}", need.title),
-        });
-        root.tokens.clear();
         root.thread = None;
         root.thread_state = Some(ThreadState::Asks);
-        // ^ The lead's own reply in the thread is the ask: no second copy of its words.
-        let told = |row: &ChatRow| row.id == need.ask && row.thread.as_deref() == Some(&key);
-        if (need.text.is_empty() && need.options.is_empty())
-            || (need.ask.is_some() && rows.iter().any(told))
-        {
-            continue;
+        // ^ A message that asked stays as written.
+        if task.is_some() {
+            root.kind = RowKind::Line;
+            root.key = key.clone();
+            root.task = task;
+            root.text = turn.line.clone();
+            root.note = Some(turn.check.clone()).filter(|check| !check.is_empty());
+            root.need = Some(match turn.lands.as_str() {
+                "" => turn.title.clone(),
+                lands => format!("{lands} · {}", turn.title),
+            });
+            root.tokens.clear();
         }
-        let choices: String = need
-            .options
+        // ^ A To check item is a row of the thread already.
+        let own = asks
             .iter()
-            .enumerate()
-            .map(|(nth, option)| format!("\n{}) {option}", nth + 1))
-            .collect();
-        let mut ask = ChatRow::line(
-            format!("ask-{key}"),
-            need.since_unix_ms,
-            format!("{}\n{choices}", need.text).trim().to_string(),
-        );
-        ask.kind = RowKind::Message;
-        ask.author = Some(Speaker::Agent);
-        ask.name = Some(format!("#{}", need.task));
-        ask.thread = Some(key);
-        rows.push(ask);
+            .filter(|ask| ask.chat == turn.chat && ask.thread == key && ask.kind != AskKind::Check);
+        for (nth, ask) in own.enumerate() {
+            // ^ The reply that asks is there already: no second copy of its words.
+            let said = |row: &ChatRow| {
+                row.id == ask.ask && (row.key == key || row.thread.as_deref() == Some(&key))
+            };
+            if (ask.text.is_empty() && ask.options.is_empty())
+                || (ask.ask.is_some() && rows.iter().any(said))
+            {
+                continue;
+            }
+            let choices: String = ask
+                .options
+                .iter()
+                .enumerate()
+                .map(|(nth, option)| format!("\n{}) {option}", nth + 1))
+                .collect();
+            let name = ask
+                .task
+                .map_or_else(|| "wsx".into(), |task| format!("#{task}"));
+            let mut row = ChatRow::line(
+                format!("ask-{key}-{nth}"),
+                ask.since_unix_ms,
+                format!("{}\n{choices}", ask.text).trim().to_string(),
+            );
+            row.kind = RowKind::Message;
+            row.author = Some(Speaker::Agent);
+            row.name = Some(name);
+            row.thread = Some(key.clone());
+            rows.push(row);
+        }
     }
 }
 

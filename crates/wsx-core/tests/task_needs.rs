@@ -6,7 +6,7 @@ use serde_json::{json, Value};
 use std::fs;
 use wsx_core::model::workspace::OwnerReminderConfig;
 use wsx_core::task::chains::{Band, Chains};
-use wsx_core::task::needs::{self, NeedKind};
+use wsx_core::task::needs::{self, AskKind};
 use wsx_core::task::stall;
 use wsx_core::task::store::{self, TaskDir, RECORD_FILE};
 use wsx_core::task::view;
@@ -18,7 +18,7 @@ type Case = (
     &'static str,
     &'static str,
     Value,
-    Option<NeedKind>,
+    Option<AskKind>,
     bool,
 );
 
@@ -63,7 +63,7 @@ fn one_rule_decides_the_stage_the_counts_the_push_and_the_band() {
         .unwrap()
         .extend(after.as_object().unwrap().clone());
     let held = json!({ "hold": "the owner tries it first" });
-    use NeedKind::{Land, Stopped, Waiting};
+    use AskKind::{Fix, Land, Question, Stopped};
     let cases: Vec<Case> = vec![
         ("an agent turn", "working", "owner", json!({}), None, false),
         ("checks run", "checking", "owner", json!({}), None, false),
@@ -72,7 +72,7 @@ fn one_rule_decides_the_stage_the_counts_the_push_and_the_band() {
             "waiting",
             "owner",
             waiting("owner"),
-            Some(Waiting),
+            Some(Question),
             true,
         ),
         (
@@ -80,7 +80,7 @@ fn one_rule_decides_the_stage_the_counts_the_push_and_the_band() {
             "waiting",
             "owner",
             waiting("disk"),
-            Some(Waiting),
+            Some(Fix),
             true,
         ),
         (
@@ -106,7 +106,7 @@ fn one_rule_decides_the_stage_the_counts_the_push_and_the_band() {
             "waiting",
             "owner",
             waiting("plan"),
-            Some(Waiting),
+            Some(Question),
             true,
         ),
         (
@@ -296,10 +296,10 @@ fn a_stop_is_never_nobodys_move() {
         (on, need, status::wakes_its_chat(dir, &record))
     };
     let row = |dir: &TaskDir| {
-        needs::task_needs(STOPS, false)
+        needs::Attention::read(STOPS, false)
+            .asks
             .into_iter()
-            .map(|(_, need)| need)
-            .find(|need| need.task == dir.id)
+            .find(|need| need.task == Some(dir.id))
             .unwrap_or_else(|| panic!("#{} has no row", dir.id))
     };
     // ^ The task's event reaches the chat, and the lead answers it with `words`.
@@ -332,14 +332,14 @@ fn a_stop_is_never_nobodys_move() {
     let parked = made("waiting", now - 1_000, after(now), vec![blocked()]);
     assert_eq!(held(&parked), (Task, None, false));
     answered(&parked, &format!("#{} Which one?", parked.id), true);
-    assert_eq!(held(&parked), (Owner, Some(NeedKind::Waiting), false));
+    assert_eq!(held(&parked), (Owner, Some(AskKind::Question), false));
 
     // ^ A failed task is the lead's first; once it replied and the task is still failed, it is
     // `Stopped`, and reads why, what the lead said and what to do.
     let failed = made("failed", now - 1_000, json!({}), vec![]);
     assert_eq!(held(&failed), (Lead, None, true));
     answered(&failed, "I cannot fix this one.", false);
-    assert_eq!(held(&failed), (Owner, Some(NeedKind::Stopped), true));
+    assert_eq!(held(&failed), (Owner, Some(AskKind::Stopped), true));
     let read = row(&failed);
     assert_eq!(read.line, format!("#{}: stopped: it failed", failed.id));
     assert!(read.text.contains("Its chat said: I cannot fix this one."));
@@ -348,9 +348,9 @@ fn a_stop_is_never_nobodys_move() {
     // ^ A dismissed question leaves the task with the owner, not with nobody.
     let dismissed = made("waiting", now - 1_000, waiting("owner"), vec![blocked()]);
     let ask = answered(&dismissed, &format!("#{} Go on?", dismissed.id), true);
-    assert_eq!(held(&dismissed).1, Some(NeedKind::Waiting));
+    assert_eq!(held(&dismissed).1, Some(AskKind::Question));
     chat::dismiss(&chat, ask, wsx_core::task::now_unix_ms()).unwrap();
-    assert_eq!(held(&dismissed), (Owner, Some(NeedKind::Stopped), true));
+    assert_eq!(held(&dismissed), (Owner, Some(AskKind::Stopped), true));
 
     // ^ Past `CHAT_ANSWERS` stops the lead still holds it (kaos #9: one blocked, five orphans).
     let log = vec![blocked(), orphan(), orphan(), orphan(), orphan(), orphan()];
@@ -361,7 +361,7 @@ fn a_stop_is_never_nobodys_move() {
 
     // ^ A lead that does not answer within the reminder's first hours leaves it to the owner.
     let silent = made("waiting", 1, waiting("owner"), vec![orphan()]);
-    assert_eq!(held(&silent).1, Some(NeedKind::Stopped));
+    assert_eq!(held(&silent).1, Some(AskKind::Stopped));
     let read = row(&silent);
     assert!(
         read.text.ends_with("Its chat has not answered."),
@@ -386,10 +386,13 @@ fn a_stop_is_never_nobodys_move() {
         waiting("owner"),
         vec![stop(status::STOPPED_BY_REQUEST)],
     );
-    assert_eq!(held(&asked_for), (Owner, Some(NeedKind::Stopped), false));
+    assert_eq!(held(&asked_for), (Owner, Some(AskKind::Stopped), false));
 
     // ^ No row of the owner's is empty of what to do.
-    for (_, need) in needs::task_needs(STOPS, false) {
-        assert!(!need.text.is_empty() || need.kind == "land", "{need:?}");
+    for need in needs::Attention::read(STOPS, false).asks {
+        assert!(
+            !need.text.is_empty() || need.kind == AskKind::Land,
+            "{need:?}"
+        );
     }
 }

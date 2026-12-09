@@ -32,23 +32,31 @@ export function conversation(entries, resolutions, approvals = [], checks = [], 
   }));
   // ^ A task's items are in its thread, under the task's row (wsx-core `thread::group_checks`): the chat shows the row.
   for (const item of checks) rows.push({ kind: "check", at: item.added_unix_ms, key: `check-${item.id}`, item, thread: `task-${item.task}` });
-  // ^ A task that waits for the owner is one row saying what to do, where its newest line is, and its
-  // thread holds the ask whole (wsx-core `thread::mark_needs`). `needs` is whole in every read, so an
-  // answered one goes.
+  // ^ A thread that asks the owner says so on its root and holds its asks whole (wsx-core
+  // `thread::mark_asks`). `needs` is whole in every read, so an answered one goes.
   for (const need of needs) {
-    const key = `task-${need.task}`;
-    const at = rows.findLastIndex((row) => row.key === key || (row.task === need.task && (row.kind === "line" || row.post)));
+    const key = need.thread;
+    const task = key.startsWith("task-") ? need.task : null;
+    const at = rows.findLastIndex((row) => row.key === key || (task != null && row.task === task && (row.kind === "line" || row.post)));
     const when = at < 0 ? need.since_unix_ms : rows[at].at;
-    const root = { ...rows[at], kind: "need", key, task: need.task, at: when, unix_ms: when, text: need.line, need, thread: null, thread_state: "asks", post: false };
+    // ^ A task's root says what to do; a message that asked stays as written.
+    const root = task != null || at < 0
+      ? { ...rows[at], kind: "need", key, task, at: when, unix_ms: when, text: need.line, need, thread: null, thread_state: "asks", post: false }
+      : { ...rows[at], thread: null, thread_state: "asks" };
     if (at < 0) rows.push(root); else rows[at] = root;
-    if (need.kind === "check") continue;
-    // ^ The lead's own reply in the thread is the ask: no second copy of its words.
-    const told = need.ask == null ? -1 : rows.findIndex((row) => row.id === need.ask && row.thread === key);
-    // ^ A land is asked above the task's To check items, which the host adds just before it.
-    const askedAt = need.kind !== "land" ? need.since_unix_ms
-      : Math.min(need.since_unix_ms, ...rows.filter((row) => row.kind === "check" && row.thread === key).map((row) => row.at - 1));
-    if (told < 0) rows.push({ kind: "ask", key: `ask-${key}`, thread: key, at: askedAt, name: `#${need.task}`, text: need.text, attachments: need.attachments, need });
-    else rows[told] = { ...rows[told], kind: "ask", need };
+    for (const [nth, ask] of need.asks.entries()) {
+      // ^ The reply that asks is there already: no second copy of its words.
+      const told = ask.ask == null ? -1 : rows.findIndex((row) => row.id === ask.ask && (row.key === key || row.thread === key));
+      if (told >= 0) {
+        if (rows[told].thread === key) rows[told] = { ...rows[told], kind: "ask", need: ask };
+        continue;
+      }
+      if (!ask.text && !ask.options.length) continue;
+      // ^ A land is asked above the task's To check items, which the host adds just before it.
+      const askedAt = ask.kind !== "land" ? ask.since_unix_ms
+        : Math.min(ask.since_unix_ms, ...rows.filter((row) => row.kind === "check" && row.thread === key).map((row) => row.at - 1));
+      rows.push({ kind: "ask", key: `ask-${key}-${nth}`, thread: key, at: askedAt, name: ask.task != null ? `#${ask.task}` : "wsx", text: ask.text, attachments: ask.attachments, need: ask });
+    }
   }
   // ^ After the needs: a resolution is no task's newest line, whatever its time (a waiting row put
   // there took the answer's line away and showed the task twice).

@@ -129,6 +129,21 @@ An `owner` wait's `waiting.reason` is the worker's whole summary (`text::questio
 - `new --files <glob>` (repeatable; `add --files` extends) records `files` in `task.json`: at most 64 globs, each at most 256 bytes, relative to the checkout, without `..`, a valid glob (`*` stays in one folder, `**` crosses folders). A glob without wildcards also covers what is under it. A `new` whose globs meet another open task's is made all the same and plans at once; `list` and `show` name the overlap.
 - `list --json` gives each open task `overlaps: [{id, count, complete, declared}]`. A task's paths are those its revisions changed plus its `files` globs. Changed paths shared exactly come first; only when none are shared does a meeting through a glob count (`declared: true`). Two wildcard globs meet when their literal heads and tails agree (`src/*.rs` meets `src/**/*.rs`, not `src/*.md`). `show --json` adds up to 20 of the meeting `paths` per task. `complete` is false when a side kept fewer paths than it changed.
 
+## Asks
+
+An **ask** is one thing that waits for the owner (`task::needs::Ask`), derived at each read from the task records, `checks.jsonl`, `approvals.jsonl` and the chat logs; nothing stores it. `needs::Attention::read` is the one reading: the web, the TUI, the ledger's `for_you`, the push and the counts all use it.
+
+| `kind` | Comes from | The owner |
+|---|---|---|
+| `question` | a task that waits on the owner's answer, or an open question of a chat | answers (choices, Reply, Dismiss) |
+| `fix` | a task that waits on disk or a failed sign-in | frees space or signs in; it then goes on |
+| `stopped` | a tried stop ("Status") | `Try again` or `Close it` |
+| `approval` | a pending request | Approve, Deny |
+| `land` | a ready task nobody else holds | Land or Close |
+| `check` | an open To check item | Reply, Fail, Pass |
+
+Each ask has the key of the thread it is answered in: `task-<n>` for one of a task (also an approval of that task, which then is the task's only ask besides its To check items), else the thread of the reply that asks (`reply-<id>`). **For you** is one row per thread that asks (`needs::rows`): its most urgent ask, in the order of the table (`fix` second). The counts (`ChatCounts.turns`) are those rows, so a number and its list agree. A lead's question that a task's row asks is that row only.
+
 ## Working copy
 
 `<parent of main checkout>/<repo>-t<n>`: a detached `git worktree` at `--from <ref>` (default: the default branch; recorded as `base`), filled by an APFS clone (plain copy as fallback) of every top-level entry except `.git` and `target/<profile>/incremental` (see Build output), then `git reset --hard`, `git clean -fd` (ignored build output stays warm) and `git switch -c wsx/t<n>`. Ignored files such as `.env` are copied and readable by the worker (a run copy of a deploy, release or commit check gets no `.work`); nested worktrees are removed. Projects with `.gitmodules` are refused. A failure removes all of it.

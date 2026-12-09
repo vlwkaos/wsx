@@ -97,9 +97,13 @@ pub fn for_agent(mut ledger: Value) -> Value {
             .as_str()
             .is_some_and(|chat| private.iter().any(|name| name == chat))
         {
-            item["label"] = "".into();
-            if let Some(title) = item.get_mut("title") {
-                *title = "".into();
+            for words in ["line", "title", "text", "check"] {
+                if let Some(value) = item.get_mut(words) {
+                    *value = "".into();
+                }
+            }
+            if let Some(options) = item.get_mut("options") {
+                *options = Value::Array(Vec::new());
             }
         }
     }
@@ -221,7 +225,7 @@ fn build_with(
         // ^ Open "To check" items: a release waits for them (docs/tasks.md "To check").
         "to_check": checks::open_items(&project_id).map_or(0, |items| items.len()),
         // ^ Everything that waits for the owner in the project's chats (the TUI's For you list).
-        "for_you": attention.items,
+        "for_you": super::needs::rows(&attention.asks),
         // ^ Spend today and in 7 days, workers and lead apart (docs/tasks.md "Usage").
         "usage": if with_usage { usage::project(&project_id, now) } else { Value::Null },
         "main": main_checkout,

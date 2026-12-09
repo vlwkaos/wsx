@@ -4,7 +4,7 @@ import { ago, html, Icon, keepIn, Loading, READ_EVENT, readMap, unreadNews, useE
 import { api } from "./api.js";
 import { can, chatHash, parseRoute, useStore } from "./store.js";
 import { loadTasks, useForYou } from "./task-api.js";
-import { agentWords, needTone, needWords } from "./task-words.js";
+import { agentWords, needTone } from "./task-words.js";
 import { forYouWords, shownTrays, TrayIcons, trayCounts, trayWords } from "./trays.js";
 import { Dots } from "./bubbles.js";
 import { PrivateMark, toast } from "./ui.js";
@@ -52,7 +52,7 @@ function folderSections(rows) {
 // chat has any task. Agent sessions are not the chat's news: their states show in the Sessions list.
 function statusLine({ chat, news }) {
   if (news) return { text: news.text.split("\n")[0], thread: news.thread };
-  if (chat.first) return { text: needWords(chat.first), tone: needTone(chat.first) };
+  if (chat.first) return { text: chat.first.line, tone: needTone(chat.first) };
   // ^ What only the owner can check waits for them, before a release (docs/tasks.md "To check").
   if (chat.counts?.check) return { text: `${chat.counts.check} to check` };
   if (chat.last_reply) return { text: chat.last_reply, thread: chat.last_thread };
@@ -165,7 +165,7 @@ function FolderSheet({ row, folders, onPick, onClose }) {
 function ForYouRow({ chats }) {
   const { total, words } = forYouWords(chats);
   if (!total) return null;
-  const counts = trayCounts({ counts: { running: 0, open: 0, needs: total, check: 0 } });
+  const counts = trayCounts({ counts: { running: 0, open: 0, turns: total } });
   return html`
     <li class="row" data-key="for-you">
       <a class="row-link list-row chat-row" href="#/for-you" aria-label=${`For you, ${words}`}>

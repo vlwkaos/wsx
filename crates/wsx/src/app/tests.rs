@@ -6354,20 +6354,15 @@ fn a_dash_folds_the_chats_items_to_their_counts() {
         let drawn = draw_chats(app, 80);
         drawn.content.iter().map(|cell| cell.symbol()).collect()
     };
-    let need = |task: u32, kind: &'static str, line: &str| Item::Task {
+    use wsx_core::task::needs::{Ask, AskKind};
+    let need = |task: u32, kind: AskKind, line: &str| Item::Task {
         key: format!("task-{task}"),
-        need: Box::new(wsx_core::task::needs::TaskNeed {
-            task,
+        need: Box::new(Ask {
+            task: Some(task),
             kind,
+            thread: format!("task-{task}"),
             line: line.into(),
-            title: String::new(),
-            check: String::new(),
-            lands: String::new(),
-            close: false,
-            since_unix_ms: 0,
-            text: String::new(),
-            options: Vec::new(),
-            ask: None,
+            ..Ask::default()
         }),
     };
     let check = Item::Check(Box::new(
@@ -6386,8 +6381,8 @@ fn a_dash_folds_the_chats_items_to_their_counts() {
     chat.loaded = true;
     chat.items = vec![
         approval.clone(),
-        need(2, "land", "#2: land it, or say what to change"),
-        need(4, "check", "#4: check the row is one block"),
+        need(2, AskKind::Land, "#2: land it, or say what to change"),
+        need(4, AskKind::Check, "#4: check the row is one block"),
     ];
     chat.every = chat.items.iter().cloned().chain([check]).collect();
     assert!(screen(&mut app).contains("#2: land it"));

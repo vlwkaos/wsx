@@ -66,7 +66,7 @@ export function update(patch) {
 // The count changes when the data loads and when an opened item is answered.
 let badge = null;
 const blockedCount = () => listedSessions(state.sessions).filter((session) => isAgent(session) && stateOf(session).key === "blocked").length;
-const needsCount = () => Object.values(state.tasks).reduce((sum, overview) => sum + (overview?.needs?.length ?? 0), 0);
+const needsCount = () => Object.values(state.tasks).reduce((sum, overview) => sum + (overview?.counts?.needs ?? 0), 0);
 function showBadge() {
   if (!state.loaded || !("setAppBadge" in navigator)) return;
   const count = blockedCount() + needsCount();

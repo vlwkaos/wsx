@@ -22,6 +22,7 @@ use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 use wsx_core::task::chat::{ChatRow, RowKind, Speaker, Token};
 use wsx_core::task::chat_host::Level;
+use wsx_core::task::needs::AskKind;
 
 /// Below this width a To check row drops where to look.
 const WHERE_MIN_WIDTH: usize = 100;
@@ -456,7 +457,7 @@ pub fn hints(chat: &ChatScreen) -> Vec<String> {
                 ];
             }
             let mut hints = vec!["(i)message".into(), "(/)find".into()];
-            if let Some(need) = chat.thread_need().filter(|need| need.kind == "land") {
+            if let Some(need) = chat.thread_need().filter(|need| need.kind == AskKind::Land) {
                 let hint = if need.close { "(L)close" } else { "(L)and" };
                 hints.insert(0, hint.into());
             }
@@ -1302,7 +1303,7 @@ fn item_lines(chat: &ChatScreen, width: usize) -> (Vec<Line<'static>>, Option<us
 fn folded_line(chat: &ChatScreen, width: usize) -> Line<'static> {
     let count = |of: fn(&Item) -> bool| chat.items.iter().filter(|item| of(item)).count();
     let asks = count(|item| match item {
-        Item::Task { need, .. } => need.kind != "check",
+        Item::Task { need, .. } => need.kind != AskKind::Check,
         Item::Ask { .. } => true,
         _ => false,
     });
