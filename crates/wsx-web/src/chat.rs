@@ -517,7 +517,7 @@ impl Chat {
     /// `task_root` gives open task `n`, as attachments that name what the message named (`src`: the path, or `task/<n>/<path>`); a video
     /// also names the jpg beside it as its poster. The rule is `grant`'s, and a file outside its
     /// root, a secret, another type or a task that is not open is left out, so the page shows its
-    /// alt text. A file of any age. ref: docs/web-client.md "Media"
+    /// alt text. A file of any age, and no cap: the message chose each link. ref: docs/web-client.md "Media"
     pub fn granted_files(
         &self,
         text: &str,
@@ -544,9 +544,6 @@ impl Chat {
             file.src = Some(address);
             if !found.iter().any(|existing| existing.hash == file.hash) {
                 found.push(file);
-            }
-            if found.len() == MAX_ATTACHMENTS {
-                break;
             }
         }
         found
@@ -1644,4 +1641,30 @@ pub fn projects_view(snapshot: &Snapshot, access: &Access) -> Vec<Value> {
             json!({ "id": project.id, "name": project.name, "worktrees": worktrees })
         })
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::fs;
+
+    #[test]
+    fn a_message_shows_every_picture_it_links_past_eight() {
+        let dir = std::env::temp_dir().join(format!("wsx-granted-{}", std::process::id()));
+        let (project, state) = (dir.join("project"), dir.join("state"));
+        fs::create_dir_all(&project).unwrap();
+        let mut text = String::new();
+        for n in 0..12u8 {
+            // ^ A PNG signature, then bytes that make each file its own.
+            let mut png = b"\x89PNG\r\n\x1a\n".to_vec();
+            png.extend([n; 32]);
+            fs::write(project.join(format!("{n}.png")), png).unwrap();
+            text.push_str(&format!("![check {n}](files/{n}.png)\n"));
+        }
+        let media = Media::open(&state, Default::default()).unwrap();
+        let root = Root::pin(&project).unwrap();
+        let shown = Chat::new().granted_files(&text, &root, &|_| None, &media);
+        let _ = fs::remove_dir_all(&dir);
+        assert_eq!(shown.len(), 12);
+    }
 }
