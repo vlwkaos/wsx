@@ -552,6 +552,13 @@ impl Host {
                 return Ok(());
             }
             self.check_orphan();
+            // ^ The one place a review job starts: whenever the task is the review job's
+            // (`status::under_review`, what its status says), whatever made it so (a result, a
+            // resume, the end of an `after` wait). A ready task whose `after` wait ended sat a
+            // day as "under review" with no review, as only some paths started one (2026-12-08).
+            if self.record.state == TaskState::Ready && self.turn.is_none() {
+                self.start_review();
+            }
             // ^ The limit slot is held only while the agent runs a turn.
             // ref: docs/tasks.md "Claude adapter"
             if self.turn.is_none() {
@@ -1040,7 +1047,6 @@ impl Host {
                         until_ms: None,
                     });
                 self.move_to(TaskState::Ready, waiting);
-                self.start_review();
             }
             state => {
                 self.set_state(state);
@@ -1371,10 +1377,8 @@ impl Host {
         }
         self.record.after = None;
         self.save();
-        self.log(LogEvent::AfterEnded {
-            task,
-            landed: text.is_some(),
-        });
+        let landed = text.is_some();
+        self.log(LogEvent::AfterEnded { task, landed });
         // ^ A task that has not started starts, also when `task` was closed: the lead hears
         // of it from the event of the closing.
         if self.awaits_start() {
@@ -1384,8 +1388,10 @@ impl Host {
         if parked {
             return Ok(format!("#{task} is over: the build started"));
         }
-        match text {
+        // ^ An `after` with no text (`--because files`) has nothing to add.
+        match text.filter(|text| !text.trim().is_empty()) {
             Some(text) => self.add(text, Vec::new(), None),
+            None if landed => Ok(format!("#{task} landed: the wait is over")),
             None => Ok(format!("#{task} was closed: the wait is over")),
         }
     }
@@ -3755,10 +3761,7 @@ impl Host {
                     }),
                 );
             }
-            None => {
-                self.set_state(state);
-                self.start_review();
-            }
+            None => self.set_state(state),
             Some(AfterRebase::Land) => {
                 let finished = if state == TaskState::Ready {
                     self.land_on_tip()
