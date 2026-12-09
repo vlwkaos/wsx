@@ -1,6 +1,7 @@
 """One screen of render.mjs's fixture in the built TUI, written as an HTML page of the painted cells.
 Arguments: the wsx binary, the project folder, the chat's "<name> (lead)", the columns, the HTML
-file, the header's pause words ("" for none) and the screen (chat, tasks, foryou). With MOCK in the
+file, the header's pause words ("" for none) and the screen (chat, tasks, foryou, threads, thread:
+#617's). With MOCK in the
 environment (render.mjs `MOCK`) the painted cells are edited into the proposed screen.
 """
 import html
@@ -18,8 +19,8 @@ wsx, project, lead, cols, out, paused, screen = sys.argv[1:]
 ROWS = 40
 MOCK = json.loads(os.environ.get('MOCK', 'null'))
 # ^ The proposal drops the items pinned over the composer, one row each: a taller screen less those
-# rows is the same screen with older rows above.
-PINNED = len(MOCK['mine']) if MOCK and lead.startswith('Rowan') and screen != 'foryou' else 0
+# rows is the same screen with older rows above. The approval is a row of its own there.
+PINNED = len(MOCK['mine']) + 1 if MOCK and lead.startswith('Rowan') and screen in ('chat', 'tasks') else 0
 # ^ crates/wsx/src/ui/theme.rs
 TEXT, MUTED, SUBTLE = (224, 229, 237), (143, 152, 166), (99, 108, 123)
 ACCENT, SECONDARY, SUCCESS, WORKING = (102, 153, 255), (184, 140, 240), (88, 190, 112), (137, 220, 158)
@@ -31,7 +32,9 @@ def line_of(row):
 
 
 def put(row, at, words, colour):
-    row[at:at + len(words)] = [(char, colour) for char in words]
+    # ^ A wide character takes the next cell too.
+    cells = [(each, colour) for char in words for each in ([char, ' '] if unicodedata.east_asian_width(char) in 'WF' else [char])]
+    row[at:at + len(cells)] = cells
 
 
 def swap(row, old, new, colour):
@@ -45,35 +48,122 @@ def yours(word):
     return YOURS if word in ('Your turn', 'Stopped') else MUTED
 
 
-def propose(inks, fills):
-    """The built screen edited into the proposal: one colour, for the owner's turn only."""
+def chip(stage):
+    return '[%s]' % stage if stage else ''
+
+
+def lay(row, at, spans):
+    for text, colour in spans:
+        put(row, at, text, colour)
+        at += len(text)
+
+
+def lists(inks, fills):
+    """For you (its filter on) and a chat's Threads (All): the same rows, drawn whole."""
     width = len(inks[0])
-    blank = [(' ', TEXT)] * width
-    if screen == 'foryou':
-        body = [[('Showing ', MUTED), ('For you %d' % len(MOCK['mine']), TEXT), ('   All %d   (f)ilter' % (len(MOCK['mine']) + len(MOCK['rest'])), MUTED)], [], [('wsx', TEXT)]]
-        for words, task, state, _, age in MOCK['mine']:
-            words = ('#%d: ' % task if task else '') + words
-            room = width - 22
-            words = words if len(words) <= room else words[:room - 1] + '…'
-            body.append([('   ', TEXT), (state.ljust(11), yours(state)), (words.ljust(room + 2), TEXT), (age, SUBTLE)])
-        for y in range(2, ROWS - 1):
-            inks[y], fills[y] = list(blank), [(' ', False, None)] * width
-        for y, spans in enumerate(body, 2):
-            at = 1
-            for text, colour in spans:
-                put(inks[y], at, text, colour)
-                at += len(text)
+    mine = screen == 'foryou'
+    rows = MOCK['mine'] if mine else MOCK['mine'] + MOCK['rest']
+    counts = ['For you %d' % len(MOCK['mine']), 'All %d' % (len(MOCK['mine']) + len(MOCK['rest']))]
+    head = [('Showing ' if mine else 'Threads   ', MUTED), (counts[0], TEXT if mine else MUTED), ('   ', MUTED), (counts[1], MUTED if mine else TEXT), ('   (f)ilter', MUTED)]
+    body = [head, []] + ([[('wsx', TEXT)]] if mine else [])
+    for words, task, state, _, age, *stage in rows:
+        words = ('#%d: ' % task if task and not words.startswith('#') else '') + words
+        mark = chip(stage[0] if stage else None)
+        # ^ Under the filter every row is the owner's turn, so only Stopped is said.
+        said = '' if mine and state == 'Your turn' else state
+        room = width - 14 - len(mark) - 9
+        words = words if len(words) <= room else words[:room - 1] + '…'
+        body.append([('  ', TEXT), (said.ljust(9 if mine else 13), yours(state)), (words + ' ', TEXT), (mark.ljust(room - len(words) + len(mark)), MUTED), ('  ' + age, MUTED)])
+    # ^ A chat's header and its line above stay; the screen below them is drawn.
+    top = next((y for y, row in enumerate(inks) if re.match(r' ?Threads +\d', line_of(row))), 2)
+    for y in range(top, len(inks) - 1):
+        inks[y], fills[y] = [(' ', TEXT)] * width, [(' ', False, None)] * width
+    for y, spans in enumerate(body, top):
+        lay(inks[y], 1, spans)
+    header_counts(inks)
+
+
+def header_counts(inks):
+    """The chat header's counts: one, of the owner's turns."""
+    for row in inks[:3]:
+        found = re.search(r'(\d+ questions?)?[ \d]*(to check)?[ \d]*(approvals?)$', line_of(row).rstrip())
+        if found and found[0].strip():
+            words = '%d for you' % len(MOCK['mine'])
+            put(row, found.start(), words.rjust(len(found[0]))[-len(found[0]):], YOURS)
+
+
+def need_rows(inks, fills, rail):
+    """A waiting task's row: what to do, then its word, title and step; the note and the files go."""
+    titles = {row[1]: row[3] for row in MOCK['mine'] if row[1]}
+    y = 0
+    while y < len(inks):
+        task = re.match(r' ?#(\d+): ', line_of(inks[y][rail:]))
+        if task:
+            end = next((x for x in range(y + 1, y + 4) if re.match(r' ?(your turn|stopped|Your turn|Stopped) · ', line_of(inks[x][rail:]))), None)
+            if end is not None:
+                number = int(task[1])
+                word = 'Stopped' if number == 619 else 'Your turn'
+                for _ in range(y + 1, end):
+                    del inks[y + 1], fills[y + 1]
+                    inks.insert(0, [(' ', TEXT)] * len(inks[0]))
+                    fills.insert(0, [(' ', False, None)] * len(inks[0]))
+                    y += 1
+                sub = inks[y + 1]
+                at = re.search(r'(?i)your turn|stopped', line_of(sub[rail:])).start() + rail
+                swap(inks[y], 'stopped: it failed', 'it failed', inks[y][rail + 8][1])
+                sub[at:] = [(' ', TEXT)] * (len(sub) - at)
+                rest = ' · %s %s' % (titles.get(number, ''), chip(MOCK['stages'].get(str(number))))
+                lay(sub, at, [(word, YOURS), (rest[:len(sub) - at - len(word)], MUTED)])
+        y += 1
+
+
+def propose(inks, fills):
+    """The built screen edited into the proposal: one colour, for the owner's turn only, and
+    one grey."""
+    width = len(inks[0])
+    if screen in ('foryou', 'threads'):
+        lists(inks, fills)
         return
     # ^ The column of the rail's right line on a wide screen.
     rail = line_of(inks[1]).find('│') + 1 if width >= 120 else 0
     # ^ The items pinned over the composer go: they are the For you filter of Threads (T).
-    pinned = [y for y, row in enumerate(inks) if re.search(r'^ ?(▸| ) (asks you|asks|a\d)  +\S', line_of(row[rail:]))]
-    assert len(pinned) == PINNED, (pinned, PINNED)
+    pinned = [y for y, row in enumerate(inks) if re.search(r'^ ?(▸| ) (your turn|stopped|asks|a\d) +[^· ]', line_of(row[rail:]))]
+    assert not PINNED or len(pinned) == PINNED, (pinned, PINNED)
     for y in reversed(pinned):
         del inks[y], fills[y]
+    header_counts(inks)
+    if screen == 'thread':
+        for row in inks:
+            at = line_of(row).find('› Thread', rail)
+            if at >= 0:
+                words = [(char, MUTED) for char in ' · #617 %s' % chip(MOCK['stages']['617'])]
+                at += len('› Thread')
+                gap = line_of(row).index('      ', at)
+                row[at:at] = words
+                del row[gap + len(words):gap + 2 * len(words)]
+                break
+    need_rows(inks, fills, rail)
+    if screen == 'thread':
+        # ^ The ask's words show once, in the ask itself.
+        y = next(y for y, row in enumerate(inks) if line_of(row[rail:]).strip().startswith('#617: '))
+        del inks[y], fills[y]
+        inks.insert(3, [(' ', TEXT)] * width)
+        fills.insert(3, [(' ', False, None)] * width)
+    # ^ An approval's tag and its thread's bar say the same thing: one line, with the words.
+    for row in inks:
+        tag = line_of(row).find('Your turn: a1  ')
+        if tag >= 0:
+            del row[tag:tag + len('Your turn: a1  ')]
+            row.extend([(' ', TEXT)] * (width - len(row)))
+        bar = re.search(r'↳ (● )?(your turn|lead working|done) · \d+ repl(y|ies) · [^:]+: ', line_of(row))
+        if bar:
+            at = bar.start()
+            rest = line_of(row)[bar.end():].rstrip()
+            word = bar[2].capitalize()
+            row[at:] = [(' ', TEXT)] * (len(row) - at)
+            lay(row, at, [('↳ ', MUTED), (word, yours(word)), ((': ' + rest)[:len(row) - at - 2 - len(word)], MUTED)])
     # ^ The bar beside a question or a post: the chat's own column.
     bar = rail + 1
-    failed = False
     for row in inks:
         text = line_of(row)
         for at, (char, colour) in enumerate(row):
@@ -81,33 +171,29 @@ def propose(inks, fills):
                 row[at] = (' ', TEXT)
             elif colour == DONE:
                 row[at] = (char, TEXT)
-            elif colour in (WORKING, SUCCESS, WARNING, SECONDARY):
+            elif colour in (WORKING, SUCCESS, WARNING, SECONDARY, SUBTLE):
                 row[at] = (char, MUTED)
         if re.search(r'You +\d\d:\d\d', text):
             swap(row, 'You', 'You', TEXT)
         swap(row, '  warn', '', TEXT)
-        if 'asks you ·' in text:
-            at = text.index('asks you ·')
-            word = 'Stopped' if failed else 'Your turn'
-            # ^ The words move with the new one's length, up to a box drawn over the row's end.
-            end = next((x for x in range(at, width) if row[x][0] in '┌│└'), width)
-            rest = ''.join(char for char, _ in row[at + len('asks you'):end]).rstrip()
-            put(row, at, (word + rest)[:end - at].ljust(end - at), MUTED)
-            put(row, at, word, YOURS)
-        swap(row, 'Needs you: a1', 'Your turn: a1', YOURS)
-        counts = '1 question  1 to check  1 approval'
-        swap(row, counts, ('%d for you' % len(MOCK['mine'])).rjust(len(counts)), YOURS)
+        # ^ The role is in the chat's header only: the time moves up to the name.
+        head = re.search(r'\w+ \(lead\)  (?=\d\d:\d\d)', text)
+        if head:
+            name = head[0].split()[0]
+            tail = ''.join(char for char, _ in row[head.end():]).rstrip()
+            row[head.start() + len(name):] = [(' ', TEXT)] * (len(row) - head.start() - len(name))
+            put(row, head.start() + len(name), ('  ' + tail)[:len(row) - head.start() - len(name)], MUTED)
         marks = re.search(r'!\d+ ✓\d+', text)
         if marks:
             swap(row, marks[0], str(len(MOCK['mine'])).rjust(len(marks[0])), YOURS)
-        failed = 'why it failed' in text
     if screen == 'tasks':
         top = next(y for y, row in enumerate(inks) if 'Tasks of this chat' in line_of(row))
         left, right = line_of(inks[top]).index('┌') + 1, line_of(inks[top]).index('┐')
-        for y, (task, title, state, *_) in enumerate(MOCK['tasks'], top + 1):
+        for y, (task, title, state, stage, *_) in enumerate(MOCK['tasks'], top + 1):
             name = ('#%d %s' % (task, title)).ljust(44)
             put(inks[y], left, (name + state).ljust(right - left)[:right - left], TEXT)
             put(inks[y], left + 44, state, yours(state))
+            put(inks[y], left + 44 + 12, chip(stage), MUTED)
             # ^ A wide character under the box's left line would hide it.
             if unicodedata.east_asian_width(inks[y][left - 2][0][:1] or ' ') in 'WF':
                 inks[y][left - 2] = (' ', TEXT)
@@ -134,7 +220,20 @@ try:
     else:
         tui.send(b'\r')
         tui.wait_text(re.escape(opened) + r'(?s).*press i to write', 'the chat of %s did not open' % lead, idle=1.5)
-        if screen != 'chat':
+        if screen == 'thread':
+            tui.send(b'T')
+            tui.wait_text(r'Threads +\d', 'the Threads list did not open', idle=1.5)
+            def selected(text):
+                return next((line for line in text.splitlines() if '▸' in line), '')
+            for _ in range(8):
+                was = selected(tui.text())
+                if '#617' in was:
+                    break
+                tui.send(b'j')
+                tui.wait_text(lambda text: selected(text) != was, 'the list did not move', idle=0.5)
+            tui.send(b'\r')
+            tui.wait_text(r'› Thread ·', 'the thread did not open', idle=1.5)
+        elif screen != 'chat':
             tui.send({'tasks': b't', 'threads': b'T'}[screen])
             tui.wait_text({'tasks': r'Reply and thread read', 'threads': r'Threads +\d'}[screen], 'the %s list did not open' % screen, idle=1.5)
     inks = [list(row) for row in tui.cells(colors=True)]

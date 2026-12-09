@@ -1,7 +1,7 @@
 // The pictures of README.md: two chats of a fixture wsx under .work/chat-timeline, drawn by
 // target/debug/wsx. `today` is the built web and TUI as they are. `after` is a mockup, no product
 // code changed: the same chats without the entries marked `gone` below, then the drawn screens
-// edited (`WEB` below for the pages, tui.py for the terminal) with the lists of `MOCK`.
+// edited (`WEB` below for the pages, tui.py for the terminal) with the lists and chips of `MOCK`.
 //   cargo build -p wsx -p wsx-daemon && node docs/design/chat-timeline/render.mjs
 // Inside a task boundary Chrome cannot start its own sandbox: point CHROME_BIN at a script that
 // adds --no-sandbox.
@@ -82,34 +82,45 @@ const TASKS = [
   ["wsx", 616, "Reply and thread read the same", "ready", 55, [], "A reply and a thread say the same words", { paths_total: 2, after: { task: 620, because: "files", text: "after #620" } }],
   ["wsx", 617, "Show a running deploy per project", "waiting", 60, [], null, { waiting: { on: "owner", reason: "pick where the running deploy shows" } }],
   ["wsx", 618, "Fold long items in the TUI", "ready", 45, [], "A long item folds to three lines", { paths_total: 2, hold: "try it on your phone first" }],
-  ["wsx", 619, "Resume a held lead after a restart", "failed", 25, []],
+  ["wsx", 619, "Resume a held lead after a restart", "failed", 70, []],
   ["wsx", 620, "A chat's timeline reads like a chat", "working", 27, []],
+  ["wsx", 621, "Name the usage meter", "checking", 6, []],
 ];
+// ^ The project's workflow steps and the one each task is on: the chip's words.
+const STEPS = ["plan", "build", "review"].map((name) => ({ name, prompt: name }));
+const AT = { 616: 2, 617: 0, 618: 2, 621: 2 };
+// ^ For the count: the lead asks one more thing, then the owner answers it in its thread.
+const QUESTION = "Keep the TUI header on one line at 80 columns?";
 
 // The proposed lists, drawn over the built screens. A thread: [words, task, state, more, age].
 const MOCK = {
+  // ^ As the built app lists them: an approval is in the thread of the message that asked.
   mine: [
-    ["pick where the running deploy shows", 617, "Your turn", "Show a running deploy per project", "1h"],
     ["Should the stopped note also show when you press Stop yourself?", null, "Your turn", "", "10m"],
-    ["read why it failed", 619, "Stopped", "Resume a held lead after a restart", "25m"],
-    ["Approve push (3 commits)", null, "Your turn", "", "18m"],
+    ["it failed", 619, "Stopped", "Resume a held lead after a restart", "1h", "build"],
     ["open, try it, then Land", 618, "Your turn", "Fold long items in the TUI", "45m"],
+    ["pick where the running deploy shows", 617, "Your turn", "Show a running deploy per project", "1h", "plan"],
     ["check the skill name reads well on your phone", 610, "Your turn", "Skill names without the owner prefix", "3h"],
   ],
   rest: [
-    ["A chat's timeline reads like a chat", 620, "In progress", "", "27m"],
-    ["Reply and thread read the same", 616, "In progress", "", "55m"],
+    ["A chat's timeline reads like a chat", 620, "In progress", "", "27m", "build"],
+    ["Reply and thread read the same", 616, "In progress", "", "55m", "landing"],
     ["#610 은 라이브야?", null, "Done", "", "11m"],
   ],
-  // [task, title, state, nested under the row above]
+  // [task, title, state, stage, nested under the row above]
   tasks: [
-    [617, "Show a running deploy per project", "Your turn"],
-    [618, "Fold long items in the TUI", "Your turn"],
-    [619, "Resume a held lead after a restart", "Stopped"],
-    [620, "A chat's timeline reads like a chat", "In progress"],
-    [616, "Reply and thread read the same", "In progress", true],
+    [617, "Show a running deploy per project", "Your turn", "plan"],
+    [618, "Fold long items in the TUI", "Your turn", null],
+    [619, "Resume a held lead after a restart", "Stopped", "build"],
+    [620, "A chat's timeline reads like a chat", "In progress", "build"],
+    [616, "Reply and thread read the same", "In progress", "landing", true],
+    [621, "Name the usage meter", "In progress", "checks"],
   ],
+  stages: { 617: "plan", 619: "build", 620: "build", 616: "landing", 621: "checks" },
 };
+// ^ The lists once the lead asked one more thing, and once the owner answered it.
+const mockAt = (step) => step === "asked" ? { ...MOCK, mine: [[QUESTION, null, "Your turn", "", "now"], ...MOCK.mine] }
+  : step === "answered" ? { ...MOCK, rest: [[QUESTION, null, "Lead working", "", "now"], ...MOCK.rest] } : MOCK;
 const OWNERS = ["Your turn", "Stopped"];
 
 // The edits of a built page: the colours that go, the words that change and the new lists.
@@ -119,12 +130,54 @@ const WEB = `((mock, owners, name) => {
   sheet.replaceSync('.task-chip .mark, .pill[data-kind="you"], .bubble[data-level] .bubble-tag { display: none !important; }'
     + '.bubble[data-asks] .bubble-box, .bubble[data-level] .bubble-box, .bubble[data-routine] .bubble-box { border-color: var(--color-hairline) !important; }'
     + '.pill[data-kind="tasks"] .icon, .tray[data-kind="tasks"] .icon { color: inherit !important; }'
-    + '.mock-filter { margin: var(--space-2) var(--space-2) 0; align-self: flex-start; flex: 0 0 auto; }');
+    + '.mock-filter { margin: var(--space-2) var(--space-2) 0; align-self: flex-start; flex: 0 0 auto; }'
+    // ^ Grey text: one size and colour, no box around a line, the role only in the header.
+    + '.bubble-author[data-role]::after { content: none !important; }'
+    + '.bubble-author, .mock-time { font-weight: normal !important; color: var(--color-muted) !important; }'
+    + '.bubble[data-side="out"] .mock-line { align-self: flex-end; }'
+    + '.bubble .thread-bar, .bubble-need, .need-line + .thread-bar { border: 0 !important; padding-inline: 0 !important; font-weight: normal !important; }'
+    + '.thread-count { color: var(--color-muted) !important; font-weight: normal !important; }'
+    + '.thread-bar[data-state="your_turn"] .thread-count, .bubble-need { color: var(--color-attention) !important; }'
+    + '.thread-age, .thread-newest b, .need-check { display: none !important; }'
+    + '.mock-chip { display: inline-block; margin-inline-start: var(--space-1); padding-inline: var(--space-1); border: var(--border-width) solid var(--color-hairline); border-radius: var(--radius-key); font-size: var(--font-size-sm); font-weight: normal; line-height: 1.3; color: var(--color-muted); }');
   document.adoptedStyleSheets = [...document.adoptedStyleSheets, sheet];
-  for (const word of document.querySelectorAll('.need-sub > b')) word.textContent = word.closest('.need-line').textContent.includes('why it failed') ? 'Stopped' : 'Your turn';
-  for (const tag of document.querySelectorAll('.bubble-need > span')) tag.textContent = tag.textContent.replace('Needs you:', 'Your turn:');
+  const chip = (word) => word ? '<span class="mock-chip">' + word + '</span>' : '';
+  // ^ A waiting task's row: what to do, then its word, title and step.
+  for (const line of document.querySelectorAll('.need-line')) {
+    const what = line.querySelector('.need-what');
+    const task = Number(/#(\\d+)/.exec(what.textContent)?.[1]);
+    // ^ The word says it stopped; the line above need not.
+    what.textContent = what.textContent.replace('stopped: it failed', 'it failed');
+    const word = task === 619 ? 'Stopped' : 'Your turn';
+    const title = mock.mine.concat(mock.rest).find((row) => row[1] === task)?.[3] ?? '';
+    line.querySelector('.need-sub').innerHTML = '<b>' + word + '</b> · ' + title + chip(mock.stages[task]);
+  }
+  // ^ One line over a run: the name and the time; nothing under it.
+  for (const bubble of document.querySelectorAll('.log > .bubble')) {
+    const time = bubble.querySelector(':scope > .bubble-time');
+    if (bubble.hasAttribute('data-first')) {
+      let next = bubble;
+      while (next && !next.querySelector(':scope > .bubble-time')) next = next.nextElementSibling;
+      const clock = next?.querySelector(':scope > .bubble-time').textContent ?? '';
+      let author = bubble.querySelector(':scope > .bubble-author');
+      const line = author ?? document.createElement('p');
+      if (!author) { line.className = 'bubble-author mock-line'; bubble.prepend(line); }
+      line.insertAdjacentHTML('beforeend', '<span class="mock-time">' + (author ? ' · ' : '') + clock + '</span>');
+    }
+    if (time) time.hidden = true;
+  }
+  // ^ A thread's bar: its state and newest words; an approval's tag already says both.
+  for (const bar of document.querySelectorAll('.thread-bar')) {
+    if (bar.closest('.bubble')?.querySelector('.bubble-need')) { bar.hidden = true; continue; }
+    const count = bar.querySelector('.thread-count');
+    count.textContent = count.textContent.split(' · ')[0] + ' ·';
+  }
   const count = document.querySelector('.pill[data-kind="threads"] .pill-count');
   if (count) count.textContent = String(mock.mine.length);
+  if (name === 'thread') {
+    document.querySelector('.thread-page .bar-title').insertAdjacentHTML('beforeend', '<span class="bar-state">#617' + chip(mock.stages[617]) + '</span>');
+    return;
+  }
   // Home's rows (the sidebar of a wide screen).
   for (const label of document.querySelectorAll('.row-label[data-tone="accent"]')) label.dataset.tone = 'attention';
   for (const line of document.querySelectorAll('.row-context')) if (line.textContent.endsWith('Waiting for your answer')) line.textContent = line.textContent.replace('Waiting for your answer', 'Your turn');
@@ -135,7 +188,9 @@ const WEB = `((mock, owners, name) => {
   const row = (title, task, context, nest) => '<li class="need"' + (nest ? ' data-nest="1"' : '') + '><div class="row-link list-row"><button class="row-main row-open" type="button">'
     + '<span class="row-title"><span class="row-label">' + title + '</span>' + (task ? '<span class="task-number">#' + task + '</span>' : '') + '</span>'
     + '<span class="row-context">' + context + '</span></button></div></li>';
-  const thread = ([words, task, word, more, age]) => row(words, task, [state(word), more, age].filter(Boolean).join(' · '));
+  // ^ Under the For you filter every row is the owner's turn, so only Stopped is said.
+  const thread = ([words, task, word, more, age, stage]) => row(words, task,
+    [name === 'foryou' && word === 'Your turn' ? '' : state(word), more, age].filter(Boolean).join(' · ') + chip(stage));
   const filter = (mine) => '<div class="segmented mock-filter">' + [['For you ' + mock.mine.length, mine], ['All ' + (mock.mine.length + mock.rest.length), !mine]]
     .map(([label, on]) => '<button class="button button-quiet button-sm" type="button" aria-pressed="' + on + '">' + label + '</button>').join('') + '</div>';
   const list = document.querySelector('.reservoir-list');
@@ -143,7 +198,7 @@ const WEB = `((mock, owners, name) => {
   list.hidden = true;
   list.after(drawn);
   const band = (words) => '<li class="reservoir-band" data-band="chat">' + words + '</li>';
-  if (name === 'tasks') drawn.innerHTML = mock.tasks.map(([task, title, word, nest]) => row(title, task, state(word), nest)).join('');
+  if (name === 'tasks') drawn.innerHTML = mock.tasks.map(([task, title, word, stage, nest]) => row(title, task, state(word) + chip(stage), nest)).join('');
   if (name === 'foryou') {
     drawn.innerHTML = band('wsx › wsx') + mock.mine.map(thread).join('');
     document.querySelector('.bar-label').textContent = 'Threads';
@@ -151,11 +206,12 @@ const WEB = `((mock, owners, name) => {
     drawn.closest('.reservoir').insertAdjacentHTML('beforebegin', filter(true));
   }
   if (name === 'threads') {
+    // ^ The pill and the list say the same number.
     drawn.innerHTML = mock.mine.concat(mock.rest).map(thread).join('');
     drawn.closest('.reservoir-scroll').insertAdjacentHTML('afterbegin', filter(false));
   }
 })`;
-const edit = (page, name = "") => page.evaluate(`${WEB}(${JSON.stringify(MOCK)}, ${JSON.stringify(OWNERS)}, ${JSON.stringify(name)})`);
+const edit = (page, name = "", step = "") => page.evaluate(`${WEB}(${JSON.stringify(mockAt(step))}, ${JSON.stringify(OWNERS)}, ${JSON.stringify(name)})`);
 
 const freePort = () => new Promise((resolve) => {
   const probe = net.createServer().listen(0, "127.0.0.1", () => { const { port } = probe.address(); probe.close(() => resolve(port)); });
@@ -179,7 +235,8 @@ async function draw(variant) {
     fs.mkdirSync(folder);
     const git = (...argv) => execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@example.invalid", ...argv], { cwd: folder, env });
     git("init", "-q", "-b", "main");
-    fs.writeFileSync(path.join(folder, "wsx.config.yml"), "tasks: {}\n");
+    // ^ A stop its lead had its time for reads Stopped (docs/tasks.md "Status").
+    fs.writeFileSync(path.join(folder, "wsx.config.yml"), "tasks:\n  ownerReminder:\n    firstHours: 1\n");
     git("add", ".");
     git("commit", "-q", "-m", "start");
     return [name, folder];
@@ -205,7 +262,8 @@ async function draw(variant) {
     fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
     fs.writeFileSync(path.join(dir, "task.json"), JSON.stringify({
       id: task, project: chat, project_id: stores[chat], project_path: folders[chat], default_branch: "main", base: "abc", branch: `wsx/t${task}`,
-      working_copy: path.join(fixture, `t${task}`), pane_id: null, adapter: "claude", model: "m", checks: [], agent_session: null, state: taskState,
+      working_copy: path.join(fixture, `t${task}`), pane_id: null, adapter: "claude", model: "opus", checks: [], agent_session: null, state: taskState,
+      steps: STEPS, step: AT[task] ?? 1,
       revision: 1, title, ...extra, ...(extra.after ? { after: { ...extra.after, since_unix_ms: now - since * 60_000 } } : {}), created_by: `chat:${chat}`, created_unix_ms: now - 220 * 60_000, updated_unix_ms: now - since * 60_000, state_unix_ms: now - since * 60_000,
     }), { mode: 0o600 });
     // ^ "got an answer" is a line of today's web alone, read from the task's log.
@@ -240,7 +298,7 @@ capabilities = ["chat_send", "chat_answer", "task_view", "task_act", "terminal_v
       if (turn > 60) throw new Error("the web site did not start");
       await pause(250);
     }
-    const page = await launch({ captures: here, prefix: "", timeoutSeconds: 360 });
+    const page = await launch({ captures: here, prefix: "", timeoutSeconds: 500 });
     await page.viewport(390, 844, 2);
     await pair(page, `${origin}/`, cli("web", "pair", "--site", "mock").split("\n")[0].split(" ").at(-1));
     for (const chat of Object.keys(LEADS)) {
@@ -290,13 +348,59 @@ capabilities = ["chat_send", "chat_answer", "task_view", "task_act", "terminal_v
         console.log(`${name}-${variant}-${size}.png: ${JSON.stringify(await page.evaluate("[...document.querySelectorAll('.reservoir-list > li')].map((node) => node.textContent.trim().slice(0, 90))"))}`);
       }
     }
+    const open = async (hash, ready, pill) => {
+      await page.viewport(390, 900, 2);
+      await page.go("#/");
+      await page.send("Page.reload");
+      await pause(800);
+      await page.go(hash);
+      await page.until(ready, `${hash} did not show`);
+      await pause(800);
+      if (pill) await page.evaluate(`document.querySelector('.pill[data-kind="${pill}"]').click()`);
+      await animationsEnded(page.until);
+      await pause(1200);
+    };
+    const tui = (name, chat, screen, cols) => {
+      const file = path.join(fixture, `${name}.html`);
+      execFileSync("python3", ["-B", path.join(here, "tui.py"), wsx, folders[chat], `${LEADS[chat]} (lead)`, String(cols), file, "", screen],
+        { env: { ...env, ...(after ? { MOCK: JSON.stringify(mockAt(name.split("-")[0])) } : {}) }, stdio: "inherit" });
+      return { name, file };
+    };
+    // A task's thread: where its step shows.
+    await open("#/c/wsx", "!!document.querySelector('.need-line')");
+    await page.evaluate("[...document.querySelectorAll('.need-line')].find((line) => line.textContent.includes('#617')).click()");
+    await page.until("!!document.querySelector('.thread-page .bubble')", "the thread did not open");
+    await animationsEnded(page.until);
+    await pause(1000);
+    if (after) await edit(page, "thread");
+    await pause(600);
+    await page.capture(`thread-${variant}-390`);
+    // The count: the lead asks one more thing, then the owner answers it.
+    const say = (entries) => fs.appendFileSync(path.join(wsxHome, "state/tasks/chats/wsx/log.jsonl"), lines(entries));
+    const answered = [];
+    for (const [step, entries] of [
+      ["asked", [[1, { kind: "delivered", ids: [] }], [1, { kind: "reply", id: 900, to: [], text: QUESTION, asks: true }]]],
+      ["answered", [[0, { kind: "message", id: 901, from: "owner", text: `> ${QUESTION}\n\nYes, one line.`, quote: 900, thread: "reply-900" }]]],
+    ]) {
+      say(entries);
+      await open("#/c/wsx", "!!document.querySelector('.pill[data-kind=\"threads\"]')", "threads");
+      if (after) await edit(page, "threads", step);
+      await pause(600);
+      await page.capture(`${step}-${variant}-390`);
+      console.log(`${step}-${variant}-390.png: ${JSON.stringify(await page.evaluate("[document.querySelector('.pill[data-kind=\"threads\"] .pill-count').textContent, ...[...document.querySelectorAll('.reservoir-list:not([hidden]) > li')].map((node) => node.textContent.trim().slice(0, 70))]"))}`);
+      if (step === "answered") answered.push(tui(`answered-${variant}-tui-80`, "wsx", "threads", 80));
+    }
+    // ^ The other TUI screens are drawn from the log without those two.
+    const log = path.join(wsxHome, "state/tasks/chats/wsx/log.jsonl");
+    fs.writeFileSync(log, fs.readFileSync(log, "utf8").split("\n").filter((line) => !/"id":90[01]\b/.test(line)).join("\n"));
+    answered.push(tui(`thread-${variant}-tui-80`, "wsx", "thread", 80));
     const screens = [...Object.keys(LEADS).map((chat) => [chat, chat, "chat"]), ["foryou", "wsx", "foryou"], ["tasks", "wsx", "tasks"]]
       .flatMap(([name, chat, screen]) => [80, 160].map((cols) => ({ chat, cols, screen, name: `${name}-${variant}-tui-${cols}`, file: path.join(fixture, `${name}-${cols}.html`) })));
     for (const { chat, cols, screen, file } of screens) {
       execFileSync("python3", ["-B", path.join(here, "tui.py"), wsx, folders[chat], `${LEADS[chat]} (lead)`, String(cols), file, after && screen === "chat" && chat === "kaos" ? PAUSED : "", screen], { env: { ...env, ...(after ? { MOCK: JSON.stringify(MOCK) } : {}) }, stdio: "inherit" });
     }
     await page.viewport(1500, 900, 2);
-    for (const { name, file } of screens) {
+    for (const { name, file } of [...screens, ...answered]) {
       await page.send("Page.navigate", { url: `file://${file}` });
       await page.until(`location.href.endsWith(${JSON.stringify(path.basename(file))}) && !!document.querySelector('pre')`, "the screen did not load");
       const box = await page.evaluate("(({ width, height }) => ({ width, height }))(document.querySelector('pre').getBoundingClientRect())");
