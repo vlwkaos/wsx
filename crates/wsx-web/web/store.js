@@ -214,7 +214,7 @@ export function parseRoute(hash) {
   if (first === "p" && Number(second) && old.sheet) return { screen: "project", id: Number(second), ...old };
   if (first === "c" && second) {
     const chat = decodeURIComponent(second);
-    return { screen: "chat", chat, ...chatPlace(chat), ...sheetOf(third, fourth) };
+    return { screen: "chat", chat, ...chatPlace(chat), ...(third === "threads" ? { tray: "threads" } : sheetOf(third, fourth)) };
   }
   if (first === "p" && Number(second) && third === "c" && fourth) return { screen: "chat", chat: decodeURIComponent(fourth), ...chatPlace(decodeURIComponent(fourth)), old: true };
   if (first === "p" && Number(second)) {
@@ -233,7 +233,6 @@ export function parseRoute(hash) {
     return { screen: first, sub: second?.split("?")[0], add: new URLSearchParams(hash.split("?")[1] ?? "").get("add") };
   }
   if (first === "projects" || first === "machine") return { screen: first };
-  if (first === "for-you") return { screen: "foryou" };
   if (first === "sessions") return { screen: "inbox" };
   return { screen: "home" };
 }

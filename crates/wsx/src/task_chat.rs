@@ -24,8 +24,8 @@ use wsx_core::task::{
     call_socket,
     chat::{self, ChatRow, Page, Reading, RowKind, Window},
     chat_host::{
-        activity, answering, pending_approvals, take_thread, waiting_approvals, written_in,
-        Answers, ChatEntry, ChatRequest, ChatResponse,
+        activity, answering, pending_approvals, take_thread, written_in, Answers, ChatEntry,
+        ChatRequest, ChatResponse,
     },
     checks::{self, CheckItem, CheckState},
     media::{self, Kind},
@@ -320,11 +320,6 @@ pub enum Item {
         id: String,
         label: String,
     },
-    /// An action the owner approved in the chat that runs when its task lands: nothing to decide.
-    Waiting {
-        id: String,
-        label: String,
-    },
     /// A reply that asks the owner (`chat::open_asks`); `key` is `ask-<id>`.
     Ask {
         id: u64,
@@ -337,7 +332,7 @@ impl Item {
     fn id(&self) -> &str {
         match self {
             Self::Check(item) => &item.id,
-            Self::Approval { id, .. } | Self::Waiting { id, .. } => id,
+            Self::Approval { id, .. } => id,
             Self::Ask { key, .. } | Self::Task { key, .. } => key,
         }
     }
@@ -444,9 +439,6 @@ pub struct ChatScreen {
     /// Every item read; `items` are the ones of the view (`show_items`).
     pub every: Vec<Item>,
     pub selected: usize,
-    /// The items show as one line of counts (`-`); no key acts on one then. `Home` keeps it
-    /// for each chat (`Home::folded_items`).
-    pub folded: bool,
     pub loaded: bool,
     pub running: bool,
     pub busy: bool,
@@ -536,6 +528,8 @@ struct Wrapped {
     from: usize,
     link: Option<(u64, usize)>,
     marked: Option<u64>,
+    /// The id of the selected card (`Item::id`).
+    card: Option<String>,
     lines: Arc<Vec<Line<'static>>>,
     selected: Option<usize>,
     hits: crate::ui::task_chat::Hits,
@@ -565,7 +559,6 @@ impl ChatScreen {
             items: Vec::new(),
             every: Vec::new(),
             selected: 0,
-            folded: false,
             loaded: false,
             running: false,
             busy: false,
@@ -963,13 +956,34 @@ impl ChatScreen {
     }
 
     pub fn selected_item(&self) -> Option<&Item> {
-        self.items.get(self.selected).filter(|_| !self.folded)
+        self.items.get(self.selected)
     }
 
+    /// Tab: the next card the keys act on, shown in the chat.
     pub fn select(&mut self, delta: isize) {
         let count = self.items.len();
-        if count > 0 && !self.folded {
+        if count > 0 {
             self.selected = (self.selected as isize + delta).rem_euclid(count as isize) as usize;
+            self.link = None;
+            let (lines, line) = self.wrapped(self.area.get().0);
+            if let Some(line) = line {
+                self.center(line, lines.len());
+            }
+        }
+    }
+
+    /// The row that is `item`'s card in the chat: a task's own row, the lead's reply that asks, the
+    /// reply an approval was asked under. A To check item, or one whose row is not in the chat,
+    /// has no row: its lines stand after the last one (`ui::task_chat::card_lines`).
+    fn card_row(&self, item: &Item) -> Option<usize> {
+        match item {
+            Item::Task { key, .. } => self.rows.iter().position(|row| &row.key == key),
+            Item::Ask { id, .. } => self.rows.iter().position(|row| row.id == Some(*id)),
+            Item::Approval { id, .. } => self
+                .rows
+                .iter()
+                .rposition(|row| row.approvals.iter().any(|asked| asked == id)),
+            Item::Check(_) => None,
         }
     }
 
@@ -1010,18 +1024,6 @@ impl ChatScreen {
         if let Some(link) = self.link_at(line, col) {
             self.link = Some(link);
             self.open_link();
-        }
-    }
-
-    /// A click on an item under the messages: the item is selected; on the folded line the
-    /// items show again.
-    pub fn click_item(&mut self, line: usize) {
-        self.give_keys();
-        if self.folded {
-            // ^ Line 0 is the blank line above it.
-            self.folded = line != 1;
-        } else if let Some(at) = crate::ui::task_chat::item_at(&self.items, line) {
-            self.selected = at;
         }
     }
 
@@ -1263,14 +1265,6 @@ fn read(
                 label: owner::approval_label(line),
             }),
     );
-    items.extend(
-        waiting_approvals(&approvals)
-            .into_iter()
-            .map(|line| Item::Waiting {
-                id: line.id().to_string(),
-                label: owner::waiting_label(line),
-            }),
-    );
     // ^ A question a task's row asks is that row, never a second item.
     let questions = turns
         .iter()
@@ -1433,7 +1427,6 @@ impl ChatScreen {
             (Action::InputEscape, _) if self.thread.is_some() => self.open_thread(None),
             (Action::InputEscape, _) => return false,
             (Action::InputChar('/'), _) => self.open_find(),
-            (Action::InputChar('-'), _) if !self.items.is_empty() => self.folded = !self.folded,
             (Action::InputChar('m'), _) => self.open_media(),
             (Action::InputChar('T'), _) => {
                 self.threads = Some(0);
@@ -1577,7 +1570,7 @@ impl ChatScreen {
             self.open_thread(Some(format!("task-{task}")));
         }
         match self.items.iter().position(|item| item.id() == check) {
-            Some(at) => (self.selected, self.folded) = (at, false),
+            Some(at) => self.selected = at,
             None => self.notice = Some((format!("{check} is not open to check any more."), true)),
         }
     }
@@ -1922,27 +1915,54 @@ impl ChatScreen {
     pub fn wrapped(&self, width: usize) -> (Arc<Vec<Line<'static>>>, Option<usize>) {
         let from = self.first_laid();
         let mut cache = self.wrapped.borrow_mut();
+        let card = self.selected_item().map(|item| item.id().to_string());
         let fresh = cache.as_ref().is_some_and(|cache| {
             (cache.width, cache.from) == (width, from)
                 && cache.link == self.link
                 && cache.marked == self.marked
+                && cache.card == card
         });
         if !fresh {
             let (mut lines, mut selected, mut hits) =
                 (Vec::new(), None, crate::ui::task_chat::Hits::new());
+            let lit = self.selected_item().and_then(|item| self.card_row(item));
+            let mut lit_lines = None;
             for index in from..self.rows.len() {
                 let row = self.layout(index, width);
                 selected = selected.or(row.selected.map(|line| lines.len() + line));
                 for (line, found) in &row.hits {
                     hits.insert(lines.len() + line, found.clone());
                 }
+                if lit == Some(index) {
+                    lit_lines = Some(lines.len()..lines.len() + row.lines.len());
+                }
                 lines.extend(row.lines.iter().cloned());
+            }
+            // ^ The selected card's row is lit across the width, as a selected task row is.
+            if let Some(range) = lit_lines {
+                selected = selected.or(Some(range.start));
+                crate::ui::task_chat::light(&mut lines[range], width);
+            }
+            // ^ The items that have no row of their own stand after the last row, set apart by a blank line.
+            if self.items.iter().any(|item| self.card_row(item).is_none()) {
+                lines.push(Line::raw(""));
+            }
+            for (at, item) in self.items.iter().enumerate() {
+                if self.card_row(item).is_none() {
+                    let on = at == self.selected;
+                    let card = crate::ui::task_chat::card_lines(item, on, width);
+                    if on {
+                        selected = selected.or(Some(lines.len()));
+                    }
+                    lines.extend(card);
+                }
             }
             *cache = Some(Wrapped {
                 width,
                 from,
                 link: self.link,
                 marked: self.marked,
+                card,
                 lines: Arc::new(lines),
                 selected,
                 hits,
@@ -2402,8 +2422,7 @@ mod tests {
         let (quote, answers) = chat.thread_answers().unwrap();
         assert_eq!(quote, "#8: pick a layout");
         assert_eq!(answers, Answers::Line(quote.clone()));
-        // ^ A link to a To check item shows the folded items, with that one selected.
-        chat.folded = true;
+        // ^ A link to a To check item selects that item.
         chat.show_check("c3");
         assert_eq!(chat.selected_item().map(Item::id), Some("c3"));
     }

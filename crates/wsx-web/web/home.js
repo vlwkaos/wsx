@@ -161,14 +161,15 @@ function FolderSheet({ row, folders, onPick, onClose }) {
 }
 
 // The row on top of Home: everything that waits for the owner in every chat, as one count and the
-// words of its kinds; it opens the For you list (foryou.js). Not shown at 0 or before the list is read.
+// words of its kinds; it opens the Threads list, on the owner's turn, of the first chat that has any. Not shown at 0 or before the list is read.
 function ForYouRow({ chats }) {
   const { total, words } = forYouWords(chats);
   if (!total) return null;
   const counts = trayCounts({ counts: { running: 0, open: 0, turns: total } });
+  const [first] = chats;
   return html`
     <li class="row" data-key="for-you">
-      <a class="row-link list-row chat-row" href="#/for-you" aria-label=${`For you, ${words}`}>
+      <a class="row-link list-row chat-row" href=${`${chatHash(first.chat)}/threads`} aria-label=${`For you, ${words}`}>
         <span class="row-main">
           <span class="row-head"><span class="row-work"><span class="row-label">For you</span></span><${TrayIcons} counts=${counts} /></span>
           <span class="row-context">${words}</span>

@@ -257,6 +257,8 @@ fn the_owners_rows_hold_no_upkeep_and_the_pause_is_the_headers() {
         json!({ "unix_ms": 120, "kind": "reply", "id": 3, "to": [2], "post": true, "level": "warn", "text": "wsx #7 waits on you for 4 h: a question" }),
         json!({ "unix_ms": 130, "kind": "message", "id": 4, "from": "events", "text": "check-in: demo #7: look; add to #7 when free", "short": [{ "text": "check-in: demo #7: look" }] }),
         json!({ "unix_ms": 140, "kind": "message", "id": 5, "from": "events", "text": "pruned: removed a.log" }),
+        // ^ A failed deploy wakes the lead (`failed_deploy` in the service); the owner's chat has no row of it.
+        json!({ "unix_ms": 145, "kind": "message", "id": 7, "from": "events", "text": "deploy of 0123456789ab failed (exit 1)\nerror: port 4699 in use", "short": [{ "text": "deploy of 0123456789ab failed (exit 1)" }] }),
         json!({ "unix_ms": 150, "kind": "rotated", "tokens": 223000, "reason": "idle over 60 min" }),
         json!({ "unix_ms": 160, "kind": "limit", "until": "13:30" }),
         json!({ "unix_ms": 170, "kind": "reply", "id": 6, "to": [1], "text": "Hi." }),

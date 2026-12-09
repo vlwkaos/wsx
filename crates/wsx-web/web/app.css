@@ -1069,7 +1069,7 @@ a.talk-name::after { content: ""; position: absolute; bottom: 0; left: 50%; tran
 .fold.talk > .reply-open > a.talk-name::after { top: 0; bottom: auto; }
 .fold.talk > .reply-open .markdown a { position: relative; z-index: 1; }
 .page-link { color: var(--color-accent); }
-/* The open list: Tasks, For you or Routines, one at a time, opened by the pills in the composer row. It is the top of
+/* The open list: Tasks, Threads or Routines, one at a time, opened by the pills in the composer row. It is the top of
    the composer's card, a hairline under it (docs/design/web-polish.md "Box in a box"); a device that cannot act shows it
    as a band over the pills. Its rows are not boxes: hairlines part them, and the text starts on the card's inset. */
 .reservoir {
@@ -1128,8 +1128,6 @@ a.talk-name::after { content: ""; position: absolute; bottom: 0; left: 50%; tran
 /* The bands of the Tasks list: who has the ball (the server's `place.band`). */
 .reservoir-band { list-style: none; display: flex; align-items: center; min-height: var(--size-key); padding-inline: var(--space-2); font-size: var(--font-size-sm); font-weight: var(--font-weight-medium); color: var(--color-muted); }
 .reservoir-body .reservoir-band { padding-inline: 0; }
-/* The For you page: the list is the screen's own, not pinned over a composer. */
-.reservoir.foryou { max-height: none; }
 /* A task that waits for another sits under it behind a rail. */
 .reservoir .need[data-nest] .row-main, .reservoir .need[data-nest] .row-open { border-left: calc(var(--border-width) * 2) solid var(--color-hairline); padding-left: var(--space-2); }
 .reservoir .need[data-nest="2"] .row-main, .reservoir .need[data-nest="2"] .row-open { margin-left: var(--space-3); }

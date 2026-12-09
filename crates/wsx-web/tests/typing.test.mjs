@@ -1,6 +1,6 @@
 // When the typing bubble joins the lead's last bubble (web/bubbles.js `leadSpeaksLast`): only with the
 // lead's own bubble as the chat's last row; and that a waiting task's row takes no resolution's place
-// (`conversation`); and that For you rows keep their own keys (web/tasks.js `itemKey`). Run by
+// (`conversation`); and the Home row's For you words (web/trays.js `forYouWords`). Run by
 // interact.rs with `node --test`.
 import { register } from "node:module";
 import { test } from "node:test";
@@ -16,7 +16,7 @@ register(`data:text/javascript,${encodeURIComponent(`
 const noop = new Proxy(function () {}, { get: () => noop, apply: () => noop });
 globalThis.markdownit = noop;
 const { conversation, leadSpeaksLast, managerState } = await import("../web/bubbles.js");
-const { itemKey } = await import("../web/tasks.js");
+const { shownTrays, trayCounts, trayWords, TRAYS } = await import("../web/trays.js");
 
 const lead = { kind: "message", author: "manager" };
 const owner = { kind: "message", author: "owner" };
@@ -58,7 +58,9 @@ test("the header says the pause until its time, and typing and a stop first", ()
   assert.equal(managerState({ paused_until: null }, false, false), "");
 });
 
-test("two questions that name no task, in two tasks' threads, are two For you rows", () => {
-  const question = (thread) => ({ kind: "question", thread, task: null, ask: 1 });
-  assert.notEqual(itemKey(question("task-1")), itemKey(question("task-2")));
+test("For you is Threads on the owner's turn: no tray of its own, the Home row counts threads", () => {
+  assert.ok(!TRAYS.some((tray) => tray.key === "you"));
+  const counts = trayCounts({ counts: { running: 0, open: 1, turns: 2, needs: 2, check: 0 } });
+  assert.deepEqual(shownTrays(counts).map((tray) => tray.key), ["tasks", "threads"]);
+  assert.equal(trayWords(TRAYS.find((tray) => tray.key === "threads"), counts), "2 threads for you");
 });

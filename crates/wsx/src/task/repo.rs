@@ -912,17 +912,7 @@ impl Repo {
                 self.emit("", (line, short));
                 continue;
             }
-            let failed = format!(
-                "{} of {:.12} failed ({})",
-                ledger::kind_name(record.kind),
-                record.commit,
-                wsx_core::routine::exit_words(record.exit),
-            );
-            let line = format!(
-                "{failed}{}",
-                output_ends(record.output.as_deref().unwrap_or_default())
-            );
-            self.emit("", (line, Short::plain(&failed)));
+            self.emit("", failed_deploy(record));
         }
     }
 
@@ -1923,6 +1913,23 @@ pub(super) fn memory_store(
     Ok(wsx_core::memory::Store::project(project_id, project, main)?)
 }
 
+/// A failed deploy or release as an event: it wakes the lead, who sees the end of the output and
+/// tells the owner in a thread when it needs them; the owner's chat draws no row of it
+/// (`chat_rows`), so a failure is never news in the chat itself. ref: docs/tasks.md "Chat host"
+fn failed_deploy(record: &wsx_core::task::DeployRecord) -> (String, Short) {
+    let failed = format!(
+        "{} of {:.12} failed ({})",
+        ledger::kind_name(record.kind),
+        record.commit,
+        wsx_core::routine::exit_words(record.exit),
+    );
+    let line = format!(
+        "{failed}{}",
+        output_ends(record.output.as_deref().unwrap_or_default())
+    );
+    (line, Short::plain(&failed))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1969,5 +1976,23 @@ mod tests {
         assert!(seen(&landed_down, 2_000, &observed));
         observed.insert(7, seen_of(&open));
         assert!(!seen(&landed_old, 900, &observed));
+    }
+
+    /// A failed deploy is an event that wakes the lead and carries the end of the output; a
+    /// deploy's own words are the lead's, never a row of the owner's chat.
+    #[test]
+    fn a_failed_deploy_wakes_the_lead() {
+        let record: wsx_core::task::DeployRecord = serde_json::from_value(json!({
+            "kind": "deploy", "commit": "0123456789abcdef", "exit": 1, "unix_ms": 5,
+            "duration_ms": 900, "output": "error: port 4699 in use\n",
+        }))
+        .unwrap();
+        let (line, short) = failed_deploy(&record);
+        assert!(Short::any_wakes(std::slice::from_ref(&short)), "{short:?}");
+        assert!(
+            line.starts_with("deploy of 0123456789ab failed (exit 1)"),
+            "{line}"
+        );
+        assert!(line.contains("port 4699 in use"), "{line}");
     }
 }

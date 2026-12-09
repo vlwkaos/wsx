@@ -1,5 +1,5 @@
 //! The chat: the conversation with the newest at the bottom, the owner's open
-//! items under it and the message line last. ref: docs/tasks.md "TUI"
+//! items as cards in it and the message line last. ref: docs/tasks.md "TUI"
 use super::{
     chat_markdown::{self, Segment},
     chat_view::muted,
@@ -42,8 +42,6 @@ pub fn render(frame: &mut Frame, area: Rect, chat: &ChatScreen, areas: &Areas) {
         heading(chat, width),
         status(chat, width, areas.spinner.get()),
     ];
-    // ^ The items take at most a third of the height; the chat keeps the rest.
-    let (items, item_selected) = item_lines(chat, width);
     // ^ The message line keeps the heading's rows: in a short pane it has the rows left.
     let rows_left = usize::from(inner.height.saturating_sub(top.len() as u16)).max(1);
     let (composed, cursor) = composer(chat, width, rows_left, areas.composer_lines.get());
@@ -51,15 +49,12 @@ pub fn render(frame: &mut Frame, area: Rect, chat: &ChatScreen, areas: &Areas) {
     let room = inner
         .height
         .saturating_sub(top.len() as u16 + composer_height);
-    let items_height = (items.len() as u16).min(room / 3);
-    // ^ The message line's list takes the same share, above the line, under a rule that parts it
-    // from the messages.
+    // ^ The message line's list takes at most a third of the height, above the line, under a rule
+    // that parts it from the messages.
     let offers = chat.offers();
-    let offers_height = (offers.len() as u16)
-        .min((room / 3).max(1))
-        .min(room - items_height);
-    let rule = u16::from(offers_height > 0 && room > items_height + offers_height);
-    let chat_height = room - items_height - offers_height - rule;
+    let offers_height = (offers.len() as u16).min((room / 3).max(1));
+    let rule = u16::from(offers_height > 0 && room > offers_height);
+    let chat_height = room - offers_height - rule;
     chat.area.set((width, chat_height));
     chat.page_entries.set(areas.page_entries.get());
     if let Some(file) = &chat.file {
@@ -125,7 +120,7 @@ pub fn render(frame: &mut Frame, area: Rect, chat: &ChatScreen, areas: &Areas) {
     };
     let top_height = top.len() as u16;
     frame.render_widget(Paragraph::new(top), row(0, top_height));
-    // ^ Newest at the bottom: a short chat sits on the items, not under the heading.
+    // ^ Newest at the bottom: a short chat sits on the message line, not under the heading.
     let shown = (body.len() as u16).min(chat_height);
     let messages = row(top_height + chat_height - shown, shown);
     frame.render_widget(Paragraph::new(body), messages);
@@ -149,13 +144,6 @@ pub fn render(frame: &mut Frame, area: Rect, chat: &ChatScreen, areas: &Areas) {
             });
         }
     }
-    let item_offset = item_selected
-        .map(|line| (line + 2).saturating_sub(items_height as usize))
-        .unwrap_or(0) as u16;
-    let items_area = row(top_height + chat_height, items_height);
-    frame.render_widget(Paragraph::new(items).scroll((item_offset, 0)), items_area);
-    areas.items.set(items_area);
-    areas.items_offset.set(usize::from(item_offset));
     let composer_top = inner.height - composer_height;
     frame.render_widget(Paragraph::new(composed), row(composer_top, composer_height));
     if offers_height > 0 {
@@ -480,13 +468,10 @@ pub fn hints(chat: &ChatScreen) -> Vec<String> {
                 Some(Item::Ask { .. }) => {
                     hints.extend(["(r)eply".into(), "(d)ismiss".into(), "Enter: show".into()])
                 }
-                Some(Item::Task { .. } | Item::Waiting { .. }) | None => {}
+                Some(Item::Task { .. }) | None => {}
             }
-            if chat.items.len() > 1 && !on_task && !chat.folded {
+            if chat.items.len() > 1 && !on_task {
                 hints.push("(tab)next".into());
-            }
-            if !chat.items.is_empty() {
-                hints.push(if chat.folded { "(-)show" } else { "(-)fold" }.into());
             }
             // ^ The overview goes last: an 80-column footer drops it before Esc and scroll.
             // ^ A thread with choices has one key more: Esc comes ahead of the shell's.
@@ -1153,204 +1138,87 @@ fn mark(line: Line<'static>, range: Range<usize>, style: Style) -> Line<'static>
     Line { spans, ..line }
 }
 
-/// The owner's open items: a check as its id, task and words, then when it passes (and
-/// where to look on a wide screen); an approval as one line. Also the selected item's
-/// first line.
-fn item_lines(chat: &ChatScreen, width: usize) -> (Vec<Line<'static>>, Option<usize>) {
-    let mut lines = Vec::new();
-    if chat.items.is_empty() {
-        return (lines, None);
-    }
-    // ^ A blank line sets the items apart from the chat above them.
-    lines.push(Line::raw(""));
-    if chat.folded {
-        lines.push(folded_line(chat, width));
-        // ^ A pane with room for one line shows the counts, not the blank line.
-        return (lines, Some(0));
-    }
-    let mut selected = None;
-    for (index, item) in chat.items.iter().enumerate() {
-        let start = lines.len();
-        let style = if index == chat.selected {
-            selected = Some(start);
-            theme::selected_row(false)
-        } else {
-            Style::default()
-        };
-        let marker = if index == chat.selected { "▸ " } else { "  " };
-        match item {
-            // ^ The words say what to do and for which task; its title follows, muted.
-            Item::Task { need, .. } => lines.push(
-                Line::from(vec![
-                    Span::raw(marker),
-                    Span::styled(
-                        format!("{:<10}", "your turn"),
-                        Style::default().fg(theme::IDLE),
-                    ),
-                    Span::raw(truncate_to_width(&need.line, width.saturating_sub(12))),
-                ])
-                .style(style),
+/// One item as lines in the chat, for an item that has no row of its own: a check as its id, task
+/// and words, then when it passes (and where to look on a wide screen); an approval, a task and an
+/// open question as one line. `on`: the item the keys act on, lit across the width.
+pub fn card_lines(item: &Item, on: bool, width: usize) -> Vec<Line<'static>> {
+    let marker = if on { "▸ " } else { "  " };
+    let mut lines = match item {
+        // ^ The words say what to do and for which task; its title follows, muted.
+        Item::Task { need, .. } => vec![Line::from(vec![
+            Span::raw(marker),
+            Span::styled(
+                format!("{:<10}", "your turn"),
+                Style::default().fg(theme::IDLE),
             ),
-            Item::Check(item) => {
-                lines.push(
-                    Line::from(vec![
-                        Span::raw(marker),
-                        Span::styled(
-                            format!("{:<5}#{:<4}", item.id, item.task),
-                            Style::default().fg(theme::TEXT_MUTED),
-                        ),
-                        Span::styled(
-                            truncate_to_width(&item.check, width.saturating_sub(12)),
-                            Style::default().fg(theme::TEXT),
-                        ),
-                    ])
-                    .patch_style(style),
-                );
-                let mut detail = format!("pass if: {}", item.pass_if);
-                if width >= WHERE_MIN_WIDTH && !item.place.is_empty() {
-                    detail = format!("{detail}  where: {}", item.place);
-                }
-                lines.push(
-                    Line::styled(
-                        truncate_to_width(&format!("{:12}{detail}", ""), width),
-                        Style::default().fg(theme::TEXT_MUTED),
-                    )
-                    .patch_style(style),
-                );
-                // ^ The kept captures by file name; `wsx project check` prints their paths.
-                if !item.captures.is_empty() {
-                    let names: Vec<&str> = item
-                        .captures
-                        .iter()
-                        .map(|name| name.rsplit('/').next().unwrap_or(name))
-                        .collect();
-                    lines.push(
-                        Line::styled(
-                            truncate_to_width(
-                                &format!("{:12}captures: {}", "", names.join(" ")),
-                                width,
-                            ),
-                            Style::default().fg(theme::TEXT_MUTED),
-                        )
-                        .patch_style(style),
-                    );
-                }
+            Span::raw(truncate_to_width(&need.line, width.saturating_sub(12))),
+        ])],
+        Item::Check(item) => {
+            let mut lines = vec![Line::from(vec![
+                Span::raw(marker),
+                Span::styled(
+                    format!("{:<5}#{:<4}", item.id, item.task),
+                    Style::default().fg(theme::TEXT_MUTED),
+                ),
+                Span::styled(
+                    truncate_to_width(&item.check, width.saturating_sub(12)),
+                    Style::default().fg(theme::TEXT),
+                ),
+            ])];
+            let mut detail = format!("pass if: {}", item.pass_if);
+            if width >= WHERE_MIN_WIDTH && !item.place.is_empty() {
+                detail = format!("{detail}  where: {}", item.place);
             }
-            Item::Approval { id, label } => lines.push(
-                Line::from(vec![
-                    Span::raw(marker),
-                    Span::styled(format!("{id:<10}"), Style::default().fg(theme::TEXT_MUTED)),
-                    Span::styled(label.clone(), Style::default().fg(theme::BLOCKED)),
-                ])
-                .patch_style(style),
-            ),
-            // ^ Approved in the chat, waiting for a land: the word says it, no key acts on it.
-            Item::Waiting { label, .. } => lines.push(
-                Line::from(vec![
-                    Span::raw(marker),
-                    Span::styled(
-                        format!("{:<10}", "waits"),
-                        Style::default().fg(theme::TEXT_MUTED),
-                    ),
-                    Span::styled(
-                        truncate_to_width(label, width.saturating_sub(12)),
-                        Style::default().fg(theme::TEXT),
-                    ),
-                ])
-                .patch_style(style),
-            ),
-            // ^ An open question: the word says it, the accent repeats the chat's asking bar.
-            Item::Ask { quote, .. } => lines.push(
-                Line::from(vec![
-                    Span::raw(marker),
-                    Span::styled(
-                        format!("{:<10}", "asks"),
-                        Style::default().fg(theme::ACCENT),
-                    ),
-                    Span::styled(
-                        truncate_to_width(quote, width.saturating_sub(12)),
-                        Style::default().fg(theme::TEXT),
-                    ),
-                ])
-                .patch_style(style),
-            ),
+            lines.push(Line::styled(
+                truncate_to_width(&format!("{:12}{detail}", ""), width),
+                Style::default().fg(theme::TEXT_MUTED),
+            ));
+            // ^ The kept captures by file name; `wsx project check` prints their paths.
+            if !item.captures.is_empty() {
+                let names: Vec<&str> = item
+                    .captures
+                    .iter()
+                    .map(|name| name.rsplit('/').next().unwrap_or(name))
+                    .collect();
+                lines.push(Line::styled(
+                    truncate_to_width(&format!("{:12}captures: {}", "", names.join(" ")), width),
+                    Style::default().fg(theme::TEXT_MUTED),
+                ));
+            }
+            lines
         }
-    }
-    // ^ The selected item's rows are lit across the width, as a selected task row is.
-    if let Some(start) = selected {
-        let rows = chat.items.get(chat.selected).map_or(1, item_rows);
-        for line in &mut lines[start..start + rows] {
-            let pad = width.saturating_sub(line.width());
-            line.spans.push(Span::raw(" ".repeat(pad)));
-        }
-    }
-    (lines, selected)
-}
-
-/// The folded items: what waits, as counts, in the attention color while something asks the
-/// owner; a part with none is left out. ref: docs/tasks.md "TUI"
-/// ^ Not `heading`'s counts: that puts waits under approvals and counts only questions as asks.
-fn folded_line(chat: &ChatScreen, width: usize) -> Line<'static> {
-    let count = |of: fn(&Item) -> bool| chat.items.iter().filter(|item| of(item)).count();
-    let asks = count(|item| match item {
-        Item::Task { need, .. } => need.kind != AskKind::Check,
-        Item::Ask { .. } => true,
-        _ => false,
-    });
-    let approvals = count(|item| matches!(item, Item::Approval { .. }));
-    let waits = count(|item| matches!(item, Item::Waiting { .. }));
-    // ^ Outside a task's thread the To check items are behind task rows: count the items, as the
-    // heading does.
-    let all = match chat.thread_task() {
-        Some(_) => &chat.items,
-        None => &chat.every,
+        Item::Approval { id, label } => vec![Line::from(vec![
+            Span::raw(marker),
+            Span::styled(format!("{id:<10}"), Style::default().fg(theme::TEXT_MUTED)),
+            Span::styled(label.clone(), Style::default().fg(theme::BLOCKED)),
+        ])],
+        // ^ An open question: the word says it, the accent repeats the chat's asking bar.
+        Item::Ask { quote, .. } => vec![Line::from(vec![
+            Span::raw(marker),
+            Span::styled(
+                format!("{:<10}", "asks"),
+                Style::default().fg(theme::ACCENT),
+            ),
+            Span::styled(
+                truncate_to_width(quote, width.saturating_sub(12)),
+                Style::default().fg(theme::TEXT),
+            ),
+        ])],
     };
-    let checks = all
-        .iter()
-        .filter(|item| matches!(item, Item::Check(_)))
-        .count();
-    let words: Vec<String> = [
-        (asks, "asks you", "ask you"),
-        (approvals, "approval", "approvals"),
-        (checks, "to check", "to check"),
-        (waits, "waits to land", "wait to land"),
-    ]
-    .iter()
-    .filter(|(n, ..)| *n > 0)
-    .map(|(n, one, many)| format!("{n} {}", if *n == 1 { one } else { many }))
-    .collect();
-    let color = match asks + approvals + checks {
-        0 => theme::TEXT_MUTED,
-        _ => theme::IDLE,
-    };
-    const SHOW: &str = "  (-) show";
-    let counts = format!("▸ {}", words.join(" · "));
-    Line::from(vec![
-        Span::styled(
-            truncate_to_width(&counts, width.saturating_sub(SHOW.len())),
-            Style::default().fg(color),
-        ),
-        Span::styled(SHOW, Style::default().fg(theme::TEXT_MUTED)),
-    ])
-}
-
-/// How many lines `item_lines` draws for `item`.
-fn item_rows(item: &Item) -> usize {
-    match item {
-        Item::Check(item) => 2 + usize::from(!item.captures.is_empty()),
-        _ => 1,
+    if on {
+        light(&mut lines, width);
     }
+    lines
 }
 
-/// The item that `item_lines` draws on `line` (the blank line above them is line 0).
-pub fn item_at(items: &[Item], line: usize) -> Option<usize> {
-    let mut start = 1;
-    items.iter().position(|item| {
-        let end = start + item_rows(item);
-        let found = (start..end).contains(&line);
-        start = end;
-        found
-    })
+/// The selected card's lines, lit across the width.
+pub fn light(lines: &mut [Line<'static>], width: usize) {
+    let style = theme::selected_row(false);
+    for line in lines {
+        let pad = width.saturating_sub(line.width());
+        line.spans.push(Span::raw(" ".repeat(pad)));
+        *line = std::mem::take(line).patch_style(style);
+    }
 }
 
 /// The bottom lines by focus, and the cursor's column and line when it takes typing: the message

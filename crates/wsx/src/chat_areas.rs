@@ -14,8 +14,6 @@ pub enum Spot {
     Heading(usize),
     /// A line of the chat's messages (an index into the wrapped lines) and the column in it.
     Messages { line: usize, col: usize },
-    /// A To check item, an approval or an open question under the messages: its index.
-    Item(usize),
     /// An entry of the message line's list (`#`, `@`, `/`).
     Offer(usize),
     /// Elsewhere in the chat (its heading, status, message line).
@@ -39,12 +37,10 @@ pub struct Areas {
     /// The lines of the list's body that are a folder's heading.
     pub headings: RefCell<Vec<usize>>,
     /// The chat pane, its messages as drawn (the first wrapped line shown is `first`), the
-    /// items under them, the task beside the chat and the chat's tasks over it.
+    /// task beside the chat and the chat's tasks over it.
     pub chat: Cell<Rect>,
     pub messages: Cell<Rect>,
     pub first: Cell<usize>,
-    pub items: Cell<Rect>,
-    pub items_offset: Cell<usize>,
     /// The message line's list and the entry at its top.
     pub offers: Cell<Rect>,
     pub offers_offset: Cell<usize>,
@@ -76,7 +72,6 @@ impl Areas {
             &self.list,
             &self.chat,
             &self.messages,
-            &self.items,
             &self.offers,
             &self.task,
             &self.tasks,
@@ -89,7 +84,7 @@ impl Areas {
     }
 
     /// The region at `(col, row)`: the topmost drawn one first (the overview, the chat's tasks over
-    /// the chat), then the task, the messages, the items, the rest of the chat, the list.
+    /// the chat), then the task, the messages, the rest of the chat, the list.
     pub fn at(&self, col: u16, row: u16) -> Option<Spot> {
         if inside(self.overlay.get(), col, row) {
             return Some(Spot::Overlay);
@@ -115,12 +110,6 @@ impl Areas {
                 line: self.first.get() + usize::from(row - messages.y),
                 col: usize::from(col - messages.x),
             });
-        }
-        let items = self.items.get();
-        if inside(items, col, row) {
-            return Some(Spot::Item(
-                self.items_offset.get() + usize::from(row - items.y),
-            ));
         }
         if inside(self.chat.get(), col, row) {
             return Some(Spot::Chat);
@@ -157,8 +146,6 @@ mod tests {
         areas.chat.set(rect(31, 0, 60, 20));
         areas.messages.set(rect(32, 2, 58, 10));
         areas.first.set(100);
-        areas.items.set(rect(32, 12, 58, 3));
-        areas.items_offset.set(0);
         areas.task.set(rect(91, 0, 40, 20));
         assert_eq!(
             areas.at(0, 1),
@@ -167,7 +154,6 @@ mod tests {
         );
         assert_eq!(areas.at(0, 2), Some(Spot::List(None)), "a gap has no row");
         assert_eq!(areas.at(35, 3), Some(Spot::Messages { line: 101, col: 3 }));
-        assert_eq!(areas.at(40, 13), Some(Spot::Item(1)));
         assert_eq!(areas.at(40, 0), Some(Spot::Chat));
         assert_eq!(areas.at(95, 5), Some(Spot::Task));
         assert_eq!(areas.at(140, 5), None);

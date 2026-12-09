@@ -155,8 +155,7 @@ function Talk({ project, talk, words }) {
 }
 
 // ^ The last read of each task this page made, so a sheet opens on its content at once and
-// reads again behind it; the open decision list reads its tasks ahead (docs/web-client-tasks.md
-// "Task sheet"). Kept for the page's life, at most DETAILS_KEPT, oldest out first.
+// reads again behind it (docs/web-client-tasks.md "Task sheet"). Kept for the page's life, at most DETAILS_KEPT, oldest out first.
 const details = new Map();
 const DETAILS_KEPT = 40;
 const STATUS_EVERY_MS = 60_000;
@@ -165,12 +164,6 @@ const keepDetail = (key, value) => {
   details.set(key, value);
   if (details.size > DETAILS_KEPT) details.delete(details.keys().next().value);
 };
-export function readTaskAhead(project, task) {
-  const key = `${project}/${task}`;
-  if (details.has(key)) return;
-  api(`api/tasks/${project}/t/${task}`).then((value) => { if (!details.has(key)) keepDetail(key, value); }, () => {});
-}
-
 export function TaskPage({ project, task, onClose, onMention, onReply, grip }) {
   const store = useStore();
   const [detail, setDetail] = useState(() => details.get(`${project}/${task}`) ?? null);

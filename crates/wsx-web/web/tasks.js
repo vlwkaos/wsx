@@ -12,7 +12,7 @@ import { AskBubble, Bubble, CheckBubble, conversation, Dots, leadSpeaksLast, man
 import { FindBar, FindButton } from "./find.js";
 import { markFound, quoteSplit, useReply, withQuote } from "./reply.js";
 import { useGesture, useKey } from "./interact.js";
-import { readTaskAhead, TaskPage } from "./task.js";
+import { TaskPage } from "./task.js";
 import { ProjectOverview } from "./overview.js";
 import { ChecksPage } from "./checks.js";
 import { UsagePage } from "./usage.js";
@@ -21,7 +21,7 @@ import { RoutineActions, routineAct, routineRow, useRoutines } from "./routines.
 import { present, shownTrays, TRAYS, trayCounts, trayWords } from "./trays.js";
 import { PanelsButton, PanelsPage } from "./panels.js";
 import { loadTasks, act } from "./task-api.js";
-import { agentWords, BANDS, calm, KIND_TONE, LEAVE_MS, rowLine, skillCuts, taskLink, TaskTitle, withChips } from "./task-words.js";
+import { agentWords, BANDS, calm, LEAVE_MS, rowLine, skillCuts, taskLink, TaskTitle, withChips } from "./task-words.js";
 
 // A count that ticks: it is a new element when it changes, which plays its entry.
 const Tick = ({ value }) => html`<span class="tick" key=${value}>${value}</span>`;
@@ -50,11 +50,6 @@ const sameFields = (a, b) => {
   const keys = Object.keys(a);
   return keys.length === Object.keys(b).length && keys.every((key) => a[key] === b[key]);
 };
-
-// A For you row that is answered in place, with its buttons: an approval, and a question that is
-// no task's. Every other row opens its thread.
-export const direct = (item) => item.kind === "approval" || (item.kind === "question" && !item.thread.startsWith("task-"));
-export const itemKey = (item) => item.kind === "approval" ? item.approval : direct(item) ? `ask-${item.ask}` : item.thread;
 
 // Outcomes of actions, by `<project>/<item>`, kept across the cards' re-renders.
 const pending = new Map();
@@ -85,17 +80,8 @@ function ListRow({ rowKey, leaving, task = null, icon, tone, glyph, label, conte
     </li>`;
 }
 
-// ^ An icon and its word, in the row's own line: the title and what the item waits for keep the
-// row's width. An icon only (owner, 2026-11-25): the label is the button's title and, with what it
-// acts on, its accessible name. `quiet` draws no fill (Dismiss); `danger` is the refusing one.
-const rowButton = (busy, label, icon, tone, onClick, extra = {}) => html`
-  <button class="icon-button button-sm need-action" type="button" title=${label.split(":")[0]} aria-label=${label} data-tone=${tone} disabled=${busy}
-    onClick=${onClick} ...${extra}><${Icon} name=${icon} /></button>`;
-
-// The state of the action a row runs, kept across renders: `run` starts it, `onActing` says an
-// action started and `onFailed` that it failed (the reservoir moves the focus on when the row
-// leaves, before or after the action's answer).
-function useRowAction(key, id, index, onActing, onFailed) {
+// The state of the action a row runs, kept across renders: `run` starts it.
+function useRowAction(key) {
   const status = actionOf(key);
   const [, renew] = useState(0);
   const refresh = () => renew((count) => count + 1);
@@ -103,72 +89,33 @@ function useRowAction(key, id, index, onActing, onFailed) {
     status.busy = true;
     status.error = "";
     refresh();
-    onActing(id, index);
     try {
       await action();
     } catch (failure) {
-      onFailed(id);
       status.error = failure.message;
     }
     status.busy = false;
     refresh();
   };
-  return [status, run, refresh];
-}
-
-// A task that waits for the owner, one row each in For you: what to do, what lands with its title,
-// then what to check. A tap opens its thread, where the ask is whole and is answered
-// (docs/web-client-tasks.md "Project screen").
-export const TaskAskRow = ({ need, onOpen, leaving }) => html`
-  <${ListRow} rowKey=${itemKey(need)} leaving=${leaving} task=${need.task} label=${need.line.replace(/^#\d+: /, "")}
-    context=${[need.lands ? `${need.lands} · ${need.title}` : need.title, need.check]}
-    onOpen=${() => onOpen(need.thread)} openLabel=${`Open the thread: ${need.line}`} />`;
-
-// An approval or an open question in For you, with its actions: an approval reads as the action it
-// asks for, never as its id; a question has Reply (`onReply` opens its thread) and Dismiss, and its
-// words are a button that opens that thread too (`onShow`).
-export function NeedRow({ project, item, index, onActing, onFailed, onReply, onShow, leaving }) {
-  const [status, doAct, refresh] = useRowAction(`${project}/${itemKey(item)}`, itemKey(item), index, onActing, onFailed);
-  const run = (action) => doAct(() => act(project, item, action));
-  const button = (...args) => rowButton(status.busy, ...args);
-  const asks = item.kind === "question";
-  let actions = null;
-  if (!can("task_act")) actions = null;
-  else if (asks) {
-    actions = html`${button("Dismiss", "fail", "quiet", () => run("dismiss"), { "aria-label": `Dismiss: ${item.label}` })}${button("Reply", "reply", "accent", () => onReply(item.label, item.thread), { "aria-label": `Reply: ${item.label}` })}`;
-  } else if (status.running) {
-    // ^ The approved action runs until its decision settles the row; it may take minutes.
-    actions = html`<span class="row-context" role="status">Running…</span>`;
-  } else {
-    const approve = async () => {
-      await run("approve");
-      if (!status.error) { status.running = true; refresh(); }
-    };
-    actions = html`${button("Deny", "fail", "danger", () => run("deny"), { "aria-label": `Deny: ${item.label}` })}${button("Approve", "pass", "accent", approve, { "aria-label": item.label })}`;
-  }
-  return html`
-    <${ListRow} rowKey=${itemKey(item)} leaving=${leaving} icon=${asks ? "reply" : "unchecked"} tone=${KIND_TONE[item.kind]}
-      label=${item.label} context=${asks ? "Your turn" : item.why ?? item.title ?? item.url ?? item.commit ?? ""}
-      href=${item.task != null ? taskLink(project, item.task) : null}
-      onOpen=${asks ? () => onShow(item.thread) : null} openLabel=${`Show the question: ${item.label}`}
-      actions=${actions} error=${status.error} />`;
+  return [status, run];
 }
 
 // The buttons under a waiting task's ask in its thread: one for each choice the ask ends with, which
-// sends its words as the owner's answer, and for a task that waits to land, Land or, on a live trial,
+// sends its words as the owner's answer, for a question of no task Dismiss, and for a task that waits to land, Land or, on a live trial,
 // Pass and land and Fail (docs/tasks.md "Hold and trial"). Anything else is answered in the box.
 function AskActions({ project, room, need, onFail }) {
   const key = `${need.thread}-${need.id ?? need.task}`;
-  const [status, run] = useRowAction(`${project}/ask-${key}`, key, 0, () => {}, () => {});
+  const [status, run] = useRowAction(`${project}/ask-${key}`);
   const overview = useStore().tasks[project];
   const trial = need.task != null && overview?.trial?.task === need.task ? overview.trial : null;
   if (!can("task_act")) return null;
   const button = (label, onClick, tone) => html`
     <button class="button button-sm" type="button" key=${label} data-tone=${tone ?? null} disabled=${status.busy} onClick=${onClick}>${label}</button>`;
   const send = (words) => run(() => api(`api/tasks/${project}/say`, { method: "POST", json: { text: withQuote(need.line, words), thread: need.thread, ...(room && { chat: room }) }, timeout: 60_000 }));
-  const item = { kind: need.kind, task: need.task, approval: need.id, label: need.line };
+  const item = { kind: need.kind, task: need.task, approval: need.id, ask: need.ask, label: need.line };
   const decide = (action) => () => run(() => act(project, item, action));
   const actions = need.kind === "approval" ? [button("Deny", decide("deny"), "danger"), button("Approve", decide("approve"), "accent")]
+    : need.kind === "question" && !need.thread.startsWith("task-") ? button("Dismiss", decide("dismiss"))
     : need.kind !== "land" ? null
     : trial?.stage === "live" ? [button("Fail: tell the chat", onFail, "danger"), button("Pass and land", decide("pass"), "accent")]
     : trial ? html`<span class="row-context" role="status">Going live…</span>`
@@ -211,7 +158,7 @@ function Pills({ counts, open, onToggle, bar = false }) {
   const shown = shownTrays(counts);
   if (!shown.length) return null;
   return html`
-    <div class=${bar ? "pills pill-bar" : "pills"} role="group" aria-label="For you, tasks, routines">
+    <div class=${bar ? "pills pill-bar" : "pills"} role="group" aria-label="Tasks, threads, routines">
       ${shown.map((tray) => html`
         <button class="pill" type="button" key=${tray.key} data-kind=${tray.key} data-tone=${tray.tone?.(counts) ?? null} aria-pressed=${open === tray.key}
           aria-controls=${open === tray.key ? "reservoir-list" : null} aria-label=${trayWords(tray, counts)}
@@ -226,7 +173,7 @@ function Pills({ counts, open, onToggle, bar = false }) {
 // the routine on or off and run it now, for a device that may act. `onList` takes the list the
 // action answers.
 function RoutineRow({ project, row, now, onList, onRun }) {
-  const [status, doAct] = useRowAction(`${project}/routine-${row.name}`, row.name, 0, () => {}, () => {});
+  const [status, doAct] = useRowAction(`${project}/routine-${row.name}`);
   const { tone, message, context } = routineRow(row, now);
   const actions = can("task_act") && html`<${RoutineActions} row=${row} busy=${status.busy} onAct=${(verb) => doAct(async () => onList(await routineAct(project, row.name, verb)))} />`;
   return html`
@@ -239,39 +186,21 @@ function RoutineRow({ project, row, now, onList, onRun }) {
 // then the approvals and questions with their actions), Tasks (every open task in
 // its chain, under the band of the chain's head) or Routines. Done tasks are in none of them. A cleared row leaves and the focus moves to the next row's action,
 // or to the composer after the last one. A question's label opens its thread; a routine's moves the chat to its run.
-function Reservoir({ project, open, items, tasks, waiting, threads, routines, onRoutines, look, onLooked, onReply, onShow, onRun, onThread, onClose, onOpenList }) {
+function Reservoir({ project, open, items, tasks, waiting, threads, routines, onRoutines, onRun, onThread, onClose, onOpenList }) {
   const node = useRef();
   // ^ A focus inside the list would fall to the body when the list goes: it goes to the open pill.
   const close = () => {
     if (node.current?.contains(document.activeElement)) document.querySelector(`.pill[data-kind=${open}]`)?.focus({ preventScroll: true });
     onClose();
   };
-  // ^ The row whose action runs: a `tasks` event may remove it long before the answer comes.
-  const cleared = useRef(null);
-  // ^ A task that waits for the owner is in For you (`items`), not in this list: one row says how many wait.
+  // ^ A task that waits for the owner is in Threads (`items` are its asks), not in this list: one row says how many wait.
   const openTasks = tasks.filter((task) => task.flow?.place && !items.some((item) => item.task === task.id && (item.kind !== "approval" || task.stage === "your_turn")));
-  const taskAsks = items.filter((item) => !direct(item));
-  const others = items.filter(direct);
-  // ^ The count of the For you pill: its rows.
   const forYou = items.length;
-  const keys = [...taskAsks.map(itemKey), ...others.map(itemKey)];
-  const askRows = useLeaving(taskAsks, itemKey);
-  const needRows = useLeaving(others, itemKey);
   const runRows = useLeaving(openTasks, (task) => `run-${task.id}`);
   const now = useNow(open === "routines");
-  useLayoutEffect(() => {
-    const done = cleared.current;
-    if (!done || keys.includes(done.key)) return;
-    cleared.current = null;
-    // ^ Only when the focus is still in the list, or left with the removed button.
-    const focus = document.activeElement;
-    if (focus && focus !== document.body && !node.current?.contains(focus)) return;
-    const next = keys[Math.min(done.index, keys.length - 1)];
-    const row = next && node.current?.querySelector(`.need[data-key="${CSS.escape(next)}"]`);
-    // ^ The row's action first; its title only when the site may not act; the open pill last.
-    const target = row?.querySelector(".need-action") ?? row?.querySelector(".row-open") ?? document.querySelector(".pill[aria-pressed=true]");
-    target?.focus({ preventScroll: true });
-  }, [keys.join()]);
+  // ^ Threads opens on the owner's turn, the filter that For you was; "All" lists every thread.
+  const [all, showAll] = useState(false);
+  useEffect(() => showAll(false), [open]);
   // ^ Escape closes the list from inside it, from the pills or from the page body (a text field keeps
   // its own Escape). The focus goes to the pill, never to a text field: that opens a phone's keyboard.
   useKey(Boolean(open), (event) => {
@@ -280,38 +209,23 @@ function Reservoir({ project, open, items, tasks, waiting, threads, routines, on
     event.preventDefault();
     close();
   });
-  // ^ A tag under a reply asked for this row: it scrolls into view and shows marked, as a found message does.
-  // The list reveals by growing from no height, so the row is brought into view again when the reveal ends.
-  useLayoutEffect(() => {
-    if (!look || open !== "you") return;
-    const row = node.current?.querySelector(`.need[data-key="${CSS.escape(look)}"]`);
-    if (row) {
-      const show = () => row.isConnected && row.scrollIntoView({ block: "nearest" });
-      show(); markFound(row);
-      Promise.allSettled(node.current.getAnimations({ subtree: true }).map((animation) => animation.finished)).then(show);
-    }
-    onLooked();
-  }, [look, open]);
-  // ^ Open, each item's task is read ahead, so its sheet shows at once.
-  useEffect(() => {
-    if (open === "you") for (const item of items) if (item.task != null) readTaskAhead(project, item.task);
-  }, [open, keys.join()]);
   if (!open) return null;
-  const onActing = (key, index) => { cleared.current = { key, index }; };
-  const onFailed = (key) => { if (cleared.current?.key === key) cleared.current = null; };
   const label = TRAYS.find((tray) => tray.key === open).label;
+  const shownThreads = all ? threads : threads.filter((row) => row.thread_state === "your_turn");
   return html`
     <section class="reservoir" ref=${node} aria-label=${label}>
       <div class="reservoir-reveal" key=${open}>
         <div class="reservoir-body" id="reservoir-list">
           <div class="reservoir-head">
             <span class="reservoir-title">${label}</span>
+            ${open === "threads" && threads.length > shownThreads.length || all ? html`
+              <button class="link-action" type="button" aria-pressed=${all} onClick=${() => showAll(!all)}>${all ? "Your turn" : "All"}</button>` : null}
             <button class="icon-button reservoir-close" type="button" aria-label=${`Close ${label}`} title=${`Close ${label}`} onClick=${close}><${Icon} name="down" /></button>
           </div>
           <div class="reservoir-scroll">
             ${open === "tasks" ? html`
               <ul class="reservoir-list" aria-label="Tasks">
-                ${forYou > 0 && html`<${ListRow} rowKey="wait-for-you" icon="unchecked" tone="attention" label=${`${forYou} wait for you`} context="Open For you" onOpen=${() => onOpenList("you")} openLabel=${`${forYou} wait for you: open For you`} />`}
+                ${forYou > 0 && html`<${ListRow} rowKey="wait-for-you" icon="unchecked" tone="attention" label=${`${forYou} wait for you`} context="Open Threads" onOpen=${() => onOpenList("threads")} openLabel=${`${forYou} wait for you, open Threads`} />`}
                 ${runRows.map(({ item, key, leaving }, at) => {
                   const [place, before] = [item.flow.place, runRows[at - 1]?.item.flow.place];
                   return html`
@@ -320,14 +234,9 @@ function Reservoir({ project, open, items, tasks, waiting, threads, routines, on
                 })}
                 ${waiting.map((item) => html`<${WaitingRow} key=${item.approval} project=${project} item=${item} />`)}
               </ul>` : null}
-            ${open === "you" ? html`
-              <ul class="reservoir-list" aria-label="For you">
-                ${askRows.map(({ item, key, leaving }) => html`<${TaskAskRow} key=${key} need=${item} onOpen=${onThread} leaving=${leaving} />`)}
-                ${needRows.map(({ item, key, leaving }) => html`<${NeedRow} key=${key} project=${project} item=${item} index=${taskAsks.length + others.indexOf(item)} onActing=${onActing} onFailed=${onFailed} onReply=${onReply} onShow=${onShow} leaving=${leaving} />`)}
-              </ul>` : null}
             ${open === "threads" ? html`
               <ul class="reservoir-list" aria-label="Threads">
-                ${threads.map((row) => html`<${ListRow} key=${row.key} rowKey=${row.key} icon="reply" tone=${row.thread_state === "your_turn" ? "attention" : null}
+                ${shownThreads.map((row) => html`<${ListRow} key=${row.key} rowKey=${row.key} icon="reply" tone=${row.thread_state === "your_turn" ? "attention" : null}
                   label=${(row.quote ?? row.text).split("\n")[0]} context=${[STATE_WORDS[row.thread_state], row.unread && "unread", ago(Date.now() - row.unix_ms)].filter(Boolean).join(" · ")}
                   onOpen=${() => onThread(row.key)} openLabel=${`Open the thread: ${(row.quote ?? row.text).split("\n")[0]}`} />`)}
               </ul>` : null}
@@ -827,7 +736,7 @@ function useOverview(id, room) {
 // reservoir, and with a task or the page in the route its sheet over the chat. With `chat`, another
 // chat (#/p/<project>/c/<chat>): the same bubbles without the manager's reservoir, and with its own
 // approvals and To check items (docs/web-client-tasks.md "Chats").
-export function Manager({ project: id, sheet = null, task = null, item = null, chat: room = null }) {
+export function Manager({ project: id, sheet = null, task = null, item = null, chat: room = null, tray: asked = null }) {
   const store = useStore();
   const project = store.projects.find((candidate) => candidate.id === id);
   const overview = useOverview(id, room);
@@ -938,8 +847,9 @@ export function Manager({ project: id, sheet = null, task = null, item = null, c
   const counts = { ...trayCounts(overview, routineList?.counts), threads: threadRows.filter((row) => row.thread_state === "your_turn").length };
   const chatName = room ?? overview?.main_chat;
   const [tray, toggleTray, setTray] = useTray(counts);
-  const [look, setLook] = useState(null);
-  const showNeed = (approval) => { setTray("you"); setLook(approval); };
+  // ^ A link to `#/c/<chat>/threads` (Home's For you) opens the Threads list on the owner's turn.
+  useEffect(() => { if (asked) setTray(asked); }, [asked]);
+  const showNeed = () => setTray("threads");
 
   if (!project) {
     return html`
@@ -993,7 +903,7 @@ export function Manager({ project: id, sheet = null, task = null, item = null, c
   // once its thread holds more than the ask and its To check items, as the TUI's (`thread_bars`).
   const draw = (row, isNew, inThread = false) => {
     const link = !inThread && html`<${ThreadLink} row=${row} bar=${bars.get(row.key)} onOpen=${openThread} />`;
-    return row.kind === "message" ? html`<${Bubble} key=${row.key} project=${id} row=${row} words=${words} fresh=${isNew} onNeed=${room ? null : showNeed} link=${link} />`
+    return row.kind === "message" ? html`<${Bubble} key=${row.key} project=${id} row=${row} words=${words} fresh=${isNew} onNeed=${showNeed} link=${link} />`
     : row.kind === "line" ? html`<${StatusLine} key=${row.key} project=${id} row=${row} fresh=${isNew} />`
     : row.kind === "quiet" ? html`<${QuietReply} key=${row.key} project=${id} row=${row} words=${words} fresh=${isNew} link=${link} />`
     : row.kind === "talk" ? html`<${TalkLine} key=${row.key} project=${id} row=${row} words=${words} all=${finding} />`
@@ -1039,7 +949,7 @@ export function Manager({ project: id, sheet = null, task = null, item = null, c
   // ^ The header sits at the bottom, above the composer, when this device chose it (settings.js).
   const low = store.bar === "bottom";
   // ^ The open list is the top of the composer's card; a device that cannot act shows it over the pills.
-  const reservoir = html`<${Reservoir} project=${id} open=${tray} onClose=${() => toggleTray(tray)} look=${look} onLooked=${() => setLook(null)} items=${waitingForYou} tasks=${overview?.tasks ?? []} waiting=${overview?.waiting ?? []} threads=${threadRows} onThread=${(key) => { setTray(null); openThread(key); }} routines=${routineList ?? { routines: [] }} onRoutines=${setRoutineList} onReply=${(line, of) => openThread(of)} onShow=${openThread} onRun=${goToReply} onOpenList=${setTray} />`;
+  const reservoir = html`<${Reservoir} project=${id} open=${tray} onClose=${() => toggleTray(tray)} items=${waitingForYou} tasks=${overview?.tasks ?? []} waiting=${overview?.waiting ?? []} threads=${threadRows} onThread=${(key) => { setTray(null); openThread(key); }} routines=${routineList ?? { routines: [] }} onRoutines=${setRoutineList} onRun=${goToReply} onOpenList=${setTray} />`;
   return html`
     <div class="page manager" data-beside=${(wide && sheet === "thread") || undefined}>
       ${!low && header}

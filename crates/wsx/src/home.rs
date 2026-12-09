@@ -203,8 +203,6 @@ pub struct Home {
     pub areas: Areas,
     /// Unsent message lines of the chats left, by project and chat (none: the lead).
     drafts: HashMap<String, HashMap<Option<String>, String>>,
-    /// The chats left with their items folded, by project and chat; kept while `wsx chat` runs.
-    folded_items: HashSet<(String, Option<String>)>,
     /// The New chat form (`n`) and the project it makes the chat in.
     pub new_chat: Option<(usize, crate::task_new_chat::NewChat)>,
     pub line: Option<LineForm>,
@@ -239,7 +237,6 @@ impl Home {
             wide: Cell::new(false),
             areas: Areas::default(),
             drafts: HashMap::new(),
-            folded_items: HashSet::new(),
             new_chat: None,
             line: None,
             folded: HashSet::new(),
@@ -776,9 +773,7 @@ impl Home {
                     view.region = Region::Chat;
                 }
             }
-            (Some(Spot::Messages { .. } | Spot::Item(_) | Spot::Chat), Some(delta)) => {
-                view.chat.wheel(delta)
-            }
+            (Some(Spot::Messages { .. } | Spot::Chat), Some(delta)) => view.chat.wheel(delta),
             (Some(Spot::Offer(_)), Some(delta)) => {
                 view.chat.key(&step(delta));
             }
@@ -793,10 +788,6 @@ impl Home {
             (Some(Spot::Messages { line, col }), None) => {
                 view.region = Region::Chat;
                 view.chat.click_message(line, col);
-            }
-            (Some(Spot::Item(line)), None) => {
-                view.region = Region::Chat;
-                view.chat.click_item(line);
             }
             (Some(Spot::Chat), None) => {
                 view.region = Region::Chat;
@@ -949,8 +940,7 @@ impl Home {
         self.made = None;
         let (name, path) = self.projects[project].clone();
         let drafts = self.drafts.remove(&name).unwrap_or_default();
-        let mut view = ChatView::new(name, path, chat, drafts);
-        view.chat.folded = self.folded_items.contains(&fold_key(&view));
+        let view = ChatView::new(name, path, chat, drafts);
         self.view = Some(Box::new(view));
         self.share_chats();
     }
@@ -986,15 +976,10 @@ impl Home {
         }
     }
 
-    /// The open chat goes, its unsent lines and its fold kept; true when there was one.
+    /// The open chat goes, its unsent lines kept; true when there was one.
     fn drop_view(&mut self) -> bool {
         let Some(view) = self.view.take() else {
             return false;
-        };
-        let key = fold_key(&view);
-        match view.chat.folded {
-            true => self.folded_items.insert(key),
-            false => self.folded_items.remove(&key),
         };
         let (name, drafts) = view.into_drafts();
         self.drafts.insert(name, drafts);
@@ -1147,11 +1132,6 @@ impl UsageView {
         }
         true
     }
-}
-
-/// An open chat's key in `Home::folded_items`: its project and the name `open` was given.
-fn fold_key(view: &ChatView) -> (String, Option<String>) {
-    (view.project.clone(), view.chat.chat.clone())
 }
 
 /// The rows of Home and the items of For you from each project's ledger (`None`: not read yet).

@@ -5774,12 +5774,17 @@ fn a_chat_draws_each_kind_of_row_and_its_open_question_takes_keys() {
     ] {
         assert!(!text.contains(gone), "{gone}: {text}");
     }
-    let item = |text: &str| text.lines().any(|line| line.contains("▸ asks"));
-    assert!(
-        rows.iter()
-            .any(|row| row.contains("▸ asks") && row.contains("Should I land #4?")),
-        "{text}"
-    );
+    // ^ The question is a card in the chat, lit: the keys of the selected item act on it.
+    let item = |text: &str| text.contains("(d)ismiss");
+    let chat = &chats_home(&mut app).view.as_ref().unwrap().chat;
+    let lit: String = chat
+        .wrapped(76)
+        .0
+        .iter()
+        .filter(|line| line.style.bg.is_some())
+        .flat_map(|line| line.spans.iter().map(|span| span.content.as_ref()))
+        .collect();
+    assert!(lit.contains("Should I land #4?"), "{lit:?}");
     assert!(
         text.contains("(r)eply") && text.contains("(d)ismiss"),
         "{text}"
@@ -5793,7 +5798,7 @@ fn a_chat_draws_each_kind_of_row_and_its_open_question_takes_keys() {
     app.dispatch(Action::InputChar('r'), &mut terminal).unwrap();
     app.dispatch(Action::InputChar('d'), &mut terminal).unwrap();
     until(&mut app, "r focuses the thread's message line", &|text| {
-        text.contains("› Thread") && text.contains("> d") && item(text)
+        text.contains("› Thread") && text.contains("> d")
     });
     app.dispatch(Action::InputEscape, &mut terminal).unwrap();
     app.dispatch(Action::InputChar('d'), &mut terminal).unwrap();
@@ -6349,17 +6354,13 @@ fn a_long_paste_is_attached_through_the_sites_media_store() {
     let _ = std::fs::remove_dir_all(home);
 }
 
-/// `-` in the chat folds the items under it to a line of counts, and no key acts on a hidden
-/// one; in the message line it is a character. The chat stays folded when left and opened again.
+/// The items are cards in the chat, after its last row and not in a strip under it: `-` folds
+/// nothing, Tab moves the keys to the next card, which shows lit, and a key acts on that card.
 #[test]
-fn a_dash_folds_the_chats_items_to_their_counts() {
+fn the_chats_items_are_cards_in_the_chat() {
     use crate::task_chat::{Focus, Item};
     let (mut app, mut terminal) = chats_app(80);
     let mut press = |app: &mut App, action: Action| app.dispatch(action, &mut terminal).unwrap();
-    let screen = |app: &mut App| -> String {
-        let drawn = draw_chats(app, 80);
-        drawn.content.iter().map(|cell| cell.symbol()).collect()
-    };
     use wsx_core::task::needs::{Ask, AskKind};
     let need = |task: u32, kind: AskKind, line: &str| Item::Task {
         key: format!("task-{task}"),
@@ -6391,59 +6392,46 @@ fn a_dash_folds_the_chats_items_to_their_counts() {
         need(4, AskKind::Check, "#4: check the row is one block"),
     ];
     chat.every = chat.items.iter().cloned().chain([check]).collect();
-    assert!(screen(&mut app).contains("#2: land it"));
+    let cards = |app: &mut App| -> Vec<(String, bool)> {
+        let chat = &chats_home(app).view.as_ref().unwrap().chat;
+        chat.wrapped(76)
+            .0
+            .iter()
+            .map(|line| {
+                let text: String = line
+                    .spans
+                    .iter()
+                    .map(|span| span.content.as_ref())
+                    .collect();
+                (text, line.style.bg.is_some())
+            })
+            .collect()
+    };
+    let has = |cards: &[(String, bool)], words: &str| {
+        cards.iter().find(|(text, _)| text.contains(words)).cloned()
+    };
+    let drawn = cards(&mut app);
+    assert!(has(&drawn, "#2: land it").is_some() && has(&drawn, "push main").is_some());
+    // ^ The approval is the first card: it is lit and the others are not.
+    assert_eq!(has(&drawn, "push main").map(|(_, lit)| lit), Some(true));
+    assert_eq!(has(&drawn, "#2: land it").map(|(_, lit)| lit), Some(false));
 
+    // ^ `-` folds nothing: it is a key of no card.
     press(&mut app, Action::InputChar('-'));
-    let folded = screen(&mut app);
-    assert!(
-        folded.contains("▸ 1 asks you · 1 approval · 1 to check  (-) show"),
-        "{folded}"
-    );
-    assert!(!folded.contains("#2: land it") && !folded.contains("push main"));
-    // ^ The approval was selected: folded, `y` asks nothing and `Tab` moves nothing.
-    press(&mut app, Action::InputChar('y'));
+    assert!(has(&cards(&mut app), "push main").is_some());
+
+    // ^ Tab lights the next card; `y` then acts on the selected card only, here a task's, which has no `y`.
     press(&mut app, Action::InputTab);
+    let drawn = cards(&mut app);
+    assert_eq!(has(&drawn, "#2: land it").map(|(_, lit)| lit), Some(true));
+    assert_eq!(has(&drawn, "push main").map(|(_, lit)| lit), Some(false));
+    press(&mut app, Action::InputChar('y'));
     let chat = &chats_home(&mut app).view.as_ref().unwrap().chat;
-    assert_eq!((&chat.focus, chat.selected), (&Focus::Chat, 0));
+    assert_eq!((&chat.focus, chat.selected), (&Focus::Chat, 1));
 
-    press(&mut app, Action::InputChar('i'));
-    press(&mut app, Action::InputChar('-'));
+    // ^ Back on the approval, `y` asks to approve it.
+    press(&mut app, Action::InputBackTab);
+    press(&mut app, Action::InputChar('y'));
     let chat = &chats_home(&mut app).view.as_ref().unwrap().chat;
-    assert_eq!((chat.composer.value(), chat.folded), ("-", true));
-    press(&mut app, Action::InputEscape);
-    press(&mut app, Action::InputChar('/'));
-    press(&mut app, Action::InputChar('-'));
-    let chat = &chats_home(&mut app).view.as_ref().unwrap().chat;
-    assert_eq!((chat.find.value(), chat.folded), ("-", true));
-    press(&mut app, Action::InputEscape);
-
-    // ^ A reply's thread has the chat's rows under it, not a task's items: the same counts.
-    chats_home(&mut app).view.as_mut().unwrap().chat.thread = Some("reply-1".into());
-    let threaded = screen(&mut app);
-    assert!(
-        threaded.contains("▸ 1 asks you · 1 approval · 1 to check  (-) show"),
-        "{threaded}"
-    );
-    chats_home(&mut app).view.as_mut().unwrap().chat.thread = None;
-
-    press(&mut app, Action::InputEscape);
-    assert!(chats_home(&mut app).view.is_none(), "back on Home");
-    chats_home(&mut app).open(0, Some("shared".into()));
-    assert!(!chats_home(&mut app).view.as_ref().unwrap().chat.folded);
-    chats_home(&mut app).open(0, Some("plain".into()));
-    let chat = &mut chats_home(&mut app).view.as_mut().unwrap().chat;
-    assert!(chat.folded, "the chat kept its fold");
-
-    // ^ A click on the line shows the items.
-    chat.items = vec![approval];
-    screen(&mut app);
-    let items = chats_home(&mut app).areas.items.get();
-    press(
-        &mut app,
-        Action::MouseClick {
-            col: items.x + 2,
-            row: items.y + 1,
-        },
-    );
-    assert!(screen(&mut app).contains("push main"));
+    assert!(matches!(&chat.focus, Focus::Confirm { approve: true, .. }));
 }
