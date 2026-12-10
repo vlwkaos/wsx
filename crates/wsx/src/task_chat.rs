@@ -179,10 +179,15 @@ pub fn links(rows: &[ChatRow], bars: &HashMap<String, String>) -> Links {
     found
 }
 
+/// Where the spinner turns in a thread's bar: drawn as it while the lead works, else dropped.
+pub const SPINNING: &str = " \u{e0ff}";
+
 /// The bar under each thread root the main chat shows, by row key (wsx-core `thread::bars`):
 /// the thread's state, its replies and the newest one; a dot marks an unread reply.
 fn thread_bars(all: &[ChatRow], shown: &[ChatRow]) -> HashMap<String, String> {
     let bars = thread::bars(all);
+    // ^ The threads a running turn answers have the spinner's place after their state.
+    let reading = thread::reading(all);
     shown
         .iter()
         .filter_map(|row| {
@@ -191,9 +196,13 @@ fn thread_bars(all: &[ChatRow], shown: &[ChatRow]) -> HashMap<String, String> {
                 |bar: &thread::Bar| row.need.is_some() && bar.newest.key.starts_with("ask-");
             let text = match bars.get(row.key.as_str()).filter(|bar| !only_ask(bar)) {
                 Some(bar) => format!(
-                    "↳ {}{} · {} {} · {}: {}",
+                    "↳ {}{}{} · {} {} · {}: {}",
                     if bar.unread { "● " } else { "" },
                     state_words(bar.state),
+                    match reading.contains(&Some(row.key.as_str())) {
+                        true => SPINNING,
+                        false => "",
+                    },
                     bar.replies,
                     if bar.replies == 1 { "reply" } else { "replies" },
                     bar.newest.name.as_deref().unwrap_or("You"),

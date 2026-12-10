@@ -9,7 +9,7 @@ use super::{
 };
 use crate::chat_areas::Areas;
 use crate::mentions::Offer;
-use crate::task_chat::{diagram_key, ChatScreen, Focus, Item, THREAD_LINK};
+use crate::task_chat::{diagram_key, ChatScreen, Focus, Item, SPINNING, THREAD_LINK};
 use ratatui::{
     layout::Rect,
     prelude::Stylize,
@@ -23,6 +23,7 @@ use std::ops::Range;
 use wsx_core::task::chat::{ChatRow, RowKind, Speaker, Token};
 use wsx_core::task::chat_host::Level;
 use wsx_core::task::needs::AskKind;
+use wsx_core::task::thread::MessageState;
 
 /// Below this width a To check row drops where to look.
 const WHERE_MIN_WIDTH: usize = 100;
@@ -90,6 +91,16 @@ pub fn render(frame: &mut Frame, area: Rect, chat: &ChatScreen, areas: &Areas) {
     let first = lines.len().saturating_sub(height + scroll);
     let end = (first + height).min(lines.len());
     let mut lines_shown = lines[first..end].to_vec();
+    // ^ A cached layout holds the spinner's place; the frame draws it.
+    let spin = match chat.busy {
+        true => format!(" {}", areas.spinner.get()),
+        false => String::new(),
+    };
+    for span in lines_shown.iter_mut().flat_map(|line| &mut line.spans) {
+        if span.content.contains(SPINNING) {
+            span.content = span.content.replace(SPINNING, &spin).into();
+        }
+    }
     // ^ Every match reversed, the current one also in a color (docs/tasks.md "TUI").
     let current = chat.found.min(matches.len().saturating_sub(1));
     let from = matches.partition_point(|(line, _)| *line < first);
@@ -621,7 +632,13 @@ pub fn row_lines(
             .push((2..2 + cells(&text), (row.unix_ms, THREAD_LINK)));
         // ^ The state word has its tone, as the web's bar count has (`state_color`).
         let state = crate::task_chat::state_words(row.thread_state);
-        let spans = match split_bar(&text, &state) {
+        let marked = format!("{state}{SPINNING}");
+        let word = if text.contains(&marked) {
+            &marked
+        } else {
+            &state
+        };
+        let spans = match split_bar(&text, word) {
             Some([arrow, dot, word, rest]) => vec![
                 Span::raw("  "),
                 Span::styled(arrow, link),
@@ -733,6 +750,12 @@ pub fn row_lines(
             format!("  {}", clock(row.unix_ms)),
             Style::default().fg(theme::TEXT_SUBTLE),
         ));
+        let stands = match row.message_state {
+            Some(MessageState::Waiting) => Some("  Waiting"),
+            Some(MessageState::Read) => Some("  Read"),
+            _ => None,
+        };
+        heading.extend(stands.map(|words| Span::raw(words).fg(theme::TEXT_MUTED)));
         if let Some((level, color)) = row.level.zip(level_color) {
             heading.push(Span::styled(
                 format!("  {}", level.word()),

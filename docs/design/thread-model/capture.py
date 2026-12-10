@@ -1,7 +1,6 @@
 #!/usr/bin/env python3
 """The pictures of README.md, in a wsx of its own under .work/tm: the web at 390 px (capture.mjs) and the TUI at
-80 columns. `today` is the built screens as they are; `after` is a mockup, no product code changed: the same screens
-edited. A stand-in for the chat host answers the status call, since no agent starts inside a task's boundary.
+80 columns. A stand-in for the chat host answers the status call, since no agent starts inside a task's boundary.
 Build first (`cargo build -p wsx -p wsx-daemon`), then, from the repository:
     python3 -B docs/design/thread-model/capture.py"""
 import hashlib
@@ -75,39 +74,6 @@ SCENES = {
     "answered": (False, [*BEFORE, reply(10, 0.5, [7, 8], f"> {TUI_TOO}\n\nYes, the TUI header has the same line.\n\n"
                                        f"> {SILENT}\n\nYes. Each sound has its own switch in Settings.", quote=7)]),
 }
-
-# ^ The TUI `after`: crates/wsx/src/ui/theme.rs colours.
-MUTED, WORKING = (143, 152, 166), (137, 220, 158)
-
-
-def line_of(row):
-    return "".join(cell[0] for cell in row)
-
-
-def write(row, at, text, colour):
-    row[at:at + len(text)] = [[char, list(colour), None, False] for char in text]
-
-
-def after_tui(rows, screen):
-    """The built screen edited into the proposal: a working thread's bar has the working spinner, a message says
-    Read or Waiting beside its time."""
-    for at, row in enumerate(rows):
-        text = line_of(row)
-        if "↳" in text and "lead working" in text:
-            # ^ The state words take the spinner; the newest words give up its two cells.
-            end = text.index("lead working") + len("lead working")
-            row[end:] = [[" ", list(MUTED), None, False]] * 2 + [cell for cell in row[end:]]
-            write(row, end, " ⠹", WORKING)
-            del row[len(text):]
-    marks = {TUI_TOO: "Read"} if screen == "thread" else {"And what is left for today?": "Waiting"}
-    for words, mark in marks.items():
-        for at, row in enumerate(rows):
-            if line_of(row).strip() == words:
-                head = next(y for y in range(at - 1, -1, -1) if "You" in line_of(rows[y]))
-                end = len(line_of(rows[head]).rstrip())
-                write(rows[head], end, f"  {mark}", MUTED)
-    return rows
-
 
 def terminal(scene, screen):
     """One screen of the built TUI as cell rows; `screen`: the chat or the deploy thread. A busy lead's spinner keeps
@@ -217,11 +183,7 @@ try:
         for screen in ("chat", "thread") if scene == "working" else ("chat",):
             rows = terminal(scene, screen)
             name = f"{scene}-{screen}-tui-80"
-            if scene == "working":
-                (cells / f"{name}-today.json").write_text(json.dumps(rows))
-                (cells / f"{name}-after.json").write_text(json.dumps(after_tui(rows, screen)))
-            else:
-                (cells / f"{name}.json").write_text(json.dumps(rows))
+            (cells / f"{name}.json").write_text(json.dumps(rows))
     # ^ The painter of the deploy-running pictures.
     subprocess.run([node, str(ROOT / "docs/design/deploy-running/capture.mjs"), "--tui", str(cells), str(HERE)],
                    cwd=ROOT, env=browser, check=True, timeout=180)

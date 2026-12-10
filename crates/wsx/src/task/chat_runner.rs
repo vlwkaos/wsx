@@ -1156,7 +1156,8 @@ impl ChatRunner {
         if std::mem::take(&mut self.state.provisional) {
             text = self.provisional_note() + &text;
         }
-        if let Err(error) = self.send_turn(text.trim_end(), events_only, &taken) {
+        let again = held.as_ref().map_or(&[][..], |hold| &hold.ids);
+        if let Err(error) = self.send_turn(text.trim_end(), events_only, (again, &taken)) {
             self.say(&format!("cannot start the chat agent: {error:#}"));
             // ^ One `stopped` entry for a run of failures. A start that failed logged no
             // delivery; a send that failed logged one no reply answers, which `restore` queues.
@@ -1187,13 +1188,16 @@ impl ChatRunner {
     }
 
     /// What a turn or a steer took reached the agent: a peer's message is owed one answer, and
-    /// the log marks the ids delivered.
-    fn delivered(&mut self, taken: &[Queued]) {
+    /// the log marks the ids delivered. `again`: those of a held turn, whose messages are in a
+    /// turn again and read as such until its reply.
+    fn delivered(&mut self, again: &[u64], taken: &[Queued]) {
         for queued in taken {
             self.owe(&queued.from);
         }
-        if !taken.is_empty() {
-            let ids = taken.iter().map(|queued| queued.id).collect();
+        let ids: Vec<u64> = (again.iter().copied())
+            .chain(taken.iter().map(|queued| queued.id))
+            .collect();
+        if !ids.is_empty() {
             self.log(ChatEvent::Delivered { ids });
         }
     }
@@ -1232,7 +1236,7 @@ impl ChatRunner {
             ));
             return self.put_back(taken);
         }
-        self.delivered(&taken);
+        self.delivered(&[], &taken);
         if let Some(turn) = &mut self.turn {
             turn.extend(ids);
         }
@@ -1794,7 +1798,12 @@ impl ChatRunner {
         chats::lead_name(&self.dir, settings.lead_name.as_deref())
     }
 
-    fn send_turn(&mut self, text: &str, events_only: bool, taken: &[Queued]) -> Result<()> {
+    fn send_turn(
+        &mut self,
+        text: &str,
+        events_only: bool,
+        (again, taken): (&[u64], &[Queued]),
+    ) -> Result<()> {
         let mut text = text.to_string();
         // ^ A goal set on the main chat, or cleared, changes whether it is the lead: its model and
         // limit follow, with the agent that starts again on the new goal below (docs/tasks.md
@@ -1931,7 +1940,7 @@ impl ChatRunner {
         }
         // ^ Before the agent has the text: a command it runs at once reads the log for the
         // running turn (`owner_said_in_turn`), and a peer's answer needs it owed.
-        self.delivered(taken);
+        self.delivered(again, taken);
         self.agent
             .as_mut()
             .context(NOT_RUNNING)?

@@ -22,9 +22,17 @@ const leading = (row) => row.task != null && row.text.startsWith(`#${row.task} `
 // (docs/web-client-tasks.md "Project screen").
 // `asks`: the ids of the open questions in the newest read (wsx-core `open_asks`), also for
 // rows an earlier read brought.
-export function conversation(entries, approvals = [], checks = [], asks = [], marks = []) {
+// `now`: what is whole in the newest read, laid over rows an earlier one brought: each unanswered
+// message's state (`states`), the places a running turn holds one in (`reading`, a thread's key
+// or null for the main chat) and the open threads.
+export function conversation(entries, approvals = [], checks = [], asks = [], marks = [], { states = {}, reading = [], threads = [] } = {}) {
+  const open = new Map(threads.map((row) => [row.key, row.thread_state]));
   const read = (row) => ({
     ...row, at: row.unix_ms, asks: row.id != null && asks.includes(row.id),
+    message_state: row.author === "owner" ? states[row.id] : undefined,
+    // ^ A thread that left the list waits for the lead no more.
+    thread_state: row.thread_state === "lead_working" ? open.get(row.key) ?? "done" : row.thread_state,
+    reading: reading.includes(row.key),
     approvals: row.approvals && approvals.filter((item) => row.approvals.includes(item.approval)),
   });
   const rows = entries.map(read);
@@ -68,7 +76,8 @@ export function runs(rows, bubble) {
   for (let at = rows.length - 1; at >= 0; at--) {
     const row = rows[at];
     if (!bubble(row)) continue;
-    row.last = !(next?.author === row.author && Math.floor(next.at / 60_000) === Math.floor(row.at / 60_000));
+    // ^ A message that stands elsewhere than the next one says so itself.
+    row.last = !(next?.author === row.author && next.message_state === row.message_state && Math.floor(next.at / 60_000) === Math.floor(row.at / 60_000));
     next = row;
   }
   return rows;
@@ -84,6 +93,9 @@ export const Frame = ({ side, speaker, first, last, time, author, head, after, a
     ${after}
     ${last && time && html`<p class="bubble-time" aria-hidden="true">${time}</p>`}
   </article>`;
+
+// Where an unanswered message of the owner stands (wsx-core `MessageState`); nothing once answered.
+const MESSAGE_WORDS = { waiting: "Waiting", read: "Read" };
 
 // ^ Another project's manager keeps one of the `color-peer-N` colors, from its project
 // (docs/web-themes.md "Tokens").
@@ -147,6 +159,7 @@ export function Bubble({ project, row, words: home, fresh, onNeed, link }) {
   const peer = row.author.startsWith("peer:") ? row.author.slice(5) : null;
   const { words, target } = speakerWords(project, peer, home);
   const id = `bubble-${row.key}`;
+  const stands = MESSAGE_WORDS[row.message_state];
   // ^ A post with a level (`wsx task post --level warn|bad`) says it in its tag (docs/web-client-tasks.md "Task notifications").
   const tag = row.level ? (row.level === "bad" ? "Bad" : "Warn") : row.tag;
   // ^ In a chat's small space the stand-in mark is an icon; an asking reply is set off by its border, and its words are in the aria-label.
@@ -164,11 +177,11 @@ export function Bubble({ project, row, words: home, fresh, onNeed, link }) {
     "data-at": row.pending ? null : row.at, "data-key": row.key, "data-in": out || row.pending ? null : "",
     "data-quote": row.quote ?? null, "data-id": row.quote != null ? row.id ?? null : null,
     "data-pending": row.pending ? "" : null, "data-asks": row.asks ? "" : null, "data-routine": row.post ? "" : null, "data-level": row.level ?? null,
-    "aria-label": `${row.name}${own ? ", lead" : ""}, ${clock(row.at)}${row.asks ? ", Your turn" : row.level ? `, ${tag}` : row.post ? ", Routine" : ""}`,
+    "aria-label": `${row.name}${own ? ", lead" : ""}, ${clock(row.at)}${stands ? `, ${stands}` : ""}${row.asks ? ", Your turn" : row.level ? `, ${tag}` : row.post ? ", Routine" : ""}`,
   };
   return html`
     <${Frame} side=${out ? "out" : "in"} speaker=${peer == null ? row.author : "peer"} first=${row.first} last=${row.last}
-      time=${row.pending ? "Sending…" : clock(row.at)} attrs=${attrs}
+      time=${row.pending ? "Sending…" : [stands, clock(row.at)].filter(Boolean).join(" · ")} attrs=${attrs}
       author=${!out && (row.first || target) && html`<${Author} name=${row.name} target=${target} />`}
       head=${html`${mark && html`<p class="bubble-tag" role="img" aria-label=${mark[1]} title=${mark[1]}><${Icon} name=${mark[0]} /></p>`}${tag && html`<p class="bubble-tag">${tag}</p>`}`}>
       ${body}${link}

@@ -362,7 +362,7 @@ textarea.input { padding: var(--space-2) var(--space-3); resize: vertical; }
 .bar-model, .bar-projects { color: var(--color-muted); }
 
 /* ^ Two lines: the chat's name; then its projects (a chat that is not the first), its agent's name and the model, or the state (the typing dots) in its place. */
-.bar-state .typing-dot { width: calc(var(--space-1) * 1.5); height: calc(var(--space-1) * 1.5); }
+.bar-state .typing-dot, .thread-count .typing-dot { width: calc(var(--space-1) * 1.5); height: calc(var(--space-1) * 1.5); }
 .bar-title .bar-model, .bar-title .bar-projects { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--font-size-sm); }
 .manager .bar-title { display: grid; grid-template-columns: minmax(0, max-content) max-content; justify-content: start; gap: 0 var(--space-1); align-content: center; line-height: 1.25; }
 .manager .bar-title .bar-label { grid-column: 1 / -1; }
@@ -1078,6 +1078,7 @@ a.talk-name::after { content: ""; position: absolute; bottom: 0; left: 50%; tran
 .chat > .reservoir { padding-inline: var(--column-inset); background: var(--color-surface); border-top: var(--border-width) solid var(--color-hairline); }
 .tick { display: inline-block; font-variant-numeric: tabular-nums; }
 .typing-dots { display: inline-flex; align-items: center; gap: var(--space-1); }
+.thread-count .typing-dots { margin-left: var(--space-1); }
 /* The list opens by its height (a grid row from 0fr to 1fr). */
 .reservoir-reveal { flex: 0 1 auto; min-height: 0; display: grid; grid-template-rows: 1fr; overflow: hidden; }
 .reservoir-body { min-height: 0; min-width: 0; display: flex; flex-direction: column; }

@@ -4,7 +4,7 @@
 // `#/c/<chat>/thread/<key>`: a root's key, or the key of a row in it.
 import { ago, html, useEffect, useFollowEnd } from "./lib.js";
 import { SheetBar } from "./ui.js";
-import { runs } from "./bubbles.js";
+import { Dots, runs } from "./bubbles.js";
 
 // The main chat's rows and each thread's bar (reply count and newest reply), by root key. A row in
 // a thread stays out of the main chat, also the one that asks: its root's bar says so. A row whose
@@ -64,7 +64,7 @@ export function ThreadLink({ row, bar, onOpen }) {
       <button class="thread-bar" type="button" data-state=${row.thread_state} data-unread=${row.unread ? "" : null} onClick=${() => onOpen(row.key)}
         aria-label=${`Open the thread: ${STATE_WORDS[row.thread_state] ?? ""}, ${bar.replies} ${bar.replies === 1 ? "reply" : "replies"}${row.unread ? ", unread" : ""}`}>
         ${row.unread && html`<span class="thread-unread" aria-hidden="true"></span>`}
-        <span class="thread-count">${STATE_WORDS[row.thread_state] ? `${STATE_WORDS[row.thread_state]} · ` : ""}${bar.replies} ${bar.replies === 1 ? "reply" : "replies"}</span>
+        <span class="thread-count">${STATE_WORDS[row.thread_state] ? `${STATE_WORDS[row.thread_state]} · ` : ""}${bar.replies} ${bar.replies === 1 ? "reply" : "replies"}${row.reading && html` <span class="typing-dots"><${Dots} /></span>`}</span>
         <span class="thread-newest"><b>${newest.name ?? "You"}</b> ${words}</span>
         <span class="thread-age">${ago(Date.now() - newest.at)}</span>
       </button>`;
@@ -75,9 +75,10 @@ export function ThreadLink({ row, bar, onOpen }) {
 // The thread sheet: its rows, drawn as the chat draws them, and a composer whose messages quote
 // the thread (`composer`, built by the chat with `threadReply`). Beside the chat on a wide
 // screen, over it on a phone (tasks.js `Sheet`). The log follows its end as the chat's does
-// (lib.js `useFollowEnd`), and goes to it when the owner's own message comes in. `answering`:
-// the root of the thread the lead's running turn answers; then `typing` shows here, not in the chat.
-export function ThreadPage({ item: key, rows = [], draw, composer, onClose, grip, answering = null, typing = null }) {
+// (lib.js `useFollowEnd`), and goes to it when the owner's own message comes in. `reading`: the
+// places the lead's running turn holds an unanswered message in; `typing` shows in this thread
+// when it is one.
+export function ThreadPage({ item: key, rows = [], draw, composer, onClose, grip, reading = [], typing = null }) {
   const shown = rowsOf(rows, key).map((row) => ({ ...row, first: undefined, last: undefined }));
   runs(shown, (row) => row.kind === "message");
   const root = rows.find((row) => row.key === key)?.thread ?? key;
@@ -90,7 +91,7 @@ export function ThreadPage({ item: key, rows = [], draw, composer, onClose, grip
       <div class="log thread-log" ref=${log} onScroll=${scrolled} role="log" aria-label="Thread">
         ${shown.length ? shown.map((row) => draw(row, false, true))
           : html`<p class="empty">This thread is not in the part of the chat that is read.</p>`}
-        ${answering === root && typing}
+        ${reading.includes(root) && typing}
       </div>
       ${composer}
     </div>`;

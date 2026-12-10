@@ -700,6 +700,9 @@ pub struct ChatRow {
     /// show it as waiting, after the other rows.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub queued: bool,
+    /// On an owner message: where it stands (`thread::message_states`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub message_state: Option<super::thread::MessageState>,
     /// The key of the row this one is a reply in (`thread::place`): the thread shows it, the
     /// main chat does not, except an open ask (docs/design/task-threads.md "Threads").
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -752,6 +755,7 @@ impl ChatRow {
             provisional: None,
             danger: false,
             queued: false,
+            message_state: None,
             thread: None,
             thread_state: None,
             unread: false,
@@ -914,11 +918,14 @@ pub fn page(
         })
         .collect();
     let waiting = waiting_ids(&log);
+    // ^ From the whole log: the window's entries hold no delivery.
+    let states = super::thread::message_states(&log);
     let mut classify = |entries: Vec<&ChatEntry>, items: Option<&[CheckItem]>| {
         let mut entries: Vec<ChatEntry> = entries.into_iter().cloned().collect();
         entries.iter_mut().for_each(&mut edit);
         let refs: Vec<&ChatEntry> = entries.iter().collect();
         let mut rows = chat_rows(&refs, &approvals, &asks, &waiting, names);
+        super::thread::set_message_states(&mut rows, &states);
         if let Some(items) = items {
             super::thread::group_checks(&mut rows, items);
         }
@@ -1142,6 +1149,10 @@ pub fn chat_rows(
             }
         }
     }
+    // ^ `entries` as given; `page` reads the states again from the whole log.
+    let states = super::thread::message_states(entries.iter().copied());
+    super::thread::set_message_states(&mut rows, &states);
+    super::thread::set_message_states(&mut queued, &states);
     super::thread::place(&mut rows, entries);
     rows.extend(queued);
     rows

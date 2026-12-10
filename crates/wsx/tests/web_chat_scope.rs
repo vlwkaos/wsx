@@ -338,6 +338,80 @@ fn the_server_sends_what_is_open_placed_and_counted() {
     );
 }
 
+/// A message said in a thread is in the Threads list on the next read, with where it stands and,
+/// while a turn runs, the place that turn answers; Home counts the thread.
+#[test]
+fn a_message_said_in_a_thread_lists_it_at_once() {
+    let fixture = Fixture::new();
+    let synced = fixture.wsx(&["status", "--json"]);
+    assert!(synced.status.success(), "{synced:?}");
+    let (_server, site) = serve(&fixture);
+    let base = format!("/api/tasks/{}", site.project_id("demo"));
+    let get = |url: &str| -> Value {
+        let (status, _, body) = site.request("GET", &format!("{base}{url}"), None);
+        assert_eq!(status, 200, "{url}: {body}");
+        serde_json::from_str(&body).expect("JSON")
+    };
+    let say = |message: Value| -> u64 {
+        let (status, _, body) = site.request("POST", &format!("{base}/say"), Some(&message));
+        assert_eq!(status, 200, "{body}");
+        serde_json::from_str::<Value>(&body).expect("JSON")["id"]
+            .as_u64()
+            .expect("message id")
+    };
+    let until = |label: &str, test: &dyn Fn(&Value) -> bool| -> Value {
+        let deadline = Instant::now() + Duration::from_secs(60);
+        loop {
+            let chat = get("/chat");
+            if test(&chat) {
+                return chat;
+            }
+            assert!(Instant::now() < deadline, "{label}: {chat}");
+            std::thread::sleep(Duration::from_millis(200));
+        }
+    };
+    say(json!({ "text": "hello" }));
+    let answered = until("the first reply", &|chat| {
+        chat["busy"] == false
+            && chat["rows"]
+                .as_array()
+                .is_some_and(|rows| rows.iter().any(|row| row["author"] == "manager"))
+    });
+    let lead = answered["rows"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["author"] == "manager")
+        .unwrap()
+        .clone();
+    let root = lead["key"].as_str().unwrap().to_string();
+    // ^ The turn runs until `go` exists.
+    let go = fixture.root.join("go");
+    say(json!({ "text": format!("WAIT {}", go.display()) }));
+    until("a turn that runs", &|chat| chat["busy"] == true);
+    let quoted = format!("> {}\n\nand this?", lead["quote"].as_str().unwrap());
+    let id = say(json!({ "text": quoted, "quote_id": lead["id"], "thread": root })).to_string();
+
+    let chat = get("/chat");
+    assert_eq!(chat["threads"][0]["key"], root.as_str(), "{chat}");
+    assert_eq!(chat["threads"][0]["thread_state"], "lead_working", "{chat}");
+    let state = chat["states"][&id].as_str().unwrap_or_default();
+    assert!(["waiting", "read"].contains(&state), "{chat}");
+    let overview = get("");
+    assert_eq!(overview["counts"]["threads"], 1, "{overview}");
+    assert_eq!(overview["chats"][0]["counts"]["threads"], 1, "{overview}");
+
+    // ^ The places come from the log: the turn's message is in the main chat.
+    assert_eq!(chat["reading"][0], Value::Null, "{chat}");
+    fs::write(go, "").unwrap();
+    let done = until("both answered", &|chat| {
+        chat["states"]
+            .as_object()
+            .is_some_and(|left| left.is_empty())
+    });
+    assert_eq!(done["reading"], json!([]), "{done}");
+}
+
 // ref: docs/web-client-tasks.md "Project screen"
 #[test]
 fn an_open_page_hears_a_deploy_start_and_a_killed_one_end() {

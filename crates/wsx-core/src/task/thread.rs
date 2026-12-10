@@ -4,7 +4,9 @@
 //! ref: docs/design/task-threads.md "Threads"
 
 use super::chat::{chat_rows, named_task, ChatRow, Names, RowKind, Speaker};
-use super::chat_host::{quote_of, split_quote, Author, ChatEntry, ChatEvent, Short};
+use super::chat_host::{
+    quote_of, split_quote, Author, ChatEntry, ChatEvent, Short, STOPPED_BY_OWNER,
+};
 use super::checks::{CheckItem, CheckState};
 use super::needs::{self, Ask, AskKind, Word};
 use super::view::clip;
@@ -17,7 +19,8 @@ use std::collections::{HashMap, HashSet};
 pub enum ThreadState {
     /// A row of it asks the owner.
     YourTurn,
-    /// The owner wrote last, or its task is still in progress.
+    /// A message of the owner in it waits or was read and has no answer, or its task is still
+    /// in progress.
     LeadWorking,
     /// The lead wrote last, nothing asks and its task is not in progress.
     Done,
@@ -31,6 +34,108 @@ impl ThreadState {
             Self::Done => "Done",
         }
     }
+}
+
+/// Where one owner message stands, derived from the log alone (`message_states`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum MessageState {
+    /// Logged, for the next turn.
+    Waiting,
+    /// A turn holds it and has not answered it.
+    Read,
+    /// A reply names it.
+    Answered,
+}
+
+/// The state of each owner message of `log`: `Delivered` makes it read, a reply that names it
+/// (not a stand-in's) answered, and a turn that ends with no reply leaves it waiting. None for
+/// a message moved to another chat, and for one a stop or a later turn passed by: no turn
+/// takes it again (`chat_runner::restore`). ref: docs/tasks.md "Chat host"
+pub fn message_states<'a>(
+    log: impl IntoIterator<Item = &'a ChatEntry>,
+) -> HashMap<u64, MessageState> {
+    let mut states = HashMap::new();
+    let (mut taken, mut routed) = (HashSet::new(), Vec::new());
+    for entry in log {
+        match &entry.event {
+            ChatEvent::Message {
+                id,
+                from: Author::Owner,
+                ..
+            } => {
+                states.insert(*id, MessageState::Waiting);
+            }
+            ChatEvent::Delivered { ids } => {
+                for id in ids {
+                    if let Some(state) = states.get_mut(id) {
+                        taken.insert(*id);
+                        if *state != MessageState::Answered {
+                            *state = MessageState::Read;
+                        }
+                    }
+                }
+            }
+            ChatEvent::Reply {
+                to,
+                usage,
+                provisional: None,
+                ..
+            } => {
+                for id in to {
+                    if let Some(state) = states.get_mut(id) {
+                        *state = MessageState::Answered;
+                    }
+                }
+                // ^ A turn's own reply (it has a usage; a post has none).
+                if usage.is_some() {
+                    states.retain(|id, state| {
+                        *state == MessageState::Answered || !taken.contains(id)
+                    });
+                }
+            }
+            ChatEvent::Stopped { reason } if reason == STOPPED_BY_OWNER => {
+                states.retain(|id, state| *state == MessageState::Answered || !taken.contains(id));
+            }
+            ChatEvent::Stopped { .. } | ChatEvent::Limit { until: Some(_) } => {
+                for state in states.values_mut() {
+                    if *state == MessageState::Read {
+                        *state = MessageState::Waiting;
+                    }
+                }
+            }
+            ChatEvent::Routed { message, .. } => routed.push(*message),
+            _ => {}
+        }
+    }
+    for id in routed {
+        states.remove(&id);
+    }
+    states
+}
+
+/// Give each owner message among `rows` its state, and each thread's root the state that follows.
+pub(super) fn set_message_states(rows: &mut [ChatRow], states: &HashMap<u64, MessageState>) {
+    for row in rows
+        .iter_mut()
+        .filter(|row| row.author == Some(Speaker::Owner))
+    {
+        row.message_state = row.id.and_then(|id| states.get(&id).copied());
+    }
+    set_states(rows);
+}
+
+/// The places with an owner message a turn holds and has not answered: a thread by its root's
+/// key, the main chat as `None`. The chats draw their typing dots there.
+pub fn reading(rows: &[ChatRow]) -> Vec<Option<&str>> {
+    let mut places: Vec<Option<&str>> = rows
+        .iter()
+        .filter(|row| row.message_state == Some(MessageState::Read))
+        .map(|row| row.thread.as_deref())
+        .collect();
+    places.sort_unstable();
+    places.dedup();
+    places
 }
 
 /// How much of a thread root's first line names the thread outside its chat.
@@ -340,7 +445,7 @@ fn split_reply(row: &ChatRow, answered: &[usize], rows: &[ChatRow]) -> Option<Ve
 }
 
 /// Set `thread_state` on each root that has replies: `Asks` when a row of the thread asks, else
-/// `Working` when its newest row is the owner's (or waits in the queue), else `Done`.
+/// `Working` when an owner message of it waits or was read and has no answer, else `Done`.
 fn set_states(rows: &mut [ChatRow]) {
     let mut members: HashMap<String, Vec<usize>> = HashMap::new();
     for (index, row) in rows.iter().enumerate() {
@@ -357,10 +462,15 @@ fn set_states(rows: &mut [ChatRow]) {
             .map(|&i| &rows[i])
             .chain([&rows[at]])
             .collect();
-        let newest = group.iter().max_by_key(|row| row.unix_ms).copied();
+        let unanswered = |row: &&ChatRow| {
+            matches!(
+                row.message_state,
+                Some(MessageState::Waiting | MessageState::Read)
+            )
+        };
         let state = if group.iter().any(|row| row.asks) {
             ThreadState::YourTurn
-        } else if newest.is_some_and(|row| row.author == Some(Speaker::Owner) || row.queued) {
+        } else if group.iter().any(unanswered) {
             ThreadState::LeadWorking
         } else {
             ThreadState::Done
@@ -434,6 +544,18 @@ pub fn listed(rows: &[ChatRow]) -> Vec<&ChatRow> {
         .collect();
     list.sort_by_key(|row| (rank(row), std::cmp::Reverse(row.unix_ms)));
     list
+}
+
+/// The open threads of `rows`: the owner's turn or the lead's. The Threads pill counts them.
+pub fn open_count(rows: &[ChatRow]) -> usize {
+    rows.iter()
+        .filter(|row| {
+            matches!(
+                row.thread_state,
+                Some(ThreadState::YourTurn | ThreadState::LeadWorking)
+            )
+        })
+        .count()
 }
 
 /// A task's To check items, the owner's answers to them and the lead's replies are one thread:

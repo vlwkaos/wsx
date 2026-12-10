@@ -4,13 +4,15 @@
 
 use serde_json::json;
 use std::collections::HashSet;
-use wsx_core::task::chat::{chat_rows, paused_until, waiting_task, Names, OpenAsk, RowKind};
+use wsx_core::task::chat::{
+    chat_rows, paused_until, waiting_task, ChatRow, Names, OpenAsk, RowKind,
+};
 use wsx_core::task::chat_host::{answering, take_thread, written_in, Answers, ChatEntry};
 use wsx_core::task::checks::CheckItem;
 use wsx_core::task::needs::{Ask, AskKind};
 use wsx_core::task::thread::{
-    bars, group_checks, in_main, listed, mark_unread, open_now, preview, read_since, rows_of,
-    ThreadState,
+    bars, group_checks, in_main, listed, mark_unread, open_count, open_now, preview, read_since,
+    reading, rows_of, MessageState, ThreadState,
 };
 
 #[test]
@@ -356,6 +358,11 @@ fn a_tasks_check_items_and_the_talk_about_them_are_one_thread_under_its_row() {
         item("c2", "replied"),
         item("c3", "passed"),
     ];
+    let mut answered = log.clone();
+    answered.extend(entries(&[
+        json!({ "unix_ms": 190, "kind": "reply", "id": 10, "to": [2, 3], "text": "Noted." }),
+    ]));
+    let refs: Vec<&ChatEntry> = answered.iter().collect();
     let mut rows = chat_rows(&refs, &[], &[], &[], &Names { own: "Atlas" });
     group_checks(&mut rows, &done);
     let root = rows.iter().find(|row| row.key == "task-7").unwrap();
@@ -488,4 +495,68 @@ fn a_reply_from_the_main_chat_lands_in_that_messages_thread() {
         let bar = &bars(&rows)[key];
         assert_eq!((bar.replies, bar.newest.key.as_str()), (2, "reply-4"));
     }
+}
+
+#[test]
+fn a_messages_state_says_where_it_stands_and_its_thread_follows() {
+    let mut lines = vec![
+        json!({ "unix_ms": 100, "kind": "reply", "id": 1, "to": [], "text": "Header only." }),
+        json!({ "unix_ms": 110, "kind": "reply", "id": 2, "to": [], "text": "Three sounds." }),
+        json!({ "unix_ms": 120, "kind": "message", "id": 3, "from": "owner", "text": "> Header only.\n\nin the TUI too?", "quote": 1, "thread": "reply-1" }),
+        json!({ "unix_ms": 130, "kind": "message", "id": 4, "from": "owner", "text": "> Three sounds.\n\ncan one be off?", "quote": 2, "thread": "reply-2" }),
+        json!({ "unix_ms": 140, "kind": "delivered", "ids": [3, 4] }),
+        // ^ Sent during the final text: no turn has it.
+        json!({ "unix_ms": 150, "kind": "message", "id": 5, "from": "owner", "text": "and today?" }),
+    ];
+    let read = |lines: &[serde_json::Value]| {
+        let log = entries(lines);
+        let refs: Vec<&ChatEntry> = log.iter().collect();
+        chat_rows(&refs, &[], &[], &[], &Names { own: "Atlas" })
+    };
+    let state = |rows: &[ChatRow], key: &str| {
+        let row = rows.iter().find(|row| row.key == key).unwrap();
+        (row.message_state, row.thread_state)
+    };
+    use MessageState::{Answered, Read, Waiting};
+    use ThreadState::{Done, LeadWorking};
+
+    let rows = read(&lines);
+    for (message, root) in [("message-3", "reply-1"), ("message-4", "reply-2")] {
+        assert_eq!(state(&rows, message).0, Some(Read), "{rows:#?}");
+        assert_eq!(state(&rows, root).1, Some(LeadWorking));
+    }
+    assert_eq!(state(&rows, "message-5").0, Some(Waiting));
+    assert_eq!(reading(&rows), [Some("reply-1"), Some("reply-2")]);
+    assert_eq!(open_count(&rows), 2);
+
+    // ^ A turn that ends with no reply leaves its messages waiting, and their threads working.
+    let mut limited = lines.clone();
+    limited.push(json!({ "unix_ms": 155, "kind": "limit", "until": "11:00" }));
+    let rows = read(&limited);
+    assert_eq!(state(&rows, "message-3").0, Some(Waiting));
+    assert_eq!(state(&rows, "reply-1").1, Some(LeadWorking));
+    // ^ The owner's stop drops what a turn had: no turn takes it again.
+    limited.push(
+        json!({ "unix_ms": 156, "kind": "stopped", "reason": "the owner stopped the project" }),
+    );
+    let rows = read(&limited);
+    assert_eq!(state(&rows, "message-3").0, None);
+    assert_eq!(state(&rows, "reply-1").1, Some(Done));
+    assert_eq!(state(&rows, "message-5").0, Some(Waiting));
+
+    // ^ One reply quoting both lands in both; the late message is read by the next turn.
+    lines.push(json!({ "unix_ms": 160, "kind": "reply", "id": 6, "to": [3, 4], "quote": 3, "text": "> in the TUI too?\n\nYes.\n\n> can one be off?\n\nYes, per sound." }));
+    lines.push(json!({ "unix_ms": 170, "kind": "delivered", "ids": [5] }));
+    let rows = read(&lines);
+    for (message, root, part) in [
+        ("message-3", "reply-1", "reply-6"),
+        ("message-4", "reply-2", "reply-6-1"),
+    ] {
+        assert_eq!(state(&rows, message).0, Some(Answered), "{rows:#?}");
+        assert_eq!(state(&rows, root).1, Some(Done));
+        let part = rows.iter().find(|row| row.key == part).unwrap();
+        assert_eq!(part.thread.as_deref(), Some(root));
+    }
+    assert_eq!(state(&rows, "message-5").0, Some(Read));
+    assert_eq!(reading(&rows), [None]);
 }

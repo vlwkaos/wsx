@@ -1,6 +1,6 @@
 # Where your message is, and where the lead answers it
 
-Status: proposed (#627). Nothing in the product is changed yet.
+Status: built (#627). The pick is **B**: the Threads pill counts every open thread.
 
 The owner (wsx 7252, 7254): "Active threads do not seem to show under the input at once ... fix the
 thread's internal model." "A reply shows working in the main chat, then moves to the thread ...
@@ -54,34 +54,29 @@ turn, and says `Waiting`.
 
 Two threads, one turn reading both, and a third message that came too late for it. The words are
 made up and a stand-in answers the host's status call, since no agent starts inside a task's
-boundary. `today` is the built screen; `after` is the same screen edited.
+boundary.
 
-| | today | after |
-|---|---|---|
-| web 390, main chat | ![](working-chat-390-today.png) | ![](working-chat-390-after.png) |
-| web 390, a thread | ![](working-thread-390-today.png) | ![](working-thread-390-after.png) |
-| TUI 80, main chat | ![](working-chat-tui-80-today.png) | ![](working-chat-tui-80-after.png) |
-| TUI 80, a thread | ![](working-thread-tui-80-today.png) | ![](working-thread-tui-80-after.png) |
+| web 390, main chat | web 390, a thread |
+|---|---|
+| ![](working-chat-390.png) | ![](working-thread-390.png) |
 
-The one reply lands in both threads (built today, unchanged):
+| TUI 80, main chat | TUI 80, a thread |
+|---|---|
+| ![](working-chat-tui-80.png) | ![](working-thread-tui-80.png) |
+
+The one reply lands in both threads:
 
 | web 390, main chat | web 390, a thread | TUI 80 |
 |---|---|---|
 | ![](answered-chat-390.png) | ![](answered-thread-390.png) | ![](answered-chat-tui-80.png) |
 
-## Your pick: what the Threads pill counts
+## The Threads pill
 
-The pill stays an icon and a count. Today it counts only threads where it is your turn, so a thread
-you just wrote in shows nowhere under the input.
+It counts every open thread (your turn and lead working), your-turn threads first in the list it
+opens, and takes the accent only while one is your turn. `Your turn` still filters the list, Home's
+For you link opens it filtered, and Home's rows count the same as the pill.
 
-| A: your turn only (as today) | B: your turn and lead working |
-|---|---|
-| ![](pill-a-390.png) | ![](pill-b-390.png) |
-
-- **A**: the number always means "waits for you". The thread you wrote in is under `All`.
-- **B** (recommended, it is what answers 7252): the number is every open thread, your turn first in
-  the list, and the list opens with all of them. `Your turn` still filters it, and Home's For you
-  link still opens it filtered. Home's rows count the same as the pill.
+![](pill-390.png)
 
 ## Offered, not planned
 
@@ -90,13 +85,14 @@ you just wrote in shows nowhere under the input.
 - While the lead is held (a usage limit, an error), a thread message waits in the queue above the
   composer, not in its thread. It could show in the thread, marked `Waiting`.
 
-## How it is verified once built
+## How it is verified
 
 - wsx-core (`tests/chat_threads.rs`): two messages in two threads delivered in one turn leave both
   threads Lead working; one reply quoting both lands in both and both are Answered; a message sent
   during the final text is Waiting, then Read in the next turn.
 - Web server (`wsx/tests/web_chat_scope.rs`): a message said in a thread is in the Threads list on
   the next read.
-- Host: a turn retried after a limit logs its held messages as delivered again, so they read Read.
+- Host (`wsx/tests/chat_held_turn.rs`): a turn retried after a limit logs its held messages as
+  delivered again, so they read Read.
 
 Pictures: `cargo build -p wsx -p wsx-daemon && python3 -B docs/design/thread-model/capture.py`.

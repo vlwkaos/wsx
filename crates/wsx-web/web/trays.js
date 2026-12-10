@@ -10,9 +10,9 @@ import { routineCounts, routineWords } from "./routines.js";
 export const TRAYS = [
   // ^ Tasks: every open task.
   { key: "tasks", icon: "play", label: "Tasks", count: (c) => c.open, words: (c) => `${c.open} ${c.open === 1 ? "task" : "tasks"}` },
-  // ^ Threads: the threads that wait for the owner, one number (wsx-core `thread::listed`; a Home row's is the
-  // server's `turns`): the list opens on them, so For you is its filter, not a list of its own.
-  { key: "threads", icon: "reply", label: "Threads", count: (c) => c.threads, words: (c) => `${c.threads} ${c.threads === 1 ? "thread" : "threads"} for you` },
+  // ^ Threads: every open thread, the owner's turn and the lead's (wsx-core `thread::open_count`).
+  // The accent only while one is the owner's turn (`turns`); For you is the list's filter on those.
+  { key: "threads", icon: "reply", label: "Threads", count: (c) => c.threads, words: (c) => `${c.threads} ${c.threads === 1 ? "thread" : "threads"}${c.turns ? `, ${c.turns} for you` : ""}`, tone: (c) => c.turns ? "attention" : null },
   { key: "routines", icon: "routines", label: "Routines", count: (c) => c.routines.on, shown: (c) => Boolean(c.routines.tone), words: (c) => routineWords(c.routines), tone: (c) => c.routines.tone },
 ];
 export const present = (counts, tray) => tray.shown ? tray.shown(counts) : tray.count(counts) > 0;
@@ -25,7 +25,7 @@ export const trayWords = (tray, counts) => tray.words(counts);
 const NONE = { running: 0, open: 0, turns: 0, needs: 0, check: 0 };
 export const trayCounts = (source, routines = source?.routines) => {
   const counts = source?.counts ?? NONE;
-  return { ...counts, threads: counts.turns, routines: routineCounts(routines) };
+  return { ...counts, threads: counts.threads ?? counts.turns, routines: routineCounts(routines) };
 };
 
 // The icons beside a Home row's name: no button, the row is the link.

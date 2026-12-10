@@ -358,8 +358,12 @@ fn build_overview(
         }))
         .chain(news.iter().chain(&last_reply).map(|news| news.unix_ms))
         .max();
-    // ^ The Tasks, For you and To check marks, as a chat row counts its own (`ChatCounts`).
-    let counts = you.counts.get(viewer.name()).copied().unwrap_or_default();
+    // ^ The Tasks, For you and To check marks, as a chat row counts its own (`ChatCounts`),
+    // and the Threads pill's count.
+    let mut counts = json!(you.counts.get(viewer.name()).copied().unwrap_or_default());
+    if let Some(dir) = &chat_dir {
+        counts["threads"] = json!(open_threads(dir, &mine, you, &check_items));
+    }
     json!({
         "project": scope.project,
         // ^ The For you rows, the most urgent first, then the oldest (`needs::rows`).
@@ -741,6 +745,18 @@ pub fn chat(
         task::chat::Window::Tail => page.rows.clone(),
         _ => read(&task::chat::Window::Tail)?.page.rows,
     };
+    // ^ Where each unanswered message stands and which places the running turn answers, whole
+    // in every read: the page keeps rows of earlier ones.
+    let states: serde_json::Map<String, Value> = newest
+        .iter()
+        .filter_map(|row| {
+            let state = row
+                .message_state
+                .filter(|state| *state != task::thread::MessageState::Answered)?;
+            Some((row.id?.to_string(), json!(state)))
+        })
+        .collect();
+    let reading = json!(task::thread::reading(&newest));
     let (marks, threads) = task::thread::open_now(newest, &asks, &checked);
     let activity = last_line(&page.log).map(str::to_string);
     let shown = |row: task::chat::ChatRow| {
@@ -785,6 +801,8 @@ pub fn chat(
         "rows": rows,
         "marks": marks,
         "threads": threads,
+        "states": states,
+        "reading": reading,
         "skipped": page.skipped,
         "paused_until": task::chat::paused_until(&page.log),
         "asks": page.asks.iter().map(|ask| ask.id).collect::<Vec<_>>(),
@@ -803,6 +821,25 @@ pub fn chat(
         "busy": busy,
         "activity": if busy { activity } else { None },
     }))
+}
+
+/// How many threads of the chat at `dir` are open (`thread::open_count`): the number its Threads
+/// list gives, placed over the chat's newest part as `chat` places it, for a Home row's pill.
+/// `asks`: the chat's own; `checks`: its To check items.
+fn open_threads(
+    dir: &ChatDir,
+    asks: &[Ask],
+    you: &Attention,
+    checks: &[checks::CheckItem],
+) -> usize {
+    let names = task::chat::Names { own: "" };
+    let tail = task::chat::Window::Tail;
+    let now = task::now_unix_ms();
+    let Ok(mut page) = task::chat::page(dir, &tail, &names, &[], checks, now, |_| {}) else {
+        return 0;
+    };
+    task::thread::follow_tasks(&mut page.rows, &you.words);
+    task::thread::open_count(&task::thread::open_now(page.rows, asks, checks).1)
 }
 
 /// The newest reply of a chat that counts as news (when, text): one that is not quiet. A ping and
@@ -861,6 +898,7 @@ fn chat_contacts(
         };
         row["news"] = own["news"].clone();
         row["asks"] = own["counts"]["asks"].clone();
+        row["counts"]["threads"] = own["counts"]["threads"].clone();
         let first = own["for_you"].as_array().into_iter().flatten();
         row["first"] = first
             .into_iter()

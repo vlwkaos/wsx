@@ -182,7 +182,7 @@ function RoutineRow({ project, row, now, onList, onRun }) {
 // then the approvals and questions with their actions), Tasks (every open task in
 // its chain, under the band of the chain's head) or Routines. Done tasks are in none of them. A cleared row leaves and the focus moves to the next row's action,
 // or to the composer after the last one. A question's label opens its thread; a routine's moves the chat to its run.
-function Reservoir({ project, open, items, tasks, waiting, threads, routines, onRoutines, onRun, onThread, onClose, onOpenList }) {
+function Reservoir({ project, open, items, tasks, waiting, threads, every, onEvery, routines, onRoutines, onRun, onThread, onClose, onOpenList }) {
   const node = useRef();
   // ^ A focus inside the list would fall to the body when the list goes: it goes to the open pill.
   const close = () => {
@@ -194,9 +194,6 @@ function Reservoir({ project, open, items, tasks, waiting, threads, routines, on
   const forYou = items.length;
   const runRows = useLeaving(openTasks, (task) => `run-${task.id}`);
   const now = useNow(open === "routines");
-  // ^ Threads opens on the owner's turn, the filter that For you was; "All" lists every thread.
-  const [all, showAll] = useState(false);
-  useEffect(() => showAll(false), [open]);
   // ^ Escape closes the list from inside it, from the pills or from the page body (a text field keeps
   // its own Escape). The focus goes to the pill, never to a text field: that opens a phone's keyboard.
   useKey(Boolean(open), (event) => {
@@ -207,15 +204,18 @@ function Reservoir({ project, open, items, tasks, waiting, threads, routines, on
   });
   if (!open) return null;
   const label = TRAYS.find((tray) => tray.key === open).label;
-  const shownThreads = all ? threads : threads.filter((row) => row.thread_state === "your_turn");
+  // ^ The pill opens Threads on every thread, the owner's turn first (wsx-core `thread::listed`);
+  // "Your turn" is the filter that For you was, and every other way in starts on it.
+  const yours = threads.filter((row) => row.thread_state === "your_turn");
+  const shownThreads = every ? threads : yours;
   return html`
     <section class="reservoir" ref=${node} aria-label=${label}>
       <div class="reservoir-reveal" key=${open}>
         <div class="reservoir-body" id="reservoir-list">
           <div class="reservoir-head">
             <span class="reservoir-title">${label}</span>
-            ${open === "threads" && threads.length > shownThreads.length || all ? html`
-              <button class="link-action" type="button" aria-pressed=${all} onClick=${() => showAll(!all)}>${all ? "Your turn" : "All"}</button>` : null}
+            ${open === "threads" && yours.length < threads.length && (yours.length > 0 || !every) ? html`
+              <button class="link-action" type="button" aria-pressed=${!every} onClick=${() => onEvery(!every)}>${every ? "Your turn" : "All"}</button>` : null}
             <button class="icon-button reservoir-close" type="button" aria-label=${`Close ${label}`} title=${`Close ${label}`} onClick=${close}><${Icon} name="down" /></button>
           </div>
           <div class="reservoir-scroll">
@@ -326,7 +326,7 @@ function withMention(text, n) {
   return [text, /\s/.test(text[end]) ? end + 1 : end];
 }
 
-function ManagerComposer({ project, room, thread = null, busy: thinking, reply, onSent, field, pills, tray }) {
+function ManagerComposer({ project, room, thread = null, reply, onSent, field, pills, tray }) {
   const store = useStore();
   // ^ Another chat's draft is its own, and so is a thread's (`thread`: its key; `reply`, the quote that keeps the lead's answer there, is fixed and not shown).
   const draft = [project, room, thread].filter(Boolean).join("/");
@@ -422,7 +422,7 @@ function ManagerComposer({ project, room, thread = null, busy: thinking, reply, 
         "aria-label": `Message to ${room ?? "the lead"}`, placeholder: "Message · # task @ chat / skill",
         onInput: changed, onKeyDown: keydown, onKeyUp: () => setCaret(field.current.selectionStart), onClick: () => setCaret(field.current.selectionStart),
       }}
-      send=${thinking ? "Queue" : "Send"} disabled=${busy || files.uploads.length > 0} onSend=${send} />`;
+      send="Send" disabled=${busy || files.uploads.length > 0} onSend=${send} />`;
 }
 
 // The project's one shell in its main checkout, the one the TUI's `S` opens: the live one,
@@ -846,12 +846,17 @@ export function Manager({ project: id, sheet = null, task = null, item = null, c
   // ^ A task that stops waiting may say nothing in the chat: its row goes with the next read.
   const asked = (overview?.for_you ?? []).map((need) => need.line).join();
   useEffect(() => { if (!room && chat) reread(); }, [asked]);
-  const counts = { ...trayCounts(overview, routineList?.counts), threads: threadRows.filter((row) => row.thread_state === "your_turn").length };
+  const states = (state) => threadRows.filter((row) => row.thread_state === state).length;
+  const turns = states("your_turn");
+  const counts = { ...trayCounts(overview, routineList?.counts), turns, threads: turns + states("lead_working") };
   const chatName = room ?? overview?.main_chat;
   const [tray, toggleTray, setTray] = useTray(counts);
+  const [every, setEvery] = useState(false);
+  const openTray = (key) => { setEvery(false); setTray(key); };
+  const pillTray = (key) => { setEvery(true); toggleTray(key); };
   // ^ A link to `#/c/<chat>/threads` (Home's For you) opens the Threads list on the owner's turn.
-  useEffect(() => { if (linked) setTray(linked); }, [linked]);
-  const showNeed = () => setTray("threads");
+  useEffect(() => { if (linked) openTray(linked); }, [linked]);
+  const showNeed = () => openTray("threads");
 
   if (!project) {
     return html`
@@ -868,7 +873,10 @@ export function Manager({ project: id, sheet = null, task = null, item = null, c
   const items = room ? chat?.approvals ?? [] : overview?.approvals ?? [];
   const words = withChips(id);
   // ^ The main chat leaves out the rows of threads (threads.js); a thread's sheet draws them.
-  const everything = ready ? conversation(entries, items, checkItems, chat?.asks ?? [], chat?.marks ?? []) : [];
+  // ^ The places the lead's running turn holds an unanswered message in, as the server says
+  // them: the typing dots show there.
+  const reading = chat?.busy ? chat.reading ?? [] : [];
+  const everything = ready ? conversation(entries, items, checkItems, chat?.asks ?? [], chat?.marks ?? [], { states: chat?.states, reading, threads: chat?.threads }) : [];
   // The sent message shows until the log has it: one sent in a thread among that thread's rows.
   const pending = sent && !all.some((row) => row.kind === "message" && row.id === sent.id);
   if (pending && sent.thread) {
@@ -895,10 +903,8 @@ export function Manager({ project: id, sheet = null, task = null, item = null, c
   // ^ The typing bubble leaves in the commit that brings the reply: a bubble that stayed to fade
   // out would move the reply down when it went.
   const typing = Boolean(chat?.busy);
-  // ^ The thread the lead's running turn answers: the owner's newest message is in it and no lead
-  // message came after; its typing shows there, not in the chat.
-  const lastWords = everything.findLast((row) => row.kind === "message");
-  const answering = typing && lastWords?.author === "owner" ? lastWords.thread ?? null : null;
+  // ^ In the main chat for a message of it, and for a turn that holds none (wsx's events).
+  const typingHere = typing && (!reading.length || reading.includes(null));
   // ^ The chat's agent, the lead (`manager.name`), is not the chat (`manager.shown`).
   const names = { lead: chat?.manager.name };
   const stopped = chat && !chat.running && entries.at(-1)?.danger;
@@ -956,7 +962,7 @@ export function Manager({ project: id, sheet = null, task = null, item = null, c
   // ^ The header sits at the bottom, above the composer, when this device chose it (settings.js).
   const low = store.bar === "bottom";
   // ^ The open list is the top of the composer's card; a device that cannot act shows it over the pills.
-  const reservoir = html`<${Reservoir} project=${id} open=${tray} onClose=${() => toggleTray(tray)} items=${waitingForYou} tasks=${overview?.tasks ?? []} waiting=${overview?.waiting ?? []} threads=${threadRows} onThread=${(key) => { setTray(null); openThread(key); }} routines=${routineList ?? { routines: [] }} onRoutines=${setRoutineList} onRun=${goToReply} onOpenList=${setTray} />`;
+  const reservoir = html`<${Reservoir} project=${id} open=${tray} onClose=${() => toggleTray(tray)} items=${waitingForYou} tasks=${overview?.tasks ?? []} waiting=${overview?.waiting ?? []} threads=${threadRows} every=${every} onEvery=${setEvery} onThread=${(key) => { setTray(null); openThread(key); }} routines=${routineList ?? { routines: [] }} onRoutines=${setRoutineList} onRun=${goToReply} onOpenList=${openTray} />`;
   return html`
     <div class="page manager" data-beside=${(wide && sheet === "thread") || undefined}>
       ${!low && header}
@@ -972,7 +978,7 @@ export function Manager({ project: id, sheet = null, task = null, item = null, c
             ${earlier}
             ${withNewLine(recent, firstNew, show)}
             ${room && chat?.changes && around == null && !finding && html`<${CopyCard} project=${id} chat=${room} lead=${names.lead} changes=${chat.changes} onDone=${reread} />`}
-            ${typing && answering == null && html`<${Typing} name=${names.lead} line=${chat?.activity} joined=${leadSpeaksLast(rows)} />`}
+            ${typingHere && html`<${Typing} name=${names.lead} line=${chat?.activity} joined=${leadSpeaksLast(rows)} />`}
           </div>
           ${away && html`<${JumpButton} unread=${unread} onClick=${around != null ? newest : toEnd} />`}
         </div>
@@ -983,9 +989,9 @@ export function Manager({ project: id, sheet = null, task = null, item = null, c
           </ul>`}
         ${!can("task_act") && reservoir}
         ${low && header}
-        ${!can("task_act") && html`<${Pills} counts=${counts} open=${tray} onToggle=${toggleTray} bar />`}
-        ${can("task_act") && html`<${ManagerComposer} project=${id} room=${room} busy=${typing} field=${field}
-          pills=${html`<${Pills} counts=${counts} open=${tray} onToggle=${toggleTray} />`} tray=${reservoir}
+        ${!can("task_act") && html`<${Pills} counts=${counts} open=${tray} onToggle=${pillTray} bar />`}
+        ${can("task_act") && html`<${ManagerComposer} project=${id} room=${room} field=${field}
+          pills=${html`<${Pills} counts=${counts} open=${tray} onToggle=${pillTray} />`} tray=${reservoir}
           onSent=${(message) => { toEnd(); setSent(message); back(); }} />`}
       </div>
       ${menu}
@@ -994,9 +1000,9 @@ export function Manager({ project: id, sheet = null, task = null, item = null, c
       ${over && html`
         <${Sheet} key=${`${sheet}${task ?? ""}`} label=${task != null ? `${over.label} #${task}` : over.label} fit=${over.fit} side=${over.side} onClose=${leave}>
           ${(grip) => html`<${over.Page} project=${id} task=${task} item=${item} onClose=${leave} onMention=${answer} onReply=${replyTo} grip=${grip} room=${room}
-            rows=${everything} draw=${draw} answering=${answering} typing=${typing && html`<${Typing} name=${names.lead} line=${chat?.activity} joined=${false} />`} composer=${sheet === "thread" && can("task_act") && html`<${ManagerComposer} project=${id} room=${room} thread=${item} busy=${typing}
+            rows=${everything} draw=${draw} reading=${reading} typing=${typing && html`<${Typing} name=${names.lead} line=${chat?.activity} joined=${false} />`} composer=${sheet === "thread" && can("task_act") && html`<${ManagerComposer} project=${id} room=${room} thread=${item}
               field=${threadField} reply=${aimed?.thread === rootOf(item) ? aimed : threadReply(everything, item)}
-              onSent=${(message) => { setAimed(null); setSent({ ...message, thread: item }); }} />`} />`}
+              onSent=${(message) => { setAimed(null); setSent({ ...message, thread: item }); back(); }} />`} />`}
         </${Sheet}>`}
     </div>`;
 }
