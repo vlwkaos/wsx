@@ -1151,8 +1151,8 @@ pub fn read_deploys(project_id: &str) -> Result<Vec<super::DeployRecord>> {
     Ok(records)
 }
 
-/// The ids of the projects that have a folder in the store (the same folder also holds the agents'
-/// and the chats'; `task_numbers` finds no task in those).
+/// The ids of the projects that have a folder in the store (the same folder also holds the agents',
+/// the chats' and the private copies' records; `task_numbers` finds no task in those).
 pub(super) fn project_ids() -> Vec<String> {
     let entries = fs::read_dir(tasks_root()).into_iter().flatten().flatten();
     let dirs = entries.filter(|entry| entry.file_type().is_ok_and(|kind| kind.is_dir()));
