@@ -26,13 +26,10 @@ const RUN_DISK_MB: u64 = 3 * 1024;
 /// The PTYs a run needs free to start: a task's checks (nextest) open about 53.
 pub const CHECK_PTYS: u64 = 60;
 
-/// The order of the runs that wait: a deploy or release, a land's checks, a task others wait for, a
-/// task the owner asked for, the rest. The queue sorts tickets by it, then by arrival.
+/// The order of the runs that wait: a land's checks, a task others wait for, a task the owner
+/// asked for, the rest. The queue sorts tickets by it, then by arrival.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Priority {
-    /// A deploy's or a release's gate (`wsx task slot`): it makes landed work live, so no task
-    /// round goes before it.
-    Deploy = 0,
     /// The checks of a rebased revision that lands when they pass: closest to main.
     Land = 1,
     /// Another open task waits for this one to land (`after`).
@@ -210,8 +207,7 @@ pub fn wait_key(reason: &str) -> String {
 
 /// How long a run has waited for the load: the clock runs only while the lane is free for it (no
 /// holder, none ahead), so a run that queued behind a long scenario round still waits the whole
-/// `LOAD_WAIT` for a quieter Mac once its turn comes, not none (the deploy's smoke test failed on a
-/// timed assert that way).
+/// `LOAD_WAIT` for a quieter Mac once its turn comes, not none.
 pub fn load_waited(since: &mut Option<Instant>, lane_free: bool) -> Duration {
     if !lane_free {
         *since = None;
@@ -271,12 +267,6 @@ pub fn decide(lane: &Lane) -> Verdict {
     Verdict::Wait(None)
 }
 
-/// Whether the load leaves a timing run (`wsx task slot --alone`) room to measure: the headroom a
-/// run beside another needs, or `LOAD_WAIT` waited, so a Mac that stays loaded does not starve it.
-pub fn has_room(load1: f64, cores: usize, waited: Duration) -> bool {
-    load1 < WIDEN_LOAD * cores as f64 || waited >= LOAD_WAIT
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -331,11 +321,11 @@ mod tests {
 
     #[test]
     fn the_load_wait_counts_only_while_the_lane_is_free() {
-        // A deploy's smoke test (`wsx task slot python3 -B scripts/runtime-smoke.py`) behind a round.
+        // A run that queued behind another round.
         let mut since = None;
         assert_eq!(load_waited(&mut since, false), Duration::ZERO);
         assert!(since.is_none());
-        // The round ends; the Mac is still loaded: the smoke test waits, with the load as reason.
+        // The round ends; the Mac is still loaded: the run waits, with the load as reason.
         let mut free = lane(0, 0, 50.0);
         free.waited = load_waited(&mut since, true);
         assert!(

@@ -133,14 +133,6 @@ pub fn admit(
     label: &str,
     load_since: &mut Option<Instant>,
 ) -> Result<Slot, String> {
-    // ^ A shared lock, so two looks at once never refuse each other; only a timing run's exclusive
-    // one refuses it. It goes as the file closes.
-    // SAFETY: the descriptor is open for the life of `lock`.
-    if alone_lock(&store::state_dir()).is_ok_and(|lock| unsafe {
-        libc::flock(lock.as_raw_fd(), libc::LOCK_SH | libc::LOCK_NB) != 0
-    }) {
-        return Err("queued: a timing run has the Mac to itself".into());
-    }
     let lane = want.lane;
     ticket.try_take_by(label, |held| {
         schedule::decide(
@@ -157,74 +149,6 @@ pub fn admit(
             },
         )
     })
-}
-
-/// The lock of a timing run that has the Mac (`wsx task slot --alone`): while it is held, no lane
-/// admits a run.
-fn alone_lock(state: &Path) -> io::Result<File> {
-    let dir = state.join("tasks");
-    DirBuilder::new().mode(0o700).recursive(true).create(&dir)?;
-    OpenOptions::new()
-        .read(true)
-        .write(true)
-        .create(true)
-        .truncate(false)
-        .open(dir.join("alone.lock"))
-}
-
-/// Wait for the Mac to itself, one timing run at a time: from the lock on, no run starts, and the
-/// measurement waits for those that run to leave it room (`schedule::has_room`). It takes no
-/// slot, so a command that holds one may call it. ref: docs/design/scheduler.md
-fn take_alone() -> io::Result<File> {
-    let lock = alone_lock(&store::state_dir())?;
-    while !try_lock(&lock) {
-        std::thread::sleep(POLL);
-    }
-    let since = Instant::now();
-    loop {
-        let machine = schedule::sample(&store::state_dir());
-        if schedule::has_room(machine.load1, machine.cores, since.elapsed()) {
-            println!(
-                "the Mac to itself after {} s: load {:.0} on {} cores",
-                since.elapsed().as_secs(),
-                machine.load1,
-                machine.cores
-            );
-            return Ok(lock);
-        }
-        std::thread::sleep(POLL);
-    }
-}
-
-/// Set in the environment of a command that `wsx task slot` runs: it holds the slot already.
-const HELD_ENV: &str = "WSX_SLOT_HELD";
-
-/// `wsx task slot <command>`: run `command` once the scenarios lane lets it start, and give back its
-/// exit code. Only a deploy or a release takes it, so it goes before every task round
-/// (`Priority::Deploy`), and a deploy runs all its steps in one call. A `wsx task slot` inside the
-/// command runs its command at once: the slot is held, and a second ticket would wait for itself.
-/// Its label names the command, as a task's names the task (`status` words it). `alone` takes no
-/// slot and gives the command the Mac to itself (`take_alone`).
-pub fn run(argv: &[String], alone: bool) -> anyhow::Result<i32> {
-    use anyhow::Context;
-    let _mac = alone.then(take_alone).transpose()?;
-    let nested = alone || std::env::var_os(HELD_ENV).is_some();
-    let label = format!(
-        "{} (pid {})",
-        argv.join(" ").chars().take(120).collect::<String>(),
-        std::process::id()
-    );
-    let want = Want::new(Lane::Scenarios, Priority::Deploy);
-    let _held = match nested {
-        true => None,
-        false => Some(take(&want, &label, |reason| println!("{reason}"))?),
-    };
-    let status = std::process::Command::new(&argv[0])
-        .args(&argv[1..])
-        .env(HELD_ENV, "1")
-        .status()
-        .with_context(|| format!("cannot run {}", argv[0]))?;
-    Ok(status.code().unwrap_or(1))
 }
 
 /// The slots of a lane as a waiter sees them.
@@ -423,42 +347,11 @@ mod tests {
             ticket_name(Priority::Urgent, 3, 1, 2),
             ticket_name(Priority::Land, 4, 1, 3),
             ticket_name(Priority::Urgent, 2, 1, 4),
-            ticket_name(Priority::Deploy, 9, 1, 5),
         ];
         queue.sort();
         let order: Vec<u8> = queue.iter().map(|name| name.as_bytes()[2] - b'0').collect();
-        assert_eq!(order, [0, 1, 2, 2, 3, 4]);
+        assert_eq!(order, [1, 2, 2, 3, 4]);
         // Within a priority the earlier arrival goes first.
-        assert!(queue[2] < queue[3] && queue[2].contains("0000000000000002"));
-    }
-
-    /// The deploy of d9170ee2 sat behind task rounds: a deploy that joined last has none ahead of
-    /// it (it goes next), and every earlier round has it ahead.
-    #[test]
-    fn a_deploy_ticket_goes_before_the_rounds_that_queued_first() {
-        let dir = std::env::temp_dir().join(format!("wsx-slot-order-{}", std::process::id()));
-        let _ = fs::remove_dir_all(&dir);
-        fs::create_dir_all(&dir).unwrap();
-        let names = [
-            ticket_name(Priority::Asked, 1, 1, 0),
-            ticket_name(Priority::Asked, 2, 1, 1),
-            ticket_name(Priority::Land, 3, 1, 2),
-            ticket_name(Priority::Deploy, 4, 1, 3),
-        ];
-        // A live ticket is a locked file; keep every one open.
-        let held: Vec<File> = names
-            .iter()
-            .map(|name| {
-                let file = File::create(dir.join(name)).unwrap();
-                assert!(try_lock(&file));
-                file
-            })
-            .collect();
-        assert_eq!(live_ahead(&dir, &names[3]), 0);
-        assert_eq!(live_ahead(&dir, &names[2]), 1);
-        assert_eq!(live_ahead(&dir, &names[1]), 3);
-        assert_eq!(live_ahead(&dir, &names[0]), 2);
-        drop(held);
-        let _ = fs::remove_dir_all(&dir);
+        assert!(queue[1] < queue[2] && queue[1].contains("0000000000000002"));
     }
 }

@@ -185,16 +185,6 @@ pub enum TaskCmd {
     CheckRun { names: Vec<String> },
     #[command(hide = true)]
     Host { project_id: String, task: String },
-    /// Runs a command in the machine's scenario lane, as a task's scenario does: it waits
-    /// here for the Mac's load (docs/design/scheduler.md).
-    #[command(hide = true)]
-    Slot {
-        /// A timing measurement: no slot is taken; the command gets the Mac to itself.
-        #[arg(long)]
-        alone: bool,
-        #[arg(required = true, num_args = 1.., trailing_var_arg = true, allow_hyphen_values = true)]
-        command: Vec<String>,
-    },
     /// Prints `name<TAB>command` for each `tasks.scenarios` entry with paths that the change from
     /// `--since` to HEAD of the current folder touches; with no `--since`, or one git does not
     /// know, every such scenario, for a project's deploy command to run.
@@ -669,7 +659,6 @@ impl Invocation {
                 TaskCmd::Hand { .. }
                 | TaskCmd::Host { .. }
                 | TaskCmd::BoundaryProfile { .. }
-                | TaskCmd::Slot { .. }
                 | TaskCmd::Reap { .. }
                 | TaskCmd::Ran { .. }
                 | TaskCmd::ChatHost { .. }
