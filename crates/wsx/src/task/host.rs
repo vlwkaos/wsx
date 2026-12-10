@@ -3282,8 +3282,7 @@ impl Host {
         if !to_run.iter().any(|(index, _)| *index >= checks) {
             return Want::new(Lane::Checks, Priority::Normal);
         }
-        let command = to_run.first().map_or("", |(_, command)| command.as_str());
-        let mut want = Want::new(Lane::Scenarios, self.urgency()).command(command);
+        let mut want = Want::new(Lane::Scenarios, self.urgency());
         want.min_free_mb = load_task_config(&self.record.project_path)
             .map_or(0, |settings| settings.min_free_gb * 1024);
         want

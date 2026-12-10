@@ -23,24 +23,8 @@ const RUN_RAM_MB: u64 = 3 * 1024;
 const RUN_DISK_MB: u64 = 3 * 1024;
 // ^ PTYs a run adds at its peak (docs/design/scheduler.md "Measured"): the Mac has `kern.tty.ptmx_max`
 // of them for every process, and a run that finds none fails with `failed to openpty`.
-/// A task's checks (nextest).
+/// The PTYs a run needs free to start: a task's checks (nextest) open about 53.
 pub const CHECK_PTYS: u64 = 60;
-const TASK_ROUND_PTYS: u64 = 222;
-/// The larger round: what a scenarios-lane run takes until its command says, and what a holder that
-/// has just started may still open.
-pub const WEB_ROUND_PTYS: u64 = 274;
-const SMOKE_PTYS: u64 = 71;
-
-/// The PTYs a command of the scenarios lane needs free to start: its peak. The rounds are
-/// `scenario.py task` and `web`; `runtime-smoke.py` has its own; any other command takes a check's.
-pub fn run_ptys(command: &str) -> u64 {
-    match scenario_of(command) {
-        "task" => TASK_ROUND_PTYS,
-        "web" => WEB_ROUND_PTYS,
-        _ if command.contains("runtime-smoke.py") => SMOKE_PTYS,
-        _ => CHECK_PTYS,
-    }
-}
 
 /// The order of the runs that wait: a deploy or release, a land's checks, a task others wait for, a
 /// task the owner asked for, the rest. The queue sorts tickets by it, then by arrival.
@@ -75,9 +59,8 @@ pub struct Machine {
     pub cores: usize,
     pub free_ram_mb: Option<u64>,
     pub free_disk_mb: Option<u64>,
-    /// `kern.tty.ptmx_max` minus the PTYs in use, and `kern.tty.ptmx_max`.
+    /// `kern.tty.ptmx_max` minus the PTYs in use.
     pub free_ptys: Option<u64>,
-    pub total_ptys: Option<u64>,
 }
 
 /// The 1, 5 and 15 minute load averages. The one reader: `sample` and wsxd's `this-mac` panel use it.
@@ -94,20 +77,18 @@ pub fn load_average() -> Option<[f64; 3]> {
 /// The Mac's load, free memory and free disk (on the volume of `disk`) now.
 pub fn sample(disk: &Path) -> Machine {
     let load1 = load_average().map_or(0.0, |load| load[0]);
-    let (total_ptys, free_ptys) = pty_pool().unzip();
     Machine {
         load1,
         cores: std::thread::available_parallelism().map_or(1, usize::from),
         free_ram_mb: free_ram_mb(),
         free_disk_mb: super::store::free_mb(disk),
-        free_ptys,
-        total_ptys,
+        free_ptys: free_ptys(),
     }
 }
 
-/// The Mac's PTY pool: its size and the PTYs left, the size minus the slave devices that exist (one
-/// per PTY in use; `/dev/ttysNNN` on macOS, `/dev/pts/N` on Linux).
-fn pty_pool() -> Option<(u64, u64)> {
+/// The PTYs left in the Mac's pool: its size minus the slave devices that exist (one per PTY in
+/// use; `/dev/ttysNNN` on macOS, `/dev/pts/N` on Linux).
+fn free_ptys() -> Option<u64> {
     #[cfg(target_os = "macos")]
     let (max, dir, prefix) = {
         let mut max: libc::c_int = 0;
@@ -143,7 +124,7 @@ fn pty_pool() -> Option<(u64, u64)> {
                 .is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
         })
         .count() as u64;
-    Some((max, max.saturating_sub(used)))
+    Some(max.saturating_sub(used))
 }
 
 #[cfg(target_os = "macos")]
@@ -197,8 +178,9 @@ pub struct Lane {
     pub ahead: usize,
     /// How long the run has waited for the load with the lane free (`load_waited`).
     pub waited: Duration,
-    /// PTYs a run of the lane needs free; 0 when the machine rules are off for it.
-    pub ptys: u64,
+    /// Whether the PTY rule holds the lane's runs: off for the turn lane and with the machine
+    /// rules off.
+    pub ptys: bool,
     /// The load, memory and disk rule sets the width. Off, the lane is first come, first served with
     /// its `max` slots: the checks lane, and a scenarios lane whose width the owner fixed
     /// (`WSX_SCENARIO_SLOTS`, which every fixture sets).
@@ -240,26 +222,11 @@ pub fn load_waited(since: &mut Option<Instant>, lane_free: bool) -> Duration {
 
 /// Why the run waits for PTYs, if it does: a run that starts without one fails with `failed to
 /// openpty`. The holders' open PTYs are already missing from `free`; a holder that took its slot
-/// less than `SETTLE` ago may still open a round's worth, so each of them counts one. A need above the
-/// pool never comes free, so it waits for the lane instead, or starts when the lane is empty.
-fn pty_wait(lane: &Lane, free: Option<u64>, total: Option<u64>) -> Option<String> {
-    // ^ `lane.ptys` 0 is the rule off for the lane (the turn lane, fixtures): holders add nothing.
-    if lane.ptys == 0 {
-        return None;
-    }
-    let (free, total) = (free?, total.unwrap_or(u64::MAX));
-    let need = lane.ptys + lane.fresh as u64 * WEB_ROUND_PTYS;
-    match (free >= need, need > total) {
-        (true, _) => None,
-        (false, false) => Some(format!(
-            "waiting for PTYs: {free} free, a round needs ~{need}"
-        )),
-        (false, true) if lane.holders == 0 => None,
-        (false, true) => Some(format!(
-            "waiting for the lane: a round needs ~{} PTYs, the pool has {total}",
-            lane.ptys
-        )),
-    }
+/// less than `SETTLE` ago may still open a run's worth, so each of them counts one.
+fn pty_wait(lane: &Lane, free: Option<u64>) -> Option<String> {
+    let need = (1 + lane.fresh as u64) * CHECK_PTYS;
+    let free = free.filter(|free| lane.ptys && *free < need)?;
+    Some(format!("waiting for PTYs: {free} free, a run needs ~{need}"))
 }
 
 /// Whether the run starts now or waits for the lane. A lane starts a first run when the load
@@ -272,10 +239,9 @@ pub fn decide(lane: &Lane) -> Verdict {
         free_ram_mb,
         free_disk_mb,
         free_ptys,
-        total_ptys,
     } = lane.machine;
     let cores_f = cores as f64;
-    if let Some(note) = pty_wait(lane, free_ptys, total_ptys) {
+    if let Some(note) = pty_wait(lane, free_ptys) {
         return Verdict::Wait(Some(note));
     }
     if !lane.paced && lane.ahead == 0 {
@@ -311,14 +277,6 @@ pub fn has_room(load1: f64, cores: usize, waited: Duration) -> bool {
     load1 < WIDEN_LOAD * cores as f64 || waited >= LOAD_WAIT
 }
 
-/// The scenario a command runs: the word after `scenario.py`, else the command.
-fn scenario_of(command: &str) -> &str {
-    let mut words = command
-        .split_whitespace()
-        .skip_while(|w| !w.ends_with("scenario.py"));
-    words.nth(1).unwrap_or(command)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -331,13 +289,12 @@ mod tests {
                 free_ram_mb: Some(16 * 1024),
                 free_disk_mb: Some(40 * 1024),
                 free_ptys: Some(10_000),
-                total_ptys: Some(511),
             },
             holders,
             fresh: 0,
             ahead,
             waited: Duration::ZERO,
-            ptys: TASK_ROUND_PTYS,
+            ptys: true,
             paced: true,
             max: 3,
             min_free_mb: 3 * 1024,
@@ -393,90 +350,28 @@ mod tests {
     }
 
     #[test]
-    fn a_run_waits_for_the_ptys_its_round_needs() {
+    fn a_run_waits_for_the_ptys_it_needs() {
+        let waits = |free: u64, need: u64| {
+            Verdict::Wait(Some(format!(
+                "waiting for PTYs: {free} free, a run needs ~{need}"
+            )))
+        };
         let mut few = lane(0, 0, 1.0);
-        few.machine.free_ptys = Some(TASK_ROUND_PTYS - 1);
-        assert_eq!(
-            decide(&few),
-            Verdict::Wait(Some(format!(
-                "waiting for PTYs: {} free, a round needs ~{TASK_ROUND_PTYS}",
-                TASK_ROUND_PTYS - 1
-            )))
-        );
-        // The deploy of ef4f396d: the smoke test behind an older round, 421 free. The round's PTYs
-        // are open and missing from `free`; the smoke test needs only its own peak.
-        let mut deploy = lane(1, 0, 1.0);
-        deploy.machine.free_ptys = Some(421);
-        deploy.ptys = run_ptys("python3 -B scripts/runtime-smoke.py");
-        assert_eq!(decide(&deploy), Verdict::Go);
-        // A holder that took its slot 10 s ago may still open its round: wait, with the reason.
+        few.machine.free_ptys = Some(CHECK_PTYS - 1);
+        assert_eq!(decide(&few), waits(CHECK_PTYS - 1, CHECK_PTYS));
+        // A holder that took its slot just now may still open its own.
         let mut new = lane(1, 0, 1.0);
-        new.machine.free_ptys = Some(421);
         new.fresh = 1;
-        assert_eq!(
-            decide(&new),
-            Verdict::Wait(Some(
-                "waiting for PTYs: 421 free, a round needs ~496".to_string()
-            ))
-        );
-        // Peak plus the holder's above the pool never comes free: it waits for the lane.
-        new.ptys = WEB_ROUND_PTYS;
-        assert_eq!(
-            decide(&new),
-            Verdict::Wait(Some(
-                "waiting for the lane: a round needs ~274 PTYs, the pool has 511".to_string()
-            ))
-        );
-        // A need that fits the pool but not the free PTYs waits for them.
-        new.ptys = CHECK_PTYS;
-        new.machine.free_ptys = Some(300);
-        assert_eq!(
-            decide(&new),
-            Verdict::Wait(Some(format!(
-                "waiting for PTYs: 300 free, a round needs ~{}",
-                CHECK_PTYS + WEB_ROUND_PTYS
-            )))
-        );
-        // A peak above the pool never comes free: it starts on an empty lane, else waits for it.
-        let mut big = lane(0, 0, 1.0);
-        big.machine.total_ptys = Some(200);
-        big.machine.free_ptys = Some(100);
-        assert_eq!(decide(&big), Verdict::Go);
-        big.holders = 1;
-        assert!(matches!(decide(&big), Verdict::Wait(Some(_))));
-        // No wait names a need above the pool, whatever the lane holds.
-        for (holders, fresh) in [(0, 0), (1, 0), (1, 1), (3, 3)] {
-            for free in [0, 100, 300, 511] {
-                let mut lane = lane(holders, 0, 1.0);
-                lane.fresh = fresh;
-                lane.machine.free_ptys = Some(free);
-                if let Verdict::Wait(Some(note)) = decide(&lane) {
-                    let need = note.rsplit_once('~').and_then(|(_, n)| {
-                        n.split(|c: char| !c.is_ascii_digit()).next()?.parse().ok()
-                    });
-                    assert!(need.is_none_or(|need: u64| need <= 511), "{note}");
-                }
-            }
-        }
+        new.machine.free_ptys = Some(2 * CHECK_PTYS - 1);
+        assert_eq!(decide(&new), waits(2 * CHECK_PTYS - 1, 2 * CHECK_PTYS));
         // The pool counts for an unpaced lane too.
         few.paced = false;
-        assert!(matches!(decide(&few), Verdict::Wait(Some(_))));
+        assert_eq!(decide(&few), waits(CHECK_PTYS - 1, CHECK_PTYS));
         // A pool that is not known, or a lane with the rule off, does not hold a run.
         few.machine.free_ptys = None;
         assert_eq!(decide(&few), Verdict::Go);
-        let mut off = lane(0, 0, 1.0);
-        off.machine.free_ptys = Some(0);
-        off.ptys = 0;
-        off.holders = 1;
-        off.fresh = 1;
-        off.paced = false;
-        assert_eq!(decide(&off), Verdict::Go);
-        assert_eq!(run_ptys("python3 -B scripts/scenario.py task"), 222);
-        assert_eq!(run_ptys("python3 -B scripts/scenario.py web"), 274);
-        assert_eq!(run_ptys("python3 -B scripts/foo.py"), CHECK_PTYS);
-        // The deploy gate: both steps in one command, its peak is the smoke test's.
-        let gate =
-            "sh -c python3 -B scripts/runtime-smoke.py && sh scripts/terminal-context-check.sh";
-        assert_eq!(run_ptys(gate), SMOKE_PTYS);
+        few.machine.free_ptys = Some(0);
+        few.ptys = false;
+        assert_eq!(decide(&few), Verdict::Go);
     }
 }

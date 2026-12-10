@@ -67,17 +67,6 @@ impl Lane {
             Lane::Turns => "the turn slot",
         }
     }
-
-    /// PTYs a run of the lane needs free: a check's, or the larger scenario round's until the
-    /// command says (`Want::command`).
-    fn ptys(self) -> u64 {
-        match self {
-            _ if !ruled() => 0,
-            Lane::Checks => schedule::CHECK_PTYS,
-            Lane::Scenarios => schedule::WEB_ROUND_PTYS,
-            Lane::Turns => 0,
-        }
-    }
 }
 
 /// Whether the machine rules (load, memory, disk, PTYs, turn gate) apply: they do unless the owner fixed
@@ -92,8 +81,6 @@ pub struct Want {
     pub priority: Priority,
     /// `tasks.minFreeGb` in MiB, which a second run leaves free.
     pub min_free_mb: u64,
-    /// PTYs the run needs free (`schedule::run_ptys`); 0 when the owner fixed the width.
-    pub ptys: u64,
 }
 
 impl Want {
@@ -102,16 +89,7 @@ impl Want {
             lane,
             priority,
             min_free_mb: 0,
-            ptys: lane.ptys(),
         }
-    }
-
-    /// The run's command, which sets the PTYs its round needs.
-    pub fn command(mut self, command: &str) -> Want {
-        if self.ptys > 0 && matches!(self.lane, Lane::Scenarios) {
-            self.ptys = schedule::run_ptys(command);
-        }
-        self
     }
 }
 
@@ -172,7 +150,7 @@ pub fn admit(
                 fresh: held.fresh,
                 ahead: held.ahead,
                 waited: schedule::load_waited(load_since, held.holders + held.ahead == 0),
-                ptys: want.ptys,
+                ptys: !matches!(lane, Lane::Turns) && ruled(),
                 paced: matches!(lane, Lane::Scenarios | Lane::Turns) && ruled(),
                 max: lane.max(),
                 min_free_mb: want.min_free_mb,
@@ -236,7 +214,7 @@ pub fn run(argv: &[String], alone: bool) -> anyhow::Result<i32> {
         argv.join(" ").chars().take(120).collect::<String>(),
         std::process::id()
     );
-    let want = Want::new(Lane::Scenarios, Priority::Deploy).command(&argv.join(" "));
+    let want = Want::new(Lane::Scenarios, Priority::Deploy);
     let _held = match nested {
         true => None,
         false => Some(take(&want, &label, |reason| println!("{reason}"))?),
