@@ -56,11 +56,11 @@ pub struct Changes {
 }
 
 impl Changes {
-    pub fn added(&self) -> u32 {
+    fn added(&self) -> u32 {
         self.files.iter().map(|file| file.added).sum()
     }
 
-    pub fn removed(&self) -> u32 {
+    fn removed(&self) -> u32 {
         self.files.iter().map(|file| file.removed).sum()
     }
 
@@ -124,7 +124,7 @@ fn locked(dir: &ChatDir) -> Result<File> {
 
 /// Where the chat's copy is, with the folders above the chat's resolved: the agent can put a
 /// link in place of its own folder or of the copy, and wsx follows neither.
-pub fn path(dir: &ChatDir) -> PathBuf {
+fn path(dir: &ChatDir) -> PathBuf {
     let chats = dir.path.parent().unwrap_or(&dir.path);
     let chats = chats.canonicalize().unwrap_or_else(|_| chats.to_path_buf());
     chats.join(dir.name()).join(COPY_DIR)

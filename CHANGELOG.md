@@ -7,6 +7,7 @@ Releases before 0.43.0 are on [GitHub Releases](https://github.com/vlwkaos/wsx/r
 ### Added
 
 - Deploy: while `wsx project deploy` or `release` runs, the open chat's second line says `deploying <commit> · <n>m` (web and TUI), and `wsx project deployed` and the ledger give it as `running`.
+- Private chats: in a repo, a private chat edits its own copy of the project. You see its changes on the web and in the terminal and press *Apply* (only those files, uncommitted; refused if you changed one too) or *Drop* (`wsx chat close <chat> --apply|--drop`). A chat with changes closes only after one of them.
 - Chats: a project's main chat can be renamed like any chat (web ⋯ *Rename chat and lead*, TUI `R`, `wsx chat rename`); with no name it reads as its project.
 - Web: Settings > Notifications has a *Reminders* switch, and a switch that is on is *With sound* or *Silent* (an iPhone is told where iOS sets the sound). A task's next reminder replaces its last on the phone.
 - Tasks: `tasks.ownerReminder` (`enabled`, `firstHours`, `everyHours`) sets when you are reminded of a task that waits on you; Settings shows it.

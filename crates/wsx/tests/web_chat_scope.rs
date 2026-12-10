@@ -209,6 +209,8 @@ fn a_chat_of_another_project_is_not_reached_and_the_main_agent_is_named() {
             409,
         ),
         ("POST", "/chats/calm/dismiss", Some(json!({})), 409),
+        ("POST", "/chats/calm/copy/apply", Some(json!({})), 409),
+        ("POST", "/chats/calm/copy/drop", Some(json!({})), 409),
         ("POST", "/chats/calm/close", Some(json!({})), 409),
     ] {
         let (status, _, body) = site.request(method, &format!("{base}{url}"), sent.as_ref());

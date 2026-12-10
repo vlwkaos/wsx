@@ -329,4 +329,15 @@ fn a_private_chats_copy_reaches_the_project_only_by_apply() {
     assert_eq!(read("other.txt"), "mine too\n");
     assert_eq!(fixture.git(&["rev-parse", "HEAD"]), head);
     assert!(!copy.exists() && !planted.exists());
+    // ^ Opened again, its next turn gets a new copy. Another agent cannot drop it; the owner's
+    // Drop removes it and leaves the project as it was.
+    secret_chat(&fixture);
+    chat_runs_in(&fixture, "secret", "RUN sh -c 'echo no > other.txt'");
+    let tried = chat_runs_in(&fixture, "demo", "RUN wsx chat close secret --drop");
+    assert!(!ran(&tried, "wsx").contains("-> 0"), "{tried}");
+    assert!(copy.join("other.txt").exists());
+    let dropped = fixture.wsx(&["chat", "close", "secret", "--drop"]);
+    assert!(dropped.status.success(), "{dropped:?}");
+    assert!(!copy.exists());
+    assert_eq!(read("other.txt"), "mine too\n");
 }
