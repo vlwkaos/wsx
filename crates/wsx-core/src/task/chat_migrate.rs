@@ -299,7 +299,7 @@ impl Old {
             Some(Quote::Check { .. }) => true,
             None => thread != question.thread && thread != Some(Thread::Reply(question.id)),
         };
-        stays.then(|| ChatEntry {
+        stays.then_some(ChatEntry {
             unix_ms: entry.unix_ms,
             event: ChatEvent::Answered { id: question.id },
         })
@@ -373,7 +373,7 @@ impl Old {
             let part = named
                 .and_then(|_| matched)
                 .and_then(|part| part.place.clone());
-            part.or(of).or(Some(sent.clone()))
+            part.or(of).or_else(|| Some(sent.clone()))
         } else if let Some(quote) = quote {
             match parts {
                 Some(parts) => matched.or(parts.last()).and_then(|part| part.place.clone()),
