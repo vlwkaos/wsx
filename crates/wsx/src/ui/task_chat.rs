@@ -1037,9 +1037,6 @@ fn muted_lines(
     (lines, columns)
 }
 
-/// The marks of an event: its task, its new state in the tone `status::tone` names, and its
-/// checks. ref: wsx-core `task::chat::Token`
-
 /// `cells` as runs of one link (or none) and one style: the link's index, the style and the text.
 pub(super) fn chunk_by_style(cells: &[text::Cell]) -> Vec<(Option<usize>, Style, String)> {
     let mut runs: Vec<(Option<usize>, Style, String)> = Vec::new();

@@ -28,7 +28,7 @@ fn a_retried_turn_marks_its_held_messages_delivered_again() {
             .collect();
         if entries
             .iter()
-            .any(|entry| entry["kind"] == "reply" && holds(entry, "to"))
+            .any(|entry| entry["kind"] == "reply" && holds(entry, "answers"))
         {
             break entries;
         }
