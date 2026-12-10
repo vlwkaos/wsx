@@ -238,6 +238,7 @@ fn fake_claude_writes_the_recorded_lines() {
     let script = repository().join("scripts/fake-claude-stream.py");
     let script = script.to_str().expect("UTF-8 path");
     let is_result = |line: &Value| line["type"] == "result";
+    let (manager_home, worker_home) = (scratch("claude-manager"), scratch("claude-worker"));
     // ^ A chat turn: text, a tool call and its result, more text, a subagent's call.
     let manager = drive(
         &[
@@ -250,7 +251,7 @@ fn fake_claude_writes_the_recorded_lines() {
             "--append-system-prompt",
             "You run a chat of the wsx project demo.",
         ],
-        &scratch("claude-manager"),
+        &manager_home,
         &[user("BLOCKS First, the answer.|TOOL|Then, the close.")],
         is_result,
     );
@@ -266,7 +267,7 @@ fn fake_claude_writes_the_recorded_lines() {
             "--json-schema",
             r#"{"type":"object"}"#,
         ],
-        &scratch("claude-worker"),
+        &worker_home,
         &[user("NOOP")],
         is_result,
     );
@@ -283,6 +284,9 @@ fn fake_claude_writes_the_recorded_lines() {
             "result/success///",
         ],
     );
+    for home in [manager_home, worker_home] {
+        fs::remove_dir_all(home).expect("remove the home");
+    }
 }
 
 #[test]
@@ -322,4 +326,5 @@ fn fake_pi_writes_the_recorded_lines() {
             "agent_settled////",
         ],
     );
+    fs::remove_dir_all(home).expect("remove the home");
 }

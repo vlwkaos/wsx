@@ -69,6 +69,7 @@ fn a_stale_lock_is_cleared_and_the_land_goes_on() {
     assert!(cleared.age_s >= 600);
     assert!(!lock.exists() && other.exists(), "only index.lock goes");
     assert_eq!(git(&root, &["rev-parse", "main"]), commit);
+    fs::remove_dir_all(root).unwrap();
 }
 
 #[test]
@@ -87,6 +88,7 @@ fn a_fresh_lock_refuses_and_stays() {
     );
     assert!(lock.exists());
     assert_eq!(git(&root, &["rev-parse", "main"]), tip);
+    fs::remove_dir_all(root).unwrap();
 }
 
 #[test]
@@ -113,6 +115,7 @@ fn an_old_lock_a_live_process_holds_refuses_with_its_pid() {
     );
     assert!(lock.exists());
     assert_eq!(git(&root, &["rev-parse", "main"]), tip);
+    fs::remove_dir_all(root).unwrap();
 }
 
 #[test]
@@ -135,6 +138,7 @@ fn a_stale_lock_is_cleared_in_a_checkout_with_the_owners_changes() {
     let cleared = copy::move_branch(&root, "main", &tip, &commit, false).unwrap();
     assert!(cleared.is_some() && !lock.exists());
     assert_eq!(git(&root, &["rev-parse", "main"]), commit);
+    fs::remove_dir_all(root).unwrap();
 }
 
 /// Removing `index.lock` is a file event: a watcher's `git status` takes a new lock at once.
@@ -164,4 +168,5 @@ fn a_lock_a_watcher_takes_after_the_clearing_is_waited_for() {
     watcher.join().unwrap();
     assert!(cleared.age_s >= 600);
     assert_eq!(git(&root, &["rev-parse", "main"]), commit);
+    fs::remove_dir_all(root).unwrap();
 }

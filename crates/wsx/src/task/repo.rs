@@ -1097,9 +1097,7 @@ impl Repo {
             let folders = build::prune_main(&main, drop_after, low);
             if folders > 0 {
                 tell(stale::Note {
-                    text: format!(
-                        "{folders} unused incremental folders of its target/ are removed"
-                    ),
+                    text: format!("unused incremental folders removed from its target/: {folders}"),
                     path: main.clone(),
                     flag: false,
                 });
