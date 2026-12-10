@@ -202,5 +202,39 @@ fn an_old_log_is_rewritten_to_the_places_it_showed() {
     assert_eq!(row("reply-21").quoted.as_deref(), Some("지금도 오버뷰"));
     assert_eq!(row("message-6").quoted.as_deref(), Some("Done."));
     assert!(chat::open_asks(&log, &[], "demo", 2_000).is_empty());
+
+    // ^ Old lines beside rewritten ones, as a run that stopped between files leaves them: a
+    // second run keeps what the first wrote. A reply over two places that quotes no message's
+    // words keeps the quote it had, and the other message gets a pointer.
+    let path = dir.path.join("log.jsonl");
+    let mut text = fs::read_to_string(&path).unwrap();
+    for line in [
+        json!({ "unix_ms": 2_000, "kind": "message", "id": 30, "from": "owner", "text": "m" }),
+        json!({ "unix_ms": 2_001, "kind": "message", "id": 31, "from": "owner", "text": "n",
+            "thread": "task-3" }),
+        json!({ "unix_ms": 2_002, "kind": "reply", "id": 32, "to": [30, 31], "quote": 30,
+            "text": "> words of neither\n\nBoth." }),
+    ] {
+        text.push_str(&format!("{line}\n"));
+    }
+    fs::write(&path, text).unwrap();
+    assert!(chat_migrate::migrate(&dir).unwrap());
+    let again: Vec<Value> = fs::read_to_string(&path)
+        .unwrap()
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect();
+    let of = |id: u64| {
+        again
+            .iter()
+            .find(|line| line["id"] == id && line["kind"] != "answered")
+    };
+    assert_eq!(of(12).unwrap()["quote"], json!({ "check": "c1" }));
+    assert_eq!(of(3).unwrap()["quote"]["task"], 617);
+    let both = of(32).unwrap();
+    assert_eq!(
+        (&both["text"], &both["quote"], &both["thread"]),
+        (&json!("Both."), &json!(30), &json!("task-3"))
+    );
     fs::remove_dir_all(&state).unwrap();
 }

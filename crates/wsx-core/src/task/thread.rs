@@ -1,7 +1,6 @@
-//! Threads of a chat: a view over its rows, keyed by the root row's key. Nothing stores a
-//! thread: a row is placed by links the log already holds (an owner message's `quote` and
-//! `check`, a reply's `to` and `asks`), so the web and the TUI draw one rule.
-//! ref: docs/design/task-threads.md "Threads"
+//! Threads of a chat: a view over its rows, keyed by the root row's key. Each entry stores the
+//! thread it is in; what a thread is (its root, state, bar) is derived here, so the web and the
+//! TUI draw one rule. ref: docs/design/chat-places.md
 
 use super::chat::{ChatRow, RowKind, Speaker};
 use super::chat_host::{first_line, Author, ChatEntry, ChatEvent, Thread, STOPPED_BY_OWNER};
@@ -201,7 +200,7 @@ fn first_words(text: &str, chars: usize) -> String {
 }
 
 /// The entry that speaks for the newest reply `counts` accepts: of the entries written with it,
-/// one that asks, else the newest with words. A pointer speaks for nothing.
+/// one that asks, else that reply. A pointer speaks for nothing.
 pub fn news(log: &[ChatEntry], counts: impl Fn(&ChatEntry) -> bool) -> Option<&ChatEntry> {
     let end = log.iter().rposition(|entry| {
         matches!(entry.event, ChatEvent::Reply { see: None, .. }) && counts(entry)

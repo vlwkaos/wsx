@@ -77,13 +77,14 @@ pub fn migrate(dir: &ChatDir) -> Result<bool> {
         .unwrap_or_default();
     let mut old = Old {
         next_id: state.next_id.max(newest),
-        checks: super::chats::repos(dir)
-            .iter()
-            .flat_map(|repo| super::checks::read(repo).unwrap_or_default())
-            .map(|item| (item.id, item.task))
-            .collect(),
         ..Old::default()
     };
+    // ^ Without an item a `check-<id>` thread is the main chat: an unreadable list stops here.
+    for repo in super::chats::repos(dir) {
+        let items = super::checks::read(&repo)?;
+        old.checks
+            .extend(items.into_iter().map(|item| (item.id, item.task)));
+    }
     let mut rewritten = Vec::new();
     for (path, bytes) in &files {
         let mut out = Vec::with_capacity(bytes.len() + bytes.len() / 16);
@@ -181,10 +182,9 @@ impl Old {
                     value["text"].as_str().unwrap_or_default().to_string(),
                 );
                 self.message(&mut value);
-                let entry = serde_json::to_vec(&value)
-                    .ok()
-                    .and_then(|bytes| ChatEntry::read(&bytes));
-                keep(&serde_json::to_vec(&value)?, out)?;
+                let written = serde_json::to_vec(&value)?;
+                keep(&written, out)?;
+                let entry = ChatEntry::read(&written);
                 let Some(entry) = entry else {
                     return Ok(());
                 };
@@ -367,6 +367,19 @@ impl Old {
                 return;
             }
         }
+        // ^ A run that stopped between files left this line rewritten: its quote stays.
+        if value["quote"].is_object() {
+            let place = value["thread"].as_str().map(str::to_string);
+            self.placed.insert(
+                id,
+                Placed {
+                    owner: true,
+                    words,
+                    place,
+                },
+            );
+            return;
+        }
         let check = value["check"].as_str().map(str::to_string);
         let quote = value["quote"].as_u64();
         let sent = value["thread"].as_str().map(str::to_string);
@@ -540,9 +553,12 @@ impl Old {
                 });
             }
         }
+        // ^ No line of it quotes a message: one entry, with the quote it had.
+        let kept = value["quote"].as_u64();
         if segments.is_empty() {
+            let words = if kept.is_some() { body } else { text };
             segments.push(Segment {
-                text: text.to_string(),
+                text: words.to_string(),
                 ..Segment::default()
             });
         }
@@ -588,7 +604,7 @@ impl Old {
                 self.asking.insert(id, *part);
             }
             if found.is_empty() {
-                *quote = None;
+                *quote = kept.filter(|_| n == 0).map(Quote::Entry);
             }
             if n + 1 == count {
                 spent.clone_from(&usage);

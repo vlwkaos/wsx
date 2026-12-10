@@ -1005,13 +1005,6 @@ fn muted_lines(
         columns = Some(start..start + word.len());
         spans.push(Span::styled(word, link));
     }
-    // ^ A landed task says what changed.
-    if let Some(note) = &row.note {
-        let used: usize = spans.iter().map(|span| span.width()).sum();
-        let room = width.saturating_sub(used + 2);
-        spans.push(Span::raw("  "));
-        spans.push(Span::styled(truncate_to_width(note, room.max(1)), faint));
-    }
     let mut lines = vec![Line::from(spans)];
     if open && more {
         let said: Vec<String> = row

@@ -40,7 +40,7 @@ function Place({ where }) {
 // on every item: the bottom right on a phone, a column right of the words on a wide screen.
 // Pass and Fail close the item at once and open nothing. Reply opens the item's task thread with
 // its composer focused (`onReply`, tasks.js `replyTo`), which keeps this item as what the words
-// answer (`> check <id>`): the sent words close it as replied and are the manager's note; a reply
+// answer (the say request's `quote`): the sent words close it as replied and are the manager's note; a reply
 // of only "x" skips it.
 // `revision` is the task's current one: an item of an older revision names its own.
 // `tag`: an `li` in the list, a `div` in its chat bubble (bubbles.js `CheckBubble`).

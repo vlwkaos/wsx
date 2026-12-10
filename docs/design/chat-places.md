@@ -88,7 +88,7 @@ flowchart TD
 - One entry, one row (events and bookkeeping entries stay unshown). `row.thread = entry.thread`.
 - A row's quote line is the first line of the referenced entry, the check item's text, or `Task.line`. The page looks up referents older than its window in one `read_around`.
 - Still derived, from stored fields only: a root line for a root older than the window, task roots and open counts (`group_checks`), thread state, unread, ask marks.
-- A question closes when an owner message quotes it, when `Answered` names it, or by an unquoted owner message **in the same place** (the newest open one there).
+- A question closes when an owner message quotes it, when `Answered` names it, or by an unquoted owner message **in the same place** (the newest open one there). Likewise any owner message in a task's thread, not only one quoting its ask row, starts the lead's try at a stop over.
 - Outside the chat (push link, Home, `needs`): the thread is `entry.thread`, else `reply-<id>`.
 
 ## Lead's turn text
@@ -117,7 +117,8 @@ A chat whose host still runs the old code at that time (one mid-turn at the depl
 
 - Who runs it: a chat host at start, for its folder and for folders with no host; `wsx web serve` at start, the same sweep. Under the folder's append lock, atomically; a file with no old line is left alone. Originals stay as `*.pre-places`, which nothing reads.
 - **Places**: each entry gets the `thread` today's `place` + `group_checks` computes for its row, so nothing moves, except the 5 below. Old thread names that are no row key (`deep-refactor`) become none, as they show today.
-- **Splits**: only a reply that spans places is cut, by today's matcher, then through the same unanswered rule. Others stay one entry; a quote line inside their text stays as plain markdown.
+- **Splits**: only a reply that spans places is cut, by today's matcher, then through the same unanswered rule. Others stay one entry; a quote line inside their text stays as plain markdown. A spanning reply with no matching line stays one entry and keeps its quote.
+- A second run, after one that stopped between files, keeps the lines already rewritten. An unreadable To check list stops the run before anything is written.
 - **Quiet**: an old lead reply quiet only by the length rule loses `quiet` and becomes a bubble; a quiet host post and a `-` reply keep it.
 - **Quotes**: the leading quote line leaves the text. `quote` id kept; `check` becomes `Quote::Check`; a `#<n>:` line becomes `Quote::Task`. A leading `> ` line with no reference behind it stays: it is the owner's own text.
 

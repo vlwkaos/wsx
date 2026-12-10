@@ -347,19 +347,21 @@ fn walk_asks(
     // ^ The asking line of each open question, by reply id: what an answer answered.
     let mut questions: Vec<(u64, String)> = Vec::new();
     // ^ The turn began at its first delivery; its reply or the owner's stop ends it. A steer and
-    // a retry after a limit log `delivered` again. The entries of one reply share the beginning.
+    // a retry after a limit log `delivered` again. The entries of one reply, written together at
+    // one time, share the beginning.
     let mut turn_from: Option<u64> = None;
-    let mut replied_from: Option<u64> = None;
+    let mut replied: Option<(u64, Option<u64>)> = None;
     for entry in log {
         match &entry.event {
             ChatEvent::Delivered { .. } => {
                 turn_from.get_or_insert(entry.unix_ms);
-                replied_from = None;
             }
             ChatEvent::Stopped { reason } if reason == STOPPED_BY_OWNER => turn_from = None,
             ChatEvent::Reply { id, text, asks, .. } => {
-                replied_from = turn_from.take().or(replied_from);
-                if *asks && !asked_in_turn(approvals, chat, replied_from, entry.unix_ms) {
+                let together = replied.filter(|(at, _)| *at == entry.unix_ms);
+                let from = turn_from.take().or(together.and_then(|(_, from)| from));
+                replied = Some((entry.unix_ms, from));
+                if *asks && !asked_in_turn(approvals, chat, from, entry.unix_ms) {
                     let line = text.trim_end().lines().last().unwrap_or_default().trim();
                     questions.push((*id, line.to_string()));
                     open.push(OpenAsk {
@@ -640,8 +642,7 @@ pub struct ChatRow {
     /// title, under the `text` that says what to do and the `note` that says what to check.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub need: Option<String>,
-    /// On a landed task's line: what changed, the first line of its result's `changed`. On a
-    /// `need` row: what to check.
+    /// On a `need` row: what to check.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub note: Option<String>,
     /// An event line's leading task.

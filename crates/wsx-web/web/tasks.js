@@ -794,7 +794,7 @@ export function Manager({ project: id, sheet = null, task = null, item = null, c
   // is the message, or the thread it is already in (docs/design/task-threads.md); the main composer
   // writes new messages only.
   // ^ A To check item's Reply keeps the item (`aimed`): the words sent in the thread close it as
-  // replied (`> check <id>`, wsx-core `checks::item_reply`), whatever the thread's newest row is.
+  // replied (the say request's `quote`, wsx-core `checks::item_reply`).
   const focusThread = useRef(false);
   const [aimed, setAimed] = useState(null);
   const rootOf = (key) => everything.find((row) => row.key === key)?.thread ?? key;

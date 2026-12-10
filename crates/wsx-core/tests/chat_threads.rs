@@ -560,6 +560,16 @@ fn a_reply_is_written_as_one_entry_in_each_place_it_answers() {
         ]
     );
 
+    // ^ A marker with no words after it shares the words before, which keep their place.
+    let trailing = write("> message 3\nGone.\n\n> message 2", &[2, 3]);
+    assert_eq!(
+        shape(&trailing)
+            .iter()
+            .map(|entry| (entry.1.clone(), entry.2))
+            .collect::<Vec<_>>(),
+        [(vec![3], task), (vec![2], None)]
+    );
+
     // ^ A message the lead gave no marker: with a part in its place it joins that part, with none
     // its place gets a pointer to the answer.
     let joined = write("> message 5\nBoth done.", &[5, 6]);
@@ -568,8 +578,8 @@ fn a_reply_is_written_as_one_entry_in_each_place_it_answers() {
     assert_eq!(
         shape(&pointed),
         [
-            (15, vec![4], None, "Both done.".into(), false, None),
-            (16, vec![3], task, String::new(), false, Some(15)),
+            (17, vec![4], None, "Both done.".into(), false, None),
+            (18, vec![3], task, String::new(), false, Some(17)),
         ]
     );
 
@@ -581,7 +591,7 @@ fn a_reply_is_written_as_one_entry_in_each_place_it_answers() {
     }));
     let refs: Vec<&ChatEntry> = all.iter().collect();
     let rows = chat_rows(&refs, &[], &[], &[], &Names { own: "Atlas" });
-    let pointer = rows.iter().find(|row| row.key == "reply-16").unwrap();
+    let pointer = rows.iter().find(|row| row.key == "reply-18").unwrap();
     assert_eq!(
         (
             pointer.thread.as_deref(),
@@ -593,7 +603,7 @@ fn a_reply_is_written_as_one_entry_in_each_place_it_answers() {
             Some("task-617"),
             "",
             Some("Answered in the main chat: Both done."),
-            Some(15)
+            Some(17)
         )
     );
 

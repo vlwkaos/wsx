@@ -139,8 +139,13 @@ fn segments(words: &str, answerable: impl Fn(u64) -> bool) -> (Vec<Segment>, Vec
     }
     open.text = lines.join("\n").trim().to_string();
     match found.last_mut() {
-        // ^ Markers with no words after them, or words after a dropped line: the part before.
-        Some(last) if open.text.is_empty() => last.ids.extend(open.ids),
+        // ^ Markers with no words after them share the part before, which keeps its place: the
+        // last of a segment's ids decides it, so theirs go ahead.
+        Some(last) if open.text.is_empty() => {
+            if last.task.is_none() {
+                last.ids.splice(0..0, open.ids);
+            }
+        }
         Some(last) if !open.marked() => {
             last.text = format!("{}\n\n{}", last.text, open.text);
         }
@@ -179,7 +184,7 @@ fn said(log: &[ChatEntry], id: u64) -> Option<Said<'_>> {
 /// The reply entries of `words`, the answer to the turn's messages `to`: one per segment, each
 /// in the place of the message it answers, then a pointer in every place that holds an owner
 /// message no segment is in. `log` holds `to` and every message the markers name. The caller
-/// sets `usage` on the first entry and what else is the turn's. Returns the entries and what to
+/// sets `usage` on the last entry and what else is the turn's. Returns the entries and what to
 /// note about dropped lines.
 pub fn compose_reply(
     words: &str,
