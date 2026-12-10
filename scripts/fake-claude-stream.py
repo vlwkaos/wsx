@@ -37,13 +37,11 @@ Each user message is a small script of words:
   LIMIT <s>    (once per process) end the turn as Claude's usage limit does, resetting in <s> s;
                the next message continues this one (also for the manager); with
                CHECKRUN_LATE its check-run starts before the limit
-  MLIMIT <s>   (manager, in an events message; once per <s>) like LIMIT; DASH there answers "-"
   ASKRUN <pid>  (worker) ask the owner to run `kill <pid>` outside the boundary (`wsx project run`) and
                trace the answer; also try it with -p, which a worker may not
   PROBE <script> <spec> <out>  run the test's boundary probe script (python3 <script> <spec> <out>)
                and trace what it wrote to <out>
-  AUTHFAIL <file>  (manager) fail every turn as Claude's expired sign-in does until <file> exists;
-               with AUTHSLOW the failure comes 4 s after the turn starts
+  AUTHFAIL <file>  (manager) fail every turn as Claude's expired sign-in does until <file> exists
   WAUTHFAIL <file>  the same for a worker (a manager's event lines carry task titles, so its own word differs)
   WKEYCHAIN <file>  (worker) the same, as a token refresh the boundary's keychain deny stops
   CFAUTH <file>  (manager or chat) fail the turn as a 403 block page does ("Failed to authenticate. API Error:
@@ -55,8 +53,8 @@ Each user message is a small script of words:
                in a conversation that opens with handoff notes
   OWNERQ       (worker) the summary's last line is a question for the owner
   THREEQ       (worker) end the turn blocked, the summary three numbered questions on lines of their own
-  SIMPLIFY     (worker) a Read of the simplify skill's SKILL.md in the turn; SIMPLIFYLATE does it only in
-               the host's send-back ("The review skill did not run ..."); SKILL <name> reads that skill's SKILL.md
+  SIMPLIFY     (worker) a Read of the simplify skill's SKILL.md in the turn; SKILL <name> reads that
+               skill's SKILL.md
   REVIEWNO, REVIEWMUTE, REVIEWWRITE  (in a task's prompt) what its review job answers: see `review_turn`
 The host's request for handoff notes ("Write <path> for that fresh conversation") makes it
 write "NOTES from the fixture" to <path>; "for that conversation" (the task goes home) too.
@@ -72,33 +70,20 @@ Started with the manager's instructions it is a scripted manager instead: per tu
                  OWNER_SAID in it becomes the id of the turn's first owner message; a check-in
                  whose text starts with it runs it too
   SCRIPT         (a line) run the rest of the message as one shell script, heredocs too
-  TABLE          answer with a wide markdown table that names #4 twice and #2
-  LISTTABLE      answer with scripts/fixtures/list-tables.md: a manager's reply whose numbered items each
-                 have a table under them, not indented
-  LISTPLAIN      answer with a plain table, a plain list and a list followed by a paragraph
-  GLOBS          answer with file globs written without backticks, and real emphasis (docs/web-client-chat.md "Markdown")
-  TABLE5         answer "Five columns:" with a table of five columns and 20 rows, and 30 lines after it
-  DIAGRAM        answer with a tall mermaid diagram, drawn after the bubble shows
   STATUS         answer from `wsx chat ledger`
-  (an event line `#<n> waiting r<k>: ... ANSWERME`) answer the blocked task with `wsx task add <n>
-                 "WORK answered.txt"`; ANSWERLOOP adds "SLOW NEEDS WebSearch", which blocks it again
   (the host's request "<path>/context.md is <n> lines / <n> bytes ...") compact that file to its
                  project section, its lines that name Claude.app and its last 5 memos, unless its
                  first line is "# stubborn"
   (the host's request "<path>/decisions.md is <n> lines / <n> bytes ...") keep its last 12 lines,
                  unless its first line is "# stubborn"
-  BLOCKS <a>|<b>|...  (a line) say each part as its own assistant line, a part `TOOL` as a tool call,
-                 a part `THINK <words>` as a thinking block; the result holds only the last text,
-                 as Claude's does. The host's follow-up "...only in your thinking..." then answers
-                 the last THINK words, or `-` when they start with `nothing`
-  NOTIFY         first end a 0-token turn with no result, as Claude's own turn for a notification
+  BLOCKS <a>|<b>|...  (a line) say each part as its own assistant line, a part `TOOL` as a tool call;
+                 the result holds only the last text, as Claude's does
   SLOW           take about 3 s
   LONG           take about 25 s
   HANG           the first turn with it never answers (a marker file next to the trace keeps the
                  later ones normal), as an agent that dies before its reply
   BIG            a last model call of 200k tokens, so the host rotates the conversation
   CTX <n>        (a line) a last model call of n tokens, as BIG with a size of the test's choice
-  SUMMED         four model calls of 50k each: the result's usage sums 200k, the context is 50k
 Each manager turn's message ends with the host's ledger summary, cut off before the words
 are read. Its cost grows by 0.001 USD a turn (`total_cost_usd` is the session's, restored on
 `--resume`), and a `set_model` control request changes the model of the next turns.
@@ -192,9 +177,7 @@ def escape(session):
     trace({'escape': pid, 'bin': binary, 'session': session})
 
 SESSION = MODEL = None
-THOUGHT = ''  # ^ The words of the last `THINK` part: the manager's follow-up writes them as its answer.
 LINES = 0
-LATE_SIMPLIFY = False  # ^ SIMPLIFYLATE: the skill is read only on the host's send-back, not on its own.
 SPENT = 0.0  # ^ The process's running `total_cost_usd`: every result carries it.
 # ^ The fields the real CLI writes on every line, as recorded in
 # crates/wsx/tests/fixtures/agent-streams/claude (docs/tasks.md "Agent stream recordings"). A line
@@ -381,24 +364,10 @@ def manager_turn(text, project):
     replies = []
     if 'ECHO' in text.split():
         trace({'turn': text})
-    if 'only in your thinking' in text:
-        return '-' if THOUGHT.startswith('nothing') else THOUGHT
     if 'SLOW' in text.split():
         time.sleep(3)
     if 'LONG' in text.split():
         time.sleep(25)
-    if 'MSTEER' in text.split():
-        # ^ One tool call after a pause, as Claude runs one: the host hands the owner's next message
-        # to the turn at that call (docs/tasks.md "Chat host", Messages during a turn), and the reply says what came.
-        time.sleep(3)
-        tool_use('msteer-tool', 'true')
-        tool_result('msteer-tool', 'ok', False)
-        ready, _, _ = select.select([sys.stdin.buffer], [], [], 5.0)
-        if not ready:
-            return 'MSTEER got nothing'
-        steer = json.loads(sys.stdin.buffer.readline())['message']['content']
-        trace({'steer_in_turn': steer})
-        return 'MSTEER got: ' + steer
     if 'HANG' in text.split() and not os.path.exists(TRACE + '.hung'):
         open(TRACE + '.hung', 'w').close()
         time.sleep(600)
@@ -444,51 +413,15 @@ def manager_turn(text, project):
             with open(compact.group(1), 'w') as notes:
                 notes.write('\n'.join(keep) + '\n')
         replies.append('I compacted context.md.')
-    # ^ A turn a worker's stop woke (docs/tasks.md "Chat host"): the task's title says the answer.
-    # ANSWERME adds the work; ANSWERLOOP adds the block again, so the stops reach the bound.
-    for task, word in re.findall(r'^#(\d+) waiting r\d+: .*?\b(ANSWERME|ANSWERLOOP)\b', text, re.M):
-        # ^ SLOW: a real turn outlasts the repo service's 1 s look, which sees it working.
-        add = 'WORK answered.txt' if word == 'ANSWERME' else 'SLOW NEEDS WebSearch'
-        done = subprocess.run(['wsx', 'task', 'add', task, add] + (['-p', project] if project else []),
-                              capture_output=True, text=True)
-        replies.append('answered #%s -> %d %s' % (task, done.returncode, (done.stdout + done.stderr).strip()[:300]))
     # ^ This turn's own words, not the ledger summary's titles or a handover's earlier messages.
     asks = re.search(r'^(ASK\b|#\d+ ready r\d+: NOOP ASK\b)', text, re.M)
     if asks:
         replies.append('Should I land it now?')
-    if re.search(r'^ASKROW\b', text, re.M):
-        replies.append('| Task | Land? |\n|---|---|\n| #2 | land it?')
-    if 'TABLE' in text.split():
-        cell = 'a long cell that keeps going ' * 4
-        replies.append('Where things stand:\n\n| Task | State | Note |\n|---|---|---|\n'
-                       '| #4 | blocked | %s |\n| #4 | asks | %s |\n| #2 | ready | %s |' % (cell, cell, cell))
-    if 'LISTTABLE' in text.split():
-        with open(os.path.join(os.path.dirname(os.path.realpath(__file__)), 'fixtures', 'list-tables.md')) as fixture:
-            replies.append(fixture.read().rstrip('\n'))
-    if 'LISTPLAIN' in text.split():
-        replies.append('Plain shapes:\n\n| Key | Value |\n|---|---|\n| one | 1 |\n| two | 2 |\n\n- first bullet\n- second bullet\n\n'
-                       '1. only item\n\nA paragraph after the list.')
-    if 'GLOBS' in text.split():
-        replies.append("Globs: scanned for *.gguf up to 4 folder levels deep. Keep a model's mmproj-*.gguf and mtp-*.gguf draft.\n\n"
-                       'Marks: *word* and **two words** and _x_ and **Note:**')
-    if 'TABLE5' in text.split():
-        rows = [('alpha', 'blocked', 'owner', 'Monday', 'waits for the network grant'),
-                ('beta', 'ready', 'manager', 'Tuesday', 'lands after the checks pass'),
-                ('gamma', 'working', 'worker', 'Wednesday', 'writes the migration notes'),
-                ('delta', 'done', 'owner', 'Thursday', 'shipped in the last release')]
-        table = '\n'.join('| %s |' % ' | '.join(row) for row in rows * 5)
-        notes = '\n\n'.join('Note %d about the table.' % n for n in range(1, 31))
-        replies.append('Five columns:\n\n| Name | State | Owner | Since | Note |\n|---|---|---|---|---|\n%s\n\n%s' % (table, notes))
-    if 'DIAGRAM' in text.split():
-        steps = ' --> '.join('S%d[step %d]' % (n, n) for n in range(8))
-        replies.append('The plan:\n\n```mermaid\nflowchart TD\n  %s\n```' % steps)
     if 'STATUS' in text.split():
         ledger = json.loads(subprocess.run(['wsx', 'chat', 'ledger', '-p', project], capture_output=True,
                                            text=True, check=True).stdout)
         rows = ['#%d %s' % (row['id'], row['state']) for row in ledger['open']]
         replies.append('open: ' + (', '.join(rows) if rows else 'none'))
-    if text.startswith('Events') and 'DASH' in text.split():
-        return '-'
     if text.startswith('Events') and asks:
         return 'Should I land it now?'
     owner_routine = re.search(r'^(routine \S+ [^;\n]*); for the owner(?:; .*?; files: (\[[^\]]*\]\([^)]*\)))?', text, re.M) \
@@ -568,7 +501,7 @@ def review_turn(session, text):
 
 
 def main():
-    global SESSION, MODEL, SPENT, THOUGHT, LATE_SIMPLIFY
+    global SESSION, MODEL, SPENT
     options = parse_args(sys.argv[1:])
     if '-p' not in options:
         return interactive(options)
@@ -606,7 +539,7 @@ def main():
         spent = float(open(spent_file).read())
     SPENT = spent
     no_result = 0
-    limited, limit_hit, event_limits = None, False, set()
+    limited, limit_hit = None, False
     while True:
         line = stdin.readline()
         if not line:
@@ -626,13 +559,6 @@ def main():
             continue
         if limited is not None:
             text, limited = limited + '\n\n' + text, None
-        elif project is not None and text.startswith('Events') and (seconds := next(
-                (int(b) for a, b in zip(text.split(), text.split()[1:]) if a == 'MLIMIT' and b.isdigit()
-                 and int(b) not in event_limits), None)) is not None:
-            event_limits.add(seconds)
-            limited = text
-            usage_limit(session, seconds)
-            continue
         elif 'LIMIT' in own_words(text, project).split() and not limit_hit:
             limit_hit, limited = True, text
             words = own_words(text, project).split()
@@ -645,8 +571,6 @@ def main():
             continue
         if project is not None and (signed := next((b for a, b in zip(text.split(), text.split()[1:])
                                                      if a == 'AUTHFAIL'), None)) and not os.path.exists(signed):
-            if 'AUTHSLOW' in text.split():
-                time.sleep(4)
             auth_failure(session)
             continue
         chat = 'a chat of the project' in instructions
@@ -663,32 +587,24 @@ def main():
             answer = manager_turn(text.split('\n\n', 1)[1] if text.startswith('Handover') else text, project)
             # ^ A line of its own: a handover quotes earlier messages as `Owner: BIG`.
             sized = [int(line[4:]) for line in text.splitlines() if line.startswith('CTX ')]
-            calls = sized[-1:] or ([200000] if 'BIG' in text.splitlines() else [50000] * 4 if 'SUMMED' in text.splitlines() else [5000])
+            calls = sized[-1:] or [200000 if 'BIG' in text.splitlines() else 5000]
             for tokens in calls:
                 model_call(model, {'input_tokens': 10, 'cache_read_input_tokens': tokens - 10, 'output_tokens': 5})
             for line in text.splitlines():
                 if line.startswith('BLOCKS '):
                     parts = line[7:].split('|')
                     for part in parts:
-                        if part.startswith('THINK '):
-                            THOUGHT = part[6:]
-                            block = {'type': 'thinking', 'thinking': THOUGHT}
-                        else:
-                            block = {'type': 'tool_use', 'id': 'tool-1', 'name': 'Bash', 'input': {'command': 'true'}} \
-                                if part == 'TOOL' else {'type': 'text', 'text': part}
+                        block = {'type': 'tool_use', 'id': 'tool-1', 'name': 'Bash', 'input': {'command': 'true'}} \
+                            if part == 'TOOL' else {'type': 'text', 'text': part}
                         # ^ Each line carries its call's usage, as the real CLI's do.
                         emit({'type': 'assistant', 'parent_tool_use_id': None, 'message': {
                             'model': model, 'content': [block],
                             'usage': {'input_tokens': 10, 'cache_read_input_tokens': calls[-1] - 10, 'output_tokens': 5}}})
                         if part == 'TOOL':
                             tool_result('tool-1', 'ok', False)
-                    answer = next((part for part in reversed(parts) if part != 'TOOL' and not part.startswith('THINK ')), '')
+                    answer = next((part for part in reversed(parts) if part != 'TOOL'), '')
             # ^ A subagent's call is another context: it never counts as the conversation's.
             model_call(model, {'input_tokens': 900000}, parent='sub')
-            if 'NOTIFY' in text.split():
-                emit({'type': 'result', 'subtype': 'success', 'is_error': False, 'result': '',
-                      'session_id': session, 'permission_denials': [],
-                      'usage': {'input_tokens': 0, 'output_tokens': 0}})
             spent += 0.001
             SPENT = spent
             with open('%s.%d' % (spent_file, os.getpid()), 'w') as out:
@@ -754,10 +670,8 @@ def main():
             while not os.path.exists(release) and time.monotonic() < deadline:
                 time.sleep(0.2)
         # ^ A worker reads a skill by the path its instructions give: SIMPLIFY (the simplify skill)
-        # or SKILL <name> in a turn, or, after SIMPLIFYLATE, in the turn that is the host's
-        # send-back (docs/tasks.md "Workflow").
-        LATE_SIMPLIFY = LATE_SIMPLIFY or 'SIMPLIFYLATE' in words
-        reads = ['simplify'] if 'SIMPLIFY' in words or (LATE_SIMPLIFY and 'The review skill did not run' in text) else []
+        # or SKILL <name> in a turn (docs/tasks.md "Workflow").
+        reads = ['simplify'] if 'SIMPLIFY' in words else []
         reads += [words[i + 1] for i, word in enumerate(words[:-1]) if word == 'SKILL']
         if project is None:
             for name in reads:
