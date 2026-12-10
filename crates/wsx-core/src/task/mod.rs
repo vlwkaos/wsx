@@ -130,7 +130,6 @@ pub enum WaitOn {
     /// lost its mover (an orphan, `LogEvent::Orphan`). Also a `ready` task whose worker's result
     /// ends with a question for the owner (`asks_owner` of its summary): `reason` is the
     /// question, and the next move out of `ready` ends it. ref: docs/tasks.md "Chat host"
-    #[serde(alias = "asks")]
     Owner,
     /// `tasks.minFreeGb` of free disk; the host resumes by itself.
     Disk,
@@ -573,13 +572,6 @@ pub enum LogEvent {
         /// Set when an idle gap, not the size, rotated it: the prompt cache was gone.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         reason: Option<String>,
-    },
-    /// An earlier wsx moved the task between its own agent and a fallback; logs keep the entry.
-    /// ref: docs/tasks.md "Agents"
-    AgentSwitch {
-        from: String,
-        to: String,
-        reason: String,
     },
     /// A ping turn (`TurnTrigger::Ping`) kept the prompt cache warm during a wait: no result,
     /// no step. ref: docs/tasks.md "Context rotation"
