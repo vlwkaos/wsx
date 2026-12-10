@@ -15,12 +15,12 @@ Built as picked below (`docs/tasks.md` "Private chats" is the contract). The pic
 
 | Terminal | 80 columns | 160 columns |
 |---|---|---|
-| The `changes` row above the message line; `A`, `D`, Enter | ![](tui-chat-80.png) | ![](tui-chat-160.png) |
+| The `changes` card at the end of the chat; `A`, `D`, Enter | ![](tui-chat-80.png) | ![](tui-chat-160.png) |
 | Enter: the files and their hunks | ![](tui-files-80.png) | |
 | `A`: asked once | ![](tui-apply-80.png) | |
 | `d` (close chat) on Home with changes | ![](tui-close-80.png) | |
 
-- **Where the changes show.** On the web a card from the chat's agent under the chat's rows, with the files and the two buttons, and a count in the bar. In the terminal a `changes` row in the items above the message line; `A` applies and `D` drops (capitals, like `L` for land: a mistyped lower-case key does nothing).
+- **Where the changes show.** On the web a card from the chat's agent under the chat's rows, with the files and the two buttons, and a count in the bar. In the terminal a `changes` card at the end of the chat; `A` applies and `D` drops (capitals, like `L` for land: a mistyped lower-case key does nothing).
 - **Apply asks nothing more on the web** (the card says what it will do), Drop does; the terminal asks `(y)es (n)o` for both.
 
 ## Lifecycle
