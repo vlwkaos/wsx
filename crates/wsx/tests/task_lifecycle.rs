@@ -520,3 +520,33 @@ fn a_review_job_lands_a_ready_task_and_no_event_wakes_the_lead() {
         "the manager took a turn of events: {manager:?}"
     );
 }
+
+#[test]
+fn a_host_that_restarts_on_a_stopped_task_keeps_the_stop() {
+    let fixture = Fixture::new();
+    let hold = fixture.root.join("hold");
+    fixture.json(&["task", "new", &format!("WAIT {}", hold.display()), "--json"]);
+    fixture.wait_task("1", "the worker's turn", |task| {
+        (task["state"] == "working").then_some(())
+    });
+    fixture.json(&["task", "stop", "1", "--json"]);
+    let task = fixture.json(&["task", "show", "1", "--json"]);
+    let project_id = task["record"]["project_id"].as_str().expect("project id");
+    let host = format!("task host {project_id} 1");
+    let killed = Command::new("pkill")
+        .args(["-9", "-f", &format!("{host}$")])
+        .status()
+        .expect("run pkill");
+    assert!(killed.success(), "no host to kill");
+    until("the host is gone", || {
+        (fixture.json(&["task", "show", "1", "--json"])["host_running"] == false).then_some(())
+    });
+    let restarted = fixture.wsx(&["session", "restart", "task-1"]);
+    assert!(restarted.status.success(), "{restarted:?}");
+    let again = until("the new host answers", || {
+        let again = fixture.wsx(&["task", "stop", "1"]);
+        again.status.success().then_some(again)
+    });
+    let said = String::from_utf8_lossy(&again.stdout);
+    assert!(said.contains("already stopped"), "{said}");
+}

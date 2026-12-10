@@ -771,6 +771,14 @@ impl TaskRecord {
         Ok(())
     }
 
+    /// Whether a stop holds the task: it waits on the owner for `STOPPED_BY_REQUEST`, and
+    /// nothing starts a turn until an add. A host that starts reads it from here.
+    pub fn stopped_by_request(&self) -> bool {
+        self.waiting.as_ref().is_some_and(|waiting| {
+            waiting.on == WaitOn::Owner && waiting.reason == status::STOPPED_BY_REQUEST
+        })
+    }
+
     /// Whether the task waits for `on`.
     pub fn waits_on(&self, on: WaitOn) -> bool {
         self.waiting

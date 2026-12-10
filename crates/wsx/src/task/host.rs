@@ -372,6 +372,7 @@ pub fn run(project_id: &str, id: u32) -> Result<()> {
     let (events, receiver) = channel();
     let mut host = Host {
         dir,
+        stopped: record.stopped_by_request(),
         record,
         policy: broker::SharedPolicy::default(),
         events: events.clone(),
@@ -382,7 +383,6 @@ pub fn run(project_id: &str, id: u32) -> Result<()> {
         notices: Vec::new(),
         carried: false,
         stop_requested: false,
-        stopped: false,
         checks_epoch: 0,
         last_result: None,
         last_denials: Vec::new(),
@@ -1053,11 +1053,6 @@ impl Host {
             self.drop_check_run_mark();
             return;
         }
-        self.stopped = self
-            .record
-            .waiting
-            .as_ref()
-            .is_some_and(|w| w.on == WaitOn::Owner && w.reason == STOPPED_BY_REQUEST);
         self.say("the host restarted during a check-run: it runs again");
         let indexes = mark.picked.iter().map(|(index, _)| *index).collect();
         let (reply, _) = channel();

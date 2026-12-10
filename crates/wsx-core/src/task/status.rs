@@ -625,9 +625,7 @@ fn stop_reason(dir: &TaskDir) -> Option<String> {
 /// worker's next turn. ref: docs/tasks.md "Check-run"
 pub fn answered_after_stop(dir: &TaskDir, record: &TaskRecord) -> bool {
     record.state == TaskState::Waiting
-        && record.waiting.as_ref().is_some_and(|waiting| {
-            waiting.on == WaitOn::Owner && waiting.reason == STOPPED_BY_REQUEST
-        })
+        && record.stopped_by_request()
         && dir
             .last_event(|event| match event {
                 LogEvent::CheckRun { .. } => Some(true),
