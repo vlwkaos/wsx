@@ -2309,6 +2309,119 @@ mod tests {
         std::fs::remove_dir_all(home).unwrap();
     }
 
+    /// A private chat's changes are an item: Enter lists its files and patches, `A` and `D` ask
+    /// first, and `y` applies what was shown or drops the copy.
+    #[test]
+    fn a_private_chats_changes_are_listed_then_applied_or_dropped_by_key() {
+        use wsx_core::task::chats;
+        let home = std::env::temp_dir().join(format!("wsx-copy-keys-{}", std::process::id()));
+        let main = home.join("repo");
+        std::fs::create_dir_all(&main).unwrap();
+        // SAFETY: nextest runs this test in its own process; nothing else reads the environment.
+        unsafe { std::env::set_var("WSX_HOME", &home) };
+        let git = |args: &[&str]| {
+            let done = std::process::Command::new("git")
+                .args(["-c", "user.name=t", "-c", "user.email=t@t", "-C"])
+                .arg(&main)
+                .args(args)
+                .output()
+                .unwrap();
+            assert!(done.status.success(), "{done:?}");
+        };
+        git(&["init", "-q"]);
+        std::fs::write(main.join("run.sh"), "echo start\n").unwrap();
+        git(&["add", "."]);
+        git(&["commit", "-q", "-m", "start"]);
+        let project = store::project_id("demo", &main);
+        chats::create(&project, "secret", None, None, false).unwrap();
+        let dir = chats::open_chat("secret").unwrap();
+        let (copy, _) = private_copy::ensure(&dir, &main).unwrap().unwrap();
+        std::fs::write(copy.join("run.sh"), "echo new\n").unwrap();
+        std::fs::write(copy.join("note.md"), "note\n").unwrap();
+        let in_main = || std::fs::read_to_string(main.join("run.sh")).unwrap();
+
+        let mut chat = ChatScreen::new("demo".into(), main.clone(), Some("secret".into()));
+        let wait = |chat: &mut ChatScreen, done: &dyn Fn(&ChatScreen) -> bool| {
+            let started = Instant::now();
+            while !done(chat) {
+                assert!(started.elapsed() < Duration::from_secs(20), "no read");
+                chat.poll(Due::default());
+                std::thread::sleep(Duration::from_millis(5));
+            }
+        };
+        let shown = |chat: &ChatScreen| match chat.items.first() {
+            Some(Item::Copy(changes)) => Some((changes.files.len(), changes.seal.clone())),
+            _ => None,
+        };
+        let key = |chat: &mut ChatScreen, key: char| chat.key(&Action::InputChar(key));
+        wait(&mut chat, &|chat| shown(chat).is_some());
+        chat.focus = Focus::Chat;
+        let (files, seal) = shown(&chat).unwrap();
+        assert_eq!(files, 2);
+
+        chat.key(&Action::Select);
+        assert_eq!(chat.focus, Focus::File);
+        let listed = &chat.file.as_ref().unwrap().lines;
+        for part in ["note.md", "run.sh", "+echo new", "-echo start"] {
+            assert!(listed.iter().any(|line| line.contains(part)), "{listed:?}");
+        }
+        chat.key(&Action::InputEscape);
+        assert_eq!(chat.focus, Focus::Chat);
+
+        // ^ Lower case asks nothing, `n` writes nothing.
+        key(&mut chat, 'a');
+        key(&mut chat, 'd');
+        assert!(!matches!(chat.focus, Focus::ConfirmCopy { .. }));
+        chat.focus = Focus::Chat;
+        key(&mut chat, 'A');
+        let asked = Focus::ConfirmCopy { apply: true, seal };
+        assert_eq!(chat.focus, asked);
+        key(&mut chat, 'n');
+        assert_eq!(
+            (&chat.focus, in_main().as_str()),
+            (&Focus::Chat, "echo start\n")
+        );
+
+        // ^ The copy moves while the question waits: `y` writes nothing.
+        key(&mut chat, 'A');
+        std::fs::write(copy.join("run.sh"), "echo later\n").unwrap();
+        key(&mut chat, 'y');
+        wait(&mut chat, &|chat| chat.notice.is_some());
+        assert!(chat.notice.take().unwrap().1, "refused");
+        assert_eq!(in_main(), "echo start\n");
+
+        let before = asked;
+        wait(&mut chat, &|chat| {
+            shown(chat).is_some_and(|(_, seal)| before != Focus::ConfirmCopy { apply: true, seal })
+        });
+        key(&mut chat, 'A');
+        key(&mut chat, 'y');
+        wait(&mut chat, &|chat| {
+            chat.notice.is_some() && shown(chat).is_none()
+        });
+        assert!(!chat.notice.take().unwrap().1, "applied");
+        assert_eq!(in_main(), "echo later\n");
+        assert!(main.join("note.md").exists() && !private_copy::exists(&dir));
+
+        let (copy, _) = private_copy::ensure(&dir, &main).unwrap().unwrap();
+        std::fs::write(copy.join("run.sh"), "echo unwanted\n").unwrap();
+        chat.stamp = None;
+        chat.read_now = true;
+        wait(&mut chat, &|chat| shown(chat).is_some());
+        key(&mut chat, 'D');
+        assert!(matches!(
+            chat.focus,
+            Focus::ConfirmCopy { apply: false, .. }
+        ));
+        key(&mut chat, 'y');
+        wait(&mut chat, &|chat| {
+            chat.notice.is_some() && shown(chat).is_none()
+        });
+        assert_eq!(in_main(), "echo later\n");
+        assert!(!private_copy::exists(&dir));
+        std::fs::remove_dir_all(home).unwrap();
+    }
+
     /// The TUI draws wsx-core's threads: the chat leaves a thread's replies out and shows the
     /// root's bar, a link; Enter on it shows the thread, Esc the chat again.
     /// A chat of 20,000 messages lays out the window, not the conversation: the first frame, a
