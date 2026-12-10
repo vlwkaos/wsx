@@ -7,6 +7,17 @@ use ratatui::{
 };
 use wsx_core::runtime::ReviewLine;
 
+/// A unified diff line's colour by its first character; the chat's changes view draws its
+/// patches with it too.
+pub(crate) fn diff_line_style(line: &str) -> Style {
+    Style::default().fg(match line.as_bytes().first() {
+        Some(b'+') => theme::SUCCESS,
+        Some(b'-') => theme::ERROR,
+        Some(b'@' | b'\\') => theme::TEXT_SUBTLE,
+        _ => theme::TEXT,
+    })
+}
+
 pub fn render(frame: &mut Frame, area: Rect, mut context: Vec<Line<'static>>, state: &ReviewState) {
     frame.render_widget(Clear, area);
     let inner = Rect::new(
@@ -67,31 +78,20 @@ pub fn render(frame: &mut Frame, area: Rect, mut context: Vec<Line<'static>>, st
             ));
             let mut body = Vec::new();
             for hunk in &diff.hunks {
-                body.push(Line::styled(
-                    format!(
-                        "@@ -{},{} +{},{} @@ {}",
-                        hunk.old_start,
-                        hunk.old_count,
-                        hunk.new_start,
-                        hunk.new_count,
-                        hunk.heading
-                    ),
-                    Style::default().fg(theme::TEXT_SUBTLE),
-                ));
-                for line in &hunk.lines {
-                    let (prefix, text, color) = match line {
-                        ReviewLine::Context(text) => (" ", text.as_str(), theme::TEXT),
-                        ReviewLine::Addition(text) => ("+", text.as_str(), theme::SUCCESS),
-                        ReviewLine::Deletion(text) => ("-", text.as_str(), theme::ERROR),
-                        ReviewLine::NoNewline => {
-                            ("", "No newline at end of file", theme::TEXT_SUBTLE)
-                        }
-                    };
-                    body.push(Line::styled(
-                        format!("{prefix}{}", text.replace('\t', "    ")),
-                        Style::default().fg(color),
-                    ));
-                }
+                let mut text = vec![format!(
+                    "@@ -{},{} +{},{} @@ {}",
+                    hunk.old_start, hunk.old_count, hunk.new_start, hunk.new_count, hunk.heading
+                )];
+                text.extend(hunk.lines.iter().map(|line| match line {
+                    ReviewLine::Context(text) => format!(" {text}"),
+                    ReviewLine::Addition(text) => format!("+{text}"),
+                    ReviewLine::Deletion(text) => format!("-{text}"),
+                    ReviewLine::NoNewline => "\\ No newline at end of file".into(),
+                }));
+                body.extend(text.into_iter().map(|line| {
+                    let style = diff_line_style(&line);
+                    Line::styled(line.replace('\t', "    "), style)
+                }));
             }
             if body.is_empty() {
                 body.push(Line::from(format!("{:?}", diff.content_kind)));

@@ -265,6 +265,8 @@ impl MediaList {
 pub struct FileView {
     pub name: String,
     pub lines: Vec<String>,
+    /// ^ Lines of a unified diff, drawn in its colours.
+    pub diff: bool,
     pub scroll: usize,
     /// ^ The furthest scroll the last frame could show.
     pub max_scroll: Cell<usize>,
@@ -1244,6 +1246,7 @@ impl ChatScreen {
         self.file = Some(FileView {
             name: "changes".into(),
             lines,
+            diff: true,
             scroll: 0,
             max_scroll: Cell::new(0),
         });
@@ -1659,6 +1662,7 @@ impl ChatScreen {
                     self.file = Some(FileView {
                         name: path,
                         lines,
+                        diff: false,
                         scroll: 0,
                         max_scroll: Cell::new(0),
                     });
@@ -1894,6 +1898,7 @@ impl ChatScreen {
         self.file = Some(FileView {
             name: item.path.clone().unwrap_or_else(|| item.text.clone()),
             lines,
+            diff: false,
             scroll: 0,
             max_scroll: Cell::new(0),
         });

@@ -355,13 +355,18 @@ fn render_file(
         .lines
         .iter()
         .flat_map(|line| {
-            let cells: Vec<text::Cell> = line
-                .chars()
-                .map(|char| (char, None, Style::default()))
-                .collect();
-            wrap_cells(&cells, width)
+            let style = match file.diff {
+                true => super::review::diff_line_style(line),
+                false => Style::default(),
+            };
+            let cells: Vec<text::Cell> = line.chars().map(|char| (char, None, style)).collect();
+            wrap_cells(&cells, width).into_iter().map(move |cells| {
+                Line::styled(
+                    cells.into_iter().map(|(char, ..)| char).collect::<String>(),
+                    style,
+                )
+            })
         })
-        .map(|cells| Line::raw(cells.into_iter().map(|(char, ..)| char).collect::<String>()))
         .collect();
     let max = lines.len().saturating_sub(usize::from(height));
     file.max_scroll.set(max);

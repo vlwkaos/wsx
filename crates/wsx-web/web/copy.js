@@ -3,6 +3,7 @@
 import { api } from "./api.js";
 import { Frame } from "./bubbles.js";
 import { html, plural, useState } from "./lib.js";
+import { Code } from "./markdown.js";
 import { can } from "./store.js";
 import { confirmDialog } from "./ui.js";
 
@@ -45,7 +46,7 @@ export function CopyCard({ project, chat, lead, changes, onDone }) {
                 <li key=${file.path}>
                   <details>
                     <summary><span class="copy-kind" title=${file.kind}>${LETTER[file.kind]}</span><span class="copy-path">${file.path}</span><span class="copy-stat">+${file.added} −${file.removed}</span></summary>
-                    <pre class="copy-patch">${file.patch}</pre>
+                    <div class="copy-patch"><${Code} source=${file.patch} language="diff" /></div>
                   </details>
                 </li>`)}
             </ul>
