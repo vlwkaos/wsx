@@ -123,6 +123,7 @@ Releases before 0.43.0 are on [GitHub Releases](https://github.com/vlwkaos/wsx/r
 
 ### Fixed
 
+- Web: *Jump to latest* and *N new* tapped while the chat still scrolls (a finger drag, or the momentum of a flick) take you to the newest message and keep you there; the button no longer comes back.
 - Tasks: a Claude token that expires no longer fails a task or chat turn. Inside the agent boundary the new token cannot be saved to the keychain, so the host refreshes it outside and sends the turn again; you are asked to sign in only when that does not help.
 - Web: a task that waited for you after you answered it showed twice in its chat, in place of the line that said it got the answer.
 - Web: after you answered a task and it waited for you again, its chat showed it twice, and the line saying it got the answer was gone.

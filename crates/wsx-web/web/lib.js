@@ -176,6 +176,9 @@ export function useNow(active, every = 1000) {
 // on screen, `place` the first row in view and its distance from the log's top, or null at the end.
 const READ_KEY = "wsx-read";
 const READ_KEPT = 200;
+// A jump to the end is held until nothing but the page moved the log for this long, with no
+// finger on it.
+const HOLD_QUIET_MS = 300;
 function keepRead(name, entry) {
   const all = readMap(READ_KEY);
   // ^ The newest entries last; the oldest go first once there are too many.
@@ -231,6 +234,11 @@ export function useFollowEnd(name, ready) {
   const restore = useRef(null);
   // ^ The reader's wheel, touch, pointer or key on the log since the last mark.
   const touched = useRef(false);
+  // ^ After a jump the end is held, whatever still scrolls the log: the drag or the momentum from
+  // before the tap is not the reader leaving. The time the log was last moved while held (the tap
+  // first), null when not held; and the fingers on the screen at the log's last touch.
+  const held = useRef(null);
+  const fingers = useRef(0);
   // ^ The observers keep the first render's functions: they read the props through refs.
   const loaded = useRef(ready);
   loaded.current = ready;
@@ -289,6 +297,7 @@ export function useFollowEnd(name, ready) {
     placed.current = false;
     restore.current = null;
     atEnd.current = true;
+    held.current = null;
   }
   // The first placement, once the first read is in.
   const open = () => {
@@ -332,7 +341,7 @@ export function useFollowEnd(name, ready) {
     // A change may still arrive after the view closed.
     if (!element) return;
     if (!placed.current && loaded.current) return open();
-    if (placed.current && readerMoved(element, scrolled)) {
+    if (placed.current && held.current == null && readerMoved(element, scrolled)) {
       height.current = element.clientHeight;
       restore.current = null;
       readEnd();
@@ -352,7 +361,8 @@ export function useFollowEnd(name, ready) {
       return mark();
     }
     if (atEnd.current) {
-      if (changed) element.scrollTop = element.scrollHeight;
+      // ^ Held, also the steps of a pixel that a fling's tail takes, which add up unseen.
+      if (changed || held.current != null) element.scrollTop = element.scrollHeight;
     } else if (anchor.current?.row.isConnected) {
       const moved = onScreen(anchor.current.row) - anchor.current.top;
       // ^ Smaller moves add up against the same mark until they come to a pixel; the rows
@@ -368,8 +378,15 @@ export function useFollowEnd(name, ready) {
     node.current = element;
     if (!element) return;
     height.current = element.clientHeight;
-    const input = () => { touched.current = true; };
-    const kinds = ["wheel", "touchstart", "touchmove", "pointerdown", "keydown"];
+    fingers.current = 0;
+    const input = (event) => {
+      fingers.current = event.touches?.length ?? fingers.current;
+      if (event.type === "touchend" || event.type === "touchcancel") return;
+      touched.current = true;
+      // ^ A new gesture ends a held jump; a drag or a wheel still running does not.
+      if (event.type !== "touchmove" && event.type !== "wheel") held.current = null;
+    };
+    const kinds = ["wheel", "touchstart", "touchmove", "touchend", "touchcancel", "pointerdown", "keydown"];
     for (const kind of kinds) element.addEventListener(kind, input, { passive: true });
     // ^ A classic scrollbar takes its width from the log once the log scrolls: wide blocks leave it
     // out (app.css .markdown). An overlay scrollbar takes none. Its coming and going resizes the
@@ -395,20 +412,21 @@ export function useFollowEnd(name, ready) {
   const toEnd = () => {
     restore.current = null;
     atEnd.current = true;
+    held.current = performance.now();
     setAway(false);
     const element = node.current;
     if (!element) return settle();
     element.scrollTop = element.scrollHeight;
-    // ^ iOS keeps a momentum scroll going over a scrollTop set during it: its next scroll event
-    // read as the reader's left the end again, and the button came back. Hidden overflow ends the
-    // momentum; only where the scrollbar takes no width (overlay), so nothing shifts for a frame.
+    // ^ A running momentum draws its own place over the end for as long as it lasts. Hidden
+    // overflow ends it once a frame is drawn that way: a frame's callbacks run before its drawing,
+    // so it comes off in the second one. Only where the scrollbar takes no width (overlay), so
+    // nothing shifts.
     if (element.offsetWidth === element.clientWidth) {
       element.style.overflowY = "hidden";
-      requestAnimationFrame(() => {
+      requestAnimationFrame(() => requestAnimationFrame(() => {
         element.style.overflowY = "";
-        element.scrollTop = element.scrollHeight;
         settle();
-      });
+      }));
     }
     settle();
   };
@@ -418,6 +436,7 @@ export function useFollowEnd(name, ready) {
     const element = node.current;
     if (!element || !row) return;
     restore.current = null;
+    held.current = null;
     row.scrollIntoView({ block: "center" });
     readEnd();
     mark();
@@ -447,7 +466,16 @@ export function useFollowEnd(name, ready) {
   // ^ `scrolled` is the log's scroll handler: the same settle. An event that moved nothing since the
   // last mark is the log's own move, delivered late; a row that changed size before it came is
   // corrected, not taken as the place. An event that moved it is the reader's (`readerMoved`).
-  return { log, node, away, unread, since: entered.current.opened?.read ?? null, scrolled: () => settle(true), toEnd, reveal };
+  // A held jump ends at the first move after a quiet time; the events of its own moves, which a
+  // reply that grows sends on and on, do not count.
+  const scrolled = () => {
+    if (held.current != null && node.current.scrollTop !== top.current) {
+      const now = performance.now();
+      held.current = !fingers.current && now - held.current > HOLD_QUIET_MS ? null : now;
+    }
+    settle(true);
+  };
+  return { log, node, away, unread, since: entered.current.opened?.read ?? null, scrolled, toEnd, reveal };
 }
 
 // Motion that script drives (a list that reorders, a view that leaves) reads the same tokens
