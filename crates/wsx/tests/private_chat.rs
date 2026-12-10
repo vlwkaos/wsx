@@ -263,7 +263,7 @@ fn a_private_chats_copy_reaches_the_project_only_by_apply() {
         &fixture,
         "secret",
         &format!(
-            "RUN sh -c 'sed -i -e s/start/{SECRET}/ edited.txt && git commit -qam edit && echo ok'\n\
+            "RUN sh -c 'sed s/start/{SECRET}/ edited.txt > ../e && cat ../e > edited.txt && git commit -qam edit && echo ok'\n\
              RUN sh -c 'mkdir notes && echo {SECRET} > notes/added.txt && rm gone.txt'\n\
              RUN sh -c 'echo {SECRET} > {}'\n\
              RUN git config core.fsmonitor 'touch {}'",
