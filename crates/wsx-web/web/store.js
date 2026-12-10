@@ -174,7 +174,7 @@ export const shownTabs = (list = tabs()) => {
 // #/projects, #/machine, #/settings[/ui|usage], #/s/<id>/chat|terminal, #/p/<id> (the project's chat with task_view, else the
 // sessions), #/p/<id>/sessions, #/p/<id>/files,
 // #/c/<chat>[/<sheet>] (a chat, a project's main chat or another one, docs/tasks.md "Chats", with a sheet over it: `task/<n>`,
-// `checks[/<item>]`, `usage`, `panels`, `media`, `thread/<row key>` (a thread, docs/design/task-threads.md); a sheet is the end of its window's route, docs/web-client-tasks.md "Routes").
+// `checks[/<item>]`, `panels`, `media`, `thread/<row key>` (a thread, docs/design/task-threads.md); a sheet is the end of its window's route, docs/web-client-tasks.md "Routes").
 // The older #/p/<id>/<sheet> (`t/<n>` for a task) and #/p/<id>/c/<chat> read as the project's chat or the chat, and App
 // replaces them by the window's route.
 export const chatHash = (chat) => `#/c/${encodeURIComponent(chat)}`;
@@ -190,7 +190,7 @@ export function chatPlace(name) {
   return {};
 }
 // ^ The sheets over a chat.
-const SHEET_NAMES = { __proto__: null, task: "task", checks: "checks", usage: "usage", panels: "panels", media: "media", thread: "thread" };
+const SHEET_NAMES = { __proto__: null, task: "task", checks: "checks", panels: "panels", media: "media", thread: "thread" };
 const sheetOf = (name, arg) => {
   const sheet = SHEET_NAMES[name];
   if (sheet === "task") return Number(arg) ? { sheet, task: Number(arg) } : {};

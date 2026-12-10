@@ -110,6 +110,7 @@ Releases before 0.43.0 are on [GitHub Releases](https://github.com/vlwkaos/wsx/r
 
 ### Removed
 
+- Web: *Usage* and *Files* in a chat's ⋯ menu, with the one-project Usage sheet. Settings > Usage shows every project; file links, panel cards and Projects still open Files.
 - The project overview: the web's *Overview* sheet, the TUI's `o`, the lead's `overview.md` and its size check. `wsx project deployed` still gives the last deploy and release, and a failed one's output.
 - Pi: the lean runner gets `PYGMALION_POLICY` and `PYGMALION_POLICY_SHA256` and its `pygmalion` refusals reach the task's log; Projp's Goal Run support is gone, and with it exchange receipts, which no bundled integration sends: `wsx agent exchange-receipt`, `agent report --exchange-receipts`, `delivery_sha256` and `exchange_input_binding`; a saved `completed` or `request_bound` exchange loads as `done_observed` or `pane_lifecycle`. Run `wsx agent install pi` to update the Pi integration (version 22).
 - Tasks: `wsx task preview` and `tasks.preview`, with the web's *Try* and the TUI's `T`; a config that still sets `tasks.preview` loads with an "unknown keys ignored" warning. A preview is designed again in `docs/design/orchestration.md`.

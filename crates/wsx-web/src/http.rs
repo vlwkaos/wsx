@@ -121,7 +121,6 @@ pub fn router(app: Shared) -> Router {
                 "/api/tasks/{project}/routines/{name}/{action}",
                 post(tasks_routine_act),
             )
-            .route("/api/tasks/{project}/usage", get(tasks_project_usage))
             .route("/api/tasks/{project}/media", get(tasks_media))
             .route("/api/tasks/{project}/say", post(tasks_say))
             .route("/api/tasks/{project}/t/{task}", get(task_detail))
@@ -1338,19 +1337,6 @@ async fn tasks_usage(
 ) -> Outcome<Json<Value>> {
     tasks_allowed(&app, false)?;
     blocking(|| crate::tasks::usage_all(&app, &filter).map(Json))
-}
-
-async fn tasks_project_usage(
-    State(app): State<Shared>,
-    Paired(_): Paired,
-    UrlPath(project): UrlPath<u64>,
-    Query(filter): Query<wsx_core::task::usage::Filter>,
-) -> Outcome<Json<Value>> {
-    tasks_allowed(&app, false)?;
-    with_scope(&app, project, |scope| {
-        Ok(crate::tasks::usage(scope, &filter))
-    })
-    .map(Json)
 }
 
 #[derive(Deserialize)]

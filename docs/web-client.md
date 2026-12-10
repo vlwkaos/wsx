@@ -212,7 +212,7 @@ Every setting is kept per device (*Reminder timing* only shows what a lead set),
 
 *UI* has *Appearance* (*Dark* or *Light*, with a dark scheme), *Header* (*Top* or *Bottom*) and *Bottom bar*: one switch per tab of `tabs()`. A tab switched off leaves the bottom bar and stays off in that browser (`wsx-tabs-hidden`, a list of tab names; a stored name that is not a tab is ignored). *Machine* appears in the list only while the tab exists. While 4 tabs are on, the switches that are off are disabled and say *At most 4* (the bar never holds more; the wide rail still lists every tab). *Settings* is always shown: its switch is on and disabled, and `shownTabs()` and `applyTabs()` (`ui.js`) drop it from any stored list, so the way back to these switches stays. This is web only (the TUI has no bottom bar). The wide rail is not affected.
 
-*Usage* is the all-projects spend ([web-client-tasks.md](web-client-tasks.md) "All projects").
+*Usage* is the all-projects spend ([web-client-tasks.md](web-client-tasks.md) "Usage").
 
 ### Header position
 

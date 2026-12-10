@@ -1961,7 +1961,7 @@ pub fn watch(app: &Arc<App>, snapshot: &Snapshot, watch: &mut Watch) {
     watch.stamps.retain(|store, _| stores.contains(store));
 }
 
-/// The granted projects' spend of `filter` summed (docs/web-client-tasks.md "All projects").
+/// The granted projects' spend of `filter` summed (docs/web-client-tasks.md "Usage").
 pub fn usage_all(app: &App, filter: &task::usage::Filter) -> Outcome<Value> {
     let snapshot = chat::snapshot(&app.client)?;
     let projects: Vec<(String, String)> = scopes(&snapshot, &app.site.access)
@@ -2029,12 +2029,6 @@ pub fn media(app: &App, scope: &Scope, filter: &task::media::Filter) -> Outcome<
         })
         .collect();
     Ok(json!({ "items": rows, "next": page.next }))
-}
-
-/// One project's spend of `filter` (docs/web-client-tasks.md "Usage").
-pub fn usage(scope: &Scope, filter: &task::usage::Filter) -> Value {
-    let project = [(scope.name.clone(), scope.store.clone())];
-    task::usage::all(&project, task::now_unix_ms(), filter)
 }
 
 /// Every granted project's overview, for a page that just opened.

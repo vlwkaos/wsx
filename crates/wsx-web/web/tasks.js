@@ -15,7 +15,6 @@ import { useGesture, useKey } from "./interact.js";
 import { TaskPage } from "./task.js";
 import { ChecksPage } from "./checks.js";
 import { copyAct, CopyCard, notApplied } from "./copy.js";
-import { UsagePage } from "./usage.js";
 import { MediaPage } from "./media.js";
 import { RoutineActions, routineAct, routineRow, useRoutines } from "./routines.js";
 import { present, shownTrays, TRAYS, trayCounts, trayWords } from "./trays.js";
@@ -444,16 +443,13 @@ function ProjectShell({ project }) {
     aria-label="Shell" title="Shell"><${Icon} name="terminal" /></button>`;
 }
 
-// The top row's ⋯: the project's sessions, usage, media and files, and the rename of its first
+// The top row's ⋯: the project's sessions and media, and the rename of its first
 // chat and its agent; the header's tools (find, panels, shell) stay icons at every width.
 function More({ project, manager, onRename }) {
-  const files = shows("files") && can("files_read");
   return html`
     <${MoreMenu}>
       <a role="menuitem" href=${`#/p/${project.id}/sessions`}>Sessions</a>
-      <a role="menuitem" href=${sheetHash(project.id, "usage")}>Usage</a>
       <a role="menuitem" href=${sheetHash(project.id, "media")}>Media</a>
-      ${files && html`<a role="menuitem" href=${`#/p/${project.id}/files`}>Files</a>`}
       ${can("task_act") && manager?.id && html`<button type="button" role="menuitem" onClick=${onRename}>Rename chat and lead</button>`}
     </${MoreMenu}>`;
 }
@@ -484,7 +480,7 @@ function ChatMore({ project, chat, shown, changes, onRename }) {
     </${MoreMenu}>`;
 }
 
-// ^ The rename sheet, over the chat as the Usage sheet is: the names are posted to
+// ^ The rename sheet, over the chat as the To check sheet is: the names are posted to
 // api/tasks/<project>/chats/<chat>/rename; the server says why it refuses one. The agent's name
 // goes only when changed: a picked word that is saved as it reads stays picked. `value` is the
 // owner's name for the chat, empty for none; `fallback` what it reads then (its id, or the project
@@ -583,7 +579,6 @@ function Sheet({ label, fit = false, side = false, onClose, children }) {
 const SHEETS = {
   task: { Page: TaskPage, label: "Task", refocus: true },
   checks: { Page: ChecksPage, label: "To check", fit: true, refocus: true },
-  usage: { Page: UsagePage, label: "Usage", fit: true },
   panels: { Page: PanelsPage, label: "Panels", fit: true },
   media: { Page: MediaPage, label: "Media" },
   thread: { Page: ThreadPage, label: "Thread", side: true },

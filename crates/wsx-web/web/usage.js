@@ -1,9 +1,8 @@
 // What the project's agents spent, filtered by period, hands and agent, from
-// `api/tasks/<project>/usage` (docs/web-client-tasks.md "Usage"); and one task's usage line.
+// `api/tasks/usage` (docs/web-client-tasks.md "Usage"); and one task's usage line.
 import { api } from "./api.js";
 import { html, plural, useEffect, useState } from "./lib.js";
 import { useStore } from "./store.js";
-import { SheetPage } from "./ui.js";
 
 export const usd = (micro) => `$${(micro / 1e6).toFixed(2)}`;
 
@@ -117,7 +116,7 @@ function AgentSelect({ agents, value, onChange }) {
 }
 
 // Claude's limit state, always above the filters: one meter per window, its used share, a status
-// word while it warns or refuses, and its reset (docs/web-client-tasks.md "All projects").
+// word while it warns or refuses, and its reset (docs/web-client-tasks.md "Usage").
 const WINDOW_NAMES = { five_hour: "5 hours", seven_day: "7 days" };
 const TONES = { rejected: "danger", warning: "attention" };
 
@@ -170,12 +169,11 @@ function Totals({ total, label }) {
     </div>`;
 }
 
-// The limit state (with `all`), one set of filters, then the tabs of one spend: a project's
-// (`api/tasks/<project>/usage`) or every granted project's (`api/tasks/usage`, with `all`: the
-// limit state and the cost per project). Cost and Tokens are the two charts; the totals table sits
-// in Tokens, the project table in Projects. It reads again on a filter change and after each
-// `tasks` event (docs/web-client-tasks.md "Usage").
-function UsageView({ url, all = false }) {
+// Claude's limit state, one set of filters, then the tabs of one spend, every granted project's
+// summed (`api/tasks/usage`). Cost and Tokens are the two charts; the totals table sits in Tokens,
+// the cost per project in Projects. It reads again on a filter change and after each `tasks` event
+// (docs/web-client-tasks.md "Usage").
+function UsageView() {
   const { tasks } = useStore();
   const [filters, setFilters] = useState({ period: "week", who: "", agent: "" });
   // ^ One tab at a time, so each datum shows once.
@@ -191,18 +189,18 @@ function UsageView({ url, all = false }) {
   const search = query({ ...filters, period: period === "week" ? "" : period });
   useEffect(() => {
     let live = true;
-    api(search ? `${url}?${search}` : url).then((value) => { if (live) { setRead({ usage: value, loaded: search }); setError(""); } }, (failure) => { if (live) setError(failure.message); });
+    api(search ? `api/tasks/usage?${search}` : "api/tasks/usage").then((value) => { if (live) { setRead({ usage: value, loaded: search }); setError(""); } }, (failure) => { if (live) setError(failure.message); });
     return () => { live = false; };
-  }, [url, search, tasks]);
+  }, [search, tasks]);
   if (!usage) return error ? html`<p class="error" role="alert">${error}</p>` : html`<p class="empty">Loading usage</p>`;
   const choose = (change) => setFilters({ ...filters, period, ...change });
   const label = PERIODS.find(([each]) => each === period)[1];
   const total = usage.total ?? {};
-  const tabs = [["cost", "Cost"], ["tokens", "Tokens"], ...(all ? [["projects", "Projects"]] : [])];
+  const tabs = [["cost", "Cost"], ["tokens", "Tokens"], ["projects", "Projects"]];
   const chart = { cost: COST, tokens: TOKENS }[tab];
   return html`
     ${error && html`<p class="error" role="alert">${error}</p>`}
-    ${all && html`<${Limits} limits=${usage.limits ?? []} />`}
+    <${Limits} limits=${usage.limits ?? []} />
     <div class="usage-filters" aria-busy=${loaded !== search}>
       <label class="usage-filter"><span>Period</span>
         <select name="period" value=${period} onChange=${(event) => choose({ period: event.target.value, agent: WINDOWS.includes(event.target.value) && !filters.agent ? "claude" : filters.agent })}>
@@ -225,14 +223,5 @@ function UsageView({ url, all = false }) {
     </div>`;
 }
 
-export const UsagePage = ({ project, onClose, grip }) => html`
-  <${SheetPage} grip=${grip} onClose=${onClose} bar=${html`<span class="bar-label">Usage</span>`} className="usage">
-    <${UsageView} url=${`api/tasks/${project}/usage`} />
-  </${SheetPage}>`;
-
-// Settings > Usage: every project this device may see, summed in Rust (`usage::all`), the
-// same filters and charts as a project's sheet, Claude's limit state, and the cost per
-// project in the period, the dearest first (docs/web-client-tasks.md "All projects").
-export function AllUsage() {
-  return html`<div class="usage" data-scope="all"><${UsageView} url="api/tasks/usage" all /></div>`;
-}
+// Settings > Usage: every project this device may see, summed in Rust (`usage::all`).
+export const AllUsage = () => html`<div class="usage"><${UsageView} /></div>`;
