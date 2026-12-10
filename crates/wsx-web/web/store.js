@@ -259,7 +259,7 @@ let depth = 0;
 // ^ A list's scroll place, per entry (depth and hash): its screen remounts on a return, and the
 // browser restores only the window's scroll. Held until a reload, one value per entry.
 const places = new Map();
-// ^ A hash change that a popstate started is a return; the viewer's popstate changes no hash.
+// ^ A hash change that a popstate started is a return; an overlay's popstate changes no hash.
 let popped = null, returning = false;
 // ^ A dialog or a full-screen viewer over the page is one history entry with the same hash, so the
 // system's back closes it before it leaves the screen. `history.state.overlay` counts the open

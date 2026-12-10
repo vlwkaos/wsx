@@ -174,6 +174,18 @@ test("two overlays close one at a time, and a button's close takes its entry wit
   assert.equal(at(), "#/");
 });
 
+test("a link followed out of a dialog: back returns to the screen under it, not past it", async () => {
+  boot("#/");
+  tap();
+  location.hash = "#/c/main";
+  let open = true;
+  store.openOverlay(() => { open = false; });
+  location.hash = "#/c/research";
+  assert.equal(open, false);
+  await swipe();
+  assert.deepEqual([at(), index], ["#/c/main", 1]);
+});
+
 test("a reload with a dialog open leaves no entry that does nothing", async () => {
   boot("#/");
   tap();
