@@ -20,16 +20,16 @@ a dated agent transcript after 12-08. Removed as unneeded by the current model (
 | 10 | `AgentSwitch` log event, `asks` alias | no writer, no reader; 0 `task.json` use `asks` | delete | 10 |
 | 11 | "Is an agent calling?" asked three ways | one reads an unparsed value as the owner, two as an agent | one function in `task::owner` | 10 |
 | 12 | `docs/design/chat-timeline` | #620's unbuilt proposal, replaced by `chat-scenarios` (built) | delete (also 6.8 MB of pictures) | 960 |
+| 13 | Two folds say which messages a turn still takes | `chat_runner::restore` (patched 5fbd4e1a, d8086396, 7c4d5f9b, e51e9d0b) and `thread::message_states` (3321a3a1), whose doc says it mirrors `restore` | one fold in `thread.rs`; `restore` queues what it names | 25 |
+| 14 | "Stopped by request" is a host flag beside the record | `stopped: bool` is restored only with a check-run out (b328c9d3), so another restarted host lost the stop; `status.rs` reads the record inline | `TaskRecord::stopped_by_request`; the host restores from it at every start | 5 |
+| 15 | wsx's item id written into the owner's words | `checks.rs` stored `To check c4 replied: …` beside the entry's `check` | store the words; the turn heading says it; the rewrite strips old lines | -20 |
 
 Total about 2,300 of 215,719 text lines (`crates` 193,648, `docs` 15,050, `scripts` 7,021; tracked,
-no vendor). Build: one commit per row, in this order.
+no vendor). Build: one commit per row.
 
-Lead's call, with my pick:
-
-- Rows 3-6 (▲): **remove**. Their only callers are gone.
-- Folding the scenarios lane into the check slot (drops load-based widening, about 150 lines):
-  **do not**. Only wsx declares scenarios, but a `check-run boundary` would then wait behind a
-  full check run of up to 20 minutes.
+Decided at review: rows 1-12 as picked, rows 3-6 are removed, and the scenarios lane stays apart
+from the check slot. Rows 13-15 were added after it, for the chat read state, the task stop states
+and host restart; row 15 is the owner's (wsx 7354).
 
 ## Detail
 
@@ -87,13 +87,42 @@ CLI only; `wsx-daemon` and `wsx-core/src/runtime` are #632's and stay untouched.
 
 **12.** Only `chat-scenarios/README.md:4` links it; that link goes with it.
 
+Rows 13-15 are cited at `2ae68b71` (#630 landed).
+
+**13. Which messages wait.** `wsx/src/task/chat_runner.rs:631-731` builds its own `delivered`,
+`answered`, held and stop-cut sets; `wsx-core/src/task/thread.rs:52-114` walks the same entries
+for the screens' state. One fold keeps both: `restore` queues what it calls waiting or read, less
+the held ids and what a stand-in answered. Test: the fold over a log with an owner stop, a
+stand-in's answer and a held turn.
+
+**14. The stop.** `wsx/src/task/host.rs:287` `stopped`, set from the record only inside
+`resume_check_run` (`:1090-1094`). A restarted host of a stopped task with no run out then starts
+turns that a stop forbids, for example the checks of a child that lands. History of the rule:
+d8086396, 80ac6953, 65d1e193, b328c9d3, db5703b3. Test: a stopped task's host is killed and
+restarted; a second stop answers "already stopped".
+
+**15. The item id in words.** `wsx-core/src/task/checks.rs:375,389` writes the prefix;
+`compose.rs:49-56` already draws the quote from `check`. The heading now says `To check c4
+replied` or `failed` from the item's state. `chat_migrate` strips the prefix that names the
+entry's own `check` (35 stored lines). The `> In #617's thread…` line the owner also saw is gone
+since #630: its rewrite took the quote line out, and the screens send `quote` as a field.
+
 ## Looked at, no change
 
-- Task waiting and stop states: rebuilt on 12-09 (#622), one owner (`status.rs`, `needs.rs`).
-- Host restart: one path each (`restart_host`, `resume_after_disk`, `resume_after_limit`,
-  `check-run.json`).
-- Chat page, thread and quote path: #630 replaces it and names its own follow-up (delete
-  `chat_migrate` once every folder is rewritten, `docs/design/chat-places.md` on its branch).
+- Task status words: one owner (`status.rs`, `needs.rs`), rebuilt on 12-09 (d956aa79, 28cf2181,
+  1c7e3961). The reason shown for a stop is read from the log, the stop itself from the record
+  (row 14).
+- Host restart, the rest: one path each. A turn in flight: the task host logs it stopped and waits
+  on the owner (`resume_state`), a hung one hands it over (`replace.rs` `restart_host`). Checks and
+  a check-run: `start_checks`, `check-run.json`. The check slot is an `flock` the kernel drops with
+  the process (`slot.rs:9-10`). Disk and limit waits are rebuilt from the record.
+- Chat page, thread and quote path after #630: no name its "Deleted" table lists is left
+  (`git grep` for `split_reply`, `quoted_task`, `thread_answers`, `threadReply`, `QuietReply`,
+  `quote_of`, `quiet_reply`; `written_in` that remains is the TUI composer's own). Its follow-up,
+  deleting `chat_migrate`, waits until no log holds an old line.
+- Which questions are open (`chat.rs` `walk_asks`): it rebuilds each reply's turn from the
+  `delivered` times, patched twice (a4614e45, bbf73eaf). Deciding `asks` when the reply is written
+  would need the turn's start kept across a restart and one more log rewrite; not smaller.
 - Config keys and record fields: no unread one found. Migrations (`.gtrconfig`, old cache and
   group files, old hook commands, protocol 11 daemons, the `simplify` alias that 4 stored tasks
   still use): kept, released builds and stored files need them.
