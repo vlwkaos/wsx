@@ -4,9 +4,7 @@
 use super::{
     chat,
     chat_host::{pending_approvals, waiting_approvals, ApprovalLine, ChatEntry, Thread},
-    chats,
-    checks,
-    owner,
+    chats, checks, owner,
     status::{self, Holder},
     store::{self, ChatDir, TaskDir},
     thread, view, DeployKind, DeployRecord, TaskRecord, TaskState, WaitOn,
@@ -433,11 +431,7 @@ fn title_of(project_id: &str, task: u32) -> String {
 
 /// An approval's ask. One of a task is in the task's thread; any other in the thread of the
 /// reply that asked it, else in one of its own.
-fn approval_ask(
-    dir: &ChatDir,
-    line: &ApprovalLine,
-    log: &[ChatEntry],
-) -> Option<Ask> {
+fn approval_ask(dir: &ChatDir, line: &ApprovalLine, log: &[ChatEntry]) -> Option<Ask> {
     let ApprovalLine::Request {
         id,
         task,
@@ -614,9 +608,7 @@ impl Attention {
                 log.get_or_init(|| chat::read_chat(dir, &chat::Window::Tail).unwrap_or_default())
             };
             for line in pending_approvals(&own) {
-                attention
-                    .asks
-                    .extend(approval_ask(dir, line, log()));
+                attention.asks.extend(approval_ask(dir, line, log()));
             }
             let mut asked = chat::asking(dir, now).unwrap_or_default();
             asked.retain(|ask| !told.contains(&(dir.chat.clone(), ask.id)));

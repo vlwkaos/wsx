@@ -83,7 +83,11 @@ fn a_read_after_an_id_hangs_no_approval_on_a_later_reply() {
             .collect::<Vec<_>>()
     };
     // ^ A short reply to events is a bubble like any other: no length makes it a muted line.
-    let later = ("reply-4".to_string(), RowKind::Message, Vec::<String>::new());
+    let later = (
+        "reply-4".to_string(),
+        RowKind::Message,
+        Vec::<String>::new(),
+    );
     // ^ The whole chat: the asking reply carries a3, the reply to events carries none.
     let tail = read(&Window::Tail);
     assert_eq!(tail.last(), Some(&later), "{tail:?}");

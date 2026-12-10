@@ -155,7 +155,8 @@ impl Old {
                 Ok(())
             }
             Some("thread_read") => {
-                if let Some(Thread::Reply(id)) = value["key"].as_str().and_then(|key| self.part(key))
+                if let Some(Thread::Reply(id)) =
+                    value["key"].as_str().and_then(|key| self.part(key))
                 {
                     value["key"] = Thread::Reply(id).to_string().into();
                     return keep(&serde_json::to_vec(&value)?, out);
@@ -238,15 +239,19 @@ impl Old {
         } else if let Some(sent) = &sent {
             let of = key_id(sent).and_then(|id| self.placed.get(&id));
             let of = of.and_then(|root| root.place.clone());
-            let part = named.and_then(|_| matched).and_then(|part| part.place.clone());
-            Some(part.or(of).unwrap_or_else(|| sent.clone()))
+            let part = named
+                .and_then(|_| matched)
+                .and_then(|part| part.place.clone());
+            part.or(of).or(Some(sent.clone()))
         } else if let Some(quote) = quote {
             match parts {
                 Some(parts) => matched.or(parts.last()).and_then(|part| part.place.clone()),
                 None => self.placed.get(&quote).and_then(|of| of.place.clone()),
             }
         } else {
-            quoted.and_then(quoted_task).map(|task| format!("task-{task}"))
+            quoted
+                .and_then(quoted_task)
+                .map(|task| format!("task-{task}"))
         };
         let reference = if let Some(check) = &check {
             Some(Quote::Check {
@@ -504,7 +509,9 @@ fn events_task(value: &Value, text: &str) -> Option<u32> {
     let note = |line: &str| line.starts_with("check-in: ") || line.starts_with("routine ");
     let named = named_task(text);
     let of = |line: &Value| {
-        let task = line["task"].as_u64().and_then(|task| u32::try_from(task).ok());
+        let task = line["task"]
+            .as_u64()
+            .and_then(|task| u32::try_from(task).ok());
         task.or(named.filter(|_| note(line["text"].as_str().unwrap_or_default())))
     };
     let short = value["short"].as_array()?;

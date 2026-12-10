@@ -26,6 +26,9 @@ Releases before 0.43.0 are on [GitHub Releases](https://github.com/vlwkaos/wsx/r
 
 ### Changed
 
+- Chats: each answer the lead gives shows where your message was written, in its thread or the main chat. A message answered elsewhere says where, with a link. A Reply quotes the one bubble you picked, and shows it over the composer; typing in a thread quotes nothing (To check items close by Reply, `p` or `f`). A message with no quote answers only a question in its own place.
+- Chats: every reply of the lead that says something is a bubble, also a short one after events; it marks the thread unread and, from a turn of only events, pushes.
+- Chats: existing logs are rewritten once to store each message's place and quote; the originals stay as `log.jsonl.pre-places`.
 - Chats: an unanswered message of yours says `Waiting` or `Read` (web and TUI), the typing dots show in every thread and chat the running turn answers, a thread reads `Lead working` until each of your messages in it is answered, and the web Threads pill and Home rows count every open thread, in colour only on your turn.
 - Chats: Reply on a message (web double tap, terminal `r` on a question or To check item) opens that message's thread with the message line in it; what you write there and the lead's answer stay in it, and the chat's own message line writes new messages only. The session chat keeps its quote Reply.
 - Tasks (web and TUI): a task reads *Your turn*, *In progress*, *Stopped* or *Live* (deployed where the project has a deploy command, else landed), and a thread *Your turn*, *Lead working* or *Done*. For you counts one row for each thread that waits on you, and an approval of a task is in that task's thread.
@@ -128,7 +131,7 @@ Releases before 0.43.0 are on [GitHub Releases](https://github.com/vlwkaos/wsx/r
 - Tasks: a Claude token that expires no longer fails a task or chat turn. Inside the agent boundary the new token cannot be saved to the keychain, so the host refreshes it outside and sends the turn again; you are asked to sign in only when that does not help.
 - Web: a task that waited for you after you answered it showed twice in its chat, in place of the line that said it got the answer.
 - Web: after you answered a task and it waited for you again, its chat showed it twice, and the line saying it got the answer was gone.
-- Tasks: when a chat asked another chat something for the owner, its reply passing the answer on was a muted line. It is now a bubble: the answer is logged with `for_owner`, the owner messages of the turn that asked, and `wsx chat read --json` lists the `bubbles`. A consult from a turn with only events stays muted, and so do replies already logged.
+- Tasks: when a chat asked another chat something for the owner, its reply passing the answer on was a muted line. It is now a bubble: the answer is logged with `for_owner`, the owner messages of the turn that asked, and `wsx chat read --json` lists the `bubbles`.
 - Tasks: a chat host that had just started could be closed by the cleanup pass of a repo service starting beside it, so the owner's message waited with no answer. wsxd listed a new session as exited until its program ran.
 - Deploys: when a deploy or release fails or is killed, what it left in its copy's `.work` (a test's diagnostics) is kept at `<main checkout>/.work/<copy's name>` (with `-<unix ms>` added when that name is taken), named at the end of its output, instead of going with the copy. A run copy no longer gets the main checkout's `.work`.
 - Tasks: a command a chat's agent runs at once with `--owner-said` is no longer refused with "no chat turn runs": the turn's messages are logged as delivered before the agent gets them.

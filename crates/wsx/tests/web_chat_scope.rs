@@ -449,9 +449,8 @@ fn each_answer_lands_in_its_messages_place_and_a_reply_quotes_the_one_picked() {
             .cloned()
             .unwrap_or_else(|| panic!("no such row: {rows:#?}"))
     };
-    let says = |words: &'static str| {
-        move |row: &Value| row["author"] == "manager" && row["text"] == words
-    };
+    let says =
+        |words: &'static str| move |row: &Value| row["author"] == "manager" && row["text"] == words;
     // ^ A turn that runs until `go` exists, so the next two messages share one turn.
     let held = |go: &std::path::Path| {
         say(json!({ "text": format!("MHANG {}", go.display()) }));

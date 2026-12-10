@@ -26,7 +26,12 @@ pub fn place_words(thread: Option<Thread>) -> String {
 pub fn named(entry: &ChatEntry, log: &[ChatEntry], checks: &[CheckItem]) -> String {
     let id = entry.id().unwrap_or_default();
     let mut out = format!("message {id}, {}", place_words(entry.thread()));
-    let opening = |text: &str| clip(&text.split_whitespace().collect::<Vec<_>>().join(" "), OPENING_CHARS);
+    let opening = |text: &str| {
+        clip(
+            &text.split_whitespace().collect::<Vec<_>>().join(" "),
+            OPENING_CHARS,
+        )
+    };
     match entry.quote() {
         Some(Quote::Entry(of)) => match log.iter().find(|entry| entry.id() == Some(*of)) {
             Some(quoted) => {
@@ -113,7 +118,9 @@ fn segments(words: &str, answerable: impl Fn(u64) -> bool) -> (Vec<Segment>, Vec
         };
         if let Marker::Message(id) = marker {
             if !answerable(id) {
-                notes.push(format!("no owner or chat message {id} to answer: line dropped"));
+                notes.push(format!(
+                    "no owner or chat message {id} to answer: line dropped"
+                ));
                 continue;
             }
         }

@@ -312,8 +312,10 @@ fn a_stop_is_never_nobodys_move() {
             json!({ "kind": "message", "id": next - 1, "from": "events", "text": "it stopped",
             "short": [{ "text": "waiting", "task": dir.id }] }),
         );
-        said(json!({ "kind": "reply", "id": next, "answers": [next - 1], "text": words, "asks": asks,
-            "thread": format!("task-{}", dir.id) }));
+        said(
+            json!({ "kind": "reply", "id": next, "answers": [next - 1], "text": words, "asks": asks,
+            "thread": format!("task-{}", dir.id) }),
+        );
         next
     };
     let blocked = || LogEvent::Blocked { denials: vec![] };

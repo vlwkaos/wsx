@@ -96,16 +96,29 @@ fn an_old_log_is_rewritten_to_the_places_it_showed() {
     let of = |id: u64| -> &Value {
         written
             .iter()
-            .find(|line| line["id"] == id && matches!(line["kind"].as_str(), Some("message" | "reply")))
+            .find(|line| {
+                line["id"] == id && matches!(line["kind"].as_str(), Some("message" | "reply"))
+            })
             .unwrap_or_else(|| panic!("{id}: {written:#?}"))
     };
     let placed = |id: u64| {
         let line = of(id);
-        (line["thread"].clone(), line["quote"].clone(), line["answers"].clone())
+        (
+            line["thread"].clone(),
+            line["quote"].clone(),
+            line["answers"].clone(),
+        )
     };
     let null = Value::Null;
     let task = json!("task-617");
-    assert_eq!(placed(3), (task.clone(), json!({ "task": 617, "line": "#617: Pick A or B" }), null.clone()));
+    assert_eq!(
+        placed(3),
+        (
+            task.clone(),
+            json!({ "task": 617, "line": "#617: Pick A or B" }),
+            null.clone()
+        )
+    );
     // ^ 5 keeps its id for the first part; 21 and 22 are the others, past `next_id`.
     assert_eq!(placed(5), (null.clone(), json!(2), json!([2])));
     assert_eq!(placed(21), (task.clone(), json!(3), json!([3])));
@@ -122,21 +135,38 @@ fn an_old_log_is_rewritten_to_the_places_it_showed() {
     assert!(of(10)["asks"].is_null() && of(23)["asks"].is_null());
     assert_eq!(of(24)["asks"], true);
     assert_eq!(placed(11), (task.clone(), json!(10), null.clone()));
-    let answered = written.iter().find(|line| line["kind"] == "answered").unwrap();
+    let answered = written
+        .iter()
+        .find(|line| line["kind"] == "answered")
+        .unwrap();
     assert_eq!(answered["id"], 24);
-    let read = written.iter().find(|line| line["kind"] == "thread_read").unwrap();
+    let read = written
+        .iter()
+        .find(|line| line["kind"] == "thread_read")
+        .unwrap();
     assert_eq!(read["key"], "reply-24");
 
-    assert_eq!(placed(12), (json!("task-7"), json!({ "check": "c1" }), null.clone()));
+    assert_eq!(
+        placed(12),
+        (json!("task-7"), json!({ "check": "c1" }), null.clone())
+    );
     assert_eq!(placed(14), (null.clone(), json!(13), json!([13])));
     let pointer = of(25);
     assert_eq!(
-        (&pointer["thread"], &pointer["see"], &pointer["answers"], &pointer["text"]),
+        (
+            &pointer["thread"],
+            &pointer["see"],
+            &pointer["answers"],
+            &pointer["text"]
+        ),
         (&json!("task-7"), &json!(14), &json!([12]), &json!(""))
     );
 
     assert!(of(16)["quiet"].is_null(), "{}", of(16));
-    assert_eq!((&of(17)["quiet"], &of(19)["quiet"]), (&json!(true), &json!(true)));
+    assert_eq!(
+        (&of(17)["quiet"], &of(19)["quiet"]),
+        (&json!(true), &json!(true))
+    );
     assert_eq!(placed(16).0, json!("task-3"));
     assert_eq!(placed(20), (null.clone(), null.clone(), null.clone()));
     assert_eq!(of(20)["text"], "> a line of their own\n\nsee above");
@@ -144,7 +174,13 @@ fn an_old_log_is_rewritten_to_the_places_it_showed() {
 
     // ^ Read back, every line parses and the rows stand where the fields say.
     let log = dir.read_log().unwrap();
-    let rows = chat_rows(&log.iter().collect::<Vec<_>>(), &[], &[], &[], &Names { own: "Atlas" });
+    let rows = chat_rows(
+        &log.iter().collect::<Vec<_>>(),
+        &[],
+        &[],
+        &[],
+        &Names { own: "Atlas" },
+    );
     let row = |key: &str| rows.iter().find(|row| row.key == key).unwrap();
     assert_eq!(row("reply-21").thread.as_deref(), Some("task-617"));
     assert_eq!(row("reply-21").quoted.as_deref(), Some("지금도 오버뷰"));

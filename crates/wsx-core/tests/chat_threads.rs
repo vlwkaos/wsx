@@ -8,8 +8,8 @@ use wsx_core::task::chat::{
     chat_rows, paused_until, waiting_task, ChatRow, Names, OpenAsk, RowKind,
 };
 use wsx_core::task::chat_host::{ChatEntry, ChatEvent, Quote, Thread};
-use wsx_core::task::compose::{compose_reply, named};
 use wsx_core::task::checks::CheckItem;
+use wsx_core::task::compose::{compose_reply, named};
 use wsx_core::task::needs::{Ask, AskKind};
 use wsx_core::task::thread::{
     bars, group_checks, in_main, listed, mark_unread, open_count, open_now, preview, read_since,
@@ -119,7 +119,13 @@ fn a_reply_an_ask_and_a_task_place_rows_in_threads() {
     assert_eq!(bars["task-5"].state, Some(ThreadState::Done));
     assert_eq!(bars["reply-2"].state, Some(ThreadState::LeadWorking));
     // ^ Outside the chat a reply in a thread is named with it.
-    let said = |id| preview(&log, log.iter().find(|entry| entry.id() == Some(id)).unwrap(), 120);
+    let said = |id| {
+        preview(
+            &log,
+            log.iter().find(|entry| entry.id() == Some(id)).unwrap(),
+            120,
+        )
+    };
     assert_eq!(
         said(9),
         ("in thread: #3 · Which check?".into(), Some("task-3".into()))

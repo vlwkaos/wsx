@@ -39,8 +39,8 @@ use std::{
 };
 use tokio_stream::{wrappers::ReceiverStream, StreamExt};
 use wsx_core::media_store::MediaError;
-use wsx_core::task::chat_host::{Quote, Thread};
 use wsx_core::runtime::{Request as Daemon, Response as DaemonResponse};
+use wsx_core::task::chat_host::{Quote, Thread};
 
 const CSP: &str = "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' blob:; \
 media-src 'self'; font-src 'self'; connect-src 'self'; manifest-src 'self'; worker-src 'self'; frame-src 'self'; base-uri 'self'; \

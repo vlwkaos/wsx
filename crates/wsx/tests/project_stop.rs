@@ -45,7 +45,10 @@ fn reply_to(fixture: &Fixture, chat: &str, id: u64) -> String {
         text = entries(fixture, chat)
             .iter()
             .find(|e| {
-                e["kind"] == "reply" && e["answers"].as_array().is_some_and(|to| to.contains(&id.into()))
+                e["kind"] == "reply"
+                    && e["answers"]
+                        .as_array()
+                        .is_some_and(|to| to.contains(&id.into()))
             })
             .and_then(|e| e["text"].as_str().map(str::to_string))
             .unwrap_or_default();

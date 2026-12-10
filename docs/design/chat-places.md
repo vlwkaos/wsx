@@ -1,6 +1,6 @@
 # Chat places and quotes
 
-Status: proposed, for the lead's review. No product code yet. ref: #630, owner 7299, 7303, 7308, 7309.
+Status: approved by the lead (owner 7309 asked for the design first); built in #630. ref: owner 7299, 7303, 7308, 7309.
 
 ## What is wrong
 
@@ -20,7 +20,8 @@ A place (thread or main chat) and a quote are worked out from text on every read
 1. An entry is in one place. It stores `thread` when written; no `thread` is the main chat.
 2. A quote is a reference. No entry's text holds a quote line.
 3. A reply is cut when it is written: one entry per answered message.
-4. Readers read fields. Only two things read words, both at write time and both the lead's input: its `> message <id>` / `> task <n>` marker lines, and `asks_owner` (a last line that ends with `?`).
+4. Every reply that says something is a bubble (owner 6832, 7318; rule `lead-replies-are-bubbles`). No length makes a reply quiet: `quiet` is written only on a host's quiet post (`Skipped: <check>`, drawn as a muted line) and on a reply that says nothing (`-`, drawn not at all).
+5. Readers read fields. Only two things read words, both at write time and both the lead's input: its `> message <id>` / `> task <n>` marker lines, and `asks_owner` (a last line that ends with `?`).
 
 ## Entry types
 
@@ -77,8 +78,8 @@ flowchart TD
 - No marker: one entry, in the place of the newest owner message of the turn.
 - A turn with no owner message: `> task <n>` places a segment; else the one task all its events name in `Short.task`; else the main chat. `#<n>` in the words places nothing.
 - Events, peer and recap ids of the turn join the first entry's `answers`.
-- `asks` is read per segment, so a question stays with the words that ask it. `usage` is on the first entry.
-- A push and Home's "last reply" skip pointers; an asking entry wins over the newest.
+- `asks` is read per segment, so a question stays with the words that ask it. `usage` is on the last entry: it ends the turn.
+- A push and Home's "last reply" skip pointers; an asking entry wins over the newest. A pointer is drawn with the chat's own quote line (`Answered in the main chat: <line>`), a link to entry `see`, and no words.
 
 **Unanswered owner message: a pointer, not a refusal.** A refusal costs one more model call, cannot reach a stand-in whose call ended, can loop, and delays an answer already written.
 
@@ -110,11 +111,12 @@ Owner (message 7303, in the main chat):
 
 ## Migration
 
-`task/chat_migrate.rs` rewrites a chat's log files (rolled and current) once. It holds the only copy of today's text matcher; no reader calls it. It is deleted by a follow-up once every chat here is rewritten.
+`task/chat_migrate.rs` rewrites a chat's log files (rolled and current) once. It holds the only copy of today's text matcher; no reader calls it. It is deleted by a follow-up once every chat folder is rewritten (below).
 
 - Who runs it: a chat host at start, for its folder and for folders with no host; `wsx web serve` at start, the same sweep. Under the folder's append lock, atomically; a file with no old line is left alone. Originals stay as `*.pre-places`, which nothing reads.
 - **Places**: each entry gets the `thread` today's `place` + `group_checks` computes for its row, so nothing moves, except the 5 below. Old thread names that are no row key (`deep-refactor`) become none, as they show today.
 - **Splits**: only a reply that spans places is cut, by today's matcher, then through the same unanswered rule. Others stay one entry; a quote line inside their text stays as plain markdown.
+- **Quiet**: an old lead reply quiet only by the length rule loses `quiet` and becomes a bubble; a quiet host post and a `-` reply keep it.
 - **Quotes**: the leading quote line leaves the text. `quote` id kept; `check` becomes `Quote::Check`; a `#<n>:` line becomes `Quote::Task`. A leading `> ` line with no reference behind it stays: it is the owner's own text.
 
 | Reference | After |
@@ -128,6 +130,23 @@ Owner (message 7303, in the main chat):
 
 Ids are then no longer rising along the log. The four `entry.id() <= id` stop tests in `chat.rs` and `chat_runner.rs` become "holds `id`". The project's search index is removed so it is rebuilt.
 
+**The follow-up.** Every chat folder is rewritten when no log line holds an old reply's `to`; this prints nothing:
+
+```
+grep -l '"to":\[' ~/.local/state/wsx/tasks/chats/*/log*.jsonl
+```
+
+It then deletes:
+
+| File | What |
+|---|---|
+| `wsx-core/src/task/chat_migrate.rs`, `wsx-core/tests/chat_migrate.rs`, `pub mod chat_migrate` in `task/mod.rs` | the whole migration |
+| `wsx/src/task/chat_runner.rs` `run`, `wsx-web/src/lib.rs` `serve` | their `chat_migrate::sweep` calls |
+| `wsx-core/src/task/store.rs` `ChatDir::lock_log` (and its use in `append_all`) | the lock against a rewrite |
+| `wsx-core/src/task/compose.rs` `assemble`, `chats.rs` `machine_chats`, `chat.rs` `named_task` | back to private (`pub(super)` only for the migration); `Segment`'s fields likewise |
+| `wsx-core/src/memory/index.rs` `drop_digest` | only the migration calls it |
+| `*.jsonl.pre-places` beside the logs | the originals, by hand once the owner is satisfied |
+
 Not recoverable: an old Reply on a part stored only the reply's id and its first line. 7302 keeps pointing at 7301's first entry.
 
 ## Deleted
@@ -137,10 +156,10 @@ Not recoverable: an old Reply on a part stored only the reply's id and its first
 | `thread.rs` | `split_reply`; all inference in `place` (written, replies, events, `parts_of`, splits); `thread_of`/`of_reply` become a field read; `quoted_task` |
 | `chat_host.rs` | `Reply.to`, `Message.check`, `Answers`, `answering`, `written_in`, `take_thread`, `quoted_id`, `split_quote`, `resolve_quote`, `inline_quotes`; `quote_of` becomes `first_line`, for display only |
 | `checks.rs` | `> check` parsing and the quote text `item_reply` builds |
-| `chat.rs` | quote-word, task-number and newest-anywhere matching in `walk_asks`; `named_task` |
-| `chat_runner.rs` | `quoted()` |
-| web | `withQuote`, `splitQuote`, `quoteSplit`, `Quote`'s find-by-words, `threadReply` |
-| TUI | `thread_answers`, find-by-first-line |
+| `chat.rs` | quote-word, task-number and newest-anywhere matching in `walk_asks`; `RowKind::Quiet`, `first_sentence`, `Token` and the muted-line reply row |
+| `chat_runner.rs` | `quoted()`; the length-guessed `quiet` (`quiet_reply`, and its repair in `ChatEntry::read`) |
+| web | `threadReply`, `QuietReply`, `Tokens`; the project chat no longer uses `withQuote` or `Quote`'s find-by-words, which stay for session chats (their quote is words in the agent's input), as `quoteSplit` does for the task sheet |
+| TUI | `thread_answers`, find-by-first-line, the muted reply row |
 
 ## Cases from the real log
 
@@ -148,6 +167,7 @@ Replies over several places, with today's parts and the result. `A→B` is entry
 
 | Case | Today | After |
 |---|---|---|
+| kaos 277 (6832, 7318) | a reply that said something, drawn as a muted line by its length | a bubble |
 | 7240 / 7243 | 7243 cut by words: 7240's part is in task-617 | same three entries: 7239 main, 7240 task-617, 7241 main, stored |
 | 7261 | task-617 (events about #617); the lead believed main | task-617, stored; the lead is told |
 | 7298, 7299 | task-617, quoting 7261 | same |
@@ -172,7 +192,7 @@ The 5 with no marker for one message move: today the whole reply sits in the mai
 
 (A To check thread is its task's thread; two items of one task are one place, and then there is no pointer.)
 
-## Choices for review
+## Choices (approved by the lead)
 
 1. **One entry per answered message, not per place.** 7301 answers 7298 and 7299 in the same thread. One entry per place would merge them, and a Reply on it could not say which it meant, which is what happened at 7302.
 2. **`Quote::Task` stores the row's line** (see Entry types).

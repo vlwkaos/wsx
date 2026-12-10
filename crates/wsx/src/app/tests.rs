@@ -5613,7 +5613,7 @@ fn usage_sums_every_project_and_a_counts_one_agent() {
     {
         let dir = ChatDir::open_as(&store::project_id(name, path), name).unwrap();
         store::set_main_chat(&store::project_id(name, path), name).unwrap();
-        let reply = serde_json::json!({ "kind": "reply", "id": 1, "to": [], "text": "ok",
+        let reply = serde_json::json!({ "kind": "reply", "id": 1, "answers": [], "text": "ok",
             "usage": { "cost_micro_usd": micro, "turns": 1, "adapter": adapter, "model": "m1" } });
         dir.append(serde_json::from_value(reply).unwrap()).unwrap();
     }
@@ -5789,14 +5789,14 @@ fn a_chat_draws_each_kind_of_row_and_its_open_question_takes_keys() {
         { "kind": "delivered", "ids": [10] },
         { "kind": "message", "id": 11, "from": "events", "text": "#3 landed r2: Chat rows",
           "short": [{ "text": "#3 done", "task": 3, "state": "landed", "checks": [4, 4] }] },
-        { "kind": "reply", "id": 12, "to": [11], "text": "#3 is on main.", "quiet": true },
+        { "kind": "reply", "id": 12, "answers": [11], "text": "#3 is on main.", "thread": "task-3" },
         { "kind": "message", "id": 13, "from": "recap", "text": "RECAP REQUEST" },
-        { "kind": "reply", "id": 14, "to": [13], "text": "Quiet day: one landing." },
+        { "kind": "reply", "id": 14, "answers": [13], "text": "Quiet day: one landing." },
         { "kind": "message", "id": 15, "from": "manager:elsewhere", "text": "Hello from elsewhere." },
         { "kind": "ping", "usage": { "cost_micro_usd": 0, "turns": 1 } },
         { "kind": "rotated", "tokens": 152000, "reason": "the launch changed" },
-        { "kind": "reply", "id": 16, "to": [10], "text": "Should I land #4?", "asks": true },
-        { "kind": "reply", "id": 17, "to": [10], "text": "Shall I deploy it too?", "asks": true },
+        { "kind": "reply", "id": 16, "answers": [10], "text": "Should I land #4?", "asks": true },
+        { "kind": "reply", "id": 17, "answers": [10], "text": "Shall I deploy it too?", "asks": true },
         { "kind": "message", "id": 18, "from": "owner", "text": "Not yet." },
         { "kind": "stopped", "reason": "agent exited" },
         { "kind": "stopped", "reason": "agent exited" },
@@ -5863,7 +5863,7 @@ fn a_chat_draws_each_kind_of_row_and_its_open_question_takes_keys() {
     }
     assert!(
         text.lines()
-            .any(|line| line.contains("↳ done · 1 reply") && line.contains("#3 is on main.")),
+            .any(|line| line.contains("↳ ● done · 1 reply") && line.contains("#3 is on main.")),
         "{text}"
     );
     // ^ The question is a card in the chat, lit: the keys of the selected item act on it.

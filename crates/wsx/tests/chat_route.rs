@@ -62,7 +62,10 @@ fn taken(fixture: &Fixture, chat: &str, text: &str) -> u64 {
     wait_for(fixture, chat, |log| {
         log.iter()
             .any(|e| {
-                e["kind"] == "reply" && e["answers"].as_array().is_some_and(|to| to.contains(&id.into()))
+                e["kind"] == "reply"
+                    && e["answers"]
+                        .as_array()
+                        .is_some_and(|to| to.contains(&id.into()))
             })
             .then_some(())
     });
@@ -73,7 +76,10 @@ fn taken(fixture: &Fixture, chat: &str, text: &str) -> u64 {
 fn untaken(fixture: &Fixture, chat: &str, id: u64) {
     let log = entries(fixture, chat);
     let answered = log.iter().any(|e| {
-        e["kind"] == "reply" && e["answers"].as_array().is_some_and(|to| to.contains(&id.into()))
+        e["kind"] == "reply"
+            && e["answers"]
+                .as_array()
+                .is_some_and(|to| to.contains(&id.into()))
     });
     assert!(!answered, "{chat} took a turn on {id}: {log:?}");
     // ^ The chat view leaves out `routed`; the log file has it before the message, so a

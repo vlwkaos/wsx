@@ -23,10 +23,7 @@ use wsx_core::config::project::load_task_config;
 use wsx_core::task::{
     call_socket,
     chat::{self, ChatRow, Page, Reading, RowKind, Window},
-    chat_host::{
-        activity, pending_approvals, ChatEntry, Quote, Thread,
-        ChatRequest, ChatResponse,
-    },
+    chat_host::{activity, pending_approvals, ChatEntry, ChatRequest, ChatResponse, Quote, Thread},
     checks::{self, CheckItem, CheckState},
     media::{self, Kind},
     needs::{self, Ask, AskKind},
@@ -208,7 +205,10 @@ fn thread_bars(all: &[ChatRow], shown: &[ChatRow]) -> HashMap<String, String> {
                     bar.replies,
                     if bar.replies == 1 { "reply" } else { "replies" },
                     bar.newest.name.as_deref().unwrap_or("You"),
-                    thread::bar_words(bar.newest).lines().next().unwrap_or_default()
+                    thread::bar_words(bar.newest)
+                        .lines()
+                        .next()
+                        .unwrap_or_default()
                 ),
                 None => return None,
             };
@@ -2588,10 +2588,7 @@ mod tests {
         );
         assert!(chat.key(&Action::InputChar('r')));
         assert!(matches!(chat.focus, Focus::Compose));
-        assert_eq!(
-            chat.answering,
-            Some(Quote::Check { check: "c3".into() })
-        );
+        assert_eq!(chat.answering, Some(Quote::Check { check: "c3".into() }));
 
         // ^ The second entry of one turn asks: Reply quotes it, not the first.
         let log: Vec<ChatEntry> = [

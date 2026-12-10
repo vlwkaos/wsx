@@ -4,9 +4,7 @@
 //! ref: docs/design/task-threads.md "Threads"
 
 use super::chat::{ChatRow, RowKind, Speaker};
-use super::chat_host::{
-    first_line, Author, ChatEntry, ChatEvent, Thread, STOPPED_BY_OWNER,
-};
+use super::chat_host::{first_line, Author, ChatEntry, ChatEvent, Thread, STOPPED_BY_OWNER};
 use super::checks::{CheckItem, CheckState};
 use super::needs::{self, Ask, AskKind, Word};
 use super::view::clip;

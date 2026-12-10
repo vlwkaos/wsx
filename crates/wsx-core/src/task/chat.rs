@@ -3,8 +3,8 @@
 //! "Project screen"
 
 use super::chat_host::{
-    first_line, says_nothing, ApprovalLine, Author, ChatEntry, ChatEvent, Level, Party, Quote, Short,
-    Thread, STOPPED_BY_OWNER,
+    first_line, says_nothing, ApprovalLine, Author, ChatEntry, ChatEvent, Level, Party, Quote,
+    Short, Thread, STOPPED_BY_OWNER,
 };
 use super::checks::CheckItem;
 use super::store::{self, contains_bytes, ChatDir, FIRST_READ_BYTES};
@@ -739,11 +739,9 @@ impl ChatRow {
     fn said(key: String, entry: &ChatEntry, author: Speaker, name: String, text: &str) -> Self {
         let (quoted, quoted_id, quoted_check) = match entry.quote() {
             Some(Quote::Entry(id)) => (None, Some(*id), None),
-            Some(Quote::Check { check }) => (
-                Some(format!("To check {check}")),
-                None,
-                Some(check.clone()),
-            ),
+            Some(Quote::Check { check }) => {
+                (Some(format!("To check {check}")), None, Some(check.clone()))
+            }
             Some(Quote::Task { line, .. }) => (Some(line.clone()), None, None),
             None => (None, None, None),
         };
@@ -855,10 +853,7 @@ pub fn page(
     // ^ A read after an id also reads the chat's newest part, where its rows are placed.
     if let Window::After(id) = window {
         let newest = read_chat(dir, &Window::Tail)?;
-        if newest
-            .iter()
-            .any(|entry| entry.id() == Some(*id))
-        {
+        if newest.iter().any(|entry| entry.id() == Some(*id)) {
             log = newest;
         }
     }

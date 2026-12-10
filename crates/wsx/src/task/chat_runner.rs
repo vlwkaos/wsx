@@ -22,7 +22,6 @@ use wsx_core::model::workspace::chats_rotate_limit;
 use wsx_core::routine::RunRecord;
 use wsx_core::runtime;
 use wsx_core::task::chat;
-use wsx_core::task::compose;
 use wsx_core::task::chat_host::{
     asked_for_owner, instructions_digest, pending_approvals, says_nothing, ApprovalLine, Quote,
     Thread, STOPPED_BY_OWNER,
@@ -32,6 +31,7 @@ use wsx_core::task::chat_host::{
     Seen, Short,
 };
 use wsx_core::task::checks::{CheckState, ItemReply};
+use wsx_core::task::compose;
 use wsx_core::task::policy;
 use wsx_core::task::replace::Binary;
 use wsx_core::task::stall;
@@ -1618,7 +1618,8 @@ impl ChatRunner {
                     now,
                 );
                 let answered = to.iter().copied().max().unwrap_or(0);
-                let ids = self.write_reply(&result.text, to, Some(result.usage), Some(name.clone()));
+                let ids =
+                    self.write_reply(&result.text, to, Some(result.usage), Some(name.clone()));
                 let ids: Vec<String> = ids.iter().map(|(id, _)| id.to_string()).collect();
                 self.say(&format!("{name} stood in: reply {}", ids.join(", ")));
                 self.state.provisional_to = answered;
@@ -1698,7 +1699,8 @@ impl ChatRunner {
 
     /// The log back to every message of `ids` and to what each quotes.
     fn log_of(&self, ids: &[u64]) -> Vec<ChatEntry> {
-        let held = |log: &[ChatEntry], id: u64| log.iter().find(|entry| entry.id() == Some(id)).cloned();
+        let held =
+            |log: &[ChatEntry], id: u64| log.iter().find(|entry| entry.id() == Some(id)).cloned();
         let all = |log: &[ChatEntry]| {
             ids.iter().all(|id| match held(log, *id) {
                 Some(entry) => match entry.quote() {
@@ -1710,7 +1712,10 @@ impl ChatRunner {
         };
         match ids.is_empty() {
             true => Vec::new(),
-            false => self.dir.read_around(QUOTE_READ_BYTES, all).unwrap_or_default(),
+            false => self
+                .dir
+                .read_around(QUOTE_READ_BYTES, all)
+                .unwrap_or_default(),
         }
     }
 
@@ -2281,8 +2286,7 @@ impl ChatRunner {
         if in_thinking && !self.thought_asked {
             self.thought_asked = true;
             let asked = THOUGHT_ASKED.to_string();
-            if let Err(error) = self.accept(Author::Recap, false, asked, Vec::new(), None, None)
-            {
+            if let Err(error) = self.accept(Author::Recap, false, asked, Vec::new(), None, None) {
                 self.say(&format!("cannot ask for the answer in thinking: {error:#}"));
             }
         }

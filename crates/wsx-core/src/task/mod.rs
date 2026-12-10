@@ -10,8 +10,8 @@ pub mod chains;
 pub mod chat;
 pub mod chats;
 pub mod chats_home;
-pub mod compose;
 pub mod checks;
+pub mod compose;
 pub mod copy;
 
 /// The environment a Claude process keeps from wsx's own: the account, the shell basics, and the
