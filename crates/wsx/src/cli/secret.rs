@@ -3,6 +3,7 @@
 use super::*;
 use std::io::{IsTerminal, Read};
 use wsx_core::secret::{self, Action, Change, Response, Value, GLOBAL, MIN_REDACT_BYTES};
+use wsx_core::task::owner::acting_as_chat;
 
 fn send(action: Action) -> Result<Response> {
     let client = runtime::Client::local();
@@ -256,17 +257,12 @@ fn list(project: Option<&str>, global: bool, json: bool, log: bool) -> Result<()
     Ok(())
 }
 
-/// Whether a broker host runs this command for an agent (`WSX_TASK_ACTOR`).
-fn for_agent() -> bool {
-    std::env::var(wsx_core::task::owner::ACTOR_ENV).is_ok_and(|actor| !actor.is_empty())
-}
-
 /// For an agent (the broker host runs this command with `WSX_TASK_ACTOR`): exit 2 when the
 /// project's new sessions get its secrets, so no agent starts, types into or reads such a
 /// session (docs/secrets.md "The model"). wsxd refuses the same itself (`secret::guard_panes`);
 /// this says why, with the broker's exit code.
 pub(crate) fn refuse_agent_session(project: &str, path: &Path) -> Result<()> {
-    if for_agent() {
+    if acting_as_chat() {
         let id = wsx_core::task::store::project_id(project, path);
         let on = matches!(
             send(Action::List { log: false })?,
@@ -285,7 +281,7 @@ pub(crate) fn refuse_agent_session(project: &str, path: &Path) -> Result<()> {
 
 /// [`refuse_agent_session`] for the session or pane `selector` names.
 pub(crate) fn refuse_agent_pane(selector: &str, scope: &SessionScope) -> Result<()> {
-    if !for_agent() {
+    if !acting_as_chat() {
         return Ok(());
     }
     let snapshot = ops::runtime_snapshot(&runtime::Client::local())?;

@@ -12,8 +12,16 @@ use anyhow::{bail, Context, Result};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
-/// Set to `manager` for the lead's agent; its commands then ask instead of acting.
+/// Set to `chat:<name>` (`Actor`) for a chat's agent; its commands then ask instead of acting.
 pub const ACTOR_ENV: &str = "WSX_TASK_ACTOR";
+
+/// Whether a chat's agent runs this command: any value of `ACTOR_ENV`, also one this wsx does
+/// not read as a chat. The one question every command guard asks.
+/// ^ A guard against the agents' mistakes, not a security boundary: anything that runs commands
+/// as the owner can unset it (docs/tasks.md "Approvals").
+pub fn acting_as_chat() -> bool {
+    std::env::var_os(ACTOR_ENV).is_some_and(|actor| !actor.is_empty())
+}
 pub const HOST_TIMEOUT: Duration = Duration::from_secs(15);
 /// A landing rebases the branch onto the default branch before the host answers.
 pub const LAND_TIMEOUT: Duration = Duration::from_secs(300);

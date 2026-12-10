@@ -44,7 +44,7 @@ use cmd::work::{
 };
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
-use wsx_core::task::owner::{HOST_TIMEOUT, LAND_TIMEOUT};
+use wsx_core::task::owner::{acting_as_chat, HOST_TIMEOUT, LAND_TIMEOUT};
 use wsx_core::task::policy::Trust;
 use wsx_core::task::{
     call_host,
@@ -332,13 +332,6 @@ pub(crate) fn launch_chat(main: &Path) -> impl Fn(String, Vec<String>) -> Result
         )
         .map(drop)
     }
-}
-
-/// True when the lead's or a chat's agent runs this command (`WSX_TASK_ACTOR`).
-/// ^ A guard against the agents' mistakes, not a security boundary: anything that runs
-/// commands as the owner can unset it (docs/tasks.md "Approvals").
-fn acting_as_chat() -> bool {
-    actor() != Actor::Owner
 }
 
 /// True when a chat's host runs this command for its agent: it acts as the chat and carries

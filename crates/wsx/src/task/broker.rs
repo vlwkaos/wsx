@@ -15,7 +15,7 @@ use std::time::Duration;
 use wsx_core::git::output_with_timeout_limit;
 use wsx_core::task::chat_host::Party;
 use wsx_core::task::chats;
-use wsx_core::task::owner::ACTOR_ENV;
+use wsx_core::task::owner::{acting_as_chat, ACTOR_ENV};
 use wsx_core::task::policy::{Capability, Policy, Role, Trust, RULES_ENV, TRUST_ENV};
 use wsx_core::task::store;
 
@@ -177,7 +177,7 @@ pub fn forward_if_brokered() {
 fn forward(socket: &Path, argv: Vec<String>) -> Result<i32> {
     // ^ A chat's agent (`WSX_TASK_ACTOR` set) sends every command and its host judges it
     // (`serve_chat`); a worker sends only these. Never the TUI: a command names its group.
-    let chat = std::env::var_os(ACTOR_ENV).is_some_and(|actor| !actor.is_empty());
+    let chat = acting_as_chat();
     match argv.first().map(String::as_str) {
         Some("chat" | "task" | "project" | "memory") if bare_chat(&argv) => bail!(NO_SCREEN),
         Some("chat" | "task" | "project" | "memory" | "secret") => {}
