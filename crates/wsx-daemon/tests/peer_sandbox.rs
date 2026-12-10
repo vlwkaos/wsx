@@ -28,10 +28,14 @@ struct Confined {
 
 impl Confined {
     fn connect(fixture: &Fixture, protocol: u32) -> Self {
+        Self::start(fixture, PROFILE, &fixture.socket(), protocol)
+    }
+
+    fn start(fixture: &Fixture, profile: &str, socket: &Path, protocol: u32) -> Self {
         let mut nc = fixture
             .command(Path::new("/usr/bin/sandbox-exec"))
-            .args(["-p", PROFILE, "/usr/bin/nc", "-U"])
-            .arg(fixture.socket())
+            .args(["-p", profile, "/usr/bin/nc", "-U"])
+            .arg(socket)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .spawn()
@@ -208,4 +212,47 @@ fn a_sandboxed_peer_stops_nothing_and_closes_only_its_own() {
     fixture.ok(&["session", "delete", "left", "-p", "demo"]);
     fixture.ok(&["daemon", "stop", "--force"]);
     assert!(client.call(&Request::Snapshot).is_err());
+}
+
+/// An agent's boundary is told by its process, so no path to the socket serves it: wsxd would
+/// start its command outside the boundary.
+#[test]
+fn an_agent_gets_nothing_by_any_path_to_the_socket() {
+    let fixture = Fixture::new("");
+    fixture.json(&["session", "create", "-p", "demo", "--json"]);
+    let client = Client::new(fixture.socket());
+    let first = snapshot(&client);
+    let mark = format!(
+        "{PROFILE}(deny mach-lookup (global-name \"{}\"))\n",
+        wsx_core::runtime::AGENT_MARK.to_string_lossy()
+    );
+    // ^ The agent makes the hard link itself, as it could in a folder it writes.
+    let linked = fixture.socket().with_file_name("h.sock");
+    let made = fixture
+        .command(Path::new("/usr/bin/sandbox-exec"))
+        .args(["-p", &mark, "/bin/ln"])
+        .args([&fixture.socket(), &linked])
+        .status()
+        .expect("run ln in a sandbox");
+    assert!(made.success(), "no hard link to try: {made:?}");
+    let create = Request::SessionCreate {
+        worktree_id: first.worktrees[0].id,
+        label: "escaped".into(),
+        command: vec!["/usr/bin/true".into()],
+        initial_input: None,
+        rows: 24,
+        cols: 80,
+    };
+    for socket in [fixture.socket(), linked] {
+        for protocol in [PROTOCOL_VERSION, PROTOCOL_VERSION + 1] {
+            for request in [&Request::Shutdown, &create, &Request::Snapshot] {
+                let answer = Confined::start(&fixture, &mark, &socket, protocol).ask(request);
+                assert!(refused(&answer), "{socket:?} {protocol}: {answer:?}");
+            }
+        }
+    }
+    let last = snapshot(&client);
+    assert_eq!(last.epoch, first.epoch);
+    assert_eq!(last.sessions.len(), first.sessions.len());
+    fixture.ok(&["daemon", "stop", "--force"]);
 }

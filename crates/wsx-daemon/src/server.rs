@@ -547,7 +547,9 @@ pub(crate) fn serve_client(mut stream: UnixStream, daemon: Arc<Daemon>) -> io::R
     };
     let compatible = protocol == PROTOCOL_VERSION;
     // ^ Who speaks here decides what its requests may do (`peer`).
-    crate::peer::Peer::of(&stream, actor).enter();
+    let peer = crate::peer::Peer::of(&stream, actor);
+    let agent = peer.agent_refusal();
+    peer.enter();
     write_response(
         &mut stream,
         Response::Hello {
@@ -556,6 +558,12 @@ pub(crate) fn serve_client(mut stream: UnixStream, daemon: Arc<Daemon>) -> io::R
             capabilities: capabilities(),
         },
     )?;
+    if let Some(error) = agent {
+        if read_bounded_line(&mut reader)?.is_some() {
+            write_response(&mut stream, Response::Error(error))?;
+        }
+        return Ok(());
+    }
     if !compatible {
         let Some(line) = read_bounded_line(&mut reader)? else {
             return Ok(());

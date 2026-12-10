@@ -84,6 +84,7 @@ fn owner() {
     Peer {
         pid: 1,
         sandboxed: false,
+        agent: false,
         actor: None,
         sandbox: None,
     }
@@ -161,6 +162,7 @@ fn only_a_confirmed_reveal_carries_a_value() {
     Peer {
         pid: 2,
         sandboxed: true,
+        agent: false,
         actor: None,
         sandbox: None,
     }

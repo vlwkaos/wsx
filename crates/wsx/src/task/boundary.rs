@@ -2,9 +2,9 @@
 //! chat host to the whole agent process tree (Bash, file tools, MCP servers, hooks), so any
 //! adapter runs in its own no-prompt mode inside it. A deny-list: reads and writes are open
 //! except what other tasks, wsx and the owner's secrets own; network, loopback and PTYs stay
-//! open, wsxd's socket aside. A signal reaches only a process of the same sandbox, so one
-//! worker's `pkill` cannot end another agent, the lead, wsxd or the owner's processes; the
-//! trusted lead works as a plain session does (main checkout, any signal). An untrusted agent (Pi with
+//! open. A signal reaches only a process of the same sandbox, so one worker's `pkill` cannot
+//! end another agent, the lead, wsxd or the owner's processes; the trusted lead works as a
+//! plain session does (main checkout, any signal). An untrusted agent (Pi with
 //! any model, Claude on another endpoint) gets the strict profile of `wsx_core::task::policy`
 //! instead: the same denials plus writes only in its own folders, the network only to the
 //! loopback (its provider through the egress proxy of `egress.rs`; a private chat's agent: its model's port only) and no privilege tools.
@@ -104,6 +104,13 @@ const VOLUMES: &str = "/Volumes";
 /// The Mac's pasteboard server: no agent reads what the owner copied, a revealed secret
 /// included (`pbpaste`), and none writes it (docs/secrets.md, owner choice 5).
 const PASTEBOARD_DENY: &str = "(deny mach-lookup (global-name \"com.apple.pasteboard.1\"))\n";
+
+/// How wsxd knows an agent's process, which it serves nothing: it starts commands outside this
+/// boundary. By the process, not the socket's path, which a hard link would pass.
+fn agent_mark_deny() -> String {
+    let mark = wsx_core::runtime::AGENT_MARK.to_string_lossy();
+    format!("(deny mach-lookup (global-name \"{mark}\"))\n")
+}
 
 impl Boundary {
     /// A worker: its own copy and task folder; never the default branch's ref: wsx lands, nor
@@ -420,6 +427,7 @@ impl Boundary {
     pub(super) fn profile(&self) -> String {
         let mut profile = String::from("(version 1)\n(allow default)\n");
         profile += PASTEBOARD_DENY;
+        profile += &agent_mark_deny();
         if self.policy.role != Role::Lead {
             profile += "(deny signal)\n(allow signal (target same-sandbox))\n";
         }
@@ -524,12 +532,6 @@ impl Boundary {
                 rule("deny process-exec", format!("(literal \"{program}\")"));
             }
         }
-        // ^ wsxd starts any command outside this boundary for whoever speaks its socket, so no
-        // role reaches it; an agent's `wsx` commands go to its host. Last, so no allow wins.
-        rule(
-            "deny network-outbound",
-            unix_socket(&real(&wsx_core::runtime::default_socket_path())),
-        );
         profile
     }
 
@@ -640,19 +642,9 @@ fn regex_escape(text: &str) -> String {
 }
 
 #[cfg(all(test, target_os = "macos"))]
-mod seatbelt_tests {
+mod pasteboard_tests {
     use super::*;
-    use std::os::unix::net::UnixListener;
     use wsx_core::task::policy::Trust;
-
-    /// A test's scratch folder, removed also when an assert fails.
-    struct Remove<'a>(&'a Path);
-
-    impl Drop for Remove<'_> {
-        fn drop(&mut self) {
-            let _ = std::fs::remove_dir_all(self.0);
-        }
-    }
 
     /// docs/secrets.md, owner choice 5: every agent profile denies the pasteboard, so `pbpaste`
     /// fails under it, and headless Chrome (the web scenario's and the screenshot harness's)
@@ -664,6 +656,13 @@ mod seatbelt_tests {
         let scratch = repository.join(format!("target/pasteboard-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&scratch);
         std::fs::create_dir_all(&scratch).expect("scratch folder");
+        // ^ Also when an assert fails (inside a boundary the profile does not apply).
+        struct Remove<'a>(&'a Path);
+        impl Drop for Remove<'_> {
+            fn drop(&mut self) {
+                let _ = std::fs::remove_dir_all(self.0);
+            }
+        }
         let _removed = Remove(&scratch);
         for role in [Role::Lead, Role::Chat, Role::Worker, Role::Reviewer] {
             for trust in [Trust::Trusted, Trust::Untrusted] {
@@ -672,6 +671,8 @@ mod seatbelt_tests {
                     .expect("a boundary")
                     .profile();
                 assert!(profile.contains(PASTEBOARD_DENY), "{role:?} {trust:?}");
+                // ^ What wsxd refuses an agent by (wsx-daemon `tests/peer_sandbox.rs`).
+                assert!(profile.contains(&agent_mark_deny()), "{role:?} {trust:?}");
             }
         }
         // ^ The trusted lead's profile, the least closed one, with the pasteboard denied.
@@ -731,52 +732,5 @@ mod seatbelt_tests {
             made > 0 && (ran.status.success() || slow_to_quit),
             "headless Chrome under the boundary: {ran:?}"
         );
-    }
-
-    /// wsxd runs a session's command outside every boundary for whoever speaks its socket, so no
-    /// agent profile connects to it. Runs through `wsx task check-run`, as the test above.
-    #[test]
-    fn no_agent_connects_to_the_wsxd_socket() {
-        let repository = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-        let scratch = repository.join(format!("target/wsxd-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&scratch);
-        std::fs::create_dir_all(&scratch).expect("scratch folder");
-        let _removed = Remove(&scratch);
-        let socket = scratch.join("d.sock");
-        let other = scratch.join("o.sock");
-        let _wsxd = UnixListener::bind(&socket).expect("a socket");
-        let _service = UnixListener::bind(&other).expect("a socket");
-        let link = scratch.join("l.sock");
-        std::os::unix::fs::symlink("d.sock", &link).expect("a link");
-        // SAFETY: nextest runs each test in a process of its own.
-        unsafe { std::env::set_var("WSX_SOCKET", &socket) };
-        for role in [Role::Lead, Role::Chat, Role::Worker, Role::Reviewer] {
-            for trust in [Trust::Trusted, Trust::Untrusted] {
-                let policy = wsx_core::task::policy::Policy::of(trust, role, None);
-                // ^ `other` is the strict profile's one allowed socket; a trusted one allows
-                // any. That it connects shows the profile applies and the refusal is wsxd's own.
-                let profile = Boundary::manager(&repository, &scratch, policy)
-                    .expect("a boundary")
-                    .broker(&other)
-                    .profile();
-                let connects = |path: &Path| {
-                    Command::new(SANDBOX_EXEC)
-                        // ^ `-z` fails on a Unix socket; an idle `-w 1` ends a connection.
-                        .args(["-p", &profile, "/usr/bin/nc", "-w", "1", "-U"])
-                        .arg(path)
-                        .stdin(std::process::Stdio::null())
-                        .status()
-                        .expect("run nc")
-                        .success()
-                };
-                for path in [&socket, &link] {
-                    assert!(
-                        !connects(path),
-                        "{role:?} {trust:?} reaches wsxd by {path:?}"
-                    );
-                }
-                assert!(connects(&other), "{role:?} {trust:?}");
-            }
-        }
     }
 }

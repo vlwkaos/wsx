@@ -2,8 +2,8 @@
 //! (docs/secrets.md) and with wsxd and its sessions (docs/daemon-live-upgrade.md "Who may stop
 //! or replace wsxd").
 use crate::{lock, Daemon};
-use std::{cell::RefCell, os::unix::net::UnixStream, sync::OnceLock};
-use wsx_core::runtime::{ApiError, PaneId, Request};
+use std::{cell::RefCell, ffi::CStr, os::unix::net::UnixStream, sync::OnceLock};
+use wsx_core::runtime::{ApiError, PaneId, Request, AGENT_MARK};
 
 /// A sandbox, named by the first process in it: its pid and start time, which no process in it
 /// can choose.
@@ -15,6 +15,8 @@ pub(crate) type Sandbox = (i32, (u64, u64));
 pub(crate) struct Peer {
     pub(crate) pid: i32,
     pub(crate) sandboxed: bool,
+    /// A sandboxed peer under a wsx agent boundary, which wsxd serves nothing.
+    pub(crate) agent: bool,
     pub(crate) actor: Option<String>,
     /// Of a sandboxed peer. None when it cannot be told: then it owns no pane.
     pub(crate) sandbox: Option<Sandbox>,
@@ -33,6 +35,7 @@ impl Peer {
         Self {
             pid,
             sandboxed,
+            agent: sandboxed && agent(pid),
             actor,
             sandbox: sandboxed.then(|| sandbox_of(pid)).flatten(),
         }
@@ -43,6 +46,7 @@ impl Peer {
         Self {
             pid: 1,
             sandboxed: false,
+            agent: false,
             actor: Some(actor.into()),
             sandbox: None,
         }
@@ -50,6 +54,20 @@ impl Peer {
 
     pub(crate) fn enter(self) {
         PEER.with(|peer| *peer.borrow_mut() = Some(self));
+    }
+
+    /// The one answer to every request of an agent's process: wsxd starts commands outside the
+    /// caller's sandbox, and its `wsx` commands go to its host.
+    pub(crate) fn agent_refusal(&self) -> Option<ApiError> {
+        self.agent.then(|| {
+            ApiError::new(
+                "sandboxed_peer",
+                format!(
+                    "a sandboxed process (pid {}) of a wsx agent gets nothing from wsxd",
+                    self.pid
+                ),
+            )
+        })
     }
 
     /// Why this peer gets no value and makes no change: none for the owner.
@@ -123,9 +141,23 @@ fn sandbox_of(pid: i32) -> Option<Sandbox> {
     Some(first)
 }
 
-/// Whether Seatbelt confines `pid`.
-#[cfg(target_os = "macos")]
+/// Whether `pid` runs under a wsx agent boundary: it is denied the mark and not every name, as
+/// under someone else's deny-by-default sandbox. A process that is already gone is denied both,
+/// so it counts as an agent too: one can send its hello and leave the socket to a child.
+fn agent(pid: i32) -> bool {
+    pid <= 0
+        || (confined(pid, Some(AGENT_MARK)) && !confined(pid, Some(c"wsx.agent-boundary.not")))
+        // ^ Asked last: alive now means alive for the answers above.
+        || wsx_core::process::born(pid).is_none()
+}
+
 fn sandboxed(pid: i32) -> bool {
+    confined(pid, None)
+}
+
+/// Whether Seatbelt confines `pid` at all, or denies it the Mach lookup of `name`.
+#[cfg(target_os = "macos")]
+fn confined(pid: i32, name: Option<&CStr>) -> bool {
     extern "C" {
         fn sandbox_check(
             pid: libc::pid_t,
@@ -134,16 +166,43 @@ fn sandboxed(pid: i32) -> bool {
             ...
         ) -> libc::c_int;
     }
-    // SAFETY: no operation and SANDBOX_FILTER_NONE: asks only whether `pid` is sandboxed.
-    unsafe { sandbox_check(pid, std::ptr::null(), 0) != 0 }
+    const SANDBOX_FILTER_GLOBAL_NAME: libc::c_int = 2;
+    // SAFETY: without a name, no operation and SANDBOX_FILTER_NONE ask only whether `pid` is
+    // sandboxed; with one, the filter takes the one C string passed.
+    unsafe {
+        match name {
+            None => sandbox_check(pid, std::ptr::null(), 0) != 0,
+            Some(name) => {
+                sandbox_check(
+                    pid,
+                    c"mach-lookup".as_ptr(),
+                    SANDBOX_FILTER_GLOBAL_NAME,
+                    name.as_ptr(),
+                ) != 0
+            }
+        }
+    }
 }
 
 #[cfg(not(target_os = "macos"))]
-fn sandboxed(_pid: i32) -> bool {
+fn confined(_pid: i32, _name: Option<&CStr>) -> bool {
     false
 }
 
 pub(crate) fn self_sandboxed() -> bool {
     static SELF: OnceLock<bool> = OnceLock::new();
     *SELF.get_or_init(|| sandboxed(std::process::id() as i32))
+}
+
+#[cfg(all(test, target_os = "macos"))]
+mod tests {
+    #[test]
+    fn a_peer_that_is_gone_counts_as_an_agent() {
+        let mut child = std::process::Command::new("/usr/bin/true")
+            .spawn()
+            .expect("run true");
+        let pid = child.id() as i32;
+        child.wait().expect("it ends");
+        assert!(super::agent(pid));
+    }
 }

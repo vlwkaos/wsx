@@ -778,6 +778,11 @@ pub fn default_socket_path() -> PathBuf {
         .unwrap_or_else(|| state_dir().join("wsx.sock"))
 }
 
+/// The name every agent boundary (`wsx` `task/boundary.rs`) denies to look up, and nothing
+/// serves: wsxd asks the kernel about it to know an agent's process from any path it connects
+/// by. ref: docs/daemon-live-upgrade.md "Who may stop or replace wsxd"
+pub const AGENT_MARK: &std::ffi::CStr = c"wsx.agent-boundary";
+
 /// Refuse a socket path that `sun_path` cannot hold (103 bytes on macOS, 107 on Linux), with
 /// the length and the way out. A bind or connect says only "path must be shorter than SUN_LEN".
 /// ^ docs/daemon-discovery.md "Long paths"
