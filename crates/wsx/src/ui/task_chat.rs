@@ -757,8 +757,9 @@ pub fn row_lines(
             Style::default().fg(theme::TEXT_SUBTLE),
         ));
         let stands = match row.message_state {
-            Some(MessageState::Waiting) => Some("  Waiting"),
-            Some(MessageState::Read) => Some("  Read"),
+            // ^ Sent: a light check; read by the lead: a heavy one.
+            Some(MessageState::Waiting) => Some(" ✓"),
+            Some(MessageState::Read) => Some(" ✔"),
             _ => None,
         };
         heading.extend(stands.map(|words| Span::raw(words).fg(theme::TEXT_MUTED)));

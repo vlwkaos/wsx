@@ -95,7 +95,13 @@ export const Frame = ({ side, speaker, first, last, time, author, head, after, a
   </article>`;
 
 // Where an unanswered message of the owner stands (wsx-core `MessageState`); nothing once answered.
-const MESSAGE_WORDS = { waiting: "Waiting", read: "Read" };
+// Beside the time it is a check: an outline once sent, filled once the lead has read it.
+const MESSAGE_WORDS = { waiting: "Sent", read: "Read" };
+const MessageMark = ({ state }) => html`
+  <svg class="message-mark" data-state=${state} viewBox="0 0 20 20" aria-hidden="true">
+    <circle cx="10" cy="10" r="7.5" />
+    <path d="M6.5 10.2 9 12.7l4.5-5" />
+  </svg>`;
 
 // ^ Another project's manager keeps one of the `color-peer-N` colors, from its project
 // (docs/web-themes.md "Tokens").
@@ -181,7 +187,7 @@ export function Bubble({ project, row, words: home, fresh, onNeed, link }) {
   };
   return html`
     <${Frame} side=${out ? "out" : "in"} speaker=${peer == null ? row.author : "peer"} first=${row.first} last=${row.last}
-      time=${row.pending ? "Sending…" : [stands, clock(row.at)].filter(Boolean).join(" · ")} attrs=${attrs}
+      time=${row.pending ? "Sending…" : html`${clock(row.at)}${stands && html`<${MessageMark} state=${row.message_state} />`}`} attrs=${attrs}
       author=${!out && (row.first || target) && html`<${Author} name=${row.name} target=${target} />`}
       head=${html`${mark && html`<p class="bubble-tag" role="img" aria-label=${mark[1]} title=${mark[1]}><${Icon} name=${mark[0]} /></p>`}${tag && html`<p class="bubble-tag">${tag}</p>`}`}>
       ${body}${link}

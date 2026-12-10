@@ -907,6 +907,9 @@ body[data-short] .app:not([data-wide]) .slash { max-height: calc(var(--size-cont
 .bubble[data-side="out"] { align-self: flex-end; align-items: flex-end; }
 .bubble:not([data-first]) { margin-top: calc(var(--space-1) - var(--space-3)); }
 .bubble-author, .bubble-time, .bubble-tag { font-size: var(--font-size-sm); color: var(--color-muted); padding-inline: var(--space-1); }
+.message-mark { width: 1.1em; height: 1.1em; vertical-align: -0.2em; margin-inline-start: var(--space-1); fill: none; stroke: currentColor; stroke-width: 1.75; stroke-linecap: round; stroke-linejoin: round; }
+.message-mark[data-state="read"] circle { fill: currentColor; }
+.message-mark[data-state="read"] path { stroke: var(--color-bg); }
 .bubble-author { font-weight: var(--font-weight-medium); }
 /* The lead's tag after its agent's name: the muted text, regular weight (docs/web-client-tasks.md "Project screen"). */
 :is(.bubble-author, .talk-name, .talk-writer)[data-role]::after { content: "(" attr(data-role) ")"; color: var(--color-muted); font-weight: normal; }
