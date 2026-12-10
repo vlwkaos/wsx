@@ -33,6 +33,7 @@ use wsx_core::task::chat_host::{
 use wsx_core::task::checks::{CheckState, ItemReply};
 use wsx_core::task::compose;
 use wsx_core::task::policy;
+use wsx_core::task::thread;
 use wsx_core::task::replace::Binary;
 use wsx_core::task::stall;
 use wsx_core::task::status;
@@ -630,18 +631,6 @@ impl ChatRunner {
     /// the limit delivers.
     fn restore(&mut self) -> Result<()> {
         let log = self.dir.read_log()?;
-        let after = log
-            .iter()
-            .rposition(|entry| matches!(&entry.event, ChatEvent::Reply { usage: Some(_), .. }))
-            .map_or(0, |at| at + 1);
-        let answered: std::collections::HashSet<u64> = log
-            .iter()
-            .flat_map(|entry| match &entry.event {
-                ChatEvent::Reply { answers, .. } => answers.clone(),
-                _ => Vec::new(),
-            })
-            .chain(self.state.limit.iter().flat_map(|hold| hold.ids.clone()))
-            .collect();
         // ^ The router's messages are another chat's; one whose move or fork the host did not
         // see through (it stopped first) is noted, and the owner says it again.
         for (at, entry) in log.iter().enumerate() {
@@ -663,34 +652,9 @@ impl ChatRunner {
                 });
             }
         }
-        let logged_delivered: std::collections::HashSet<u64> = log
-            .iter()
-            .flat_map(|entry| match &entry.event {
-                ChatEvent::Delivered { ids } => ids.clone(),
-                _ => Vec::new(),
-            })
-            .collect();
-        let delivered: std::collections::HashSet<u64> = log
-            .iter()
-            .enumerate()
-            .flat_map(|(at, entry)| match &entry.event {
-                ChatEvent::Routed { message, .. } => vec![*message],
-                ChatEvent::Delivered { ids } if at < after => ids.clone(),
-                ChatEvent::Delivered { ids } => ids
-                    .iter()
-                    .copied()
-                    .filter(|id| answered.contains(id))
-                    .collect(),
-                _ => Vec::new(),
-            })
-            .collect();
-        // ^ The owner's stop is a cut: before it, only owner messages never delivered stay, as
-        // `stop_by_owner` kept them. ref: docs/tasks.md "Stop all"
-        let cut = log
-            .iter()
-            .rposition(|entry| matches!(&entry.event, ChatEvent::Stopped { reason } if reason == STOPPED_BY_OWNER))
-            .unwrap_or(0);
-        for (at, entry) in log.into_iter().enumerate() {
+        let held = self.state.limit.as_ref().map_or(&[][..], |hold| &hold.ids);
+        let queued = thread::to_queue(&log, held);
+        for entry in log {
             if let ChatEvent::Message {
                 id,
                 from,
@@ -700,8 +664,7 @@ impl ChatRunner {
                 ..
             } = entry.event
             {
-                let stopped = at < cut && (from != Author::Owner || logged_delivered.contains(&id));
-                if !delivered.contains(&id) && !stopped {
+                if queued.contains(&id) {
                     let wakes = Short::any_wakes(&short);
                     self.enqueue(Queued {
                         id,

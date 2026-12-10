@@ -48,20 +48,53 @@ pub enum MessageState {
 /// The state of each owner message of `log`: `Delivered` makes it read, a reply that names it
 /// (not a stand-in's) answered, and a turn that ends with no reply leaves it waiting. None for
 /// a message moved to another chat, and for one a stop or a later turn passed by: no turn
-/// takes it again (`chat_runner::restore`). ref: docs/tasks.md "Chat host"
+/// takes it again. ref: docs/tasks.md "Chat host"
 pub fn message_states<'a>(
     log: impl IntoIterator<Item = &'a ChatEntry>,
 ) -> HashMap<u64, MessageState> {
-    let mut states = HashMap::new();
+    let Delivery {
+        mut states, others, ..
+    } = delivery(log);
+    states.retain(|id, _| !others.contains(id));
+    states
+}
+
+/// The messages a restarted chat host queues again: each one, of any author, that no turn ended
+/// with, except what the account's limit holds (`held`) and what a stand-in answered.
+pub fn to_queue(log: &[ChatEntry], held: &[u64]) -> HashSet<u64> {
+    let Delivery {
+        states, stood_in, ..
+    } = delivery(log);
+    states
+        .into_iter()
+        .filter(|(id, state)| {
+            *state != MessageState::Answered && !stood_in.contains(id) && !held.contains(id)
+        })
+        .map(|(id, _)| id)
+        .collect()
+}
+
+#[derive(Default)]
+struct Delivery {
+    states: HashMap<u64, MessageState>,
+    /// The messages that are not the owner's: events and other chats' words.
+    others: HashSet<u64>,
+    /// What a stand-in's reply answered: its turn is held, so the screens' state stays.
+    stood_in: HashSet<u64>,
+}
+
+/// The one walk of `message_states` and `to_queue`: which messages a turn still takes.
+fn delivery<'a>(log: impl IntoIterator<Item = &'a ChatEntry>) -> Delivery {
+    let mut found = Delivery::default();
     let (mut taken, mut routed) = (HashSet::new(), Vec::new());
     for entry in log {
+        let states = &mut found.states;
         match &entry.event {
-            ChatEvent::Message {
-                id,
-                from: Author::Owner,
-                ..
-            } => {
+            ChatEvent::Message { id, from, .. } => {
                 states.insert(*id, MessageState::Waiting);
+                if *from != Author::Owner {
+                    found.others.insert(*id);
+                }
             }
             ChatEvent::Delivered { ids } => {
                 for id in ids {
@@ -76,9 +109,13 @@ pub fn message_states<'a>(
             ChatEvent::Reply {
                 answers,
                 usage,
-                provisional: None,
+                provisional,
                 ..
             } => {
+                if provisional.is_some() {
+                    found.stood_in.extend(answers);
+                    continue;
+                }
                 for id in answers {
                     if let Some(state) = states.get_mut(id) {
                         *state = MessageState::Answered;
@@ -86,11 +123,16 @@ pub fn message_states<'a>(
                 }
                 // ^ A turn's own reply: its last entry has the usage; a post has none.
                 if usage.is_some() {
-                    drop_unanswered(&mut states, &taken);
+                    drop_unanswered(states, &taken);
                 }
             }
+            // ^ The owner's stop is a cut: before it, only owner messages never delivered stay.
+            // ref: docs/tasks.md "Stop all"
             ChatEvent::Stopped { reason } if reason == STOPPED_BY_OWNER => {
-                drop_unanswered(&mut states, &taken);
+                drop_unanswered(states, &taken);
+                states.retain(|id, state| {
+                    *state == MessageState::Answered || !found.others.contains(id)
+                });
             }
             ChatEvent::Stopped { .. } | ChatEvent::Limit { until: Some(_) } => {
                 for state in states.values_mut() {
@@ -104,9 +146,9 @@ pub fn message_states<'a>(
         }
     }
     for id in routed {
-        states.remove(&id);
+        found.states.remove(&id);
     }
-    states
+    found
 }
 
 /// Forget the messages a turn took and did not answer: no turn takes them again.

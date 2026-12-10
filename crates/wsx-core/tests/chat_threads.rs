@@ -13,7 +13,7 @@ use wsx_core::task::compose::{compose_reply, named};
 use wsx_core::task::needs::{Ask, AskKind};
 use wsx_core::task::thread::{
     bars, group_checks, in_main, listed, mark_unread, open_count, open_now, preview, read_since,
-    reading, rows_of, MessageState, ThreadState,
+    reading, rows_of, to_queue, MessageState, ThreadState,
 };
 
 #[test]
@@ -485,6 +485,31 @@ fn a_messages_state_says_where_it_stands_and_its_thread_follows() {
     }
     assert_eq!(state(&rows, "message-5").0, Some(Read));
     assert_eq!(reading(&rows), [None]);
+}
+
+// ref: docs/tasks.md "Chat host"
+#[test]
+fn a_restarted_host_queues_what_no_turn_ended_with() {
+    let message = |id: u64, from: &str| json!({ "unix_ms": id, "kind": "message", "id": id, "from": from, "text": "x" });
+    let mut lines = vec![
+        message(1, "owner"),
+        message(2, "events"),
+        message(3, "owner"),
+        message(4, "events"),
+        message(5, "owner"),
+        // ^ A turn has 1 to 4; a stand-in answers 3, and the limit holds 4.
+        json!({ "unix_ms": 20, "kind": "delivered", "ids": [1, 2, 3, 4] }),
+        json!({ "unix_ms": 21, "kind": "reply", "id": 6, "answers": [3], "text": "Me.", "provisional": "Pi" }),
+    ];
+    let queued = |lines: &[serde_json::Value], held: &[u64]| {
+        let mut queued: Vec<u64> = to_queue(&entries(lines), held).into_iter().collect();
+        queued.sort_unstable();
+        queued
+    };
+    assert_eq!(queued(&lines, &[4]), [1, 2, 5]);
+    // ^ The owner's stop: only an owner message no turn had stays.
+    lines.push(json!({ "unix_ms": 30, "kind": "stopped", "reason": "the owner stopped the project" }));
+    assert_eq!(queued(&lines, &[]), [5]);
 }
 
 /// The turn's reply is written as one entry per place: the 7240/7243 shape and 7298-7303 of the
