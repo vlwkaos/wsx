@@ -387,7 +387,7 @@ fn a_message_said_in_a_thread_lists_it_at_once() {
     let root = lead["key"].as_str().unwrap().to_string();
     // ^ The turn runs until `go` exists.
     let go = fixture.root.join("go");
-    say(json!({ "text": format!("WAIT {}", go.display()) }));
+    say(json!({ "text": format!("MHANG {}", go.display()) }));
     until("a turn that runs", &|chat| chat["busy"] == true);
     let quoted = format!("> {}\n\nand this?", lead["quote"].as_str().unwrap());
     let id = say(json!({ "text": quoted, "quote_id": lead["id"], "thread": root })).to_string();
