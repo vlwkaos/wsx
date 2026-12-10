@@ -95,8 +95,23 @@ await press(".ask-bubble", "Land", "Land");
 await pause(8000);
 await shot("d-today-390");
 
-// (e) a To check Pass
+// (f) Reply on a To check item in a thread: as it is, then the same press with the button's own `dialog.close()`
+// held back, which is the whole change (checks.js `CheckRow` `reply`)
 const thread = "#/c/lead/thread/task-1";
+const reply = `${find(".check-bubble", "matched words")}.querySelector('[aria-label^="Reply:"]').click()`;
+await open(thread, ".thread-page .check-bubble");
+await show(".check-bubble", "matched words");
+await page.evaluate(reply);
+await pause(1500);
+console.log("reply today ->", await page.evaluate("location.hash"));
+await shot("f-today-390");
+await open(thread, ".thread-page .check-bubble");
+await page.evaluate(`(() => { const close = HTMLDialogElement.prototype.close; HTMLDialogElement.prototype.close = () => {}; ${reply}; HTMLDialogElement.prototype.close = close; })()`);
+await pause(1500);
+console.log("reply without close ->", await page.evaluate("location.hash"), await page.evaluate("document.querySelector('.thread-page .reply-quote-text')?.textContent ?? 'no quote'"));
+await shot("f-new-390");
+
+// (e) a To check Pass
 await open(thread, ".thread-page .check-bubble");
 await show(".check-bubble", "long chat title");
 await draw(".check-bubble", "long chat title", `<p class="status-line">Passed · ${clock}</p>`, ".check-acts, .check-state");

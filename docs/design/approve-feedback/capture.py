@@ -104,7 +104,7 @@ def stage(surface):
         return [
             {"unix_ms": at, "kind": "message", "id": number, "from": "owner", "text": said},
             {"unix_ms": at + 1, "kind": "delivered", "ids": [number]},
-            {"unix_ms": at + 20_000, "kind": "reply", "id": number + 1, "to": [number], "text": reply, "asks": True},
+            {"unix_ms": at + 20_000, "kind": "reply", "id": number + 1, "answers": [number], "text": reply, "asks": True},
         ], {"kind": "request", "id": request, "action": "run", "chat": "lead",
             "run": {"argv": argv, "cwd": str(demo), "why": why}, "unix_ms": at + 10_000}
 
@@ -193,6 +193,15 @@ def swap(rows, first, count, *new):
     return out
 
 
+def cut(rows, text):
+    """`text` taken out of the row that holds it; the words after it move left."""
+    for number, row in enumerate(rows):
+        start = words(row).find(text)
+        if start >= 0:
+            rows = rows[:number] + [(row[:start] + row[start + len(text):] + line())[:80]] + rows[number + 1:]
+    return rows
+
+
 def tui_pictures():
     work, demo, env, run, daemon, service = stage("tui")
     cells = work / "tui"
@@ -264,7 +273,10 @@ def tui_pictures():
         save("d-today-before", thread)
         head = at(thread, "Check the 2 things below")
         end = at(thread, "The checks pass.") + 1
-        save("d-new-done", swap(thread, head, end - head, *thread[head + 2:end], line((f"   Landed #1 · {clock}", MUTED))))
+        landed = swap(thread, head, end - head, *thread[head + 2:end], line((f"   Landed #1 · {clock}", MUTED)))
+        # ^ Not the earlier approval's status line, nor the Land the task no longer has.
+        landed = [line() if "approved; running" in words(row) else row for row in landed]
+        save("d-new-done", cut(cut(cut(landed, "open, "), ", then Land"), "(L)and  "))
         first = at(thread, "c1   #1")
         save("e-new", swap(thread, first, 2, thread[first], line((f"             Passed · {clock}", MUTED))))
         send("p")
