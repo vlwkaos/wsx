@@ -49,7 +49,7 @@ Reply   { id, text, usage, quiet, asks, provisional, level, post,
 ```
 
 - `Quote::Task` keeps its `line`: the row is not an entry and its words change with the task, so there is nothing to draw it from later. Nothing is matched against it.
-- Every bubble is one entry. A Reply on a bubble sends `Quote::Entry(that id)`.
+- Every bubble is one entry. A Reply on a bubble sends `Quote::Entry(that id)`; on the web a bubble inside a thread has Reply too, since the thread's composer no longer quotes by itself.
 - The say request carries the fields (`ChatRequest::Say { text, quote, thread, .. }`). The text is only the owner's words.
 
 ## Write path
@@ -126,7 +126,10 @@ Owner (message 7303, in the main chat):
 | part key `reply-N-k` (`thread`, `ThreadRead`) | the new entry's `reply-<id>` |
 | owner quote of `N` written from thread `reply-N-k` | that part's entry (the stored key names it) |
 | `Answered { id: N }` on a split asking reply | the asking entry |
-| new entries (about 20 in this chat) | ids from `next_id`+1, written where the reply was; `state.next_id` raised |
+| a question of a split reply | one question stays one: the last entry that ends with `?`, else the last with words |
+| a question the old rule closed and the new rule would leave open (a quote of a split reply, an unquoted message of another place) | an `answered` line after the message that closed it |
+| a muted line that becomes a bubble in a thread that was read | a `thread_read` after it, so old threads do not turn unread |
+| new entries (18 in this chat) | ids from `next_id`+1, written where the reply was; `state.next_id` raised |
 
 Ids are then no longer rising along the log. The four `entry.id() <= id` stop tests in `chat.rs` and `chat_runner.rs` become "holds `id`". The project's search index is removed so it is rebuilt.
 

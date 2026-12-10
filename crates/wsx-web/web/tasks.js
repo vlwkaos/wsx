@@ -664,7 +664,7 @@ function useManagerLog(id, room) {
   const jumping = useRef(null);
   jumping.current = ({ id: message, thread }) => {
     if (thread != null) location.hash = sheetHash(id, "thread", thread);
-    else if (location.hash.includes("/thread/")) leave();
+    else if (location.hash.includes("/thread/")) leaveFor(location.hash.replace(/\/thread\/.*$/, ""));
     if (message == null) return;
     if (!chat?.rows?.some((row) => row.id === message)) jump(message);
     setWanted(message);

@@ -3,7 +3,7 @@
 
 use serde_json::{json, Value};
 use std::fs;
-use wsx_core::task::chat::{chat_rows, Names};
+use wsx_core::task::chat::{self, chat_rows, Names};
 use wsx_core::task::checks::{self, CheckItem};
 use wsx_core::task::{chat_migrate, chats};
 
@@ -135,16 +135,17 @@ fn an_old_log_is_rewritten_to_the_places_it_showed() {
     assert!(of(10)["asks"].is_null() && of(23)["asks"].is_null());
     assert_eq!(of(24)["asks"], true);
     assert_eq!(placed(11), (task.clone(), json!(10), null.clone()));
-    let answered = written
+    // ^ Message 11 closed the question by quoting the reply, so it stays closed: `answered`
+    // follows it, as does the log's own dismiss, both naming the entry that asks.
+    let answered: Vec<u64> = written
         .iter()
-        .find(|line| line["kind"] == "answered")
-        .unwrap();
-    assert_eq!(answered["id"], 24);
-    let read = written
+        .filter(|line| line["kind"] == "answered")
+        .filter_map(|line| line["id"].as_u64())
+        .collect();
+    assert_eq!(answered, [24, 24]);
+    assert!(written
         .iter()
-        .find(|line| line["kind"] == "thread_read")
-        .unwrap();
-    assert_eq!(read["key"], "reply-24");
+        .any(|line| line["kind"] == "thread_read" && line["key"] == "reply-24"));
 
     assert_eq!(
         placed(12),
@@ -162,7 +163,11 @@ fn an_old_log_is_rewritten_to_the_places_it_showed() {
         (&json!("task-7"), &json!(14), &json!([12]), &json!(""))
     );
 
+    // ^ The muted line becomes a bubble, and its thread does not turn unread for it.
     assert!(of(16)["quiet"].is_null(), "{}", of(16));
+    assert!(written
+        .iter()
+        .any(|line| line["kind"] == "thread_read" && line["key"] == "task-3"));
     assert_eq!(
         (&of(17)["quiet"], &of(19)["quiet"]),
         (&json!(true), &json!(true))
@@ -185,5 +190,6 @@ fn an_old_log_is_rewritten_to_the_places_it_showed() {
     assert_eq!(row("reply-21").thread.as_deref(), Some("task-617"));
     assert_eq!(row("reply-21").quoted.as_deref(), Some("지금도 오버뷰"));
     assert_eq!(row("message-6").quoted.as_deref(), Some("Done."));
+    assert!(chat::open_asks(&log, &[], "demo", 2_000).is_empty());
     fs::remove_dir_all(&state).unwrap();
 }

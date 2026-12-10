@@ -4,7 +4,7 @@
 //! ref: docs/design/chat-places.md "Migration"
 
 use super::chat::named_task;
-use super::chat_host::{first_line, says_nothing, ChatEntry, ChatEvent, Quote, Thread};
+use super::chat_host::{first_line, says_nothing, Author, ChatEntry, ChatEvent, Quote, Thread};
 use super::compose::{assemble, Segment};
 use super::store::{self, contains_bytes, ChatDir};
 use anyhow::{Context, Result};
@@ -108,6 +108,23 @@ struct Placed {
     place: Option<String>,
 }
 
+/// A question still open by the old rule: the reply's id, the entry that asks now and where, the
+/// line a quote of the reply carried and the one task it named.
+struct Question {
+    old: u64,
+    id: u64,
+    thread: Option<Thread>,
+    line: String,
+    task: Option<u32>,
+}
+
+/// When the lead last wrote a bubble in a thread, and when the owner last wrote or read there.
+#[derive(Default)]
+struct Heard {
+    lead: u64,
+    owner: u64,
+}
+
 /// One entry of a reply the old readers cut into parts: its id, first line and thread.
 struct Part {
     id: u64,
@@ -127,6 +144,8 @@ struct Old {
     parts: HashMap<u64, Vec<Part>>,
     /// The entry that asks, of a reply that became several.
     asking: HashMap<u64, u64>,
+    open: Vec<Question>,
+    heard: HashMap<Thread, Heard>,
     /// The new messages, which `assemble` reads their places from.
     log: Vec<ChatEntry>,
 }
@@ -139,22 +158,46 @@ impl Old {
         };
         match value["kind"].as_str() {
             Some("message") => {
+                let old = (
+                    value["quote"].as_u64(),
+                    value["text"].as_str().unwrap_or_default().to_string(),
+                );
                 self.message(&mut value);
-                if let Some(entry) = serde_json::to_vec(&value)
+                let entry = serde_json::to_vec(&value)
                     .ok()
-                    .and_then(|bytes| ChatEntry::read(&bytes))
-                {
-                    self.log.push(entry);
+                    .and_then(|bytes| ChatEntry::read(&bytes));
+                keep(&serde_json::to_vec(&value)?, out)?;
+                let Some(entry) = entry else {
+                    return Ok(());
+                };
+                if let Some(thread) = entry.thread() {
+                    self.heard.entry(thread).or_default().owner = entry.unix_ms;
                 }
-                keep(&serde_json::to_vec(&value)?, out)
+                if let Some(dismissed) = self.closes(&entry, old.0, &old.1) {
+                    keep(&serde_json::to_vec(&dismissed)?, out)?;
+                }
+                self.log.push(entry);
+                Ok(())
             }
             Some("reply") if value.get("answers").is_none() => {
-                for entry in self.reply(&value) {
-                    keep(&serde_json::to_vec(&entry)?, out)?;
+                let id = value["id"].as_u64().unwrap_or_default();
+                let entries = self.reply(&value);
+                let muted = value["quiet"].as_bool().unwrap_or_default();
+                for entry in &entries {
+                    keep(&serde_json::to_vec(entry)?, out)?;
+                    if let Some(read) = self.hear(entry, muted) {
+                        keep(&serde_json::to_vec(&read)?, out)?;
+                    }
                 }
+                self.ask(id, value["text"].as_str().unwrap_or_default(), &entries);
                 Ok(())
             }
             Some("thread_read") => {
+                let at = value["unix_ms"].as_u64().unwrap_or_default();
+                let key = value["key"].as_str();
+                if let Some(thread) = key.and_then(|key| self.thread(Some(key))) {
+                    self.heard.entry(thread).or_default().owner = at;
+                }
                 if let Some(Thread::Reply(id)) =
                     value["key"].as_str().and_then(|key| self.part(key))
                 {
@@ -164,6 +207,8 @@ impl Old {
                 keep(line, out)
             }
             Some("answered") => {
+                self.open
+                    .retain(|question| Some(question.old) != value["id"].as_u64());
                 if let Some(&asking) = value["id"].as_u64().and_then(|id| self.asking.get(&id)) {
                     value["id"] = asking.into();
                     return keep(&serde_json::to_vec(&value)?, out);
@@ -172,6 +217,92 @@ impl Old {
             }
             _ => keep(line, out),
         }
+    }
+
+    /// A reply entry in a thread that stops being a muted line (`muted`) turns into a bubble the
+    /// owner never saw as news: where the thread was read, the mark stays.
+    fn hear(&mut self, entry: &ChatEntry, muted: bool) -> Option<ChatEntry> {
+        let ChatEvent::Reply { quiet: false, .. } = entry.event else {
+            return None;
+        };
+        let thread = entry.thread()?;
+        let heard = self.heard.entry(thread).or_default();
+        if !muted {
+            heard.lead = entry.unix_ms;
+            return None;
+        }
+        if heard.lead > heard.owner {
+            return None;
+        }
+        heard.owner = entry.unix_ms;
+        Some(ChatEntry {
+            unix_ms: entry.unix_ms,
+            event: ChatEvent::ThreadRead {
+                key: thread.to_string(),
+            },
+        })
+    }
+
+    /// Keep the question of old reply `id`, now asked by one of `entries`.
+    fn ask(&mut self, id: u64, text: &str, entries: &[ChatEntry]) {
+        let asking = entries.iter().find_map(|entry| match entry.event {
+            ChatEvent::Reply {
+                id,
+                asks: true,
+                thread,
+                ..
+            } => Some((id, thread)),
+            _ => None,
+        });
+        if let Some((asking, thread)) = asking {
+            self.open.push(Question {
+                old: id,
+                id: asking,
+                thread,
+                line: first_line(split_quote(text).1),
+                task: named_task(text),
+            });
+        }
+    }
+
+    /// The question the old rule closed with the owner's message `entry`, which quoted `quote`
+    /// and read `text`: an `answered` line for it when the rule of the new fields would not.
+    fn closes(&mut self, entry: &ChatEntry, quote: Option<u64>, text: &str) -> Option<ChatEntry> {
+        if !matches!(
+            entry.event,
+            ChatEvent::Message {
+                from: Author::Owner,
+                ..
+            }
+        ) {
+            return None;
+        }
+        let at = match (quote, split_quote(text).0) {
+            (Some(id), _) => self.open.iter().rposition(|question| question.old == id),
+            (None, Some(line)) => self
+                .open
+                .iter()
+                .rposition(|question| question.line == line.trim())
+                .or_else(|| {
+                    let task = quoted_task(line)?;
+                    self.open
+                        .iter()
+                        .rposition(|question| question.task == Some(task))
+                }),
+            (None, None) => self.open.len().checked_sub(1),
+        }?;
+        let question = self.open.remove(at);
+        let thread = entry.thread();
+        let stays = match entry.quote() {
+            Some(Quote::Entry(of)) => *of != question.id,
+            Some(Quote::Task { task, .. }) => question.thread != Some(Thread::Task(*task)),
+            Some(Quote::Check { .. }) => true,
+            None => thread != question.thread && thread != Some(Thread::Reply(question.id)),
+        };
+        stays.then(|| ChatEntry {
+            unix_ms: entry.unix_ms,
+            event: ChatEvent::Answered { id: question.id },
+        })
     }
 
     /// The thread of the part key `reply-<id>-<n>`.
@@ -408,13 +539,15 @@ impl Old {
             })
         });
         let count = events.len();
-        let any_asks = events
+        // ^ One question stays one: the last entry that ends with it, else the last with words.
+        let question = events
             .iter()
-            .any(|event| matches!(event, ChatEvent::Reply { asks: true, .. }));
-        let words_end = events
-            .iter()
-            .rposition(|event| matches!(event, ChatEvent::Reply { see: None, .. }))
-            .unwrap_or_default();
+            .rposition(|event| matches!(event, ChatEvent::Reply { asks: true, .. }))
+            .or_else(|| {
+                events
+                    .iter()
+                    .rposition(|event| matches!(event, ChatEvent::Reply { see: None, .. }))
+            });
         let mut parts = Vec::new();
         for (n, event) in events.iter_mut().enumerate() {
             let ChatEvent::Reply {
@@ -434,8 +567,7 @@ impl Old {
             else {
                 continue;
             };
-            // ^ A reply that asked still asks: the entry that ends with the question, else the last.
-            *asking = asks && see.is_none() && (*asking || !any_asks && n == words_end);
+            *asking = asks && see.is_none() && question == Some(n);
             if *asking {
                 self.asking.insert(id, *part);
             }

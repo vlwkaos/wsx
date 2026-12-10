@@ -5,6 +5,7 @@
 import { ago, html, useEffect, useFollowEnd } from "./lib.js";
 import { SheetBar } from "./ui.js";
 import { Dots, runs } from "./bubbles.js";
+import { useReply } from "./reply.js";
 
 // The main chat's rows and each thread's bar (reply count and newest reply), by root key. A row in
 // a thread stays out of the main chat, also the one that asks: its root's bar says so. A row whose
@@ -63,21 +64,24 @@ export function ThreadLink({ row, bar, onOpen }) {
 // (lib.js `useFollowEnd`), and goes to it when the owner's own message comes in. `reading`: the
 // places the lead's running turn holds an unanswered message in; `typing` shows in this thread
 // when it is one.
-export function ThreadPage({ item: key, rows = [], draw, composer, onClose, grip, reading = [], typing = null }) {
+export function ThreadPage({ item: key, rows = [], draw, composer, onClose, onReply, grip, reading = [], typing = null }) {
   const shown = rowsOf(rows, key).map((row) => ({ ...row, first: undefined, last: undefined }));
   runs(shown, (row) => row.kind === "message");
   const root = rows.find((row) => row.key === key)?.thread ?? key;
   const { log, scrolled, toEnd } = useFollowEnd(`thread-${root}`, shown.length > 0);
+  // ^ Reply on a bubble quotes it in this thread's composer; without it the words quote nothing.
+  const [logRef, menu] = useReply(onReply, log);
   const newest = shown.at(-1);
   useEffect(() => { if (newest?.author === "owner") toEnd(); }, [newest?.key]);
   return html`
     <div class="page task-page thread-page">
       <${SheetBar} grip=${grip} onClose=${onClose}><span class="bar-label">Thread</span></${SheetBar}>
-      <div class="log thread-log" ref=${log} onScroll=${scrolled} role="log" aria-label="Thread">
+      <div class="log thread-log" ref=${logRef} onScroll=${scrolled} role="log" aria-label="Thread">
         ${shown.length ? shown.map((row) => draw(row, false, true))
           : html`<p class="empty">This thread is not in the part of the chat that is read.</p>`}
         ${reading.includes(root) && typing}
       </div>
       ${composer}
+      ${menu}
     </div>`;
 }
