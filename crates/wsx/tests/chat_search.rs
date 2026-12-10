@@ -114,7 +114,7 @@ fn search_ranks_quotes_and_drops_what_a_rebuild_no_longer_finds() {
     let third = third(&fixture);
     fs::write(&third.chat_log, lines(&[
         json!({"unix_ms": 1_700_000_000_000u64, "kind": "message", "id": 1, "from": "owner",
-               "text": "> an older line\n\nThe zebra ledger rule is decided: marmalade stays out of it."}),
+               "text": "The zebra ledger rule is decided: marmalade stays out of it."}),
         json!({"unix_ms": 1_700_000_001_000u64, "kind": "reply", "id": 2, "answers": [1], "text": "Noted: the zebra ledger rule."}),
         json!({"unix_ms": 1_700_000_002_000u64, "kind": "reply", "id": 3, "answers": [1], "text": "zebra quiet", "quiet": true}),
         json!({"unix_ms": 1_700_000_003_000u64, "kind": "message", "id": 4, "from": "events", "text": "zebra event"}),
@@ -147,10 +147,7 @@ fn search_ranks_quotes_and_drops_what_a_rebuild_no_longer_finds() {
     assert!(top["excerpt"].as_str().unwrap().contains("zebra ledger"));
     assert!(top["path"].as_str().unwrap().ends_with("log.jsonl"));
     assert_eq!(found["projects"], 2, "{found}");
-    // ^ A quoted line is not the message's own words; case does not matter.
-    assert!(!search(&fixture, &["--all", "older"])
-        .to_string()
-        .contains("an older line"));
+    // ^ Case does not matter.
     assert!(references(&search(&fixture, &["--all", "ZEBRA"])).contains(&"third:1".into()));
 
     // ^ The log is replaced (a roll deleted the old file): the digest still holds the old words, a

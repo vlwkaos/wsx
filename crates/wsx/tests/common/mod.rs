@@ -272,7 +272,10 @@ pub fn chat_runs_in(fixture: &Fixture, chat: &str, text: &str) -> String {
             .cloned()
             .unwrap_or_default();
         if let Some(reply) = log.iter().find(|e| {
-            e["kind"] == "reply" && e["to"].as_array().is_some_and(|to| to.contains(&id.into()))
+            e["kind"] == "reply"
+                && e["answers"]
+                    .as_array()
+                    .is_some_and(|to| to.contains(&id.into()))
         }) {
             return reply["text"].as_str().unwrap_or_default().to_string();
         }

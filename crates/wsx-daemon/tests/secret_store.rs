@@ -50,7 +50,7 @@ fn say(fixture: &Fixture, text: &str) -> String {
             .flatten()
             .find_map(|entry| {
                 let answers = entry["kind"] == "reply"
-                    && entry["to"]
+                    && entry["answers"]
                         .as_array()
                         .is_some_and(|to| to.contains(&id.into()));
                 answers.then(|| entry["text"].as_str().unwrap_or_default().to_string())

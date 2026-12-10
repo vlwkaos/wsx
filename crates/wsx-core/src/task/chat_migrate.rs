@@ -370,9 +370,7 @@ impl Old {
         } else if let Some(sent) = &sent {
             let of = key_id(sent).and_then(|id| self.placed.get(&id));
             let of = of.and_then(|root| root.place.clone());
-            let part = named
-                .and_then(|_| matched)
-                .and_then(|part| part.place.clone());
+            let part = named.and(matched).and_then(|part| part.place.clone());
             part.or(of).or_else(|| Some(sent.clone()))
         } else if let Some(quote) = quote {
             match parts {
