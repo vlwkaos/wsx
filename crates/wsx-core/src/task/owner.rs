@@ -196,6 +196,12 @@ pub fn apply_copy(
     launch: impl Fn(String, Vec<String>) -> Result<()>,
 ) -> Result<usize> {
     let dir = super::chats::open_chat(name)?;
+    // ^ What its agent writes after Apply has read the copy would go with the copy.
+    let status =
+        call_socket::<_, ChatResponse>(&dir.socket_path(), &ChatRequest::Status, HOST_TIMEOUT);
+    if status.is_ok_and(|status| status.busy) {
+        bail!("not applied: chat {name} is at work; apply when its turn ends");
+    }
     match super::private_copy::apply(&dir, seen) {
         Ok(files) => {
             copy_ended(&dir, true, files)?;

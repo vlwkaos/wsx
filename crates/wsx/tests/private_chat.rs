@@ -298,6 +298,11 @@ fn a_private_chats_copy_reaches_the_project_only_by_apply() {
     // ^ The owner's own change to a file the diff names: refused whole, nothing written.
     write("edited.txt", "mine\n");
     write("other.txt", "mine too\n");
+    // ^ While its agent is at work Apply waits: what it writes next would go with the copy.
+    fixture.json(&["chat", "say", "--to", "secret", "RUN sleep 5", "--json"]);
+    let said = refused(&fixture.wsx(&["chat", "close", "secret", "--apply"]));
+    assert!(said.contains("at work"), "{said}");
+    chat_runs_in(&fixture, "secret", "RUN true");
     let said = refused(&fixture.wsx(&["chat", "close", "secret", "--apply"]));
     assert!(said.contains("the project changed edited.txt"), "{said}");
     assert_eq!(read("edited.txt"), "mine\n");

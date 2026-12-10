@@ -198,8 +198,8 @@ pub fn ensure(dir: &ChatDir, main: &Path) -> Result<Option<(PathBuf, bool)>> {
     Ok(Some((copy, true)))
 }
 
-/// A bare git folder of wsx's own with no config of either checkout: no hook, filter or file
-/// monitor of the files it reads runs.
+/// A bare git folder of wsx's own with no config of either checkout: no hook, file monitor or
+/// filter that the copy names runs.
 struct Scratch(PathBuf);
 
 impl Drop for Scratch {
@@ -219,6 +219,9 @@ struct Open {
     /// The commit the changes are counted from.
     base: String,
 }
+
+/// A changed path and the copy's file there with whether it runs; none for a deletion.
+type Found = (Entry, Option<(Vec<u8>, bool)>);
 
 /// One path that differs from the base.
 struct Entry {
@@ -410,8 +413,8 @@ impl Open {
         args
     }
 
-    /// Every changed path with the copy's file there, none for a deletion.
-    fn files(&self) -> Result<Vec<(Entry, Option<(Vec<u8>, bool)>)>> {
+    /// Every changed path with the copy's file there.
+    fn files(&self) -> Result<Vec<Found>> {
         self.entries(&self.copy, true)?
             .into_iter()
             .map(|entry| {
@@ -426,7 +429,7 @@ impl Open {
     }
 
     /// A digest of the base and of the bytes themselves, which Apply writes.
-    fn seal(&self, files: &[(Entry, Option<(Vec<u8>, bool)>)]) -> String {
+    fn seal(&self, files: &[Found]) -> String {
         let mut seal = Sha256::new();
         seal.update(&self.base);
         for (entry, file) in files {
@@ -591,8 +594,9 @@ pub fn pending(dir: &ChatDir) -> Result<usize> {
 }
 
 /// Write the copy's changes into the project, uncommitted, and remove the copy: only the files
-/// the diff names, all of them or none. `seen` is the `seal` of what the owner was shown.
-/// Refused with `Conflict` when the project has its own change to one of them.
+/// the diff names. `seen` is the `seal` of what the owner was shown. Refused with `Conflict`,
+/// nothing written, when the project has its own change to one of them. A write that fails
+/// keeps the copy, and the next Apply writes the rest.
 pub fn apply(dir: &ChatDir, seen: Option<&str>) -> Result<usize> {
     let _lock = locked(dir)?;
     let Some(open) = Open::new(dir)? else {
