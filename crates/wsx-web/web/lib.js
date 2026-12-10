@@ -233,8 +233,6 @@ export function useFollowEnd(name, ready) {
   // may still grow (a diagram draws) after the log opens, while the log is too short to
   // scroll there yet.
   const restore = useRef(null);
-  // ^ The reader's wheel, touch, pointer or key on the log since the last mark.
-  const touched = useRef(false);
   // ^ After a jump the end is held, whatever still scrolls the log: the drag or the momentum from
   // before the tap is not the reader leaving. The time the log was last moved while held (the tap
   // first), null when not held; and the fingers on the screen at the log's last touch.
@@ -282,7 +280,6 @@ export function useFollowEnd(name, ready) {
     anchor.current = row ? { row, top: onScreen(row) } : null;
     top.current = element.scrollTop;
     full.current = element.scrollHeight;
-    touched.current = false;
     if (placed.current) seen();
   };
   // ^ Read from the log as it is: a chat that closes still has its rows when its hooks clean up.
@@ -319,31 +316,29 @@ export function useFollowEnd(name, ready) {
     readEnd();
     mark();
   };
-  // ^ The one test of who moved the log. Its own moves are all marked, so a move since the mark
-  // that comes with its scroll event is the reader's, and so is one after the reader's input before
-  // that event came (a row or the box changed in the same task: the end-hold pinned such a reader
-  // back to the end, 2026-11-24). Without either it is the browser's: its CSS anchor follows a row
-  // that changed above the view, also up while the rows grow below; read as the reader's, it left
-  // the log 37 px short of the end (2026-11-25). A box that changed height moves it by up to that
-  // change without the reader. The browser's anchor moves it to keep the reader's row in place, so
-  // marking there on its scroll event is right too.
-  const readerMoved = (element, scrolled) => {
-    if (!scrolled && !touched.current) return false;
+  // ^ The one test of who moved the log: its own moves are all marked and the stylesheet turns the
+  // browser's CSS anchor off (app.css .log), so a move since the mark is the reader's, also before
+  // its scroll event and with no finger down. iOS moves a flick or a bounce on its own thread: read
+  // as a change of the log, a poll's render wrote it back, over and over (2026-12-10). The browser
+  // still moves it for a box that changed height, by up to that change, and for content that got
+  // shorter, up to the new end.
+  const readerMoved = (element) => {
     const moved = element.scrollTop - top.current;
     const resized = Math.abs(element.clientHeight - height.current);
     if (Math.abs(moved) <= (resized ? resized + 1 : 1)) return false;
-    // ^ Only scrolling up leaves the end. A move down there is the browser's CSS anchor (a row
-    // above grew) or the pin's own late event, also while a row below grows in the same frame:
-    // read as the reader's, it left a late diagram 353 px above the end (2026-11-25).
+    if (moved < 0 && element.scrollHeight < full.current && element.scrollTop >= element.scrollHeight - element.clientHeight - 1) return false;
+    // ^ Only scrolling up leaves the end. A move down there is the pin's own late event, also while
+    // a row below grows in the same frame: read as the reader's, it left a late diagram 353 px
+    // above the end (2026-11-25).
     return !(atEnd.current && moved > 0);
   };
-  // Every change and, with `scrolled`, every scroll event: the reader's move first, then the hold.
-  const settle = (scrolled = false) => {
+  // Every change and every scroll event: the reader's move first, then the hold.
+  const settle = () => {
     const element = node.current;
     // A change may still arrive after the view closed.
     if (!element) return;
     if (!placed.current && loaded.current) return open();
-    if (placed.current && held.current == null && readerMoved(element, scrolled)) {
+    if (placed.current && held.current == null && readerMoved(element)) {
       height.current = element.clientHeight;
       restore.current = null;
       readEnd();
@@ -352,11 +347,7 @@ export function useFollowEnd(name, ready) {
     // ^ The end is kept only when the content or the box changed since the last mark: a reader who
     // scrolls down into the last 80 px flips `atEnd`, the render settles, and that must not pull the
     // log on to the end (a jump of up to 80 px in a frame while the finger is down).
-    // ^ Or the log moved up without the reader: rows that left the top and rows that came in at
-    // the same height change no height, and the browser's anchor moved the log up 173 px from the
-    // end (2026-11-25). A reader's move up never comes here (`readerMoved`).
-    const changed = element.scrollHeight !== full.current || element.clientHeight !== height.current
-      || element.scrollTop < top.current - 1;
+    const changed = element.scrollHeight !== full.current || element.clientHeight !== height.current;
     height.current = element.clientHeight;
     if (restore.current?.row.isConnected) {
       element.scrollTop = restore.current.row.offsetTop - restore.current.offset;
@@ -384,7 +375,6 @@ export function useFollowEnd(name, ready) {
     const input = (event) => {
       fingers.current = event.touches?.length ?? fingers.current;
       if (event.type === "touchend" || event.type === "touchcancel") return;
-      touched.current = true;
       // ^ A new gesture ends a held jump. What runs on does not: a finger's moves, and the events
       // of a wheel or a trackpad's momentum that follow each other.
       const wheel = event.type === "wheel";
@@ -479,7 +469,7 @@ export function useFollowEnd(name, ready) {
       const now = performance.now();
       held.current = !fingers.current && now - held.current > HOLD_QUIET_MS ? null : now;
     }
-    settle(true);
+    settle();
   };
   return { log, node, away, unread, since: entered.current.opened?.read ?? null, scrolled, toEnd, reveal };
 }

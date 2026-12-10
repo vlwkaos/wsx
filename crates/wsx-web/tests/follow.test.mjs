@@ -1,5 +1,5 @@
-// Where a chat's log is scrolled after "Jump to latest" (web/lib.js `useFollowEnd`) while a finger
-// drag or the momentum of a flick still runs: stub hooks and a stub log, no browser. Run by
+// Where a chat's or a thread's log is scrolled (web/lib.js `useFollowEnd`) while a finger drag or
+// the momentum of a flick still runs, after "Jump to latest" and at a render: stub hooks and a stub log, no browser. Run by
 // interact.rs with `node --test`.
 import { register } from "node:module";
 import { mock, test } from "node:test";
@@ -60,7 +60,7 @@ function open() {
   const addRow = () => {
     const at = log.children.length;
     log.children.push({
-      nodeType: 1, dataset: { key: `r${at}`, at: String(at + 1), in: "" }, offsetTop: at * ROW, offsetHeight: ROW,
+      nodeType: 1, isConnected: true, dataset: { key: `r${at}`, at: String(at + 1), in: "" }, offsetTop: at * ROW, offsetHeight: ROW,
       scrollIntoView() { log.scrollTop = this.offsetTop - BOX / 2; },
     });
     added?.();
@@ -180,4 +180,53 @@ test("a find's match near the end keeps its place after a jump", () => {
   assert.ok(place < page.end(), "the match is above the end");
   page.resize();
   assert.equal(page.log.scrollTop, place);
+});
+
+// ^ A poll renders the chat (the thread sheet draws its rows again) and the log settles after it.
+// iOS moves the log on its own thread, so that can be before the move's scroll event, with no
+// finger on the log: the log must stay where the momentum or the bounce has it.
+test("a render during a flick leaves the log where the momentum has it", () => {
+  const page = scrolledUp();
+  page.emit("touchend", []);
+  let own = page.log.scrollTop;
+  for (let step = 0; step < 5; step++) {
+    page.log.scrollTop = own -= 30;
+    page.resize();
+    assert.equal(page.log.scrollTop, own, `momentum frame ${step}`);
+    page.scroll(own);
+  }
+});
+
+test("a render as a flick leaves the end does not pull the log back", () => {
+  const page = open();
+  page.emit("touchstart", [{}]);
+  page.drag(10);
+  page.emit("touchend", []);
+  const own = page.end() - 40;
+  page.log.scrollTop = own;
+  page.resize();
+  assert.equal(page.log.scrollTop, own);
+});
+
+test("rows that grow above a reader who scrolled up keep the row they read in place", () => {
+  const page = scrolledUp();
+  const place = page.log.scrollTop;
+  for (const row of page.log.children.slice(1)) row.offsetTop += 50;
+  page.log.children.push({ ...page.log.children.at(-1), dataset: { key: "grown" } });
+  page.resize();
+  assert.equal(page.log.scrollTop, place + 50);
+});
+
+test("content that gets shorter under a reader is no move of theirs: the row they read stays", () => {
+  const page = scrolledUp();
+  page.log.scrollTop = page.end() - 100;
+  page.render().scrolled();
+  const read = page.log.children.find((row) => row.offsetTop >= page.log.scrollTop);
+  const on = read.offsetTop - page.log.scrollTop;
+  // ^ Two rows above go: the browser pushes the log up to its new end.
+  page.log.children.splice(0, 2);
+  for (const row of page.log.children) row.offsetTop -= 2 * ROW;
+  page.log.scrollTop = page.log.scrollTop;
+  page.resize();
+  assert.equal(read.offsetTop - page.log.scrollTop, on);
 });
