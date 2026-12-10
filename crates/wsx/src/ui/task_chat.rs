@@ -548,7 +548,12 @@ fn status(chat: &ChatScreen, width: usize, spinner: char) -> Line<'static> {
         } else {
             theme::TEXT_MUTED
         };
-        (words.clone(), color)
+        // ^ "Sent" stays until the next action: a running deploy must not wait for it.
+        let words = match &chat.deploying {
+            Some(deploying) if !failed => format!("{deploying} · {words}"),
+            _ => words.clone(),
+        };
+        (words, color)
     } else if chat.busy {
         let doing = chat.activity.as_deref().unwrap_or("thinking");
         (
@@ -1406,6 +1411,10 @@ mod tests {
         );
         chat.busy = true;
         assert!(text(&chat).contains("is working"), "{}", text(&chat));
+        chat.busy = false;
+        chat.deploying = Some("deploying 7f1d963c · 7m".into());
+        chat.notice = Some(("Sent".into(), false));
+        assert_eq!(text(&chat), "deploying 7f1d963c · 7m · Sent");
     }
 
     #[test]

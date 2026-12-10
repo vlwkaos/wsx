@@ -1321,6 +1321,8 @@ pub fn deny(scope: &Scope, id: &str, note: Option<String>) -> Outcome<Value> {
 pub struct Watch {
     stamps: HashMap<String, store::Stamp>,
     overviews: HashMap<u64, String>,
+    /// The projects whose last overview showed a running deploy.
+    deploying: HashSet<u64>,
     /// Each task's (state, revision) when last seen, by project; a project seen for the
     /// first time, as at a server start, notifies nothing.
     seen: HashMap<u64, HashMap<u32, (TaskState, u32)>>,
@@ -1733,6 +1735,10 @@ fn flush_needs(app: &Arc<App>, watch: &Watch, new: Vec<(u64, Key)>, badge: usize
 /// differs from the last one published.
 fn watch_overview(app: &Arc<App>, scope: &Scope, watch: &mut Watch) {
     let overview = overview(app, scope);
+    match overview["deploying"].is_null() {
+        true => watch.deploying.remove(&scope.project),
+        false => watch.deploying.insert(scope.project),
+    };
     let mut text = overview.to_string();
     // ^ The badge counts what asks more than a look at To check items: those fold into the
     // push's own line.
@@ -1829,7 +1835,10 @@ pub fn watch(app: &Arc<App>, snapshot: &Snapshot, watch: &mut Watch) {
     for scope in &scopes {
         let now = store::stamp(&scope.store);
         let before = watch.stamps.insert(scope.store.clone(), now.clone());
-        if before.as_ref() == Some(&now) {
+        // ^ A killed deploy changes no file: while one shows, each step asks whether it still runs.
+        let ended = watch.deploying.contains(&scope.project)
+            && store::running_deploy(&scope.store).is_none();
+        if before.as_ref() == Some(&now) && !ended {
             continue;
         }
         let changed: Vec<&PathBuf> = now
@@ -1864,7 +1873,7 @@ pub fn watch(app: &Arc<App>, snapshot: &Snapshot, watch: &mut Watch) {
                         .and_then(|parent| parent.file_name()?.to_str()?.parse().ok())
                         .is_some_and(|id| !ready(id))
             });
-        if !progress_only {
+        if !progress_only || ended {
             watch_overview(app, scope, watch);
         }
         if before.is_none() {
@@ -1874,6 +1883,7 @@ pub fn watch(app: &Arc<App>, snapshot: &Snapshot, watch: &mut Watch) {
     }
     let alive: HashSet<u64> = scopes.iter().map(|scope| scope.project).collect();
     watch.overviews.retain(|project, _| alive.contains(project));
+    watch.deploying.retain(|project| alive.contains(project));
     locked(&app.overviews).retain(|(project, _), _| alive.contains(project));
     watch.seen.retain(|project, _| alive.contains(project));
     watch.needs.retain(|project, _| alive.contains(project));

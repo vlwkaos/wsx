@@ -402,7 +402,6 @@ fn detail(task: &Value, rows: &[TaskRow]) -> Vec<Line<'static>> {
 /// The question's verb for an action that asks first.
 fn confirm_words(what: &str) -> &'static str {
     match what {
-        "pass" => "Pass and land",
         "land" => "Land",
         "close" => "Close",
         "handback" => "Hand back",

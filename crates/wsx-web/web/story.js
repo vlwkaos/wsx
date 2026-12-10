@@ -1,5 +1,5 @@
-// Show-me context: where the project stands (from the ledger) and what happens next to one
-// task (from the record and the result), in plain words written by wsx, never by a model
+// Show-me context: what happens next to one task (from the record and the result), in plain
+// words written by wsx, never by a model
 // (docs/web-client-tasks.md "Task sheet").
 import { ago, html, Icon, lastSentence, useEffect, useState } from "./lib.js";
 import { Markdown } from "./markdown.js";

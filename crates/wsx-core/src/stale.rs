@@ -616,7 +616,7 @@ fn run_pid(repo: &str, name: &str) -> Option<i32> {
 }
 
 /// `kill(pid, 0)`: a process another user owns (`EPERM`) is alive too.
-pub(crate) fn alive(pid: i32) -> bool {
+fn alive(pid: i32) -> bool {
     // SAFETY: signal 0 only checks that the process exists.
     (unsafe { libc::kill(pid, 0) } == 0)
         || std::io::Error::last_os_error().raw_os_error() == Some(libc::EPERM)

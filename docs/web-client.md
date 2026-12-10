@@ -220,7 +220,7 @@ Settings > UI has *Header*: *Top* (default) or *Bottom*. The choice is kept in t
 
 ### Event stream
 
-Events that fire while the stream is down or the page is in the background are lost, and a dead stream can look open. So the server sends `ping` every 10 s on a quiet stream, and a stream silent for 25 s opens again (`SILENT_MS`). On return (`visibilitychange`, `online`, `pageshow` from the back-forward cache) it reopens at once; a lost stream reopens after 0.25, 0.5, 1, 2, then every 5 s (`RETRY_MS`). Each open reads again what events would have changed: task overviews, the open chat and its `busy`, an open task or page sheet. A read gives up after 20 s and a chat message after 60 s; a chat read that gave up runs again when a change came during it.
+Events that fire while the stream is down or the page is in the background are lost, and a dead stream can look open. So the server sends `ping` every 10 s on a quiet stream, and a stream silent for 25 s opens again (`SILENT_MS`). On return (`visibilitychange`, `online`, `pageshow` from the back-forward cache) it reopens at once; a lost stream reopens after 0.25, 0.5, 1, 2, then every 5 s (`RETRY_MS`). Each open reads again what events would have changed: task overviews, the open chat and its `busy`, an open task sheet. A read gives up after 20 s and a chat message after 60 s; a chat read that gave up runs again when a change came during it.
 
 The device's budget is 240 requests a minute (`Paired`, `crates/wsx-web/src/http.rs`). A read refused with 429 waits its `Retry-After` and asks again, twice at most (`api.js`); a write is not repeated.
 

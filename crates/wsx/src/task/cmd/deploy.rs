@@ -23,7 +23,7 @@ use wsx_core::task::view::short_commit;
 use wsx_core::task::{
     copy, now_unix_ms,
     store::{self, TaskDir},
-    DeployKind, DeployRecord, RunningDeploy,
+    DeployKind, DeployRecord,
 };
 
 /// ^ A deploy or release longer than this is killed with its process group and recorded as
@@ -35,8 +35,8 @@ pub(crate) const DEPLOY_TIMEOUT: Duration = Duration::from_secs(2 * 3600);
 struct ShownAsRunning<'a>(&'a str);
 
 impl<'a> ShownAsRunning<'a> {
-    fn new(project_id: &'a str, running: &RunningDeploy) -> Self {
-        if let Err(error) = store::begin_deploy(project_id, running) {
+    fn new(project_id: &'a str, kind: DeployKind, commit: &str) -> Self {
+        if let Err(error) = store::begin_deploy(project_id, kind, commit) {
             eprintln!("this run does not show as running: {error:#}");
         }
         Self(project_id)
@@ -463,13 +463,7 @@ pub(crate) fn deploy(
     let path = copy::working_copy_path_named(&main, &format!("{name}-{}", std::process::id()))?;
     let commit = copy::create_detached(&main, &revision, &path)
         .map_err(|error| error.context(format!("nothing was run or recorded for this {name}")))?;
-    let running = RunningDeploy {
-        kind,
-        commit: commit.clone(),
-        pid: std::process::id(),
-        since_unix_ms: now_unix_ms(),
-    };
-    let _shown = ShownAsRunning::new(&project_id, &running);
+    let shown = ShownAsRunning::new(&project_id, kind, &commit);
     let started = Instant::now();
     // ^ The output's tail is kept like a check's: a failed deploy records it for the ledger.
     // ^ Like wsx's own push, the command's git and ssh reach the login session's agent when
@@ -539,6 +533,8 @@ pub(crate) fn deploy(
         output: (!succeeded).then(|| output.clone()),
     };
     store::append_deploy(&project_id, &record)?;
+    // ^ The record has the run now: it no longer reads as running.
+    drop(shown);
     removed.with_context(|| {
         format!(
             "the {name} was recorded, but its copy {} remains",

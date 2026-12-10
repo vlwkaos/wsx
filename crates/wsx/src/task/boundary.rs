@@ -331,7 +331,7 @@ impl Boundary {
     }
 
     /// A private chat's agent: it writes only inside the chat's own folder (`dir`, which it
-    /// has as `own`), also its sessions and `TMPDIR`; no project overview, no listed volume, no
+    /// has as `own`), also its sessions and `TMPDIR`; no listed volume, no
     /// adapter folder. It reaches the loopback at its model's port only, and binds nothing. So
     /// nothing it makes is where another agent reads, and no service of this Mac that forwards
     /// outside answers it. ref: docs/tasks.md "Private chats"

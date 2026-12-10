@@ -198,7 +198,7 @@ export function CheckBubble({ project, row, names, fresh, onReply, link }) {
 export const managerState = (chat, typing, stopped, running, now) => (typing ? "typing" : stopped ? "stopped" : running ? runningWords(running, now)
   : chat?.paused_until ? `paused until ${chat.paused_until}` : "");
 
-// "deploying 7f1d963c · 7m"; the minutes from the first full one.
+// "deploying 7f1d963c · 7m"; the minutes from the first full one (the TUI's `deploy_words`).
 function runningWords({ kind, commit, since_unix_ms }, now) {
   const minutes = Math.floor((now - since_unix_ms) / 60_000);
   return `${kind === "release" ? "releasing" : "deploying"} ${short(commit)}${minutes > 0 ? ` · ${minutes}m` : ""}`;

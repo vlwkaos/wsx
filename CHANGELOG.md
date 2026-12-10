@@ -6,6 +6,7 @@ Releases before 0.43.0 are on [GitHub Releases](https://github.com/vlwkaos/wsx/r
 
 ### Added
 
+- Deploy: while `wsx project deploy` or `release` runs, the open chat's second line says `deploying <commit> · <n>m` (web and TUI), and `wsx project deployed` and the ledger give it as `running`.
 - Chats: a project's main chat can be renamed like any chat (web ⋯ *Rename chat and lead*, TUI `R`, `wsx chat rename`); with no name it reads as its project.
 - Web: Settings > Notifications has a *Reminders* switch, and a switch that is on is *With sound* or *Silent* (an iPhone is told where iOS sets the sound). A task's next reminder replaces its last on the phone.
 - Tasks: `tasks.ownerReminder` (`enabled`, `firstHours`, `everyHours`) sets when you are reminded of a task that waits on you; Settings shows it.
@@ -56,7 +57,7 @@ Releases before 0.43.0 are on [GitHub Releases](https://github.com/vlwkaos/wsx/r
 - Deploy: wsx's deploy gate also runs the scenarios that the change since the last good deploy touches.
 - Release: `scripts/release.sh` refuses a version whose CHANGELOG.md section is over 20000 bytes.
 - CI: the `web` scenario's `chat` part runs on Ubuntu, its `tasks` part on macOS.
-- Web: on a phone the chat's top row is back, the name and ⋯, which holds Find in chat, Overview, Panels and Shell.
+- Web: on a phone the chat's top row is back, the name and ⋯, which holds Find in chat, Panels and Shell.
 - Web: screens are built from one set of components and one button system (36 px drawn, 44 px hit box); the lead reads "<project> lead"; the `@` list shows each chat's goal.
 - Web: Add project lists the git repositories under the host's home and says what a folder is before Add.
 - Web: a click outside a chat's folder sheet closes it.
@@ -71,7 +72,7 @@ Releases before 0.43.0 are on [GitHub Releases](https://github.com/vlwkaos/wsx/r
 - Tasks: a chat's fresh conversation after a rotation gets the owner's answers to that chat's questions (the newest 30, within 8 KiB), not only the last 8 exchanges, so an answer given early in a long job survives; a rule the owner states without being asked still needs the chat to note it.
 - Tasks: `tasks.lead.model` and `tasks.lead.rotateTokens` set the lead's own model and size limit (unset, the chats'); chats with a goal keep the manager's model and limit, and the web and TUI show the model the lead runs on.
 - `WSX_HOME` holds all of wsx's own folders (config, web sites, plugins, state, cache) for a second wsx on one machine. `scripts/dev.sh` sets only it and leaves `HOME` alone, so the dev instance's agents keep their own sign-in (a dev lead said "Not logged in").
-- Web: on a phone the chat's top row is back, the name and ⋯; Find in chat, Overview, Panels and Shell are items of ⋯.
+- Web: on a phone the chat's top row is back, the name and ⋯; Find in chat, Panels and Shell are items of ⋯.
 - Web: screens built from components (the Screens boards): one segmented control for the rail's screens, Settings sections and usage and panel tabs; rounded list rows on Home; one list box for the composer's lists, Add project and the list over the composer; the model as a tag; the rail on the surface.
 - Web: the lead reads "<project> lead" on its Home row and in its chat's top row, as its replies already did.
 - Web: Add project lists the git repositories found under the host's home, newest first, and a typed path's folders, in the composer's list (the TUI's `p` list, now one copy in wsx-core). Before Add it says what the folder is (branch, worktrees) and where it will show, or why it cannot be added. From New chat it goes back with the new project chosen.
@@ -89,7 +90,7 @@ Releases before 0.43.0 are on [GitHub Releases](https://github.com/vlwkaos/wsx/r
 - TUI: from 130 columns the chat has a rail of chats on its left (the manager, the open chats with their counts, For you). `^g` gives it the keys; `Enter` opens a chat. With a task open, `tab` goes chat, task, rail.
 - TUI: `⌥Enter` in the chat's message line starts a new line; the line grows to 5 rows.
 - TUI: a `#N` in a chat message is a link. `Enter` opens that task beside the chat (from 120 columns; narrower, it fills the pane) with its detail and actions; `tab` moves the keys between the chat and the task, and `Esc` closes it.
-- TUI: a mermaid block in the chat or the project overview is drawn as a Unicode diagram, coloured by part, by Pi's renderer (`lovely-mermaid`); a left-to-right flowchart too wide for it is drawn top to bottom. One that does not fit or does not fully parse is, in the chat, one link, `▸ diagram not drawn`, which says why (`Enter` shows its source), and in the overview its source.
+- TUI: a mermaid block in the chat is drawn as a Unicode diagram, coloured by part, by Pi's renderer (`lovely-mermaid`); a left-to-right flowchart too wide for it is drawn top to bottom. One that does not fit or does not fully parse is, in the chat, one link, `▸ diagram not drawn`, which says why (`Enter` shows its source).
 - Tasks: a ready task under auto land with checks gets a review job instead of the manager's review. Its host starts one fresh agent of the manager's settings (role `reviewer`, read-only on the working copy) with `wsx task review`'s text and `report.md`; it answers `land`, and the host lands, or `changes` with at most 10 findings, which go to the worker as a turn. After 2 rounds of changes, or with no verdict, the owner lands it. The log has `review{revision, round, verdict, findings, agent, usage}` (its spend counts as the task's `review` part), and the status reads "Ready, under review". A task without checks, or with `land.auto: false`, waits for the owner, also one the manager created. See docs/tasks.md "Review".
 - Tasks: a task's events start no manager turn. They reach the chat at once and its agent with its next turn. A plan and a paused task are the owner's: they show under *For you*, push, and remind after 4 h ("Plan ready, waiting for you", "Paused, waiting for you").
 - Tasks: a revision's report lists the `assert` lines it removed or changed ("Edited test checks", at most 10), so a change that passes by editing its tests shows at review.
@@ -107,6 +108,7 @@ Releases before 0.43.0 are on [GitHub Releases](https://github.com/vlwkaos/wsx/r
 
 ### Removed
 
+- The project overview: the web's *Overview* sheet, the TUI's `o`, the lead's `overview.md` and its size check. `wsx project deployed` still gives the last deploy and release, and a failed one's output.
 - Pi: the lean runner gets `PYGMALION_POLICY` and `PYGMALION_POLICY_SHA256` and its `pygmalion` refusals reach the task's log; Projp's Goal Run support is gone, and with it exchange receipts, which no bundled integration sends: `wsx agent exchange-receipt`, `agent report --exchange-receipts`, `delivery_sha256` and `exchange_input_binding`; a saved `completed` or `request_bound` exchange loads as `done_observed` or `pane_lifecycle`. Run `wsx agent install pi` to update the Pi integration (version 22).
 - Tasks: `wsx task preview` and `tasks.preview`, with the web's *Try* and the TUI's `T`; a config that still sets `tasks.preview` loads with an "unknown keys ignored" warning. A preview is designed again in `docs/design/orchestration.md`.
 - Scripts nothing ran (no CI job, config, release or scenario script called them): `bench-manager.py`, `test-agent-context.py`, `test-ui-state.py` with its `rendered_output_probe` and `terminal_owner_probe` helpers, `web-real-agent-check.py`, `test-pi-native.py`, `pi-native-fixture.mjs`, `test-agent-reporter.py`, `test-agent-reporter.mjs`, `test-pi-agent-status.mjs`, `runner-proof.py`, `local-model-proof.py`, `local-model.sh` and `render-ansi.mjs` (with its capture calls in `runtime-smoke.py`).

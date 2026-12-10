@@ -211,7 +211,7 @@ pub fn owner<'a>(
 
 /// The chat that looks at a list and the open chats and main chat it is told apart from:
 /// `owns` is `owner` for that chat, the one rule every list a chat shows reads (tasks,
-/// approvals, To check items, the overview, the ledger).
+/// approvals, To check items, the web overview, the ledger).
 #[derive(Debug, Clone)]
 pub struct Viewer {
     name: String,

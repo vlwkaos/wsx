@@ -66,7 +66,7 @@ pub enum Author {
     Owner,
     /// Written by wsx from task state changes and approval decisions.
     Events,
-    /// wsx asks the lead something itself: a shorter overview, the answer it only thought.
+    /// wsx asks the lead something itself: the answer it only thought.
     Recap,
     Peer {
         from: Party,

@@ -838,6 +838,9 @@ pub struct RunningDeploy {
     pub kind: DeployKind,
     pub commit: String,
     pub pid: u32,
+    /// When that process started (`runtime::process_identity`): a pid that was given out again
+    /// is not the run.
+    pub process_started_ms: u64,
     pub since_unix_ms: u64,
 }
 

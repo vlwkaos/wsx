@@ -29,7 +29,7 @@ dirs = "5"
 glob = "0.3"
 libc = "0.2"
 base64 = "=0.22.1"
-# ^ The chat's and the overview's markdown: the parser only (no HTML writer, no getopts).
+# ^ The chat's markdown: the parser only (no HTML writer, no getopts).
 pulldown-cmark = { version = "=0.13.6", default-features = false }
 
 # Binary-only

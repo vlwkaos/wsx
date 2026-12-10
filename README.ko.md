@@ -73,7 +73,7 @@ agent hook은 `wsx agent install claude`(또는 `pi`)로 설치합니다. [integ
 |---|---|
 | Workspace | `j/k` 이동, `h/l` 접기, `Enter` 선택, `m` 순서 변경, `[`/`]` project, `i/I` idle, `a/A` active, `n/N` attention(session과 할 일이 있는 project) |
 | Project | `p` 추가, `d` 등록 해제(`H`는 중단까지), `w` worktree, `u` routine, `e` config, `g` group, `v` panel, `M` 이 Mac의 panel, `t` task |
-| Task | `m` lead chat, `S` shell, `o` overview, `a` agent, `u` usage. task 상세에서 `L` land, `a` 답하기, `H` 직접 맡기 또는 돌려주기. chat에서 `i` 쓰기, `/` 찾기, `PgUp/PgDn` 페이지, `g/G` 처음 또는 최신, `?` 키 |
+| Task | `m` lead chat, `S` shell, `a` agent, `u` usage. task 상세에서 `L` land, `a` 답하기, `H` 직접 맡기 또는 돌려주기. chat에서 `i` 쓰기, `/` 찾기, `PgUp/PgDn` 페이지, `g/G` 처음 또는 최신, `?` 키 |
 | Worktree | `s` session, `r` alias, `d` 삭제 |
 | Session 또는 pane | `Enter` terminal, `x` 확인 또는 mute, `C` interrupt, `\|` 오른쪽 split, `-` 아래 split |
 | Routine | `Enter` 실행 기록, `r` 지금 실행, `Space` 켜기/끄기, `e` 편집, `d` 삭제 |

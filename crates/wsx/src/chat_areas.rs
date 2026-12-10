@@ -1,6 +1,6 @@
 //! Where chat mode drew each region in the last frame, and the one map from a point on the screen
 //! to the region under it (`Areas::at`). Every screen of chat mode (Home, For you, the sidebar,
-//! the chat, the task beside it, the chat's tasks, the overview) fills its own area while it
+//! the chat, the task beside it, the chat's tasks) fills its own area while it
 //! draws; the mouse reads them, so no screen keeps a copy of its layout. ref: docs/tasks.md "TUI"
 use ratatui::layout::Rect;
 use std::cell::{Cell, RefCell};
@@ -22,8 +22,6 @@ pub enum Spot {
     Task,
     /// The chat's tasks over the chat: the row under the point, none on the popup's border.
     Tasks(Option<usize>),
-    /// The overview, the help or a form: they take the pane and scroll as a whole.
-    Overlay,
 }
 
 /// The areas of the last frame; each is empty (`Rect::default`) while its region is not drawn.
@@ -46,8 +44,6 @@ pub struct Areas {
     pub offers_offset: Cell<usize>,
     pub task: Cell<Rect>,
     pub tasks: Cell<Rect>,
-    /// A region that takes the whole pane: the overview.
-    pub overlay: Cell<Rect>,
     /// The lines a typed message or find grows to (`chat.composer_lines`): a setting every frame
     /// reads from the config, kept here with what else the screens share.
     pub composer_lines: Cell<usize>,
@@ -75,7 +71,6 @@ impl Areas {
             &self.offers,
             &self.task,
             &self.tasks,
-            &self.overlay,
         ];
         drawn.iter().for_each(|area| area.set(Rect::default()));
         self.owners.borrow_mut().clear();
@@ -83,12 +78,9 @@ impl Areas {
         self.urls.borrow_mut().clear();
     }
 
-    /// The region at `(col, row)`: the topmost drawn one first (the overview, the chat's tasks over
-    /// the chat), then the task, the messages, the rest of the chat, the list.
+    /// The region at `(col, row)`: the topmost drawn one first (the chat's tasks over the chat),
+    /// then the task, the messages, the rest of the chat, the list.
     pub fn at(&self, col: u16, row: u16) -> Option<Spot> {
-        if inside(self.overlay.get(), col, row) {
-            return Some(Spot::Overlay);
-        }
         let tasks = self.tasks.get();
         if inside(tasks, col, row) {
             // ^ The popup's first and last rows are its border.
@@ -171,9 +163,6 @@ mod tests {
             Some(Spot::Tasks(None)),
             "nor is the bottom one"
         );
-        // ^ The overview takes the pane over all of it.
-        areas.overlay.set(rect(31, 0, 100, 20));
-        assert_eq!(areas.at(35, 3), Some(Spot::Overlay));
         areas.clear();
         assert_eq!(areas.at(35, 3), None, "a cleared frame maps nothing");
     }

@@ -1078,10 +1078,23 @@ pub fn adopt_deploy_lock(project_id: &str, fd: i32) -> Result<File> {
     Ok(unsafe { <File as std::os::unix::io::FromRawFd>::from_raw_fd(fd) })
 }
 
-/// Record the deploy or release that runs now, until `end_deploy`.
-pub fn begin_deploy(project_id: &str, running: &super::RunningDeploy) -> Result<()> {
+/// Record that this process runs a deploy or release of `commit` now, until `end_deploy`.
+pub fn begin_deploy(project_id: &str, kind: super::DeployKind, commit: &str) -> Result<()> {
+    let pid = std::process::id();
+    let running = super::RunningDeploy {
+        kind,
+        commit: commit.to_string(),
+        pid,
+        process_started_ms: process_started_ms(pid).context("cannot read this process's start")?,
+        since_unix_ms: super::now_unix_ms(),
+    };
     let path = ensure_project_dir(project_id)?.join(RUNNING_DEPLOY_FILE);
-    write_atomic(&path, &serde_json::to_vec(running)?)
+    write_atomic(&path, &serde_json::to_vec(&running)?)
+}
+
+fn process_started_ms(pid: u32) -> Option<u64> {
+    let (_, started) = crate::runtime::process_identity(i32::try_from(pid).ok()?).ok()?;
+    u64::try_from(started).ok()
 }
 
 pub fn end_deploy(project_id: &str) -> Result<()> {
@@ -1095,7 +1108,7 @@ pub fn running_deploy(project_id: &str) -> Option<super::RunningDeploy> {
     let path = project_dir(project_id).ok()?.join(RUNNING_DEPLOY_FILE);
     let bytes = read_bounded_if_exists(&path, 4096).ok()??;
     let running: super::RunningDeploy = serde_json::from_slice(&bytes).ok()?;
-    crate::stale::alive(i32::try_from(running.pid).ok()?).then_some(running)
+    (process_started_ms(running.pid)? == running.process_started_ms).then_some(running)
 }
 
 /// Append one deploy or release record to `tasks/<project-id>/deploys.jsonl`.

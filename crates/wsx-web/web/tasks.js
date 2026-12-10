@@ -576,7 +576,6 @@ function Sheet({ label, fit = false, side = false, onClose, children }) {
 // props `project`, `task`, `item`, `onClose`, `onMention`, `onReply` and `grip`, and uses the ones it needs.
 const SHEETS = {
   task: { Page: TaskPage, label: "Task", refocus: true },
-
   checks: { Page: ChecksPage, label: "To check", fit: true, refocus: true },
   usage: { Page: UsagePage, label: "Usage", fit: true },
   panels: { Page: PanelsPage, label: "Panels", fit: true },
@@ -935,7 +934,7 @@ export function Manager({ project: id, sheet = null, task = null, item = null, c
         <span class="bar-label">${room ? shown : project.name}</span>${chat?.manager.private ? html`<${PrivateMark} />` : null}
         ${chat && html`<span class="bar-projects">${[room && chat.manager.projects?.join(", "), `${chat.manager.name} (lead)`].filter(Boolean).join(" · ")}</span>`}
         ${!managerWord && chat?.manager.agent && html`<span class="bar-model" title="Model">${agentWords(chat.manager.agent)}</span>`}
-        ${managerWord && html`<span class="bar-state" key=${managerWord.replace(/ · .*/, "")} data-run=${(overview?.deploying && /^(deploy|releas)ing /.test(managerWord)) || undefined} data-tone=${typing ? "working" : stopped ? "danger" : null}>${typing
+        ${managerWord && html`<span class="bar-state" key=${managerWord.replace(/ · .*/, "")} data-run=${(!typing && !stopped && overview?.deploying) ? "" : undefined} data-tone=${typing ? "working" : stopped ? "danger" : null}>${typing
           ? html`<span class="typing-dots"><span class="visually-hidden">typing</span><${Dots} /></span>`
           : managerWord}</span>`}
       </div>

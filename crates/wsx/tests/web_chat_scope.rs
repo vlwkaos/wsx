@@ -335,3 +335,54 @@ fn the_server_sends_what_is_open_placed_and_counted() {
         "{listed}"
     );
 }
+
+// ref: docs/web-client-tasks.md "Project screen"
+#[test]
+fn an_open_page_hears_a_deploy_start_and_a_killed_one_end() {
+    // ^ The command runs until `go` exists, at most a minute.
+    let fixture = Fixture::with_tasks_config(
+        "  deploy:\n    command: 'i=0; while [ ! -e {root}/go ] && [ $i -lt 600 ]; do sleep 0.1; i=$((i+1)); done'\n",
+    );
+    // ^ wsxd lists the registered projects after a wsx client syncs them.
+    let synced = fixture.wsx(&["status", "--json"]);
+    assert!(synced.status.success(), "{synced:?}");
+    let (_server, site) = serve(&fixture);
+    let id = site.project_id("demo");
+    let mut events = site.send("GET", "/api/events", None).lines();
+    // The project's next `tasks` event whose deploy runs, or does not.
+    let mut next = |running: bool| -> Value {
+        let deadline = Instant::now() + Duration::from_secs(30);
+        loop {
+            assert!(Instant::now() < deadline, "no event: running {running}");
+            let line = events.next().expect("the stream is open").expect("a line");
+            let Some(data) = line.strip_prefix("data:") else {
+                continue;
+            };
+            let data: Value = serde_json::from_str(data.trim()).unwrap_or_default();
+            let overview = data["project"] == id && data.get("deploying").is_some();
+            if overview && data["deploying"].is_null() != running {
+                return data["deploying"].clone();
+            }
+        }
+    };
+    let answer = fixture.json(&["project", "deploy", "--json"]);
+    let run = next(true);
+    assert_eq!(
+        (&run["kind"], &run["commit"]),
+        (&json!("deploy"), &answer["commit"]),
+        "{run}"
+    );
+
+    let store = fs::read_dir(fixture.root.join("state/wsx/tasks"))
+        .unwrap()
+        .filter_map(|entry| entry.ok().map(|entry| entry.path()))
+        .find(|path| path.join("deploying.json").exists())
+        .expect("the running record");
+    let left: Value =
+        serde_json::from_slice(&fs::read(store.join("deploying.json")).unwrap()).unwrap();
+    let pid = i32::try_from(left["pid"].as_u64().unwrap()).unwrap();
+    // SAFETY: the pid of the deploy this test started.
+    assert_eq!(unsafe { libc::kill(pid, libc::SIGKILL) }, 0, "{left}");
+    next(false);
+    fs::write(fixture.root.join("go"), "").unwrap();
+}
