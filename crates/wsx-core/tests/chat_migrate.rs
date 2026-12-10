@@ -238,6 +238,44 @@ fn an_old_log_is_rewritten_to_the_places_it_showed() {
         (&json!("Both."), &json!(30), &json!("task-3"))
     );
 
+    // ^ An old Reply on a To check item wrote the item and its verdict into the owner's words:
+    // those lines go; words that name another item are the owner's own.
+    let said = |id: u64, text: &str| {
+        json!({ "unix_ms": 2_002, "kind": "message", "id": id, "from": "owner",
+            "quote": { "check": "c1" }, "thread": "task-7", "text": text })
+    };
+    let text = fs::read_to_string(&path).unwrap();
+    let lines = [
+        said(33, "To check c1 replied: To check c2 replied 뭐야"),
+        said(34, "To check c1 failed: cut off"),
+        said(35, "To check c2 replied: typed by hand"),
+    ];
+    fs::write(
+        &path,
+        format!("{text}{}\n{}\n{}\n", lines[0], lines[1], lines[2]),
+    )
+    .unwrap();
+    assert!(chat_migrate::migrate(&dir).unwrap());
+    let words: Vec<String> = fs::read_to_string(&path)
+        .unwrap()
+        .lines()
+        .map(|line| serde_json::from_str::<Value>(line).unwrap())
+        .filter(|line| {
+            line["kind"] == "message"
+                && line["id"].as_u64().is_some_and(|id| (33..=35).contains(&id))
+        })
+        .map(|line| line["text"].as_str().unwrap().to_string())
+        .collect();
+    assert_eq!(
+        words,
+        [
+            "To check c2 replied 뭐야",
+            "cut off",
+            "To check c2 replied: typed by hand"
+        ]
+    );
+    assert!(!chat_migrate::migrate(&dir).unwrap());
+
     // ^ The web server's sweep: it comes back for a chat once its old host has left, and a
     // rewrite that fails then is said, not dropped.
     let after_the_host_left = |break_the_list: bool| -> Vec<String> {

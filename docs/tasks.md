@@ -392,10 +392,12 @@ There is no verdict per task: a task the checks prove lands, and what needs a pe
   | Item | Words | What happens |
   |---|---|---|
   | open | only `x` (also `X`, `ㅌ`) | skipped; the message is logged delivered with a quiet post "Skipped: <check>"; no turn |
-  | open | other words (at most `MAX_NOTE_BYTES`) | closes as `replied`; the words are its `note` (`note_said` the message) and go to the lead quoted, starting `To check <id> replied: `; longer words leave it open |
-  | passed or failed, no note | other words | kept as `note` and sent to the lead quoted (a failed one starts `To check <id> failed: `) |
+  | open | other words (at most `MAX_NOTE_BYTES`) | closes as `replied`; the words are its `note` (`note_said` the message) and go to the lead; longer words leave it open |
+  | passed or failed, no note | other words | kept as `note` and sent to the lead |
   | passed or failed, with a note | other words | go to the lead; the note stays |
   | closed | only `x` | quiet post "Already <state>: <check>" |
+
+  The logged message holds the owner's words as typed, with the item in its `quote`; the lead's turn text says the verdict from the item (`To check c4 replied; the item: "..."`, or `failed`).
 
   The message keeps the quote (chat row `quoted_check`) and is in the task's thread; the item keeps `owner_said` (a skipping `x`) and `note_said`. An unknown id loses the quote; an `x` quoting a message goes to the lead.
 

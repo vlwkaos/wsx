@@ -719,7 +719,7 @@ impl ChatRunner {
         mut thread: Option<Thread>,
     ) -> Result<u64> {
         // ^ A reply to a To check item: "x" skips it here and starts no turn; other words go on
-        // marked, quoting the item. The item keeps the message's id, so it is taken first.
+        // quoting the item. The item keeps the message's id, so it is taken first.
         // ref: `checks::item_reply`
         let mut reserved = None;
         if from != Author::Owner {
@@ -733,16 +733,12 @@ impl ChatRunner {
                 .into_iter()
                 .find(|item| item.id == *check);
             thread = thread.or(item.map(|item| Thread::Task(item.task)));
+            text = text.trim().to_string();
             match checks::item_reply(&self.dir.project_id, check, &text, message) {
-                ItemReply::Skip {
-                    text,
-                    item,
-                    check,
-                    was,
-                } => return Ok(self.skipped(message, text, (item, thread), &check, was)),
-                ItemReply::Words { text: words, item } => {
-                    (text, quote) = (words, item.map(|check| Quote::Check { check }));
+                ItemReply::Skip { item, check, was } => {
+                    return Ok(self.skipped(message, text, (item, thread), &check, was))
                 }
+                ItemReply::Words { item } => quote = item.map(|check| Quote::Check { check }),
             }
         }
         self.place(&mut quote, &mut thread);

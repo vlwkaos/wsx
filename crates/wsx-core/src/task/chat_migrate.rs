@@ -1,6 +1,7 @@
 //! The one-time rewrite of a chat's logs into stored places and quote references. It holds the
 //! only copy of the text matching the readers did before, frozen; nothing else calls it. An old
-//! reply line has `"to":[`: once no log of any chat holds one, delete this module.
+//! reply line has `"to":[`, and an old reply on a To check item names the item in the owner's
+//! words: once no log of any chat holds either, delete this module.
 //! ref: docs/design/chat-places.md "Migration"
 
 use super::chat::named_task;
@@ -16,6 +17,8 @@ use std::time::Duration;
 
 /// What an old reply line holds and no new one does.
 const OLD: &[u8] = br#""to":["#;
+/// How a message line starts its words when it may hold an old item reply.
+const VERDICT: &[u8] = br#""text":"To check "#;
 /// The original of a rewritten file keeps this suffix; nothing reads it.
 const BACKUP: &str = ".pre-places";
 
@@ -83,8 +86,28 @@ fn old_files(dir: &ChatDir) -> Result<Option<Files>> {
             }
         }
     }
-    let old = files.iter().any(|(_, bytes)| contains_bytes(bytes, OLD));
+    let old = files.iter().any(|(_, bytes)| {
+        contains_bytes(bytes, OLD)
+            || bytes.split(|byte| *byte == b'\n').any(|line| {
+                contains_bytes(line, VERDICT)
+                    && serde_json::from_slice::<Value>(line)
+                        .is_ok_and(|value| own_words(&value).is_some())
+            })
+    });
     Ok(old.then_some(files))
+}
+
+/// The owner's words of a message that an old Reply on a To check item wrote the item's id and
+/// verdict ahead of. Only the id its own `check` names: the same words typed by the owner stay.
+fn own_words(value: &Value) -> Option<&str> {
+    if value["kind"] != "message" || value["from"] != "owner" {
+        return None;
+    }
+    let check = value["quote"]["check"].as_str()?;
+    let said = value["text"].as_str()?;
+    let said = said.strip_prefix("To check ")?.strip_prefix(check)?;
+    said.strip_prefix(" replied: ")
+        .or_else(|| said.strip_prefix(" failed: "))
 }
 
 /// Rewrite `dir`'s logs when one holds an old line. Returns whether it did.
@@ -207,6 +230,9 @@ impl Old {
                     value["text"].as_str().unwrap_or_default().to_string(),
                 );
                 self.message(&mut value);
+                if let Some(words) = own_words(&value).map(str::to_string) {
+                    value["text"] = words.into();
+                }
                 let written = serde_json::to_vec(&value)?;
                 keep(&written, out)?;
                 let entry = ChatEntry::read(&written);

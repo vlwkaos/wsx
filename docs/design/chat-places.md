@@ -120,7 +120,7 @@ A chat whose host still runs the old code at that time (one mid-turn at the depl
 - **Splits**: only a reply that spans places is cut, by today's matcher, then through the same unanswered rule. Others stay one entry; a quote line inside their text stays as plain markdown. A spanning reply with no matching line stays one entry and keeps its quote.
 - A second run, after one that stopped between files, keeps the lines already rewritten. An unreadable To check list stops the run before anything is written.
 - **Quiet**: an old lead reply quiet only by the length rule loses `quiet` and becomes a bubble; a quiet host post and a `-` reply keep it.
-- **Quotes**: the leading quote line leaves the text. `quote` id kept; `check` becomes `Quote::Check`; a `#<n>:` line becomes `Quote::Task`. A leading `> ` line with no reference behind it stays: it is the owner's own text.
+- **Quotes**: the leading quote line leaves the text. `quote` id kept; `check` becomes `Quote::Check`; a `#<n>:` line becomes `Quote::Task`. A leading `> ` line with no reference behind it stays: it is the owner's own text. A `To check <id> replied: ` or `failed: ` ahead of the words goes too, when `<id>` is the message's own `check`: an old Reply wrote it there (#633), and the turn text now says it from the item.
 
 | Reference | After |
 |---|---|
@@ -136,10 +136,10 @@ A chat whose host still runs the old code at that time (one mid-turn at the depl
 
 Ids are then no longer rising along the log. The four `entry.id() <= id` stop tests in `chat.rs` and `chat_runner.rs` become "holds `id`". The project's search index is removed so it is rebuilt.
 
-**The follow-up.** Every chat folder is rewritten when no log line holds an old reply's `to`; this prints nothing:
+**The follow-up.** Every chat folder is rewritten when no log line holds an old reply's `to` or an item's verdict in the owner's words; this prints nothing:
 
 ```
-grep -l '"to":\[' ~/.local/state/wsx/tasks/chats/*/log*.jsonl
+grep -lE '"to":\[|"text":"To check c[0-9]+ (replied|failed): ' ~/.local/state/wsx/tasks/chats/*/log*.jsonl
 ```
 
 It then deletes:

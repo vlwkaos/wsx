@@ -536,6 +536,54 @@ fn each_answer_lands_in_its_messages_place_and_a_reply_quotes_the_one_picked() {
     );
     let state = row(&rows, &|row| row["id"] == unmarked);
     assert_eq!(state["thread"], root.as_str());
+
+    // ^ A Reply on a To check item stores the owner's words as typed, with the item beside
+    // them; the turn text the lead gets says the verdict.
+    let store = fs::read_dir(fixture.root.join("state/wsx/tasks"))
+        .unwrap()
+        .filter_map(Result::ok)
+        .find(|entry| entry.file_name().to_string_lossy().starts_with("demo-"))
+        .expect("the project's task store");
+    fs::write(
+        store.path().join("checks.jsonl"),
+        format!(
+            "{}\n",
+            json!({ "id": "c1", "task": 7, "revision": 1, "commit": "abc", "check": "the row",
+                "pass_if": "it is", "state": "open", "unix_ms": 1, "added_unix_ms": 1 })
+        ),
+    )
+    .unwrap();
+    let words = "looks off ECHO";
+    let replied = say(json!({ "text": words, "quote": { "check": "c1" } }));
+    settled(&|rows| rows.iter().any(|row| row["id"] == replied));
+    let log =
+        fs::read_to_string(fixture.root.join("state/wsx/tasks/chats/demo/log.jsonl")).unwrap();
+    let stored = log
+        .lines()
+        .filter_map(|line| serde_json::from_str::<Value>(line).ok())
+        .find(|line| line["kind"] == "message" && line["id"] == replied)
+        .expect("the stored message");
+    assert_eq!(
+        (&stored["text"], &stored["quote"]),
+        (&json!(words), &json!({ "check": "c1" }))
+    );
+    let named = format!(
+        "Owner (message {replied}, in thread task-7, To check c1 replied; the item: \"the row\"):\n{words}"
+    );
+    wait_for_turn(&fixture, &named);
+}
+
+/// Waits until a turn of the fake lead holds `text`.
+fn wait_for_turn(fixture: &Fixture, text: &str) {
+    let deadline = Instant::now() + Duration::from_secs(30);
+    while !fixture
+        .traces()
+        .iter()
+        .any(|trace| trace["turn"].as_str().is_some_and(|turn| turn.contains(text)))
+    {
+        assert!(Instant::now() < deadline, "no turn holds {text}");
+        std::thread::sleep(Duration::from_millis(200));
+    }
 }
 
 // ref: docs/web-client-tasks.md "Project screen"

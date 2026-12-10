@@ -239,6 +239,17 @@ fn a_tasks_check_items_and_the_talk_about_them_are_one_thread_under_its_row() {
         item("c2", "replied"),
         item("c3", "open"),
     ];
+    // ^ The turn text says the owner's verdict from the item: their stored words hold none.
+    for (message, id, said) in [
+        (&log[2], "c2", "To check c2 replied; the item: \"item c2\""),
+        (&log[3], "c3", "replying to To check c3: \"item c3\""),
+    ] {
+        assert_eq!(
+            named(message, &log, &items),
+            format!("message {}, in thread task-7, {said}", message.id().unwrap()),
+            "{id}"
+        );
+    }
     // ^ Outside the chat, a reply about a To check item is named by the item's task.
     assert_eq!(
         preview(&log, &log[4], 120),

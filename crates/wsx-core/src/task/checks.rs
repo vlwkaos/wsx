@@ -328,11 +328,10 @@ pub fn find_open<'a>(items: &'a [CheckItem], id: &str) -> Result<&'a CheckItem> 
 pub enum ItemReply {
     /// Words for the lead; `item` is the id the logged message quotes, none when no item has
     /// that id.
-    Words { text: String, item: Option<String> },
+    Words { item: Option<String> },
     /// The reply is just "x": the item is skipped now (`was` none), or was closed before
-    /// (`was` its state). `text` is the message as the chat shows it. No turn follows.
+    /// (`was` its state). No turn follows.
     Skip {
-        text: String,
         item: String,
         check: String,
         was: Option<CheckState>,
@@ -357,43 +356,24 @@ pub fn item_reply(project_id: &str, id: &str, words: &str, message: u64) -> Item
             .and_then(|items| items.into_iter().find(|item| item.id == id))
     };
     let Some(item) = find() else {
-        return ItemReply::Words {
-            text: words.to_string(),
-            item: None,
-        };
+        return ItemReply::Words { item: None };
     };
-    let item_id = Some(item.id.clone());
+    let said = ItemReply::Words {
+        item: Some(item.id.clone()),
+    };
     if !is_skip_key(words) {
-        // ^ Words on an open item are the owner's verdict: the item closes as replied and the
-        // lead gets them marked, as a failed item's words are. Over the note limit it stays open.
-        let replied = item.state == CheckState::Open
-            && !words.is_empty()
-            && words.len() <= MAX_NOTE_BYTES
-            && reply(project_id, &item.id, words, message).is_ok();
-        if replied {
-            return ItemReply::Words {
-                text: format!("To check {} replied: {words}", item.id),
-                item: item_id,
-            };
+        // ^ Words on an open item are the owner's verdict: the item closes as replied (over the
+        // note limit it stays open). On one the owner passed or failed with a button they are
+        // their note on it, once.
+        let noted = !words.is_empty() && words.len() <= MAX_NOTE_BYTES;
+        match item.state {
+            CheckState::Open if noted => drop(reply(project_id, &item.id, words, message)),
+            CheckState::Passed | CheckState::Failed if noted && item.note.is_none() => {
+                let _ = set_note(project_id, &item.id, words, message);
+            }
+            _ => {}
         }
-        // ^ Words on an item the owner passed or failed with a button are their note on it, once.
-        let noted = matches!(item.state, CheckState::Passed | CheckState::Failed)
-            && item.note.is_none()
-            && !words.is_empty()
-            && words.len() <= MAX_NOTE_BYTES;
-        if noted {
-            let _ = set_note(project_id, &item.id, words, message);
-        }
-        // ^ A failed item's words go marked as the web's Fail marked its mention: they start the fix.
-        let text = if item.state == CheckState::Failed && !words.is_empty() {
-            format!("To check {} failed: {words}", item.id)
-        } else {
-            words.to_string()
-        };
-        return ItemReply::Words {
-            text,
-            item: item_id,
-        };
+        return said;
     }
     if item.state == CheckState::Open {
         if let Some(skipped) = close(
@@ -406,7 +386,6 @@ pub fn item_reply(project_id: &str, id: &str, words: &str, message: u64) -> Item
         .and_then(|rows| rows.into_iter().next())
         {
             return ItemReply::Skip {
-                text: words.to_string(),
                 item: skipped.id,
                 check: skipped.check,
                 was: None,
@@ -417,12 +396,8 @@ pub fn item_reply(project_id: &str, id: &str, words: &str, message: u64) -> Item
     // could not be written, and the lead gets the words.
     let now = find().unwrap_or(item);
     match now.state {
-        CheckState::Open => ItemReply::Words {
-            text: words.to_string(),
-            item: item_id,
-        },
+        CheckState::Open => said,
         was => ItemReply::Skip {
-            text: words.to_string(),
             item: now.id,
             check: now.check,
             was: Some(was),
