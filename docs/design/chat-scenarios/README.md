@@ -1,8 +1,7 @@
 # One chat, each thing said once
 
 Status: built (#620; the owner agreed in wsx 7216 with the first pick of each choice: the lead's work notes go to the task's thread, `Talked to` cards stay, a failed deploy shows no line). Also built (wsx 7125/7130): For you is the Threads list on the owner's turn (no pill or page; Home's row opens it), and the TUI's items are cards in the chat (no pinned strip, no fold). This replaces #620's
-earlier mockups ([chat-timeline](../chat-timeline/README.md): the stage chip, one grey and the
-count of your turns stay as decided there) and #617's question where a running deploy shows
+earlier mockups (the stage chip, one grey and the count of your turns stay as decided there) and #617's question where a running deploy shows
 ([deploy-running](../deploy-running/README.md): option B, one state line in the header, is used in
 scenario 7).
 
