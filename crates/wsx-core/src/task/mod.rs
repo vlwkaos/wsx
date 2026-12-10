@@ -10,6 +10,7 @@ pub mod chains;
 pub mod chat;
 pub mod chats;
 pub mod chats_home;
+pub mod compose;
 pub mod checks;
 pub mod copy;
 
@@ -40,6 +41,7 @@ pub const AGENT_ENV: &[&str] = &[
     "RUSTUP_HOME",
 ];
 pub mod chat_host;
+pub mod chat_migrate;
 pub mod failure;
 pub mod history;
 mod lead_names;

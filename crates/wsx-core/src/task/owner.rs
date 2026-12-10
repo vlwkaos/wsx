@@ -151,10 +151,18 @@ pub fn say(
     text: String,
     from: Option<super::chat_host::Author>,
     short: Vec<super::chat_host::Short>,
+    quote: Option<super::chat_host::Quote>,
+    thread: Option<super::chat_host::Thread>,
 ) -> Result<ChatResponse> {
     send_starting(
         || Ok(ensure_lead(name, main, wsx, chat, &launch)?.1.socket_path()),
-        &ChatRequest::Say { text, from, short },
+        &ChatRequest::Say {
+            text,
+            from,
+            short,
+            quote,
+            thread,
+        },
     )
 }
 
@@ -227,6 +235,8 @@ pub fn apply_copy(
                     text,
                     Some(super::chat_host::Author::Events),
                     vec![short],
+                    None,
+                    None,
                 );
             }
             Err(error)
@@ -297,6 +307,8 @@ pub fn close_chat(
         text,
         Some(super::chat_host::Author::Events),
         vec![short],
+        None,
+        None,
     )
     .map(|_| Closed::Handed)
     .context("the chat is closed, but its hand-back did not reach the main chat")
@@ -379,6 +391,8 @@ pub fn fork(
                 // ^ The owner's words, already routed: `Owner`, so no router moves them again.
                 Some(super::chat_host::Author::Owner),
                 Vec::new(),
+                None,
+                None,
             )
         });
     // ^ The fork stands once the message is in the new chat's log, also when the answer did not

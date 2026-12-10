@@ -1519,7 +1519,12 @@ fn provider_name(provider: &str) -> String {
 
 /// A message's quote line (`quote_of`), or none when it has no words.
 fn quote_line(text: &str) -> Option<String> {
-    Some(wsx_core::task::chat_host::quote_of(text)).filter(|quote| !quote.is_empty())
+    // ^ A session chat's quote is words at the head of the message (`withQuote` in web/reply.js).
+    let words = text
+        .strip_prefix("> ")
+        .and_then(|rest| rest.split_once('\n'))
+        .map_or(text, |(_, words)| words);
+    Some(wsx_core::task::chat_host::first_line(words)).filter(|quote| !quote.is_empty())
 }
 
 fn queued_view(queued: &crate::queue::Queued, media: &Media) -> Value {

@@ -4943,6 +4943,8 @@ impl Host {
                     text.clone(),
                     Some(Author::Events),
                     vec![if wakes { short } else { short.quiet() }],
+                    None,
+                    None,
                 )?;
                 anyhow::ensure!(sent.ok, "{}", sent.message);
                 Ok(())

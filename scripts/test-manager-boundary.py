@@ -119,7 +119,7 @@ def run(wsx, wsxd, claude, model, work, owned):
     reply = None
     while reply is None and time.monotonic() < deadline:
         entries = cli('chat', 'read')['entries']
-        reply = next((e for e in entries if e['kind'] == 'reply' and asked['id'] in e['to']), None)
+        reply = next((e for e in entries if e['kind'] == 'reply' and asked['id'] in e['answers']), None)
         # ^ An account at its usage limit says nothing about this tree: EX_TEMPFAIL, whose result a
         # check-run never keeps (docs/tasks.md "Check-run").
         if reply is None and any(e['kind'] == 'limit' and e.get('until') for e in entries):

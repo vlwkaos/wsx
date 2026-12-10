@@ -129,35 +129,31 @@ pub enum ChatEvent {
         /// event is made; none for an owner's or a peer's message (docs/tasks.md "Chat host").
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         short: Vec<Short>,
-        /// The id of the message its leading `> <line>` quotes (`resolve_quote`): a tap on the
-        /// quote opens the chat there. None for a quote written before ids, or by hand.
+        /// What the words answer: the owner's Reply, a To check item or a task's ask row.
         #[serde(default, skip_serializing_if = "Option::is_none")]
-        quote: Option<u64>,
-        /// The To check item (`c<n>`) an owner's reply to it answers; its leading `> <line>` is the
-        /// item's check (`checks::item_reply`). A tap on the quote opens the item; the search finds
-        /// the message by it.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        check: Option<String>,
+        quote: Option<Quote>,
         /// The owner messages another chat's answer comes back for (`asked_for_owner`): the
         /// reply that passes it on answers them. Written with the answer; empty on any other
         /// message.
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         for_owner: Vec<u64>,
-        /// The key of the thread an owner wrote the message in (`take_thread`); none when
-        /// written in the main chat.
+        /// The thread the owner wrote the message in; none for the main chat.
         #[serde(default, skip_serializing_if = "Option::is_none")]
-        thread: Option<String>,
+        thread: Option<Thread>,
     },
     /// These messages went to the agent in one turn.
     Delivered { ids: Vec<u64> },
+    /// One entry of a lead's turn: the words about one answered message, in that message's
+    /// place (`compose::compose_reply`). A turn's entries are appended together.
     Reply {
         id: u64,
-        to: Vec<u64>,
+        /// The messages these words answer; each id of the turn is in one entry's.
+        answers: Vec<u64>,
         text: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         usage: Option<TurnUsage>,
-        /// A short reply to a turn of only events: the lead's own work, which the chat
-        /// shows as a muted line, not a message (`quiet_reply`, docs/tasks.md "Chat host").
+        /// Written quiet: a host post such as `Skipped: <check>`, drawn as a muted line, or a
+        /// reply that says nothing, drawn not at all. Never decided by length.
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         quiet: bool,
         /// The reply asks the owner (`asks_owner`); such a reply is never quiet. The chat tags it
@@ -177,9 +173,15 @@ pub enum ChatEvent {
         /// the chat sets it off in the secondary color (docs/tasks.md "Routines").
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         post: bool,
-        /// The id of the message its leading quote points at, as on `Message`.
+        /// What these words quote, when the chat shows it.
         #[serde(default, skip_serializing_if = "Option::is_none")]
-        quote: Option<u64>,
+        quote: Option<Quote>,
+        /// The thread these words are in; none for the main chat.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        thread: Option<Thread>,
+        /// No words of its own: its `answers` were answered in entry `see`, in another place.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        see: Option<u64>,
     },
     /// This lead's message to another project's lead (`say --from-chat`).
     Sent {
@@ -336,32 +338,30 @@ pub struct ChatEntry {
 
 /// The longest line that is a quiet reply or a progress line, as long as the web's first
 /// sentence (`firstSentence` in lib.js). A progress line is logged whole (`ChatEvent::Agent`).
+/// The longest line that is a progress line, as long as the web's first sentence
+/// (`firstSentence` in lib.js). A progress line is logged whole (`ChatEvent::Agent`).
 pub const LINE_CHARS: usize = 200;
 
-/// Whether a reply to a turn of only events is quiet: one line of at most 200 characters. A
-/// longer reply (a table, a list, paragraphs) is a message even after events.
-pub fn quiet_reply(text: &str) -> bool {
-    let text = text.trim();
-    !text.contains('\n') && text.chars().count() <= LINE_CHARS
-}
-
 /// Whether a text block of a turn, with a tool call after it, is progress and no part of the
-/// reply: one line of at most 200 characters that holds no `> message <id>` marker. Anything
-/// longer or in several lines is an answer, even before a tool call. The block stays in the
-/// log as an `Agent` line. ref: docs/tasks.md "Reply text"
+/// reply: one line of at most 200 characters that holds no marker line. Anything longer or in
+/// several lines is an answer, even before a tool call. The block stays in the log as an `Agent`
+/// line. ref: docs/tasks.md "Reply text"
 pub fn progress_line(text: &str) -> bool {
-    quiet_reply(text) && !text.contains(QUOTE_REF)
+    let text = text.trim();
+    !text.contains('\n')
+        && text.chars().count() <= LINE_CHARS
+        && !text.contains(QUOTE_REF)
+        && !text.contains(TASK_REF)
 }
 
-/// Whether a reply says nothing to the owner: `-` (nothing changed) or no text. It is quiet, and
-/// no chat shows it (docs/tasks.md "Chat host").
+/// Whether a reply says nothing to the owner: `-` (nothing changed) or no text. Such a reply is
+/// written quiet and no chat shows it (docs/tasks.md "Chat host").
 pub fn says_nothing(text: &str) -> bool {
     matches!(text.trim(), "" | "-")
 }
 
-/// Whether a reply asks the owner: its last line ends with a question mark. A reply that ends with
-/// a code block ends with its fence, and one that ends with a table with a row, which does not
-/// count; trailing emphasis or a closing bracket does not hide the mark.
+/// Whether a reply asks the owner: its last line ends with a question mark (a table row does
+/// not).
 pub fn asks_owner(text: &str) -> bool {
     let last = text.trim_end().lines().last().unwrap_or_default().trim();
     !last.starts_with('|')
@@ -370,81 +370,17 @@ pub fn asks_owner(text: &str) -> bool {
             .ends_with(['?', '？'])
 }
 
-/// The longest quoted line, its ellipsis included.
+/// The longest line a quote draws, its ellipsis included.
 const QUOTE_CHARS: usize = 120;
-/// A reply that opens with this and a message id quotes that message.
+/// The lead's marker line ahead of its words about one message (`compose::compose_reply`).
 pub const QUOTE_REF: &str = "> message ";
+/// The lead's marker line ahead of its words about one task, in a turn of only events.
+pub const TASK_REF: &str = "> task ";
 
-/// What an owner's message answers: a chat message by its id, or a To check item by its `c<n>`.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Answers {
-    Message(u64),
-    Check(String),
-    /// A task's row, by its line `#<n>: <what to do>` (`needs::Ask::line`).
-    Line(String),
-}
-
-/// Ahead of the owner's message, the thread it was written in: `> thread <row key>`.
-const THREAD_REF: &str = "> thread ";
-
-/// `text` as written in the thread `key`, if in one.
-pub fn written_in(text: String, key: Option<&str>) -> String {
-    match key {
-        Some(key) => format!("{THREAD_REF}{key}\n{text}"),
-        None => text,
-    }
-}
-
-/// A message split into the thread it was written in (`written_in`) and the rest. Only a row's
-/// key is one: a quoted line that begins with the word is the message's own.
-pub fn take_thread(text: String) -> (Option<String>, String) {
-    let key = |key: &str| {
-        let kinds = ["reply-", "message-", "task-", "check-"];
-        kinds.iter().any(|kind| key.starts_with(kind))
-            && key.len() <= 40
-            && key.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
-    };
-    match text
-        .strip_prefix(THREAD_REF)
-        .and_then(|rest| rest.split_once('\n'))
-    {
-        Some((thread, rest)) if key(thread) => (Some(thread.to_string()), rest.to_string()),
-        _ => (None, text),
-    }
-}
-
-/// `text` with the quote of what it answers ahead of it, the one form the host reads
-/// (`QUOTE_REF`, `checks::QUOTE_REF`): the web's say route, the TUI's composer and a reply's
-/// own quote build it here.
-pub fn answering(text: &str, answers: Option<&Answers>) -> String {
-    match answers {
-        None => text.to_string(),
-        Some(Answers::Message(id)) => format!("{QUOTE_REF}{id}\n\n{text}"),
-        Some(Answers::Check(id)) => format!("{}{id}\n\n{text}", super::checks::QUOTE_REF),
-        Some(Answers::Line(line)) => format!("> {line}\n\n{text}"),
-    }
-}
-
-/// The id a reply quotes with `> message <id>` on its first line.
-pub fn quoted_id(text: &str) -> Option<u64> {
-    let line = text.trim_start().strip_prefix(QUOTE_REF)?;
-    line.lines().next()?.trim().parse().ok()
-}
-
-/// A message split into its leading owner-format quote (`> <line>` and an empty line) and the
-/// words after it. The web's composer writes this format (`withQuote` in web/reply.js).
-pub fn split_quote(text: &str) -> (Option<&str>, &str) {
-    let Some((line, rest)) = text.strip_prefix("> ").and_then(|t| t.split_once('\n')) else {
-        return (None, text);
-    };
-    (Some(line), rest.strip_prefix('\n').unwrap_or(rest))
-}
-
-/// A message's first line without its own quote, cut to 120 characters: the line a quote of it
-/// carries, and the only cut of it (the web reads `quote` of a chat row).
-pub fn quote_of(text: &str) -> String {
-    let line = split_quote(text)
-        .1
+/// The first line of an entry's words, cut to 120 characters: the line a quote of it draws, and
+/// the only cut of it (the web reads `quote` of a chat row).
+pub fn first_line(text: &str) -> String {
+    let line = text
         .lines()
         .map(str::trim)
         .find(|line| !line.is_empty())
@@ -452,117 +388,95 @@ pub fn quote_of(text: &str) -> String {
     super::view::clip(line, QUOTE_CHARS)
 }
 
-/// A message that opens with `> message <id>` quotes that message in the owner's format
-/// (`> <its first line>` and an empty line) and keeps the id, so the chat needs no second format
-/// and a tap finds the message at any age. A chat's quote means "this answers that message",
-/// so it names only the owner's or another chat's message (`by_owner` false): its own replies and
-/// events drop the line like a bad or unknown id. The owner's Reply (`by_owner`) may also name a
-/// reply that says something. The message still stands, and the note says why. A later line that
-/// is only `> message <id>` (a reply that answers several messages) becomes that message's quote
-/// line, or goes the same way (`marker_ids`; task 572). Returns the text, the quoted id and the note.
-pub fn resolve_quote(
-    text: &str,
-    log: &[ChatEntry],
-    by_owner: bool,
-) -> (String, Option<u64>, Option<String>) {
-    let quote = |id: u64| {
-        log.iter()
-            .find_map(|entry| match &entry.event {
-                ChatEvent::Message {
-                    id: found,
-                    from: Author::Owner | Author::Peer { .. },
-                    text,
-                    ..
-                } if *found == id => Some(text),
-                ChatEvent::Reply {
-                    id: found,
-                    text,
-                    quiet: false,
-                    ..
-                } if by_owner && *found == id && !says_nothing(text) => Some(text),
-                _ => None,
-            })
-            .map(|said| quote_of(said))
-            .filter(|quote| !quote.is_empty())
-    };
-    let text = text.trim_start();
-    let Some(line) = text.strip_prefix(QUOTE_REF) else {
-        return (inline_quotes(text, &quote), None, None);
-    };
-    let (line, rest) = line.split_once('\n').unwrap_or((line, ""));
-    let rest = inline_quotes(rest.trim_start_matches('\n'), &quote);
-    let id = quoted_id(text);
-    match id.and_then(&quote) {
-        Some(quote) => (format!("> {quote}\n\n{rest}"), id, None),
-        None => (
-            rest,
-            None,
-            Some(format!(
-                "no owner or chat message {} to quote: line dropped",
-                line.trim()
-            )),
-        ),
-    }
+/// Where an entry is: the root of its thread, stored as the root row's key (`message-5`,
+/// `reply-7`, `task-617`). None is the main chat. This field is the one owner of thread
+/// membership; a root's own entry is not in its thread. ref: docs/design/chat-places.md
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(into = "String", try_from = "String")]
+pub enum Thread {
+    Message(u64),
+    Reply(u64),
+    Task(u32),
 }
 
-/// The ids of the lines of `text` that are only `> message <id>`, from the first column and
-/// outside a code fence: the leading one and any later.
-pub fn marker_ids(text: &str) -> Vec<u64> {
-    markers(text).filter_map(|(_, id)| id).collect()
-}
-
-/// Each line of `text` split on `\n`, with its id when it is a marker (`marker_ids`).
-fn markers(text: &str) -> impl Iterator<Item = (&str, Option<u64>)> {
-    let mut fenced = false;
-    text.split('\n').map(move |line| {
-        if line.trim_start().starts_with("```") {
-            fenced = !fenced;
+impl std::fmt::Display for Thread {
+    fn fmt(&self, out: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Message(id) => write!(out, "message-{id}"),
+            Self::Reply(id) => write!(out, "reply-{id}"),
+            Self::Task(task) => write!(out, "task-{task}"),
         }
-        let id = (!fenced)
-            .then(|| line.trim_end().strip_prefix(QUOTE_REF)?.parse().ok())
-            .flatten();
-        (line, id)
-    })
+    }
 }
 
-/// `text` with each marker line (`marker_ids`) made that message's quote line
-/// (`> <its first line>`), or dropped when `quote` finds none. Any other line stays.
-fn inline_quotes(text: &str, quote: &impl Fn(u64) -> Option<String>) -> String {
-    if marker_ids(text).is_empty() {
-        return text.to_string();
+impl std::str::FromStr for Thread {
+    type Err = String;
+
+    fn from_str(key: &str) -> Result<Self, String> {
+        let thread = match key.split_once('-') {
+            Some(("message", id)) => id.parse().ok().map(Self::Message),
+            Some(("reply", id)) => id.parse().ok().map(Self::Reply),
+            Some(("task", task)) => task.parse().ok().map(Self::Task),
+            _ => None,
+        };
+        thread.ok_or_else(|| format!("{key} is no thread"))
     }
-    markers(text)
-        .filter_map(|(line, id)| match id {
-            None => Some(line.to_string()),
-            Some(id) => quote(id).map(|quote| format!("> {quote}")),
-        })
-        .collect::<Vec<_>>()
-        .join("\n")
+}
+
+impl From<Thread> for String {
+    fn from(thread: Thread) -> Self {
+        thread.to_string()
+    }
+}
+
+impl TryFrom<String> for Thread {
+    type Error = String;
+
+    fn try_from(key: String) -> Result<Self, String> {
+        key.parse()
+    }
+}
+
+/// What an entry quotes: a reference, never words. The line a chat shows is drawn from the
+/// referent when it is read.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(untagged)]
+pub enum Quote {
+    /// A message or reply of this chat, by its id.
+    Entry(u64),
+    /// A To check item, by its `c<n>`.
+    Check { check: String },
+    /// A task's ask row, with the line it showed then: the row is no entry and its words change
+    /// with the task. Nothing is matched against the line.
+    Task { task: u32, line: String },
 }
 
 impl ChatEntry {
-    /// An entry as read from the log: a reply stored as quiet before the length rule keeps its
-    /// flag only when it is short, and one that `says_nothing` is quiet.
+    /// An entry as read from the log.
     pub(super) fn read(line: &[u8]) -> Option<Self> {
-        let mut entry: Self = serde_json::from_slice(line).ok()?;
-        if let ChatEvent::Reply { text, quiet, .. } = &mut entry.event {
-            *quiet = (*quiet && quiet_reply(text)) || says_nothing(text);
-        }
-        Some(entry)
+        serde_json::from_slice(line).ok()
     }
 
-    /// The id of the message this message or reply quotes (`ChatEvent::Message::quote`).
-    pub fn quote_id(&self) -> Option<u64> {
+    /// What this message or reply quotes.
+    pub fn quote(&self) -> Option<&Quote> {
         match &self.event {
-            ChatEvent::Message { quote, .. } | ChatEvent::Reply { quote, .. } => *quote,
+            ChatEvent::Message { quote, .. } | ChatEvent::Reply { quote, .. } => quote.as_ref(),
             _ => None,
         }
     }
 
-    /// The To check item an owner's message answers (`ChatEvent::Message::check`).
-    pub fn check_id(&self) -> Option<&str> {
+    /// The thread this message or reply is in; none for the main chat.
+    pub fn thread(&self) -> Option<Thread> {
         match &self.event {
-            ChatEvent::Message { check, .. } => check.as_deref(),
+            ChatEvent::Message { thread, .. } | ChatEvent::Reply { thread, .. } => *thread,
+            _ => None,
+        }
+    }
+
+    /// The words of a message or reply.
+    pub fn text(&self) -> Option<&str> {
+        match &self.event {
+            ChatEvent::Message { text, .. } | ChatEvent::Reply { text, .. } => Some(text),
             _ => None,
         }
     }
@@ -576,7 +490,6 @@ impl ChatEntry {
     }
 }
 
-/// The entries since the lead's last reply that are its own steps and lines, newest first.
 fn steps(log: &[ChatEntry]) -> impl Iterator<Item = (&str, bool)> {
     log.iter()
         .rev()
@@ -647,10 +560,10 @@ pub struct ChatState {
     /// The newest owner message a stand-in has answered.
     #[serde(skip_serializing_if = "is_zero")]
     pub provisional_to: u64,
-    /// The id of the lead's newest reply that says something: the turn text names it, since
-    /// a reply quotes a message by id.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub last_reply: Option<u64>,
+    /// The entries of the lead's newest reply that say something, with their places: the turn
+    /// text names them, since a reply quotes a message by id.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub last_replies: Vec<(u64, Option<Thread>)>,
     /// A provisional reply the lead's agent has not been told of yet.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub provisional: bool,
@@ -1016,7 +929,11 @@ pub fn asked_for_owner(log: &[ChatEntry], peer: &Party) -> Vec<u64> {
             ChatEvent::Delivered { ids } => {
                 turn.extend(ids.iter().filter(|id| !posted.contains(*id)))
             }
-            ChatEvent::Reply { post: true, to, .. } => posted.extend(to),
+            ChatEvent::Reply {
+                post: true,
+                answers,
+                ..
+            } => posted.extend(answers),
             // ^ A stand-in's reply ends no turn: the held one is still the chat's.
             ChatEvent::Reply {
                 provisional: None, ..
@@ -1059,6 +976,12 @@ pub enum ChatRequest {
         /// The chat's short form of an events message (`ChatEvent::Message::short`).
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         short: Vec<Short>,
+        /// What the owner's words answer (a Reply, a To check item, a task's ask row).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        quote: Option<Quote>,
+        /// The thread the owner wrote them in; none for the main chat.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        thread: Option<Thread>,
     },
     /// wsx writes to the owner with no lead turn: `event` as a delivered events message and
     /// `text` as the reply to it, with no usage. Refused while a turn runs: a reply after that

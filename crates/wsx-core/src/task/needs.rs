@@ -3,9 +3,9 @@
 //! items and Workspace marks, the ledger and the push. ref: docs/tasks.md "Asks"
 use super::{
     chat,
-    chat_host::{pending_approvals, split_quote, waiting_approvals, ApprovalLine, ChatEntry},
+    chat_host::{pending_approvals, waiting_approvals, ApprovalLine, ChatEntry, Thread},
     chats,
-    checks::{self, CheckItem},
+    checks,
     owner,
     status::{self, Holder},
     store::{self, ChatDir, TaskDir},
@@ -358,7 +358,7 @@ fn task_ask(dir: &TaskDir, record: &TaskRecord, kind: AskKind) -> Ask {
     let reason = waiting.map(|waiting| waiting.reason.as_str());
     // ^ A stop the lead could not answer is asked in the lead's own words.
     let lead = status::lead_ask(record);
-    let led = lead.as_ref().map(|ask| split_quote(&ask.text).1);
+    let led = lead.as_ref().map(|ask| ask.text.as_str());
     // ^ A question, the lead's or the result's own, keeps its words.
     let ready = (kind == AskKind::Land && led.is_none() && !asked).then(|| {
         let outcomes = result.as_ref().map(view::check_outcomes);
@@ -437,7 +437,6 @@ fn approval_ask(
     dir: &ChatDir,
     line: &ApprovalLine,
     log: &[ChatEntry],
-    checked: &[CheckItem],
 ) -> Option<Ask> {
     let ApprovalLine::Request {
         id,
@@ -453,7 +452,7 @@ fn approval_ask(
     let why = run.as_ref().map_or("", |run| run.why.as_str());
     let thread = match (task, chat::asked_by(log, *unix_ms)) {
         (Some(task), _) => thread::task_key(*task),
-        (None, Some(reply)) => thread::of_reply(log, reply, checked),
+        (None, Some(reply)) => thread::of_reply(log, reply),
         (None, None) => format!("approval-{id}"),
     };
     Some(Ask {
@@ -596,7 +595,6 @@ impl Attention {
             }
         }
         let checked = checks::open_items(project_id).unwrap_or_default();
-        let every = checks::read(project_id).unwrap_or_default();
         let now = super::now_unix_ms();
         let requests = |lines: Vec<&ApprovalLine>| {
             lines
@@ -618,17 +616,20 @@ impl Attention {
             for line in pending_approvals(&own) {
                 attention
                     .asks
-                    .extend(approval_ask(dir, line, log(), &every));
+                    .extend(approval_ask(dir, line, log()));
             }
             let mut asked = chat::asking(dir, now).unwrap_or_default();
             asked.retain(|ask| !told.contains(&(dir.chat.clone(), ask.id)));
             for ask in asked {
-                let thread = thread::of_reply(log(), ask.id, &every);
+                let thread = ask.thread.unwrap_or(Thread::Reply(ask.id));
                 attention.asks.push(Ask {
                     chat: dir.chat.clone(),
-                    task: chat::named_task(&ask.text),
-                    thread,
-                    text: split_quote(&ask.text).1.trim().to_string(),
+                    task: match thread {
+                        Thread::Task(task) => Some(task),
+                        _ => None,
+                    },
+                    thread: thread.to_string(),
+                    text: ask.text.trim().to_string(),
                     line: ask.quote,
                     since_unix_ms: ask.unix_ms,
                     ask: Some(ask.id),

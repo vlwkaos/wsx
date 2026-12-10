@@ -6,11 +6,11 @@ import { api } from "./api.js";
 import { ago, html, Icon, keepIn, plural, readMap, useCoalescedLoad, useEffect, useFollowEnd, useLayoutEffect, useMemo, useNow, useRef, useState } from "./lib.js";
 import { backTarget, can, chatHash, goBack, leaveFor, sheetHash, shows, state, touch, useEventLoad, useStore } from "./store.js";
 import { Back, confirmDialog, MoreMenu, PrivateMark, SheetPage, toast, useWide } from "./ui.js";
-import { STATE_WORDS, ThreadLink, ThreadPage, threadReply, threadsOf } from "./threads.js";
+import { STATE_WORDS, ThreadLink, ThreadPage, threadsOf } from "./threads.js";
 import { ComposerBox, grow, JumpButton, Suggestions, useDraft, useListKeys, useRecent, withNewLine } from "./chat.js";
-import { AskBubble, Bubble, CheckBubble, conversation, Dots, leadSpeaksLast, managerState, NeedLine, QuietReply, StatusLine, TalkLine, Typing } from "./bubbles.js";
+import { AskBubble, Bubble, CheckBubble, conversation, Dots, leadSpeaksLast, managerState, NeedLine, StatusLine, TalkLine, Typing } from "./bubbles.js";
 import { FindBar, FindButton } from "./find.js";
-import { markFound, quoteSplit, useReply, withQuote } from "./reply.js";
+import { markFound, useReply } from "./reply.js";
 import { useGesture, useKey } from "./interact.js";
 import { TaskPage } from "./task.js";
 import { ChecksPage } from "./checks.js";
@@ -108,7 +108,9 @@ function AskActions({ project, room, need }) {
   if (!can("task_act")) return null;
   const button = (label, onClick, tone) => html`
     <button class="button button-sm" type="button" key=${label} data-tone=${tone ?? null} disabled=${status.busy} onClick=${onClick}>${label}</button>`;
-  const send = (words) => run(() => api(`api/tasks/${project}/say`, { method: "POST", json: { text: withQuote(need.line, words), thread: need.thread, ...(room && { chat: room }) }, timeout: 60_000 }));
+  // ^ The words quote what is asked: the reply that asks, else the task's ask row.
+  const quote = need.ask ?? (need.task != null ? { task: need.task, line: need.line } : null);
+  const send = (words) => run(() => api(`api/tasks/${project}/say`, { method: "POST", json: { text: words, ...(quote != null && { quote }), ...asThread(need.thread), ...(room && { chat: room }) }, timeout: 60_000 }));
   const item = { kind: need.kind, task: need.task, approval: need.id, ask: need.ask, label: need.line };
   const decide = (action) => () => run(() => act(project, item, action));
   const actions = need.kind === "approval" ? [button("Deny", decide("deny"), "danger"), button("Approve", decide("approve"), "accent")]
@@ -325,9 +327,13 @@ function withMention(text, n) {
   return [text, /\s/.test(text[end]) ? end + 1 : end];
 }
 
-function ManagerComposer({ project, room, thread = null, reply, onSent, field, pills, tray }) {
+// The say request's `thread`: a key that names one (wsx-core `Thread`).
+const asThread = (key) => (/^(message|reply|task)-\d+$/.test(key ?? "") ? { thread: key } : {});
+
+function ManagerComposer({ project, room, thread = null, reply = null, onUnquote, onSent, field, pills, tray }) {
   const store = useStore();
-  // ^ Another chat's draft is its own, and so is a thread's (`thread`: its key; `reply`, the quote that keeps the lead's answer there, is fixed and not shown).
+  // ^ Another chat's draft is its own, and so is a thread's (`thread`: its root's key; `reply`: what
+  // the owner tapped Reply on, shown over the field until sent or removed).
   const draft = [project, room, thread].filter(Boolean).join("/");
   const [text, setText] = useState(() => readMap(DRAFTS_KEY)[draft] ?? "");
   const [caret, setCaret] = useState(0);
@@ -390,13 +396,12 @@ function ManagerComposer({ project, room, thread = null, reply, onSent, field, p
     setError("");
     try {
       const attachments = files.attachments.map((item) => item.hash);
-      const text = withQuote(reply?.line, body);
       // ^ A say may start the manager first: up to about 40 s (docs/tasks.md "Chat host").
-      const answer = await api(`api/tasks/${project}/say`, { method: "POST", json: { text: reply?.id != null || reply?.check ? body : text, attachments, ...(room && { chat: room }), ...(reply?.id != null && { quote_id: reply.id }), ...(reply?.check && { check: reply.check }), ...(thread && { thread }) }, timeout: 60_000 });
+      const answer = await api(`api/tasks/${project}/say`, { method: "POST", json: { text: body, attachments, ...(room && { chat: room }), ...(reply && { quote: reply.quote }), ...asThread(thread) }, timeout: 60_000 });
       field.current.value = "";
       files.attachments = [];
       changed();
-      onSent({ id: answer.id, text });
+      onSent({ id: answer.id, text: body, quoted: reply?.line ?? null });
     } catch (failure) {
       // The draft stays in the field; nothing was sent.
       setError(failure.message);
@@ -411,7 +416,7 @@ function ManagerComposer({ project, room, thread = null, reply, onSent, field, p
     send();
   };
   return html`
-    <${ComposerBox} files=${files} draft=${drafting} pills=${pills} tray=${tray} inputRef=${field}
+    <${ComposerBox} quote=${reply?.line} onQuote=${onUnquote} files=${files} draft=${drafting} pills=${pills} tray=${tray} inputRef=${field}
       mirror=${coloured && cuts.map((part) => typeof part === "string" ? part : html`<span class="composer-token">${part.word}</span>`)}
       list=${listOpen && html`<${Suggestions} label=${LIST_LABELS[mark]} active=${active} onHover=${setActive} onPick=${pick}
         options=${options}
@@ -652,13 +657,35 @@ function useManagerLog(id, room) {
     aim({ words: "", around: message });
     load();
   };
+  // ^ A tap on a quote whose bubble is not in its log (`Quote`, reply.js): the page goes to the
+  // quoted entry's place (`thread`, none for the main chat), reads the chat around the entry when
+  // the rows lack it, and shows it once it is drawn.
+  const [wanted, setWanted] = useState(null);
   const jumping = useRef(null);
-  jumping.current = jump;
+  jumping.current = ({ id: message, thread }) => {
+    if (thread != null) location.hash = sheetHash(id, "thread", thread);
+    else if (location.hash.includes("/thread/")) leave();
+    if (message == null) return;
+    if (!chat?.rows?.some((row) => row.id === message)) jump(message);
+    setWanted(message);
+  };
   useEffect(() => {
     const on = (event) => jumping.current(event.detail);
     addEventListener("quote-jump", on);
     return () => removeEventListener("quote-jump", on);
   }, []);
+  useEffect(() => {
+    if (wanted == null) return;
+    const frame = requestAnimationFrame(() => {
+      const place = location.hash.includes("/thread/") ? ".thread-log" : ".log:not(.thread-log)";
+      const node = document.querySelector(`${place} [data-id="${wanted}"]`);
+      if (!node) return;
+      dispatchEvent(new CustomEvent("quote-show", { detail: node }));
+      markFound(node);
+      setWanted(null);
+    });
+    return () => cancelAnimationFrame(frame);
+  });
   const back = () => {
     aim({ around: null });
     load();
@@ -772,7 +799,8 @@ export function Manager({ project: id, sheet = null, task = null, item = null, c
   const replyTo = (line, id, key) => {
     const row = everything.find((row) => row.key === key || (row.kind === "check" && row.item.id === id));
     const target = row ? row.thread ?? row.key : key ?? `check-${id}`;
-    setAimed(/^c\d+$/.test(id) ? { thread: target, line, check: id } : null);
+    // ^ The Reply quotes the bubble tapped: each is one entry, or a To check item.
+    setAimed(id == null ? null : { thread: target, line, quote: /^c\d+$/.test(id) ? { check: id } : Number(id) });
     // ^ The thread is open already: the route does not change, so the focus goes there at once.
     if (sheet === "thread" && rootOf(item) === target) {
       threadField.current?.focus();
@@ -876,7 +904,7 @@ export function Manager({ project: id, sheet = null, task = null, item = null, c
   const pending = sent && !all.some((row) => row.kind === "message" && row.id === sent.id);
   if (pending && sent.thread) {
     const root = everything.find((row) => row.key === sent.thread)?.thread ?? sent.thread;
-    everything.push({ kind: "message", key: "sending", author: "owner", name: "You", at: Date.now(), thread: root, pending: true, ...quoteSplit(sent.text) });
+    everything.push({ kind: "message", key: "sending", author: "owner", name: "You", at: Date.now(), thread: root, pending: true, text: sent.text, quoted: sent.quoted });
   }
   const { main: rows, bars } = threadsOf(everything);
   const openThread = (key) => { location.hash = sheetHash(id, "thread", key); };
@@ -884,7 +912,7 @@ export function Manager({ project: id, sheet = null, task = null, item = null, c
     const last = rows.at(-1);
     const grouped = last?.kind === "message" && last.author === "owner";
     if (grouped) last.last = false;
-    rows.push({ kind: "message", key: "sending", author: "owner", name: "You", at: Date.now(), first: !grouped, last: true, pending: true, ...quoteSplit(sent.text) });
+    rows.push({ kind: "message", key: "sending", author: "owner", name: "You", at: Date.now(), first: !grouped, last: true, pending: true, text: sent.text, quoted: sent.quoted });
   }
   const firstNew = since == null ? null : rows.find((row) => row.kind === "message" && row.author !== "owner" && !row.pending && row.at > since);
   const [recent, earlier] = useRecent(place, rows, firstNew, { all: finding || around != null, away });
@@ -911,10 +939,8 @@ export function Manager({ project: id, sheet = null, task = null, item = null, c
   // once its thread holds more than the ask and its To check items, as the TUI's (`thread_bars`).
   const draw = (row, isNew, inThread = false) => {
     const link = !inThread && html`<${ThreadLink} row=${row} bar=${bars.get(row.key)} onOpen=${openThread} />`;
-    // ^ In a thread a message's quote is what keeps it there, not words the reader needs: the thread shows them.
-    return row.kind === "message" ? html`<${Bubble} key=${row.key} project=${id} row=${inThread && row.quoted != null ? { ...row, quoted: null } : row} words=${words} fresh=${isNew} onNeed=${showNeed} link=${link} />`
+    return row.kind === "message" ? html`<${Bubble} key=${row.key} project=${id} row=${row} words=${words} fresh=${isNew} onNeed=${showNeed} link=${link} />`
     : row.kind === "line" ? html`<${StatusLine} key=${row.key} project=${id} row=${row} fresh=${isNew} />`
-    : row.kind === "quiet" ? html`<${QuietReply} key=${row.key} project=${id} row=${row} words=${words} fresh=${isNew} link=${link} />`
     : row.kind === "talk" ? html`<${TalkLine} key=${row.key} project=${id} row=${row} words=${words} all=${finding} />`
     : row.kind === "check" ? html`<${CheckBubble} key=${row.key} project=${id} row=${row} names=${names} fresh=${isNew} onReply=${replyTo} link=${link} />`
     : row.kind === "need" ? (inThread ? null : html`<${NeedLine} key=${row.key} row=${row} fresh=${isNew} onOpen=${openThread} />`)
@@ -995,8 +1021,8 @@ export function Manager({ project: id, sheet = null, task = null, item = null, c
       ${over && html`
         <${Sheet} key=${`${sheet}${task ?? ""}`} label=${task != null ? `${over.label} #${task}` : over.label} fit=${over.fit} side=${over.side} onClose=${leave}>
           ${(grip) => html`<${over.Page} project=${id} task=${task} item=${item} onClose=${leave} onMention=${answer} onReply=${replyTo} grip=${grip} room=${room}
-            rows=${everything} draw=${draw} reading=${reading} typing=${typing && html`<${Typing} name=${names.lead} line=${chat?.activity} joined=${false} />`} composer=${sheet === "thread" && can("task_act") && html`<${ManagerComposer} project=${id} room=${room} thread=${item}
-              field=${threadField} reply=${aimed?.thread === rootOf(item) ? aimed : threadReply(everything, item)}
+            rows=${everything} draw=${draw} reading=${reading} typing=${typing && html`<${Typing} name=${names.lead} line=${chat?.activity} joined=${false} />`} composer=${sheet === "thread" && can("task_act") && html`<${ManagerComposer} project=${id} room=${room} thread=${rootOf(item)}
+              field=${threadField} reply=${aimed?.thread === rootOf(item) ? aimed : null} onUnquote=${() => setAimed(null)}
               onSent=${(message) => { setAimed(null); setSent({ ...message, thread: item }); back(); }} />`} />`}
         </${Sheet}>`}
     </div>`;

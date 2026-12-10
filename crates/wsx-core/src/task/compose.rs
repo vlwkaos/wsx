@@ -1,0 +1,310 @@
+//! The lead's words, going in and coming out. In: how a turn's text names an owner message,
+//! its place and what it quotes. Out: the one writer of a reply (a turn's, a stand-in's, the
+//! migration's), which cuts the words at the lead's marker lines and files each part in the
+//! place of the message it answers. ref: docs/design/chat-places.md
+
+use super::chat::quoted_message;
+use super::chat_host::{
+    asks_owner, says_nothing, Author, ChatEntry, ChatEvent, Quote, Thread, QUOTE_REF, TASK_REF,
+};
+use super::checks::CheckItem;
+use super::view::clip;
+
+/// How much of a quoted entry the turn text shows.
+const OPENING_CHARS: usize = 300;
+
+/// A place as the turn text says it.
+pub fn place_words(thread: Option<Thread>) -> String {
+    match thread {
+        Some(thread) => format!("in thread {thread}"),
+        None => "in the main chat".into(),
+    }
+}
+
+/// How the turn text names an owner message: `message 7302, in thread task-617, replying to
+/// reply 7301 in thread task-617: "…"`. `log` holds the quoted entry, `checks` the quoted item.
+pub fn named(entry: &ChatEntry, log: &[ChatEntry], checks: &[CheckItem]) -> String {
+    let id = entry.id().unwrap_or_default();
+    let mut out = format!("message {id}, {}", place_words(entry.thread()));
+    let opening = |text: &str| clip(&text.split_whitespace().collect::<Vec<_>>().join(" "), OPENING_CHARS);
+    match entry.quote() {
+        Some(Quote::Entry(of)) => match log.iter().find(|entry| entry.id() == Some(*of)) {
+            Some(quoted) => {
+                let kind = match quoted.event {
+                    ChatEvent::Reply { .. } => "reply",
+                    _ => "message",
+                };
+                out.push_str(&format!(
+                    ", replying to {kind} {of} {}: \"{}\"",
+                    place_words(quoted.thread()),
+                    opening(quoted.text().unwrap_or_default())
+                ));
+            }
+            None => out.push_str(&format!(", replying to message {of}")),
+        },
+        Some(Quote::Check { check }) => {
+            let words = checks.iter().find(|item| item.id == *check);
+            let words = words.map_or_else(String::new, |item| {
+                format!(": \"{}\"", opening(&item.check))
+            });
+            out.push_str(&format!(", replying to To check {check}{words}"));
+        }
+        Some(Quote::Task { line, .. }) => out.push_str(&format!(", answering {line}")),
+        None => {}
+    }
+    out
+}
+
+/// A run of the words under one group of marker lines.
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+pub struct Segment {
+    /// The message ids its markers name, in order.
+    pub ids: Vec<u64>,
+    /// The task of its `> task <n>` marker.
+    pub task: Option<u32>,
+    pub text: String,
+}
+
+impl Segment {
+    fn marked(&self) -> bool {
+        !self.ids.is_empty() || self.task.is_some()
+    }
+}
+
+enum Marker {
+    Message(u64),
+    Task(u32),
+}
+
+/// A line that is only a marker, from the first column.
+fn marker(line: &str) -> Option<Marker> {
+    let line = line.trim_end();
+    if let Some(id) = line.strip_prefix(QUOTE_REF) {
+        return id.parse().ok().map(Marker::Message);
+    }
+    line.strip_prefix(TASK_REF)?.parse().ok().map(Marker::Task)
+}
+
+/// The ids the marker lines of `words` name: what `compose_reply`'s log must hold.
+pub fn marked(words: &str) -> Vec<u64> {
+    let ids = words.lines().filter_map(|line| match marker(line) {
+        Some(Marker::Message(id)) => Some(id),
+        _ => None,
+    });
+    ids.collect()
+}
+
+/// `words` cut at their marker lines (outside code fences), which are dropped. Words before the
+/// first marker join the first segment; markers with no words between them share the next
+/// words. A message marker `answerable` refuses is dropped and noted.
+fn segments(words: &str, answerable: impl Fn(u64) -> bool) -> (Vec<Segment>, Vec<String>) {
+    let mut found: Vec<Segment> = Vec::new();
+    let mut notes = Vec::new();
+    let mut open = Segment::default();
+    let mut lines: Vec<&str> = Vec::new();
+    let mut fenced = false;
+    for line in words.split('\n') {
+        if line.trim_start().starts_with("```") {
+            fenced = !fenced;
+        }
+        let Some(marker) = (!fenced).then(|| marker(line)).flatten() else {
+            lines.push(line);
+            continue;
+        };
+        if let Marker::Message(id) = marker {
+            if !answerable(id) {
+                notes.push(format!("no owner or chat message {id} to answer: line dropped"));
+                continue;
+            }
+        }
+        let text = lines.join("\n").trim().to_string();
+        if open.marked() && !text.is_empty() {
+            found.push(Segment {
+                text,
+                ..std::mem::take(&mut open)
+            });
+            lines.clear();
+        }
+        match marker {
+            Marker::Message(id) => open.ids.push(id),
+            Marker::Task(task) => open.task = Some(task),
+        }
+    }
+    open.text = lines.join("\n").trim().to_string();
+    match found.last_mut() {
+        // ^ Markers with no words after them, or words after a dropped line: the part before.
+        Some(last) if open.text.is_empty() => last.ids.extend(open.ids),
+        Some(last) if !open.marked() => {
+            last.text = format!("{}\n\n{}", last.text, open.text);
+        }
+        _ => found.push(open),
+    }
+    (found, notes)
+}
+
+struct Said<'a> {
+    from: &'a Author,
+    thread: Option<Thread>,
+    /// The one task all lines of an events message name.
+    task: Option<u32>,
+}
+
+fn said(log: &[ChatEntry], id: u64) -> Option<Said<'_>> {
+    log.iter().find_map(|entry| match &entry.event {
+        ChatEvent::Message {
+            id: of,
+            from,
+            short,
+            thread,
+            ..
+        } if *of == id => {
+            let task = short.first().and_then(|line| line.task);
+            Some(Said {
+                from,
+                thread: *thread,
+                task: task.filter(|_| short.iter().all(|line| line.task == task)),
+            })
+        }
+        _ => None,
+    })
+}
+
+/// The reply entries of `words`, the answer to the turn's messages `to`: one per segment, each
+/// in the place of the message it answers, then a pointer in every place that holds an owner
+/// message no segment is in. `log` holds `to` and every message the markers name. The caller
+/// sets `usage` on the first entry and what else is the turn's. Returns the entries and what to
+/// note about dropped lines.
+pub fn compose_reply(
+    words: &str,
+    to: &[u64],
+    log: &[ChatEntry],
+    next_id: impl FnMut() -> u64,
+) -> (Vec<ChatEvent>, Vec<String>) {
+    let answerable = |id| {
+        said(log, id).is_some_and(|said| matches!(said.from, Author::Owner | Author::Peer { .. }))
+    };
+    let (segments, notes) = segments(words, answerable);
+    (assemble(segments, to, log, next_id), notes)
+}
+
+/// `compose_reply` of segments already cut (the migration cuts old replies its own way).
+pub(super) fn assemble(
+    segments: Vec<Segment>,
+    to: &[u64],
+    log: &[ChatEntry],
+    mut next_id: impl FnMut() -> u64,
+) -> Vec<ChatEvent> {
+    let owner = |id: &u64| said(log, *id).is_some_and(|said| *said.from == Author::Owner);
+    // ^ A turn with no owner or chat message: the one task all its events name.
+    let events_task = || {
+        let tasks: Vec<Option<u32>> = to
+            .iter()
+            .map(|id| match said(log, *id) {
+                Some(said) if *said.from == Author::Events => said.task,
+                _ => None,
+            })
+            .collect();
+        let first = tasks.first().copied().flatten();
+        first.filter(|_| tasks.iter().all(|task| *task == first))
+    };
+    let newest = to.iter().copied().filter(owner).max();
+    let mut places: Vec<Option<Thread>> = Vec::new();
+    let mut answers: Vec<Vec<u64>> = Vec::new();
+    for segment in &segments {
+        let place = match (segment.ids.last(), segment.task, newest) {
+            (Some(id), ..) => said(log, *id).and_then(|said| said.thread),
+            (None, Some(task), _) => Some(Thread::Task(task)),
+            (None, None, Some(id)) => said(log, id).and_then(|said| said.thread),
+            (None, None, None) => events_task().map(Thread::Task),
+        };
+        let mut here: Vec<u64> = Vec::new();
+        for &id in &segment.ids {
+            if said(log, id).is_some_and(|said| said.thread == place) && !here.contains(&id) {
+                here.push(id);
+            }
+        }
+        places.push(place);
+        answers.push(here);
+    }
+    // ^ The turn's ids, and a marker's own, that no segment in their place holds.
+    let marked = segments.iter().flat_map(|segment| segment.ids.iter());
+    let mut rest: Vec<u64> = Vec::new();
+    for &id in to.iter().chain(marked) {
+        if !answers.iter().any(|here| here.contains(&id)) && !rest.contains(&id) {
+            rest.push(id);
+        }
+    }
+    let mut pointers: Vec<(Option<Thread>, Vec<u64>)> = Vec::new();
+    for id in rest {
+        let at = match said(log, id) {
+            Some(said) if *said.from == Author::Owner => {
+                match places.iter().position(|place| *place == said.thread) {
+                    Some(at) => at,
+                    None => {
+                        match pointers.iter_mut().find(|(place, _)| *place == said.thread) {
+                            Some((_, ids)) => ids.push(id),
+                            None => pointers.push((said.thread, vec![id])),
+                        }
+                        continue;
+                    }
+                }
+            }
+            Some(said) if *said.from == Author::Events => said
+                .task
+                .and_then(|task| {
+                    places
+                        .iter()
+                        .position(|place| *place == Some(Thread::Task(task)))
+                })
+                .unwrap_or(0),
+            _ => 0,
+        };
+        answers[at].push(id);
+    }
+    // ^ An unmarked reply quotes the message it answers when it will not sit under it.
+    let apart = quoted_message(log, to);
+    let ids: Vec<u64> = segments.iter().map(|_| next_id()).collect();
+    let mut entries: Vec<ChatEvent> = Vec::new();
+    for ((segment, id), (place, answers)) in segments
+        .into_iter()
+        .zip(&ids)
+        .zip(places.into_iter().zip(answers))
+    {
+        let quote = match segment.ids.is_empty() {
+            false => segment.ids.iter().find(|id| answers.contains(id)).copied(),
+            true => apart.filter(|id| answers.contains(id)),
+        };
+        let quiet = says_nothing(&segment.text);
+        entries.push(ChatEvent::Reply {
+            id: *id,
+            answers,
+            asks: !quiet && asks_owner(&segment.text),
+            quiet,
+            text: segment.text,
+            usage: None,
+            provisional: None,
+            level: None,
+            post: false,
+            quote: quote.map(Quote::Entry),
+            thread: place,
+            see: None,
+        });
+    }
+    for (place, answers) in pointers {
+        entries.push(ChatEvent::Reply {
+            id: next_id(),
+            answers,
+            text: String::new(),
+            usage: None,
+            quiet: false,
+            asks: false,
+            provisional: None,
+            level: None,
+            post: false,
+            quote: None,
+            thread: place,
+            see: ids.first().copied(),
+        });
+    }
+    entries
+}

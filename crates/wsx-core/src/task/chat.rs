@@ -3,12 +3,11 @@
 //! "Project screen"
 
 use super::chat_host::{
-    quote_of, says_nothing, split_quote, ApprovalLine, Author, ChatEntry, ChatEvent, Level, Party,
-    Short, STOPPED_BY_OWNER,
+    first_line, says_nothing, ApprovalLine, Author, ChatEntry, ChatEvent, Level, Party, Quote, Short,
+    Thread, STOPPED_BY_OWNER,
 };
 use super::checks::CheckItem;
 use super::store::{self, contains_bytes, ChatDir, FIRST_READ_BYTES};
-use super::thread::quoted_task;
 use crate::routine::RunRecord;
 use anyhow::{bail, Result};
 use serde::Serialize;
@@ -121,19 +120,15 @@ pub fn read_chat(dir: &ChatDir, window: &Window) -> Result<Vec<ChatEntry>> {
                 Some(at) => (log[..at].iter().filter(|e| in_chat(e)).rev())
                     .skip(before.saturating_sub(1))
                     .any(|e| e.id().is_some()),
-                None => log
-                    .iter()
-                    .any(|entry| entry.id().is_some_and(|at| at < *id)),
+                // ^ Ids do not rise along a migrated log: only the oldest file ends the read.
+                None => false,
             }
         });
     }
     dir.read_back(FIRST_READ_BYTES, |log| {
         let shown = match window {
             Window::Tail => log.iter().filter(|entry| in_chat(entry)).count() > CHAT_ENTRIES,
-            // ^ Ids grow: an entry at or before `id` means every entry after it is read.
-            Window::After(id) => log
-                .iter()
-                .any(|entry| entry.id().is_some_and(|at| at <= *id)),
+            Window::After(id) => log.iter().any(|entry| entry.id() == Some(*id)),
             Window::Find(_) | Window::Around(..) => false,
         };
         shown
@@ -291,16 +286,19 @@ fn find_from(log: &[ChatEntry], words: &str, names: &Names) -> Option<usize> {
 pub struct OpenAsk {
     pub id: u64,
     pub unix_ms: u64,
-    /// The line a quote of it carries (`quote_of`).
+    /// The line a quote of it draws (`first_line`).
     pub quote: String,
+    /// The thread the reply is in; none for the main chat.
+    pub thread: Option<Thread>,
     /// The reply as written.
     #[serde(skip)]
     pub text: String,
 }
 
 /// The replies that ask the owner (`asks`) and are not answered, oldest first. An owner
-/// message that quotes one, or the row of the task it is about, answers it; one with no quote answers the newest open one before
-/// it; one that quotes anything else answers none. A dismiss (`Answered`) answers its reply.
+/// message that quotes one answers it, as one that quotes a task's ask row answers the newest
+/// open one in that task's thread; one with no quote answers the newest open one in its own
+/// place; one that quotes anything else answers none. A dismiss (`Answered`) answers its reply.
 /// A question older than `ASKS_WITHIN_MS` before `now` asks no more (docs/tasks.md "Chat host").
 /// A reply whose turn made an approval request with a card (`asked_in_turn`) is no question: the
 /// card is the one item, and the decision settles it (docs/tasks.md "Approvals").
@@ -322,7 +320,7 @@ pub struct AnsweredAsk {
     /// The reply's last line, the one that asks (`asks_owner`'s rule).
     pub question: String,
     pub answer_id: u64,
-    /// The answer without its leading quote.
+    /// The answer.
     pub answer: String,
 }
 
@@ -349,23 +347,26 @@ fn walk_asks(
     // ^ The asking line of each open question, by reply id: what an answer answered.
     let mut questions: Vec<(u64, String)> = Vec::new();
     // ^ The turn began at its first delivery; its reply or the owner's stop ends it. A steer and
-    // a retry after a limit log `delivered` again.
+    // a retry after a limit log `delivered` again. The entries of one reply share the beginning.
     let mut turn_from: Option<u64> = None;
+    let mut replied_from: Option<u64> = None;
     for entry in log {
         match &entry.event {
             ChatEvent::Delivered { .. } => {
                 turn_from.get_or_insert(entry.unix_ms);
+                replied_from = None;
             }
             ChatEvent::Stopped { reason } if reason == STOPPED_BY_OWNER => turn_from = None,
             ChatEvent::Reply { id, text, asks, .. } => {
-                let from = turn_from.take();
-                if *asks && !asked_in_turn(approvals, chat, from, entry.unix_ms) {
+                replied_from = turn_from.take().or(replied_from);
+                if *asks && !asked_in_turn(approvals, chat, replied_from, entry.unix_ms) {
                     let line = text.trim_end().lines().last().unwrap_or_default().trim();
                     questions.push((*id, line.to_string()));
                     open.push(OpenAsk {
                         id: *id,
                         unix_ms: entry.unix_ms,
-                        quote: quote_of(text),
+                        quote: first_line(text),
+                        thread: entry.thread(),
                         text: text.clone(),
                     });
                 }
@@ -375,22 +376,19 @@ fn walk_asks(
                 from: Author::Owner,
                 text,
                 quote,
+                thread,
                 ..
             } => {
-                // ^ A quote with its id answers that question; an old one, by its line.
-                let (quoted, body) = split_quote(text);
-                let at = match (quote, quoted) {
-                    (Some(id), _) => open.iter().rposition(|ask| ask.id == *id),
-                    // ^ An answer to a task's row (`#<n>: ...`) answers the question about it.
-                    (None, Some(quoted)) => open
+                let at = match quote {
+                    Some(Quote::Entry(of)) => open.iter().rposition(|ask| ask.id == *of),
+                    Some(Quote::Task { task, .. }) => open
                         .iter()
-                        .rposition(|ask| ask.quote == quoted.trim())
-                        .or_else(|| {
-                            let task = quoted_task(quoted)?;
-                            open.iter()
-                                .rposition(|ask| named_task(&ask.text) == Some(task))
-                        }),
-                    (None, None) => open.len().checked_sub(1),
+                        .rposition(|ask| ask.thread == Some(Thread::Task(*task))),
+                    Some(Quote::Check { .. }) => None,
+                    // ^ Its own place, or the thread the question itself roots.
+                    None => open.iter().rposition(|ask| {
+                        ask.thread == *thread || *thread == Some(Thread::Reply(ask.id))
+                    }),
                 };
                 if let Some(at) = at {
                     let ask = open.remove(at);
@@ -403,7 +401,7 @@ fn walk_asks(
                         ask,
                         question,
                         answer_id: *id,
-                        answer: body.to_string(),
+                        answer: text.clone(),
                     });
                 }
             }
@@ -481,16 +479,21 @@ fn replies_to_events(dir: &ChatDir, task: u32, since: u64) -> Result<Vec<(u64, S
             {
                 events.push(*id);
             }
-            ChatEvent::Reply { id, to, text, .. } if to.iter().any(|id| events.contains(id)) => {
+            ChatEvent::Reply {
+                id, answers, text, ..
+            } if answers.iter().any(|id| events.contains(id)) => {
                 replies.push((*id, text.clone()));
             }
             // ^ The owner's answer to the task's row hands the stop back to the lead: what it
             // said before is not a try at the answer.
             ChatEvent::Message {
                 from: Author::Owner,
-                text,
+                quote,
+                thread,
                 ..
-            } if split_quote(text).0.and_then(super::thread::quoted_task) == Some(task) => {
+            } if *thread == Some(Thread::Task(task))
+                || matches!(quote, Some(Quote::Task { task: of, .. }) if *of == task) =>
+            {
                 replies.clear();
             }
             _ => {}
@@ -506,13 +509,13 @@ pub fn lead_replied(dir: &ChatDir, task: u32, since: u64) -> Result<Option<Strin
         .map(|(_, text)| text))
 }
 
-/// The open question of the lead that answers an event of task `task` and names it alone
-/// (`named_task`), the newest. A lead's answer in a thread about the task is not the task's ask.
+/// The open question of the lead that answers an event of task `task` and is in that task's
+/// thread, the newest. A lead's answer to the owner there is not the task's ask.
 pub fn lead_asked(dir: &ChatDir, task: u32, since: u64) -> Result<Option<OpenAsk>> {
     let answers = replies_to_events(dir, task, since)?;
     Ok(asking_since(dir, since)?.into_iter().rfind(|ask| {
         ask.unix_ms >= since
-            && named_task(&ask.text) == Some(task)
+            && ask.thread == Some(Thread::Task(task))
             && answers.iter().any(|(id, _)| *id == ask.id)
     }))
 }
@@ -544,8 +547,6 @@ pub enum RowKind {
     Message,
     /// A task's card, or the root of a thread the chat draws as a line.
     Line,
-    /// A quiet reply: the lead's own work, a muted line under its name.
-    Quiet,
     /// A new conversation, or the lead stopped.
     Note,
     /// What the lead and another chat said to each other, folded into one line that opens to
@@ -579,34 +580,6 @@ pub struct Names<'a> {
     pub own: &'a str,
 }
 
-/// What a muted row says as marks: one task, its new state and its checks. Built from the facts
-/// of the events the row is or answers (`Short`), never read from the lead's prose, so the
-/// web and the TUI draw the same marks (a `#n` link, a status chip, a check count).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-pub struct Token {
-    pub task: u32,
-    /// The task's state in the words of `task::status` (`landed`).
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub state: Option<String>,
-    /// `status::tone` of `state`.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub tone: Option<&'static str>,
-    /// How many checks passed, of how many.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub checks: Option<[u32; 2]>,
-}
-
-impl Token {
-    fn of(short: &Short) -> Option<Self> {
-        Some(Self {
-            task: short.task?,
-            tone: short.state.as_deref().and_then(super::status::tone),
-            state: short.state.clone(),
-            checks: short.checks,
-        })
-    }
-}
-
 /// One message of a `Talk` row.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Said {
@@ -618,9 +591,6 @@ pub struct Said {
     pub peer: Option<String>,
     pub text: String,
 }
-
-/// The most marks a muted reply shows.
-const TOKENS: usize = 4;
 
 /// One row of the chat.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -639,24 +609,26 @@ pub struct ChatRow {
     /// "Recap", "Reply", "To <name>", "Reply to <name>".
     #[serde(skip_serializing_if = "Option::is_none")]
     pub tag: Option<String>,
-    /// The message's leading quote (`split_quote`); `text` is the words after it.
+    /// The line of what the message quotes, drawn from the referent (`fill_quotes`).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub quoted: Option<String>,
     pub text: String,
-    /// A quiet reply's first sentence (`view::first_sentence`) when it says more: the chats show
-    /// it and a More that opens the rest.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub first_sentence: Option<String>,
-    /// The line a quote of this message carries (`quote_of`).
+    /// The line a quote of this message draws (`first_line`).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub quote: Option<String>,
-    /// The id of the message the leading quote points at: a tap goes to it at any age.
+    /// The id of the entry the message quotes: a tap goes to it at any age.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub quoted_id: Option<u64>,
-    /// The To check item the leading quote is the check of (`ChatEvent::Message::check`): a tap
-    /// goes to its bubble, else to the To check list at it.
+    /// The thread of the quoted entry, where a tap opens it; none for the main chat.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub quoted_thread: Option<String>,
+    /// The To check item the message quotes: a tap goes to its bubble, else to the To check
+    /// list at it.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub quoted_check: Option<String>,
+    /// A pointer (`ChatEvent::Reply::see`): no words, and its quote line says where the answer is.
+    #[serde(skip)]
+    pub pointer: bool,
     /// What the row asks the owner (`thread::mark_asks`): of a task's root, its thread's row; of
     /// a row in a thread, that ask.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -678,10 +650,6 @@ pub struct ChatRow {
     /// A `Talk` row's messages, oldest first; its `text` is empty.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub said: Vec<Said>,
-    /// The marks of an event line that changes a task's state, and of a muted reply to such
-    /// events: the newest per task, at most `TOKENS`.
-    #[serde(skip_serializing_if = "Vec::is_empty")]
-    pub tokens: Vec<Token>,
     /// A reply that asks the owner, with no owner message after it.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub asks: bool,
@@ -742,15 +710,15 @@ impl ChatRow {
             tag: None,
             quoted: None,
             text,
-            first_sentence: None,
             quote: None,
             quoted_id: None,
+            quoted_thread: None,
+            pointer: false,
             quoted_check: None,
             need: None,
             note: None,
             task: None,
             said: Vec::new(),
-            tokens: Vec::new(),
             asks: false,
             post: false,
             level: None,
@@ -769,16 +737,25 @@ impl ChatRow {
 
     /// A message of `author`, its leading quote apart.
     fn said(key: String, entry: &ChatEntry, author: Speaker, name: String, text: &str) -> Self {
-        let (quoted, body) = split_quote(text);
-        let quote = Some(quote_of(text)).filter(|quote| !quote.is_empty());
+        let (quoted, quoted_id, quoted_check) = match entry.quote() {
+            Some(Quote::Entry(id)) => (None, Some(*id), None),
+            Some(Quote::Check { check }) => (
+                Some(format!("To check {check}")),
+                None,
+                Some(check.clone()),
+            ),
+            Some(Quote::Task { line, .. }) => (Some(line.clone()), None, None),
+            None => (None, None, None),
+        };
         Self {
             author: Some(author),
             name: Some(name),
-            quoted: quoted.map(str::to_string),
-            quote,
-            quoted_id: entry.quote_id(),
-            quoted_check: entry.check_id().map(str::to_string),
-            ..Self::new(RowKind::Message, key, entry, body.trim().to_string())
+            quoted,
+            quote: Some(first_line(text)).filter(|quote| !quote.is_empty()),
+            quoted_id,
+            quoted_check,
+            thread: entry.thread().map(|thread| thread.to_string()),
+            ..Self::new(RowKind::Message, key, entry, text.trim().to_string())
         }
     }
 }
@@ -834,7 +811,6 @@ pub fn read_for(
         )?,
         None => Page::default(),
     };
-    note_landed(&mut page.rows, store_id);
     let asks = dir.map_or_else(Vec::new, |dir| {
         let attention = super::needs::Attention::read(store_id, settings.land_auto);
         super::thread::follow_tasks(&mut page.rows, &attention.words);
@@ -847,22 +823,6 @@ pub fn read_for(
         asks,
         checked: every,
     })
-}
-
-/// A landed task's line says what changed: the first line of its result's `changed`.
-fn note_landed(rows: &mut [ChatRow], store_id: &str) {
-    for row in rows {
-        let [token] = row.tokens.as_slice() else {
-            continue;
-        };
-        if row.kind != RowKind::Line || token.state.as_deref() != Some("landed") {
-            continue;
-        }
-        row.note = super::store::TaskDir::open(store_id, token.task)
-            .ok()
-            .and_then(|dir| super::view::read_result(&dir))
-            .and_then(|result| result["result"]["changed"][0].as_str().map(str::to_string));
-    }
 }
 
 /// A chat window read once: what the web, the TUI and `wsx chat read` all need.
@@ -897,7 +857,7 @@ pub fn page(
         let newest = read_chat(dir, &Window::Tail)?;
         if newest
             .iter()
-            .any(|entry| entry.id().is_some_and(|at| at <= *id))
+            .any(|entry| entry.id() == Some(*id))
         {
             log = newest;
         }
@@ -943,6 +903,22 @@ pub fn page(
     if after && !rows.is_empty() {
         let tail = chat_window(&log, &Window::Tail, names).0;
         rows = placed(rows, classify(tail, Some(checks)).1);
+    }
+    // ^ What a row quotes may be older than the window: read back to it.
+    fill_quotes(&mut rows, log.iter());
+    let missing: Vec<u64> = rows
+        .iter()
+        .filter(|row| row.quoted.is_none() || row.kind == RowKind::Line)
+        .filter_map(|row| row.quoted_id)
+        .collect();
+    if !missing.is_empty() {
+        let mut older = dir.read_around(FIRST_READ_BYTES, |log| {
+            let held = |id: &u64| log.iter().any(|entry| entry.id() == Some(*id));
+            missing.iter().all(held)
+        })?;
+        older.retain(|entry| entry.id().is_some_and(|id| missing.contains(&id)));
+        older.iter_mut().for_each(&mut edit);
+        fill_quotes(&mut rows, older.iter());
     }
     super::thread::mark_unread(&mut rows, &log);
     Ok(Page {
@@ -1049,7 +1025,7 @@ fn carrier<'a>(entries: impl IntoIterator<Item = &'a ChatEntry>, at: u64) -> Opt
         .iter()
         .position(|entry| reply(entry) && entry.unix_ms >= at)
         .filter(|&index| match &entries[index].event {
-            ChatEvent::Reply { to, .. } => !to.iter().any(|id| later.contains(id)),
+            ChatEvent::Reply { answers, .. } => !answers.iter().any(|id| later.contains(id)),
             _ => false,
         })
         .or_else(|| {
@@ -1158,9 +1134,45 @@ pub fn chat_rows(
     let states = super::thread::message_states(entries.iter().copied());
     super::thread::set_message_states(&mut rows, &states);
     super::thread::set_message_states(&mut queued, &states);
-    super::thread::place(&mut rows, entries);
+    fill_quotes(&mut rows, entries.iter().copied());
+    fill_quotes(&mut queued, entries.iter().copied());
+    super::thread::place(&mut rows);
     rows.extend(queued);
     rows
+}
+
+/// Draw each row's quote line from the entry it quotes, where `log` holds it.
+fn fill_quotes<'a>(rows: &mut [ChatRow], log: impl Iterator<Item = &'a ChatEntry> + Clone) {
+    for row in rows
+        .iter_mut()
+        .filter(|row| row.quoted.is_none() || row.kind == RowKind::Line)
+    {
+        let Some(id) = row.quoted_id else { continue };
+        let Some(entry) = log.clone().find(|entry| entry.id() == Some(id)) else {
+            continue;
+        };
+        let mut line = first_line(entry.text().unwrap_or_default());
+        if line.is_empty() {
+            line = format!("message {id}");
+        }
+        // ^ A root line for a thread older than the rows read says its root's words.
+        if row.kind == RowKind::Line {
+            row.text = line;
+            row.quoted_id = None;
+            continue;
+        }
+        let thread = entry.thread();
+        if row.pointer {
+            let place = match thread {
+                None => "in the main chat".to_string(),
+                Some(Thread::Task(task)) => format!("in #{task}"),
+                Some(_) => "in a thread".into(),
+            };
+            line = format!("Answered {place}: {line}");
+        }
+        row.quoted = Some(line);
+        row.quoted_thread = thread.map(|thread| thread.to_string());
+    }
 }
 
 /// What a host before the tag wrote after a turn that asked the owner: an events message
@@ -1186,9 +1198,11 @@ fn without_ask_lines<'a>(entries: &[&'a ChatEntry]) -> Vec<&'a ChatEntry> {
         .copied()
         .filter(|entry| match &entry.event {
             ChatEvent::Message { id, .. } => !old.contains(id),
-            ChatEvent::Reply { to, post: true, .. } => {
-                to.is_empty() || !to.iter().all(|id| old.contains(id))
-            }
+            ChatEvent::Reply {
+                answers,
+                post: true,
+                ..
+            } => answers.is_empty() || !answers.iter().all(|id| old.contains(id)),
             _ => true,
         })
         .collect()
@@ -1291,12 +1305,9 @@ fn push_row(rows: &mut Vec<ChatRow>, row: ChatRow) {
 /// The row of a chat reply. `approvals`: the ids of the pending approvals it carries. `said`:
 /// the messages of the window, which tell what the reply answers.
 ///
-/// The one rule of what reaches the owner as a bubble: a reply is a bubble when it answers an
-/// owner message, a chat's answer to the owner's question (`Message::for_owner`) or a recap (or
-/// none the window knows), asks, carries an approval or is a post. Any other reply, one to
-/// events or to another chat, is a muted line (`Quiet`) with the marks of the events it answers;
-/// its words open under it. A reply that says nothing (`-`) has no row.
-/// ref: docs/tasks.md "Chat host"
+/// Every reply that says something is a bubble. A host's quiet post is a muted line, a pointer
+/// is a bubble of its quote line alone, and a reply that says nothing (`-`) has no row unless it
+/// carries an approval. ref: docs/tasks.md "Chat host"
 fn reply_row(
     entry: &ChatEntry,
     approvals: Vec<String>,
@@ -1306,13 +1317,14 @@ fn reply_row(
     said: &HashMap<u64, &ChatEvent>,
 ) -> Option<ChatRow> {
     let ChatEvent::Reply {
-        to,
+        answers,
         text,
         quiet,
         id,
         provisional,
         post,
         level,
+        see,
         ..
     } = &entry.event
     else {
@@ -1323,87 +1335,62 @@ fn reply_row(
     if *post && waiting_task(text).is_some() {
         return None;
     }
-    let asking = asks.iter().any(|ask| ask.id == *id);
-    // ^ A reply to events keeps the rule of `quiet`: a long one, or one for the owner, is a
-    // message. A reply only to another chat's words is its own work, unless they answer a
-    // question asked for the owner.
-    let to_peers = !to.is_empty()
-        && to.iter().all(|id| {
-            matches!(
-                said.get(id),
-                Some(ChatEvent::Message {
-                    from: Author::Peer { .. },
-                    for_owner,
-                    ..
-                }) if for_owner.is_empty()
-            )
-        });
-    // ^ A quiet reply stays a muted line unless it carries an approval; a posted line is quiet.
-    let keeps = !approvals.is_empty() || (!*quiet && (asking || *post || level.is_some()));
-    if says_nothing(text) && !keeps {
-        return None;
-    }
-    if !keeps && (*quiet || to_peers) {
-        let text = text.trim();
-        let first = super::view::first_sentence(text);
-        let mut tokens: Vec<Token> = Vec::new();
-        for token in to.iter().filter_map(|id| match said.get(id) {
-            Some(ChatEvent::Message { short, .. }) => Some(short),
-            _ => None,
-        }) {
-            for token in token.iter().filter_map(Token::of) {
-                tokens.retain(|kept| kept.task != token.task);
-                tokens.push(token);
-            }
-        }
-        tokens.drain(..tokens.len().saturating_sub(TOKENS));
+    let mine = ChatRow::said(
+        row_key(entry, "reply"),
+        entry,
+        Speaker::Agent,
+        names.own.to_string(),
+        text,
+    );
+    if let Some(see) = see {
         return Some(ChatRow {
-            author: Some(Speaker::Agent),
-            name: Some(names.own.to_string()),
-            first_sentence: (first != text).then_some(first),
-            tokens,
-            ..ChatRow::new(
-                RowKind::Quiet,
-                row_key(entry, "reply"),
-                entry,
-                text.to_string(),
-            )
+            quoted_id: Some(*see),
+            quote: None,
+            pointer: true,
+            ..mine
         });
+    }
+    if approvals.is_empty() {
+        if says_nothing(text) {
+            return None;
+        }
+        if *quiet {
+            return Some(ChatRow {
+                kind: RowKind::Line,
+                author: None,
+                name: None,
+                quote: None,
+                ..mine
+            });
+        }
     }
     // ^ A pushed need is about the task whose event it answers: its row is that task's again.
     let task = post
         .then(|| {
-            to.iter()
+            answers
+                .iter()
                 .rev()
                 .find_map(|id| match said.get(id) {
-                    Some(ChatEvent::Message { short, .. }) => short
-                        .iter()
-                        .rev()
-                        .find_map(Token::of)
-                        .map(|token| token.task),
+                    Some(ChatEvent::Message { short, .. }) => {
+                        short.iter().rev().find_map(|short| short.task)
+                    }
                     _ => None,
                 })
                 .or_else(|| waiting_task(text))
         })
         .flatten();
     Some(ChatRow {
-        tag: to
+        tag: answers
             .iter()
             .any(|id| recaps.contains(id))
             .then(|| "Recap".into()),
         task,
-        asks: asking,
+        asks: asks.iter().any(|ask| ask.id == *id),
         post: *post,
         level: *level,
         approvals,
         provisional: provisional.clone(),
-        ..ChatRow::said(
-            row_key(entry, "reply"),
-            entry,
-            Speaker::Agent,
-            names.own.to_string(),
-            text,
-        )
+        ..mine
     })
 }
 

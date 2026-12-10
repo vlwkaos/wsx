@@ -35,22 +35,6 @@ export function rowsOf(rows, key) {
     .sort((left, right) => (left.key !== root) - (right.key !== root) || left.at - right.at);
 }
 
-// What a message in the thread `key` quotes, so the lead's reply and wsx-core keep it there: the
-// newest lead row with an id; else, in a task's thread (`task-<n>`), what the task asks (its line,
-// which names it), else its newest To check item; else its root.
-export function threadReply(rows, key) {
-  const shown = rowsOf(rows, key);
-  const lead = shown.findLast((row) => row.author !== "owner" && row.id != null && row.quote);
-  if (lead) return { line: lead.quote, id: lead.id };
-  const root = shown[0];
-  if (root?.turn && root.turn.kind !== "check") return { line: root.turn.line };
-  const item = shown.findLast((row) => row.kind === "check")?.item;
-  if (item) return { line: item.check, check: item.id };
-  const task = /^task-(\d+)$/.exec(key)?.[1];
-  if (task) return { line: `#${task}: more` };
-  return root?.id != null ? { line: root.quote ?? root.text, id: root.id } : null;
-}
-
 // What a thread's state says in its bar (wsx-core `ThreadState`, set on the root row).
 export const STATE_WORDS = { your_turn: "Your turn", lead_working: "Lead working", done: "Done" };
 
@@ -59,7 +43,8 @@ export const STATE_WORDS = { your_turn: "Your turn", lead_working: "Lead working
 export function ThreadLink({ row, bar, onOpen }) {
   if (bar) {
     const newest = bar.newest;
-    const words = (newest.text || newest.item?.check || "").split("\n")[0];
+    // ^ A pointer has only its quote line (wsx-core `thread::bar_words`).
+    const words = (newest.text || newest.item?.check || newest.quoted || "").split("\n")[0];
     return html`
       <button class="thread-bar" type="button" data-state=${row.thread_state} data-unread=${row.unread ? "" : null} onClick=${() => onOpen(row.key)}
         aria-label=${`Open the thread: ${STATE_WORDS[row.thread_state] ?? ""}, ${bar.replies} ${bar.replies === 1 ? "reply" : "replies"}${row.unread ? ", unread" : ""}`}>
@@ -72,8 +57,8 @@ export function ThreadLink({ row, bar, onOpen }) {
   return null;
 }
 
-// The thread sheet: its rows, drawn as the chat draws them, and a composer whose messages quote
-// the thread (`composer`, built by the chat with `threadReply`). Beside the chat on a wide
+// The thread sheet: its rows, drawn as the chat draws them, and a composer whose messages go in
+// the thread (`composer`, built by the chat). Beside the chat on a wide
 // screen, over it on a phone (tasks.js `Sheet`). The log follows its end as the chat's does
 // (lib.js `useFollowEnd`), and goes to it when the owner's own message comes in. `reading`: the
 // places the lead's running turn holds an unanswered message in; `typing` shows in this thread

@@ -19,6 +19,7 @@ use std::{
 };
 use wsx_core::config::project::load_task_config;
 use wsx_core::runtime::Snapshot;
+use wsx_core::task::chat_host::{Quote, Thread};
 use wsx_core::task::{
     self, call_socket, call_task_host,
     chains::Chains,
@@ -305,7 +306,7 @@ fn build_overview(
         .and_then(|dir| dir.read_tail(MANAGER_TAIL_BYTES).ok())
         .unwrap_or_default();
     let every_check = checks::read(&scope.store).unwrap_or_default();
-    let last_reply = newest_news(&tail, &every_check);
+    let last_reply = newest_news(&tail);
     let check_items = task::chats::checks_of(&scope.store, every_check, viewer);
     // ^ The open items as the Project screen's To check list shows them: a row each, which
     // opens the sheet at the item (docs/web-client-tasks.md "Project screen").
@@ -845,22 +846,14 @@ fn open_threads(
 /// The newest reply of a chat that counts as news (when, text): one that is not quiet. A ping and
 /// the owner's own message are none. The project's home row and a chat's contact both use it
 /// (docs/web-client-tasks.md "Home", "Chats").
-fn newest_news(tail: &[ChatEntry], checks: &[checks::CheckItem]) -> Option<News> {
-    tail.iter().rev().find_map(|entry| match &entry.event {
-        ChatEvent::Reply {
-            id,
-            text,
-            quiet: false,
-            ..
-        } => {
-            let (words, thread) = task::thread::preview(tail, *id, text, checks, LAST_REPLY_CHARS);
-            Some(News {
-                unix_ms: entry.unix_ms,
-                text: words,
-                thread,
-            })
-        }
-        _ => None,
+fn newest_news(tail: &[ChatEntry]) -> Option<News> {
+    let said = |entry: &ChatEntry| matches!(entry.event, ChatEvent::Reply { quiet: false, .. });
+    let entry = task::thread::news(tail, said)?;
+    let (text, thread) = task::thread::preview(tail, entry, LAST_REPLY_CHARS);
+    Some(News {
+        unix_ms: entry.unix_ms,
+        text,
+        thread,
     })
 }
 
@@ -1327,7 +1320,14 @@ fn launcher<'a>(
 
 /// Give the lead, or the open chat `chat`, an owner message, starting it when it does not
 /// run.
-pub fn say(app: &App, scope: &Scope, chat: Option<&str>, text: &str) -> Outcome<Value> {
+pub fn say(
+    app: &App,
+    scope: &Scope,
+    chat: Option<&str>,
+    text: &str,
+    quote: Option<Quote>,
+    thread: Option<Thread>,
+) -> Outcome<Value> {
     let text = message(text, "the message")?;
     if let Some(chat) = chat {
         chat_in(scope, chat, 404, "not_found")?;
@@ -1343,6 +1343,8 @@ pub fn say(app: &App, scope: &Scope, chat: Option<&str>, text: &str) -> Outcome<
         text,
         None,
         Vec::new(),
+        quote,
+        thread,
     )
     .map_err(|error| Fault::new(502, "manager_unavailable", format!("{error:#}")))?;
     if !response.ok {
@@ -1592,18 +1594,22 @@ fn wrote(scope: &Scope, watch: &mut Watch) {
         for entry in &log {
             let ChatEvent::Reply {
                 id,
-                to,
+                answers,
                 quiet,
                 text,
                 post,
                 level,
                 asks,
+                see: None,
                 ..
             } = &entry.event
             else {
                 continue;
             };
-            if last.is_some_and(|last| *id > last) && !quiet && !to.is_empty() && to.iter().all(own)
+            if last.is_some_and(|last| *id > last)
+                && !quiet
+                && !answers.is_empty()
+                && answers.iter().all(own)
             {
                 match (post, level) {
                     (false, _) => {
@@ -1612,7 +1618,7 @@ fn wrote(scope: &Scope, watch: &mut Watch) {
                     }
                     // ^ Push text is written by wsx: `<project>: <title>` over the first line.
                     (true, Some(_)) => {
-                        let title = to.first().and_then(event_of).unwrap_or_default();
+                        let title = answers.first().and_then(event_of).unwrap_or_default();
                         let reminder = task::chat::waiting_task(text)
                             .filter(|_| title == stall::REMINDER_EVENT);
                         let (title, body) = match private {
@@ -1646,8 +1652,8 @@ fn wrote(scope: &Scope, watch: &mut Watch) {
         watch.replies.entry(key).or_default();
         if let Some(newest) = news {
             // ^ A reply in a thread is not in the chat the push opens: it says which, and opens it.
-            let checks = checks::read(&scope.store).unwrap_or_default();
-            let within = task::thread::thread_of(&log, newest, &checks);
+            let entry = log.iter().find(|entry| entry.id() == Some(newest));
+            let within = entry.and_then(|entry| task::thread::within(&log, entry));
             let line = match (private, &within) {
                 (true, _) => PRIVATE_PUSH.to_string(),
                 (false, None) => format!("{name} wrote to you"),

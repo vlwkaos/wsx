@@ -389,8 +389,7 @@ fn a_message_said_in_a_thread_lists_it_at_once() {
     let go = fixture.root.join("go");
     say(json!({ "text": format!("MHANG {}", go.display()) }));
     until("a turn that runs", &|chat| chat["busy"] == true);
-    let quoted = format!("> {}\n\nand this?", lead["quote"].as_str().unwrap());
-    let id = say(json!({ "text": quoted, "quote_id": lead["id"], "thread": root })).to_string();
+    let id = say(json!({ "text": "and this?", "quote": lead["id"], "thread": root })).to_string();
 
     let chat = get("/chat");
     assert_eq!(chat["threads"][0]["key"], root.as_str(), "{chat}");
@@ -410,6 +409,134 @@ fn a_message_said_in_a_thread_lists_it_at_once() {
             .is_some_and(|left| left.is_empty())
     });
     assert_eq!(done["reading"], json!([]), "{done}");
+}
+
+/// One turn answers messages of two places: each answer is its own entry where its message is, a
+/// message the lead gave no marker gets a pointer in its place, the turn text names each place and
+/// quote, and a Reply on the second entry stores that one. ref: docs/design/chat-places.md
+#[test]
+fn each_answer_lands_in_its_messages_place_and_a_reply_quotes_the_one_picked() {
+    let fixture = Fixture::new();
+    let synced = fixture.wsx(&["status", "--json"]);
+    assert!(synced.status.success(), "{synced:?}");
+    let (_server, site) = serve(&fixture);
+    let base = format!("/api/tasks/{}", site.project_id("demo"));
+    let say = |message: Value| -> u64 {
+        let (status, _, body) = site.request("POST", &format!("{base}/say"), Some(&message));
+        assert_eq!(status, 200, "{body}");
+        serde_json::from_str::<Value>(&body).expect("JSON")["id"]
+            .as_u64()
+            .expect("message id")
+    };
+    // ^ The rows once the chat is idle and no message waits or is read.
+    let settled = |holds: &dyn Fn(&[Value]) -> bool| -> Vec<Value> {
+        let deadline = Instant::now() + Duration::from_secs(60);
+        loop {
+            let (status, _, body) = site.request("GET", &format!("{base}/chat"), None);
+            assert_eq!(status, 200, "{body}");
+            let chat: Value = serde_json::from_str(&body).expect("JSON");
+            let rows = chat["rows"].as_array().cloned().unwrap_or_default();
+            if chat["busy"] == false && holds(&rows) {
+                return rows;
+            }
+            assert!(Instant::now() < deadline, "not settled: {chat}");
+            std::thread::sleep(Duration::from_millis(200));
+        }
+    };
+    let row = |rows: &[Value], test: &dyn Fn(&Value) -> bool| -> Value {
+        rows.iter()
+            .find(|row| test(row))
+            .cloned()
+            .unwrap_or_else(|| panic!("no such row: {rows:#?}"))
+    };
+    let says = |words: &'static str| {
+        move |row: &Value| row["author"] == "manager" && row["text"] == words
+    };
+    // ^ A turn that runs until `go` exists, so the next two messages share one turn.
+    let held = |go: &std::path::Path| {
+        say(json!({ "text": format!("MHANG {}", go.display()) }));
+    };
+
+    say(json!({ "text": "hello" }));
+    let rows = settled(&|rows| rows.iter().any(|row| row["author"] == "manager"));
+    let first = row(&rows, &|row| row["author"] == "manager");
+    let root = first["key"].as_str().unwrap().to_string();
+
+    let go = fixture.root.join("go");
+    held(&go);
+    let main = say(json!({ "text": "QUOTE OWNER_SAID the build passes" }));
+    let threaded = say(json!({
+        "text": format!("QUOTE {} the deploy is live ECHO", main + 1),
+        "quote": first["id"], "thread": root,
+    }));
+    assert_eq!(threaded, main + 1);
+    fs::write(&go, "").unwrap();
+    let rows = settled(&|rows| rows.iter().any(says("the build passes")));
+    let (in_thread, in_main) = (
+        row(&rows, &says("the deploy is live ECHO")),
+        row(&rows, &says("the build passes")),
+    );
+    assert_eq!(
+        (&in_thread["thread"], &in_thread["quoted_id"]),
+        (&json!(root), &json!(threaded)),
+        "{rows:#?}"
+    );
+    assert_eq!(
+        (&in_main["thread"], &in_main["quoted_id"]),
+        (&Value::Null, &json!(main)),
+        "{rows:#?}"
+    );
+
+    // ^ The turn text named the thread message's place and what it quotes.
+    let named = format!(
+        "Owner (message {threaded}, in thread {root}, replying to reply {} in the main chat: \"ok\"):",
+        first["id"]
+    );
+    let turns: Vec<String> = fixture
+        .traces()
+        .iter()
+        .filter_map(|trace| trace["turn"].as_str().map(str::to_string))
+        .collect();
+    assert!(
+        turns.iter().any(|turn| turn.contains(&named)),
+        "{named}: {turns:#?}"
+    );
+
+    // ^ Reply on the second entry of that turn: its id is stored and its line is the one shown.
+    let picked = say(json!({
+        "text": "and that?", "quote": in_main["id"], "thread": in_main["key"],
+    }));
+    let rows = settled(&|rows| rows.iter().any(|row| row["id"] == picked));
+    let asked = row(&rows, &|row| row["id"] == picked);
+    assert_eq!(
+        (&asked["quoted_id"], &asked["quoted"], &asked["thread"]),
+        (&in_main["id"], &json!("the build passes"), &in_main["key"])
+    );
+
+    // ^ The lead marks only the main message: the thread's one is not lost, its place says
+    // where it was answered.
+    let go = fixture.root.join("go-again");
+    held(&go);
+    let marked = say(json!({ "text": "QUOTE OWNER_SAID both are fine" }));
+    let unmarked = say(json!({ "text": "what about this?", "thread": root }));
+    fs::write(&go, "").unwrap();
+    let rows = settled(&|rows| rows.iter().any(says("both are fine")));
+    let answer = row(&rows, &says("both are fine"));
+    assert_eq!(answer["quoted_id"], marked, "{rows:#?}");
+    let pointer = row(&rows, &|row| {
+        row["author"] == "manager" && row["quoted_id"] == answer["id"]
+    });
+    assert_eq!(
+        (&pointer["thread"], &pointer["text"], &pointer["quoted"]),
+        (
+            &json!(root),
+            &json!(""),
+            &json!("Answered in the main chat: both are fine")
+        ),
+        "{rows:#?}"
+    );
+    let state = row(&rows, &|row| row["id"] == unmarked);
+    assert_eq!(state["thread"], root.as_str());
 }
 
 // ref: docs/web-client-tasks.md "Project screen"

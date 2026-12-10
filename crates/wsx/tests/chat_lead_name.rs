@@ -27,7 +27,7 @@ fn instructions_after_saying(fixture: &Fixture, chat: &str, text: &str) -> Strin
             .flatten()
             .any(|entry| {
                 entry["kind"] == "reply"
-                    && entry["to"]
+                    && entry["answers"]
                         .as_array()
                         .is_some_and(|to| to.contains(&id.into()))
             });

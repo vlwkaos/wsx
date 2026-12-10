@@ -5,7 +5,7 @@
 //! `wsx memory search`. ref: docs/tasks.md "Search", docs/memory.md "Search"
 
 use super::manage::clip_to;
-use crate::task::chat_host::{says_nothing, split_quote, Author, ChatEntry, ChatEvent};
+use crate::task::chat_host::{says_nothing, Author, ChatEntry, ChatEvent, Quote};
 use crate::task::store::{
     self, contains_bytes, ChatDir, TaskDir, FIRST_READ_BYTES, LOG_FILE, RECORD_FILE, RESULT_FILE,
 };
@@ -277,6 +277,20 @@ fn is_cjk(c: char) -> bool {
         | 0x4E00..=0x9FFF | 0xAC00..=0xD7AF | 0xF900..=0xFAFF)
 }
 
+fn remove(path: &std::path::Path) -> Result<()> {
+    match std::fs::remove_file(path) {
+        Err(error) if error.kind() != std::io::ErrorKind::NotFound => {
+            Err(error).with_context(|| format!("cannot remove {}", path.display()))
+        }
+        _ => Ok(()),
+    }
+}
+
+/// Drop the project's digest: the next search reads the logs again.
+pub(crate) fn drop_digest(project_id: &str) -> Result<()> {
+    remove(&store::project_dir(project_id)?.join(DIGEST_FILE))
+}
+
 /// Every record of the project: its digest, caught up with the logs and the task files, and
 /// its notes. `reindex` drops the digest first. `records_apart`: a notes file that is a view of the
 /// records is left out, as the caller ranks the records itself.
@@ -292,13 +306,7 @@ pub(super) fn gather(target: &Target, reindex: bool, records_apart: bool) -> Res
     )?;
     let path = dir.join(DIGEST_FILE);
     if reindex {
-        match std::fs::remove_file(&path) {
-            Ok(()) => {}
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-            Err(error) => {
-                return Err(error).with_context(|| format!("cannot remove {}", path.display()))
-            }
-        }
+        remove(&path)?;
     }
     let (mut docs, torn) = load(&path)?;
     let mut fresh = Vec::new();
@@ -423,7 +431,7 @@ fn chat_doc(entry: &ChatEntry, chat: &str) -> Option<Doc> {
             id,
             from,
             text,
-            check,
+            quote,
             ..
         } => {
             let by = match from {
@@ -431,7 +439,11 @@ fn chat_doc(entry: &ChatEntry, chat: &str) -> Option<Doc> {
                 Author::Peer { from, .. } => from.label(false),
                 Author::Events | Author::Recap => return None,
             };
-            (Kind::Message, *id, by, text, check.as_deref())
+            let check = match quote {
+                Some(Quote::Check { check }) => Some(check.as_str()),
+                _ => None,
+            };
+            (Kind::Message, *id, by, text, check)
         }
         ChatEvent::Reply {
             id,
@@ -446,9 +458,8 @@ fn chat_doc(entry: &ChatEntry, chat: &str) -> Option<Doc> {
         }
         _ => return None,
     };
-    // ^ The words of the message; the line it quotes is another message's.
-    // The item an owner's reply answers is part of what it says: `c4` finds it.
-    let body = split_quote(text).1.trim();
+    // ^ The item an owner's reply answers is part of what it says: `c4` finds it.
+    let body = text.trim();
     let body = &match check {
         Some(item) if !body.is_empty() => format!("{body} ({item})"),
         _ => body.to_string(),

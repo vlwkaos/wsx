@@ -67,7 +67,7 @@ pub fn name_problem(name: &str, open: &[String]) -> Option<String> {
 }
 
 /// Every chat folder of the machine, open or closed, by name.
-fn machine_chats() -> Vec<ChatDir> {
+pub(super) fn machine_chats() -> Vec<ChatDir> {
     let Ok(entries) = std::fs::read_dir(store::chats_root()) else {
         return Vec::new();
     };
@@ -1025,19 +1025,9 @@ const REPLY_TAIL_BYTES: u64 = 64 * 1024;
 /// The chat's last reply as its row says it, and the thread it is in (`thread::preview`); none
 /// when it has none.
 fn last_reply(dir: &ChatDir) -> Option<(String, Option<String>)> {
-    use super::chat_host::ChatEvent;
     let tail = dir.read_tail(REPLY_TAIL_BYTES).unwrap_or_default();
-    let checks = super::checks::read(&dir.project_id).unwrap_or_default();
-    tail.iter().rev().find_map(|entry| match &entry.event {
-        ChatEvent::Reply { id, text, .. } => Some(super::thread::preview(
-            &tail,
-            *id,
-            text,
-            &checks,
-            LAST_REPLY_CHARS,
-        )),
-        _ => None,
-    })
+    let entry = super::thread::news(&tail, |_| true)?;
+    Some(super::thread::preview(&tail, entry, LAST_REPLY_CHARS))
 }
 
 fn row(dir: &ChatDir, project_id: &str, main: Option<&str>, registered: &Registered) -> Value {

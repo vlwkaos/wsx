@@ -39,6 +39,7 @@ use std::{
 };
 use tokio_stream::{wrappers::ReceiverStream, StreamExt};
 use wsx_core::media_store::MediaError;
+use wsx_core::task::chat_host::{Quote, Thread};
 use wsx_core::runtime::{Request as Daemon, Response as DaemonResponse};
 
 const CSP: &str = "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' blob:; \
@@ -1496,40 +1497,12 @@ struct SayInput {
     /// To this open chat instead of the lead.
     #[serde(default)]
     chat: Option<String>,
-    /// The chat message the text answers (a Reply); wsx-core writes its quote.
+    /// What the text answers: a message by its id (a Reply), a To check item or a task's ask row.
     #[serde(default)]
-    quote_id: Option<u64>,
-    /// The To check item (`c<n>`) the text answers.
+    quote: Option<Quote>,
+    /// The thread it was written in; none for the main chat.
     #[serde(default)]
-    check: Option<String>,
-    /// The key of the thread it was written in; none for the main chat.
-    #[serde(default)]
-    thread: Option<String>,
-}
-
-impl SayInput {
-    /// What the text answers, at most one thing; a check is its `c<n>` id.
-    fn answers(&self) -> Outcome<Option<wsx_core::task::chat_host::Answers>> {
-        use wsx_core::task::chat_host::Answers;
-        match (self.quote_id, &self.check) {
-            (None, None) => Ok(None),
-            (Some(id), None) => Ok(Some(Answers::Message(id))),
-            (None, Some(check))
-                if check.len() > 1
-                    && check.len() <= 12
-                    && check.starts_with('c')
-                    && check[1..].bytes().all(|byte| byte.is_ascii_digit()) =>
-            {
-                Ok(Some(Answers::Check(check.clone())))
-            }
-            (None, Some(_)) => Err(Fault::new(400, "bad_check", "check must be a c<n> item id")),
-            (Some(_), Some(_)) => Err(Fault::new(
-                400,
-                "bad_quote",
-                "a message answers one message or one check, not both",
-            )),
-        }
-    }
+    thread: Option<Thread>,
 }
 
 async fn tasks_say(
@@ -1539,24 +1512,17 @@ async fn tasks_say(
     Json(input): Json<SayInput>,
 ) -> Outcome<Json<Value>> {
     tasks_allowed(&app, true)?;
-    let answers = input.answers()?;
     act_budget(&app, &device)?;
     blocking(|| {
         let text =
             crate::chat::with_attachments(&app.site, &app.media, &input.text, &input.attachments)?;
-        // ^ An empty message stays empty: `say` refuses it, quote or not.
-        let text = match text.trim().is_empty() {
-            true => text,
-            false => wsx_core::task::chat_host::written_in(
-                wsx_core::task::chat_host::answering(&text, answers.as_ref()),
-                input.thread.as_deref(),
-            ),
-        };
         crate::tasks::say(
             &app,
             &crate::tasks::scope(&app, project)?,
             input.chat.as_deref(),
             &text,
+            input.quote.clone(),
+            input.thread,
         )
         .map(Json)
     })

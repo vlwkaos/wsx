@@ -28,11 +28,9 @@ BIG_CTX = 200_000
 
 
 def own_quote(e):
-    """A reply that opens with a quote the manager wrote: wsx adds the quote of the owner message
-    a reply answers (`quote` is in `to`), which is not the manager's choice (docs/tasks.md "A quote")."""
-    if "quote" in e:
-        return e["quote"] not in e.get("to", [])
-    return (e.get("text") or "").startswith("> ")
+    """A reply that quotes what it does not answer: wsx adds the quote of the message a reply
+    answers, which is not the manager's choice (docs/tasks.md "A quote")."""
+    return "quote" in e and e["quote"] not in e.get("answers", [])
 
 
 def chat_folders(state_dir):
@@ -257,20 +255,37 @@ def event_lines(message):
     return [(line, event_kind(line) not in ALONG) for line in lines]
 
 
+def whole_replies(events):
+    """The log with the entries of one turn's reply as one: the last carries the usage, and gets
+    the words and `answers` of all of them (docs/tasks.md "Chat host")."""
+    held = []
+    for e in events:
+        if e.get("kind") == "delivered":
+            held = []
+        elif e.get("kind") == "reply" and not e.get("post"):
+            held.append(e)
+            if not e.get("usage"):
+                continue
+            e = {**e, "text": "\n\n".join(h["text"] for h in held if h.get("text")),
+                 "answers": [i for h in held for i in h.get("answers") or []]}
+            held = []
+        yield e
+
+
 def chat_turns(events):
     """Each reply or ping with usage: `kind` by who wrote its messages, `trigger` the event kind
     that woke an events turn, `acted` whether it ran a `wsx task` verb that changes something."""
     messages = {e["id"]: e for e in events if e.get("kind") == "message" and "id" in e}
     out, steps = [], []
-    for e in events:
+    for e in whole_replies(events):
         if e.get("kind") == "delivered":
             steps = []
         elif e.get("kind") == "agent":
             steps.append(e.get("text", ""))
         if e.get("kind") not in ("reply", "ping") or not e.get("usage"):
             continue
-        to = [messages[i] for i in e.get("to") or [] if i in messages]
-        froms = {messages.get(i, {}).get("from", "?") for i in e.get("to") or []}
+        to = [messages[i] for i in e.get("answers") or [] if i in messages]
+        froms = {messages.get(i, {}).get("from", "?") for i in e.get("answers") or []}
         kind = "ping" if e["kind"] == "ping" else "owner" if "owner" in froms else \
             "recap" if "recap" in froms else "events" if froms == {"events"} else "other"
         trigger = kind
@@ -454,7 +469,7 @@ def main():
     g = collections.defaultdict(list)
     for t in mturns:
         g[t["kind"]].append(t)
-    table("Manager turns by kind (reply.to -> message.from)",
+    table("Manager turns by kind (reply.answers -> message.from)",
           ["kind", "turns", "cost $", "$/turn", "median ctx", "quiet", "cache write share"],
           [[kind, len(ts), usd(sum(map(cost, ts))), usd(sum(map(cost, ts)) / len(ts)),
             k(statistics.median([t["u"]["context_tokens"] for t in ts if t["u"].get("context_tokens")] or [0])),

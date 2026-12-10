@@ -75,7 +75,7 @@ fn the_list_and_the_counts_of_a_chat_agree() {
     .unwrap();
     store::append_approval(PROJECT, request).unwrap();
     let ask: ChatEvent = serde_json::from_value(
-        json!({ "kind": "reply", "id": 1, "to": [], "text": "Which one?", "asks": true }),
+        json!({ "kind": "reply", "id": 1, "answers": [], "text": "Which one?", "asks": true }),
     )
     .unwrap();
     home.append(ask).unwrap();
@@ -107,9 +107,10 @@ fn the_list_and_the_counts_of_a_chat_agree() {
         asked.text,
         "**Pick a layout** for the list\n\n![the list](task/1/docs/a%20b.png)"
     );
-    // ^ The answer quotes the task's line, so it is in the task's thread, under its one row.
+    // ^ The answer quotes the task's ask row, and is in the task's thread, under its one row.
     let answer: ChatEvent = serde_json::from_value(json!({
-        "kind": "message", "id": 2, "from": "owner", "text": format!("> {}\n\nWide rows", asked.line),
+        "kind": "message", "id": 2, "from": "owner", "text": "Wide rows",
+        "quote": { "task": 1, "line": asked.line }, "thread": "task-1",
     }))
     .unwrap();
     home.append(answer).unwrap();
@@ -217,7 +218,7 @@ fn the_list_and_the_counts_of_a_chat_agree() {
     let question = format!("#{} needs 18 GiB of free memory. Close an app?", orphan.id);
     // ^ A question that answers no event of the task (a lead's answer in some thread that names
     // it) is not the task's ask: the stop stays the lead's.
-    said(json!({ "kind": "reply", "id": 3, "to": [], "text": question, "asks": true }));
+    said(json!({ "kind": "reply", "id": 3, "answers": [], "text": question, "asks": true }));
     let (on, reminded, _) = of_owner();
     assert_eq!((on, reminded), (status::Holder::Lead, false));
     let task = orphan.id;
@@ -225,7 +226,10 @@ fn the_list_and_the_counts_of_a_chat_agree() {
         json!({ "kind": "message", "id": 30, "from": "events", "text": "stopped",
         "short": [{ "task": task, "text": "stopped" }] }),
     );
-    said(json!({ "kind": "reply", "id": 31, "to": [30], "text": question, "asks": true }));
+    said(
+        json!({ "kind": "reply", "id": 31, "answers": [30], "text": question, "asks": true,
+        "thread": format!("task-{task}") }),
+    );
     assert_eq!(of_owner(), (status::Holder::Owner, true, true));
     // ^ The task's row is the one ask: the lead's question is no second one.
     let asks = needs::Attention::read(PROJECT, false).asks;
@@ -237,8 +241,10 @@ fn the_list_and_the_counts_of_a_chat_agree() {
         ("#3: needs 18 GiB of free memory. Close an app?", Some(31))
     );
     // ^ An answer to the row answers the question: the lead's turn again.
-    let answer = format!("> {}\n\nlater", need.line);
-    said(json!({ "kind": "message", "id": 32, "from": "owner", "text": answer }));
+    said(
+        json!({ "kind": "message", "id": 32, "from": "owner", "text": "later",
+        "quote": { "task": task, "line": need.line }, "thread": format!("task-{task}") }),
+    );
     // ^ The task's row and the count go in the same read; the lead's earlier try is not a try at
     // this answer. (The first question still names the task in the chat, as a chat question.)
     let (on, reminded, _) = of_owner();
@@ -246,10 +252,10 @@ fn the_list_and_the_counts_of_a_chat_agree() {
     let asks = needs::Attention::read(PROJECT, false).asks;
     assert!(asks.iter().all(|ask| ask.ask != Some(31)), "{asks:?}");
 
-    // ^ A read after an id places a message in the thread of the older row it quotes.
-    said(json!({ "kind": "reply", "id": 5, "to": [], "text": "Two tasks run." }));
+    // ^ A read after an id brings the root of a thread older than the id.
+    said(json!({ "kind": "reply", "id": 5, "answers": [], "text": "Two tasks run." }));
     said(
-        json!({ "kind": "message", "id": 6, "from": "owner", "text": "> Two tasks run.\n\nwhich?", "quote": 5, "thread": "reply-5" }),
+        json!({ "kind": "message", "id": 6, "from": "owner", "text": "which?", "quote": 5, "thread": "reply-5" }),
     );
     let after = chat::Window::After(5);
     let now = wsx_core::task::now_unix_ms();
@@ -273,7 +279,7 @@ fn the_list_and_the_counts_of_a_chat_agree() {
     said(
         json!({ "kind": "message", "id": 7, "from": "owner", "text": "how is it?", "thread": key }),
     );
-    said(json!({ "kind": "reply", "id": 8, "to": [7], "text": "Fine." }));
+    said(json!({ "kind": "reply", "id": 8, "answers": [7], "text": "Fine.", "thread": key }));
     let read = chat::read_for(
         Some(&home),
         ("demo", PROJECT),

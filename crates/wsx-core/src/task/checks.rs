@@ -323,15 +323,11 @@ pub fn find_open<'a>(items: &'a [CheckItem], id: &str) -> Result<&'a CheckItem> 
     Ok(item)
 }
 
-/// The first line of an owner reply to a To check item: `> check c12`, then an empty line and the
-/// owner's words. The web's and the TUI's Reply on an item writes it. ref: docs/tasks.md "To check"
-pub const QUOTE_REF: &str = "> check ";
-
 /// What the host does with an owner message that quotes a To check item.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ItemReply {
-    /// Words for the lead: the quote line is the item's check (`item` is its id, which the
-    /// logged message keeps); none is left when no item has that id.
+    /// Words for the lead; `item` is the id the logged message quotes, none when no item has
+    /// that id.
     Words { text: String, item: Option<String> },
     /// The reply is just "x": the item is skipped now (`was` none), or was closed before
     /// (`was` its state). `text` is the message as the chat shows it. No turn follows.
@@ -348,28 +344,24 @@ fn is_skip_key(words: &str) -> bool {
     matches!(words.trim(), "x" | "X" | "ㅌ")
 }
 
-/// Read an owner message that opens with `> check <id>`; `message` is the id it is logged with.
-/// None for any other message. A reply of only the skip key skips an open item with `close`, as
+/// Read the owner's `words` that quote item `id`; `message` is the id they are logged with.
+/// A reply of only the skip key skips an open item with `close`, as
 /// `wsx project check skip` does, and the item keeps `message` as `owner_said`. Other words go to
 /// the lead; they close an open item as `replied` with the words as its note, and on an item
 /// that was passed or failed they are its note (`note_said` keeps `message` in both).
-pub fn item_reply(project_id: &str, text: &str, message: u64) -> Option<ItemReply> {
-    let rest = text.trim_start().strip_prefix(QUOTE_REF)?;
-    let (id, words) = rest.split_once('\n').unwrap_or((rest, ""));
-    let (id, words) = (id.trim(), words.trim());
+pub fn item_reply(project_id: &str, id: &str, words: &str, message: u64) -> ItemReply {
+    let words = words.trim();
     let find = || {
         read(project_id)
             .ok()
             .and_then(|items| items.into_iter().find(|item| item.id == id))
     };
     let Some(item) = find() else {
-        return Some(ItemReply::Words {
+        return ItemReply::Words {
             text: words.to_string(),
             item: None,
-        });
+        };
     };
-    let quote = super::chat_host::quote_of(&item.check);
-    let text = format!("> {quote}\n\n{words}");
     let item_id = Some(item.id.clone());
     if !is_skip_key(words) {
         // ^ Words on an open item are the owner's verdict: the item closes as replied and the
@@ -379,10 +371,10 @@ pub fn item_reply(project_id: &str, text: &str, message: u64) -> Option<ItemRepl
             && words.len() <= MAX_NOTE_BYTES
             && reply(project_id, &item.id, words, message).is_ok();
         if replied {
-            return Some(ItemReply::Words {
-                text: format!("> {quote}\n\nTo check {} replied: {words}", item.id),
+            return ItemReply::Words {
+                text: format!("To check {} replied: {words}", item.id),
                 item: item_id,
-            });
+            };
         }
         // ^ Words on an item the owner passed or failed with a button are their note on it, once.
         let noted = matches!(item.state, CheckState::Passed | CheckState::Failed)
@@ -394,14 +386,14 @@ pub fn item_reply(project_id: &str, text: &str, message: u64) -> Option<ItemRepl
         }
         // ^ A failed item's words go marked as the web's Fail marked its mention: they start the fix.
         let text = if item.state == CheckState::Failed && !words.is_empty() {
-            format!("> {quote}\n\nTo check {} failed: {words}", item.id)
+            format!("To check {} failed: {words}", item.id)
         } else {
-            text
+            words.to_string()
         };
-        return Some(ItemReply::Words {
+        return ItemReply::Words {
             text,
             item: item_id,
-        });
+        };
     }
     if item.state == CheckState::Open {
         if let Some(skipped) = close(
@@ -413,29 +405,29 @@ pub fn item_reply(project_id: &str, text: &str, message: u64) -> Option<ItemRepl
         .ok()
         .and_then(|rows| rows.into_iter().next())
         {
-            return Some(ItemReply::Skip {
-                text,
+            return ItemReply::Skip {
+                text: words.to_string(),
                 item: skipped.id,
                 check: skipped.check,
                 was: None,
-            });
+            };
         }
     }
     // ^ Closed already, or in the meantime: the state it has now. Still open means the skip
     // could not be written, and the lead gets the words.
     let now = find().unwrap_or(item);
-    Some(match now.state {
+    match now.state {
         CheckState::Open => ItemReply::Words {
-            text,
+            text: words.to_string(),
             item: item_id,
         },
         was => ItemReply::Skip {
-            text,
+            text: words.to_string(),
             item: now.id,
             check: now.check,
             was: Some(was),
         },
-    })
+    }
 }
 
 /// Keep the owner's words on the passed or failed item `id` as its note. The row keeps its

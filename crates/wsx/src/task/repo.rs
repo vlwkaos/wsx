@@ -1776,6 +1776,8 @@ pub(super) fn say_chat(
                 text,
                 Some(author),
                 short,
+                None,
+                None,
             )
         });
     sent.is_ok_and(|response| response.ok)

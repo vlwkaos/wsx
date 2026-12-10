@@ -380,6 +380,8 @@ def rest_of_line(text, word):
 
 def manager_turn(text, project):
     replies = []
+    if 'ECHO' in text.split():
+        trace({'turn': text})
     if 'only in your thinking' in text:
         return '-' if THOUGHT.startswith('nothing') else THOUGHT
     if 'SLOW' in text.split():
@@ -410,7 +412,7 @@ def manager_turn(text, project):
         # ^ The host's line with the id of the manager's last reply ends the turn text.
         done = subprocess.run(script, shell=True, capture_output=True, text=True)
         return 'script -> %d %s' % (done.returncode, (done.stdout + done.stderr).strip()[:600])
-    said = next((line.split('(message ', 1)[1].split(')', 1)[0] for line in text.splitlines()
+    said = next((line.split('(message ', 1)[1].split(',', 1)[0] for line in text.splitlines()
                  if line.startswith('Owner (message ')), '0')
     for line in text.splitlines():
         # ^ A check-in's one line may be a command too: a turn of only events that runs it.
@@ -496,8 +498,7 @@ def manager_turn(text, project):
         # ^ A routine event for the owner: a short message with the first link, never quiet.
         return 'About %s%s' % (owner_routine[1], ': ' + owner_routine[2] if owner_routine[2] else '')
     if text.startswith('Events'):
-        # ^ A land gets a reply of two sentences, with a task number inside one: the web shows its
-        # first sentence and More (docs/web-client-tasks.md "Project screen").
+        # ^ A land gets a reply of two sentences, with a task number inside one.
         landed = re.search(r'#(\d+) landed\b', text)
         replies.append('noted events. #%s landed, so its change is on main and nothing else waits for you.' % landed[1]
                        if landed else 'noted events')

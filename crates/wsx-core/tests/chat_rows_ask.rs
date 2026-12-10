@@ -20,11 +20,11 @@ fn an_asked_approval_is_one_row_with_one_tag() {
     let owner =
         json!({ "unix_ms": 100, "kind": "message", "id": 1, "from": "owner", "text": "push it" });
     // ^ The agent asked in its turn (the request is older than its reply) and said so in its reply.
-    let reply = json!({ "unix_ms": 300, "kind": "reply", "id": 2, "to": [1], "text": "Asked: force push." });
+    let reply = json!({ "unix_ms": 300, "kind": "reply", "id": 2, "answers": [1], "text": "Asked: force push." });
     // ^ What an older host added 5 ms after the reply: an events message and a post reply to it.
     let old_event = json!({ "unix_ms": 305, "kind": "message", "id": 3, "from": "events",
         "text": "asked the owner: Approve force push (a3)" });
-    let old_post = json!({ "unix_ms": 305, "kind": "reply", "id": 4, "to": [3], "text": "Asked you: Approve force push (a3).",
+    let old_post = json!({ "unix_ms": 305, "kind": "reply", "id": 4, "answers": [3], "text": "Asked you: Approve force push (a3).",
         "post": true, "approval": "a3" });
     let request: ApprovalLine = serde_json::from_value(
         json!({ "kind": "request", "id": "a3", "action": "push", "lease": "abc", "unix_ms": 250 }),
@@ -52,15 +52,15 @@ fn an_asked_approval_is_one_row_with_one_tag() {
 }
 
 #[test]
-fn a_read_after_an_id_hangs_no_approval_on_a_later_quiet_reply() {
+fn a_read_after_an_id_hangs_no_approval_on_a_later_reply() {
     let path = std::env::temp_dir().join(format!("wsx-chat-after-{}", std::process::id()));
     std::fs::create_dir_all(&path).unwrap();
-    // ^ The owner asks, the turn asks a3 and replies; then an events turn answers quietly.
+    // ^ The owner asks, the turn asks a3 and replies; then an events turn answers in a line.
     let log = [
         json!({ "unix_ms": 100, "kind": "message", "id": 1, "from": "owner", "text": "land it" }),
-        json!({ "unix_ms": 300, "kind": "reply", "id": 2, "to": [1], "text": "Asked: land #3." }),
+        json!({ "unix_ms": 300, "kind": "reply", "id": 2, "answers": [1], "text": "Asked: land #3." }),
         json!({ "unix_ms": 400, "kind": "message", "id": 3, "from": "events", "text": "#7 landed r1" }),
-        json!({ "unix_ms": 500, "kind": "reply", "id": 4, "to": [3], "quiet": true, "text": "noted events" }),
+        json!({ "unix_ms": 500, "kind": "reply", "id": 4, "answers": [3], "text": "noted events" }),
     ];
     let lines: String = log.iter().map(|line| format!("{line}\n")).collect();
     std::fs::write(path.join("log.jsonl"), lines).unwrap();
@@ -82,16 +82,17 @@ fn a_read_after_an_id_hangs_no_approval_on_a_later_quiet_reply() {
             .map(|row| (row.key, row.kind, row.approvals))
             .collect::<Vec<_>>()
     };
-    let quiet = ("reply-4".to_string(), RowKind::Quiet, Vec::<String>::new());
-    // ^ The whole chat: the asking reply carries a3, the reply to events is a muted line.
+    // ^ A short reply to events is a bubble like any other: no length makes it a muted line.
+    let later = ("reply-4".to_string(), RowKind::Message, Vec::<String>::new());
+    // ^ The whole chat: the asking reply carries a3, the reply to events carries none.
     let tail = read(&Window::Tail);
-    assert_eq!(tail.last(), Some(&quiet), "{tail:?}");
+    assert_eq!(tail.last(), Some(&later), "{tail:?}");
     assert!(
         tail.iter().any(|row| row.0 == "reply-2" && row.2 == ["a3"]),
         "{tail:?}"
     );
-    // ^ The page's poll after the events message: the same muted line, no tag.
-    assert_eq!(read(&Window::After(3)), [quiet]);
+    // ^ The page's poll after the events message: the same row, no tag.
+    assert_eq!(read(&Window::After(3)), [later]);
     // ^ A poll that holds the asking reply still tags it.
     let after_owner = read(&Window::After(1));
     assert!(
@@ -114,11 +115,11 @@ fn an_approval_asked_after_its_turn_replied_shows_on_that_reply_at_once() {
     let names = Names { own: "lead" };
     let turn = [
         json!({ "unix_ms": 100, "kind": "message", "id": 1, "from": "events", "text": "#7 waiting r0" }),
-        json!({ "unix_ms": 300, "kind": "reply", "id": 2, "to": [1], "text": "Downloading it myself." }),
+        json!({ "unix_ms": 300, "kind": "reply", "id": 2, "answers": [1], "text": "Downloading it myself." }),
     ];
     let later = [
         json!({ "unix_ms": 400, "kind": "message", "id": 3, "from": "owner", "text": "downloaded?" }),
-        json!({ "unix_ms": 500, "kind": "reply", "id": 4, "to": [3], "text": "Not yet: approve a1?" }),
+        json!({ "unix_ms": 500, "kind": "reply", "id": 4, "answers": [3], "text": "Not yet: approve a1?" }),
     ];
     for (what, log) in [
         ("before the owner writes", turn.to_vec()),
@@ -148,7 +149,7 @@ fn a_retried_turn_keeps_the_request_it_made_before_the_limit() {
         json!({ "unix_ms": 110, "kind": "delivered", "ids": [1] }),
         json!({ "unix_ms": 130, "kind": "limit", "until": "11:00" }),
         json!({ "unix_ms": 200, "kind": "delivered", "ids": [1] }),
-        json!({ "unix_ms": 220, "kind": "reply", "id": 2, "to": [1], "asks": true, "text": "Push?" }),
+        json!({ "unix_ms": 220, "kind": "reply", "id": 2, "answers": [1], "asks": true, "text": "Push?" }),
     ]);
     let request: ApprovalLine = serde_json::from_value(json!({ "kind": "request", "id": "a1",
         "action": "push", "lease": "abc", "chat": "demo", "unix_ms": 120 }))

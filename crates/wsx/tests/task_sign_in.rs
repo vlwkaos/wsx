@@ -81,7 +81,7 @@ fn a_refresh_outside_the_boundary_sends_the_turn_again() {
     let text = format!("AUTHFAIL {} STATUS", signed.display());
     let said = fixture.json(&["chat", "say", &text, "--json"])["id"].clone();
     let entries = chat_until(&fixture, |e| {
-        e["kind"] == "reply" && e["to"].as_array().is_some_and(|to| to.contains(&said))
+        e["kind"] == "reply" && e["answers"].as_array().is_some_and(|to| to.contains(&said))
     });
     assert!(signed.exists() && !told(&entries), "{entries:?}");
     assert!(!account_file(&fixture, "claude.auth.json").exists());

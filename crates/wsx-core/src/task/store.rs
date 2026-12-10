@@ -1394,22 +1394,38 @@ impl ChatDir {
     }
 
     pub fn append(&self, event: super::chat_host::ChatEvent) -> Result<()> {
+        self.append_all(vec![event])
+    }
+
+    /// Held while the log is appended to or rewritten (`chat_migrate`).
+    pub(super) fn lock_log(&self) -> Result<File> {
+        open_locked(
+            &self.path.join("log.lock"),
+            OpenOptions::new().write(true).create(true),
+        )
+    }
+
+    /// Append `events` in one write: the entries of one reply are there together or not at all.
+    pub fn append_all(&self, events: Vec<super::chat_host::ChatEvent>) -> Result<()> {
+        let _lock = self.lock_log()?;
         let path = self.path.join(MANAGER_LOG);
         if fs::symlink_metadata(&path).is_ok_and(|meta| meta.len() > MAX_MANAGER_LOG_BYTES) {
             let next = self.old_logs().last().map_or(1, |(n, _)| n + 1);
             fs::rename(&path, self.path.join(format!("log.{next}.jsonl")))
                 .with_context(|| format!("cannot roll over {}", path.display()))?;
         }
-        let mut line = serde_json::to_vec(&super::chat_host::ChatEntry {
-            unix_ms: now_unix_ms(),
-            event,
-        })?;
-        if line.len() > MAX_LOG_LINE_BYTES {
-            bail!("manager log entry is larger than {MAX_LOG_LINE_BYTES} bytes");
+        let unix_ms = now_unix_ms();
+        let mut lines = Vec::new();
+        for event in events {
+            let line = serde_json::to_vec(&super::chat_host::ChatEntry { unix_ms, event })?;
+            if line.len() > MAX_LOG_LINE_BYTES {
+                bail!("manager log entry is larger than {MAX_LOG_LINE_BYTES} bytes");
+            }
+            lines.extend(line);
+            lines.push(b'\n');
         }
-        line.push(b'\n');
         open_nofollow(&path, OpenOptions::new().append(true).create(true))?
-            .write_all(&line)
+            .write_all(&lines)
             .with_context(|| format!("cannot append to {}", path.display()))
     }
 
@@ -1429,6 +1445,13 @@ impl ChatDir {
             })
             .collect();
         files.sort();
+        files
+    }
+
+    /// Every log file, in reading order.
+    pub(super) fn all_log_files(&self) -> Vec<PathBuf> {
+        let mut files: Vec<PathBuf> = self.old_logs().into_iter().map(|(_, path)| path).collect();
+        files.push(self.path.join(MANAGER_LOG));
         files
     }
 
@@ -1490,8 +1513,7 @@ impl ChatDir {
         keep: impl Fn(&[u8]) -> bool,
         enough: impl Fn(&[super::chat_host::ChatEntry]) -> bool,
     ) -> Result<Vec<super::chat_host::ChatEntry>> {
-        let mut files: Vec<PathBuf> = self.old_logs().into_iter().map(|(_, path)| path).collect();
-        files.push(self.path.join(MANAGER_LOG));
+        let files = self.all_log_files();
         read_back(
             &files,
             first,

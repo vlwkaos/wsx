@@ -83,10 +83,27 @@ def ids(prefix, values):
     return shown + (f" and {len(values) - 5} more" if len(values) > 5 else "")
 
 
+def whole_replies(events):
+    """The log with the entries of one turn's reply as one: the last carries the usage, and gets
+    the words and `answers` of all of them (docs/tasks.md "Chat host")."""
+    held = []
+    for e in events:
+        if e.get("kind") == "delivered":
+            held = []
+        elif e.get("kind") == "reply" and not e.get("post"):
+            held.append(e)
+            if not e.get("usage"):
+                continue
+            e = {**e, "text": "\n\n".join(h["text"] for h in held if h.get("text")),
+                 "answers": [i for h in held for i in h.get("answers") or []]}
+            held = []
+        yield e
+
+
 def chat(events):
     """Owner messages and the manager's own replies (a reply with usage: wsx posts have none)."""
     asks, replies = [], []
-    for e in events:
+    for e in whole_replies(events):
         if e.get("kind") == "message" and e.get("from") == "owner":
             asks.append(e)
         elif e.get("kind") == "reply" and e.get("usage") and not e.get("quiet") \
@@ -146,7 +163,7 @@ def manager_repeats(replies, after):
 def reactions(events, after):
     """Each manager reply the owner answered within REACTION_MS after `after`, newest PAIRS."""
     owner, pairs, open_ = {}, [], None
-    for e in events:
+    for e in whole_replies(events):
         if e.get("kind") == "message" and e.get("from") == "owner":
             owner[e["id"]] = e["text"]
             if open_ and e["unix_ms"] > after and e["unix_ms"] <= open_["reply"]["unix_ms"] + REACTION_MS:
@@ -154,7 +171,7 @@ def reactions(events, after):
             open_ = None
         elif e.get("kind") == "reply" and e.get("usage") and not e.get("quiet") \
                 and (e.get("text") or "").strip() not in ("", "-"):
-            ask = next((owner[i] for i in e.get("to") or [] if i in owner), None)
+            ask = next((owner[i] for i in e.get("answers") or [] if i in owner), None)
             open_ = {"ask": ask, "reply": e}
     return pairs[-PAIRS:]
 

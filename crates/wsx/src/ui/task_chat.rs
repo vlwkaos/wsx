@@ -20,7 +20,7 @@ use ratatui::{
 };
 use std::collections::{HashMap, HashSet};
 use std::ops::Range;
-use wsx_core::task::chat::{ChatRow, RowKind, Speaker, Token};
+use wsx_core::task::chat::{ChatRow, RowKind, Speaker};
 use wsx_core::task::chat_host::Level;
 use wsx_core::task::needs::AskKind;
 use wsx_core::task::thread::MessageState;
@@ -690,19 +690,9 @@ pub fn row_lines(
             break 'row;
         }
         if row.kind != RowKind::Message {
-            // ^ Lines after a message start apart from it, at the author's column; a quiet
-            // reply after another one keeps the name shown once.
-            let quiet_run = row.kind == RowKind::Quiet
-                && before.is_some_and(|before| before.kind == RowKind::Quiet);
-            if before.is_some_and(|before| before.kind == RowKind::Message)
-                || (row.kind == RowKind::Quiet && !quiet_run && before.is_some())
-            {
+            // ^ Lines after a message start apart from it, at the author's column.
+            if before.is_some_and(|before| before.kind == RowKind::Message) {
                 lines.push(Line::raw(""));
-            }
-            if row.kind == RowKind::Quiet && !quiet_run {
-                let mut heading = vec![Span::styled(name, Style::default().fg(color).bold())];
-                heading.extend(role(row));
-                lines.push(Line::from(heading));
             }
             let on = selected == Some((row.unix_ms, 0));
             if on {
@@ -973,15 +963,10 @@ fn muted_lines(
     on: bool,
 ) -> (Vec<Line<'static>>, Option<Range<usize>>) {
     let faint = Style::default().fg(theme::TEXT_MUTED);
-    let more = match row.kind {
-        RowKind::Quiet => row.first_sentence.is_some(),
-        RowKind::Talk => true,
-        _ => false,
-    };
-    let word = match (row.kind, open) {
-        (RowKind::Talk, false) => "Show",
-        (_, false) => "More",
-        (_, true) => "Hide",
+    let more = row.kind == RowKind::Talk;
+    let word = match open {
+        false => "Show",
+        true => "Hide",
     };
     let link = link_style(on);
     // ^ A task that waits for the owner: what to do first, what to check, then what lands.
@@ -1000,16 +985,10 @@ fn muted_lines(
         ]));
         return (lines, None);
     }
-    let mut spans = token_spans(&row.tokens);
-    let words = match (row.kind, open) {
-        (RowKind::Talk, _) => row.tag.clone().unwrap_or_default(),
-        (RowKind::Quiet, false) => row
-            .first_sentence
-            .clone()
-            .unwrap_or_else(|| row.text.clone()),
-        (RowKind::Quiet, true) => String::new(),
-        _ if row.tokens.is_empty() => row.text.clone(),
-        _ => String::new(),
+    let mut spans: Vec<Span<'static>> = Vec::new();
+    let words = match row.kind {
+        RowKind::Talk => row.tag.clone().unwrap_or_default(),
+        _ => row.text.clone(),
     };
     let style = match row.danger {
         true => Style::default().fg(theme::ERROR),
@@ -1039,14 +1018,11 @@ fn muted_lines(
     }
     let mut lines = vec![Line::from(spans)];
     if open && more {
-        let said: Vec<String> = match row.kind {
-            RowKind::Talk => row
-                .said
-                .iter()
-                .map(|said| format!("{}: {}", said.name, said.text))
-                .collect(),
-            _ => vec![row.text.clone()],
-        };
+        let said: Vec<String> = row
+            .said
+            .iter()
+            .map(|said| format!("{}: {}", said.name, said.text))
+            .collect();
         for paragraph in said.iter().flat_map(|said| said.lines()) {
             let cells: Vec<text::Cell> = paragraph
                 .chars()
@@ -1063,40 +1039,6 @@ fn muted_lines(
 
 /// The marks of an event: its task, its new state in the tone `status::tone` names, and its
 /// checks. ref: wsx-core `task::chat::Token`
-fn token_spans(tokens: &[Token]) -> Vec<Span<'static>> {
-    let mut spans = Vec::new();
-    for token in tokens {
-        spans.push(Span::styled(
-            format!("#{}", token.task),
-            Style::default().fg(theme::ACCENT),
-        ));
-        if let Some(state) = &token.state {
-            let color = match token.tone {
-                Some("working") => theme::WORKING,
-                Some("attention") => theme::IDLE,
-                Some("danger") => theme::ERROR,
-                Some("accent") => theme::ACCENT,
-                _ => theme::TEXT_MUTED,
-            };
-            spans.push(Span::styled(
-                format!(" {state}"),
-                Style::default().fg(color).bold(),
-            ));
-        }
-        if let Some([passed, total]) = token.checks {
-            let color = match passed < total {
-                true => theme::ERROR,
-                false => theme::TEXT_MUTED,
-            };
-            spans.push(Span::styled(
-                format!(" {passed} of {total} checks"),
-                Style::default().fg(color),
-            ));
-        }
-        spans.push(Span::raw("  "));
-    }
-    spans
-}
 
 /// `cells` as runs of one link (or none) and one style: the link's index, the style and the text.
 pub(super) fn chunk_by_style(cells: &[text::Cell]) -> Vec<(Option<usize>, Style, String)> {

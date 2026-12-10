@@ -62,7 +62,7 @@ fn taken(fixture: &Fixture, chat: &str, text: &str) -> u64 {
     wait_for(fixture, chat, |log| {
         log.iter()
             .any(|e| {
-                e["kind"] == "reply" && e["to"].as_array().is_some_and(|to| to.contains(&id.into()))
+                e["kind"] == "reply" && e["answers"].as_array().is_some_and(|to| to.contains(&id.into()))
             })
             .then_some(())
     });
@@ -73,7 +73,7 @@ fn taken(fixture: &Fixture, chat: &str, text: &str) -> u64 {
 fn untaken(fixture: &Fixture, chat: &str, id: u64) {
     let log = entries(fixture, chat);
     let answered = log.iter().any(|e| {
-        e["kind"] == "reply" && e["to"].as_array().is_some_and(|to| to.contains(&id.into()))
+        e["kind"] == "reply" && e["answers"].as_array().is_some_and(|to| to.contains(&id.into()))
     });
     assert!(!answered, "{chat} took a turn on {id}: {log:?}");
     // ^ The chat view leaves out `routed`; the log file has it before the message, so a
@@ -198,7 +198,7 @@ fn passed_on(fixture: &Fixture, nth: usize) -> (Value, Value, bool) {
             .nth(nth)?;
         let reply = log.iter().find(|e| {
             e["kind"] == "reply"
-                && e["to"]
+                && e["answers"]
                     .as_array()
                     .is_some_and(|to| to.contains(&answer["id"]))
         })?;
@@ -237,7 +237,7 @@ fn a_chats_answer_to_the_owners_question_is_passed_on_as_a_bubble() {
         assert!(bubble && reply["quiet"] != true, "{answer} {reply}");
     }
 
-    // ^ A question the lead asks from a turn of only events is its own work: a quiet line.
+    // ^ A short reply to a turn of only events is a bubble too: no length makes it a muted line.
     let answer = send(&fixture, "a3", "demo", true, "all fine");
     let why = send(&fixture, "q3", "side", false, &answer);
     let set = fixture
@@ -249,7 +249,7 @@ fn a_chats_answer_to_the_owners_question_is_passed_on_as_a_bubble() {
     assert!(set.status.success(), "{set:?}");
     let (answer, reply, bubble) = passed_on(&fixture, 2);
     assert!(answer["for_owner"].is_null(), "{answer}");
-    assert!(!bubble && reply["quiet"] == true, "{answer} {reply}");
+    assert!(bubble && reply["quiet"] != true, "{answer} {reply}");
 
     // ^ An answer the host logged and no turn took before it stopped still goes to the owner.
     stop_main_host(&fixture);

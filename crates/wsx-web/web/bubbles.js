@@ -17,7 +17,7 @@ const GROUP_MS = 5 * 60_000;
 const leading = (row) => row.task != null && row.text.startsWith(`#${row.task} `) ? row.text.slice(`#${row.task}`.length) : null;
 
 // The conversation in time order: the chat route's rows, which wsx-core `chat_rows` classifies
-// (kind, author and name, tag, quiet replies, asks, post, quote), with the
+// (kind, author and name, tag, asks, post, quote), with the
 // To check items at the time each was added and the pending approvals each reply carries
 // (docs/web-client-tasks.md "Project screen").
 // `asks`: the ids of the open questions in the newest read (wsx-core `open_asks`), also for
@@ -53,10 +53,8 @@ export function conversation(entries, approvals = [], checks = [], asks = [], ma
     if (at < 0) rows.push(marked); else rows[at] = { ...rows[at], ...marked, at: rows[at].at };
   }
   rows.sort((left, right) => left.at - right.at);
-  // ^ Quiet replies in a row name the manager once.
   rows.forEach((row, index) => {
     const before = rows[index - 1];
-    if (row.kind === "quiet") row.first = !(before?.kind === "quiet" && row.at - before.at < GROUP_MS);
   });
   runs(rows, (row) => row.kind === "message");
   return rows;
@@ -171,7 +169,7 @@ export function Bubble({ project, row, words: home, fresh, onNeed, link }) {
   // ^ In a chat's small space the stand-in mark is an icon; an asking reply is set off by its border, and its words are in the aria-label.
   const mark = row.provisional ? ["unchecked", "Stand-in, not checked"] : null;
   // ^ A message quotes an earlier one in the owner's format (docs/tasks.md "Chat host").
-  const quoted = row.quoted != null && html`<${Quote} quote=${row.quoted} id=${row.quoted_id} check=${row.quoted_check} project=${project} />`;
+  const quoted = row.quoted != null && html`<${Quote} quote=${row.quoted} id=${row.quoted_id} check=${row.quoted_check} thread=${row.quoted_id != null ? row.quoted_thread : row.thread} project=${project} />`;
   const body = out
     ? html`<div class="bubble-body" id=${id}>${quoted}${row.text && html`<p class="prose">${words ? words(row.text) : row.text}</p>`}</div><${Attachments} files=${row.attachments} />`
     : html`<div class="bubble-body" id=${id}>${quoted}<${Markdown} text=${row.text} files=${row.attachments} words=${words} relative=${relativeOf(project)} prose /></div>
@@ -237,22 +235,12 @@ export const Typing = ({ name, line, joined }) => html`
 // A task's marks in a muted row (wsx-core `Token`): its `#n` link, its new state as a status chip
 // in the tone `status::tone` names, and how many checks passed. Built by wsx-core from the
 // event's facts: this only draws them.
-export const Tokens = ({ project, tokens }) => tokens.map((token) => html`
-  <span class="token" key=${token.task}>
-    <${TaskChip} project=${project} id=${token.task} />
-    ${token.state && html`${" "}<span class="state-chip" data-tone=${token.tone ?? null}>${token.state}</span>`}
-    ${token.checks && html`${" "}<span class="state-chip" data-tone=${token.checks[0] < token.checks[1] ? "danger" : null}>${token.checks[0]} of ${token.checks[1]} checks</span>`}
-  </span>`);
-
-// One task change in a muted line: its marks when the event says the new state (the task's link
-// and its status chip), else its task's chip and its words as plain text ("#2 stalled",
-// "Approved land #3").
+// One muted line: a task's change, as its chip and words ("#2 stalled", "Approved land #3"), or a
+// host's quiet post ("Skipped: <check>").
 export function StatusLine({ project, row, fresh }) {
   const rest = leading(row);
-  const body = row.tokens?.length > 0 ? html`<${Tokens} project=${project} tokens=${row.tokens} />`
-    : rest != null ? html`<${TaskChip} project=${project} id=${row.task} />${rest}` : row.text;
-  // ^ A landed task says what changed (wsx-core `note_landed`).
-  return html`<p class="status-line" data-id=${row.id ?? null} data-fresh=${fresh ? "" : null}>${body}${row.note && html` <span class="status-note">${row.note}</span>`}</p>`;
+  const body = rest != null ? html`<${TaskChip} project=${project} id=${row.task} />${rest}` : row.text;
+  return html`<p class="status-line" data-id=${row.id ?? null} data-fresh=${fresh ? "" : null}>${body}</p>`;
 }
 
 // The row of a task that waits for the owner: what to do first, what to check, then what lands, its
@@ -277,24 +265,6 @@ export function AskBubble({ project, row, words, fresh, children }) {
       <${Attachments} files=${row.attachments} />
       ${children}
     <//>`;
-}
-
-// The manager's reply to events or to another chat: a muted line under its name, the marks of the
-// events it answers first, then its words in full when it is one sentence, else its first
-// sentence and More.
-export function QuietReply({ project, row, words, fresh, link }) {
-  const [open, setOpen] = useState(false);
-  // ^ Its first sentence (wsx-core `first_sentence`, none when that is all of it), never cut inside.
-  const whole = open || row.first_sentence == null;
-  return html`
-    <article class="reply-line" data-speaker="manager" data-fresh=${fresh ? "" : null} data-key=${row.key} data-at=${row.at} aria-label=${`${row.name}, lead, ${clock(row.at)}`}>
-      ${row.first && html`<${Author} name=${row.name} />`}
-      ${row.tokens?.length > 0 && html`<p class="reply-tokens"><${Tokens} project=${project} tokens=${row.tokens} /></p>`}
-      ${open
-        ? html`<div class="reply-text reply-open"><${Markdown} text=${row.text} words=${words} relative=${relativeOf(project)} prose /></div>`
-        : html`<p class="reply-text">${whole ? row.text : row.first_sentence}${!whole && html` <button class="link-action" type="button" onClick=${() => setOpen(true)}>More</button>`}</p>`}
-      ${link}
-    </article>`;
 }
 
 // The other chat's name, on the card's head and over its open messages: a link to `chat`, plain without one.

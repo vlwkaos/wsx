@@ -1,9 +1,9 @@
-// Reply to one message in the session chat and the manager chat (docs/web-client-chat.md
-// "Replies"): a double tap on a message (a double click with a mouse) opens a menu, and Reply puts a one-line quote above the composer; the sent text starts with
-// `> <that line>`, and a tap on the quote in the chat scrolls to the quoted message while it is still in the log; a quote with
-// the message's id (`quoted_id`, sent as `> message <id>`) opens the chat there when it is not.
-// A row that can be quoted is a child of the log with `data-quote`, its first line as the
-// server cuts it (wsx-core `quote_of`, sent as `quote`).
+// Reply to one message in the session chat and the project chat (docs/web-client-chat.md
+// "Replies"): a double tap on a message (a double click with a mouse) opens a menu, and Reply puts
+// a one-line quote above the composer. A session chat sends it as `> <that line>` ahead of the
+// words; the project chat sends the quoted entry's id (or the To check item's) as `quote`, and its
+// host draws the line. A tap on a quote goes to what it quotes (`Quote`). A row that can be quoted
+// has `data-quote`, its first line as the server cuts it (sent as `quote`).
 import { html, Icon, useLayoutEffect, useRef, useState } from "./lib.js";
 import { sheetHash } from "./store.js";
 import { toast } from "./ui.js";
@@ -17,7 +17,7 @@ export function splitQuote(text) {
 
 export const withQuote = (quote, body) => quote ? `> ${quote}\n\n${body}` : body;
 
-// A message as a chat row's fields: `quoted`, its leading quote line, and `text`, the rest.
+// Words that open with a quote line as `quoted`, that line, and `text`, the rest.
 export function quoteSplit(text) {
   const [quoted, rest] = splitQuote(text);
   return { quoted, text: rest.trim() };
@@ -29,24 +29,26 @@ export function markFound(target) {
   setTimeout(() => delete target.dataset.found, 2000);
 }
 
-// A quote as a button that goes to the quoted message. `id`: the quoted message's id, when the
-// log stored it; the message is found by it, and when it is not among the rows the page asks
-// for the chat around it (`quote-jump`, tasks.js). Without an id the newest message above with
-// that first line. `check`: the To check item (`c<n>`) the quote is the check of; its bubble has
-// that `data-id`, and when it is not among the rows the To check list opens at it.
-export function Quote({ quote, id = null, check = null, project = null }) {
+// A quote as a button that goes to what it quotes. `id`: the quoted entry's id; the bubble with
+// that `data-id` in this log shows it, else the page goes to its place (`thread`, none for the
+// main chat) and reads the chat around it there (`quote-jump`, tasks.js). `check`: the To check
+// item (`c<n>`) quoted; its bubble has that `data-id`, and when the log lacks it the To check list
+// opens at it. `thread` with no `id`: the thread of the task whose ask is quoted. None of these:
+// a session chat's quoted words, shown at the newest message above with that first line.
+export function Quote({ quote, id = null, check = null, thread = null, project = null }) {
   const go = (event) => {
-    const row = event.currentTarget.closest("[data-quote]");
-    const rows = row && [...row.parentElement.children];
-    const target = check != null || id != null
-      ? rows?.find((other) => other.dataset.id === String(check ?? id))
-      : rows?.filter((other) => other.dataset.quote === quote && (other.compareDocumentPosition(row) & Node.DOCUMENT_POSITION_FOLLOWING)).at(-1);
+    const button = event.currentTarget;
+    const log = button.closest("[role=log]");
+    const above = (other) => other.dataset.quote === quote && (other.compareDocumentPosition(button) & Node.DOCUMENT_POSITION_FOLLOWING)
+      && !other.contains(button);
+    const target = check != null || id != null ? log?.querySelector(`[data-id="${check ?? id}"]`)
+      : thread == null ? [...(log?.querySelectorAll("[data-quote]") ?? [])].filter(above).at(-1) : null;
     if (!target && check != null) {
       location.hash = sheetHash(project, "checks", check);
       return;
     }
-    if (!target && id != null) {
-      dispatchEvent(new CustomEvent("quote-jump", { detail: id }));
+    if (!target && (id != null || thread != null)) {
+      dispatchEvent(new CustomEvent("quote-jump", { detail: { id, thread } }));
       return;
     }
     if (!target) {

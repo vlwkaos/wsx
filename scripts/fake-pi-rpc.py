@@ -252,7 +252,7 @@ def main():
             answer = 'Done.'
         elif any(line.startswith('RUN ') for line in text.splitlines()):
             # ^ As fake-claude-stream.py: the manager's own commands, here through the broker.
-            said = next((line.split('(message ', 1)[1].split(')', 1)[0] for line in text.splitlines()
+            said = next((line.split('(message ', 1)[1].split(',', 1)[0] for line in text.splitlines()
                          if line.startswith('Owner (message ')), '0')
             answer = '\n'.join(
                 'ran: %s -> %d %s' % (line[4:], done.returncode, (done.stdout + done.stderr).strip()[:600])

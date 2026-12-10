@@ -1,0 +1,513 @@
+//! The one-time rewrite of a chat's logs into stored places and quote references. It holds the
+//! only copy of the text matching the readers did before, frozen; nothing else calls it. An old
+//! reply line has `"to":[`: once no log of any chat holds one, delete this module.
+//! ref: docs/design/chat-places.md "Migration"
+
+use super::chat::named_task;
+use super::chat_host::{first_line, says_nothing, ChatEntry, ChatEvent, Quote, Thread};
+use super::compose::{assemble, Segment};
+use super::store::{self, contains_bytes, ChatDir};
+use anyhow::{Context, Result};
+use serde_json::Value;
+use std::collections::{HashMap, HashSet};
+use std::os::unix::net::UnixStream;
+use std::path::PathBuf;
+
+/// What an old reply line holds and no new one does.
+const OLD: &[u8] = br#""to":["#;
+/// The original of a rewritten file keeps this suffix; nothing reads it.
+const BACKUP: &str = ".pre-places";
+
+/// Rewrite the logs of the chat `own` and of every chat no host runs. A chat whose host runs
+/// older code is left to the host that replaces it. Returns what could not be rewritten.
+pub fn sweep(own: Option<&str>) -> Vec<String> {
+    let mut problems = Vec::new();
+    for dir in super::chats::machine_chats() {
+        let hosted = UnixStream::connect(dir.socket_path()).is_ok();
+        if own != Some(dir.chat.as_str()) && hosted {
+            continue;
+        }
+        if let Err(error) = migrate(&dir) {
+            problems.push(format!("cannot rewrite chat {}: {error:#}", dir.chat));
+        }
+    }
+    problems
+}
+
+/// Rewrite `dir`'s logs when one holds an old line. Returns whether it did.
+pub fn migrate(dir: &ChatDir) -> Result<bool> {
+    let _lock = dir.lock_log()?;
+    let mut files: Vec<(PathBuf, Vec<u8>)> = Vec::new();
+    for path in dir.all_log_files() {
+        match std::fs::read(&path) {
+            Ok(bytes) => files.push((path, bytes)),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(error) => {
+                return Err(error).with_context(|| format!("cannot read {}", path.display()))
+            }
+        }
+    }
+    if !files.iter().any(|(_, bytes)| contains_bytes(bytes, OLD)) {
+        return Ok(false);
+    }
+    let mut state = dir.read_state()?;
+    let newest = files
+        .iter()
+        .flat_map(|(_, bytes)| bytes.split(|byte| *byte == b'\n'))
+        .filter_map(|line| serde_json::from_slice::<Value>(line).ok()?["id"].as_u64())
+        .max()
+        .unwrap_or_default();
+    let mut old = Old {
+        next_id: state.next_id.max(newest),
+        checks: super::chats::repos(dir)
+            .iter()
+            .flat_map(|repo| super::checks::read(repo).unwrap_or_default())
+            .map(|item| (item.id, item.task))
+            .collect(),
+        ..Old::default()
+    };
+    let mut rewritten = Vec::new();
+    for (path, bytes) in &files {
+        let mut out = Vec::with_capacity(bytes.len() + bytes.len() / 16);
+        for line in bytes.split(|byte| *byte == b'\n') {
+            if !line.is_empty() {
+                old.line(line, &mut out)?;
+            }
+        }
+        if &out != bytes {
+            rewritten.push((path, bytes, out));
+        }
+    }
+    for (path, bytes, _) in &rewritten {
+        let mut backup = path.as_os_str().to_owned();
+        backup.push(BACKUP);
+        let backup = PathBuf::from(backup);
+        if !backup.exists() {
+            store::write_atomic(&backup, bytes)?;
+        }
+    }
+    // ^ The new ids are taken before any line holds them.
+    state.next_id = old.next_id;
+    dir.write_state(&state)?;
+    for (path, _, out) in &rewritten {
+        store::write_atomic(path, out)?;
+    }
+    // ^ The search index reads the logs by rising ids: it is built again.
+    for repo in super::chats::repos(dir) {
+        crate::memory::index::drop_digest(&repo)?;
+    }
+    Ok(true)
+}
+
+/// A message or reply as the old readers placed it.
+struct Placed {
+    owner: bool,
+    /// The first line of its words, as a quote of it carried.
+    words: String,
+    /// The key of the thread the old readers put it in.
+    place: Option<String>,
+}
+
+/// One entry of a reply the old readers cut into parts: its id, first line and thread.
+struct Part {
+    id: u64,
+    words: String,
+    place: Option<String>,
+}
+
+#[derive(Default)]
+struct Old {
+    next_id: u64,
+    /// The task of each To check item.
+    checks: HashMap<String, u32>,
+    placed: HashMap<u64, Placed>,
+    /// The one task each events message is about, by the old rule.
+    events: HashMap<u64, Option<u32>>,
+    /// The parts of each reply the old readers cut, by its id.
+    parts: HashMap<u64, Vec<Part>>,
+    /// The entry that asks, of a reply that became several.
+    asking: HashMap<u64, u64>,
+    /// The new messages, which `assemble` reads their places from.
+    log: Vec<ChatEntry>,
+}
+
+impl Old {
+    /// Append what `line` becomes to `out`; a line of no concern stays as written.
+    fn line(&mut self, line: &[u8], out: &mut Vec<u8>) -> Result<()> {
+        let Ok(mut value) = serde_json::from_slice::<Value>(line) else {
+            return keep(line, out);
+        };
+        match value["kind"].as_str() {
+            Some("message") => {
+                self.message(&mut value);
+                if let Some(entry) = serde_json::to_vec(&value)
+                    .ok()
+                    .and_then(|bytes| ChatEntry::read(&bytes))
+                {
+                    self.log.push(entry);
+                }
+                keep(&serde_json::to_vec(&value)?, out)
+            }
+            Some("reply") if value.get("answers").is_none() => {
+                for entry in self.reply(&value) {
+                    keep(&serde_json::to_vec(&entry)?, out)?;
+                }
+                Ok(())
+            }
+            Some("thread_read") => {
+                if let Some(Thread::Reply(id)) = value["key"].as_str().and_then(|key| self.part(key))
+                {
+                    value["key"] = Thread::Reply(id).to_string().into();
+                    return keep(&serde_json::to_vec(&value)?, out);
+                }
+                keep(line, out)
+            }
+            Some("answered") => {
+                if let Some(&asking) = value["id"].as_u64().and_then(|id| self.asking.get(&id)) {
+                    value["id"] = asking.into();
+                    return keep(&serde_json::to_vec(&value)?, out);
+                }
+                keep(line, out)
+            }
+            _ => keep(line, out),
+        }
+    }
+
+    /// The thread of the part key `reply-<id>-<n>`.
+    fn part(&self, key: &str) -> Option<Thread> {
+        let (id, nth) = key.strip_prefix("reply-")?.split_once('-')?;
+        let part = self
+            .parts
+            .get(&id.parse().ok()?)?
+            .get(nth.parse::<usize>().ok()?)?;
+        Some(Thread::Reply(part.id))
+    }
+
+    fn thread(&self, place: Option<&str>) -> Option<Thread> {
+        let place = place?;
+        if let Some(check) = place.strip_prefix("check-") {
+            return self.checks.get(check).map(|task| Thread::Task(*task));
+        }
+        self.part(place).or_else(|| place.parse().ok())
+    }
+
+    /// Give an owner message its stored thread and quote, and drop its quote line.
+    fn message(&mut self, value: &mut Value) {
+        let Some(id) = value["id"].as_u64() else {
+            return;
+        };
+        let text = value["text"].as_str().unwrap_or_default().to_string();
+        let (quoted, body) = split_quote(&text);
+        let words = first_line(body);
+        match value["from"].as_str() {
+            Some("events") => {
+                self.events.insert(id, events_task(value, &text));
+                return;
+            }
+            Some("owner") => {}
+            _ => {
+                self.placed.insert(
+                    id,
+                    Placed {
+                        owner: false,
+                        words,
+                        place: None,
+                    },
+                );
+                return;
+            }
+        }
+        let check = value["check"].as_str().map(str::to_string);
+        let quote = value["quote"].as_u64();
+        let sent = value["thread"].as_str().map(str::to_string);
+        // ^ The part of the quoted reply the message names: its thread's key, else its words.
+        let named = sent.as_deref().and_then(|key| self.part(key));
+        let parts = quote.and_then(|quote| self.parts.get(&quote));
+        let matched = parts.and_then(|parts| {
+            parts
+                .iter()
+                .find(|part| named == Some(Thread::Reply(part.id)))
+                .or_else(|| {
+                    parts
+                        .iter()
+                        .find(|part| quoted == Some(part.words.as_str()))
+                })
+        });
+        let place = if let Some(check) = &check {
+            Some(format!("check-{check}"))
+        } else if let Some(sent) = &sent {
+            let of = key_id(sent).and_then(|id| self.placed.get(&id));
+            let of = of.and_then(|root| root.place.clone());
+            let part = named.and_then(|_| matched).and_then(|part| part.place.clone());
+            Some(part.or(of).unwrap_or_else(|| sent.clone()))
+        } else if let Some(quote) = quote {
+            match parts {
+                Some(parts) => matched.or(parts.last()).and_then(|part| part.place.clone()),
+                None => self.placed.get(&quote).and_then(|of| of.place.clone()),
+            }
+        } else {
+            quoted.and_then(quoted_task).map(|task| format!("task-{task}"))
+        };
+        let reference = if let Some(check) = &check {
+            Some(Quote::Check {
+                check: check.clone(),
+            })
+        } else if let Some(quote) = quote {
+            Some(Quote::Entry(matched.map_or(quote, |part| part.id)))
+        } else {
+            quoted.and_then(|line| {
+                Some(Quote::Task {
+                    task: quoted_task(line)?,
+                    line: line.to_string(),
+                })
+            })
+        };
+        let thread = self.thread(place.as_deref());
+        if let Some(map) = value.as_object_mut() {
+            map.remove("check");
+            map.remove("thread");
+            map.remove("quote");
+            // ^ A quote line with nothing behind it is the owner's own text.
+            if let Some(reference) = reference {
+                map.insert("text".into(), body.into());
+                map.insert("quote".into(), serde_json::json!(reference));
+            }
+            if let Some(thread) = thread {
+                map.insert("thread".into(), thread.to_string().into());
+            }
+        }
+        self.placed.insert(
+            id,
+            Placed {
+                owner: true,
+                words,
+                place,
+            },
+        );
+    }
+
+    /// The entries an old reply line becomes.
+    fn reply(&mut self, value: &Value) -> Vec<ChatEntry> {
+        let id = value["id"].as_u64().unwrap_or_default();
+        let unix_ms = value["unix_ms"].as_u64().unwrap_or_default();
+        let to: Vec<u64> = value["to"]
+            .as_array()
+            .map(|to| to.iter().filter_map(Value::as_u64).collect())
+            .unwrap_or_default();
+        let text = value["text"].as_str().unwrap_or_default();
+        let (_, body) = split_quote(text);
+        let asks = value["asks"].as_bool().unwrap_or_default();
+        let post = value["post"].as_bool().unwrap_or_default();
+        // ^ Quiet by the length rule goes; a quiet host post and a reply that says nothing stay.
+        let quiet = post && value["quiet"].as_bool().unwrap_or_default() || says_nothing(body);
+        let usage = serde_json::from_value(value["usage"].clone()).ok();
+        let provisional = value["provisional"].as_str().map(str::to_string);
+        let level = serde_json::from_value(value["level"].clone()).ok();
+        let owners = || {
+            to.iter()
+                .filter_map(|id| Some((*id, self.placed.get(id).filter(|of| of.owner)?)))
+        };
+        let places: HashSet<&Option<String>> = owners().map(|(_, of)| &of.place).collect();
+
+        if places.len() <= 1 {
+            let place = match places.into_iter().next() {
+                Some(place) => place.clone(),
+                None if !to.is_empty() && to.iter().all(|id| self.events.contains_key(id)) => {
+                    let one = self.events[&to[0]]
+                        .filter(|task| to.iter().all(|id| self.events[id] == Some(*task)));
+                    one.or_else(|| asks.then(|| named_task(text)).flatten())
+                        .map(|task| format!("task-{task}"))
+                }
+                None => None,
+            };
+            let quote = value["quote"].as_u64();
+            let words = if quote.is_some() { body } else { text };
+            let thread = self.thread(place.as_deref());
+            self.placed.insert(
+                id,
+                Placed {
+                    owner: false,
+                    words: first_line(words),
+                    place,
+                },
+            );
+            return vec![ChatEntry {
+                unix_ms,
+                event: ChatEvent::Reply {
+                    id,
+                    answers: to,
+                    text: words.to_string(),
+                    usage,
+                    quiet,
+                    asks,
+                    provisional,
+                    level,
+                    post,
+                    quote: quote.map(Quote::Entry),
+                    thread,
+                    see: None,
+                },
+            }];
+        }
+
+        // ^ Over several places: cut at the lines that quote a message's first line.
+        let lines: Vec<&str> = text.split('\n').collect();
+        let mut found: Vec<(usize, u64)> = Vec::new();
+        for (message, of) in owners() {
+            let marker = format!("> {}", of.words);
+            let at = (0..lines.len()).find(|at| {
+                lines[*at].trim_end() == marker && !found.iter().any(|(line, _)| line == at)
+            });
+            if let Some(at) = at {
+                found.push((at, message));
+            }
+        }
+        found.sort_unstable();
+        let cut_places: HashSet<&Option<String>> = found
+            .iter()
+            .filter_map(|(_, message)| Some(&self.placed.get(message)?.place))
+            .collect();
+        let was_cut = found.len() >= 2 && cut_places.len() >= 2;
+        let mut segments: Vec<Segment> = Vec::new();
+        let mut waiting: Vec<u64> = Vec::new();
+        for (n, &(from, message)) in found.iter().enumerate() {
+            let end = found.get(n + 1).map_or(lines.len(), |next| next.0);
+            let mut words = lines[from + 1..end].join("\n").trim().to_string();
+            if segments.is_empty() {
+                let preamble = lines[..found[0].0].join("\n");
+                if !preamble.trim().is_empty() {
+                    words = format!("{}\n\n{words}", preamble.trim());
+                }
+            }
+            waiting.push(message);
+            if !words.is_empty() || n + 1 == found.len() {
+                segments.push(Segment {
+                    ids: std::mem::take(&mut waiting),
+                    task: None,
+                    text: words,
+                });
+            }
+        }
+        if segments.is_empty() {
+            segments.push(Segment {
+                text: text.to_string(),
+                ..Segment::default()
+            });
+        }
+        let mut first = Some(id);
+        let next_id = &mut self.next_id;
+        let mut events = assemble(segments, &to, &self.log, || {
+            first.take().unwrap_or_else(|| {
+                *next_id += 1;
+                *next_id
+            })
+        });
+        let count = events.len();
+        let any_asks = events
+            .iter()
+            .any(|event| matches!(event, ChatEvent::Reply { asks: true, .. }));
+        let words_end = events
+            .iter()
+            .rposition(|event| matches!(event, ChatEvent::Reply { see: None, .. }))
+            .unwrap_or_default();
+        let mut parts = Vec::new();
+        for (n, event) in events.iter_mut().enumerate() {
+            let ChatEvent::Reply {
+                id: part,
+                text: words,
+                usage: spent,
+                quiet,
+                asks: asking,
+                provisional: stand_in,
+                level: at_level,
+                post: posted,
+                quote,
+                thread,
+                see,
+                ..
+            } = event
+            else {
+                continue;
+            };
+            // ^ A reply that asked still asks: the entry that ends with the question, else the last.
+            *asking = asks && see.is_none() && (*asking || !any_asks && n == words_end);
+            if *asking {
+                self.asking.insert(id, *part);
+            }
+            if found.is_empty() {
+                *quote = None;
+            }
+            if n + 1 == count {
+                spent.clone_from(&usage);
+            }
+            *quiet |= post && value["quiet"].as_bool().unwrap_or_default();
+            stand_in.clone_from(&provisional);
+            *at_level = level;
+            *posted = post;
+            parts.push(Part {
+                id: *part,
+                words: first_line(words),
+                place: thread.map(|thread| thread.to_string()),
+            });
+        }
+        self.placed.insert(
+            id,
+            Placed {
+                owner: false,
+                words: first_line(body),
+                place: None,
+            },
+        );
+        if was_cut {
+            self.parts.insert(id, parts);
+        }
+        events
+            .into_iter()
+            .map(|event| ChatEntry { unix_ms, event })
+            .collect()
+    }
+}
+
+fn keep(line: &[u8], out: &mut Vec<u8>) -> Result<()> {
+    out.extend_from_slice(line);
+    out.push(b'\n');
+    Ok(())
+}
+
+/// The id in `reply-<id>` or `message-<id>`.
+fn key_id(key: &str) -> Option<u64> {
+    match key.parse() {
+        Ok(Thread::Reply(id) | Thread::Message(id)) => Some(id),
+        _ => None,
+    }
+}
+
+// ^ The old readers' text rules, frozen.
+
+/// A message split into its leading quote (`> <line>` and an empty line) and the words after it.
+fn split_quote(text: &str) -> (Option<&str>, &str) {
+    let Some((line, rest)) = text.strip_prefix("> ").and_then(|t| t.split_once('\n')) else {
+        return (None, text);
+    };
+    (Some(line), rest.strip_prefix('\n').unwrap_or(rest))
+}
+
+/// The task a quoted `#<n>: <what to do>` names.
+fn quoted_task(words: &str) -> Option<u32> {
+    let (task, _) = words.strip_prefix('#')?.split_once(':')?;
+    task.parse().ok()
+}
+
+/// The one task all lines of an events message are about: a check-in or a routine result named
+/// it in its words.
+fn events_task(value: &Value, text: &str) -> Option<u32> {
+    let note = |line: &str| line.starts_with("check-in: ") || line.starts_with("routine ");
+    let named = named_task(text);
+    let of = |line: &Value| {
+        let task = line["task"].as_u64().and_then(|task| u32::try_from(task).ok());
+        task.or(named.filter(|_| note(line["text"].as_str().unwrap_or_default())))
+    };
+    let short = value["short"].as_array()?;
+    let about = short.first().and_then(of);
+    about.filter(|_| short.iter().all(|line| of(line) == about))
+}

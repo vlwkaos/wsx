@@ -92,6 +92,8 @@ pub(crate) fn say_command(
         text,
         from,
         Vec::new(),
+        None,
+        None,
     )?;
     // ^ A chat's message always answers in JSON: its host logs `sent` from
     // the `text` (broker.rs). ref: docs/tasks.md "Chats"
