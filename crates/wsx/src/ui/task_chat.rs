@@ -91,16 +91,6 @@ pub fn render(frame: &mut Frame, area: Rect, chat: &ChatScreen, areas: &Areas) {
     let first = lines.len().saturating_sub(height + scroll);
     let end = (first + height).min(lines.len());
     let mut lines_shown = lines[first..end].to_vec();
-    // ^ A cached layout holds the spinner's place; the frame draws it.
-    let spin = match chat.busy {
-        true => format!(" {}", areas.spinner.get()),
-        false => String::new(),
-    };
-    for span in lines_shown.iter_mut().flat_map(|line| &mut line.spans) {
-        if span.content.contains(SPINNING) {
-            span.content = span.content.replace(SPINNING, &spin).into();
-        }
-    }
     // ^ Every match reversed, the current one also in a color (docs/tasks.md "TUI").
     let current = chat.found.min(matches.len().saturating_sub(1));
     let from = matches.partition_point(|(line, _)| *line < first);
@@ -114,6 +104,17 @@ pub fn render(frame: &mut Frame, area: Rect, chat: &ChatScreen, areas: &Areas) {
         }
         let line = &mut lines_shown[line - first];
         *line = mark(std::mem::take(line), range.clone(), style);
+    }
+    // ^ A cached layout holds the spinner's place; the frame draws it, after the matches whose
+    // columns count that place.
+    let spin = match chat.busy {
+        true => format!(" {}", areas.spinner.get()),
+        false => String::new(),
+    };
+    for span in lines_shown.iter_mut().flat_map(|line| &mut line.spans) {
+        if span.content.contains(SPINNING) {
+            span.content = span.content.replace(SPINNING, &spin).into();
+        }
     }
     let body = if lines.is_empty() {
         vec![muted(if !chat.loaded {

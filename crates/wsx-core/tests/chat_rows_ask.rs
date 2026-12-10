@@ -4,7 +4,7 @@
 //! poll) hangs it on no later reply. ref: docs/tasks.md "Approvals"
 
 use serde_json::json;
-use wsx_core::task::chat::{chat_rows, page, Names, RowKind, Window};
+use wsx_core::task::chat::{chat_rows, open_asks, page, Names, RowKind, Window};
 use wsx_core::task::chat_host::{ApprovalLine, ChatEntry};
 use wsx_core::task::store::ChatDir;
 
@@ -137,4 +137,21 @@ fn an_approval_asked_after_its_turn_replied_shows_on_that_reply_at_once() {
         assert_eq!(tagged.len(), 1, "{what}: {rows:?}");
         assert_eq!(tagged[0].id, Some(2), "{what}: {rows:?}");
     }
+}
+
+/// A reply whose turn made a request with a card is no question, also when a limit held the turn
+/// after the request and it ran again.
+#[test]
+fn a_retried_turn_keeps_the_request_it_made_before_the_limit() {
+    let log = entries(&[
+        json!({ "unix_ms": 100, "kind": "message", "id": 1, "from": "owner", "text": "push it" }),
+        json!({ "unix_ms": 110, "kind": "delivered", "ids": [1] }),
+        json!({ "unix_ms": 130, "kind": "limit", "until": "11:00" }),
+        json!({ "unix_ms": 200, "kind": "delivered", "ids": [1] }),
+        json!({ "unix_ms": 220, "kind": "reply", "id": 2, "to": [1], "asks": true, "text": "Push?" }),
+    ]);
+    let request: ApprovalLine = serde_json::from_value(json!({ "kind": "request", "id": "a1",
+        "action": "push", "lease": "abc", "chat": "demo", "unix_ms": 120 }))
+    .unwrap();
+    assert_eq!(open_asks(&log, &[request], "demo", 230), []);
 }

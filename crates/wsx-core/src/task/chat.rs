@@ -4,7 +4,7 @@
 
 use super::chat_host::{
     quote_of, says_nothing, split_quote, ApprovalLine, Author, ChatEntry, ChatEvent, Level, Party,
-    Short,
+    Short, STOPPED_BY_OWNER,
 };
 use super::checks::CheckItem;
 use super::store::{self, contains_bytes, ChatDir, FIRST_READ_BYTES};
@@ -348,11 +348,15 @@ fn walk_asks(
     let mut answered: Vec<AnsweredAsk> = Vec::new();
     // ^ The asking line of each open question, by reply id: what an answer answered.
     let mut questions: Vec<(u64, String)> = Vec::new();
-    // ^ The turn began when its messages were delivered; its reply ends it.
+    // ^ The turn began at its first delivery; its reply or the owner's stop ends it. A steer and
+    // a retry after a limit log `delivered` again.
     let mut turn_from: Option<u64> = None;
     for entry in log {
         match &entry.event {
-            ChatEvent::Delivered { .. } => turn_from = Some(entry.unix_ms),
+            ChatEvent::Delivered { .. } => {
+                turn_from.get_or_insert(entry.unix_ms);
+            }
+            ChatEvent::Stopped { reason } if reason == STOPPED_BY_OWNER => turn_from = None,
             ChatEvent::Reply { id, text, asks, .. } => {
                 let from = turn_from.take();
                 if *asks && !asked_in_turn(approvals, chat, from, entry.unix_ms) {
