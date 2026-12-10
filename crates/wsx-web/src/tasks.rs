@@ -1426,8 +1426,8 @@ enum Key {
     Task(u32),
     Approval(String),
     Checks,
-    /// A reply the lead or a chat started on its own: its line `<name> wrote to you`, or the
-    /// lines of one wsx wrote, and the chat it opens.
+    /// A question the lead or a chat asked on its own: its line `<name> wrote to you`, or the
+    /// lines of a post wsx wrote, and the chat it opens.
     Wrote(String, String),
 }
 
@@ -1551,11 +1551,11 @@ fn notice(scope: &Scope, watch: &mut Watch) {
 /// What the push says of a private chat's reply or item.
 const PRIVATE_PUSH: &str = "A private chat needs you";
 
-/// Note a reply the lead or a chat started on its own for "A chat needs me": one that is
-/// a message (not quiet) to a turn of only wsx's events or a recap request, as after a
-/// routine's result. A reply to the owner or another lead is no news (docs/web-client.md
-/// "Notifications"). Another chat's names it and opens it. A `post` came from wsx, not
-/// the agent, so the push shows its text.
+/// Note for "A chat needs me" what answered a turn of only wsx's events or a recap request:
+/// a reply of the lead or a chat that asks the owner (an approval it asked for is an item of
+/// its own, `notice`), and every post. Any other reply is no news, also one to the owner or
+/// another lead (docs/web-client.md "Notifications"). Another chat's names it and opens it.
+/// A `post` came from wsx, not the agent, so the push shows its text.
 fn wrote(scope: &Scope, watch: &mut Watch) {
     for dir in task::chats::open_chats(&scope.store) {
         let log = dir.read_tail(MANAGER_TAIL_BYTES).unwrap_or_default();
@@ -1589,7 +1589,6 @@ fn wrote(scope: &Scope, watch: &mut Watch) {
             false => format!("#/c/{}/thread/reply-{id}", dir.chat),
         };
         let name = dir.named().map_or_else(|| lead_name(scope), str::to_string);
-        let mut news = None;
         let mut asked = None;
         for entry in &log {
             let ChatEvent::Reply {
@@ -1612,10 +1611,7 @@ fn wrote(scope: &Scope, watch: &mut Watch) {
                 && answers.iter().all(own)
             {
                 match (post, level) {
-                    (false, _) => {
-                        news = Some(*id);
-                        asked = asks.then_some(*id).or(asked);
-                    }
+                    (false, _) => asked = asks.then_some(*id).or(asked),
                     // ^ Push text is written by wsx: `<project>: <title>` over the first line.
                     (true, Some(_)) => {
                         let title = answers.first().and_then(event_of).unwrap_or_default();
@@ -1650,20 +1646,18 @@ fn wrote(scope: &Scope, watch: &mut Watch) {
             watch.replies.insert(key.clone(), *id);
         }
         watch.replies.entry(key).or_default();
-        if let Some(newest) = news {
-            // ^ A reply in a thread is not in the chat the push opens: it says which, and opens it.
-            let entry = log.iter().find(|entry| entry.id() == Some(newest));
+        if let Some(question) = asked {
+            // ^ A reply in a thread is not in the chat the push opens: it says which.
+            let entry = log.iter().find(|entry| entry.id() == Some(question));
             let within = entry.and_then(|entry| task::thread::within(&log, entry));
             let line = match (private, &within) {
                 (true, _) => PRIVATE_PUSH.to_string(),
                 (false, None) => format!("{name} wrote to you"),
                 (false, Some((_, root))) => format!("{name} wrote to you in thread: {root}"),
             };
-            let opens = asked.or(within.map(|_| newest));
-            watch.pending.add((
-                scope.project,
-                Key::Wrote(line, opens.as_ref().map_or(url.clone(), thread)),
-            ));
+            watch
+                .pending
+                .add((scope.project, Key::Wrote(line, thread(&question))));
         }
     }
 }
@@ -2080,6 +2074,71 @@ pub fn for_you(app: &App) -> Outcome<Value> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The push lines `wrote` notes for a chat whose log gains `entries` after its first sight.
+    fn pushed(project: &str, entries: &[Value]) -> Vec<(String, String)> {
+        let state = std::env::temp_dir().join(format!("wsx-web-wrote-{}", std::process::id()));
+        std::fs::create_dir_all(&state).unwrap();
+        // SAFETY: every caller sets the one same value, and no other test of this crate reads it.
+        unsafe { std::env::set_var("XDG_STATE_HOME", state.canonicalize().unwrap()) };
+        let dir = task::chats::create(project, "demo", None, None, false).unwrap();
+        let scope = Scope {
+            project: 1,
+            name: "demo".into(),
+            path: state,
+            store: project.into(),
+        };
+        let mut watch = Watch::default();
+        wrote(&scope, &mut watch);
+        let entries = entries.iter().cloned().map(serde_json::from_value);
+        dir.append_all(entries.collect::<Result<_, _>>().unwrap())
+            .unwrap();
+        wrote(&scope, &mut watch);
+        let keys = watch.pending.due(Duration::ZERO).unwrap_or_default();
+        keys.into_iter()
+            .filter_map(|(_, key)| match key {
+                Key::Wrote(line, url) => Some((line, url)),
+                _ => None,
+            })
+            .collect()
+    }
+
+    #[test]
+    fn a_reply_that_asks_nothing_pushes_nothing() {
+        // ^ A turn of only events, however long the answer, and a turn with the owner in it: the
+        // owner's message is answered in its own entry, the event beside it in another.
+        let long = "The routine ran. ".repeat(40);
+        let quiet = pushed(
+            "wrote-quiet-0a1b2c3d",
+            &[
+                json!({ "kind": "message", "id": 1, "from": "events", "text": "#7 landed" }),
+                json!({ "kind": "reply", "id": 2, "answers": [1], "text": long }),
+                json!({ "kind": "message", "id": 3, "from": "owner", "text": "and #8?" }),
+                json!({ "kind": "message", "id": 4, "from": "events", "text": "#8 landed" }),
+                json!({ "kind": "reply", "id": 5, "answers": [3], "asks": true,
+                    "text": "Landed. Deploy it?" }),
+                json!({ "kind": "reply", "id": 6, "answers": [4], "text": "Done." }),
+            ],
+        );
+        assert_eq!(quiet, []);
+    }
+
+    #[test]
+    fn a_question_after_events_alone_pushes_and_opens_it() {
+        let asked = pushed(
+            "wrote-asks-0a1b2c3d",
+            &[
+                json!({ "kind": "message", "id": 1, "from": "events", "text": "#7 stopped" }),
+                json!({ "kind": "reply", "id": 2, "answers": [1], "asks": true,
+                    "text": "Retry it?" }),
+            ],
+        );
+        let [(line, url)] = &asked[..] else {
+            panic!("{asked:?}")
+        };
+        assert!(line.ends_with("wrote to you"), "{line}");
+        assert_eq!(url, "#/c/demo/thread/reply-2");
+    }
 
     #[test]
     fn a_tasks_next_reminder_takes_the_tag_of_the_last_and_other_posts_keep_their_own() {

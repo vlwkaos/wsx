@@ -563,7 +563,7 @@ impl ChatRunner {
     }
 
     /// Write to the owner with no turn: a delivered events message, so that no restart hands it
-    /// to the agent, and the reply to it, which the web pushes like the lead's own. The reply
+    /// to the agent, and the reply to it, which the web pushes. The reply
     /// has no usage and is marked `post`, which the chats read.
     fn post(&mut self, event: String, text: String, level: Option<Level>) {
         let id = self.next_id();
