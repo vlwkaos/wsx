@@ -404,7 +404,7 @@ fn above(older: &[ChatRow], rows: Vec<ChatRow>) -> Vec<ChatRow> {
     all
 }
 
-/// "deploying 7f1d963c · 7 min"; the minutes from the first full one (the web's `runningWords`).
+/// "deploying 7f1d963c · 7m"; the minutes from the first full one (the web's `runningWords`).
 fn deploy_words(run: &RunningDeploy, now_unix_ms: u64) -> String {
     let doing = match run.kind {
         DeployKind::Deploy => "deploying",
@@ -413,7 +413,7 @@ fn deploy_words(run: &RunningDeploy, now_unix_ms: u64) -> String {
     let commit = run.commit.get(..8).unwrap_or(&run.commit);
     match now_unix_ms.saturating_sub(run.since_unix_ms) / 60_000 {
         0 => format!("{doing} {commit}"),
-        minutes => format!("{doing} {commit} · {minutes} min"),
+        minutes => format!("{doing} {commit} · {minutes}m"),
     }
 }
 

@@ -66,13 +66,13 @@ The web side of lead mode ([tasks.md](tasks.md)). The server reads the task stor
 
 # Routes
 
-The chat window is one screen: `#/c/<chat>[/<sheet>]`; a sheet is `task/<n>`, `page`, `checks[/<item>]`, `usage`, `panels`, `media` or `thread/<row key>` (a thread, [design/task-threads.md](design/task-threads.md): beside the chat when wide, with its own composer). `main.js` mounts one `Manager` keyed by project and chat; opening or closing a sheet, and Back between them, never mounts it again, so the composer and draft stay. `sheetHash` (`store.js`) builds every link from the open window's route. `#/p/<project>`, `#/p/<project>/<sheet>` (`t/<task>` for a task: notifications and deep links) and `#/p/<project>/c/<chat>` are replaced by the chat window with the same sheet.
+The chat window is one screen: `#/c/<chat>[/<sheet>]`; a sheet is `task/<n>`, `checks[/<item>]`, `usage`, `panels`, `media` or `thread/<row key>` (a thread, [design/task-threads.md](design/task-threads.md): beside the chat when wide, with its own composer). `main.js` mounts one `Manager` keyed by project and chat; opening or closing a sheet, and Back between them, never mounts it again, so the composer and draft stay. `sheetHash` (`store.js`) builds every link from the open window's route. `#/p/<project>`, `#/p/<project>/<sheet>` (`t/<task>` for a task: notifications and deep links) and `#/p/<project>/c/<chat>` are replaced by the chat window with the same sheet.
 
 # Project screen
 
 `crates/wsx-web/web/tasks.js`, `task-words.js` (stages, status words, chips) and `bubbles.js`.
 
-**Top row**: back, the project, then the chat's name, and on a second line its agent's name and the model, or in the model's place one state while it matters ("stopped", the typing dots, a running deploy or release as "deploying 7f1d963c · 7 min" from the overview's `deploying`, or "paused until"; the line keeps its height, so nothing under it moves), *Find in chat*, *Panels* when the project has a panel, the shell icon where the site shows the terminal and grants `session_start` and `terminal_input` (the TUI's `S` session, `POST api/projects/<project>/shell` → `{session_id}`), and `⋯`: *Sessions*, *Usage*, *Media*, *Files* where granted. The icons stay at every width. Routines are a pill by the composer, not a header button.
+**Top row**: back, the project, then the chat's name, and on a second line its agent's name and the model, or in the model's place one state while it matters ("stopped", the typing dots, a running deploy or release as "deploying 7f1d963c · 7m" from the overview's `deploying`, or "paused until"; the line keeps its height, so nothing under it moves; on a phone a running deploy takes the line without the lead's name), *Find in chat*, *Panels* when the project has a panel, the shell icon where the site shows the terminal and grants `session_start` and `terminal_input` (the TUI's `S` session, `POST api/projects/<project>/shell` → `{session_id}`), and `⋯`: *Sessions*, *Usage*, *Media*, *Files* where granted. The icons stay at every width. Routines are a pill by the composer, not a header button.
 
 **Bubbles**
 

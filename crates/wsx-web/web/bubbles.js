@@ -198,10 +198,10 @@ export function CheckBubble({ project, row, names, fresh, onReply, link }) {
 export const managerState = (chat, typing, stopped, running, now) => (typing ? "typing" : stopped ? "stopped" : running ? runningWords(running, now)
   : chat?.paused_until ? `paused until ${chat.paused_until}` : "");
 
-// "deploying 7f1d963c · 7 min"; the minutes from the first full one.
+// "deploying 7f1d963c · 7m"; the minutes from the first full one.
 function runningWords({ kind, commit, since_unix_ms }, now) {
   const minutes = Math.floor((now - since_unix_ms) / 60_000);
-  return `${kind === "release" ? "releasing" : "deploying"} ${short(commit)}${minutes > 0 ? ` · ${minutes} min` : ""}`;
+  return `${kind === "release" ? "releasing" : "deploying"} ${short(commit)}${minutes > 0 ? ` · ${minutes}m` : ""}`;
 }
 export const leadSpeaksLast = (rows) => rows.at(-1)?.kind === "message" && rows.at(-1).author === "manager";
 

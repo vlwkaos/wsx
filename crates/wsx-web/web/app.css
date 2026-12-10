@@ -367,6 +367,8 @@ textarea.input { padding: var(--space-2) var(--space-3); resize: vertical; }
 .manager .bar-title { display: grid; grid-template-columns: minmax(0, max-content) max-content; justify-content: start; gap: 0 var(--space-1); align-content: center; line-height: 1.25; }
 .manager .bar-title .bar-label { grid-column: 1 / -1; }
 .manager .bar-title .bar-projects ~ .bar-model::before { content: "· "; }
+/* A running deploy's words are longer than the other states: on a phone they take the second line whole. */
+.app:not([data-wide]) .manager .bar-title:has(.bar-state[data-run]) .bar-projects { display: none; }
 /* A session's model shows in the wide layout only, as the project chat's tag: on a phone the switch leaves no room for it. */
 .app:not([data-wide]) .session .bar-model { display: none; }
 .bar-tools { flex: 0 0 auto; display: flex; }
