@@ -818,6 +818,7 @@ impl ChatScreen {
     /// replies stay in the chat (wsx-core `thread::in_main`).
     fn show_rows(&mut self) {
         let keys: HashSet<&str> = self.all.iter().map(|row| row.key.as_str()).collect();
+        let talked = thread::talked(&self.all);
         self.rows = match &self.thread {
             Some(key) => thread::rows_of(&self.all, key)
                 .into_iter()
@@ -826,7 +827,7 @@ impl ChatScreen {
             None => self
                 .all
                 .iter()
-                .filter(|row| thread::in_main(row, &keys))
+                .filter(|row| thread::in_main(row, &keys, &talked))
                 .cloned()
                 .collect(),
         };

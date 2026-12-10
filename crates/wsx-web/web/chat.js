@@ -497,12 +497,24 @@ function Mirror({ field, children }) {
   return html`<div class="composer-mirror" ref=${mirror} aria-hidden="true">${children}${"\u200b"}</div>`;
 }
 
+// A finger lifted on Send: send, and cancel the tap that would close the keyboard. A finger that
+// left the button (a scroll) sends nothing.
+const sendTouch = (disabled, onSend) => (event) => {
+  const touch = event.changedTouches[0];
+  const box = event.currentTarget.getBoundingClientRect();
+  if (!touch || touch.clientX < box.left || touch.clientX > box.right || touch.clientY < box.top || touch.clientY > box.bottom) return;
+  event.preventDefault();
+  if (!disabled) onSend();
+};
+
 // ^ The one composer of a session's chat and a project's chat (docs/web-client-chat.md "Composer"):
 // the open Tasks, For you or Routines list (`tray`), the files, an error, the open suggestion list, then the card: a quote, attach, the pills, the field
 // and Send. `draft` is what useDraft gives; `list` the open list or nothing, `active` its active
 // option's id; `mirror` what the overlay behind the field draws (a command or skill word); `field` the rest of the textarea's props.
 // ^ A press on Send keeps the focus in the field: a phone's keyboard that closed on it moved a
-// sheet's composer from under the finger before the click, so the message was not sent.
+// sheet's composer from under the finger before the click, so the message was not sent. A mouse
+// keeps it by `pointerdown`; iOS moves the focus on its own tap, so a finger lifted on Send sends
+// at `touchend` and cancels that tap (`sendTouch`).
 export const ComposerBox = ({ shell, tray, files, draft, list, active, quote, onQuote, pills, mirror, inputRef, field, send, sendLabel, disabled, onSend }) => html`
   <div class="composer" data-shell=${shell ? "" : null}>
     ${tray}
@@ -520,7 +532,7 @@ export const ComposerBox = ({ shell, tray, files, draft, list, active, quote, on
           ...${field}></textarea>
       </div>
       <button class="button button-primary composer-send" type="button" aria-label=${sendLabel ?? send} disabled=${disabled}
-        onPointerDown=${(event) => event.preventDefault()} onClick=${onSend}>
+        onPointerDown=${(event) => event.preventDefault()} onTouchEnd=${sendTouch(disabled, onSend)} onClick=${onSend}>
         <span class="send-mark" aria-hidden="true"><${Icon} name="send" /></span><span class="send-text">${send}</span>
       </button>
     </div>

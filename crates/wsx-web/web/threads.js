@@ -2,7 +2,7 @@
 // `thread`, the key of the row it replies under; this only sorts the rows for drawing, as
 // wsx-core `thread::in_main`, `rows_of` and `bars` do for the TUI. A thread's route is
 // `#/c/<chat>/thread/<key>`: a root's key, or the key of a row in it.
-import { ago, html } from "./lib.js";
+import { ago, html, useEffect, useFollowEnd } from "./lib.js";
 import { SheetBar } from "./ui.js";
 import { runs } from "./bubbles.js";
 
@@ -25,8 +25,10 @@ export function threadsOf(rows) {
     const root = rows.find((row) => row.key === key);
     if (root) root.bar = `${bar.replies} ${bar.newest.key} ${root.thread_state} ${root.unread}`;
   }
-  // ^ A task's root while it needs nothing of the owner has no row here (wsx-core `thread::quiet_root`).
-  const quiet = (row) => row.kind === "line" && row.key.startsWith("task-") && row.thread_state !== "your_turn";
+  // ^ A task's root while it needs nothing of the owner has no row here until someone writes in its
+  // thread (wsx-core `thread::in_main`, `talked`): a thread the owner answered in stays.
+  const talked = new Set(rows.filter((row) => row.kind === "message" && row.thread).map((row) => row.thread));
+  const quiet = (row) => row.kind === "line" && row.key.startsWith("task-") && row.thread_state !== "your_turn" && !talked.has(row.key);
   return { main: rows.filter((row) => (!row.thread || (!keys.has(row.thread) && row.kind !== "check")) && !quiet(row)), bars };
 }
 
@@ -76,18 +78,23 @@ export function ThreadLink({ row, bar, onOpen }) {
 
 // The thread sheet: its rows, drawn as the chat draws them, and a composer whose messages quote
 // the thread (`composer`, built by the chat with `threadReply`). Beside the chat on a wide
-// screen, over it on a phone (tasks.js `Sheet`).
-export function ThreadPage({ item: key, rows = [], draw, composer, onClose, grip }) {
+// screen, over it on a phone (tasks.js `Sheet`). The log follows its end as the chat's does
+// (lib.js `useFollowEnd`), and goes to it when the owner's own message comes in. `answering`:
+// the root of the thread the lead's running turn answers; then `typing` shows here, not in the chat.
+export function ThreadPage({ item: key, rows = [], draw, composer, onClose, grip, answering = null, typing = null }) {
   const shown = rowsOf(rows, key).map((row) => ({ ...row, first: undefined, last: undefined }));
   runs(shown, (row) => row.kind === "message");
+  const root = rows.find((row) => row.key === key)?.thread ?? key;
+  const { log, scrolled, toEnd } = useFollowEnd(`thread-${root}`, shown.length > 0);
+  const newest = shown.at(-1);
+  useEffect(() => { if (newest?.author === "owner") toEnd(); }, [newest?.key]);
   return html`
     <div class="page task-page thread-page">
       <${SheetBar} grip=${grip} onClose=${onClose}><span class="bar-label">Thread</span></${SheetBar}>
-      <div class="scroll">
-        <div class="log thread-log" role="log" aria-label="Thread">
-          ${shown.length ? shown.map((row) => draw(row, false, true))
-            : html`<p class="empty">This thread is not in the part of the chat that is read.</p>`}
-        </div>
+      <div class="log thread-log" ref=${log} onScroll=${scrolled} role="log" aria-label="Thread">
+        ${shown.length ? shown.map((row) => draw(row, false, true))
+          : html`<p class="empty">This thread is not in the part of the chat that is read.</p>`}
+        ${answering === root && typing}
       </div>
       ${composer}
     </div>`;

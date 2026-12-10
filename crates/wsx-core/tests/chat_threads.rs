@@ -10,7 +10,7 @@ use wsx_core::task::checks::CheckItem;
 use wsx_core::task::needs::{Ask, AskKind};
 use wsx_core::task::thread::{
     bars, group_checks, in_main, listed, mark_unread, open_now, preview, read_since, rows_of,
-    ThreadState,
+    talked, ThreadState,
 };
 
 #[test]
@@ -82,7 +82,7 @@ fn a_reply_an_ask_and_a_task_place_rows_in_threads() {
     shown.insert("check-c4");
     let main: Vec<&str> = rows
         .iter()
-        .filter(|row| in_main(row, &shown))
+        .filter(|row| in_main(row, &shown, &talked(&rows)))
         .map(|row| row.key.as_str())
         .collect();
     assert_eq!(
@@ -170,7 +170,7 @@ fn a_reply_to_messages_in_two_places_is_split_into_one_row_each() {
     let shown: HashSet<&str> = rows.iter().map(|row| row.key.as_str()).collect();
     let main: Vec<&str> = rows
         .iter()
-        .filter(|row| in_main(row, &shown))
+        .filter(|row| in_main(row, &shown, &talked(&rows)))
         .map(|row| row.key.as_str())
         .collect();
     assert_eq!(
@@ -325,7 +325,7 @@ fn a_tasks_check_items_and_the_talk_about_them_are_one_thread_under_its_row() {
     let shown: HashSet<&str> = rows.iter().map(|row| row.key.as_str()).collect();
     let main: Vec<(&str, &str)> = rows
         .iter()
-        .filter(|row| in_main(row, &shown))
+        .filter(|row| in_main(row, &shown, &talked(&rows)))
         .map(|row| (row.key.as_str(), row.text.as_str()))
         .collect();
     assert_eq!(
@@ -479,7 +479,7 @@ fn a_reply_from_the_main_chat_lands_in_that_messages_thread() {
         let shown: HashSet<&str> = rows.iter().map(|row| row.key.as_str()).collect();
         let main: Vec<&str> = rows
             .iter()
-            .filter(|row| in_main(row, &shown))
+            .filter(|row| in_main(row, &shown, &talked(&rows)))
             .map(|row| row.key.as_str())
             .collect();
         assert_eq!(main, ["message-1", "reply-2", "message-5"]);

@@ -985,7 +985,6 @@ a.bubble-author { align-self: flex-start; display: flex; align-items: center; mi
 .thread-age { flex: none; }
 /* A thread's sheet: its rows over its own composer; on a wide screen beside the chat, which keeps its room on the left. */
 .thread-page { display: flex; flex-direction: column; }
-.thread-page > .scroll { flex: 1; min-height: 0; }
 .thread-log { padding: var(--space-3) var(--space-4); }
 .app[data-wide] .task-sheet[data-side] { z-index: 3; }
 .app[data-wide] .page.manager[data-beside] { padding-right: min(100%, calc(var(--size-rail) * 2)); }

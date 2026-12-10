@@ -893,6 +893,10 @@ export function Manager({ project: id, sheet = null, task = null, item = null, c
   // ^ The typing bubble leaves in the commit that brings the reply: a bubble that stayed to fade
   // out would move the reply down when it went.
   const typing = Boolean(chat?.busy);
+  // ^ The thread the lead's running turn answers: the owner's newest message is in it and no lead
+  // message came after; its typing shows there, not in the chat.
+  const lastWords = everything.findLast((row) => row.kind === "message");
+  const answering = typing && lastWords?.author === "owner" ? lastWords.thread ?? null : null;
   // ^ The chat's agent, the lead (`manager.name`), is not the chat (`manager.shown`).
   const names = { lead: chat?.manager.name };
   const stopped = chat && !chat.running && entries.at(-1)?.danger;
@@ -964,7 +968,7 @@ export function Manager({ project: id, sheet = null, task = null, item = null, c
               : "No messages yet. Ask for a task or a status; the answer comes from the ledger."}</p>` : null}
             ${earlier}
             ${withNewLine(recent, firstNew, show)}
-            ${typing && html`<${Typing} name=${names.lead} line=${chat?.activity} joined=${leadSpeaksLast(rows)} />`}
+            ${typing && answering == null && html`<${Typing} name=${names.lead} line=${chat?.activity} joined=${leadSpeaksLast(rows)} />`}
           </div>
           ${away && html`<${JumpButton} unread=${unread} onClick=${around != null ? newest : toEnd} />`}
         </div>
@@ -986,7 +990,7 @@ export function Manager({ project: id, sheet = null, task = null, item = null, c
       ${over && html`
         <${Sheet} key=${`${sheet}${task ?? ""}`} label=${task != null ? `${over.label} #${task}` : over.label} fit=${over.fit} side=${over.side} onClose=${leave}>
           ${(grip) => html`<${over.Page} project=${id} task=${task} item=${item} onClose=${leave} onMention=${answer} onReply=${replyTo} grip=${grip} room=${room}
-            rows=${everything} draw=${draw} composer=${sheet === "thread" && can("task_act") && html`<${ManagerComposer} project=${id} room=${room} thread=${item} busy=${typing}
+            rows=${everything} draw=${draw} answering=${answering} typing=${typing && html`<${Typing} name=${names.lead} line=${chat?.activity} joined=${false} />`} composer=${sheet === "thread" && can("task_act") && html`<${ManagerComposer} project=${id} room=${room} thread=${item} busy=${typing}
               field=${threadField} reply=${aimed?.thread === rootOf(item) ? aimed : threadReply(everything, item)}
               onSent=${(message) => { setAimed(null); setSent({ ...message, thread: item }); }} />`} />`}
         </${Sheet}>`}
