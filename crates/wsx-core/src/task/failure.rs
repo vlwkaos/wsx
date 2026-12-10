@@ -13,9 +13,6 @@ const WINDOW_MS: u64 = 24 * 60 * 60 * 1000;
 const MAX_TASKS: usize = 40;
 const LOG_TAIL_BYTES: u64 = 128 * 1024;
 const LINE_CHARS: usize = 160;
-/// The most of a section's label that the key and the shown line keep: the label says where, the
-/// error says why.
-const LABEL_CHARS: usize = 60;
 /// The summaries that follow every failure and tell nothing of its cause: cargo's. Lower case.
 const GENERIC: [&str; 3] = ["could not compile", "previous error", "test run failed"];
 
@@ -108,9 +105,8 @@ fn has_fail_word(line: &str) -> bool {
 }
 
 /// The line of a failed result's own output that tells its cause, clipped, as printed and with
-/// digits as `0`: the first `FAILED section` line of a scenario run that is no `(after section ...
-/// failed)` consequence (else the first of them), else the last `FAIL`/`FAILED`/`AssertionError`
-/// line, else the last `error` line that is no generic summary.
+/// digits as `0`: the last `FAIL`/`FAILED`/`AssertionError` line, else the last `error` line that
+/// is no generic summary.
 fn failure_line(result: &CheckResult) -> Option<(String, String)> {
     if result.exit == Some(0) || result.timed_out || result.output.contains(NO_SPACE) {
         return None;
@@ -120,41 +116,18 @@ fn failure_line(result: &CheckResult) -> Option<(String, String)> {
 
 fn line_of(output: &str) -> Option<(String, String)> {
     let lines = || output.lines().map(str::trim);
-    let sections = || lines().filter(|line| section_line(line).is_some());
-    let line = sections()
-        .find(|line| !line.contains("(after section "))
-        .or_else(|| sections().next())
-        .or_else(|| {
-            lines()
-                .rev()
-                .find(|line| has_fail_word(line) || line.contains("AssertionError"))
-        })
+    let line = lines()
+        .rev()
+        .find(|line| has_fail_word(line) || line.contains("AssertionError"))
         .or_else(|| {
             lines().rev().find(|line| {
                 let lower = line.to_lowercase();
                 lower.contains("error") && !GENERIC.iter().any(|g| lower.contains(g))
             })
         })?;
-    Some(match section_line(line) {
-        Some((part, label, place, error)) => {
-            let error: String = error.chars().take(LINE_CHARS).collect();
-            let cut: String = label.chars().take(LABEL_CHARS).collect();
-            let shown_label = if cut.len() < label.len() {
-                format!("{cut}…")
-            } else {
-                cut.clone()
-            };
-            (
-                format!("{part}FAILED section {shown_label} at {place}: {error}"),
-                zeros(&format!("{part}{cut} | {error}")),
-            )
-        }
-        None => {
-            let shown: String = line.chars().take(LINE_CHARS).collect();
-            let key = zeros(&shown);
-            (shown, key)
-        }
-    })
+    let shown: String = line.chars().take(LINE_CHARS).collect();
+    let key = zeros(&shown);
+    Some((shown, key))
 }
 
 /// `s` with each run of digits as one `0`.
@@ -168,40 +141,6 @@ fn zeros(s: &str) -> String {
         }
     }
     out
-}
-
-/// A `[<part>] FAILED section <label> at <file>:<n>[ (in <fn>, <file>:<n>)]: <error>` line of a
-/// scenario's output as (part prefix, label, where, error). The `[<part>] ` prefix of a part is kept, empty when absent: two parts are two places. The label is the
-/// section's first sentence and can be long: the cause is the error.
-fn section_line(line: &str) -> Option<(&str, &str, &str, &str)> {
-    let part = line
-        .strip_prefix('[')
-        .and_then(|rest| rest.find("] "))
-        .filter(|i| !line[1..=*i].contains(char::is_whitespace))
-        .map_or(0, |i| i + 3);
-    let (part, line) = line.split_at(part);
-    let rest = line.strip_prefix("FAILED section ")?;
-    rest.match_indices(" at ").find_map(|(i, mark)| {
-        let after = &rest[i + mark.len()..];
-        let colon = after.find(':')?;
-        let digits = after[colon + 1..]
-            .chars()
-            .take_while(char::is_ascii_digit)
-            .count();
-        if digits == 0 || after[..colon].contains(char::is_whitespace) {
-            return None;
-        }
-        let number = colon + 1 + digits;
-        let tail = &after[number..];
-        let end = if tail.starts_with(": ") {
-            number
-        } else if tail.starts_with(" (in ") {
-            number + tail.find("): ")? + 1
-        } else {
-            return None;
-        };
-        Some((part, &rest[..i], &after[..end], &after[end + 2..]))
-    })
 }
 
 /// What the latest result of each command of `results` says: its failure line (as printed, and
@@ -298,86 +237,14 @@ pub fn outside(task: u32, result: &CheckResult) -> Option<SharedFailure> {
 mod tests {
     use super::line_of;
 
-    const LABEL: &str = "FAILED section task_journey post levels: a warn or bad `wsx task post` from a LaunchAgent-like environment (";
-
-    fn key(line: &str) -> String {
-        line_of(line).unwrap().1
-    }
-
     #[test]
-    fn section_lines_with_different_causes_do_not_match() {
-        let a = format!("{LABEL} at test-web-client.py:4919: AssertionError: FAIL: 390 px: the reply was not sent with its quote; page says: ui");
-        let b = format!("{LABEL} at test-web-client.py:4968: AssertionError: FAIL: 390 px: Jump to latest did not return to the end; page says: ui");
-        assert_ne!(key(&a), key(&b));
-        let (shown, _) = line_of(&b).unwrap();
-        assert!(shown.contains("Jump to latest did not return"), "{shown}");
-        assert!(shown.contains("…"), "{shown}");
-    }
-
-    #[test]
-    fn same_cause_on_another_line_and_size_matches() {
-        let a = format!("{LABEL} at test-web-client.py:4919: AssertionError: FAIL: 390 px: the reply was not sent with its quote; page says: ui");
-        let b = format!("{LABEL} at test-web-client.py:4950 (in reply, helpers.py:12): AssertionError: FAIL: 1280 px: the reply was not sent with its quote; page says: ui");
-        assert_eq!(key(&a), key(&b));
-    }
-
-    #[test]
-    fn part_prefixed_lines_keep_their_own_error() {
-        let label = "task_journey post levels: a warn or bad `wsx task post` from a LaunchAgent-like environment (the row and the For you list)";
-        let a = format!("[tasks] FAILED section {label} at test-web-client.py:5027: AssertionError: FAIL: the row \"N wait for you\" did not open the For you list");
-        let b = format!("[tasks] FAILED section {label} at test-web-client.py:5013: AssertionError: FAIL: design lint found 1 errors");
-        assert_ne!(key(&a), key(&b));
-        let (shown_a, _) = line_of(&a).unwrap();
-        let (shown_b, _) = line_of(&b).unwrap();
-        assert!(shown_a.starts_with("[tasks] FAILED section "), "{shown_a}");
-        assert!(
-            shown_a.ends_with("did not open the For you list"),
-            "{shown_a}"
-        );
-        assert!(shown_b.ends_with("design lint found 1 errors"), "{shown_b}");
-        // two parts are two places
-        assert_ne!(key(&b), key(&b.replace("[tasks]", "[chat]")));
-    }
-
-    const THEN: &str = "[chat] FAILED section web_journey agent push: a session that blocked while wsxd di… at test-web-client.py:3450: AssertionError: FAIL: a later consequence";
-
-    #[test]
-    fn the_first_section_failure_is_the_cause() {
-        let a = "[chat] FAILED section web_journey agent push: endpoint allowlist, VAPID verified at test-web-client.py:3092: AssertionError: FAIL: console errors: exception: TypeError: Cannot read properties of undefined (reading 'dimensions')";
-        let b = "[chat] FAILED section web_journey agent push: endpoint allowlist, VAPID verified at test-web-client.py:3270: AssertionError: FAIL: a slide did not show Remove at the edge";
-        let (out_a, out_b) = (format!("noise\n{a}\n{THEN}\n"), format!("{b}\n{THEN}\n"));
-        assert_ne!(key(&out_a), key(&out_b));
-        assert!(line_of(&out_a).unwrap().0.contains("'dimensions'"));
-        assert!(line_of(&out_b)
-            .unwrap()
-            .0
-            .contains("a slide did not show Remove"));
-    }
-
-    #[test]
-    fn an_after_line_is_a_cause_only_when_alone() {
-        let after =
-            "FAILED section b at x.py:7: AssertionError: FAIL: late (after section a failed)";
-        let first = "FAILED section a at x.py:3: AssertionError: FAIL: root";
-        assert!(line_of(&format!("{first}\n{after}"))
-            .unwrap()
-            .0
-            .contains("root"));
-        assert!(line_of(&format!("{after}\n{first}"))
-            .unwrap()
-            .0
-            .contains("root"));
-        assert!(line_of(after).unwrap().0.contains("late"));
-    }
-
-    #[test]
-    fn other_lines_keep_their_key() {
-        assert_eq!(
-            key("FAIL [ 12.345s] wsx-core task::x::y"),
-            "FAIL [ 0.0s] wsx-core task::x::y"
-        );
-        let (shown, key) = line_of("FAILED section broken at nowhere").unwrap();
-        assert_eq!(shown, "FAILED section broken at nowhere");
-        assert_eq!(key, "FAILED section broken at nowhere");
+    fn the_cause_is_the_last_fail_line_with_digits_as_one_zero() {
+        let output = "FAIL [ 1.000s] wsx-core task::a::b\nerror: noise\nFAIL [ 12.345s] wsx-core task::x::y\nerror: test run failed\n";
+        let (shown, key) = line_of(output).unwrap();
+        assert_eq!(shown, "FAIL [ 12.345s] wsx-core task::x::y");
+        assert_eq!(key, "FAIL [ 0.0s] wsx-core task::x::y");
+        // With no such line, the last `error` line that says more than a summary does.
+        let output = "error[E0308]: mismatched types\nerror: could not compile `wsx`\n";
+        assert_eq!(line_of(output).unwrap().0, "error[E0308]: mismatched types");
     }
 }

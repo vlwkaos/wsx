@@ -432,9 +432,7 @@ fn check_run_note(record: &TaskRecord) -> String {
          task host runs them outside your boundary exactly as it will after your result, so a \
          test that needs a terminal or a browser works there. A check waits for the \
          machine's one check slot, a scenario for one of its scenario slots; a scenario's \
-         parts run at once. A scenario run names every failed section (`FAILED section`) and \
-         every section it skipped after one. Commit first and run it in the \
-         foreground: a run that must wait answers `queued` at once; \
+         parts run at once. Commit first and run it in the foreground: a run that must wait answers `queued` at once; \
          then do not wait or poll, finish the step and return its result: a pass is \
          recorded, a failure comes back as your next turn. A check that already ran on the \
          same commit, with nothing uncommitted, answers from its stored result. Fix what \
