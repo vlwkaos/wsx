@@ -1,6 +1,5 @@
 // The manager chat as messages: one bubble per owner message and manager reply, each with its
-// author and time, task changes as muted lines, one each, and the manager's replies to them as
-// lines under its name (docs/web-client-tasks.md "Project screen").
+// author and time, and task changes as muted lines, one each (docs/web-client-tasks.md "Project screen").
 import { ago, clock, html, Icon, short, useState } from "./lib.js";
 import { Markdown } from "./markdown.js";
 import { Attachments } from "./chat.js";
@@ -232,9 +231,6 @@ export const Typing = ({ name, line, joined }) => html`
     <div class="bubble-box typing"><span class="visually-hidden">${name} is typing</span>${line && html`<span class="typing-line">${line}</span>`}<${Dots} /></div>
   </article>`;
 
-// A task's marks in a muted row (wsx-core `Token`): its `#n` link, its new state as a status chip
-// in the tone `status::tone` names, and how many checks passed. Built by wsx-core from the
-// event's facts: this only draws them.
 // One muted line: a task's change, as its chip and words ("#2 stalled", "Approved land #3"), or a
 // host's quiet post ("Skipped: <check>").
 export function StatusLine({ project, row, fresh }) {

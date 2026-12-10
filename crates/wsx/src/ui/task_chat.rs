@@ -602,8 +602,7 @@ fn clock(unix_ms: u64) -> String {
 
 /// One row as lines (`ChatScreen::wrapped` lays out the rows in view and keeps each row's lines): a
 /// message as its author, tag and time, then its words wrapped under them; each event,
-/// limit or note as one muted line, and a run of quiet replies under the lead's name once
-/// (`chat_rows`). A link shows its words underlined, the selected one reversed; the second
+/// limit or note as one muted line (`chat_rows`). A link shows its words underlined, the selected one reversed; the second
 /// value is the line of the selected link. The heading of the `marked` message is reversed.
 /// `bars`: a thread's bar under its root, by row key (`ChatScreen::bars`), a link. `skills`: the
 /// names a message's skill words are read against.
@@ -921,12 +920,7 @@ fn push_shown(
     }
 }
 
-/// A muted row: an event line or a note as one line; a reply to events as the marks of those
-/// events (`Token`), then its first sentence or all of it, with `More` when there is more; a
-/// talk as its heading and `Show`. An open row shows its words wrapped under it. `on`: the row's
-/// link (`More`, `Show`) is the selected one.
-/// A thread state's tone, as the web's bar shows it: your turn in the attention color
-/// (`token_spans`' "attention"), the lead working in the working color, done in the accent.
+/// A thread state's tone, as the web's bar shows it: your turn in the attention color, the lead working in the working color, done in the accent.
 fn state_color(state: Option<wsx_core::task::thread::ThreadState>) -> Color {
     use wsx_core::task::thread::ThreadState;
     match state {
@@ -956,6 +950,8 @@ fn link_style(on: bool) -> Style {
     }
 }
 
+/// A muted row: an event line or a note as one line; a talk as its heading and `Show`, which
+/// shows its words wrapped under it. `on`: the row's `Show` is the selected link.
 fn muted_lines(
     row: &ChatRow,
     width: usize,

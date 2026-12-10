@@ -1505,6 +1505,21 @@ impl ChatDir {
         self.read_all_where(first, |_| true, enough)
     }
 
+    /// The log back to every message and reply of `ids`; all of it when one is not there.
+    pub fn read_holding(
+        &self,
+        first: u64,
+        ids: &[u64],
+    ) -> Result<Vec<super::chat_host::ChatEntry>> {
+        if ids.is_empty() {
+            return Ok(Vec::new());
+        }
+        self.read_around(first, |log| {
+            let held = |id: &u64| log.iter().any(|entry| entry.id() == Some(*id));
+            ids.iter().all(held)
+        })
+    }
+
     /// `read_around` of only the lines `keep` accepts as bytes (the media list parses the
     /// few lines that name a file).
     pub fn read_all_where(

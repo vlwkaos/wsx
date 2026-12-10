@@ -268,8 +268,9 @@ pub fn run(chat: &str) -> Result<()> {
     let settings = load_task_config(&main).map_err(|error| anyhow::anyhow!(error))?;
     let listener = hosting::bind(&dir.socket_path())?;
     let brokered = hosting::bind(&dir.broker_path())?;
-    // ^ Before anything reads the log: a log of before stored places is rewritten once.
-    for problem in wsx_core::task::chat_migrate::sweep(Some(&dir.chat)) {
+    // ^ Before anything reads the log: a log of before stored places is rewritten once. Goes with
+    // `chat_migrate` once no log line holds `"to":[` (docs/design/chat-places.md).
+    for problem in wsx_core::task::chat_migrate::sweep(Some(&dir.chat)).problems {
         eprintln!("{problem}");
     }
     let state = dir.read_state()?;
@@ -764,7 +765,8 @@ impl ChatRunner {
         if let Some(Quote::Check { check }) = &quote {
             let message = self.next_id();
             reserved = Some(message);
-            let item = checks::read(&self.dir.project_id)?
+            let item = checks::read(&self.dir.project_id)
+                .unwrap_or_default()
                 .into_iter()
                 .find(|item| item.id == *check);
             thread = thread.or(item.map(|item| Thread::Task(item.task)));
@@ -1018,6 +1020,7 @@ impl ChatRunner {
             Author::Owner => self.log_of(&owners),
             _ => Vec::new(),
         };
+        let items = checks::read(&self.dir.project_id).unwrap_or_default();
         while self
             .queue
             .front()
@@ -1032,7 +1035,7 @@ impl ChatRunner {
                 heads.extend(body.lines().filter_map(event_head));
             }
             let named = match queued.from {
-                Author::Owner => self.named(&log, id),
+                Author::Owner => named(&log, &items, id),
                 _ => format!("message {id}"),
             };
             text.push_str(&format!("{heading} ({named}):\n{body}\n\n"));
@@ -1519,6 +1522,7 @@ impl ChatRunner {
         let account = agent::account(&agent.adapter, &agent.model);
         let log = self.dir.read_log().unwrap_or_default();
         let (mut asked, mut text) = (Vec::new(), String::new());
+        let items = checks::read(&self.dir.project_id).unwrap_or_default();
         for entry in &log {
             if let ChatEvent::Message {
                 id,
@@ -1529,7 +1533,7 @@ impl ChatRunner {
             {
                 if queued.contains(id) || held.contains(id) {
                     asked.push(*id);
-                    let named = self.named(&log, *id);
+                    let named = named(&log, &items, *id);
                     text.push_str(&format!("Owner ({named}):\n{said}\n\n"));
                 }
             }
@@ -1683,11 +1687,12 @@ impl ChatRunner {
     /// The held turn of a switch in full: a new conversation never saw its messages.
     fn held_messages(&self, ids: &[u64]) -> String {
         let log = self.log_of(ids);
+        let items = checks::read(&self.dir.project_id).unwrap_or_default();
         log.iter()
             .filter_map(|entry| match &entry.event {
                 ChatEvent::Message { id, from, text, .. } if ids.contains(id) => {
                     let head = match from {
-                        Author::Owner => format!("Owner ({})", self.named(&log, *id)),
+                        Author::Owner => format!("Owner ({})", named(&log, &items, *id)),
                         _ => format!("Message {id}"),
                     };
                     Some(format!("{head}:\n{text}\n\n"))
@@ -1699,35 +1704,25 @@ impl ChatRunner {
 
     /// The log back to every message of `ids` and to what each quotes.
     fn log_of(&self, ids: &[u64]) -> Vec<ChatEntry> {
-        let held =
-            |log: &[ChatEntry], id: u64| log.iter().find(|entry| entry.id() == Some(id)).cloned();
-        let all = |log: &[ChatEntry]| {
-            ids.iter().all(|id| match held(log, *id) {
-                Some(entry) => match entry.quote() {
-                    Some(Quote::Entry(of)) => held(log, *of).is_some(),
-                    _ => true,
-                },
-                None => false,
-            })
+        let read = |ids: &[u64]| {
+            self.dir
+                .read_holding(QUOTE_READ_BYTES, ids)
+                .unwrap_or_default()
         };
-        match ids.is_empty() {
-            true => Vec::new(),
-            false => self
-                .dir
-                .read_around(QUOTE_READ_BYTES, all)
-                .unwrap_or_default(),
+        let log = read(ids);
+        let quoted = |entry: &ChatEntry| match entry.quote() {
+            Some(Quote::Entry(of)) if entry.id().is_some_and(|id| ids.contains(&id)) => Some(*of),
+            _ => None,
+        };
+        let mut wanted: Vec<u64> = log.iter().filter_map(quoted).collect();
+        if wanted
+            .iter()
+            .all(|of| log.iter().any(|entry| entry.id() == Some(*of)))
+        {
+            return log;
         }
-    }
-
-    /// How the turn text names the owner's message `id` of `log` (`compose::named`).
-    fn named(&self, log: &[ChatEntry], id: u64) -> String {
-        match log.iter().find(|entry| entry.id() == Some(id)) {
-            Some(entry) => {
-                let items = checks::read(&self.dir.project_id).unwrap_or_default();
-                compose::named(entry, log, &items)
-            }
-            None => format!("message {id}"),
-        }
+        wanted.extend(ids);
+        read(&wanted)
     }
 
     /// The replies of this chat that still ask the owner (`chat::asking`, the one rule), one
@@ -2304,17 +2299,15 @@ impl ChatRunner {
             _ => None,
         };
         let wanted: Vec<u64> = sent.into_iter().chain(quoted).collect();
-        let log = match wanted.is_empty() {
-            true => Vec::new(),
-            false => self
-                .dir
-                .read_around(QUOTE_READ_BYTES, |log| {
-                    let held = |id: &u64| log.iter().any(|entry| entry.id() == Some(*id));
-                    wanted.iter().all(held)
-                })
-                .unwrap_or_default(),
-        };
+        let log = self
+            .dir
+            .read_holding(QUOTE_READ_BYTES, &wanted)
+            .unwrap_or_default();
         let entry = |id: u64| log.iter().find(|entry| entry.id() == Some(id));
+        if let Some(id) = sent.filter(|id| entry(*id).is_none()) {
+            self.say(&format!("no message {id}: the thread is dropped"));
+            *thread = None;
+        }
         if let Some(id) = quoted {
             let answerable = entry(id).is_some_and(|entry| match &entry.event {
                 ChatEvent::Message { from, .. } => {
@@ -2328,6 +2321,7 @@ impl ChatRunner {
                 *quote = None;
             }
         }
+        let sent = sent.filter(|_| thread.is_some());
         *thread = match (*thread, &*quote) {
             (Some(_), _) => {
                 let root = sent.and_then(entry).and_then(ChatEntry::thread);
@@ -2351,16 +2345,10 @@ impl ChatRunner {
     ) -> Vec<(u64, Option<Thread>)> {
         let mut wanted = to.clone();
         wanted.extend(compose::marked(words));
-        let log = match wanted.is_empty() {
-            true => Vec::new(),
-            false => self
-                .dir
-                .read_around(QUOTE_READ_BYTES, |log| {
-                    let held = |id: &u64| log.iter().any(|entry| entry.id() == Some(*id));
-                    wanted.iter().all(held)
-                })
-                .unwrap_or_default(),
-        };
+        let log = self
+            .dir
+            .read_holding(QUOTE_READ_BYTES, &wanted)
+            .unwrap_or_default();
         let (mut entries, notes) = compose::compose_reply(words, &to, &log, || self.next_id());
         for note in notes {
             self.say(&note);
@@ -2540,7 +2528,7 @@ fn handover_answers(log: &[ChatEntry], dir: &ChatDir) -> String {
             "- You asked (reply {}): {}\n  Owner ({}): {}",
             pair.ask.id,
             one_line(&pair.question),
-            named_in(log, pair.answer_id),
+            named(log, &[], pair.answer_id),
             one_line(&pair.answer)
         );
         bytes += line.len() + 1;
@@ -2602,10 +2590,10 @@ fn handover_routines(mut runs: Vec<RunRecord>, replied: i64) -> Vec<String> {
     lines
 }
 
-/// `compose::named` of the logged message `id`, without the To check item's words.
-fn named_in(log: &[ChatEntry], id: u64) -> String {
+/// `compose::named` of the logged message `id`, with the words of a To check item of `items`.
+fn named(log: &[ChatEntry], items: &[checks::CheckItem], id: u64) -> String {
     match log.iter().find(|entry| entry.id() == Some(id)) {
-        Some(entry) => compose::named(entry, log, &[]),
+        Some(entry) => compose::named(entry, log, items),
         None => format!("message {id}"),
     }
 }
@@ -2625,7 +2613,7 @@ fn recent_exchanges(log: &[ChatEntry], limit: usize) -> Vec<String> {
                 ..
             } => Some(format!(
                 "Owner ({}): {}",
-                named_in(log, *id),
+                named(log, &[], *id),
                 one_line(text)
             )),
             ChatEvent::Reply {

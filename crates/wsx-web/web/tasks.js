@@ -667,7 +667,8 @@ function useManagerLog(id, room) {
     else if (location.hash.includes("/thread/")) leaveFor(location.hash.replace(/\/thread\/.*$/, ""));
     if (message == null) return;
     if (!chat?.rows?.some((row) => row.id === message)) jump(message);
-    setWanted(message);
+    // ^ A tap not shown within the read's time is dropped: a later draw must not jump to it.
+    setWanted({ id: message, until: Date.now() + 10_000 });
   };
   useEffect(() => {
     const on = (event) => jumping.current(event.detail);
@@ -677,8 +678,9 @@ function useManagerLog(id, room) {
   useEffect(() => {
     if (wanted == null) return;
     const frame = requestAnimationFrame(() => {
+      if (Date.now() > wanted.until) return setWanted(null);
       const place = location.hash.includes("/thread/") ? ".thread-log" : ".log:not(.thread-log)";
-      const node = document.querySelector(`${place} [data-id="${wanted}"]`);
+      const node = document.querySelector(`${place} [data-id="${wanted.id}"]`);
       if (!node) return;
       dispatchEvent(new CustomEvent("quote-show", { detail: node }));
       markFound(node);

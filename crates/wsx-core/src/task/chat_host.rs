@@ -336,8 +336,6 @@ pub struct ChatEntry {
     pub event: ChatEvent,
 }
 
-/// The longest line that is a quiet reply or a progress line, as long as the web's first
-/// sentence (`firstSentence` in lib.js). A progress line is logged whole (`ChatEvent::Agent`).
 /// The longest line that is a progress line, as long as the web's first sentence
 /// (`firstSentence` in lib.js). A progress line is logged whole (`ChatEvent::Agent`).
 pub const LINE_CHARS: usize = 200;

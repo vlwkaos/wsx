@@ -28,9 +28,9 @@ BIG_CTX = 200_000
 
 
 def own_quote(e):
-    """A reply that quotes what it does not answer: wsx adds the quote of the message a reply
-    answers, which is not the manager's choice (docs/tasks.md "A quote")."""
-    return "quote" in e and e["quote"] not in e.get("answers", [])
+    """A reply that opens with a quote the manager wrote itself: wsx stores the quote of the
+    message a reply answers as a reference, never in the words (docs/tasks.md "Chat host")."""
+    return (e.get("text") or "").startswith("> ")
 
 
 def chat_folders(state_dir):

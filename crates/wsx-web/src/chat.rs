@@ -1517,7 +1517,7 @@ fn provider_name(provider: &str) -> String {
     })
 }
 
-/// A message's quote line (`quote_of`), or none when it has no words.
+/// A message's quote line (`first_line`), or none when it has no words.
 fn quote_line(text: &str) -> Option<String> {
     // ^ A session chat's quote is words at the head of the message (`withQuote` in web/reply.js).
     let words = text

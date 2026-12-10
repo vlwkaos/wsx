@@ -907,10 +907,7 @@ pub fn page(
         .filter_map(|row| row.quoted_id)
         .collect();
     if !missing.is_empty() {
-        let mut older = dir.read_around(FIRST_READ_BYTES, |log| {
-            let held = |id: &u64| log.iter().any(|entry| entry.id() == Some(*id));
-            missing.iter().all(held)
-        })?;
+        let mut older = dir.read_holding(FIRST_READ_BYTES, &missing)?;
         older.retain(|entry| entry.id().is_some_and(|id| missing.contains(&id)));
         older.iter_mut().for_each(&mut edit);
         fill_quotes(&mut rows, older.iter());
@@ -1036,7 +1033,7 @@ pub(super) fn asked_by(log: &[ChatEntry], at: u64) -> Option<u64> {
 }
 
 /// The chat window's entries (`chat_window`) as rows. `approvals`: the pending approvals
-/// (`pending_approvals`); a quiet reply that carries one is a message. `asks`: the open
+/// (`pending_approvals`); a quiet post that carries one is a message. `asks`: the open
 /// questions (`open_asks`), whose rows ask. `waiting`: the owner messages not taken into a
 /// turn (`waiting_ids`), whose rows come last, queued.
 pub fn chat_rows(

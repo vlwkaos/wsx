@@ -111,6 +111,8 @@ Owner (message 7303, in the main chat):
 
 ## Migration
 
+A chat whose host still runs the old code at that time (one mid-turn at the deploy) is rewritten when the host leaves; until then new readers cannot read its old reply lines and show it without them. Nothing is lost.
+
 `task/chat_migrate.rs` rewrites a chat's log files (rolled and current) once. It holds the only copy of today's text matcher; no reader calls it. It is deleted by a follow-up once every chat folder is rewritten (below).
 
 - Who runs it: a chat host at start, for its folder and for folders with no host; `wsx web serve` at start, the same sweep. Under the folder's append lock, atomically; a file with no old line is left alone. Originals stay as `*.pre-places`, which nothing reads.
@@ -170,7 +172,7 @@ Replies over several places, with today's parts and the result. `A→B` is entry
 
 | Case | Today | After |
 |---|---|---|
-| kaos 277 (6832, 7318) | a reply that said something, drawn as a muted line by its length | a bubble |
+| kaos 277 (6832, 7318): "Done: wsx agents can now write to …", the outcome of the approval a4 | a reply to events of one line and 196 characters, so `quiet` by length and a muted line | the rewrite drops `quiet`: a bubble |
 | 7240 / 7243 | 7243 cut by words: 7240's part is in task-617 | same three entries: 7239 main, 7240 task-617, 7241 main, stored |
 | 7261 | task-617 (events about #617); the lead believed main | task-617, stored; the lead is told |
 | 7298, 7299 | task-617, quoting 7261 | same |

@@ -45,7 +45,7 @@ test("an owner message after the lead's bubble, sent or still sending, keeps the
 
 test("no rows, a muted line or another chat's bubble last keeps the name", () => {
   assert.equal(leadSpeaksLast([]), false);
-  assert.equal(leadSpeaksLast([lead, { kind: "quiet", author: "manager" }]), false);
+  assert.equal(leadSpeaksLast([lead, { kind: "line" }]), false);
   assert.equal(leadSpeaksLast([lead, { kind: "message", author: "peer:other" }]), false);
 });
 

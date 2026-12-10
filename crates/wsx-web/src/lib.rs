@@ -137,8 +137,19 @@ pub fn owner_skills(project: &std::path::Path) -> Vec<(String, String)> {
 pub fn serve(named: Option<&str>) -> Result<()> {
     let site = site::Site::load(&site::Site::resolve(named)?)?;
     // ^ A chat no host runs is read here too: its log of before stored places is rewritten once.
-    for problem in wsx_core::task::chat_migrate::sweep(None) {
+    // A chat whose host still runs older code is rewritten when that host has left. Goes with
+    // `chat_migrate` once no log line holds `"to":[` (docs/design/chat-places.md).
+    let swept = wsx_core::task::chat_migrate::sweep(None);
+    for problem in swept.problems {
         eprintln!("{problem}");
+    }
+    if swept.waiting {
+        std::thread::spawn(|| loop {
+            std::thread::sleep(std::time::Duration::from_secs(5));
+            if !wsx_core::task::chat_migrate::sweep(None).waiting {
+                break;
+            }
+        });
     }
     let app = Arc::new(App {
         devices: devices::Devices::open(&site.state_dir)?,

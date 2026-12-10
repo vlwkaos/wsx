@@ -78,6 +78,17 @@ fn an_old_log_is_rewritten_to_the_places_it_showed() {
         .collect();
     fs::write(dir.path.join("log.jsonl"), &lines).unwrap();
 
+    // ^ A host that runs older code writes the folder: the chat waits for it to leave.
+    let host = std::os::unix::net::UnixListener::bind(dir.socket_path()).unwrap();
+    let swept = chat_migrate::sweep(None);
+    assert!(swept.waiting && swept.problems.is_empty(), "{swept:?}");
+    assert_eq!(
+        fs::read_to_string(dir.path.join("log.jsonl")).unwrap(),
+        lines
+    );
+    drop(host);
+    fs::remove_file(dir.socket_path()).unwrap();
+
     assert!(chat_migrate::migrate(&dir).unwrap());
     // ^ Once: no old line is left, and the original stays aside.
     assert!(!chat_migrate::migrate(&dir).unwrap());

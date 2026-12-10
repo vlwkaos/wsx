@@ -424,7 +424,7 @@ fn catch_up_chats(project_id: &str, docs: &[Doc], fresh: &mut Vec<Doc>) -> Resul
 }
 
 /// The record of a chat entry: what the owner, a chat or a chat said, and a reply that says
-/// something. Wsx's events, recaps and quiet replies are not conversation.
+/// something. Wsx's events, recaps and quiet posts are not conversation.
 fn chat_doc(entry: &ChatEntry, chat: &str) -> Option<Doc> {
     let (kind, id, by, text, check) = match &entry.event {
         ChatEvent::Message {

@@ -17,7 +17,7 @@ async function decideCheck(project, id, decision) {
 }
 
 // The first line of an item's check as a chat quote of it, cut as the server cuts a message's
-// (wsx-core `quote_of`): what the item's bubble carries as `data-quote`, and what a reply to the
+// (wsx-core `first_line`): what the item's bubble carries as `data-quote`, and what a reply to the
 // item shows over the composer. A reply of only "x" skips an open item; other words close it as
 // replied, with the words as its note (`item_reply`, wsx-core).
 export function checkQuote(item) {

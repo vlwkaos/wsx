@@ -307,7 +307,7 @@ pub fn mark_unread(rows: &mut [ChatRow], log: &[ChatEntry]) {
             rows.iter()
                 .filter(|row| row.thread.as_deref() == Some(&root))
         };
-        // ^ A muted line (a check-in, the reply to it) is nothing to read.
+        // ^ A muted line (an event, a quiet post) is nothing to read.
         let lead = members()
             .filter(|row| !own(row) && row.kind == RowKind::Message)
             .map(|row| row.unix_ms)

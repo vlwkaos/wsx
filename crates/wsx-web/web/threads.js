@@ -1,5 +1,5 @@
-// Threads of a chat (docs/design/task-threads.md): wsx-core `thread::place` sets each row's
-// `thread`, the key of the row it replies under; this only sorts the rows for drawing, as
+// Threads of a chat (docs/design/chat-places.md): each row's stored `thread` is the key of the
+// row it replies under; this only sorts the rows for drawing, as
 // wsx-core `thread::in_main`, `rows_of` and `bars` do for the TUI. A thread's route is
 // `#/c/<chat>/thread/<key>`: a root's key, or the key of a row in it.
 import { ago, html, useEffect, useFollowEnd } from "./lib.js";

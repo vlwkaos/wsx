@@ -18,26 +18,37 @@ const OLD: &[u8] = br#""to":["#;
 /// The original of a rewritten file keeps this suffix; nothing reads it.
 const BACKUP: &str = ".pre-places";
 
-/// Rewrite the logs of the chat `own` and of every chat no host runs. A chat whose host runs
-/// older code is left to the host that replaces it. Returns what could not be rewritten.
-pub fn sweep(own: Option<&str>) -> Vec<String> {
-    let mut problems = Vec::new();
+/// What a sweep could not do.
+#[derive(Debug, Default)]
+pub struct Swept {
+    pub problems: Vec<String>,
+    /// A chat whose host runs older code holds an old line: sweep again once that host left.
+    pub waiting: bool,
+}
+
+/// Rewrite the logs of the chat `own` and of every chat no host runs. A host that is running
+/// writes its folder without the lock, so its chat waits.
+pub fn sweep(own: Option<&str>) -> Swept {
+    let mut swept = Swept::default();
     for dir in super::chats::machine_chats() {
-        let hosted = UnixStream::connect(dir.socket_path()).is_ok();
-        if own != Some(dir.chat.as_str()) && hosted {
+        if own != Some(dir.chat.as_str()) && UnixStream::connect(dir.socket_path()).is_ok() {
+            swept.waiting |= old_files(&dir).is_ok_and(|files| files.is_some());
             continue;
         }
         if let Err(error) = migrate(&dir) {
-            problems.push(format!("cannot rewrite chat {}: {error:#}", dir.chat));
+            let problem = format!("cannot rewrite chat {}: {error:#}", dir.chat);
+            swept.problems.push(problem);
         }
     }
-    problems
+    swept
 }
 
-/// Rewrite `dir`'s logs when one holds an old line. Returns whether it did.
-pub fn migrate(dir: &ChatDir) -> Result<bool> {
-    let _lock = dir.lock_log()?;
-    let mut files: Vec<(PathBuf, Vec<u8>)> = Vec::new();
+/// A chat's log files with their bytes.
+type Files = Vec<(PathBuf, Vec<u8>)>;
+
+/// The log files of `dir`, when one holds an old line.
+fn old_files(dir: &ChatDir) -> Result<Option<Files>> {
+    let mut files = Files::new();
     for path in dir.all_log_files() {
         match std::fs::read(&path) {
             Ok(bytes) => files.push((path, bytes)),
@@ -47,9 +58,16 @@ pub fn migrate(dir: &ChatDir) -> Result<bool> {
             }
         }
     }
-    if !files.iter().any(|(_, bytes)| contains_bytes(bytes, OLD)) {
+    let old = files.iter().any(|(_, bytes)| contains_bytes(bytes, OLD));
+    Ok(old.then_some(files))
+}
+
+/// Rewrite `dir`'s logs when one holds an old line. Returns whether it did.
+pub fn migrate(dir: &ChatDir) -> Result<bool> {
+    let _lock = dir.lock_log()?;
+    let Some(files) = old_files(dir)? else {
         return Ok(false);
-    }
+    };
     let mut state = dir.read_state()?;
     let newest = files
         .iter()

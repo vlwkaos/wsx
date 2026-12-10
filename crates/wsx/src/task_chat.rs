@@ -2595,6 +2595,9 @@ mod tests {
         assert!(chat.key(&Action::InputChar('r')));
         assert!(matches!(chat.focus, Focus::Compose));
         assert_eq!(chat.answering, Some(Quote::Check { check: "c3".into() }));
+        // ^ A link to a To check item selects that item.
+        chat.show_check("c3");
+        assert_eq!(chat.selected_item().map(Item::id), Some("c3"));
 
         // ^ The second entry of one turn asks: Reply quotes it, not the first.
         let log: Vec<ChatEntry> = [
