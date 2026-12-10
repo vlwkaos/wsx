@@ -147,7 +147,7 @@ It then deletes:
 | File | What |
 |---|---|
 | `wsx-core/src/task/chat_migrate.rs`, `wsx-core/tests/chat_migrate.rs`, `pub mod chat_migrate` in `task/mod.rs` | the whole migration |
-| `wsx/src/task/chat_runner.rs` `run`, `wsx-web/src/lib.rs` `serve` | their `chat_migrate::sweep` calls |
+| `wsx/src/task/chat_runner.rs` `run`, `wsx-web/src/lib.rs` `serve` | their `chat_migrate::sweep` and `sweep_until_done` calls |
 | `wsx-core/src/task/store.rs` `ChatDir::lock_log` (and its use in `append_all`) | the lock against a rewrite |
 | `wsx-core/src/task/compose.rs` `assemble`, `chats.rs` `machine_chats`, `chat.rs` `named_task` | back to private (`pub(super)` only for the migration); `Segment`'s fields likewise |
 | `wsx-core/src/memory/index.rs` `drop_digest` | only the migration calls it |

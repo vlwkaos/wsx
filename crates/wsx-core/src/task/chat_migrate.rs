@@ -12,6 +12,7 @@ use serde_json::Value;
 use std::collections::{HashMap, HashSet};
 use std::os::unix::net::UnixStream;
 use std::path::PathBuf;
+use std::time::Duration;
 
 /// What an old reply line holds and no new one does.
 const OLD: &[u8] = br#""to":["#;
@@ -41,6 +42,30 @@ pub fn sweep(own: Option<&str>) -> Swept {
         }
     }
     swept
+}
+
+/// `sweep(None)` for the web server, which reads chats no host runs: once now, then on a thread
+/// every `pause` while a chat waits for its older host to leave. `say` gets each problem once.
+pub fn sweep_until_done(pause: Duration, mut say: impl FnMut(&str) + Send + 'static) {
+    let mut said = HashSet::new();
+    let mut once = move || {
+        let swept = sweep(None);
+        for problem in swept.problems {
+            if !said.contains(&problem) {
+                say(&problem);
+                said.insert(problem);
+            }
+        }
+        swept.waiting
+    };
+    if once() {
+        std::thread::spawn(move || loop {
+            std::thread::sleep(pause);
+            if !once() {
+                break;
+            }
+        });
+    }
 }
 
 /// A chat's log files with their bytes.

@@ -3,6 +3,7 @@
 
 use serde_json::{json, Value};
 use std::fs;
+use std::time::Duration;
 use wsx_core::task::chat::{self, chat_rows, Names};
 use wsx_core::task::checks::{self, CheckItem};
 use wsx_core::task::{chat_migrate, chats};
@@ -236,5 +237,40 @@ fn an_old_log_is_rewritten_to_the_places_it_showed() {
         (&both["text"], &both["quote"], &both["thread"]),
         (&json!("Both."), &json!(30), &json!("task-3"))
     );
+
+    // ^ The web server's sweep: it comes back for a chat once its old host has left, and a
+    // rewrite that fails then is said, not dropped.
+    let after_the_host_left = |break_the_list: bool| -> Vec<String> {
+        let old = json!({ "unix_ms": 2_003, "kind": "reply", "id": 40, "to": [], "text": "late" });
+        let text = fs::read_to_string(&path).unwrap();
+        fs::write(&path, format!("{text}{old}\n")).unwrap();
+        let host = std::os::unix::net::UnixListener::bind(dir.socket_path()).unwrap();
+        let (say, said) = std::sync::mpsc::channel();
+        chat_migrate::sweep_until_done(Duration::from_millis(10), move |problem| {
+            say.send(problem.to_string()).unwrap()
+        });
+        if break_the_list {
+            let list = state.join("wsx/tasks").join(PROJECT).join("checks.jsonl");
+            fs::remove_file(&list).unwrap();
+            fs::create_dir(&list).unwrap();
+        }
+        drop(host);
+        fs::remove_file(dir.socket_path()).unwrap();
+        // ^ The channel closes when the sweep has ended.
+        std::iter::from_fn(|| match said.recv_timeout(Duration::from_secs(20)) {
+            Err(std::sync::mpsc::RecvTimeoutError::Timeout) => panic!("the sweep goes on"),
+            problem => problem.ok(),
+        })
+        .collect()
+    };
+    let old_lines = || fs::read_to_string(&path).unwrap().contains(r#""to":["#);
+    assert_eq!(after_the_host_left(false), Vec::<String>::new());
+    assert!(!old_lines());
+    let problems = after_the_host_left(true);
+    assert!(
+        problems.len() == 1 && problems[0].starts_with("cannot rewrite chat demo"),
+        "{problems:?}"
+    );
+    assert!(old_lines());
     fs::remove_dir_all(&state).unwrap();
 }
