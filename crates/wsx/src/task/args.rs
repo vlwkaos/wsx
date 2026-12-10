@@ -185,14 +185,6 @@ pub enum TaskCmd {
     CheckRun { names: Vec<String> },
     #[command(hide = true)]
     Host { project_id: String, task: String },
-    /// Prints `name<TAB>command` for each `tasks.scenarios` entry with paths that the change from
-    /// `--since` to HEAD of the current folder touches; with no `--since`, or one git does not
-    /// know, every such scenario, for a project's deploy command to run.
-    #[command(hide = true)]
-    TouchedScenarios {
-        #[arg(long)]
-        since: Option<String>,
-    },
     /// Stops every process whose arguments or environment name a path under the folder, with
     /// its descendants: a scenario part's end, so no helper outlives its run (docs/tasks.md
     /// "Scenarios").
@@ -646,8 +638,7 @@ impl Invocation {
                 TaskCmd::List { .. }
                 | TaskCmd::Show { .. }
                 | TaskCmd::Why { .. }
-                | TaskCmd::Review { .. }
-                | TaskCmd::TouchedScenarios { .. } => &[Read],
+                | TaskCmd::Review { .. } => &[Read],
                 TaskCmd::Post { .. } | TaskCmd::Digest { .. } => &[Notify],
                 TaskCmd::CheckRun { .. } => &[Result],
                 TaskCmd::After { .. } | TaskCmd::Hold { .. } => &[Backlog],
