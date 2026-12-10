@@ -187,11 +187,6 @@ pub fn run(command: Invocation, common: Common) -> Result<()> {
         }
         Invocation::Task(TaskCmd::ChatHost { chat }) => chat_runner::run(&chat),
         Invocation::Task(TaskCmd::RepoHost { project_id }) => repo::run(&project_id),
-        Invocation::Task(TaskCmd::Reap { folder }) => {
-            let stopped = wsx_core::process::stop_naming(&folder, wsx_core::process::STOP_GRACE)?;
-            println!("stopped {stopped} process(es) naming {}", folder.display());
-            Ok(())
-        }
         Invocation::Task(TaskCmd::BoundaryProfile { untrusted }) => {
             boundary_profile(project, untrusted)
         }

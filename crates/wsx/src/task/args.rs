@@ -185,11 +185,6 @@ pub enum TaskCmd {
     CheckRun { names: Vec<String> },
     #[command(hide = true)]
     Host { project_id: String, task: String },
-    /// Stops every process whose arguments or environment name a path under the folder, with
-    /// its descendants: a scenario part's end, so no helper outlives its run (docs/tasks.md
-    /// "Scenarios").
-    #[command(hide = true)]
-    Reap { folder: PathBuf },
     /// Prints the lead's Seatbelt profile; scripts/test-manager-boundary.py starts a second
     /// sandbox with it.
     #[command(hide = true)]
@@ -650,7 +645,6 @@ impl Invocation {
                 TaskCmd::Hand { .. }
                 | TaskCmd::Host { .. }
                 | TaskCmd::BoundaryProfile { .. }
-                | TaskCmd::Reap { .. }
                 | TaskCmd::Ran { .. }
                 | TaskCmd::ChatHost { .. }
                 | TaskCmd::RepoHost { .. } => &[Approve],

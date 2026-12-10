@@ -13,6 +13,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import re
 import shutil
 import socket
 import statistics
@@ -24,7 +25,6 @@ import time
 ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(ROOT / "scripts"))
 import tui_pty  # noqa: E402
-import wsxd_client  # noqa: E402
 
 SPIN = {"◎": "●", "◉": "●"}  # the working spinner's frames are one state
 PROJECTS, IDLE, AGENTS, MESSAGES = 20, 2, 3, 3000
@@ -225,9 +225,18 @@ def start_daemon(env, bins):
         time.sleep(0.05)
 
     def call(method, params=None):
-        with wsxd_client.connect(socket_path) as client:
-            wsxd_client.send(client, method, params)
-            return wsxd_client.recv_line(client)
+        source = (ROOT / "crates/wsx-core/src/runtime/protocol.rs").read_text()
+        hello = {"protocol": int(re.search(r"PROTOCOL_VERSION: u32 = (\d+);", source).group(1))}
+        with socket.socket(socket.AF_UNIX) as client:
+            client.settimeout(5)
+            client.connect(str(socket_path))
+            replies = client.makefile("r")
+            for request in ({"method": "hello", "params": hello}, {"method": method, "params": params}):
+                if request["params"] is None:
+                    del request["params"]
+                client.sendall(json.dumps(request).encode() + b"\n")
+                reply = json.loads(replies.readline())
+            return reply
     return daemon, call
 
 
