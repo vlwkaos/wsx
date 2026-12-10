@@ -1,78 +1,10 @@
 // Show-me context: where the project stands (from the ledger) and what happens next to one
 // task (from the record and the result), in plain words written by wsx, never by a model
 // (docs/web-client-tasks.md "Task sheet").
-import { api } from "./api.js";
-import { ago, html, Icon, lastSentence, plural, short, useEffect, useRef, useState } from "./lib.js";
+import { ago, html, Icon, lastSentence, useEffect, useState } from "./lib.js";
 import { Markdown } from "./markdown.js";
 import { useStore } from "./store.js";
 import { agentWords, chainOf, live, rowLine, statusTone, taskLink, TaskChip, TaskTitle } from "./task-words.js";
-
-// `refs/heads/main` reads as `main`, `refs/remotes/origin/main` as `origin/main`.
-const branchName = (ref) => (ref ?? "").replace(/^refs\/(heads|remotes)\//, "");
-
-// What the deploy (or release) has, in words; null when its command is not set.
-function deployWords(status, kind, default_branch) {
-  if (!status?.configured) return null;
-  const name = kind === "deploy" ? "Deploy" : "Release";
-  if (!status.commit) return status.failed_since ? `${name}: never succeeded (${plural(status.failed_since, "failed attempt")}).` : `${name}: never run.`;
-  const behind = status.behind == null ? "" : status.behind === 0 ? `, up to date with ${default_branch}` : `, ${plural(status.behind, "commit")} behind ${default_branch}`;
-  const failed = status.failed_since ? ` The last ${plural(status.failed_since, "attempt")} failed.` : "";
-  return `${name}: ${short(status.commit)}${behind}.${failed}`;
-}
-
-// ^ The facts read git in the main checkout, so task changes refresh them at most this often.
-const FACTS_EVERY_MS = 2000;
-
-// The deploy, the release and the main checkout in words, at the top of the project overview
-// (docs/web-client-tasks.md "Project overview"). Read when it opens and as tasks change.
-export function ProjectFacts({ project, overview }) {
-  const [ledger, setLedger] = useState(null);
-  const timer = useRef(null);
-  const last = useRef(0);
-  const live = useRef(true);
-  const read = () => {
-    last.current = Date.now();
-    api(`api/tasks/${project}/brief`).then((value) => { if (live.current) setLedger(value); }, () => {});
-  };
-  useEffect(() => {
-    live.current = true;
-    read();
-    return () => {
-      live.current = false;
-      clearTimeout(timer.current);
-      timer.current = null;
-    };
-  }, [project]);
-  useEffect(() => {
-    if (!last.current || timer.current) return;
-    timer.current = setTimeout(() => { timer.current = null; read(); }, Math.max(0, last.current + FACTS_EVERY_MS - Date.now()));
-  }, [overview]);
-  if (!ledger) return null;
-  const main = branchName(ledger.deploys?.default_branch) || ledger.main?.branch || "the default branch";
-  const deploys = ["deploy", "release"].map((kind) => deployWords(ledger.deploys?.[kind], kind, main)).filter(Boolean);
-  const checkout = ledger.main?.branch
-    ? `Main checkout on ${ledger.main.branch}, ${ledger.main.changed_files ? `${plural(ledger.main.changed_files, "uncommitted file")}` : "clean"}.`
-    : null;
-  // ^ The end of the newest failed attempt's output, folded under the facts (docs/tasks.md "Ledger").
-  const failures = ["deploy", "release"].map((kind) => ({ kind, failed: ledger.deploys?.[kind]?.failed })).filter(({ failed }) => failed?.output);
-  if (!deploys.length && !checkout) return null;
-  return html`
-    <div class="facts-line">
-      ${deploys.map((line) => html`<p key=${line}>${line}</p>`)}
-      ${failures.map(({ kind, failed }) => html`
-        <details class="task-fold deploy-output" key=${kind} onToggle=${toEnd}>
-          <summary class="fold-head"><${Icon} name="chevron" />How the ${kind} of ${short(failed.commit)} ended</summary>
-          <div class="code-block"><pre tabindex="0">${failed.output}</pre></div>
-        </details>`)}
-      ${checkout && html`<p>${checkout}</p>`}
-    </div>`;
-}
-
-// ^ The fold opens to the output's last lines, where a failure says why.
-function toEnd(event) {
-  const pre = event.currentTarget.querySelector("pre");
-  if (event.currentTarget.open) pre.scrollTop = pre.scrollHeight;
-}
 
 // A summary is the current word on a task only while no new work runs after it: the worker's
 // answer or result, not an older revision's.

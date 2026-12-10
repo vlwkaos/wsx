@@ -1,7 +1,7 @@
 // The manager chat as messages: one bubble per owner message and manager reply, each with its
 // author and time, task changes as muted lines, one each, and the manager's replies to them as
 // lines under its name (docs/web-client-tasks.md "Project screen").
-import { ago, clock, html, Icon, useState } from "./lib.js";
+import { ago, clock, html, Icon, short, useState } from "./lib.js";
 import { Markdown } from "./markdown.js";
 import { Attachments } from "./chat.js";
 import { Quote } from "./reply.js";
@@ -192,9 +192,17 @@ export function CheckBubble({ project, row, names, fresh, onReply, link }) {
 // Whether the lead's own bubble is the last row of the chat, with no other speaker's row after
 // it: the typing bubble then joins it and leaves out the name (an owner message, even one still
 // sending, puts the name back).
-// The header's second line while the lead is typing, stopped or paused by a usage limit
-// (wsx-core `chat::paused_until`); nothing otherwise.
-export const managerState = (chat, typing, stopped) => (typing ? "typing" : stopped ? "stopped" : chat?.paused_until ? `paused until ${chat.paused_until}` : "");
+// The header's second line while the lead is stopped or typing, a deploy or release runs
+// (`running`, wsx-core `ledger::running_deploy`) or a usage limit pauses the lead
+// (`chat::paused_until`); nothing otherwise.
+export const managerState = (chat, typing, stopped, running, now) => (typing ? "typing" : stopped ? "stopped" : running ? runningWords(running, now)
+  : chat?.paused_until ? `paused until ${chat.paused_until}` : "");
+
+// "deploying 7f1d963c · 7 min"; the minutes from the first full one.
+function runningWords({ kind, commit, since_unix_ms }, now) {
+  const minutes = Math.floor((now - since_unix_ms) / 60_000);
+  return `${kind === "release" ? "releasing" : "deploying"} ${short(commit)}${minutes > 0 ? ` · ${minutes} min` : ""}`;
+}
 export const leadSpeaksLast = (rows) => rows.at(-1)?.kind === "message" && rows.at(-1).author === "manager";
 
 // The manager writes: three dots, still where the user asked for less motion. `line` is the last

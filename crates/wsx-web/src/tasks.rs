@@ -215,6 +215,9 @@ fn overview_in(
     // ^ The routine pill's counts (docs/web-client-tasks.md "Home"): the scheduler's, not a store
     // file's, so they are read on each call and not kept with the body.
     body["routines"] = json!(ledger::routine_counts(&scope.path));
+    // ^ The header's "deploying" line: a process that was killed changes no file, so it too is
+    // read on each call.
+    body["deploying"] = ledger::running_deploy(&scope.store);
     body
 }
 
@@ -427,12 +430,6 @@ fn decisions(lines: &[ApprovalLine]) -> Value {
         .take(DECISIONS_SHOWN)
         .collect();
     json!(rows)
-}
-
-/// The project brief: the ledger the lead reads (open and recent tasks, deploys and
-/// how far behind, the main checkout). The page writes it in words.
-pub fn brief(scope: &Scope) -> Outcome<Value> {
-    ledger::build(&scope.name, &scope.path).map_err(internal)
 }
 
 /// Whether the project deploys, and for a landed task whether the last deploy has its
@@ -954,20 +951,6 @@ fn lead_name(scope: &Scope) -> String {
         .unwrap_or_default()
         .lead_shown_name(&scope.name)
         .to_string()
-}
-
-/// The project overview (docs/tasks.md "Project overview"): its text cut to the cap, whether
-/// it was cut and its last change, or `null`s.
-pub fn page(scope: &Scope) -> Outcome<Value> {
-    let overview = store::read_overview(&scope.store).map_err(internal)?;
-    Ok(match overview {
-        Some((text, unix_ms)) => {
-            let (lines, chars) = store::overview_size(&text);
-            let (text, cut) = store::cut_overview(&text);
-            json!({ "text": text, "unix_ms": unix_ms, "cut": cut.then_some(json!({ "lines": lines, "chars": chars })) })
-        }
-        None => json!({ "text": null, "unix_ms": null }),
-    })
 }
 
 /// The project's routines as wsxd's scheduler lists them: `{routines}`, at most 100, each last
@@ -1813,12 +1796,7 @@ fn publish_changes(app: &Arc<App>, scope: &Scope, changed: Vec<&PathBuf>) {
         let Some(parent) = path.parent() else {
             continue;
         };
-        if path
-            .file_name()
-            .is_some_and(|name| name == store::OVERVIEW_FILE)
-        {
-            crate::events::publish_json(app, "page", json!({ "project": scope.project }));
-        } else if let Some(chat) = store::chat_of(path) {
+        if let Some(chat) = store::chat_of(path) {
             // ^ Another chat's page reads its folder, the lead's its contacts.
             let event = match store::main_chat(&scope.store).as_deref() == Some(chat) {
                 false => json!({ "project": scope.project, "chat": chat }),

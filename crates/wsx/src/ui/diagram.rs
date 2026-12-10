@@ -1,4 +1,4 @@
-//! A mermaid block as the chat and the overview show it: drawn as Pi's TUI draws it
+//! A mermaid block as the chat shows it: drawn as Pi's TUI draws it
 //! (`wsx_mermaid`), coloured by part, only when all of it parsed and it fits the width.
 //! ref: docs/tasks.md "TUI"
 use super::theme;

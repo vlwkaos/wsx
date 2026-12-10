@@ -23,12 +23,32 @@ use wsx_core::task::view::short_commit;
 use wsx_core::task::{
     copy, now_unix_ms,
     store::{self, TaskDir},
-    DeployKind, DeployRecord,
+    DeployKind, DeployRecord, RunningDeploy,
 };
 
 /// ^ A deploy or release longer than this is killed with its process group and recorded as
 /// failed, so a hung command frees `deploy.lock`. wsx's own release takes about 30 minutes.
 pub(crate) const DEPLOY_TIMEOUT: Duration = Duration::from_secs(2 * 3600);
+
+/// Readers see the run (`ledger::running_deploy`) while this lives. A record that cannot be
+/// written only hides the run, so it does not stop the deploy.
+struct ShownAsRunning<'a>(&'a str);
+
+impl<'a> ShownAsRunning<'a> {
+    fn new(project_id: &'a str, running: &RunningDeploy) -> Self {
+        if let Err(error) = store::begin_deploy(project_id, running) {
+            eprintln!("this run does not show as running: {error:#}");
+        }
+        Self(project_id)
+    }
+}
+
+impl Drop for ShownAsRunning<'_> {
+    fn drop(&mut self) {
+        // ^ Nothing to do when it stays: its process is gone then, so no reader shows it.
+        let _ = store::end_deploy(self.0);
+    }
+}
 
 /// The remote a push goes to.
 pub(crate) const PUSH_REMOTE: &str = "origin";
@@ -443,6 +463,13 @@ pub(crate) fn deploy(
     let path = copy::working_copy_path_named(&main, &format!("{name}-{}", std::process::id()))?;
     let commit = copy::create_detached(&main, &revision, &path)
         .map_err(|error| error.context(format!("nothing was run or recorded for this {name}")))?;
+    let running = RunningDeploy {
+        kind,
+        commit: commit.clone(),
+        pid: std::process::id(),
+        since_unix_ms: now_unix_ms(),
+    };
+    let _shown = ShownAsRunning::new(&project_id, &running);
     let started = Instant::now();
     // ^ The output's tail is kept like a check's: a failed deploy records it for the ledger.
     // ^ Like wsx's own push, the command's git and ssh reach the login session's agent when
@@ -634,6 +661,12 @@ pub(crate) fn deployed(project: Option<&str>, json: bool) -> Result<()> {
     out["project"] = json!(project_name);
     if json {
         return print_json(&out);
+    }
+    if let Some(commit) = out["running"]["commit"].as_str() {
+        println!(
+            "running  {commit:.12}  a {} now",
+            out["running"]["kind"].as_str().unwrap_or_default()
+        );
     }
     for kind in [DeployKind::Deploy, DeployKind::Release] {
         let entry = &out[kind_name(kind)];

@@ -161,13 +161,6 @@ impl App {
             let Some(view) = &mut home.view else {
                 return Ok(());
             };
-            // ^ The overview is read-only: it takes every key until `Esc`.
-            if let Some(overview) = &mut view.overview {
-                if !overview.key(&action) {
-                    view.overview = None;
-                }
-                return Ok(());
-            }
             if let Some(help) = &mut view.help {
                 if !help.key(&action) {
                     view.help = None;
@@ -218,11 +211,9 @@ impl App {
             let (beside, drawn, sidebar) =
                 (view.task_beside(), view.task_drawn(), view.sidebar.get());
             let mut leave = false;
-            // ^ `o` and `t` are the overview and the chat's tasks only where the chat types
-            // nothing; `tab` there gives the keys to a task shown beside it.
-            if quiet && action == Action::InputChar('o') {
-                view.open_overview();
-            } else if quiet && view.chat.media.is_none() && action == Action::InputChar('t') {
+            // ^ `t` is the chat's tasks only where the chat types nothing; `tab` there gives the
+            // keys to a task shown beside it.
+            if quiet && view.chat.media.is_none() && action == Action::InputChar('t') {
                 view.open_tasks();
             } else if quiet && action == Action::InputChar('L') && view.thread_land() {
             } else if quiet && action == Action::InputTab && beside {

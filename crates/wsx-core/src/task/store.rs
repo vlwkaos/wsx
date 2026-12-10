@@ -994,6 +994,7 @@ const MAX_DEPLOYS_READ_BYTES: u64 = 1024 * 1024;
 const MAX_DEPLOYS_BYTES: u64 = 4 * 1024 * 1024;
 
 const DEPLOY_LOCK_FILE: &str = "deploy.lock";
+const RUNNING_DEPLOY_FILE: &str = "deploying.json";
 const FOLLOW_UP_LOG_FILE: &str = "follow-up.log";
 const MAX_FOLLOW_UP_LOG_BYTES: u64 = 4 * 1024 * 1024;
 
@@ -1075,6 +1076,26 @@ pub fn adopt_deploy_lock(project_id: &str, fd: i32) -> Result<File> {
     }
     // SAFETY: `fd` is open (fstat passed) and this process owns it from here on.
     Ok(unsafe { <File as std::os::unix::io::FromRawFd>::from_raw_fd(fd) })
+}
+
+/// Record the deploy or release that runs now, until `end_deploy`.
+pub fn begin_deploy(project_id: &str, running: &super::RunningDeploy) -> Result<()> {
+    let path = ensure_project_dir(project_id)?.join(RUNNING_DEPLOY_FILE);
+    write_atomic(&path, &serde_json::to_vec(running)?)
+}
+
+pub fn end_deploy(project_id: &str) -> Result<()> {
+    let path = project_dir(project_id)?.join(RUNNING_DEPLOY_FILE);
+    fs::remove_file(&path).with_context(|| format!("cannot remove {}", path.display()))
+}
+
+/// The deploy or release that runs now. A record whose process is gone is no run: one that
+/// was killed leaves its file behind.
+pub fn running_deploy(project_id: &str) -> Option<super::RunningDeploy> {
+    let path = project_dir(project_id).ok()?.join(RUNNING_DEPLOY_FILE);
+    let bytes = read_bounded_if_exists(&path, 4096).ok()??;
+    let running: super::RunningDeploy = serde_json::from_slice(&bytes).ok()?;
+    crate::stale::alive(i32::try_from(running.pid).ok()?).then_some(running)
 }
 
 /// Append one deploy or release record to `tasks/<project-id>/deploys.jsonl`.
@@ -1539,9 +1560,9 @@ pub fn watched_files(project_id: &str) -> Result<Vec<PathBuf>> {
     let mut files = vec![
         dir.join(APPROVALS_FILE),
         dir.join(MAIN_FILE),
-        dir.join(OVERVIEW_FILE),
         dir.join(super::checks::CHECKS_FILE),
         dir.join(DEPLOYS_FILE),
+        dir.join(RUNNING_DEPLOY_FILE),
     ];
     for chat in super::chats::all(project_id) {
         files.extend([
@@ -1579,74 +1600,6 @@ pub fn stamp(project_id: &str) -> Stamp {
             ))
         })
         .collect()
-}
-
-pub const OVERVIEW_FILE: &str = "overview.md";
-/// The overview's hard size: more is cut in the web view and sent back to the lead.
-pub const MAX_OVERVIEW_LINES: usize = 60;
-pub const MAX_OVERVIEW_CHARS: usize = 4000;
-pub const MAX_OVERVIEW_BYTES: u64 = 256 * 1024;
-
-/// `tasks/<project-id>/overview.md`, the project's overview that the lead edits.
-/// ref: docs/tasks.md "Project overview"
-pub fn overview_path(project_id: &str) -> Result<PathBuf> {
-    Ok(project_dir(project_id)?.join(OVERVIEW_FILE))
-}
-
-/// The overview of a project nobody has written yet.
-fn unwritten_overview(project: &str) -> String {
-    format!(
-        "# {project}\n\n## Goal\n\n_Not written yet._\n\n## Tasks\n\n```mermaid\ngraph LR\n  start[No tasks yet]\n```\n\n## Decisions\n\n_None yet._\n\n## Open questions\n\n_None yet._\n"
-    )
-}
-
-/// Lines and characters of an overview text.
-pub fn overview_size(text: &str) -> (usize, usize) {
-    (text.lines().count(), text.chars().count())
-}
-
-/// Whether the text is over the cap, and its first 60 lines and 4,000 characters.
-pub fn cut_overview(text: &str) -> (String, bool) {
-    let (lines, chars) = overview_size(text);
-    if lines <= MAX_OVERVIEW_LINES && chars <= MAX_OVERVIEW_CHARS {
-        return (text.to_string(), false);
-    }
-    let kept: String = text
-        .split_inclusive('\n')
-        .take(MAX_OVERVIEW_LINES)
-        .collect();
-    (kept.chars().take(MAX_OVERVIEW_CHARS).collect(), true)
-}
-
-/// Create the overview with its sections when it is missing, owner-only; an existing one stays.
-pub fn ensure_overview(project_id: &str, project: &str) -> Result<PathBuf> {
-    let dir = ensure_project_dir(project_id)?;
-    let path = dir.join(OVERVIEW_FILE);
-    let skeleton = unwritten_overview(project);
-    match open_nofollow(&path, OpenOptions::new().write(true).create_new(true)) {
-        Ok(mut file) => file
-            .write_all(skeleton.as_bytes())
-            .with_context(|| format!("cannot write {}", path.display()))?,
-        Err(_) if path.is_file() => {}
-        Err(error) => return Err(error),
-    }
-    Ok(path)
-}
-
-/// The overview's text and when it last changed, or none when it is missing.
-pub fn read_overview(project_id: &str) -> Result<Option<(String, u64)>> {
-    let path = overview_path(project_id)?;
-    let Some(bytes) = read_bounded_if_exists(&path, MAX_OVERVIEW_BYTES)? else {
-        return Ok(None);
-    };
-    let modified = fs::symlink_metadata(&path)?
-        .modified()?
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |since| since.as_millis() as u64);
-    Ok(Some((
-        String::from_utf8_lossy(&bytes).into_owned(),
-        modified,
-    )))
 }
 
 const MAX_APPROVALS_BYTES: u64 = 4 * 1024 * 1024;

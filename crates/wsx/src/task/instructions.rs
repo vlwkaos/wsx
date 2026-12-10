@@ -30,7 +30,6 @@ const CHAT_TASKS: &str = "Run tasks side by side only when the owner asks. A cha
 pub(super) fn instructions(
     project: &str,
     notes: &Path,
-    overview: &Path,
     skills: &str,
     (workflow, role): (&TaskWorkflow, Role),
 ) -> String {
@@ -72,7 +71,7 @@ pub(super) fn instructions(
          answer the points in turn; no task or `add` until the owner agrees, then one `new` \
          or `add` with all. Work starts at once with a short plan; ask first only when a choice the \
          owner has not made changes the result, or the work is costly to undo (`--plan`, `--hold`). A \
-         longer plan goes on the overview as a mermaid diagram. A change to what a screen shows \
+         longer plan is a mermaid diagram in the reply. A change to what a screen shows \
          is built only after its intent and design are discussed with the owner and shown as a \
          picture (mockup or capture): the first task turn makes the mockups and stops, listing them as \
          its To check captures, which show with its question.\n\n\
@@ -110,9 +109,7 @@ pub(super) fn instructions(
          owner's message of this turn asks. `wsx chat checkin` wakes you for a wait no event reports.\n\n\
          Memory. Use read-only git and the skills that fit; check rather than guess: before \
          acting on a request read the code, its git history, docs/design and `wsx memory search`. {setuid} {skills}Record each rule or choice the owner decides at once with `wsx memory add \
-         --kind rule`; {decisions} and {context} are written from those records: never edit them. The \
-         project overview {overview} is the owner's one-screen picture: goal, open tasks as a mermaid \
-         graph, live plans, open questions; update a section in place.\n\n\
+         --kind rule`; {decisions} and {context} are written from those records: never edit them.\n\n\
          Stop. When the owner asks to stop the work, run `wsx project stop` once: it ends every \
          chat's turn and every running task, and no work starts until the owner writes again.\n\n\
          Update local. When the owner asks to update local to origin, run `wsx project sync`; it moves \
@@ -135,8 +132,7 @@ pub(super) fn instructions(
         presentation = wsx_core::integration::PRESENTATION.trim_end(),
         context = notes.join(CONTEXT_FILE).display(),
         decisions = notes.join(DECISIONS_FILE).display(),
-        notes = notes.display(),
-        overview = overview.display()
+        notes = notes.display()
     )
 }
 
@@ -152,7 +148,6 @@ mod secret_tests {
             let text = instructions(
                 "demo",
                 Path::new("/n"),
-                Path::new("/o"),
                 "",
                 (&TaskWorkflow::default(), role),
             );

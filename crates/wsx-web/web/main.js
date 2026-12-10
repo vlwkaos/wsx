@@ -227,7 +227,7 @@ function reread() {
   relay("history");
   if (!can("task_view")) return;
   loadTasks();
-  for (const name of ["manager", "task", "page"]) relay(name);
+  for (const name of ["manager", "task"]) relay(name);
 }
 
 function start(session) {
@@ -236,7 +236,7 @@ function start(session) {
   noteBuild(session.build?.id);
   noteUpgrade(session.upgrade_failed);
   const resume = openEvents({
-    ...Object.fromEntries(["history", "exchange", "task", "manager", "page"].map((name) => [name, (data) => relay(name, data)])),
+    ...Object.fromEntries(["history", "exchange", "task", "manager"].map((name) => [name, (data) => relay(name, data)])),
     workspace: (data) => {
       update({ projects: data.projects, sessions: data.sessions, loaded: true, daemon: true });
       noteBuild(data.build);

@@ -345,3 +345,49 @@ fn a_failed_release_is_recorded_with_the_end_of_its_output_and_the_ledger_shows_
         failed
     );
 }
+
+// ref: docs/tasks.md "Deploy and release"
+#[test]
+fn a_deploy_in_progress_reads_as_running_and_a_finished_or_killed_one_does_not() {
+    // ^ The command runs until `go` exists, at most a minute.
+    let fixture = Fixture::with_tasks_config(
+        "  deploy:\n    command: 'i=0; while [ ! -e {root}/go ] && [ $i -lt 600 ]; do sleep 0.1; i=$((i+1)); done'\n",
+    );
+    let go = fixture.root.join("go");
+    let running = || {
+        let run = deployed(&fixture)["running"].clone();
+        (!run.is_null()).then_some(run)
+    };
+    assert!(running().is_none());
+    let answer = fixture.json(&["project", "deploy", "--json"]);
+    let run = until("the deploy shows as running", running);
+    assert_eq!(
+        (&run["kind"], &run["commit"]),
+        (&Value::from("deploy"), &answer["commit"]),
+        "{run}"
+    );
+    assert!(run["since_unix_ms"].as_u64() > Some(0), "{run}");
+    let ledger = fixture.json(&["chat", "ledger", "-p", "demo", "--json"]);
+    assert_eq!(ledger["deploys"]["running"], run, "{ledger}");
+
+    fs::write(&go, "").unwrap();
+    until("the run ends", || {
+        (records(&fixture).len() == 1 && lock_free(&fixture)).then_some(())
+    });
+    assert!(running().is_none());
+
+    // ^ A killed run leaves its record behind.
+    fs::remove_file(&go).unwrap();
+    fixture.json(&["project", "deploy", "--json"]);
+    until("the second deploy shows as running", running);
+    let record = store(&fixture).unwrap().join("deploying.json");
+    let left: Value = serde_json::from_slice(&fs::read(&record).unwrap()).unwrap();
+    let pid = i32::try_from(left["pid"].as_u64().unwrap()).unwrap();
+    // SAFETY: the pid of the deploy this test started.
+    assert_eq!(unsafe { libc::kill(pid, libc::SIGKILL) }, 0, "{left}");
+    until("the killed deploy reads as not running", || {
+        running().is_none().then_some(())
+    });
+    assert!(record.exists(), "the dead process left its record");
+    fs::write(&go, "").unwrap();
+}

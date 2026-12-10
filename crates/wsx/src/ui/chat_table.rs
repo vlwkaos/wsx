@@ -1,4 +1,4 @@
-//! The layout of a GFM table in a chat message or the overview: aligned columns. The markdown
+//! The layout of a GFM table in a chat message: aligned columns. The markdown
 //! renderer (`chat_markdown`) reads the table; this only draws its rows.
 //! ref: docs/web-client-chat.md
 use super::{

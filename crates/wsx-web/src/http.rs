@@ -112,8 +112,6 @@ pub fn router(app: Shared) -> Router {
             .route("/api/tasks/{project}", get(tasks_overview))
             .route("/api/tasks/{project}/chat", get(tasks_chat))
             .route("/api/tasks/{project}/mentions", get(tasks_mentions))
-            .route("/api/tasks/{project}/brief", get(tasks_brief))
-            .route("/api/tasks/{project}/page", get(tasks_page))
             .route("/api/tasks/{project}/routines", get(tasks_routines))
             .route(
                 "/api/tasks/{project}/routines/{name}/{action}",
@@ -1440,24 +1438,6 @@ async fn tasks_mentions(
         crate::tasks::mentions(&app, scope, query.chat.as_deref())
     })
     .map(Json)
-}
-
-async fn tasks_brief(
-    State(app): State<Shared>,
-    Paired(_): Paired,
-    UrlPath(project): UrlPath<u64>,
-) -> Outcome<Json<Value>> {
-    tasks_allowed(&app, false)?;
-    with_scope(&app, project, crate::tasks::brief).map(Json)
-}
-
-async fn tasks_page(
-    State(app): State<Shared>,
-    Paired(_): Paired,
-    UrlPath(project): UrlPath<u64>,
-) -> Outcome<Json<Value>> {
-    tasks_allowed(&app, false)?;
-    with_scope(&app, project, crate::tasks::page).map(Json)
 }
 
 async fn tasks_routines(

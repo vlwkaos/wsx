@@ -734,8 +734,16 @@ pub fn made_live(
     Some(live)
 }
 
+/// The deploy or release that runs now, as `{kind, commit, since_unix_ms}`, or `null`.
+pub fn running_deploy(project_id: &str) -> Value {
+    store::running_deploy(project_id).map_or(
+        Value::Null,
+        |run| json!({ "kind": run.kind, "commit": run.commit, "since_unix_ms": run.since_unix_ms }),
+    )
+}
+
 /// The last successful deploy and release, how far each is behind the default branch,
-/// and how many attempts failed since.
+/// how many attempts failed since, and what runs now.
 pub fn deploy_status(
     project_name: &str,
     main: &Path,
@@ -745,7 +753,8 @@ pub fn deploy_status(
     let records = store::read_deploys(&project_id)?;
     let default = default_ref(main);
     let tip = copy::resolve_commit(main, &default).ok();
-    let mut out = json!({ "default_branch": default, "tip": tip });
+    let running = running_deploy(&project_id);
+    let mut out = json!({ "default_branch": default, "tip": tip, "running": running });
     for kind in [DeployKind::Deploy, DeployKind::Release] {
         let configured = match kind {
             DeployKind::Deploy => settings.deploy_command.is_some(),

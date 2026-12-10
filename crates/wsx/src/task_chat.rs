@@ -32,7 +32,7 @@ use wsx_core::task::{
     needs::{self, Ask, AskKind},
     no_host, owner,
     store::{self, ChatDir, Stamp},
-    thread, view,
+    thread, view, DeployKind, RunningDeploy,
 };
 
 /// Lines one wheel step scrolls.
@@ -404,6 +404,19 @@ fn above(older: &[ChatRow], rows: Vec<ChatRow>) -> Vec<ChatRow> {
     all
 }
 
+/// "deploying 7f1d963c · 7 min"; the minutes from the first full one (the web's `runningWords`).
+fn deploy_words(run: &RunningDeploy, now_unix_ms: u64) -> String {
+    let doing = match run.kind {
+        DeployKind::Deploy => "deploying",
+        DeployKind::Release => "releasing",
+    };
+    let commit = run.commit.get(..8).unwrap_or(&run.commit);
+    match now_unix_ms.saturating_sub(run.since_unix_ms) / 60_000 {
+        0 => format!("{doing} {commit}"),
+        minutes => format!("{doing} {commit} · {minutes} min"),
+    }
+}
+
 /// A check's answer: the host's status, and the store read again when a stamp changed.
 struct Read {
     /// The find the view was read for (`ChatScreen::searched`).
@@ -412,6 +425,8 @@ struct Read {
     around: Option<u64>,
     /// The host's status; none when it did not answer in time, so running and busy stay.
     status: Option<Option<ChatResponse>>,
+    /// The project's running deploy in words (`deploy_words`), read on each check.
+    deploying: Option<String>,
     view: Option<(Stamp, Result<View, String>)>,
 }
 
@@ -444,6 +459,8 @@ pub struct ChatScreen {
     pub busy: bool,
     pub activity: Option<String>,
     pub paused_until: Option<String>,
+    /// The header's second line while a deploy or release of the project runs (`deploy_words`).
+    pub deploying: Option<String>,
     pub agent: Option<String>,
     pub error: Option<String>,
     /// What the last message or decision answered; a failure stays until the next one.
@@ -564,6 +581,7 @@ impl ChatScreen {
             busy: false,
             activity: None,
             paused_until: None,
+            deploying: None,
             agent: None,
             error: None,
             notice: None,
@@ -636,6 +654,9 @@ impl ChatScreen {
         std::thread::spawn(move || {
             let dir = ChatDir::existing_in(&store, chat.as_deref()).ok().flatten();
             let status = Self::host_status(&store, chat.as_deref());
+            // ^ Its minutes move, and a killed run changes no file: not behind the stamp.
+            let deploying = store::running_deploy(&store)
+                .map(|run| deploy_words(&run, wsx_core::task::now_unix_ms()));
             let now = store::stamp(&store);
             let view = (last.as_ref() != Some(&now)).then(|| {
                 let window = Window::new(Some(&searched), None, around);
@@ -647,6 +668,7 @@ impl ChatScreen {
                 searched,
                 around,
                 status,
+                deploying,
                 view,
             });
         });
@@ -755,8 +777,10 @@ impl ChatScreen {
                 status.as_ref().is_some_and(|status| status.busy),
             )
         });
-        let mut changed = (running, busy) != (self.running, self.busy);
+        let mut changed =
+            (running, busy) != (self.running, self.busy) || read.deploying != self.deploying;
         (self.running, self.busy) = (running, busy);
+        self.deploying = read.deploying;
         match read.view {
             None => {}
             Some((stamp, Ok(view))) => {

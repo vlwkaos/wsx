@@ -246,7 +246,7 @@ export const FileChips = ({ files, onRemove, onInline }) => files.attachments.le
       <li key=${item.hash}>
         ${item.image ? html`<img src=${resolve(item.url)} alt=${item.name} />`
           : item.pasted ? html`<span data-pasted>Pasted text · ${plural(item.pasted.lines, "line")} · ${item.pasted.first}</span>`
-          : html`<span class="chip-file"><${Icon} name="overview" /><span>${item.name}</span><span>${bytes(item.size)}</span></span>`}
+          : html`<span class="chip-file"><${Icon} name="file" /><span>${item.name}</span><span>${bytes(item.size)}</span></span>`}
         ${item.pasted && html`<button class="link-action" type="button" onClick=${() => onInline(item)}>Paste as text</button>`}
         <button class="icon-button chip-remove" type="button" title="Remove" aria-label=${`Remove ${item.name}`} onClick=${() => onRemove(item)}><${Icon} name="fail" /></button>
       </li>`)}

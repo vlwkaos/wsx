@@ -49,17 +49,6 @@ const START_RETRY: Duration = Duration::from_secs(30);
 /// nothing for the owner: it answers `-`. ref: docs/tasks.md "Reply text"
 const THOUGHT_ASKED: &str = "Your answer to the owner was only in your thinking. Write it now as \
 reply text, or reply - if it held nothing for the owner.";
-/// ref: docs/tasks.md "Project overview"
-fn overview_too_long(lines: usize, chars: usize) -> String {
-    format!(
-        "The project overview is {lines} lines / {chars} characters; the cap is {} / {},{:03}. Cut it now: \
-keep the goal, open tasks as a mermaid graph, live plans in short and open questions. Finished work \
-and old decisions go out; decisions are already in decisions.md.",
-        store::MAX_OVERVIEW_LINES,
-        store::MAX_OVERVIEW_CHARS / 1000,
-        store::MAX_OVERVIEW_CHARS % 1000
-    )
-}
 /// The turn after a usage limit: the messages of the turn it ended got no answer yet.
 const LIMIT_CONTINUE: &str = "The usage limit has reset. Answer the messages before this one \
 that got no reply yet, then any below.";
@@ -181,10 +170,8 @@ struct ChatRunner {
     start_failed: Option<Instant>,
     /// A chat host that is closed or idle: it leaves.
     leaving: bool,
-    /// Like `overview_asked`, for the request to write an answer that sat in thinking.
+    /// Asked for an answer that sat in thinking: not again until the owner writes.
     thought_asked: bool,
-    /// The main chat asked for a shorter overview since the last owner message or in-cap result.
-    overview_asked: bool,
     /// A hand edit of `decisions.md` or `context.md` was said once; no second notice until the
     /// owner writes again or the views are whole.
     drift_said: bool,
@@ -243,7 +230,6 @@ fn private_note(dir: &Path) -> String {
 pub fn print_profile(project: &str, main: &Path, untrusted: bool) -> Result<()> {
     let project_id = store::project_id(project, main);
     let dir = chats::open_main(&project_id)?;
-    let overview = store::ensure_overview(&project_id, project)?;
     let (trust, adapter) = match untrusted {
         true => (policy::Trust::Untrusted, "pi"),
         false => (policy::Trust::Trusted, "claude"),
@@ -251,7 +237,7 @@ pub fn print_profile(project: &str, main: &Path, untrusted: bool) -> Result<()> 
     let policy = policy::Policy::of(trust, policy::Role::Lead, None);
     print!(
         "{}",
-        Boundary::manager(main, &dir.path, &overview, policy)?
+        Boundary::manager(main, &dir.path, policy)?
             .adapter(adapter, None)
             .broker(&dir.broker_path())
             .profile()
@@ -308,7 +294,6 @@ pub fn run(chat: &str) -> Result<()> {
         start_failed: None,
         leaving: false,
         thought_asked: false,
-        overview_asked: false,
         drift_said: false,
     };
     runner.restore()?;
@@ -807,7 +792,6 @@ impl ChatRunner {
             thread,
         })?;
         self.last_activity = Instant::now();
-        self.overview_asked &= from != Author::Owner;
         self.drift_said &= from != Author::Owner;
         self.thought_asked &= from != Author::Owner;
         // ^ The owner may have just signed in again: a sign-in hold tries at once.
@@ -1960,7 +1944,6 @@ impl ChatRunner {
         let exe = std::env::current_exe().context("cannot find the wsx binary")?;
         let notes = self.dir.notes()?;
         let broker_socket = self.dir.broker_path();
-        let overview = store::ensure_overview(&self.dir.project_id, &self.project)?;
         let root = config_root(&self.main)?;
         let env: Vec<(String, std::ffi::OsString)> = [
             (
@@ -1996,7 +1979,7 @@ impl ChatRunner {
         if private {
             policy = policy.private();
         }
-        let mut boundary = Boundary::manager(&self.main, &self.dir.path, &overview, policy)?
+        let mut boundary = Boundary::manager(&self.main, &self.dir.path, policy)?
             .adapter(adapter, root.as_deref())
             .reach(adapter, model, &env)
             .skills(root.as_deref())
@@ -2015,7 +1998,6 @@ impl ChatRunner {
         let text = super::instructions::instructions(
             &self.project,
             &notes,
-            &overview,
             &skills_note(skills.as_deref()),
             (&settings.workflow, policy.role),
         );
@@ -2204,7 +2186,6 @@ impl ChatRunner {
             self.rotate(context, None);
         }
         self.report(runtime::AgentState::Done);
-        self.check_overview();
         self.check_views();
         self.check_thought(in_thinking);
     }
@@ -2264,33 +2245,6 @@ impl ChatRunner {
             self.say(&note);
         }
         (text, quote)
-    }
-
-    /// The lead writes the overview with its own tools: after a turn, a file over the cap
-    /// gets one follow-up turn, and no second one until the owner writes again.
-    /// ref: docs/tasks.md "Project overview"
-    fn check_overview(&mut self) {
-        if !self.dir.is_main() {
-            return;
-        }
-        let Ok(Some((text, _))) = store::read_overview(&self.dir.project_id) else {
-            return;
-        };
-        let (lines, chars) = store::overview_size(&text);
-        let over = lines > store::MAX_OVERVIEW_LINES || chars > store::MAX_OVERVIEW_CHARS;
-        if !over {
-            self.overview_asked = false;
-        } else if !self.overview_asked {
-            self.overview_asked = true;
-            if let Err(error) = self.accept(
-                Author::Recap,
-                false,
-                overview_too_long(lines, chars),
-                Vec::new(),
-            ) {
-                self.say(&format!("cannot ask for a shorter overview: {error:#}"));
-            }
-        }
     }
 
     /// A hand edit of `decisions.md` or `context.md` (the records do not hold it) is said once;

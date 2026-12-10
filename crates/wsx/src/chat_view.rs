@@ -30,45 +30,6 @@ pub enum Region {
 /// A check's answer: none when nothing is due, else the new stamp and the ledger read when it changed.
 type Read = Option<(Stamp, Result<Value, String>)>;
 
-/// The project's `overview.md` in a read-only scroll view, drawn as markdown (`ui::chat_markdown`). ref: docs/tasks.md "TUI"
-pub struct Overview {
-    /// The file's text; none when the file is missing or unread.
-    pub text: Result<Option<String>, String>,
-    /// Lines down from the top.
-    pub scroll: u16,
-    /// ^ The furthest scroll and the height of the last frame, which `j` and a page use.
-    pub max_scroll: Cell<u16>,
-    pub height: Cell<u16>,
-}
-
-impl Overview {
-    fn new(text: Result<Option<(String, u64)>, String>) -> Self {
-        Self {
-            text: text.map(|text| text.map(|(text, _)| text)),
-            scroll: 0,
-            max_scroll: Cell::new(0),
-            height: Cell::new(0),
-        }
-    }
-
-    /// One key. False when the view closes (`Esc` or `q`); the keys of the list or the
-    /// chat under it do nothing meanwhile.
-    pub fn key(&mut self, action: &Action) -> bool {
-        let page = i32::from(self.height.get().saturating_sub(1).max(1));
-        let delta = match action {
-            Action::InputEscape | Action::Quit => return false,
-            Action::NavigateDown | Action::InputChar('j') => 1,
-            Action::NavigateUp | Action::InputChar('k') => -1,
-            Action::PageDown => page,
-            Action::PageUp => -page,
-            _ => 0,
-        };
-        self.scroll =
-            (i32::from(self.scroll) + delta).clamp(0, i32::from(self.max_scroll.get())) as u16;
-        true
-    }
-}
-
 /// One task of the project's ledger: an open one in the ledger's chain order, then a recent landed
 /// or closed one. `chat` is the open chat that owns it (`chats::owner`), empty for a closed task.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -109,8 +70,6 @@ pub struct ChatView {
     pub chat: Box<crate::task_chat::ChatScreen>,
     /// `t`: the chat's own tasks listed over it, and the selected one.
     pub tasks: Option<usize>,
-    /// The project's overview, opened with `o`.
-    pub overview: Option<Overview>,
     /// The `?` popup.
     pub help: Option<crate::ui::help::HelpView>,
     /// A land or a hand of the task shown, waiting for `y` (the action's name in `owner_actions`).
@@ -147,7 +106,6 @@ impl ChatView {
             scroll: 0,
             chat: Box::new(screen),
             tasks: None,
-            overview: None,
             help: None,
             confirm: None,
             region: Region::Chat,
@@ -176,7 +134,6 @@ impl ChatView {
     /// no find. A new process (`follow_is_safe_now`) would lose any of them.
     pub fn is_idle(&self) -> bool {
         self.tasks.is_none()
-            && self.overview.is_none()
             && self.help.is_none()
             && self.confirm.is_none()
             && self.acting.is_none()
@@ -219,13 +176,6 @@ impl ChatView {
             let key = self.chat_key(self.chat.chat.as_deref());
             self.drafts.insert(key, draft);
         }
-    }
-
-    /// `o`: the overview as it is now; a missing file or a failed read shows as words.
-    pub fn open_overview(&mut self) {
-        self.overview = Some(Overview::new(
-            store::read_overview(&self.store).map_err(|error| format!("{error:#}")),
-        ));
     }
 
     /// Take a finished read and start the next check when due. True when the view changed. The

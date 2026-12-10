@@ -473,7 +473,6 @@ pub fn hints(chat: &ChatScreen) -> Vec<String> {
             if chat.items.len() > 1 && !on_task {
                 hints.push("(tab)next".into());
             }
-            // ^ The overview goes last: an 80-column footer drops it before Esc and scroll.
             // ^ A thread with choices has one key more: Esc comes ahead of the shell's.
             let mut ends = ["(S)hell".into(), "Esc: back".into()];
             if choices > 0 {
@@ -486,7 +485,6 @@ pub fn hints(chat: &ChatScreen) -> Vec<String> {
             }
             hints.extend([
                 "(j/k)scroll".into(),
-                "(o)verview".into(),
                 "(m)edia".into(),
                 "(T)hreads".into(),
                 "(?)help".into(),
@@ -536,8 +534,9 @@ fn heading(chat: &ChatScreen, width: usize) -> Line<'static> {
     ])
 }
 
-/// A read failure, else what the last action said, else what runs, else the pause of a usage
-/// limit (the header's second line on the web).
+/// A read failure, else what the last action said, else what runs, else a running deploy, else
+/// the pause of a usage limit (the header's second line on the web). The line is there when empty
+/// too, so nothing under it moves.
 fn status(chat: &ChatScreen, width: usize, spinner: char) -> Line<'static> {
     let (text, color) = if let Some(error) = &chat.error {
         (format!("Could not read the chat: {error}"), theme::ERROR)
@@ -556,6 +555,8 @@ fn status(chat: &ChatScreen, width: usize, spinner: char) -> Line<'static> {
             format!("{spinner} {} (lead) is working: {doing}", chat.who()),
             theme::WORKING,
         )
+    } else if let Some(deploying) = &chat.deploying {
+        (deploying.clone(), theme::TEXT_MUTED)
     } else if let Some(until) = &chat.paused_until {
         (
             format!("{} paused until {until}", chat.who()),

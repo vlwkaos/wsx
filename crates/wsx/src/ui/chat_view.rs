@@ -1,12 +1,11 @@
 //! The open chat of chat mode: the chat, the chat's tasks over it and a
 //! task's detail beside it, read-only. ref: docs/tasks.md "TUI"
 use super::{
-    chat_markdown::Segment,
     text::{fit, truncate_to_width},
     theme,
 };
 use crate::chat_areas::Areas;
-use crate::chat_view::{ChatView, Overview, Region, TaskRow, BESIDE_MIN};
+use crate::chat_view::{ChatView, Region, TaskRow, BESIDE_MIN};
 use ratatui::{
     layout::Rect,
     prelude::Stylize,
@@ -193,93 +192,6 @@ pub fn render_task_beside(frame: &mut Frame, area: Rect, view: &ChatView) {
         .scroll((view.scroll, 0));
     frame.render_widget(Paragraph::new(lines), inner);
     frame.render_widget(body, below(inner, chrome));
-}
-
-/// The overview as the chat draws markdown (`overview_lines`), long lines wrapped. `Overview <project>` and the lines shown, as `3-30/64`,
-/// head it.
-pub fn render_overview(
-    frame: &mut Frame,
-    area: Rect,
-    project: &str,
-    overview: &Overview,
-    areas: &Areas,
-    skills: &[String],
-) {
-    frame.render_widget(Clear, area);
-    areas.overlay.set(area);
-    let inner = Rect {
-        x: area.x.saturating_add(1),
-        width: area.width.saturating_sub(2),
-        ..area
-    };
-    if inner.height < 3 || inner.width < 4 {
-        return;
-    }
-    let width = inner.width as usize;
-    let lines = match &overview.text {
-        Ok(Some(text)) => overview_lines(text, width, skills),
-        Ok(None) => vec![muted("No overview yet")],
-        Err(error) => vec![Line::styled(
-            truncate_to_width(&format!("Could not read the overview: {error}"), width),
-            Style::default().fg(theme::ERROR),
-        )],
-    };
-    let height = inner.height - 2;
-    let max_scroll = (lines.len() as u16).saturating_sub(height);
-    overview.max_scroll.set(max_scroll);
-    overview.height.set(height);
-    let first = overview.scroll.min(max_scroll);
-    let last = (first + height).min(lines.len() as u16);
-    let position = format!("{}-{}/{}", first + 1, last, lines.len());
-    let mut head = vec![Span::styled(
-        "Overview",
-        Style::default().fg(theme::ACCENT).bold(),
-    )];
-    let name = format!(" {project}");
-    let used = "Overview".len() + Line::from(name.as_str()).width() + position.len();
-    if used < width {
-        head.push(Span::styled(name, Style::default().fg(theme::TEXT)));
-        head.push(Span::raw(" ".repeat(width - used)));
-    } else {
-        head.push(Span::raw("  "));
-    }
-    head.push(Span::styled(
-        position,
-        Style::default().fg(theme::TEXT_MUTED),
-    ));
-    frame.render_widget(Paragraph::new(Line::from(head)), inner);
-    frame.render_widget(Paragraph::new(lines).scroll((first, 0)), below(inner, 2));
-}
-
-/// The text's lines for `width` cells, as the chat draws a message (`chat_markdown`): a mermaid
-/// block that draws in the width shows as its diagram (`diagram::draw`), one that does not as code.
-fn overview_lines(text: &str, width: usize, skills: &[String]) -> Vec<Line<'static>> {
-    let mut lines = Vec::new();
-    for segment in super::chat_markdown::segments(text) {
-        let markdown = match segment {
-            Segment::Mermaid(diagram) => match super::diagram::draw(&diagram, width) {
-                Ok(drawn) => {
-                    lines.extend(drawn.rows);
-                    if drawn.turned {
-                        lines.push(muted("Drawn top to bottom to fit"));
-                    }
-                    continue;
-                }
-                Err(_) => format!("```mermaid\n{diagram}\n```"),
-            },
-            Segment::Markdown(markdown) => markdown,
-        };
-        let (shown, _) = super::chat_markdown::render(&markdown, width, 0, skills);
-        lines.extend(shown.iter().map(|cells| {
-            Line::from(
-                super::task_chat::chunk_by_style(cells)
-                    .into_iter()
-                    .map(|(_, style, run)| Span::styled(run, style))
-                    .collect::<Vec<_>>(),
-            )
-        }));
-    }
-    lines
 }
 
 fn below(area: Rect, rows: usize) -> Rect {

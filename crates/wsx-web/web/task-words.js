@@ -108,8 +108,8 @@ export function skillCuts(text, names = []) {
 }
 
 // One text-to-nodes function per project and sender, so the markdown of a message is parsed
-// once: `#n` becomes a chip, "<project> #n" a chip of that granted project's task, "project
-// overview" a link to it, and a skill word reads `/<name>` in the accent colour. `source` is the
+// once: `#n` becomes a chip, "<project> #n" a chip of that granted project's task,
+// and a skill word reads `/<name>` in the accent colour. `source` is the
 // project whose manager wrote the text: its bare `#n` is that project's task, and plain text when the site does not grant it
 // (docs/web-client-tasks.md "Project screen").
 const chipWords = new Map();
@@ -122,7 +122,7 @@ export function withChips(project, source = null) {
   if (!chipWords.has(key)) {
     // ^ Whose a bare `#n` is: this project's, the sender's, or none (a sender the site does not grant).
     const bareOwner = source == null ? project : named.find((other) => other.name === source)?.id;
-    const find = new RegExp(`${named.length ? `(${named.map((other) => escaped(other.name)).join("|")})[ \\t]+#(\\d+)\\b` : "(?!)()()"}|#(\\d+)\\b|\\bproject overview\\b`, "gi");
+    const find = new RegExp(`${named.length ? `(${named.map((other) => escaped(other.name)).join("|")})[ \\t]+#(\\d+)\\b` : "(?!)()()"}|#(\\d+)\\b`, "gi");
     const chip = (owner, id) => html`<${TaskChip} project=${owner} id=${Number(id)} name=${owner === project ? "" : named.find((other) => other.id === owner).name} />`;
     const skilled = (text, linked) => skillCuts(text, linked ? [] : skills).map((part) => typeof part === "string" ? part : html`<span class="skill-word">/${part.name}</span>`);
     // ^ `linked`: the text is a link's words (markdown.js `inline`), where a skill stays as written.
@@ -143,10 +143,8 @@ export function withChips(project, source = null) {
           const owner = named.find((other) => other.name.toLowerCase() === name.toLowerCase()).id;
           if (owner === project) nodes.push(word.slice(0, word.indexOf("#")));
           nodes.push(chip(owner, mentioned));
-        } else if (bare) {
-          nodes.push(bareOwner == null ? word : chip(bareOwner, bare));
         } else {
-          nodes.push(html`<a class="page-link" href=${sheetHash(project, "page")}>${word}</a>`);
+          nodes.push(bareOwner == null ? word : chip(bareOwner, bare));
         }
       }
       nodes.push(text.slice(from));

@@ -832,6 +832,15 @@ pub struct DeployRecord {
     pub live: Option<Vec<u32>>,
 }
 
+/// `deploying.json`: the deploy or release that runs now, written by the `wsx` that runs it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RunningDeploy {
+    pub kind: DeployKind,
+    pub commit: String,
+    pub pid: u32,
+    pub since_unix_ms: u64,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum DeployKind {

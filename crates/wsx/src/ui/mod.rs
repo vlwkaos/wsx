@@ -591,17 +591,7 @@ fn render_overlay(frame: &mut Frame, area: Rect, app: &mut App) {
                 _ if home.usage.is_some() => home::render(frame, area, home),
                 Some(view) => {
                     view.sidebar.set(wide);
-                    match &view.overview {
-                        Some(overview) => chat_view::render_overview(
-                            frame,
-                            rest,
-                            &view.project,
-                            overview,
-                            &home.areas,
-                            &view.chat.skill_names(),
-                        ),
-                        None => chat_view::render(frame, rest, view, &home.areas),
-                    }
+                    chat_view::render(frame, rest, view, &home.areas);
                 }
                 None if wide => {}
                 None => home::render(frame, area, home),
@@ -1048,18 +1038,11 @@ fn render_status_bar(frame: &mut Frame, area: Rect, app: &App, view: &StatusBarV
     }
 }
 
-/// The footer of the open chat: its overview, rail, task or messages, whichever has the keys.
+/// The footer of the open chat: its rail, task or messages, whichever has the keys.
 fn chat_view_status(
     view: &crate::chat_view::ChatView,
 ) -> (&'static str, theme::ModeBadge, Vec<String>) {
     use crate::chat_view::Region;
-    if view.overview.is_some() {
-        return (
-            "OVERVIEW",
-            theme::ModeBadge::Info,
-            vec!["(j/k)scroll".into(), "Esc: back".into()],
-        );
-    }
     if view.tasks.is_some() {
         return (
             "TASKS",

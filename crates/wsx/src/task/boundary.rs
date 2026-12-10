@@ -68,8 +68,6 @@ pub struct Boundary {
     own: Vec<PathBuf>,
     /// The owner's skills folder: read even inside a denied folder.
     skills: Option<PathBuf>,
-    /// The project overview and the temporary files an editor writes beside it.
-    own_prefix: Vec<PathBuf>,
     policy: Policy,
     /// The main repository's git folder: a strict worker commits there.
     common: PathBuf,
@@ -151,18 +149,17 @@ impl Boundary {
         Ok(boundary)
     }
 
-    /// A chat: its folder and the project overview. The lead (`Role::Lead`) also works in the
+    /// A chat: its folder. The lead (`Role::Lead`) also works in the
     /// main checkout and its git folder and signals any process, as a plain session does; any
     /// other chat never writes them, and its `wsx task` commands run in its host through the
     /// broker: `land` and `wsx project commit` write main. No chat pushes: `wsx project push`
     /// does. ref: docs/tasks.md "Permissions"
-    pub fn manager(main: &Path, own: &Path, overview: &Path, policy: Policy) -> Result<Self> {
+    pub fn manager(main: &Path, own: &Path, policy: Policy) -> Result<Self> {
         let mut boundary = Self::new(main, own, policy)?;
         if policy.role != Role::Lead {
             let common = boundary.common.clone();
             boundary.deny_write.extend([real(main), common]);
         }
-        boundary.own_prefix.push(real(overview));
         Ok(boundary)
     }
 
@@ -223,7 +220,6 @@ impl Boundary {
             writable,
             own: vec![real(own)],
             skills: None,
-            own_prefix: Vec::new(),
             policy,
             common: real(&common),
             adapter_home: None,
@@ -341,7 +337,6 @@ impl Boundary {
     /// outside answers it. ref: docs/tasks.md "Private chats"
     pub fn private(mut self, dir: &Path) -> Self {
         self.private = Some(real(dir));
-        self.own_prefix.clear();
         self.writable.clear();
         self.tmp = Some(real(dir).join(PRIVATE_TMP));
         self
@@ -400,7 +395,6 @@ impl Boundary {
             write: self
                 .own
                 .iter()
-                .chain(&self.own_prefix)
                 .cloned()
                 .chain(self.tmp.clone())
                 .map(|path| text(&path))
@@ -483,9 +477,6 @@ impl Boundary {
         }
         for path in &self.own {
             rule("allow file-write*", subpath(path));
-        }
-        for path in &self.own_prefix {
-            rule("allow file-write*", regex(&format!("^{}", escape(path))));
         }
         if self.policy.role.chat() {
             // ^ No push by hand: git reaches a remote through these programs, and the owner's
@@ -649,7 +640,7 @@ mod pasteboard_tests {
         for role in [Role::Lead, Role::Chat, Role::Worker, Role::Reviewer] {
             for trust in [Trust::Trusted, Trust::Untrusted] {
                 let policy = wsx_core::task::policy::Policy::of(trust, role, None);
-                let profile = Boundary::manager(&repository, &scratch, &scratch, policy)
+                let profile = Boundary::manager(&repository, &scratch, policy)
                     .expect("a boundary")
                     .profile();
                 assert!(profile.contains(PASTEBOARD_DENY), "{role:?} {trust:?}");
@@ -658,7 +649,6 @@ mod pasteboard_tests {
         // ^ The trusted lead's profile, the least closed one, with the pasteboard denied.
         let profile = Boundary::manager(
             &repository,
-            &scratch,
             &scratch,
             wsx_core::task::policy::Policy::of(Trust::Trusted, Role::Lead, None),
         )

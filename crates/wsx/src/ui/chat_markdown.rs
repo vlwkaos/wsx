@@ -1,4 +1,4 @@
-//! The one markdown renderer of chat mode: a chat message and the project's overview. Headings,
+//! The one markdown renderer of chat mode. Headings,
 //! bold, italic, strikethrough, inline and fenced code, lists, quotes, rules, GFM tables (laid out
 //! by `chat_table`) and links, as cells that carry their style and the link they belong to, so
 //! wrapping, find and link stepping work on the text as drawn. A link shows its words, not its

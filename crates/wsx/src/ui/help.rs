@@ -142,7 +142,6 @@ pub(crate) const CHATS: &[&str] = &[
     "  m             Media list",
     "  T             Threads of the chat (j/k, Enter opens one)",
     "  1-6           In a task's thread: send that choice of its ask",
-    "  o             Project overview",
     "  S             Shell",
     "  Tab           Next card to answer, lit in the chat; with a task open, the task",
     "  ^g            Sidebar (wide terminal): j/k move, Enter writes; else Home",

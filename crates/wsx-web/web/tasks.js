@@ -1,6 +1,6 @@
 // Manager mode on a project: the manager chat as messages with short task chips, what needs
 // the owner and what runs in pills in the composer row that open lists over it, the `#` task picker, and a
-// task's or the project overview's sheet over the chat (docs/web-client-tasks.md). Fixed actions
+// task's sheet over the chat (docs/web-client-tasks.md). Fixed actions
 // go straight to wsx.
 import { api } from "./api.js";
 import { ago, html, Icon, keepIn, plural, readMap, useCoalescedLoad, useEffect, useFollowEnd, useLayoutEffect, useMemo, useNow, useRef, useState } from "./lib.js";
@@ -13,7 +13,6 @@ import { FindBar, FindButton } from "./find.js";
 import { markFound, quoteSplit, useReply, withQuote } from "./reply.js";
 import { useGesture, useKey } from "./interact.js";
 import { TaskPage } from "./task.js";
-import { ProjectOverview } from "./overview.js";
 import { ChecksPage } from "./checks.js";
 import { UsagePage } from "./usage.js";
 import { MediaPage } from "./media.js";
@@ -101,13 +100,11 @@ function useRowAction(key) {
 }
 
 // The buttons under a waiting task's ask in its thread: one for each choice the ask ends with, which
-// sends its words as the owner's answer, for a question of no task Dismiss, and for a task that waits to land, Land or, on a live trial,
-// Pass and land and Fail (docs/tasks.md "Hold and trial"). Anything else is answered in the box.
-function AskActions({ project, room, need, onFail }) {
+// sends its words as the owner's answer, for a question of no task Dismiss, and for a task that waits to land, Land. Anything else is
+// answered in the box.
+function AskActions({ project, room, need }) {
   const key = `${need.thread}-${need.id ?? need.task}`;
   const [status, run] = useRowAction(`${project}/ask-${key}`);
-  const overview = useStore().tasks[project];
-  const trial = need.task != null && overview?.trial?.task === need.task ? overview.trial : null;
   if (!can("task_act")) return null;
   const button = (label, onClick, tone) => html`
     <button class="button button-sm" type="button" key=${label} data-tone=${tone ?? null} disabled=${status.busy} onClick=${onClick}>${label}</button>`;
@@ -117,8 +114,6 @@ function AskActions({ project, room, need, onFail }) {
   const actions = need.kind === "approval" ? [button("Deny", decide("deny"), "danger"), button("Approve", decide("approve"), "accent")]
     : need.kind === "question" && !need.thread.startsWith("task-") ? button("Dismiss", decide("dismiss"))
     : need.kind !== "land" ? null
-    : trial?.stage === "live" ? [button("Fail: tell the chat", onFail, "danger"), button("Pass and land", decide("pass"), "accent")]
-    : trial ? html`<span class="row-context" role="status">Going live…</span>`
     : need.close ? button("Close", decide("close"), "accent")
     : button("Land", decide("land"), "accent");
   return html`
@@ -449,7 +444,7 @@ function ProjectShell({ project }) {
 }
 
 // The top row's ⋯: the project's sessions, usage, media and files, and the rename of its first
-// chat and its agent; the header's tools (find, overview, panels, shell) stay icons at every width.
+// chat and its agent; the header's tools (find, panels, shell) stay icons at every width.
 function More({ project, manager, onRename }) {
   const files = shows("files") && can("files_read");
   return html`
@@ -533,7 +528,7 @@ function RenameSheet({ project, chat, value, fallback, lead = "", onDone, onClos
     </${Sheet}>`;
 }
 
-// A task or the project overview over the chat, about 85% of the height (a `fit` sheet only as
+// A task or another page over the chat, about 85% of the height (a `fit` sheet only as
 // high as its content): Back, Escape, a tap
 // beside it or a swipe down on its top closes it, and the chat under it keeps its scroll and
 // its draft. A fit sheet's top follows its height, so it opens once its content calls `ready`:
@@ -581,7 +576,7 @@ function Sheet({ label, fit = false, side = false, onClose, children }) {
 // props `project`, `task`, `item`, `onClose`, `onMention`, `onReply` and `grip`, and uses the ones it needs.
 const SHEETS = {
   task: { Page: TaskPage, label: "Task", refocus: true },
-  overview: { Page: ProjectOverview, label: "Overview", refocus: true },
+
   checks: { Page: ChecksPage, label: "To check", fit: true, refocus: true },
   usage: { Page: UsagePage, label: "Usage", fit: true },
   panels: { Page: PanelsPage, label: "Panels", fit: true },
@@ -800,6 +795,8 @@ export function Manager({ project: id, sheet = null, task = null, item = null, c
     node.dispatchEvent(new Event("input", { bubbles: true }));
   };
   useEffect(() => { if (!overview) loadTasks(id, { missing: true }); }, [id]);
+  // ^ A running deploy's minutes are counted here; nothing is read for them.
+  const now = useNow(Boolean(overview?.deploying), 10_000);
   const newest = () => { toEnd(); back(); };
   // ^ A message of the rows shows in the middle, marked; false when the rows do not hold it.
   const showRow = (messageId) => {
@@ -900,9 +897,10 @@ export function Manager({ project: id, sheet = null, task = null, item = null, c
   // ^ The chat's agent, the lead (`manager.name`), is not the chat (`manager.shown`).
   const names = { lead: chat?.manager.name };
   const stopped = chat && !chat.running && entries.at(-1)?.danger;
-  // ^ The manager's state only when it matters: typing, stopped, or paused by a usage limit
-  // (docs/web-client-tasks.md "Project screen"). Colour marks only the owner's turn: danger for a stop.
-  const managerWord = managerState(chat, typing, stopped);
+  // ^ One state in the header's second line, only while it matters: it takes the model's place, so
+  // the line's height never changes (docs/web-client-tasks.md "Project screen"). Colour marks only
+  // the owner's turn: danger for a stop.
+  const managerWord = managerState(chat, typing, stopped, overview?.deploying, now);
   // ^ `inThread`: drawn in a thread's sheet, where a root has no bar. A waiting task's row has one
   // once its thread holds more than the ask and its To check items, as the TUI's (`thread_bars`).
   const draw = (row, isNew, inThread = false) => {
@@ -915,7 +913,7 @@ export function Manager({ project: id, sheet = null, task = null, item = null, c
     : row.kind === "check" ? html`<${CheckBubble} key=${row.key} project=${id} row=${row} names=${names} fresh=${isNew} onReply=${replyTo} link=${link} />`
     : row.kind === "need" ? (inThread ? null : html`<${NeedLine} key=${row.key} row=${row} fresh=${isNew} onOpen=${openThread} />`)
     : row.kind === "ask" ? html`<${AskBubble} key=${row.key} project=${id} row=${row} words=${words} fresh=${isNew}>
-        <${AskActions} project=${id} room=${room} need=${row.turn} onFail=${() => threadField.current?.focus()} /></${AskBubble}>`
+        <${AskActions} project=${id} room=${room} need=${row.turn} /></${AskBubble}>`
     : html`<${Note} key=${row.key} row=${row} />`;
   };
   // ^ What the rows read besides their own fields: a new day (a row's time says its day once it is
@@ -937,14 +935,13 @@ export function Manager({ project: id, sheet = null, task = null, item = null, c
         <span class="bar-label">${room ? shown : project.name}</span>${chat?.manager.private ? html`<${PrivateMark} />` : null}
         ${chat && html`<span class="bar-projects">${[room && chat.manager.projects?.join(", "), `${chat.manager.name} (lead)`].filter(Boolean).join(" · ")}</span>`}
         ${!managerWord && chat?.manager.agent && html`<span class="bar-model" title="Model">${agentWords(chat.manager.agent)}</span>`}
-        ${managerWord && html`<span class="bar-state" key=${managerWord} data-tone=${typing ? "working" : stopped ? "danger" : null}>${typing
+        ${managerWord && html`<span class="bar-state" key=${managerWord.replace(/ · .*/, "")} data-tone=${typing ? "working" : stopped ? "danger" : null}>${typing
           ? html`<span class="typing-dots"><span class="visually-hidden">typing</span><${Dots} /></span>`
           : managerWord}</span>`}
       </div>
       <div class="bar-tools">
         <${FindButton} open=${finding} onClick=${find} />
         ${!room && html`
-          <a class="icon-button" href=${sheetHash(id, "page")} aria-label="Overview" title="Overview"><${Icon} name="overview" /></a>
           <${PanelsButton} project=${id} />
           <${ProjectShell} project=${project} />
           <${More} project=${project} manager=${chat?.manager} onRename=${() => setRenaming(true)} />`}

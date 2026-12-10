@@ -716,12 +716,6 @@ impl Home {
             }
             return;
         };
-        if let Some(overview) = &mut view.overview {
-            if let Some(delta) = wheel {
-                overview.key(&step(delta));
-            }
-            return;
-        }
         if let Some(help) = &mut view.help {
             if let Some(delta) = wheel {
                 help.key(&step(delta));
