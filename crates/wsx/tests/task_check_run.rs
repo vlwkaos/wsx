@@ -67,6 +67,37 @@ fn a_check_run_that_prints_more_than_the_broker_holds_keeps_the_end_and_names_th
 
 // ref: docs/tasks.md "Scenarios"
 #[test]
+fn a_scenario_refused_for_low_disk_starts_at_the_land() {
+    let fixture = Fixture::with_tasks_config(
+        "  scenarios:\n    touched: \"echo ran >> {root}/runs\"\n  scenarioPaths:\n    touched: [\"*.txt\"]\n",
+    );
+    let config = fixture.root.join("project/wsx.config.yml");
+    let fine = fs::read_to_string(&config).unwrap();
+    let gate = fixture.root.join("gate");
+    let id = fixture.new_task(&format!("WAIT {} WORK a.txt", gate.display()));
+    fixture.wait_task(&id, "the worker's turn", |task| {
+        (task["state"] == "working").then_some(())
+    });
+    // ^ The disk runs low while the worker works: the scenarios of its result are refused.
+    let low = fine.replace("minFreeGb: 0", "minFreeGb: 1000000");
+    fs::write(&config, low).unwrap();
+    fs::write(&gate, "").unwrap();
+    fixture.wait_task(&id, "waits for disk", |task| {
+        (task["record"]["waiting"]["on"] == "disk").then_some(())
+    });
+    assert!(!fixture.root.join("runs").exists());
+    fs::write(&config, fine).unwrap();
+    let task = fixture.settled(&id);
+    assert_eq!(task["state"], "ready", "{}", fixture.log(&task));
+    let landed = fixture.wsx(&["task", "land", &id]);
+    assert!(landed.status.success(), "{landed:?}");
+    fixture.wait_task(&id, "the scenario ran", |_| {
+        fixture.root.join("runs").exists().then_some(())
+    });
+}
+
+// ref: docs/tasks.md "Scenarios"
+#[test]
 fn a_scenario_part_is_one_name_and_its_pass_is_no_full_pass() {
     let fixture = Fixture::with_tasks_config(&format!(
         "{CHECK}  scenarios:\n    parted: \"echo part=[$WSX_SCENARIO_PART]\"\n"

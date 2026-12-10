@@ -3,8 +3,8 @@
 One owner decides when a heavy run starts on this Mac: `wsx_core::task::schedule` (plain rules over plain
 facts) and `crates/wsx/src/task/slot.rs` (the `flock` files and tickets that hold the runs). Heavy runs are: a
 task's checks (lane `checks`, one at a time), a scenario round (`task`, `web`; lane `scenarios`, several at once),
-and the deploy's smoke test and the release handoff (`wsx task slot <cmd>`). The scheduler watches the disk and
-goes to the slow external CI only when there is nothing else.
+and the deploy's smoke test and the release handoff (`wsx task slot <cmd>`). Every run is on this Mac: with
+its disk low a run is refused.
 
 ## Flow
 
@@ -18,16 +18,12 @@ flowchart TD
   D -->|beside others: load under 1.5/core, RAM and disk for one more, newest run 90 s old| G
   D -->|none of these| W[Wait: ticket in the queue, reason says why]
   W --> D
-  D -->|urgent run, local wait longer than a CI round| C[Ci: reason in status]
-  G --> X{scenario.py}
-  X -->|tool missing: exit 69| C
-  X -->|ran| R[result]
-  C --> R
+  G --> R[result]
 ```
 
 States of a waiting run: the checks after a result show `queued for the check slot` (record `waiting.on =
-check_slot`) until they take the slot, then `checking`. A worker's `check-run` (a scenario, here or on CI)
-never holds the task: its `check_queued` log entry says where it waits or why it went to CI.
+check_slot`) until they take the slot, then `checking`. A worker's `check-run` never holds the task: its
+`check_queued` log entry says where it waits.
 
 ## Rules
 
@@ -40,13 +36,8 @@ never holds the task: its `check_queued` log entry says where it waits or why it
 | Alone: a timing measurement (`wsx task slot --alone`, the smoke test's latency gate) holds `tasks/alone.lock`: no lane admits a run while it is held, and it measures once load is under `WIDEN_LOAD` 1.5/core, or after `LOAD_WAIT`. It takes no slot, so a run that holds one may ask. Runs already going and agents' own commands are not stopped | `slot::take_alone`, `schedule::has_room` |
 | Order: `Deploy` (`wsx task slot`: the deploy gate, which runs the smoke test and the handoff in one slot, and the release handoff; a nested `wsx task slot` runs at once, `WSX_SLOT_HELD`), `Land` (a land's checks), `Urgent` (another open task waits for this one through `after`), `Asked` (the owner made the task), `Normal`; then arrival. A ticket's priority is fixed when it joins | `schedule::urgency`, `slot::ticket_name` |
 | Turns: a worker turn takes a place in the `turn-slot` queue (one slot) before it starts. It starts under `START_LOAD` per core, or after `LOAD_WAIT`; the slot stays held 60 s (`disk_settle`) so the next turn sees the load this one adds. It waits as `waiting.on: load` and resumes by itself; its text rides `disk_wait`, as a turn held for disk does | `host.rs` `wait_for_load`, `slot::admit` |
-| CI: only an urgent run, and only when its estimated local wait (rounds ahead times the median recorded `ms` of that command, else 15 min) is longer than a CI round (25 min, p50 of 40 runs) | `schedule::decide` |
-| CI: any scenario-only run when free disk is under `tasks.minFreeGb` after the cleanup (`build::reclaim`); a run with plain checks is refused as before | `host.rs` `start_check_run` |
-| CI: the scenario exits 69 (`cannot run here: ...`: cargo, git, node or Chrome missing) | `scripts/scenario.py`, `host.rs` `spawn_checks` |
-| CI run: `WSX_SCENARIO_ON=ci` makes `scenario.py` run `scripts/ci-scenario.py`: push HEAD with main's workflows to `wsx-scenario/<name>/<time>-<commit>[--<part>]`, `ci.yml` runs the parts (`scenario.py --matrix` lists them), wait up to 70 min, print the failed section lines, fetch the captures, delete the branch | `scripts/ci-scenario.py`, `.github/workflows/ci.yml` |
 
-The status and the log say why: `queued for the scenario slot behind <holder>; <note>` while it waits, and
-`went to CI: <reason>` for a CI run (`task::status::slot`).
+The status and the log say why: `queued for the scenario slot behind <holder>; <note>` while it waits.
 
 ## Not done
 
@@ -62,4 +53,4 @@ The basis of the constants in `schedule.rs`, on a 10-core, 24 GiB Mac with `kern
 - PTYs a run adds at its peak (the `PTYS in use` line of `scripts/scenario.py`): `task` 222 and `web` 274 (which is
   which is inferred from the order of the runs), `runtime-smoke.py` 71, `cargo nextest run --workspace` about 53
   (`CHECK_PTYS` 60). A run that finds none fails with `failed to openpty`; it waits with `waiting for PTYs` instead.
-- A local scenario round is about 11 min at width 1 (load 35 to 60 during it); a CI round 25 min (p50 of 40 runs).
+- A scenario round is about 11 min at width 1 (load 35 to 60 during it).

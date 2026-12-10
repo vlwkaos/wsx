@@ -1,6 +1,6 @@
 //! The check slots: per lane, flock files and a queue of tickets for every task host of this wsx
 //! state folder. `wsx_core::task::schedule` decides who may start (the load, memory and disk of the
-//! Mac, urgency, CI); this file holds the runs. The `checks` lane takes plain checks, one at a
+//! Mac, urgency); this file holds the runs. The `checks` lane takes plain checks, one at a
 //! time; the `scenarios` lane the slow end-to-end ones, up to `schedule::MAX_SCENARIO_RUNS` at once.
 //! The disk and limit queues (`tasks/disk-slot/`) use the same tickets with one slot and no rule:
 //! one task resumes at a time, and holds the slot for a short settle time.
@@ -19,7 +19,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant, SystemTime};
 pub use wsx_core::task::schedule::Priority;
-use wsx_core::task::schedule::{self, Run, Verdict};
+use wsx_core::task::schedule::{self, Verdict};
 use wsx_core::task::{now_unix_ms, store};
 
 const POLL: Duration = Duration::from_millis(250);
@@ -90,10 +90,6 @@ pub fn ruled() -> bool {
 pub struct Want {
     pub lane: Lane,
     pub priority: Priority,
-    /// Who waits for the run, when urgent (`schedule::urgency`).
-    pub urgent: Option<String>,
-    /// How long the run's command takes (`schedule::typical_ms`).
-    pub typical_ms: u64,
     /// `tasks.minFreeGb` in MiB, which a second run leaves free.
     pub min_free_mb: u64,
     /// PTYs the run needs free (`schedule::run_ptys`); 0 when the owner fixed the width.
@@ -105,8 +101,6 @@ impl Want {
         Want {
             lane,
             priority,
-            urgent: None,
-            typical_ms: 0,
             min_free_mb: 0,
             ptys: lane.ptys(),
         }
@@ -121,12 +115,6 @@ impl Want {
     }
 }
 
-/// What a run got: a slot of this Mac, or the order to run on GitHub CI (the reason).
-pub enum Taken {
-    Slot(Slot),
-    Ci(String),
-}
-
 /// The held slot; dropping it frees the slot.
 pub struct Slot {
     #[allow(dead_code)]
@@ -138,9 +126,9 @@ fn try_lock(file: &File) -> bool {
     unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) == 0 }
 }
 
-/// Wait for a slot, or for the order to run on CI. `label` names the holder to the waiters
-/// (`demo t3`); `queued` hears each new reason this run waits, never when the slot is free at once.
-pub fn take(want: &Want, label: &str, mut queued: impl FnMut(String)) -> io::Result<Taken> {
+/// Wait for a slot. `label` names the holder to the waiters (`demo t3`); `queued` hears each new
+/// reason this run waits, never when the slot is free at once.
+pub fn take(want: &Want, label: &str, mut queued: impl FnMut(String)) -> io::Result<Slot> {
     let lane = want.lane;
     let ticket = Ticket::join(lane.queue(), lane.what(), lane.max(), want.priority)?;
     let mut load_since = None;
@@ -148,7 +136,7 @@ pub fn take(want: &Want, label: &str, mut queued: impl FnMut(String)) -> io::Res
     loop {
         let decided = admit(&ticket, want, label, &mut load_since);
         match decided {
-            Ok(taken) => return Ok(taken),
+            Ok(slot) => return Ok(slot),
             Err(reason) if schedule::wait_key(&reason) != schedule::wait_key(&said) => {
                 queued(reason.clone());
                 said = reason;
@@ -159,14 +147,14 @@ pub fn take(want: &Want, label: &str, mut queued: impl FnMut(String)) -> io::Res
     }
 }
 
-/// Ask the lane's rule (`schedule::decide`) whether `ticket`'s run starts now: the slot or the order
-/// for CI, else the reason it waits. `load_since` is the run's load clock (`schedule::load_waited`).
+/// Ask the lane's rule (`schedule::decide`) whether `ticket`'s run starts now: the slot, else the
+/// reason it waits. `load_since` is the run's load clock (`schedule::load_waited`).
 pub fn admit(
     ticket: &Ticket,
     want: &Want,
     label: &str,
     load_since: &mut Option<Instant>,
-) -> Result<Taken, String> {
+) -> Result<Slot, String> {
     // ^ A shared lock, so two looks at once never refuse each other; only a timing run's exclusive
     // one refuses it. It goes as the file closes.
     // SAFETY: the descriptor is open for the life of `lock`.
@@ -176,20 +164,14 @@ pub fn admit(
         return Err("queued: a timing run has the Mac to itself".into());
     }
     let lane = want.lane;
-    let run = Run {
-        urgent: want.urgent.clone(),
-        typical_ms: want.typical_ms,
-    };
     ticket.try_take_by(label, |held| {
         schedule::decide(
-            &run,
             &schedule::Lane {
                 machine: schedule::sample(&store::state_dir()),
                 holders: held.holders,
                 fresh: held.fresh,
                 ahead: held.ahead,
                 waited: schedule::load_waited(load_since, held.holders + held.ahead == 0),
-                scenarios: matches!(lane, Lane::Scenarios),
                 ptys: want.ptys,
                 paced: matches!(lane, Lane::Scenarios | Lane::Turns) && ruled(),
                 max: lane.max(),
@@ -339,22 +321,18 @@ impl Ticket {
     /// The slot when no live ticket is ahead and nobody holds it, else the reason it waits.
     /// The disk and limit queues take it this way: one slot, no rule.
     pub fn try_take(&self, label: &str) -> Result<Slot, String> {
-        match self.try_take_by(label, |held| match held.ahead + held.holders {
+        self.try_take_by(label, |held| match held.ahead + held.holders {
             0 => Verdict::Go,
             _ => Verdict::Wait(None),
-        })? {
-            Taken::Slot(slot) => Ok(slot),
-            Taken::Ci(reason) => Err(reason),
-        }
+        })
     }
 
-    /// The slot when `decide` says go and a slot is free, the order to run on CI when it says so,
-    /// else the reason the run waits: "queued for <slot> behind <holders>[ and <n> more][; <note>]".
+    /// The slot when `decide` says go and a slot is free, else the reason the run waits: "queued for <slot> behind <holders>[ and <n> more][; <note>]".
     pub fn try_take_by(
         &self,
         label: &str,
         decide: impl FnOnce(&Held) -> Verdict,
-    ) -> Result<Taken, String> {
+    ) -> Result<Slot, String> {
         let ahead = live_ahead(&self.dir, &self.name);
         let held: Vec<(String, SystemTime)> = (0..self.slots.len())
             .map(|n| self.dir.join(slot_file(n)))
@@ -382,11 +360,10 @@ impl Ticket {
                     let _ = holder
                         .set_len(0)
                         .and_then(|()| holder.write_all(label.as_bytes()));
-                    return Ok(Taken::Slot(Slot { file: holder }));
+                    return Ok(Slot { file: holder });
                 }
                 None
             }
-            Verdict::Ci(reason) => return Ok(Taken::Ci(reason)),
             Verdict::Wait(note) => note,
         };
         // ^ A slot whose lock is free names no holder: its file keeps the last one's label.

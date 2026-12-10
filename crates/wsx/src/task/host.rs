@@ -11,7 +11,7 @@ use super::agent::{
 use super::broker;
 use super::hosting;
 use super::limit;
-use super::slot::{self, Lane, Priority, Taken, Want};
+use super::slot::{self, Lane, Priority, Want};
 use super::RECORDED_BY_HOST;
 use anyhow::{bail, Context, Result};
 use std::collections::{BTreeMap, VecDeque};
@@ -2131,15 +2131,22 @@ impl Host {
             .map(String::from)
             .chain(names)
             .collect();
-        self.touched_for = commit;
-        let (reply, _answer) = std::sync::mpsc::channel();
+        let (reply, answer) = std::sync::mpsc::channel();
         self.check_run(&argv, reply);
         if let Some(run) = &mut self.check_run {
+            // ^ Only a run that started counts for its commit: a refused one is tried again.
+            self.touched_for = commit;
             run.settled = true;
             let label = run.label.clone();
             self.say(&format!(
                 "the scenarios its change touches run in the background: {label}"
             ));
+        } else if let Ok(response) = answer.try_recv() {
+            match response.code {
+                // ^ Every one of them already ran on this tree.
+                0 => self.touched_for = commit,
+                _ => self.say(response.stderr.trim()),
+            }
         }
     }
 
@@ -2643,7 +2650,7 @@ impl Host {
         if self.disk_slot.is_some() || !slot::ruled() {
             return false;
         }
-        let want = Want::new(Lane::Turns, self.urgency().0);
+        let want = Want::new(Lane::Turns, self.urgency());
         let ticket = match slot::Ticket::join("turn-slot", "the turn slot", 1, want.priority) {
             Ok(ticket) => ticket,
             Err(error) => {
@@ -2652,11 +2659,11 @@ impl Host {
             }
         };
         match slot::admit(&ticket, &want, &self.slot_label(), &mut self.load_since) {
-            Ok(Taken::Slot(taken)) => {
+            Ok(taken) => {
                 self.disk_slot = Some((taken, Instant::now()));
                 false
             }
-            Ok(Taken::Ci(reason)) | Err(reason) => {
+            Err(reason) => {
                 self.disk_queue = Some(ticket);
                 self.disk_wait = Some(what);
                 self.say(&format!("waiting for the load: {reason}"));
@@ -2680,14 +2687,9 @@ impl Host {
         }
         if let Some(queue) = &self.disk_queue {
             let label = self.slot_label();
-            let want = Want::new(Lane::Turns, self.urgency().0);
+            let want = Want::new(Lane::Turns, self.urgency());
             let taken = match self.record.waiting.as_ref().map(|waiting| waiting.on) {
-                Some(WaitOn::Load) => {
-                    match slot::admit(queue, &want, &label, &mut self.load_since) {
-                        Ok(Taken::Slot(slot)) => Ok(slot),
-                        Ok(Taken::Ci(reason)) | Err(reason) => Err(reason),
-                    }
-                }
+                Some(WaitOn::Load) => slot::admit(queue, &want, &label, &mut self.load_since),
                 _ => queue.try_take(&label),
             };
             match taken {
@@ -3196,7 +3198,7 @@ impl Host {
         Some(reply)
     }
 
-    /// Run the picked checks in a thread and answer the worker (or `queued` for a CI scenario);
+    /// Run the picked checks in a thread and answer the worker (or `queued` for a queued run);
     /// no revision is recorded. `label` names the run in the replies that wait for it.
     fn start_check_run(
         &mut self,
@@ -3212,21 +3214,12 @@ impl Host {
             let _ = reply.send(check_run_response(&picked, &stored, &BTreeMap::new()));
             return;
         }
-        // ^ Scenarios only: with the disk low after the cleanup this Mac cannot run them, so they go
-        // to CI. A plain check has no CI to go to and is refused.
-        let scenarios_only = to_run.iter().all(|(index, _)| *index >= checks);
-        let mut place = None;
         if let Some((free_mb, min_gb)) = self.low_disk() {
-            let full = disk_full(free_mb, min_gb);
-            if !scenarios_only {
-                let _ = reply.send(broker::refused(format!(
-                    "not run, disk space is low: {full}"
-                )));
-                return;
-            }
-            place = Some(Place::Ci(format!(
-                "this Mac has {full}, after cleaning idle copies"
+            let _ = reply.send(broker::refused(format!(
+                "not run, disk space is low: {}",
+                disk_full(free_mb, min_gb)
             )));
+            return;
         }
         let limit = Duration::from_secs(self.record.check_timeout_secs) * to_run.len() as u32;
         let mark = CheckRunMark {
@@ -3255,18 +3248,15 @@ impl Host {
         });
         // ^ A run of checks that only format or compile is light: it takes no slot. One that
         // names a scenario takes the scenarios lane, else the checks lane.
-        let place =
-            place.unwrap_or_else(|| match to_run.iter().all(|(_, command)| light(command)) {
-                true => Place::Free,
-                false => Place::Slot(self.want(&to_run, checks)),
-            });
+        let want = (!to_run.iter().all(|(_, command)| light(command)))
+            .then(|| self.want(&to_run, checks));
         // ^ A run without a slot starts now; one with a slot when it takes it (`check_slot`).
-        if matches!(place, Place::Free) {
+        if want.is_none() {
             self.start_check_run_clock();
         }
         let events = self.events.clone();
         let kept = (tree, stored, to_run.clone());
-        self.spawn_checks(place, "check-run", to_run, move |results| {
+        self.spawn_checks(want, "check-run", to_run, move |results| {
             let _ = events.send(check_run_event(
                 &picked,
                 kept,
@@ -3276,10 +3266,8 @@ impl Host {
         });
     }
 
-    /// The place of a worker's run in its lane: a scenario's in the scenarios lane, by the task's
-    /// urgency (`schedule::urgency`); plain checks in the checks lane.
-    /// How urgent this task's next heavy run is, and who waits for it (`schedule::urgency`).
-    fn urgency(&self) -> (Priority, Option<String>) {
+    /// How urgent this task's next heavy run is (`schedule::urgency`).
+    fn urgency(&self) -> Priority {
         let records: Vec<_> = wsx_core::task::view::project_tasks(&self.record.project_id)
             .unwrap_or_default()
             .into_iter()
@@ -3288,18 +3276,14 @@ impl Host {
         schedule::urgency(&self.record, &status::waiters(&records, self.record.id))
     }
 
+    /// The place of a worker's run in its lane: a scenario's in the scenarios lane, by the task's
+    /// urgency; plain checks in the checks lane.
     fn want(&self, to_run: &[(usize, String)], checks: usize) -> Want {
         if !to_run.iter().any(|(index, _)| *index >= checks) {
             return Want::new(Lane::Checks, Priority::Normal);
         }
-        let (priority, urgent) = self.urgency();
         let command = to_run.first().map_or("", |(_, command)| command.as_str());
-        let mut want = Want::new(Lane::Scenarios, priority).command(command);
-        if urgent.is_some() {
-            // ^ Only an urgent run can go to CI, so only it needs the estimate.
-            want.typical_ms = schedule::typical_ms(&self.record.project_id, command);
-        }
-        want.urgent = urgent;
+        let mut want = Want::new(Lane::Scenarios, self.urgency()).command(command);
         want.min_free_mb = load_task_config(&self.record.project_path)
             .map_or(0, |settings| settings.min_free_gb * 1024);
         want
@@ -3393,7 +3377,7 @@ impl Host {
         }
         let indexes: Vec<usize> = to_run.iter().map(|(index, _)| *index).collect();
         self.spawn_checks(
-            Place::Slot(Want::new(Lane::Checks, priority)),
+            Some(Want::new(Lane::Checks, priority)),
             "check",
             to_run,
             move |results| {
@@ -3403,13 +3387,13 @@ impl Host {
         );
     }
 
-    /// Run `checks` in a thread, holding a machine check slot (`Place::Slot`) unless it is `Free`;
+    /// Run `checks` in a thread, holding a machine check slot when it `want`s one;
     /// each check's timeout counts from the slot. The checks of a run in the scenarios lane
     /// run at once (a scenario starts its own parts); others run one after another. Check `n`'s
     /// whole output goes to `<kind>-<n>.log` in the task folder. ref: docs/tasks.md "Checks, revisions and report"
     fn spawn_checks(
         &self,
-        place: Place,
+        want: Option<Want>,
         kind: &str,
         checks: Vec<(usize, String)>,
         done: impl FnOnce(Vec<CheckResult>) + Send + 'static,
@@ -3426,62 +3410,31 @@ impl Host {
             .map(|(index, command)| (command, self.dir.file(&format!("{kind}-{}.log", index + 1))))
             .collect::<Vec<_>>();
         let of_run = kind == "check-run";
-        let together = match &place {
-            Place::Slot(want) => matches!(want.lane, Lane::Scenarios),
-            Place::Ci(_) => true,
-            Place::Free => false,
-        };
+        let together = want
+            .as_ref()
+            .is_some_and(|want| matches!(want.lane, Lane::Scenarios));
         std::thread::spawn(move || {
             let queued = std::time::Instant::now();
-            let (mut held, mut ci) = (None, None);
-            match place {
-                Place::Free => {}
-                Place::Ci(why) => ci = Some(why),
-                Place::Slot(want) => {
-                    let taken = slot::take(&want, &label, |reason| {
-                        let _ = events.send(Event::CheckQueued(reason, of_run));
-                    });
-                    let error = taken.as_ref().err().map(ToString::to_string);
-                    match taken {
-                        Ok(Taken::Ci(why)) => ci = Some(why),
-                        taken => {
-                            let _ = events.send(Event::CheckSlot(error, of_run));
-                            held = taken.ok();
-                        }
-                    }
-                }
-            }
+            let held = want.and_then(|want| {
+                let taken = slot::take(&want, &label, |reason| {
+                    let _ = events.send(Event::CheckQueued(reason, of_run));
+                });
+                let error = taken.as_ref().err().map(ToString::to_string);
+                let _ = events.send(Event::CheckSlot(error, of_run));
+                taken.ok()
+            });
             // ^ The wait is the run's: each of its results carries it.
             let queued_ms = queued.elapsed().as_millis() as u64;
-            // ^ On CI the project's own scenario command takes the run to GitHub (`WSX_SCENARIO_ON`);
-            // a CI round takes longer than a check's timeout.
-            let run = |(command, log): &(String, PathBuf), on_ci: bool| {
-                let mut env = env.clone();
-                let mut timeout = timeout;
-                if on_ci {
-                    env.insert("WSX_SCENARIO_ON".into(), "ci".into());
-                    timeout = timeout.max(schedule::CI_TIMEOUT);
-                }
+            let run = |(command, log): &(String, PathBuf)| {
                 let mark = run_mark(&owner);
                 let ran = run_check(&working_copy, command, &env, &mark, timeout, log);
                 CheckResult { queued_ms, ..ran }
             };
-            let on_ci = |why: &str| {
-                let _ = events.send(Event::CheckQueued(
-                    format!("{}{why}", schedule::ON_CI),
-                    of_run,
-                ));
-            };
-            if let Some(why) = &ci {
-                on_ci(why);
-            }
-            let mut went_ci = ci.is_some();
-            let from_start = went_ci;
-            let mut results: Vec<CheckResult> = match together {
+            let results: Vec<CheckResult> = match together {
                 true => std::thread::scope(|scope| {
                     let started: Vec<_> = checks
                         .iter()
-                        .map(|check| scope.spawn(move || run(check, from_start)))
+                        .map(|check| scope.spawn(move || run(check)))
                         .collect();
                     started
                         .into_iter()
@@ -3492,32 +3445,9 @@ impl Host {
                         })
                         .collect()
                 }),
-                false => checks.iter().map(|check| run(check, false)).collect(),
+                false => checks.iter().map(run).collect(),
             };
-            // ^ A scenario that says this Mac cannot run it (a tool is missing) ends at once; its
-            // slot goes back and the run goes to CI with that line as the reason.
-            if held.is_some() && ci.is_none() {
-                let missing: Vec<usize> = (0..results.len())
-                    .filter(|n| results[*n].exit == Some(schedule::CANNOT_RUN_HERE))
-                    .collect();
-                if !missing.is_empty() {
-                    held = None;
-                    for n in missing {
-                        let why = results[n]
-                            .output
-                            .lines()
-                            .last()
-                            .unwrap_or("a tool is missing");
-                        on_ci(why.trim());
-                        results[n] = run(&checks[n], true);
-                    }
-                    went_ci = true;
-                }
-            }
             drop(held);
-            if went_ci {
-                let _ = events.send(Event::CheckSlot(None, of_run));
-            }
             build::prune(&working_copy, born);
             done(results);
         });
@@ -3633,10 +3563,7 @@ impl Host {
             return self.start_check_run_clock();
         }
         if self.record.waits_on(WaitOn::CheckSlot) {
-            self.say(match self.record.waiting.as_ref() {
-                Some(w) if w.reason.starts_with(schedule::ON_CI) => "the CI run ended",
-                _ => "took the check slot",
-            });
+            self.say("took the check slot");
             self.move_to(self.record.state, None);
         }
     }
@@ -5001,13 +4928,6 @@ fn disk_full(free_mb: u64, min_gb: u64) -> String {
         "{:.1} GB free of the {min_gb} GB a task needs",
         free_mb as f64 / 1024.0
     )
-}
-
-/// Where a run of checks goes: no slot, a slot of this Mac's lane, or GitHub CI (the reason).
-enum Place {
-    Free,
-    Slot(Want),
-    Ci(String),
 }
 
 /// What a land does after the checks of its rebased revision pass.
