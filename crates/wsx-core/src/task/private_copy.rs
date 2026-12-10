@@ -10,6 +10,7 @@ use crate::fs_util::{write_atomic, AtomicWrite};
 use anyhow::{bail, Context, Result};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
+use std::collections::HashMap;
 use std::ffi::OsStr;
 use std::fs::{File, OpenOptions};
 use std::io::{Read, Write};
@@ -405,7 +406,6 @@ impl Open {
                 path: String::from_utf8(path.to_vec()).context("a file name is not UTF-8")?,
             });
         }
-        // ^ After git's own, whose patches come in this order.
         entries.extend(nested);
         Ok(entries)
     }
@@ -454,26 +454,73 @@ impl Open {
         seal.finalize().iter().map(|b| format!("{b:02x}")).collect()
     }
 
-    fn changes(&self) -> Result<Changes> {
-        let read = self.files()?;
-        let seal = self.seal(&read);
-        let text = String::from_utf8_lossy(&self.git(&self.copy, &self.diff(&["--patch"]), &[])?)
-            .into_owned();
-        // ^ One chunk for each entry in the same order; a change of type has two.
+    /// The patch by path of the sealed bytes themselves, indexed in the scratch: no file of the
+    /// copy is read again. No filter of the attributes either: Apply writes the bytes as they are.
+    fn patches(&self, files: &[Found]) -> Result<HashMap<String, String>> {
+        let scratch = &self.scratch.0;
+        let mut blobs = String::new();
+        for (at, (_, file)) in files.iter().enumerate() {
+            if let Some((bytes, _)) = file {
+                let blob = scratch.join(format!("blob-{at}"));
+                std::fs::write(&blob, bytes).context("cannot read the copy")?;
+                blobs.push_str(&format!("{}\n", blob.display()));
+            }
+        }
+        let hash = ["hash-object", "-w", "--no-filters", "--stdin-paths"];
+        let hashes = String::from_utf8(self.git(scratch, &hash, blobs.as_bytes())?)?;
+        let mut hashes = hashes.lines();
+        // ^ Removals first: a file may take the place of a folder they empty, and the other way.
+        let (mut index, mut set) = (String::new(), String::new());
+        for (entry, file) in files {
+            match file {
+                Some((_, runs)) => {
+                    let mode = if *runs { "100755" } else { "100644" };
+                    let hash = hashes.next().context("cannot read the copy")?;
+                    set.push_str(&format!("{mode} {hash}\t{}\0", entry.path));
+                }
+                None if entry.status == b'D' || !entry.special => {
+                    index.push_str(&format!("0 {:040}\t{}\0", 0, entry.path));
+                }
+                None => {}
+            }
+        }
+        index.push_str(&set);
+        self.git(scratch, &["read-tree", &self.base], &[])?;
+        self.git(
+            scratch,
+            &["update-index", "-z", "--index-info"],
+            index.as_bytes(),
+        )?;
+        let raw = self.git(scratch, &self.diff(&["--cached", "--raw", "-z"]), &[])?;
+        let patch = self.git(scratch, &self.diff(&["--cached", "--patch"]), &[])?;
+        // ^ One chunk for each path of `raw`, in its order.
         let mut chunks: Vec<String> = Vec::new();
-        for line in text.split_inclusive('\n') {
+        for line in String::from_utf8_lossy(&patch).split_inclusive('\n') {
             match chunks.last_mut() {
                 Some(chunk) if !line.starts_with("diff --git ") => chunk.push_str(line),
                 _ => chunks.push(line.to_string()),
             }
         }
-        let mut chunks = chunks.into_iter();
+        Ok(raw
+            .split(|byte| *byte == 0)
+            .skip(1)
+            .step_by(2)
+            .map(|path| String::from_utf8_lossy(path).into_owned())
+            .zip(chunks)
+            .collect())
+    }
+
+    fn changes(&self) -> Result<Changes> {
+        let read = self.files()?;
+        let seal = self.seal(&read);
+        let mut patches = self.patches(&read)?;
         let mut files = Vec::new();
         for (entry, _) in read {
-            let mut patch: String = chunks
-                .by_ref()
-                .take(1 + usize::from(entry.status == b'T'))
-                .collect();
+            let mut patch = if entry.special && entry.status != b'D' {
+                "a link or a nested repository: Apply does not write it\n".into()
+            } else {
+                patches.remove(&entry.path).unwrap_or_default()
+            };
             let mut hunk = false;
             let (mut added, mut removed) = (0, 0);
             for line in patch.lines() {

@@ -29,6 +29,10 @@ fn apply_writes_only_what_the_owner_was_shown() {
     std::fs::create_dir(&main).unwrap();
     git(&main, &["init", "-q"]);
     std::fs::write(main.join("run.sh"), "echo start\n").unwrap();
+    // ^ git's own diff of a working file would show `$Id: … $` as `$Id$`.
+    std::fs::write(main.join(".gitattributes"), "run.sh ident\n").unwrap();
+    std::fs::create_dir(main.join("lib")).unwrap();
+    std::fs::write(main.join("lib/one"), "one\n").unwrap();
     git(&main, &["add", "."]);
     git(&main, &["commit", "-q", "-m", "start"]);
     chats::create("demo-1", "secret", None, None, false).unwrap();
@@ -53,6 +57,9 @@ fn apply_writes_only_what_the_owner_was_shown() {
     // ^ The copy's own attributes would have its patch say only that a binary file differs.
     std::fs::write(copy.join(".gitattributes"), "* binary\n").unwrap();
     std::fs::write(copy.join("run.sh"), "echo shown\n").unwrap();
+    // ^ A file where a folder was.
+    std::fs::remove_dir_all(copy.join("lib")).unwrap();
+    std::fs::write(copy.join("lib"), "all of it\n").unwrap();
     let shown = private_copy::changes(&dir).unwrap().unwrap();
     let patch = &shown
         .files
@@ -63,7 +70,8 @@ fn apply_writes_only_what_the_owner_was_shown() {
     assert!(patch.contains("+echo shown"), "{patch}");
 
     // ^ The agent goes on after the owner looked.
-    std::fs::write(copy.join("run.sh"), "echo later\n").unwrap();
+    let later = "echo later\n# $Id: unseen $\n";
+    std::fs::write(copy.join("run.sh"), later).unwrap();
     let refused = private_copy::apply(&dir, Some(&shown.seal)).unwrap_err();
     assert!(refused.to_string().contains("moved"), "{refused}");
     assert_eq!(
@@ -71,11 +79,25 @@ fn apply_writes_only_what_the_owner_was_shown() {
         "echo start\n"
     );
 
+    // ^ The patch is of the bytes the seal names: its lines are the ones Apply writes.
     let shown = private_copy::changes(&dir).unwrap().unwrap();
-    assert_eq!(private_copy::apply(&dir, Some(&shown.seal)).unwrap(), 2);
+    let patch = &shown
+        .files
+        .iter()
+        .find(|f| f.path == "run.sh")
+        .unwrap()
+        .patch;
+    let added: String = patch
+        .lines()
+        .filter_map(|line| line.strip_prefix('+'))
+        .map(|line| format!("{line}\n"))
+        .collect();
+    assert_eq!(added, later, "{patch}");
+    assert_eq!(private_copy::apply(&dir, Some(&shown.seal)).unwrap(), 4);
+    assert_eq!(std::fs::read_to_string(main.join("run.sh")).unwrap(), added);
     assert_eq!(
-        std::fs::read_to_string(main.join("run.sh")).unwrap(),
-        "echo later\n"
+        std::fs::read_to_string(main.join("lib")).unwrap(),
+        "all of it\n"
     );
     let _ = std::fs::remove_dir_all(&root);
 }
