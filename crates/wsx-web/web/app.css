@@ -1322,10 +1322,10 @@ body[data-keyboard] .task-sheet { padding-bottom: 0; }
 .timeline-list { list-style: none; margin: 0; padding: 0 var(--space-4); display: flex; flex-direction: column; gap: var(--space-2); font-size: var(--font-size-sm); }
 .timeline-list li { display: grid; grid-template-columns: max-content minmax(0, 1fr); column-gap: var(--space-3); }
 .timeline-what { font-weight: var(--font-weight-medium); }
-/* One task's token use and cost (usage.js), and the project's in the Usage sheet. */
+/* One task's token use and cost (usage.js); then Settings > Usage. */
 .task-usage { padding-inline: var(--space-4); font-variant-numeric: tabular-nums; }
 .usage { padding: var(--space-3) var(--space-4) var(--space-4); }
-/* A project's cost per day: one stacked bar per row, one scale (usage.js). Fixed gaps of 2 px keep
+/* The cost per day: one stacked bar per row, one scale (usage.js). Fixed gaps of 2 px keep
    neighbor colors apart. */
 .usage i[data-part="build"] { background: var(--color-series-1); }
 .usage i[data-part="plan"] { background: var(--color-series-2); }

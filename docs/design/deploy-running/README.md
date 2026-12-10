@@ -45,3 +45,5 @@ no counts), so the evidence is not clear for any of them.
 | TUI `t` tasks of the chat | key | `T` threads has a row per task that has one |
 | TUI `m` media list | key | web *Media* |
 | TUI `u` usage | Home key | web *Settings > Usage* |
+
+Task 629 later removed the web *Usage* sheet and the chat `⋯` *Files* entry, on the owner's word.

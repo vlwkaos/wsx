@@ -586,7 +586,7 @@ pub fn render_new_chat(
 
 /// A legend, then one row per day, newest first: its date, a stacked bar on one scale, its
 /// cost; with `tokens` its kinds of token, their sum and the cache hit rate (cache read /
-/// (input + cache read + cache write)), as the web's Usage sheet shows them.
+/// (input + cache read + cache write)), as the web's Settings > Usage shows them.
 fn usage_rows(spend: &Value, width: usize, tokens: bool) -> Vec<Line<'static>> {
     let Some(days) = spend["days"].as_array() else {
         return Vec::new();

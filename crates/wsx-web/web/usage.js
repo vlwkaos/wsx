@@ -1,4 +1,4 @@
-// What the project's agents spent, filtered by period, hands and agent, from
+// What the agents spent, filtered by period, hands and agent, from
 // `api/tasks/usage` (docs/web-client-tasks.md "Usage"); and one task's usage line.
 import { api } from "./api.js";
 import { html, plural, useEffect, useState } from "./lib.js";
