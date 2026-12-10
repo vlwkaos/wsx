@@ -1,19 +1,15 @@
 // Renders the mockups of docs/design/private-chats/README.md at 390 px (2x) and 1280 px, light and dark,
 // and lints each with scripts/design-lint.js. Run: node docs/design/private-chats/render.mjs In a task boundary Chrome needs --no-sandbox (CHROME_BIN=a wrapper that adds it).
-// Another design's mock.html and pictures: node docs/design/private-chats/render.mjs <its folder> <screen>... (docs/design/private-copy).
 import fs from "node:fs";
 import http from "node:http";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { launch } from "../../../scripts/web-cdp.mjs";
 
-const own = path.dirname(fileURLToPath(import.meta.url));
-const root = path.resolve(own, "../../..");
-const [folder, ...named] = process.argv.slice(2);
-const here = folder ? path.resolve(folder) : own;
-const screens = named.length ? named : ["home", "new", "remote", "chat"];
+const here = path.dirname(fileURLToPath(import.meta.url));
+const root = path.resolve(here, "../../..");
 const web = path.join(root, "crates/wsx-web/web");
-const work = path.join(root, ".work", path.basename(here));
+const work = path.join(root, ".work/private-chats");
 fs.mkdirSync(work, { recursive: true });
 
 // The default theme's tokens as the server writes them (crates/wsx-web/src/theme.rs).
@@ -51,9 +47,9 @@ const lints = [];
 for (const [width, height, scale] of SIZES) {
   await page.viewport(width, height, scale);
   for (scheme of ["dark", "light"]) {
-    for (const screen of screens) {
+    for (const screen of ["home", "new", "remote", "chat"]) {
       const name = `${screen}-${width}-${scheme}`;
-      await open(`${base}/${path.relative(root, here)}/mock.html?screen=${screen}${width >= 900 ? "&wide" : ""}&at=${name}`,
+      await open(`${base}/docs/design/private-chats/mock.html?screen=${screen}${width >= 900 ? "&wide" : ""}&at=${name}`,
         "window.mockReady && [...document.images].every((image) => image.complete && image.naturalWidth)");
       // ^ Past the sheet's entrance.
       await new Promise((resolve) => setTimeout(resolve, 700));

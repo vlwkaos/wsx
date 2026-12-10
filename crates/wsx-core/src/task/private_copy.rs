@@ -42,7 +42,7 @@ pub struct Change {
     pub path: String,
     pub added: u32,
     pub removed: u32,
-    /// The file's diff against the project, cut at `PATCH_BYTES`.
+    /// The file's hunks against the project (`shown`), cut at `PATCH_BYTES`.
     pub patch: String,
 }
 
@@ -429,6 +429,7 @@ impl Open {
                 seal.update([u8::from(runs)]);
                 seal.update(Sha256::digest(bytes));
             }
+            patch = shown(&patch);
             if patch.len() > PATCH_BYTES {
                 let at = (0..=PATCH_BYTES)
                     .rev()
@@ -452,6 +453,27 @@ impl Open {
         let seal = seal.finalize().iter().map(|b| format!("{b:02x}")).collect();
         Ok(Changes { files, seal })
     }
+}
+
+/// A patch as a screen shows it: from its first hunk, with what git's header says that the
+/// file's row does not (a binary file, a mode).
+fn shown(patch: &str) -> String {
+    const HEADER: [&str; 6] = [
+        "diff --git ",
+        "index ",
+        "--- ",
+        "+++ ",
+        "new file mode",
+        "deleted file mode",
+    ];
+    let mut hunk = false;
+    patch
+        .split_inclusive('\n')
+        .filter(|line| {
+            hunk |= line.starts_with("@@");
+            hunk || !HEADER.iter().any(|header| line.starts_with(header))
+        })
+        .collect()
 }
 
 /// The commit the copy's HEAD names, read from its files: no git runs with its config.

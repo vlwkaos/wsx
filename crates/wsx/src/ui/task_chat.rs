@@ -1155,14 +1155,12 @@ pub fn card_lines(item: &Item, on: bool, width: usize) -> Vec<Line<'static>> {
     let mut lines = match item {
         Item::Copy(changes) => vec![Line::from(vec![
             Span::raw(marker),
-            Span::styled(
-                format!("{:<10}", "changes"),
-                Style::default().fg(theme::ACCENT),
-            ),
-            Span::styled(
-                truncate_to_width(&changes.summary(), width.saturating_sub(12)),
-                Style::default().fg(theme::TEXT),
-            ),
+            // ^ No colour of its own: the selected row's ink reads on its fill.
+            Span::raw(format!("{:<10}", "changes")),
+            Span::raw(truncate_to_width(
+                &changes.summary(),
+                width.saturating_sub(12),
+            )),
         ])],
         Item::Unread(words) => vec![Line::from(vec![
             Span::raw(marker),

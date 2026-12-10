@@ -1229,11 +1229,11 @@ impl ChatScreen {
             })
             .collect();
         for file in &changes.files {
-            lines.push(String::new());
+            lines.extend([String::new(), file.path.clone()]);
             lines.extend(file.patch.lines().map(|line| line.replace('\t', "    ")));
         }
         self.file = Some(FileView {
-            name: changes.summary(),
+            name: "changes".into(),
             lines,
             scroll: 0,
             max_scroll: Cell::new(0),

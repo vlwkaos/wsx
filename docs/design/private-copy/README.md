@@ -2,34 +2,26 @@
 
 Task 625. Owner (wsx 7219, 7223 "이렇게햐보자", option B over A): a private chat that opens in a repo gets its own copy of the project inside its chat folder. Its agent edits and commits only there; the main checkout stays read-only to it. The copy is inside the chat folder, so it is already in every other agent's `deny_read`. The owner sees the diff against main and presses Apply or Drop. Only after Apply can another agent read the changes.
 
-Built as picked below (`docs/tasks.md` "Private chats" is the contract now). The pictures are drawn over the real build (`docs/design/private-chats/render.mjs`, run with this folder, and `docs/design/tui-home/capture.py`'s fixture and screen reader; the chat's direction is #620's: cards in the chat, the actions on the card, no For you page).
+Built as picked below (`docs/tasks.md` "Private chats" is the contract). The pictures are the built `wsx chat` and web client on a private chat with a changed copy: `python3 -B docs/design/private-copy/capture.py` (web: `web.mjs`, `design-lint.js` 0 errors). No agent runs: the script clones and edits the copy itself, and takes out of `refused-390.png` the row a host writes when its agent cannot start inside a sandbox.
 
-## The pictures
-
-Web, drawn from the client's own `app.css` and components (`node docs/design/private-chats/render.mjs docs/design/private-copy home chat refused applied close`, light and dark, 390 px at 2x and 1280 px, `design-lint.js`: 0 errors). New: the file list in the card, the count in the bar.
-
-| Screen | 390 px | 1280 px |
+| Web | 390 px | 1280 px |
 |---|---|---|
-| The changes card in the chat: files, counts, **Drop** and **Apply**; the bar says "3 files not applied" | ![](chat-390-dark.png) | ![](chat-1280-dark.png) |
-| Apply refused: main changed the same file; nothing touched | ![](refused-390-dark.png) | ![](refused-1280-dark.png) |
-| After Apply: the card becomes a result line; the bar's count is gone | ![](applied-390-dark.png) | ![](applied-1280-dark.png) |
-| Close with changes: a sheet with Cancel, Drop, Apply | ![](close-390-dark.png) | ![](close-1280-dark.png) |
-| Home: the chat's row says "3 files not applied" | ![](home-390-dark.png) | (the rail in every 1280 picture) |
+| The changes card in the chat; the bar says "3 files not applied" | ![](chat-390.png) | ![](chat-1280.png) |
+| A file's hunks, opened on the card | ![](diff-390.png) | |
+| Apply refused: the project changed the same file; nothing touched | ![](refused-390.png) | |
+| After Apply: a line in the chat | ![](applied-390.png) | |
+| Close with changes: Cancel, Drop, Apply | ![](close-390.png) | |
+| Home: the chat's row says "3 files not applied" | ![](home-390.png) | ![](home-1280.png) |
 
-Light: the same names with `-light`.
-
-Terminal (`python3 -B docs/design/private-copy/capture.py`): the real `wsx chat` screens with the changes drawn over the chat's pane. The frame, colours and footer are the build's; the changes row, the files view and the prompts are mockups.
-
-| Screen | 80 columns | 160 columns |
+| Terminal | 80 columns | 160 columns |
 |---|---|---|
-| The chat: a `changes` row above the composer, footer `(A)pply (D)rop Enter: files` | ![](tui-chat-80.png) | ![](tui-chat-160.png) |
-| Apply refused | ![](tui-refused-80.png) | |
-| `Enter`: the files and the selected file's diff | ![](tui-files-80.png) | |
+| The `changes` row above the message line; `A`, `D`, Enter | ![](tui-chat-80.png) | ![](tui-chat-160.png) |
+| Enter: the files and their hunks | ![](tui-files-80.png) | |
+| `A`: asked once | ![](tui-apply-80.png) | |
 | `d` (close chat) on Home with changes | ![](tui-close-80.png) | |
 
-- **Where the changes show.** On the web a card from the chat's agent in the chat ("Changes"), with the files and the two buttons on it, and a count in the bar that stays when the card scrolls away. In the terminal a `changes` row in the items above the composer, like a To check item; `Enter` opens the diff, `A` applies, `D` drops (capitals, like `L` for land: a mistyped lower-case key does nothing).
-- **Apply asks nothing more on the web** (the card says what it will do); the terminal asks `(y)es (n)o` once, as its other irreversible keys do.
-- **No For you page.** A chat with unapplied changes shows on Home (its row's line) and in its own bar; the owner's one place to act is the card.
+- **Where the changes show.** On the web a card from the chat's agent under the chat's rows, with the files and the two buttons, and a count in the bar. In the terminal a `changes` row in the items above the message line; `A` applies and `D` drops (capitals, like `L` for land: a mistyped lower-case key does nothing).
+- **Apply asks nothing more on the web** (the card says what it will do), Drop does; the terminal asks `(y)es (n)o` for both.
 
 ## Lifecycle
 
@@ -44,19 +36,19 @@ stateDiagram-v2
   Refused --> Pending: Drop, or the agent brings its copy up to date
   Pending --> Dropped: Drop
   Pending --> Pending: Close - sheet, never silent
-  Applied --> Working: the copy is made fresh at the next edit
-  Dropped --> Working: the copy is made fresh at the next edit
+  Applied --> Working: the next turn makes a new copy
+  Dropped --> Working: the next turn makes a new copy
   Working --> [*]: chat closed with no changes; copy removed
 ```
 
 | State | Where it lives | Leaves when |
 |---|---|---|
-| Copying | `<chat folder>/repo/<project>` is being made (`git clone --local --no-hardlinks`) | the clone ends; a failed clone is removed and the turn says so |
-| Working / Pending | the copy; `chat.json` keeps its base commit (main's HEAD when made) | Apply, Drop, or close with no changes |
-| Applied | the files are in main, uncommitted; the copy and its base are removed | the next first edit |
-| Dropped | the copy is removed | the next first edit |
+| Copying | `<chat folder>/repo` is being made (`git clone --local --no-hardlinks`) | the clone ends; a failed clone is removed and the turn says so |
+| Working / Pending | the copy; `tasks/copies/<chat>.json` keeps its base commit (the project's HEAD when made) | Apply, Drop, or close with no changes |
+| Applied | the files are in main, uncommitted; the copy and its base are removed | the next turn |
+| Dropped | the copy is removed | the next turn |
 
-One path in `wsx-core` (`chats`): `copy_changes`, `apply`, `drop`. The web's `POST api/tasks/<project>/chats/<name>/copy/apply|drop` and the TUI's keys both call it.
+One path in `wsx-core` (`owner::apply_copy`, `drop_copy` over `private_copy`). The web's `POST api/tasks/<project>/chats/<name>/copy/apply|drop` and the TUI's keys both call it.
 
 ## Choices, with my pick
 

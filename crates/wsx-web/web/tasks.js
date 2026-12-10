@@ -466,7 +466,7 @@ function ChatMore({ project, chat, shown, changes, onRename }) {
   const files = changes?.files?.length;
   const close = async () => {
     const sure = await confirmDialog(files
-      ? { title: `Close ${shown}?`, text: `${notApplied(files)}. Apply or drop them first; the chat's log and notes stay.`, confirm: "Apply and close", alt: "Drop and close" }
+      ? { title: `Close ${shown}?`, text: `${notApplied(files)}. Apply or drop them to close the chat; its log and notes stay.`, confirm: "Apply", alt: "Drop" }
       : { title: `Close ${shown}?`, text: "Its log and notes stay; New chat with the same name opens it again.", confirm: "Close chat" });
     if (!sure) return;
     try {
@@ -971,7 +971,7 @@ export function Manager({ project: id, sheet = null, task = null, item = null, c
               : "No messages yet. Ask for a task or a status; the answer comes from the ledger."}</p>` : null}
             ${earlier}
             ${withNewLine(recent, firstNew, show)}
-            ${room && chat?.changes && around == null && !finding && html`<${CopyCard} project=${id} chat=${room} lead=${names.lead} changes=${chat.changes} onDone=${load} />`}
+            ${room && chat?.changes && around == null && !finding && html`<${CopyCard} project=${id} chat=${room} lead=${names.lead} changes=${chat.changes} onDone=${reread} />`}
             ${typing && answering == null && html`<${Typing} name=${names.lead} line=${chat?.activity} joined=${leadSpeaksLast(rows)} />`}
           </div>
           ${away && html`<${JumpButton} unread=${unread} onClick=${around != null ? newest : toEnd} />`}
