@@ -48,16 +48,14 @@ mod tests {
     use std::path::PathBuf;
 
     fn test_root(name: &str) -> PathBuf {
-        let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-            .join("../../target/wsx-core-integration-tests")
-            .join(format!(
-                "{name}-{}-{}",
-                std::process::id(),
-                std::time::SystemTime::now()
-                    .duration_since(std::time::UNIX_EPOCH)
-                    .unwrap()
-                    .as_nanos()
-            ));
+        let path = std::env::temp_dir().join(format!(
+            "wsx-integration-{name}-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
         fs::create_dir_all(&path).unwrap();
         path
     }

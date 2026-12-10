@@ -637,6 +637,14 @@ mod pasteboard_tests {
         let scratch = repository.join(format!("target/pasteboard-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&scratch);
         std::fs::create_dir_all(&scratch).expect("scratch folder");
+        // ^ Also when an assert fails (inside a boundary the profile does not apply).
+        struct Remove<'a>(&'a Path);
+        impl Drop for Remove<'_> {
+            fn drop(&mut self) {
+                let _ = std::fs::remove_dir_all(self.0);
+            }
+        }
+        let _removed = Remove(&scratch);
         for role in [Role::Lead, Role::Chat, Role::Worker, Role::Reviewer] {
             for trust in [Trust::Trusted, Trust::Untrusted] {
                 let policy = wsx_core::task::policy::Policy::of(trust, role, None);
@@ -695,7 +703,6 @@ mod pasteboard_tests {
             .output()
             .expect("run headless Chrome");
         let made = std::fs::metadata(&shot).map(|meta| meta.len()).unwrap_or(0);
-        let _ = std::fs::remove_dir_all(&scratch);
         // ^ On a loaded Mac Chrome's teardown can outlast its own watchdog, which then ends it
         // with exit 2 after the page is written: the page is what this proves.
         let slow_to_quit =

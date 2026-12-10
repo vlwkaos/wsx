@@ -29,7 +29,7 @@ fn git(dir: &Path, args: &[&str]) -> String {
 
 /// A repository on `main` and a commit ahead of it: (checkout, old tip, new commit).
 fn fixture(name: &str) -> (PathBuf, String, String) {
-    let root = Path::new(env!("CARGO_TARGET_TMPDIR")).join(name);
+    let root = std::env::temp_dir().join(format!("wsx-{name}-{}", std::process::id()));
     let _ = fs::remove_dir_all(&root);
     fs::create_dir_all(&root).unwrap();
     let root = root.canonicalize().unwrap();

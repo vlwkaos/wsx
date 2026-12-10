@@ -1,9 +1,10 @@
-//! A working copy's cargo build folder: what the clone leaves out and what goes stale.
+//! A checkout's cargo build folder: what a task copy's clone leaves out and what goes stale.
 //! ref: docs/tasks.md "Build output"
 
 use anyhow::{Context, Result};
 use std::collections::BTreeMap;
 use std::fs;
+use std::os::fd::AsRawFd;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
@@ -64,8 +65,71 @@ pub fn prune(copy: &Path, since: SystemTime) -> u64 {
     };
     profiles
         .filter_map(|entry| entry.ok())
-        .map(|entry| prune_deps(&entry.path().join("deps"), since))
+        .map(|entry| prune_deps(&entry.path().join("deps"), since, None))
         .sum()
+}
+
+/// Prune the main checkout's own build folder, a profile only while no cargo holds its lock, and
+/// return how many `incremental/` folders went. ref: docs/tasks.md "Build output"
+///
+/// 1. An `incremental/<crate>-<hash>` folder that no compile wrote for `drop_after` (zero: off),
+///    or for `IDLE_FOR` when `low_disk`. Each package selection, test build and toolchain has
+///    its own, which rustc never removes. A wrong guess costs one compile from scratch.
+/// 2. In `deps`, the objects of old rustc sessions (`prune`'s second rule), and a unit older
+///    than `drop_after` with a source that changed since: cargo builds it again before any use.
+///    A unit that is only old stays, since a build may still use it.
+pub fn prune_main(main: &Path, drop_after: Duration, low_disk: bool) -> usize {
+    let now = SystemTime::now();
+    // ^ Zero is off: nothing is older than the epoch.
+    let before = |age: Duration| match age.is_zero() {
+        true => SystemTime::UNIX_EPOCH,
+        false => now.checked_sub(age).unwrap_or(SystemTime::UNIX_EPOCH),
+    };
+    let since = before(drop_after);
+    let unused = before(if low_disk { IDLE_FOR } else { drop_after });
+    let Ok(profiles) = fs::read_dir(main.join("target")) else {
+        return 0;
+    };
+    let mut removed = 0;
+    for profile in profiles.filter_map(|entry| entry.ok()) {
+        let profile = profile.path();
+        let Some(_locks) = cargo_locks(&profile) else {
+            continue;
+        };
+        prune_deps(&profile.join("deps"), since, Some(main));
+        let Ok(folders) = fs::read_dir(profile.join("incremental")) else {
+            continue;
+        };
+        removed += folders
+            .filter_map(|entry| entry.ok())
+            // ^ rustc adds a session folder on each compile, which moves the folder's time.
+            .filter(|entry| {
+                entry
+                    .metadata()
+                    .and_then(|metadata| metadata.modified())
+                    .is_ok_and(|at| at < unused)
+            })
+            .filter(|entry| fs::remove_dir_all(entry.path()).is_ok())
+            .count();
+    }
+    removed
+}
+
+/// Cargo's build locks of a profile folder, held until dropped, so a cargo that starts waits.
+/// `None` while a cargo holds one, and for a folder with none (no cargo profile). Cargo 1.93
+/// takes `.cargo-lock`; 1.96 takes `.cargo-build-lock` too.
+fn cargo_locks(profile: &Path) -> Option<Vec<fs::File>> {
+    let mut held = Vec::new();
+    for name in [".cargo-lock", ".cargo-build-lock"] {
+        let Ok(file) = fs::File::open(profile.join(name)) else {
+            continue;
+        };
+        if !crate::fs_util::flock(file.as_raw_fd(), true).unwrap_or(false) {
+            return None;
+        }
+        held.push(file);
+    }
+    (!held.is_empty()).then_some(held)
 }
 
 /// Free disk (MiB) under which the build folders of idle copies go: the cleaner starts below
@@ -197,7 +261,10 @@ struct File {
     session: String,
 }
 
-fn prune_deps(deps: &Path, since: SystemTime) -> u64 {
+/// One `deps`: units older than `since` and the objects of old rustc sessions. Which old unit
+/// goes: of a task copy (`main` `None`) one whose name was built since, of the main checkout
+/// one that is `outdated`.
+fn prune_deps(deps: &Path, since: SystemTime, main: Option<&Path>) -> u64 {
     let Ok(read) = fs::read_dir(deps) else {
         return 0;
     };
@@ -233,7 +300,14 @@ fn prune_deps(deps: &Path, since: SystemTime) -> u64 {
             .values()
             .any(|files| newest(files).is_some_and(|time| time >= since));
         for files in hashes.into_values() {
-            if rebuilt && newest(&files).is_some_and(|time| time < since) {
+            let gone =
+                newest(&files)
+                    .filter(|time| *time < since)
+                    .is_some_and(|built| match main {
+                        Some(main) => outdated(&files, main, built),
+                        None => rebuilt,
+                    });
+            if gone {
                 stale.extend(files);
                 continue;
             }
@@ -260,6 +334,25 @@ fn prune_deps(deps: &Path, since: SystemTime) -> u64 {
         .sum()
 }
 
+/// Whether a source that the unit's dep-info lists (a `<path>:` line, relative to the workspace
+/// root) changed after the unit was built. A registry dependency's never does.
+fn outdated(files: &[File], main: &Path, built: SystemTime) -> bool {
+    files
+        .iter()
+        .filter(|file| file.path.extension().is_some_and(|e| e == "d"))
+        .filter_map(|file| fs::read_to_string(&file.path).ok())
+        .any(|dep_info| {
+            dep_info
+                .lines()
+                .filter_map(|line| line.strip_suffix(':'))
+                .any(|source| {
+                    fs::metadata(main.join(source.replace("\\ ", " ")))
+                        .and_then(|metadata| metadata.modified())
+                        .is_ok_and(|changed| changed > built)
+                })
+        })
+}
+
 /// `(name, hash, session)` of a file in `deps`: `lib<name>-<hash>.rlib`, `<name>-<hash>`,
 /// `<name>-<hash>.d`, `<name>-<hash>.<cgu>.<session>.rcgu.o` (incremental) or
 /// `<name>-<hash>.<crate>.<cgu>-cgu.<n>.rcgu.o`.
@@ -284,8 +377,12 @@ fn unit_of(file_name: &str) -> Option<(String, String, String)> {
 
 #[cfg(test)]
 mod tests {
-    use super::parked;
+    use super::{parked, prune_main};
     use serde_json::json;
+    use std::fs::{self, File};
+    use std::os::fd::AsRawFd;
+    use std::path::Path;
+    use std::time::{Duration, SystemTime};
 
     fn record(state: &str, on: Option<&str>) -> crate::task::TaskRecord {
         let mut record = json!({
@@ -315,5 +412,88 @@ mod tests {
         for state in ["working", "checking", "ready", "landed", "closed"] {
             assert!(!parked(&record(state, None)), "{state}");
         }
+    }
+
+    const HOUR: Duration = Duration::from_secs(60 * 60);
+
+    fn aged(path: &Path, age: Duration) {
+        File::open(path)
+            .unwrap()
+            .set_modified(SystemTime::now() - age)
+            .unwrap();
+    }
+
+    // ^ The main checkout's target/ grew until someone deleted it (5.5 GB of incremental,
+    // 2026-12-10).
+    #[test]
+    fn main_loses_old_build_output_and_keeps_what_builds_use() {
+        let main = std::env::temp_dir().join(format!("wsx-prune-main-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&main);
+        let profile = main.join("target/debug");
+        let deps = profile.join("deps");
+        let incremental = profile.join("incremental");
+        fs::create_dir_all(&deps).unwrap();
+        let folders = [("app-old", 48), ("app-today", 2), ("app-now", 0)];
+        for (folder, hours) in folders {
+            fs::create_dir_all(incremental.join(folder).join("s-1")).unwrap();
+            aged(&incremental.join(folder), hours * HOUR);
+        }
+        let unit = |name: &str, hours: u32| {
+            let path = deps.join(name);
+            fs::write(&path, "x").unwrap();
+            aged(&path, hours * HOUR);
+        };
+        // ^ A source changed a day ago: a unit built before it is built again before any use, and
+        // the one built since has the objects of two sessions. A dependency never changes.
+        fs::write(main.join("lib.rs"), "x").unwrap();
+        aged(&main.join("lib.rs"), 36 * HOUR);
+        let dep_info = |name: &str, source: &str, hours: u32| {
+            let path = deps.join(name);
+            fs::write(&path, format!("x.d: {source}\n\n{source}:\n")).unwrap();
+            aged(&path, hours * HOUR);
+        };
+        dep_info("app-1111111111111111.d", "lib.rs", 48);
+        unit("libapp-1111111111111111.rlib", 48);
+        dep_info("app-2222222222222222.d", "lib.rs", 30);
+        unit("app-2222222222222222.cgu.s1.rcgu.o", 31);
+        unit("app-2222222222222222.cgu.s2.rcgu.o", 30);
+        dep_info("dep-3333333333333333.d", "/nowhere/dep.rs", 48);
+        unit("libdep-3333333333333333.rlib", 48);
+        unit("libdep-4444444444444444.rlib", 0);
+        let kept = |folder: &Path| {
+            let mut names: Vec<String> = fs::read_dir(folder)
+                .unwrap()
+                .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+                .collect();
+            names.sort();
+            names
+        };
+
+        // ^ No cargo lock: not a profile cargo made.
+        assert_eq!(prune_main(&main, 24 * HOUR, true), 0);
+        let lock = profile.join(".cargo-lock");
+        let build = File::create(&lock).unwrap();
+        assert!(crate::fs_util::flock(build.as_raw_fd(), true).unwrap());
+        assert_eq!(prune_main(&main, 24 * HOUR, true), 0, "cargo builds");
+        assert_eq!(kept(&deps).len(), 8);
+        drop(build);
+
+        assert_eq!(prune_main(&main, Duration::ZERO, false), 0);
+        assert_eq!(kept(&incremental), ["app-now", "app-old", "app-today"]);
+        assert_eq!(prune_main(&main, 24 * HOUR, false), 1);
+        assert_eq!(kept(&incremental), ["app-now", "app-today"]);
+        assert_eq!(
+            kept(&deps),
+            [
+                "app-2222222222222222.cgu.s2.rcgu.o",
+                "app-2222222222222222.d",
+                "dep-3333333333333333.d",
+                "libdep-3333333333333333.rlib",
+                "libdep-4444444444444444.rlib",
+            ]
+        );
+        assert_eq!(prune_main(&main, 24 * HOUR, true), 1, "low disk");
+        assert_eq!(kept(&incremental), ["app-now"]);
+        fs::remove_dir_all(main).unwrap();
     }
 }

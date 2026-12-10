@@ -224,7 +224,7 @@ fn compare(adapter: &str, fake: &[Value], must_cover: &[&str]) {
 }
 
 fn scratch(name: &str) -> PathBuf {
-    let home = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("fakes-{name}"));
+    let home = std::env::temp_dir().join(format!("wsx-fakes-{name}-{}", std::process::id()));
     let _ = fs::remove_dir_all(&home);
     home
 }

@@ -1093,6 +1093,17 @@ impl Repo {
                 let why = format!("the free disk is under {} GB", below_mb / 1024);
                 tell(removed_build(path, why));
             }
+            let low = store::free_mb(&main).is_some_and(|free| free < below_mb);
+            let folders = build::prune_main(&main, drop_after, low);
+            if folders > 0 {
+                tell(stale::Note {
+                    text: format!(
+                        "{folders} unused incremental folders of its target/ are removed"
+                    ),
+                    path: main.clone(),
+                    flag: false,
+                });
+            }
             let _ = events.send(Event::Swept(
                 swept.map(|()| flags).map_err(|e| format!("{e:#}")),
             ));
