@@ -79,7 +79,7 @@ fn a_scenario_refused_for_low_disk_starts_at_the_land() {
         (task["state"] == "working").then_some(())
     });
     // ^ The disk runs low while the worker works: the scenarios of its result are refused.
-    let low = fine.replace("minFreeGb: 0", "minFreeGb: 1000000");
+    let low = fine.replace("minFreeGb: 0", "minFreeGb: 100000");
     fs::write(&config, low).unwrap();
     fs::write(&gate, "").unwrap();
     fixture.wait_task(&id, "waits for disk", |task| {
@@ -103,8 +103,8 @@ fn a_scenario_refused_for_low_disk_starts_at_the_land() {
     });
     let low = fs::read_to_string(&config)
         .unwrap()
-        .replace("minFreeGb: 0", "minFreeGb: 1000000");
-    let fine = low.replace("minFreeGb: 1000000", "minFreeGb: 0");
+        .replace("minFreeGb: 0", "minFreeGb: 100000");
+    let fine = low.replace("minFreeGb: 100000", "minFreeGb: 0");
     fs::write(&config, &low).unwrap();
     fs::write(&gate, "").unwrap();
     fixture.wait_task(&next, "waits for disk", |task| {
