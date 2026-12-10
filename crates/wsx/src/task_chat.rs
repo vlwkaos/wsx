@@ -511,6 +511,8 @@ pub struct ChatScreen {
     /// What the next message carries, and what the one being sent carries until it has gone.
     pub files: Vec<Attached>,
     sending: Vec<Attached>,
+    /// What the message being sent quotes, kept for a send that fails.
+    sent_quote: Option<Quote>,
     /// What the message line's lists read, the selected entry, and whether Esc shut the list.
     pub mentions: Sources,
     pub offer: usize,
@@ -624,6 +626,7 @@ impl ChatScreen {
             composer: InputState::new("> "),
             files: Vec::new(),
             sending: Vec::new(),
+            sent_quote: None,
             mentions: Sources::default(),
             offer: 0,
             offers_shut: false,
@@ -709,9 +712,11 @@ impl ChatScreen {
                 self.answer = None;
                 self.acting = None;
                 self.notice = Some((words, failed));
-                // ^ A message that did not go keeps its words and files for another try.
+                // ^ A message that did not go keeps its words, quote and files for another try.
                 let sent = std::mem::take(&mut self.sending);
+                let quote = self.sent_quote.take();
                 if unsent.is_some() {
+                    self.answering = self.answering.take().or(quote);
                     self.files.splice(0..0, sent);
                 }
                 if let Some(text) = unsent.filter(|_| self.composer.value().is_empty()) {
@@ -1112,6 +1117,7 @@ impl ChatScreen {
         self.scroll = 0;
         let chat = self.chat.clone();
         self.sending = std::mem::take(&mut self.files);
+        self.sent_quote.clone_from(&quote);
         let files = self.sending.clone();
         self.run("Sending".into(), move |project, main, _| {
             let unsent = text.clone();
