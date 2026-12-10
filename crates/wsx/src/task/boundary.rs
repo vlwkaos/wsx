@@ -2,9 +2,9 @@
 //! chat host to the whole agent process tree (Bash, file tools, MCP servers, hooks), so any
 //! adapter runs in its own no-prompt mode inside it. A deny-list: reads and writes are open
 //! except what other tasks, wsx and the owner's secrets own; network, loopback and PTYs stay
-//! open, wsxd's socket aside. A signal reaches only a process of the same sandbox, so one worker's `pkill` cannot
-//! end another agent, the lead, wsxd or the owner's processes; the trusted lead works as a
-//! plain session does (main checkout, any signal). An untrusted agent (Pi with
+//! open, wsxd's socket aside. A signal reaches only a process of the same sandbox, so one
+//! worker's `pkill` cannot end another agent, the lead, wsxd or the owner's processes; the
+//! trusted lead works as a plain session does (main checkout, any signal). An untrusted agent (Pi with
 //! any model, Claude on another endpoint) gets the strict profile of `wsx_core::task::policy`
 //! instead: the same denials plus writes only in its own folders, the network only to the
 //! loopback (its provider through the egress proxy of `egress.rs`; a private chat's agent: its model's port only) and no privilege tools.
@@ -743,6 +743,8 @@ mod seatbelt_tests {
         let other = scratch.join("o.sock");
         let _wsxd = UnixListener::bind(&socket).expect("a socket");
         let _service = UnixListener::bind(&other).expect("a socket");
+        let link = scratch.join("l.sock");
+        std::os::unix::fs::symlink("d.sock", &link).expect("a link");
         // SAFETY: nextest runs each test in a process of its own.
         unsafe { std::env::set_var("WSX_SOCKET", &socket) };
         for role in [Role::Lead, Role::Chat, Role::Worker, Role::Reviewer] {
@@ -761,7 +763,12 @@ mod seatbelt_tests {
                         .expect("run nc")
                         .success()
                 };
-                assert!(!connects(&socket), "{role:?} {trust:?} reaches wsxd");
+                for path in [&socket, &link] {
+                    assert!(
+                        !connects(path),
+                        "{role:?} {trust:?} reaches wsxd by {path:?}"
+                    );
+                }
                 // ^ The refusal is the socket's own: a trusted agent connects to another.
                 if trust == Trust::Trusted {
                     assert!(connects(&other), "{role:?} {trust:?}");
