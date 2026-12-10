@@ -204,6 +204,22 @@ impl Fixture {
     }
 
     /// Run wsx, expect a refusal and return its stderr.
+    /// Kill the `wsx` of the running deploy (its record's pid), as a crash would: the record it
+    /// wrote stays. The record's path and content.
+    pub fn kill_deploy(&self) -> (PathBuf, Value) {
+        let record = fs::read_dir(self.root.join("state/wsx/tasks"))
+            .expect("the store")
+            .filter_map(|entry| entry.ok().map(|entry| entry.path().join("deploying.json")))
+            .find(|record| record.exists())
+            .expect("a running record");
+        let left: Value = serde_json::from_slice(&fs::read(&record).expect("read the record"))
+            .expect("the record's JSON");
+        let pid = i32::try_from(left["pid"].as_u64().expect("a pid")).expect("a pid");
+        // SAFETY: the pid of a deploy this test started.
+        assert_eq!(unsafe { libc::kill(pid, libc::SIGKILL) }, 0, "{left}");
+        (record, left)
+    }
+
     pub fn refusal(&self, args: &[&str]) -> String {
         let output = self.wsx(args);
         assert!(!output.status.success(), "{args:?}: {output:?}");

@@ -534,9 +534,9 @@ fn heading(chat: &ChatScreen, width: usize) -> Line<'static> {
     ])
 }
 
-/// A read failure, else what the last action said, else what runs, else a running deploy, else
-/// the pause of a usage limit (the header's second line on the web). The line is there when empty
-/// too, so nothing under it moves.
+/// A read failure, else what the last action said (after the running deploy, unless it failed),
+/// else what runs, else a running deploy, else the pause of a usage limit (the header's second
+/// line on the web). The line is there when empty too, so nothing under it moves.
 fn status(chat: &ChatScreen, width: usize, spinner: char) -> Line<'static> {
     let (text, color) = if let Some(error) = &chat.error {
         (format!("Could not read the chat: {error}"), theme::ERROR)

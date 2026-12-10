@@ -373,16 +373,7 @@ fn an_open_page_hears_a_deploy_start_and_a_killed_one_end() {
         "{run}"
     );
 
-    let store = fs::read_dir(fixture.root.join("state/wsx/tasks"))
-        .unwrap()
-        .filter_map(|entry| entry.ok().map(|entry| entry.path()))
-        .find(|path| path.join("deploying.json").exists())
-        .expect("the running record");
-    let left: Value =
-        serde_json::from_slice(&fs::read(store.join("deploying.json")).unwrap()).unwrap();
-    let pid = i32::try_from(left["pid"].as_u64().unwrap()).unwrap();
-    // SAFETY: the pid of the deploy this test started.
-    assert_eq!(unsafe { libc::kill(pid, libc::SIGKILL) }, 0, "{left}");
+    fixture.kill_deploy();
     next(false);
     fs::write(fixture.root.join("go"), "").unwrap();
 }

@@ -195,7 +195,7 @@ export const SheetBar = ({ grip, onClose, tools, children }) => html`
   </header>`;
 
 // ^ A sheet page's one read of `path`: [value, failure, read]. It reads on open and when
-// `again` changes, and on each stream event in `on` that `wanted` accepts (`useEventLoad`).
+// `again` changes.
 export function useSheetRead(path, { again = [] } = {}) {
   const [value, setValue] = useState(null);
   const [failure, setFailure] = useState("");

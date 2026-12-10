@@ -380,14 +380,14 @@ fn a_deploy_in_progress_reads_as_running_and_a_finished_or_killed_one_does_not()
     fs::remove_file(&go).unwrap();
     fixture.json(&["project", "deploy", "--json"]);
     until("the second deploy shows as running", running);
-    let record = store(&fixture).unwrap().join("deploying.json");
-    let left: Value = serde_json::from_slice(&fs::read(&record).unwrap()).unwrap();
-    let pid = i32::try_from(left["pid"].as_u64().unwrap()).unwrap();
-    // SAFETY: the pid of the deploy this test started.
-    assert_eq!(unsafe { libc::kill(pid, libc::SIGKILL) }, 0, "{left}");
+    let (record, mut left) = fixture.kill_deploy();
     until("the killed deploy reads as not running", || {
         running().is_none().then_some(())
     });
     assert!(record.exists(), "the dead process left its record");
+    // ^ Its pid given out again, here to this test's own process, is not the run.
+    left["pid"] = Value::from(std::process::id());
+    fs::write(&record, left.to_string()).unwrap();
+    assert!(running().is_none(), "{left}");
     fs::write(&go, "").unwrap();
 }
