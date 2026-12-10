@@ -5855,15 +5855,16 @@ fn a_chat_draws_each_kind_of_row_and_its_open_question_takes_keys() {
         !text.contains("RECAP REQUEST") && !text.contains("Hello from elsewhere"),
         "{text}"
     );
-    // ^ wsx's upkeep and the lead's work note on a task are not in the owner's chat.
-    for gone in [
-        "#3 landed",
-        "4 of 4 checks",
-        "#3 is on main.",
-        "New conversation",
-    ] {
+    // ^ wsx's upkeep is not in the owner's chat; the lead's work note on a task is in the task's
+    // thread, whose root stays as the task's record with its bar.
+    for gone in ["#3 landed", "4 of 4 checks", "New conversation"] {
         assert!(!text.contains(gone), "{gone}: {text}");
     }
+    assert!(
+        text.lines()
+            .any(|line| line.contains("↳ done · 1 reply") && line.contains("#3 is on main.")),
+        "{text}"
+    );
     // ^ The question is a card in the chat, lit: the keys of the selected item act on it.
     let item = |text: &str| text.contains("(d)ismiss");
     let chat = &chats_home(&mut app).view.as_ref().unwrap().chat;

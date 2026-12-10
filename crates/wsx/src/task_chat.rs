@@ -818,16 +818,20 @@ impl ChatScreen {
     /// replies stay in the chat (wsx-core `thread::in_main`).
     fn show_rows(&mut self) {
         let keys: HashSet<&str> = self.all.iter().map(|row| row.key.as_str()).collect();
-        let talked = thread::talked(&self.all);
         self.rows = match &self.thread {
+            // ^ In a thread a message's quote only keeps it there; the thread shows the words.
             Some(key) => thread::rows_of(&self.all, key)
                 .into_iter()
                 .cloned()
+                .map(|mut row| {
+                    row.quoted = None;
+                    row
+                })
                 .collect(),
             None => self
                 .all
                 .iter()
-                .filter(|row| thread::in_main(row, &keys, &talked))
+                .filter(|row| thread::in_main(row, &keys))
                 .cloned()
                 .collect(),
         };

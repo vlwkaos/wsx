@@ -138,10 +138,9 @@ fn the_list_and_the_counts_of_a_chat_agree() {
         "{shown:?}"
     );
     let keys = rows.iter().map(|row| row.key.as_str()).collect();
-    let talked = thread::talked(&rows);
     let main: Vec<&str> = rows
         .iter()
-        .filter(|row| thread::in_main(row, &keys, &talked))
+        .filter(|row| thread::in_main(row, &keys))
         .map(|row| row.text.as_str())
         .collect();
     assert_eq!(

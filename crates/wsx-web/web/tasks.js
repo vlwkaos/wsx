@@ -907,7 +907,8 @@ export function Manager({ project: id, sheet = null, task = null, item = null, c
   // once its thread holds more than the ask and its To check items, as the TUI's (`thread_bars`).
   const draw = (row, isNew, inThread = false) => {
     const link = !inThread && html`<${ThreadLink} row=${row} bar=${bars.get(row.key)} onOpen=${openThread} />`;
-    return row.kind === "message" ? html`<${Bubble} key=${row.key} project=${id} row=${row} words=${words} fresh=${isNew} onNeed=${showNeed} link=${link} />`
+    // ^ In a thread a message's quote is what keeps it there, not words the reader needs: the thread shows them.
+    return row.kind === "message" ? html`<${Bubble} key=${row.key} project=${id} row=${inThread && row.quoted != null ? { ...row, quoted: null } : row} words=${words} fresh=${isNew} onNeed=${showNeed} link=${link} />`
     : row.kind === "line" ? html`<${StatusLine} key=${row.key} project=${id} row=${row} fresh=${isNew} />`
     : row.kind === "quiet" ? html`<${QuietReply} key=${row.key} project=${id} row=${row} words=${words} fresh=${isNew} link=${link} />`
     : row.kind === "talk" ? html`<${TalkLine} key=${row.key} project=${id} row=${row} words=${words} all=${finding} />`

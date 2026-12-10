@@ -665,32 +665,13 @@ fn fold_tasks(rows: &mut Vec<ChatRow>) {
 }
 
 /// Whether `row` shows in the main chat: it is in no thread, or its root is not among `shown`
-/// (the keys of the rows and To check items the chat draws), and it is no quiet task root.
-/// `talked`: the roots someone wrote in (`talked`). A thread that asks shows as its root's bar,
-/// where the root is.
-pub fn in_main(row: &ChatRow, shown: &HashSet<&str>, talked: &HashSet<&str>) -> bool {
+/// (the keys of the rows and To check items the chat draws). A task's root stays as the record of
+/// the task, also once it needs nothing; only the cards for the owner's turn come and go. A thread
+/// that asks shows as its root's bar, where the root is.
+pub fn in_main(row: &ChatRow, shown: &HashSet<&str>) -> bool {
     row.thread
         .as_deref()
         .is_none_or(|root| !shown.contains(root))
-        && (!quiet_root(row) || talked.contains(row.key.as_str()))
-}
-
-/// The roots of the threads that hold a message: the owner or a lead wrote in them.
-pub fn talked(rows: &[ChatRow]) -> HashSet<&str> {
-    rows.iter()
-        .filter(|row| row.kind == RowKind::Message)
-        .filter_map(|row| row.thread.as_deref())
-        .collect()
-}
-
-/// A task's root row while the task needs nothing of the owner: its thread is in Threads and the
-/// task's page, and the chat draws no row for it until someone writes in its thread (`in_main`):
-/// a thread the owner answered in stays where it is. The root of a task that needs the owner is
-/// its card.
-pub fn quiet_root(row: &ChatRow) -> bool {
-    row.kind == RowKind::Line
-        && row.key.starts_with("task-")
-        && row.thread_state != Some(ThreadState::YourTurn)
 }
 
 /// The rows of the thread that `key` names: its root's key, or the key of a row in it. The
@@ -742,25 +723,4 @@ pub fn bars(rows: &[ChatRow]) -> HashMap<&str, Bar<'_>> {
         }
     }
     bars
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_quiet_task_thread_stays_in_the_chat_once_someone_wrote_in_it() {
-        let mut root = ChatRow::line("task-617".into(), 10, "#617".into());
-        root.task = Some(617);
-        root.thread_state = Some(ThreadState::LeadWorking);
-        let mut answer = ChatRow::line("message-7".into(), 20, "B".into());
-        answer.kind = RowKind::Message;
-        answer.author = Some(Speaker::Owner);
-        answer.thread = Some("task-617".into());
-        let quiet = [root.clone()];
-        let shown: HashSet<&str> = ["task-617"].into();
-        assert!(!in_main(&root, &shown, &talked(&quiet)));
-        let answered = [root.clone(), answer];
-        assert!(in_main(&root, &shown, &talked(&answered)));
-    }
 }
