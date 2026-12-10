@@ -176,9 +176,6 @@ export function useNow(active, every = 1000) {
 // on screen, `place` the first row in view and its distance from the log's top, or null at the end.
 const READ_KEY = "wsx-read";
 const READ_KEPT = 200;
-// A jump to the end is held until nothing but the page moved the log for this long, with no
-// finger on it. A wheel's events closer together than this are one gesture.
-const HOLD_QUIET_MS = 300;
 function keepRead(name, entry) {
   const all = readMap(READ_KEY);
   // ^ The newest entries last; the oldest go first once there are too many.
@@ -197,6 +194,10 @@ export function unreadNews(name, news) {
   const read = readUpTo(name);
   return news && read != null && news.unix_ms > read ? news : null;
 }
+
+// A jump to the end is held until nothing but the page moved the log for this long, with no
+// finger on it. A wheel's events closer together than this are one gesture.
+const HOLD_QUIET_MS = 300;
 
 // A conversation log that keeps its reader at the end only while the reader is at the end,
 // and otherwise keeps the row the reader reads where it is on the screen
@@ -387,7 +388,8 @@ export function useFollowEnd(name, ready) {
       // ^ A new gesture ends a held jump. What runs on does not: a finger's moves, and the events
       // of a wheel or a trackpad's momentum that follow each other.
       const wheel = event.type === "wheel";
-      if (event.type !== "touchmove" && !(wheel && event.timeStamp - wheeled.current <= HOLD_QUIET_MS)) held.current = null;
+      const runsOn = event.type === "touchmove" || (wheel && event.timeStamp - wheeled.current <= HOLD_QUIET_MS);
+      if (!runsOn) held.current = null;
       if (wheel) wheeled.current = event.timeStamp;
     };
     const kinds = ["wheel", "touchstart", "touchmove", "touchend", "touchcancel", "pointerdown", "keydown"];
@@ -473,7 +475,7 @@ export function useFollowEnd(name, ready) {
   // A held jump ends at the first move after a quiet time; the events of its own moves, which a
   // reply that grows sends on and on, do not count.
   const scrolled = () => {
-    if (held.current != null && node.current.scrollTop !== top.current) {
+    if (held.current != null && node.current?.scrollTop !== top.current) {
       const now = performance.now();
       held.current = !fingers.current && now - held.current > HOLD_QUIET_MS ? null : now;
     }
