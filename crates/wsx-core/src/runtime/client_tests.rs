@@ -1292,11 +1292,15 @@ fn a_refused_upgrade_of_a_sandboxed_client_keeps_the_running_daemon() {
     });
 
     let executable = std::env::current_exe().unwrap();
+    let client = Client::new(path);
     assert_eq!(
-        ensure_available_with_binary(&Client::new(path), false, &executable).unwrap(),
+        ensure_available_with_binary(&client, false, &executable).unwrap(),
         Availability::UpgradeFailed {
             reason: "a sandboxed process (pid 1) cannot stop or replace wsxd".into()
         }
     );
+    // ^ Nothing keeps the owner's client of this build from the same upgrade.
+    let target = binary_identity(&executable).unwrap();
+    assert_eq!(failed_upgrade(client.socket(), 7, &target), None);
     server.join().unwrap();
 }

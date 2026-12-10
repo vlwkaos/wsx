@@ -645,6 +645,15 @@ mod seatbelt_tests {
     use std::os::unix::net::UnixListener;
     use wsx_core::task::policy::Trust;
 
+    /// A test's scratch folder, removed also when an assert fails.
+    struct Remove<'a>(&'a Path);
+
+    impl Drop for Remove<'_> {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(self.0);
+        }
+    }
+
     /// docs/secrets.md, owner choice 5: every agent profile denies the pasteboard, so `pbpaste`
     /// fails under it, and headless Chrome (the web scenario's and the screenshot harness's)
     /// still renders a page under it. Seatbelt does not nest: inside a task's boundary this
@@ -655,13 +664,6 @@ mod seatbelt_tests {
         let scratch = repository.join(format!("target/pasteboard-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&scratch);
         std::fs::create_dir_all(&scratch).expect("scratch folder");
-        // ^ Also when an assert fails (inside a boundary the profile does not apply).
-        struct Remove<'a>(&'a Path);
-        impl Drop for Remove<'_> {
-            fn drop(&mut self) {
-                let _ = std::fs::remove_dir_all(self.0);
-            }
-        }
         let _removed = Remove(&scratch);
         for role in [Role::Lead, Role::Chat, Role::Worker, Role::Reviewer] {
             for trust in [Trust::Trusted, Trust::Untrusted] {
@@ -739,6 +741,7 @@ mod seatbelt_tests {
         let scratch = repository.join(format!("target/wsxd-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&scratch);
         std::fs::create_dir_all(&scratch).expect("scratch folder");
+        let _removed = Remove(&scratch);
         let socket = scratch.join("d.sock");
         let other = scratch.join("o.sock");
         let _wsxd = UnixListener::bind(&socket).expect("a socket");
@@ -750,8 +753,11 @@ mod seatbelt_tests {
         for role in [Role::Lead, Role::Chat, Role::Worker, Role::Reviewer] {
             for trust in [Trust::Trusted, Trust::Untrusted] {
                 let policy = wsx_core::task::policy::Policy::of(trust, role, None);
+                // ^ `other` is the strict profile's one allowed socket; a trusted one allows
+                // any. That it connects shows the profile applies and the refusal is wsxd's own.
                 let profile = Boundary::manager(&repository, &scratch, policy)
                     .expect("a boundary")
+                    .broker(&other)
                     .profile();
                 let connects = |path: &Path| {
                     Command::new(SANDBOX_EXEC)
@@ -769,12 +775,8 @@ mod seatbelt_tests {
                         "{role:?} {trust:?} reaches wsxd by {path:?}"
                     );
                 }
-                // ^ The refusal is the socket's own: a trusted agent connects to another.
-                if trust == Trust::Trusted {
-                    assert!(connects(&other), "{role:?} {trust:?}");
-                }
+                assert!(connects(&other), "{role:?} {trust:?}");
             }
         }
-        let _ = std::fs::remove_dir_all(&scratch);
     }
 }

@@ -122,6 +122,7 @@ wsxd decides this itself, from the kernel's peer of the connection (`peer::Peer`
 - A client whose automatic upgrade is refused works with the running wsxd and shows the reason as a failed upgrade.
 - A wsxd that is itself sandboxed (a test inside a task's boundary) treats every peer as the owner.
 - A command wsxd starts runs outside the caller's sandbox, so this alone does not hold an agent in: every agent profile also denies wsxd's socket (`task/boundary.rs`).
+- The trusted lead still signals any process, wsxd included ([tasks.md](tasks.md) "Permissions").
 
 ## Transition marker
 

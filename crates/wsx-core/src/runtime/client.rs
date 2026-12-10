@@ -1206,10 +1206,7 @@ fn ensure_available_with_binary(
                 }
                 // ^ A sandboxed client is refused the handoff and keeps the running wsxd. Not
                 // noted as a failed upgrade: the owner's client of this build still upgrades.
-                Response::Error(error)
-                    if error.code == "sandboxed_peer"
-                        && (compatible || compatibility_protocol.is_some()) =>
-                {
+                Response::Error(error) if error.code == "sandboxed_peer" => {
                     set_active_protocol(
                         client.socket(),
                         compatibility_protocol.unwrap_or(PROTOCOL_VERSION),
