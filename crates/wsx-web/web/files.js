@@ -51,24 +51,29 @@ function FileView({ project, path, text, pageToken, sourceError, source }) {
       : html`<${Editor} project=${project} path=${path} text=${text} onSaved=${setSaved} />`}</div>`;
 }
 
-export function Files({ project, file: linked }) {
+// The route of `path` in a project's files: a folder's ends in `/` (store.js `parseRoute`).
+const filesHash = (project, path, folder) => path
+  ? `#/p/${project}/files/${path.split("/").map(encodeURIComponent).join("/")}${folder ? "/" : ""}`
+  : `#/p/${project}/files`;
+
+// ^ Each folder and file is its own route and App keys this screen by it, so the system's back
+// goes back one of them, as Back does.
+export function Files({ project, file: linked = "" }) {
   const store = useStore();
-  const [path, setPath] = useState("");
+  const file = linked !== "" && !linked.endsWith("/");
+  const path = linked.replace(/\/$/, "");
   const [view, setView] = useState(null);
   const [rendered, setRendered] = useState(true);
   const name = store.projects.find((candidate) => candidate.id === project)?.name ?? "Project";
 
-  const open = async (target, file) => {
-    setPath(target);
-    setView(null);
-    setRendered(true);
+  const read = async () => {
     try {
-      const query = { project, path: target };
-      const read = api(file ? "api/file" : "api/files", { query });
+      const query = { project, path };
+      const content = api(file ? "api/file" : "api/files", { query });
       // ^ A page over the 1 MiB text limit still shows; only its Source says why it cannot.
-      const asPage = file && isPage(target);
+      const asPage = file && isPage(path);
       const [data, token] = await Promise.all([
-        asPage ? read.catch((failure) => ({ sourceError: failure.message })) : read,
+        asPage ? content.catch((failure) => ({ sourceError: failure.message })) : content,
         asPage ? api("api/file/page", { query }).then((answer) => answer.token) : null,
       ]);
       setView({ file, pageToken: token, ...data });
@@ -76,7 +81,7 @@ export function Files({ project, file: linked }) {
       setView({ error: failure.message });
     }
   };
-  useEffect(() => { open(linked ?? "", Boolean(linked)); }, [project]);
+  useEffect(() => { read(); }, []);
 
   const parts = path ? path.split("/") : [];
   let body = html`<${Loading} />`;
@@ -95,9 +100,9 @@ export function Files({ project, file: linked }) {
             const target = path ? `${path}/${entry.name}` : entry.name;
             return html`
               <li class="row" key=${entry.name}>
-                <button class="row-link" type="button" onClick=${() => open(target, !entry.directory)}>
+                <a class="row-link" href=${filesHash(project, target, entry.directory)}>
                   <span class="row-main"><span class="row-label path">${entry.directory ? `${entry.name}/` : entry.name}</span></span>
-                </button>
+                </a>
               </li>`;
           })}
         </ul>` : html`<p class="empty">This folder is empty.</p>`}
@@ -108,12 +113,12 @@ export function Files({ project, file: linked }) {
       <header class="bar">
         <${Back} fallback=${`#/p/${project}`} />
         <nav class="crumbs" aria-label="Folder path">
-          <button class="link-action" type="button" onClick=${() => open("", false)}>${name}</button>
+          <a class="link-action" href=${filesHash(project, "")}>${name}</a>
           ${parts.map((part, index) => {
             const last = index === parts.length - 1;
             return html`<span class="crumb-mark" aria-hidden="true">/</span>
               ${last && view?.file ? html`<strong class="path">${part}</strong>`
-                : html`<button class="link-action path" type="button" onClick=${() => open(parts.slice(0, index + 1).join("/"), false)}>${part}</button>`}`;
+                : html`<a class="link-action path" href=${filesHash(project, parts.slice(0, index + 1).join("/"), true)}>${part}</a>`}`;
           })}
         </nav>
         ${rendering && html`<button class="link-action" type="button" onClick=${() => setRendered(!rendered)}>${prose ? (rendered ? "Source" : "Rendered") : (rendered ? "Edit" : "Read")}</button>`}

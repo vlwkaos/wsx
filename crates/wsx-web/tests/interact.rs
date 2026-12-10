@@ -2,8 +2,9 @@
 //! interaction recognizers (web/interact.js, `interact.test.mjs`), when the typing bubble joins
 //! the lead's (web/bubbles.js `leadSpeaksLast`, `typing.test.mjs`), which decisions raise a
 //! failure notice (web/task-api.js `noteDecisions`, `decisions.test.mjs`), a message's skill
-//! words (web/task-words.js `withChips`, `skills.test.mjs`) and where a chat's log is scrolled
-//! after a jump to the end (web/lib.js `useFollowEnd`, `follow.test.mjs`).
+//! words (web/task-words.js `withChips`, `skills.test.mjs`), where a chat's log is scrolled after
+//! a jump to the end and at a render (web/lib.js `useFollowEnd`, `follow.test.mjs`) and where the
+//! system's back goes (web/store.js `stackUnder`, `openOverlay`, `back.test.mjs`).
 
 use std::path::Path;
 use std::process::Command;
@@ -20,6 +21,7 @@ fn interaction_recognizers() {
                 "decisions.test.mjs",
                 "skills.test.mjs",
                 "follow.test.mjs",
+                "back.test.mjs",
             ]
             .map(|name| tests.join(name)),
         )

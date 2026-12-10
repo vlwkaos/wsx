@@ -4,7 +4,7 @@ import { html, Icon, Loading, plural, useEffect, useNow, useRef, useState } from
 import { api } from "./api.js";
 import { can, listedSessions, shows, stateOf, useStore } from "./store.js";
 import { NewSession, SessionRow } from "./inbox.js";
-import { Back } from "./ui.js";
+import { Back, useOverlay } from "./ui.js";
 import { slideRow } from "./interact.js";
 import { PanelsButton } from "./panels.js";
 import { Suggestions, useListKeys } from "./chat.js";
@@ -33,10 +33,8 @@ export function AddProject({ onClose, onAdded }) {
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const { active, setActive, shut, keys } = useListKeys(text);
-  useEffect(() => {
-    dialog.current.showModal();
-    field.current.focus();
-  }, []);
+  const { close, closed, cancel } = useOverlay(dialog, onClose);
+  useEffect(() => { field.current.focus(); }, []);
   // ^ Read on each change of the text, the newest answer wins; while the scan runs, again each second.
   useEffect(() => {
     let live = true;
@@ -66,7 +64,7 @@ export function AddProject({ onClose, onAdded }) {
     try {
       const answer = await api("api/projects", { method: "POST", json: { path: folder.path } });
       onAdded?.(answer.added);
-      dialog.current.close();
+      close();
     } catch (failure) {
       setError(failure.message);
       setBusy(false);
@@ -77,7 +75,7 @@ export function AddProject({ onClose, onAdded }) {
   const listed = !shut && options.length > 0;
   const facts = folder && [folder.git ? "git" : "folder", folder.branch, folder.git && plural(folder.worktrees, "worktree")].filter(Boolean).join(" · ");
   return html`
-    <dialog class="sheet add-project" ref=${dialog} aria-labelledby="add-project-title" onClose=${onClose}>
+    <dialog class="sheet add-project" ref=${dialog} aria-labelledby="add-project-title" onClose=${closed} onCancel=${cancel}>
       <form onSubmit=${submit}>
         <h2 class="sheet-title" id="add-project-title">Add project</h2>
         <label class="field">Name or path
@@ -100,7 +98,7 @@ export function AddProject({ onClose, onAdded }) {
           </div>`}
         <p class="error" role="alert">${error}</p>
         <div class="actions sheet-actions">
-          <button class="button" type="button" onClick=${() => dialog.current.close()}>Cancel</button>
+          <button class="button" type="button" onClick=${close}>Cancel</button>
           <button class="button button-primary" type="submit" disabled=${busy || !ready}>Add</button>
         </div>
       </form>
@@ -115,21 +113,21 @@ function RemoveProject({ project, onClose }) {
   const [halt, setHalt] = useState(false);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
-  useEffect(() => dialog.current.showModal(), []);
+  const { close, closed, cancel } = useOverlay(dialog, onClose);
   const submit = async (event) => {
     event.preventDefault();
     setBusy(true);
     setError("");
     try {
       await api(`api/projects/${project.id}${halt ? "?halt=true" : ""}`, { method: "DELETE" });
-      dialog.current.close();
+      close();
     } catch (failure) {
       setError(failure.message);
       setBusy(false);
     }
   };
   return html`
-    <dialog class="sheet" ref=${dialog} aria-labelledby="remove-project-title" onClose=${onClose}>
+    <dialog class="sheet" ref=${dialog} aria-labelledby="remove-project-title" onClose=${closed} onCancel=${cancel}>
       <form onSubmit=${submit}>
         <h2 class="sheet-title" id="remove-project-title">Remove ${project.name}?</h2>
         <p class="muted">The folder, worktrees, branches and tasks stay.</p>
@@ -139,7 +137,7 @@ function RemoveProject({ project, onClose }) {
         </label>
         <p class="error" role="alert">${error}</p>
         <div class="actions sheet-actions">
-          <button class="button" type="button" onClick=${() => dialog.current.close()}>Cancel</button>
+          <button class="button" type="button" onClick=${close}>Cancel</button>
           <button class="button button-primary" type="submit" disabled=${busy}>Remove</button>
         </div>
       </form>
@@ -210,8 +208,8 @@ function DeleteWorktree({ worktree, onClose }) {
   const [facts, setFacts] = useState(null);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
+  const { close, closed, cancel } = useOverlay(dialog, onClose);
   useEffect(() => {
-    dialog.current.showModal();
     api(`api/worktrees/${worktree.id}`).then(setFacts, (failure) => setError(failure.message));
   }, []);
   const lost = facts?.lost;
@@ -221,20 +219,20 @@ function DeleteWorktree({ worktree, onClose }) {
     setError("");
     try {
       await api(`api/worktrees/${worktree.id}${lost ? "?confirm=true" : ""}`, { method: "DELETE" });
-      dialog.current.close();
+      close();
     } catch (failure) {
       setError(failure.message);
       setBusy(false);
     }
   };
   return html`
-    <dialog class="sheet" ref=${dialog} aria-labelledby="delete-worktree-title" onClose=${onClose}>
+    <dialog class="sheet" ref=${dialog} aria-labelledby="delete-worktree-title" onClose=${closed} onCancel=${cancel}>
       <form onSubmit=${submit}>
         <h2 class="sheet-title" id="delete-worktree-title">Delete ${worktree.branch || "detached"}?</h2>
         ${facts && html`<p class="muted">${counted(facts.sessions)} close. ${lost ? html`<strong>It loses ${lost}.</strong>` : "Nothing is lost: it is clean, and merged or pushed."}</p>`}
         <p class="error" role="alert">${error}</p>
         <div class="actions sheet-actions">
-          <button class="button" type="button" onClick=${() => dialog.current.close()}>Cancel</button>
+          <button class="button" type="button" onClick=${close}>Cancel</button>
           <button class="button button-danger" type="submit" disabled=${busy || !facts}>${lost ? "Delete and lose it" : "Delete"}</button>
         </div>
       </form>

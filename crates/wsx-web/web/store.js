@@ -172,9 +172,9 @@ export const shownTabs = (list = tabs()) => {
 
 // Routes: #/ (home: the projects with task_view, else the inbox), #/sessions (the inbox),
 // #/projects, #/machine, #/settings[/ui|usage], #/s/<id>/chat|terminal, #/p/<id> (the project's chat with task_view, else the
-// sessions), #/p/<id>/sessions, #/p/<id>/files,
+// sessions), #/p/<id>/sessions, #/p/<id>/files[/<path>] (a folder's path ends in `/`),
 // #/c/<chat>[/<sheet>] (a chat, a project's main chat or another one, docs/tasks.md "Chats", with a sheet over it: `task/<n>`,
-// `checks[/<item>]`, `panels`, `media`, `thread/<row key>` (a thread, docs/design/task-threads.md); a sheet is the end of its window's route, docs/web-client-tasks.md "Routes").
+// `checks[/<item>]`, `panels`, `media`, `rename`, `thread/<row key>` (a thread, docs/design/task-threads.md); a sheet is the end of its window's route, docs/web-client-tasks.md "Routes").
 // The older #/p/<id>/<sheet> (`t/<n>` for a task) and #/p/<id>/c/<chat> read as the project's chat or the chat, and App
 // replaces them by the window's route.
 export const chatHash = (chat) => `#/c/${encodeURIComponent(chat)}`;
@@ -190,7 +190,7 @@ export function chatPlace(name) {
   return {};
 }
 // ^ The sheets over a chat.
-const SHEET_NAMES = { __proto__: null, task: "task", checks: "checks", panels: "panels", media: "media", thread: "thread" };
+const SHEET_NAMES = { __proto__: null, task: "task", checks: "checks", panels: "panels", media: "media", rename: "rename", thread: "thread" };
 const sheetOf = (name, arg) => {
   const sheet = SHEET_NAMES[name];
   if (sheet === "task") return Number(arg) ? { sheet, task: Number(arg) } : {};
@@ -218,7 +218,8 @@ export function parseRoute(hash) {
   }
   if (first === "p" && Number(second) && third === "c" && fourth) return { screen: "chat", chat: decodeURIComponent(fourth), ...chatPlace(decodeURIComponent(fourth)), old: true };
   if (first === "p" && Number(second)) {
-    // ^ `#/p/<project>/files/<path>` opens that file (a manager's message about a routine links it).
+    // ^ `#/p/<project>/files/<path>` opens that file (a manager's message about a routine links
+    // it), or the folder when the path ends in `/`.
     if (third === "files" && fourth) {
       try {
         return { screen: "files", id: Number(second), file: hash.split("/").slice(4).map(decodeURIComponent).join("/") };
@@ -260,12 +261,30 @@ let depth = 0;
 const places = new Map();
 // ^ A hash change that a popstate started is a return; the viewer's popstate changes no hash.
 let popped = null, returning = false;
+// ^ A dialog or a full-screen viewer over the page is one history entry with the same hash, so the
+// system's back closes it before it leaves the screen. `history.state.overlay` counts the open
+// ones at an entry.
+const overlays = [];
+// ^ Safari's own back skips an entry a page added with no tap in the last seconds, and the entry
+// that added it (WebKit `itemStartingAtIndexSkippingItemsAddedByJSWithoutUserGesture`), while
+// history.back() does not. So with no recent tap `stackUnder` adds its entry only in a history of
+// one (nothing before it to skip to), else at the next tap.
+let atTap = null;
 const screenScroll = () => document.querySelector("#main > .page > .scroll");
 export function trackHistory() {
   const known = history.state?.wsx ? history.state : { wsx: true, depth: 0, from: null };
   depth = known.depth;
   history.replaceState(known, "");
-  addEventListener("popstate", () => { popped = location.href; });
+  // ^ Reloaded with a dialog open: it is gone, and its entry would take one back that does nothing.
+  if (known.overlay) history.back();
+  addEventListener("popstate", () => {
+    popped = location.href;
+    const level = history.state?.overlay ?? 0;
+    closeFrom(level);
+    // ^ An entry whose overlay is gone (a forward, a screen that changed under it) is stepped past.
+    if (level > overlays.length) history.back();
+  });
+  addEventListener("click", () => atTap?.(), true);
   addEventListener("hashchange", (event) => {
     returning = popped === location.href;
     popped = null;
@@ -289,14 +308,45 @@ export function restorePlace() {
   const place = places.get(`${depth}${location.hash || "#/"}`);
   if (scroll && place) scroll.scrollTop = place;
 }
-// Put `under` beneath the current entry when the page was opened on this one from outside:
-// a task deep link (a notification) gets its chat beneath, so Back closes the sheet first.
+// Put `under`, or keep one of its sheets, beneath the current entry, so the system's back goes
+// where Back and a sheet's close do: a sheet opened from outside its chat (Home, a notification)
+// gets the chat, and a screen opened from outside the page its Back's target.
 export function stackUnder(under) {
-  if (depth > 0) return;
+  atTap = null;
+  const from = previous();
+  if (from === under || from?.startsWith(`${under}/`)) return;
   const hash = location.hash;
-  history.replaceState({ wsx: true, depth: 0, from: null }, "", under);
-  history.pushState({ wsx: true, depth: 1, from: under }, "", hash);
-  depth = 1;
+  const push = () => {
+    atTap = null;
+    if (location.hash !== hash || previous() !== from || overlays.length) return;
+    history.replaceState({ wsx: true, depth, from: history.state.from }, "", under);
+    depth += 1;
+    history.pushState({ wsx: true, depth, from: under }, "", hash);
+  };
+  if (navigator.userActivation?.isActive === false && history.length > 1) atTap = push;
+  else push();
+}
+// Closes the overlays above `level`, the topmost first.
+function closeFrom(level) {
+  for (const overlay of overlays.splice(level).reverse()) {
+    overlay.close();
+    overlay.done?.();
+  }
+}
+// Gives an open overlay its history entry; `close` is called when the system's back takes it.
+// Returns the function that leaves it from the page's side: it resolves once the entry is gone,
+// so a caller may navigate after it.
+export function openOverlay(close) {
+  const overlay = { close };
+  history.pushState({ ...history.state, overlay: overlays.push(overlay) }, "");
+  return () => overlay.gone ??= new Promise((done) => {
+    const at = overlays.indexOf(overlay);
+    if (at < 0) return done();
+    overlay.done = done;
+    // ^ The screen changed under it: its entry is no longer the current one, so nothing goes back.
+    if ((history.state?.overlay ?? 0) === overlays.length) history.go(at - overlays.length);
+    else closeFrom(at);
+  });
 }
 // The hash of this page's previous history entry, if there is one.
 const previous = () => (depth > 0 && history.state?.from) || null;

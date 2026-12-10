@@ -4,7 +4,8 @@
 // files page reads with the same parts (files.js).
 import { html, Icon, Loading, render, useEffect, useRef, useState } from "./lib.js";
 import { Code, Markdown } from "./markdown.js";
-import { coarse, useOverlay } from "./viewer.js";
+import { useOverlay } from "./ui.js";
+import { coarse } from "./viewer.js";
 
 // ^ Above this a file is shown without colors: each token is a node, and a phone lays out
 // every node of the block at once.

@@ -4,7 +4,7 @@
 // go straight to wsx.
 import { api } from "./api.js";
 import { ago, html, Icon, keepIn, plural, readMap, useCoalescedLoad, useEffect, useFollowEnd, useLayoutEffect, useMemo, useNow, useRef, useState } from "./lib.js";
-import { backTarget, can, chatHash, goBack, leaveFor, sheetHash, shows, state, touch, useEventLoad, useStore } from "./store.js";
+import { backTarget, can, chatHash, goBack, leaveFor, sheetHash, shows, stackUnder, state, touch, useEventLoad, useStore } from "./store.js";
 import { Back, confirmDialog, MoreMenu, PrivateMark, SheetPage, toast, useWide } from "./ui.js";
 import { STATE_WORDS, ThreadLink, ThreadPage, threadsOf } from "./threads.js";
 import { ComposerBox, grow, JumpButton, Suggestions, useDraft, useListKeys, useRecent, withNewLine } from "./chat.js";
@@ -784,7 +784,6 @@ export function Manager({ project: id, sheet = null, task = null, item = null, c
   }, [id, room, toCheck, roomRows, noted, chatIn]);
   const ready = Boolean(chat) && checkItems !== null;
   const [sent, setSent] = useState(null);
-  const [renaming, setRenaming] = useState(false);
   const place = [`project-${id}`, room && `c-${room}`].filter(Boolean).join("-");
   const { log, node: logNode, away, unread, since, scrolled, toEnd, reveal } = useFollowEnd(place, ready);
   const field = useRef();
@@ -882,11 +881,15 @@ export function Manager({ project: id, sheet = null, task = null, item = null, c
   // ^ A link to `#/c/<chat>/threads` (Home's For you) opens the Threads list on the owner's turn.
   useEffect(() => { if (linked) openTray(linked); }, [linked]);
   const showNeed = () => openTray("threads");
+  // ^ The system's back goes where a sheet's close does: a sheet opened from outside the chat gets
+  // the chat beneath it (store.js `stackUnder`). An older `#/p/` link waits for its chat's route.
+  useEffect(() => { if (sheet && chatName && location.hash.startsWith(`${chatHash(chatName)}/`)) stackUnder(chatHash(chatName)); });
+  const rename = () => { location.hash = sheetHash(id, "rename"); };
 
   if (!project) {
     return html`
       <div class="page">
-        <header class="bar"><${Back} fallback="#/" /></header>
+        <header class="bar"><${Back} fallback=${room ? `#/p/${id}` : "#/"} /></header>
         <p class="empty">${!store.daemon ? "wsx is not running on the host." : store.loaded ? "This project is not available." : "Loading…"}</p>
       </div>`;
   }
@@ -978,8 +981,8 @@ export function Manager({ project: id, sheet = null, task = null, item = null, c
         ${!room && html`
           <${PanelsButton} project=${id} />
           <${ProjectShell} project=${project} />
-          <${More} project=${project} manager=${chat?.manager} onRename=${() => setRenaming(true)} />`}
-        ${room && can("task_act") && html`<${ChatMore} project=${id} chat=${room} shown=${shown} changes=${chat?.changes} onRename=${() => setRenaming(true)} />`}
+          <${More} project=${project} manager=${chat?.manager} onRename=${rename} />`}
+        ${room && can("task_act") && html`<${ChatMore} project=${id} chat=${room} shown=${shown} changes=${chat?.changes} onRename=${rename} />`}
       </div>
     </header>`;
   // ^ The header sits at the bottom, above the composer, when this device chose it (settings.js).
@@ -1018,8 +1021,8 @@ export function Manager({ project: id, sheet = null, task = null, item = null, c
           onSent=${(message) => { toEnd(); setSent(message); back(); }} />`}
       </div>
       ${menu}
-      ${renaming && chat && html`<${RenameSheet} project=${id} chat=${room ?? chat.manager.id} lead=${chat.manager.name}
-        fallback=${room ?? project?.name} value=${shown === (room ?? project?.name) ? "" : shown} onDone=${reread} onClose=${() => setRenaming(false)} />`}
+      ${sheet === "rename" && chat && can("task_act") && html`<${RenameSheet} project=${id} chat=${room ?? chat.manager.id} lead=${chat.manager.name}
+        fallback=${room ?? project?.name} value=${shown === (room ?? project?.name) ? "" : shown} onDone=${reread} onClose=${leave} />`}
       ${over && html`
         <${Sheet} key=${`${sheet}${task ?? ""}`} label=${task != null ? `${over.label} #${task}` : over.label} fit=${over.fit} side=${over.side} onClose=${leave}>
           ${(grip) => html`<${over.Page} project=${id} task=${task} item=${item} onClose=${leave} onMention=${answer} onReply=${replyTo} grip=${grip} room=${room}

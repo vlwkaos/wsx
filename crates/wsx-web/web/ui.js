@@ -2,7 +2,7 @@
 import { api } from "./api.js";
 import { html, Icon, keep, kept, Loading, useCoalescedLoad, useEffect, useExit, useRef, useState } from "./lib.js";
 import { useDismiss, useGesture } from "./interact.js";
-import { backTarget, can, goBack, parseRoute, reloadForBuild, state, update, useStore } from "./store.js";
+import { backTarget, can, goBack, openOverlay, parseRoute, reloadForBuild, stackUnder, state, update, useStore } from "./store.js";
 
 // A theme with a dark scheme is dark unless this device chose light (docs/web-themes.md).
 const SCHEME_KEY = "wsx-scheme";
@@ -129,14 +129,42 @@ export function confirmDialog({ title, text, confirm, alt, danger = false }) {
       element("p", { className: "muted", textContent: text }),
       element("div", { className: "actions sheet-actions" }, ...[cancel, other, accept].filter(Boolean)),
     );
-    dialog.addEventListener("close", () => {
+    // ^ Answered once its history entry is gone: the caller may navigate.
+    let leave;
+    dialog.addEventListener("close", async () => {
       dialog.remove();
       opener?.focus?.();
+      await leave();
       done(dialog.returnValue === "alt" ? "alt" : dialog.returnValue === "confirm");
     });
     document.body.append(dialog);
     dialog.showModal();
+    leave = openOverlay(() => dialog.close());
   });
+}
+
+// A modal `<dialog>` a component draws, as a history entry (store.js `openOverlay`): Escape, its
+// buttons and the system's back close it alike, and `onClosed` unmounts it. `close` resolves once
+// the entry is gone. `closed` and `cancel` are the dialog's `onClose` and `onCancel`. Call it
+// before the component's own effects, which then find the dialog open.
+export function useOverlay(dialog, onClosed) {
+  const done = useRef(false);
+  const leave = useRef(null);
+  const after = useRef(onClosed);
+  after.current = onClosed;
+  useEffect(() => {
+    dialog.current.showModal();
+    leave.current = openOverlay(() => {
+      done.current = true;
+      if (dialog.current?.open) dialog.current.close();
+      after.current();
+    });
+    return () => { leave.current(); };
+  }, []);
+  const close = () => leave.current();
+  const closed = () => { if (!done.current) close(); };
+  const cancel = (event) => { event.preventDefault(); close(); };
+  return { close, closed, cancel };
 }
 
 // The back control of a screen's top row: to the screen it was opened from, else `fallback`.
@@ -146,6 +174,8 @@ export function PrivateMark() {
 }
 
 export function Back({ fallback }) {
+  // ^ Not under a sheet, whose chat goes in first (tasks.js `Manager`).
+  useEffect(() => { if (!backTarget("") && !parseRoute(location.hash).sheet) stackUnder(fallback); });
   const target = backTarget(fallback);
   const route = parseRoute(target);
   const project = state.projects.find((candidate) => candidate.id === route.id)?.name ?? "project";

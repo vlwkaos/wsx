@@ -7,7 +7,7 @@ import { loadTasks, useForYou } from "./task-api.js";
 import { agentWords, needTone } from "./task-words.js";
 import { forYouWords, shownTrays, TrayIcons, trayCounts, trayWords } from "./trays.js";
 import { Dots } from "./bubbles.js";
-import { PrivateMark, toast } from "./ui.js";
+import { PrivateMark, toast, useOverlay } from "./ui.js";
 import { notApplied } from "./copy.js";
 import { useGesture } from "./interact.js";
 import { AddProject } from "./projects.js";
@@ -129,9 +129,10 @@ function FolderHead({ id, name, folded, dot, onFold }) {
 function FolderSheet({ row, folders, onPick, onClose }) {
   const dialog = useRef();
   const [name, setName] = useState("");
+  const { close, closed, cancel } = useOverlay(dialog, onClose);
   // ^ The sheet takes the focus itself, not its first option: a ring shows only once Tab moves into the list.
-  useEffect(() => { dialog.current.showModal(); dialog.current.focus(); }, []);
-  const pick = (folder) => { dialog.current.close(); onPick(row, folder); };
+  useEffect(() => { dialog.current.focus(); }, []);
+  const pick = (folder) => { close(); onPick(row, folder); };
   // ^ A click outside the sheet closes it with no change, as Escape does (tasks.js `backdrop`); the
   // sheet's own padding is the dialog element too, so the click's place decides. Only a press that
   // started out there counts (interact.js `click` gets it): the click that ends the long press
@@ -142,14 +143,14 @@ function FolderSheet({ row, folders, onPick, onClose }) {
     return x < box.left || x > box.right || y < box.top || y > box.bottom;
   };
   const sheet = useGesture({ click: (event, pressed) => {
-    if (pressed && outside(pressed) && outside({ target: event.target, x: event.clientX, y: event.clientY })) dialog.current.close();
+    if (pressed && outside(pressed) && outside({ target: event.target, x: event.clientX, y: event.clientY })) close();
   } }, dialog);
   const current = row.chat.folder ?? null;
   const option = (folder, text) => html`
     <li key=${folder ?? ""}><button class="folder-option" type="button" role="menuitemradio" aria-checked=${current === folder} onClick=${() => pick(folder)}>
       <span class="folder-tick">${current === folder ? html`<${Icon} name="pass" />` : null}</span>${text}</button></li>`;
   return html`
-    <dialog class="sheet" tabindex="-1" ref=${sheet} aria-labelledby="folder-title" onClose=${onClose}>
+    <dialog class="sheet" tabindex="-1" ref=${sheet} aria-labelledby="folder-title" onClose=${closed} onCancel=${cancel}>
       <h2 class="sheet-title" id="folder-title">${row.chat.shown}</h2>
       <ul class="folder-options" role="menu" aria-label="Folder">
         ${folders.map((folder) => option(folder, folder))}
@@ -213,8 +214,8 @@ function NewChat({ projects, tasks, project, manage, added, onAdd, onClose }) {
   const [picked, setPicked] = useState("");
   const [priv, setPriv] = useState(false);
   const local = agents.find((agent) => agent.name === picked)?.local === true;
+  const { close, closed, cancel } = useOverlay(dialog, onClose);
   useEffect(() => {
-    dialog.current.showModal();
     field.current.focus();
     api("api/tasks/agents").then((answer) => setAgents(answer.agents ?? []), () => {});
   }, []);
@@ -239,12 +240,12 @@ function NewChat({ projects, tasks, project, manage, added, onAdd, onClose }) {
       setBusy(false);
       return;
     }
-    dialog.current.close();
+    await close();
     location.hash = chatHash(name);
   };
   const standard = agentWords(tasks[chosen]?.default_agent);
   return html`
-    <dialog class="sheet" ref=${dialog} aria-labelledby="new-chat-title" onClose=${onClose}>
+    <dialog class="sheet" ref=${dialog} aria-labelledby="new-chat-title" onClose=${closed} onCancel=${cancel}>
       <form onSubmit=${submit} noValidate>
         <h2 class="sheet-title" id="new-chat-title">New chat</h2>
         <label class="field">Project
@@ -285,7 +286,7 @@ function NewChat({ projects, tasks, project, manage, added, onAdd, onClose }) {
           </div>`}
         <p class="error" role="alert">${error}</p>
         <div class="actions sheet-actions">
-          <button class="button" type="button" onClick=${() => dialog.current.close()}>Cancel</button>
+          <button class="button" type="button" onClick=${close}>Cancel</button>
           <button class="button button-primary" type="submit" disabled=${busy}>Create</button>
         </div>
       </form>

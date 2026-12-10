@@ -5,7 +5,7 @@
 // is done and when the panel's `refresh` is due.
 import { api } from "./api.js";
 import { html, Icon, Loading, useEffect, useNow, useState } from "./lib.js";
-import { can, goBack, sheetHash, shows, state, useStore } from "./store.js";
+import { backTarget, can, goBack, sheetHash, shows, stackUnder, state, useStore } from "./store.js";
 import { SheetPage, useSheetRead } from "./ui.js";
 
 // `base`: a project's panels, or the machine card (api/machine).
@@ -215,4 +215,8 @@ export function MachineScreen() {
 }
 
 // The same page as a screen, for a site without the manager (no task_view).
-export const PanelsScreen = ({ project }) => html`<${PanelsPage} project=${project} onClose=${() => goBack(`#/p/${project}`)} />`;
+export function PanelsScreen({ project }) {
+  const back = `#/p/${project}`;
+  useEffect(() => { if (!backTarget("")) stackUnder(back); });
+  return html`<${PanelsPage} project=${project} onClose=${() => goBack(back)} />`;
+}

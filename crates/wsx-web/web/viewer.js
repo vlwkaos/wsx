@@ -6,6 +6,7 @@
 // and the page under it keeps its place.
 import { html, Icon, render, useEffect, useLayoutEffect, useRef, useState } from "./lib.js";
 import { attach, isDoubleTap, isTap, useGesture } from "./interact.js";
+import { useOverlay } from "./ui.js";
 
 const ZOOM_STEP = 1.5;
 const MAX_ZOOM = 8;
@@ -68,39 +69,6 @@ export function viewImageLinks() {
       video: each.hasAttribute("data-video"), poster: each.dataset.poster, download: each.dataset.download }));
     openViewer(images, links.indexOf(link), link);
   } });
-}
-
-// A full-screen dialog with its own history entry: Back, the phone's back gesture, × and Escape
-// close it, and the page under it keeps its place. Each open one is a level deeper
-// (`history.state.overlay`), so an image opened from a text file (reader.js) closes alone.
-export function useOverlay(dialog, onClosed) {
-  const done = useRef(false);
-  const depth = useRef(0);
-  const closing = useRef(false);
-  const finish = () => {
-    if (done.current) return;
-    done.current = true;
-    if (dialog.current.open) dialog.current.close();
-    onClosed();
-  };
-  // ^ Back reports its popstate later: a second × or Escape meanwhile must not go Back again.
-  const close = () => {
-    if (closing.current) return;
-    closing.current = true;
-    if (depth.current && history.state?.overlay === depth.current) history.back(); else finish();
-  };
-  useEffect(() => {
-    dialog.current.showModal();
-    depth.current = (history.state?.overlay ?? 0) + 1;
-    history.pushState({ ...history.state, overlay: depth.current }, "");
-    const popped = () => { if ((history.state?.overlay ?? 0) < depth.current) finish(); };
-    addEventListener("popstate", popped);
-    return () => removeEventListener("popstate", popped);
-  }, []);
-  // ^ The dialog's own close event (a closed dialog) goes Back the same way, once.
-  const closed = () => { if (!done.current) close(); };
-  const cancel = (event) => { event.preventDefault(); close(); };
-  return { close, closed, cancel };
 }
 
 function Viewer({ images, start, dark, onClosed }) {

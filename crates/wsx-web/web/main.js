@@ -4,7 +4,7 @@
 // task_view), the rest beside it.
 import { api, openEvents, pageId, QUIET_MS } from "./api.js";
 import { html, Icon, render, useEffect, useLayoutEffect, useRef } from "./lib.js";
-import { can, chatHash, events, leaveFor, noteBuild, parseRoute, replaceRoute, restorePlace, shownTabs, shows, sheetSuffix, stackUnder, state, tabs, trackHistory, update, useRoute, useStore } from "./store.js";
+import { can, chatHash, events, leaveFor, noteBuild, parseRoute, replaceRoute, restorePlace, shownTabs, shows, sheetSuffix, state, tabs, trackHistory, update, useRoute, useStore } from "./store.js";
 import { Home } from "./home.js";
 import { applyBar, applyScheme, applyTabs, Notices, toast, useWide } from "./ui.js";
 import { Pair, takePairCode } from "./pair.js";
@@ -281,8 +281,6 @@ function start(session) {
   addEventListener("hashchange", restartLoops);
   addEventListener("online", back);
   document.addEventListener("visibilitychange", back);
-  const opened = parseRoute(location.hash);
-  if (opened.screen === "project" && opened.sheet && can("task_view")) stackUnder(`#/p/${opened.id}`);
   addEventListener("hashchange", () => tellPresence(false));
   document.addEventListener("visibilitychange", () => tellPresence(false));
   // ^ index.html's "Loading…" placeholder is not Preact's: a first render adopts an

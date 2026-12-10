@@ -65,7 +65,7 @@ The web side of lead mode ([tasks.md](tasks.md)). The server reads the task stor
 
 # Routes
 
-The chat window is one screen: `#/c/<chat>[/<sheet>]`; a sheet is `task/<n>`, `checks[/<item>]`, `panels`, `media` or `thread/<row key>` (a thread, [design/task-threads.md](design/task-threads.md): beside the chat when wide, with its own composer). `main.js` mounts one `Manager` keyed by project and chat; opening or closing a sheet, and Back between them, never mounts it again, so the composer and draft stay. `sheetHash` (`store.js`) builds every link from the open window's route. `#/p/<project>`, `#/p/<project>/<sheet>` (`t/<task>` for a task: notifications and deep links) and `#/p/<project>/c/<chat>` are replaced by the chat window with the same sheet.
+The chat window is one screen: `#/c/<chat>[/<sheet>]`; a sheet is `task/<n>`, `checks[/<item>]`, `panels`, `media`, `rename` or `thread/<row key>` (a thread, [design/task-threads.md](design/task-threads.md): beside the chat when wide, with its own composer). `main.js` mounts one `Manager` keyed by project and chat; opening or closing a sheet, and Back between them, never mounts it again, so the composer and draft stay. `sheetHash` (`store.js`) builds every link from the open window's route. `#/p/<project>`, `#/p/<project>/<sheet>` (`t/<task>` for a task: notifications and deep links) and `#/p/<project>/c/<chat>` are replaced by the chat window with the same sheet.
 
 # Project screen
 
