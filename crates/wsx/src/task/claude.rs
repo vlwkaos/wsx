@@ -330,7 +330,8 @@ fn worker_instructions(record: &TaskRecord, workflow: &TaskWorkflow, skills: &st
          or the owner's real data, and its `where` says so. Each item says in plain words \
          what to look at, `where` (a URL, a page path or the screen), `captures` (a list: the \
          path of each image of it in this working copy, or of a short MP4 video of at most 25 MiB; \
-         every image goes in this list, never as a file name in `pass_if` or `check`, and \
+         the first is the one shown with your question, so it is what you propose, and a capture \
+         of today's screen comes after it; every image goes in this list, never as a file name in `pass_if` or `check`, and \
          the working copy goes when the task lands), \
          `poster` (the thumbnail image of the first video, else empty) and `pass_if`. \
          Before you finish a build, put in the result's memo a short, lean memo of durable \
