@@ -137,7 +137,9 @@ impl Fixture {
             .env("WSX_SOCKET", self.root.join("d.sock"))
             // ^ A fixed lane width is first come, first served: the load of the Mac that runs the
             // tests must not hold a scenario check-run (docs/design/scheduler.md).
-            .env("WSX_SCENARIO_SLOTS", "1");
+            .env("WSX_SCENARIO_SLOTS", "1")
+            // ^ A host looks at a low disk again every 30 s, which is as long as a test waits.
+            .env("WSX_TEST_DISK_POLL_SECS", "1");
         command
     }
 
