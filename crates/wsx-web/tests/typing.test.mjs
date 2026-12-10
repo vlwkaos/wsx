@@ -16,7 +16,7 @@ register(`data:text/javascript,${encodeURIComponent(`
 const noop = new Proxy(function () {}, { get: () => noop, apply: () => noop });
 globalThis.markdownit = noop;
 const { conversation, leadSpeaksLast, managerState } = await import("../web/bubbles.js");
-const { shownTrays, trayCounts, trayWords, TRAYS } = await import("../web/trays.js");
+const { shownTrays, trayCounts, TRAYS } = await import("../web/trays.js");
 
 const lead = { kind: "message", author: "manager" };
 const owner = { kind: "message", author: "owner" };
@@ -61,9 +61,12 @@ test("the header says the pause until its time, and typing and a stop first", ()
   assert.equal(managerState({}, true, false, run, 0), "typing");
 });
 
-test("For you is Threads on the owner's turn: no tray of its own, the Home row counts threads", () => {
+test("For you is Threads on the owner's turn: no tray of its own, the Home row counts open threads", () => {
   assert.ok(!TRAYS.some((tray) => tray.key === "you"));
-  const counts = trayCounts({ counts: { running: 0, open: 1, turns: 2, needs: 2, check: 0 } });
+  // ^ The row counts every open thread; its accent and Home's For you only the owner's turns.
+  const counts = trayCounts({ counts: { running: 0, open: 1, turns: 2, needs: 2, check: 0, threads: 3 } });
   assert.deepEqual(shownTrays(counts).map((tray) => tray.key), ["tasks", "threads"]);
-  assert.equal(trayWords(TRAYS.find((tray) => tray.key === "threads"), counts), "2 threads for you");
+  const threads = TRAYS.find((tray) => tray.key === "threads");
+  assert.deepEqual([threads.count(counts), threads.tone(counts)], [3, "attention"]);
+  assert.equal(threads.tone(trayCounts({ counts: { turns: 0, threads: 2 } })), null);
 });
