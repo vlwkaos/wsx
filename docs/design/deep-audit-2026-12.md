@@ -39,6 +39,8 @@ binaries and this page excluded), from `2ae68b71` to the last row: 217,711 to 21
 
 - Row 6: `docs/design/tui-refresh/measure.py` imported `wsxd_client.py`; the three calls it used are
   in it now.
+- Row 10: the `asks` alias stays. The released 0.43.0 stores it in `task.json`; "0 use it" had
+  counted this machine only.
 - Row 8: 17 words went. `QUOTE` stays (`web_chat_scope` sends it since #630); `GLYPHS` and
   `MATCHED_RECORDS` are not words the stand-in reads.
 

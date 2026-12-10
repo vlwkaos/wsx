@@ -1,5 +1,5 @@
-//! The machine's scheduler: when a heavy run (a scenario round, a task's checks, a deploy's smoke
-//! test) may start on this Mac, and in which order the waiting runs go. Plain rules over plain
+//! The machine's scheduler: when a heavy run (a scenario round, a task's checks) may start on
+//! this Mac, and in which order the waiting runs go. Plain rules over plain
 //! facts; the lock files and tickets that hold the runs are `crates/wsx/src/task/slot.rs`.
 //! ref: docs/design/scheduler.md, docs/tasks.md "Check slot"
 

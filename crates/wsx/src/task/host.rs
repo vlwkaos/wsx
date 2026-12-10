@@ -695,9 +695,9 @@ impl Host {
         self.log(LogEvent::CheckRun { results });
         // ^ The worker finishes with the proof it asked for, then the checks run.
         let commit = run.as_ref().map_or("", |run| short_commit(&run.commit));
-        // ^ Every failing check is one other tasks or main fail with too: a short answer with no
-        // rerun, and when main's own CI run fails the same way, or the check is a scenario the
-        // change does not touch, the host records it as evidence.
+        // ^ Every failing check is known (other tasks fail it the same way, or its scenario's
+        // paths name no changed path): a short answer with no rerun, and when all are outside the
+        // change the host records that as evidence.
         // ref: docs/tasks.md "Shared failure"
         let answer = match known {
             Some(outside) => CheckAnswer {
@@ -770,8 +770,8 @@ impl Host {
         }
     }
 
-    /// Whether every check that failed in `results` is a failure `found` shows in other tasks
-    /// or on main, and no other check of the tree's kept results failed: `Some(true)` when
+    /// Whether every check that failed in `results` is a failure `found` shows (in other tasks,
+    /// or outside the change), and no other check of the tree's kept results failed: `Some(true)` when
     /// their scenarios' paths name no changed path (the host records that as evidence).
     fn known_failure(
         &self,
@@ -2099,10 +2099,23 @@ impl Host {
                 "the scenarios its change touches run in the background: {label}"
             ));
         } else if let Ok(response) = answer.try_recv() {
-            match response.code {
-                // ^ Every one of them already ran on this tree.
-                0 => self.touched_for = commit,
-                _ => self.say(response.stderr.trim()),
+            // ^ Every one of them already ran on this tree.
+            if response.code == 0 {
+                self.touched_for = commit;
+                return;
+            }
+            let refusal = response.stderr.trim();
+            self.say(refusal);
+            // ^ A landed task has no later result to try again at: its chat hears of it.
+            if self.record.state == TaskState::Landed {
+                let id = self.record.id;
+                let owner = self.record.owner_chat().map(str::to_string);
+                self.tell_chat(
+                    format!("landed-unrun-{id}"),
+                    format!("#{id} landed, but its scenarios did not run: {refusal}"),
+                    owner,
+                    false,
+                );
             }
         }
     }
@@ -2152,12 +2165,9 @@ impl Host {
         // ^ A landed change is on the default branch: its fork point is HEAD, so the change is
         // read from the revision's base.
         let touched = match self.record.state {
-            TaskState::Landed => copy::touched_since(
-                &self.record.working_copy,
-                Some(&self.record.base),
-                head,
-                &config,
-            ),
+            TaskState::Landed => {
+                copy::touched_since(&self.record.working_copy, &self.record.base, head, &config)
+            }
             _ => copy::touched_scenarios(
                 &self.record.working_copy,
                 head,
@@ -4729,7 +4739,7 @@ impl Host {
 
     /// The failures of `results` that other tasks of the project show too: each is posted to
     /// the lead once, as one event that wakes a turn; returns them for the worker whose
-    /// run it was (and for main's, see `check_run_done`). ref: docs/tasks.md "Checks, revisions and report"
+    /// run it was. ref: docs/tasks.md "Checks, revisions and report"
     fn shared_failures(&self, results: &[CheckResult]) -> Vec<failure::SharedFailure> {
         let now = now_unix_ms();
         let mut found =
@@ -4752,8 +4762,7 @@ impl Host {
                 None => found.extend(failure::outside(self.record.id, result)),
             }
         }
-        // ^ A failure only main's CI run has is the project's known one: no event, the ready
-        // event names it from the evidence.
+        // ^ A failure of this task alone, inside its change, is its own: no event.
         for failure in found.iter().filter(|f| f.tasks.len() > 1 || f.outside) {
             self.tell_chat(failure.key(), failure.event(), None, false);
         }

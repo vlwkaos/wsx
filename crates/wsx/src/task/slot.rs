@@ -30,7 +30,7 @@ const SLOT_FILE: &str = "slot.lock";
 pub enum Lane {
     /// `tasks.checks` runs. The directory keeps its old name, so older hosts still serialize.
     Checks,
-    /// A worker's `check-run` that names a scenario, and `wsx task hold`.
+    /// A worker's `check-run` that names a scenario.
     Scenarios,
     /// The start of a worker turn, one at a time, `schedule::SETTLE`
     /// apart, while the load allows.

@@ -94,6 +94,34 @@ fn a_scenario_refused_for_low_disk_starts_at_the_land() {
     fixture.wait_task(&id, "the scenario ran", |_| {
         fixture.root.join("runs").exists().then_some(())
     });
+
+    // ^ Low at the result and still at the land: nothing runs later, so the chat hears of it.
+    let gate = fixture.root.join("gate-2");
+    let next = fixture.new_task(&format!("WAIT {} WORK b.txt", gate.display()));
+    fixture.wait_task(&next, "the worker's turn", |task| {
+        (task["state"] == "working").then_some(())
+    });
+    let low = fs::read_to_string(&config)
+        .unwrap()
+        .replace("minFreeGb: 0", "minFreeGb: 1000000");
+    let fine = low.replace("minFreeGb: 1000000", "minFreeGb: 0");
+    fs::write(&config, &low).unwrap();
+    fs::write(&gate, "").unwrap();
+    fixture.wait_task(&next, "waits for disk", |task| {
+        (task["record"]["waiting"]["on"] == "disk").then_some(())
+    });
+    fs::write(&config, fine).unwrap();
+    assert_eq!(fixture.settled(&next)["state"], "ready");
+    fs::write(&config, low).unwrap();
+    let landed = fixture.wsx(&["task", "land", &next]);
+    assert!(landed.status.success(), "{landed:?}");
+    let chat = fixture.root.join("state/wsx/tasks/chats/demo/log.jsonl");
+    let said = format!("#{next} landed, but its scenarios did not run");
+    fixture.wait_task(&next, "the chat hears it", |_| {
+        fs::read_to_string(&chat)
+            .is_ok_and(|log| log.contains(&said))
+            .then_some(())
+    });
 }
 
 // ref: docs/tasks.md "Scenarios"

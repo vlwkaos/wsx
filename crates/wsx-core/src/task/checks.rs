@@ -367,7 +367,9 @@ pub fn item_reply(project_id: &str, id: &str, words: &str, message: u64) -> Item
         // their note on it, once.
         let noted = !words.is_empty() && words.len() <= MAX_NOTE_BYTES;
         match item.state {
-            CheckState::Open if noted => drop(reply(project_id, &item.id, words, message)),
+            CheckState::Open if noted => {
+                let _ = reply(project_id, &item.id, words, message);
+            }
             CheckState::Passed | CheckState::Failed if noted && item.note.is_none() => {
                 let _ = set_note(project_id, &item.id, words, message);
             }

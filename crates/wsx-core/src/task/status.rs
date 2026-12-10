@@ -97,8 +97,8 @@ pub enum Holder {
     Host,
     /// Its checks or its own check-run run now.
     Check,
-    /// Its checks or its own check-run wait in a queue: the machine's check slot, or a CI run
-    /// whose jobs have not started. `WaitsOn::since_unix_ms` is when it began to wait.
+    /// Its checks or its own check-run wait in a queue for the machine's slot.
+    /// `WaitsOn::since_unix_ms` is when it began to wait.
     Queue,
     Limit,
     Disk,
@@ -1191,9 +1191,8 @@ fn queue_words(record: &TaskRecord, reason: &str, holder_does: &str) -> String {
     let holder = match task_label(queue.holder) {
         Some((project, id)) if project == record.project => format!("#{id} {holder_does}"),
         Some((project, id)) => format!("{project} #{id} {holder_does}"),
-        _ if queue.holder.is_empty() => String::new(),
-        // ^ `wsx task hold` names its command and pid.
-        None => format!("{} runs now", queue.holder),
+        // ^ Every holder is a task (`Host::slot_label`): with no label, none holds the slot.
+        None => queue.holder.to_string(),
     };
     let ahead = match queue.ahead {
         0 => String::new(),

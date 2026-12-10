@@ -130,6 +130,8 @@ pub enum WaitOn {
     /// lost its mover (an orphan, `LogEvent::Orphan`). Also a `ready` task whose worker's result
     /// ends with a question for the owner (`asks_owner` of its summary): `reason` is the
     /// question, and the next move out of `ready` ends it. ref: docs/tasks.md "Chat host"
+    // ^ The released 0.43.0 stored a ready task's question as `asks`.
+    #[serde(alias = "asks")]
     Owner,
     /// `tasks.minFreeGb` of free disk; the host resumes by itself.
     Disk,

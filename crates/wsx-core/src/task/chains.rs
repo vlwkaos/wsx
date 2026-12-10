@@ -10,7 +10,7 @@ use anyhow::Result;
 use serde::Serialize;
 use std::collections::{HashMap, HashSet};
 
-/// Who has the ball at the head of a chain: a worker or CI, or nobody who acts now. A chain that
+/// Who has the ball at the head of a chain: a worker or its checks, or nobody who acts now. A chain that
 /// waits for the owner is `Waiting`. The bands are in this order.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize)]
 #[serde(rename_all = "snake_case")]

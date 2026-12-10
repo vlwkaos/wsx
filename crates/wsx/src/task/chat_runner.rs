@@ -621,14 +621,11 @@ impl ChatRunner {
         self.post("turn failed".into(), text, Some(Level::Bad));
     }
 
-    /// Re-queue messages logged but never delivered, and those delivered to a turn that got no
-    /// reply, and pick up what was last reported.
+    /// Queue again what no turn ended with (`thread::to_queue`), and note a move or fork that
+    /// did not finish.
     /// ^ No event is lost across a restart: a change reported in no logged message is
-    /// found again because `seen` is saved only when its message is logged. A turn ends with
-    /// a reply naming its messages in `to`: the host killed or the agent lost in between leaves
-    /// them unanswered. Only deliveries after the last agent reply count (older unanswered ones
-    /// ended in `stopped` long ago), and a limit hold keeps its own ids, which the turn after
-    /// the limit delivers.
+    /// found again because `seen` is saved only when its message is logged, and a limit hold
+    /// keeps its own ids, which the turn after the limit delivers.
     fn restore(&mut self) -> Result<()> {
         let log = self.dir.read_log()?;
         // ^ The router's messages are another chat's; one whose move or fork the host did not
