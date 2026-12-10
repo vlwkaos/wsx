@@ -1552,8 +1552,8 @@ fn notice(scope: &Scope, watch: &mut Watch) {
 const PRIVATE_PUSH: &str = "A private chat needs you";
 
 /// Note for "A chat needs me" what answered a turn of only wsx's events or a recap request:
-/// a reply of the lead or a chat that asks the owner (an approval it asked for is an item of
-/// its own, `notice`), and every post. Any other reply is no news, also one to the owner or
+/// a reply of the lead or a chat that holds an open question (`chat::asking`, For you's rule:
+/// a turn that asked for an approval has none, its item is `notice`'s), and every post. Any other reply is no news, also one to the owner or
 /// another lead (docs/web-client.md "Notifications"). Another chat's names it and opens it.
 /// A `post` came from wsx, not the agent, so the push shows its text.
 fn wrote(scope: &Scope, watch: &mut Watch) {
@@ -1590,6 +1590,11 @@ fn wrote(scope: &Scope, watch: &mut Watch) {
         };
         let name = dir.named().map_or_else(|| lead_name(scope), str::to_string);
         let mut asked = None;
+        // ^ Read only for a new reply that asks.
+        let open = OnceCell::new();
+        let open = || {
+            open.get_or_init(|| task::chat::asking(&dir, task::now_unix_ms()).unwrap_or_default())
+        };
         for entry in &log {
             let ChatEvent::Reply {
                 id,
@@ -1611,7 +1616,10 @@ fn wrote(scope: &Scope, watch: &mut Watch) {
                 && answers.iter().all(own)
             {
                 match (post, level) {
-                    (false, _) => asked = asks.then_some(*id).or(asked),
+                    (false, _) if *asks && open().iter().any(|ask| ask.id == *id) => {
+                        asked = Some(*id);
+                    }
+                    (false, _) => {}
                     // ^ Push text is written by wsx: `<project>: <title>` over the first line.
                     (true, Some(_)) => {
                         let title = answers.first().and_then(event_of).unwrap_or_default();
@@ -2075,8 +2083,8 @@ pub fn for_you(app: &App) -> Outcome<Value> {
 mod tests {
     use super::*;
 
-    /// The push lines `wrote` notes for a chat whose log gains `entries` after its first sight.
-    fn pushed(project: &str, entries: &[Value]) -> Vec<(String, String)> {
+    /// The push lines `wrote` notes for what `write` adds to a chat after its first sight.
+    fn pushed(project: &str, write: impl FnOnce(&ChatDir)) -> Vec<(String, String)> {
         let state = std::env::temp_dir().join(format!("wsx-web-wrote-{}", std::process::id()));
         std::fs::create_dir_all(&state).unwrap();
         // SAFETY: every caller sets the one same value, and no other test of this crate reads it.
@@ -2090,9 +2098,7 @@ mod tests {
         };
         let mut watch = Watch::default();
         wrote(&scope, &mut watch);
-        let entries = entries.iter().cloned().map(serde_json::from_value);
-        dir.append_all(entries.collect::<Result<_, _>>().unwrap())
-            .unwrap();
+        write(&dir);
         wrote(&scope, &mut watch);
         let keys = watch.pending.due(Duration::ZERO).unwrap_or_default();
         keys.into_iter()
@@ -2103,36 +2109,62 @@ mod tests {
             .collect()
     }
 
+    /// Append `entries`, written as their log lines are.
+    fn add(dir: &ChatDir, entries: &[Value]) {
+        let entries = entries.iter().cloned().map(serde_json::from_value);
+        dir.append_all(entries.collect::<Result<_, _>>().unwrap())
+            .unwrap();
+    }
+
     #[test]
     fn a_reply_that_asks_nothing_pushes_nothing() {
-        // ^ A turn of only events, however long the answer, and a turn with the owner in it: the
-        // owner's message is answered in its own entry, the event beside it in another.
+        // ^ A turn of only events, however long the answer; a turn with the owner in it, whose
+        // message is answered in its own entry and the event beside it in another; and a turn
+        // that asked for an approval, whose card is the question.
         let long = "The routine ran. ".repeat(40);
-        let quiet = pushed(
-            "wrote-quiet-0a1b2c3d",
-            &[
-                json!({ "kind": "message", "id": 1, "from": "events", "text": "#7 landed" }),
-                json!({ "kind": "reply", "id": 2, "answers": [1], "text": long }),
-                json!({ "kind": "message", "id": 3, "from": "owner", "text": "and #8?" }),
-                json!({ "kind": "message", "id": 4, "from": "events", "text": "#8 landed" }),
-                json!({ "kind": "reply", "id": 5, "answers": [3], "asks": true,
-                    "text": "Landed. Deploy it?" }),
-                json!({ "kind": "reply", "id": 6, "answers": [4], "text": "Done." }),
-            ],
-        );
+        let quiet = pushed("wrote-quiet-0a1b2c3d", |dir| {
+            add(
+                dir,
+                &[
+                    json!({ "kind": "message", "id": 1, "from": "events", "text": "#7 landed" }),
+                    json!({ "kind": "reply", "id": 2, "answers": [1], "text": long }),
+                    json!({ "kind": "message", "id": 3, "from": "owner", "text": "and #8?" }),
+                    json!({ "kind": "message", "id": 4, "from": "events", "text": "#8 landed" }),
+                    json!({ "kind": "reply", "id": 5, "answers": [3], "asks": true,
+                        "text": "Landed. Deploy it?" }),
+                    json!({ "kind": "reply", "id": 6, "answers": [4], "text": "Done." }),
+                    json!({ "kind": "message", "id": 7, "from": "events", "text": "#9 is ready" }),
+                    json!({ "kind": "delivered", "ids": [7] }),
+                ],
+            );
+            let request = json!({ "kind": "request", "id": "", "action": "land", "task": 9,
+                "chat": dir.chat, "unix_ms": task::now_unix_ms() });
+            store::append_approval(&dir.project_id, serde_json::from_value(request).unwrap())
+                .unwrap();
+            add(
+                dir,
+                &[
+                    json!({ "kind": "reply", "id": 8, "answers": [7], "asks": true,
+                    "text": "Asked to land it. Anything else?" }),
+                ],
+            );
+        });
         assert_eq!(quiet, []);
     }
 
     #[test]
     fn a_question_after_events_alone_pushes_and_opens_it() {
-        let asked = pushed(
-            "wrote-asks-0a1b2c3d",
-            &[
-                json!({ "kind": "message", "id": 1, "from": "events", "text": "#7 stopped" }),
-                json!({ "kind": "reply", "id": 2, "answers": [1], "asks": true,
-                    "text": "Retry it?" }),
-            ],
-        );
+        let asked = pushed("wrote-asks-0a1b2c3d", |dir| {
+            add(
+                dir,
+                &[
+                    json!({ "kind": "message", "id": 1, "from": "events", "text": "#7 stopped" }),
+                    json!({ "kind": "delivered", "ids": [1] }),
+                    json!({ "kind": "reply", "id": 2, "answers": [1], "asks": true,
+                        "text": "Retry it?" }),
+                ],
+            );
+        });
         let [(line, url)] = &asked[..] else {
             panic!("{asked:?}")
         };

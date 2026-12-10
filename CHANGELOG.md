@@ -27,7 +27,7 @@ Releases before 0.43.0 are on [GitHub Releases](https://github.com/vlwkaos/wsx/r
 ### Changed
 
 - Chats: each answer the lead gives shows where your message was written, in its thread or the main chat. A message answered elsewhere says where, with a link. A Reply quotes the one bubble you picked, and shows it over the composer; typing in a thread quotes nothing (To check items close by Reply, `p` or `f`). A message with no quote answers only a question in its own place.
-- Chats: every reply of the lead that says something is a bubble, also a short one after events; it marks the thread unread and, from a turn of only events, pushes.
+- Chats: every reply of the lead that says something is a bubble, also a short one after events, and marks its thread unread; from a turn of only events it pushes only when it asks you something.
 - Chats: existing logs are rewritten once to store each message's place and quote; the originals stay as `log.jsonl.pre-places`.
 - Chats: an unanswered message of yours says `Waiting` or `Read` (web and TUI), the typing dots show in every thread and chat the running turn answers, a thread reads `Lead working` until each of your messages in it is answered, and the web Threads pill and Home rows count every open thread, in colour only on your turn.
 - Chats: Reply on a message (web double tap, terminal `r` on a question or To check item) opens that message's thread with the message line in it; what you write there and the lead's answer stay in it, and the chat's own message line writes new messages only. The session chat keeps its quote Reply.

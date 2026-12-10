@@ -113,14 +113,13 @@ impl<'a> Window<'a> {
 /// (`activity`). The open questions are `asking`'s.
 pub fn read_chat(dir: &ChatDir, window: &Window) -> Result<Vec<ChatEntry>> {
     if let Window::Around(id, before) = window {
-        // ^ Ids grow: an entry below `id` and none at it means the message is not in the log.
-        // Else enough entries before it, or the oldest file's start, end the read.
+        // ^ Enough entries before `id`, or the oldest file's start, end the read. Ids do not rise
+        // along a migrated log, so only that start tells that `id` is not in it.
         return dir.read_around(FIRST_READ_BYTES, |log| {
             match log.iter().position(|entry| entry.id() == Some(*id)) {
                 Some(at) => (log[..at].iter().filter(|e| in_chat(e)).rev())
                     .skip(before.saturating_sub(1))
                     .any(|e| e.id().is_some()),
-                // ^ Ids do not rise along a migrated log: only the oldest file ends the read.
                 None => false,
             }
         });

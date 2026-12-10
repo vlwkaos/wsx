@@ -52,9 +52,6 @@ export function conversation(entries, approvals = [], checks = [], asks = [], ma
     if (at < 0) rows.push(marked); else rows[at] = { ...rows[at], ...marked, at: rows[at].at };
   }
   rows.sort((left, right) => left.at - right.at);
-  rows.forEach((row, index) => {
-    const before = rows[index - 1];
-  });
   runs(rows, (row) => row.kind === "message");
   return rows;
 }
