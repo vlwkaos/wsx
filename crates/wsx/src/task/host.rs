@@ -1056,11 +1056,7 @@ impl Host {
         self.say("the host restarted during a check-run: it runs again");
         let indexes = mark.picked.iter().map(|(index, _)| *index).collect();
         let (reply, _) = channel();
-        self.start_check_run(
-            mark.picked,
-            (mark.label, indexes, mark.commit),
-            reply,
-        );
+        self.start_check_run(mark.picked, (mark.label, indexes, mark.commit), reply);
         // ^ Nobody waits for the call: its answer is a turn, or a background answer when the
         // worker's result already settled.
         let settled = self.record.state != TaskState::Working;
@@ -3007,12 +3003,10 @@ impl Host {
         self.start_check_run(picked, (label, indexes, commit), reply);
     }
 
-    /// The checks a `check-run` names, as (index, command), and the label of the run. A scenario's number or name comes after the checks; a scenario runs only when
-    /// named. Refuses with the reason for the worker.
-    fn pick_checks(
-        &self,
-        numbers: &[&String],
-    ) -> Result<(Vec<(usize, String)>, String), String> {
+    /// The checks a `check-run` names, as (index, command), and the label of the run. A
+    /// scenario's number or name comes after the checks; a scenario runs only when named.
+    /// Refuses with the reason for the worker.
+    fn pick_checks(&self, numbers: &[&String]) -> Result<(Vec<(usize, String)>, String), String> {
         // ^ The scenarios come after the checks, numbered on from them, and run only when
         // named: like the checks, they are the main checkout's, never the worker's.
         let scenarios = load_task_config(&self.record.project_path)
@@ -3176,8 +3170,8 @@ impl Host {
         });
         // ^ A run of checks that only format or compile is light: it takes no slot. One that
         // names a scenario takes the scenarios lane, else the checks lane.
-        let want = (!to_run.iter().all(|(_, command)| light(command)))
-            .then(|| self.want(&to_run, checks));
+        let want =
+            (!to_run.iter().all(|(_, command)| light(command))).then(|| self.want(&to_run, checks));
         // ^ A run without a slot starts now; one with a slot when it takes it (`check_slot`).
         if want.is_none() {
             self.start_check_run_clock();
@@ -3185,12 +3179,7 @@ impl Host {
         let events = self.events.clone();
         let kept = (tree, stored, to_run.clone());
         self.spawn_checks(want, "check-run", to_run, move |results| {
-            let _ = events.send(check_run_event(
-                &picked,
-                kept,
-                &working_copy,
-                results,
-            ));
+            let _ = events.send(check_run_event(&picked, kept, &working_copy, results));
         });
     }
 
@@ -4904,9 +4893,8 @@ fn check_run_event(
         .collect();
     let response = check_run_response(picked, &stored, &ran);
     // ^ A tree that changed during the run, a timeout or a full disk is not stored.
-    let unchanged = tree.filter(|tree| {
-        copy::clean_tree(working_copy).ok().flatten().as_ref() == Some(tree)
-    });
+    let unchanged =
+        tree.filter(|tree| copy::clean_tree(working_copy).ok().flatten().as_ref() == Some(tree));
     let ran = ran
         .into_iter()
         .filter(|(_, check)| {

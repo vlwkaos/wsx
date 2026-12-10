@@ -135,19 +135,17 @@ pub fn admit(
 ) -> Result<Slot, String> {
     let lane = want.lane;
     ticket.try_take_by(label, |held| {
-        schedule::decide(
-            &schedule::Lane {
-                machine: schedule::sample(&store::state_dir()),
-                holders: held.holders,
-                fresh: held.fresh,
-                ahead: held.ahead,
-                waited: schedule::load_waited(load_since, held.holders + held.ahead == 0),
-                ptys: !matches!(lane, Lane::Turns) && ruled(),
-                paced: matches!(lane, Lane::Scenarios | Lane::Turns) && ruled(),
-                max: lane.max(),
-                min_free_mb: want.min_free_mb,
-            },
-        )
+        schedule::decide(&schedule::Lane {
+            machine: schedule::sample(&store::state_dir()),
+            holders: held.holders,
+            fresh: held.fresh,
+            ahead: held.ahead,
+            waited: schedule::load_waited(load_since, held.holders + held.ahead == 0),
+            ptys: !matches!(lane, Lane::Turns) && ruled(),
+            paced: matches!(lane, Lane::Scenarios | Lane::Turns) && ruled(),
+            max: lane.max(),
+            min_free_mb: want.min_free_mb,
+        })
     })
 }
 

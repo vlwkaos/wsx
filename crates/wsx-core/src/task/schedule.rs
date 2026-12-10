@@ -222,7 +222,9 @@ pub fn load_waited(since: &mut Option<Instant>, lane_free: bool) -> Duration {
 fn pty_wait(lane: &Lane, free: Option<u64>) -> Option<String> {
     let need = (1 + lane.fresh as u64) * CHECK_PTYS;
     let free = free.filter(|free| lane.ptys && *free < need)?;
-    Some(format!("waiting for PTYs: {free} free, a run needs ~{need}"))
+    Some(format!(
+        "waiting for PTYs: {free} free, a run needs ~{need}"
+    ))
 }
 
 /// Whether the run starts now or waits for the lane. A lane starts a first run when the load
@@ -294,10 +296,7 @@ mod tests {
     #[test]
     fn width_follows_load_ram_and_disk() {
         assert_eq!(decide(&lane(0, 0, 18.0)), Verdict::Go);
-        assert!(matches!(
-            decide(&lane(0, 0, 30.0)),
-            Verdict::Wait(Some(_))
-        ));
+        assert!(matches!(decide(&lane(0, 0, 30.0)), Verdict::Wait(Some(_))));
         // A run that waited past the load wait starts on a loaded Mac.
         let mut late = lane(0, 0, 30.0);
         late.waited = LOAD_WAIT;
@@ -328,9 +327,7 @@ mod tests {
         // The round ends; the Mac is still loaded: the run waits, with the load as reason.
         let mut free = lane(0, 0, 50.0);
         free.waited = load_waited(&mut since, true);
-        assert!(
-            matches!(decide(&free), Verdict::Wait(Some(note)) if note.starts_with("load 50"))
-        );
+        assert!(matches!(decide(&free), Verdict::Wait(Some(note)) if note.starts_with("load 50")));
         // A holder again (another run took the slot) resets the clock; only a full `LOAD_WAIT` of
         // a free lane lets it start.
         assert_eq!(load_waited(&mut since, false), Duration::ZERO);

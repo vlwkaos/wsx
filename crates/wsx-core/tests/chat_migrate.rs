@@ -262,7 +262,9 @@ fn an_old_log_is_rewritten_to_the_places_it_showed() {
         .map(|line| serde_json::from_str::<Value>(line).unwrap())
         .filter(|line| {
             line["kind"] == "message"
-                && line["id"].as_u64().is_some_and(|id| (33..=35).contains(&id))
+                && line["id"]
+                    .as_u64()
+                    .is_some_and(|id| (33..=35).contains(&id))
         })
         .map(|line| line["text"].as_str().unwrap().to_string())
         .collect();

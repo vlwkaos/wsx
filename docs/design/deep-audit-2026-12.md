@@ -31,6 +31,17 @@ Decided at review: rows 1-12 as picked, rows 3-6 are removed, and the scenarios 
 from the check slot. Rows 13-15 were added after it, for the chat read state, the task stop states
 and host restart; row 15 is the owner's (wsx 7354).
 
+## Built
+
+One commit per row. Over tracked text lines of `crates/`, `docs/` and `scripts/` (vendor,
+binaries and this page excluded), from `2ae68b71` to the last row: 217,711 to 215,653, 2,058 fewer
+(`crates` -869, `docs` -966, `scripts` -223). Two corrections to the table:
+
+- Row 6: `docs/design/tui-refresh/measure.py` imported `wsxd_client.py`; the three calls it used are
+  in it now.
+- Row 8: 17 words went. `QUOTE` stays (`web_chat_scope` sends it since #630); `GLYPHS` and
+  `MATCHED_RECORDS` are not words the stand-in reads.
+
 ## Detail
 
 Line numbers are at `3e9371ff`. Every row ends with a `git grep` for its names that finds no

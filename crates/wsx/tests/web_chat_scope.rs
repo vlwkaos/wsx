@@ -576,11 +576,11 @@ fn each_answer_lands_in_its_messages_place_and_a_reply_quotes_the_one_picked() {
 /// Waits until a turn of the fake lead holds `text`.
 fn wait_for_turn(fixture: &Fixture, text: &str) {
     let deadline = Instant::now() + Duration::from_secs(30);
-    while !fixture
-        .traces()
-        .iter()
-        .any(|trace| trace["turn"].as_str().is_some_and(|turn| turn.contains(text)))
-    {
+    while !fixture.traces().iter().any(|trace| {
+        trace["turn"]
+            .as_str()
+            .is_some_and(|turn| turn.contains(text))
+    }) {
         assert!(Instant::now() < deadline, "no turn holds {text}");
         std::thread::sleep(Duration::from_millis(200));
     }

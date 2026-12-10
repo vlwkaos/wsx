@@ -246,7 +246,10 @@ fn a_tasks_check_items_and_the_talk_about_them_are_one_thread_under_its_row() {
     ] {
         assert_eq!(
             named(message, &log, &items),
-            format!("message {}, in thread task-7, {said}", message.id().unwrap()),
+            format!(
+                "message {}, in thread task-7, {said}",
+                message.id().unwrap()
+            ),
             "{id}"
         );
     }
@@ -519,7 +522,9 @@ fn a_restarted_host_queues_what_no_turn_ended_with() {
     };
     assert_eq!(queued(&lines, &[4]), [1, 2, 5]);
     // ^ The owner's stop: only an owner message no turn had stays.
-    lines.push(json!({ "unix_ms": 30, "kind": "stopped", "reason": "the owner stopped the project" }));
+    lines.push(
+        json!({ "unix_ms": 30, "kind": "stopped", "reason": "the owner stopped the project" }),
+    );
     assert_eq!(queued(&lines, &[]), [5]);
 }
 
