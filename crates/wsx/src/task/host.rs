@@ -3132,8 +3132,8 @@ impl Host {
         Some(reply)
     }
 
-    /// Run the picked checks in a thread and answer the worker (or `queued` for a queued run);
-    /// no revision is recorded. `label` names the run in the replies that wait for it.
+    /// Run the picked checks in a thread and answer the worker (or `queued`, when the run waits
+    /// for a slot); no revision is recorded. `label` names the run in the replies that wait for it.
     fn start_check_run(
         &mut self,
         picked: Vec<(usize, String)>,

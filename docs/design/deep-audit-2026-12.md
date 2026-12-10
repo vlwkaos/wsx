@@ -33,9 +33,9 @@ and host restart; row 15 is the owner's (wsx 7354).
 
 ## Built
 
-One commit per row. Over tracked text lines of `crates/`, `docs/` and `scripts/` (vendor,
-binaries and this page excluded), from `2ae68b71` to the last row: 217,711 to 215,653, 2,058 fewer
-(`crates` -869, `docs` -966, `scripts` -223). Two corrections to the table:
+One commit per row, then the review's fixes. Over tracked text lines of `crates/`, `docs/` and
+`scripts/` (vendor, binaries and this page excluded), against main at `bbfda38a`: 218,041 to 216,007,
+2,034 fewer (`crates` -845, `docs` -966, `scripts` -223). Three corrections to the table:
 
 - Row 6: `docs/design/tui-refresh/measure.py` imported `wsxd_client.py`; the three calls it used are
   in it now.

@@ -227,7 +227,8 @@ impl Ticket {
         })
     }
 
-    /// The slot when `decide` says go and a slot is free, else the reason the run waits: "queued for <slot> behind <holders>[ and <n> more][; <note>]".
+    /// The slot when `decide` says go and a slot is free, else the reason the run waits:
+    /// "queued for <slot> behind <holders>[ and <n> more][; <note>]".
     pub fn try_take_by(
         &self,
         label: &str,
