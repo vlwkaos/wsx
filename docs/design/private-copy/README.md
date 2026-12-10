@@ -48,7 +48,7 @@ stateDiagram-v2
 | Applied | the files are in main, uncommitted; the copy and its base are removed | the next turn |
 | Dropped | the copy is removed | the next turn |
 
-One path in `wsx-core` (`owner::apply_copy`, `drop_copy` over `private_copy`). The web's `POST api/tasks/<project>/chats/<name>/copy/apply|drop` and the TUI's keys both call it.
+One path in `wsx-core` (`owner::apply_copy`, `drop_copy` over `private_copy`). The web's `POST api/tasks/<project>/chats/<name>/copy/apply|drop` and the TUI's keys both call it. Apply is refused while the chat's turn runs (added in review): what the agent writes after Apply read the copy would go with the copy.
 
 ## Choices, with my pick
 
