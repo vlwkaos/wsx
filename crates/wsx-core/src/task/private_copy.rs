@@ -6,11 +6,12 @@
 //! project's objects. What the owner decides on is kept outside the chat's folder.
 
 use super::store::{self, ChatDir};
+use crate::fs_util::{write_atomic, AtomicWrite};
 use anyhow::{bail, Context, Result};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::ffi::OsStr;
-use std::fs::{File, OpenOptions, Permissions};
+use std::fs::{File, OpenOptions};
 use std::io::{Read, Write};
 use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
@@ -352,6 +353,8 @@ impl Open {
     fn entries(&self, work: &Path, new_files: bool) -> Result<Vec<Entry>> {
         self.git(work, &["read-tree", &self.base], &[])?;
         self.git(work, &["update-index", "-q", "--refresh"], &[])?;
+        // ^ A repository made inside the copy: counted and shown, never applied.
+        let mut nested = Vec::new();
         if new_files {
             let exclude = super::copy::git_common_dir(&self.record.main)?.join("info/exclude");
             let mut list = vec!["ls-files", "--others", "--exclude-standard", "-z"];
@@ -359,13 +362,19 @@ impl Open {
                 .exists()
                 .then(|| format!("--exclude-from={}", exclude.display()));
             list.extend(exclude.as_deref());
-            let new: Vec<u8> = self
-                .git(work, &list, &[])?
-                .split(|byte| *byte == 0)
-                // ^ A nested repository is listed as its folder; nothing of it is a file.
-                .filter(|path| !path.is_empty() && !path.ends_with(b"/"))
-                .flat_map(|path| path.iter().copied().chain([0]))
-                .collect();
+            let mut new = Vec::new();
+            for path in self.git(work, &list, &[])?.split(|byte| *byte == 0) {
+                // ^ A nested repository is listed as its folder.
+                if path.ends_with(b"/") {
+                    nested.push(Entry {
+                        status: b'A',
+                        special: true,
+                        path: String::from_utf8_lossy(path).into_owned(),
+                    });
+                } else if !path.is_empty() {
+                    new.extend(path.iter().copied().chain([0]));
+                }
+            }
             if !new.is_empty() {
                 let add = [
                     "add",
@@ -396,6 +405,8 @@ impl Open {
                 path: String::from_utf8(path.to_vec()).context("a file name is not UTF-8")?,
             });
         }
+        // ^ After git's own, whose patches come in this order.
+        entries.extend(nested);
         Ok(entries)
     }
 
@@ -506,7 +517,8 @@ fn shown(patch: &str) -> String {
         "index ",
         "--- ",
         "+++ ",
-        "new file mode",
+        // ^ A new file that runs keeps its line.
+        "new file mode 100644",
         "deleted file mode",
     ];
     let mut hunk = false;
@@ -711,18 +723,13 @@ fn write_file(target: &Path, bytes: &[u8], runs: bool) -> Result<()> {
         _ => 0o644,
     };
     let mode = if runs { mode | 0o111 } else { mode & !0o111 };
-    let part = folder.join(format!(".wsx-apply-{}", std::process::id()));
-    let written = std::fs::write(&part, bytes)
-        .and_then(|()| std::fs::set_permissions(&part, Permissions::from_mode(mode)))
-        .and_then(|()| {
-            // ^ A folder the deletions left empty.
-            let _ = std::fs::remove_dir(target);
-            std::fs::rename(&part, target)
-        });
-    if written.is_err() {
-        let _ = std::fs::remove_file(&part);
-    }
-    Ok(written?)
+    // ^ A folder the deletions left empty.
+    let _ = std::fs::remove_dir(target);
+    let options = AtomicWrite {
+        mode: Some(mode),
+        ..AtomicWrite::replace()
+    };
+    Ok(write_atomic(target, bytes, options)?)
 }
 
 /// Delete the copy and its changes. Returns how many files it had changed.

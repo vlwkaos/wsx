@@ -3,6 +3,7 @@
 import { api } from "./api.js";
 import { Frame } from "./bubbles.js";
 import { html, plural, useState } from "./lib.js";
+import { can } from "./store.js";
 import { confirmDialog } from "./ui.js";
 
 export const notApplied = (count) => `${plural(count, "file")} not applied`;
@@ -52,10 +53,10 @@ export function CopyCard({ project, chat, lead, changes, onDone }) {
               ? html`<p class="error need-error" role="alert">${failure}</p>`
               : !changes.error && html`<p class="check-state">Your checkout has not changed. Apply puts these in it, uncommitted.</p>`}
           </div>
-          <span class="check-acts copy-acts">
+          ${can("task_act") && html`<span class="check-acts copy-acts">
             <button class="button button-sm" type="button" data-tone="danger" disabled=${busy} onClick=${() => act("drop")}>Drop</button>
             ${!changes.error && html`<button class="button button-sm button-primary" type="button" disabled=${busy} onClick=${() => act("apply")}>Apply</button>`}
-          </span>
+          </span>`}
         </div>
       </div>
     <//>`;

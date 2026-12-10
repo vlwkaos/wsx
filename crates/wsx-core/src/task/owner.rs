@@ -204,7 +204,8 @@ pub fn apply_copy(
     }
     match super::private_copy::apply(&dir, seen) {
         Ok(files) => {
-            copy_ended(&dir, true, files)?;
+            // ^ The files are written: a note that cannot be appended does not undo them.
+            let _ = copy_ended(&dir, true, files);
             Ok(files)
         }
         Err(error) => {

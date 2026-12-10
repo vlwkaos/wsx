@@ -682,7 +682,7 @@ The owner reads and writes a private chat as any chat. Not closed: the owner's o
 
 | Owner's action | What happens |
 |---|---|
-| Apply (web card; TUI `A`; `wsx chat close <chat> --apply`) | writes only the files the diff names into the project's working tree, uncommitted, and removes the copy. Refused whole, naming the files, when the project has its own change to one (no merge); the chat is told, and its agent can pull. Refused for a link or a nested repository, when the changes moved since the owner saw them, and while the chat's turn runs. A write that fails keeps the copy; Apply again writes the rest |
+| Apply (web card; TUI `A`; `wsx chat close <chat> --apply`) | writes only the files the diff names into the project's working tree, uncommitted, and removes the copy. Refused whole, naming the files, when the project has its own change to one (no merge); the chat is told, and its agent can pull. Refused for a link or a nested repository, when the changes moved since the owner saw them (`--apply` and Home's close prompt take the copy as it is), and while the chat's turn runs. A write that fails keeps the copy; Apply again writes the rest |
 | Drop (web card; TUI `D`; `--drop`) | removes the copy and its changes |
 | Close | removes a copy that changed nothing; with changes it is refused until Apply or Drop |
 

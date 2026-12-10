@@ -36,6 +36,20 @@ fn apply_writes_only_what_the_owner_was_shown() {
     let (copy, made) = private_copy::ensure(&dir, &main).unwrap().unwrap();
     assert!(made);
 
+    // ^ A link, or a repository made inside the copy, is counted and refuses the whole Apply.
+    std::os::unix::fs::symlink("/etc/hosts", copy.join("hosts")).unwrap();
+    let refused = private_copy::apply(&dir, None).unwrap_err();
+    assert!(refused.to_string().contains("hosts is a link"), "{refused}");
+    std::fs::remove_file(copy.join("hosts")).unwrap();
+    std::fs::create_dir(copy.join("tool")).unwrap();
+    git(&copy.join("tool"), &["init", "-q"]);
+    std::fs::write(copy.join("tool/work.txt"), "work\n").unwrap();
+    assert_eq!(private_copy::pending(&dir).unwrap(), 1);
+    let refused = private_copy::apply(&dir, None).unwrap_err();
+    assert!(refused.to_string().contains("tool/ is a link"), "{refused}");
+    assert!(!main.join("hosts").exists() && !main.join("tool").exists());
+    std::fs::remove_dir_all(copy.join("tool")).unwrap();
+
     // ^ The copy's own attributes would have its patch say only that a binary file differs.
     std::fs::write(copy.join(".gitattributes"), "* binary\n").unwrap();
     std::fs::write(copy.join("run.sh"), "echo shown\n").unwrap();
