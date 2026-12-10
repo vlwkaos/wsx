@@ -203,6 +203,20 @@ The 5 with no marker for one message move: today the whole reply sits in the mai
 4. **Behavior change: an unquoted message answers only a question in its own place**, not the newest one anywhere.
 5. **A reply to events is placed by `Short.task` or `> task <n>`**, no longer by `#<n>` in a check-in's or routine's words (up to 22 old replies relied on it; migration keeps their place).
 
+## Replay of this chat's log
+
+The log up to 7306, drawn by the old code and by the new code after the rewrite (3872 message and reply rows before, 3875 after).
+
+| Replies | Change |
+|---|---|
+| 5090, 5882, 6738, 6916 | move from the main chat to #480's, #533's, #605's and #612's thread (the one message they marked) |
+| 6546, 6738, 6916 | a pointer in #593's thread, #597's thread and the main chat |
+| 7301 | words stay where they were; "Should I go with B?" belongs to its main-chat entry, not to #617's thread |
+| 7243 | no move: 7240's part was already in #617's thread; its three parts are now entries |
+| 6304, 7065, 7199, 7225, 7238, 7256, 7306 | no move, parts are now entries |
+
+502 muted lines become bubbles. 27 rows lose a thread name that was no row (`deep-refactor`) and already showed in the main chat. No question is open before or after. Threads listed: 193 before, 198 after.
+
 ## Proof
 
 - wsx-core: the 7240/7243 and 7298-7303 shapes land from stored fields; an old log migrates to the same places; 7301's question is in main; ids and keys map as above.
