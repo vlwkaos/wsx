@@ -89,13 +89,11 @@ pub fn message_states<'a>(
                 }
                 // ^ A turn's own reply (it has a usage; a post has none).
                 if usage.is_some() {
-                    states.retain(|id, state| {
-                        *state == MessageState::Answered || !taken.contains(id)
-                    });
+                    drop_unanswered(&mut states, &taken);
                 }
             }
             ChatEvent::Stopped { reason } if reason == STOPPED_BY_OWNER => {
-                states.retain(|id, state| *state == MessageState::Answered || !taken.contains(id));
+                drop_unanswered(&mut states, &taken);
             }
             ChatEvent::Stopped { .. } | ChatEvent::Limit { until: Some(_) } => {
                 for state in states.values_mut() {
@@ -112,6 +110,11 @@ pub fn message_states<'a>(
         states.remove(&id);
     }
     states
+}
+
+/// Forget the messages a turn took and did not answer: no turn takes them again.
+fn drop_unanswered(states: &mut HashMap<u64, MessageState>, taken: &HashSet<u64>) {
+    states.retain(|id, state| *state == MessageState::Answered || !taken.contains(id));
 }
 
 /// Give each owner message among `rows` its state, and each thread's root the state that follows.
@@ -534,13 +537,7 @@ pub fn listed(rows: &[ChatRow]) -> Vec<&ChatRow> {
     };
     let mut list: Vec<&ChatRow> = rows
         .iter()
-        .filter(|row| {
-            row.unread
-                || matches!(
-                    row.thread_state,
-                    Some(ThreadState::YourTurn | ThreadState::LeadWorking)
-                )
-        })
+        .filter(|row| row.unread || is_open(row))
         .collect();
     list.sort_by_key(|row| (rank(row), std::cmp::Reverse(row.unix_ms)));
     list
@@ -548,14 +545,14 @@ pub fn listed(rows: &[ChatRow]) -> Vec<&ChatRow> {
 
 /// The open threads of `rows`: the owner's turn or the lead's. The Threads pill counts them.
 pub fn open_count(rows: &[ChatRow]) -> usize {
-    rows.iter()
-        .filter(|row| {
-            matches!(
-                row.thread_state,
-                Some(ThreadState::YourTurn | ThreadState::LeadWorking)
-            )
-        })
-        .count()
+    rows.iter().filter(|row| is_open(row)).count()
+}
+
+fn is_open(row: &ChatRow) -> bool {
+    matches!(
+        row.thread_state,
+        Some(ThreadState::YourTurn | ThreadState::LeadWorking)
+    )
 }
 
 /// A task's To check items, the owner's answers to them and the lead's replies are one thread:

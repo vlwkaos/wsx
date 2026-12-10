@@ -215,7 +215,7 @@ function Reservoir({ project, open, items, tasks, waiting, threads, every, onEve
           <div class="reservoir-head">
             <span class="reservoir-title">${label}</span>
             ${open === "threads" && yours.length < threads.length && (yours.length > 0 || !every) ? html`
-              <button class="link-action" type="button" aria-pressed=${!every} onClick=${() => onEvery(!every)}>${every ? "Your turn" : "All"}</button>` : null}
+              <button class="link-action" type="button" aria-pressed=${every} onClick=${() => onEvery(!every)}>${every ? "Your turn" : "All"}</button>` : null}
             <button class="icon-button reservoir-close" type="button" aria-label=${`Close ${label}`} title=${`Close ${label}`} onClick=${close}><${Icon} name="down" /></button>
           </div>
           <div class="reservoir-scroll">

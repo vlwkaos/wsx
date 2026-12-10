@@ -160,7 +160,9 @@ A thread says `Your turn`, `Lead working` or `Done` (`thread::ThreadState`). Eac
 says where it stands (`thread::message_states`, from the log alone): `Waiting` (logged), `Read`
 (`delivered`: a turn has it), then answered (a reply names it in `to`, a stand-in's does not),
 which shows no mark. A turn that ends with no reply (`stopped`, `limit`) leaves it waiting, a held
-turn that runs again logs its ids `delivered` again, and the owner's stop drops what a turn had.
+turn that runs again logs its ids `delivered` again. The owner's stop drops what a turn had, and
+so does a later turn's reply: no turn takes that again. A stand-in's call logs no delivery, so what
+it answers stays `Waiting` for the lead.
 
 ## Working copy
 

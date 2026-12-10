@@ -395,14 +395,14 @@ fn a_message_said_in_a_thread_lists_it_at_once() {
     let chat = get("/chat");
     assert_eq!(chat["threads"][0]["key"], root.as_str(), "{chat}");
     assert_eq!(chat["threads"][0]["thread_state"], "lead_working", "{chat}");
-    let state = chat["states"][&id].as_str().unwrap_or_default();
-    assert!(["waiting", "read"].contains(&state), "{chat}");
+    // ^ A held turn makes no tool call, so it takes nothing more.
+    assert_eq!(chat["states"][&id], "waiting", "{chat}");
     let overview = get("");
     assert_eq!(overview["counts"]["threads"], 1, "{overview}");
     assert_eq!(overview["chats"][0]["counts"]["threads"], 1, "{overview}");
 
     // ^ The places come from the log: the turn's message is in the main chat.
-    assert_eq!(chat["reading"][0], Value::Null, "{chat}");
+    assert_eq!(chat["reading"], json!([null]), "{chat}");
     fs::write(go, "").unwrap();
     let done = until("both answered", &|chat| {
         chat["states"]

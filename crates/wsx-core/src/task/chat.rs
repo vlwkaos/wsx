@@ -704,8 +704,9 @@ pub struct ChatRow {
     /// show it as waiting, after the other rows.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub queued: bool,
-    /// On an owner message: where it stands (`thread::message_states`).
-    #[serde(skip_serializing_if = "Option::is_none")]
+    /// On an owner message: where it stands (`thread::message_states`). The web reads it from
+    /// the chat's `states`, whole in every read.
+    #[serde(skip)]
     pub message_state: Option<super::thread::MessageState>,
     /// The key of the row this one is a reply in (`thread::place`): the thread shows it, the
     /// main chat does not, except an open ask (docs/design/task-threads.md "Threads").

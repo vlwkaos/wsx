@@ -21,6 +21,19 @@ const { shownTrays, trayCounts, TRAYS } = await import("../web/trays.js");
 const lead = { kind: "message", author: "manager" };
 const owner = { kind: "message", author: "owner" };
 
+// ^ A row kept from an earlier read takes what is whole in the newest one.
+test("a kept row takes its message's state, its thread's dots and a thread that left the list", () => {
+  const kept = [
+    { kind: "message", key: "message-3", author: "owner", id: 3, unix_ms: 1, message_state: "waiting" },
+    { kind: "message", key: "reply-1", author: "manager", id: 1, unix_ms: 2, thread_state: "lead_working" },
+    { kind: "message", key: "reply-2", author: "manager", id: 2, unix_ms: 3, thread_state: "lead_working" },
+  ];
+  const now = { states: { 3: "read" }, reading: ["reply-1"], threads: [{ key: "reply-1", thread_state: "lead_working" }] };
+  const rows = conversation(kept, [], [], [], [], now);
+  assert.deepEqual(rows.map((row) => [row.message_state, row.thread_state, row.reading]),
+    [["read", undefined, false], [undefined, "lead_working", true], [undefined, "done", false]]);
+});
+
 test("the typing bubble joins the lead's bubble when it is the last row", () => {
   assert.equal(leadSpeaksLast([owner, lead]), true);
 });
