@@ -521,7 +521,8 @@ pub fn flow(
             super::status::span(super::now_unix_ms().saturating_sub(on.since_unix_ms))
         ));
     }
-    if let Some(step) = step {
+    // ^ A working task's label already names its step (`status::working`): said once.
+    if let Some(step) = step.filter(|_| record.state != TaskState::Working) {
         phrase.push(format!(
             "{} {}/{}",
             step.name,
