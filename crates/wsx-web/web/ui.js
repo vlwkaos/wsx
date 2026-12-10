@@ -122,12 +122,12 @@ export function confirmDialog({ title, text, confirm, alt, danger = false }) {
     cancel.addEventListener("click", () => dialog.close("cancel"));
     accept.addEventListener("click", () => dialog.close("confirm"));
     // ^ A second action, as Drop beside Apply: the answer is then "alt".
-    const other = alt ? element("button", { type: "button", className: "button button-danger", textContent: alt }) : "";
-    other?.addEventListener?.("click", () => dialog.close("alt"));
+    const other = alt && element("button", { type: "button", className: "button button-danger", textContent: alt });
+    if (other) other.addEventListener("click", () => dialog.close("alt"));
     dialog.append(
       element("h2", { id: "dialog-title", className: "sheet-title", textContent: title }),
       element("p", { className: "muted", textContent: text }),
-      element("div", { className: "actions sheet-actions" }, cancel, other, accept),
+      element("div", { className: "actions sheet-actions" }, ...[cancel, other, accept].filter(Boolean)),
     );
     dialog.addEventListener("close", () => {
       dialog.remove();

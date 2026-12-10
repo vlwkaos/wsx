@@ -9,6 +9,7 @@ use super::store::{self, ChatDir};
 use anyhow::{bail, Context, Result};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
+use std::ffi::OsStr;
 use std::fs::{File, OpenOptions, Permissions};
 use std::io::{Read, Write};
 use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
@@ -212,7 +213,9 @@ struct Open {
     record: Record,
     copy: PathBuf,
     scratch: Scratch,
-    objects: std::ffi::OsString,
+    /// The project's object folder: what the changes are counted against is read from it alone,
+    /// so no object the agent wrote can stand in for one of the project's.
+    objects: PathBuf,
     /// The commit the changes are counted from.
     base: String,
 }
@@ -252,11 +255,7 @@ impl Open {
             );
         }
         let copy = path(dir);
-        let mut objects = super::copy::git_common_dir(&record.main)?
-            .join("objects")
-            .into_os_string();
-        objects.push(":");
-        objects.push(copy.join(".git/objects"));
+        let objects = super::copy::git_common_dir(&record.main)?.join("objects");
         let base = record.base.clone();
         let mut open = Self {
             record,
@@ -270,6 +269,16 @@ impl Open {
     }
 
     fn git(&self, work: &Path, args: &[&str], input: &[u8]) -> Result<Vec<u8>> {
+        self.git_reading(self.objects.as_os_str(), work, args, input)
+    }
+
+    fn git_reading(
+        &self,
+        objects: &OsStr,
+        work: &Path,
+        args: &[&str],
+        input: &[u8],
+    ) -> Result<Vec<u8>> {
         let mut command = Command::new("git");
         command
             .args(["--literal-pathspecs", "-c", "core.hooksPath=/dev/null"])
@@ -280,7 +289,10 @@ impl Open {
             .arg(work)
             .args(args)
             .current_dir(work)
-            .env("GIT_ALTERNATE_OBJECT_DIRECTORIES", &self.objects)
+            .env("GIT_ALTERNATE_OBJECT_DIRECTORIES", objects)
+            // ^ The base's `.gitattributes`, not one the agent wrote: it cannot hide a file's
+            // lines from the patch.
+            .env("GIT_ATTR_SOURCE", &self.base)
             .env_remove("GIT_INDEX_FILE")
             .env_remove("GIT_OBJECT_DIRECTORY")
             .stdin(Stdio::piped())
@@ -310,16 +322,23 @@ impl Open {
         let newer = || -> Option<String> {
             let theirs = head_of(&self.copy)?;
             let ours = super::copy::resolve_commit(&self.record.main, "HEAD").ok()?;
+            // ^ The copy's commits are read here only, and what they name is checked against
+            // the project's own.
+            let mut both = self.objects.clone().into_os_string();
+            both.push(":");
+            both.push(self.copy.join(".git/objects"));
             let merged = self
-                .git(&self.copy, &["merge-base", &theirs, &ours], &[])
+                .git_reading(&both, &self.copy, &["merge-base", &theirs, &ours], &[])
                 .ok()?;
             let merged = String::from_utf8(merged).ok()?.trim().to_string();
-            self.git(
-                &self.copy,
-                &["merge-base", "--is-ancestor", &self.record.base, &merged],
-                &[],
-            )
-            .ok()?;
+            for (older, newer) in [(&self.record.base, &merged), (&merged, &ours)] {
+                self.git(
+                    &self.copy,
+                    &["merge-base", "--is-ancestor", older, newer],
+                    &[],
+                )
+                .ok()?;
+            }
             Some(merged)
         };
         newer().unwrap_or_else(|| self.record.base.clone())
@@ -391,8 +410,39 @@ impl Open {
         args
     }
 
+    /// Every changed path with the copy's file there, none for a deletion.
+    fn files(&self) -> Result<Vec<(Entry, Option<(Vec<u8>, bool)>)>> {
+        self.entries(&self.copy, true)?
+            .into_iter()
+            .map(|entry| {
+                let file = match entry.status {
+                    b'D' => None,
+                    _ if entry.special => None,
+                    _ => read_file(&self.copy, &entry.path)?,
+                };
+                Ok((entry, file))
+            })
+            .collect()
+    }
+
+    /// A digest of the base and of the bytes themselves, which Apply writes.
+    fn seal(&self, files: &[(Entry, Option<(Vec<u8>, bool)>)]) -> String {
+        let mut seal = Sha256::new();
+        seal.update(&self.base);
+        for (entry, file) in files {
+            seal.update(entry.path.as_bytes());
+            seal.update([0, entry.status]);
+            if let Some((bytes, runs)) = file {
+                seal.update([u8::from(*runs)]);
+                seal.update(Sha256::digest(bytes));
+            }
+        }
+        seal.finalize().iter().map(|b| format!("{b:02x}")).collect()
+    }
+
     fn changes(&self) -> Result<Changes> {
-        let entries = self.entries(&self.copy, true)?;
+        let read = self.files()?;
+        let seal = self.seal(&read);
         let text = String::from_utf8_lossy(&self.git(&self.copy, &self.diff(&["--patch"]), &[])?)
             .into_owned();
         // ^ One chunk for each entry in the same order; a change of type has two.
@@ -404,9 +454,8 @@ impl Open {
             }
         }
         let mut chunks = chunks.into_iter();
-        let mut seal = Sha256::new();
         let mut files = Vec::new();
-        for entry in entries {
+        for (entry, _) in read {
             let mut patch: String = chunks
                 .by_ref()
                 .take(1 + usize::from(entry.status == b'T'))
@@ -420,14 +469,6 @@ impl Open {
                     Some(b'-') if hunk => removed += 1,
                     _ => {}
                 }
-            }
-            seal.update(entry.path.as_bytes());
-            seal.update([0, entry.status]);
-            // ^ The whole patch, and the bytes: a binary file's patch says only that it differs.
-            seal.update(patch.as_bytes());
-            if let Ok(Some((bytes, runs))) = read_file(&self.copy, &entry.path) {
-                seal.update([u8::from(runs)]);
-                seal.update(Sha256::digest(bytes));
             }
             patch = shown(&patch);
             if patch.len() > PATCH_BYTES {
@@ -450,7 +491,6 @@ impl Open {
                 patch,
             });
         }
-        let seal = seal.finalize().iter().map(|b| format!("{b:02x}")).collect();
         Ok(Changes { files, seal })
     }
 }
@@ -558,48 +598,42 @@ pub fn apply(dir: &ChatDir, seen: Option<&str>) -> Result<usize> {
     let Some(open) = Open::new(dir)? else {
         bail!("chat {} has no changes to apply", dir.name());
     };
-    if let Some(seen) = seen {
-        if open.changes()?.seal != seen {
-            bail!("the changes moved since they were shown; look again, then apply");
-        }
-    }
-    let entries = open.entries(&open.copy, true)?;
-    if entries.is_empty() {
+    let wanted = open.files()?;
+    if wanted.is_empty() {
         bail!("chat {} has no changes to apply", dir.name());
     }
+    // ^ Of the very bytes written below: the agent may still be at work.
+    if seen.is_some_and(|seen| seen != open.seal(&wanted)) {
+        bail!("the changes moved since they were shown; look again, then apply");
+    }
     let main = &open.record.main;
-    let mut wanted = Vec::new();
-    for entry in &entries {
+    for (entry, file) in &wanted {
         if entry.special {
             bail!(
                 "not applied: {} is a link or a nested repository, which Apply does not write",
                 entry.path
             );
         }
-        let file = match entry.status {
-            b'D' => None,
-            _ => Some(
-                read_file(&open.copy, &entry.path)?
-                    .with_context(|| format!("{} is gone from the copy", entry.path))?,
-            ),
-        };
-        wanted.push((entry, file));
+        if entry.status != b'D' && file.is_none() {
+            bail!("{} is gone from the copy", entry.path);
+        }
     }
+    let count = wanted.len();
     let own: Vec<String> = open
         .entries(main, false)?
         .into_iter()
         .map(|entry| entry.path)
         .collect();
-    let deleted: std::collections::HashSet<&str> = entries
+    let deleted: std::collections::HashSet<&str> = wanted
         .iter()
-        .filter(|entry| entry.status == b'D')
-        .map(|entry| entry.path.as_str())
+        .filter(|(entry, _)| entry.status == b'D')
+        .map(|(entry, _)| entry.path.as_str())
         .collect();
     let mut conflicts = Vec::new();
     let mut writes = Vec::new();
-    for (entry, file) in wanted {
+    for (entry, file) in &wanted {
         let have = read_file(main, &entry.path)?;
-        if have == file {
+        if have == *file {
             continue;
         }
         let conflict = match entry.status {
@@ -622,7 +656,7 @@ pub fn apply(dir: &ChatDir, seen: Option<&str>) -> Result<usize> {
         if conflict {
             conflicts.push(entry.path.clone());
         }
-        writes.push((entry.path.as_str(), file));
+        writes.push((entry.path.as_str(), file.as_ref()));
     }
     if !conflicts.is_empty() {
         return Err(Conflict(conflicts).into());
@@ -642,11 +676,10 @@ pub fn apply(dir: &ChatDir, seen: Option<&str>) -> Result<usize> {
                     parent = folder.parent();
                 }
             }
-            Some((bytes, runs)) => write_file(&target, &bytes, runs)
+            Some((bytes, runs)) => write_file(&target, bytes, *runs)
                 .with_context(|| format!("cannot write {path} into the project"))?,
         }
     }
-    let count = entries.len();
     forget(dir)?;
     Ok(count)
 }

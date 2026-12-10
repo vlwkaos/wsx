@@ -1827,8 +1827,9 @@ impl ChatRunner {
             );
         }
         // ^ No turn runs here: a program updated since the agent started, a goal or a name the
-        // owner changed since, or a copy of the project applied or dropped, is replaced by an agent that resumes the same conversation (or, when
-        // the new instructions need it, a new one), through the start below.
+        // owner changed since, or a copy of the project applied or dropped, is replaced by an
+        // agent that resumes the same conversation (or, when the new instructions need it, a
+        // new one), through the start below.
         if self.state.agent_session.is_some() {
             let new_goal = || chats::goal(&self.dir) != self.agent_goal;
             let change = self.agent.as_ref().and_then(|agent| {

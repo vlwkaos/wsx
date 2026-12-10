@@ -1,0 +1,67 @@
+//! What the owner is shown of a private chat's copy is what Apply writes, whatever the copy's
+//! agent put in it. ref: docs/tasks.md "Private chats"
+
+use std::path::Path;
+use std::process::Command;
+use wsx_core::task::{chats, private_copy};
+
+fn git(dir: &Path, args: &[&str]) {
+    let done = Command::new("git")
+        .args(["-c", "user.name=t", "-c", "user.email=t@t", "-C"])
+        .arg(dir)
+        .args(args)
+        .output()
+        .unwrap();
+    assert!(done.status.success(), "{args:?}: {done:?}");
+}
+
+#[test]
+fn apply_writes_only_what_the_owner_was_shown() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../.work")
+        .join(format!("private-copy-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(&root).unwrap();
+    let root = root.canonicalize().unwrap();
+    // SAFETY: this file has one test; nothing else reads the environment meanwhile.
+    unsafe { std::env::set_var("XDG_STATE_HOME", root.join("state")) };
+    let main = root.join("project");
+    std::fs::create_dir(&main).unwrap();
+    git(&main, &["init", "-q"]);
+    std::fs::write(main.join("run.sh"), "echo start\n").unwrap();
+    git(&main, &["add", "."]);
+    git(&main, &["commit", "-q", "-m", "start"]);
+    chats::create("demo-1", "secret", None, None, false).unwrap();
+    let dir = chats::open_chat("secret").unwrap();
+    let (copy, made) = private_copy::ensure(&dir, &main).unwrap().unwrap();
+    assert!(made);
+
+    // ^ The copy's own attributes would have its patch say only that a binary file differs.
+    std::fs::write(copy.join(".gitattributes"), "* binary\n").unwrap();
+    std::fs::write(copy.join("run.sh"), "echo shown\n").unwrap();
+    let shown = private_copy::changes(&dir).unwrap().unwrap();
+    let patch = &shown
+        .files
+        .iter()
+        .find(|f| f.path == "run.sh")
+        .unwrap()
+        .patch;
+    assert!(patch.contains("+echo shown"), "{patch}");
+
+    // ^ The agent goes on after the owner looked.
+    std::fs::write(copy.join("run.sh"), "echo later\n").unwrap();
+    let refused = private_copy::apply(&dir, Some(&shown.seal)).unwrap_err();
+    assert!(refused.to_string().contains("moved"), "{refused}");
+    assert_eq!(
+        std::fs::read_to_string(main.join("run.sh")).unwrap(),
+        "echo start\n"
+    );
+
+    let shown = private_copy::changes(&dir).unwrap().unwrap();
+    assert_eq!(private_copy::apply(&dir, Some(&shown.seal)).unwrap(), 2);
+    assert_eq!(
+        std::fs::read_to_string(main.join("run.sh")).unwrap(),
+        "echo later\n"
+    );
+    let _ = std::fs::remove_dir_all(&root);
+}
