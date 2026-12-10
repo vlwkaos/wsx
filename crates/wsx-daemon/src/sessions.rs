@@ -238,6 +238,9 @@ pub(crate) fn create_session(
             "session.created",
             session_id.0,
         )?;
+        if let Some(sandbox) = crate::peer::sandbox() {
+            state.sandbox_panes.insert(pane_id, sandbox);
+        }
         (cwd, session_id, pane_id, terminal_id, revision)
     };
     let spawned = spawn_runtime(daemon, pane_id, terminal_id, &cwd, &recipe);
@@ -378,6 +381,9 @@ pub(crate) fn split_pane(
         return Err(error);
     }
     state.runtimes.insert(pane_id, Arc::clone(&runtime));
+    if let Some(sandbox) = crate::peer::sandbox() {
+        state.sandbox_panes.insert(pane_id, sandbox);
+    }
     publish(daemon, &mut state, revision, "pane.created", pane_id.0);
     if runtime.exited() {
         record_terminal_exit(daemon, &mut state, pane_id);

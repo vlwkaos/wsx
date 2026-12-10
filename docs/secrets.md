@@ -71,7 +71,7 @@ That text (`secret::ROUTINE_GUARD`) is in:
 
 Routine output and events stay redacted ("Redaction").
 
-wsxd reads who speaks once per connection, after its hello (`secret::Peer`): `LOCAL_PEERPID`, then `sandbox_check(pid, NULL, 0)`, and the hello's `actor` (`WSX_TASK_ACTOR`, which every client sends when it is set). A sandboxed peer counts only when wsxd itself runs outside a sandbox: a wsxd a test starts inside a task's boundary shares the boundary with its peers. A process wsxd starts with no peer (a restored pane) gets no value.
+wsxd reads who speaks once per connection, after its hello (`peer::Peer`, which also decides [who may stop or replace wsxd](daemon-live-upgrade.md#who-may-stop-or-replace-wsxd)): `LOCAL_PEERPID`, then `sandbox_check(pid, NULL, 0)`, and the hello's `actor` (`WSX_TASK_ACTOR`, which every client sends when it is set). A sandboxed peer counts only when wsxd itself runs outside a sandbox: a wsxd a test starts inside a task's boundary shares the boundary with its peers. A process wsxd starts with no peer (a restored pane) gets no value.
 
 ## Threat model
 

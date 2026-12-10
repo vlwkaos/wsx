@@ -1217,3 +1217,86 @@ fn event_monitor_reports_one_reason_per_outage_when_the_restart_fails() {
         other => panic!("{other:?}"),
     }
 }
+
+#[test]
+fn a_refused_upgrade_of_a_sandboxed_client_keeps_the_running_daemon() {
+    let (path, listener) = test_listener("sandboxed-upgrade");
+    let server_path = path.clone();
+    // ^ An older wsxd that refuses this client's handoff, as it refuses a sandboxed process.
+    let server = thread::spawn(move || {
+        let capabilities = super::super::domain::Capabilities {
+            daemon_revision_coordination: true,
+            version_coordination: true,
+            live_handoff: true,
+            ..current_capabilities()
+        };
+        let mut refused = false;
+        while !refused {
+            let (mut stream, _) = listener.accept().unwrap();
+            while let Ok(request) = read_json_line::<Request>(&mut stream, MAX_RESPONSE_BYTES) {
+                let response = match request {
+                    Request::Hello { .. } => Response::Hello {
+                        protocol: PROTOCOL_VERSION,
+                        epoch: 7,
+                        capabilities: capabilities.clone(),
+                    },
+                    Request::Snapshot => Response::Snapshot(super::super::domain::Snapshot {
+                        protocol: PROTOCOL_VERSION,
+                        epoch: 7,
+                        revision: 1,
+                        projects: Vec::new(),
+                        worktrees: Vec::new(),
+                        sessions: Vec::new(),
+                        panes: Vec::new(),
+                        listening_ports: Vec::new(),
+                        pane_activity: Vec::new(),
+                        plugin_sidecars: Vec::new(),
+                        capabilities: capabilities.clone(),
+                    }),
+                    Request::LifecycleStatus => {
+                        Response::Lifecycle(super::super::domain::DaemonLifecycle {
+                            protocol: PROTOCOL_VERSION,
+                            epoch: 7,
+                            binary_id: "0.22.1:1:2:3:10".into(),
+                            version: "0.22.1".into(),
+                            daemon_revision: super::super::protocol::DAEMON_REVISION - 1,
+                            started_unix_ms: 1,
+                            phase: super::super::domain::DaemonPhase::Ready,
+                            live_runtimes: 1,
+                            active_clients: 1,
+                            active_tuis: 0,
+                            recovered_from_backup: false,
+                            replacement_target: None,
+                            replacement_target_version: String::new(),
+                            replacement_blockers: vec![],
+                            last_handoff_error: None,
+                        })
+                    }
+                    Request::PrepareHandoff { .. } => {
+                        refused = true;
+                        Response::Error(super::super::protocol::ApiError::new(
+                            "sandboxed_peer",
+                            "a sandboxed process (pid 1) cannot stop or replace wsxd",
+                        ))
+                    }
+                    other => panic!("{other:?}"),
+                };
+                send_response(&mut stream, &response);
+                if refused {
+                    break;
+                }
+            }
+        }
+        drop(listener);
+        std::fs::remove_file(server_path).unwrap();
+    });
+
+    let executable = std::env::current_exe().unwrap();
+    assert_eq!(
+        ensure_available_with_binary(&Client::new(path), false, &executable).unwrap(),
+        Availability::UpgradeFailed {
+            reason: "a sandboxed process (pid 1) cannot stop or replace wsxd".into()
+        }
+    );
+    server.join().unwrap();
+}

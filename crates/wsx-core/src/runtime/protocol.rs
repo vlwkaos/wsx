@@ -105,7 +105,9 @@ pub const WSX_VERSION: &str = env!("CARGO_PKG_VERSION");
 // `done_observed` or `pane_lifecycle`.
 // Revision 56 holds the secret store (`secret`, docs/secrets.md): one Keychain item, values in
 // the environment of project commands, redacted output, passkey-checked reveals.
-pub const DAEMON_REVISION: u32 = 56;
+// Revision 57 refuses a sandboxed peer's stop, restart and handoff of wsxd, and its close of a
+// session or pane it did not create (docs/daemon-live-upgrade.md "Who may stop or replace wsxd").
+pub const DAEMON_REVISION: u32 = 57;
 
 /// Most live panes one live handoff carries (exited panes go as screens and do not count). More defer a handoff for good (`HandoffUnavailable`),
 /// so `wsx daemon restart` does not wait for it. ref: docs/daemon-live-upgrade.md "Restart and stop"

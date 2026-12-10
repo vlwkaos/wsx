@@ -22,7 +22,7 @@ fn keychain() -> io::Result<Option<std::path::PathBuf>> {
     let named = std::env::var_os(KEYCHAIN_ENV)
         .filter(|path| !path.is_empty())
         .map(std::path::PathBuf::from);
-    if !crate::secret::self_sandboxed() {
+    if !crate::peer::self_sandboxed() {
         return Ok(named);
     }
     let Some(path) = named else {

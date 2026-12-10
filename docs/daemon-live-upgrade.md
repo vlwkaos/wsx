@@ -108,6 +108,21 @@ The start path is the path the shell resolved, for example the Homebrew link in 
 
 `wsx daemon stop` ends every program in every session. It refuses while a session has a running terminal, prints the number, and names `wsx daemon restart`. `--force` stops anyway. A daemon that cannot report its sessions also needs `--force`.
 
+## Who may stop or replace wsxd
+
+wsxd decides this itself, from the kernel's peer of the connection (`peer::Peer`: `LOCAL_PEERPID`, then `sandbox_check`), so a caller cannot drop it as it drops `WSX_TASK_ACTOR`. A Seatbelt-sandboxed peer gets the error `sandboxed_peer` for:
+
+| Request | A sandboxed peer |
+| --- | --- |
+| `Shutdown`, `PrepareHandoff`, also from a build of another protocol | Refused. |
+| `SessionClose`, `PaneClose` | Only panes its own sandbox started; for a session, all of its panes. |
+
+- Every other request answers it as any peer (secrets: [secrets.md](secrets.md)).
+- Its own sandbox is every process under the first confined one (that process's pid and start time). wsxd keeps who started a pane in memory only: after a restart or handoff a sandboxed peer closes none.
+- A client whose automatic upgrade is refused works with the running wsxd and shows the reason as a failed upgrade.
+- A wsxd that is itself sandboxed (a test inside a task's boundary) treats every peer as the owner.
+- A command wsxd starts runs outside the caller's sandbox, so this alone does not hold an agent in: every agent profile also denies wsxd's socket (`task/boundary.rs`).
+
 ## Transition marker
 
 When the handoff starts, the source daemon writes `handoff:<unix_ms>` to the lifecycle marker beside the socket, before it tells any client. The successor writes `ready` when it publishes the socket. A rollback also writes `ready`.

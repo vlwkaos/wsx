@@ -49,6 +49,7 @@ mod lifetime;
 mod live_handoff;
 mod machine;
 mod panel;
+mod peer;
 mod recovery;
 mod routine;
 mod scanners;
@@ -337,6 +338,9 @@ struct State {
     /// Panes whose process started with a project's secret values in its environment
     /// (docs/secrets.md "The model"). A live handoff carries it; a new process sets it again.
     secret_panes: HashSet<PaneId>,
+    /// The sandbox that created a pane, for panes a sandboxed peer started (`peer::guard`). Only
+    /// in memory: after a restart or handoff a sandboxed peer closes none of them.
+    sandbox_panes: HashMap<PaneId, peer::Sandbox>,
     leases: HashMap<PaneId, Lease>,
     transferred_streams: VecDeque<StreamLease>,
     events: VecDeque<Event>,
@@ -395,6 +399,7 @@ impl State {
         self.forget_pane_observations(pane_id);
         self.forget_pane_leases(pane_id);
         self.terminal_operation_locks.remove(&pane_id);
+        self.sandbox_panes.remove(&pane_id);
         self.runtimes.remove(&pane_id)
     }
 

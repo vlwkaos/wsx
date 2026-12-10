@@ -37,6 +37,7 @@ fn agent_test_daemon(persisted: Persisted) -> (Arc<Daemon>, PathBuf) {
             agent_presence_leases: HashMap::new(),
             agent_wake_tokens: HashMap::new(),
             claude_reconciliations: HashMap::new(),
+            sandbox_panes: HashMap::new(),
             compactions: HashMap::new(),
             terminal_operation_locks: HashMap::new(),
             listening_ports: HashMap::new(),
@@ -4382,7 +4383,7 @@ fn an_agent_neither_continues_nor_waits_on_an_exchange_in_a_pane_with_secrets() 
     });
     let (daemon, path) = agent_test_daemon(persisted);
     lock(&daemon.state).secret_panes.insert(PaneId(4));
-    crate::secret::Peer::acting_for("lead").enter();
+    crate::peer::Peer::acting_for("lead").enter();
     let exchange_id = AgentExchangeId(7);
     let wait = || Request::AgentExchangeWait {
         exchange_id,

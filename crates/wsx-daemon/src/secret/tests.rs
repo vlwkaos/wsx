@@ -85,6 +85,7 @@ fn owner() {
         pid: 1,
         sandboxed: false,
         actor: None,
+        sandbox: None,
     }
     .enter();
 }
@@ -161,6 +162,7 @@ fn only_a_confirmed_reveal_carries_a_value() {
         pid: 2,
         sandboxed: true,
         actor: None,
+        sandbox: None,
     }
     .enter();
     answers.push(handle(Action::Challenge {

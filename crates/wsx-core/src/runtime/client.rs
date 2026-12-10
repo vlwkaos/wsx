@@ -1204,6 +1204,19 @@ fn ensure_available_with_binary(
                         blockers,
                     })
                 }
+                // ^ wsxd upgrades for no sandboxed caller and keeps serving it.
+                Response::Error(error)
+                    if error.code == "sandboxed_peer"
+                        && (compatible || compatibility_protocol.is_some()) =>
+                {
+                    set_active_protocol(
+                        client.socket(),
+                        compatibility_protocol.unwrap_or(PROTOCOL_VERSION),
+                    );
+                    Ok(Availability::UpgradeFailed {
+                        reason: error.message,
+                    })
+                }
                 Response::Replacement { live_runtimes, .. } => Err(io::Error::new(
                     io::ErrorKind::AlreadyExists,
                     format!(

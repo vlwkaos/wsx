@@ -467,7 +467,7 @@ pub fn find(_pick: impl Fn(&[&[u8]], &[&[u8]]) -> bool) -> Vec<libc::pid_t> {
 
 /// A process's parent and its start time, which tells it from a newer process with its pid.
 /// None when it is gone, or on Linux.
-pub(crate) fn born(pid: libc::pid_t) -> Option<(libc::pid_t, (u64, u64))> {
+pub fn born(pid: libc::pid_t) -> Option<(libc::pid_t, (u64, u64))> {
     #[cfg(target_os = "macos")]
     {
         // SAFETY: a zeroed proc_bsdinfo is valid, and proc_pidinfo writes at most its size.

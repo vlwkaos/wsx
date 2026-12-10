@@ -46,6 +46,7 @@ pub(crate) fn handle_inner(daemon: &Arc<Daemon>, request: Request) -> Result<Res
             | Request::Secret { .. }
     ))
     .then(|| lock(&daemon.mutation_lock));
+    crate::peer::guard(daemon, &request)?;
     if !matches!(&request, Request::Hello { .. } | Request::LifecycleStatus)
         && lock(&daemon.state).handoff_in_progress
     {

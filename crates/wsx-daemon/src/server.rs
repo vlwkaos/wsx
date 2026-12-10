@@ -34,6 +34,7 @@ pub(crate) fn new_state(persisted: Persisted) -> State {
         agent_presence_leases: HashMap::new(),
         agent_wake_tokens: HashMap::new(),
         claude_reconciliations: HashMap::new(),
+        sandbox_panes: HashMap::new(),
         compactions: HashMap::new(),
         terminal_operation_locks: HashMap::new(),
         listening_ports: HashMap::new(),
@@ -545,8 +546,8 @@ pub(crate) fn serve_client(mut stream: UnixStream, daemon: Arc<Daemon>) -> io::R
         );
     };
     let compatible = protocol == PROTOCOL_VERSION;
-    // ^ Who speaks here decides what its requests may do with secrets (docs/secrets.md).
-    crate::secret::Peer::of(&stream, actor).enter();
+    // ^ Who speaks here decides what its requests may do (`peer`).
+    crate::peer::Peer::of(&stream, actor).enter();
     write_response(
         &mut stream,
         Response::Hello {

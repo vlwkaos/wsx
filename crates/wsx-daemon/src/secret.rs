@@ -2,9 +2,12 @@
 //! once on a thread of its own and kept in memory; a change rewrites it in place. A value leaves
 //! wsxd only in the environment of a process wsxd starts for a project, or in the answer to a
 //! web reveal that passed the device's passkey.
-use crate::{lock, secret_passkey as passkey, Daemon};
+use crate::{
+    lock,
+    peer::{self, Peer},
+    secret_passkey as passkey, Daemon,
+};
 use std::{
-    cell::RefCell,
     path::{Path, PathBuf},
     sync::{Arc, Condvar, Mutex, OnceLock, Weak},
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
@@ -16,83 +19,6 @@ use wsx_core::secret::{
     DOCUMENT_VERSION, GLOBAL, MAX_ITEM_BYTES, MAX_VALUE_BYTES, PASSKEY_CODE_SECONDS,
 };
 use zeroize::Zeroizing;
-
-/// Who speaks on this connection: set once after its hello (`server::serve_client`), read by
-/// the requests it sends. A process wsxd starts with no peer (a restore) gets no value.
-#[derive(Debug, Clone)]
-pub(crate) struct Peer {
-    pid: i32,
-    sandboxed: bool,
-    actor: Option<String>,
-}
-
-thread_local! {
-    static PEER: RefCell<Option<Peer>> = const { RefCell::new(None) };
-}
-
-impl Peer {
-    /// The peer of `stream`. A sandboxed peer counts only when wsxd itself runs outside a
-    /// sandbox; inside one (a test in a task's boundary) all its peers share it.
-    pub(crate) fn of(stream: &std::os::unix::net::UnixStream, actor: Option<String>) -> Self {
-        let pid = wsx_core::runtime::peer_pid(stream).unwrap_or(-1);
-        Self {
-            pid,
-            sandboxed: !self_sandboxed() && (pid <= 0 || sandboxed(pid)),
-            actor,
-        }
-    }
-
-    #[cfg(test)]
-    pub(crate) fn acting_for(actor: &str) -> Self {
-        Self {
-            pid: 1,
-            sandboxed: false,
-            actor: Some(actor.into()),
-        }
-    }
-
-    pub(crate) fn enter(self) {
-        PEER.with(|peer| *peer.borrow_mut() = Some(self));
-    }
-
-    /// Why this peer gets no value and makes no change: none for the owner.
-    fn refusal(&self) -> Option<String> {
-        if self.sandboxed {
-            Some(format!("sandboxed pid {}", self.pid))
-        } else {
-            self.actor.as_ref().map(|actor| format!("agent {actor}"))
-        }
-    }
-}
-
-fn current_peer() -> Option<Peer> {
-    PEER.with(|peer| peer.borrow().clone())
-}
-
-/// Whether Seatbelt confines `pid`.
-#[cfg(target_os = "macos")]
-fn sandboxed(pid: i32) -> bool {
-    extern "C" {
-        fn sandbox_check(
-            pid: libc::pid_t,
-            operation: *const libc::c_char,
-            kind: libc::c_int,
-            ...
-        ) -> libc::c_int;
-    }
-    // SAFETY: no operation and SANDBOX_FILTER_NONE: asks only whether `pid` is sandboxed.
-    unsafe { sandbox_check(pid, std::ptr::null(), 0) != 0 }
-}
-
-#[cfg(not(target_os = "macos"))]
-fn sandboxed(_pid: i32) -> bool {
-    false
-}
-
-pub(crate) fn self_sandboxed() -> bool {
-    static SELF: OnceLock<bool> = OnceLock::new();
-    *SELF.get_or_init(|| sandboxed(std::process::id() as i32))
-}
 
 enum Loaded {
     Loading,
@@ -306,7 +232,7 @@ pub(crate) fn project_env(path: &Path) -> Vec<(String, Value)> {
 /// The values of a new session in the worktree at `cwd`: only when the owner asked for it on
 /// this connection and the project's switch is on. Never waits for the store.
 pub(crate) fn session_env(cwd: &Path) -> Vec<(String, String)> {
-    let Some(peer) = current_peer() else {
+    let Some(peer) = peer::current() else {
         return Vec::new();
     };
     if peer.refusal().is_some() {
@@ -330,7 +256,7 @@ pub(crate) fn session_env(cwd: &Path) -> Vec<(String, String)> {
 /// process started with secret values (docs/secrets.md "The model"). It holds them whatever
 /// the switch or the store says now.
 pub(crate) fn guard_panes(daemon: &Daemon, panes: &[PaneId]) -> Result<(), ApiError> {
-    let Some(who) = current_peer().and_then(|peer| peer.refusal()) else {
+    let Some(who) = peer::current().and_then(|peer| peer.refusal()) else {
         return Ok(());
     };
     let state = lock(&daemon.state);
@@ -381,7 +307,7 @@ pub(crate) fn handle(action: Action) -> Response {
 }
 
 fn handle_inner(action: Action) -> Result<Response, SecretError> {
-    let peer = current_peer().ok_or_else(|| error(ErrorKind::Refused, "no peer"))?;
+    let peer = peer::current().ok_or_else(|| error(ErrorKind::Refused, "no peer"))?;
     match action {
         Action::List { log } => list(log),
         Action::Set {
