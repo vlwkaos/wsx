@@ -31,6 +31,7 @@ use wsx_core::task::{
     media::{self, Kind},
     needs::{self, Ask, AskKind},
     no_host, owner,
+    private_copy::{self, Changes},
     store::{self, ChatDir, Stamp},
     thread, view, DeployKind, RunningDeploy,
 };
@@ -310,6 +311,10 @@ fn read_file(main: &Path, relative: &str) -> Result<Vec<String>, String> {
 /// approval or an open question.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Item {
+    /// What a private chat's copy of the project changed: Enter shows it, A applies, D drops.
+    Copy(Box<Changes>),
+    /// Why that copy cannot be read; no key acts on it.
+    Unread(String),
     /// A task that waits for the owner, one each: Enter opens its thread (`key`, `task-<n>`).
     Task {
         key: String,
@@ -331,6 +336,7 @@ pub enum Item {
 impl Item {
     fn id(&self) -> &str {
         match self {
+            Self::Copy(_) | Self::Unread(_) => "changes",
             Self::Check(item) => &item.id,
             Self::Approval { id, .. } => id,
             Self::Ask { key, .. } | Self::Task { key, .. } => key,
@@ -354,6 +360,11 @@ pub enum Focus {
         id: String,
         label: String,
         approve: bool,
+    },
+    /// y/N before a private chat's changes are applied or dropped.
+    ConfirmCopy {
+        apply: bool,
+        seal: String,
     },
 }
 
@@ -1012,7 +1023,7 @@ impl ChatScreen {
                 .rows
                 .iter()
                 .rposition(|row| row.approvals.iter().any(|asked| asked == id)),
-            Item::Check(_) => None,
+            Item::Check(_) | Item::Copy(_) | Item::Unread(_) => None,
         }
     }
 
@@ -1207,6 +1218,57 @@ impl ChatScreen {
         });
     }
 
+    /// The changed files, then each one's diff, in place of the chat.
+    fn open_copy(&mut self, changes: &Changes) {
+        let mut lines: Vec<String> = changes
+            .files
+            .iter()
+            .map(|file| {
+                let (added, removed) = (file.added, file.removed);
+                format!("{:<8}{}  +{added} −{removed}", file.kind, file.path)
+            })
+            .collect();
+        for file in &changes.files {
+            lines.push(String::new());
+            lines.extend(file.patch.lines().map(|line| line.replace('\t', "    ")));
+        }
+        self.file = Some(FileView {
+            name: changes.summary(),
+            lines,
+            scroll: 0,
+            max_scroll: Cell::new(0),
+        });
+        self.focus = Focus::File;
+    }
+
+    /// Apply or drop the private chat's changes, as the web's card does.
+    fn decide_copy(&mut self, apply: bool, seal: String) {
+        self.focus = Focus::Chat;
+        let Some(chat) = self.chat.clone() else {
+            return;
+        };
+        let doing = if apply { "Applying" } else { "Dropping" };
+        self.run(format!("{doing} the changes"), move |project, main, _| {
+            let done = if apply {
+                std::env::current_exe()
+                    .map_err(anyhow::Error::from)
+                    .and_then(|exe| {
+                        let launch = crate::task::launch_chat(&main);
+                        let to = (project.as_str(), main.as_path());
+                        owner::apply_copy(to, &exe, &chat, Some(&seal), launch)
+                    })
+                    .map(|files| format!("Applied {}", private_copy::files(files)))
+            } else {
+                owner::drop_copy(&chat)
+                    .map(|files| format!("Dropped {}", private_copy::files(files)))
+            };
+            match done {
+                Ok(said) => (said, false, None),
+                Err(error) => (format!("{error:#}"), true, None),
+            }
+        });
+    }
+
     /// The message line, focused, starting with `#id `: the owner answers about that task.
     pub fn mention(&mut self, id: u64) {
         self.composer = InputState::with_value("> ", format!("#{id} "));
@@ -1285,6 +1347,14 @@ fn read(
             need: Box::new(turn.clone()),
         })
         .collect();
+    // ^ A private chat's own changes come first.
+    match dir.map(private_copy::changes) {
+        Some(Ok(Some(changes))) => items.insert(0, Item::Copy(Box::new(changes))),
+        Some(Err(error)) => items.push(Item::Unread(format!(
+            "the private chat's copy cannot be read: {error:#}"
+        ))),
+        _ => {}
+    }
     items.extend(open.into_iter().map(|item| Item::Check(Box::new(item))));
     items.extend(
         pending_approvals(&approvals)
@@ -1393,6 +1463,11 @@ impl ChatScreen {
                 Action::InputChar('g') => self.scroll_file(i32::MIN),
                 _ => {}
             },
+            Focus::ConfirmCopy { apply, seal } => match action {
+                Action::InputChar('y') | Action::Select => self.decide_copy(apply, seal),
+                Action::InputChar('n') | Action::InputEscape => self.focus = Focus::Chat,
+                _ => {}
+            },
             Focus::Confirm { id, approve, .. } => match action {
                 Action::InputChar('y') | Action::Select => self.decide(id, approve),
                 Action::InputChar('n') | Action::InputEscape => self.focus = Focus::Chat,
@@ -1479,6 +1554,14 @@ impl ChatScreen {
             (Action::InputTab, _) => self.select(1),
             (Action::InputBackTab, _) => self.select(-1),
             (Action::Select, Some(Item::Task { key, .. })) => self.open_thread(Some(key)),
+            (Action::Select, Some(Item::Copy(changes))) => self.open_copy(&changes),
+            // ^ Capitals: a mistyped lower-case key does nothing to the project.
+            (Action::InputChar(key @ ('A' | 'D')), Some(Item::Copy(changes))) => {
+                self.focus = Focus::ConfirmCopy {
+                    apply: *key == 'A',
+                    seal: changes.seal.clone(),
+                }
+            }
             // ^ A digit picks that choice of the thread's ask and sends its words.
             (Action::InputChar(digit @ '1'..='6'), _) => {
                 let picked = self.thread_need().and_then(|need| {

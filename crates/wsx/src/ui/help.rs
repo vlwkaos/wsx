@@ -150,6 +150,7 @@ pub(crate) const CHATS: &[&str] = &[
     "  L             Thread of a task to land: land it, or close it",
     "  y / n         Approval: approve, deny",
     "  r / d         Question: reply, dismiss",
+    "  A / D         Private chat's changes: apply, drop (Enter shows them)",
     "  t             Tasks of this chat: j/k move, Enter shows one beside the chat",
     "  Esc           Back to Home (with a task open: closes the task)",
     "",

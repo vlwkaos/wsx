@@ -19,6 +19,7 @@ use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use wsx_core::task::policy::{Policy, Role, RunnerFile, DENIED_EXEC};
+use wsx_core::task::private_copy::COPY_DIR;
 use wsx_core::task::{chats, local};
 use wsx_core::task::{copy, store, TaskRecord};
 
@@ -385,6 +386,10 @@ impl Boundary {
     pub fn runner_file(&self, minimal: bool) -> RunnerFile {
         let text = |path: &Path| path.to_string_lossy().into_owned();
         let (folders, credential) = self.read_denials();
+        let copies = self.private.is_none().then(|| {
+            let copy = format!("{}/*/{COPY_DIR}", text(&real(&store::chats_root())));
+            [format!("{copy}/**"), copy]
+        });
         RunnerFile {
             tools: if minimal {
                 Vec::new()
@@ -402,6 +407,7 @@ impl Boundary {
             secrets: folders
                 .into_iter()
                 .flat_map(|path| secret_globs(path, self.skills.as_deref()))
+                .chain(copies.into_iter().flatten())
                 .chain(credential.map(|path| text(&path)))
                 .collect(),
         }
@@ -452,6 +458,16 @@ impl Boundary {
         let (folders, credential) = self.read_denials();
         for path in folders {
             rule("deny file-read*", subpath(path));
+        }
+        // ^ A private chat's copy of the project, also one made after this launch; its own
+        // agent reads its own.
+        let copies = real(&store::chats_root());
+        rule(
+            "deny file-read*",
+            regex(&format!("^{}/[^/]+/{COPY_DIR}(/|$)", escape(&copies))),
+        );
+        if let Some(dir) = &self.private {
+            rule("allow file-read*", subpath(&dir.join(COPY_DIR)));
         }
         if let Some(path) = &self.skills {
             rule("allow file-read*", subpath(path));

@@ -1273,6 +1273,15 @@ body[data-keyboard] .task-sheet { padding-bottom: 0; }
 .app:not([data-wide]) .check-facts dd + dt { margin-top: var(--space-2); }
 .check-facts dt, .check-state { font-size: var(--font-size-sm); color: var(--color-muted); }
 .check-acts { align-self: flex-end; display: flex; gap: var(--space-1); }
+/* A private chat's changes (copy.js): a file each, its patch under it; the bar's count. */
+.copy-files { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: var(--space-1); }
+.copy-files summary { display: grid; grid-template-columns: var(--space-4) minmax(0, 1fr) max-content; gap: var(--space-2); align-items: baseline; min-height: var(--space-6); cursor: pointer; }
+.copy-kind, .copy-stat, .copy-path, .copy-patch { font-family: var(--font-mono); font-size: var(--font-size-label); }
+.copy-kind, .copy-stat { color: var(--color-muted); }
+.copy-path { overflow-wrap: anywhere; }
+.copy-patch { margin: var(--space-1) 0 var(--space-2); max-height: 50dvh; overflow: auto; }
+.copy-acts .button { flex: 0 0 auto; }
+.copy-count { flex: 0 0 auto; font-size: var(--font-size-sm); color: var(--color-accent); font-weight: var(--font-weight-medium); }
 .app[data-wide] .check-acts { align-self: flex-start; }
 .check-act { background-color: var(--color-raised); color: var(--color-text); }
 /* The item's captures: each link is as wide as its image; several sit in a row that wraps. */

@@ -195,8 +195,9 @@ fn a_private_agent_sends_nothing_and_writes_only_its_own_folder() {
             "RUN wsx chat say --from-chat --to demo hello\n\
              RUN wsx memory add --kind fact --slug leak --text-file /dev/null --source note\n\
              RUN wsx task new work\nRUN wsx chat new spy --owner-said 1\n\
-             RUN {probe}\nRUN sh -c 'echo {SECRET} > leak.txt'\n\
+             RUN {probe}\nRUN sh -c 'echo {SECRET} > {}/leak.txt'\n\
              RUN sh -c 'echo {SECRET} > {}/note.txt && echo $TMPDIR'",
+            fixture.root.join("project").display(),
             folder.display()
         ),
     );
@@ -221,10 +222,11 @@ fn a_private_agent_sends_nothing_and_writes_only_its_own_folder() {
     );
     // ^ It writes not in the project (row 15), and writes its own folder, which is its TMPDIR's parent.
     assert!(!fixture.root.join("project/leak.txt").exists());
-    assert!(
-        !ran(&reply, "sh -c 'echo zymurgy > leak.txt'").contains("-> 0"),
-        "{reply}"
+    let project = format!(
+        "sh -c 'echo {SECRET} > {}/leak.txt'",
+        fixture.root.join("project").display()
     );
+    assert!(!ran(&reply, &project).contains("-> 0"), "{reply}");
     assert!(folder.join("note.txt").exists(), "{reply}");
     assert!(
         reply.contains(&format!("{}/tmp", folder.display())),
@@ -235,4 +237,83 @@ fn a_private_agent_sends_nothing_and_writes_only_its_own_folder() {
     let main =
         std::fs::read_to_string(chat_dir(&fixture, "demo").join("log.jsonl")).unwrap_or_default();
     assert!(!main.contains(SECRET), "{main}");
+}
+
+/// What the private agent wrote is in its copy only, until the owner applies it: then the project
+/// gets the files the diff names, uncommitted, and nothing else of it changes.
+#[test]
+fn a_private_chats_copy_reaches_the_project_only_by_apply() {
+    let fixture = fixture(9);
+    let project = fixture.root.join("project");
+    let read = |name: &str| std::fs::read_to_string(project.join(name)).unwrap_or_default();
+    let write = |name: &str, text: &str| std::fs::write(project.join(name), text).unwrap();
+    for name in ["edited.txt", "gone.txt", "other.txt"] {
+        write(name, "start\n");
+    }
+    fixture.git(&["add", "."]);
+    fixture.git(&["commit", "-q", "-m", "files"]);
+    let head = fixture.git(&["rev-parse", "HEAD"]);
+    // ^ Another agent that runs since before the private chat existed.
+    chat_runs_in(&fixture, "demo", "RUN true");
+    secret_chat(&fixture);
+    let folder = chat_dir(&fixture, "secret");
+    let copy = folder.join("repo");
+    // ^ A commit and loose edits; then a hook of the copy's own config, which wsx never runs.
+    let planted = fixture.root.join("ran-outside");
+    let reply = chat_runs_in(
+        &fixture,
+        "secret",
+        &format!(
+            "RUN sh -c 'echo {SECRET} > edited.txt && git commit -qam edit && echo ok'\n\
+             RUN sh -c 'mkdir notes && echo {SECRET} > notes/added.txt && rm gone.txt'\n\
+             RUN sh -c 'echo {SECRET} > {}'\n\
+             RUN git config core.fsmonitor 'touch {}'",
+            project.join("other.txt").display(),
+            planted.display()
+        ),
+    );
+    assert!(reply.contains("ok"), "{reply}");
+    assert_eq!(
+        std::fs::read_to_string(copy.join("edited.txt")).unwrap(),
+        format!("{SECRET}\n"),
+        "{reply}"
+    );
+    assert_eq!(
+        (read("edited.txt").as_str(), read("other.txt").as_str()),
+        ("start\n", "start\n")
+    );
+    assert!(!project.join("notes").exists() && project.join("gone.txt").exists());
+    let seen = chat_runs_in(
+        &fixture,
+        "demo",
+        &format!("RUN cat {}", copy.join("edited.txt").display()),
+    );
+    assert!(
+        ran(&seen, "cat").contains("Operation not permitted"),
+        "{seen}"
+    );
+    let rows = fixture.json(&["chat", "list", "--json"]);
+    assert!(rows.to_string().contains("\"unapplied\":3"), "{rows}");
+    // ^ A close keeps a copy with changes.
+    let said = refused(&fixture.wsx(&["chat", "close", "secret"]));
+    assert!(said.contains("3 files not applied"), "{said}");
+    assert!(copy.join("notes/added.txt").exists());
+    // ^ The owner's own change to a file the diff names: refused whole, nothing written.
+    write("edited.txt", "mine\n");
+    write("other.txt", "mine too\n");
+    let said = refused(&fixture.wsx(&["chat", "close", "secret", "--apply"]));
+    assert!(said.contains("the project changed edited.txt"), "{said}");
+    assert_eq!(read("edited.txt"), "mine\n");
+    assert!(!project.join("notes").exists() && project.join("gone.txt").exists());
+    assert!(copy.join("notes/added.txt").exists());
+    // ^ With that change taken back, Apply writes the three files; the other edit stays.
+    write("edited.txt", "start\n");
+    let applied = fixture.wsx(&["chat", "close", "secret", "--apply"]);
+    assert!(applied.status.success(), "{applied:?}");
+    assert_eq!(read("edited.txt"), format!("{SECRET}\n"));
+    assert_eq!(read("notes/added.txt"), format!("{SECRET}\n"));
+    assert!(!project.join("gone.txt").exists());
+    assert_eq!(read("other.txt"), "mine too\n");
+    assert_eq!(fixture.git(&["rev-parse", "HEAD"]), head);
+    assert!(!copy.exists() && !planted.exists());
 }

@@ -185,6 +185,66 @@ pub enum Closed {
     ForkUndone,
 }
 
+/// Apply what a private chat's copy changed to the project (`private_copy::apply`): the web,
+/// the TUI and `wsx chat close --apply` call this. A conflict is also told to the chat, whose
+/// agent can bring its copy up to date. Returns how many files were written.
+pub fn apply_copy(
+    project: (&str, &Path),
+    wsx: &Path,
+    name: &str,
+    seen: Option<&str>,
+    launch: impl Fn(String, Vec<String>) -> Result<()>,
+) -> Result<usize> {
+    let dir = super::chats::open_chat(name)?;
+    match super::private_copy::apply(&dir, seen) {
+        Ok(files) => {
+            copy_ended(&dir, true, files)?;
+            Ok(files)
+        }
+        Err(error) => {
+            if let Some(conflict) = error.downcast_ref::<super::private_copy::Conflict>() {
+                let text = format!(
+                    "Apply was refused: the project changed {} since your copy was made. Bring \
+                     your copy up to date (`git pull` in it), keeping your change. A change the \
+                     owner has not committed is not pulled: say so to the owner.",
+                    conflict.0.join(", ")
+                );
+                let short = super::chat_host::Short::event("Apply was refused", true);
+                // ^ The refusal stands whether the chat hears it or not.
+                let _ = say(
+                    project.0,
+                    project.1,
+                    wsx,
+                    Some(name),
+                    launch,
+                    text,
+                    Some(super::chat_host::Author::Events),
+                    vec![short],
+                );
+            }
+            Err(error)
+        }
+    }
+}
+
+/// Drop a private chat's copy and its changes. Returns how many files it had changed.
+pub fn drop_copy(name: &str) -> Result<usize> {
+    let dir = super::chats::open_chat(name)?;
+    let files = super::private_copy::discard(&dir)?;
+    copy_ended(&dir, false, files)?;
+    Ok(files)
+}
+
+fn copy_ended(dir: &ChatDir, applied: bool, files: usize) -> Result<()> {
+    if files > 0 {
+        dir.append(super::chat_host::ChatEvent::CopyEnded {
+            applied,
+            files: files as u32,
+        })?;
+    }
+    Ok(())
+}
+
 /// Close the open chat `name` of the repo (`wsx chat close`, the web's and the TUI's Close
 /// chat) and hand it back: its goal, open tasks and last decisions go to the repo's main chat
 /// as one message of wsx, which the main chat reads with no turn. The open tasks are the main

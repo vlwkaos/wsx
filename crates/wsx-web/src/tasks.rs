@@ -774,8 +774,14 @@ pub fn chat(
     let threads: Vec<Value> = threads.into_iter().map(shown).collect();
     let status = chat_status(&dir);
     let busy = status.as_ref().is_some_and(|status| status.busy);
+    // ^ What a private chat's copy changed and the owner has not applied.
+    let changes = match task::private_copy::changes(&dir) {
+        Ok(changes) => json!(changes),
+        Err(error) => json!({ "error": format!("{error:#}") }),
+    };
     Ok(json!({
         "manager": manager,
+        "changes": changes,
         "rows": rows,
         "marks": marks,
         "threads": threads,
@@ -881,6 +887,30 @@ pub fn new_chat(
     task::chats::create(&scope.store, name, goal, agent, private)
         .map_err(|error| Fault::new(400, "invalid_chat", format!("{error:#}")))?;
     Ok(json!({ "ok": true, "chat": name }))
+}
+
+/// The owner applies (`seen`: the `seal` of the changes shown) or drops what a private chat's
+/// copy changed (docs/tasks.md "Private chats"). A conflict or changes that moved are 409.
+pub fn copy_act(
+    app: &App,
+    scope: &Scope,
+    name: &str,
+    action: &str,
+    seen: Option<&str>,
+) -> Outcome<Value> {
+    chat_in(scope, name, 409, "invalid_chat")?;
+    let refused = |error: anyhow::Error| Fault::new(409, "invalid_chat", format!("{error:#}"));
+    let files = match (action, seen) {
+        ("apply", Some(seen)) => {
+            let wsx = std::env::current_exe().map_err(|error| internal(error.into()))?;
+            let project = (scope.name.as_str(), scope.path.as_path());
+            owner::apply_copy(project, &wsx, name, Some(seen), launcher(app, scope))
+                .map_err(refused)?
+        }
+        ("drop", _) => owner::drop_copy(name).map_err(refused)?,
+        _ => return Err(Fault::new(404, "not_found", "no such action")),
+    };
+    Ok(json!({ "ok": true, "chat": name, "files": files }))
 }
 
 /// The owner closes an open chat from its header menu; its log and notes stay (docs/tasks.md

@@ -417,7 +417,7 @@ pub fn hints(chat: &ChatScreen) -> Vec<String> {
             "(j/k)select".into(),
             "Esc: back".into(),
         ],
-        Focus::Confirm { .. } => vec!["(y)es".into(), "(n)o".into()],
+        Focus::Confirm { .. } | Focus::ConfirmCopy { .. } => vec!["(y)es".into(), "(n)o".into()],
         Focus::Chat => {
             if chat.around.is_some() && chat.find.value().is_empty() {
                 return vec![
@@ -468,7 +468,10 @@ pub fn hints(chat: &ChatScreen) -> Vec<String> {
                 Some(Item::Ask { .. }) => {
                     hints.extend(["(r)eply".into(), "(d)ismiss".into(), "Enter: show".into()])
                 }
-                Some(Item::Task { .. }) | None => {}
+                Some(Item::Copy(_)) => {
+                    hints.extend(["(A)pply".into(), "(D)rop".into(), "Enter: files".into()])
+                }
+                Some(Item::Task { .. } | Item::Unread(_)) | None => {}
             }
             if chat.items.len() > 1 && !on_task {
                 hints.push("(tab)next".into());
@@ -1150,6 +1153,24 @@ fn mark(line: Line<'static>, range: Range<usize>, style: Style) -> Line<'static>
 pub fn card_lines(item: &Item, on: bool, width: usize) -> Vec<Line<'static>> {
     let marker = if on { "▸ " } else { "  " };
     let mut lines = match item {
+        Item::Copy(changes) => vec![Line::from(vec![
+            Span::raw(marker),
+            Span::styled(
+                format!("{:<10}", "changes"),
+                Style::default().fg(theme::ACCENT),
+            ),
+            Span::styled(
+                truncate_to_width(&changes.summary(), width.saturating_sub(12)),
+                Style::default().fg(theme::TEXT),
+            ),
+        ])],
+        Item::Unread(words) => vec![Line::from(vec![
+            Span::raw(marker),
+            Span::styled(
+                truncate_to_width(words, width.saturating_sub(2)),
+                Style::default().fg(theme::BLOCKED),
+            ),
+        ])],
         // ^ The words say what to do and for which task; its title follows, muted.
         Item::Task { need, .. } => vec![Line::from(vec![
             Span::raw(marker),
@@ -1363,6 +1384,16 @@ fn composer_line(chat: &ChatScreen, width: usize) -> Line<'static> {
             Span::styled(find_count(chat), Style::default().fg(theme::TEXT_MUTED)),
         ]),
         Focus::File | Focus::Media | Focus::Threads => Line::raw(""),
+        Focus::ConfirmCopy { apply, .. } => {
+            let words = match apply {
+                true => "Apply these changes to the project, uncommitted",
+                false => "Drop these changes and the chat's copy",
+            };
+            Line::styled(
+                truncate_to_width(&format!("{words}? y/n"), width),
+                Style::default().fg(theme::WARNING).bold(),
+            )
+        }
         Focus::Confirm { label, approve, .. } => {
             let words = if *approve {
                 label.clone()

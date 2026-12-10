@@ -440,10 +440,26 @@ pub(crate) fn chat_command(action: ChatCmd, project: Option<&str>, json: bool) -
             }
             Ok(())
         }
-        ChatCmd::Close { name, said } => {
+        ChatCmd::Close {
+            name,
+            apply,
+            drop,
+            said,
+        } => {
+            // ^ A private chat's words reach the project only by the owner's own hand.
+            if apply || drop {
+                owner_only("chat close --apply and --drop")?;
+            }
             let (project, main) = lifecycle("chat close", project, said.owner_said)?;
             chat_of_repo(&name, &store::project_id(&project, &main))?;
             let exe = std::env::current_exe().context("cannot find the wsx binary")?;
+            if apply {
+                let to = (project.as_str(), main.as_path());
+                owner::apply_copy(to, &exe, &name, None, launch_chat(&main))?;
+            }
+            if drop {
+                owner::drop_copy(&name)?;
+            }
             let closed = owner::close_chat((&project, &main), &exe, &name, launch_chat(&main))?;
             let message = match closed {
                 owner::Closed::Handed => format!("chat {name} is closed; its notes stay, its open tasks are the main chat's"),

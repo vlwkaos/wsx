@@ -852,9 +852,11 @@ fn write_goal(dir: &ChatDir, goal: &str) -> Result<()> {
 /// the file and leaves. The notes and the log stay; `create` of the same name opens it again.
 /// An unknown or a closed name is refused. Returns the repo's main chat that is left, which gets
 /// the hand-back (`hand_back`, the caller says it there); closing the main chat clears the
-/// pointer, so the repo has none and the text is not handed to anyone.
+/// pointer, so the repo has none and the text is not handed to anyone. A private chat whose copy
+/// holds changes the owner has not applied or dropped is refused (`private_copy`).
 pub fn close(name: &str) -> Result<Option<String>> {
     let dir = open_chat(name)?;
+    super::private_copy::close(&dir)?;
     store::write_atomic(&dir.path.join(CLOSED_FILE), b"closed by the owner")?;
     let main = store::main_chat(&dir.project_id);
     if main.as_deref() == Some(name) {
@@ -1055,6 +1057,10 @@ fn row(dir: &ChatDir, project_id: &str, main: Option<&str>, registered: &Registe
         .extend(naming(dir, project_id, is_main, registered));
     if is_private(dir) {
         row["private"] = true.into();
+    }
+    // ^ Counted for any chat with a copy, whatever its `chat.json`, which its agent can write.
+    if let Ok(count @ 1..) = super::private_copy::pending(dir) {
+        row["unapplied"] = count.into();
     }
     if let (Some(entry), Some(own)) = (chat_file(dir).agent, agent(dir)) {
         row["agent"] = entry.into();

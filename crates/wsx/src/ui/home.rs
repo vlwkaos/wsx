@@ -152,8 +152,15 @@ fn tabs(home: &Home) -> Line<'static> {
 /// failed; none when nothing.
 fn note(home: &Home, width: usize) -> Vec<Line<'static>> {
     let (words, color) = match (home.closing(), &home.notice, &home.error) {
-        (Some(chat), ..) => (
+        (Some((chat, 0)), ..) => (
             format!("Close {chat}? Its log and notes stay; New chat with the same name opens it again. (y)es  (n)o"),
+            theme::WARNING,
+        ),
+        (Some((chat, unapplied)), ..) => (
+            format!(
+                "Close {chat}? {} not applied. (A)pply  (D)rop  Esc: cancel",
+                wsx_core::task::private_copy::files(unapplied)
+            ),
             theme::WARNING,
         ),
         (None, Some((words, failed)), _) => (

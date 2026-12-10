@@ -789,6 +789,11 @@ fn status_bar_view(app: &App) -> StatusBarView {
             theme::ModeBadge::Info,
             vec!["(u)tokens".into(), "(a)gent".into(), "Esc: back".into()],
         ),
+        Mode::Chats { home } if home.closing().is_some_and(|(_, unapplied)| unapplied > 0) => (
+            "CHATS",
+            theme::ModeBadge::Info,
+            vec!["(A)pply".into(), "(D)rop".into(), "Esc: cancel".into()],
+        ),
         Mode::Chats { home } if home.close_chat.is_some() => (
             "CHATS",
             theme::ModeBadge::Info,

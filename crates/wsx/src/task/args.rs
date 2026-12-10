@@ -551,9 +551,16 @@ pub enum ChatCmd {
     },
     /// The chats: open and closed
     List,
-    /// Close a chat; its log and notes stay, its open tasks go to the project's main chat
+    /// Close a chat; its log and notes stay, its open tasks go to the project's main chat.
+    /// A private chat with changes in its copy of the project closes only with --apply or --drop
     Close {
         name: String,
+        /// The owner's: first write the changes of the chat's copy into the project, uncommitted
+        #[arg(long, conflicts_with = "drop")]
+        apply: bool,
+        /// The owner's: delete the chat's copy and its changes
+        #[arg(long)]
+        drop: bool,
         #[command(flatten)]
         said: OwnerSaid,
     },

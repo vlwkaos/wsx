@@ -70,6 +70,8 @@ pub struct ChatRow {
     pub asks: bool,
     /// A private chat (`chats::open_rows`): the row says so.
     pub private: bool,
+    /// How many files of its copy of the project the owner has not applied (`private_copy`).
+    pub unapplied: usize,
     /// The chat's lead is working now (its host's status, as the web's Home reads `busy`).
     pub busy: bool,
     /// The Home folder the owner put the chat in (`chats_home::folder`).
@@ -978,17 +980,22 @@ impl Home {
     }
 
     /// A key while a close waits: `y` or `Enter` closes the chat through `chats::close` (as
-    /// `wsx chat close`), anything else drops it.
+    /// `wsx chat close`), anything else drops it. With changes not applied, only `A` (apply, then
+    /// close) and `D` (drop, then close) do.
     fn close_chat_key(&mut self, action: &Action) {
         let Some(row) = self.close_chat.take().and_then(|at| self.chats.get(at)) else {
             return;
         };
-        if !matches!(action, Action::ConfirmYes | Action::Select) {
-            return;
-        }
+        let flag = match (row.unapplied, action) {
+            (0, Action::ConfirmYes | Action::Select) => None,
+            (1.., Action::InputChar('A')) => Some("--apply"),
+            (1.., Action::InputChar('D')) => Some("--drop"),
+            _ => return,
+        };
         // ^ The CLI's own path: it hands the chat back to the main chat (`owner::close_chat`).
         let (name, project) = (row.chat.clone(), self.projects[row.project].0.clone());
-        let argv = ["chat", "close", &name].map(String::from).to_vec();
+        let argv = ["chat", "close", &name].into_iter().chain(flag);
+        let argv = argv.map(String::from).collect();
         let closed = std::env::current_exe()
             .map_err(|error| error.to_string())
             .and_then(|wsx| owner::run_as_owner(&wsx, &project, argv));
@@ -1004,11 +1011,11 @@ impl Home {
         self.reads.iter_mut().for_each(|read| read.stamp = None);
     }
 
-    /// The chat a close waits on.
-    pub fn closing(&self) -> Option<&str> {
+    /// The chat a close waits on and its files not applied.
+    pub fn closing(&self) -> Option<(&str, usize)> {
         self.close_chat
             .and_then(|at| self.chats.get(at))
-            .map(|row| row.chat.as_str())
+            .map(|row| (row.chat.as_str(), row.unapplied))
     }
 
     fn poll_usage(&mut self, due: Due) -> bool {
@@ -1137,6 +1144,7 @@ fn build(projects: &[(String, PathBuf)], ledgers: &[Option<&Value>]) -> Vec<Chat
                     line: line(chat, first, &counts),
                     asks: first.is_some_and(|item| item["kind"] == "question"),
                     private: chat["private"] == true,
+                    unapplied: chat["unapplied"].as_u64().unwrap_or(0) as usize,
                     busy: false,
                     folder: chat["folder"].as_str().map(str::to_string),
                     shown,
@@ -1190,9 +1198,14 @@ fn line(chat: &Value, need: Option<&Value>, counts: &ChatCounts) -> String {
     let text = |key: &str| chat[key].as_str().filter(|text| !text.is_empty());
     // ^ A reply and a goal are markdown: the row shows their words, not the link syntax.
     let plain = crate::ui::chat_markdown::plain;
+    // ^ A private chat's changes wait for Apply or Drop.
+    let unapplied = chat["unapplied"].as_u64().map(|count| {
+        let files = wsx_core::task::private_copy::files(count as usize);
+        format!("{files} not applied")
+    });
     match (
         need.and_then(|item| item["line"].as_str()),
-        text("last_reply"),
+        unapplied.as_deref().or_else(|| text("last_reply")),
         text("goal"),
     ) {
         (Some(need), ..) => need.to_string(),

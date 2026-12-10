@@ -50,6 +50,7 @@ pub mod needs;
 pub mod owner;
 pub mod phase;
 pub mod policy;
+pub mod private_copy;
 pub mod procs;
 pub mod replace;
 pub mod report;

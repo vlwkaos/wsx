@@ -122,6 +122,8 @@ impl App {
             Mode::Chats { home }
                 if home.new_chat.is_some()
                     || home.line.is_some()
+                    // ^ Its capitals A and D are characters.
+                    || home.closing().is_some_and(|(_, unapplied)| unapplied > 0)
                     || (!home.overlay()
                         && home.view.as_ref().is_some_and(|view| {
                             view.focus() != crate::chat_view::Region::Rail

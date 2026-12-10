@@ -32,7 +32,7 @@ const COUNTER_FILE: &str = "next";
 
 pub use crate::runtime::state_dir;
 
-fn tasks_root() -> PathBuf {
+pub(super) fn tasks_root() -> PathBuf {
     state_dir().join("tasks")
 }
 

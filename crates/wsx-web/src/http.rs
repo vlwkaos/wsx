@@ -106,6 +106,10 @@ pub fn router(app: Shared) -> Router {
                 post(tasks_chat_dismiss),
             )
             .route(
+                "/api/tasks/{project}/chats/{name}/copy/{action}",
+                post(tasks_chat_copy),
+            )
+            .route(
                 "/api/tasks/{project}/chats/{name}/folder",
                 post(tasks_chat_folder),
             )
@@ -1228,6 +1232,27 @@ async fn tasks_chat_close(
     act_budget(&app, &device)?;
     with_scope(&app, project, |scope| {
         crate::tasks::close_chat(&app, scope, &name)
+    })
+    .map(Json)
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct CopyInput {
+    /// The `seal` of the changes the owner was shown; apply needs it.
+    seal: Option<String>,
+}
+
+async fn tasks_chat_copy(
+    State(app): State<Shared>,
+    Paired(device): Paired,
+    UrlPath((project, name, action)): UrlPath<(u64, String, String)>,
+    Json(input): Json<CopyInput>,
+) -> Outcome<Json<Value>> {
+    tasks_allowed(&app, true)?;
+    act_budget(&app, &device)?;
+    with_scope(&app, project, |scope| {
+        crate::tasks::copy_act(&app, scope, &name, &action, input.seal.as_deref())
     })
     .map(Json)
 }

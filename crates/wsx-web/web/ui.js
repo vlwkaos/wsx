@@ -106,7 +106,7 @@ export function Notices() {
 
 // Modal confirmation on the native <dialog>: focus is trapped while it is open,
 // Escape cancels, and focus returns to the control that opened it.
-export function confirmDialog({ title, text, confirm, danger = false }) {
+export function confirmDialog({ title, text, confirm, alt, danger = false }) {
   return new Promise((done) => {
     const opener = document.activeElement;
     const dialog = document.createElement("dialog");
@@ -121,15 +121,18 @@ export function confirmDialog({ title, text, confirm, danger = false }) {
     const accept = element("button", { type: "button", className: danger ? "button button-danger" : "button button-primary", textContent: confirm });
     cancel.addEventListener("click", () => dialog.close("cancel"));
     accept.addEventListener("click", () => dialog.close("confirm"));
+    // ^ A second action, as Drop beside Apply: the answer is then "alt".
+    const other = alt ? element("button", { type: "button", className: "button button-danger", textContent: alt }) : "";
+    other?.addEventListener?.("click", () => dialog.close("alt"));
     dialog.append(
       element("h2", { id: "dialog-title", className: "sheet-title", textContent: title }),
       element("p", { className: "muted", textContent: text }),
-      element("div", { className: "actions sheet-actions" }, cancel, accept),
+      element("div", { className: "actions sheet-actions" }, cancel, other, accept),
     );
     dialog.addEventListener("close", () => {
       dialog.remove();
       opener?.focus?.();
-      done(dialog.returnValue === "confirm");
+      done(dialog.returnValue === "alt" ? "alt" : dialog.returnValue === "confirm");
     });
     document.body.append(dialog);
     dialog.showModal();

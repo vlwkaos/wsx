@@ -14,6 +14,7 @@ import { markFound, quoteSplit, useReply, withQuote } from "./reply.js";
 import { useGesture, useKey } from "./interact.js";
 import { TaskPage } from "./task.js";
 import { ChecksPage } from "./checks.js";
+import { copyAct, CopyCard, notApplied } from "./copy.js";
 import { UsagePage } from "./usage.js";
 import { MediaPage } from "./media.js";
 import { RoutineActions, routineAct, routineRow, useRoutines } from "./routines.js";
@@ -460,11 +461,16 @@ function More({ project, manager, onRename }) {
 // ^ A chat's ⋯ menu: the owner renames it and its agent (the names Home and the room show; its id,
 // its links and `say --to` stay) and closes it (docs/tasks.md "Chats", `chats::close`), after one confirm, and the
 // page goes to Home, where its row is gone.
-function ChatMore({ project, chat, shown, onRename }) {
+function ChatMore({ project, chat, shown, changes, onRename }) {
+  // ^ A private chat with changes in its copy closes only after Apply or Drop.
+  const files = changes?.files?.length;
   const close = async () => {
-    const sure = await confirmDialog({ title: `Close ${shown}?`, text: "Its log and notes stay; New chat with the same name opens it again.", confirm: "Close chat" });
+    const sure = await confirmDialog(files
+      ? { title: `Close ${shown}?`, text: `${notApplied(files)}. Apply or drop them first; the chat's log and notes stay.`, confirm: "Apply and close", alt: "Drop and close" }
+      : { title: `Close ${shown}?`, text: "Its log and notes stay; New chat with the same name opens it again.", confirm: "Close chat" });
     if (!sure) return;
     try {
+      if (files) await copyAct(project, chat, sure === "alt" ? "drop" : "apply", changes.seal);
       await api(`api/tasks/${project}/chats/${encodeURIComponent(chat)}/close`, { method: "POST" });
       leaveFor("#/");
     } catch (failure) {
@@ -931,7 +937,7 @@ export function Manager({ project: id, sheet = null, task = null, item = null, c
     <header class="bar">
       <${Back} fallback=${room ? `#/p/${id}` : "#/"} />
       <div class="bar-title">
-        <span class="bar-label">${room ? shown : project.name}</span>${chat?.manager.private ? html`<${PrivateMark} />` : null}
+        <span class="bar-label">${room ? shown : project.name}</span>${chat?.manager.private ? html`<${PrivateMark} />` : null}${chat?.changes?.files ? html`<span class="copy-count">${notApplied(chat.changes.files.length)}</span>` : null}
         ${chat && html`<span class="bar-projects">${[room && chat.manager.projects?.join(", "), `${chat.manager.name} (lead)`].filter(Boolean).join(" · ")}</span>`}
         ${!managerWord && chat?.manager.agent && html`<span class="bar-model" title="Model">${agentWords(chat.manager.agent)}</span>`}
         ${managerWord && html`<span class="bar-state" key=${managerWord.replace(/ · .*/, "")} data-run=${(!typing && !stopped && overview?.deploying) ? "" : undefined} data-tone=${typing ? "working" : stopped ? "danger" : null}>${typing
@@ -944,7 +950,7 @@ export function Manager({ project: id, sheet = null, task = null, item = null, c
           <${PanelsButton} project=${id} />
           <${ProjectShell} project=${project} />
           <${More} project=${project} manager=${chat?.manager} onRename=${() => setRenaming(true)} />`}
-        ${room && can("task_act") && html`<${ChatMore} project=${id} chat=${room} shown=${shown} onRename=${() => setRenaming(true)} />`}
+        ${room && can("task_act") && html`<${ChatMore} project=${id} chat=${room} shown=${shown} changes=${chat?.changes} onRename=${() => setRenaming(true)} />`}
       </div>
     </header>`;
   // ^ The header sits at the bottom, above the composer, when this device chose it (settings.js).
@@ -965,6 +971,7 @@ export function Manager({ project: id, sheet = null, task = null, item = null, c
               : "No messages yet. Ask for a task or a status; the answer comes from the ledger."}</p>` : null}
             ${earlier}
             ${withNewLine(recent, firstNew, show)}
+            ${room && chat?.changes && around == null && !finding && html`<${CopyCard} project=${id} chat=${room} lead=${names.lead} changes=${chat.changes} onDone=${load} />`}
             ${typing && answering == null && html`<${Typing} name=${names.lead} line=${chat?.activity} joined=${leadSpeaksLast(rows)} />`}
           </div>
           ${away && html`<${JumpButton} unread=${unread} onClick=${around != null ? newest : toEnd} />`}

@@ -39,7 +39,7 @@ use wsx_core::task::status;
 use wsx_core::task::store;
 use wsx_core::task::store::ChatDir;
 use wsx_core::task::view::{self, clip, project_tasks};
-use wsx_core::task::{chats, owner, Actor};
+use wsx_core::task::{chats, owner, private_copy, Actor};
 use wsx_core::task::{checks, ledger, now_unix_ms, TaskRecord, TaskState, MAX_MESSAGE_BYTES};
 
 use wsx_core::task::owner::ACTOR_ENV;
@@ -135,6 +135,8 @@ struct ChatRunner {
     agent_goal: String,
     /// Its agent's name (`chats::lead_name`) as they began with it.
     agent_name: String,
+    /// The agent that runs works in a private chat's copy of the project (`private_copy`).
+    agent_in_copy: bool,
     /// The owner's limit (`chats::Runs`); `rotate_limit` is the size that counts.
     rotate_tokens: Option<u64>,
     /// The lead (`chats::Runs::lead`): its own model and limit, decided again when its agent
@@ -214,14 +216,26 @@ fn chat_preamble(chat: Option<&str>, project: &str, goal: &str, name: &str) -> S
 }
 
 /// What a private chat's agent is told: why it cannot do what it cannot, and where it writes.
+/// `copy`: its copy of the project at `main`, none when the project has no commit to copy.
 /// ref: docs/tasks.md "Private chats"
-fn private_note(dir: &Path) -> String {
+fn private_note(dir: &Path, main: &Path, copy: Option<&Path>) -> String {
+    let project = match copy {
+        Some(copy) => format!(
+            "Your working directory, {}, is your own copy of the project, a git clone: edit and \
+             commit there. The project itself, {}, is read only for you; the owner reads your \
+             copy's changes against it and applies or drops them.",
+            copy.display(),
+            main.display()
+        ),
+        None => "The project's files are read only for you: say what to change, and the owner \
+                 moves it out."
+            .into(),
+    };
     format!(
         "This chat is private: it runs on this Mac's own model and its words stay here. You \
          message no other chat, write no memory and open no task; your reach is the owner. You \
-         write only inside {} (its `tmp` is your TMPDIR), where no other agent reads, and \
-         the project's files are read only for you: say what to change, and the owner moves it \
-         out. You have no network but your model's.",
+         write only inside {} (its `tmp` is your TMPDIR), where no other agent reads. {project} \
+         You have no network but your model's.",
         dir.display()
     )
 }
@@ -274,6 +288,7 @@ pub fn run(chat: &str) -> Result<()> {
         agent_model: String::new(),
         agent_goal: String::new(),
         agent_name: String::new(),
+        agent_in_copy: false,
         rotate_tokens,
         lead,
         state,
@@ -1811,8 +1826,8 @@ impl ChatRunner {
                 Some(format!("idle over 60 min with {}k context", tokens / 1000)),
             );
         }
-        // ^ No turn runs here: a program updated since the agent started, or a goal or a name the
-        // owner changed since, is replaced by an agent that resumes the same conversation (or, when
+        // ^ No turn runs here: a program updated since the agent started, a goal or a name the
+        // owner changed since, or a copy of the project applied or dropped, is replaced by an agent that resumes the same conversation (or, when
         // the new instructions need it, a new one), through the start below.
         if self.state.agent_session.is_some() {
             let new_goal = || chats::goal(&self.dir) != self.agent_goal;
@@ -1823,6 +1838,10 @@ impl ChatRunner {
                     .or_else(|| {
                         (self.lead_name() != self.agent_name)
                             .then(|| "starts again with its new name".into())
+                    })
+                    .or_else(|| {
+                        (self.agent_in_copy && !private_copy::exists(&self.dir))
+                            .then(|| "starts again with a new copy of the project".into())
                     })
             });
             if let Some(change) = change {
@@ -1835,6 +1854,7 @@ impl ChatRunner {
             // ^ Read before the launch: a goal or a name changed in between is seen again next turn.
             self.agent_goal = chats::goal(&self.dir);
             self.agent_name = self.lead_name();
+            let had_copy = private_copy::exists(&self.dir);
             let mut launch = self.launch()?;
             let digest = instructions_digest(&launch.instructions);
             // ^ Claude keeps the system prompt a conversation began with, also on resume:
@@ -1870,6 +1890,13 @@ impl ChatRunner {
                     self.state.handover = false;
                 }
                 text = self.notes_preamble() + &text;
+            }
+            self.agent_in_copy = private_copy::exists(&self.dir);
+            if resume && self.agent_in_copy && !had_copy {
+                text = format!(
+                    "Your copy of the project is new: what you changed before was applied to \
+                     the project or dropped.\n\n{text}"
+                );
             }
             self.state.instructions = Some(digest);
             self.save();
@@ -1986,7 +2013,10 @@ impl ChatRunner {
             .broker(&broker_socket);
         // ^ A private chat's agent works inside its own folder, `TMPDIR` too.
         let mut env = env;
+        // ^ It edits a copy of the project, made at its first turn.
+        let mut copy = None;
         if private {
+            copy = private_copy::ensure(&self.dir, &self.main)?.map(|(path, _)| path);
             boundary = boundary.private(&self.dir.path);
             if let Some((tmp, _)) = boundary.private_folders() {
                 std::fs::create_dir_all(&tmp).context("cannot make the private chat's TMPDIR")?;
@@ -2008,10 +2038,14 @@ impl ChatRunner {
             &self.agent_name,
         ) + &text;
         let text = match private {
-            true => format!("{}\n\n{text}", private_note(&self.dir.path)),
+            true => format!(
+                "{}\n\n{text}",
+                private_note(&self.dir.path, &self.main, copy.as_deref())
+            ),
             false => text,
         };
-        let mut launch = Launch::new(&self.main, boundary, &self.model, text);
+        let cwd = copy.as_deref().unwrap_or(&self.main);
+        let mut launch = Launch::new(cwd, boundary, &self.model, text);
         launch.effort = self.effort.clone();
         // ^ The agent's `wsx task` commands go to this host (broker.rs), which runs them as
         // the lead actor; the actor mark stays for the approval rules.

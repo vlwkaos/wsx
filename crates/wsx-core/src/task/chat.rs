@@ -1458,6 +1458,18 @@ fn note_row(entry: &ChatEntry, names: &Names) -> Option<ChatRow> {
             entry,
             format!("\u{2442} Fork to {to} undone"),
         )),
+        ChatEvent::CopyEnded { applied, files } => {
+            let files = super::private_copy::files(*files as usize);
+            Some(ChatRow::new(
+                RowKind::Note,
+                row_key(entry, "copy"),
+                entry,
+                match applied {
+                    true => format!("Applied {files} to the project, not committed"),
+                    false => format!("Dropped the changes to {files}"),
+                },
+            ))
+        }
         ChatEvent::MoveFailed { to, reason, .. } => Some(ChatRow::new(
             RowKind::Note,
             row_key(entry, &format!("move-failed-{to}")),

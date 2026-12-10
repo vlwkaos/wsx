@@ -231,6 +231,9 @@ pub enum ChatEvent {
     /// The owner closed the chat `to`, forked from this one, before it owned a task: the fork is
     /// undone, and nothing was handed back. No turn reads it.
     ForkUndone { to: String },
+    /// A private chat's copy of the project ended: its changed files went into the project, or
+    /// the owner dropped them (`private_copy`).
+    CopyEnded { applied: bool, files: u32 },
     /// The router could not fork the owner's message `message` into chat `to`; the owner says it
     /// again.
     MoveFailed {
