@@ -2,7 +2,7 @@
 
 Task 625. Owner (wsx 7219, 7223 "이렇게햐보자", option B over A): a private chat that opens in a repo gets its own copy of the project inside its chat folder. Its agent edits and commits only there; the main checkout stays read-only to it. The copy is inside the chat folder, so it is already in every other agent's `deny_read`. The owner sees the diff against main and presses Apply or Drop. Only after Apply can another agent read the changes.
 
-This is the mockup turn: no product code. The pictures are drawn over the real build (`docs/design/private-chats/render.mjs`, run with this folder, and `docs/design/tui-home/capture.py`'s fixture and screen reader; the chat's direction is #620's: cards in the chat, the actions on the card, no For you page).
+Built as picked below (`docs/tasks.md` "Private chats" is the contract now). The pictures are drawn over the real build (`docs/design/private-chats/render.mjs`, run with this folder, and `docs/design/tui-home/capture.py`'s fixture and screen reader; the chat's direction is #620's: cards in the chat, the actions on the card, no For you page).
 
 ## The pictures
 
@@ -60,22 +60,16 @@ One path in `wsx-core` (`chats`): `copy_changes`, `apply`, `drop`. The web's `PO
 
 ## Choices, with my pick
 
-1. **Apply when main changed the same file since the copy was made: refuse (pick) or 3-way merge.** Pick: refuse, whole Apply, naming the file; nothing is written. A merge writes conflict markers into the owner's files, which is the risk this design removes. The agent gets the refusal as a message and brings its copy up to date (`git pull` from main inside the copy), then Apply again.
+1. **Apply when main changed the same file since the copy was made: refuse (pick) or 3-way merge.** Pick: refuse, whole Apply, naming the file; nothing is written. A merge writes conflict markers into the owner's files, which is the risk this design removes. The agent gets the refusal as a message and brings its copy up to date (`git pull` from main inside the copy), then Apply again. The base moves with what the copy pulled.
 2. **Does Apply commit: no (pick).** The changes land in main's working tree, uncommitted, so the owner reads them as `git diff` and commits as usual. A commit in main is the lead's gated `wsx project commit … --owner-said`; Apply is not that path. The agent's own commits stay in the copy.
 3. **What Apply copies: the files the diff names (pick),** a file per path: added or modified files are written from the copy, deleted files are removed from main. The diff is `git diff <base>` of the copy's tree (commits and uncommitted edits both), so an untracked file in main that the diff does not name is never touched. A path that is a symlink or outside the repo is refused.
 4. **Close with unapplied changes: a sheet with Apply, Drop, Cancel (pick).** Nothing deletes a copy that has changes; a chat with no changes closes and its copy goes. Closing from the CLI (`wsx chat close`) refuses with the same words until `--apply` or `--drop`.
 5. **How the copy is made: `git clone --local --no-hardlinks` (pick),** measured on this repo (1536 tracked files, 175 MB of history, 5.2 GB `target/`): `git clone --local` 0.82 s, with `--no-hardlinks` 1.35 s; `cp -cR` of the tree 0.46 s without `target/`, +3.6 s with it. The clone holds tracked files only, so an untracked `.env` or a build output of the owner's is not copied. `--no-hardlinks` because the boundary matches paths, not inodes: a hardlinked object file would let a write inside the copy reach main's `.git/objects`. The copy starts with a cold `target/`; warming it with `cp -c` is a later option if builds in a private chat prove slow.
 6. **When the copy is made: at the chat's first turn in a repo,** not at creation, so a chat that never edits costs nothing. The agent starts in the copy.
 
-## Build plan (after the owner's picks)
+## Build
 
-- `crates/wsx-core/src/task/chats.rs`: the copy's place (`copy_dir`), `make_copy` (reuses `task::copy`'s clone helpers where they fit), `copy_changes` (the diff against the base, per file), `apply`, `drop`; `close` refuses while a copy has changes.
-- `crates/wsx/src/task/boundary.rs`: `private()` keeps the copy as the one write root with the main checkout read-only; the copy is under the chat folder, which `deny_read` of every other agent already covers.
-- `crates/wsx/src/task/chat_runner.rs`: make the copy before the first turn, start the agent in it.
-- `crates/wsx-web` and the TUI chat: the card and the `changes` row, calling the one path.
-- `docs/tasks.md` "Private chats": the "Files it writes" row.
-- Proof: a boundary test (private agent's write to main refused, to the copy allowed, another agent's read of the copy refused); a test that Apply changes only the files the diff names and refuses a file main changed; a test that close keeps a copy with changes.
-
-## Questions for the owner
-
-Pick or change 1 to 5 above. The ones that matter most: **refuse or merge** on a conflict, and **Apply leaves the changes uncommitted**.
+- `crates/wsx-core/src/task/private_copy.rs`: the copy, the diff, `apply`, `discard`, `close`.
+- `crates/wsx-core/src/task/owner.rs`: `apply_copy`, `drop_copy`, the one path the web, the TUI and the CLI call.
+- `crates/wsx/src/task/boundary.rs`, `chat_runner.rs`: a copy is read by its own agent only; the agent starts in it.
+- Proof: `crates/wsx/tests/private_chat.rs`.

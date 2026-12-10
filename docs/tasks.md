@@ -672,11 +672,21 @@ A private chat's text never reaches a remote model or a Claude agent through wsx
 | What its agent runs | `Policy::private`: it keeps `read answer note handoff recall ask`. `say`, `post`, `memory add`, `task new`, `chat new` and the project commands are refused with "this chat is private" |
 | Stand-in of a held chat | `agent::fallback(.., local)`: only an entry whose model is local, or the floor when its endpoint is on the loopback; none answers otherwise |
 | Network | the profile allows the loopback at its model's port only (no other port, no bind, no proxy) |
-| Files it writes | only inside its chat's folder: its `tmp` is its `TMPDIR` and its Pi conversations are `sessions/`; the adapter folder and the listed volumes are not writable, the main checkout never is. The folder of every private chat is in every other agent's `deny_read`, so no agent reads what it wrote or said. What the owner wants in the repo, the owner moves out; no file of a private chat is in the repo to commit |
+| Files it writes | only inside its chat's folder: its `tmp` is its `TMPDIR`, its Pi conversations are `sessions/` and its copy of the project is `repo/` (below); the adapter folder and the listed volumes are not writable, the main checkout never is. The folder of every private chat is in every other agent's `deny_read`, and every `repo/` of a chat is denied to all but its own agent, also one made after their launch. What it changed reaches the project only by the owner's Apply |
 | Push | "A private chat needs you": no chat name, no words, the link opens the project |
 | Home, the chat's bar | a lock and *Private* (TUI: `private` after the name, `(private)` in the heading) |
 
-The owner reads and writes a private chat as any chat. Not closed: the owner's own paste or quote of a private line into another chat; a private chat made while a Claude agent already runs is readable by that agent until its next launch (the denial is read at launch); a file the owner copies out of the folder. ref: docs/design/private-chats/README.md
+The owner reads and writes a private chat as any chat. Not closed: the owner's own paste or quote of a private line into another chat; a private chat made while a Claude agent already runs is readable by that agent until its next launch, its `repo/` excepted (the denial is read at launch); a file the owner copies out of the folder, or applies. ref: docs/design/private-chats/README.md
+
+**The copy** (`task::private_copy`, ref: docs/design/private-copy/README.md). At its first turn in a repo with a commit, the host clones the project into the chat's folder (`git clone --local --no-hardlinks`: tracked files only; a shared object file would be writable through the copy) and starts the agent there. What it changed is the copy's files, committed or not, against the commit it was made from, or the newer one of the project that the copy pulled since. The agent writes the copy's `.git` too, so git never runs with that config: it reads the files with a scratch git folder of wsx's own. The base and the project's path are in `tasks/copies/<chat>.json`, which no agent writes.
+
+| Owner's action | What happens |
+|---|---|
+| Apply (web card; TUI `A`; `wsx chat close <chat> --apply`) | writes only the files the diff names into the project's working tree, uncommitted, and removes the copy. Refused whole, naming the files, when the project has its own change to one (no merge); the chat is told, and its agent can pull. Refused for a link or a nested repository, and when the changes moved since the owner saw them |
+| Drop (web card; TUI `D`; `--drop`) | removes the copy and its changes |
+| Close | removes a copy that changed nothing; with changes it is refused until Apply or Drop |
+
+A chat's agent can do none of them (`chat close --apply` and `--drop` are the owner's alone). After Apply or Drop the next turn gets a new copy.
 
 ## Lead
 

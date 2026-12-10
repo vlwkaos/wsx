@@ -248,11 +248,10 @@ fn a_private_chats_copy_reaches_the_project_only_by_apply() {
     let read = |name: &str| std::fs::read_to_string(project.join(name)).unwrap_or_default();
     let write = |name: &str, text: &str| std::fs::write(project.join(name), text).unwrap();
     for name in ["edited.txt", "gone.txt", "other.txt"] {
-        write(name, "start\n");
+        write(name, "start\n\n\n\n\nend\n");
     }
     fixture.git(&["add", "."]);
     fixture.git(&["commit", "-q", "-m", "files"]);
-    let head = fixture.git(&["rev-parse", "HEAD"]);
     // ^ Another agent that runs since before the private chat existed.
     chat_runs_in(&fixture, "demo", "RUN true");
     secret_chat(&fixture);
@@ -264,7 +263,7 @@ fn a_private_chats_copy_reaches_the_project_only_by_apply() {
         &fixture,
         "secret",
         &format!(
-            "RUN sh -c 'echo {SECRET} > edited.txt && git commit -qam edit && echo ok'\n\
+            "RUN sh -c 'sed -i -e s/start/{SECRET}/ edited.txt && git commit -qam edit && echo ok'\n\
              RUN sh -c 'mkdir notes && echo {SECRET} > notes/added.txt && rm gone.txt'\n\
              RUN sh -c 'echo {SECRET} > {}'\n\
              RUN git config core.fsmonitor 'touch {}'",
@@ -273,15 +272,13 @@ fn a_private_chats_copy_reaches_the_project_only_by_apply() {
         ),
     );
     assert!(reply.contains("ok"), "{reply}");
+    let edited = format!("{SECRET}\n\n\n\n\nend\n");
     assert_eq!(
         std::fs::read_to_string(copy.join("edited.txt")).unwrap(),
-        format!("{SECRET}\n"),
+        edited,
         "{reply}"
     );
-    assert_eq!(
-        (read("edited.txt").as_str(), read("other.txt").as_str()),
-        ("start\n", "start\n")
-    );
+    assert!(read("edited.txt").starts_with("start") && read("other.txt").starts_with("start"));
     assert!(!project.join("notes").exists() && project.join("gone.txt").exists());
     let seen = chat_runs_in(
         &fixture,
@@ -306,11 +303,22 @@ fn a_private_chats_copy_reaches_the_project_only_by_apply() {
     assert_eq!(read("edited.txt"), "mine\n");
     assert!(!project.join("notes").exists() && project.join("gone.txt").exists());
     assert!(copy.join("notes/added.txt").exists());
-    // ^ With that change taken back, Apply writes the three files; the other edit stays.
-    write("edited.txt", "start\n");
+    let log = fixture.json(&["chat", "read", "--chat", "secret", "--json"]);
+    assert!(log.to_string().contains("Apply was refused"), "{log}");
+    // ^ The owner commits theirs and the agent pulls it: Apply writes the three files, the
+    // owner's commit stays and so does the other edit.
+    write("edited.txt", "start\n\n\n\n\nmine\n");
+    fixture.git(&["commit", "-q", "-m", "mine", "edited.txt"]);
+    let head = fixture.git(&["rev-parse", "HEAD"]);
+    let pulled = chat_runs_in(
+        &fixture,
+        "secret",
+        "RUN git -c core.fsmonitor=false pull -q --no-rebase --no-edit",
+    );
+    assert!(ran(&pulled, "git").contains("-> 0"), "{pulled}");
     let applied = fixture.wsx(&["chat", "close", "secret", "--apply"]);
     assert!(applied.status.success(), "{applied:?}");
-    assert_eq!(read("edited.txt"), format!("{SECRET}\n"));
+    assert_eq!(read("edited.txt"), format!("{SECRET}\n\n\n\n\nmine\n"));
     assert_eq!(read("notes/added.txt"), format!("{SECRET}\n"));
     assert!(!project.join("gone.txt").exists());
     assert_eq!(read("other.txt"), "mine too\n");
