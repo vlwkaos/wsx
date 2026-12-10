@@ -4,7 +4,7 @@
 // Rules, sources, config and output: ../reference/LINT.md. Playwright: await page.evaluate(fs.readFileSync(path, 'utf8'))
 // Optional before evaluating: globalThis.DESIGN_LINT = { touch, gutter, primary, keep: [{ rule, selector, reason }] }
 (() => {
-  // ^ id: [level, source, fix]. reference/LINT.md mirrors id, level and source and owns the thresholds; tests/test-design-lint.sh compares them.
+  // ^ id: [level, source, fix]. reference/LINT.md mirrors id, level and source and owns the thresholds.
   const RULES = {
     'gap.interactive': ['error', 'reference/LAYOUT.md:24', 'Put a spacing token between the control and its neighbour, or give the control a visible box'],
     'overlap': ['error', 'reference/LAYOUT.md:25', 'Reflow so text and controls do not draw over each other'],

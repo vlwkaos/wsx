@@ -346,7 +346,7 @@ impl Default for TaskConfig {
             chats_adapter: "claude".into(),
             chats_model: "opus".into(),
             // ^ Off: a switch writes the conversation into the other model's cache, which cost
-            // more than the turn saved (scripts/bench-lead.py, docs/tasks.md "Chat host").
+            // more than the turn saved (docs/tasks.md "Chat host").
             chats_event_model: None,
             chats_rotate_tokens: None,
             lead_model: None,

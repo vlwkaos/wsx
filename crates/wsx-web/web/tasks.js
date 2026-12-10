@@ -774,7 +774,7 @@ export function Manager({ project: id, sheet = null, task = null, item = null, c
   // ^ A reply to a decided item is its note: read again when one more reply names an item.
   const noted = chat?.rows?.filter((row) => row.quoted_check).map((row) => row.id).join();
   // ^ Read once the chat is in: `noted` is unknown before it, and a read at the mount followed by
-  // another when the chat arrives asked twice for one list (docs/design/scenario-flakes.md).
+  // another when the chat arrives asked twice for one list.
   const chatIn = Boolean(chat);
   useEffect(() => {
     if (!chatIn) return undefined;
