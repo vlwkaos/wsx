@@ -5259,6 +5259,7 @@ fn chats_app(width: u16) -> (App, Tui) {
         busy: false,
         folder: None,
         private: false,
+        unapplied: 0,
     };
     home.chats = vec![row("shared", 20), row("plain", 10)];
     home.loaded = true;
