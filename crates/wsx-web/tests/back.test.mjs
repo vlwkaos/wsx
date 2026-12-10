@@ -126,6 +126,11 @@ test("a screen opened from a link after another page: back stays in wsx once the
   assert.equal(history.length, 2, "nothing added with no tap: Safari would skip it and the page");
   tap();
   assert.equal(store.backTarget(""), "#/");
+  // ^ The tap that stacked it also opens a dialog: the dialog's entry goes above the stacked one.
+  let open = true;
+  store.openOverlay(() => { open = false; });
+  await swipe();
+  assert.deepEqual([at(), open], ["#/s/3/chat", false]);
   await swipe();
   assert.equal(at(), "#/");
 });
