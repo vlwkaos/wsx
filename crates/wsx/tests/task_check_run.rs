@@ -1,6 +1,6 @@
 //! A worker's check-run through the host's broker: a check that prints more than the broker's
-//! answer holds keeps its end and names the log that has all of it, and a scenario's `--part`
-//! follows its rules (docs/tasks.md "Checks, revisions and report", "Scenarios"). Real host
+//! answer holds keeps its end and names the log that has all of it, and a scenario follows its
+//! rules (docs/tasks.md "Checks, revisions and report", "Scenarios"). Real host
 //! binary, fake Claude (`scripts/fake-claude-stream.py`).
 
 #![cfg(target_os = "macos")]
@@ -94,76 +94,6 @@ fn a_scenario_refused_for_low_disk_starts_at_the_land() {
     fixture.wait_task(&id, "the scenario ran", |_| {
         fixture.root.join("runs").exists().then_some(())
     });
-}
-
-// ref: docs/tasks.md "Scenarios"
-#[test]
-fn a_scenario_part_is_one_name_and_its_pass_is_no_full_pass() {
-    let fixture = Fixture::with_tasks_config(&format!(
-        "{CHECK}  scenarios:\n    parted: \"echo part=[$WSX_SCENARIO_PART]\"\n"
-    ));
-    let parted = ready(&fixture, "CHECKRUN_PART parted tasks WORK part.txt");
-    let answers = trace(&fixture, "check_run_part");
-    let at = |n: usize| {
-        (
-            answers[n][0].as_i64().unwrap(),
-            answers[n][1].as_str().unwrap().to_string(),
-        )
-    };
-    let (first, again, full, bad, plain) = (at(0), at(1), at(2), at(3), at(4));
-    // ^ The command gets WSX_SCENARIO_PART, and a repeat of the same part runs again.
-    for run in [&first, &again] {
-        assert!(
-            run.0 == 0 && run.1.contains("WSX_SCENARIO_PART='tasks'"),
-            "{run:?}"
-        );
-    }
-    assert!(first.1.contains("not a full pass"), "{first:?}");
-    // ^ The full run has no part variable and no such note.
-    assert!(
-        full.0 == 0
-            && !full.1.contains("export WSX_SCENARIO_PART")
-            && !full.1.contains("not a full pass"),
-        "{full:?}"
-    );
-    assert!(
-        bad.0 != 0 && bad.1.contains("--part takes one name"),
-        "{bad:?}"
-    );
-    assert!(
-        plain.0 != 0 && plain.1.contains("--part needs exactly one scenario"),
-        "{plain:?}"
-    );
-    let log: Vec<Value> = fixture
-        .log(&parted)
-        .lines()
-        .filter_map(|line| serde_json::from_str(line).ok())
-        .collect();
-    let run = log
-        .iter()
-        .find(|entry| entry["kind"] == "check_run")
-        .expect("a check_run entry");
-    let results = run["results"].as_array().unwrap();
-    assert_eq!(results.len(), 1, "{run}");
-    assert!(
-        results[0]["command"]
-            .as_str()
-            .unwrap()
-            .starts_with("export WSX_SCENARIO_PART='tasks'; ")
-            && results[0]["output"]
-                .as_str()
-                .unwrap()
-                .contains("part=[tasks]"),
-        "{run}"
-    );
-    // ^ A part's pass is no full pass: it adds no evidence of its own.
-    let evidence = parted["result"]["result"]["evidence"].as_array().unwrap();
-    assert!(
-        !evidence.iter().any(|e| e["check"]
-            .as_str()
-            .is_some_and(|c| c.contains("recorded by the host"))),
-        "{evidence:?}"
-    );
 }
 
 // ref: docs/tasks.md "Scenarios"

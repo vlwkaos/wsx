@@ -439,9 +439,7 @@ fn check_run_note(record: &TaskRecord) -> String {
          recorded, a failure comes back as your next turn. A check that already ran on the \
          same commit, with nothing uncommitted, answers from its stored result. Fix what \
          fails in code you changed. A check that fails in code you did not touch is not \
-         yours: do not run it again, name it in your summary. \
-         `--part <part>` reruns one part of a scenario that has parts (`web`: `chat`, `tasks`) \
-         after a fix. ",
+         yours: do not run it again, name it in your summary. ",
         listed.join(" ")
     )
 }

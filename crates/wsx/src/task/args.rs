@@ -181,15 +181,8 @@ pub enum TaskCmd {
     Ran { id: String },
     #[command(hide = true)]
     /// From a task's worker: run the project's checks as after its result (all, or by number
-    /// or scenario name). `--part` reruns one part of one scenario, such as
-    /// `check-run web --part tasks`: the scenario's command gets `WSX_SCENARIO_PART`, and a
-    /// part's pass is no full pass (nothing is kept, no evidence is recorded)
-    CheckRun {
-        names: Vec<String>,
-        /// One part of one scenario (the project's scenario must know its parts)
-        #[arg(long)]
-        part: Option<String>,
-    },
+    /// or scenario name).
+    CheckRun { names: Vec<String> },
     #[command(hide = true)]
     Host { project_id: String, task: String },
     /// Runs a command in the machine's scenario lane, as a task's scenario does: it waits

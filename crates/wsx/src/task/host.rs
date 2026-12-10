@@ -194,8 +194,6 @@ struct CheckRun {
     answer: Option<CheckAnswer>,
     /// The checks it runs, for the evidence name: scenario names and check numbers.
     label: String,
-    /// `--part`: it runs one part of a scenario, which is never a full pass.
-    part: Option<String>,
     /// The longest it may run: each check's timeout.
     limit: Duration,
     /// When the run must have ended (unix ms): its start, or its slot's, plus `limit`. `None`
@@ -212,7 +210,6 @@ struct CheckRun {
 struct CheckRunMark {
     picked: Vec<(usize, String)>,
     label: String,
-    part: Option<String>,
     commit: String,
 }
 
@@ -233,37 +230,6 @@ const CHECK_RUN_QUEUED: &str = "its answer comes after your result. Do not wait 
 finish this step and return its result now. A pass is recorded; a failure comes back to you \
 as a turn. When you need its answer to go on, return status waits_on: its answer, pass or \
 failure, is then your next turn.\n";
-
-/// The scenario names and numbers of a `check-run`, and its `--part <p>` (or `--part=<p>`).
-/// ref: docs/tasks.md "Scenarios"
-fn split_part(args: &[String]) -> Result<(Vec<&String>, Option<String>), String> {
-    let (mut words, mut part) = (Vec::new(), None);
-    let mut args = args.iter();
-    while let Some(arg) = args.next() {
-        let value = match arg.strip_prefix("--part=") {
-            Some(value) => value,
-            None if arg == "--part" => args.next().map_or("", String::as_str),
-            None => {
-                words.push(arg);
-                continue;
-            }
-        };
-        let valid = !value.is_empty()
-            && value
-                .chars()
-                .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_');
-        if !valid || part.replace(value.to_string()).is_some() {
-            return Err("--part takes one name of letters, digits, - and _".into());
-        }
-    }
-    Ok((words, part))
-}
-
-/// A scenario's command with its part: the command reads `WSX_SCENARIO_PART`. The result's
-/// command shows it, so a part never answers for the full run. ref: docs/tasks.md "Scenarios"
-fn with_part(command: &str, part: &str) -> String {
-    format!("export WSX_SCENARIO_PART='{part}'; {command}")
-}
 
 struct Host {
     dir: TaskDir,
@@ -1097,7 +1063,7 @@ impl Host {
         let (reply, _) = channel();
         self.start_check_run(
             mark.picked,
-            (mark.label, indexes, mark.part, mark.commit),
+            (mark.label, indexes, mark.commit),
             reply,
         );
         // ^ Nobody waits for the call: its answer is a turn, or a background answer when the
@@ -3022,18 +2988,9 @@ impl Host {
         let refuse = |message: String| {
             let _ = reply.send(broker::refused(message));
         };
-        let (numbers, part) = match argv {
-            [task, sub, args @ ..] if task == "task" && sub == "check-run" => {
-                match split_part(args) {
-                    Ok(split) => split,
-                    Err(message) => return refuse(message),
-                }
-            }
-            _ => {
-                return refuse(
-                    "a worker may run only `wsx task check-run [<n>...] [--part <p>]`".into(),
-                )
-            }
+        let numbers: Vec<&String> = match argv {
+            [task, sub, args @ ..] if task == "task" && sub == "check-run" => args.iter().collect(),
+            _ => return refuse("a worker may run only `wsx task check-run [<n>...]`".into()),
         };
         if self.record.waits_on(WaitOn::Hand) {
             return refuse(format!("{:#}", self.by_hand_refusal()));
@@ -3043,25 +3000,23 @@ impl Host {
             return refuse("the checks after your result run now".into());
         }
         self.follow_checks();
-        let (picked, label) = match self.pick_checks(&numbers, &part) {
+        let (picked, label) = match self.pick_checks(&numbers) {
             Ok(picked) => picked,
             Err(message) => return refuse(message),
         };
         let indexes: Vec<usize> = picked.iter().map(|(index, _)| *index).collect();
         let commit = head(&self.record.working_copy).unwrap_or_default();
-        let Some(reply) = self.join_check_run(argv, (&indexes, &part, &commit), reply) else {
+        let Some(reply) = self.join_check_run(argv, (&indexes, &commit), reply) else {
             return;
         };
-        self.start_check_run(picked, (label, indexes, part, commit), reply);
+        self.start_check_run(picked, (label, indexes, commit), reply);
     }
 
-    /// The checks a `check-run` names, as (index, command) with `--part` applied, and the label
-    /// of the run. A scenario's number or name comes after the checks; a scenario runs only when
+    /// The checks a `check-run` names, as (index, command), and the label of the run. A scenario's number or name comes after the checks; a scenario runs only when
     /// named. Refuses with the reason for the worker.
     fn pick_checks(
         &self,
         numbers: &[&String],
-        part: &Option<String>,
     ) -> Result<(Vec<(usize, String)>, String), String> {
         // ^ The scenarios come after the checks, numbered on from them, and run only when
         // named: like the checks, they are the main checkout's, never the worker's.
@@ -3106,20 +3061,6 @@ impl Host {
         if picked.is_empty() {
             return Err("the project declares no checks".into());
         }
-        // ^ A part is one scenario's: the command runs with `WSX_SCENARIO_PART`.
-        let picked = match &part {
-            Some(_) if !matches!(picked.as_slice(), [(index, _)] if *index >= checks) => {
-                return Err(
-                    "--part needs exactly one scenario, such as `check-run web --part tasks`"
-                        .into(),
-                )
-            }
-            Some(part) => picked
-                .into_iter()
-                .map(|(index, command)| (index, with_part(&command, part)))
-                .collect(),
-            None => picked,
-        };
         let checks = self.record.checks.len();
         let label = picked
             .iter()
@@ -3127,7 +3068,6 @@ impl Host {
                 Some(at) => scenarios.keys().nth(at).cloned().unwrap_or_default(),
                 None => (index + 1).to_string(),
             })
-            .chain(part.iter().map(|part| format!("--part {part}")))
             .collect::<Vec<_>>()
             .join(" ");
         Ok((picked, label))
@@ -3139,7 +3079,7 @@ impl Host {
     fn join_check_run(
         &mut self,
         argv: &[String],
-        (indexes, part, commit): (&[usize], &Option<String>, &str),
+        (indexes, commit): (&[usize], &str),
         reply: Sender<broker::Response>,
     ) -> Option<Sender<broker::Response>> {
         let refuse = |message: String| {
@@ -3147,8 +3087,7 @@ impl Host {
         };
         // ^ A run that ended with its answer held for the result is pending no more: another
         // call starts anew, and the held answer joins the next turn.
-        let other =
-            |run: &CheckRun| run.commit != commit || run.indexes != indexes || run.part != *part;
+        let other = |run: &CheckRun| run.commit != commit || run.indexes != indexes;
         if let Some(run) = self
             .check_run
             .take_if(|run| run.answer.is_some() && other(run))
@@ -3172,20 +3111,16 @@ impl Host {
         }
         if let Some(run) = &mut self.check_run {
             // ^ A queued run answers only after the result, also when it already ended.
-            if run.queued && run.indexes == indexes && run.part == *part {
+            if run.queued && run.indexes == indexes {
                 let _ = reply.send(queued_response());
                 return None;
             }
-            if run.indexes != indexes || run.part != *part {
+            if run.indexes != indexes {
                 let numbers: Vec<String> =
                     run.indexes.iter().map(|i| (i + 1).to_string()).collect();
                 refuse(format!(
-                    "a check-run of checks {}{} still runs; run it again to wait for its answer",
-                    numbers.join(" "),
-                    run.part
-                        .iter()
-                        .map(|p| format!(" --part {p}"))
-                        .collect::<String>()
+                    "a check-run of checks {} still runs; run it again to wait for its answer",
+                    numbers.join(" ")
                 ));
                 return None;
             }
@@ -3203,7 +3138,7 @@ impl Host {
     fn start_check_run(
         &mut self,
         picked: Vec<(usize, String)>,
-        (label, indexes, part, commit): (String, Vec<usize>, Option<String>, String),
+        (label, indexes, commit): (String, Vec<usize>, String),
         reply: Sender<broker::Response>,
     ) {
         let checks = self.record.checks.len();
@@ -3225,7 +3160,6 @@ impl Host {
         let mark = CheckRunMark {
             picked: picked.clone(),
             label: label.clone(),
-            part: part.clone(),
             commit: commit.clone(),
         };
         if let Err(error) = serde_json::to_vec(&mark)
@@ -3241,7 +3175,6 @@ impl Host {
             queued: false,
             answer: None,
             label,
-            part: part.clone(),
             limit,
             deadline_ms: None,
             commit,
@@ -3260,7 +3193,7 @@ impl Host {
             let _ = events.send(check_run_event(
                 &picked,
                 kept,
-                (&part, &working_copy),
+                &working_copy,
                 results,
             ));
         });
@@ -4962,12 +4895,11 @@ fn head(working_copy: &Path) -> Option<String> {
 /// A tree id and the check results that ran on it, by check index.
 type StoredChecks = (String, BTreeMap<usize, CheckResult>);
 /// The event of a finished `check-run`: the worker's answer, and the results to keep when the
-/// tree did not change. `kept` is what the tree already had and what ran; a part's pass is
-/// stored for no one.
+/// tree did not change. `kept` is what the tree already had and what ran.
 fn check_run_event(
     picked: &[(usize, String)],
     (tree, stored, to_run): KeptChecks,
-    (part, working_copy): (&Option<String>, &Path),
+    working_copy: &Path,
     results: Vec<CheckResult>,
 ) -> Event {
     let ran: BTreeMap<usize, CheckResult> = to_run
@@ -4975,18 +4907,10 @@ fn check_run_event(
         .map(|(index, _)| *index)
         .zip(results.iter().cloned())
         .collect();
-    let mut response = check_run_response(picked, &stored, &ran);
-    // ^ A part's pass is not the scenario's pass: nothing is stored, so no later run or
-    // evidence answers for the full run.
-    if part.is_some() {
-        response.stdout.push_str(
-            "this ran one part: it is not a full pass; the full result still gates the \
-             task (run the scenario without --part)\n",
-        );
-    }
+    let response = check_run_response(picked, &stored, &ran);
     // ^ A tree that changed during the run, a timeout or a full disk is not stored.
     let unchanged = tree.filter(|tree| {
-        part.is_none() && copy::clean_tree(working_copy).ok().flatten().as_ref() == Some(tree)
+        copy::clean_tree(working_copy).ok().flatten().as_ref() == Some(tree)
     });
     let ran = ran
         .into_iter()
