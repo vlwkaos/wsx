@@ -72,12 +72,14 @@ function open() {
   render().log(log);
   resized();
 
-  const emit = (type, touches) => listeners[type]?.({ type, touches });
+  const emit = (type, touches) => listeners[type]?.({ type, touches, timeStamp: clock });
   // ^ A move of the log that the page did not make, 16 ms after the one before, and its event.
   const scroll = (to, after = 16) => { clock += after; log.scrollTop = to; render().scrolled(); };
   const drag = (by) => { emit("touchmove", [{}]); scroll(log.scrollTop - by); };
+  const wheel = (by) => { clock += 16; emit("wheel"); scroll(log.scrollTop + by, 0); };
   return {
-    log, addRow, emit, scroll, drag, render,
+    log, addRow, emit, scroll, drag, wheel, render,
+    resize: () => resized(),
     away: () => render().away,
     end: () => log.scrollHeight - BOX,
     jump: () => { clock += 16; render().toEnd(); },
@@ -134,6 +136,15 @@ test("a jump during momentum holds the end and stops the momentum with a drawn f
   atEnd(page, "with a new row");
 });
 
+test("a jump while a wheel's momentum runs holds the end", () => {
+  const page = open();
+  for (let step = 0; step < 15; step++) page.wheel(-20);
+  assert.equal(page.away(), true);
+  page.jump();
+  for (let step = 0; step < 40; step++) page.wheel(-10);
+  atEnd(page, "after the wheel's momentum");
+});
+
 test("after a jump the reader leaves the end again", () => {
   for (const [how, leave] of [
     ["a new touch", (page) => { page.emit("touchend", []); page.emit("touchstart", [{}]); page.drag(200); }],
@@ -148,6 +159,9 @@ test("after a jump the reader leaves the end again", () => {
       }
       page.scroll(page.end() - 200);
     }],
+    ["a new wheel gesture at once", (page) => { page.emit("touchend", []); page.wheel(-200); }],
+    ["a press on the scrollbar", (page) => { page.emit("touchend", []); page.emit("pointerdown"); page.scroll(page.end() - 200); }],
+    ["a key", (page) => { page.emit("touchend", []); page.emit("keydown"); page.scroll(page.end() - 200); }],
     ["a quote's tap", (page) => { page.render().reveal(page.log.children[10]); page.addRow(); }],
   ]) {
     const page = scrolledUp();
@@ -156,4 +170,14 @@ test("after a jump the reader leaves the end again", () => {
     assert.ok(page.log.scrollTop < page.end() - 80, `left the end with ${how}`);
     assert.equal(page.away(), true, `the button shows after ${how}`);
   }
+});
+
+test("a find's match near the end keeps its place after a jump", () => {
+  const page = scrolledUp();
+  page.jump();
+  page.render().reveal(page.log.children[56]);
+  const place = page.log.scrollTop;
+  assert.ok(place < page.end(), "the match is above the end");
+  page.resize();
+  assert.equal(page.log.scrollTop, place);
 });

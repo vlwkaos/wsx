@@ -177,7 +177,7 @@ export function useNow(active, every = 1000) {
 const READ_KEY = "wsx-read";
 const READ_KEPT = 200;
 // A jump to the end is held until nothing but the page moved the log for this long, with no
-// finger on it.
+// finger on it. A wheel's events closer together than this are one gesture.
 const HOLD_QUIET_MS = 300;
 function keepRead(name, entry) {
   const all = readMap(READ_KEY);
@@ -239,6 +239,7 @@ export function useFollowEnd(name, ready) {
   // first), null when not held; and the fingers on the screen at the log's last touch.
   const held = useRef(null);
   const fingers = useRef(0);
+  const wheeled = useRef(0);
   // ^ The observers keep the first render's functions: they read the props through refs.
   const loaded = useRef(ready);
   loaded.current = ready;
@@ -383,8 +384,11 @@ export function useFollowEnd(name, ready) {
       fingers.current = event.touches?.length ?? fingers.current;
       if (event.type === "touchend" || event.type === "touchcancel") return;
       touched.current = true;
-      // ^ A new gesture ends a held jump; a drag or a wheel still running does not.
-      if (event.type !== "touchmove" && event.type !== "wheel") held.current = null;
+      // ^ A new gesture ends a held jump. What runs on does not: a finger's moves, and the events
+      // of a wheel or a trackpad's momentum that follow each other.
+      const wheel = event.type === "wheel";
+      if (event.type !== "touchmove" && !(wheel && event.timeStamp - wheeled.current <= HOLD_QUIET_MS)) held.current = null;
+      if (wheel) wheeled.current = event.timeStamp;
     };
     const kinds = ["wheel", "touchstart", "touchmove", "touchend", "touchcancel", "pointerdown", "keydown"];
     for (const kind of kinds) element.addEventListener(kind, input, { passive: true });
