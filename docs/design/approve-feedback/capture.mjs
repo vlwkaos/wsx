@@ -30,7 +30,10 @@ await page.evaluate(`[...document.querySelectorAll('.bubble .ask-options button'
 await until("document.querySelectorAll('.bubble [data-done]').length === 2 && [...document.querySelectorAll('.bubble [data-done]')].some((node) => node.textContent.includes('failed'))", "the check has no failure");
 await bottom(".log");
 await shot("b-decided-390");
-await page.evaluate("document.querySelector('.thread-card').scrollIntoView({ block: 'center' })");
+// ^ From the owner's message about the failed task: the reply with its card, then the pointer's.
+await page.evaluate("document.querySelector('.thread-card').closest('article').previousElementSibling.scrollIntoView({ block: 'start' })");
+// ^ Past the first lines, so the floating button covers no control.
+await page.evaluate("document.querySelector('.log').scrollTop += 110");
 await shot("l-card-390");
 await bottom(".log");
 
