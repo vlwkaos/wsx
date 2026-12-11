@@ -40,7 +40,11 @@ stateDiagram-v2
 - Thread life: `wsx-core` `thread::set_life`. It is read from the stored log, tasks and asks, and from the
   clock, so it is not stored a second time. Past threads are those in the part of the chat that is read;
   older ones are found with `wsx chat search`.
-- Activity: `feed::of_chat`, the newest line of each place, read from the chat's rows.
+- Activity: `feed::of_chat`, the newest line of each place that is not past, read from the chat's rows.
+- What an ask offers is one table, `AskKind::buttons`: no default arm, so a new kind does not compile until it
+  says. The web draws it and the TUI's Land or Close hint reads it.
+- The reply an approval shows under is still worked out at each read (`chat::carrier`), not stored on the
+  reply as drawn: it only picks among the lead's own replies, since a worker's run is left to its thread.
 - A press leaves its line from the record that already holds it (the approval, the task, the check item,
   the chat log). The drawings had a new `asks.jsonl`; no second record was needed.
 - A refused press is not stored: the ask stays, with the reason under its buttons.
@@ -51,6 +55,7 @@ stateDiagram-v2
 | Test | Fails when |
 |---|---|
 | `wsx-core` `chat_threads` | a thread's life, the list order or the feed is wrong |
-| `wsx-core` `chat_rows_ask` | a decided approval leaves its reply or its task's thread |
-| `wsx-web` `asks.test.mjs` | a bubble has no buttons, a decided one keeps them, or a push misses an open place |
+| `wsx-core` `chat_rows_ask` | a decided approval leaves its reply or its task's thread, or a worker's run shows under a reply |
+| `wsx-core` `task_for_you` | an approval comes without its buttons |
+| `wsx-web` `asks.test.mjs` | a bubble has no buttons, a decided one keeps them, a press navigates, or a push misses an open place |
 | `wsx` `task_chat` | `T` does not list and open threads |

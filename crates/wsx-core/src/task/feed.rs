@@ -3,7 +3,7 @@
 //! reads every chat's, a chat its own. ref: docs/web-client-tasks.md "Activity"
 use super::chat::{ChatRow, RowKind, Speaker};
 use super::needs::TaskThread;
-use super::thread::task_key;
+use super::thread::{first_words, task_key, ThreadLife};
 use super::view::clip;
 use serde::Serialize;
 use std::collections::HashMap;
@@ -28,13 +28,14 @@ const EVENTS: usize = 30;
 const LINE_CHARS: usize = 90;
 const TITLE_CHARS: usize = 40;
 
-fn first_line(text: &str, chars: usize) -> String {
-    let line = text.lines().find(|line| !line.trim().is_empty());
-    clip(&line.unwrap_or_default().replace(['*', '`'], ""), chars)
+/// The first line of `text` without its markdown marks.
+fn plain(text: &str, chars: usize) -> String {
+    first_words(&text.replace(['*', '`'], ""), chars)
 }
 
 /// The feed of a chat from its arranged rows (`thread::arrange`), the newest first: replies, posts
-/// and asks; not the owner's own messages, quiet lines or pointers to an answer elsewhere.
+/// and asks; not the owner's own messages, quiet lines or pointers to an answer elsewhere, and
+/// nothing of a past thread (`ThreadLife`).
 pub fn of_chat(rows: &[ChatRow], tasks: &[TaskThread]) -> Vec<Event> {
     let mut newest: HashMap<Option<&str>, (&ChatRow, &str)> = HashMap::new();
     for row in rows {
@@ -56,18 +57,20 @@ pub fn of_chat(rows: &[ChatRow], tasks: &[TaskThread]) -> Vec<Event> {
             *entry = (row, said);
         }
     }
+    let root_of =
+        |place: Option<&str>| place.and_then(|key| rows.iter().find(|row| row.key == key));
+    newest
+        .retain(|place, _| root_of(*place).is_none_or(|root| root.life != Some(ThreadLife::Past)));
     let mut events: Vec<Event> = newest
         .into_iter()
         .map(|(place, (row, said))| {
-            let root = place.and_then(|key| rows.iter().find(|row| row.key == key));
+            let root = root_of(place);
             let task = place.and_then(|key| tasks.iter().find(|task| task_key(task.id) == key));
             let title = match (place, task) {
                 (None, _) => "main".into(),
                 (Some(_), Some(task)) => clip(&format!("#{} {}", task.id, task.title), TITLE_CHARS),
                 (Some(key), None) => root
-                    .map(|root| {
-                        first_line(root.quote.as_deref().unwrap_or(&root.text), TITLE_CHARS)
-                    })
+                    .map(|root| plain(root.quote.as_deref().unwrap_or(&root.text), TITLE_CHARS))
                     .filter(|title| !title.is_empty())
                     .unwrap_or_else(|| key.to_string()),
             };
@@ -75,7 +78,7 @@ pub fn of_chat(rows: &[ChatRow], tasks: &[TaskThread]) -> Vec<Event> {
                 thread: place.map(str::to_string),
                 title,
                 who: row.name.clone().unwrap_or_default(),
-                line: first_line(said, LINE_CHARS),
+                line: plain(said, LINE_CHARS),
                 unix_ms: row.unix_ms,
                 unread: root.is_some_and(|root| root.unread),
             }

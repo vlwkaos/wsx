@@ -431,12 +431,12 @@ export function useFollowEnd(name, ready) {
   };
   // ^ A move the page makes for the reader (a find's current match): the log leaves the end
   // and keeps the new place, so a later settle does not take it back.
-  const reveal = (row) => {
+  const reveal = (row, block = "center") => {
     const element = node.current;
     if (!element || !row) return;
     restore.current = null;
     held.current = null;
-    row.scrollIntoView({ block: "center" });
+    row.scrollIntoView({ block });
     readEnd();
     mark();
   };

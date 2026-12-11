@@ -3,8 +3,8 @@
 //! "Project screen"
 
 use super::chat_host::{
-    first_line, says_nothing, ApprovalLine, Author, ChatEntry, ChatEvent, Level, Party, Quote,
-    Short, Thread, STOPPED_BY_OWNER,
+    first_line, says_nothing, ApprovalAction, ApprovalLine, Author, ChatEntry, ChatEvent, Level,
+    Party, Quote, Short, Thread, STOPPED_BY_OWNER,
 };
 use super::checks::CheckItem;
 use super::store::{self, contains_bytes, ChatDir, FIRST_READ_BYTES};
@@ -1091,11 +1091,20 @@ pub fn chat_rows(
     let mut carried: Vec<Vec<String>> = vec![Vec::new(); entries.len()];
     for line in approvals {
         let ApprovalLine::Request {
-            id, unix_ms: at, ..
+            id,
+            unix_ms: at,
+            action,
+            task,
+            ..
         } = line
         else {
             continue;
         };
+        // ^ A worker's run (`wsx task run` in its copy) was asked by no turn of the lead: it is
+        // asked in its task's thread alone.
+        if *action == ApprovalAction::Run && task.is_some() {
+            continue;
+        }
         if let Some(index) = carrier(entries.iter().copied(), *at) {
             carried[index].push(id.to_string());
         }

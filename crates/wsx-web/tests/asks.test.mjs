@@ -30,7 +30,7 @@ register(`data:text/javascript,${encodeURIComponent(`
       : next(name, context);
   }`)}`);
 globalThis.pressed = [];
-const { Approval } = await import("../web/asks.js");
+const { Approval, AskActions } = await import("../web/asks.js");
 const { conversation } = await import("../web/bubbles.js");
 
 // Every node under `node`, itself included.
@@ -73,4 +73,17 @@ test("a push names an open place by the chat or its thread", async () => {
   assert.deepEqual(placesOf({ ...main, sheet: "thread", item: "task-7" }), ["#/c/demo/thread/task-7", "#/p/1/thread/task-7"]);
   assert.deepEqual(placesOf({ screen: "chat", chat: "other", id: 1, room: "other" }), ["#/c/other"]);
   assert.deepEqual(placesOf({ screen: "home" }), []);
+});
+
+// Every button of wsx-core's table (`Press`): drawn under the ask, and a press does its action and
+// nothing else. A navigation would throw here: there is no page to move.
+test("every kind's button presses its own action and moves nowhere", () => {
+  for (const [press, word] of [["deny", "Deny"], ["approve", "Approve"], ["dismiss", "Dismiss"], ["land", "Land"], ["close", "Close"]]) {
+    const need = { buttons: [press], options: [], thread: "task-1", task: 1, since_unix_ms: 1 };
+    globalThis.pressed = [];
+    const [button] = buttons(AskActions({ project: 1, need }));
+    assert.equal(text(button).trim(), word);
+    button.props.onClick();
+    assert.deepEqual(globalThis.pressed.map(([, action]) => action), [press]);
+  }
 });

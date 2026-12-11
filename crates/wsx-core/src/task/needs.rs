@@ -148,6 +148,39 @@ impl AskKind {
     }
 }
 
+/// A button wsx puts on an ask's bubble; the choices the ask itself ends with are its `options`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Press {
+    Deny,
+    Approve,
+    Dismiss,
+    Land,
+    Close,
+}
+
+impl AskKind {
+    /// The one table of what each kind offers where it is answered, read by the web and the TUI.
+    /// No default arm: a new kind does not compile until it says. `closes`: the task changed
+    /// nothing; `in_task`: asked in a task's thread.
+    pub fn buttons(self, closes: bool, in_task: bool) -> &'static [Press] {
+        match self {
+            Self::Approval => &[Press::Deny, Press::Approve],
+            // ^ A task's question stands until its task goes on: only another one can be dropped.
+            Self::Question if !in_task => &[Press::Dismiss],
+            Self::Question => &[],
+            Self::Land if closes => &[Press::Close],
+            Self::Land => &[Press::Land],
+            // ^ Its choices are its `options`.
+            Self::Stopped => &[],
+            // ^ The owner frees the disk or signs in; the task then goes on by itself.
+            Self::Fix => &[],
+            // ^ A To check item draws its own Pass, Fail and Reply (`checks`).
+            Self::Check => &[],
+        }
+    }
+}
+
 /// The one rule for what a task asks by its own record: an open task needs the owner when it
 /// waits on the owner (`status::waits_on`), on disk or on a failed sign-in, which nobody else can
 /// act on. Every count, list, band and push of a task reads this. ref: docs/tasks.md "Status"
@@ -214,6 +247,8 @@ pub struct Ask {
     pub text: String,
     /// The choices the ask ends with, each a button that sends its words.
     pub options: Vec<String>,
+    /// wsx's own buttons of its kind (`AskKind::buttons`).
+    pub buttons: &'static [Press],
     /// The id of the reply that asks it: it is then the ask, and an answer quotes it.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub ask: Option<u64>,
@@ -417,6 +452,8 @@ fn task_ask(dir: &TaskDir, record: &TaskRecord, kind: AskKind) -> Ask {
         ),
         text,
         options,
+        // ^ Set once the ask's thread is known (`Attention::read`).
+        buttons: &[],
         ask: lead.as_ref().map(|ask| ask.id),
         id: None,
     }
@@ -702,6 +739,10 @@ impl Attention {
         attention.unowned.running += waiting;
         attention.unowned.open += waiting;
         attention.unowned.check += checked.len().saturating_sub(owned_checks);
+        for ask in &mut attention.asks {
+            let in_task = ask.thread.starts_with("task-");
+            ask.buttons = ask.kind.buttons(ask.close, in_task);
+        }
         let settings = tasks
             .first()
             .map(|(record, _)| load_task_config(&record.project_path).unwrap_or_default());

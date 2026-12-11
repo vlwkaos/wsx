@@ -178,6 +178,13 @@ fn the_list_and_the_counts_of_a_chat_agree() {
         .map(|ask| (ask.kind.name(), ask.thread.as_str()))
         .collect();
     assert_eq!(of_task, [("approval", "task-1")], "{both:?}");
+    // ^ Its buttons come with it, from the one table of kinds.
+    let buttons: Vec<&[needs::Press]> = both
+        .iter()
+        .filter(|ask| ask.task == Some(waits.id))
+        .map(|ask| ask.buttons)
+        .collect();
+    assert_eq!(buttons, [[needs::Press::Deny, needs::Press::Approve]]);
     let log = home.read_log().unwrap();
     let mut rows = chat::chat_rows(&log.iter().collect::<Vec<_>>(), &[], &[], &[], &names);
     thread::mark_asks(&mut rows, &both);

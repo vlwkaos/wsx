@@ -69,7 +69,12 @@ export function ThreadPage({ project, item: key, rows = [], draw, composer, onCl
   const shown = rowsOf(rows, key).map((row) => ({ ...row, first: undefined, last: undefined }));
   runs(shown, (row) => row.kind === "message");
   const root = rows.find((row) => row.key === key)?.thread ?? key;
-  const { log, scrolled, toEnd } = useFollowEnd(`thread-${root}`, shown.length > 0);
+  const { log, node, scrolled, toEnd, reveal } = useFollowEnd(`thread-${root}`, shown.length > 0);
+  // ^ A marker leads to where it is answered: a thread that asks opens at the first bubble that does.
+  useEffect(() => {
+    const ask = node.current?.querySelector(".ask-bubble, .ask-options, .check-item[data-state=open]");
+    reveal(ask?.closest(".bubble"), "start");
+  }, [root, shown.length > 0]);
   // ^ Reply on a bubble quotes it in this thread's composer; without it the words quote nothing.
   const [logRef, menu] = useReply(onReply, log);
   const newest = shown.at(-1);

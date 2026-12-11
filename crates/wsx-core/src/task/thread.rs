@@ -238,7 +238,7 @@ pub fn of_reply(log: &[ChatEntry], id: u64) -> String {
     thread.unwrap_or(Thread::Reply(id)).to_string()
 }
 
-fn first_words(text: &str, chars: usize) -> String {
+pub(super) fn first_words(text: &str, chars: usize) -> String {
     clip(&first_line(text), chars)
 }
 
@@ -349,8 +349,10 @@ pub fn mark_unread(rows: &mut [ChatRow], log: &[ChatEntry]) {
             rows.iter()
                 .filter(|row| row.thread.as_deref() == Some(&root))
         };
-        // ^ A muted line (an event, a quiet post) is nothing to read.
+        // ^ A muted line (an event, a quiet post) is nothing to read. A lead's message elsewhere
+        // that quotes the thread brings it up again.
         let lead = members()
+            .chain(rows.iter().filter(|row| brings_up(row, &root)))
             .filter(|row| !own(row) && row.kind == RowKind::Message)
             .map(|row| row.unix_ms)
             .max();
@@ -361,6 +363,14 @@ pub fn mark_unread(rows: &mut [ChatRow], log: &[ChatEntry]) {
             .unwrap_or(0);
         rows[at].unread = lead.is_some_and(|lead| lead > owner.max(seen));
     }
+}
+
+/// Whether `row` is the lead's word of the thread `key` outside it: a message that quotes it.
+fn brings_up(row: &ChatRow, key: &str) -> bool {
+    row.author == Some(Speaker::Agent)
+        && row.kind == RowKind::Message
+        && row.quoted_thread.as_deref() == Some(key)
+        && row.thread.as_deref() != Some(key)
 }
 
 /// Whether the owner read the thread `key` at or after `unix_ms` (`chat::mark_read`).
@@ -389,13 +399,18 @@ pub enum ThreadLife {
 const DAY_MS: u64 = 24 * 60 * 60 * 1000;
 
 /// Set `life` on each thread root of `rows`, after its state (`mark_asks`, `task_roots`) and
-/// `unread` (`mark_unread`) are set. A new message of anyone in the thread starts its days again.
+/// `unread` (`mark_unread`) are set. A new message of anyone in the thread, or the lead's word of
+/// it outside, starts its days again.
 pub fn set_life(rows: &mut [ChatRow], now: u64, past_days: u32) {
     let mut newest: HashMap<String, u64> = HashMap::new();
     for row in rows.iter() {
-        let key = row.thread.as_ref().unwrap_or(&row.key);
-        let at = newest.entry(key.clone()).or_default();
-        *at = (*at).max(row.unix_ms);
+        let own = row.thread.as_deref().unwrap_or(&row.key);
+        let quoted = row.quoted_thread.as_deref();
+        for key in [Some(own), quoted.filter(|key| brings_up(row, key))] {
+            let Some(key) = key else { continue };
+            let at = newest.entry(key.to_string()).or_default();
+            *at = (*at).max(row.unix_ms);
+        }
     }
     let past = u64::from(past_days).saturating_mul(DAY_MS);
     for row in rows.iter_mut().filter(|row| row.thread_state.is_some()) {

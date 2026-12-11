@@ -18,6 +18,7 @@ use std::{
     time::{Duration, Instant},
 };
 use wsx_core::config::project::load_task_config;
+use wsx_core::model::workspace::TaskConfig;
 use wsx_core::runtime::Snapshot;
 use wsx_core::task::chat_host::{Quote, Thread};
 use wsx_core::task::{
@@ -368,7 +369,17 @@ fn build_overview(
             .as_ref()
             .and_then(|settings| settings.lead_name.as_deref());
         let lead = task::chats::lead_name(dir, named);
-        let (open, said) = threads_and_feed(dir, &lead, &mine, you, &check_items);
+        let past_days = settings
+            .as_ref()
+            .map(|settings| settings.chats_thread_past_days);
+        let (open, said) = threads_and_feed(
+            dir,
+            &lead,
+            (&mine, &approvals),
+            you,
+            &check_items,
+            past_days.unwrap_or(TaskConfig::default().chats_thread_past_days),
+        );
         counts["threads"] = json!(open);
         feed = said;
     }
@@ -822,18 +833,21 @@ pub fn chat(
 
 /// Of the chat at `dir`: how many threads are open (`thread::open_count`), the number its Threads
 /// list gives, and its activity feed, both over the chat's newest part as `chat` places it.
-/// `asks`: the chat's own; `checks`: its To check items.
+/// `asks` and `approvals`: the chat's own; `checks`: its To check items; `past_days`:
+/// `tasks.chats.threadPastDays`.
 fn threads_and_feed(
     dir: &ChatDir,
     own: &str,
-    asks: &[Ask],
+    (asks, approvals): (&[Ask], &[ApprovalLine]),
     you: &Attention,
     checks: &[checks::CheckItem],
+    past_days: u32,
 ) -> (usize, Vec<task::feed::Event>) {
     let names = task::chat::Names { own };
     let tail = task::chat::Window::Tail;
     let now = task::now_unix_ms();
-    let Ok(mut page) = task::chat::page(dir, &tail, &names, &[], checks, now, |_| {}) else {
+    let lines: Vec<&ApprovalLine> = approvals.iter().collect();
+    let Ok(mut page) = task::chat::page(dir, &tail, &names, &lines, checks, now, |_| {}) else {
         return (0, Vec::new());
     };
     task::thread::follow_tasks(&mut page.rows, &you.words);
@@ -842,8 +856,8 @@ fn threads_and_feed(
         .get(&dir.chat)
         .map(Vec::as_slice)
         .unwrap_or_default();
-    // ^ A count of open threads: how old a quiet one is changes nothing.
-    task::thread::arrange(&mut page.rows, asks, &[], tasks, now, 1);
+    let asked = task::owner::asked(approvals);
+    task::thread::arrange(&mut page.rows, asks, &asked, tasks, now, past_days);
     let feed = task::feed::of_chat(&page.rows, tasks);
     (task::thread::open_count(&page.rows), feed)
 }

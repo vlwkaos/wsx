@@ -34,10 +34,10 @@ await page.evaluate("document.querySelector('.thread-card').scrollIntoView({ blo
 await shot("l-card-390");
 
 await open("#/c/lead/thread/task-1", ".thread-state .story");
+// ^ As it opens: at what it asks, not at its end.
+await shot("c-thread-asks-390");
 await page.evaluate("document.querySelector('.thread-log').scrollTop = 0");
 await shot("h-thread-390");
-await bottom(".thread-log");
-await shot("c-thread-asks-390");
 await click(".thread-page .ask-options button", "Land");
 await until("[...document.querySelectorAll('.thread-log .status-line')].some((node) => node.textContent.startsWith('Landed #1'))", "no Landed line");
 await bottom(".thread-log");

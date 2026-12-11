@@ -5,13 +5,14 @@
 use serde_json::json;
 use std::collections::HashSet;
 use wsx_core::task::chat::{
-    chat_rows, paused_until, waiting_task, ChatRow, Names, OpenAsk, RowKind,
+    chat_rows, page, paused_until, waiting_task, ChatRow, Names, OpenAsk, RowKind, Window,
 };
 use wsx_core::task::chat_host::{ChatEntry, ChatEvent, Quote, Thread};
 use wsx_core::task::checks::CheckItem;
 use wsx_core::task::compose::{compose_reply, named};
 use wsx_core::task::feed;
 use wsx_core::task::needs::{Ask, AskKind, TaskThread, Word};
+use wsx_core::task::store::ChatDir;
 use wsx_core::task::thread::{
     arrange, bars, group_checks, in_main, listed, mark_unread, open_count, open_now, preview,
     read_since, reading, rows_of, set_life, to_queue, MessageState, ThreadLife, ThreadState,
@@ -732,6 +733,47 @@ fn a_thread_is_active_quiet_then_past_and_a_new_message_brings_it_back() {
         life(&seen, 4 * DAY),
         [task.clone(), thread(ThreadLife::Past)]
     );
+    // ^ A past thread is out of the activity feed too; a main-chat reply that quotes it brings
+    // it up again, as a message in it does.
+    let said = |lines: &[&serde_json::Value], now: u64| {
+        let log = entries(&lines.iter().map(|line| (*line).clone()).collect::<Vec<_>>());
+        let refs: Vec<&ChatEntry> = log.iter().collect();
+        let mut rows = chat_rows(&refs, &[], &[], &[], &Names { own: "Atlas" });
+        arrange(&mut rows, &[], &[], &[], now, 3);
+        feed::of_chat(&rows, &[])
+            .into_iter()
+            .filter_map(|event| event.thread)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(said(&seen, 200), ["reply-2"]);
+    assert_eq!(said(&seen, 4 * DAY), [""; 0]);
+    let up = json!({ "unix_ms": 10 * DAY, "kind": "reply", "id": 5, "answers": [], "text": "That one again.", "quote": 4 });
+    let path = std::env::temp_dir().join(format!("wsx-thread-up-{}", std::process::id()));
+    std::fs::create_dir_all(&path).unwrap();
+    let lines: String = seen
+        .iter()
+        .chain([&&up])
+        .map(|line| format!("{line}\n"))
+        .collect();
+    std::fs::write(path.join("log.jsonl"), lines).unwrap();
+    let dir = ChatDir {
+        project_id: "p".into(),
+        path: path.clone(),
+        chat: "demo".into(),
+    };
+    // ^ A real read: `page` fills what a row quotes before it says who has read what.
+    let names = Names { own: "Atlas" };
+    let mut rows = page(&dir, &Window::Tail, &names, &[], &[], 10 * DAY, |_| {})
+        .unwrap()
+        .rows;
+    arrange(&mut rows, &[], &[], &[], 10 * DAY, 3);
+    let up: Vec<_> = listed(&rows)
+        .iter()
+        .map(|row| (row.key.clone(), row.life))
+        .collect();
+    assert_eq!(up, [("reply-2".to_string(), Some(ThreadLife::Active))]);
+    std::fs::remove_dir_all(&path).unwrap();
+
     seen.push(&again);
     assert_eq!(life(&seen, 10 * DAY), [thread(ThreadLife::Active), task]);
 }

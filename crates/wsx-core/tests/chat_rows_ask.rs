@@ -173,10 +173,13 @@ fn a_decided_approval_stays_where_it_was_asked() {
         json!({ "unix_ms": 300, "kind": "reply", "id": 2, "answers": [1], "text": "Asked: run the install." }),
     ]);
     let line = |value| serde_json::from_value::<ApprovalLine>(value).unwrap();
-    let run = line(
-        json!({ "kind": "request", "id": "a5", "action": "run", "task": 7,
-        "run": { "argv": ["bun", "install"], "cwd": "/p" }, "unix_ms": 250 }),
-    );
+    // ^ The lead's own run, and a land of #7 it asked in the same reply.
+    let run = line(json!({ "kind": "request", "id": "a5", "action": "run",
+        "run": { "argv": ["bun", "install"], "cwd": "/p" }, "unix_ms": 250 }));
+    let land =
+        line(json!({ "kind": "request", "id": "a6", "action": "land", "task": 7, "unix_ms": 260 }));
+    let denied = line(json!({ "kind": "decision", "id": "a6", "approved": false,
+        "state": "not_run", "outcome": "denied", "unix_ms": 450 }));
     let approved = line(json!({ "kind": "decision", "id": "a5", "approved": true,
         "state": "running", "outcome": "running in session 4", "unix_ms": 400 }));
     let ran = line(json!({ "kind": "ran", "id": "a5", "exit": 1, "tail": "no", "unix_ms": 500 }));
@@ -187,7 +190,7 @@ fn a_decided_approval_stays_where_it_was_asked() {
         (None, false)
     );
 
-    let lines = [run, approved, ran];
+    let lines = [run, land, approved, ran, denied];
     let decided = asked(&lines);
     let done = decided[0].done.as_deref().unwrap();
     assert!(done.starts_with("Approved run"), "{done}");
@@ -199,7 +202,7 @@ fn a_decided_approval_stays_where_it_was_asked() {
     let refs: Vec<&ChatEntry> = log.iter().collect();
     let all: Vec<&ApprovalLine> = lines.iter().collect();
     let mut rows = chat_rows(&refs, &all, &[], &[], &Names { own: "manager" });
-    assert_eq!(rows[1].approvals, ["a5"], "{rows:?}");
+    assert_eq!(rows[1].approvals, ["a5", "a6"], "{rows:?}");
     let tasks = [TaskThread {
         id: 7,
         title: "install".into(),
@@ -213,5 +216,23 @@ fn a_decided_approval_stays_where_it_was_asked() {
         .filter(|row| row.thread.as_deref() == Some("task-7"))
         .map(|row| row.approvals.clone())
         .collect();
-    assert_eq!(left, [vec!["a5".to_string()]], "{rows:?}");
+    assert_eq!(left, [vec!["a6".to_string()]], "{rows:?}");
+}
+
+/// A worker's `wsx task run` is its task thread's: no reply of the lead asked it, so none holds
+/// its buttons.
+#[test]
+fn a_workers_run_is_asked_in_no_reply_of_the_lead() {
+    let log = entries(&[
+        json!({ "unix_ms": 100, "kind": "message", "id": 1, "from": "owner", "text": "status?" }),
+        json!({ "unix_ms": 300, "kind": "reply", "id": 2, "answers": [1], "text": "#7 builds." }),
+    ]);
+    let run: ApprovalLine = serde_json::from_value(
+        json!({ "kind": "request", "id": "a9", "action": "run", "task": 7, "chat": "manager",
+            "run": { "argv": ["make", "install"], "cwd": "/w" }, "unix_ms": 400 }),
+    )
+    .unwrap();
+    let refs: Vec<&ChatEntry> = log.iter().collect();
+    let rows = chat_rows(&refs, &[&run], &[], &[], &Names { own: "manager" });
+    assert!(rows.iter().all(|row| row.approvals.is_empty()), "{rows:?}");
 }
