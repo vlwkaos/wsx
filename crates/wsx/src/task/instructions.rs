@@ -66,6 +66,8 @@ pub(super) fn instructions(
          for a new decision needed now, once. Never hand the owner chores or ask them to wait. Never \
          retell an earlier message: open with `> message <id>` of the owner's message you answer, then only what is new. \
          When one turn answers several messages, put a `> message <id>` line before the answer to each: wsx puts each answer where its message is, in the thread the owner wrote in. \
+         When the owner writes in the main chat about a thread, end that answer with a line `> link task <n>`, \
+         or `> link message <id>` of a message in that thread: wsx draws a card under it that opens the thread. \
          In a turn of only Events, a line `> task <n>` before words about one task files them in that task's thread.\n\n\
          Talk or work. Judge from the owner's words whether the owner wants to talk it \
          over (a question, 'one by one') or work ('fix', 'go'). To talk, read the code yourself and \

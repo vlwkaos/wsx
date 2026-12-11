@@ -166,10 +166,14 @@ pub fn links(rows: &[ChatRow], bars: &HashMap<String, String>) -> Links {
             },
             check: row.quoted_check.clone(),
         });
+        // ^ The thread card is under the words: its link is the last.
+        let about = row.about.as_ref();
+        let about = about.map(|about| Target::Thread(about.thread.clone()));
         found.extend(
             quoted
                 .into_iter()
                 .chain(message_targets(&row.key, &shown_text(row)))
+                .chain(about)
                 .enumerate()
                 .map(|(nth, target)| (row.unix_ms, nth, target)),
         );
@@ -2553,6 +2557,17 @@ mod tests {
             oldest.iter().any(|line| line.contains("message 0")),
             "{oldest:?}"
         );
+    }
+
+    #[test]
+    fn a_replys_thread_card_opens_that_thread() {
+        let log: ChatEntry = serde_json::from_value(serde_json::json!(
+            { "unix_ms": 100, "kind": "reply", "id": 5, "answers": [], "text": "Merged.", "about": "task-9" }
+        ))
+        .unwrap();
+        let rows = chat_rows(&[&log], &[], &[], &[], &Names { own: "Atlas" });
+        let found = links(&rows, &HashMap::new());
+        assert_eq!(found, [(100, 0, Target::Thread("task-9".into()))]);
     }
 
     #[test]

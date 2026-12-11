@@ -350,7 +350,7 @@ pub fn mark_unread(rows: &mut [ChatRow], log: &[ChatEntry]) {
                 .filter(|row| row.thread.as_deref() == Some(&root))
         };
         // ^ A muted line (an event, a quiet post) is nothing to read. A lead's message elsewhere
-        // that quotes the thread brings it up again.
+        // that links to the thread brings it up again.
         let lead = members()
             .chain(rows.iter().filter(|row| brings_up(row, &root)))
             .filter(|row| !own(row) && row.kind == RowKind::Message)
@@ -365,11 +365,11 @@ pub fn mark_unread(rows: &mut [ChatRow], log: &[ChatEntry]) {
     }
 }
 
-/// Whether `row` is the lead's word of the thread `key` outside it: a message that quotes it.
+/// Whether `row` is the lead's word of the thread `key` outside it: a message that links to it.
 fn brings_up(row: &ChatRow, key: &str) -> bool {
     row.author == Some(Speaker::Agent)
         && row.kind == RowKind::Message
-        && row.quoted_thread.as_deref() == Some(key)
+        && row.about.as_ref().is_some_and(|about| about.thread == key)
         && row.thread.as_deref() != Some(key)
 }
 
@@ -405,8 +405,8 @@ pub fn set_life(rows: &mut [ChatRow], now: u64, past_days: u32) {
     let mut newest: HashMap<String, u64> = HashMap::new();
     for row in rows.iter() {
         let own = row.thread.as_deref().unwrap_or(&row.key);
-        let quoted = row.quoted_thread.as_deref();
-        for key in [Some(own), quoted.filter(|key| brings_up(row, key))] {
+        let linked = row.about.as_ref().map(|about| about.thread.as_str());
+        for key in [Some(own), linked.filter(|key| brings_up(row, key))] {
             let Some(key) = key else { continue };
             let at = newest.entry(key.to_string()).or_default();
             *at = (*at).max(row.unix_ms);

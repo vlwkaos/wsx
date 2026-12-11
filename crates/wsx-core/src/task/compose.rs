@@ -5,7 +5,8 @@
 
 use super::chat::quoted_message;
 use super::chat_host::{
-    asks_owner, says_nothing, Author, ChatEntry, ChatEvent, Quote, Thread, QUOTE_REF, TASK_REF,
+    asks_owner, says_nothing, Author, ChatEntry, ChatEvent, Quote, Thread, LINK_REF, QUOTE_REF,
+    TASK_REF,
 };
 use super::checks::{CheckItem, CheckState};
 use super::view::clip;
@@ -81,6 +82,8 @@ pub struct Segment {
     pub ids: Vec<u64>,
     /// The task of its `> task <n>` marker.
     pub task: Option<u32>,
+    /// The thread of its `> link` line.
+    pub about: Option<Thread>,
     pub text: String,
 }
 
@@ -93,6 +96,13 @@ impl Segment {
 enum Marker {
     Message(u64),
     Task(u32),
+    Link(Linked),
+}
+
+/// What a `> link` line names.
+enum Linked {
+    Task(u32),
+    Message(u64),
 }
 
 /// A line that is only a marker, from the first column.
@@ -101,13 +111,21 @@ fn marker(line: &str) -> Option<Marker> {
     if let Some(id) = line.strip_prefix(QUOTE_REF) {
         return id.parse().ok().map(Marker::Message);
     }
+    if let Some(of) = line.strip_prefix(LINK_REF) {
+        let linked = match of.split_once(' ')? {
+            ("task", task) => Linked::Task(task.parse().ok()?),
+            ("message", id) => Linked::Message(id.parse().ok()?),
+            _ => return None,
+        };
+        return Some(Marker::Link(linked));
+    }
     line.strip_prefix(TASK_REF)?.parse().ok().map(Marker::Task)
 }
 
 /// The ids the marker lines of `words` name: what `compose_reply`'s log must hold.
 pub fn marked(words: &str) -> Vec<u64> {
     let ids = words.lines().filter_map(|line| match marker(line) {
-        Some(Marker::Message(id)) => Some(id),
+        Some(Marker::Message(id) | Marker::Link(Linked::Message(id))) => Some(id),
         _ => None,
     });
     ids.collect()
@@ -115,8 +133,13 @@ pub fn marked(words: &str) -> Vec<u64> {
 
 /// `words` cut at their marker lines (outside code fences), which are dropped. Words before the
 /// first marker join the first segment; markers with no words between them share the next
-/// words. A message marker `answerable` refuses is dropped and noted.
-fn segments(words: &str, answerable: impl Fn(u64) -> bool) -> (Vec<Segment>, Vec<String>) {
+/// words. A message marker `answerable` refuses is dropped and noted, and so is a link to a
+/// message `thread_at` does not find. A link line opens no segment: it is of the words around it.
+fn segments(
+    words: &str,
+    answerable: impl Fn(u64) -> bool,
+    thread_at: impl Fn(u64) -> Option<Thread>,
+) -> (Vec<Segment>, Vec<String>) {
     let mut found: Vec<Segment> = Vec::new();
     let mut notes = Vec::new();
     let mut open = Segment::default();
@@ -130,6 +153,16 @@ fn segments(words: &str, answerable: impl Fn(u64) -> bool) -> (Vec<Segment>, Vec
             lines.push(line);
             continue;
         };
+        if let Marker::Link(linked) = marker {
+            match linked {
+                Linked::Task(task) => open.about = Some(Thread::Task(task)),
+                Linked::Message(id) => match thread_at(id) {
+                    Some(thread) => open.about = Some(thread),
+                    None => notes.push(format!("no message {id} to link: line dropped")),
+                },
+            }
+            continue;
+        }
         if let Marker::Message(id) = marker {
             if !answerable(id) {
                 notes.push(format!(
@@ -149,6 +182,7 @@ fn segments(words: &str, answerable: impl Fn(u64) -> bool) -> (Vec<Segment>, Vec
         match marker {
             Marker::Message(id) => open.ids.push(id),
             Marker::Task(task) => open.task = Some(task),
+            Marker::Link(_) => {}
         }
     }
     open.text = lines.join("\n").trim().to_string();
@@ -159,8 +193,10 @@ fn segments(words: &str, answerable: impl Fn(u64) -> bool) -> (Vec<Segment>, Vec
             if last.task.is_none() {
                 last.ids.splice(0..0, open.ids);
             }
+            last.about = open.about.or(last.about);
         }
         Some(last) if !open.marked() => {
+            last.about = open.about.or(last.about);
             last.text = format!("{}\n\n{}", last.text, open.text);
         }
         _ => found.push(open),
@@ -209,7 +245,17 @@ pub fn compose_reply(
     let answerable = |id| {
         said(log, id).is_some_and(|said| matches!(said.from, Author::Owner | Author::Peer { .. }))
     };
-    let (segments, notes) = segments(words, answerable);
+    // ^ The thread a message or reply is in, else the one it roots.
+    let thread_at = |id| {
+        let entry = log.iter().find(|entry| entry.id() == Some(id))?;
+        let root = match entry.event {
+            ChatEvent::Message { .. } => Thread::Message(id),
+            ChatEvent::Reply { .. } => Thread::Reply(id),
+            _ => return None,
+        };
+        Some(entry.thread().unwrap_or(root))
+    };
+    let (segments, notes) = segments(words, answerable, thread_at);
     (assemble(segments, to, log, next_id), notes)
 }
 
@@ -314,6 +360,7 @@ pub(super) fn assemble(
             quote: quote.map(Quote::Entry),
             thread: place,
             see: None,
+            about: segment.about.filter(|about| Some(*about) != place),
         });
     }
     for (place, answers) in pointers {
@@ -330,6 +377,7 @@ pub(super) fn assemble(
             quote: None,
             thread: place,
             see: ids.first().copied(),
+            about: None,
         });
     }
     entries

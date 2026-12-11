@@ -168,10 +168,16 @@ export function Bubble({ project, row, words: home, fresh, asking, link }) {
       <span class="thread-card-where">${row.quoted_thread.startsWith("task-") ? `#${row.quoted_thread.slice(5)}` : "Thread"}</span>
       <span class="thread-card-words">${row.quoted.replace(/^Answered in [^:]+: /, "")}</span>
     </a>`;
+  // ^ The same card under words about a thread they are not in (`Reply::about`).
+  const linked = row.about && html`
+    <a class="thread-card" href=${sheetHash(project, "thread", row.about.thread)}>
+      <span class="thread-card-where">${row.about.thread.startsWith("task-") ? `#${row.about.thread.slice(5)}` : "Thread"}</span>
+      <span class="thread-card-words">${row.about.words ?? "Open thread"}</span>
+    </a>`;
   const body = card ? html`<div class="bubble-body" id=${id}>${card}</div>${asking}`
     : out
     ? html`<div class="bubble-body" id=${id}>${quoted}${row.text && html`<p class="prose">${words ? words(row.text) : row.text}</p>`}</div><${Attachments} files=${row.attachments} />`
-    : html`<div class="bubble-body" id=${id}>${quoted}<${Markdown} text=${row.text} files=${row.attachments} words=${words} relative=${relativeOf(project)} prose /></div>
+    : html`<div class="bubble-body" id=${id}>${quoted}<${Markdown} text=${row.text} files=${row.attachments} words=${words} relative=${relativeOf(project)} prose />${linked}</div>
       <${Attachments} files=${row.attachments} />
       ${asking}`;
   // ^ `link`: a thread root's bar, or the way into the thread of an open ask (threads.js `ThreadLink`).

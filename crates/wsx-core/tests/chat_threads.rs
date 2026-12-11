@@ -682,6 +682,55 @@ fn a_reply_is_written_as_one_entry_in_each_place_it_answers() {
     );
 }
 
+/// The lead's `> link` line is stored on the reply it is in, which stays where its answer is:
+/// the thread of a task or of a message, never the thread the words are already in.
+#[test]
+fn a_link_line_is_written_as_the_replys_thread() {
+    let log = entries(&[
+        json!({ "unix_ms": 100, "kind": "reply", "id": 1, "answers": [], "text": "Two tasks run." }),
+        json!({ "unix_ms": 110, "kind": "message", "id": 2, "from": "owner", "text": "which?", "quote": 1, "thread": "reply-1" }),
+        json!({ "unix_ms": 200, "kind": "message", "id": 3, "from": "owner", "text": "and #617?" }),
+        json!({ "unix_ms": 210, "kind": "message", "id": 4, "from": "owner", "text": "here too", "thread": "task-617" }),
+    ]);
+    let write = |words: &str, to: u64| {
+        let mut next = 10;
+        let (written, notes) = compose_reply(words, &[to], &log, || {
+            next += 1;
+            next
+        });
+        let said: Vec<_> = written
+            .into_iter()
+            .filter_map(|event| match event {
+                ChatEvent::Reply {
+                    text,
+                    thread,
+                    about,
+                    ..
+                } => Some((text, thread, about)),
+                _ => None,
+            })
+            .collect();
+        (said, notes)
+    };
+    let one = |words: &str, to, about| {
+        let thread = (to == 4).then_some(Thread::Task(617));
+        assert_eq!(
+            write(words, to),
+            (vec![("Merged.".to_string(), thread, about)], Vec::new()),
+            "{words}"
+        );
+    };
+    one("Merged.\n> link task 617", 3, Some(Thread::Task(617)));
+    one("Merged.\n> link message 4", 3, Some(Thread::Task(617)));
+    one("Merged.\n> link message 2", 3, Some(Thread::Reply(1)));
+    one("> link message 3\nMerged.", 3, Some(Thread::Message(3)));
+    one("Merged.\n> link task 617", 4, None);
+    assert_eq!(
+        write("Merged.\n> link message 99", 3).1,
+        ["no message 99 to link: line dropped"]
+    );
+}
+
 /// One value decides what is listed: Active while something waits or a reply is unread, Quiet
 /// once read, Past after `threadPastDays` with no new message, Active again with one. An open
 /// task is a thread also with no row in the window, and only the list shows it.
@@ -733,7 +782,7 @@ fn a_thread_is_active_quiet_then_past_and_a_new_message_brings_it_back() {
         life(&seen, 4 * DAY),
         [task.clone(), thread(ThreadLife::Past)]
     );
-    // ^ A past thread is out of the activity feed too; a main-chat reply that quotes it brings
+    // ^ A past thread is out of the activity feed too; a main-chat reply that links to it brings
     // it up again, as a message in it does.
     let said = |lines: &[&serde_json::Value], now: u64| {
         let log = entries(&lines.iter().map(|line| (*line).clone()).collect::<Vec<_>>());
@@ -747,7 +796,7 @@ fn a_thread_is_active_quiet_then_past_and_a_new_message_brings_it_back() {
     };
     assert_eq!(said(&seen, 200), ["reply-2"]);
     assert_eq!(said(&seen, 4 * DAY), [""; 0]);
-    let up = json!({ "unix_ms": 10 * DAY, "kind": "reply", "id": 5, "answers": [], "text": "That one again.", "quote": 4 });
+    let up = json!({ "unix_ms": 10 * DAY, "kind": "reply", "id": 5, "answers": [], "text": "That one again.", "about": "reply-2" });
     let path = std::env::temp_dir().join(format!("wsx-thread-up-{}", std::process::id()));
     std::fs::create_dir_all(&path).unwrap();
     let lines: String = seen
@@ -761,11 +810,16 @@ fn a_thread_is_active_quiet_then_past_and_a_new_message_brings_it_back() {
         path: path.clone(),
         chat: "demo".into(),
     };
-    // ^ A real read: `page` fills what a row quotes before it says who has read what.
+    // ^ A real read: `page` fills the card's words before it says who has read what.
     let names = Names { own: "Atlas" };
     let mut rows = page(&dir, &Window::Tail, &names, &[], &[], 10 * DAY, |_| {})
         .unwrap()
         .rows;
+    let card = rows.iter().find_map(|row| row.about.as_ref()).unwrap();
+    assert_eq!(
+        (card.thread.as_str(), card.words.as_deref()),
+        ("reply-2", Some("Two tasks run."))
+    );
     arrange(&mut rows, &[], &[], &[], 10 * DAY, 3);
     let up: Vec<_> = listed(&rows)
         .iter()

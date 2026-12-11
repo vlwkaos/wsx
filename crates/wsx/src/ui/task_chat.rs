@@ -873,6 +873,28 @@ pub fn row_lines(
                 selected,
             );
         }
+        if let Some(about) = &row.about {
+            let place = match about.thread.strip_prefix("task-") {
+                Some(task) => format!("#{task}"),
+                None => "Thread".into(),
+            };
+            let words = about.words.as_deref().unwrap_or("Open thread");
+            let card = format!("▎ {place} · {words}");
+            let card = truncate_to_width(&card, width.saturating_sub(2).max(1));
+            let cells = card
+                .chars()
+                .map(|char| (char, Some(nth), link_style(false)))
+                .collect();
+            push_shown(
+                &mut lines,
+                &mut selected_line,
+                &mut hits,
+                vec![cells],
+                bar,
+                row.unix_ms,
+                selected,
+            );
+        }
         approval_lines(&mut lines, row, width);
         bar_line(&mut lines, &mut selected_line, &mut hits, row);
     }

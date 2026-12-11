@@ -182,6 +182,10 @@ pub enum ChatEvent {
         /// No words of its own: its `answers` were answered in entry `see`, in another place.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         see: Option<u64>,
+        /// The thread these words are about, said outside it (`LINK_REF`): the chat draws a
+        /// card that opens it.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        about: Option<Thread>,
     },
     /// This lead's message to another project's lead (`say --from-chat`).
     Sent {
@@ -379,6 +383,9 @@ const QUOTE_CHARS: usize = 120;
 pub const QUOTE_REF: &str = "> message ";
 /// The lead's marker line ahead of its words about one task, in a turn of only events.
 pub const TASK_REF: &str = "> task ";
+/// The lead's line under its words about a thread they are not in: `> link task <n>`, or
+/// `> link message <id>` of a message of that thread. The words stay where they are.
+pub const LINK_REF: &str = "> link ";
 
 /// The first line of an entry's words, cut to 120 characters: the line a quote of it draws, and
 /// the only cut of it (the web reads `quote` of a chat row).

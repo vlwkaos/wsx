@@ -597,6 +597,27 @@ pub struct Said {
 }
 
 /// One row of the chat.
+/// The card of a thread a row is about.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct About {
+    /// The thread's key.
+    pub thread: String,
+    /// The first line of its root, of a message's or a reply's thread the log holds
+    /// (`fill_quotes`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub words: Option<String>,
+}
+
+impl About {
+    /// The entry the thread is rooted at, while its words are not read.
+    fn unread_root(&self) -> Option<u64> {
+        match self.thread.parse() {
+            Ok(Thread::Message(id) | Thread::Reply(id)) if self.words.is_none() => Some(id),
+            _ => None,
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct ChatRow {
     pub kind: RowKind,
@@ -633,6 +654,10 @@ pub struct ChatRow {
     /// A pointer (`ChatEvent::Reply::see`): no words, and its quote line says where the answer is.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub pointer: bool,
+    /// The thread these words are about and are not in (`ChatEvent::Reply::about`): the card
+    /// under them opens it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub about: Option<About>,
     /// What the row asks the owner (`thread::mark_asks`): of a task's root, its thread's row; of
     /// a row in a thread, that ask.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -730,6 +755,7 @@ impl ChatRow {
             quoted_id: None,
             quoted_thread: None,
             pointer: false,
+            about: None,
             quoted_check: None,
             need: None,
             note: None,
@@ -925,10 +951,14 @@ pub fn page(
     }
     // ^ What a row quotes may be older than the window: read back to it.
     fill_quotes(&mut rows, log.iter());
+    let roots = rows
+        .iter()
+        .filter_map(|row| row.about.as_ref()?.unread_root());
     let missing: Vec<u64> = rows
         .iter()
         .filter(|row| row.quoted.is_none() || row.kind == RowKind::Line)
         .filter_map(|row| row.quoted_id)
+        .chain(roots)
         .collect();
     if !missing.is_empty() {
         let mut older = dir.read_holding(FIRST_READ_BYTES, &missing)?;
@@ -1168,8 +1198,18 @@ pub fn chat_rows(
     rows
 }
 
-/// Draw each row's quote line from the entry it quotes, where `log` holds it.
+/// Draw each row's quote line from the entry it quotes, and its thread card's words from the
+/// thread's root, where `log` holds them.
 fn fill_quotes<'a>(rows: &mut [ChatRow], log: impl Iterator<Item = &'a ChatEntry> + Clone) {
+    let words_of = |id| {
+        let entry = log.clone().find(|entry| entry.id() == Some(id))?;
+        Some(first_line(entry.text().unwrap_or_default())).filter(|line| !line.is_empty())
+    };
+    for about in rows.iter_mut().filter_map(|row| row.about.as_mut()) {
+        if let Some(id) = about.unread_root() {
+            about.words = words_of(id);
+        }
+    }
     for row in rows
         .iter_mut()
         .filter(|row| row.quoted.is_none() || row.kind == RowKind::Line)
@@ -1352,6 +1392,7 @@ fn reply_row(
         post,
         level,
         see,
+        about,
         ..
     } = &entry.event
     else {
@@ -1417,6 +1458,10 @@ fn reply_row(
         level: *level,
         approvals,
         provisional: provisional.clone(),
+        about: about.map(|thread| About {
+            thread: thread.to_string(),
+            words: None,
+        }),
         ..mine
     })
 }

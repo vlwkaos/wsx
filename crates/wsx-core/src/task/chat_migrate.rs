@@ -565,6 +565,7 @@ impl Old {
                     quote: quote.map(Quote::Entry),
                     thread,
                     see: None,
+                    about: None,
                 },
             }];
         }
@@ -603,6 +604,7 @@ impl Old {
                 segments.push(Segment {
                     ids: std::mem::take(&mut waiting),
                     task: None,
+                    about: None,
                     text: words,
                 });
             }

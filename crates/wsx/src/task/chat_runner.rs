@@ -592,6 +592,7 @@ impl ChatRunner {
             quote: None,
             thread: None,
             see: None,
+            about: None,
         });
     }
 
@@ -900,6 +901,7 @@ impl ChatRunner {
             quote: None,
             thread,
             see: None,
+            about: None,
         });
         self.last_activity = Instant::now();
         id
@@ -1606,6 +1608,7 @@ impl ChatRunner {
                     text,
                     provisional,
                     see: None,
+                    about: None,
                     ..
                 } => Some((answers, text, provisional)),
                 _ => None,
