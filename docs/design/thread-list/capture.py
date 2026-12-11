@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """The built screens of the one Threads list and the main chat's "replying in" line, from a wsx of its own under .work/tl
-(its own WSX_HOME and WSX_SOCKET): the web at 390 px (capture.mjs) and the TUI at 80 columns (the captured cells drawn by
-../deploy-running/capture.mjs). A script answers the chat's status as a busy host, since no agent runs inside a task's
-boundary. Build first (`cargo build -p wsx -p wsx-daemon`), then, from the repository:
+(its own WSX_HOME and WSX_SOCKET): the web at 390 px (capture.mjs, real presses) and the TUI at 80 columns (the captured
+cells drawn by ../deploy-running/capture.mjs). A script stands in for the chat's host and its lead, since no agent runs
+inside a task's boundary. Build first (`cargo build -p wsx -p wsx-daemon`), then, from the repository:
     python3 -B docs/design/thread-list/capture.py"""
 import contextlib
 import hashlib
@@ -27,30 +27,59 @@ out.mkdir(exist_ok=True)
 git_as = ["git", "-c", "user.name=t", "-c", "user.email=t@example.invalid"]
 
 
-def busy_host(chat_dir, tmpdir):
-    """Answers on the chat's control socket (wsx-core `store::socket_for`) as a host whose turn runs."""
+def chat_host(chat_dir, tmpdir, busy, lead):
+    """Answers on the chat's control socket (wsx-core `store::socket_for`) as its host. It takes an owner message into
+    the log as read, and is busy until the file `lead` appears: then it writes the lead's reply to that message."""
     folder = Path(tmpdir) / f"wsx-{os.geteuid()}"
     folder.mkdir(mode=0o700, exist_ok=True)
     name = hashlib.sha256(str(chat_dir / "manager.sock").encode()).hexdigest()[:16]
     server = socket.socket(socket.AF_UNIX)
     server.bind(str(folder / f"m-{name}.sock"))
     server.listen()
+    host = {"busy": busy, "said": None}
+
+    def log(*entries):
+        now = int(time.time() * 1000)
+        with (chat_dir / "log.jsonl").open("a") as file:
+            file.write("".join(json.dumps({"unix_ms": now, **entry}) + "\n" for entry in entries))
+
+    def take(request):
+        if request.get("action") != "say":
+            return {}
+        said = {key: request[key] for key in ("text", "quote", "thread") if request.get(key) is not None}
+        host.update(busy=True, said={"id": 200, **said})
+        log({"kind": "message", "from": "owner", **host["said"]}, {"kind": "delivered", "ids": [200]})
+        return {"id": 200}
 
     def serve():
         while True:
             peer, _ = server.accept()
             # ^ A caller that only asks whether a host listens hangs up unread.
             with peer, contextlib.suppress(OSError):
-                while peer.recv(4096):
-                    pass
-                peer.sendall(b'{"ok":true,"busy":true,"message":""}\n')
+                request = b""
+                while part := peer.recv(4096):
+                    request += part
+                if not request:
+                    continue
+                answer = take(json.loads(request))
+                peer.sendall(json.dumps({"ok": True, "busy": host["busy"], "message": "", **answer}).encode() + b"\n")
+
+    def reply():
+        while not lead.exists():
+            time.sleep(0.2)
+        host["busy"] = False
+        said = host["said"]
+        log({"kind": "reply", "id": 201, "answers": [said["id"]], "thread": said["thread"],
+             "text": "Quiet posts push too now."})
 
     threading.Thread(target=serve, daemon=True).start()
+    threading.Thread(target=reply, daemon=True).start()
 
 
-def stage(surface):
+def stage(surface, answered=True):
     """A project `demo` whose lead chat has a thread in each state of the list: one that asks the owner, one the owner
-    just answered (the lead's turn reads it), a landed task with an unread reply, a quiet one and a past one."""
+    just answered (the lead's turn reads it), a landed task with an unread reply, a quiet one and a past one. Not
+    `answered`: the owner has not answered yet, so no turn runs."""
     work = base / surface
     for name in ("w/state", "w/config", "h", "demo", "t"):
         (work / name).mkdir(parents=True, mode=0o700)
@@ -128,12 +157,12 @@ def stage(surface):
         *said(9, 71, "Yes, land it.", thread="task-1"),
         *said(6, 72, "Search matches chat titles now, on the phone too.", answers=[71], thread="task-1"),
         *said(3, 83, "Should a quiet post push too, or only a reply that asks you?", answers=[82], thread="reply-81", asks=True),
-        *said(1, 92, "Yes, keep the old name.", quote=91, thread="reply-91"),
+        *(said(1, 92, "Yes, keep the old name.", quote=91, thread="reply-91") if answered else []),
     ]
     chat_dir = store.parent / "chats/lead"
     (chat_dir / "log.jsonl").write_text("".join(json.dumps(entry) + "\n" for entry in entries))
     daemon = wsxd()
-    busy_host(chat_dir, env["TMPDIR"])
+    chat_host(chat_dir, env["TMPDIR"], answered, work / "lead-replies")
     time.sleep(2)
     return work, demo, env, run, daemon
 
@@ -152,8 +181,9 @@ browser = {**os.environ, "CHROME_BIN": str(chrome), "WSX_TEST_WORK": str(base)}
 node = shutil.which("node")
 
 
-def web_pictures():
-    work, demo, env, run, daemon = stage("web")
+def web_pictures(journey):
+    """`screens`: the built screens. `answer`: the owner answers a thread by real presses and the lead replies."""
+    work, demo, env, run, daemon = stage(journey, answered=journey == "screens")
     web = None
     try:
         with socket.socket() as probe:
@@ -168,8 +198,8 @@ def web_pictures():
                                stderr=(work / "web.log").open("w"), executable=str(ROOT / "target/debug/wsx"))
         time.sleep(2)
         code = run("wsx", "web", "pair", "--site", site).splitlines()[0].rsplit(" ", 1)[1]
-        subprocess.run([node, str(HERE / "capture.mjs"), f"http://127.0.0.1:{port}", code, str(out)], cwd=ROOT,
-                       env=browser, check=True, timeout=300)
+        subprocess.run([node, str(HERE / "capture.mjs"), f"http://127.0.0.1:{port}", code, str(out), journey,
+                        str(work / "lead-replies")], cwd=ROOT, env=browser, check=True, timeout=300)
     finally:
         if web:
             web.terminate()
@@ -208,5 +238,6 @@ def tui_pictures():
 
 
 if __name__ == "__main__":
-    web_pictures()
+    web_pictures("screens")
+    web_pictures("answer")
     tui_pictures()
