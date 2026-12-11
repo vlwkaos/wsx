@@ -237,6 +237,15 @@ export const Typing = ({ name, line, joined }) => html`
     <div class="bubble-box typing"><span class="visually-hidden">${name} is typing</span>${line && html`<span class="typing-line">${line}</span>`}<${Dots} /></div>
   </article>`;
 
+// The lead's turn answers in threads and not here (`replying`, wsx-core `thread::replying`): one
+// line at the main chat's end names the thread; a tap opens it, where the typing bubble is.
+export const Replying = ({ name, replying: { thread, title, more }, onOpen }) => html`
+  <div role="status">
+    <button class="replying" type="button" onClick=${() => onOpen(thread)}>
+      <span class="replying-words">${name} is replying in ${title}</span>${more > 0 && html`<span>and ${more} more</span>`}<span class="typing-dots"><${Dots} /></span>
+    </button>
+  </div>`;
+
 // One muted line: a task's change, as its chip and words ("#2 stalled", "Approved land #3"), or a
 // host's quiet post ("Skipped: <check>").
 export function StatusLine({ project, row, fresh }) {

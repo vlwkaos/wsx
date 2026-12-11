@@ -1086,8 +1086,6 @@ a.talk-name::after { content: ""; position: absolute; bottom: 0; left: 50%; tran
 .reservoir-list { list-style: none; margin: 0; padding: 0; }
 .reservoir-head { flex: 0 0 auto; min-height: var(--size-key); display: flex; align-items: center; justify-content: space-between; gap: var(--space-3); }
 .reservoir-title { font-weight: var(--font-weight-medium); margin-right: auto; }
-/* The Threads filter (All, Your turn) stands beside the close button. */
-.reservoir-head .link-action { min-height: var(--size-control); padding-inline: var(--space-2); }
 /* ^ The close at the end of the heading: its glyph, not its drawn square, ends on the inset, as the attach glyph starts on it. */
 .reservoir-close { margin-right: calc(-1 * var(--space-3)); }
 /* A worktree head's icons: the glyph, not the drawn square, sits on the gutter, and the head stays one text line high. */
@@ -1110,6 +1108,18 @@ a.talk-name::after { content: ""; position: absolute; bottom: 0; left: 50%; tran
    (`flow.phrase`) under it wrap. The text sets the row's height, not the buttons. */
 .reservoir .row-label { font-weight: var(--font-weight-strong); }
 .reservoir .row-context, .chain-row .row-context, .chain-row .row-label { white-space: normal; overflow-wrap: anywhere; }
+/* A thread's second line stays one line: what was said is cut with an ellipsis, the state before it and the age after it never. */
+.thread-line { display: flex; align-items: center; gap: var(--space-1); white-space: nowrap; }
+.thread-line > * { flex: none; }
+.thread-line > .thread-said { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+/* The main chat's line for a reply in a thread (bubbles.js `Replying`): muted text, 44 px to tap. */
+.replying {
+  display: flex; align-items: center; gap: var(--space-1); max-width: 100%; min-height: var(--size-control); padding: 0;
+  border: 0; background: none; color: var(--color-muted); font: inherit; font-size: var(--font-size-sm); cursor: pointer;
+}
+.replying > * { flex: none; }
+.replying > .replying-words { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.replying .typing-dot { width: calc(var(--space-1) * 1.5); height: calc(var(--space-1) * 1.5); }
 .reservoir .row-actions { justify-content: flex-end; flex-wrap: wrap; column-gap: var(--space-2); }
 /* ^ Drawn buttons: space-2 between them; their hit boxes grow up and down, not sideways. */
 /* A wide window: the actions sit beside the text on the row's own line, the text keeps the width left. */

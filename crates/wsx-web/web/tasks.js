@@ -8,7 +8,7 @@ import { backTarget, can, chatHash, goBack, leaveFor, sheetHash, shows, stackUnd
 import { Back, confirmDialog, MoreMenu, PrivateMark, SheetPage, toast, useWide } from "./ui.js";
 import { STATE_WORDS, ThreadLink, ThreadPage, threadsOf } from "./threads.js";
 import { ComposerBox, grow, JumpButton, Suggestions, useDraft, useListKeys, useRecent, withNewLine } from "./chat.js";
-import { AskBubble, Bubble, CheckBubble, conversation, Dots, leadSpeaksLast, managerState, NeedLine, StatusLine, TalkLine, Typing } from "./bubbles.js";
+import { AskBubble, Bubble, CheckBubble, conversation, Dots, leadSpeaksLast, managerState, NeedLine, Replying, StatusLine, TalkLine, Typing } from "./bubbles.js";
 import { FindBar, FindButton } from "./find.js";
 import { markFound, useReply } from "./reply.js";
 import { useGesture, useKey } from "./interact.js";
@@ -94,24 +94,26 @@ function RoutineRow({ project, row, now, onList, onRun }) {
 
 // One thread in the Threads list: its first words, then its state (a task's thread says the
 // task's word) and age.
+// A thread: its title, and under it one line of where it stands and what was said last in it
+// (`last`, wsx-core `thread::set_life`).
 const ThreadRow = ({ row, onThread }) => {
   const title = (row.quote ?? row.text).split("\n")[0];
   const state = row.word ? WORDS[row.word] : STATE_WORDS[row.thread_state];
+  const { last } = row;
   return html`
     <${ListRow} rowKey=${row.key} icon=${row.task != null ? "play" : "reply"} tone=${row.thread_state === "your_turn" ? "attention" : null}
-      label=${title} context=${[state, row.unread && "unread", ago(Date.now() - row.unix_ms)].filter(Boolean).join(" · ")}
-      onOpen=${() => onThread(row.key)} openLabel=${`Open the thread: ${title}`} />`;
+      label=${title} onOpen=${() => onThread(row.key)} openLabel=${`Open the thread: ${title}`} context=${html`<span class="thread-line">
+        ${row.unread && html`<span class="thread-unread" role="img" aria-label="Unread"></span>`}<span>${state}</span>
+        ${last && html`<span class="thread-said">· ${last.who && `${last.who}: `}${last.line}</span>`}
+        <span>· ${ago(Date.now() - (last ?? row).unix_ms)}</span></span>`} />`;
 };
 
 // The open list, pinned over the composer: Threads (every active thread, then the quiet ones,
-// as the server orders them, and the past ones behind their line; or the chat's activity, what
-// was last said in each place) or Routines. A routine's row moves the chat to its run.
-function Reservoir({ project, open, threads, feed, every, onEvery, routines, onRoutines, onRun, onThread, onClose }) {
+// as the server orders them, and the past ones behind their line) or Routines. A routine's row
+// moves the chat to its run.
+function Reservoir({ project, open, threads, routines, onRoutines, onRun, onThread, onClose }) {
   const node = useRef();
   const [past, setPast] = useState(false);
-  const [wanted, setActivity] = useState(false);
-  // ^ A feed that empties takes its link with it: the list is the threads again.
-  const activity = wanted && feed.length > 0;
   // ^ A focus inside the list would fall to the body when the list goes: it goes to the open pill.
   const close = () => {
     if (node.current?.contains(document.activeElement)) document.querySelector(`.pill[data-kind=${open}]`)?.focus({ preventScroll: true });
@@ -128,11 +130,8 @@ function Reservoir({ project, open, threads, feed, every, onEvery, routines, onR
   });
   if (!open) return null;
   const label = TRAYS.find((tray) => tray.key === open).label;
-  // ^ "Your turn" is the filter that For you was, and every other way in starts on it.
   const listed = threads.filter((row) => row.life !== "past");
   const older = threads.filter((row) => row.life === "past");
-  const yours = listed.filter((row) => row.thread_state === "your_turn");
-  const shownThreads = every ? listed : yours;
   const rows = (list) => list.map((row) => html`<${ThreadRow} key=${row.key} row=${row} onThread=${onThread} />`);
   return html`
     <section class="reservoir" ref=${node} aria-label=${label}>
@@ -140,25 +139,15 @@ function Reservoir({ project, open, threads, feed, every, onEvery, routines, onR
         <div class="reservoir-body" id="reservoir-list">
           <div class="reservoir-head">
             <span class="reservoir-title">${label}</span>
-            ${open === "threads" && feed.length > 0 ? html`
-              <button class="link-action" type="button" aria-pressed=${activity} onClick=${() => setActivity(!activity)}>Activity</button>` : null}
-            ${open === "threads" && !activity && yours.length < listed.length && (yours.length > 0 || !every) ? html`
-              <button class="link-action" type="button" aria-pressed=${every} onClick=${() => onEvery(!every)}>${every ? "Your turn" : "All"}</button>` : null}
             <button class="icon-button reservoir-close" type="button" aria-label=${`Close ${label}`} title=${`Close ${label}`} onClick=${close}><${Icon} name="down" /></button>
           </div>
           <div class="reservoir-scroll">
-            ${open === "threads" && activity ? html`
-              <ul class="reservoir-list" aria-label="Activity">
-                ${feed.map((event) => html`<${ListRow} key=${event.thread ?? "main"} rowKey=${`feed-${event.thread ?? "main"}`} icon="reply" label=${event.title}
-                  context=${`${event.who}: ${event.line} · ${ago(Date.now() - event.unix_ms)}`}
-                  onOpen=${() => event.thread ? onThread(event.thread) : close()} openLabel=${`Open ${event.title}`} />`)}
-              </ul>` : null}
-            ${open === "threads" && !activity ? html`
+            ${open === "threads" ? html`
               <ul class="reservoir-list" aria-label="Threads">
-                ${rows(shownThreads)}
-                ${every && older.length > 0 && html`
+                ${rows(listed)}
+                ${older.length > 0 && html`
                   <li class="reservoir-past"><button class="link-action" type="button" aria-expanded=${past} onClick=${() => setPast(!past)}>Past threads · ${older.length}</button></li>`}
-                ${every && past ? rows(older) : null}
+                ${past ? rows(older) : null}
               </ul>` : null}
             ${open === "routines" ? html`
               ${routines.error ? html`<p class="error empty" role="alert">${routines.error}</p>` : null}
@@ -768,11 +757,8 @@ export function Manager({ project: id, sheet = null, task = null, item = null, c
   const counts = { ...trayCounts(overview, routineList?.counts), turns, threads: turns + states("lead_working"), listed: threadRows.length };
   const chatName = room ?? overview?.main_chat;
   const [tray, toggleTray, setTray] = useTray(counts);
-  const [every, setEvery] = useState(false);
-  const openTray = (key) => { setEvery(false); setTray(key); };
-  const pillTray = (key) => { setEvery(true); toggleTray(key); };
   // ^ A link to `#/c/<chat>/threads` (Home's For you) opens the Threads list on the owner's turn.
-  useEffect(() => { if (linked) openTray(linked); }, [linked]);
+  useEffect(() => { if (linked) setTray(linked); }, [linked]);
   // ^ The system's back goes where a sheet's close does: a sheet opened from outside the chat gets
   // the chat beneath it (store.js `stackUnder`). An older `#/p/` link waits for its chat's route.
   useEffect(() => { if (sheet && chatName && location.hash.startsWith(`${chatHash(chatName)}/`)) stackUnder(chatHash(chatName)); });
@@ -884,7 +870,7 @@ export function Manager({ project: id, sheet = null, task = null, item = null, c
   // ^ The header sits at the bottom, above the composer, when this device chose it (settings.js).
   const low = store.bar === "bottom";
   // ^ The open list is the top of the composer's card; a device that cannot act shows it over the pills.
-  const reservoir = html`<${Reservoir} project=${id} open=${tray} onClose=${() => toggleTray(tray)} threads=${threadRows} feed=${overview?.feed ?? []} every=${every} onEvery=${setEvery} onThread=${(key) => { setTray(null); openThread(key); }} routines=${routineList ?? { routines: [] }} onRoutines=${setRoutineList} onRun=${goToReply} />`;
+  const reservoir = html`<${Reservoir} project=${id} open=${tray} onClose=${() => toggleTray(tray)} threads=${threadRows} onThread=${(key) => { setTray(null); openThread(key); }} routines=${routineList ?? { routines: [] }} onRoutines=${setRoutineList} onRun=${goToReply} />`;
   return html`
     <div class="page manager" data-beside=${(wide && sheet === "thread") || undefined}>
       ${!low && header}
@@ -901,6 +887,7 @@ export function Manager({ project: id, sheet = null, task = null, item = null, c
             ${withNewLine(recent, firstNew, show)}
             ${room && chat?.changes && around == null && !finding && html`<${CopyCard} project=${id} chat=${room} lead=${names.lead} changes=${chat.changes} onDone=${reread} />`}
             ${typingHere && html`<${Typing} name=${names.lead} line=${chat?.activity} joined=${leadSpeaksLast(rows)} />`}
+            ${typing && !typingHere && chat.replying && html`<${Replying} name=${names.lead} replying=${chat.replying} onOpen=${openThread} />`}
           </div>
           ${away && html`<${JumpButton} unread=${unread} onClick=${around != null ? newest : toEnd} />`}
         </div>
@@ -911,9 +898,9 @@ export function Manager({ project: id, sheet = null, task = null, item = null, c
           </ul>`}
         ${!can("task_act") && reservoir}
         ${low && header}
-        ${!can("task_act") && html`<${Pills} counts=${counts} open=${tray} onToggle=${pillTray} bar />`}
+        ${!can("task_act") && html`<${Pills} counts=${counts} open=${tray} onToggle=${toggleTray} bar />`}
         ${can("task_act") && html`<${ManagerComposer} project=${id} room=${room} field=${field}
-          pills=${html`<${Pills} counts=${counts} open=${tray} onToggle=${pillTray} />`} tray=${reservoir}
+          pills=${html`<${Pills} counts=${counts} open=${tray} onToggle=${toggleTray} />`} tray=${reservoir}
           onSent=${(message) => { toEnd(); setSent(message); back(); }} />`}
       </div>
       ${menu}

@@ -2,9 +2,10 @@
 //! thread it is in; what a thread is (its root, state, bar) is derived here, so the web and the
 //! TUI draw one rule. ref: docs/design/chat-places.md
 
-use super::chat::{ChatRow, RowKind, Speaker};
+use super::chat::{ChatRow, Last, RowKind, Speaker};
 use super::chat_host::{first_line, Author, ChatEntry, ChatEvent, Thread, STOPPED_BY_OWNER};
 use super::checks::{CheckItem, CheckState};
+use super::feed::{plain, title_of, LINE_CHARS};
 use super::needs::{self, Ask, AskKind, TaskThread, Word};
 use super::owner::Asked;
 use super::view::clip;
@@ -179,6 +180,38 @@ pub fn reading(rows: &[ChatRow]) -> Vec<Option<&str>> {
     places.sort_unstable();
     places.dedup();
     places
+}
+
+/// Where the lead answers while its turn reads messages of threads alone: the main chat's end
+/// names the first such thread and opens it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Replying {
+    pub thread: String,
+    /// A task's `#n`, else its root's first words.
+    pub title: String,
+    /// The other threads the turn reads.
+    pub more: usize,
+}
+
+/// None while nothing is read, or while the main chat is read too: its own typing says it.
+pub fn replying(rows: &[ChatRow]) -> Option<Replying> {
+    let places = reading(rows);
+    // ^ The main chat (`None`) sorts first.
+    let key = (*places.first()?)?;
+    let title = match key.strip_prefix("task-") {
+        Some(task) => format!("#{task}"),
+        None => rows
+            .iter()
+            .find(|row| row.key == key)
+            .map(title_of)
+            .filter(|title| !title.is_empty())
+            .unwrap_or_else(|| key.to_string()),
+    };
+    Some(Replying {
+        thread: key.to_string(),
+        title,
+        more: places.len() - 1,
+    })
 }
 
 /// How much of a thread root's first line names the thread outside its chat.
@@ -403,18 +436,35 @@ const DAY_MS: u64 = 24 * 60 * 60 * 1000;
 /// it outside, starts its days again.
 pub fn set_life(rows: &mut [ChatRow], now: u64, past_days: u32) {
     let mut newest: HashMap<String, u64> = HashMap::new();
+    let mut last: HashMap<String, Last> = HashMap::new();
     for row in rows.iter() {
+        let said = match &row.turn {
+            Some(turn) if row.kind == RowKind::Line => turn.line.as_str(),
+            _ => bar_words(row),
+        };
         let own = row.thread.as_deref().unwrap_or(&row.key);
         let linked = row.about.as_ref().map(|about| about.thread.as_str());
         for key in [Some(own), linked.filter(|key| brings_up(row, key))] {
             let Some(key) = key else { continue };
             let at = newest.entry(key.to_string()).or_default();
             *at = (*at).max(row.unix_ms);
+            // ^ The root's words are the thread's title: its last line is what came after.
+            let older = last.get(key).is_some_and(|last| last.unix_ms > row.unix_ms);
+            if key == row.key || older || said.trim().is_empty() {
+                continue;
+            }
+            let line = Last {
+                who: row.name.clone(),
+                line: plain(said, LINE_CHARS),
+                unix_ms: row.unix_ms,
+            };
+            last.insert(key.to_string(), line);
         }
     }
     let past = u64::from(past_days).saturating_mul(DAY_MS);
     for row in rows.iter_mut().filter(|row| row.thread_state.is_some()) {
         let at = newest.get(&row.key).copied().unwrap_or(row.unix_ms);
+        row.last = last.remove(&row.key);
         row.life = Some(if is_open(row) || row.unread {
             ThreadLife::Active
         } else if now.saturating_sub(at) < past {
@@ -763,6 +813,8 @@ pub fn open_now(rows: Vec<ChatRow>, items: &[CheckItem]) -> (Vec<ChatRow>, Vec<C
                 || row.key.starts_with(DONE_KEY)
                 || (row.thread.is_none() && row.thread_state == Some(ThreadState::YourTurn))
         })
+        // ^ The list's line: on a placed row it would only draw the row again at each read.
+        .map(|row| ChatRow { last: None, ..row })
         .collect();
     marks.extend(items.iter().map(|item| {
         let mut row = ChatRow::line(check_key(&item.id), item.added_unix_ms, String::new());

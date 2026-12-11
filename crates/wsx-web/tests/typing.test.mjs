@@ -74,7 +74,7 @@ test("the header says the pause until its time, and typing and a stop first", ()
   assert.equal(managerState({}, true, false, run, 0), "typing");
 });
 
-test("For you is Threads on the owner's turn: no tray of its own, the Home row counts open threads", () => {
+test("For you is the Threads list: no tray of its own, the Home row counts open threads", () => {
   assert.ok(!TRAYS.some((tray) => tray.key === "you"));
   // ^ The row counts every open thread; its accent and Home's For you only the owner's turns.
   const counts = trayCounts({ counts: { running: 0, open: 1, turns: 2, needs: 2, check: 0, threads: 3 } });

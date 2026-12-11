@@ -770,6 +770,7 @@ pub fn chat(
         })
         .collect();
     let reading = json!(task::thread::reading(&newest));
+    let replying = task::thread::replying(&newest);
     let mut newest = newest;
     let past_days = settings.chats_thread_past_days;
     let asked = task::owner::asked(&approvals);
@@ -822,6 +823,7 @@ pub fn chat(
         "asked": asked,
         "states": states,
         "reading": reading,
+        "replying": replying,
         "skipped": page.skipped,
         "paused_until": task::chat::paused_until(&page.log),
         "asks": page.asks.iter().map(|ask| ask.id).collect::<Vec<_>>(),

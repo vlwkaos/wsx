@@ -5,7 +5,8 @@
 use serde_json::json;
 use std::collections::HashSet;
 use wsx_core::task::chat::{
-    chat_rows, page, paused_until, waiting_task, ChatRow, Names, OpenAsk, RowKind, Window,
+    chat_rows, open_asks, page, paused_until, waiting_task, ChatRow, Names, OpenAsk, RowKind,
+    Window,
 };
 use wsx_core::task::chat_host::{ChatEntry, ChatEvent, Quote, Thread};
 use wsx_core::task::checks::CheckItem;
@@ -830,6 +831,51 @@ fn a_thread_is_active_quiet_then_past_and_a_new_message_brings_it_back() {
 
     seen.push(&again);
     assert_eq!(life(&seen, 10 * DAY), [thread(ThreadLife::Active), task]);
+}
+
+/// The Threads list keeps a thread through each turn of it, and its line is the newest message:
+/// the owner's answer too, which the activity feed leaves out.
+#[test]
+fn a_listed_thread_says_what_happened_last_at_each_step() {
+    let lines = [
+        json!({ "unix_ms": 100, "kind": "message", "id": 1, "from": "owner", "text": "status?" }),
+        json!({ "unix_ms": 110, "kind": "reply", "id": 2, "answers": [1], "text": "Two tasks run." }),
+        json!({ "unix_ms": 120, "kind": "message", "id": 3, "from": "owner", "text": "which?", "quote": 2, "thread": "reply-2" }),
+        json!({ "unix_ms": 130, "kind": "reply", "id": 4, "answers": [3], "asks": true, "text": "**Ship** #3 first?\nIt is ready.", "thread": "reply-2" }),
+        json!({ "unix_ms": 140, "kind": "message", "id": 5, "from": "owner", "text": "yes", "quote": 4, "thread": "reply-2" }),
+        json!({ "unix_ms": 150, "kind": "reply", "id": 6, "answers": [5], "text": "#3 landed.", "thread": "reply-2" }),
+    ];
+    let after = |count: usize| {
+        let log = entries(&lines[..count]);
+        let refs: Vec<&ChatEntry> = log.iter().collect();
+        let asks = open_asks(&log, &[], "demo", 200);
+        let mut rows = chat_rows(&refs, &[], &asks, &[], &Names { own: "Atlas" });
+        mark_unread(&mut rows, &log);
+        arrange(&mut rows, &[], &[], &[], 200, 3);
+        let row = listed(&rows)[0];
+        let last = row.last.clone().unwrap();
+        assert_eq!(row.key, "reply-2");
+        let who = last.who.unwrap();
+        (
+            row.thread_state.unwrap(),
+            row.unread,
+            format!("{who}: {}", last.line),
+            last.unix_ms,
+        )
+    };
+    let step = |state, unread, line: &str, at| (state, unread, line.to_string(), at);
+    assert_eq!(
+        after(4),
+        step(ThreadState::YourTurn, true, "Atlas: Ship #3 first?", 130)
+    );
+    assert_eq!(
+        after(5),
+        step(ThreadState::LeadWorking, false, "You: yes", 140)
+    );
+    assert_eq!(
+        after(6),
+        step(ThreadState::Done, true, "Atlas: #3 landed.", 150)
+    );
 }
 
 /// The activity feed says the newest thing told the owner in each place: the main chat and each

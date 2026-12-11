@@ -185,9 +185,9 @@ pub fn render(frame: &mut Frame, area: Rect, chat: &ChatScreen, areas: &Areas) {
     }
 }
 
-/// The Threads list in place of the chat: a row for each active thread, then the quiet ones
-/// (wsx-core `thread::listed`): its state, its first words and its age. The past ones are behind
-/// the last line.
+/// The Threads list in place of the chat: two lines for each active thread, then the quiet ones
+/// (wsx-core `thread::listed`): its state and its first words, then what was said last in it and
+/// how long ago (`ChatRow::last`). The past ones are behind the last line.
 fn render_threads(
     frame: &mut Frame,
     inner: Rect,
@@ -209,8 +209,9 @@ fn render_threads(
             Style::default().fg(theme::TEXT_MUTED),
         ));
     }
-    let first = (selected + 1).saturating_sub(height);
-    for (index, row) in list.iter().enumerate().skip(first).take(height) {
+    let fit = (height / 2).max(1);
+    let first = (selected + 1).saturating_sub(fit);
+    for (index, row) in list.iter().enumerate().skip(first).take(fit) {
         let state = row.word.map_or_else(
             || crate::task_chat::state_words(row.thread_state),
             |word| word.words().to_lowercase(),
@@ -242,6 +243,21 @@ fn render_threads(
             ),
             Span::styled(text, style),
         ]));
+        let age = crate::task_chat::age(row.last.as_ref().map_or(row.unix_ms, |last| last.unix_ms));
+        let said = row.last.as_ref().map(|last| match &last.who {
+            Some(who) => format!("{who}: {} · ", last.line),
+            None => format!("{} · ", last.line),
+        });
+        // ^ The words are cut, never the age.
+        let room = width.saturating_sub(4 + cells(&age) + 3);
+        let said = said.map_or_else(String::new, |said| {
+            let words = said.trim_end_matches(" · ");
+            format!("{} · ", truncate_to_width(words, room))
+        });
+        lines.push(Line::styled(
+            format!("    {said}{age}"),
+            Style::default().fg(theme::TEXT_MUTED),
+        ));
     }
     if past > 0 && lines.len() < height {
         let style = match selected == list.len() {
@@ -608,6 +624,18 @@ fn status(chat: &ChatScreen, width: usize, spinner: char) -> Line<'static> {
         (String::new(), theme::TEXT_MUTED)
     };
     Line::styled(truncate_to_width(&text, width), Style::default().fg(color))
+}
+
+/// The main chat's last line while the lead answers in a thread (`ChatScreen::replying`), a
+/// link: the line and the columns a click takes.
+pub fn replying_line(words: &str, on: bool, width: usize) -> (Line<'static>, Range<usize>) {
+    let text = truncate_to_width(words, width.saturating_sub(2).max(1));
+    let columns = 0..cells(&text) + cells(SPINNING);
+    let style = match on {
+        true => link_style(on),
+        false => Style::default().fg(theme::TEXT_MUTED),
+    };
+    (Line::styled(format!("{text}{SPINNING}"), style), columns)
 }
 
 /// "14:05" in this machine's zone.

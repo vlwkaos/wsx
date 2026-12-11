@@ -26,12 +26,17 @@ pub struct Event {
 
 /// The most places a feed holds.
 const EVENTS: usize = 30;
-const LINE_CHARS: usize = 90;
+pub(super) const LINE_CHARS: usize = 90;
 const TITLE_CHARS: usize = 40;
 
 /// The first line of `text` without its markdown marks.
-fn plain(text: &str, chars: usize) -> String {
+pub(super) fn plain(text: &str, chars: usize) -> String {
     first_words(&text.replace(['*', '`'], ""), chars)
+}
+
+/// A thread's name outside it: the first words of its root.
+pub(super) fn title_of(root: &ChatRow) -> String {
+    plain(root.quote.as_deref().unwrap_or(&root.text), TITLE_CHARS)
 }
 
 /// The feed of a chat from its arranged rows (`thread::arrange`), the newest first: replies, posts
@@ -71,7 +76,7 @@ pub fn of_chat(rows: &[ChatRow], tasks: &[TaskThread]) -> Vec<Event> {
                 (None, _) => "main".into(),
                 (Some(_), Some(task)) => clip(&format!("#{} {}", task.id, task.title), TITLE_CHARS),
                 (Some(key), None) => root
-                    .map(|root| plain(root.quote.as_deref().unwrap_or(&root.text), TITLE_CHARS))
+                    .map(title_of)
                     .filter(|title| !title.is_empty())
                     .unwrap_or_else(|| key.to_string()),
             };

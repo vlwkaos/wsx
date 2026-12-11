@@ -44,7 +44,7 @@ The web side of lead mode ([tasks.md](tasks.md)). The server reads the task stor
 
 `crates/wsx-web/web/home.js`, `#/` with `task_view`.
 
-**For you.** The row on top of Home, "N items in M chats: x questions, y approvals, w to land, v to close, z checks" (`ForYouRow`; hidden at 0), opens `#/c/<chat>/threads` of the first chat that has any (`route.tray`): that chat's Threads list on the owner's turn (the pill opens it on every thread). There is no For you page or list: For you is the filter of Threads. Home's N and the sum of the chats' `counts.turns` are one set (wsx-core `needs::rows`, [tasks.md](tasks.md) "Asks").
+**For you.** The row on top of Home, "N items in M chats: x questions, y approvals, w to land, v to close, z checks" (`ForYouRow`; hidden at 0), opens `#/c/<chat>/threads` of the first chat that has any (`route.tray`): that chat's Threads list, whose first rows are the owner's turn. There is no For you page or list. Home's N and the sum of the chats' `counts.turns` are one set (wsx-core `needs::rows`, [tasks.md](tasks.md) "Asks").
 
 **Rows.** One row per listed chat, as a messenger lists them; projects are not rows. The project's main chat is its row, named by the project; every other open chat has its own row. A chat is listed (`chats_home::listed`) until the owner dismisses it (a slide left shows *Dismiss*, with `task_act`); the chat, project and tasks go on. A message the owner would read after the dismissal lists it again (their own, a reply that is not quiet, a `say` of another chat, events that wake it; not a rotation, hold, ping or an event that starts no turn), and so does opening it again.
 
@@ -102,7 +102,8 @@ The chat window is one screen: `#/c/<chat>[/<sheet>]`; a sheet is `thread/<row k
 
 **Rows** (`ListRow`): title at the left edge, one line; a leading icon or tone dot; one line under it. Actions (routines) are icon buttons at the right. A tap on the text opens the item.
 
-- *Threads*: every thread of the chat by its life (below), one row each: the words of its root (a task's need or title), its state or the task's word, and its age; a tap opens the thread. It opens on the owner's turn; *All* shows every active and quiet thread, then *Past threads · N* which shows the past ones. *Activity* swaps the list for what was last said in each place of this chat.
+- *Threads*: one list, the same from every way in: every active and quiet thread of the chat in `thread::listed`'s order, then *Past threads · N* which shows the past ones. A row is two lines and a tap opens the thread: the words of its root (a task's need or title); then its state or the task's word, `<who>: <line>` of what happened last in it, and that line's age. The line (`ChatRow::last`, `thread::set_life`) is the newest message after the root, the owner's own too, a lead's message elsewhere that links to the thread, or a line of wsx (`Landed #1`, with no name); a thread of its root alone has none. An unread one has a dot.
+- **A reply in a thread** shows at the main chat's end too: while the lead's turn reads messages of threads and none of the main chat's, one line `<lead> is replying in <#n or the root's words>` with the typing dots (`replying` of the chat read, wsx-core `thread::replying`; `and N more` for several threads). A tap opens the thread, where the typing bubble is. While the main chat is read too, its own typing bubble is all.
 - A thread that asks opens at the first bubble that does, else where it was left.
 - The thread of a task (`task-<n>`) starts with where the task stands ("Task thread"). Under it, in time order, the asks: the lead's question or the stop's words with a button for each choice (it sends the words as `> #<n>: <what to do>`), the pictures of its To check captures while no item is open, *Land* (*Close* for a task that changed nothing), *Approve* and *Deny*, and each To check item with *Reply*, *Fail*, *Pass*. A task that cannot go on waits on its chat's lead first ([tasks.md](tasks.md) "Who it waits on"). In the main chat the task is one row, where its newest line is.
 
@@ -155,7 +156,7 @@ A task has no page of its own: its thread (`thread/task-<n>`, any task, also one
 
 # Activity
 
-What was last said in each place (the main chat, each thread): who, one line, when; the newest first (wsx-core `feed::of_chat`, read from the chat's rows, so no second copy is stored; `feed` of each overview; nothing of a past thread). Home's *Activity* beside *Chats* holds every chat's (50 at most), a row naming the chat and the thread and opening that place; the Threads list's *Activity* holds one chat's. The TUI has the machine's as a screen of Home ([tasks.md](tasks.md) "TUI").
+What was last said in each place (the main chat, each thread): who, one line, when; the newest first (wsx-core `feed::of_chat`, read from the chat's rows, so no second copy is stored; `feed` of each overview; nothing of a past thread). Home's *Activity* beside *Chats* holds every chat's (50 at most), a row naming the chat and the thread and opening that place; inside a chat the Threads list's rows say each thread's newest line. The TUI has the machine's as a screen of Home ([tasks.md](tasks.md) "TUI").
 
 ## Agent
 

@@ -618,6 +618,16 @@ impl About {
     }
 }
 
+/// A thread's newest row after its root, as the Threads list says it under the thread's title.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+pub struct Last {
+    /// None for a line of wsx (`Landed #1`), which no one says.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub who: Option<String>,
+    pub line: String,
+    pub unix_ms: u64,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct ChatRow {
     pub kind: RowKind,
@@ -728,6 +738,9 @@ pub struct ChatRow {
     /// `asked`, whole in every read.
     #[serde(skip)]
     pub asked: Vec<super::owner::Asked>,
+    /// Of a thread's root: what happened last in it (`thread::set_life`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub last: Option<Last>,
 }
 
 impl ChatRow {
@@ -773,6 +786,7 @@ impl ChatRow {
             message_state: None,
             thread: None,
             thread_state: None,
+            last: None,
             unread: false,
             life: None,
             word: None,

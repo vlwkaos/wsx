@@ -74,6 +74,8 @@ pub enum Target {
 
 /// The place of a row's thread bar among its links: after all of them (`links`, `chat_lines`).
 pub const THREAD_LINK: usize = usize::MAX;
+/// The time that names the link of the `replying` line, which is no row's.
+const REPLYING: u64 = u64::MAX;
 
 /// A fenced mermaid block that opens at `lines[0]` (not inside another fence): its source and
 /// how many lines it takes, both fences included; an unclosed block runs to the end. The chat
@@ -833,6 +835,10 @@ impl ChatScreen {
         });
         let mut changed =
             (running, busy) != (self.running, self.busy) || read.deploying != self.deploying;
+        // ^ The `replying` line comes and goes with the turn.
+        if busy != self.busy {
+            self.forget_layout();
+        }
         (self.running, self.busy) = (running, busy);
         self.deploying = read.deploying;
         match read.view {
@@ -2061,6 +2067,16 @@ impl ChatScreen {
                 selected = selected.or(Some(range.start));
                 crate::ui::task_chat::light(&mut lines[range], width);
             }
+            if let Some((_, words)) = self.replying() {
+                let on = self.link == Some((REPLYING, 0));
+                let (line, columns) = crate::ui::task_chat::replying_line(&words, on, width);
+                lines.push(Line::raw(""));
+                if on {
+                    selected = selected.or(Some(lines.len()));
+                }
+                hits.insert(lines.len(), vec![(columns, (REPLYING, 0))]);
+                lines.push(line);
+            }
             // ^ The items that have no row of their own stand after the last row, set apart by a blank line.
             if self.items.iter().any(|item| self.card_row(item).is_none()) {
                 lines.push(Line::raw(""));
@@ -2120,8 +2136,29 @@ impl ChatScreen {
     pub fn links(&self) -> Arc<Links> {
         self.links_at
             .borrow_mut()
-            .get_or_insert_with(|| Arc::new(links(&self.rows, &self.bars)))
+            .get_or_insert_with(|| {
+                let mut found = links(&self.rows, &self.bars);
+                if let Some((key, _)) = self.replying() {
+                    found.push((REPLYING, 0, Target::Thread(key)));
+                }
+                Arc::new(found)
+            })
             .clone()
+    }
+
+    /// The main chat's last line while the lead's turn answers in threads and not here
+    /// (wsx-core `thread::replying`): the thread it opens and its words.
+    fn replying(&self) -> Option<(String, String)> {
+        if !self.busy || self.thread.is_some() {
+            return None;
+        }
+        let replying = thread::replying(&self.all)?;
+        let more = match replying.more {
+            0 => String::new(),
+            more => format!(" and {more} more"),
+        };
+        let words = format!("{} is replying in {}{more}", self.who(), replying.title);
+        Some((replying.thread, words))
     }
 
     /// Whether older rows are not laid out: the chat is longer than its window.
@@ -2221,7 +2258,7 @@ impl ChatScreen {
 }
 
 /// How long ago `unix_ms` was, in one short word: 5m, 3h, 2d.
-fn age(unix_ms: u64) -> String {
+pub(crate) fn age(unix_ms: u64) -> String {
     let minutes = wsx_core::task::now_unix_ms().saturating_sub(unix_ms) / 60_000;
     match minutes {
         0..=59 => format!("{minutes}m"),
@@ -2697,6 +2734,44 @@ mod tests {
         let paged = [row("older", 50, false), row("newer", 80, false)];
         let read = vec![row("task-9", 1, true), row("newer", 80, false)];
         assert_eq!(keys(&above(&paged, read)), ["older", "task-9", "newer"]);
+    }
+
+    /// While the lead reads a message of a thread and none of the main chat's, the chat ends in
+    /// a line that names the thread; a click on it opens the thread.
+    #[test]
+    fn the_chat_ends_in_the_thread_being_answered_and_a_click_opens_it() {
+        let log: Vec<ChatEntry> = [
+            serde_json::json!({ "unix_ms": 100, "kind": "message", "id": 1, "from": "owner", "text": "status?" }),
+            serde_json::json!({ "unix_ms": 110, "kind": "reply", "id": 2, "answers": [1], "text": "Two tasks run." }),
+            serde_json::json!({ "unix_ms": 120, "kind": "message", "id": 3, "from": "owner", "text": "which?", "quote": 2, "thread": "reply-2" }),
+        ]
+        .into_iter()
+        .map(|line| serde_json::from_value(line).unwrap())
+        .collect();
+        let refs: Vec<&ChatEntry> = log.iter().collect();
+        let mut chat = ChatScreen::new("p".into(), PathBuf::from("/nonexistent"), None);
+        chat.all = chat_rows(&refs, &[], &[], &[], &Names { own: "Atlas" });
+        let read = |chat: &mut ChatScreen, id| {
+            let row = chat.all.iter_mut().find(|row| row.id == Some(id));
+            row.unwrap().message_state = Some(thread::MessageState::Read);
+            chat.show_rows();
+        };
+        (chat.name, chat.busy) = ("Atlas".into(), true);
+        read(&mut chat, 3);
+        assert_eq!(
+            chat.replying(),
+            Some((
+                "reply-2".into(),
+                "Atlas is replying in Two tasks run.".into()
+            ))
+        );
+        let (lines, _) = chat.wrapped(80);
+        chat.click_message(lines.len() - 1, 0);
+        assert_eq!(chat.thread.as_deref(), Some("reply-2"));
+        // ^ The main chat answered too: its own typing says it.
+        chat.thread = None;
+        read(&mut chat, 1);
+        assert_eq!(chat.replying(), None);
     }
 
     /// `T` lists the threads that ask the owner or wait for the lead, the one the lead has not
