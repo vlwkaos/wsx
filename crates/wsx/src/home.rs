@@ -764,11 +764,7 @@ impl Home {
                 view.region = Region::Chat;
                 view.chat.give_keys();
             }
-            (Some(Spot::Task), None) => {
-                if view.task_beside() {
-                    view.region = Region::Task;
-                }
-            }
+            (Some(Spot::Task), None) if view.task_beside() => view.region = Region::Task,
             _ => {}
         }
     }

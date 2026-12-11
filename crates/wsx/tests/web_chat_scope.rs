@@ -318,9 +318,11 @@ fn the_server_sends_what_is_open_placed_and_counted() {
             )
         })
         .collect();
+    // ^ #2 asks nothing and has no line in the chat: it is a thread all the same, for the list.
     assert_eq!(
         placed,
         [
+            ("task-2", None, ""),
             ("task-1", None, "question"),
             ("ask-task-1-0", Some("task-1"), "question")
         ],
@@ -328,6 +330,8 @@ fn the_server_sends_what_is_open_placed_and_counted() {
     );
     assert_eq!(chat["threads"][0]["key"], "task-1", "{chat}");
     assert_eq!(chat["threads"][0]["thread_state"], "your_turn", "{chat}");
+    assert_eq!(chat["threads"][1]["key"], "task-2", "{chat}");
+    assert_eq!(chat["threads"][1]["listed_only"], true, "{chat}");
     let (status, _, body) = site.request("GET", "/api/tasks/for-you", None);
     assert_eq!(status, 200, "{body}");
     let listed: Value = serde_json::from_str(&body).expect("JSON");

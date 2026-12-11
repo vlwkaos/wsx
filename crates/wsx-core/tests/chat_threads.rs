@@ -365,7 +365,6 @@ fn what_is_open_comes_placed_with_its_rows() {
     let refs: Vec<&ChatEntry> = log.iter().collect();
     let mut rows = chat_rows(&refs, &[], &[], &[], &Names { own: "Atlas" });
     group_checks(&mut rows, std::slice::from_ref(&item));
-    let mut rows = rows;
     arrange(&mut rows, &asks, &[], &[], 200, 3);
     let (marks, threads) = open_now(rows, &[item]);
     let placed: Vec<Placed> = marks
