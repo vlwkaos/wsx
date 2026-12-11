@@ -737,10 +737,17 @@ fn decided_rows(rows: &mut Vec<ChatRow>, approvals: &[Asked]) {
     }
 }
 
+/// A task's root that no log entry wrote says `#<n> <title>`, then what `group_checks` counted;
+/// one that asks keeps its ask (`mark_asks`).
+pub(super) fn name_root(root: &mut ChatRow, task: &TaskThread) {
+    if let (Some(words), None) = (&root.unnamed, &root.turn) {
+        let head = format!("#{} {}", task.id, task.title);
+        root.text = format!("{}{words}", head.trim_end());
+    }
+}
+
 /// Give each of the chat's tasks its thread: its root says the task's word, and an open task
-/// with no row in the window gets one that only the list shows. A root no log entry wrote says
-/// `#<n> <title>`, unless it says what the task asks (`mark_asks`).
-/// ref: docs/design/approve-feedback
+/// with no row in the window gets one that only the list shows. ref: docs/design/approve-feedback
 fn task_roots(rows: &mut Vec<ChatRow>, tasks: &[TaskThread]) {
     for task in tasks {
         let key = task_key(task.id);
@@ -769,10 +776,7 @@ fn task_roots(rows: &mut Vec<ChatRow>, tasks: &[TaskThread]) {
         root.task = Some(task.id);
         root.thread = None;
         root.word = Some(task.word);
-        if let (Some(words), None) = (&root.unnamed, &root.turn) {
-            let head = format!("#{} {}", task.id, task.title);
-            root.text = format!("{}{words}", head.trim_end());
-        }
+        name_root(root, task);
         if root.thread_state != Some(ThreadState::YourTurn) {
             root.thread_state = Some(match task.word {
                 Word::YourTurn | Word::Stopped => ThreadState::YourTurn,

@@ -734,8 +734,8 @@ pub struct ChatRow {
     /// A task's root made only so its thread is listed and opens: the main chat leaves it out.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub listed_only: bool,
-    /// On a task's root that no log entry wrote: the words after the task's number and title,
-    /// which `thread::arrange` puts first.
+    /// On a task's root that no log entry wrote: the words that follow the task's number and
+    /// title (`thread::name_root`).
     #[serde(skip)]
     pub(super) unnamed: Option<String>,
     /// The state of each of `approvals` (`thread::arrange`); the web reads it from the chat's
@@ -823,8 +823,14 @@ impl ChatRow {
     }
 }
 
-/// A card of a task's thread says its title.
-fn title_cards(rows: &mut [ChatRow], tasks: &[super::needs::TaskThread]) {
+/// A card of a task's thread says its title, and so does a task's root no log entry wrote: the
+/// web draws an older page's rows as read here, with no `thread::arrange`.
+fn title_tasks(rows: &mut [ChatRow], tasks: &[super::needs::TaskThread]) {
+    for row in rows.iter_mut() {
+        if let Some(task) = tasks.iter().find(|task| row.task == Some(task.id)) {
+            super::thread::name_root(row, task);
+        }
+    }
     for about in rows.iter_mut().filter_map(|row| row.about.as_mut()) {
         let task = tasks
             .iter()
@@ -892,7 +898,7 @@ pub fn read_for(
         let mut attention = super::needs::Attention::read(store_id, settings.land_auto);
         super::thread::follow_tasks(&mut page.rows, &attention.words);
         let tasks = attention.tasks.remove(&dir.chat).unwrap_or_default();
-        title_cards(&mut page.rows, &tasks);
+        title_tasks(&mut page.rows, &tasks);
         (attention.of(&dir.chat), tasks)
     });
     Ok(Reading {

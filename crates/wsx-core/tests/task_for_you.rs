@@ -276,7 +276,7 @@ fn the_list_and_the_counts_of_a_chat_agree() {
 
     // ^ A task's thread follows its task: the lead wrote last, and the task still runs.
     let running = TaskDir::allocate(PROJECT).unwrap();
-    let body = record(running.id, "working", json!({}));
+    let body = record(running.id, "working", json!({ "title": "Sweep the logs" }));
     fs::write(
         running.file(RECORD_FILE),
         serde_json::to_vec(&body).unwrap(),
@@ -297,6 +297,8 @@ fn the_list_and_the_counts_of_a_chat_agree() {
     .unwrap();
     let root = read.page.rows.iter().find(|row| row.key == key).unwrap();
     assert_eq!(root.thread_state, Some(thread::ThreadState::LeadWorking));
+    // ^ The web draws an older page's rows as read, with no `arrange`: no root is a bare number.
+    assert_eq!(root.text, format!("#{} Sweep the logs", running.id));
 
     // ^ A project with no open chat (its tasks come from the CLI): no chat row and no For you
     // item, but its marks still count a failed task, a task at work and a pending approval.
