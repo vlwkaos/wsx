@@ -823,6 +823,9 @@ fn status_bar_view(app: &App) -> StatusBarView {
                 match (home.screen, home.you) {
                     (crate::home::Screen::Home, false) => ("HOME", theme::ModeBadge::Info, hints),
                     (crate::home::Screen::Home, true) => ("FOR YOU", theme::ModeBadge::Info, hints),
+                    (crate::home::Screen::Activity, _) => {
+                        ("ACTIVITY", theme::ModeBadge::Info, hints)
+                    }
                     (crate::home::Screen::Routines, _) => {
                         ("ROUTINES", theme::ModeBadge::Info, hints)
                     }

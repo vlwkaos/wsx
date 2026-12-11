@@ -107,7 +107,7 @@ Owner (message 7303, in the main chat):
 - The quoted opening is the referenced entry's first words, up to 300 characters.
 - One heading function serves the turn, a steer, held messages, open questions (`- 7312 (main chat): Should I go with B?`), the handover and the stand-in note.
 - `Your last reply: 7310 (thread task-617), 7312 (main chat).`
-- Instructions: a `> message <id>` line before each answer; in a turn of only events, `> task <n>` before words about one task.
+- Instructions: a `> message <id>` line before each answer; in a turn of only events, `> task <n>` before words about one task. A line `> link task <n>` or `> link message <id>` under words about a thread they are not in stores `Reply::about`; it places nothing.
 
 ## Migration
 

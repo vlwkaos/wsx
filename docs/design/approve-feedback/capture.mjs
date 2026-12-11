@@ -32,6 +32,7 @@ await bottom(".log");
 await shot("b-decided-390");
 await page.evaluate("document.querySelector('.thread-card').scrollIntoView({ block: 'center' })");
 await shot("l-card-390");
+await bottom(".log");
 
 await open("#/c/lead/thread/task-1", ".thread-state .story");
 // ^ As it opens: at what it asks, not at its end.

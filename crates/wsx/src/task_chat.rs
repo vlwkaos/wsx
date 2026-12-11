@@ -498,6 +498,8 @@ pub struct ChatScreen {
     pub every: Vec<Item>,
     pub selected: usize,
     pub loaded: bool,
+    /// The thread to open once the first read has its rows (`show_thread`).
+    goto: Option<String>,
     pub running: bool,
     pub busy: bool,
     pub activity: Option<String>,
@@ -624,6 +626,7 @@ impl ChatScreen {
             every: Vec::new(),
             selected: 0,
             loaded: false,
+            goto: None,
             running: false,
             busy: false,
             activity: None,
@@ -874,6 +877,9 @@ impl ChatScreen {
                 self.loaded = true;
                 self.error = None;
                 changed = true;
+                if let Some(thread) = self.goto.take() {
+                    self.open_thread(Some(thread));
+                }
             }
             Some((_, Err(error))) => {
                 self.error = Some(error);
@@ -942,6 +948,12 @@ impl ChatScreen {
         self.scroll = 0;
         self.show_items();
         self.show_rows();
+    }
+
+    /// Open the thread `key` of a chat just opened: after its first read, which says whether the
+    /// thread has a reply to mark read.
+    pub fn show_thread(&mut self, key: String) {
+        self.goto = Some(key);
     }
 
     /// The task of the open thread (`task-<n>`).

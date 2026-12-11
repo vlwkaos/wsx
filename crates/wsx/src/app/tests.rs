@@ -6318,6 +6318,7 @@ fn the_routines_screen_lists_the_routines_in_words() {
     // ^ Tab: Home, For you (the chats that wait), Routines.
     app.dispatch(Action::InputTab, &mut terminal).unwrap();
     app.dispatch(Action::InputTab, &mut terminal).unwrap();
+    app.dispatch(Action::InputTab, &mut terminal).unwrap();
     chats_home(&mut app).routines = vec![
         crate::home::RoutineRow {
             project: 0,

@@ -603,7 +603,7 @@ pub struct About {
     /// The thread's key.
     pub thread: String,
     /// The first line of its root, of a message's or a reply's thread the log holds
-    /// (`fill_quotes`).
+    /// (`fill_quotes`), or its task's title (`title_cards`).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub words: Option<String>,
 }
@@ -804,6 +804,18 @@ impl ChatRow {
     }
 }
 
+/// A card of a task's thread says its title.
+fn title_cards(rows: &mut [ChatRow], tasks: &[super::needs::TaskThread]) {
+    for about in rows.iter_mut().filter_map(|row| row.about.as_mut()) {
+        let task = tasks
+            .iter()
+            .find(|task| super::thread::task_key(task.id) == about.thread);
+        if let Some(task) = task {
+            about.words = Some(task.title.clone());
+        }
+    }
+}
+
 /// A chat read for a viewer: the page and the approvals that go with it.
 pub struct Reading {
     pub page: Page,
@@ -861,6 +873,7 @@ pub fn read_for(
         let mut attention = super::needs::Attention::read(store_id, settings.land_auto);
         super::thread::follow_tasks(&mut page.rows, &attention.words);
         let tasks = attention.tasks.remove(&dir.chat).unwrap_or_default();
+        title_cards(&mut page.rows, &tasks);
         (attention.of(&dir.chat), tasks)
     });
     Ok(Reading {

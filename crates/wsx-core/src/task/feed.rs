@@ -1,8 +1,9 @@
 //! The activity feed: what was last said to the owner in each place of a chat (the main chat or
 //! one thread). Read from the stored chat rows alone, so nothing keeps a second copy of them; Home
 //! reads every chat's, a chat its own. ref: docs/web-client-tasks.md "Activity"
-use super::chat::{ChatRow, RowKind, Speaker};
+use super::chat::{ChatRow, RowKind, Speaker, Window};
 use super::needs::TaskThread;
+use super::store::ChatDir;
 use super::thread::{first_words, task_key, ThreadLife};
 use super::view::clip;
 use serde::Serialize;
@@ -87,4 +88,19 @@ pub fn of_chat(rows: &[ChatRow], tasks: &[TaskThread]) -> Vec<Event> {
     events.sort_by(|a, b| b.unix_ms.cmp(&a.unix_ms).then(a.thread.cmp(&b.thread)));
     events.truncate(EVENTS);
     events
+}
+
+/// The feed of the chat `dir` (none: the lead's, not made yet) of project `ids` (name, store id),
+/// read as its chat view reads it.
+pub fn read(
+    dir: Option<&ChatDir>,
+    ids: (&str, &str),
+    settings: &crate::model::workspace::TaskConfig,
+) -> anyhow::Result<Vec<Event>> {
+    let mut read = super::chat::read_for(dir, ids, settings, &Window::Tail, |_| {})?;
+    let asked = super::owner::asked(&read.approvals);
+    let (now, past) = (super::now_unix_ms(), settings.chats_thread_past_days);
+    let rows = &mut read.page.rows;
+    super::thread::arrange(rows, &read.asks, &asked, &read.tasks, now, past);
+    Ok(of_chat(rows, &read.tasks))
 }

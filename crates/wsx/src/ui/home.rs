@@ -2,7 +2,7 @@
 //! ref: docs/tasks.md "TUI"
 use super::{
     chat_view::muted,
-    text::{fit, truncate_to_width, wrap_cells},
+    text::{cells, fit, truncate_to_width, wrap_cells},
     theme,
 };
 use crate::{
@@ -37,6 +37,7 @@ pub fn render(frame: &mut Frame, area: Rect, home: &Home) {
     let chrome = lines.len();
     let listed = match home.screen {
         Screen::Home => chat_lines(home, width),
+        Screen::Activity => said_lines(home, width),
         Screen::Routines => routine_lines(home, width),
     };
     frame.render_widget(Paragraph::new(lines), inner);
@@ -137,6 +138,8 @@ fn tabs(home: &Home) -> Line<'static> {
             },
             home.screen == Screen::Home && home.you,
         ),
+        Span::raw(" "),
+        tab("Activity".into(), home.screen == Screen::Activity),
         Span::raw(" "),
         tab(
             match home.routines.iter().filter(|row| row.enabled).count() {
@@ -323,6 +326,58 @@ fn chat_lines(home: &Home, width: usize) -> Listed {
         headings,
         lines,
         selected: Some(selected_at),
+    }
+}
+
+/// Activity's rows, two lines each as the web's: the chat and the place, a dot ahead of an
+/// unread one and the time since; under it who said what.
+fn said_lines(home: &Home, width: usize) -> Listed {
+    if home.said.is_empty() {
+        let words = match home.reads_said() {
+            true => "Reading",
+            false => "Nothing was said yet",
+        };
+        return empty(home, words);
+    }
+    let (mut lines, mut owners) = (Vec::new(), Vec::new());
+    let block = width.saturating_sub(1);
+    for (at, said) in home.said.iter().enumerate() {
+        let event = &said.event;
+        let when = format!(" {}", age(event.unix_ms));
+        let mark = if event.unread { "● " } else { "  " };
+        let room = block.saturating_sub(when.chars().count() + 2);
+        let name = Span::styled(
+            truncate_to_width(&said.shown, room),
+            Style::default().fg(theme::TEXT).bold(),
+        );
+        let place = truncate_to_width(&format!(" · {}", event.title), room - name.width());
+        let pad = " ".repeat(room.saturating_sub(name.width() + cells(&place)));
+        let first = Line::from(vec![
+            Span::styled(mark, Style::default().fg(theme::ACCENT)),
+            name,
+            Span::styled(place, Style::default().fg(theme::TEXT_MUTED)),
+            Span::raw(pad),
+            Span::styled(when, Style::default().fg(theme::TEXT_SUBTLE)),
+        ]);
+        let words = format!("{}: {}", event.who, event.line);
+        let words = truncate_to_width(&words, block.saturating_sub(2));
+        let pad = " ".repeat(block.saturating_sub(2 + cells(&words)));
+        let second = Line::from(vec![
+            Span::raw("  "),
+            Span::styled(words, Style::default().fg(theme::TEXT_MUTED)),
+            Span::raw(pad),
+        ]);
+        owners.extend([Some(at); 2]);
+        match at == home.selected {
+            true => lines.extend([first, second].map(selected_line)),
+            false => lines.extend([first, second]),
+        }
+    }
+    Listed {
+        selected: Some(home.selected * 2),
+        headings: Vec::new(),
+        lines,
+        owners,
     }
 }
 

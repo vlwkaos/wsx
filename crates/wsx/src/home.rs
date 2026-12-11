@@ -19,11 +19,12 @@ use std::{
     path::PathBuf,
     sync::mpsc,
 };
+use wsx_core::config::project::load_task_config;
 use wsx_core::task::{
-    chats, chats_home, ledger,
+    chats, chats_home, feed, ledger,
     needs::ChatCounts,
     now_unix_ms, owner,
-    store::{self, Stamp},
+    store::{self, ChatDir, Stamp},
     usage,
 };
 
@@ -32,6 +33,8 @@ pub enum Screen {
     /// The open chats; with `Home::you` only those that wait for the owner (the web's For you, a
     /// filter of its Threads list), in the same layout, sidebar included.
     Home,
+    /// What was last said in every place of every chat (`Said`, the web's Activity).
+    Activity,
     /// Every project's routines, from the ledgers' `routines` (the web's Routines list).
     Routines,
 }
@@ -77,6 +80,21 @@ pub struct ChatRow {
     /// The Home folder the owner put the chat in (`chats_home::folder`).
     pub folder: Option<String>,
 }
+
+/// One row of Activity: what was last said in one place of a chat (wsx-core `feed`).
+#[derive(Debug, Clone)]
+pub struct Said {
+    /// The index of the chat's project in `Home::projects`.
+    pub project: usize,
+    /// The chat's id; none for the project's main chat.
+    pub chat: Option<String>,
+    /// The chat's shown name.
+    pub shown: String,
+    pub event: feed::Event,
+}
+
+/// The most rows Activity holds, as the web's.
+const SAID: usize = 50;
 
 /// The form of a chat's row: `R` renames the chat and its agent, `g` puts it in a folder.
 pub struct LineForm {
@@ -180,6 +198,10 @@ pub struct Home {
     /// What a routine action (`r` run now, `e` on or off) is doing, read off the UI thread.
     acting: Option<mpsc::Receiver<(String, bool)>>,
     pub selected: usize,
+    /// Activity's rows, the newest first, and the read of them while one runs: they are read
+    /// only while Activity shows.
+    pub said: Vec<Said>,
+    reading_said: Option<mpsc::Receiver<Result<Vec<Said>, String>>>,
     /// The chats whose lead is working, by project index and chat: the last check's answer.
     busy: HashSet<(usize, String)>,
     pub error: Option<String>,
@@ -224,6 +246,8 @@ impl Home {
             routines: Vec::new(),
             acting: None,
             selected: 0,
+            said: Vec::new(),
+            reading_said: None,
             busy: HashSet::new(),
             error: None,
             loaded: false,
@@ -274,6 +298,50 @@ impl Home {
             let _ = tx.send(reads);
         });
         self.ask_busy();
+    }
+
+    /// Read Activity's rows off the UI thread, when it shows.
+    fn read_said(&mut self) {
+        if self.screen != Screen::Activity {
+            return;
+        }
+        let chats: Vec<_> = self
+            .chats
+            .iter()
+            .map(|row| {
+                let (name, path) = self.projects[row.project].clone();
+                let chat = (!row.main).then(|| row.chat.clone());
+                (row.project, name, path, chat, row.shown.clone())
+            })
+            .collect();
+        let (tx, rx) = mpsc::sync_channel(1);
+        self.reading_said = Some(rx);
+        std::thread::spawn(move || {
+            let read = || -> anyhow::Result<Vec<Said>> {
+                let mut said = Vec::new();
+                for (project, name, path, chat, shown) in chats {
+                    let store = store::project_id(&name, &path);
+                    let dir = ChatDir::existing_in(&store, chat.as_deref())?;
+                    let settings = load_task_config(&path).unwrap_or_default();
+                    let events = feed::read(dir.as_ref(), (&name, &store), &settings)?;
+                    said.extend(events.into_iter().map(|event| Said {
+                        project,
+                        chat: chat.clone(),
+                        shown: shown.clone(),
+                        event,
+                    }));
+                }
+                said.sort_by_key(|said| std::cmp::Reverse(said.event.unix_ms));
+                said.truncate(SAID);
+                Ok(said)
+            };
+            let _ = tx.send(read().map_err(|error| format!("{error:#}")));
+        });
+    }
+
+    /// Whether Activity's rows are being read for the first time.
+    pub fn reads_said(&self) -> bool {
+        self.said.is_empty() && self.reading_said.is_some()
     }
 
     /// Ask each listed chat's host whether its lead works, all at once and apart from the
@@ -333,6 +401,20 @@ impl Home {
         } else if std::mem::take(&mut self.read_now) || due.has(refresh::Read::Chats) {
             self.check();
         }
+        if let Some(read) = self.reading_said.as_ref().and_then(|rx| rx.try_recv().ok()) {
+            self.reading_said = None;
+            // ^ The same place stays selected while newer words move it.
+            let kept = self.selected_target();
+            match read {
+                Ok(said) => self.said = said,
+                Err(error) => self.error = Some(error),
+            }
+            if self.screen == Screen::Activity {
+                let at = (0..self.len()).find(|at| self.target(*at) == kept);
+                self.selected = at.unwrap_or(0);
+            }
+            changed = true;
+        }
         if let Some(rx) = &self.asking {
             match rx.try_recv() {
                 Ok(busy) => {
@@ -363,7 +445,7 @@ impl Home {
         chat || (listed
             && match self.screen {
                 Screen::Home => self.chats.iter().any(|row| row.busy),
-                Screen::Routines => false,
+                Screen::Activity | Screen::Routines => false,
             })
     }
 
@@ -418,15 +500,8 @@ impl Home {
         self.routines = routines_of(&ledgers);
         self.mark_busy();
         self.selected = before
-            .and_then(|(chat, project)| match self.screen {
-                Screen::Home => self
-                    .chats
-                    .iter()
-                    .position(|row| row.chat == chat && row.project == project),
-                Screen::Routines => self
-                    .routines
-                    .iter()
-                    .position(|row| row.name == chat && row.project == project),
+            .and_then(|before| {
+                (0..self.len()).find(|at| self.target(*at).as_ref() == Some(&before))
             })
             .unwrap_or(self.selected)
             .min(self.len().saturating_sub(1));
@@ -440,17 +515,28 @@ impl Home {
             self.selected = self.head(self.selected);
         }
         self.share_chats();
+        self.read_said();
     }
 
     fn selected_target(&self) -> Option<(String, usize)> {
+        self.target(self.selected)
+    }
+
+    /// What names the row at `at` while rows come and go.
+    fn target(&self, at: usize) -> Option<(String, usize)> {
         match self.screen {
             Screen::Home => self
                 .chats
-                .get(self.selected)
+                .get(at)
                 .map(|row| (row.chat.clone(), row.project)),
+            Screen::Activity => self.said.get(at).map(|said| {
+                let chat = said.chat.as_deref().unwrap_or_default();
+                let thread = said.event.thread.as_deref().unwrap_or_default();
+                (format!("{chat}/{thread}"), said.project)
+            }),
             Screen::Routines => self
                 .routines
-                .get(self.selected)
+                .get(at)
                 .map(|row| (row.name.clone(), row.project)),
         }
     }
@@ -459,15 +545,17 @@ impl Home {
     pub fn len(&self) -> usize {
         match self.screen {
             Screen::Home => self.chats.len(),
+            Screen::Activity => self.said.len(),
             Screen::Routines => self.routines.len(),
         }
     }
 
-    /// `Tab`: Home, For you (Home's chats that wait), Routines, Home again.
+    /// `Tab`: Home, For you (Home's chats that wait), Activity, Routines, Home again.
     pub fn switch(&mut self) {
         match (self.screen, self.you) {
             (Screen::Home, false) => self.you = true,
-            (Screen::Home, true) => (self.screen, self.you) = (Screen::Routines, false),
+            (Screen::Home, true) => (self.screen, self.you) = (Screen::Activity, false),
+            (Screen::Activity, _) => self.screen = Screen::Routines,
             (Screen::Routines, _) => self.screen = Screen::Home,
         }
         self.rebuild();
@@ -791,7 +879,7 @@ impl Home {
                     Screen::Home => {
                         self.sync_preview();
                     }
-                    Screen::Routines => self.close_view(),
+                    Screen::Activity | Screen::Routines => self.close_view(),
                 }
                 false
             }
@@ -867,6 +955,15 @@ impl Home {
                     self.open(row.project, chat);
                 }
             }
+            Screen::Activity => {
+                let Some(said) = self.said.get(self.selected).cloned() else {
+                    return;
+                };
+                self.open(said.project, said.chat);
+                if let (Some(view), Some(thread)) = (&mut self.view, said.event.thread) {
+                    view.chat.show_thread(thread);
+                }
+            }
             Screen::Routines => {}
         }
     }
@@ -928,6 +1025,7 @@ impl Home {
         if self.drop_view() {
             // ^ What the chat changed shows at once.
             self.read_now = true;
+            self.read_said();
         }
     }
 
@@ -948,11 +1046,9 @@ impl Home {
         let Some((_, path)) = self.projects.get(project) else {
             return;
         };
-        let default = wsx_core::config::project::load_task_config(path)
-            .ok()
-            .and_then(|config| {
-                wsx_core::task::view::agent_label(&wsx_core::task::view::default_agent(&config))
-            });
+        let default = load_task_config(path).ok().and_then(|config| {
+            wsx_core::task::view::agent_label(&wsx_core::task::view::default_agent(&config))
+        });
         self.new_chat = Some((project, crate::task_new_chat::NewChat::new(default)));
     }
 
@@ -1289,8 +1385,68 @@ mod tests {
         assert_eq!(home.chats[home.selected].chat, "wsx");
     }
 
+    /// Activity reads the newest line of each place from the chats' logs, and Enter opens the
+    /// chat at that place.
+    #[test]
+    fn activity_lists_each_places_newest_line_and_enter_opens_it() {
+        let state = std::env::temp_dir().join(format!("wsx-activity-{}", std::process::id()));
+        let main = state.join("repo");
+        std::fs::create_dir_all(&main).unwrap();
+        // SAFETY: nextest runs this test in its own process; nothing else reads the environment.
+        unsafe { std::env::set_var("WSX_HOME", &state) };
+        let git = std::process::Command::new("git")
+            .args(["init", "-q"])
+            .arg(&main)
+            .status();
+        assert!(git.unwrap().success());
+        let project = store::project_id("demo", &main);
+        chats::create(&project, "qa", None, None, false).unwrap();
+        let log = [
+            json!({ "unix_ms": 100, "kind": "message", "id": 1, "from": "owner", "text": "status?" }),
+            json!({ "unix_ms": 110, "kind": "reply", "id": 2, "answers": [1], "text": "Two tasks run." }),
+            json!({ "unix_ms": 120, "kind": "message", "id": 3, "from": "owner", "text": "which?", "quote": 2, "thread": "reply-2" }),
+            json!({ "unix_ms": wsx_core::task::now_unix_ms(), "kind": "reply", "id": 4, "answers": [3], "text": "#3 and #4.", "thread": "reply-2" }),
+        ];
+        let dir = chats::open_chat("qa").unwrap();
+        let lines: String = log.iter().map(|line| format!("{line}\n")).collect();
+        std::fs::write(dir.path.join("log.jsonl"), lines).unwrap();
+
+        let mut home = Home::new(vec![("demo".into(), main)]);
+        let wait = |home: &mut Home, done: &dyn Fn(&Home) -> bool| {
+            let started = std::time::Instant::now();
+            while !done(home) {
+                assert!(started.elapsed().as_secs() < 30, "{:?}", home.error);
+                home.poll(Due::default());
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            }
+        };
+        wait(&mut home, &|home| !home.chats.is_empty());
+        home.switch();
+        home.switch();
+        assert_eq!(home.screen, Screen::Activity);
+        wait(&mut home, &|home| !home.said.is_empty());
+        let said: Vec<_> = home
+            .said
+            .iter()
+            .map(|said| (said.event.thread.as_deref(), said.event.line.as_str()))
+            .collect();
+        assert_eq!(
+            said,
+            [(Some("reply-2"), "#3 and #4."), (None, "Two tasks run.")]
+        );
+        assert!(home.said[0].event.unread);
+
+        home.key(&Action::Select);
+        wait(&mut home, &|home| {
+            let view = home.view.as_ref();
+            view.is_some_and(|view| view.chat.thread.as_deref() == Some("reply-2"))
+        });
+        std::fs::remove_dir_all(state).unwrap();
+    }
+
     /// `Tab` on Home goes to For you, Home's chats that wait for the owner, in the same layout (a
-    /// wide Home keeps its sidebar and the chat beside it follows), then Routines, then Home. `Esc`
+    /// wide Home keeps its sidebar and the chat beside it follows), then Activity, Routines, then
+    /// Home. `Esc`
     /// on For you is Home. The rows say what waits in words.
     #[test]
     fn for_you_is_a_filter_of_home_and_keeps_the_sidebar() {
@@ -1320,12 +1476,14 @@ mod tests {
             home.view.as_ref().unwrap().chat.chat.as_deref(),
             Some("docs")
         );
-        // ^ A key of the sidebar: Tab goes on to Routines, which fills the screen; Esc is Home.
+        // ^ A key of the sidebar: Tab goes on to Activity, which fills the screen; Esc is Home.
         home.rail_key(&Action::InputTab);
         assert_eq!(
             (home.screen, home.you, home.view.is_none()),
-            (Screen::Routines, false, true)
+            (Screen::Activity, false, true)
         );
+        home.switch();
+        assert_eq!(home.screen, Screen::Routines);
         home.switch();
         assert_eq!(
             (home.screen, home.you, home.chats.len()),

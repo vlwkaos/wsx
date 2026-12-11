@@ -140,7 +140,9 @@ def stage(surface):
             {"unix_ms": now - (days - 4) * 60_000, "kind": "thread_read", "key": old}]
     answered = [*said(4, 110, "Is the title search ready?"),
                 *said(3, 111, "Yes: it matches titles now. Two things to check below.", kind="reply", answers=[110], thread="task-1"),
-                *said(3, 112, "", kind="reply", answers=[110], see=111)]
+                *said(3, 112, "", kind="reply", answers=[110], see=111),
+                *said(3, 113, "And the push on the phone?"),
+                *said(3, 114, "That one failed; the thread has why.", kind="reply", answers=[113], about="task-3")]
     log = store.parent / "chats/lead/log.jsonl"
     entries = [*past, *turns[0][0], *answered, *turns[1][0]]
     log.write_text("".join(json.dumps(entry) + "\n" for entry in entries))
@@ -217,6 +219,10 @@ def tui_pictures():
     try:
         tui = TuiPty([str(ROOT / "target/debug/wsx"), "chat"], str(demo), env, rows=30, cols=80)
         tui.wait_text(r"demo", "Home shows no chat row", seconds=30, idle=0.5)
+        send("\t", "\t")
+        tui.wait_text(r"demo · ", "Activity shows no row", seconds=30, idle=0.5)
+        screen("i-activity")
+        send("\t", "\t")
         send("\r", "\t")
         screen("a-asked")
 
