@@ -6,6 +6,9 @@ Releases before 0.43.0 are on [GitHub Releases](https://github.com/vlwkaos/wsx/r
 
 ### Added
 
+- Threads: you answer where you were asked (web and TUI). An approval has *Deny* and *Approve* under the reply that asked, and every press leaves a line in its place (`Approved run: … · 16:30`, `Landed #1`, `Dismissed`).
+- Threads: each is active, quiet or past; a past one (no message for `tasks.chats.threadPastDays`, default 3) is behind *Past threads* and `wsx chat search`.
+- Web: *Activity* on Home and in a chat's Threads list says what was last said in each chat and thread; an answer the lead put in a thread is a card in the main chat.
 - Deploy: while `wsx project deploy` or `release` runs, the open chat's second line says `deploying <commit> · <n>m` (web and TUI), and `wsx project deployed` and the ledger give it as `running`.
 - Private chats: in a repo, a private chat edits its own copy of the project. You see its changes on the web and in the terminal and press *Apply* (only those files, uncommitted; refused if you changed one too) or *Drop* (`wsx chat close <chat> --apply|--drop`). A chat with changes closes only after one of them.
 - Chats: a project's main chat can be renamed like any chat (web ⋯ *Rename chat and lead*, TUI `R`, `wsx chat rename`); with no name it reads as its project.
@@ -26,6 +29,8 @@ Releases before 0.43.0 are on [GitHub Releases](https://github.com/vlwkaos/wsx/r
 
 ### Changed
 
+- A task is one thread with where it stands on top. The web's Tasks list, task page and To check sheet are gone, and the TUI's `t` tasks popup: `T` lists the threads.
+- Web: no push for a chat or thread that is open on the device (before: for no thread of a project it showed).
 - Chats: each answer the lead gives shows where your message was written, in its thread or the main chat. A message answered elsewhere says where, with a link. A Reply quotes the one bubble you picked, and shows it over the composer; typing in a thread quotes nothing (To check items close by Reply, `p` or `f`). A message with no quote answers only a question in its own place.
 - Chats: every reply of the lead that says something is a bubble, also a short one after events, and marks its thread unread; from a turn of only events it pushes only when it asks you something.
 - Chats: existing logs are rewritten once to store each message's place and quote; the originals stay as `log.jsonl.pre-places`.
