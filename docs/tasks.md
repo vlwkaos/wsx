@@ -57,7 +57,7 @@ Three groups: `wsx chat` talks and decides, `wsx task` runs one task's life, `ws
 
 ## Status
 
-One function, `task::status::status` in `crates/wsx-core/src/task/status.rs`, puts a task's state into words: a short **label** for a row or a pill, and a **sentence** that says what it waits for, how long, the facts wsx has and what comes next: `<label>[ for <how long>]: <facts>. <next>`. The web, the push, the ledger, `wsx task show` (its `status:` line and `status` in `--json`), the TUI and the lead's events all show these words, and none makes its own. Rows and pills show the label; the task sheet, the TUI detail and `show` show the sentence; the push uses the label alone. How long counts from the task entering its state (a check slot wait from its `check_queued` entry). JSON has `status: {kind, label, sentence, since_unix_ms}`: a client picks a tone by `kind`, never by the words. Decisions never read these words: they test the record (`state`, `waiting.on`, `hold`, approvals). `kind` is one of `approval`, `stuck`, `lead`, `stopped`, `interrupted`, `owner`, `plan`, `hand`, `disk`, `limit`, `load`, `check_slot`, `checking`, `conflict`, `working`, `land_stopped`, `held`, `after`, `review`, `ready`, `unchanged`, `failed`, `landed`, `closed`. The first row that matches wins:
+One function, `task::status::status` in `crates/wsx-core/src/task/status.rs`, puts a task's state into words: a short **label** for a row or a pill, and a **sentence** that says what it waits for, how long, the facts wsx has and what comes next: `<label>[ for <how long>]: <facts>. <next>`. The web, the push, the ledger, `wsx task show` (its `status:` line and `status` in `--json`), the TUI and the lead's events all show these words, and none makes its own. Rows and pills show the label; a task's thread, the TUI detail and `show` show the sentence; the push uses the label alone. How long counts from the task entering its state (a check slot wait from its `check_queued` entry). JSON has `status: {kind, label, sentence, since_unix_ms}`: a client picks a tone by `kind`, never by the words. Decisions never read these words: they test the record (`state`, `waiting.on`, `hold`, approvals). `kind` is one of `approval`, `stuck`, `lead`, `stopped`, `interrupted`, `owner`, `plan`, `hand`, `disk`, `limit`, `load`, `check_slot`, `checking`, `conflict`, `working`, `land_stopped`, `held`, `after`, `review`, `ready`, `unchanged`, `failed`, `landed`, `closed`. The first row that matches wins:
 
 | Facts | Label |
 |---|---|---| |
@@ -489,7 +489,7 @@ Long work in steps lands on main once. An open task becomes a parent when a chil
 
 Open tasks form a forest: a task sits under the task it waits for (`after`), else its parent. `wsx_core::task::chains` orders it once: bands by who has the ball (`moving`: an agent turn or check running now; `waiting`: includes the owner's needs and queued checks, `queued 12 min`, which share a `place.card`), then the chain with most work, then oldest. The ledger, web and every list draw that order and `flow.place`; no client sorts again.
 
-`wsx_core::task::view::flow` is the one read of where an open task stands, carried as `flow` by the ledger, web and task sheet: `held`, `after{task, because}`, `parent`, `into`, `step{name, at, of}`, `children[{id, state}]`, `blocks`, `place{root, under, depth, holds, band, sibling}`, `waits_on` and `phrase`, the words after the status label (hold, wait, step, what a land frees, children counts, `into`), for example `build 2/3 · into #451`.
+`wsx_core::task::view::flow` is the one read of where an open task stands, carried as `flow` by the ledger, the web and a task's thread: `held`, `after{task, because}`, `parent`, `into`, `step{name, at, of}`, `children[{id, state}]`, `blocks`, `place{root, under, depth, holds, band, sibling}`, `waits_on` and `phrase`, the words after the status label (hold, wait, step, what a land frees, children counts, `into`), for example `build 2/3 · into #451`.
 
 ## Ledger
 
@@ -956,7 +956,7 @@ tasks:
   land: { approve: false, auto: true }
   deploy: { command: "sh deploy.sh", approve: false, public: false, auto: true, quietMinutes: 10 }
   release: { command: "sh release.sh", approve: true }
-  chats: { adapter: claude, model: opus, effort: high, eventModel: off, standIns: [] }   # every chat's agent
+  chats: { adapter: claude, model: opus, effort: high, eventModel: off, standIns: [], threadPastDays: 3 }   # every chat's agent
   lead: { name: Atlas, model: sonnet, rotateTokens: 300000 }        # the main chat with no goal; unset, model and rotateTokens are tasks.chats'
   prune: { idleDays: 14, removeDays: 30, scratchDays: 3, droppedDays: 14, sweepMinutes: 60 }  # see Close; days 0 is off (droppedDays 0 keeps)
 memory:

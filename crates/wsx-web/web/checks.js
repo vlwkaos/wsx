@@ -3,6 +3,7 @@
 import { api } from "./api.js";
 import { html, Icon, useState } from "./lib.js";
 import { can } from "./store.js";
+import { loadTasks } from "./task-api.js";
 import { TaskChip } from "./task-words.js";
 import { Capture } from "./viewer.js";
 
@@ -41,7 +42,7 @@ function Place({ where }) {
 // of only "x" skips it.
 // `revision` is the task's current one: an item of an older revision names its own.
 // `tag`: an `li` in the list, a `div` in its chat bubble (bubbles.js `CheckBubble`).
-export function CheckRow({ project, item: listed, revision, onChanged, onReply, tag = "li" }) {
+export function CheckRow({ project, item: listed, revision, onChanged, onReply }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   // ^ The decision answers with the item's new state; a chat bubble has no list to read again.
@@ -68,10 +69,10 @@ export function CheckRow({ project, item: listed, revision, onChanged, onReply, 
   const firstVideo = item.captures?.findIndex((name) => name.endsWith(".mp4"));
   const did = item.did ?? item.title;
   return html`
-    <${tag} class="check-item" data-check=${item.id} data-state=${item.state} data-gallery>
+    <div class="check-item" data-check=${item.id} data-state=${item.state} data-gallery>
       <div class="check-line">
         <div class="check-words">
-          <p class="check-task"><${TaskChip} project=${project} id=${item.task} /> ${did}</p>
+          <p class="check-task">${did}</p>
           <dl class="facts check-facts">
             <dt>Check</dt><dd class="check-what">${item.check}${older}</dd>
             <${Place} where=${item.where} />
@@ -104,5 +105,5 @@ export function CheckRow({ project, item: listed, revision, onChanged, onReply, 
           </span>`}
       </div>
       ${error && html`<p class="error need-error" role="alert">${error}</p>`}
-    </${tag}>`;
+    </div>`;
 }

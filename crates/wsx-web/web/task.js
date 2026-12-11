@@ -6,7 +6,7 @@ import { clock, html, Icon, Loading, plural, short, useCoalescedLoad, useEffect,
 import { can, useEventLoad, useStore } from "./store.js";
 import { Markdown } from "./markdown.js";
 import { act } from "./task-api.js";
-import { statusTone, TaskChip, withChips } from "./task-words.js";
+import { TaskChip, withChips } from "./task-words.js";
 import { Bubble } from "./bubbles.js";
 import { quoteSplit } from "./reply.js";
 import { TaskStory } from "./story.js";
@@ -211,7 +211,6 @@ export function TaskState({ project, task }) {
   const reportNoted = reportNote(report, detail, open.length > 0);
   return html`
     <section class="thread-state task-page" aria-label=${`Task ${task}`}>
-        <p class="bar-state" data-tone=${statusTone(detail)}>#${task}${detail.status ? ` · ${detail.status.label}` : ""}</p>
         <${TaskStory} project=${project} detail=${detail} words=${words}>${buttons.length || blocked ? html`
           <div class="task-next" role="group" aria-label="Actions">
             <div class="actions">${buttons}</div>

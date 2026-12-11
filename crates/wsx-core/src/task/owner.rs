@@ -738,6 +738,10 @@ fn outcome_words(
             (format!("{words} · failed ({end})"), true)
         }
         (true, None, DecisionState::Failed) => (format!("{words} · {}", result.outcome), true),
+        // ^ An approved run under way: its `Ran` line says how it ends.
+        (true, None, DecisionState::Running) if result.outcome.starts_with("running in ") => {
+            (format!("{words} · running"), false)
+        }
         (true, None, DecisionState::NotRun) => {
             (format!("{label} did not run: {}", result.outcome), true)
         }

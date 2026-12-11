@@ -165,7 +165,7 @@ export function Bubble({ project, row, words: home, fresh, asking, link }) {
   const card = row.pointer && row.quoted_thread != null && html`
     <a class="thread-card" href=${sheetHash(project, "thread", row.quoted_thread)}>
       <span class="thread-card-where">${row.quoted_thread.startsWith("task-") ? `#${row.quoted_thread.slice(5)}` : "Thread"}</span>
-      <span class="thread-card-words">${row.quoted}</span>
+      <span class="thread-card-words">${row.quoted.replace(/^Answered in [^:]+: /, "")}</span>
     </a>`;
   const body = card ? html`<div class="bubble-body" id=${id}>${card}</div>${asking}`
     : out
@@ -200,7 +200,7 @@ export function CheckBubble({ project, row, names, fresh, onReply, link }) {
   return html`
     <${Frame} side="in" speaker="manager" first last time=${clock(row.at)} attrs=${attrs}
       author=${html`<p class="bubble-author" aria-hidden="true" data-role="lead">${names.lead}</p>`} head=${html`<p class="bubble-tag">To check</p>`}>
-      <${CheckRow} project=${project} item=${row.item} onReply=${onReply} tag="div" />${link}
+      <${CheckRow} project=${project} item=${row.item} onReply=${onReply} />${link}
     <//>`;
 }
 

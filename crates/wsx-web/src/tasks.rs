@@ -428,6 +428,8 @@ fn decisions(lines: &[ApprovalLine]) -> Value {
                 "action": asked.map(|(action, _)| action),
                 "task": asked.and_then(|(_, task)| task),
                 "session": asked.filter(|(action, _)| *action == "run").map(|_| owner::run_session(id)),
+                // ^ An approved run ended: the page reads the chat's line of it again.
+                "ran": lines.iter().any(|line| matches!(line, ApprovalLine::Ran { id: of, .. } if of == id)),
             }))
         })
         .take(DECISIONS_SHOWN)

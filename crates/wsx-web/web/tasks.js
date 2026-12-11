@@ -757,9 +757,10 @@ export function Manager({ project: id, sheet = null, task = null, item = null, c
   useEffect(() => {
     if (unreadOpened) api(`api/tasks/${id}/threads/${opened}/read`, { method: "POST", json: { ...(room && { chat: room }) } }).then(() => seen(opened), () => {});
   }, [unreadOpened, opened]);
-  // ^ A task that stops waiting may say nothing in the chat: its row goes with the next read.
-  const asked = (overview?.for_you ?? []).map((need) => need.line).join();
-  useEffect(() => { if (!room && chat) reread(); }, [asked]);
+  // ^ A task that stops waiting may say nothing in the chat: its row goes with the next read. So
+  // does an approved run that ends, whose line then says how.
+  const asked = [...(overview?.for_you ?? []).map((need) => need.line), ...(overview?.decisions ?? []).map((each) => `${each.approval} ${each.state} ${each.ran}`)].join();
+  useEffect(() => { if (chat) reread(); }, [asked]);
   const states = (state) => threadRows.filter((row) => row.thread_state === state).length;
   const turns = states("your_turn");
   const counts = { ...trayCounts(overview, routineList?.counts), turns, threads: turns + states("lead_working"), listed: threadRows.length };

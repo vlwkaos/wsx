@@ -81,7 +81,7 @@ An agent's message and the summary of an earlier conversation are rendered as Co
 - Code is colored by highlight.js for rust, typescript, javascript, python, bash, json, toml, yaml, diff, html, css, sql and go. The page reads the highlighter's token tree and uses the theme's role colors (accent, attention, muted, danger), so no color is added to the theme contract. Blocks above 40,000 characters stay uncolored.
 - A message is parsed once per text. A timeline refresh that brings the same text reuses the nodes.
 - A `*` or `_` run opens emphasis only before a letter, a digit or a mark that wraps words (a backtick, `[`, `(`, a quote, another `*` or `_`), and closes only after one of those or a sentence mark (`**Note:**`). (CommonMark would let an unquoted glob such as `mmproj-*.gguf` start italics.) `markdown.js` clears the delimiters of markdown-it's emphasis rule that fail this; `*word*`, `**two words**` and `_x_` read as before. The TUI chat draws no italics, so it needs no change.
-- Task text (the task sheet and the chat's bubbles) is read as prose: markdown-it's indented-code rule is off there, so a paragraph that a model indented by four spaces stays a paragraph. A fenced block (```) is still code. A session's chat keeps the rule.
+- Task text (a task's thread and the chat's bubbles) is read as prose: markdown-it's indented-code rule is off there, so a paragraph that a model indented by four spaces stays a paragraph. A fenced block (```) is still code. A session's chat keeps the rule.
 - markdown-it and highlight.js (with those 13 grammars) are vendored by `scripts/vendor-markdown.sh` with pinned SHA-512 values; markdown-it is the published browser file, unchanged.
 
 # Diagrams

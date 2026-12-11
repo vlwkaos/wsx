@@ -1,9 +1,7 @@
 #!/usr/bin/env python3
-"""Today's screens and the mockups of docs/design/approve-feedback, from a wsx of its own under .work/af (its own
-WSX_HOME and WSX_SOCKET): "today" pictures are real presses, "new" pictures draw the proposal over them (web at 390 px:
-capture.mjs injects it with the chat's own classes; TUI at 80 columns: the captured cells are edited here and drawn by
-deploy-running/capture.mjs). Build first
-(`cargo build -p wsx -p wsx-daemon`), then, from the repository:
+"""The built screens of docs/design/approve-feedback, from a wsx of its own under .work/af (its own WSX_HOME and
+WSX_SOCKET): the web at 390 px (capture.mjs, real presses) and the TUI at 80 columns (the captured cells drawn by
+deploy-running/capture.mjs). Build first (`cargo build -p wsx -p wsx-daemon`), then, from the repository:
     python3 -B docs/design/approve-feedback/capture.py"""
 import json
 import os
@@ -27,9 +25,10 @@ git_as = ["git", "-c", "user.name=t", "-c", "user.email=t@example.invalid"]
 INSTALL = "Approve run: ./serve.sh install"
 
 
-def stage(surface, others=False):
-    """A project `demo` with an approval asked in the main chat, one whose command fails, and a task that waits to
-    land with one thing to check. `others`: also a task that runs, one that stopped and a landed one, for the lists."""
+def stage(surface):
+    """A project `demo` with a task that waits to land with two things to check, one that runs, one that stopped and a
+    landed one; in its main chat two asks for a run (one whose command fails), a reply that answered in the task's
+    thread (a card) and a thread read days ago (past)."""
     work = base / surface
     for name in ("w/state", "w/config", "h", "demo", "t"):
         (work / name).mkdir(parents=True, mode=0o700)
@@ -63,8 +62,7 @@ def stage(surface, others=False):
         time.sleep(0.1)
     run("wsx", "chat", "new", "lead", "-p", "demo")
     titles = ["Search finds a chat by its title"]
-    if others:
-        titles += ["Chat titles keep their emoji", "Web push reaches the phone", "Home sorts chats by last message"]
+    titles += ["Chat titles keep their emoji", "Web push reaches the phone", "Home sorts chats by last message"]
     for number, title in enumerate(titles, 1):
         run("wsx", "task", "new", title, "--title", title, "-p", "demo", *(["--after", "1", "--because", "needs"] if number == 2 else []))
     # ^ Ends the task hosts, so nothing writes the records while they are staged.
@@ -87,7 +85,7 @@ def stage(surface, others=False):
     record.pop("waiting", None)
     (folder / "task.json").write_text(json.dumps(record))
     # ^ #2 stays as made: it waits for #1, so it is in progress.
-    for number, state in enumerate(("failed", "landed") if others else (), 3):
+    for number, state in enumerate(("failed", "landed"), 3):
         path = store / str(number) / "task.json"
         other = json.loads(path.read_text())
         other.update(state=state, created_unix_ms=entered - 500_000 + number, state_unix_ms=entered - 60_000 * number,
@@ -126,8 +124,26 @@ def stage(surface, others=False):
         asked("a2", 103, "Install the web server as a service.", ["./serve.sh", "install"], "registers a login item",
               "The install registers a login item, so it needs your approval.", 2),
     ]
+
+    def said(minutes, number, text, **fields):
+        at = now - minutes * 60_000
+        kind = fields.pop("kind", "message")
+        who = {"from": "owner"} if kind == "message" else {}
+        entry = {"unix_ms": at, "kind": kind, "id": number, "text": text, **who, **fields}
+        return [entry, {"unix_ms": at + 1, "kind": "delivered", "ids": [number]}] if who else [entry]
+
+    old, days = "reply-51", 5 * 24 * 60
+    past = [*said(days, 50, "How do chat titles sort?"),
+            *said(days - 1, 51, "By the last message.", kind="reply", answers=[50]),
+            *said(days - 2, 52, "And a title with an emoji?", quote=51, thread=old),
+            *said(days - 3, 53, "It keeps its place.", kind="reply", answers=[52], thread=old),
+            {"unix_ms": now - (days - 4) * 60_000, "kind": "thread_read", "key": old}]
+    answered = [*said(4, 110, "Is the title search ready?"),
+                *said(3, 111, "Yes: it matches titles now. Two things to check below.", kind="reply", answers=[110], thread="task-1"),
+                *said(3, 112, "", kind="reply", answers=[110], see=111)]
     log = store.parent / "chats/lead/log.jsonl"
-    log.write_text("".join(json.dumps(entry) + "\n" for entries, _ in turns for entry in entries))
+    entries = [*past, *turns[0][0], *answered, *turns[1][0]]
+    log.write_text("".join(json.dumps(entry) + "\n" for entry in entries))
     (store / "approvals.jsonl").write_text("".join(json.dumps(request) + "\n" for _, request in turns))
     daemon = subprocess.Popen([str(ROOT / "target/debug/wsxd")], env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     # ^ The repo's service, as an opened chat starts it: it writes the chat's lines about decisions and runs.
@@ -177,211 +193,79 @@ def web_pictures(lists=False):
         stop(env, daemon, service)
 
 
-# ^ The TUI's theme colours (crates/wsx/src/ui/theme.rs).
-TEXT, MUTED, ERROR = [224, 229, 237], [143, 152, 166], [234, 105, 126]
+def web_pictures():
+    work, demo, env, run, daemon, service = stage("web")
+    web = None
+    try:
+        with socket.socket() as probe:
+            probe.bind(("127.0.0.1", 0))
+            port = probe.getsockname()[1]
+        site = work / "site.toml"
+        site.write_text(f'id = "af"\nname = "wsx"\nport = {port}\npublic_origin = "http://127.0.0.1:{port}"\npanels = ["chat", "files"]\n'
+                        '[access]\nprojects = "all"\ncapabilities = ["task_view", "task_act", "files_read", "chat_send", "session_start"]\n'
+                        'agent_command = ["/bin/sh"]\n')
+        site.chmod(0o600)
+        web = subprocess.Popen(["wsx", "web", "serve", "--site", str(site)], cwd=demo, env=env, stdout=subprocess.DEVNULL,
+                               stderr=(work / "web.log").open("w"), executable=str(ROOT / "target/debug/wsx"))
+        time.sleep(2)
+        code = run("wsx", "web", "pair", "--site", site).splitlines()[0].rsplit(" ", 1)[1]
+        subprocess.run([node, str(HERE / "capture.mjs"), f"http://127.0.0.1:{port}", code, str(out)], cwd=ROOT,
+                       env=browser, check=True, timeout=300)
+    finally:
+        if web:
+            web.terminate()
+        stop(env, daemon, service)
 
 
-def line(*parts):
-    """One row of 80 cells from (words, colour) parts."""
-    cells = [[char, colour, None, False] for words, colour in parts for char in words]
-    return (cells + [[" ", None, None, False]] * 80)[:80]
-
-
-def words(row):
-    return "".join(cell[0] for cell in row)
-
-
-def at(rows, text, start=0):
-    return next(number for number in range(start, len(rows)) if text in words(rows[number]))
-
-
-def swap(rows, first, count, *new):
-    """`new` in place of `count` rows from `first`; the screen keeps its height and its bottom lines."""
-    out = rows[:first] + list(new) + rows[first + count:]
-    spare = len(out) - len(rows)
-    if spare > 0:
-        del out[2:2 + spare]
-    else:
-        out[2:2] = [line()] * -spare
-    return out
-
-
-def cut(rows, text):
-    """`text` taken out of the row that holds it; the words after it move left."""
-    for number, row in enumerate(rows):
-        start = words(row).find(text)
-        if start >= 0:
-            rows = rows[:number] + [(row[:start] + row[start + len(text):] + line())[:80]] + rows[number + 1:]
-    return rows
-
-
-def tui_pictures(lists=False):
-    work, demo, env, run, daemon, service = stage("tui-lists" if lists else "tui", others=lists)
+def tui_pictures():
+    work, demo, env, run, daemon, service = stage("tui")
     cells = work / "tui"
     cells.mkdir()
     tui = None
-    clock = time.strftime("%H:%M")
 
-    def save(name, rows):
-        (cells / f"tui-{name}-80.json").write_text(json.dumps(rows))
-        print(f"--- {name}\n" + "\n".join(map(words, rows)))
-
-    def screen(wait=1.5):
+    def screen(name, wait=2.0):
         time.sleep(wait)
         with tui.view.lock:
             rows = [[[char, style[2], style[1] or None, style[0]] for char, style in zip(texts, styles)]
                     for texts, styles in zip(tui.view.grid, tui.view.styles)]
         # ^ No chat agent starts inside a task's boundary: the host's line that says so is not part of the screen.
-        return [line() if "cannot start the chat agent" in words(row) else row for row in rows]
+        rows = [[] if "cannot start the chat agent" in "".join(cell[0] for cell in row) else row for row in rows]
+        (cells / f"tui-{name}-80.json").write_text(json.dumps(rows))
+        print(f"--- {name}\n" + "\n".join("".join(cell[0] for cell in row).rstrip() for row in rows))
 
     def send(*keys):
         for key in keys:
             tui.send(key)
-            time.sleep(0.6)
-
-    def asked(rows, said, *under, turn=False):
-        """The lead's reply that says `said`: `under` its words, in place of its thread bar or an earlier mockup's lines,
-        and its heading without the id, saying `Your turn` only while `turn`."""
-        body = at(rows, said)
-        heading = [cell[:] for cell in rows[body - 1]]
-        text = words(heading)
-        if "Your turn" in text:
-            kept = line(("Your turn  ", heading[text.index("Your turn")][1]))[:11] if turn else []
-            moved = heading[:text.index("Your turn")] + kept + heading[re.search(r"\d\d:\d\d", text).start():]
-            # ^ The words move up; the lit card's band stays where it is.
-            heading = [[char, colour, cell[2], bold] for (char, colour, _, bold), cell in zip(moved + line(), heading)]
-        end = next(number for number in range(body + 1, len(rows)) if not words(rows[number]).strip() or words(rows[number]).startswith((">", " >", "#")))
-        return swap(rows[:body - 1] + [heading] + rows[body:], body + 1, end - body - 1, *under)
-
-    def asks(command):
-        return line(("   Approve run: " + command + "   ", TEXT), ("(y)approve  (n)deny", ERROR))
-
-    def footer(rows, hints):
-        """The status bar's hints, its badge and version kept."""
-        number = at(rows, "☕")
-        row = rows[number]
-        tail = row[words(row).index("☕") - 1:]
-        return rows[:number] + [row[:7] + line((hints, MUTED))[:73 - len(tail)] + tail] + rows[number + 1:]
-
-    def marker(command):
-        return line(("   ↳ ", MUTED), ("your turn", ERROR), (" · Approve run: " + command + "   ", TEXT), ("Enter: open", MUTED))
-
-    def one_thread(rows, said, *under, turn=True):
-        """The install's thread holding the asking bubble that says `said`, `under` its words: no second copy of
-        the ask and no list of other asks below."""
-        body = at(rows, "needs your approval")
-        heading = rows[body - 1]
-        text = words(heading)
-        heading = (heading[:text.index("Your turn") + (9 if turn else -2)] + line()[:2] + heading[re.search(r"\d\d:\d\d", text).start():] + line())[:80]
-        reply = (rows[body][:3] + line((said, TEXT)))[:80]
-        end = at(rows, "> press i")
-        return swap(rows[:body - 1] + [heading, reply] + rows[body + 1:], body + 1, end - body - 1, *under, line())
-
-    def draw():
-        subprocess.run([node, str(HERE.parent / "deploy-running/capture.mjs"), "--tui", str(cells), str(out)],
-                       cwd=ROOT, env=browser, check=True, timeout=120)
+            time.sleep(0.8)
 
     try:
-        tui = TuiPty([str(ROOT / "target/debug/wsx"), "chat"], str(demo), env, rows=28, cols=80)
+        tui = TuiPty([str(ROOT / "target/debug/wsx"), "chat"], str(demo), env, rows=30, cols=80)
         tui.wait_text(r"demo", "Home shows no chat row", seconds=30, idle=0.5)
         send("\r", "\t")
-        if lists:
-            send("t")
-            save("g-today-tasks", screen())
-            send("\r")
-            save("h-today", screen())
-            send("\x1b", "T")
-            threads = screen()
-            save("g-today-threads", threads)
-            head = at(threads, "Threads")
-            word = threads[at(threads, "your turn")]
-            turn = word[words(word).index("your turn")][1]
+        screen("a-asked")
 
-            def row(state, tone, said, lit=False):
-                cells = line(("▸   " if lit else "    ", TEXT), (f"{state:<13}", tone), (said, TEXT))
-                return [[char, colour, word[0][2], bold] for char, colour, _, bold in cells] if lit else cells
+        def footer():
+            with tui.view.lock:
+                return "".join(tui.view.grid[-1])
 
-            rows = [line(("Threads  5", TEXT), ("   all", MUTED)),
-                    row("your turn", turn, "The install registers a login item · Approve run", lit=True),
-                    row("your turn", turn, "#1 Search finds a chat by its title · check 2 things, Land"),
-                    row("stopped", turn, "#3 Web push reaches the phone · it failed"),
-                    row("in progress", TEXT, "#2 Chat titles keep their emoji · waiting for #1"),
-                    row("live", MUTED, "#4 Home sorts chats by last message")]
-            save("g-new", footer(threads[:head] + rows + threads[head + len(rows):], "Enter: open  (j/k)select  (tab)your turn  Esc: back"))
-            draw()
-            return
-        today = screen()
-        save("a-today", today)
-        check, install = "./serve.sh check", "./serve.sh install"
-        sandbox, approval = "outside my sandbox", "needs your approval"
-        new = asked(asked(today, sandbox, marker(check), turn=True), approval, marker(install), turn=True)
-        save("a-new", footer(new, "(i)message  (/)find  ([/])link  Enter: open  (T)hreads"))
-        send("T", "\r")
-        opened = screen()
-        save("a-today-thread", opened)
-        send("\x1b")
-
-        def in_thread(said, *under, hints="(i)message  (/)find  Esc: back", turn=False):
-            return footer(one_thread(opened, said, *under, turn=turn), hints)
-
-        install_said = "The install registers a login item, so it needs your approval."
-        check_said = "I have to run the check outside my sandbox. Approve it here."
-        save("a-new-thread", in_thread(install_said, asks(install), hints="(y)approve  (n)deny  (i)message  Esc: back", turn=True))
-        save("b-new-pending", in_thread(install_said, line(("   Approve run: " + install + "   ", TEXT), ("Approving…", MUTED)), turn=True))
-        save("b-new-done", in_thread(install_said, line((f"   Approved run: {install} · {clock}", MUTED))))
-        # ^ Tab lights the first card, the check's approval; the next one is the install's.
-        send("\t", "y", "y")
-        done = screen(6)
-        assert any("a2 approved" in words(row) for row in done), "the install was not approved"
-        save("b-today", done)
-        save("c-new", in_thread(check_said, line((f"   Approved run: {check} · {clock} · failed (exit 1)", ERROR)),
-                                line(("   port 4699 is in use", MUTED))))
-        send("\x1b", "\r", "\t", "y", "y")
-        done = screen(6)
-        assert any("a1 approved" in words(row) for row in done), "the check was not approved"
-        save("c-today", done)
-
-        send("T", "\r")
-        thread = screen()
-        assert any("then Land." in words(row) for row in thread), "the task's thread did not open"
-        save("d-today-before", thread)
-        turn = thread[at(thread, "your turn ·")][0][1]
-
-        def with_state(state, tone, ago):
-            """The thread with the task's state on top in place of its task row; its ask keeps only what it asks."""
-            card = at(thread, "#1: open, check 2 things")
-            rows = swap(thread, card, 3, line(("Search finds a chat by its title", TEXT), ("  #1", MUTED)),
-                        line((state, tone), (f" · {ago}", MUTED)),
-                        line(("Search now matches a chat's title. The checks pass.", TEXT)),
-                        line(("1 commit, 1 file · Checks 1 passed · (o) more", MUTED)))
-            rows = [line() if "approved; running" in words(row) else row for row in rows]
-            head = at(rows, "Check the 2 things below")
-            return swap(rows, head + 1, at(rows, "The checks pass.", head) - head, line())
-
-        shown = with_state("Ready: check 2 things, then Land", turn, "3m ago")
-        save("h-new", shown)
-        landed = with_state("Live", MUTED, "now")
-        head = at(landed, "Check the 2 things below")
-        landed = swap(landed, head, 1, line((f"  Landed #1 · {clock}", MUTED)))
-        save("d-new-done", cut(landed, "(L)and  "))
-        first = at(shown, "c1   #1")
-        save("e-new", swap(shown, first, 2, shown[first], line((f"             Passed · {clock}", MUTED))))
-        send("p")
-        save("e-today", screen(4))
-        send("L", "y")
-        # ^ The task's detail opens for the Land; closed again, what the thread keeps.
-        screen(8)
-        send("\x1b")
-        save("d-today", screen(2))
+        for _ in range(8):
+            if "(y)" in footer():
+                break
+            send("\t")
+        send("y", "y")
+        screen("b-decided", 6)
+        send("T")
+        screen("g-threads")
+        send("j", "\r")
+        screen("h-thread")
     finally:
         if tui:
             tui.close()
         stop(env, daemon, service)
-    draw()
+    subprocess.run([node, str(HERE.parent / "deploy-running/capture.mjs"), "--tui", str(cells), str(out)],
+                   cwd=ROOT, env=browser, check=True, timeout=120)
 
 
 if __name__ == "__main__":
     web_pictures()
-    web_pictures(lists=True)
     tui_pictures()
-    tui_pictures(lists=True)

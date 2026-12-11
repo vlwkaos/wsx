@@ -599,7 +599,7 @@ div.steps .steps-summary { cursor: default; }
   .steps .icon { transition: transform var(--motion-duration) var(--motion-easing); }
   /* Purposeful motion (docs/web-client.md "Motion"): something arrives, changes or leaves.
      Reduced motion keeps the static page; script-driven motion (lib.js `motion`) is off too. */
-  .scroll > :is(.rows, .group, .check-list, .task-body, .file-markdown, .file-page, .file-source) { animation: arrive calc(var(--motion-duration) * 2) var(--motion-easing); }
+  .scroll > :is(.rows, .group, .task-body, .file-markdown, .file-page, .file-source) { animation: arrive calc(var(--motion-duration) * 2) var(--motion-easing); }
   .boot-mark { animation: pulse calc(var(--motion-duration) * 12) ease-in-out infinite; }
   .skeleton { background-image: linear-gradient(90deg, transparent, var(--color-raised), transparent); background-size: 200% 100%; animation: shimmer calc(var(--motion-duration) * 10) linear infinite; }
   .skeleton-row:nth-child(3) .skeleton { animation-delay: calc(var(--motion-duration) * -3); }
@@ -944,6 +944,8 @@ a.bubble-author { align-self: flex-start; display: flex; align-items: center; mi
 .thread-card { display: flex; flex-direction: column; gap: var(--space-1); min-height: var(--size-control); padding: var(--space-2) var(--space-3); border: var(--border-width) solid var(--color-hairline); border-radius: var(--radius-control); color: var(--color-text); text-decoration: none; }
 .thread-card-where { font-size: var(--font-size-sm); font-weight: var(--font-weight-medium); color: var(--color-accent); }
 .thread-card-words { font-size: var(--font-size-sm); overflow-wrap: anywhere; }
+/* ^ The card is its own box. */
+.bubble-box:has(> .bubble-body > .thread-card) { padding: 0; border: 0; background: none; }
 /* An approval under the bubble that asks (tasks.js `Approval`): its words over Deny and Approve, then one line of what came of it. */
 .ask-label { margin: var(--space-2) 0 0; font-size: var(--font-size-sm); font-weight: var(--font-weight-medium); color: var(--color-attention); overflow-wrap: anywhere; }
 .bubble-box > .status-line { margin-top: var(--space-2); padding-inline: 0; }
@@ -951,7 +953,7 @@ a.bubble-author { align-self: flex-start; display: flex; align-items: center; mi
 .asked-line { align-self: stretch; flex: 0 0 auto; }
 /* A task's thread starts with where the task stands (task.js `TaskState`), edge to edge in the thread's log. */
 .thread-state { flex: 0 0 auto; min-width: 0; margin-inline: calc(-1 * var(--space-4)); padding-bottom: var(--space-2); border-bottom: var(--border-width) solid var(--color-hairline); }
-.thread-state > .bar-state, .thread-state > .error { margin: 0; padding-inline: var(--space-4); }
+.thread-state > .error { margin: 0; padding-inline: var(--space-4); }
 .reservoir-past { list-style: none; padding: var(--space-1) var(--space-2); }
 /* A thread root's bar, and the way into the thread of an open ask (threads.js `ThreadLink`): a 28 px pill that reaches 44 px. */
 .thread-bar {
@@ -1087,7 +1089,7 @@ a.talk-name::after { content: ""; position: absolute; bottom: 0; left: 50%; tran
 .reservoir-head { flex: 0 0 auto; min-height: var(--size-key); display: flex; align-items: center; justify-content: space-between; gap: var(--space-3); }
 .reservoir-title { font-weight: var(--font-weight-medium); margin-right: auto; }
 /* The Threads filter (All, Your turn) stands beside the close button. */
-.reservoir-head .link-action { min-height: var(--size-key); padding-inline: var(--space-2); }
+.reservoir-head .link-action { min-height: var(--size-control); padding-inline: var(--space-2); }
 /* ^ The close at the end of the heading: its glyph, not its drawn square, ends on the inset, as the attach glyph starts on it. */
 .reservoir-close { margin-right: calc(-1 * var(--space-3)); }
 /* A worktree head's icons: the glyph, not the drawn square, sits on the gutter, and the head stays one text line high. */
@@ -1248,12 +1250,11 @@ body[data-keyboard] .task-sheet { padding-bottom: 0; }
 .task-body { padding: 0 var(--space-4); max-width: calc(var(--size-prose) + 2 * var(--space-4)); }
 /* A closed fold says what it holds: "4 checks passed", "2 open". */
 .fold-note { font-weight: normal; color: var(--color-muted); }
-/* Hook: .check-list — the To check list (docs/web-client-tasks.md "To check"): each item's title is
+/* Hook: .check-item — one To check item in its task's thread (docs/web-client-tasks.md "To check"): its title is
    its task chip and what the task did; the check, where to look and when it passes are labeled
    lines under it. Fail, Skip and Pass sit in one place on every item: their own row at the bottom
    right on a phone, so the words keep the full width, and a column right of the words when wide. */
-.check-list { list-style: none; margin: 0; padding: 0; font-size: var(--font-size-sm); }
-.check-item + .check-item { border-top: var(--border-width) solid var(--color-hairline); }
+.check-item { font-size: var(--font-size-sm); }
 .check-line { display: flex; flex-direction: column; gap: var(--space-2); padding: var(--space-3) var(--column-inset, var(--space-4)); overflow-wrap: anywhere; }
 .app[data-wide] .check-line { flex-direction: row; align-items: flex-start; gap: var(--space-4); }
 .check-words { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; gap: var(--space-2); }
@@ -1262,6 +1263,7 @@ body[data-keyboard] .task-sheet { padding-bottom: 0; }
 /* Without the wide layout the label stands over its value: the value keeps the whole width. */
 .app:not([data-wide]) .facts.check-facts { grid-template-columns: minmax(0, 1fr); gap: 0; }
 .app:not([data-wide]) .check-facts dd + dt { margin-top: var(--space-2); }
+.check-facts dd a { display: inline-block; min-height: var(--size-control); line-height: var(--size-control); }
 .check-facts dt, .check-state { font-size: var(--font-size-sm); color: var(--color-muted); }
 .check-acts { align-self: flex-end; display: flex; gap: var(--space-1); }
 /* A private chat's changes (copy.js): a file each, its patch under it; the bar's count. */
