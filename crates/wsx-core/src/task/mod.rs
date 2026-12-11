@@ -449,7 +449,7 @@ pub enum LogEvent {
     Agent {
         text: String,
         /// The worker's own words, not a tool call or a line of wsx.
-        /// ref: docs/web-client-tasks.md "Task sheet"
+        /// ref: docs/web-client-tasks.md "Task thread"
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         said: bool,
     },

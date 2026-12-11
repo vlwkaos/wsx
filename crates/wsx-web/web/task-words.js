@@ -159,7 +159,7 @@ export const KIND_TONE = { question: "attention", fix: "attention", stopped: "at
 export const needTone = (item) => KIND_TONE[item.kind];
 
 // The tone of a task's status by its `status.kind` (docs/tasks.md "Status"), else its stage's;
-// its words are the server's `status` (docs/web-client-tasks.md "Task sheet").
+// its words are the server's `status` (docs/web-client-tasks.md "Task thread").
 const STATUS_TONE = { approval: "attention", owner: "attention", stopped: "attention", interrupted: "attention", failed: "danger", stuck: "danger" };
 export const statusTone = (task) => STATUS_TONE[task.status?.kind] ?? taskStage(task)[1];
 

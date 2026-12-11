@@ -646,7 +646,7 @@ fn approval_rows(lines: &[&ApprovalLine]) -> Value {
 /// last write, what the worker does now and the checks that run; `null` once it is finished.
 /// `now` is the log's newest entry when it is an agent line: a tool line (`said` false) or the
 /// worker's own words. The sheet words the tool.
-/// ref: docs/web-client-tasks.md "Task sheet"
+/// ref: docs/web-client-tasks.md "Task thread"
 fn progress(
     dir: &TaskDir,
     record: &TaskRecord,

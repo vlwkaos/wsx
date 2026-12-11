@@ -1,6 +1,6 @@
 // One task, in its sheet over the project chat: what it is about, where it stands, what it does now
 // and the one action when it needs the owner, the To check items to act on, then three folds at one
-// level: the report, the messages to the worker and the history (docs/web-client-tasks.md "Task sheet").
+// level: the report, the messages to the worker and the history (docs/web-client-tasks.md "Task thread").
 import { api } from "./api.js";
 import { clock, html, Icon, Loading, plural, short, useCoalescedLoad, useEffect, useState } from "./lib.js";
 import { can, useEventLoad, useStore } from "./store.js";
@@ -147,7 +147,7 @@ function Talk({ project, talk, words }) {
 }
 
 // ^ The last read of each task this page made, so a sheet opens on its content at once and
-// reads again behind it (docs/web-client-tasks.md "Task sheet"). Kept for the page's life, at most DETAILS_KEPT, oldest out first.
+// reads again behind it (docs/web-client-tasks.md "Task thread"). Kept for the page's life, at most DETAILS_KEPT, oldest out first.
 const details = new Map();
 const DETAILS_KEPT = 40;
 const STATUS_EVERY_MS = 60_000;

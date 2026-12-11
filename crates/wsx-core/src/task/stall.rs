@@ -204,7 +204,7 @@ fn running(dir: &TaskDir, record: &TaskRecord, now_ms: u64) -> Option<Stall> {
 
 /// Why an open task is stuck now, for a page that reads it once: `find`, after `GRACE` with no
 /// write and past a limit's reset, as a read has no sweep that saw it before.
-/// ref: docs/web-client-tasks.md "Task sheet"
+/// ref: docs/web-client-tasks.md "Task thread"
 pub fn stuck(dir: &TaskDir, record: &TaskRecord, now_ms: u64) -> Option<String> {
     let stall = running(dir, record, now_ms)?;
     let until = record.waiting.as_ref().and_then(|waiting| waiting.until_ms);

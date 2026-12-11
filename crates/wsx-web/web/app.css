@@ -1377,7 +1377,7 @@ body[data-keyboard] .task-sheet { padding-bottom: 0; }
 .task-heading { padding: var(--space-4) var(--space-4) var(--space-1); font-size: var(--font-size-sm); font-weight: var(--font-weight-strong); }
 
 .visually-hidden { position: absolute; width: var(--border-width); height: var(--border-width); overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
-/* Hook: .story — where a task stands, in words (docs/web-client-tasks.md "Task sheet"): one sentence
+/* Hook: .story — where a task stands, in words (docs/web-client-tasks.md "Task thread"): one sentence
    of what changed, and what the owner should know next. */
 .story { display: flex; flex-direction: column; gap: var(--space-2); padding: var(--space-3) var(--column-inset, var(--space-4)); border-bottom: var(--border-width) solid var(--color-hairline); overflow-wrap: anywhere; }
 .story .link-action { align-self: flex-start; }

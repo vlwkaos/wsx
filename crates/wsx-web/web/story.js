@@ -1,6 +1,6 @@
 // Show-me context: what happens next to one task (from the record and the result), in plain
 // words written by wsx, never by a model
-// (docs/web-client-tasks.md "Task sheet").
+// (docs/web-client-tasks.md "Task thread").
 import { ago, html, Icon, lastSentence, useEffect, useState } from "./lib.js";
 import { Markdown } from "./markdown.js";
 import { useStore } from "./store.js";
@@ -54,7 +54,7 @@ function nowLine(detail, words) {
 }
 
 // The state in one line: a dot, the status label and an age, with the workflow steps and what the
-// worker does now while it works (docs/web-client-tasks.md "Task sheet"). The label is the one
+// worker does now while it works (docs/web-client-tasks.md "Task thread"). The label is the one
 // word on where the task stands; the rest of the status sentence is in More.
 function State({ detail, words }) {
   const [, setTick] = useState(0);
