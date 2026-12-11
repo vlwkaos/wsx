@@ -581,7 +581,7 @@ fn status(chat: &ChatScreen, width: usize, spinner: char) -> Line<'static> {
             theme::WORKING,
         )
     } else if let Some(deploying) = &chat.deploying {
-        (deploying.clone(), theme::TEXT_MUTED)
+        (deploying.clone(), theme::WORKING)
     } else if let Some(until) = &chat.paused_until {
         (
             format!("{} paused until {until}", chat.who()),

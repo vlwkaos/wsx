@@ -940,6 +940,7 @@ export function Manager({ project: id, sheet = null, task = null, item = null, c
   // the line's height never changes (docs/web-client-tasks.md "Project screen"). Colour marks only
   // the owner's turn: danger for a stop.
   const managerWord = managerState(chat, typing, stopped, overview?.deploying, now);
+  const deployingShown = !typing && !stopped && Boolean(overview?.deploying);
   // ^ `inThread`: drawn in a thread's sheet, where a root has no bar. A waiting task's row has one
   // once its thread holds more than the ask and its To check items, as the TUI's (`thread_bars`).
   const draw = (row, isNew, inThread = false) => {
@@ -972,7 +973,7 @@ export function Manager({ project: id, sheet = null, task = null, item = null, c
         <span class="bar-label">${room ? shown : project.name}</span>${chat?.manager.private ? html`<${PrivateMark} />` : null}${chat?.changes?.files ? html`<span class="copy-count">${notApplied(chat.changes.files.length)}</span>` : null}
         ${chat && html`<span class="bar-projects">${[room && chat.manager.projects?.join(", "), `${chat.manager.name} (lead)`].filter(Boolean).join(" · ")}</span>`}
         ${!managerWord && chat?.manager.agent && html`<span class="bar-model" title="Model">${agentWords(chat.manager.agent)}</span>`}
-        ${managerWord && html`<span class="bar-state" key=${managerWord.replace(/ · .*/, "")} data-run=${(!typing && !stopped && overview?.deploying) ? "" : undefined} data-tone=${typing ? "working" : stopped ? "danger" : null}>${typing
+        ${managerWord && html`<span class="bar-state" key=${managerWord.replace(/ · .*/, "")} data-run=${deployingShown ? "" : undefined} data-tone=${typing || deployingShown ? "working" : stopped ? "danger" : null}>${typing
           ? html`<span class="typing-dots"><span class="visually-hidden">typing</span><${Dots} /></span>`
           : managerWord}</span>`}
       </div>
