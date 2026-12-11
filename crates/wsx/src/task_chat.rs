@@ -2155,9 +2155,9 @@ impl ChatScreen {
         let replying = thread::replying(&self.all)?;
         let more = match replying.more {
             0 => String::new(),
-            more => format!(" and {more} more"),
+            more => format!(" +{more}"),
         };
-        let words = format!("{} is replying in {}{more}", self.who(), replying.title);
+        let words = format!("↳ {} · in thread “{}”{more}", self.who(), replying.title);
         Some((replying.thread, words))
     }
 
@@ -2762,7 +2762,7 @@ mod tests {
             chat.replying(),
             Some((
                 "reply-2".into(),
-                "Atlas is replying in Two tasks run.".into()
+                "↳ Atlas · in thread “Two tasks run.”".into()
             ))
         );
         let (lines, _) = chat.wrapped(80);

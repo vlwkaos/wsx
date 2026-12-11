@@ -238,11 +238,12 @@ export const Typing = ({ name, line, joined }) => html`
   </article>`;
 
 // The lead's turn answers in threads and not here (`replying`, wsx-core `thread::replying`): one
-// line at the main chat's end names the thread; a tap opens it, where the typing bubble is.
+// line at the main chat's end, `↩ Rowan · in thread “title” ··· ›`; a tap opens that thread, where
+// the typing bubble is.
 export const Replying = ({ name, replying: { thread, title, more }, onOpen }) => html`
   <div role="status">
-    <button class="replying" type="button" onClick=${() => onOpen(thread)}>
-      <span class="replying-words">${name} is replying in ${title}</span>${more > 0 && html`<span>and ${more} more</span>`}<span class="typing-dots"><${Dots} /></span>
+    <button class="replying" type="button" onClick=${() => onOpen(thread)} aria-label=${`${name} is replying in the thread ${title}${more > 0 ? ` and ${more} more` : ""}: open it`}>
+      <${Icon} name="reply" /><span class="replying-words">${name} · in thread “${title}”</span>${more > 0 && html`<span>+${more}</span>`}<span class="typing-dots"><${Dots} /></span><span aria-hidden="true">›</span>
     </button>
   </div>`;
 

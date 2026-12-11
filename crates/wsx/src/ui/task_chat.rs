@@ -626,15 +626,18 @@ fn status(chat: &ChatScreen, width: usize, spinner: char) -> Line<'static> {
 }
 
 /// The main chat's last line while the lead answers in a thread (`ChatScreen::replying`), a
-/// link: the line and the columns a click takes.
+/// link ending in `›`: the line and the columns a click takes.
 pub fn replying_line(words: &str, on: bool, width: usize) -> (Line<'static>, Range<usize>) {
-    let text = truncate_to_width(words, width.saturating_sub(2).max(1));
+    let text = truncate_to_width(words, width.saturating_sub(cells(SPINNING) + 2).max(1));
     let columns = 0..cells(&text) + cells(SPINNING);
     let style = match on {
         true => link_style(on),
         false => Style::default().fg(theme::TEXT_MUTED),
     };
-    (Line::styled(format!("{text}{SPINNING}"), style), columns)
+    (
+        Line::styled(format!("{text}{SPINNING} ›"), style),
+        columns.start..columns.end + 2,
+    )
 }
 
 /// "14:05" in this machine's zone.
