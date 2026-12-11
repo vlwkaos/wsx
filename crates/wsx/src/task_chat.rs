@@ -1322,7 +1322,9 @@ fn read(
         .and_then(|agent| view::agent_label(&agent));
     let mut rows = rows;
     let now = wsx_core::task::now_unix_ms();
-    thread::arrange(&mut rows, &owed, &tasks, now, settings.chats_thread_past_days);
+    let asked = owner::asked(&approvals);
+    let past_days = settings.chats_thread_past_days;
+    thread::arrange(&mut rows, &owed, &asked, &tasks, now, past_days);
     // ^ A task's thread is one item; its approval and To check items have their own keys.
     let turns = needs::rows(&owed);
     let in_task = |turn: &Ask| turn.thread.starts_with("task-");
@@ -1765,9 +1767,7 @@ impl ChatScreen {
                 self.threads = None;
                 self.focus = Focus::Chat;
             }
-            Action::InputChar('j') | Action::NavigateDown => {
-                *selected = (*selected + 1).min(last)
-            }
+            Action::InputChar('j') | Action::NavigateDown => *selected = (*selected + 1).min(last),
             Action::InputChar('k') | Action::NavigateUp => *selected = selected.saturating_sub(1),
             Action::Select => {
                 // ^ The line after the threads: the past ones.

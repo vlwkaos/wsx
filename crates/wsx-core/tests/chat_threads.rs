@@ -365,7 +365,7 @@ fn what_is_open_comes_placed_with_its_rows() {
     let mut rows = chat_rows(&refs, &[], &[], &[], &Names { own: "Atlas" });
     group_checks(&mut rows, std::slice::from_ref(&item));
     let mut rows = rows;
-    arrange(&mut rows, &asks, &[], 200, 3);
+    arrange(&mut rows, &asks, &[], &[], 200, 3);
     let (marks, threads) = open_now(rows, &[item]);
     let placed: Vec<Placed> = marks
         .iter()
@@ -709,7 +709,7 @@ fn a_thread_is_active_quiet_then_past_and_a_new_message_brings_it_back() {
         let refs: Vec<&ChatEntry> = log.iter().collect();
         let mut rows = chat_rows(&refs, &[], &[], &[], &Names { own: "Atlas" });
         mark_unread(&mut rows, &log);
-        arrange(&mut rows, &[], &tasks, now, 3);
+        arrange(&mut rows, &[], &[], &tasks, now, 3);
         listed(&rows)
             .iter()
             .map(|row| (row.key.clone(), row.life.unwrap()))

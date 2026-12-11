@@ -659,7 +659,7 @@ pub struct ChatRow {
     /// A post's level (`wsx task post --level warn|bad`): the chats show its word and color.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub level: Option<Level>,
-    /// The pending approvals this reply carries: each goes to the reply of the turn that asked, else the newest reply before it (`carrier`; a post carries none).
+    /// The approvals this reply carries, decided ones too: each goes to the reply of the turn that asked, else the newest reply before it (`carrier`; a post carries none).
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub approvals: Vec<String>,
     /// A stand-in agent wrote this reply: its name.
@@ -816,7 +816,7 @@ pub fn read_for(
             dir,
             window,
             &names,
-            &super::chat_host::pending_approvals(&approvals),
+            &approvals.iter().collect::<Vec<_>>(),
             &every,
             super::now_unix_ms(),
             edit,
@@ -1048,8 +1048,9 @@ pub(super) fn asked_by(log: &[ChatEntry], at: u64) -> Option<u64> {
     carrier(log, at).and_then(|index| log[index].id())
 }
 
-/// The chat window's entries (`chat_window`) as rows. `approvals`: the pending approvals
-/// (`pending_approvals`); a quiet post that carries one is a message. `asks`: the open
+/// The chat window's entries (`chat_window`) as rows. `approvals`: the approval lines, whose
+/// requests their replies carry, decided or not (`owner::asked`); a quiet post that carries one
+/// is a message. `asks`: the open
 /// questions (`open_asks`), whose rows ask. `waiting`: the owner messages not taken into a
 /// turn (`waiting_ids`), whose rows come last, queued.
 pub fn chat_rows(
@@ -1310,7 +1311,7 @@ fn push_row(rows: &mut Vec<ChatRow>, row: ChatRow) {
     }
 }
 
-/// The row of a chat reply. `approvals`: the ids of the pending approvals it carries. `said`:
+/// The row of a chat reply. `approvals`: the ids of the approvals it carries. `said`:
 /// the messages of the window, which tell what the reply answers.
 ///
 /// Every reply that says something is a bubble. A host's quiet post is a muted line, a pointer

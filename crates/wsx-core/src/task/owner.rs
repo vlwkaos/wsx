@@ -646,6 +646,105 @@ pub fn decision_words(label: &str, approved: bool, result: &DecisionResult) -> S
     }
 }
 
+/// An approval as its bubble draws it: Deny and Approve while it waits, then one line of what
+/// came of it, in every place that shows the bubble. ref: docs/tasks.md "Approvals"
+#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize)]
+pub struct Asked {
+    pub approval: String,
+    pub label: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub task: Option<u32>,
+    /// The outcome line; none while the owner decides.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub done: Option<String>,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub failed: bool,
+    /// When it came to its outcome, else when it was asked.
+    pub unix_ms: u64,
+    #[serde(skip)]
+    pub asked_unix_ms: u64,
+}
+
+/// Every request of `lines` with its state, the oldest first.
+pub fn asked(lines: &[ApprovalLine]) -> Vec<Asked> {
+    let requests = lines.iter().filter_map(|line| match line {
+        ApprovalLine::Request {
+            id,
+            task,
+            after,
+            unix_ms,
+            ..
+        } => Some((line, id, *task, *after, *unix_ms)),
+        _ => None,
+    });
+    requests
+        .map(|(request, id, task, after, asked_at)| {
+            let label = approval_label(request);
+            let ran = lines.iter().rev().find_map(|line| match line {
+                ApprovalLine::Ran {
+                    id: of,
+                    exit,
+                    unix_ms,
+                    ..
+                } if of == id => Some((*exit, *unix_ms)),
+                _ => None,
+            });
+            let decided = lines.iter().rev().find_map(|line| match line {
+                ApprovalLine::Decision {
+                    id: of,
+                    approved,
+                    result,
+                    unix_ms,
+                    ..
+                } if of == id => Some((*approved, result, *unix_ms)),
+                _ => None,
+            });
+            let (done, failed, at) = match decided {
+                Some((approved, result, at)) => {
+                    let (words, failed) = outcome_words(&label, approved, result, ran.map(|r| r.0));
+                    (Some(words), failed, ran.map_or(at, |ran| ran.1))
+                }
+                None => (
+                    after.map(|task| format!("{label} · runs when #{task} lands")),
+                    false,
+                    asked_at,
+                ),
+            };
+            Asked {
+                approval: id.clone(),
+                label,
+                task,
+                done,
+                failed,
+                unix_ms: at,
+                asked_unix_ms: asked_at,
+            }
+        })
+        .collect()
+}
+
+/// The words a decided approval leaves, and whether it failed. `ran`: an approved run's exit.
+fn outcome_words(
+    label: &str,
+    approved: bool,
+    result: &DecisionResult,
+    ran: Option<Option<i32>>,
+) -> (String, bool) {
+    let words = decision_words(label, approved, result);
+    match (approved, ran, result.state) {
+        (true, Some(Some(0)), _) => (words, false),
+        (true, Some(exit), _) => {
+            let end = exit.map_or_else(|| "a signal".into(), |code| format!("exit {code}"));
+            (format!("{words} · failed ({end})"), true)
+        }
+        (true, None, DecisionState::Failed) => (format!("{words} · {}", result.outcome), true),
+        (true, None, DecisionState::NotRun) => {
+            (format!("{label} did not run: {}", result.outcome), true)
+        }
+        _ => (words, false),
+    }
+}
+
 /// Why a pending request no longer applies: its task left or moved past the revision it
 /// names. ref: docs/tasks.md "Approvals"
 pub fn stale_reason(request: &ApprovalLine, record: &super::TaskRecord) -> Option<String> {

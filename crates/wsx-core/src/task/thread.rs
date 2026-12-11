@@ -6,6 +6,7 @@ use super::chat::{ChatRow, RowKind, Speaker};
 use super::chat_host::{first_line, Author, ChatEntry, ChatEvent, Thread, STOPPED_BY_OWNER};
 use super::checks::{CheckItem, CheckState};
 use super::needs::{self, Ask, AskKind, TaskThread, Word};
+use super::owner::Asked;
 use super::view::clip;
 use serde::Serialize;
 use std::collections::{HashMap, HashSet};
@@ -531,10 +532,22 @@ pub fn mark_asks(rows: &mut Vec<ChatRow>, asks: &[Ask]) {
             root.turn = Some(Box::new(turn.clone()));
         }
         // ^ A To check item is a row of the thread already.
+        // ^ An approval its reply in this thread carries has its buttons there.
+        let carried = |rows: &[ChatRow], id: &str| {
+            rows.iter().any(|row| {
+                (row.key == key || row.thread.as_deref() == Some(&key))
+                    && row.approvals.iter().any(|asked| asked == id)
+            })
+        };
         let own = asks
             .iter()
             .filter(|ask| ask.chat == turn.chat && ask.thread == key && ask.kind != AskKind::Check);
         for (nth, ask) in own.enumerate() {
+            if ask.kind == AskKind::Approval
+                && ask.id.as_deref().is_some_and(|id| carried(rows, id))
+            {
+                continue;
+            }
             // ^ The reply that asks is there already: no second copy of its words.
             let said = |row: &ChatRow| {
                 ask.ask.is_some()
@@ -581,15 +594,40 @@ pub fn mark_asks(rows: &mut Vec<ChatRow>, asks: &[Ask]) {
     }
 }
 
+/// The key of the line a decided approval of a task leaves in the task's thread.
+const DONE_KEY: &str = "done-";
+
+/// A task's decided approval stays in its thread, where its ask was.
+fn decided_rows(rows: &mut Vec<ChatRow>, approvals: &[Asked]) {
+    for asked in approvals.iter().filter(|asked| asked.done.is_some()) {
+        let Some(key) = asked.task.map(task_key) else {
+            continue;
+        };
+        let there = rows.iter().any(|row| {
+            row.thread.as_ref() == Some(&key) && row.approvals.contains(&asked.approval)
+        });
+        // ^ A task with no thread here is old: its approval is too.
+        if there || rows.iter().all(|row| row.key != key) {
+            continue;
+        }
+        let at = rows.partition_point(|row| row.unix_ms <= asked.asked_unix_ms);
+        let mut row = ChatRow::line(
+            format!("{DONE_KEY}{}", asked.approval),
+            asked.asked_unix_ms,
+            String::new(),
+        );
+        row.thread = Some(key);
+        row.approvals = vec![asked.approval.clone()];
+        rows.insert(at, row);
+    }
+}
+
 /// Give each of the chat's tasks its thread: its root says the task's word, and an open task
 /// with no row in the window gets one that only the list shows. ref: docs/design/approve-feedback
 fn task_roots(rows: &mut Vec<ChatRow>, tasks: &[TaskThread]) {
     for task in tasks {
         let key = task_key(task.id);
-        let open = matches!(
-            task.word,
-            Word::YourTurn | Word::InProgress | Word::Stopped
-        );
+        let open = matches!(task.word, Word::YourTurn | Word::InProgress | Word::Stopped);
         let found = rows.iter().rposition(|row| {
             row.key == key || (row.task == Some(task.id) && (row.kind == RowKind::Line || row.post))
         });
@@ -630,12 +668,14 @@ fn task_roots(rows: &mut Vec<ChatRow>, tasks: &[TaskThread]) {
 pub fn arrange(
     rows: &mut Vec<ChatRow>,
     asks: &[Ask],
+    approvals: &[Asked],
     tasks: &[TaskThread],
     now: u64,
     past_days: u32,
 ) {
     mark_asks(rows, asks);
     task_roots(rows, tasks);
+    decided_rows(rows, approvals);
     set_life(rows, now, past_days);
 }
 
@@ -650,6 +690,7 @@ pub fn open_now(rows: Vec<ChatRow>, items: &[CheckItem]) -> (Vec<ChatRow>, Vec<C
         .filter(|row| {
             row.turn.is_some()
                 || row.word.is_some()
+                || row.key.starts_with(DONE_KEY)
                 || (row.thread.is_none() && row.thread_state == Some(ThreadState::YourTurn))
         })
         .collect();

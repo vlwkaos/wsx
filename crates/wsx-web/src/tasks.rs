@@ -761,7 +761,9 @@ pub fn chat(
     let reading = json!(task::thread::reading(&newest));
     let mut newest = newest;
     let past_days = settings.chats_thread_past_days;
-    task::thread::arrange(&mut newest, &asks, &tasks, task::now_unix_ms(), past_days);
+    let asked = task::owner::asked(&approvals);
+    let now = task::now_unix_ms();
+    task::thread::arrange(&mut newest, &asks, &asked, &tasks, now, past_days);
     let (marks, threads) = task::thread::open_now(newest, &checked);
     let activity = last_line(&page.log).map(str::to_string);
     let shown = |row: task::chat::ChatRow| {
@@ -806,6 +808,7 @@ pub fn chat(
         "rows": rows,
         "marks": marks,
         "threads": threads,
+        "asked": asked,
         "states": states,
         "reading": reading,
         "skipped": page.skipped,
@@ -844,9 +847,13 @@ fn open_threads(
         return 0;
     };
     task::thread::follow_tasks(&mut page.rows, &you.words);
-    let tasks = you.tasks.get(&dir.chat).map(Vec::as_slice).unwrap_or_default();
+    let tasks = you
+        .tasks
+        .get(&dir.chat)
+        .map(Vec::as_slice)
+        .unwrap_or_default();
     // ^ A count of open threads: how old a quiet one is changes nothing.
-    task::thread::arrange(&mut page.rows, asks, tasks, now, 1);
+    task::thread::arrange(&mut page.rows, asks, &[], tasks, now, 1);
     task::thread::open_count(&page.rows)
 }
 

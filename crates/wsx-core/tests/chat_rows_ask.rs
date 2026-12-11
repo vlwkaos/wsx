@@ -6,7 +6,10 @@
 use serde_json::json;
 use wsx_core::task::chat::{chat_rows, open_asks, page, Names, RowKind, Window};
 use wsx_core::task::chat_host::{ApprovalLine, ChatEntry};
+use wsx_core::task::needs::{TaskThread, Word};
+use wsx_core::task::owner::asked;
 use wsx_core::task::store::ChatDir;
+use wsx_core::task::thread::arrange;
 
 fn entries(lines: &[serde_json::Value]) -> Vec<ChatEntry> {
     lines
@@ -159,4 +162,55 @@ fn a_retried_turn_keeps_the_request_it_made_before_the_limit() {
         "action": "push", "lease": "abc", "chat": "demo", "unix_ms": 120 }))
     .unwrap();
     assert_eq!(open_asks(&log, &[request], "demo", 230), []);
+}
+
+/// A decided approval keeps its place: the reply that asked still carries it, with one line of
+/// what came of it, and a task's thread keeps that line where its buttons were.
+#[test]
+fn a_decided_approval_stays_where_it_was_asked() {
+    let log = entries(&[
+        json!({ "unix_ms": 100, "kind": "message", "id": 1, "from": "owner", "text": "land it" }),
+        json!({ "unix_ms": 300, "kind": "reply", "id": 2, "answers": [1], "text": "Asked: run the install." }),
+    ]);
+    let line = |value| serde_json::from_value::<ApprovalLine>(value).unwrap();
+    let run = line(
+        json!({ "kind": "request", "id": "a5", "action": "run", "task": 7,
+        "run": { "argv": ["bun", "install"], "cwd": "/p" }, "unix_ms": 250 }),
+    );
+    let approved = line(json!({ "kind": "decision", "id": "a5", "approved": true,
+        "state": "running", "outcome": "running in session 4", "unix_ms": 400 }));
+    let ran = line(json!({ "kind": "ran", "id": "a5", "exit": 1, "tail": "no", "unix_ms": 500 }));
+
+    let waiting = asked(std::slice::from_ref(&run));
+    assert_eq!(
+        (waiting[0].done.as_deref(), waiting[0].failed),
+        (None, false)
+    );
+
+    let lines = [run, approved, ran];
+    let decided = asked(&lines);
+    let done = decided[0].done.as_deref().unwrap();
+    assert!(done.starts_with("Approved run"), "{done}");
+    assert!(
+        done.ends_with("failed (exit 1)") && decided[0].failed,
+        "{done}"
+    );
+
+    let refs: Vec<&ChatEntry> = log.iter().collect();
+    let all: Vec<&ApprovalLine> = lines.iter().collect();
+    let mut rows = chat_rows(&refs, &all, &[], &[], &Names { own: "manager" });
+    assert_eq!(rows[1].approvals, ["a5"], "{rows:?}");
+    let tasks = [TaskThread {
+        id: 7,
+        title: "install".into(),
+        word: Word::InProgress,
+        since_unix_ms: 90,
+    }];
+    arrange(&mut rows, &[], &decided, &tasks, 600, 3);
+    let left: Vec<_> = rows
+        .iter()
+        .filter(|row| row.thread.as_deref() == Some("task-7"))
+        .map(|row| row.approvals.clone())
+        .collect();
+    assert_eq!(left, [vec!["a5".to_string()]], "{rows:?}");
 }
