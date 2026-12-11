@@ -47,7 +47,7 @@ export function conversation(entries, approvals = [], checks = [], asks = [], ma
       continue;
     }
     // ^ A task has one row: its root takes the place of the task's newest line.
-    const root = mark.turn && !mark.thread;
+    const root = (mark.turn || mark.word) && !mark.thread;
     const at = rows.findLastIndex((row) => row.key === mark.key || (mark.id != null && row.id === mark.id && row.thread === mark.thread)
       || (root && (row.kind === "line" || row.post) && row.task === mark.task));
     const marked = { ...read(mark), kind: !mark.turn ? mark.kind : root ? "need" : "ask", post: false };

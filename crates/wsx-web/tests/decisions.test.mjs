@@ -1,5 +1,5 @@
-// Which approval decisions raise a failure notice (web/task-api.js `noteDecisions`): an approved
-// one that failed or did not run, never a run under way. Run by interact.rs with `node --test`.
+// What web/task-api.js says as a notice: an approval that failed or did not run (`noteDecisions`,
+// never a run under way), and a Land that did not land (`act`). Run by interact.rs with `node --test`.
 import { register } from "node:module";
 import { test } from "node:test";
 import assert from "node:assert/strict";
@@ -7,7 +7,7 @@ import assert from "node:assert/strict";
 // ^ task-api.js reaches the page through these four modules; here `toast` only keeps what it says.
 register(`data:text/javascript,${encodeURIComponent(`
   const stubs = {
-    "./api.js": "export const api = () => {};",
+    "./api.js": "export const api = async (path) => globalThis.answers?.[path];",
     "./store.js": "export const state = {}, update = () => {}, useStore = () => state;",
     "./lib.js": "export const useEffect = () => {};",
     "./ui.js": "export const toast = (text) => globalThis.notices.push(text);",
@@ -18,7 +18,7 @@ register(`data:text/javascript,${encodeURIComponent(`
       : next(name, context);
   }`)}`);
 globalThis.notices = [];
-const { noteDecisions } = await import("../web/task-api.js");
+const { act, noteDecisions } = await import("../web/task-api.js");
 
 // The notices a page gives for a decision made after it loaded.
 let project = 0;
@@ -41,4 +41,15 @@ test("a failed or not run action says so, and a run's notice names it and its se
     ["Land #3 did not run: failed: dirty"]);
   assert.deepEqual(noticesFor({ action: "run", session: "run-a2", state: "not_run", outcome: "not run: the request names no command" }),
     ["Run a2 (session run-a2) did not run: not run: the request names no command"]);
+});
+
+test("a Land the host took but has not done says why; a landed one says nothing", async () => {
+  const said = async (answer) => {
+    globalThis.notices = [];
+    globalThis.answers = { "api/tasks/1/t/3/land": answer };
+    await act(1, { kind: "land", task: 3 }, "land");
+    return globalThis.notices;
+  };
+  assert.deepEqual(await said({ state: "checking", message: "checks run again" }), ["#3: checks run again"]);
+  assert.deepEqual(await said({ state: "landed", message: "landed" }), []);
 });

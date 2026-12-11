@@ -312,7 +312,7 @@ impl ChatView {
         true
     }
 
-    /// `L` in the thread of a task that waits to land: its task page, with that page's own
+    /// `L` in the thread of a task that waits to land: its task detail, with that detail's own
     /// question.
     pub fn thread_land(&mut self) -> bool {
         let need = self

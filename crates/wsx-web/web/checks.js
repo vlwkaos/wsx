@@ -1,5 +1,5 @@
-// The project's To check list: what only a person can check of the landed tasks, passed or
-// failed at the owner's own time (docs/tasks.md "To check", docs/web-client-tasks.md "To check").
+// A To check item: what only a person can check of a task, passed or failed in its thread at the
+// owner's own time (docs/tasks.md "To check", docs/web-client-tasks.md "To check").
 import { api } from "./api.js";
 import { html, Icon, useState } from "./lib.js";
 import { can } from "./store.js";

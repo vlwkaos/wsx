@@ -389,7 +389,7 @@ function ChatMore({ project, chat, shown, changes, onRename }) {
     </${MoreMenu}>`;
 }
 
-// ^ The rename sheet, over the chat as the To check sheet is: the names are posted to
+// ^ The rename sheet, over the chat: the names are posted to
 // api/tasks/<project>/chats/<chat>/rename; the server says why it refuses one. The agent's name
 // goes only when changed: a picked word that is saved as it reads stays picked. `value` is the
 // owner's name for the chat, empty for none; `fallback` what it reads then (its id, or the project

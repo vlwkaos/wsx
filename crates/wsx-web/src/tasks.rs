@@ -309,8 +309,8 @@ fn build_overview(
     let every_check = checks::read(&scope.store).unwrap_or_default();
     let last_reply = newest_news(&tail);
     let check_items = task::chats::checks_of(&scope.store, every_check, viewer);
-    // ^ The open items as the Project screen's To check list shows them: a row each, which
-    // opens the sheet at the item (docs/web-client-tasks.md "Project screen").
+    // ^ The open To check items, each a bubble of its task's thread (docs/web-client-tasks.md
+    // "To check").
     let open_checks: Vec<Value> = check_items
         .iter()
         .filter(|item| {

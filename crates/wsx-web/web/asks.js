@@ -14,20 +14,20 @@ const actionOf = (key) => {
   return pending.get(key);
 };
 
-// The state of the action a row runs, kept across renders: `run` starts it. `once`: a press on an
-// ask, whose buttons stay off after it worked, until the next read puts what came of it there.
-export function useRowAction(key, once = false) {
+// The state of the action a row runs, kept across renders: `run` starts it. `keep`: its buttons
+// stay off after it worked, until the next read puts what came of it in their place.
+export function useRowAction(key) {
   const status = actionOf(key);
   const [, renew] = useState(0);
   const refresh = () => renew((count) => count + 1);
-  const run = async (action, pressed = null) => {
+  const run = async (action, pressed = null, keep = false) => {
     status.busy = true;
     status.error = "";
     status.pressed = pressed;
     refresh();
     try {
       await action();
-      status.busy = once;
+      status.busy = keep;
     } catch (failure) {
       status.error = failure.message;
       status.busy = false;
@@ -45,9 +45,11 @@ const PRESSING = { Approve: "Approving…", Deny: "Denying…", Land: "Landing�
 // The buttons of one ask and its error: `button` makes one that reads what it is doing once
 // pressed (docs/web-client-tasks.md "Presses").
 function usePress(key) {
-  const [status, run] = useRowAction(key, true);
-  const button = (label, action, tone) => html`
-    <button class="button button-sm" type="button" key=${label} data-tone=${tone ?? null} disabled=${status.busy} onClick=${() => run(action, label)}>
+  const [status, run] = useRowAction(key);
+  // ^ A choice is a sent message: the ask may stand until the lead acts on it, so its buttons
+  // come back (`keep` false).
+  const button = (label, action, tone, keep = true) => html`
+    <button class="button button-sm" type="button" key=${label} data-tone=${tone ?? null} disabled=${status.busy} onClick=${() => run(action, label, keep)}>
       ${status.busy && status.pressed === label ? PRESSING[label] ?? "Sending…" : label}</button>`;
   return [button, status.error && html`<p class="error" role="alert">${status.error}</p>`];
 }
@@ -78,7 +80,7 @@ export function AskActions({ project, room, need }) {
   const decide = (action) => () => act(project, item, action);
   const own = (press) => button(BUTTONS[press][0], decide(press), BUTTONS[press][1]);
   return html`
-    ${need.options.length > 0 && html`<div class="ask-options" role="group" aria-label="Choices">${need.options.map((option) => button(option, send(option)))}</div>`}
+    ${need.options.length > 0 && html`<div class="ask-options" role="group" aria-label="Choices">${need.options.map((option) => button(option, send(option), null, false))}</div>`}
     ${need.buttons.length > 0 && html`<div class="ask-options">${need.buttons.map(own)}</div>`}
     ${failure}`;
 }

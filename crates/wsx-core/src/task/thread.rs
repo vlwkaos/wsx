@@ -546,7 +546,6 @@ pub fn mark_asks(rows: &mut Vec<ChatRow>, asks: &[Ask]) {
             });
             root.turn = Some(Box::new(turn.clone()));
         }
-        // ^ A To check item is a row of the thread already.
         // ^ An approval its reply in this thread carries has its buttons there.
         let carried = |rows: &[ChatRow], id: &str| {
             rows.iter().any(|row| {
@@ -554,6 +553,7 @@ pub fn mark_asks(rows: &mut Vec<ChatRow>, asks: &[Ask]) {
                     && row.approvals.iter().any(|asked| asked == id)
             })
         };
+        // ^ A To check item is a row of the thread already.
         let own = asks
             .iter()
             .filter(|ask| ask.chat == turn.chat && ask.thread == key && ask.kind != AskKind::Check);
@@ -686,8 +686,11 @@ fn task_roots(rows: &mut Vec<ChatRow>, tasks: &[TaskThread]) {
     for task in tasks {
         let key = task_key(task.id);
         let open = matches!(task.word, Word::YourTurn | Word::InProgress | Word::Stopped);
-        let found = rows.iter().rposition(|row| {
-            row.key == key || (row.task == Some(task.id) && (row.kind == RowKind::Line || row.post))
+        // ^ A root that is there already stays the root, also with a newer post of the task.
+        let found = rows.iter().position(|row| row.key == key).or_else(|| {
+            rows.iter().rposition(|row| {
+                row.task == Some(task.id) && (row.kind == RowKind::Line || row.post)
+            })
         });
         // ^ A live task with no row here is old: search and the story have it.
         let at = match found {

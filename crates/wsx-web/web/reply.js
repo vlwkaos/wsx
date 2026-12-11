@@ -32,8 +32,8 @@ export function markFound(target) {
 // A quote as a button that goes to what it quotes. `id`: the quoted entry's id; the bubble with
 // that `data-id` in this log shows it, else the page goes to its place (`thread`, none for the
 // main chat) and reads the chat around it there (`quote-jump`, tasks.js). `check`: the To check
-// item (`c<n>`) quoted; its bubble has that `data-id`, and when the log lacks it the To check list
-// opens at it. `thread` with no `id`: the thread of the task whose ask is quoted. None of these:
+// item (`c<n>`) quoted; its bubble has that `data-id`, and when the log lacks it its task's
+// thread opens. `thread` with no `id`: the thread of the task whose ask is quoted. None of these:
 // a session chat's quoted words, shown at the newest message above with that first line.
 export function Quote({ quote, id = null, check = null, thread = null, project = null }) {
   const go = (event) => {

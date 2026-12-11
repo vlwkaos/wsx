@@ -11,7 +11,7 @@ import { TaskState } from "./task.js";
 // The main chat's rows and each thread's bar (reply count and newest reply), by root key. A row in
 // a thread stays out of the main chat, also the one that asks: its root's bar says so. A row whose
 // root is not among `rows` stays, but a To check item: the task has no row here, and the item is in its
-// thread and the To check list.
+// thread.
 export function threadsOf(rows) {
   const keys = new Set(rows.map((row) => row.key));
   const bars = new Map();

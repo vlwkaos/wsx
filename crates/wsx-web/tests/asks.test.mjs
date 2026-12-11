@@ -87,3 +87,19 @@ test("every kind's button presses its own action and moves nowhere", () => {
     assert.deepEqual(globalThis.pressed.map(([, action]) => action), [press]);
   }
 });
+
+test("a sent choice gives its buttons back: the ask may stand until the lead acts", async () => {
+  const need = { buttons: [], options: ["Wide", "Narrow"], thread: "task-1", task: 1, line: "pick", since_unix_ms: 2 };
+  const draw = () => buttons(AskActions({ project: 1, need }));
+  draw()[0].props.onClick();
+  assert.ok(draw().every((each) => each.props.disabled));
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.deepEqual(draw().map((each) => [text(each).trim(), each.props.disabled]), [["Wide", false], ["Narrow", false]]);
+});
+
+test("a task's root takes the place of its line, also when it asks nothing: one row, not two", () => {
+  const entries = [{ kind: "line", key: "message-5-0", task: 5, unix_ms: 100, text: "#5 landed" }];
+  const mark = { kind: "line", key: "task-5", task: 5, word: "live", thread_state: "done", unix_ms: 100, text: "#5 landed" };
+  const rows = conversation(entries, [], [], [], [mark]);
+  assert.deepEqual(rows.map((row) => row.key), ["task-5"]);
+});
