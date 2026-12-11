@@ -15,9 +15,9 @@ name = "wsx"
 path = "src/main.rs"
 
 [dependencies]
-wsx-core = { path = "../wsx-core", version = "=0.43.0" }
-wsx-web = { path = "../wsx-web", version = "=0.43.0" }
-wsx-mermaid = { path = "../wsx-mermaid", version = "=0.43.0" }
+wsx-core = { path = "../wsx-core", version = "=0.44.0" }
+wsx-web = { path = "../wsx-web", version = "=0.44.0" }
+wsx-mermaid = { path = "../wsx-mermaid", version = "=0.44.0" }
 
 ratatui = { workspace = true }
 crossterm = { workspace = true }

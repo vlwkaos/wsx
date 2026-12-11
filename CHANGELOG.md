@@ -4,6 +4,10 @@ Releases before 0.43.0 are on [GitHub Releases](https://github.com/vlwkaos/wsx/r
 
 ## [Unreleased]
 
+## [0.44.0] - 2026-12-11
+
+The new thread screens (one Threads list, Activity, approvals in place) are not yet checked by hand on every device.
+
 ### Added
 
 - Threads: you answer where you were asked (web and TUI). An approval has *Deny* and *Approve* under the reply that asked, and every press leaves a line in its place (`Approved run: … · 16:30`, `Landed #1`, `Dismissed`).

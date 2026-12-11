@@ -12,7 +12,7 @@ members = [
 exclude = ["vendor/portable-pty"]
 
 [workspace.package]
-version = "0.43.0"
+version = "0.44.0"
 edition = "2021"
 license = "MIT"
 repository = "https://github.com/vlwkaos/wsx"

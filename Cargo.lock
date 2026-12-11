@@ -2141,7 +2141,7 @@ checksum = "1ebf944e87a7c253233ad6766e082e3cd714b5d03812acc24c318f549614536e"
 
 [[package]]
 name = "wsx"
-version = "0.43.0"
+version = "0.44.0"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
@@ -2162,7 +2162,7 @@ dependencies = [
 
 [[package]]
 name = "wsx-core"
-version = "0.43.0"
+version = "0.44.0"
 dependencies = [
  "anyhow",
  "dirs",
@@ -2179,7 +2179,7 @@ dependencies = [
 
 [[package]]
 name = "wsx-daemon"
-version = "0.43.0"
+version = "0.44.0"
 dependencies = [
  "base64 0.22.1",
  "dirs",
@@ -2196,7 +2196,7 @@ dependencies = [
 
 [[package]]
 name = "wsx-mermaid"
-version = "0.43.0"
+version = "0.44.0"
 dependencies = [
  "rquickjs",
  "serde",
@@ -2206,7 +2206,7 @@ dependencies = [
 
 [[package]]
 name = "wsx-terminal"
-version = "0.43.0"
+version = "0.44.0"
 dependencies = [
  "libc",
  "portable-pty",
@@ -2216,7 +2216,7 @@ dependencies = [
 
 [[package]]
 name = "wsx-web"
-version = "0.43.0"
+version = "0.44.0"
 dependencies = [
  "aes-gcm",
  "anyhow",
