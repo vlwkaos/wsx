@@ -10,6 +10,7 @@ use wsx_core::task::chat::{
 use wsx_core::task::chat_host::{ChatEntry, ChatEvent, Quote, Thread};
 use wsx_core::task::checks::CheckItem;
 use wsx_core::task::compose::{compose_reply, named};
+use wsx_core::task::feed;
 use wsx_core::task::needs::{Ask, AskKind, TaskThread, Word};
 use wsx_core::task::thread::{
     arrange, bars, group_checks, in_main, listed, mark_unread, open_count, open_now, preview,
@@ -734,4 +735,40 @@ fn a_thread_is_active_quiet_then_past_and_a_new_message_brings_it_back() {
     );
     seen.push(&again);
     assert_eq!(life(&seen, 10 * DAY), [thread(ThreadLife::Active), task]);
+}
+
+/// The activity feed says the newest thing told the owner in each place: the main chat and each
+/// thread by its title, newest first; the owner's own words and a pointer are none.
+#[test]
+fn the_feed_holds_the_newest_line_of_each_place() {
+    let log = entries(&[
+        json!({ "unix_ms": 100, "kind": "message", "id": 1, "from": "owner", "text": "status?" }),
+        json!({ "unix_ms": 110, "kind": "reply", "id": 2, "answers": [1], "text": "Two tasks run." }),
+        json!({ "unix_ms": 120, "kind": "message", "id": 3, "from": "owner", "text": "which?", "quote": 2, "thread": "reply-2" }),
+        json!({ "unix_ms": 130, "kind": "reply", "id": 4, "answers": [3], "text": "#3 and #4.\nBoth build.", "thread": "reply-2" }),
+        json!({ "unix_ms": 140, "kind": "reply", "id": 5, "answers": [3], "text": "", "see": 4 }),
+        json!({ "unix_ms": 150, "kind": "message", "id": 6, "from": "owner", "text": "ok" }),
+    ]);
+    let refs: Vec<&ChatEntry> = log.iter().collect();
+    let mut rows = chat_rows(&refs, &[], &[], &[], &Names { own: "Atlas" });
+    mark_unread(&mut rows, &log);
+    let said: Vec<_> = feed::of_chat(&rows, &[])
+        .into_iter()
+        .map(|event| (event.thread, event.title, event.who, event.line))
+        .collect();
+    let line = |thread: Option<&str>, title: &str, line: &str| {
+        (
+            thread.map(str::to_string),
+            title.to_string(),
+            "Atlas".to_string(),
+            line.to_string(),
+        )
+    };
+    assert_eq!(
+        said,
+        [
+            line(Some("reply-2"), "Two tasks run.", "#3 and #4."),
+            line(None, "main", "Two tasks run."),
+        ]
+    );
 }

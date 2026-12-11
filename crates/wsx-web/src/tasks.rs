@@ -362,8 +362,15 @@ fn build_overview(
     // ^ The Tasks, For you and To check marks, as a chat row counts its own (`ChatCounts`),
     // and the Threads pill's count.
     let mut counts = json!(you.counts.get(viewer.name()).copied().unwrap_or_default());
+    let mut feed = Vec::new();
     if let Some(dir) = &chat_dir {
-        counts["threads"] = json!(open_threads(dir, &mine, you, &check_items));
+        let named = settings
+            .as_ref()
+            .and_then(|settings| settings.lead_name.as_deref());
+        let lead = task::chats::lead_name(dir, named);
+        let (open, said) = threads_and_feed(dir, &lead, &mine, you, &check_items);
+        counts["threads"] = json!(open);
+        feed = said;
     }
     json!({
         "project": scope.project,
@@ -372,6 +379,8 @@ fn build_overview(
         "approvals": approvals_open,
         "working": working,
         "counts": counts,
+        // ^ What was last said in each place of this chat (docs/web-client-tasks.md "Activity").
+        "feed": feed,
         // ^ What the owner checks of landed tasks (docs/tasks.md "To check").
         "to_check": open_checks.len(),
         "check_items": open_checks,
@@ -809,20 +818,21 @@ pub fn chat(
     }))
 }
 
-/// How many threads of the chat at `dir` are open (`thread::open_count`): the number its Threads
-/// list gives, placed over the chat's newest part as `chat` places it, for a Home row's pill.
+/// Of the chat at `dir`: how many threads are open (`thread::open_count`), the number its Threads
+/// list gives, and its activity feed, both over the chat's newest part as `chat` places it.
 /// `asks`: the chat's own; `checks`: its To check items.
-fn open_threads(
+fn threads_and_feed(
     dir: &ChatDir,
+    own: &str,
     asks: &[Ask],
     you: &Attention,
     checks: &[checks::CheckItem],
-) -> usize {
-    let names = task::chat::Names { own: "" };
+) -> (usize, Vec<task::feed::Event>) {
+    let names = task::chat::Names { own };
     let tail = task::chat::Window::Tail;
     let now = task::now_unix_ms();
     let Ok(mut page) = task::chat::page(dir, &tail, &names, &[], checks, now, |_| {}) else {
-        return 0;
+        return (0, Vec::new());
     };
     task::thread::follow_tasks(&mut page.rows, &you.words);
     let tasks = you
@@ -832,7 +842,8 @@ fn open_threads(
         .unwrap_or_default();
     // ^ A count of open threads: how old a quiet one is changes nothing.
     task::thread::arrange(&mut page.rows, asks, &[], tasks, now, 1);
-    task::thread::open_count(&page.rows)
+    let feed = task::feed::of_chat(&page.rows, tasks);
+    (task::thread::open_count(&page.rows), feed)
 }
 
 /// The newest reply of a chat that counts as news (when, text): one that is not quiet. A ping and
@@ -884,6 +895,7 @@ fn chat_contacts(
         row["news"] = own["news"].clone();
         row["asks"] = own["counts"]["asks"].clone();
         row["counts"]["threads"] = own["counts"]["threads"].clone();
+        row["feed"] = own["feed"].clone();
         let first = own["for_you"].as_array().into_iter().flatten();
         row["first"] = first
             .into_iter()

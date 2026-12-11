@@ -628,7 +628,7 @@ pub struct ChatRow {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub quoted_check: Option<String>,
     /// A pointer (`ChatEvent::Reply::see`): no words, and its quote line says where the answer is.
-    #[serde(skip)]
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub pointer: bool,
     /// What the row asks the owner (`thread::mark_asks`): of a task's root, its thread's row; of
     /// a row in a thread, that ask.

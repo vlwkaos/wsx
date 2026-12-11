@@ -1,0 +1,87 @@
+//! The activity feed: what was last said to the owner in each place of a chat (the main chat or
+//! one thread). Read from the stored chat rows alone, so nothing keeps a second copy of them; Home
+//! reads every chat's, a chat its own. ref: docs/web-client-tasks.md "Activity"
+use super::chat::{ChatRow, RowKind, Speaker};
+use super::needs::TaskThread;
+use super::thread::task_key;
+use super::view::clip;
+use serde::Serialize;
+use std::collections::HashMap;
+
+/// One place's newest line.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Event {
+    /// The thread's key; none for the main chat.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub thread: Option<String>,
+    /// The thread's first words, a task's `#n title`, else "main".
+    pub title: String,
+    pub who: String,
+    pub line: String,
+    pub unix_ms: u64,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub unread: bool,
+}
+
+/// The most places a feed holds.
+const EVENTS: usize = 30;
+const LINE_CHARS: usize = 90;
+const TITLE_CHARS: usize = 40;
+
+fn first_line(text: &str, chars: usize) -> String {
+    let line = text.lines().find(|line| !line.trim().is_empty());
+    clip(&line.unwrap_or_default().replace(['*', '`'], ""), chars)
+}
+
+/// The feed of a chat from its arranged rows (`thread::arrange`), the newest first: replies, posts
+/// and asks; not the owner's own messages, quiet lines or pointers to an answer elsewhere.
+pub fn of_chat(rows: &[ChatRow], tasks: &[TaskThread]) -> Vec<Event> {
+    let mut newest: HashMap<Option<&str>, (&ChatRow, &str)> = HashMap::new();
+    for row in rows {
+        let said = match &row.turn {
+            Some(turn) if row.kind == RowKind::Line => turn.line.as_str(),
+            _ if row.kind == RowKind::Message && row.author != Some(Speaker::Owner) => {
+                row.text.as_str()
+            }
+            _ => continue,
+        };
+        if said.trim().is_empty() || row.pointer || row.queued {
+            continue;
+        }
+        // ^ A thread's root that asks is in its own thread.
+        let own = row.turn.is_some().then_some(row.key.as_str());
+        let place = row.thread.as_deref().or(own);
+        let entry = newest.entry(place).or_insert((row, said));
+        if row.unix_ms >= entry.0.unix_ms {
+            *entry = (row, said);
+        }
+    }
+    let mut events: Vec<Event> = newest
+        .into_iter()
+        .map(|(place, (row, said))| {
+            let root = place.and_then(|key| rows.iter().find(|row| row.key == key));
+            let task = place.and_then(|key| tasks.iter().find(|task| task_key(task.id) == key));
+            let title = match (place, task) {
+                (None, _) => "main".into(),
+                (Some(_), Some(task)) => clip(&format!("#{} {}", task.id, task.title), TITLE_CHARS),
+                (Some(key), None) => root
+                    .map(|root| {
+                        first_line(root.quote.as_deref().unwrap_or(&root.text), TITLE_CHARS)
+                    })
+                    .filter(|title| !title.is_empty())
+                    .unwrap_or_else(|| key.to_string()),
+            };
+            Event {
+                thread: place.map(str::to_string),
+                title,
+                who: row.name.clone().unwrap_or_default(),
+                line: first_line(said, LINE_CHARS),
+                unix_ms: row.unix_ms,
+                unread: root.is_some_and(|root| root.unread),
+            }
+        })
+        .collect();
+    events.sort_by(|a, b| b.unix_ms.cmp(&a.unix_ms).then(a.thread.cmp(&b.thread)));
+    events.truncate(EVENTS);
+    events
+}
