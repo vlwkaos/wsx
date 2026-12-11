@@ -4,6 +4,10 @@ Releases before 0.43.0 are on [GitHub Releases](https://github.com/vlwkaos/wsx/r
 
 ## [Unreleased]
 
+### Fixed
+
+- Threads: a task's row with no line in the chat shows the task's title, not only `#<n>` (web and TUI).
+
 ## [0.44.0] - 2026-12-11
 
 The new thread screens (one Threads list, Activity, approvals in place) are not yet checked by hand on every device.

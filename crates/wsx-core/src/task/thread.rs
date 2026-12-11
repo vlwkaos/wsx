@@ -546,6 +546,7 @@ pub fn group_checks(rows: &mut Vec<ChatRow>, items: &[CheckItem]) {
                 let at = rows.partition_point(|row| row.unix_ms <= first);
                 let mut root = ChatRow::line(task_key(task), first, format!("#{task}{words}"));
                 root.task = Some(task);
+                root.unnamed = Some(words);
                 rows.insert(at, root);
             }
         }
@@ -737,7 +738,9 @@ fn decided_rows(rows: &mut Vec<ChatRow>, approvals: &[Asked]) {
 }
 
 /// Give each of the chat's tasks its thread: its root says the task's word, and an open task
-/// with no row in the window gets one that only the list shows. ref: docs/design/approve-feedback
+/// with no row in the window gets one that only the list shows. A root no log entry wrote says
+/// `#<n> <title>`, unless it says what the task asks (`mark_asks`).
+/// ref: docs/design/approve-feedback
 fn task_roots(rows: &mut Vec<ChatRow>, tasks: &[TaskThread]) {
     for task in tasks {
         let key = task_key(task.id);
@@ -753,8 +756,8 @@ fn task_roots(rows: &mut Vec<ChatRow>, tasks: &[TaskThread]) {
             Some(at) => at,
             None if open => {
                 let at = rows.partition_point(|row| row.unix_ms <= task.since_unix_ms);
-                let words = format!("#{}: {}", task.id, task.title);
-                let mut root = ChatRow::line(key.clone(), task.since_unix_ms, words);
+                let mut root = ChatRow::line(key.clone(), task.since_unix_ms, String::new());
+                root.unnamed = Some(String::new());
                 root.listed_only = true;
                 rows.insert(at, root);
                 at
@@ -766,6 +769,10 @@ fn task_roots(rows: &mut Vec<ChatRow>, tasks: &[TaskThread]) {
         root.task = Some(task.id);
         root.thread = None;
         root.word = Some(task.word);
+        if let (Some(words), None) = (&root.unnamed, &root.turn) {
+            let head = format!("#{} {}", task.id, task.title);
+            root.text = format!("{}{words}", head.trim_end());
+        }
         if root.thread_state != Some(ThreadState::YourTurn) {
             root.thread_state = Some(match task.word {
                 Word::YourTurn | Word::Stopped => ThreadState::YourTurn,

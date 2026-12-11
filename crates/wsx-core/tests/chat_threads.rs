@@ -732,6 +732,59 @@ fn a_link_line_is_written_as_the_replys_thread() {
     );
 }
 
+/// A task's root that no log entry wrote says the task's number and title, never the number
+/// alone: with To check items, and with the owner's messages only. One that asks keeps the ask.
+#[test]
+fn a_task_root_with_no_line_says_the_tasks_title() {
+    let item = |id: &str, task: u32| -> CheckItem {
+        serde_json::from_value(
+            json!({ "id": id, "task": task, "revision": 1, "commit": "abc",
+            "check": "the row", "pass_if": "it is", "state": "open", "unix_ms": 90,
+            "added_unix_ms": 90 }),
+        )
+        .unwrap()
+    };
+    let log = entries(&[
+        json!({ "unix_ms": 100, "kind": "message", "id": 1, "from": "owner", "text": "yes", "thread": "task-2" }),
+    ]);
+    let task = |id, title: &str, word| TaskThread {
+        id,
+        title: title.into(),
+        word,
+        ..TaskThread::default()
+    };
+    let tasks = [
+        task(1, "Search by title", Word::YourTurn),
+        task(2, "Web push", Word::Live),
+        task(3, "Sign in", Word::Stopped),
+    ];
+    let asks = [Ask {
+        chat: "lead".into(),
+        kind: AskKind::Fix,
+        task: Some(3),
+        thread: "task-3".into(),
+        line: "#3: sign in again".into(),
+        ..Ask::default()
+    }];
+    let refs: Vec<&ChatEntry> = log.iter().collect();
+    let mut rows = chat_rows(&refs, &[], &[], &[], &Names { own: "Atlas" });
+    group_checks(&mut rows, &[item("c1", 1), item("c2", 3)]);
+    arrange(&mut rows, &asks, &[], &tasks, 200, 3);
+    let mut said: Vec<(&str, &str)> = listed(&rows)
+        .iter()
+        .map(|row| (row.key.as_str(), row.text.as_str()))
+        .collect();
+    said.sort_unstable();
+    assert_eq!(
+        said,
+        [
+            ("task-1", "#1 Search by title · 1 to check"),
+            ("task-2", "#2 Web push"),
+            ("task-3", "#3: sign in again"),
+        ]
+    );
+}
+
 /// One value decides what is listed: Active while something waits or a reply is unread, Quiet
 /// once read, Past after `threadPastDays` with no new message, Active again with one. An open
 /// task is a thread also with no row in the window, and only the list shows it.
