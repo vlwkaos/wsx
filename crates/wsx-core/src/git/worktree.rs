@@ -274,9 +274,25 @@ pub(crate) fn require_clean(worktree_path: &Path) -> Result<()> {
     Ok(())
 }
 
-/// `git worktree remove {path}` (`--force` only when the owner confirmed the loss: git
-/// refuses uncommitted work otherwise), then `git branch -d {branch}`, which keeps a branch
-/// with unmerged commits; `-D` when forced. Returns whether the branch was deleted.
+/// Whether git keeps submodules for this worktree: its `modules` folder, the one git itself
+/// checks before it refuses `git worktree remove` without `--force`.
+fn has_submodules(worktree_path: &Path) -> bool {
+    let Ok(output) = git_cmd(worktree_path)
+        .args(["rev-parse", "--git-path", "modules"])
+        .stderr(Stdio::null())
+        .output()
+    else {
+        return false;
+    };
+    let modules = PathBuf::from(String::from_utf8_lossy(&output.stdout).trim());
+    output.status.success() && worktree_path.join(modules).is_dir()
+}
+
+/// `git worktree remove {path}`, then `git branch -d {branch}`, which keeps a branch with
+/// unmerged commits; `-D` when forced. `--force` when the owner confirmed the loss, or when the
+/// worktree has submodules, which git refuses to remove without it even when clean: then
+/// `require_clean` is the guard instead of git's, run here after the sessions closed.
+/// Returns whether the branch was deleted.
 pub(crate) fn remove_worktree(
     repo_path: &Path,
     worktree_path: &Path,
@@ -286,6 +302,9 @@ pub(crate) fn remove_worktree(
     let mut remove = git_cmd(repo_path);
     remove.args(["worktree", "remove"]);
     if force {
+        remove.arg("--force");
+    } else if has_submodules(worktree_path) {
+        require_clean(worktree_path)?;
         remove.arg("--force");
     }
     let output = remove
@@ -304,4 +323,63 @@ pub(crate) fn remove_worktree(
         .status()
         .is_ok_and(|status| status.success());
     Ok(deleted)
+}
+
+#[cfg(test)]
+mod submodule_tests {
+    use super::*;
+
+    fn git(dir: &Path, args: &[&str]) {
+        let status = git_cmd(dir)
+            .args(["-c", "protocol.file.allow=always"])
+            .args(["-c", "user.email=t@example.com", "-c", "user.name=T"])
+            .args(args)
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status()
+            .expect("git runs");
+        assert!(status.success(), "git {args:?} in {}", dir.display());
+    }
+
+    /// A repo whose worktree `wt` (branch `wt`) has its submodule `sub` checked out.
+    fn fixture(name: &str) -> (PathBuf, PathBuf, PathBuf) {
+        let root = std::env::temp_dir().join(format!("wsx-wt-sub-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let (sub, main, wt) = (root.join("sub"), root.join("main"), root.join("wt"));
+        for dir in [&sub, &main] {
+            std::fs::create_dir_all(dir).unwrap();
+            git(dir, &["init", "-q"]);
+            git(dir, &["commit", "-q", "--allow-empty", "-m", "first"]);
+        }
+        git(
+            &main,
+            &["submodule", "-q", "add", sub.to_str().unwrap(), "sub"],
+        );
+        git(&main, &["commit", "-q", "-m", "sub"]);
+        git(
+            &main,
+            &["worktree", "add", "-q", wt.to_str().unwrap(), "-b", "wt"],
+        );
+        git(&wt, &["submodule", "-q", "update", "--init"]);
+        (root, main, wt)
+    }
+
+    #[test]
+    fn a_clean_worktree_with_a_submodule_is_removed() {
+        let (root, main, wt) = fixture("clean");
+        assert!(has_submodules(&wt));
+        assert!(remove_worktree(&main, &wt, "wt", false).unwrap());
+        assert!(!wt.exists());
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn work_inside_a_submodule_refuses_the_removal() {
+        let (root, main, wt) = fixture("dirty");
+        std::fs::write(wt.join("sub/new.txt"), "work").unwrap();
+        let error = remove_worktree(&main, &wt, "wt", false).unwrap_err();
+        assert!(error.to_string().contains("sub"), "{error}");
+        assert!(wt.join("sub/new.txt").exists());
+        let _ = std::fs::remove_dir_all(root);
+    }
 }
