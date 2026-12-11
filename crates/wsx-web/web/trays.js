@@ -2,7 +2,7 @@
 // tone. The composer shows them as pills that open lists (tasks.js `Pills`), Home as icons beside
 // a row's name (`TrayIcons`): one definition, so the two agree (docs/web-client-tasks.md
 // "Project screen", "Home").
-import { html, Icon, plural } from "./lib.js";
+import { html, Icon, plural, useEffect, useState } from "./lib.js";
 import { routineCounts, routineWords } from "./routines.js";
 
 // A count of 0 has no pill, except none: Routines shows only while a run needs a look (its count is
@@ -17,6 +17,16 @@ export const TRAYS = [
 export const present = (counts, tray) => tray.shown ? tray.shown(counts) : tray.count(counts) > 0;
 export const shownTrays = (counts) => TRAYS.filter((tray) => present(counts, tray));
 export const trayWords = (tray, counts) => tray.words(counts);
+
+// The open list's name, or null; one list is open at a time. A list whose count fell to 0 closes.
+// A tap on the open pill closes it; a tap on another pill switches to its list. A list a link asks
+// for waits until the chat is read (`loaded`): until then it counts nothing.
+export function useTray(counts, loaded) {
+  const [tray, setTray] = useState(null);
+  const open = tray && present(counts, TRAYS.find((each) => each.key === tray)) ? tray : null;
+  useEffect(() => { if (loaded && tray && !open) setTray(null); }, [loaded, tray, open]);
+  return [open, (key) => setTray(open === key ? null : key), setTray];
+}
 
 // The counts of the trays: the server's `counts` of a project's overview or of a chat's row
 // (wsx-core `ChatCounts`), and the project's `routines` counts, newer ones when the caller has

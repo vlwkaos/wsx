@@ -15,7 +15,7 @@ import { useGesture, useKey } from "./interact.js";
 import { copyAct, CopyCard, notApplied } from "./copy.js";
 import { MediaPage } from "./media.js";
 import { RoutineActions, routineAct, routineRow, useRoutines } from "./routines.js";
-import { present, shownTrays, TRAYS, trayCounts, trayWords } from "./trays.js";
+import { shownTrays, TRAYS, trayCounts, trayWords, useTray } from "./trays.js";
 import { PanelsButton, PanelsPage } from "./panels.js";
 import { loadTasks } from "./task-api.js";
 import { Approval, AskActions, asThread, useRowAction } from "./asks.js";
@@ -53,16 +53,7 @@ function ListRow({ rowKey, task = null, icon, tone, glyph, label, context, href,
 }
 
 // The four lists over the composer and the pills that open them (docs/web-client-tasks.md
-// "Project screen"); the trays are defined in trays.js, as Home shows them. One list is open at a time.
-// The open list's name, or null: a list whose count fell to 0 closes. A tap on the open pill
-// closes it; a tap on another pill switches to its list. A list a link asks for waits until the
-// chat is read (`loaded`): until then it counts nothing.
-function useTray(counts, loaded) {
-  const [tray, setTray] = useState(null);
-  const open = tray && present(counts, TRAYS.find((each) => each.key === tray)) ? tray : null;
-  useEffect(() => { if (loaded && tray && !open) setTray(null); }, [loaded, tray, open]);
-  return [open, (key) => setTray(open === key ? null : key), setTray];
-}
+// "Project screen"); the trays and which list is open are in trays.js, as Home shows them.
 
 // `bar`: a device that cannot act has no composer, so the pills stand in a bar of their own.
 function Pills({ counts, open, onToggle, bar = false }) {
