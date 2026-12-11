@@ -15,7 +15,8 @@ const actionOf = (key) => {
 };
 
 // The state of the action a row runs, kept across renders: `run` starts it. `keep`: its buttons
-// stay off after it worked, until the next read puts what came of it in their place.
+// stay off after it worked, until the next read puts what came of it in their place; an action
+// that answers `false` left that undone, and they come back.
 export function useRowAction(key) {
   const status = actionOf(key);
   const [, renew] = useState(0);
@@ -26,8 +27,7 @@ export function useRowAction(key) {
     status.pressed = pressed;
     refresh();
     try {
-      await action();
-      status.busy = keep;
+      status.busy = (await action()) !== false && keep;
     } catch (failure) {
       status.error = failure.message;
       status.busy = false;

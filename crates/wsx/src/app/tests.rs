@@ -5900,7 +5900,7 @@ fn a_chat_draws_each_kind_of_row_and_its_open_question_takes_keys() {
         .unwrap()
         .into_iter()
         .filter_map(|entry| match entry.event {
-            wsx_core::task::chat_host::ChatEvent::Answered { id } => Some(id),
+            wsx_core::task::chat_host::ChatEvent::Answered { id, .. } => Some(id),
             _ => None,
         })
         .collect();

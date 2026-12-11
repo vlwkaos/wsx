@@ -210,7 +210,7 @@ export function TaskState({ project, task }) {
   const parts = landed ? [] : PARTS.filter((title) => report[title] != null && title !== "To check");
   const reportNoted = reportNote(report, detail, open.length > 0);
   return html`
-    <section class="thread-state task-page" aria-label=${`Task ${task}`}>
+    <section class="thread-state" aria-label=${`Task ${task}`}>
         <${TaskStory} project=${project} detail=${detail} words=${words}>${buttons.length || blocked ? html`
           <div class="task-next" role="group" aria-label="Actions">
             <div class="actions">${buttons}</div>

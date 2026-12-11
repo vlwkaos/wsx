@@ -9,6 +9,7 @@ use super::chat_host::{
 use super::store::{self, ChatDir, TaskDir};
 use super::{call_socket, now_unix_ms, MAX_MESSAGE_BYTES};
 use anyhow::{bail, Context, Result};
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
@@ -654,7 +655,8 @@ pub struct Asked {
     pub label: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub task: Option<u32>,
-    /// The outcome line; none while the owner decides.
+    /// The line in the buttons' place: what came of it, or what it waits for; none while the
+    /// owner decides.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub done: Option<String>,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
@@ -677,28 +679,32 @@ pub fn asked(lines: &[ApprovalLine]) -> Vec<Asked> {
         } => Some((line, id, *task, *after, *unix_ms)),
         _ => None,
     });
+    // ^ The newest `Ran` and decision of each request, in one pass: the log keeps them all.
+    let (mut ran_of, mut decided_of) = (HashMap::new(), HashMap::new());
+    for line in lines {
+        match line {
+            ApprovalLine::Ran {
+                id, exit, unix_ms, ..
+            } => {
+                ran_of.insert(id, (*exit, *unix_ms));
+            }
+            ApprovalLine::Decision {
+                id,
+                approved,
+                result,
+                unix_ms,
+                ..
+            } => {
+                decided_of.insert(id, (*approved, result, *unix_ms));
+            }
+            ApprovalLine::Request { .. } => {}
+        }
+    }
     requests
         .map(|(request, id, task, after, asked_at)| {
             let label = approval_label(request);
-            let ran = lines.iter().rev().find_map(|line| match line {
-                ApprovalLine::Ran {
-                    id: of,
-                    exit,
-                    unix_ms,
-                    ..
-                } if of == id => Some((*exit, *unix_ms)),
-                _ => None,
-            });
-            let decided = lines.iter().rev().find_map(|line| match line {
-                ApprovalLine::Decision {
-                    id: of,
-                    approved,
-                    result,
-                    unix_ms,
-                    ..
-                } if of == id => Some((*approved, result, *unix_ms)),
-                _ => None,
-            });
+            let ran = ran_of.get(id).copied();
+            let decided = decided_of.get(id).copied();
             let (done, failed, at) = match decided {
                 Some((approved, result, at)) => {
                     let (words, failed) = outcome_words(&label, approved, result, ran.map(|r| r.0));

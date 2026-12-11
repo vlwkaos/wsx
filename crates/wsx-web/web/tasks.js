@@ -3,7 +3,7 @@
 // task's sheet over the chat (docs/web-client-tasks.md). Fixed actions
 // go straight to wsx.
 import { api } from "./api.js";
-import { ago, clock, html, Icon, keepIn, readMap, useCoalescedLoad, useEffect, useFollowEnd, useLayoutEffect, useMemo, useNow, useRef, useState } from "./lib.js";
+import { ago, html, Icon, keepIn, readMap, useCoalescedLoad, useEffect, useFollowEnd, useLayoutEffect, useMemo, useNow, useRef, useState } from "./lib.js";
 import { backTarget, can, chatHash, goBack, leaveFor, sheetHash, shows, stackUnder, state, touch, useEventLoad, useStore } from "./store.js";
 import { Back, confirmDialog, MoreMenu, PrivateMark, SheetPage, toast, useWide } from "./ui.js";
 import { STATE_WORDS, ThreadLink, ThreadPage, threadsOf } from "./threads.js";
@@ -109,7 +109,9 @@ const ThreadRow = ({ row, onThread }) => {
 function Reservoir({ project, open, threads, feed, every, onEvery, routines, onRoutines, onRun, onThread, onClose }) {
   const node = useRef();
   const [past, setPast] = useState(false);
-  const [activity, setActivity] = useState(false);
+  const [wanted, setActivity] = useState(false);
+  // ^ A feed that empties takes its link with it: the list is the threads again.
+  const activity = wanted && feed.length > 0;
   // ^ A focus inside the list would fall to the body when the list goes: it goes to the open pill.
   const close = () => {
     if (node.current?.contains(document.activeElement)) document.querySelector(`.pill[data-kind=${open}]`)?.focus({ preventScroll: true });
@@ -837,7 +839,9 @@ export function Manager({ project: id, sheet = null, task = null, item = null, c
   const draw = (row, isNew, inThread = false) => {
     const link = !inThread && html`<${ThreadLink} row=${row} bar=${bars.get(row.key)} onOpen=${openThread} />`;
     const asking = row.approvals?.map((asked) => html`<${Approval} key=${asked.approval} project=${id} asked=${asked} />`);
-    return row.kind === "message" ? html`<${Bubble} key=${row.key} project=${id} row=${row} words=${words} fresh=${isNew} asking=${asking} link=${link} />`
+    // ^ A question of no task: its buttons under the reply that asks, in its thread.
+    const answers = inThread && row.turn && html`<${AskActions} project=${id} room=${room} need=${row.turn} />`;
+    return row.kind === "message" ? html`<${Bubble} key=${row.key} project=${id} row=${row} words=${words} fresh=${isNew} asking=${[asking, answers]} link=${link} />`
     : row.kind === "line" && asking?.length ? html`<div class="asked-line" key=${row.key} data-key=${row.key} data-at=${row.at}>${asking}</div>`
     : row.kind === "line" ? html`<${StatusLine} key=${row.key} project=${id} row=${row} fresh=${isNew} />`
     : row.kind === "talk" ? html`<${TalkLine} key=${row.key} project=${id} row=${row} words=${words} all=${finding} />`

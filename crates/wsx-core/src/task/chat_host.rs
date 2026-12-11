@@ -220,7 +220,12 @@ pub enum ChatEvent {
     Stopped { reason: String },
     /// The owner dismissed the question of reply `id` (`wsx chat dismiss`): it asks no more.
     /// No turn reads it. ref: docs/tasks.md "Chat host"
-    Answered { id: u64 },
+    Answered {
+        id: u64,
+        /// The owner dismissed it (`chat::dismiss`): its thread keeps a line.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        dismissed: bool,
+    },
     /// The owner read the thread whose root row has the key `key` (`wsx chat read-thread`). No turn
     /// reads it; it is no row (`thread::mark_unread`).
     ThreadRead { key: String },

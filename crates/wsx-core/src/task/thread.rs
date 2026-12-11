@@ -570,7 +570,9 @@ pub fn mark_asks(rows: &mut Vec<ChatRow>, asks: &[Ask]) {
                     && (row.key == key || row.thread.as_deref() == Some(&key))
             };
             if let Some(reply) = rows.iter_mut().find(|row| said(row)) {
-                if reply.thread.is_some() {
+                // ^ Also the root of a question of no task: its thread draws the buttons. A
+                // task's root says its need instead.
+                if reply.thread.is_some() || task.is_none() {
                     reply.turn = Some(Box::new(ask.clone()));
                 }
                 continue;
@@ -615,7 +617,11 @@ const DONE_KEY: &str = "done-";
 /// A question the owner dismissed keeps one line in its thread.
 pub(super) fn dismissed_rows(rows: &mut Vec<ChatRow>, log: &[ChatEntry]) {
     for entry in log {
-        let ChatEvent::Answered { id } = entry.event else {
+        let ChatEvent::Answered {
+            id,
+            dismissed: true,
+        } = entry.event
+        else {
             continue;
         };
         let Some(asked) = rows.iter().find(|row| row.id == Some(id)) else {

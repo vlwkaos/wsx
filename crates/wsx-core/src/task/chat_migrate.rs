@@ -370,7 +370,10 @@ impl Old {
         };
         stays.then_some(ChatEntry {
             unix_ms: entry.unix_ms,
-            event: ChatEvent::Answered { id: question.id },
+            event: ChatEvent::Answered {
+                id: question.id,
+                dismissed: false,
+            },
         })
     }
 

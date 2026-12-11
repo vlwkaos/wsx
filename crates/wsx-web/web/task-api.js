@@ -78,7 +78,11 @@ export async function act(project, item, action) {
   if (item.kind === "checks") for (const id of item.ids) await post(`checks/${id}/pass`);
   else {
     const answer = await post(path);
-    if (action === "land" && answer?.state !== "landed") toast(`#${item.task}: ${answer?.message}`);
+    if (action === "land" && answer?.state !== "landed") {
+      toast(`#${item.task}: ${answer?.message}`);
+      await loadTasks(project);
+      return false;
+    }
   }
   await loadTasks(project);
 }

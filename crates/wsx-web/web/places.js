@@ -1,4 +1,4 @@
-// The links a push names the open place with: the chat by its name, a main chat also by its
+// The links a push names the open place with (the server builds the same, tasks.rs): the chat by its name, a main chat also by its
 // project; with a thread open, the thread.
 export function placesOf({ screen, chat, id, room, sheet, item }) {
   if (screen !== "chat") return [];

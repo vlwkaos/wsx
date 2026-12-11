@@ -406,7 +406,7 @@ fn walk_asks(
                     });
                 }
             }
-            ChatEvent::Answered { id } => open.retain(|ask| ask.id != *id),
+            ChatEvent::Answered { id, .. } => open.retain(|ask| ask.id != *id),
             _ => {}
         }
     }
@@ -532,7 +532,10 @@ pub fn dismiss(dir: &ChatDir, id: u64, now: u64) -> Result<()> {
     if !asking(dir, now)?.iter().any(|ask| ask.id == id) {
         bail!("reply {id} is not an open question");
     }
-    dir.append(ChatEvent::Answered { id })
+    dir.append(ChatEvent::Answered {
+        id,
+        dismissed: true,
+    })
 }
 
 /// The owner read the thread whose root row has the key `key` (`wsx chat read-thread`).

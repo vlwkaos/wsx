@@ -697,8 +697,9 @@ struct PresenceInput {
     places: Vec<String>,
 }
 
-/// The most links one page names.
+/// The most links one page names, and the longest one it can be.
 const PLACES: usize = 4;
+const PLACE_BYTES: usize = 128;
 
 /// What an open page shows, so a push for that place skips its device.
 async fn presence(
@@ -712,7 +713,11 @@ async fn presence(
         .get_mut(&input.page)
         .filter(|page| page.device == device.id)
         .ok_or_else(|| Fault::new(404, "unknown_page", "this page has no open event stream"))?;
-    page.places = input.places.into_iter().take(PLACES).collect();
+    let links = input.places.into_iter();
+    page.places = links
+        .filter(|link| link.len() <= PLACE_BYTES)
+        .take(PLACES)
+        .collect();
     Ok(Json(json!({ "ok": true })))
 }
 

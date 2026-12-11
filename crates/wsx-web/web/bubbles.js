@@ -47,10 +47,11 @@ export function conversation(entries, approvals = [], checks = [], asks = [], ma
       continue;
     }
     // ^ A task has one row: its root takes the place of the task's newest line.
-    const root = (mark.turn || mark.word) && !mark.thread;
+    const root = ((mark.turn && mark.task != null) || mark.word) && !mark.thread;
     const at = rows.findLastIndex((row) => row.key === mark.key || (mark.id != null && row.id === mark.id && row.thread === mark.thread)
       || (root && (row.kind === "line" || row.post) && row.task === mark.task));
-    const marked = { ...read(mark), kind: !mark.turn ? mark.kind : root ? "need" : "ask", post: false };
+    // ^ A root of no task that asks stays the message it is; its thread draws the buttons.
+    const marked = { ...read(mark), kind: !mark.turn || (!mark.thread && !root) ? mark.kind : root ? "need" : "ask", post: false };
     if (at < 0) rows.push(marked); else rows[at] = { ...rows[at], ...marked, at: rows[at].at };
   }
   rows.sort((left, right) => left.at - right.at);

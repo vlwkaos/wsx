@@ -103,3 +103,10 @@ test("a task's root takes the place of its line, also when it asks nothing: one 
   const rows = conversation(entries, [], [], [], [mark]);
   assert.deepEqual(rows.map((row) => row.key), ["task-5"]);
 });
+
+test("a main-chat question stays the message it is: its buttons are its thread's", () => {
+  const entries = [{ kind: "message", key: "reply-2", id: 2, unix_ms: 100, author: "manager", text: "Which?" }];
+  const mark = { ...entries[0], thread_state: "your_turn", turn: { kind: "question", task: null, options: ["Wide"], buttons: ["dismiss"] } };
+  const [row] = conversation(entries, [], [], [], [mark]);
+  assert.deepEqual([row.kind, row.turn.buttons], ["message", ["dismiss"]]);
+});

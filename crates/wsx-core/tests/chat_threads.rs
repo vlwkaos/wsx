@@ -813,3 +813,54 @@ fn the_feed_holds_the_newest_line_of_each_place() {
         ]
     );
 }
+
+/// A question of no task is answered in the thread of the reply that asks, so that reply carries
+/// the ask. A dismiss leaves one line there; a question settled by an answer leaves none.
+#[test]
+fn a_main_chat_question_is_asked_on_its_reply_and_a_dismiss_leaves_its_line() {
+    let path = std::env::temp_dir().join(format!("wsx-thread-ask-{}", std::process::id()));
+    std::fs::create_dir_all(&path).unwrap();
+    let dir = ChatDir {
+        project_id: "p".into(),
+        path: path.clone(),
+        chat: "demo".into(),
+    };
+    let ask = Ask {
+        chat: "demo".into(),
+        kind: AskKind::Question,
+        thread: "reply-2".into(),
+        ask: Some(2),
+        options: vec!["Wide".into(), "Narrow".into()],
+        ..Ask::default()
+    };
+    let read = |dismissed: Option<bool>| {
+        let mut lines = vec![
+            json!({ "unix_ms": 100, "kind": "message", "id": 1, "from": "owner", "text": "rows?" }),
+            json!({ "unix_ms": 110, "kind": "reply", "id": 2, "answers": [1], "asks": true, "text": "Which?" }),
+        ];
+        lines.extend(dismissed.map(
+            |dismissed| json!({ "unix_ms": 120, "kind": "answered", "id": 2, "dismissed": dismissed }),
+        ));
+        let lines: String = lines.iter().map(|line| format!("{line}\n")).collect();
+        std::fs::write(path.join("log.jsonl"), lines).unwrap();
+        let names = Names { own: "Atlas" };
+        page(&dir, &Window::Tail, &names, &[], &[], 200, |_| {})
+            .unwrap()
+            .rows
+    };
+    let mut rows = read(None);
+    arrange(&mut rows, std::slice::from_ref(&ask), &[], &[], 200, 3);
+    let reply = rows.iter().find(|row| row.key == "reply-2").unwrap();
+    assert_eq!(reply.thread, None);
+    assert_eq!(reply.turn.as_deref(), Some(&ask));
+
+    let left = |rows: Vec<ChatRow>| {
+        rows.into_iter()
+            .filter(|row| row.thread.as_deref() == Some("reply-2"))
+            .map(|row| row.text)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(left(read(Some(true))), ["Dismissed"]);
+    assert_eq!(left(read(Some(false))), [""; 0]);
+    std::fs::remove_dir_all(&path).unwrap();
+}
