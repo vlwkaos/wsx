@@ -169,30 +169,6 @@ browser = {**os.environ, "CHROME_BIN": str(chrome), "WSX_TEST_WORK": str(base)}
 node = shutil.which("node")
 
 
-def web_pictures(lists=False):
-    work, demo, env, run, daemon, service = stage("lists" if lists else "web", others=lists)
-    web = None
-    try:
-        with socket.socket() as probe:
-            probe.bind(("127.0.0.1", 0))
-            port = probe.getsockname()[1]
-        site = work / "site.toml"
-        site.write_text(f'id = "af"\nname = "wsx"\nport = {port}\npublic_origin = "http://127.0.0.1:{port}"\npanels = ["chat", "files"]\n'
-                        '[access]\nprojects = "all"\ncapabilities = ["task_view", "task_act", "files_read", "chat_send", "session_start"]\n'
-                        'agent_command = ["/bin/sh"]\n')
-        site.chmod(0o600)
-        web = subprocess.Popen(["wsx", "web", "serve", "--site", str(site)], cwd=demo, env=env, stdout=subprocess.DEVNULL,
-                               stderr=(work / "web.log").open("w"), executable=str(ROOT / "target/debug/wsx"))
-        time.sleep(2)
-        code = run("wsx", "web", "pair", "--site", site).splitlines()[0].rsplit(" ", 1)[1]
-        subprocess.run([node, str(HERE / "capture.mjs"), f"http://127.0.0.1:{port}", code, str(out), *(["lists"] if lists else [])], cwd=ROOT,
-                       env=browser, check=True, timeout=300)
-    finally:
-        if web:
-            web.terminate()
-        stop(env, daemon, service)
-
-
 def web_pictures():
     work, demo, env, run, daemon, service = stage("web")
     web = None

@@ -626,7 +626,6 @@ div.steps .steps-summary { cursor: default; }
   .log > [data-found] > .bubble-box::after, .check-item[data-found]::after, .reservoir .need[data-found]::after, .status-line[data-found]::after, .rows > [data-found]::after { animation: found-out calc(var(--motion-duration) * 12.5) ease-out forwards; }
   .reservoir-reveal { animation: reveal var(--motion-duration) var(--motion-easing); }
   .reservoir .need { animation: slide-up var(--motion-duration) var(--motion-easing); }
-  .reservoir .need[data-leaving] { animation: row-out calc(var(--motion-duration) * 1.25) var(--motion-easing) forwards; }
   .bubble[data-fresh], .status-line[data-fresh] { animation: slide-up calc(var(--motion-duration) * 1.5) var(--motion-easing); }
   /* ^ `backwards`: until the animation starts (the browser starts it a frame or two late under load) the sheet stays at its `from` value, not at its rest. */
   .task-sheet[open] { animation: sheet-in calc(var(--motion-duration) * 2) var(--motion-easing) backwards; }
@@ -638,7 +637,6 @@ div.steps .steps-summary { cursor: default; }
 }
 @keyframes found-out { to { opacity: 0; } }
 @keyframes tick-in { from { opacity: 0; transform: translateY(-40%); } }
-@keyframes row-out { to { opacity: 0; transform: translateY(calc(-1 * var(--space-1))); } }
 @keyframes mark-settle { from { opacity: 0.5; transform: scale(1.9); } }
 @keyframes reveal { from { grid-template-rows: 0fr; opacity: 0; } to { grid-template-rows: 1fr; opacity: 1; } }
 @keyframes sheet-in { from { translate: 0 100%; } }

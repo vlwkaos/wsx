@@ -35,13 +35,13 @@ const sameFields = (a, b) => {
 // for a row without a task, an icon before it; the one line under it, with its glyph;
 // the row's actions in a line of their own. The text opens `href`, or `onOpen` when it is a
 // button. `nest` comes from the server's `flow.place` (a task in a chain).
-function ListRow({ rowKey, leaving, task = null, icon, tone, glyph, label, context, href, onOpen, openLabel, actions, error }) {
+function ListRow({ rowKey, task = null, icon, tone, glyph, label, context, href, onOpen, openLabel, actions, error }) {
   const line = [context].flat().map((text, at) => text && html`<span class="row-context" key=${at}>${glyph && html`<span class="row-glyph" data-tone=${tone}><${Icon} name=${glyph} /></span>`}${text}</span>`);
   const title = task != null ? html`<${TaskTitle} title=${label} id=${task} />`
     : html`<span class="row-title"><span class="row-icon" data-tone=${tone}><${Icon} name=${icon} /></span><span class="row-label">${label}</span></span>`;
   const body = html`${title}${line}`;
   return html`
-    <li class="need" data-key=${rowKey} data-leaving=${leaving ? "" : null} inert=${Boolean(leaving)}>
+    <li class="need" data-key=${rowKey}>
       <div class="row-link list-row">
         ${href ? html`<a class="row-main row-open" href=${href}>${body}</a>`
           : onOpen ? html`<button class="row-main row-open" type="button" aria-label=${openLabel} onClick=${onOpen}>${body}</button>`

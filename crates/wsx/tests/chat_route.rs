@@ -295,3 +295,20 @@ fn a_thread_is_read_in_the_chat_it_is_in() {
     assert!(marked("side") && !marked("demo"));
     fixture.refusal(&["chat", "read-thread", "task-1", "--chat", "none"]);
 }
+
+/// The lead reads which question the owner dismissed.
+#[test]
+fn chat_read_names_the_reply_a_dismiss_was_of() {
+    let fixture = Fixture::new();
+    let made = fixture.wsx(&["chat", "new", "side"]);
+    assert!(made.status.success(), "{made:?}");
+    let log = [
+        r#"{ "unix_ms": 100, "kind": "reply", "id": 2, "answers": [], "text": "Which?", "asks": true }"#,
+        r#"{ "unix_ms": 120, "kind": "answered", "id": 2, "dismissed": true }"#,
+    ];
+    let path = fixture.root.join("state/wsx/tasks/chats/side/log.jsonl");
+    std::fs::write(path, log.map(|line| format!("{line}\n")).concat()).unwrap();
+    let read = fixture.wsx(&["chat", "read", "--chat", "side"]);
+    let said = String::from_utf8_lossy(&read.stdout);
+    assert!(said.contains("(Dismissed [2])"), "{read:?}");
+}

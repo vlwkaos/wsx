@@ -185,7 +185,11 @@ pub(crate) fn chat(
                 };
                 format!("[{id}] {name}{flag}: {}", row.text)
             }
-            _ => format!("({})", row.text),
+            // ^ A dismissed question's line says which reply it was (`thread::dismissed_rows`).
+            _ => match row.key.strip_prefix("done-reply-") {
+                Some(id) => format!("({} [{id}])", row.text),
+                None => format!("({})", row.text),
+            },
         };
         (row.unix_ms, line)
     }));
