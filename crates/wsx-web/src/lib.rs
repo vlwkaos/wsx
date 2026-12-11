@@ -61,7 +61,7 @@ pub(crate) struct App {
     /// Latest workspace event, replayed first on every new stream.
     workspace: Mutex<Option<events::Message>>,
     streams: Mutex<HashMap<String, Vec<http::OpenStream>>>,
-    /// Each open page by its id: its device, its event streams and the project it shows.
+    /// Each open page by its id: its device, its event streams and the places it shows.
     pages: Mutex<HashMap<String, Page>>,
     /// Approvals whose action runs now, as `<store>/<id>`; a second tap is refused.
     approving: Mutex<std::collections::HashSet<String>>,
@@ -74,20 +74,20 @@ pub(crate) struct App {
     upgrade_failed: Mutex<Option<String>>,
 }
 
-/// A page of a device, for "no push for the project a page of that device shows".
+/// A page of a device, for "no push for a place a page of that device shows".
 pub(crate) struct Page {
     pub(crate) device: String,
     pub(crate) streams: usize,
-    pub(crate) project: Option<u64>,
+    pub(crate) places: Vec<String>,
 }
 
 impl App {
-    /// The devices with an open page that shows `project` now.
-    pub(crate) fn showing(&self, project: u64) -> Vec<String> {
+    /// The devices with an open page that shows the place of the push link `url` now.
+    pub(crate) fn showing(&self, url: &str) -> Vec<String> {
         let pages = crate::locked(&self.pages);
         pages
             .values()
-            .filter(|page| page.streams > 0 && page.project == Some(project))
+            .filter(|page| page.streams > 0 && page.places.iter().any(|place| place == url))
             .map(|page| page.device.clone())
             .collect()
     }

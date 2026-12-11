@@ -65,3 +65,12 @@ test("a press says what it does until the outcome is read", () => {
   assert.equal(text(after[1]).trim(), "Approving…");
   assert.ok(after.every((each) => each.props.disabled), "no second press");
 });
+
+test("a push names an open place by the chat or its thread", async () => {
+  const { placesOf } = await import("../web/places.js");
+  const main = { screen: "chat", chat: "demo", id: 1, room: undefined };
+  assert.deepEqual(placesOf(main), ["#/c/demo", "#/p/1"]);
+  assert.deepEqual(placesOf({ ...main, sheet: "thread", item: "task-7" }), ["#/c/demo/thread/task-7", "#/p/1/thread/task-7"]);
+  assert.deepEqual(placesOf({ screen: "chat", chat: "other", id: 1, room: "other" }), ["#/c/other"]);
+  assert.deepEqual(placesOf({ screen: "home" }), []);
+});

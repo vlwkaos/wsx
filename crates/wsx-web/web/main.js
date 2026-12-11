@@ -5,6 +5,7 @@
 import { api, openEvents, pageId, QUIET_MS } from "./api.js";
 import { html, Icon, render, useEffect, useLayoutEffect, useRef } from "./lib.js";
 import { can, chatHash, events, leaveFor, noteBuild, parseRoute, replaceRoute, restorePlace, shownTabs, shows, sheetSuffix, state, tabs, trackHistory, update, useRoute, useStore } from "./store.js";
+import { placesOf } from "./places.js";
 import { Home } from "./home.js";
 import { applyBar, applyScheme, applyTabs, Notices, toast, useWide } from "./ui.js";
 import { Pair, takePairCode } from "./pair.js";
@@ -185,17 +186,17 @@ function App() {
     </div>`;
 }
 
-// The project this page shows while it is visible, so the server pushes no task
-// notification for it to this device. Sent when it changes and when the stream reopens.
+// What this page shows while it is visible, a chat or one thread, so the server pushes nothing
+// of that place to this device. Sent when it changes and when the stream reopens.
 // ^ Only while the stream is up: the server knows a page by its open stream, and `up` sends it.
 let shown, streamUp = false;
 function tellPresence(force) {
   if (!streamUp || !can("task_view") || !can("push")) return;
   const route = parseRoute(location.hash);
-  const project = document.visibilityState === "visible" && (["project", "sessions", "files"].includes(route.screen) || (route.screen === "chat" && !route.room)) ? route.id ?? null : null;
-  if (project === shown && !force) return;
-  shown = project;
-  api("api/presence", { method: "POST", json: { page: pageId, project } }).catch(() => { shown = undefined; });
+  const places = document.visibilityState === "visible" ? placesOf(route) : [];
+  if (places.join() === shown && !force) return;
+  shown = places.join();
+  api("api/presence", { method: "POST", json: { page: pageId, places } }).catch(() => { shown = undefined; });
 }
 
 // A failed upgrade of the running wsxd: said once per reason, and it stays until dismissed.

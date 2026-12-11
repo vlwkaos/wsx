@@ -662,7 +662,7 @@ impl PageSlot {
         let page = pages.entry(id.clone()).or_insert_with(|| crate::Page {
             device: device.to_string(),
             streams: 0,
-            project: None,
+            places: Vec::new(),
         });
         // ^ One device cannot speak for another device's page.
         if page.device != device {
@@ -692,11 +692,15 @@ impl Drop for PageSlot {
 #[serde(deny_unknown_fields)]
 struct PresenceInput {
     page: String,
-    /// The project the page shows while it is visible, or null.
-    project: Option<u64>,
+    /// The links of what the page shows while it is visible: a chat or one thread, by each
+    /// form a push names it with.
+    places: Vec<String>,
 }
 
-/// What an open page shows, so a task push for that project skips its device.
+/// The most links one page names.
+const PLACES: usize = 4;
+
+/// What an open page shows, so a push for that place skips its device.
 async fn presence(
     State(app): State<Shared>,
     Paired(device): Paired,
@@ -708,7 +712,7 @@ async fn presence(
         .get_mut(&input.page)
         .filter(|page| page.device == device.id)
         .ok_or_else(|| Fault::new(404, "unknown_page", "this page has no open event stream"))?;
-    page.project = input.project;
+    page.places = input.places.into_iter().take(PLACES).collect();
     Ok(Json(json!({ "ok": true })))
 }
 

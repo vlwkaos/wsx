@@ -1505,7 +1505,7 @@ fn attention(project: u64, chat: Option<&str>, overview: &Value) -> Vec<Open> {
         open.push(Open {
             key: Key::Checks,
             line: line.unwrap_or_else(|| format!("{checks} to check")),
-            url: format!("#/p/{project}/checks"),
+            url: url(one),
             count: checks,
         });
     }
@@ -1707,10 +1707,10 @@ fn alert_push(site: &str, project: u64, alert: &Alert, badge: usize) -> (Switch,
     (switch, payload)
 }
 
-/// One push for each post with a level, to the devices whose page does not show its project.
+/// One push for each post with a level, to the devices whose page does not show its place.
 fn flush_alerts(app: &Arc<App>, alerts: Vec<(u64, Alert)>, badge: usize) {
     for (project, alert) in alerts {
-        let showing = app.showing(project);
+        let showing = app.showing(&alert.url);
         let (switch, payload) = alert_push(&app.site.id, project, &alert, badge);
         crate::events::deliver(app, switch, |device| {
             (!showing.contains(&device.device_id)).then(|| payload.clone())
@@ -1731,13 +1731,8 @@ fn flush_needs(app: &Arc<App>, watch: &Watch, new: Vec<(u64, Key)>, badge: usize
                     .is_some_and(|(_, items)| items.iter().any(|item| item.key == *key))
         })
         .collect();
-    let Some((first, _)) = new.first() else {
+    if new.is_empty() {
         return;
-    };
-    let mut skip = app.showing(*first);
-    for (project, _) in &new {
-        let showing = app.showing(*project);
-        skip.retain(|device| showing.contains(device));
     }
     // ^ A reply the lead wrote is an item of this push only: it waits on nothing.
     let wrote: Vec<(u64, Open)> = new
@@ -1785,6 +1780,21 @@ fn flush_needs(app: &Arc<App>, watch: &Watch, new: Vec<(u64, Key)>, badge: usize
                 })
         })
         .collect();
+    // ^ A device that shows the place of every new item has seen them.
+    let mut places = projects.iter().flat_map(|(project, _, items)| {
+        let project = *project;
+        let new = &new;
+        let fresh = move |item: &&&Open| {
+            new.iter()
+                .any(|(of, key)| *of == project && *key == item.key)
+        };
+        items.iter().filter(fresh).map(|item| item.url.as_str())
+    });
+    let mut skip = places.next().map_or_else(Vec::new, |url| app.showing(url));
+    for url in places {
+        let showing = app.showing(url);
+        skip.retain(|device| showing.contains(device));
+    }
     let items: Vec<&Open> = projects
         .iter()
         .flat_map(|(_, _, items)| items.iter().copied())
