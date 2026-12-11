@@ -55,11 +55,12 @@ function ListRow({ rowKey, task = null, icon, tone, glyph, label, context, href,
 // The four lists over the composer and the pills that open them (docs/web-client-tasks.md
 // "Project screen"); the trays are defined in trays.js, as Home shows them. One list is open at a time.
 // The open list's name, or null: a list whose count fell to 0 closes. A tap on the open pill
-// closes it; a tap on another pill switches to its list.
-function useTray(counts) {
+// closes it; a tap on another pill switches to its list. A list a link asks for waits until the
+// chat is read (`loaded`): until then it counts nothing.
+function useTray(counts, loaded) {
   const [tray, setTray] = useState(null);
   const open = tray && present(counts, TRAYS.find((each) => each.key === tray)) ? tray : null;
-  useEffect(() => { if (tray && !open) setTray(null); }, [tray, open]);
+  useEffect(() => { if (loaded && tray && !open) setTray(null); }, [loaded, tray, open]);
   return [open, (key) => setTray(open === key ? null : key), setTray];
 }
 
@@ -756,7 +757,7 @@ export function Manager({ project: id, sheet = null, task = null, item = null, c
   const turns = states("your_turn");
   const counts = { ...trayCounts(overview, routineList?.counts), turns, threads: turns + states("lead_working"), listed: threadRows.length };
   const chatName = room ?? overview?.main_chat;
-  const [tray, toggleTray, setTray] = useTray(counts);
+  const [tray, toggleTray, setTray] = useTray(counts, Boolean(chat));
   // ^ A link to `#/c/<chat>/threads` (Home's For you) opens the Threads list on the owner's turn.
   useEffect(() => { if (linked) setTray(linked); }, [linked]);
   // ^ The system's back goes where a sheet's close does: a sheet opened from outside the chat gets
