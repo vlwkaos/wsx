@@ -205,6 +205,7 @@ fn a_decided_approval_stays_where_it_was_asked() {
         title: "install".into(),
         word: Word::InProgress,
         since_unix_ms: 90,
+        ..TaskThread::default()
     }];
     arrange(&mut rows, &[], &decided, &tasks, 600, 3);
     let left: Vec<_> = rows

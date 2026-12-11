@@ -781,7 +781,7 @@ pub struct Reading {
     pub asks: Vec<super::needs::Ask>,
     /// Every To check item of the viewer's tasks, decided ones too.
     pub checked: Vec<CheckItem>,
-    /// This chat's tasks that are not closed (`needs::Attention`): each has a thread.
+    /// This chat's tasks (`needs::Attention`): each has a thread.
     pub tasks: Vec<super::needs::TaskThread>,
 }
 
@@ -929,6 +929,7 @@ pub fn page(
         fill_quotes(&mut rows, older.iter());
     }
     super::thread::mark_unread(&mut rows, &log);
+    super::thread::dismissed_rows(&mut rows, &log);
     Ok(Page {
         log,
         entries,

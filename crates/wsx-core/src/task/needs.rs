@@ -533,18 +533,20 @@ pub struct Attention {
     pub unowned: ChatCounts,
     /// The word of every task of the project.
     pub words: HashMap<u32, Word>,
-    /// Each open chat's tasks that are not closed, by chat name.
+    /// Each open chat's tasks, by chat name.
     pub tasks: HashMap<String, Vec<TaskThread>>,
 }
 
 /// A task as its thread: what the Threads list needs of one with no row in the chat's window.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct TaskThread {
     pub id: u32,
     pub title: String,
     pub word: Word,
     /// When it came to its state.
     pub since_unix_ms: u64,
+    /// "Landed" or "Closed": the line its thread keeps where Land or Close was.
+    pub ended: Option<&'static str>,
 }
 
 /// The tasks with a pending approval of their own: such a task asks through the approval, with
@@ -578,18 +580,21 @@ impl Attention {
                 .filter(|owner| dirs.iter().any(|dir| dir.chat == *owner));
             let own = own_ask(&dir, &record, land_auto);
             tasks.push((record.clone(), own));
-            if record.state != TaskState::Closed {
-                // ^ The word is set once every ask is known.
-                if let Some(owner) = owner {
-                    let thread = TaskThread {
-                        id: record.id,
-                        title: view::readable_title(&dir, &record).unwrap_or_default(),
-                        word: Word::default(),
-                        since_unix_ms: record.state_unix_ms,
-                    };
-                    let own = attention.tasks.entry(owner.to_string()).or_default();
-                    own.push(thread);
-                }
+            // ^ The word is set once every ask is known.
+            if let Some(owner) = owner {
+                let thread = TaskThread {
+                    id: record.id,
+                    title: view::readable_title(&dir, &record).unwrap_or_default(),
+                    word: Word::default(),
+                    since_unix_ms: record.state_unix_ms,
+                    ended: match record.state {
+                        TaskState::Landed => Some("Landed"),
+                        TaskState::Closed => Some("Closed"),
+                        _ => None,
+                    },
+                };
+                let own = attention.tasks.entry(owner.to_string()).or_default();
+                own.push(thread);
             }
             if !record.state.is_open() {
                 continue;

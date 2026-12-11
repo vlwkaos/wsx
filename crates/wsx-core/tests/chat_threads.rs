@@ -700,6 +700,7 @@ fn a_thread_is_active_quiet_then_past_and_a_new_message_brings_it_back() {
         title: "a build".into(),
         word: Word::InProgress,
         since_unix_ms: 90,
+        ended: None,
     }];
     let life = |lines: &[&serde_json::Value], now: u64| {
         let log: Vec<ChatEntry> = lines

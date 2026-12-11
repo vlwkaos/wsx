@@ -594,8 +594,51 @@ pub fn mark_asks(rows: &mut Vec<ChatRow>, asks: &[Ask]) {
     }
 }
 
-/// The key of the line a decided approval of a task leaves in the task's thread.
+/// The key of the line a press leaves in a thread, where its buttons were: `done-<what>`.
 const DONE_KEY: &str = "done-";
+
+/// A question the owner dismissed keeps one line in its thread.
+pub(super) fn dismissed_rows(rows: &mut Vec<ChatRow>, log: &[ChatEntry]) {
+    for entry in log {
+        let ChatEvent::Answered { id } = entry.event else {
+            continue;
+        };
+        let Some(asked) = rows.iter().find(|row| row.id == Some(id)) else {
+            continue;
+        };
+        let key = asked
+            .thread
+            .clone()
+            .unwrap_or_else(|| Thread::Reply(id).to_string());
+        let mut row = ChatRow::line(
+            format!("{DONE_KEY}reply-{id}"),
+            entry.unix_ms,
+            "Dismissed".into(),
+        );
+        row.thread = Some(key);
+        let at = rows.partition_point(|other| other.unix_ms <= entry.unix_ms);
+        rows.insert(at, row);
+    }
+}
+
+/// A landed or closed task's thread says so, where its button was.
+fn ended_rows(rows: &mut Vec<ChatRow>, tasks: &[TaskThread]) {
+    for task in tasks {
+        let key = task_key(task.id);
+        let Some(ended) = task.ended else { continue };
+        if rows.iter().all(|row| row.key != key) {
+            continue;
+        }
+        let mut row = ChatRow::line(
+            format!("{DONE_KEY}{key}"),
+            task.since_unix_ms,
+            format!("{ended} #{}", task.id),
+        );
+        row.thread = Some(key);
+        let at = rows.partition_point(|other| other.unix_ms <= task.since_unix_ms);
+        rows.insert(at, row);
+    }
+}
 
 /// A task's decided approval stays in its thread, where its ask was.
 fn decided_rows(rows: &mut Vec<ChatRow>, approvals: &[Asked]) {
@@ -645,10 +688,6 @@ fn task_roots(rows: &mut Vec<ChatRow>, tasks: &[TaskThread]) {
             None => continue,
         };
         let root = &mut rows[at];
-        // ^ A live task's own line with nothing in its thread stays a line.
-        if !open && root.thread_state.is_none() {
-            continue;
-        }
         root.key = key;
         root.task = Some(task.id);
         root.thread = None;
@@ -676,6 +715,7 @@ pub fn arrange(
     mark_asks(rows, asks);
     task_roots(rows, tasks);
     decided_rows(rows, approvals);
+    ended_rows(rows, tasks);
     set_life(rows, now, past_days);
 }
 
