@@ -1048,17 +1048,6 @@ fn chat_view_status(
     view: &crate::chat_view::ChatView,
 ) -> (&'static str, theme::ModeBadge, Vec<String>) {
     use crate::chat_view::Region;
-    if view.tasks.is_some() {
-        return (
-            "TASKS",
-            theme::ModeBadge::Info,
-            vec![
-                "(j/k)move".into(),
-                "(enter)detail".into(),
-                "Esc: chat".into(),
-            ],
-        );
-    }
     match view.focus() {
         Region::Rail => (
             "CHATS",
@@ -1099,9 +1088,6 @@ fn chat_view_status(
             if view.chat.focus == crate::task_chat::Focus::Chat {
                 if view.detail_task().is_some() {
                     hints.insert(0, "tab: task".into());
-                }
-                if view.chat.media.is_none() {
-                    hints.push("(t)asks".into());
                 }
                 hints.push("^g chats".into());
             }

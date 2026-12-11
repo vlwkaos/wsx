@@ -657,7 +657,7 @@ fn decided_rows(rows: &mut Vec<ChatRow>, approvals: &[Asked]) {
         let mut row = ChatRow::line(
             format!("{DONE_KEY}{}", asked.approval),
             asked.asked_unix_ms,
-            String::new(),
+            asked.done.clone().unwrap_or_default(),
         );
         row.thread = Some(key);
         row.approvals = vec![asked.approval.clone()];
@@ -716,6 +716,12 @@ pub fn arrange(
     task_roots(rows, tasks);
     decided_rows(rows, approvals);
     ended_rows(rows, tasks);
+    for row in rows.iter_mut().filter(|row| !row.approvals.is_empty()) {
+        let own = approvals
+            .iter()
+            .filter(|asked| row.approvals.contains(&asked.approval));
+        row.asked = own.cloned().collect();
+    }
     set_life(rows, now, past_days);
 }
 

@@ -1,4 +1,4 @@
-//! The open chat of chat mode (`wsx chat`): the chat, the chat's tasks
+//! The open chat of chat mode (`wsx chat`): the chat
 //! and the task shown beside it, read from the project's ledger off the UI thread and read again
 //! when a file of its task store changes. ref: docs/tasks.md "TUI"
 use crate::{
@@ -48,7 +48,7 @@ pub struct TaskRow {
 }
 
 /// The chat of one project, opened from Home or For you. `chat` is the chat shown; the rest
-/// reads the project's ledger for the chat's tasks and the task beside it.
+/// reads the project's ledger for the task beside it.
 pub struct ChatView {
     pub project: String,
     main: PathBuf,
@@ -68,8 +68,6 @@ pub struct ChatView {
     drafts: std::collections::HashMap<Option<String>, String>,
     pub scroll: u16,
     pub chat: Box<crate::task_chat::ChatScreen>,
-    /// `t`: the chat's own tasks listed over it, and the selected one.
-    pub tasks: Option<usize>,
     /// The `?` popup.
     pub help: Option<crate::ui::help::HelpView>,
     /// A land or a hand of the task shown, waiting for `y` (the action's name in `owner_actions`).
@@ -105,7 +103,6 @@ impl ChatView {
             detail: None,
             scroll: 0,
             chat: Box::new(screen),
-            tasks: None,
             help: None,
             confirm: None,
             region: Region::Chat,
@@ -133,8 +130,7 @@ impl ChatView {
     /// Nothing the owner is in the middle of: no popup, no pending action, no unsent line and
     /// no find. A new process (`follow_is_safe_now`) would lose any of them.
     pub fn is_idle(&self) -> bool {
-        self.tasks.is_none()
-            && self.help.is_none()
+        self.help.is_none()
             && self.confirm.is_none()
             && self.acting.is_none()
             && self.answer.is_none()
@@ -236,47 +232,6 @@ impl ChatView {
             Err(error) => self.error = Some(error),
         }
         true
-    }
-
-    /// The chat shown, by its id: the lead is the project's main chat.
-    fn shown_chat(&self) -> Option<&str> {
-        self.chat.chat.as_deref().or_else(|| self.main_chat())
-    }
-
-    /// The open tasks the shown chat owns, in the ledger's order (`chats::owner`).
-    pub fn chat_tasks(&self) -> Vec<&TaskRow> {
-        let owner = self.shown_chat();
-        self.rows
-            .iter()
-            .filter(|row| row.open && Some(row.chat.as_str()) == owner)
-            .collect()
-    }
-
-    /// `t`: the chat's tasks over it, the first selected.
-    pub fn open_tasks(&mut self) {
-        self.tasks = Some(0);
-    }
-
-    /// One key on the chat's tasks: `j`/`k` move, `Enter` shows the task (beside the chat),
-    /// `Esc` closes the list.
-    pub fn tasks_key(&mut self, action: &Action) {
-        let ids: Vec<u64> = self.chat_tasks().iter().map(|row| row.id).collect();
-        let Some(at) = self.tasks else {
-            return;
-        };
-        let last = ids.len().saturating_sub(1);
-        match action {
-            Action::NavigateDown | Action::InputChar('j') => self.tasks = Some((at + 1).min(last)),
-            Action::NavigateUp | Action::InputChar('k') => self.tasks = Some(at.saturating_sub(1)),
-            Action::Select => {
-                self.tasks = None;
-                if let Some(id) = ids.get(at) {
-                    self.open_task(*id);
-                }
-            }
-            Action::InputEscape | Action::Quit | Action::InputChar('t') => self.tasks = None,
-            _ => {}
-        }
     }
 
     /// Where `S` opens a shell: the shown task's working copy with its worker's pane while the

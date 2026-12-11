@@ -1,9 +1,6 @@
-//! The open chat of chat mode: the chat, the chat's tasks over it and a
+//! The open chat of chat mode: the chat and a
 //! task's detail beside it, read-only. ref: docs/tasks.md "TUI"
-use super::{
-    text::{fit, truncate_to_width},
-    theme,
-};
+use super::{text::truncate_to_width, theme};
 use crate::chat_areas::Areas;
 use crate::chat_view::{ChatView, Region, TaskRow, BESIDE_MIN};
 use ratatui::{
@@ -93,63 +90,6 @@ pub fn render(frame: &mut Frame, area: Rect, view: &ChatView, areas: &Areas) {
         areas.chat.set(rest);
         super::task_chat::render(frame, rest, chat, areas);
     }
-    if view.tasks.is_some() {
-        render_chat_tasks(frame, rest, view, areas);
-    }
-}
-
-/// The chat's own open tasks over it (`t`): number, title and status, the selected one marked.
-fn render_chat_tasks(frame: &mut Frame, area: Rect, view: &ChatView, areas: &Areas) {
-    let rows = view.chat_tasks();
-    let popup = super::popup_upper(area, area.width.min(80), rows.len().max(1) as u16 + 2);
-    areas.tasks.set(popup);
-    frame.render_widget(Clear, popup);
-    let hints = Line::styled(
-        " Enter detail  Esc close ",
-        Style::default().fg(theme::TEXT_MUTED),
-    );
-    frame.render_widget(
-        super::popup_block(
-            Line::from(" Tasks of this chat "),
-            hints,
-            Style::default().fg(theme::ACCENT),
-        ),
-        popup,
-    );
-    let width = usize::from(popup.width).saturating_sub(2);
-    let selected = view.tasks.unwrap_or(0);
-    let lines: Vec<Line> = if rows.is_empty() {
-        vec![muted("No tasks")]
-    } else {
-        rows.iter()
-            .enumerate()
-            .map(|(at, row)| {
-                // ^ The status gets what it needs up to 3/5 of the width, the title the rest.
-                let longest = rows.iter().map(|row| row.status.chars().count()).max();
-                let status = fit(&row.status, longest.unwrap_or(0).min(width * 3 / 5));
-                let title = fit(
-                    &format!("#{} {}", row.id, row.title),
-                    width.saturating_sub(status.chars().count() + 1),
-                );
-                let line = Line::from(vec![
-                    Span::styled(title, Style::default().fg(theme::TEXT)),
-                    Span::raw(" "),
-                    Span::styled(status, Style::default().fg(theme::TEXT_MUTED)),
-                ]);
-                match at == selected {
-                    true => line.patch_style(theme::selected_row(false)),
-                    false => line,
-                }
-            })
-            .collect()
-    };
-    let body = Rect::new(
-        popup.x + 1,
-        popup.y + 1,
-        popup.width.saturating_sub(2),
-        popup.height.saturating_sub(2),
-    );
-    frame.render_widget(Paragraph::new(lines), body);
 }
 
 /// The task beside the chat (`ChatView::open_task`): its number and title, the action line,

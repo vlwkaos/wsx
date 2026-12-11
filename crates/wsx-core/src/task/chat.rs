@@ -696,6 +696,10 @@ pub struct ChatRow {
     /// A task's root made only so its thread is listed and opens: the main chat leaves it out.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub listed_only: bool,
+    /// The state of each of `approvals` (`thread::arrange`); the web reads it from the chat's
+    /// `asked`, whole in every read.
+    #[serde(skip)]
+    pub asked: Vec<super::owner::Asked>,
 }
 
 impl ChatRow {
@@ -744,6 +748,7 @@ impl ChatRow {
             life: None,
             word: None,
             listed_only: false,
+            asked: Vec::new(),
         }
     }
 

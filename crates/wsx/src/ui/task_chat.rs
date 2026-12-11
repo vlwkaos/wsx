@@ -703,6 +703,11 @@ pub fn row_lines(
             ]));
             break 'row;
         }
+        if row.kind != RowKind::Message && !row.asked.is_empty() {
+            // ^ A decided approval's line in its task's thread.
+            approval_lines(&mut lines, row, width);
+            break 'row;
+        }
         if row.kind != RowKind::Message {
             // ^ Lines after a message start apart from it, at the author's column.
             if before.is_some_and(|before| before.kind == RowKind::Message) {
@@ -747,13 +752,6 @@ pub fn row_lines(
             heading.push(Span::styled(
                 format!("  {tag}"),
                 Style::default().fg(theme::TEXT_SUBTLE),
-            ));
-        }
-        // ^ The approvals this reply asked and nobody decided, by the ids the items list names.
-        if !row.approvals.is_empty() {
-            heading.push(Span::styled(
-                format!("  Your turn: {}", row.approvals.join(", ")),
-                Style::default().fg(theme::BLOCKED),
             ));
         }
         heading.push(Span::styled(
@@ -873,6 +871,7 @@ pub fn row_lines(
                 selected,
             );
         }
+        approval_lines(&mut lines, row, width);
         bar_line(&mut lines, &mut selected_line, &mut hits, row);
     }
     RowLayout {
@@ -893,6 +892,32 @@ pub struct RowLayout {
 /// Where the links of a line are, by line: the columns each takes and the link (a message's time
 /// and its place in the message, as `ChatScreen::link`). A click reads it (`ChatScreen::link_at`).
 pub type Hits = HashMap<usize, Vec<(Range<usize>, (u64, usize))>>;
+
+/// What each approval a row asked came to, under its words: waiting, its id (the keys are the
+/// items' `y` and `n`); decided, the line that stays.
+fn approval_lines(lines: &mut Vec<Line<'static>>, row: &ChatRow, width: usize) {
+    for asked in &row.asked {
+        let (words, color) = match &asked.done {
+            None => (
+                format!("Your turn · {} ({})", asked.label, asked.approval),
+                theme::BLOCKED,
+            ),
+            Some(done) => {
+                let color = match asked.failed {
+                    true => theme::ERROR,
+                    false => theme::TEXT_MUTED,
+                };
+                (format!("{done} · {}", clock(asked.unix_ms)), color)
+            }
+        };
+        for wrapped in hard_wrap(&words, width.saturating_sub(2).max(1)) {
+            lines.push(Line::styled(
+                format!("  {wrapped}"),
+                Style::default().fg(color),
+            ));
+        }
+    }
+}
 
 /// A message's shown lines after its bar (or indent), links styled and the selected one's line
 /// noted. A link keeps the style of its words and gains the reversed one while it is selected.

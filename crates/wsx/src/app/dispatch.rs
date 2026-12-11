@@ -190,11 +190,6 @@ impl App {
             if quiet && region != Region::Rail && action == Action::InputChar('S') {
                 return self.action_task_shell(terminal);
             }
-            // ^ The chat's tasks over the chat take the keys until `Esc` or `Enter`.
-            if view.tasks.is_some() {
-                view.tasks_key(&action);
-                return Ok(());
-            }
             match region {
                 Region::Rail => {
                     if home.rail_key(&action) {
@@ -211,11 +206,8 @@ impl App {
             let (beside, drawn, sidebar) =
                 (view.task_beside(), view.task_drawn(), view.sidebar.get());
             let mut leave = false;
-            // ^ `t` is the chat's tasks only where the chat types nothing; `tab` there gives the
-            // keys to a task shown beside it.
-            if quiet && view.chat.media.is_none() && action == Action::InputChar('t') {
-                view.open_tasks();
-            } else if quiet && action == Action::InputChar('L') && view.thread_land() {
+            // ^ `tab` where the chat types nothing gives the keys to a task shown beside it.
+            if quiet && action == Action::InputChar('L') && view.thread_land() {
             } else if quiet && action == Action::InputTab && beside {
                 view.region = Region::Task;
             } else if !view.chat.key(&action) {

@@ -2666,6 +2666,7 @@ mod tests {
         let refs: Vec<&ChatEntry> = log.iter().collect();
         let mut chat = ChatScreen::new("p".into(), PathBuf::from("/nonexistent"), None);
         chat.all = chat_rows(&refs, &[], &[], &[], &Names { own: "Atlas" });
+        thread::set_life(&mut chat.all, 200, 3);
         chat.show_rows();
         assert_eq!(
             chat.bars["reply-2"],

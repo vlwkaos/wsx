@@ -756,7 +756,6 @@ impl Home {
             (Some(Spot::Task), Some(delta)) => {
                 view.scroll = view.scroll.saturating_add_signed(i16::from(delta));
             }
-            (Some(Spot::Tasks(_)), Some(delta)) => view.tasks_key(&step(delta)),
             (Some(Spot::Messages { line, col }), None) => {
                 view.region = Region::Chat;
                 view.chat.click_message(line, col);
@@ -769,10 +768,6 @@ impl Home {
                 if view.task_beside() {
                     view.region = Region::Task;
                 }
-            }
-            (Some(Spot::Tasks(Some(at))), None) => {
-                view.tasks = Some(at);
-                view.tasks_key(&Action::Select);
             }
             _ => {}
         }

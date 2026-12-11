@@ -1,6 +1,6 @@
 //! Where chat mode drew each region in the last frame, and the one map from a point on the screen
 //! to the region under it (`Areas::at`). Every screen of chat mode (Home, For you, the sidebar,
-//! the chat, the task beside it, the chat's tasks) fills its own area while it
+//! the chat, the task beside it) fills its own area while it
 //! draws; the mouse reads them, so no screen keeps a copy of its layout. ref: docs/tasks.md "TUI"
 use ratatui::layout::Rect;
 use std::cell::{Cell, RefCell};
@@ -20,8 +20,6 @@ pub enum Spot {
     Chat,
     /// The task beside the chat.
     Task,
-    /// The chat's tasks over the chat: the row under the point, none on the popup's border.
-    Tasks(Option<usize>),
 }
 
 /// The areas of the last frame; each is empty (`Rect::default`) while its region is not drawn.
@@ -34,8 +32,8 @@ pub struct Areas {
     pub owners: RefCell<Vec<Option<usize>>>,
     /// The lines of the list's body that are a folder's heading.
     pub headings: RefCell<Vec<usize>>,
-    /// The chat pane, its messages as drawn (the first wrapped line shown is `first`), the
-    /// task beside the chat and the chat's tasks over it.
+    /// The chat pane, its messages as drawn (the first wrapped line shown is `first`) and the
+    /// task beside the chat.
     pub chat: Cell<Rect>,
     pub messages: Cell<Rect>,
     pub first: Cell<usize>,
@@ -43,7 +41,6 @@ pub struct Areas {
     pub offers: Cell<Rect>,
     pub offers_offset: Cell<usize>,
     pub task: Cell<Rect>,
-    pub tasks: Cell<Rect>,
     /// The lines a typed message or find grows to (`chat.composer_lines`): a setting every frame
     /// reads from the config, kept here with what else the screens share.
     pub composer_lines: Cell<usize>,
@@ -70,7 +67,6 @@ impl Areas {
             &self.messages,
             &self.offers,
             &self.task,
-            &self.tasks,
         ];
         drawn.iter().for_each(|area| area.set(Rect::default()));
         self.owners.borrow_mut().clear();
@@ -78,15 +74,9 @@ impl Areas {
         self.urls.borrow_mut().clear();
     }
 
-    /// The region at `(col, row)`: the topmost drawn one first (the chat's tasks over the chat),
-    /// then the task, the messages, the rest of the chat, the list.
+    /// The region at `(col, row)`: the topmost drawn one first, the task, then the messages,
+    /// the rest of the chat, the list.
     pub fn at(&self, col: u16, row: u16) -> Option<Spot> {
-        let tasks = self.tasks.get();
-        if inside(tasks, col, row) {
-            // ^ The popup's first and last rows are its border.
-            let inner = row > tasks.y && row + 1 < tasks.y + tasks.height;
-            return Some(Spot::Tasks(inner.then(|| usize::from(row - tasks.y) - 1)));
-        }
         if inside(self.task.get(), col, row) {
             return Some(Spot::Task);
         }
@@ -149,20 +139,6 @@ mod tests {
         assert_eq!(areas.at(40, 0), Some(Spot::Chat));
         assert_eq!(areas.at(95, 5), Some(Spot::Task));
         assert_eq!(areas.at(140, 5), None);
-        // ^ The chat's tasks over the chat; their first row is the popup's border.
-        areas.tasks.set(rect(40, 4, 30, 4));
-        assert_eq!(areas.at(41, 5), Some(Spot::Tasks(Some(0))));
-        assert_eq!(areas.at(41, 6), Some(Spot::Tasks(Some(1))));
-        assert_eq!(
-            areas.at(41, 4),
-            Some(Spot::Tasks(None)),
-            "the top border is no row"
-        );
-        assert_eq!(
-            areas.at(41, 7),
-            Some(Spot::Tasks(None)),
-            "nor is the bottom one"
-        );
         areas.clear();
         assert_eq!(areas.at(35, 3), None, "a cleared frame maps nothing");
     }
