@@ -74,7 +74,7 @@ pub fn of_chat(rows: &[ChatRow], tasks: &[TaskThread]) -> Vec<Event> {
             let task = place.and_then(|key| tasks.iter().find(|task| task_key(task.id) == key));
             let title = match (place, task) {
                 (None, _) => "main".into(),
-                (Some(_), Some(task)) => clip(&format!("#{} {}", task.id, task.title), TITLE_CHARS),
+                (Some(_), Some(task)) => clip(&task.name(), TITLE_CHARS),
                 (Some(key), None) => root
                     .map(title_of)
                     .filter(|title| !title.is_empty())

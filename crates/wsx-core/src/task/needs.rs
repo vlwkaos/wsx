@@ -586,6 +586,14 @@ pub struct TaskThread {
     pub ended: Option<&'static str>,
 }
 
+impl TaskThread {
+    /// What its thread is called: `#<n> <title>`.
+    pub(super) fn name(&self) -> String {
+        let name = format!("#{} {}", self.id, self.title);
+        name.trim_end().to_string()
+    }
+}
+
 /// The tasks with a pending approval of their own: such a task asks through the approval, with
 /// Approve and Deny, and not a second time.
 fn approving(approvals: &[ApprovalLine]) -> Vec<u32> {

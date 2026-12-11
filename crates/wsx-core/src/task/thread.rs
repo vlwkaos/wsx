@@ -741,8 +741,7 @@ fn decided_rows(rows: &mut Vec<ChatRow>, approvals: &[Asked]) {
 /// one that asks keeps its ask (`mark_asks`).
 pub(super) fn name_root(root: &mut ChatRow, task: &TaskThread) {
     if let (Some(words), None) = (&root.unnamed, &root.turn) {
-        let head = format!("#{} {}", task.id, task.title);
-        root.text = format!("{}{words}", head.trim_end());
+        root.text = format!("{}{words}", task.name());
     }
 }
 
