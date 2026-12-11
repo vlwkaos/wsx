@@ -168,7 +168,7 @@ function FolderSheet({ row, folders, onPick, onClose }) {
 // a row opens that place. Kept while the page stays open, so Back lands on the same view.
 let homeView = "chats";
 const FEED_SHOWN = 50;
-export const activityOf = (rows) => rows.flatMap(({ chat }) => (chat.feed ?? []).map((event) => ({ ...event, chat: chat.name, shown: chat.shown })))
+const activityOf = (rows) => rows.flatMap(({ chat }) => (chat.feed ?? []).map((event) => ({ ...event, chat: chat.name, shown: chat.shown })))
   .sort((left, right) => right.unix_ms - left.unix_ms).slice(0, FEED_SHOWN);
 const eventHref = (event) => `${chatHash(event.chat)}${event.thread ? `/thread/${event.thread}` : ""}`;
 

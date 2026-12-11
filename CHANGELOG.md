@@ -30,7 +30,7 @@ Releases before 0.43.0 are on [GitHub Releases](https://github.com/vlwkaos/wsx/r
 ### Changed
 
 - A task is one thread with where it stands on top. The web's Tasks list, task page and To check sheet are gone, and the TUI's `t` tasks popup: `T` lists the threads.
-- Web: no push for a chat or thread that is open on the device (before: for no thread of a project it showed).
+- Web: no push for a chat or thread that is open on the device; a thread you do not have open now pushes also while its project's chat is open.
 - Chats: each answer the lead gives shows where your message was written, in its thread or the main chat. A message answered elsewhere says where, with a link. A Reply quotes the one bubble you picked, and shows it over the composer; typing in a thread quotes nothing (To check items close by Reply, `p` or `f`). A message with no quote answers only a question in its own place.
 - Chats: every reply of the lead that says something is a bubble, also a short one after events, and marks its thread unread; from a turn of only events it pushes only when it asks you something.
 - Chats: existing logs are rewritten once to store each message's place and quote; the originals stay as `log.jsonl.pre-places`.

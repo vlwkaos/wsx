@@ -16,6 +16,10 @@ use std::{
     os::unix::fs::PermissionsExt,
     path::Path,
     process::{Child, Stdio},
+    sync::{
+        atomic::{AtomicUsize, Ordering},
+        Arc,
+    },
     time::{Duration, Instant},
 };
 
@@ -119,6 +123,11 @@ fn add_calm(fixture: &Fixture) {
 
 /// `wsx web serve` granted `demo` alone, and a device paired with it.
 fn serve(fixture: &Fixture) -> (Server, Site) {
+    serve_with(fixture, "", "")
+}
+
+/// `serve` with more capabilities (`, "x"`) and more of the site file.
+fn serve_with(fixture: &Fixture, capabilities: &str, more: &str) -> (Server, Site) {
     let port = TcpListener::bind("127.0.0.1:0")
         .unwrap()
         .local_addr()
@@ -130,7 +139,7 @@ fn serve(fixture: &Fixture) -> (Server, Site) {
         format!(
             "id = \"narrow\"\nname = \"narrow\"\nport = {port}\n\
              public_origin = \"http://127.0.0.1:{port}\"\npanels = [\"chat\"]\n[access]\n\
-             projects = [{:?}]\ncapabilities = [\"task_view\", \"task_act\"]\n",
+             projects = [{:?}]\ncapabilities = [\"task_view\", \"task_act\"{capabilities}]\n{more}",
             fixture.root.join("project").to_str().unwrap()
         ),
     )
@@ -630,4 +639,92 @@ fn an_open_page_hears_a_deploy_start_and_a_killed_one_end() {
     fixture.kill_deploy();
     next(false);
     fs::write(fixture.root.join("go"), "").unwrap();
+}
+
+/// A push service on this machine: it takes every push and counts them.
+fn push_service() -> (String, Arc<AtomicUsize>) {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let origin = format!("http://127.0.0.1:{}", listener.local_addr().unwrap().port());
+    let taken = Arc::new(AtomicUsize::new(0));
+    let count = taken.clone();
+    std::thread::spawn(move || {
+        for stream in listener.incoming().flatten() {
+            let mut reader = BufReader::new(stream);
+            let mut length = 0;
+            let mut line = String::new();
+            while reader.read_line(&mut line).is_ok_and(|read| read > 2) {
+                let header = line.to_ascii_lowercase();
+                if let Some(value) = header.strip_prefix("content-length:") {
+                    length = value.trim().parse().unwrap_or(0);
+                }
+                line.clear();
+            }
+            let _ = reader.read_exact(&mut vec![0; length]);
+            let _ = reader.get_mut().write_all(
+                b"HTTP/1.1 201 Created\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+            );
+            count.fetch_add(1, Ordering::SeqCst);
+        }
+    });
+    (origin, taken)
+}
+
+/// No push for a place a page of the device has on screen; the same kind of ask elsewhere does
+/// push. ref: docs/web-client.md "Notifications"
+#[test]
+fn no_push_for_the_thread_that_is_open() {
+    let fixture = Fixture::new();
+    let synced = fixture.wsx(&["status", "--json"]);
+    assert!(synced.status.success(), "{synced:?}");
+    let keys = fixture.wsx(&["web", "vapid"]);
+    let keys = String::from_utf8_lossy(&keys.stdout).into_owned();
+    let word = |mark: &str| {
+        let rest = keys.split_once(mark).expect("a key").1;
+        rest.split(['"', '\n']).next().unwrap().to_string()
+    };
+    let (private, public) = (word("private_key = \""), word("reference): "));
+    let (service, taken) = push_service();
+    let more = format!(
+        "[push]\nsubject = \"mailto:t@example.invalid\"\nprivate_key = \"{private}\"\n\
+         service_origins = [\"{service}\"]\n[notify.manager]\nmerge_seconds = 1\n"
+    );
+    let (_server, site) = serve_with(&fixture, ", \"push\"", &more);
+    let subscribe = json!({
+        // ^ Any point of the curve is a receiver's key.
+        "subscription": { "endpoint": format!("{service}/device"),
+            "keys": { "p256dh": public, "auth": "AAAAAAAAAAAAAAAAAAAAAA" } },
+        "choices": { "manager": true, "agents": false, "reminders": false, "silent": [] },
+    });
+    let (status, _, body) = site.request("POST", "/api/push", Some(&subscribe));
+    assert_eq!(status, 200, "{body}");
+    // ^ The open page: it is there while this stream is.
+    let _stream = site.send("GET", "/api/events?page=open-page", None);
+    // ^ The first look at the project, which pushes nothing, is over once this answers.
+    let project = site.project_id("demo");
+    // ^ As the page of the main chat names an open thread (web/places.js).
+    let places = [
+        "#/c/demo/thread/task-2".to_string(),
+        format!("#/p/{project}/thread/task-2"),
+    ];
+    let shows = json!({ "page": "open-page", "places": places });
+    let (status, _, body) = site.request("POST", "/api/presence", Some(&shows));
+    assert_eq!(status, 200, "{body}");
+
+    let ask = || json!({ "waiting": { "on": "owner", "reason": "Pick one" } });
+    let pushed = |count: usize| {
+        let deadline = Instant::now() + Duration::from_secs(30);
+        while taken.load(Ordering::SeqCst) < count {
+            assert!(Instant::now() < deadline, "push {count} did not come");
+            std::thread::sleep(Duration::from_millis(100));
+        }
+    };
+    staged(&fixture, 1, "waiting", ask());
+    pushed(1);
+    staged(&fixture, 2, "waiting", ask());
+    // ^ Past the watch's look (2 s) and the merge window (1 s).
+    std::thread::sleep(Duration::from_secs(8));
+    assert_eq!(taken.load(Ordering::SeqCst), 1, "#2 was on screen");
+    // ^ The watch still pushes what is not on screen.
+    staged(&fixture, 3, "waiting", ask());
+    pushed(2);
 }
