@@ -669,13 +669,8 @@ fn push_service() -> (String, Arc<AtomicUsize>) {
     (origin, taken)
 }
 
-/// No push for a place a page of the device has on screen; the same kind of ask elsewhere does
-/// push. ref: docs/web-client.md "Notifications"
-#[test]
-fn no_push_for_the_thread_that_is_open() {
-    let fixture = Fixture::new();
-    let synced = fixture.wsx(&["status", "--json"]);
-    assert!(synced.status.success(), "{synced:?}");
+/// A paired device that takes pushes, with one open page, on `fixture`'s project.
+fn push_site(fixture: &Fixture) -> (Server, Site, BufReader<TcpStream>, Arc<AtomicUsize>) {
     let keys = fixture.wsx(&["web", "vapid"]);
     let keys = String::from_utf8_lossy(&keys.stdout).into_owned();
     let word = |mark: &str| {
@@ -688,7 +683,7 @@ fn no_push_for_the_thread_that_is_open() {
         "[push]\nsubject = \"mailto:t@example.invalid\"\nprivate_key = \"{private}\"\n\
          service_origins = [\"{service}\"]\n[notify.manager]\nmerge_seconds = 1\n"
     );
-    let (_server, site) = serve_with(&fixture, ", \"push\"", &more);
+    let (server, site) = serve_with(fixture, ", \"push\"", &more);
     let subscribe = json!({
         // ^ Any point of the curve is a receiver's key.
         "subscription": { "endpoint": format!("{service}/device"),
@@ -698,33 +693,113 @@ fn no_push_for_the_thread_that_is_open() {
     let (status, _, body) = site.request("POST", "/api/push", Some(&subscribe));
     assert_eq!(status, 200, "{body}");
     // ^ The open page: it is there while this stream is.
-    let _stream = site.send("GET", "/api/events?page=open-page", None);
-    // ^ The first look at the project, which pushes nothing, is over once this answers.
-    let project = site.project_id("demo");
-    // ^ As the page of the main chat names an open thread (web/places.js).
-    let places = [
-        "#/c/demo/thread/task-2".to_string(),
-        format!("#/p/{project}/thread/task-2"),
-    ];
+    let stream = site.send("GET", "/api/events?page=open-page", None);
+    (server, site, stream, taken)
+}
+
+/// The open page now shows `places`.
+fn show(site: &Site, places: &[&str]) {
     let shows = json!({ "page": "open-page", "places": places });
     let (status, _, body) = site.request("POST", "/api/presence", Some(&shows));
     assert_eq!(status, 200, "{body}");
+}
+
+/// Waits for the `count`th push.
+fn pushed(taken: &AtomicUsize, count: usize) {
+    let deadline = Instant::now() + Duration::from_secs(30);
+    while taken.load(Ordering::SeqCst) < count {
+        assert!(Instant::now() < deadline, "push {count} did not come");
+        std::thread::sleep(Duration::from_millis(100));
+    }
+}
+
+/// No push for what a page has had time to take: past the watch's look (2 s) and the merge
+/// window (1 s).
+fn no_more_than(taken: &AtomicUsize, count: usize, why: &str) {
+    std::thread::sleep(Duration::from_secs(8));
+    assert_eq!(taken.load(Ordering::SeqCst), count, "{why}");
+}
+
+/// No push for a place a page of the device has on screen; the same kind of ask elsewhere does
+/// push. ref: docs/web-client.md "Notifications"
+#[test]
+fn no_push_for_the_thread_that_is_open() {
+    let fixture = Fixture::new();
+    let synced = fixture.wsx(&["status", "--json"]);
+    assert!(synced.status.success(), "{synced:?}");
+    let (_server, site, _stream, taken) = push_site(&fixture);
+    // ^ The first look at the project, which pushes nothing, is over once this answers.
+    let project = site.project_id("demo");
+    // ^ As the page of the main chat names an open thread (web/places.js).
+    let places = format!("#/p/{project}/thread/task-2");
+    show(&site, &["#/c/demo/thread/task-2", &places]);
 
     let ask = || json!({ "waiting": { "on": "owner", "reason": "Pick one" } });
-    let pushed = |count: usize| {
-        let deadline = Instant::now() + Duration::from_secs(30);
-        while taken.load(Ordering::SeqCst) < count {
-            assert!(Instant::now() < deadline, "push {count} did not come");
-            std::thread::sleep(Duration::from_millis(100));
-        }
-    };
     staged(&fixture, 1, "waiting", ask());
-    pushed(1);
+    pushed(&taken, 1);
     staged(&fixture, 2, "waiting", ask());
-    // ^ Past the watch's look (2 s) and the merge window (1 s).
-    std::thread::sleep(Duration::from_secs(8));
-    assert_eq!(taken.load(Ordering::SeqCst), 1, "#2 was on screen");
+    no_more_than(&taken, 1, "#2 was on screen");
     // ^ The watch still pushes what is not on screen.
     staged(&fixture, 3, "waiting", ask());
-    pushed(2);
+    pushed(&taken, 2);
+}
+
+/// An answer to the owner pushes unless its place is on screen, and what the main chat draws
+/// is on screen there, also a post or a question whose push would open its thread.
+#[test]
+fn an_answer_pushes_when_its_place_is_not_on_screen() {
+    let fixture = Fixture::new();
+    let synced = fixture.wsx(&["status", "--json"]);
+    assert!(synced.status.success(), "{synced:?}");
+    let made = fixture.wsx(&["chat", "new", "aside", "-p", "demo"]);
+    assert!(made.status.success(), "{made:?}");
+    let log = fixture.root.join("state/wsx/tasks/chats/aside/log.jsonl");
+    let say = |entries: &[Value]| {
+        let mut file = fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(&log)
+            .unwrap();
+        let now = wsx_core::task::now_unix_ms();
+        let lines: String = entries
+            .iter()
+            .map(|entry| {
+                let mut entry = entry.clone();
+                entry["unix_ms"] = json!(now);
+                format!("{entry}\n")
+            })
+            .collect();
+        file.write_all(lines.as_bytes()).unwrap();
+    };
+    let asked = |id: u64, thread: Option<&str>| {
+        let mut message = json!({ "kind": "message", "id": id, "from": "owner", "text": "and?" });
+        let mut reply =
+            json!({ "kind": "reply", "id": id + 1, "answers": [id], "text": "Merged." });
+        if let Some(thread) = thread {
+            message["thread"] = json!(thread);
+            reply["thread"] = json!(thread);
+        }
+        [message, reply]
+    };
+    let (_server, site, _stream, taken) = push_site(&fixture);
+    site.project_id("demo");
+    // ^ The watch's first look at the chat, which pushes nothing.
+    std::thread::sleep(Duration::from_secs(3));
+
+    show(&site, &["#/c/aside"]);
+    say(&asked(1, None));
+    say(&[
+        json!({ "kind": "message", "id": 3, "from": "events", "text": "#7 failed" }),
+        json!({ "kind": "reply", "id": 4, "answers": [3], "text": "It broke.", "post": true, "level": "warn" }),
+        json!({ "kind": "message", "id": 5, "from": "events", "text": "#8 is ready" }),
+        json!({ "kind": "reply", "id": 6, "answers": [5], "text": "Land it?", "asks": true }),
+    ]);
+    no_more_than(&taken, 0, "the main chat showed all of it");
+    say(&asked(7, Some("reply-2")));
+    pushed(&taken, 1);
+    show(&site, &["#/c/aside/thread/reply-2"]);
+    say(&asked(9, Some("reply-2")));
+    no_more_than(&taken, 1, "the thread was open");
+    say(&asked(11, None));
+    pushed(&taken, 2);
 }

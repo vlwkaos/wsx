@@ -1447,18 +1447,20 @@ enum Key {
     Approval(String),
     Checks,
     /// A question the lead or a chat asked on its own: its line `<name> wrote to you`, or the
-    /// lines of a post wsx wrote, and the chat it opens.
-    Wrote(String, String),
+    /// lines of a post wsx wrote, the place it opens and the other place it is on screen in.
+    Wrote(String, String, Option<String>),
 }
 
-/// A post with a level (`wsx task post --level warn|bad`): a push of its own. The text as
-/// `wrote` cut it, the reply's id and the chat it opens.
+/// A reply with a push of its own: a post with a level (`wsx task post --level warn|bad`) and
+/// an answer to the owner. The text as `wrote` cut it, the reply's id and the place it opens.
 #[derive(Clone, PartialEq, Eq)]
 struct Alert {
     reply: u64,
     title: String,
     body: String,
     url: String,
+    /// A reply of the main chat is on screen there too, not only in the thread `url` opens.
+    also: Option<String>,
     /// The task of the owner's reminder: its push is of its own switch and replaces the last one.
     reminder: Option<u32>,
 }
@@ -1571,22 +1573,23 @@ fn notice(scope: &Scope, watch: &mut Watch) {
 /// What the push says of a private chat's reply or item.
 const PRIVATE_PUSH: &str = "A private chat needs you";
 
-/// Note for "A chat needs me" what answered a turn of only wsx's events or a recap request:
-/// a reply of the lead or a chat that holds an open question (`chat::asking`, For you's rule:
-/// a turn that asked for an approval has none, its item is `notice`'s), and every post. Any other reply is no news, also one to the owner or
-/// another lead (docs/web-client.md "Notifications"). Another chat's names it and opens it.
+/// Note the replies that push (docs/web-client.md "Notifications"). Of what answered a turn of
+/// only wsx's events or a recap request: a reply that holds an open question (`chat::asking`,
+/// For you's rule: a turn that asked for an approval has none, its item is `notice`'s), for
+/// "A chat needs me", and a post with a level, on its own. Of what answered the owner: every
+/// reply, on its own. A reply to another lead is no news. Another chat's names it and opens it.
 /// A `post` came from wsx, not the agent, so the push shows its text.
 fn wrote(scope: &Scope, watch: &mut Watch) {
     for dir in task::chats::open_chats(&scope.store) {
         let log = dir.read_tail(MANAGER_TAIL_BYTES).unwrap_or_default();
-        let own = |id: &u64| {
-            log.iter().any(|entry| match &entry.event {
-                ChatEvent::Message { id: of, from, .. } => {
-                    of == id && matches!(from, Author::Events | Author::Recap)
-                }
-                _ => false,
+        let from = |id: &u64| {
+            log.iter().find_map(|entry| match &entry.event {
+                ChatEvent::Message { id: of, from, .. } if of == id => Some(from),
+                _ => None,
             })
         };
+        let own = |id: &u64| matches!(from(id), Some(Author::Events | Author::Recap));
+        let owners = |id: &u64| matches!(from(id), Some(Author::Owner));
         let event_of = |id: &u64| {
             log.iter().find_map(|entry| match &entry.event {
                 ChatEvent::Message { id: of, text, .. } if of == id => Some(text.as_str()),
@@ -1603,11 +1606,16 @@ fn wrote(scope: &Scope, watch: &mut Watch) {
             true => format!("#/p/{}", scope.project),
             false => format!("#/c/{}", dir.chat),
         };
-        // ^ A question and a post with a level open their thread (docs/design/task-threads.md).
+        // ^ A question and a post with a level open their thread (docs/design/task-threads.md):
+        // of a main-chat reply, the one it roots, though the chat shows the reply too.
         let thread = |id: &u64| match private {
             true => url.clone(),
-            false => format!("#/c/{}/thread/reply-{id}", dir.chat),
+            false => {
+                let key = task::thread::of_reply(&log, *id);
+                format!("#/c/{}/thread/{key}", dir.chat)
+            }
         };
+        let also = |entry: &ChatEntry| entry.thread().is_none().then(|| url.clone());
         let name = dir.named().map_or_else(|| lead_name(scope), str::to_string);
         let mut asked = None;
         // ^ Read only for a new reply that asks.
@@ -1630,11 +1638,36 @@ fn wrote(scope: &Scope, watch: &mut Watch) {
             else {
                 continue;
             };
-            if last.is_some_and(|last| *id > last)
-                && !quiet
-                && !answers.is_empty()
-                && answers.iter().all(own)
-            {
+            let news = last.is_some_and(|last| *id > last) && !quiet && !answers.is_empty();
+            if news && !post && answers.iter().any(owners) {
+                // ^ It opens where it is: the owner may have left the thread they wrote in.
+                let within = task::thread::within(&log, entry);
+                let (title, body) = match (private, &within) {
+                    (true, _) => (PRIVATE_PUSH.to_string(), String::new()),
+                    (false, within) => (
+                        match within {
+                            Some((_, root)) => view::clip(&format!("{name} · {root}"), 60),
+                            None => view::clip(&name, 60),
+                        },
+                        view::clip(text.trim(), 160),
+                    ),
+                };
+                let url = match within {
+                    Some(_) => thread(id),
+                    None => url.clone(),
+                };
+                watch.alerts.add((
+                    scope.project,
+                    Alert {
+                        reply: *id,
+                        title,
+                        body,
+                        url,
+                        also: None,
+                        reminder: None,
+                    },
+                ));
+            } else if news && answers.iter().all(own) {
                 match (post, level) {
                     (false, _) if *asks && open().iter().any(|ask| ask.id == *id) => {
                         asked = Some(*id);
@@ -1659,15 +1692,15 @@ fn wrote(scope: &Scope, watch: &mut Watch) {
                                 title,
                                 body,
                                 url: thread(id),
+                                also: also(entry),
                                 reminder,
                             },
                         ));
                     }
                     (true, None) => {
                         let line = if private { PRIVATE_PUSH } else { text };
-                        watch
-                            .pending
-                            .add((scope.project, Key::Wrote(line.to_string(), url.clone())))
+                        let key = Key::Wrote(line.to_string(), url.clone(), None);
+                        watch.pending.add((scope.project, key))
                     }
                 }
             }
@@ -1683,17 +1716,16 @@ fn wrote(scope: &Scope, watch: &mut Watch) {
                 (false, None) => format!("{name} wrote to you"),
                 (false, Some((_, root))) => format!("{name} wrote to you in thread: {root}"),
             };
-            watch
-                .pending
-                .add((scope.project, Key::Wrote(line, thread(&question))));
+            let key = Key::Wrote(line, thread(&question), entry.and_then(also));
+            watch.pending.add((scope.project, key));
         }
     }
 }
 
-/// Once the merge window of new items passed: one push of its own for each post with a level
-/// (`wsx task post --level warn|bad`), and one "A chat needs me" push that names every
-/// open item, replacing the one before (its tag). A device whose page shows the project of
-/// every new item is skipped. `badge` is what needs the owner now, for the app badge.
+/// Once the merge window of new items passed: one push of its own for each reply of `Alert`,
+/// and one "A chat needs me" push that names every open item, replacing the one before (its
+/// tag). A device whose page shows the place of every new item is skipped. `badge` is what
+/// needs the owner now, for the app badge.
 pub fn flush(app: &Arc<App>, watch: &mut Watch, badge: usize) {
     let merge = Duration::from_secs(app.site.notify.manager.merge_seconds);
     if let Some(alerts) = watch.alerts.due(merge) {
@@ -1723,10 +1755,10 @@ fn alert_push(site: &str, project: u64, alert: &Alert, badge: usize) -> (Switch,
     (switch, payload)
 }
 
-/// One push for each post with a level, to the devices whose page does not show its place.
+/// One push for each of `alerts`, to the devices whose page does not show its place.
 fn flush_alerts(app: &Arc<App>, alerts: Vec<(u64, Alert)>, badge: usize) {
     for (project, alert) in alerts {
-        let showing = app.showing(&alert.url);
+        let showing = app.showing(&alert.url, alert.also.as_deref());
         let (switch, payload) = alert_push(&app.site.id, project, &alert, badge);
         crate::events::deliver(app, switch, |device| {
             (!showing.contains(&device.device_id)).then(|| payload.clone())
@@ -1754,7 +1786,7 @@ fn flush_needs(app: &Arc<App>, watch: &Watch, new: Vec<(u64, Key)>, badge: usize
     let wrote: Vec<(u64, Open)> = new
         .iter()
         .filter_map(|(project, key)| match key {
-            Key::Wrote(line, url) => Some((
+            Key::Wrote(line, url, _) => Some((
                 *project,
                 Open {
                     key: key.clone(),
@@ -1804,11 +1836,19 @@ fn flush_needs(app: &Arc<App>, watch: &Watch, new: Vec<(u64, Key)>, badge: usize
             new.iter()
                 .any(|(of, key)| *of == project && *key == item.key)
         };
-        items.iter().filter(fresh).map(|item| item.url.as_str())
+        items.iter().filter(fresh).map(|item| {
+            let also = match &item.key {
+                Key::Wrote(_, _, also) => also.as_deref(),
+                _ => None,
+            };
+            (item.url.as_str(), also)
+        })
     });
-    let mut skip = places.next().map_or_else(Vec::new, |url| app.showing(url));
-    for url in places {
-        let showing = app.showing(url);
+    let mut skip = places
+        .next()
+        .map_or_else(Vec::new, |(url, also)| app.showing(url, also));
+    for (url, also) in places {
+        let showing = app.showing(url, also);
         skip.retain(|device| showing.contains(device));
     }
     let items: Vec<&Open> = projects
@@ -2133,7 +2173,7 @@ mod tests {
         let keys = watch.pending.due(Duration::ZERO).unwrap_or_default();
         keys.into_iter()
             .filter_map(|(_, key)| match key {
-                Key::Wrote(line, url) => Some((line, url)),
+                Key::Wrote(line, url, _) => Some((line, url)),
                 _ => None,
             })
             .collect()
@@ -2210,6 +2250,7 @@ mod tests {
                 title: "demo: waits on you".into(),
                 body: "demo #7 waits on you for 4 h 0 min: a question".into(),
                 url: "#/p/1".into(),
+                also: None,
                 reminder,
             };
             let (switch, payload) = alert_push("site", 1, &alert, 0);
