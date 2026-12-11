@@ -9,7 +9,7 @@ import { routineCounts, routineWords } from "./routines.js";
 // the enabled ones; its tone is the worst last run).
 export const TRAYS = [
   // ^ Threads: every open thread, the owner's turn and the lead's (wsx-core `thread::open_count`).
-  // The accent only while one is the owner's turn (`turns`); For you is the list's filter on those.
+  // The accent only while one is the owner's turn (`turns`), which For you counts.
   // ^ A chat with only quiet threads still has its list (`listed`).
   { key: "threads", icon: "reply", label: "Threads", count: (c) => c.threads, shown: (c) => c.threads > 0 || c.listed > 0, words: (c) => `${c.threads} ${c.threads === 1 ? "thread" : "threads"}${c.turns ? `, ${c.turns} for you` : ""}`, tone: (c) => c.turns ? "attention" : null },
   { key: "routines", icon: "routines", label: "Routines", count: (c) => c.routines.on, shown: (c) => Boolean(c.routines.tone), words: (c) => routineWords(c.routines), tone: (c) => c.routines.tone },

@@ -93,10 +93,9 @@ function RoutineRow({ project, row, now, onList, onRun }) {
       actions=${actions} error=${status.error} />`;
 }
 
-// One thread in the Threads list: its first words, then its state (a task's thread says the
-// task's word) and age.
-// A thread: its title, and under it one line of where it stands and what was said last in it
-// (`last`, wsx-core `thread::set_life`).
+// One thread in the Threads list: its first words, and under them one line of where it stands
+// (a task's thread says the task's word) and what was said last in it (`last`, wsx-core
+// `thread::set_life`).
 const ThreadRow = ({ row, onThread }) => {
   const title = (row.quote ?? row.text).split("\n")[0];
   const state = row.word ? WORDS[row.word] : STATE_WORDS[row.thread_state];
@@ -758,7 +757,7 @@ export function Manager({ project: id, sheet = null, task = null, item = null, c
   const counts = { ...trayCounts(overview, routineList?.counts), turns, threads: turns + states("lead_working"), listed: threadRows.length };
   const chatName = room ?? overview?.main_chat;
   const [tray, toggleTray, setTray] = useTray(counts, Boolean(chat));
-  // ^ A link to `#/c/<chat>/threads` (Home's For you) opens the Threads list on the owner's turn.
+  // ^ A link to `#/c/<chat>/threads` (Home's For you) opens the Threads list.
   useEffect(() => { if (linked) setTray(linked); }, [linked]);
   // ^ The system's back goes where a sheet's close does: a sheet opened from outside the chat gets
   // the chat beneath it (store.js `stackUnder`). An older `#/p/` link waits for its chat's route.

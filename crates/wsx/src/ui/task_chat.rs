@@ -244,15 +244,14 @@ fn render_threads(
             Span::styled(text, style),
         ]));
         let age = crate::task_chat::age(row.last.as_ref().map_or(row.unix_ms, |last| last.unix_ms));
-        let said = row.last.as_ref().map(|last| match &last.who {
-            Some(who) => format!("{who}: {} · ", last.line),
-            None => format!("{} · ", last.line),
-        });
         // ^ The words are cut, never the age.
-        let room = width.saturating_sub(4 + cells(&age) + 3);
-        let said = said.map_or_else(String::new, |said| {
-            let words = said.trim_end_matches(" · ");
-            format!("{} · ", truncate_to_width(words, room))
+        let room = width.saturating_sub(4 + cells(" · ") + cells(&age));
+        let said = row.last.as_ref().map_or_else(String::new, |last| {
+            let words = match &last.who {
+                Some(who) => format!("{who}: {}", last.line),
+                None => last.line.clone(),
+            };
+            format!("{} · ", truncate_to_width(&words, room))
         });
         lines.push(Line::styled(
             format!("    {said}{age}"),

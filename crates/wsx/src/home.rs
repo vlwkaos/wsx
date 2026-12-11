@@ -30,8 +30,8 @@ use wsx_core::task::{
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Screen {
-    /// The open chats; with `Home::you` only those that wait for the owner (the web's For you, a
-    /// filter of its Threads list), in the same layout, sidebar included.
+    /// The open chats; with `Home::you` only those that wait for the owner (the web's For you
+    /// row), in the same layout, sidebar included.
     Home,
     /// What was last said in every place of every chat (`Said`, the web's Activity).
     Activity,

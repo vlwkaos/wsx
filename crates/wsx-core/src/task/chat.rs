@@ -619,7 +619,7 @@ impl About {
 }
 
 /// A thread's newest row after its root, as the Threads list says it under the thread's title.
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Last {
     /// None for a line of wsx (`Landed #1`), which no one says.
     #[serde(skip_serializing_if = "Option::is_none")]

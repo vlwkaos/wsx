@@ -8,7 +8,8 @@ Releases before 0.43.0 are on [GitHub Releases](https://github.com/vlwkaos/wsx/r
 
 - Threads: you answer where you were asked (web and TUI). An approval has *Deny* and *Approve* under the reply that asked, and every press leaves a line in its place (`Approved run: … · 16:30`, `Landed #1`, `Dismissed`).
 - Threads: each is active, quiet or past; a past one (no message for `tasks.chats.threadPastDays`, default 3) is behind *Past threads* and `wsx chat search`.
-- *Activity* on Home (web and TUI) and in a web chat's Threads list says what was last said in each chat and thread; an answer the lead put in a thread is a card in the main chat, and so is a main-chat answer about a thread.
+- *Activity* on Home (web and TUI) says what was last said in each chat and thread; an answer the lead put in a thread is a card in the main chat, and so is a main-chat answer about a thread.
+- Threads: a chat's list is one list from every way in, and each row says what happened last in its thread; while the lead answers in a thread, the main chat ends in `<lead> is replying in <thread>`, which opens it (web and TUI).
 - Web: the lead's answer to your message pushes when its chat or thread is not open.
 - Deploy: while `wsx project deploy` or `release` runs, the open chat's second line says `deploying <commit> · <n>m` (web and TUI), and `wsx project deployed` and the ledger give it as `running`.
 - Private chats: in a repo, a private chat edits its own copy of the project. You see its changes on the web and in the terminal and press *Apply* (only those files, uncommitted; refused if you changed one too) or *Drop* (`wsx chat close <chat> --apply|--drop`). A chat with changes closes only after one of them.

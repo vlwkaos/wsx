@@ -362,7 +362,7 @@ textarea.input { padding: var(--space-2) var(--space-3); resize: vertical; }
 .bar-model, .bar-projects { color: var(--color-muted); }
 
 /* ^ Two lines: the chat's name; then its projects (a chat that is not the first), its agent's name and the model, or the state (the typing dots) in its place. */
-.bar-state .typing-dot, .thread-count .typing-dot { width: calc(var(--space-1) * 1.5); height: calc(var(--space-1) * 1.5); }
+.bar-state .typing-dot, .thread-count .typing-dot, .replying .typing-dot { width: calc(var(--space-1) * 1.5); height: calc(var(--space-1) * 1.5); }
 .bar-title .bar-model, .bar-title .bar-projects { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--font-size-sm); }
 .manager .bar-title { display: grid; grid-template-columns: minmax(0, max-content) max-content; justify-content: start; gap: 0 var(--space-1); align-content: center; line-height: 1.25; }
 .manager .bar-title .bar-label { grid-column: 1 / -1; }
@@ -1119,7 +1119,6 @@ a.talk-name::after { content: ""; position: absolute; bottom: 0; left: 50%; tran
 }
 .replying > * { flex: none; }
 .replying > .replying-words { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.replying .typing-dot { width: calc(var(--space-1) * 1.5); height: calc(var(--space-1) * 1.5); }
 .reservoir .row-actions { justify-content: flex-end; flex-wrap: wrap; column-gap: var(--space-2); }
 /* ^ Drawn buttons: space-2 between them; their hit boxes grow up and down, not sideways. */
 /* A wide window: the actions sit beside the text on the row's own line, the text keeps the width left. */
