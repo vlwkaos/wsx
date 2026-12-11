@@ -320,13 +320,16 @@ export function useFollowEnd(name, ready) {
   // browser's CSS anchor off (app.css .log), so a move since the mark is the reader's, also before
   // its scroll event and with no finger down. iOS moves a flick or a bounce on its own thread: read
   // as a change of the log, a poll's render wrote it back, over and over (2026-12-10). The browser
-  // still moves it for a box that changed height, by up to that change, and for content that got
-  // shorter, up to the new end.
+  // moves it only to clamp it at a new end: a box that grew or content that got shorter, up to
+  // that end. Any other move is the reader's, also while the box changes: allowing a move up to
+  // the box's change took a flick in a thread that was still opening for the browser's and wrote
+  // it back each frame (2026-12-11).
   const readerMoved = (element) => {
     const moved = element.scrollTop - top.current;
-    const resized = Math.abs(element.clientHeight - height.current);
-    if (Math.abs(moved) <= (resized ? resized + 1 : 1)) return false;
-    if (moved < 0 && element.scrollHeight < full.current && element.scrollTop >= element.scrollHeight - element.clientHeight - 1) return false;
+    if (Math.abs(moved) <= 1) return false;
+    const clamped = element.scrollTop >= element.scrollHeight - element.clientHeight - 1;
+    const endCameUp = element.clientHeight > height.current || element.scrollHeight < full.current;
+    if (moved < 0 && clamped && endCameUp) return false;
     // ^ Only scrolling up leaves the end. A move down there is the pin's own late event, also while
     // a row below grows in the same frame: read as the reader's, it left a late diagram 353 px
     // above the end (2026-11-25).

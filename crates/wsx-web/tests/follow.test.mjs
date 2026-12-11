@@ -197,6 +197,21 @@ test("a render during a flick leaves the log where the momentum has it", () => {
   }
 });
 
+// A thread that is still opening grows its box while the reader already flicks: a move as large as
+// the box's change is still the reader's, never written back (2026-12-11).
+test("a flick while the log's box grows stays where the momentum has it", () => {
+  const page = scrolledUp();
+  page.emit("touchend", []);
+  let own = page.log.scrollTop;
+  for (let step = 0; step < 5; step++) {
+    page.log.clientHeight += 60;
+    page.log.scrollTop = own -= 40;
+    page.resize();
+    assert.equal(page.log.scrollTop, own, `momentum frame ${step}`);
+    page.scroll(own);
+  }
+});
+
 test("a render as a flick leaves the end does not pull the log back", () => {
   const page = open();
   page.emit("touchstart", [{}]);
