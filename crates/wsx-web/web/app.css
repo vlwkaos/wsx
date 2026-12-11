@@ -1239,8 +1239,8 @@ body[data-keyboard] .task-sheet { padding-bottom: 0; }
 .bubble-box .task-chip { background: var(--color-raised); }
 .bubble[data-side="out"] .bubble-box .task-chip { background: var(--color-surface); }
 
-/* Hook: .task-page — one task: where it stands with its one action, a brief's open questions
-   and additions, the report folded, the talk, its history. */
+/* Hook: .thread-state — where one task stands, atop its thread: its state and actions, a brief's open
+   questions and additions, the report folded, the talk, its history. */
 /* ^ Every sheet page: its body starts a gap under the bar, so the first line never sits on the bar's rule. */
 /* The actions sit on a line of their own under the state; a button keeps the width of its word and never shrinks (the small
    button, above); its margin lets its box take the layout height of the 36 px pill. */

@@ -155,10 +155,10 @@ function Running({ detail, words }) {
       <p>${failed ? `${checks.length - failed} of ${checks.length} checks passed` : `${checks.length} checks passed`}</p></div>`}`;
 }
 
-// Where a task stands, the top of its thread, under the title: the state in one line, the question when the task
-// asks the owner, the worker's summary with its decisions when the task waits for the owner's land
-// (else in More), the actions (`children`) and More with the rest: the model, where it goes and
-// what comes next (docs/web-client-tasks.md "Task sheet").
+// Where a task stands, atop its thread, under the title: the state in one line, the question when
+// the task asks the owner, the worker's summary with its decisions when the task waits for the
+// owner's land (else in More), the actions (`children`) and More with the rest: the model, where
+// it goes and what comes next (docs/web-client-tasks.md "Task thread").
 export function TaskStory({ project, detail, words, children }) {
   const summary = summaryIsCurrent(detail) ? (detail.result?.summary ?? "").trim() : "";
   const decisions = detail.result?.decisions ?? [];
