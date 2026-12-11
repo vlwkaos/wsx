@@ -14,7 +14,7 @@ const stubs = {
     export const useState = (value) => [value, () => {}];
     export const clock = () => "21:50";
     export const ago = () => "", short = () => "", Icon = () => null;`,
-  "./store.js": "export const can = () => true, shows = () => true, state = {}, chatPlace = () => ({}), sessionLink = () => null;",
+  "./store.js": "export const can = () => true, shows = () => true, state = {}, chatPlace = () => ({}), sessionLink = () => null, sheetHash = () => '';",
   "./task-api.js": "export const act = (project, item, action) => { globalThis.pressed.push([item.approval, action]); return new Promise(() => {}); };",
   "./markdown.js": "export const Markdown = () => null;",
   "./chat.js": "export const Attachments = () => null;",

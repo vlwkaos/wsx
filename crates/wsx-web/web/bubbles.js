@@ -6,7 +6,7 @@ import { Attachments } from "./chat.js";
 import { Quote } from "./reply.js";
 import { TaskChip, withChips } from "./task-words.js";
 import { checkQuote, CheckRow } from "./checks.js";
-import { can, chatPlace, sessionLink, shows, state } from "./store.js";
+import { can, chatPlace, sessionLink, sheetHash, shows, state } from "./store.js";
 
 // Bubbles of one author closer together than this read as one group.
 const GROUP_MS = 5 * 60_000;
@@ -160,7 +160,15 @@ export function Bubble({ project, row, words: home, fresh, asking, link }) {
   const mark = row.provisional ? ["unchecked", "Stand-in, not checked"] : null;
   // ^ A message quotes an earlier one in the owner's format (docs/tasks.md "Chat host").
   const quoted = row.quoted != null && html`<${Quote} quote=${row.quoted} id=${row.quoted_id} check=${row.quoted_check} thread=${row.quoted_id != null ? row.quoted_thread : row.thread} project=${project} />`;
-  const body = out
+  // ^ A pointer is the stored link to where the lead answered (wsx-core `Reply::see`): a card
+  // that opens that thread (docs/design/chat-places.md).
+  const card = row.pointer && row.quoted_thread != null && html`
+    <a class="thread-card" href=${sheetHash(project, "thread", row.quoted_thread)}>
+      <span class="thread-card-where">${row.quoted_thread.startsWith("task-") ? `#${row.quoted_thread.slice(5)}` : "Thread"}</span>
+      <span class="thread-card-words">${row.quoted}</span>
+    </a>`;
+  const body = card ? html`<div class="bubble-body" id=${id}>${card}</div>${asking}`
+    : out
     ? html`<div class="bubble-body" id=${id}>${quoted}${row.text && html`<p class="prose">${words ? words(row.text) : row.text}</p>`}</div><${Attachments} files=${row.attachments} />`
     : html`<div class="bubble-body" id=${id}>${quoted}<${Markdown} text=${row.text} files=${row.attachments} words=${words} relative=${relativeOf(project)} prose /></div>
       <${Attachments} files=${row.attachments} />
@@ -226,7 +234,9 @@ export const Typing = ({ name, line, joined }) => html`
 // host's quiet post ("Skipped: <check>").
 export function StatusLine({ project, row, fresh }) {
   const rest = leading(row);
-  const body = rest != null ? html`<${TaskChip} project=${project} id=${row.task} />${rest}` : row.text;
+  // ^ The line a press left says when (wsx-core `thread::DONE_KEY`).
+  const said = row.key?.startsWith("done-") ? `${row.text} · ${clock(row.at)}` : row.text;
+  const body = rest != null ? html`<${TaskChip} project=${project} id=${row.task} />${rest}` : said;
   return html`<p class="status-line" data-id=${row.id ?? null} data-fresh=${fresh ? "" : null}>${body}</p>`;
 }
 

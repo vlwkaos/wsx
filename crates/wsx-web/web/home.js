@@ -164,6 +164,35 @@ function FolderSheet({ row, folders, onPick, onClose }) {
     </dialog>`;
 }
 
+// Chats, or what was last said in every place of every chat (wsx-core `feed`), the newest first:
+// a row opens that place. Kept while the page stays open, so Back lands on the same view.
+let homeView = "chats";
+const FEED_SHOWN = 50;
+export const activityOf = (rows) => rows.flatMap(({ chat }) => (chat.feed ?? []).map((event) => ({ ...event, chat: chat.name, shown: chat.shown })))
+  .sort((left, right) => right.unix_ms - left.unix_ms).slice(0, FEED_SHOWN);
+const eventHref = (event) => `${chatHash(event.chat)}${event.thread ? `/thread/${event.thread}` : ""}`;
+
+function ActivityList({ events, now }) {
+  if (!events.length) return html`<p class="empty">Nothing was said yet.</p>`;
+  return html`
+    <ul class="rows home-rows list" aria-label="Activity">
+      ${events.map((event) => html`
+        <li class="row" key=${`${event.chat}/${event.thread ?? "main"}`}>
+          <a class="row-link list-row chat-row" href=${eventHref(event)}>
+            <span class="row-main">
+              <span class="row-head">
+                <span class="row-work">
+                  ${event.unread ? html`<span class="news-mark" role="img" aria-label="Unread"></span>` : null}<span class="row-label"><span class="row-name">${event.shown}<span class="row-lead"> · ${event.title}</span></span></span>
+                </span>
+                <span class="time">${ago(now - event.unix_ms)}</span>
+              </span>
+              <span class="row-context">${event.who}: ${event.line}</span>
+            </span>
+          </a>
+        </li>`)}
+    </ul>`;
+}
+
 // The row on top of Home: everything that waits for the owner in every chat, as one count and the
 // words of its kinds; it opens the Threads list, on the owner's turn, of the first chat that has any. Not shown at 0 or before the list is read.
 function ForYouRow({ chats }) {
@@ -358,7 +387,14 @@ export function Home({ rail }) {
       const sections = folderSections(rows);
       // ^ The chats of no folder get a heading of their own once a folder exists, folded like any folder (its id is "").
       const headed = sections.some((section) => section.name);
-      body = html`
+      const events = activityOf(rows);
+      const pick = (view) => { homeView = view; renew((count) => count + 1); };
+      const views = events.length > 0 && html`
+        <div class="home-views segmented segmented-fill" role="tablist" aria-label="Home">
+          ${[["chats", "Chats"], ["activity", "Activity"]].map(([key, label]) => html`
+            <button class="button button-quiet button-sm" type="button" role="tab" key=${key} aria-selected=${homeView === key} aria-pressed=${homeView === key} onClick=${() => pick(key)}>${label}</button>`)}
+        </div>`;
+      body = html`${views}${events.length > 0 && homeView === "activity" ? html`<${ActivityList} events=${events} now=${now} />` : html`
         <ul class="rows home-rows list" aria-label="Chats" ref=${list}>
           ${forYou && html`<${ForYouRow} chats=${forYou} />`}
           ${sections.map(({ name, rows: inside }) => (headed
@@ -366,7 +402,7 @@ export function Home({ rail }) {
               ...(folded[name ?? ""] ? [] : inside.map(chatRow))]
             : inside.map(chatRow)))}
         </ul>
-        ${moving && html`<${FolderSheet} row=${moving} folders=${sections.filter((section) => section.name).map((section) => section.name)} onPick=${moveTo} onClose=${() => setMoving(null)} />`}`;
+        ${moving && html`<${FolderSheet} row=${moving} folders=${sections.filter((section) => section.name).map((section) => section.name)} onPick=${moveTo} onClose=${() => setMoving(null)} />`}`}`;
     } else if (store.projects.some((project) => !store.tasks[project.id])) body = html`<${Loading} />`;
     else body = html`<p class="empty">No chat on Home. A new message or a new chat shows here.</p>`;
   }

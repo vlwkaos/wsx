@@ -98,6 +98,7 @@ body[data-keyboard] .tabbar { padding-bottom: var(--space-2); }
 /* Hook: .home-top — Home's title row; the + that opens a New chat sits at its right gutter. */
 .home-top { display: flex; align-items: center; justify-content: flex-end; padding-right: var(--space-2); }
 .home-top .title { flex: 1; }
+.home-views { margin: 0 var(--space-3) var(--space-2); }
 /* The rail's + sits at the right of its name row, over the empty line it would take. */
 .rail .home-top { position: absolute; top: 0; right: 0; padding: 0; }
 .rail-name { padding-right: var(--size-control); }
@@ -939,6 +940,10 @@ body[data-short] .app:not([data-wide]) .slash { max-height: calc(var(--size-cont
 /* Another project's manager is a link to its chat: underlined, 44 px high and wide on the touch rule while the negative margin keeps the name's own line height. */
 a.bubble-author { align-self: flex-start; display: flex; align-items: center; min-width: var(--size-control); min-height: var(--size-control); margin-block: calc(-1 * var(--space-3)); text-decoration: underline; text-underline-offset: var(--space-1); }
 .bubble[data-pending] .bubble-box { color: var(--color-muted); }
+/* The card of a reply that answered in a thread (bubbles.js `Bubble`): where, then its words; the whole card opens it. */
+.thread-card { display: flex; flex-direction: column; gap: var(--space-1); min-height: var(--size-control); padding: var(--space-2) var(--space-3); border: var(--border-width) solid var(--color-hairline); border-radius: var(--radius-control); color: var(--color-text); text-decoration: none; }
+.thread-card-where { font-size: var(--font-size-sm); font-weight: var(--font-weight-medium); color: var(--color-accent); }
+.thread-card-words { font-size: var(--font-size-sm); overflow-wrap: anywhere; }
 /* An approval under the bubble that asks (tasks.js `Approval`): its words over Deny and Approve, then one line of what came of it. */
 .ask-label { margin: var(--space-2) 0 0; font-size: var(--font-size-sm); font-weight: var(--font-weight-medium); color: var(--color-attention); overflow-wrap: anywhere; }
 .bubble-box > .status-line { margin-top: var(--space-2); padding-inline: 0; }

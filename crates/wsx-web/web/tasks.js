@@ -104,11 +104,12 @@ const ThreadRow = ({ row, onThread }) => {
 };
 
 // The open list, pinned over the composer: Threads (every active thread, then the quiet ones,
-// as the server orders them, and the past ones behind their line) or Routines. A routine's row
-// moves the chat to its run.
-function Reservoir({ project, open, threads, every, onEvery, routines, onRoutines, onRun, onThread, onClose }) {
+// as the server orders them, and the past ones behind their line; or the chat's activity, what
+// was last said in each place) or Routines. A routine's row moves the chat to its run.
+function Reservoir({ project, open, threads, feed, every, onEvery, routines, onRoutines, onRun, onThread, onClose }) {
   const node = useRef();
   const [past, setPast] = useState(false);
+  const [activity, setActivity] = useState(false);
   // ^ A focus inside the list would fall to the body when the list goes: it goes to the open pill.
   const close = () => {
     if (node.current?.contains(document.activeElement)) document.querySelector(`.pill[data-kind=${open}]`)?.focus({ preventScroll: true });
@@ -137,12 +138,20 @@ function Reservoir({ project, open, threads, every, onEvery, routines, onRoutine
         <div class="reservoir-body" id="reservoir-list">
           <div class="reservoir-head">
             <span class="reservoir-title">${label}</span>
-            ${open === "threads" && yours.length < listed.length && (yours.length > 0 || !every) ? html`
+            ${open === "threads" && feed.length > 0 ? html`
+              <button class="link-action" type="button" aria-pressed=${activity} onClick=${() => setActivity(!activity)}>Activity</button>` : null}
+            ${open === "threads" && !activity && yours.length < listed.length && (yours.length > 0 || !every) ? html`
               <button class="link-action" type="button" aria-pressed=${every} onClick=${() => onEvery(!every)}>${every ? "Your turn" : "All"}</button>` : null}
             <button class="icon-button reservoir-close" type="button" aria-label=${`Close ${label}`} title=${`Close ${label}`} onClick=${close}><${Icon} name="down" /></button>
           </div>
           <div class="reservoir-scroll">
-            ${open === "threads" ? html`
+            ${open === "threads" && activity ? html`
+              <ul class="reservoir-list" aria-label="Activity">
+                ${feed.map((event) => html`<${ListRow} key=${event.thread ?? "main"} rowKey=${`feed-${event.thread ?? "main"}`} icon="reply" label=${event.title}
+                  context=${`${event.who}: ${event.line} · ${ago(Date.now() - event.unix_ms)}`}
+                  onOpen=${() => event.thread ? onThread(event.thread) : close()} openLabel=${`Open ${event.title}`} />`)}
+              </ul>` : null}
+            ${open === "threads" && !activity ? html`
               <ul class="reservoir-list" aria-label="Threads">
                 ${rows(shownThreads)}
                 ${every && older.length > 0 && html`
@@ -753,7 +762,7 @@ export function Manager({ project: id, sheet = null, task = null, item = null, c
   useEffect(() => { if (!room && chat) reread(); }, [asked]);
   const states = (state) => threadRows.filter((row) => row.thread_state === state).length;
   const turns = states("your_turn");
-  const counts = { ...trayCounts(overview, routineList?.counts), turns, threads: turns + states("lead_working") };
+  const counts = { ...trayCounts(overview, routineList?.counts), turns, threads: turns + states("lead_working"), listed: threadRows.length };
   const chatName = room ?? overview?.main_chat;
   const [tray, toggleTray, setTray] = useTray(counts);
   const [every, setEvery] = useState(false);
@@ -870,7 +879,7 @@ export function Manager({ project: id, sheet = null, task = null, item = null, c
   // ^ The header sits at the bottom, above the composer, when this device chose it (settings.js).
   const low = store.bar === "bottom";
   // ^ The open list is the top of the composer's card; a device that cannot act shows it over the pills.
-  const reservoir = html`<${Reservoir} project=${id} open=${tray} onClose=${() => toggleTray(tray)} threads=${threadRows} every=${every} onEvery=${setEvery} onThread=${(key) => { setTray(null); openThread(key); }} routines=${routineList ?? { routines: [] }} onRoutines=${setRoutineList} onRun=${goToReply} />`;
+  const reservoir = html`<${Reservoir} project=${id} open=${tray} onClose=${() => toggleTray(tray)} threads=${threadRows} feed=${overview?.feed ?? []} every=${every} onEvery=${setEvery} onThread=${(key) => { setTray(null); openThread(key); }} routines=${routineList ?? { routines: [] }} onRoutines=${setRoutineList} onRun=${goToReply} />`;
   return html`
     <div class="page manager" data-beside=${(wide && sheet === "thread") || undefined}>
       ${!low && header}
