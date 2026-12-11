@@ -190,22 +190,23 @@ export function chatPlace(name) {
   return {};
 }
 // ^ The sheets over a chat.
-const SHEET_NAMES = { __proto__: null, task: "task", checks: "checks", panels: "panels", media: "media", rename: "rename", thread: "thread" };
+const SHEET_NAMES = { __proto__: null, task: "task", panels: "panels", media: "media", rename: "rename", thread: "thread" };
 const sheetOf = (name, arg) => {
   const sheet = SHEET_NAMES[name];
-  if (sheet === "task") return Number(arg) ? { sheet, task: Number(arg) } : {};
+  // ^ An older link to a task's page opens its thread.
+  if (sheet === "task") return Number(arg) ? { sheet: "thread", item: `task-${Number(arg)}` } : {};
   if (sheet === "thread") return /^[a-z]+-[\w-]+$/.test(arg ?? "") ? { sheet, item: arg } : {};
-  return sheet ? { sheet, item: sheet === "checks" && /^c\d+$/.test(arg ?? "") ? arg : null } : {};
+  return sheet ? { sheet } : {};
 };
-// The end of a route that has a sheet: `/checks/c3`, `/task/7`.
-export const sheetSuffix = ({ sheet, task, item }) => sheet ? `/${sheet}${task != null ? `/${task}` : item ? `/${item}` : ""}` : "";
+// The end of a route that has a sheet: `/thread/task-7`, `/media`.
+export const sheetSuffix = ({ sheet, item }) => sheet ? `/${sheet}${item ? `/${item}` : ""}` : "";
 // ^ A sheet's link: the open window's route and the sheet, so the chat stays under it. Outside
 // a chat of this project it is the older `#/p/<project>/<sheet>`, which App replaces by the project's chat.
 export function sheetHash(project, sheet, arg = null) {
   const [, first, chat] = location.hash.split("/");
   const here = first === "c" && chatPlace(decodeURIComponent(chat)).id === project;
   const at = here ? `#/c/${chat}` : `#/p/${project}`;
-  return `${at}/${!here && sheet === "task" ? "t" : sheet}${arg != null ? `/${arg}` : ""}`;
+  return `${at}/${sheet}${arg != null ? `/${arg}` : ""}`;
 }
 export function parseRoute(hash) {
   const [, first = "", second, third, fourth] = hash.split("/");

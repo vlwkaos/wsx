@@ -1,0 +1,67 @@
+// What a press on a bubble leaves (web/asks.js `Approval`, web/bubbles.js `conversation`): the
+// buttons under the reply that asks, the pressed one saying what it does, then one line of what
+// came of it in the same place. Run by interact.rs with `node --test`.
+import { register } from "node:module";
+import { test } from "node:test";
+import assert from "node:assert/strict";
+
+const htm = new URL("../web/vendor/htm.js", import.meta.url).href;
+// ^ The page's modules as far as these two reach: `html` builds plain nodes, `useState` keeps nothing.
+const stubs = {
+  "./api.js": "export const api = () => {};",
+  "./lib.js": `import htm from ${JSON.stringify(htm)};
+    export const html = htm.bind((type, props, ...children) => ({ type, props: props ?? {}, children }));
+    export const useState = (value) => [value, () => {}];
+    export const clock = () => "21:50";
+    export const ago = () => "", short = () => "", Icon = () => null;`,
+  "./store.js": "export const can = () => true, shows = () => true, state = {}, chatPlace = () => ({}), sessionLink = () => null;",
+  "./task-api.js": "export const act = (project, item, action) => { globalThis.pressed.push([item.approval, action]); return new Promise(() => {}); };",
+  "./markdown.js": "export const Markdown = () => null;",
+  "./chat.js": "export const Attachments = () => null;",
+  "./reply.js": "export const Quote = () => null;",
+  "./task-words.js": "export const TaskChip = () => null, withChips = () => null;",
+  "./checks.js": "export const checkQuote = () => '', CheckRow = () => null;",
+};
+register(`data:text/javascript,${encodeURIComponent(`
+  const stubs = ${JSON.stringify(stubs)};
+  export function resolve(name, context, next) {
+    return stubs[name] && context.parentURL?.includes("/web/")
+      ? { url: "data:text/javascript," + encodeURIComponent(stubs[name]), shortCircuit: true }
+      : next(name, context);
+  }`)}`);
+globalThis.pressed = [];
+const { Approval } = await import("../web/asks.js");
+const { conversation } = await import("../web/bubbles.js");
+
+// Every node under `node`, itself included.
+const nodes = (node) => Array.isArray(node) ? node.flatMap(nodes)
+  : node && typeof node === "object" ? [node, ...nodes(node.children)] : [];
+const text = (node) => Array.isArray(node) ? node.map(text).join("")
+  : node && typeof node === "object" ? text(node.children) : node === false || node == null ? "" : String(node);
+const buttons = (node) => nodes(node).filter((each) => each.type === "button");
+const draw = (asked) => Approval({ project: 1, asked });
+
+test("an approval of the main chat has its buttons on its bubble, and keeps its line there", () => {
+  const entries = [{ kind: "message", key: "reply-2", id: 2, unix_ms: 100, author: "manager", text: "Run it?", approvals: ["a5"] }];
+  const asked = { approval: "a5", label: "Approve run: install", unix_ms: 90 };
+  const [waiting] = conversation(entries, [asked]);
+  assert.deepEqual(waiting.approvals, [asked]);
+  assert.deepEqual(buttons(draw(waiting.approvals[0])).map((each) => text(each).trim()), ["Deny", "Approve"]);
+
+  const done = { ...asked, done: "Approved run: install" };
+  const [decided] = conversation(entries, [done]);
+  assert.equal(decided.key, waiting.key);
+  assert.notEqual(decided.decided, waiting.decided, "the row is drawn again");
+  const line = draw(decided.approvals[0]);
+  assert.equal(buttons(line).length, 0);
+  assert.equal(text(line), "Approved run: install · 21:50");
+});
+
+test("a press says what it does until the outcome is read", () => {
+  const asked = { approval: "a6", label: "Approve push", unix_ms: 90 };
+  buttons(draw(asked))[1].props.onClick();
+  assert.deepEqual(globalThis.pressed, [["a6", "approve"]]);
+  const after = buttons(draw(asked));
+  assert.equal(text(after[1]).trim(), "Approving…");
+  assert.ok(after.every((each) => each.props.disabled), "no second press");
+});

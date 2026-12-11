@@ -4,7 +4,8 @@
 //! failure notice (web/task-api.js `noteDecisions`, `decisions.test.mjs`), a message's skill
 //! words (web/task-words.js `withChips`, `skills.test.mjs`), where a chat's log is scrolled after
 //! a jump to the end and at a render (web/lib.js `useFollowEnd`, `follow.test.mjs`) and where the
-//! system's back goes (web/store.js `stackUnder`, `openOverlay`, `back.test.mjs`).
+//! system's back goes (web/store.js `stackUnder`, `openOverlay`, `back.test.mjs`) and what a
+//! press on a bubble leaves (web/asks.js, `asks.test.mjs`).
 
 use std::path::Path;
 use std::process::Command;
@@ -22,6 +23,7 @@ fn interaction_recognizers() {
                 "skills.test.mjs",
                 "follow.test.mjs",
                 "back.test.mjs",
+                "asks.test.mjs",
             ]
             .map(|name| tests.join(name)),
         )

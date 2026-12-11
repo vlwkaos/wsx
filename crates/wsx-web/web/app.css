@@ -232,7 +232,6 @@ button.row-open { padding: var(--space-2) 0; border: 0; background: none; text-a
 .trays { flex: none; display: inline-flex; align-items: center; gap: var(--space-2); }
 .tray { display: inline-flex; align-items: center; gap: calc(var(--space-1) / 2); font-size: var(--font-size-sm); font-weight: var(--font-weight-medium); color: var(--color-muted); font-variant-numeric: tabular-nums; }
 .tray .icon { width: var(--space-4); height: var(--space-4); }
-.tray[data-kind="tasks"] .icon { color: var(--color-working); }
 .tray[data-kind="you"] .icon { color: var(--color-attention); }
 .tray[data-tone="danger"] { color: var(--color-danger); }
 .tray[data-tone="attention"] { color: var(--color-attention); }
@@ -940,13 +939,15 @@ body[data-short] .app:not([data-wide]) .slash { max-height: calc(var(--size-cont
 /* Another project's manager is a link to its chat: underlined, 44 px high and wide on the touch rule while the negative margin keeps the name's own line height. */
 a.bubble-author { align-self: flex-start; display: flex; align-items: center; min-width: var(--size-control); min-height: var(--size-control); margin-block: calc(-1 * var(--space-3)); text-decoration: underline; text-underline-offset: var(--space-1); }
 .bubble[data-pending] .bubble-box { color: var(--color-muted); }
-/* An approval the reply asked for: one small tag under the text that opens it in the Needs you list. */
-.bubble-need {
-  position: relative; display: flex; align-items: center; max-width: 100%; min-height: calc(var(--size-control) - 2 * var(--space-2)); margin-top: var(--space-2); padding: 0 var(--space-2);
-  border: var(--border-width) solid var(--color-hairline); border-radius: var(--radius-key); background: none;
-  color: var(--color-attention); font: inherit; font-size: var(--font-size-sm); font-weight: var(--font-weight-medium); text-align: left; cursor: pointer;
-}
-.bubble-need > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* An approval under the bubble that asks (tasks.js `Approval`): its words over Deny and Approve, then one line of what came of it. */
+.ask-label { margin: var(--space-2) 0 0; font-size: var(--font-size-sm); font-weight: var(--font-weight-medium); color: var(--color-attention); overflow-wrap: anywhere; }
+.bubble-box > .status-line { margin-top: var(--space-2); padding-inline: 0; }
+.status-line[data-tone="danger"] { color: var(--color-danger); }
+.asked-line { align-self: stretch; flex: 0 0 auto; }
+/* A task's thread starts with where the task stands (task.js `TaskState`), edge to edge in the thread's log. */
+.thread-state { flex: 0 0 auto; min-width: 0; margin-inline: calc(-1 * var(--space-4)); padding-bottom: var(--space-2); border-bottom: var(--border-width) solid var(--color-hairline); }
+.thread-state > .bar-state, .thread-state > .error { margin: 0; padding-inline: var(--space-4); }
+.reservoir-past { list-style: none; padding: var(--space-1) var(--space-2); }
 /* A thread root's bar, and the way into the thread of an open ask (threads.js `ThreadLink`): a 28 px pill that reaches 44 px. */
 .thread-bar {
   position: relative; display: flex; align-items: center; gap: var(--space-2); max-width: 100%; min-height: calc(var(--size-control) - 2 * var(--space-2));
@@ -993,8 +994,6 @@ a.bubble-author { align-self: flex-start; display: flex; align-items: center; mi
 .thread-log { padding: var(--space-3) var(--space-4); }
 .app[data-wide] .task-sheet[data-side] { z-index: 3; }
 .app[data-wide] .page.manager[data-beside] { padding-right: min(100%, calc(var(--size-rail) * 2)); }
-/* ^ Drawn 28 px like a pill; its ::after reaches the 44 px control size. */
-.bubble-need::after { content: ""; position: absolute; inset: calc(var(--space-2) * -1) 0; }
 /* Wide content scrolls inside its bubble, never the page. */
 .bubble .markdown > :is(.code-block, .table-wrap, .diagram-failed) { align-self: stretch; width: auto; min-width: 0; max-width: 100%; }
 .bubble .markdown > .diagram { width: 100%; min-width: 0; }
@@ -1123,12 +1122,6 @@ a.talk-name::after { content: ""; position: absolute; bottom: 0; left: 50%; tran
    (danger) and a quiet one (Dismiss) have no fill. */
 .need-action:is([data-tone="accent"], :not([data-tone])) { background-color: var(--color-raised); }
 .need-action[data-tone="quiet"] { color: var(--color-muted); }
-/* The bands of the Tasks list: who has the ball (the server's `place.band`). */
-.reservoir-band { list-style: none; display: flex; align-items: center; min-height: var(--size-key); padding-inline: var(--space-2); font-size: var(--font-size-sm); font-weight: var(--font-weight-medium); color: var(--color-muted); }
-.reservoir-body .reservoir-band { padding-inline: 0; }
-/* A task that waits for another sits under it behind a rail. */
-.reservoir .need[data-nest] .row-main, .reservoir .need[data-nest] .row-open { border-left: calc(var(--border-width) * 2) solid var(--color-hairline); padding-left: var(--space-2); }
-.reservoir .need[data-nest="2"] .row-main, .reservoir .need[data-nest="2"] .row-open { margin-left: var(--space-3); }
 /* The task page's chain: the same rows as a connected list. */
 .task-chain { margin-top: var(--space-2); }
 .task-chain-title { margin: 0; font-size: var(--font-size-label); letter-spacing: var(--tracking-label); text-transform: uppercase; color: var(--color-faint); font-weight: var(--font-weight-strong); }
@@ -1150,7 +1143,6 @@ a.talk-name::after { content: ""; position: absolute; bottom: 0; left: 50%; tran
 /* ^ The drawn pill is smaller than the row; its hit area is the control size. */
 .pill::after { content: ""; position: absolute; inset: calc((var(--pill-height) - var(--size-control)) / 2) calc(var(--space-1) * -1); }
 .pill[aria-pressed="true"] { background: var(--color-raised); color: var(--color-text); font-weight: var(--font-weight-strong); }
-.pill[data-kind="tasks"] .icon { color: var(--color-working); }
 .pill[data-kind="you"] .icon { color: var(--color-attention); }
 /* Routines: the last run of an enabled routine failed (danger) or found something (attention). */
 .pill[data-tone="danger"] { color: var(--color-danger); }
@@ -1194,7 +1186,6 @@ body[data-keyboard] .task-sheet { padding-bottom: 0; }
 .task-sheet .bar { touch-action: none; }
 /* ^ The sheet gives Back the focus when it opens; its ring stays inside the screen edge. */
 .task-sheet .bar .icon-button:focus-visible { outline-offset: calc(-1 * var(--focus-width)); }
-.task-sheet .task-page { flex: 1; min-height: 0; }
 .app[data-wide] .task-sheet {
   inset: 0 0 0 auto; margin: 0; width: min(100%, calc(var(--size-rail) * 2)); height: 100%;
   border-top: 0; border-left: var(--border-width) solid var(--color-hairline); border-radius: var(--radius-sheet) 0 0 var(--radius-sheet);
@@ -1243,7 +1234,6 @@ body[data-keyboard] .task-sheet { padding-bottom: 0; }
 
 /* Hook: .task-page — one task: where it stands with its one action, a brief's open questions
    and additions, the report folded, the talk, its history. */
-.task-page .scroll { padding-block: var(--space-2) var(--space-4); }
 /* ^ Every sheet page: its body starts a gap under the bar, so the first line never sits on the bar's rule. */
 /* The actions sit on a line of their own under the state; a button keeps the width of its word and never shrinks (the small
    button, above); its margin lets its box take the layout height of the 36 px pill. */
@@ -1306,7 +1296,6 @@ body[data-keyboard] .task-sheet { padding-bottom: 0; }
 .bubble .check-acts, .app[data-wide] .bubble .check-acts { align-self: flex-end; }
 .bubble .need-error { padding: var(--space-2) 0 0; }
 /* All passed, in the top bar, lines up with the items' buttons. */
-.check-all { margin-right: var(--space-2); }
 .task-overlaps { list-style: none; margin: 0; padding: 0 var(--space-4); display: flex; flex-direction: column; gap: var(--space-2); font-size: var(--font-size-sm); overflow-wrap: anywhere; }
 .fold-head { display: flex; align-items: center; gap: var(--space-1); cursor: pointer; list-style: none; min-height: var(--size-control); padding-block: 0; }
 .fold-head::-webkit-details-marker { display: none; }

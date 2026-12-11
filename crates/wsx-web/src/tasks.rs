@@ -24,8 +24,8 @@ use wsx_core::task::{
     self, call_socket, call_task_host,
     chains::Chains,
     chat_host::{
-        decided_request, last_line, pending_approvals, waiting_approvals, ApprovalLine, Author,
-        ChatEntry, ChatEvent, ChatRequest, ChatResponse,
+        decided_request, last_line, pending_approvals, ApprovalLine, Author, ChatEntry, ChatEvent,
+        ChatRequest, ChatResponse,
     },
     checks, copy, ledger,
     needs::{self, Ask, AskKind, Attention, Word},
@@ -372,17 +372,6 @@ fn build_overview(
         "approvals": approvals_open,
         "working": working,
         "counts": counts,
-        // ^ What the owner approved in the chat that runs when a task lands (docs/tasks.md "Approvals").
-        "waiting": waiting_approvals(&approvals)
-            .into_iter()
-            .filter_map(|line| match line {
-                ApprovalLine::Request { id, action, task, after, .. } => Some(json!({
-                    "approval": id, "action": owner::action_name(*action), "task": task,
-                    "after": after, "label": owner::waiting_label(line),
-                })),
-                _ => None,
-            })
-            .collect::<Vec<_>>(),
         // ^ What the owner checks of landed tasks (docs/tasks.md "To check").
         "to_check": open_checks.len(),
         "check_items": open_checks,
@@ -814,17 +803,6 @@ pub fn chat(
         "skipped": page.skipped,
         "paused_until": task::chat::paused_until(&page.log),
         "asks": page.asks.iter().map(|ask| ask.id).collect::<Vec<_>>(),
-        // ^ This chat's own pending approvals, as the overview lists the first chat's.
-        "approvals": pending_approvals(&approvals)
-            .into_iter()
-            .filter_map(|line| {
-                approval_item(line, |id| {
-                    let dir = open_task(scope, id).ok()?;
-                    let record = dir.read_record().ok()?;
-                    view::readable_title(&dir, &record)
-                })
-            })
-            .collect::<Vec<_>>(),
         "running": status.is_some(),
         "busy": busy,
         "activity": if busy { activity } else { None },

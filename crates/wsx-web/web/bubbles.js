@@ -17,7 +17,7 @@ const leading = (row) => row.task != null && row.text.startsWith(`#${row.task} `
 
 // The conversation in time order: the chat route's rows, which wsx-core `chat_rows` classifies
 // (kind, author and name, tag, asks, post, quote), with the
-// To check items at the time each was added and the pending approvals each reply carries
+// To check items at the time each was added and the approvals each reply carries
 // (docs/web-client-tasks.md "Project screen").
 // `asks`: the ids of the open questions in the newest read (wsx-core `open_asks`), also for
 // rows an earlier read brought.
@@ -33,6 +33,8 @@ export function conversation(entries, approvals = [], checks = [], asks = [], ma
     thread_state: row.thread_state === "lead_working" ? open.get(row.key) ?? "done" : row.thread_state,
     reading: reading.includes(row.key),
     approvals: row.approvals && approvals.filter((item) => row.approvals.includes(item.approval)),
+    // ^ A decided approval changes a row that may not change itself: the row is drawn again.
+    decided: row.approvals && approvals.map((item) => row.approvals.includes(item.approval) ? item.done ?? "" : "").join(""),
   });
   const rows = entries.map(read);
   // ^ What is open now, placed by the server (wsx-core `thread::open_now`) and whole in every
@@ -121,14 +123,6 @@ const relativeOf = (project) => {
   return relatives.get(project);
 };
 
-// The approvals a manager reply asked for, as one small tag each under the bubble: it opens the
-// For you list at that approval's row (docs/web-client-tasks.md
-// "Project screen"). A decided approval is no longer in `items`, so its tag goes.
-const NeedTags = ({ items, onShow }) => items.map((item) => html`
-  <button class="bubble-need" type="button" key=${item.approval} onClick=${() => onShow(item.approval)} aria-label=${`Show in For you: ${item.label}`}>
-    <span>Your turn: ${item.label}</span>
-  </button>`);
-
 // ^ The chat of a row's peer key as wsx-core's `Party::from_key` reads it: `chat:<name>`.
 const peerChat = (peer) => peer?.startsWith("chat:") ? peer.slice(5) : null;
 
@@ -153,7 +147,7 @@ const Author = ({ name, target }) => target
 
 // One message. `home` turns its text runs into task chips; a message of another project's chat
 // reads its bare `#n` as that project's task.
-export function Bubble({ project, row, words: home, fresh, onNeed, link }) {
+export function Bubble({ project, row, words: home, fresh, asking, link }) {
   const out = row.author === "owner";
   const own = row.author === "manager";
   const peer = row.author.startsWith("peer:") ? row.author.slice(5) : null;
@@ -170,7 +164,7 @@ export function Bubble({ project, row, words: home, fresh, onNeed, link }) {
     ? html`<div class="bubble-body" id=${id}>${quoted}${row.text && html`<p class="prose">${words ? words(row.text) : row.text}</p>`}</div><${Attachments} files=${row.attachments} />`
     : html`<div class="bubble-body" id=${id}>${quoted}<${Markdown} text=${row.text} files=${row.attachments} words=${words} relative=${relativeOf(project)} prose /></div>
       <${Attachments} files=${row.attachments} />
-      ${onNeed && row.approvals?.length > 0 && html`<${NeedTags} items=${row.approvals} onShow=${onNeed} />`}`;
+      ${asking}`;
   // ^ `link`: a thread root's bar, or the way into the thread of an open ask (threads.js `ThreadLink`).
   const attrs = {
     "data-peer": peer == null ? null : peerColor(peer), "data-fresh": fresh ? "" : null,

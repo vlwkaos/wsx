@@ -6,6 +6,7 @@ import { ago, html, useEffect, useFollowEnd } from "./lib.js";
 import { SheetBar } from "./ui.js";
 import { Dots, runs } from "./bubbles.js";
 import { useReply } from "./reply.js";
+import { TaskState } from "./task.js";
 
 // The main chat's rows and each thread's bar (reply count and newest reply), by root key. A row in
 // a thread stays out of the main chat, also the one that asks: its root's bar says so. A row whose
@@ -64,7 +65,7 @@ export function ThreadLink({ row, bar, onOpen }) {
 // (lib.js `useFollowEnd`), and goes to it when the owner's own message comes in. `reading`: the
 // places the lead's running turn holds an unanswered message in; `typing` shows in this thread
 // when it is one.
-export function ThreadPage({ item: key, rows = [], draw, composer, onClose, onReply, grip, reading = [], typing = null }) {
+export function ThreadPage({ project, item: key, rows = [], draw, composer, onClose, onReply, grip, reading = [], typing = null }) {
   const shown = rowsOf(rows, key).map((row) => ({ ...row, first: undefined, last: undefined }));
   runs(shown, (row) => row.kind === "message");
   const root = rows.find((row) => row.key === key)?.thread ?? key;
@@ -73,12 +74,14 @@ export function ThreadPage({ item: key, rows = [], draw, composer, onClose, onRe
   const [logRef, menu] = useReply(onReply, log);
   const newest = shown.at(-1);
   useEffect(() => { if (newest?.author === "owner") toEnd(); }, [newest?.key]);
+  const task = Number(/^task-(\d+)$/.exec(root)?.[1]) || null;
   return html`
-    <div class="page task-page thread-page">
-      <${SheetBar} grip=${grip} onClose=${onClose}><span class="bar-label">Thread</span></${SheetBar}>
+    <div class="page thread-page">
+      <${SheetBar} grip=${grip} onClose=${onClose}><span class="bar-label">${task ? `#${task}` : "Thread"}</span></${SheetBar}>
       <div class="log thread-log" ref=${logRef} onScroll=${scrolled} role="log" aria-label="Thread">
+        ${task && html`<${TaskState} key=${task} project=${project} task=${task} />`}
         ${shown.length ? shown.map((row) => draw(row, false, true))
-          : html`<p class="empty">This thread is not in the part of the chat that is read.</p>`}
+          : !task && html`<p class="empty">This thread is not in the part of the chat that is read.</p>`}
         ${reading.includes(root) && typing}
       </div>
       ${composer}

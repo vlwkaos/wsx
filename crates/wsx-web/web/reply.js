@@ -43,8 +43,8 @@ export function Quote({ quote, id = null, check = null, thread = null, project =
       && !other.contains(button);
     const target = check != null || id != null ? log?.querySelector(`[data-id="${check ?? id}"]`)
       : thread == null ? [...(log?.querySelectorAll("[data-quote]") ?? [])].filter(above).at(-1) : null;
-    if (!target && check != null) {
-      location.hash = sheetHash(project, "checks", check);
+    if (!target && check != null && thread != null) {
+      location.hash = sheetHash(project, "thread", thread);
       return;
     }
     if (!target && (id != null || thread != null)) {

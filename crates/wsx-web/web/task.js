@@ -9,9 +9,7 @@ import { act } from "./task-api.js";
 import { statusTone, TaskChip, withChips } from "./task-words.js";
 import { Bubble } from "./bubbles.js";
 import { quoteSplit } from "./reply.js";
-import { SheetBar } from "./ui.js";
 import { TaskStory } from "./story.js";
-import { CheckRow } from "./checks.js";
 import { usageLine } from "./usage.js";
 
 const MESSAGE_WORDS = { prompt: "Asked", steer: "Steered", add: "Added" };
@@ -88,7 +86,7 @@ const commitSubjects = (body = "") => body.split("\n").filter((line) => /^[0-9a-
 
 // The top of a landed task's sheet, open: what changed in the worker's `changed` lines, whether it is
 // live (the ledger's deploy), what proves it and what is left open (docs/design/task-asks/README.md).
-function LandedReport({ project, detail, report, words, checkRows, openChecks }) {
+function LandedReport({ project, detail, report, words }) {
   const entries = detail.timeline.entries;
   const commit = entries.findLast((entry) => entry.kind === "landed")?.commit;
   const files = entries.findLast((entry) => entry.kind === "revision")?.paths_total;
@@ -114,9 +112,9 @@ function LandedReport({ project, detail, report, words, checkRows, openChecks })
         </ul>
         ${evidence.length > 2 && html`<p class="note report-more">${evidence.length - 2} more proofs, in History</p>`}
       </section>`}
-    ${(left.length > 0 || openChecks) && html`
-      <section class="task-section" aria-label="Left open"><h2 class="task-heading">Left open<span class="fold-note"> · ${left.length + (openChecks ? detail.to_check.filter((item) => item.state === "open").length : 0)}</span></h2>
-        ${left.length > 0 && list(left)}${openChecks && checkRows}</section>`}`;
+    ${left.length > 0 && html`
+      <section class="task-section" aria-label="Left open"><h2 class="task-heading">Left open<span class="fold-note"> · ${left.length}</span></h2>
+        ${list(left)}</section>`}`;
 }
 
 // An action's error, kept while the page re-renders.
@@ -158,7 +156,10 @@ const keepDetail = (key, value) => {
   details.set(key, value);
   if (details.size > DETAILS_KEPT) details.delete(details.keys().next().value);
 };
-export function TaskPage({ project, task, onClose, onMention, onReply, grip }) {
+// A task's thread starts with where the task stands (docs/web-client-tasks.md "Task thread"):
+// its state, what changed, the actions that are no ask's (Take over, Hand back, All passed) and
+// the rest folded. Land, Close, Approve and Deny sit on the bubble that asks.
+export function TaskState({ project, task }) {
   const store = useStore();
   const [detail, setDetail] = useState(() => details.get(`${project}/${task}`) ?? null);
   const [failure, setFailure] = useState("");
@@ -184,73 +185,41 @@ export function TaskPage({ project, task, onClose, onMention, onReply, grip }) {
   const action = useAction(project, task);
   const words = withChips(project);
 
-  const top = html`
-    <${SheetBar} grip=${grip} onClose=${onClose}>
-      <span class="bar-label">#${task}</span>${detail?.status && html`<span class="bar-state" data-tone=${statusTone(detail)}>${detail.status.label}</span>`}
-    </${SheetBar}>`;
-  if (!detail) return html`<div class="page">${top}${failure ? html`<p class="error empty">${failure}</p>` : html`<${Loading} />`}</div>`;
+  if (!detail) return failure ? html`<p class="error empty">${failure}</p>` : html`<${Loading} />`;
 
-  const actions = detail.actions;
   const acting = can("task_act");
   const busy = Boolean(action.busy);
-  const approval = (request) => ({ kind: "approval", approval: request.id, label: request.label });
-  // ^ Words on every width: the sheet's actions are few, and × and ✓ mean Fail and Pass in To check.
-  // ^ One filled button: the decision the owner is asked for (Approve, Answer; Land only when no Answer waits).
-  const decision = actions.includes("answer") ? "answer" : detail.approvals.length ? "approve" : "land";
-  const button = (label, onClick, { decides, ...extra } = {}) => html`
-    <button class=${decides ? "button button-primary" : "button"} type="button" disabled=${busy} onClick=${onClick} ...${extra}>${label}</button>`;
-  // ^ The story above says what each action is for; the row holds the buttons alone.
+  const actions = detail.actions;
+  const open = detail.to_check.filter((item) => item.state === "open");
+  const button = (label, onClick, extra = {}) => html`
+    <button class="button button-sm" type="button" disabled=${busy} onClick=${onClick} ...${extra}>${label}</button>`;
+  const passAll = () => action.run("pass", { kind: "checks", ids: open.map((item) => item.id) });
   const buttons = acting ? [
-    ...detail.approvals.map((request) => html`
-      ${detail.approvals.length > 1 && html`<p class="task-approval">${request.label}</p>`}
-      ${button("Deny", () => action.run("deny", approval(request)), { "aria-label": `Deny: ${request.label}` })}
-      ${button("Approve", () => action.run("approve", approval(request)), { "aria-label": request.label, decides: decision === "approve" })}`),
-    // ^ The owner talks to the manager: the composer gets the mention, and the dialog closes in
-    // the tap, since a modal dialog makes the composer inert and a phone raises its keyboard
-    // only for a focus in the tap (docs/web-client-tasks.md "Task sheet").
-    actions.includes("answer") && button("Answer", (event) => {
-      event.currentTarget.closest("dialog").close();
-      onMention(task);
-    }, { "aria-label": `Answer #${task}: mention it in the chat`, decides: decision === "answer" }),
-    actions.includes("land") && button(action.busy === "land" ? "Landing…" : "Land", () => action.run("land"), { decides: decision === "land" }),
-    // ^ A task that changed nothing has Close where Land would be (wsx-core `view::owner_actions`).
-    actions.includes("close") && button(action.busy === "close" ? "Closing…" : "Close", () => action.run("close"), { decides: decision === "land" }),
     // ^ By hand: the owner's own session in the task's copy, with the worker's conversation.
-    // ^ The tooltip says the rest (docs/web-client-tasks.md "Task sheet").
     actions.includes("hand") && button(action.busy === "hand" ? "Taking over…" : "Take over", () => action.run("hand"), { title: "Stops the worker; you continue in its session" }),
     actions.includes("handback") && button(action.busy === "handback" ? "Handing back…" : "Hand back", () => action.run("handback")),
+    open.length > 1 && button(action.busy === "pass" ? "Passing…" : "All passed", passAll),
   ].filter(Boolean) : [];
-  // ^ The main checkout's changed files this land would overwrite, said before the press
+  // ^ The main checkout's changed files a land would overwrite, said before the press
   // (docs/tasks.md "Landing"); Land stays, it refuses until they are committed or stashed.
   const blocked = acting && actions.includes("land") && detail.land_blocked_by?.length > 0 && html`
     <p class="task-approval" role="note">Land stops: ${detail.default_branch} has uncommitted changes in ${detail.land_blocked_by.join(", ")}. Commit or stash them in the main checkout first.</p>`;
   const report = sections(detail.report);
   const entries = detail.timeline.entries;
-  // ^ Open items are the owner's to act on, so they stay outside the folds.
-  const toCheck = detail.to_check.some((item) => item.state === "open");
   const landed = detail.state === "landed";
-  const parts = landed ? [] : PARTS.filter((title) => report[title] != null && !(toCheck && title === "To check"));
-  const reportNoted = reportNote(report, detail, toCheck);
-  const checkRows = html`
-    <ul class="check-list">${detail.to_check.map((item) => html`
-      <${CheckRow} key=${item.id} project=${project} item=${item} revision=${detail.revision} onChanged=${load} onReply=${onReply} />`)}
-    </ul>`;
+  const parts = landed ? [] : PARTS.filter((title) => report[title] != null && title !== "To check");
+  const reportNoted = reportNote(report, detail, open.length > 0);
   return html`
-    <div class="page task-page">
-      ${top}
-      <div class="scroll">
-        <${TaskStory} project=${project} detail=${detail} words=${words}>${buttons.length ? html`
+    <section class="thread-state task-page" aria-label=${`Task ${task}`}>
+        <p class="bar-state" data-tone=${statusTone(detail)}>#${task}${detail.status ? ` · ${detail.status.label}` : ""}</p>
+        <${TaskStory} project=${project} detail=${detail} words=${words}>${buttons.length || blocked ? html`
           <div class="task-next" role="group" aria-label="Actions">
             <div class="actions">${buttons}</div>
             ${blocked}
           </div>` : null}</${TaskStory}>
+        ${action.error && html`<p class="error" role="alert">${action.error}</p>`}
 
-        ${landed && html`<${LandedReport} project=${project} detail=${detail} report=${report} words=${words} checkRows=${checkRows} openChecks=${toCheck} />`}
-        ${toCheck && !landed && html`
-          <section class="task-section" aria-label="To check">
-            <h2 class="task-heading">To check<span class="fold-note"> · ${checkNote("", detail)}</span></h2>
-            ${checkRows}
-          </section>`}
+        ${landed && html`<${LandedReport} project=${project} detail=${detail} report=${report} words=${words} />`}
         ${detail.conflict && detail.overlaps.length ? html`
           <section class="task-section" aria-label="Shared files">
             <h2 class="task-heading">Shared files</h2>
@@ -265,16 +234,11 @@ export function TaskPage({ project, task, onClose, onMention, onReply, grip }) {
         ${parts.length > 0 && html`
           <details class="task-section task-fold">
             <summary class="task-heading fold-head"><${Icon} name="chevron" />Report${reportNoted && html`<span class="fold-note"> · ${reportNoted}</span>`}</summary>
-            ${parts.map((title) => {
-              // ^ Items on the project's list are live: Pass and Fail act on it, landed or not.
-              const live = title === "To check" && detail.to_check.length;
-              return html`
-                <section class="task-part" key=${title} aria-label=${title}>
-                  <h3 class="task-heading">${title}${title === "To check" && html`<span class="fold-note"> · ${checkNote(report[title], detail)}</span>`}</h3>
-                  ${live ? checkRows
-                    : html`<div class="task-body"><${Markdown} text=${partBody(title, report[title])} words=${words} prose /></div>`}
-                </section>`;
-            })}
+            ${parts.map((title) => html`
+              <section class="task-part" key=${title} aria-label=${title}>
+                <h3 class="task-heading">${title}</h3>
+                <div class="task-body"><${Markdown} text=${partBody(title, report[title])} words=${words} prose /></div>
+              </section>`)}
           </details>`}
         ${detail.talk.length ? html`
           <details class="task-section task-fold">
@@ -297,7 +261,5 @@ export function TaskPage({ project, task, onClose, onMention, onReply, grip }) {
             })}
           </ol>
         </details>
-      </div>
-      ${action.error && html`<p class="error chat-error" role="alert">${action.error}</p>`}
-    </div>`;
+    </section>`;
 }

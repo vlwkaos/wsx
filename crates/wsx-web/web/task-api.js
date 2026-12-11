@@ -46,15 +46,6 @@ export function useForYou() {
   return store.forYou;
 }
 
-// Actions whose outcome the chat already shows ("Approved land #3", the worker's "#3 · done").
-const SAID_IN_CHAT = new Set(["approve", "deny"]);
-
-// What a fixed action did, as a notice: wsx's own answer, unless the chat says it already.
-function announce(name, action, answer) {
-  if (SAID_IN_CHAT.has(action) || (action === "land" && answer.state === "landed")) return;
-  toast(`${name}: ${answer.message || "done"}`);
-}
-
 // An approved action that failed or did not run is a failure the owner acts on: it stays until
 // dismissed. A run under way is neither; its end is a line in the chat. Decisions seen before this page loaded say nothing, and neither does one the
 // owner gave in the chat: the manager runs that action itself and replies with its result.
@@ -75,15 +66,14 @@ export function noteDecisions(overview) {
   }
 }
 
-// One fixed action. A success says what wsx did.
+// One fixed action. What came of it stays where it was pressed, from the next read.
 export async function act(project, item, action) {
-  const path = item.kind === "approval"
-    ? `api/tasks/${project}/approvals/${item.approval}/${action}`
-    : item.kind === "question" ? `api/tasks/${project}/asks/${item.ask}/${action}`
-    : `api/tasks/${project}/t/${item.task}/${action}`;
-  const answer = await api(path, { method: "POST", json: {} });
-  const name = item.kind === "approval" || item.kind === "question" ? item.label : `#${item.task}`;
-  announce(name, action, answer);
+  const path = item.kind === "approval" ? `approvals/${item.approval}/${action}`
+    : item.kind === "question" ? `asks/${item.ask}/${action}`
+    : `t/${item.task}/${action}`;
+  const post = (at) => api(`api/tasks/${project}/${at}`, { method: "POST", json: {} });
+  // ^ All passed passes the task's own open items, one by one.
+  if (item.kind === "checks") for (const id of item.ids) await post(`checks/${id}/pass`);
+  else await post(path);
   await loadTasks(project);
-  return answer;
 }

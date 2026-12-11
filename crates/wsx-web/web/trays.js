@@ -8,8 +8,6 @@ import { routineCounts, routineWords } from "./routines.js";
 // A count of 0 has no pill, except none: Routines shows only while a run needs a look (its count is
 // the enabled ones; its tone is the worst last run).
 export const TRAYS = [
-  // ^ Tasks: every open task.
-  { key: "tasks", icon: "play", label: "Tasks", count: (c) => c.open, words: (c) => `${c.open} ${c.open === 1 ? "task" : "tasks"}` },
   // ^ Threads: every open thread, the owner's turn and the lead's (wsx-core `thread::open_count`).
   // The accent only while one is the owner's turn (`turns`); For you is the list's filter on those.
   { key: "threads", icon: "reply", label: "Threads", count: (c) => c.threads, words: (c) => `${c.threads} ${c.threads === 1 ? "thread" : "threads"}${c.turns ? `, ${c.turns} for you` : ""}`, tone: (c) => c.turns ? "attention" : null },

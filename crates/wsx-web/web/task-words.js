@@ -28,7 +28,9 @@ function useAfter(flag, ms) {
 // and the tone that repeats it. Colour marks the owner's turn; working keeps its own.
 const STAGES = { your_turn: "attention", in_progress: "working", stopped: "attention", live: "muted", closed: "muted" };
 export const taskStage = (task) => [task?.word?.toLowerCase() ?? "", STAGES[task?.stage] ?? "muted"];
-export const taskLink = (project, task) => sheetHash(project, "task", task);
+export const WORDS = { your_turn: "Your turn", in_progress: "In progress", stopped: "Stopped", live: "Live", closed: "Closed" };
+// ^ A task is one thread: every mark of it opens that.
+export const taskLink = (project, task) => sheetHash(project, "thread", `task-${task}`);
 
 // ^ A task whose worker's turn runs: nothing else holds it (the server's `status.waits_on`,
 // wsx-core `status::waits_on`, holder `host`). Its dot pulses; a ready task, a plan, a worker
@@ -42,8 +44,6 @@ export const rowLine = (task) => ({
   glyph: ["host", "check"].includes(task.status?.waits_on?.kind) ? "play" : "pause",
   text: [task.status?.label, task.flow?.phrase, agentWords(task.agent)].filter(Boolean).join(" · "),
 });
-// ^ The Tasks list's bands: who has the ball. What waits for the owner is the For you list's, not a band.
-export const BANDS = { moving: "Moving", waiting: "Waiting" };
 // The open tasks in `task`'s group, in the list's order: upstream, itself, downstream.
 export const chainOf = (tasks, task) => {
   const root = task?.flow?.place?.root;
