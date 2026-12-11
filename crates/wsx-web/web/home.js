@@ -168,7 +168,8 @@ function FolderSheet({ row, folders, onPick, onClose }) {
 // a row opens that place. Kept while the page stays open, so Back lands on the same view.
 let homeView = "chats";
 const FEED_SHOWN = 50;
-const activityOf = (rows) => rows.flatMap(({ chat }) => (chat.feed ?? []).map((event) => ({ ...event, chat: chat.name, shown: chat.shown })))
+// ^ A chat that is not a project's main chat names its projects, as its Chats row does.
+const activityOf = (rows) => rows.flatMap(({ chat, main }) => (chat.feed ?? []).map((event) => ({ ...event, chat: chat.name, shown: chat.shown, projects: main ? null : chat.projects.join(", ") })))
   .sort((left, right) => right.unix_ms - left.unix_ms).slice(0, FEED_SHOWN);
 const eventHref = (event) => `${chatHash(event.chat)}${event.thread ? `/thread/${event.thread}` : ""}`;
 
@@ -186,7 +187,7 @@ function ActivityList({ events, now }) {
                 </span>
                 <span class="time">${ago(now - event.unix_ms)}</span>
               </span>
-              <span class="row-context">${event.who}: ${event.line}</span>
+              <span class="row-context">${event.projects ? html`<span class="row-proj">${event.projects} · </span>` : null}${event.who}: ${event.line}</span>
             </span>
           </a>
         </li>`)}

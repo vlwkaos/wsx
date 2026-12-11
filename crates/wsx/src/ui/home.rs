@@ -330,7 +330,8 @@ fn chat_lines(home: &Home, width: usize) -> Listed {
 }
 
 /// Activity's rows, two lines each as the web's: the chat and the place, a dot ahead of an
-/// unread one and the time since; under it who said what.
+/// unread one and the time since; under it the projects of a chat that is not a main chat (as
+/// Chats shows them), then who said what.
 fn said_lines(home: &Home, width: usize) -> Listed {
     if home.said.is_empty() {
         let words = match home.reads_said() {
@@ -359,11 +360,17 @@ fn said_lines(home: &Home, width: usize) -> Listed {
             Span::raw(pad),
             Span::styled(when, Style::default().fg(theme::TEXT_SUBTLE)),
         ]);
+        let projects = match said.projects.is_empty() {
+            true => String::new(),
+            false => format!("{} · ", said.projects),
+        };
+        let projects = truncate_to_width(&projects, block.saturating_sub(2));
         let words = format!("{}: {}", event.who, event.line);
-        let words = truncate_to_width(&words, block.saturating_sub(2));
-        let pad = " ".repeat(block.saturating_sub(2 + cells(&words)));
+        let words = truncate_to_width(&words, block.saturating_sub(2 + cells(&projects)));
+        let pad = " ".repeat(block.saturating_sub(2 + cells(&projects) + cells(&words)));
         let second = Line::from(vec![
             Span::raw("  "),
+            Span::styled(projects, Style::default().fg(theme::TEXT_SUBTLE)),
             Span::styled(words, Style::default().fg(theme::TEXT_MUTED)),
             Span::raw(pad),
         ]);

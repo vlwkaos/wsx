@@ -90,6 +90,9 @@ pub struct Said {
     pub chat: Option<String>,
     /// The chat's shown name.
     pub shown: String,
+    /// The projects a chat that is not its project's main chat runs in, as Chats shows them;
+    /// empty for a main chat, whose name is its project's.
+    pub projects: String,
     pub event: feed::Event,
 }
 
@@ -311,7 +314,12 @@ impl Home {
             .map(|row| {
                 let (name, path) = self.projects[row.project].clone();
                 let chat = (!row.main).then(|| row.chat.clone());
-                (row.project, name, path, chat, row.shown.clone())
+                let projects = if row.main {
+                    String::new()
+                } else {
+                    row.projects.join(", ")
+                };
+                (row.project, name, path, chat, row.shown.clone(), projects)
             })
             .collect();
         let (tx, rx) = mpsc::sync_channel(1);
@@ -319,7 +327,7 @@ impl Home {
         std::thread::spawn(move || {
             let read = || -> anyhow::Result<Vec<Said>> {
                 let mut said = Vec::new();
-                for (project, name, path, chat, shown) in chats {
+                for (project, name, path, chat, shown, projects) in chats {
                     let store = store::project_id(&name, &path);
                     let dir = ChatDir::existing_in(&store, chat.as_deref())?;
                     let settings = load_task_config(&path).unwrap_or_default();
@@ -328,6 +336,7 @@ impl Home {
                         project,
                         chat: chat.clone(),
                         shown: shown.clone(),
+                        projects: projects.clone(),
                         event,
                     }));
                 }
@@ -1400,6 +1409,8 @@ mod tests {
             .status();
         assert!(git.unwrap().success());
         let project = store::project_id("demo", &main);
+        // ^ The first chat is the project's main chat; `qa` is another one.
+        chats::create(&project, "lead", None, None, false).unwrap();
         chats::create(&project, "qa", None, None, false).unwrap();
         let log = [
             json!({ "unix_ms": 100, "kind": "message", "id": 1, "from": "owner", "text": "status?" }),
@@ -1435,6 +1446,8 @@ mod tests {
             [(Some("reply-2"), "#3 and #4."), (None, "Two tasks run.")]
         );
         assert!(home.said[0].event.unread);
+        // ^ A chat that is not its project's main chat names its project, as its Chats row does.
+        assert_eq!(home.said[0].projects, "demo");
 
         home.key(&Action::Select);
         wait(&mut home, &|home| {
