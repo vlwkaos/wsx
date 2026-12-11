@@ -687,6 +687,15 @@ pub struct ChatRow {
     /// On a thread's root: a lead reply the owner has not read (`thread::mark_unread`).
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub unread: bool,
+    /// On a thread's root: where it is in its life (`thread::set_life`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub life: Option<super::thread::ThreadLife>,
+    /// On a task's thread: the task's word, shown as the thread's state.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub word: Option<super::needs::Word>,
+    /// A task's root made only so its thread is listed and opens: the main chat leaves it out.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub listed_only: bool,
 }
 
 impl ChatRow {
@@ -732,6 +741,9 @@ impl ChatRow {
             thread: None,
             thread_state: None,
             unread: false,
+            life: None,
+            word: None,
+            listed_only: false,
         }
     }
 
@@ -769,6 +781,8 @@ pub struct Reading {
     pub asks: Vec<super::needs::Ask>,
     /// Every To check item of the viewer's tasks, decided ones too.
     pub checked: Vec<CheckItem>,
+    /// This chat's tasks that are not closed (`needs::Attention`): each has a thread.
+    pub tasks: Vec<super::needs::TaskThread>,
 }
 
 /// The one read of a chat for the web, the TUI and `wsx chat read`: the names the viewer sees
@@ -809,10 +823,11 @@ pub fn read_for(
         )?,
         None => Page::default(),
     };
-    let asks = dir.map_or_else(Vec::new, |dir| {
-        let attention = super::needs::Attention::read(store_id, settings.land_auto);
+    let (asks, tasks) = dir.map_or_else(Default::default, |dir| {
+        let mut attention = super::needs::Attention::read(store_id, settings.land_auto);
         super::thread::follow_tasks(&mut page.rows, &attention.words);
-        attention.of(&dir.chat)
+        let tasks = attention.tasks.remove(&dir.chat).unwrap_or_default();
+        (attention.of(&dir.chat), tasks)
     });
     Ok(Reading {
         page,
@@ -820,6 +835,7 @@ pub fn read_for(
         items,
         asks,
         checked: every,
+        tasks,
     })
 }
 

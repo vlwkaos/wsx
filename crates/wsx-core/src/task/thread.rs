@@ -5,7 +5,7 @@
 use super::chat::{ChatRow, RowKind, Speaker};
 use super::chat_host::{first_line, Author, ChatEntry, ChatEvent, Thread, STOPPED_BY_OWNER};
 use super::checks::{CheckItem, CheckState};
-use super::needs::{self, Ask, AskKind, Word};
+use super::needs::{self, Ask, AskKind, TaskThread, Word};
 use super::view::clip;
 use serde::Serialize;
 use std::collections::{HashMap, HashSet};
@@ -370,19 +370,57 @@ pub fn read_since(log: &[ChatEntry], key: &str, unix_ms: u64) -> bool {
     })
 }
 
-/// The threads to list: roots that ask the owner, wait for the lead or have an unread reply,
-/// asking first, then unread, then working, the newest first.
+/// Where a thread is in its life: the one value that decides the Threads list, the Home feed, a
+/// chat's own feed and pushes. It is read from the stored log, tasks and asks; `Past` also from
+/// the clock, so no second copy of it is stored. ref: docs/design/approve-feedback/README.md
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ThreadLife {
+    /// Something waits on the owner or the lead, or a message the owner has not read.
+    Active,
+    /// Nothing waits and all is read: listed below the active ones.
+    Quiet,
+    /// Quiet with no message for `tasks.chats.threadPastDays`: not listed, found by
+    /// `wsx chat search` and the list's "Past threads".
+    Past,
+}
+
+const DAY_MS: u64 = 24 * 60 * 60 * 1000;
+
+/// Set `life` on each thread root of `rows`, after its state (`mark_asks`, `task_roots`) and
+/// `unread` (`mark_unread`) are set. A new message of anyone in the thread starts its days again.
+pub fn set_life(rows: &mut [ChatRow], now: u64, past_days: u32) {
+    let mut newest: HashMap<String, u64> = HashMap::new();
+    for row in rows.iter() {
+        let key = row.thread.as_ref().unwrap_or(&row.key);
+        let at = newest.entry(key.clone()).or_default();
+        *at = (*at).max(row.unix_ms);
+    }
+    let past = u64::from(past_days).saturating_mul(DAY_MS);
+    for row in rows.iter_mut().filter(|row| row.thread_state.is_some()) {
+        let at = newest.get(&row.key).copied().unwrap_or(row.unix_ms);
+        row.life = Some(if is_open(row) || row.unread {
+            ThreadLife::Active
+        } else if now.saturating_sub(at) < past {
+            ThreadLife::Quiet
+        } else {
+            ThreadLife::Past
+        });
+    }
+}
+
+/// The threads of `rows` by life (`set_life`), the past ones last: your turn, stopped, unread,
+/// then the lead's turn, the newest first. A reader leaves the past ones behind "Past threads".
 pub fn listed(rows: &[ChatRow]) -> Vec<&ChatRow> {
     let rank = |row: &ChatRow| match row.thread_state {
+        _ if row.word == Some(Word::Stopped) => 1,
         Some(ThreadState::YourTurn) => 0,
-        _ if row.unread => 1,
-        _ => 2,
+        _ if row.unread => 2,
+        Some(ThreadState::LeadWorking) => 3,
+        _ => 4,
     };
-    let mut list: Vec<&ChatRow> = rows
-        .iter()
-        .filter(|row| row.unread || is_open(row))
-        .collect();
-    list.sort_by_key(|row| (rank(row), std::cmp::Reverse(row.unix_ms)));
+    let mut list: Vec<&ChatRow> = rows.iter().filter(|row| row.life.is_some()).collect();
+    list.sort_by_key(|row| (row.life, rank(row), std::cmp::Reverse(row.unix_ms)));
     list
 }
 
@@ -543,21 +581,75 @@ pub fn mark_asks(rows: &mut Vec<ChatRow>, asks: &[Ask]) {
     }
 }
 
-/// What is open in a chat now, placed, for a view that holds the rows of earlier reads and
-/// replaces this with each read: the rows to lay over its own (a task's row that asks, an ask in
-/// its thread, a thread that asks, each To check item) and the Threads list. `rows`: the chat's
-/// newest window; `items`: every To check item of its tasks.
-pub fn open_now(
-    mut rows: Vec<ChatRow>,
+/// Give each of the chat's tasks its thread: its root says the task's word, and an open task
+/// with no row in the window gets one that only the list shows. ref: docs/design/approve-feedback
+fn task_roots(rows: &mut Vec<ChatRow>, tasks: &[TaskThread]) {
+    for task in tasks {
+        let key = task_key(task.id);
+        let open = matches!(
+            task.word,
+            Word::YourTurn | Word::InProgress | Word::Stopped
+        );
+        let found = rows.iter().rposition(|row| {
+            row.key == key || (row.task == Some(task.id) && (row.kind == RowKind::Line || row.post))
+        });
+        // ^ A live task with no row here is old: search and the story have it.
+        let at = match found {
+            Some(at) => at,
+            None if open => {
+                let at = rows.partition_point(|row| row.unix_ms <= task.since_unix_ms);
+                let words = format!("#{}: {}", task.id, task.title);
+                let mut root = ChatRow::line(key.clone(), task.since_unix_ms, words);
+                root.listed_only = true;
+                rows.insert(at, root);
+                at
+            }
+            None => continue,
+        };
+        let root = &mut rows[at];
+        // ^ A live task's own line with nothing in its thread stays a line.
+        if !open && root.thread_state.is_none() {
+            continue;
+        }
+        root.key = key;
+        root.task = Some(task.id);
+        root.thread = None;
+        root.word = Some(task.word);
+        if root.thread_state != Some(ThreadState::YourTurn) {
+            root.thread_state = Some(match task.word {
+                Word::YourTurn | Word::Stopped => ThreadState::YourTurn,
+                Word::InProgress => ThreadState::LeadWorking,
+                Word::Live | Word::Closed => ThreadState::Done,
+            });
+        }
+    }
+}
+
+/// The rows as the chats list them: each ask marked on its thread (`mark_asks`), each task a
+/// thread (`task_roots`) and each thread's life (`set_life`). The web and the TUI draw this.
+pub fn arrange(
+    rows: &mut Vec<ChatRow>,
     asks: &[Ask],
-    items: &[CheckItem],
-) -> (Vec<ChatRow>, Vec<ChatRow>) {
-    mark_asks(&mut rows, asks);
+    tasks: &[TaskThread],
+    now: u64,
+    past_days: u32,
+) {
+    mark_asks(rows, asks);
+    task_roots(rows, tasks);
+    set_life(rows, now, past_days);
+}
+
+/// What is open in a chat now, placed, for a view that holds the rows of earlier reads and
+/// replaces this with each read: the rows to lay over its own (a task's thread, an ask in its
+/// thread, a thread that asks, each To check item) and the Threads list. `rows`: the chat's
+/// newest window, arranged (`arrange`); `items`: every To check item of its tasks.
+pub fn open_now(rows: Vec<ChatRow>, items: &[CheckItem]) -> (Vec<ChatRow>, Vec<ChatRow>) {
     let threads = listed(&rows).into_iter().cloned().collect();
     let mut marks: Vec<ChatRow> = rows
         .into_iter()
         .filter(|row| {
             row.turn.is_some()
+                || row.word.is_some()
                 || (row.thread.is_none() && row.thread_state == Some(ThreadState::YourTurn))
         })
         .collect();
@@ -623,9 +715,11 @@ fn fold_tasks(rows: &mut Vec<ChatRow>) {
 /// the task, also once it needs nothing; only the cards for the owner's turn come and go. A thread
 /// that asks shows as its root's bar, where the root is.
 pub fn in_main(row: &ChatRow, shown: &HashSet<&str>) -> bool {
-    row.thread
-        .as_deref()
-        .is_none_or(|root| !shown.contains(root))
+    !row.listed_only
+        && row
+            .thread
+            .as_deref()
+            .is_none_or(|root| !shown.contains(root))
 }
 
 /// The rows of the thread that `key` names: its root's key, or the key of a row in it. The

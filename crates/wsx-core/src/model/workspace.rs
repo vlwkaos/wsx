@@ -165,6 +165,9 @@ pub struct TaskConfig {
     /// The model of a turn with only wsx's events and no review due; `None` (`off`) keeps
     /// `chats_model`. ref: docs/tasks.md "Chat host"
     pub chats_event_model: Option<String>,
+    /// `tasks.chats.threadPastDays`: a thread nothing waits on, read, with no message for this
+    /// many days is past and leaves the Threads list (`thread::set_life`).
+    pub chats_thread_past_days: u32,
     /// `tasks.chats.rotateTokens` when the owner set it; else `None`, and
     /// `chats_rotate_limit` decides by adapter.
     pub chats_rotate_tokens: Option<u64>,
@@ -348,6 +351,7 @@ impl Default for TaskConfig {
             // ^ Off: a switch writes the conversation into the other model's cache, which cost
             // more than the turn saved (docs/tasks.md "Chat host").
             chats_event_model: None,
+            chats_thread_past_days: 3,
             chats_rotate_tokens: None,
             lead_model: None,
             lead_rotate_tokens: None,

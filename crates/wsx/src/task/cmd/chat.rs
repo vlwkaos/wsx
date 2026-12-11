@@ -146,6 +146,7 @@ pub(crate) fn chat(
         items,
         asks: _,
         checked: _,
+        tasks: _,
     } = chat::read_for(
         dir.as_ref(),
         (&name, &project_id),

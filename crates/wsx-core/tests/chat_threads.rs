@@ -10,10 +10,10 @@ use wsx_core::task::chat::{
 use wsx_core::task::chat_host::{ChatEntry, ChatEvent, Quote, Thread};
 use wsx_core::task::checks::CheckItem;
 use wsx_core::task::compose::{compose_reply, named};
-use wsx_core::task::needs::{Ask, AskKind};
+use wsx_core::task::needs::{Ask, AskKind, TaskThread, Word};
 use wsx_core::task::thread::{
-    bars, group_checks, in_main, listed, mark_unread, open_count, open_now, preview, read_since,
-    reading, rows_of, to_queue, MessageState, ThreadState,
+    arrange, bars, group_checks, in_main, listed, mark_unread, open_count, open_now, preview,
+    read_since, reading, rows_of, set_life, to_queue, MessageState, ThreadLife, ThreadState,
 };
 
 #[test]
@@ -153,6 +153,7 @@ fn an_unread_reply_lists_its_thread_until_the_owner_reads_it() {
     let refs: Vec<&ChatEntry> = log.iter().collect();
     let mut rows = chat_rows(&refs, &[], &[], &[], &Names { own: "Atlas" });
     mark_unread(&mut rows, &log);
+    set_life(&mut rows, 200, 3);
     let keys = |rows: &[wsx_core::task::chat::ChatRow]| {
         listed(rows)
             .iter()
@@ -167,7 +168,7 @@ fn an_unread_reply_lists_its_thread_until_the_owner_reads_it() {
             ("reply-5".into(), Some(ThreadState::LeadWorking))
         ]
     );
-    // ^ Reading it clears the mark; the one the lead has not answered stays listed.
+    // ^ Reading it clears the mark: it stays listed, quiet, below the one the lead has not answered.
     let mut log = log;
     log.push(
         serde_json::from_value(json!({ "unix_ms": 200, "kind": "thread_read", "key": "reply-2" }))
@@ -176,9 +177,13 @@ fn an_unread_reply_lists_its_thread_until_the_owner_reads_it() {
     let refs: Vec<&ChatEntry> = log.iter().collect();
     let mut rows = chat_rows(&refs, &[], &[], &[], &Names { own: "Atlas" });
     mark_unread(&mut rows, &log);
+    set_life(&mut rows, 200, 3);
     assert_eq!(
         keys(&rows),
-        [("reply-5".into(), Some(ThreadState::LeadWorking))]
+        [
+            ("reply-5".into(), Some(ThreadState::LeadWorking)),
+            ("reply-2".into(), Some(ThreadState::Done))
+        ]
     );
     // ^ Home's news of a reply in a thread ends with that read, and a later reply is news again.
     assert!(read_since(&log, "reply-2", 130) && !read_since(&log, "reply-2", 201));
@@ -359,7 +364,9 @@ fn what_is_open_comes_placed_with_its_rows() {
     let refs: Vec<&ChatEntry> = log.iter().collect();
     let mut rows = chat_rows(&refs, &[], &[], &[], &Names { own: "Atlas" });
     group_checks(&mut rows, std::slice::from_ref(&item));
-    let (marks, threads) = open_now(rows, &asks, &[item]);
+    let mut rows = rows;
+    arrange(&mut rows, &asks, &[], 200, 3);
+    let (marks, threads) = open_now(rows, &[item]);
     let placed: Vec<Placed> = marks
         .iter()
         .map(|row| {
@@ -672,4 +679,58 @@ fn a_reply_is_written_as_one_entry_in_each_place_it_answers() {
         named(&asked, &log, &[]),
         "message 20, in thread task-617, answering #617: Pick A or B"
     );
+}
+
+/// One value decides what is listed: Active while something waits or a reply is unread, Quiet
+/// once read, Past after `threadPastDays` with no new message, Active again with one. An open
+/// task is a thread also with no row in the window, and only the list shows it.
+#[test]
+fn a_thread_is_active_quiet_then_past_and_a_new_message_brings_it_back() {
+    const DAY: u64 = 24 * 60 * 60 * 1000;
+    let asked = [
+        json!({ "unix_ms": 100, "kind": "message", "id": 1, "from": "owner", "text": "status?" }),
+        json!({ "unix_ms": 110, "kind": "reply", "id": 2, "answers": [1], "text": "Two tasks run." }),
+        json!({ "unix_ms": 120, "kind": "message", "id": 3, "from": "owner", "text": "which?", "quote": 2, "thread": "reply-2" }),
+        json!({ "unix_ms": 130, "kind": "reply", "id": 4, "answers": [3], "text": "#3 and #4.", "thread": "reply-2" }),
+    ];
+    let read = json!({ "unix_ms": 140, "kind": "thread_read", "key": "reply-2" });
+    let again = json!({ "unix_ms": 10 * DAY, "kind": "reply", "id": 5, "answers": [], "text": "#4 landed.", "thread": "reply-2" });
+    let tasks = [TaskThread {
+        id: 9,
+        title: "a build".into(),
+        word: Word::InProgress,
+        since_unix_ms: 90,
+    }];
+    let life = |lines: &[&serde_json::Value], now: u64| {
+        let log: Vec<ChatEntry> = lines
+            .iter()
+            .map(|line| serde_json::from_value((*line).clone()).unwrap())
+            .collect();
+        let refs: Vec<&ChatEntry> = log.iter().collect();
+        let mut rows = chat_rows(&refs, &[], &[], &[], &Names { own: "Atlas" });
+        mark_unread(&mut rows, &log);
+        arrange(&mut rows, &[], &tasks, now, 3);
+        listed(&rows)
+            .iter()
+            .map(|row| (row.key.clone(), row.life.unwrap()))
+            .collect::<Vec<_>>()
+    };
+    let all: Vec<&serde_json::Value> = asked.iter().collect();
+    let task = ("task-9".to_string(), ThreadLife::Active);
+    let thread = |life| ("reply-2".to_string(), life);
+
+    assert_eq!(
+        life(&all, 200),
+        [thread(ThreadLife::Active), task.clone()],
+        "unread"
+    );
+    let mut seen = all.clone();
+    seen.push(&read);
+    assert_eq!(life(&seen, 200), [task.clone(), thread(ThreadLife::Quiet)]);
+    assert_eq!(
+        life(&seen, 4 * DAY),
+        [task.clone(), thread(ThreadLife::Past)]
+    );
+    seen.push(&again);
+    assert_eq!(life(&seen, 10 * DAY), [thread(ThreadLife::Active), task]);
 }

@@ -185,8 +185,9 @@ pub fn render(frame: &mut Frame, area: Rect, chat: &ChatScreen, areas: &Areas) {
     }
 }
 
-/// The Threads list in place of the chat: a row for each thread that asks you, has an unread reply
-/// or waits for the lead (wsx-core `thread::listed`): its state, its first words and its age.
+/// The Threads list in place of the chat: a row for each active thread, then the quiet ones
+/// (wsx-core `thread::listed`): its state, its first words and its age. The past ones are behind
+/// the last line.
 fn render_threads(
     frame: &mut Frame,
     inner: Rect,
@@ -196,21 +197,24 @@ fn render_threads(
 ) {
     let width = inner.width as usize;
     let height = usize::from(inner.height.saturating_sub(top.len() as u16));
-    let list = wsx_core::task::thread::listed(&chat.all);
+    let (list, past) = crate::task_chat::thread_list(&chat.all, chat.past_threads);
     top[1] = Line::styled(
         truncate_to_width(&format!("Threads  {}", list.len()), width),
         Style::default().fg(theme::TEXT_MUTED),
     );
     let mut lines: Vec<Line> = Vec::new();
-    if list.is_empty() {
+    if list.is_empty() && past == 0 {
         lines.push(Line::styled(
-            "No open or unread threads",
+            "No threads",
             Style::default().fg(theme::TEXT_MUTED),
         ));
     }
     let first = (selected + 1).saturating_sub(height);
     for (index, row) in list.iter().enumerate().skip(first).take(height) {
-        let state = crate::task_chat::state_words(row.thread_state);
+        let state = row.word.map_or_else(
+            || crate::task_chat::state_words(row.thread_state),
+            |word| word.words().to_lowercase(),
+        );
         let words = row
             .quote
             .as_deref()
@@ -221,6 +225,8 @@ fn render_threads(
         let text = truncate_to_width(words, width.saturating_sub(2 + 2 + 13));
         let style = if index == selected {
             theme::selected_row(false)
+        } else if row.life != Some(wsx_core::task::thread::ThreadLife::Active) {
+            Style::default().fg(theme::TEXT_MUTED)
         } else {
             Style::default()
         };
@@ -236,6 +242,15 @@ fn render_threads(
             ),
             Span::styled(text, style),
         ]));
+    }
+    if past > 0 && lines.len() < height {
+        let style = match selected == list.len() {
+            true => theme::selected_row(false),
+            false => Style::default().fg(theme::TEXT_MUTED),
+        };
+        let words = format!("Past threads  {past}");
+        let mark = if selected == list.len() { "▸ " } else { "  " };
+        lines.push(Line::styled(format!("{mark}{words}"), style));
     }
     frame.render_widget(
         Paragraph::new(top.clone()),

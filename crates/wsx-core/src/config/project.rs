@@ -214,6 +214,8 @@ struct TaskChatsFile {
     /// agent is held, in order. ref: docs/tasks.md "Agents"
     #[serde(rename = "standIns", skip_serializing_if = "Option::is_none")]
     stand_ins: Option<Vec<String>>,
+    #[serde(rename = "threadPastDays", skip_serializing_if = "Option::is_none")]
+    thread_past_days: Option<u32>,
 }
 
 /// `tasks.lead`: the project's main chat with no goal. ref: docs/tasks.md "Lead"
@@ -880,6 +882,12 @@ fn validate_task_chats(chats: TaskChatsFile, config: &mut TaskConfig) -> Result<
     }
     if let Some(model) = validate_word(chats.event_model, "tasks.chats.eventModel")? {
         config.chats_event_model = (model != "off").then_some(model);
+    }
+    if let Some(days) = chats.thread_past_days {
+        if days == 0 {
+            return Err("tasks.chats.threadPastDays must be at least 1".into());
+        }
+        config.chats_thread_past_days = days;
     }
     if let Some(tokens) = chats.rotate_tokens {
         config.chats_rotate_tokens =

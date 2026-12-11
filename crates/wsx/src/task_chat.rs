@@ -219,6 +219,16 @@ fn thread_bars(all: &[ChatRow], shown: &[ChatRow]) -> HashMap<String, String> {
 
 /// What a thread's state says, as the bar and the Threads list show it: the core's words, in
 /// the terminal's lower case.
+/// The Threads list's lines: the active and quiet threads, with `past` the past ones too, and
+/// how many past ones are left out: the list then ends with their "Past threads" line.
+pub fn thread_list(rows: &[ChatRow], past: bool) -> (Vec<&ChatRow>, usize) {
+    let mut list = thread::listed(rows);
+    let all = list.len();
+    list.retain(|row| past || row.life != Some(thread::ThreadLife::Past));
+    let hidden = all - list.len();
+    (list, hidden)
+}
+
 pub fn state_words(state: Option<thread::ThreadState>) -> String {
     state
         .unwrap_or(thread::ThreadState::Done)
@@ -505,8 +515,10 @@ pub struct ChatScreen {
     pub task: Option<u64>,
     pub file: Option<FileView>,
     pub media: Option<MediaList>,
-    /// The Threads list in place of the chat (`T`): the selected row of `thread::listed`.
+    /// The Threads list in place of the chat (`T`): the selected line of `thread_list`.
     pub threads: Option<usize>,
+    /// The list's "Past threads" line was opened.
+    pub past_threads: bool,
     pub composer: InputState,
     /// What the next message carries, and what the one being sent carries until it has gone.
     pub files: Vec<Attached>,
@@ -623,6 +635,7 @@ impl ChatScreen {
             media: None,
             older: Older::default(),
             threads: None,
+            past_threads: false,
             composer: InputState::new("> "),
             files: Vec::new(),
             sending: Vec::new(),
@@ -1291,6 +1304,7 @@ fn read(
         items: open,
         asks: owed,
         checked: _,
+        tasks,
     } = chat::read_for(dir, (project, store), &settings, window, |_| {})?;
     let home = settings.lead_shown_name(project);
     let (shown, name) = dir.map_or_else(
@@ -1307,7 +1321,8 @@ fn read(
         .map(|dir| view::chat_agent(dir, &settings))
         .and_then(|agent| view::agent_label(&agent));
     let mut rows = rows;
-    thread::mark_asks(&mut rows, &owed);
+    let now = wsx_core::task::now_unix_ms();
+    thread::arrange(&mut rows, &owed, &tasks, now, settings.chats_thread_past_days);
     // ^ A task's thread is one item; its approval and To check items have their own keys.
     let turns = needs::rows(&owed);
     let in_task = |turn: &Ask| turn.thread.starts_with("task-");
@@ -1739,7 +1754,8 @@ impl ChatScreen {
 
     /// The Threads list's keys: j/k move, Enter opens the thread, Esc goes back to the chat.
     fn threads_key(&mut self, action: &Action) {
-        let list = thread::listed(&self.all);
+        let (list, hidden) = thread_list(&self.all, self.past_threads);
+        let last = (list.len() + usize::from(hidden > 0)).saturating_sub(1);
         let Some(selected) = self.threads.as_mut() else {
             self.focus = Focus::Chat;
             return;
@@ -1750,10 +1766,15 @@ impl ChatScreen {
                 self.focus = Focus::Chat;
             }
             Action::InputChar('j') | Action::NavigateDown => {
-                *selected = (*selected + 1).min(list.len().saturating_sub(1))
+                *selected = (*selected + 1).min(last)
             }
             Action::InputChar('k') | Action::NavigateUp => *selected = selected.saturating_sub(1),
             Action::Select => {
+                // ^ The line after the threads: the past ones.
+                if *selected == list.len() && hidden > 0 {
+                    self.past_threads = true;
+                    return;
+                }
                 let key = list.get(*selected).map(|row| row.key.clone());
                 self.threads = None;
                 self.focus = Focus::Chat;

@@ -739,6 +739,7 @@ pub fn chat(
         approvals,
         asks,
         checked,
+        tasks,
         ..
     } = read(&window)?;
     // ^ What is open is placed over the chat's newest part, whatever this read asked for.
@@ -758,7 +759,10 @@ pub fn chat(
         })
         .collect();
     let reading = json!(task::thread::reading(&newest));
-    let (marks, threads) = task::thread::open_now(newest, &asks, &checked);
+    let mut newest = newest;
+    let past_days = settings.chats_thread_past_days;
+    task::thread::arrange(&mut newest, &asks, &tasks, task::now_unix_ms(), past_days);
+    let (marks, threads) = task::thread::open_now(newest, &checked);
     let activity = last_line(&page.log).map(str::to_string);
     let shown = |row: task::chat::ChatRow| {
         // ^ The files an owner message carries; for any other message, the pictures and
@@ -840,7 +844,10 @@ fn open_threads(
         return 0;
     };
     task::thread::follow_tasks(&mut page.rows, &you.words);
-    task::thread::open_count(&task::thread::open_now(page.rows, asks, checks).1)
+    let tasks = you.tasks.get(&dir.chat).map(Vec::as_slice).unwrap_or_default();
+    // ^ A count of open threads: how old a quiet one is changes nothing.
+    task::thread::arrange(&mut page.rows, asks, tasks, now, 1);
+    task::thread::open_count(&page.rows)
 }
 
 /// The newest reply of a chat that counts as news (when, text): one that is not quiet. A ping and
