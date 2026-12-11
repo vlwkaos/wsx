@@ -44,6 +44,76 @@ const open = async (hash, ready) => {
 };
 const clock = await page.evaluate("new Date().toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' })");
 
+// A task's thread with its state on top: the task page's own story, without the buttons that answer an ask.
+const story = async () => {
+  await open("#/c/lead/task/1", ".task-page .story");
+  return page.evaluate("document.querySelector('.task-page .story').outerHTML");
+};
+// `where`: the card's state line; the open thread gets the card as its first row and the ask below keeps only what it asks.
+const onTop = (card, where, tone) => page.evaluate(`(() => { const sheet = document.querySelector('.thread-page'); const log = sheet.querySelector('.thread-log');
+  const holder = document.createElement('div'); holder.dataset.mock = ""; holder.innerHTML = ${JSON.stringify(card)};
+  const state = holder.querySelector('.story-state'); state.querySelector('.mark').dataset.tone = ${JSON.stringify(tone)}; const words = state.querySelector('.progress-health'); words.dataset.tone = ${JSON.stringify(tone)}; words.textContent = ${JSON.stringify(where)};
+  holder.querySelectorAll(${tone === "muted" ? "'.task-next'" : "'.task-next button'"}).forEach((node) => { if (/^(Land|)$/.test(node.textContent) || node.matches('.task-next')) node.remove(); });
+  log.prepend(holder);
+  sheet.querySelector('.bar-label').outerHTML = '<span class="bar-label">#1</span><span class="bar-state" data-tone="${tone}">${tone === "muted" ? "Live" : "Your turn"}</span>';
+  const ask = log.querySelector('.ask-bubble .bubble-body'); if (ask) [...ask.querySelectorAll('p')].filter((node) => /^(Lands|Search now)/.test(node.textContent)).forEach((node) => node.remove());
+  log.scrollTop = 0; })()`);
+// No Tasks pill: the Threads list is the one list.
+const onePill = () => page.evaluate("document.querySelector('.pill[data-kind=tasks]')?.remove()");
+// The main chat's marker of an ask: one bar that opens the thread at the asking bubble, in place of the tag and the buttons.
+const marker = (text, words) => page.evaluate(`(() => { const row = ${find(".bubble", text)}; row.querySelectorAll('.bubble-need').forEach((node) => node.remove());
+  const bar = row.querySelector('.thread-bar'); bar.querySelector('.thread-count').textContent = 'Your turn'; bar.querySelector('.thread-newest').textContent = ${JSON.stringify(words)}; })()`);
+
+// The two lists and the task page as they are, then the one list and the task's thread with its state on top.
+if (args[3] === "lists") {
+  await open("#/c/lead", ".pill[data-kind=tasks]");
+  const pill = (kind) => page.evaluate(`document.querySelector('.pill[data-kind=${kind}]').click()`);
+  await pill("tasks");
+  await pause(900);
+  await shot("g-today-tasks-390");
+  await pill("threads");
+  await pause(900);
+  await page.evaluate(`[...document.querySelectorAll('.reservoir-head .link-action')].find((node) => node.textContent === 'All')?.click()`);
+  await pause(600);
+  await shot("g-today-threads-390");
+  console.log(await page.evaluate("document.querySelector('.reservoir').outerHTML"));
+  const chip = await page.evaluate("document.querySelector('.log .task-chip')?.getAttribute('href') ?? ''");
+  console.log("chip", chip);
+  await open("#/c/lead/task/1", ".task-page .scroll");
+  await shot("h-today-390");
+
+  await open("#/c/lead", ".pill[data-kind=threads]");
+  await marker("needs your approval", INSTALL);
+  await pill("threads");
+  await pause(900);
+  const age = (words) => `<span class="row-context">${words}</span>`;
+  const task = (title, number, words) => [`<span class="row-title"><span class="row-label">${title}</span><span class="task-number">#${number}</span></span>`, words];
+  const said = (title, words) => [`<span class="row-title"><span class="row-icon" data-tone="attention">ICON</span><span class="row-label">${title}</span></span>`, words];
+  const rows = [
+    said("The install registers a login item, so it needs your approval.", "Your turn · Approve run: ./serve.sh install · 1m ago"),
+    task("Search finds a chat by its title", 1, "Your turn · check 2 things, then Land · 3m ago"),
+    task("Web push reaches the phone", 3, "Stopped · it failed · 6m ago"),
+    task("Chat titles keep their emoji", 2, "In progress · waiting for #1 to land · 8m ago"),
+    task("Home sorts chats by last message", 4, "Live · 2h ago"),
+  ].map(([title, words]) => [title, age(words)]);
+  await page.evaluate(`(() => { document.querySelector('.pill[data-kind=tasks]').remove(); document.querySelector('.pill[data-kind=threads] .pill-count').textContent = '5';
+    const list = document.querySelector('.reservoir-list'); const first = list.querySelector('li'); const icon = first.querySelector('.row-icon').innerHTML;
+    const made = ${JSON.stringify(rows)}.map(([title, context]) => { const row = first.cloneNode(true); row.querySelector('.row-main').innerHTML = title.replace('ICON', icon) + context; return row; });
+    list.replaceChildren(...made);
+    document.querySelector('.reservoir-close').insertAdjacentHTML('beforebegin', '<button class="link-action" type="button">Your turn</button>');
+    document.querySelector('.reservoir-title').textContent = 'Threads'; })()`);
+  await pause(300);
+  await shot("g-new-390");
+
+  const card = await story();
+  await open("#/c/lead/thread/task-1", ".thread-page .ask-bubble");
+  await onTop(card, "Ready: check 2 things, then Land", "attention");
+  await pause(300);
+  await shot("h-new-390");
+  await page.cleanup();
+  process.exit(0);
+}
+
 // (a) an approval asked in the main chat
 await open("#/c/lead", ".log .bubble-need");
 await show(".bubble", "needs your approval");
@@ -57,9 +127,23 @@ await page.until("!!document.querySelector('.thread-page .bubble')", "the reply'
 await pause(900);
 await shot("a-today-thread-390");
 await open("#/c/lead", ".log .bubble-need");
-await draw(".bubble", "outside my sandbox", asks(CHECK), ".bubble-need, .thread-bar");
-await draw(".bubble", "needs your approval", asks(INSTALL), ".bubble-need, .thread-bar");
+await marker("outside my sandbox", CHECK);
+await marker("needs your approval", INSTALL);
+await onePill();
+await show(".bubble", "needs your approval");
 await shot("a-new-390");
+
+// The thread a marker opens: the asking bubble with its buttons, and no second copy of the ask.
+const thread_of = async (said) => {
+  await open("#/c/lead", ".log .bubble");
+  await page.evaluate(`[...${find(".bubble", said)}.querySelectorAll('button')].find((node) => node.classList.contains('thread-bar')).click()`);
+  await page.until("!!document.querySelector('.thread-page .ask-bubble')", "the reply's thread did not open", 30);
+  await pause(900);
+  await page.evaluate("[...document.querySelector('.thread-log').children].filter((node) => node.matches('.ask-bubble') || node.querySelector('.ask-bubble')).forEach((node) => node.remove())");
+};
+await thread_of("needs your approval");
+await draw(".bubble", "needs your approval", asks(INSTALL));
+await shot("a-new-thread-390");
 
 // (b) the same after Approve
 await draw(".bubble", "needs your approval", pressed(INSTALL, "Approving…"));
@@ -74,21 +158,28 @@ await show(".bubble", "needs your approval");
 await shot("b-today-390");
 
 // (c) a failed approved run
-await draw(".bubble", "outside my sandbox", decided(`Approved run: ./serve.sh check · ${clock} · failed (exit 1)`, true, "port 4699 is in use"), ".bubble-need, .thread-bar");
+await thread_of("outside my sandbox");
+await draw(".bubble", "outside my sandbox", decided(`Approved run: ./serve.sh check · ${clock} · failed (exit 1)`, true, "port 4699 is in use"));
 await shot("c-new-390");
 console.log(await post(`api/tasks/${project}/approvals/a1/approve`));
 await pause(6000);
 await open("#/c/lead", ".log .bubble");
 await show(".bubble", "outside my sandbox");
 await shot("c-today-390");
+const card = await story();
 
 // (d) Land on a task thread
 await open("#/c/lead/thread/task-1", ".thread-page .ask-bubble");
 await show(".ask-bubble", "Land");
 await shot("d-today-before-390");
+await onTop(card, "Ready: check 2 things, then Land", "attention");
 await draw(".ask-bubble", "Land", `<div class="ask-options">${button("Landing…", "accent", true)}</div>`);
+await page.evaluate("document.querySelector('.thread-log').scrollTop = 0");
 await shot("d-new-pending-390");
-await draw(".ask-bubble", "Search", decided(`Landed #1 · ${clock}`), ".ask-options, .bubble-tag, .bubble-body strong");
+await open("#/c/lead/thread/task-1", ".thread-page .ask-bubble");
+await onTop(card, "Live", "muted");
+await draw(".ask-bubble", "", decided(`Landed #1 · ${clock}`), ".ask-options, .bubble-tag, .bubble-body strong");
+await page.evaluate("document.querySelector('.thread-log').scrollTop = 0");
 await shot("d-new-done-390");
 await open("#/c/lead/thread/task-1", ".thread-page .ask-bubble");
 await press(".ask-bubble", "Land", "Land");
@@ -111,27 +202,16 @@ await pause(1500);
 console.log("reply without close ->", await page.evaluate("location.hash"), await page.evaluate("document.querySelector('.thread-page .reply-quote-text')?.textContent ?? 'no quote'"));
 await shot("f-new-390");
 
-// (e) a To check Pass
+// (e) a To check Pass: an item lives only in its thread, so the To check sheet has no "after"
 await open(thread, ".thread-page .check-bubble");
+await onTop(card, "Ready: check 1 thing, then Land", "attention");
 await show(".check-bubble", "long chat title");
 await draw(".check-bubble", "long chat title", `<p class="status-line">Passed · ${clock}</p>`, ".check-acts, .check-state");
-await shot("e-thread-new-390");
+await shot("e-new-390");
 await open(thread, ".thread-page .check-bubble");
 await page.evaluate(`document.querySelector('.thread-page .check-bubble [aria-label^="Pass:"]').click()`);
 await pause(5000);
-await shot("e-thread-today-390");
-
-// (e) the same in the To check sheet
-const sheet = "#/c/lead/checks";
-const row = (text) => `[...document.querySelectorAll('.check-list .check-item')].find((node) => node.textContent.includes(${JSON.stringify(text)}))`;
-await open(sheet, ".check-list .check-item");
-await shot("e-sheet-today-before-390");
-await page.evaluate(`(() => { const row = ${row("matched words")}; row.querySelector('.check-acts').remove(); document.querySelector('dialog[open] .check-all').remove(); row.querySelector('.check-words').insertAdjacentHTML('beforeend', '<p class="check-state">Passed · ${clock}</p>'); row.dataset.state = 'passed'; document.querySelector('dialog[open] .bar-state').textContent = 'nothing open'; })()`);
-await shot("e-sheet-new-390");
-await open(sheet, ".check-list .check-item");
-await page.evaluate(`${row("matched words")}.querySelector('[aria-label^="Pass:"]').click()`);
-await pause(4000);
-await shot("e-sheet-today-390");
+await shot("e-today-390");
 
 await page.cleanup();
 process.exit(0);

@@ -27,9 +27,9 @@ git_as = ["git", "-c", "user.name=t", "-c", "user.email=t@example.invalid"]
 INSTALL = "Approve run: ./serve.sh install"
 
 
-def stage(surface):
+def stage(surface, others=False):
     """A project `demo` with an approval asked in the main chat, one whose command fails, and a task that waits to
-    land with one thing to check."""
+    land with one thing to check. `others`: also a task that runs, one that stopped and a landed one, for the lists."""
     work = base / surface
     for name in ("w/state", "w/config", "h", "demo", "t"):
         (work / name).mkdir(parents=True, mode=0o700)
@@ -62,7 +62,11 @@ def stage(surface):
         assert time.monotonic() < deadline, "wsxd did not start"
         time.sleep(0.1)
     run("wsx", "chat", "new", "lead", "-p", "demo")
-    run("wsx", "task", "new", "Search finds a chat by its title", "--title", "Search finds a chat by its title", "-p", "demo")
+    titles = ["Search finds a chat by its title"]
+    if others:
+        titles += ["Chat titles keep their emoji", "Web push reaches the phone", "Home sorts chats by last message"]
+    for number, title in enumerate(titles, 1):
+        run("wsx", "task", "new", title, "--title", title, "-p", "demo", *(["--after", "1", "--because", "needs"] if number == 2 else []))
     # ^ Ends the task hosts, so nothing writes the records while they are staged.
     run("wsx", "daemon", "stop", "--force")
     daemon.wait(timeout=30)
@@ -82,6 +86,14 @@ def stage(surface):
                   state_unix_ms=entered, updated_unix_ms=entered)
     record.pop("waiting", None)
     (folder / "task.json").write_text(json.dumps(record))
+    # ^ #2 stays as made: it waits for #1, so it is in progress.
+    for number, state in enumerate(("failed", "landed") if others else (), 3):
+        path = store / str(number) / "task.json"
+        other = json.loads(path.read_text())
+        other.update(state=state, created_unix_ms=entered - 500_000 + number, state_unix_ms=entered - 60_000 * number,
+                     updated_unix_ms=entered - 60_000 * number)
+        other.pop("waiting", None)
+        path.write_text(json.dumps(other))
     checks = [{"check": check, "where": "/#/search", "captures": [], "poster": "", "pass_if": pass_if} for check, pass_if in (
         ("A long chat title ends in … on a phone", "the time stays on the line"),
         ("The matched words stand out in the title", "you see why the row matched"))]
@@ -141,8 +153,8 @@ browser = {**os.environ, "CHROME_BIN": str(chrome), "WSX_TEST_WORK": str(base)}
 node = shutil.which("node")
 
 
-def web_pictures():
-    work, demo, env, run, daemon, service = stage("web")
+def web_pictures(lists=False):
+    work, demo, env, run, daemon, service = stage("lists" if lists else "web", others=lists)
     web = None
     try:
         with socket.socket() as probe:
@@ -157,7 +169,8 @@ def web_pictures():
                                stderr=(work / "web.log").open("w"), executable=str(ROOT / "target/debug/wsx"))
         time.sleep(2)
         code = run("wsx", "web", "pair", "--site", site).splitlines()[0].rsplit(" ", 1)[1]
-        subprocess.run([node, str(HERE / "capture.mjs"), f"http://127.0.0.1:{port}", code, str(out)], cwd=ROOT, env=browser, check=True, timeout=300)
+        subprocess.run([node, str(HERE / "capture.mjs"), f"http://127.0.0.1:{port}", code, str(out), *(["lists"] if lists else [])], cwd=ROOT,
+                       env=browser, check=True, timeout=300)
     finally:
         if web:
             web.terminate()
@@ -202,8 +215,8 @@ def cut(rows, text):
     return rows
 
 
-def tui_pictures():
-    work, demo, env, run, daemon, service = stage("tui")
+def tui_pictures(lists=False):
+    work, demo, env, run, daemon, service = stage("tui-lists" if lists else "tui", others=lists)
     cells = work / "tui"
     cells.mkdir()
     tui = None
@@ -243,25 +256,86 @@ def tui_pictures():
     def asks(command):
         return line(("   Approve run: " + command + "   ", TEXT), ("(y)approve  (n)deny", ERROR))
 
+    def footer(rows, hints):
+        """The status bar's hints, its badge and version kept."""
+        number = at(rows, "☕")
+        row = rows[number]
+        tail = row[words(row).index("☕") - 1:]
+        return rows[:number] + [row[:7] + line((hints, MUTED))[:73 - len(tail)] + tail] + rows[number + 1:]
+
+    def marker(command):
+        return line(("   ↳ ", MUTED), ("your turn", ERROR), (" · Approve run: " + command + "   ", TEXT), ("Enter: open", MUTED))
+
+    def one_thread(rows, said, *under, turn=True):
+        """The install's thread holding the asking bubble that says `said`, `under` its words: no second copy of
+        the ask and no list of other asks below."""
+        body = at(rows, "needs your approval")
+        heading = rows[body - 1]
+        text = words(heading)
+        heading = (heading[:text.index("Your turn") + (9 if turn else -2)] + line()[:2] + heading[re.search(r"\d\d:\d\d", text).start():] + line())[:80]
+        reply = (rows[body][:3] + line((said, TEXT)))[:80]
+        end = at(rows, "> press i")
+        return swap(rows[:body - 1] + [heading, reply] + rows[body + 1:], body + 1, end - body - 1, *under, line())
+
+    def draw():
+        subprocess.run([node, str(HERE.parent / "deploy-running/capture.mjs"), "--tui", str(cells), str(out)],
+                       cwd=ROOT, env=browser, check=True, timeout=120)
+
     try:
         tui = TuiPty([str(ROOT / "target/debug/wsx"), "chat"], str(demo), env, rows=28, cols=80)
         tui.wait_text(r"demo", "Home shows no chat row", seconds=30, idle=0.5)
         send("\r", "\t")
+        if lists:
+            send("t")
+            save("g-today-tasks", screen())
+            send("\r")
+            save("h-today", screen())
+            send("\x1b", "T")
+            threads = screen()
+            save("g-today-threads", threads)
+            head = at(threads, "Threads")
+            word = threads[at(threads, "your turn")]
+            turn = word[words(word).index("your turn")][1]
+
+            def row(state, tone, said, lit=False):
+                cells = line(("▸   " if lit else "    ", TEXT), (f"{state:<13}", tone), (said, TEXT))
+                return [[char, colour, word[0][2], bold] for char, colour, _, bold in cells] if lit else cells
+
+            rows = [line(("Threads  5", TEXT), ("   all", MUTED)),
+                    row("your turn", turn, "The install registers a login item · Approve run", lit=True),
+                    row("your turn", turn, "#1 Search finds a chat by its title · check 2 things, Land"),
+                    row("stopped", turn, "#3 Web push reaches the phone · it failed"),
+                    row("in progress", TEXT, "#2 Chat titles keep their emoji · waiting for #1"),
+                    row("live", MUTED, "#4 Home sorts chats by last message")]
+            save("g-new", footer(threads[:head] + rows + threads[head + len(rows):], "Enter: open  (j/k)select  (tab)your turn  Esc: back"))
+            draw()
+            return
         today = screen()
         save("a-today", today)
         check, install = "./serve.sh check", "./serve.sh install"
         sandbox, approval = "outside my sandbox", "needs your approval"
-        new = asked(asked(today, sandbox, asks(check), turn=True), approval, asks(install), turn=True)
-        save("a-new", new)
-        save("b-new-pending", asked(new, approval, line(("   Approve run: " + install + "   ", TEXT), ("Approving…", MUTED)), turn=True))
-        save("b-new-done", asked(new, approval, line((f"   Approved run: {install} · {clock}", MUTED))))
+        new = asked(asked(today, sandbox, marker(check), turn=True), approval, marker(install), turn=True)
+        save("a-new", footer(new, "(i)message  (/)find  ([/])link  Enter: open  (T)hreads"))
+        send("T", "\r")
+        opened = screen()
+        save("a-today-thread", opened)
+        send("\x1b")
+
+        def in_thread(said, *under, hints="(i)message  (/)find  Esc: back", turn=False):
+            return footer(one_thread(opened, said, *under, turn=turn), hints)
+
+        install_said = "The install registers a login item, so it needs your approval."
+        check_said = "I have to run the check outside my sandbox. Approve it here."
+        save("a-new-thread", in_thread(install_said, asks(install), hints="(y)approve  (n)deny  (i)message  Esc: back", turn=True))
+        save("b-new-pending", in_thread(install_said, line(("   Approve run: " + install + "   ", TEXT), ("Approving…", MUTED)), turn=True))
+        save("b-new-done", in_thread(install_said, line((f"   Approved run: {install} · {clock}", MUTED))))
         # ^ Tab lights the first card, the check's approval; the next one is the install's.
         send("\t", "y", "y")
         done = screen(6)
         assert any("a2 approved" in words(row) for row in done), "the install was not approved"
         save("b-today", done)
-        save("c-new", asked(new, sandbox, line((f"   Approved run: {check} · {clock} · failed (exit 1)", ERROR)),
-                            line(("   port 4699 is in use", MUTED))))
+        save("c-new", in_thread(check_said, line((f"   Approved run: {check} · {clock} · failed (exit 1)", ERROR)),
+                                line(("   port 4699 is in use", MUTED))))
         send("\x1b", "\r", "\t", "y", "y")
         done = screen(6)
         assert any("a1 approved" in words(row) for row in done), "the check was not approved"
@@ -271,30 +345,43 @@ def tui_pictures():
         thread = screen()
         assert any("then Land." in words(row) for row in thread), "the task's thread did not open"
         save("d-today-before", thread)
-        head = at(thread, "Check the 2 things below")
-        end = at(thread, "The checks pass.") + 1
-        landed = swap(thread, head, end - head, *thread[head + 2:end], line((f"   Landed #1 · {clock}", MUTED)))
-        # ^ Not the earlier approval's status line, nor the Land the task no longer has.
-        landed = [line() if "approved; running" in words(row) else row for row in landed]
-        save("d-new-done", cut(cut(cut(landed, "open, "), ", then Land"), "(L)and  "))
-        first = at(thread, "c1   #1")
-        save("e-new", swap(thread, first, 2, thread[first], line((f"             Passed · {clock}", MUTED))))
+        turn = thread[at(thread, "your turn ·")][0][1]
+
+        def with_state(state, tone, ago):
+            """The thread with the task's state on top in place of its task row; its ask keeps only what it asks."""
+            card = at(thread, "#1: open, check 2 things")
+            rows = swap(thread, card, 3, line(("Search finds a chat by its title", TEXT), ("  #1", MUTED)),
+                        line((state, tone), (f" · {ago}", MUTED)),
+                        line(("Search now matches a chat's title. The checks pass.", TEXT)),
+                        line(("1 commit, 1 file · Checks 1 passed · (o) more", MUTED)))
+            rows = [line() if "approved; running" in words(row) else row for row in rows]
+            head = at(rows, "Check the 2 things below")
+            return swap(rows, head + 1, at(rows, "The checks pass.", head) - head, line())
+
+        shown = with_state("Ready: check 2 things, then Land", turn, "3m ago")
+        save("h-new", shown)
+        landed = with_state("Live", MUTED, "now")
+        head = at(landed, "Check the 2 things below")
+        landed = swap(landed, head, 1, line((f"  Landed #1 · {clock}", MUTED)))
+        save("d-new-done", cut(landed, "(L)and  "))
+        first = at(shown, "c1   #1")
+        save("e-new", swap(shown, first, 2, shown[first], line((f"             Passed · {clock}", MUTED))))
         send("p")
         save("e-today", screen(4))
         send("L", "y")
+        # ^ The task's detail opens for the Land; closed again, what the thread keeps.
         screen(8)
-        # ^ The task's detail opened for the Land says it; closed again, what the thread keeps.
-        save("d-today-detail", screen(0))
         send("\x1b")
         save("d-today", screen(2))
     finally:
         if tui:
             tui.close()
         stop(env, daemon, service)
-    subprocess.run([node, str(HERE.parent / "deploy-running/capture.mjs"), "--tui", str(cells), str(out)],
-                   cwd=ROOT, env=browser, check=True, timeout=120)
+    draw()
 
 
 if __name__ == "__main__":
     web_pictures()
+    web_pictures(lists=True)
     tui_pictures()
+    tui_pictures(lists=True)
