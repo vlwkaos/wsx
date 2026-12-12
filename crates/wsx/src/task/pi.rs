@@ -45,6 +45,12 @@ const KEPT_ENV: &[&str] = &[
     "SSL_CERT_FILE",
     "CARGO_HOME",
     "RUSTUP_HOME",
+    // ^ The build cache layer (`buildcache::export`).
+    "RUSTC_WRAPPER",
+    "SCCACHE_SERVER_PORT",
+    "SCCACHE_DIR",
+    "CMAKE_C_COMPILER_LAUNCHER",
+    "CMAKE_CXX_COMPILER_LAUNCHER",
 ];
 
 pub struct PiAgent {

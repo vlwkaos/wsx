@@ -3,6 +3,7 @@
 //! [`runtime`] defines wsx-owned provider-neutral daemon contracts. Runtime
 //! implementations and vendor adapters depend on these contracts, not vice versa.
 
+pub mod buildcache;
 pub mod cache;
 pub mod config;
 pub mod folders;

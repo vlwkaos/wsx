@@ -187,6 +187,7 @@ pub(crate) fn run_daemon(import: Option<handoff::Received>) -> io::Result<()> {
     lifetime.watch(|| STOP_REQUESTED.store(true, Ordering::Release))?;
     crate::secret::start(&daemon);
     routine::start(&socket);
+    wsx_core::buildcache::start();
     let mut handed_off = false;
 
     while !advance_replacement(&daemon) {
@@ -293,6 +294,7 @@ fn shutdown(
         let _ = recovery.join();
     }
     routine::stop(cancel_runs);
+    wsx_core::buildcache::stop(cancel_runs);
     cleanup(daemon, socket);
     for thread in threads {
         let _ = thread.join();

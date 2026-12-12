@@ -4,6 +4,9 @@ fn main() -> std::process::ExitCode {
     // agent (docs/secrets.md "The model"). Removed while only this thread runs.
     std::env::remove_var(wsx_core::process::OWNER_ENV);
     std::env::remove_var(wsx_core::task::owner::ACTOR_ENV);
+    // ^ The build cache layer (docs/design/sccache/README.md): every build wsxd's sessions run
+    // goes through the machine's one sccache server. Set while only this thread runs.
+    wsx_core::buildcache::export();
     wsx_daemon::guard_memory();
     let mut arguments = std::env::args_os();
     let _program = arguments.next();

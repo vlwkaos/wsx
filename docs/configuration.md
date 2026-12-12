@@ -85,6 +85,12 @@ Project interaction clears the persisted `stale` marker and restarts its inactiv
 
 After an unplanned daemon loss, wsx restores ordinary shells first and resumes lifecycle-capable saved agents one at a time after reporting becomes available. This limits startup pressure from large histories and keeps each saved agent identity detached until the resumed runtime confirms it.
 
+## Build cache
+
+When `sccache` is installed (on `PATH`, in `~/.cargo/bin`, `/opt/homebrew/bin` or `/usr/local/bin`), wsx keeps one `sccache` server for the machine and every build wsx runs in any project goes through it: task workers and their checks, deploys and releases, and the shells wsxd starts. Rust uses `RUSTC_WRAPPER`; CMake uses `CMAKE_C_COMPILER_LAUNCHER` and `CMAKE_CXX_COMPILER_LAUNCHER`, and `CC` is never rewritten. Each working copy keeps its own `target/`; the cache keys outputs by what the compiler was given, so a registry crate one copy built is a hit for the next. The cache is `~/Library/Caches/wsx/sccache`, capped at 10 GB. `wsx daemon status` ends with a `Build cache:` line: on, not answering, or off and why.
+
+Nothing is needed to turn it on and nothing changes without `sccache`. A build never fails because of it: a stopped server or a missing `sccache` runs plain `rustc`. A project turns it off for its tasks with `tasks.env: {RUSTC_WRAPPER: ""}` ([tasks](tasks.md) "Config"); the owner turns it off everywhere by starting wsxd with `RUSTC_WRAPPER` set (empty, or another wrapper). `sccache` cannot cache incremental builds, so a project whose dev builds are incremental gets hits only on its dependencies; `CARGO_INCREMENTAL: "0"` in `tasks.env` gives its own crates a chance too. The design and measurements: `docs/design/sccache/README.md`.
+
 ## Project configuration
 
 The project-root file is `wsx.config.yml`. The `tasks:` block is in [tasks](tasks.md) "Config".

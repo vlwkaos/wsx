@@ -39,6 +39,12 @@ pub const AGENT_ENV: &[&str] = &[
     "SSL_CERT_FILE",
     "CARGO_HOME",
     "RUSTUP_HOME",
+    // ^ The build cache layer (`buildcache::export`): a worker's builds go through it; a task's `tasks.env` can override.
+    "RUSTC_WRAPPER",
+    "SCCACHE_SERVER_PORT",
+    "SCCACHE_DIR",
+    "CMAKE_C_COMPILER_LAUNCHER",
+    "CMAKE_CXX_COMPILER_LAUNCHER",
 ];
 pub mod chat_host;
 pub mod chat_migrate;

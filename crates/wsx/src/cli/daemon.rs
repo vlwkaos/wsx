@@ -408,6 +408,7 @@ pub(super) fn cmd_runtime_status(json: bool) -> Result<()> {
             "panes": snapshot.panes.len(),
             "capabilities": snapshot.capabilities,
             "lifecycle": lifecycle,
+            "build_cache": wsx_core::buildcache::status().line(),
             "client": {
                 "version": runtime::WSX_VERSION,
                 "protocol": runtime::PROTOCOL_VERSION,
@@ -432,6 +433,7 @@ pub(super) fn cmd_runtime_status(json: bool) -> Result<()> {
             snapshot.sessions.len(),
             snapshot.panes.len()
         );
+        println!("{}", wsx_core::buildcache::status().line());
     }
     Ok(())
 }
