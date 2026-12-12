@@ -83,13 +83,13 @@ pub(crate) struct Page {
 
 impl App {
     /// The devices with an open page that shows the place of the push link `url` now, or the
-    /// place `also` names.
-    pub(crate) fn showing(&self, url: &str, also: Option<&str>) -> Vec<String> {
+    /// places `also` names.
+    pub(crate) fn showing(&self, url: &str, also: &[String]) -> Vec<String> {
         let pages = crate::locked(&self.pages);
         pages
             .values()
             .filter(|page| {
-                let shows = |place: &String| place == url || also == Some(place);
+                let shows = |place: &String| place == url || also.contains(place);
                 page.streams > 0 && page.places.iter().any(shows)
             })
             .map(|page| page.device.clone())

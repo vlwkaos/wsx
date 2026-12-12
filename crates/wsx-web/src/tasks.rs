@@ -1448,8 +1448,9 @@ struct Alert {
     title: String,
     body: String,
     url: String,
-    /// A reply of the main chat is on screen there too, not only in the thread `url` opens.
-    also: Option<String>,
+    /// The other places this is on screen in: a page that shows one of them has it. The thread a
+    /// reply is in (its page names the root, `url` the reply), and the chat for a main-chat reply.
+    also: Vec<String>,
     replace: bool,
 }
 
@@ -1611,7 +1612,19 @@ fn wrote(scope: &Scope, watch: &mut Watch) {
         // ^ Every push opens its thread at the reply it is about: the route takes a row's key and
         // the thread shows that row (a main-chat reply is the root of its own thread).
         let thread = |id: &u64| format!("#/c/{}/thread/reply-{id}", dir.chat);
-        let also = |entry: &ChatEntry| entry.thread().is_none().then(|| url.clone());
+        let also = |entry: &ChatEntry, id: &u64| {
+            let root = format!(
+                "#/c/{}/thread/{}",
+                dir.chat,
+                task::thread::of_reply(&log, *id)
+            );
+            let chat = entry.thread().is_none().then(|| url.clone());
+            [Some(root), chat]
+                .into_iter()
+                .flatten()
+                .filter(|place| *place != thread(id))
+                .collect::<Vec<_>>()
+        };
         let name = dir.named().map_or_else(|| lead_name(scope), str::to_string);
         // ^ `<chat> · <thread>`: the chat alone in the main chat. The body is the line.
         let heading = |within: &Option<(String, String)>| match (private, within) {
@@ -1654,7 +1667,7 @@ fn wrote(scope: &Scope, watch: &mut Watch) {
                     title: heading(&within),
                     body: line(text),
                     url: thread(id),
-                    also: also(entry),
+                    also: also(entry, id),
                     replace: false,
                 });
             } else if news && answers.iter().all(own) {
@@ -1680,7 +1693,7 @@ fn wrote(scope: &Scope, watch: &mut Watch) {
                             title: heading(&within),
                             body: line(text),
                             url: thread(id),
-                            also: also(entry),
+                            also: also(entry, id),
                             replace: reminder.is_some(),
                         });
                     }
@@ -1698,7 +1711,9 @@ fn wrote(scope: &Scope, watch: &mut Watch) {
                 title: heading(&within),
                 body: line(text),
                 url: thread(&question),
-                also: entry.and_then(also),
+                also: entry
+                    .map(|entry| also(entry, &question))
+                    .unwrap_or_default(),
                 replace: false,
             });
         }
@@ -1736,7 +1751,7 @@ fn waiting(watch: &Watch, new: Vec<(u64, Key)>) -> Vec<Alert> {
                 title: item.title.clone(),
                 body: view::clip(&item.line, 160),
                 url: item.url.clone(),
-                also: None,
+                also: Vec::new(),
                 replace: !matches!(key, Key::Approval(_)),
             })
         })
@@ -1759,7 +1774,7 @@ fn alert_push(site: &str, alert: &Alert, badge: usize) -> Value {
 /// One push for each of `alerts`, to the devices whose page does not show its place.
 fn flush_alerts(app: &Arc<App>, alerts: Vec<Alert>, badge: usize) {
     for alert in alerts {
-        let showing = app.showing(&alert.url, alert.also.as_deref());
+        let showing = app.showing(&alert.url, &alert.also);
         let payload = alert_push(&app.site.id, &alert, badge);
         crate::events::deliver(app, Switch::Needs, |device| {
             (!showing.contains(&device.device_id)).then(|| payload.clone())
@@ -2162,8 +2177,8 @@ mod tests {
         );
         assert_eq!(alert.url, "#/c/wrote-asks-0a1b2c3d/thread/reply-2");
         assert_eq!(
-            alert.also.as_deref(),
-            Some("#/c/wrote-asks-0a1b2c3d"),
+            alert.also,
+            ["#/c/wrote-asks-0a1b2c3d"],
             "a main-chat reply is on screen there too"
         );
         assert!(opens_a_place(&alert.url));
@@ -2324,7 +2339,7 @@ mod tests {
                 title: "demo · #7".into(),
                 body: "demo #7 waits on you for 4 h 0 min: a question".into(),
                 url: "#/c/demo/thread/task-7".into(),
-                also: None,
+                also: Vec::new(),
                 replace,
             };
             let payload = alert_push("site", &alert, 0);
