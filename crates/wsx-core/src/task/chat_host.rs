@@ -892,18 +892,26 @@ pub fn decided_request(lines: &[ApprovalLine], at: usize) -> Option<&ApprovalLin
         .find(|line| matches!(line, ApprovalLine::Request { .. }) && line.id() == id)
 }
 
-/// Whether the owner's message `id` is in the lead's running turn: the last delivered
-/// turn has no reply yet and holds that message from the owner. ref: docs/tasks.md "Approvals"
+/// Whether the owner's message `id` is in the lead's running turn: a delivery since the
+/// lead's last reply holds that message from the owner. A message that arrives during the
+/// turn is delivered on its own, so every delivery since the reply counts, not only the
+/// last. ref: docs/tasks.md "Approvals"
 pub fn owner_said_in_turn(log: &[ChatEntry], id: u64) -> Result<(), String> {
-    let turn = log.iter().rev().find_map(|entry| match &entry.event {
-        ChatEvent::Reply { .. } => Some(None),
-        ChatEvent::Delivered { ids } => Some(Some(ids)),
-        _ => None,
+    let since_reply = log.iter().rev().take_while(|entry| match &entry.event {
+        ChatEvent::Reply { .. } => false,
+        ChatEvent::Stopped { reason } => reason != STOPPED_BY_OWNER,
+        _ => true,
     });
-    let Some(Some(ids)) = turn else {
+    let mut delivered = since_reply
+        .filter_map(|entry| match &entry.event {
+            ChatEvent::Delivered { ids } => Some(ids),
+            _ => None,
+        })
+        .peekable();
+    if delivered.peek().is_none() {
         return Err("no chat turn runs".into());
-    };
-    if !ids.contains(&id) {
+    }
+    if !delivered.any(|ids| ids.contains(&id)) {
         return Err(format!("message {id} is not in the running turn"));
     }
     let from = log.iter().find_map(|entry| match &entry.event {
@@ -924,7 +932,7 @@ pub const STOPPED_BY_OWNER: &str = "the owner stopped the project";
 /// the newest question in `log`, and those that turn's own answers from chats came back for,
 /// so a follow-up question keeps them. None for a question of a turn with only events or other
 /// chats' words. A failed turn goes on in its retry; a post is no turn. Not
-/// `owner_said_in_turn`, which grants authority from the last delivery alone.
+/// `owner_said_in_turn`, which grants authority from the deliveries since the last reply.
 /// ref: docs/tasks.md "Chat host"
 pub fn asked_for_owner(log: &[ChatEntry], peer: &Party) -> Vec<u64> {
     let key = peer.key();
@@ -1025,4 +1033,40 @@ pub struct ChatResponse {
     /// The wsx file the host runs, in a status answer; a host older than this field sends none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub binary: Option<super::replace::Binary>,
+}
+
+#[cfg(test)]
+mod owner_said_tests {
+    use super::*;
+
+    fn log(lines: &[&str]) -> Vec<ChatEntry> {
+        lines
+            .iter()
+            .map(|line| serde_json::from_str(line).unwrap())
+            .collect()
+    }
+
+    /// A message that arrives while the lead's turn runs is delivered on its own; the
+    /// message that started the turn still counts until the lead replies (wsx 7590, 7591).
+    #[test]
+    fn every_delivery_since_the_reply_is_the_running_turn() {
+        let mut entries = log(&[
+            r#"{"unix_ms":1,"kind":"message","id":10,"from":"owner","text":"pass it"}"#,
+            r#"{"unix_ms":2,"kind":"delivered","ids":[10]}"#,
+            r#"{"unix_ms":3,"kind":"message","id":11,"from":"owner","text":"and this?"}"#,
+            r#"{"unix_ms":4,"kind":"delivered","ids":[11]}"#,
+        ]);
+        assert_eq!(owner_said_in_turn(&entries, 10), Ok(()));
+        assert_eq!(owner_said_in_turn(&entries, 11), Ok(()));
+        entries.extend(log(&[
+            r#"{"unix_ms":5,"kind":"reply","id":12,"answers":[10,11],"text":"done"}"#,
+        ]));
+        assert!(owner_said_in_turn(&entries, 10).is_err());
+        entries.extend(log(&[
+            r#"{"unix_ms":6,"kind":"message","id":13,"from":"owner","text":"next"}"#,
+            r#"{"unix_ms":7,"kind":"delivered","ids":[13]}"#,
+            r#"{"unix_ms":8,"kind":"stopped","reason":"the owner stopped the project"}"#,
+        ]));
+        assert!(owner_said_in_turn(&entries, 13).is_err());
+    }
 }
