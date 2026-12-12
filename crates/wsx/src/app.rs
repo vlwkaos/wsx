@@ -1268,7 +1268,7 @@ pub struct App {
     routine_tx: mpsc::Sender<RoutineRefreshResult>,
     routine_rx: mpsc::Receiver<RoutineRefreshResult>,
     routine_refresh_generation: HashMap<PathBuf, u64>,
-    /// What each project asks of the owner (an open question, tasks, approvals, To check items),
+    /// What each project asks of the owner (an open question, tasks, approvals, looks),
     /// read off the UI thread (docs/tasks.md "TUI"); one read at a time. Projects with none are
     /// left out.
     chat_asks: HashMap<PathBuf, ProjectAttention>,

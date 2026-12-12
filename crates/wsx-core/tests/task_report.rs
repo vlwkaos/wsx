@@ -1,5 +1,5 @@
 //! `report.md` holds the git facts only; the report every reader sees (`report::compose`) takes
-//! the state from the record and the summary, evidence, To check items and left-open items from
+//! the state from the record and the summary, evidence and left-open items from
 //! `result.json`, so a change to either shows without the file being written again. Real files in
 //! a temp state folder, through the store. ref: docs/tasks.md "Checks, revisions and report"
 

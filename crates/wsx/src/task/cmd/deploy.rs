@@ -313,7 +313,7 @@ pub(crate) fn deploy(
     let skip =
         |message: String| answer(json!({ "kind": kind, "skipped": true, "message": message }));
     // ^ The deploy after a land waits without the lock, and before any check, so a deploy by
-    // hand runs at once and what is open to check is read when the deploy starts. A land that
+    // hand runs at once. A land that
     // moved the default branch meanwhile started its own deploy.
     if let Some(secs) = quiet.filter(|secs| *secs > 0) {
         let tip = copy::resolve_commit(&main, &default_ref(&main))?;

@@ -1,7 +1,7 @@
 // Reply to one message in the session chat and the project chat (docs/web-client-chat.md
 // "Replies"): a double tap on a message (a double click with a mouse) opens a menu, and Reply puts
 // a one-line quote above the composer. A session chat sends it as `> <that line>` ahead of the
-// words; the project chat sends the quoted entry's id (or the To check item's) as `quote`, and its
+// words; the project chat sends the quoted entry's id as `quote`, and its
 // host draws the line. A tap on a quote goes to what it quotes (`Quote`). A row that can be quoted
 // has `data-quote`, its first line as the server cuts it (sent as `quote`).
 import { html, Icon, useLayoutEffect, useRef, useState } from "./lib.js";

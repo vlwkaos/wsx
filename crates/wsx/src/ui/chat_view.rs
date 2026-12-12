@@ -149,7 +149,7 @@ pub(super) fn muted(text: &str) -> Line<'static> {
 
 /// One task's ledger entry: first what the owner needs at a glance, one labeled row each
 /// (state and status, what it waits on, where it goes, its parent, children and the tasks that
-/// wait for it, the agent, the checks in one line, To check, the summary and the status
+/// wait for it, the agent, the checks in one line, the pictures shown, the summary and the status
 /// sentence), then under "Details" the rest: usage, each check and a closed task's memo.
 /// ref: docs/tasks.md "TUI"
 fn detail(task: &Value, rows: &[TaskRow]) -> Vec<Line<'static>> {
@@ -267,7 +267,7 @@ fn detail(task: &Value, rows: &[TaskRow]) -> Vec<Line<'static>> {
     }
     // ^ The chain this task is in, in the list's order: what it waits for above it, what waits
     // for it below (wsx-core `task::chains`), the open one marked. After the glance rows, so a
-    // short screen keeps Checks, To check and Result.
+    // short screen keeps Checks, Shown and Result.
     let id = task["id"].as_u64().unwrap_or_default();
     let chain = crate::chat_view::chain_of(rows, id);
     if chain.len() > 1 {
@@ -391,7 +391,7 @@ mod tests {
             ("Waits on", "#1 to land, its checks fail"),
             ("Goes", "into main"),
             ("Checks", "1 passed, 1 failed: cargo nextest run"),
-            ("To check", "1 item"),
+            ("Shown", "1 picture"),
             ("Result", "Rows show where each task goes."),
             ("Chain", ""),
             ("  #1 Base", ""),

@@ -752,7 +752,7 @@ impl ChatRow {
         Self::blank(kind, key, entry.id(), entry.unix_ms, text)
     }
 
-    /// A muted line of wsx that no log entry says: a task's root row (`thread::group_checks`).
+    /// A muted line of wsx that no log entry says: a task's root row (`thread::root_tasks`).
     pub fn line(key: String, unix_ms: u64, text: String) -> Self {
         Self::blank(RowKind::Line, key, None, unix_ms, text)
     }

@@ -1141,7 +1141,7 @@ impl App {
     }
 
     /// The Project rows that ask the owner: an open question, a task or approval that waits
-    /// for them, a To check item (`n` and `N` stop there, docs/tasks.md "TUI").
+    /// for them, a look (`n` and `N` stop there, docs/tasks.md "TUI").
     fn project_attention_candidates(&self) -> Vec<usize> {
         self.flat()
             .iter()

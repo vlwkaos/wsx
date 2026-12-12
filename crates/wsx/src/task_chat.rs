@@ -1,5 +1,5 @@
 //! The TUI's chat of one project, or another chat's (docs/tasks.md "Chats"): the
-//! conversation, the open To check items and the waiting approvals, read off the UI thread when a file of the task store changes, and the
+//! conversation, the waiting approvals, read off the UI thread when a file of the task store changes, and the
 //! owner's message and decisions, also run off it. ref: docs/tasks.md "TUI"
 use crate::{
     action::Action,
@@ -904,8 +904,7 @@ impl ChatScreen {
     }
 
     /// Show the main chat, or the thread `thread` names, from every row read. A thread's root
-    /// shown in the chat has its bar; a To check item is no row of the TUI's chat, so its
-    /// replies stay in the chat (wsx-core `thread::in_main`).
+    /// shown in the chat has its bar (wsx-core `thread::in_main`).
     fn show_rows(&mut self) {
         let keys: HashSet<&str> = self.all.iter().map(|row| row.key.as_str()).collect();
         self.rows = match &self.thread {

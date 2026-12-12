@@ -121,7 +121,7 @@ const DELIVERY_WORDS = {
   target_replaced: "The agent's program was replaced.",
 };
 
-// ^ A video is the To check tile (viewer.js `Capture`) with its length; its poster is the `.jpg` beside it.
+// ^ A video is the picture tile (viewer.js `Capture`) with its length; its poster is the `.jpg` beside it.
 const VideoTile = ({ file }) => {
   const href = resolve(file.url);
   const duration = useDuration(href);

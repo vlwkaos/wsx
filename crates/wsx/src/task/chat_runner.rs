@@ -716,7 +716,7 @@ impl ChatRunner {
         if from != Author::Owner {
             (quote, thread) = (None, None);
         }
-        // ^ A quote of a To check item is from a page of before looks: the words stand alone.
+        // ^ A quote of a To check item (`Quote::Check`) is from a page of before looks: the words stand alone.
         if matches!(quote, Some(Quote::Check { .. })) {
             quote = None;
         }

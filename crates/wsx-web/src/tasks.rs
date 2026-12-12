@@ -148,8 +148,8 @@ pub fn chat_overview(app: &App, scope: &Scope, chat: Option<&str>) -> Outcome<Va
     Ok(overview_of(app, scope, chat))
 }
 
-/// The overview as chat `chat` shows it (`None`: the main chat): the tasks, needs, To check
-/// items and counts of what that chat owns (`chats::Viewer`), the rest of the body the same.
+/// The overview as chat `chat` shows it (`None`: the main chat): the tasks, needs
+/// and counts of what that chat owns (`chats::Viewer`), the rest of the body the same.
 pub fn overview_of(app: &App, scope: &Scope, chat: Option<&str>) -> Value {
     overview_in(app, scope, chat, &OnceCell::new())
 }
@@ -220,7 +220,7 @@ fn build_overview(
     let land_auto = settings.is_some_and(|settings| settings.land_auto);
     let chains = Chains::of(&tasks, land_auto);
     // ^ Task status words weigh every pending approval; the lists below are the viewing chat's own
-    // (`chats::Viewer`): a task, an approval or a To check item shows in the chat that owns it only.
+    // (`chats::Viewer`): a task, or an approval shows in the chat that owns it only.
     let all_approvals = store::read_approvals(&scope.store).unwrap_or_default();
     let all_pending = pending_approvals(&all_approvals);
     let approvals = task::chats::approvals_of(all_approvals.clone(), viewer);
@@ -310,7 +310,7 @@ fn build_overview(
         }))
         .chain(news.iter().chain(&last_reply).map(|news| news.unix_ms))
         .max();
-    // ^ The Tasks, For you and To check marks, as a chat row counts its own (`ChatCounts`),
+    // ^ The Tasks and For you marks, as a chat row counts its own (`ChatCounts`),
     // and the Threads pill's count.
     let mut counts = json!(you.counts.get(viewer.name()).copied().unwrap_or_default());
     let mut feed = Vec::new();
@@ -814,7 +814,7 @@ struct News {
 /// The open chats as Home rows: the row `chats::open_rows` builds (name, the first line of the
 /// goal, `last_unix_ms`, `listed`, `main`, the pill `counts`) with the same web fields for every
 /// chat, read from that chat's own overview (`main_body` is the main chat's):
-/// `news` (`{unix_ms, text, thread}` of the newest reply or To check item that is news, or `null`),
+/// `news` (`{unix_ms, text, thread}` of the newest reply or look that is news, or `null`),
 /// `asks` (its open questions), `first` (its most urgent need), `busy` (a turn runs now; read on
 /// each call); `last_reply` is the row's own (`chats::open_rows`) (docs/web-client-tasks.md "Home").
 fn chat_contacts(
@@ -1248,7 +1248,7 @@ pub struct Watch {
     alerts: crate::events::Pending<Alert>,
     /// What waits on the owner now, by project.
     open: HashMap<u64, Vec<Open>>,
-    /// The To check items seen, by project: a new one is news.
+    /// The looks seen, by project: a new one is news.
     looked: HashMap<u64, HashSet<String>>,
     /// How many items need the owner, by project: the overview's `needs`.
     needs: HashMap<u64, usize>,
@@ -2097,14 +2097,11 @@ mod tests {
             "for_you": [
                 { "kind": "question", "task": 4, "chat": "demo", "line": "#4: pick a layout" },
                 { "kind": "ready", "task": 5, "chat": "demo", "line": "#5 is ready" },
+                { "kind": "look", "task": 6, "chat": "demo", "line": "#6: the header at 390 px" },
             ],
             "approvals": [
                 { "approval": "a1", "task": 5, "label": "Approve land #5" },
                 { "approval": "a2", "label": "Allow curl" },
-            ],
-            "check_items": [
-                { "id": "c1", "task": 6, "check": "the header at 390 px" },
-                { "id": "c2", "task": 7, "check": "one" }, { "id": "c3", "task": 7, "check": "two" },
             ],
         });
         let open = attention("Lead", Some("demo"), &overview);
@@ -2116,14 +2113,13 @@ mod tests {
             lines,
             [
                 ("Lead · #4", "#4: pick a layout", "#/c/demo/thread/task-4"),
-                ("Lead · #5", "Approve land #5", "#/c/demo/thread/task-5"),
-                ("Lead", "Allow curl", "#/c/demo"),
                 (
                     "Lead · #6",
-                    "the header at 390 px",
+                    "#6: the header at 390 px",
                     "#/c/demo/thread/task-6"
                 ),
-                ("Lead · #7", "2 to check", "#/c/demo/thread/task-7"),
+                ("Lead · #5", "Approve land #5", "#/c/demo/thread/task-5"),
+                ("Lead", "Allow curl", "#/c/demo"),
             ]
         );
         assert!(open.iter().all(|item| opens_a_place(&item.url)));
@@ -2142,10 +2138,9 @@ mod tests {
             tags,
             [
                 ("task-1-4", true),
+                ("look-1-6", true),
                 ("approval-1-a1", false),
                 ("approval-1-a2", false),
-                ("check-1-6", true),
-                ("check-1-7", true),
             ],
             "a task that no longer waits (99) is no news"
         );

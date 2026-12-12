@@ -1,7 +1,6 @@
 //! A deploy or release by hand runs in a temporary copy of a default-branch commit and leaves a
-//! record; open To check items stop only public output (docs/tasks.md "Deploy and release",
-//! "To check"). Real host binary, fake Claude (`scripts/fake-claude-stream.py`) for the tasks
-//! that land and give the items.
+//! record (docs/tasks.md "Deploy and release"). Real host binary, fake Claude
+//! (`scripts/fake-claude-stream.py`) for the tasks that land.
 
 #![cfg(target_os = "macos")]
 

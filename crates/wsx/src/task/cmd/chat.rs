@@ -118,8 +118,7 @@ pub(crate) fn say_command(
 
 /// The conversation after message `after` or around message `around`, as the other chats show
 /// it (`chat::read_for`); `bubbles`, the ids of the entries shown as a bubble (the row rule);
-/// `asks`, the open questions (docs/tasks.md "Log window"); `approvals`
-/// and `to_check`, the ids this chat owns and shows (`chats::owner`).
+/// `asks`, the open questions (docs/tasks.md "Log window"); and `approvals`, the ids this chat owns and shows (`chats::owner`).
 pub(crate) fn chat(
     project: Option<&str>,
     chat: Option<&str>,
