@@ -1,6 +1,6 @@
 // The browser half of capture.py: `<site-url> <pairing code> <out dir>` captures iam-studio's main chat at 390 px, dark and
 // light, with its two talk cards folded and then opened, by real presses, and asserts what the owner reads: a card says
-// `from wsx` or `to wsx` with its message count, never `Talked to`; the two writers' names differ in color; opened, every
+// `from wsx` or `to wsx` with its message count, never `Talked to`; the two writers' names differ in color, a linked name's "(lead)" is not underlined; opened, every
 // message is a bubble.
 import path from "node:path";
 import { designLint, launch, pair, pause } from "../../../scripts/web-cdp.mjs";
@@ -38,6 +38,9 @@ for (const scheme of ["dark", "light"]) {
   const writers = await page.evaluate("[...document.querySelectorAll('.talk .bubble .bubble-author')].map((node) => [node.textContent.trim(), getComputedStyle(node).color])");
   console.log(scheme, "opened", JSON.stringify(writers));
   if (writers.length !== 2 || writers[0][1] === writers[1][1]) throw new Error(`writers: ${JSON.stringify(writers)}`);
+  // ^ The linked name is underlined, the muted "(lead)" after it is not: the link itself has no line, its name span has.
+  const lines = await page.evaluate("(() => { const link = document.querySelector('.talk a.bubble-author'); return [getComputedStyle(link).textDecorationLine, getComputedStyle(link.querySelector('span')).textDecorationLine, getComputedStyle(link, '::after').content]; })()");
+  if (lines[0] !== "none" || !lines[1].includes("underline") || !lines[2].includes("(lead)")) throw new Error(`lead tag underline: ${JSON.stringify(lines)}`);
   await page.capture(`opened-${scheme}-390`);
   await lint.lint(`opened-${scheme}-390`);
 }
