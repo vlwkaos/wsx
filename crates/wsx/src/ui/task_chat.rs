@@ -1123,18 +1123,16 @@ fn muted_lines(
             .as_deref()
             .filter(|name| row.kind == RowKind::Talk && !name.is_empty());
         let tag = row.tag.as_deref().unwrap_or_default();
+        let peer_key = match &row.author {
+            Some(Speaker::Peer(party)) => party.key(),
+            _ => String::new(),
+        };
         match name.and_then(|name| name_in_head(tag, name, &shown).map(|at| (at, name.len()))) {
             Some((at, len)) => {
                 spans.push(Span::styled(shown[..at].to_string(), style));
                 spans.push(Span::styled(
                     shown[at..at + len].to_string(),
-                    Style::default().fg(theme::lead_color(
-                        match &row.author {
-                            Some(Speaker::Peer(party)) => party.key(),
-                            _ => String::new(),
-                        }
-                        .as_str(),
-                    )),
+                    Style::default().fg(theme::lead_color(&peer_key)),
                 ));
                 spans.push(Span::styled(shown[at + len..].to_string(), style));
             }

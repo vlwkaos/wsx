@@ -110,7 +110,7 @@ export const leadColor = (project) => {
   return hash % PEER_COLORS + 1;
 };
 // ^ The color of a message's writer: `peer` is a row's peer key (none for this chat's own lead, of `project`).
-export const writerColor = (project, peer) => leadColor(peer ? chatPlace(peerChat(peer) ?? "").id ?? peer : project);
+export const writerColor = (project, peer) => leadColor(peer ? chatPlace(peerChat(peer) ?? "").id ?? peerChat(peer) ?? peer : project);
 
 // A relative link in a reply opens a page: `files/<path>` (the session news, a manager's message about a routine) the project's files
 // page at that file, for a reader who may read files; `session/<id>` (a session that needs the
