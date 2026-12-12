@@ -29,7 +29,7 @@ stateDiagram-v2
 |---|---|
 | **a** New chat: the Project field shows the chosen project; a tap opens the sheet. Cancel and Create are small | ![a](a-new-chat-390.png) |
 | **b** The project sheet, "dg" typed, on the bottom: Recent first, then the rest, "Add project…" last. Rows are `Suggestions`' one-line rows (44 px): name, chat count, age | ![b](b-project-sheet-390.png) |
-| **b2** The same with the keyboard up (390x420): the whole sheet is on screen | ![b2](b2-project-sheet-keyboard-390.png) |
+| **b2** The same with the keyboard up (the visible viewport 390x420 in a 390x844 layout, as iOS leaves it): the sheet is above the keyboard | ![b2](b2-project-sheet-keyboard-390.png) |
 | For comparison, Add project's list as it is today (the same `Suggestions` one-line rows, 44 px) | ![add](f-add-project-today-390.png) |
 | **c** Home: "Hidden (3)" folded at the bottom, as a folder heading | ![c](c-home-hidden-folded-390.png) |
 | **d** The fold open: each hidden row has Open and Close, small, in the row | ![d](d-home-hidden-open-390.png) |
@@ -47,7 +47,7 @@ stateDiagram-v2
 ## What the build does
 
 - **Project order**: by each project's newest chat message (`last_unix_ms`, already in the store), the open project first.
-- **Sheet**: `Suggestions` (chat.js) with `inline` (Add project's one-line rows, 44 px) and the search box of Add project (projects.js), no label over it (the title says Project). Headings "Recent" and "All" only while both have matches. "Add project…" is the last row, in the accent colour. The project's path is not shown: Home names projects by name. The sheet sits on the visible bottom (`--viewport-height`, as the task sheet), at most 85% high, the list scrolling inside.
+- **Sheet**: `Suggestions` (chat.js) with `inline` (Add project's one-line rows, 44 px) and the search box of Add project (projects.js), no label over it (the title says Project). Headings "Recent" and "All" only while both have matches. "Add project…" is the last row, in the accent colour. The project's path is not shown: Home names projects by name. The sheet is placed as `.task-sheet[data-fit]` is (`inset: var(--viewport-top, 0) 0 auto`, `margin-top: var(--viewport-height, 100dvh)`, `translateY(-100%)`), so it sits on the visible bottom, not the layout viewport's, and drops the safe-area padding under `body[data-keyboard]`; at most 85% high, the list scrolling inside.
 - **Hidden rows** are a `div.row-link` (no link): Open and Close (`button-sm`: 28 px drawn, 44 px to tap) share the row with its two lines. The heading says "Hidden", so a row does not repeat it; its time is the last message's, as on every Home row. Close is undone by New chat with the name, so the web asks no confirm; the TUI keeps the confirm `d` has today.
 - **Server**: `chats::create` of a hidden name clears the dismissal and returns the same chat (a goal typed is written); `name_problem` gets the listed names only. A new `open` call clears the dismissal for the Hidden row's Open; Close is the existing `close`.
 - **Proof at build**: an integration test that dismisses a chat, creates the same name, and finds the same chat open and listed.

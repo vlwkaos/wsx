@@ -44,8 +44,6 @@ const lints = [];
 let failed = false;
 await page.viewport(390, 844, 2);
 for (const [screen, name] of SHOTS) {
-  // ^ The keyboard up: the visible viewport is 390x420 (MOBILE.md).
-  await page.viewport(390, screen === "sheetkb" ? 420 : 844, 2);
   await open(`${base}/docs/design/home-hidden-chats/mock.html?screen=${screen}`, "window.mockReady");
   await new Promise((resolve) => setTimeout(resolve, 700));
   await page.evaluate(`globalThis.DESIGN_LINT = ${JSON.stringify({ touch: true, gutter: 16, keep })}`);
@@ -62,7 +60,7 @@ for (const [screen, name] of SHOTS) {
   const read = (expression) => page.evaluate(expression);
   const facts = {
     sheet: [`[...document.querySelectorAll('.pick-sheet .label, .pick-sheet .slash-name')].map((node) => node.textContent.trim()).join('|') === 'Recent|dgv3|All|dgv-tools|Add project…' && [...document.querySelectorAll('.slash-option')].every((row) => Math.round(row.getBoundingClientRect().height) === 44) && Math.round(document.querySelector('.pick-sheet').getBoundingClientRect().bottom) === innerHeight`, "sheet: Recent, then the rest, Add project last; 44 px rows; on the bottom"],
-    sheetkb: [`(() => { const box = document.querySelector('.pick-sheet').getBoundingClientRect(); return innerHeight === 420 && box.top > 0 && Math.round(box.bottom) === innerHeight; })()`, "keyboard up (390x420): the whole sheet is on screen, on the bottom"],
+    sheetkb: [`(() => { const box = document.querySelector('.pick-sheet').getBoundingClientRect(); return innerHeight === 844 && box.top >= 0 && Math.round(box.bottom) === 420 && !getComputedStyle(document.querySelector('.pick-sheet')).paddingBottom.startsWith('0'); })()`, "keyboard up (visible viewport 390x420 in a 390x844 layout): the whole sheet is above the keyboard's top edge, as main.js sets it"],
     hidden: [`[...document.querySelectorAll('.hidden-row')].length === 3 && [...document.querySelectorAll('.hidden-row')].every((row) => [...row.querySelectorAll('button')].map((b) => b.textContent.trim()).join() === 'Open,Close')`, "three hidden rows, each with Open and Close"],
     home: [`document.querySelector('.folder-name').textContent === 'Hidden (3)' && !document.querySelector('.hidden-row')`, "Hidden (3) folded: no hidden row shown"],
     name: [`document.querySelector('.field-note').textContent === 'Hidden chat' && document.querySelector('.button-primary').textContent === 'Bring back'`, "the note Hidden chat and Bring back"],
@@ -70,7 +68,8 @@ for (const [screen, name] of SHOTS) {
     new: [`document.querySelector('.field-pick').textContent.trim() === 'dgv3' && !document.querySelector('select[name=project]') && [...document.querySelectorAll('.sheet-actions .button')].every((b) => b.classList.contains('button-sm'))`, "the Project field is a button showing dgv3, no select; small Cancel and Create"],
   }[screen];
   if (facts && !(await read(facts[0]))) { console.log(`FAIL ${name}: ${facts[1]}`); failed = true; }
-  fs.writeFileSync(path.join(here, `${name}-390.png`), await page.capture(name));
+  // ^ With the keyboard up only the visible 420 px is the picture.
+  fs.writeFileSync(path.join(here, `${name}-390.png`), await page.capture(name, screen === "sheetkb" ? { x: 0, y: 0, width: 390, height: 420, scale: 1 } : undefined));
 }
 fs.writeFileSync(path.join(work, "design-lint.json"), JSON.stringify(lints, null, 1));
 

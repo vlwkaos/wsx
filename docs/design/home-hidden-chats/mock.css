@@ -1,11 +1,16 @@
 /* Only what the build adds to app.css: the Project field as a button, the project sheet at the bottom, the sheet's group labels. */
 .field-pick { display: flex; align-items: center; justify-content: space-between; gap: var(--space-2); width: 100%; text-align: left; cursor: pointer; }
 .field-pick .icon { flex: none; width: 1em; height: 1em; transform: rotate(90deg); color: var(--color-muted); }
-/* The project sheet sits on the visible bottom, full width, as high as its rows up to 85%; its list scrolls inside. */
+/* The project sheet sits on the visible bottom, as `.task-sheet[data-fit]` does (app.css): its top edge is the visual viewport's bottom
+   (`--viewport-top` + `--viewport-height`, set by main.js while a field is focused), then it moves up by its own height. Full width, as high as its rows
+   up to 85%; its list scrolls inside. */
 .pick-sheet {
-  box-sizing: border-box; width: 100%; max-width: none; max-height: calc(var(--viewport-height, 100dvh) * 0.85); margin: auto 0 0; overflow-y: auto;
+  position: fixed; inset: var(--viewport-top, 0) 0 auto 0; box-sizing: border-box; width: 100%; max-width: none; overflow-y: auto;
+  margin: var(--viewport-height, 100dvh) 0 0 0; max-height: calc(var(--viewport-height, 100dvh) * 0.85); transform: translateY(-100%);
   border-bottom: 0; border-radius: var(--radius-sheet) var(--radius-sheet) 0 0; padding-bottom: max(var(--space-2), env(safe-area-inset-bottom));
 }
+/* The keyboard covers the bottom safe area (as for `.task-sheet`). */
+body[data-keyboard] .pick-sheet { padding-bottom: var(--space-2); }
 .pick-group { padding: var(--space-2) var(--space-2) 0; }
 /* The lists sit flat on the sheet (no box in a box); "Add project…", the last row, is the one action. */
 .pick-sheet .list-box { border: 0; background: none; padding: 0; }

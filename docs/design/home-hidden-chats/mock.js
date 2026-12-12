@@ -5,8 +5,13 @@ import { Suggestions } from "../../../crates/wsx-web/web/chat.js";
 import { update } from "../../../crates/wsx-web/web/store.js";
 
 const screen = new URLSearchParams(location.search).get("screen") ?? "home";
-// ^ The app sets this to the visible viewport (the keyboard shrinks it); the sheet is sized from it.
-document.documentElement.style.setProperty("--viewport-height", `${innerHeight}px`);
+// ^ What main.js does while a field is focused: the visible viewport (the keyboard's top edge) becomes `--viewport-height`/`--viewport-top`, and the body gets
+// `data-keyboard`. The layout viewport stays 390x844, as on iOS. `sheetkb` draws the keyboard up at 420 px.
+if (screen === "sheetkb") {
+  document.documentElement.style.setProperty("--viewport-height", "420px");
+  document.documentElement.style.setProperty("--viewport-top", "0px");
+  document.body.setAttribute("data-keyboard", "");
+}
 update({ site: { name: "wsx", capabilities: ["task_view", "task_act", "chat_send"], panels: ["chat"] }, projects: [{ id: "dgv3", name: "dgv3" }] });
 
 // ^ `Suggestions` with `inline` (the rows Add project lists, one line on every width): the name, what it has, its age.
