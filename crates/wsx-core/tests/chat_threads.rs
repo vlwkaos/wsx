@@ -396,11 +396,55 @@ fn what_is_open_comes_placed_with_its_rows() {
             ("check-c1", Some("task-7"), None, Some("c1")),
         ]
     );
+    // ^ The server says how each is drawn, and which row of an earlier read the root replaces.
+    let drawn: Vec<(RowKind, Option<&str>)> = marks
+        .iter()
+        .map(|row| (row.kind, row.supersedes.as_deref()))
+        .collect();
+    assert_eq!(
+        drawn,
+        [
+            (RowKind::Need, None),
+            (RowKind::Ask, None),
+            (RowKind::Ask, None),
+            (RowKind::Check, None),
+        ]
+    );
     let listed: Vec<(&str, Option<ThreadState>)> = threads
         .iter()
         .map(|row| (row.key.as_str(), row.thread_state))
         .collect();
     assert_eq!(listed, [("task-7", Some(ThreadState::YourTurn))]);
+}
+
+/// A task's line no item grouped becomes the task's root when it asks; the mark says which row
+/// of an earlier read it takes the place of.
+#[test]
+fn a_task_root_that_asks_names_the_line_it_replaces() {
+    let log = entries(&[
+        json!({ "unix_ms": 100, "kind": "message", "id": 1, "from": "events", "text": "#7 ready", "short": [{ "task": 7, "text": "#7 ready" }] }),
+        json!({ "unix_ms": 105, "kind": "reply", "id": 2, "answers": [1], "post": true, "level": "warn", "text": "#7 needs a look" }),
+    ]);
+    let ask = Ask {
+        chat: "demo".into(),
+        kind: AskKind::Land,
+        task: Some(7),
+        thread: "task-7".into(),
+        line: "#7: land it".into(),
+        since_unix_ms: 110,
+        text: "Land it?".into(),
+        ..Ask::default()
+    };
+    let refs: Vec<&ChatEntry> = log.iter().collect();
+    let mut rows = chat_rows(&refs, &[], &[], &[], &Names { own: "Atlas" });
+    group_checks(&mut rows, &[]);
+    arrange(&mut rows, &[ask], &[], &[], 200, 3);
+    let (marks, _) = open_now(rows, &[]);
+    let root = marks.iter().find(|row| row.key == "task-7").unwrap();
+    assert_eq!(
+        (root.kind, root.supersedes.as_deref()),
+        (RowKind::Need, Some("reply-2"))
+    );
 }
 
 /// Reply on a message of the main chat opens that message's thread: what the owner writes there

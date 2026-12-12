@@ -556,6 +556,12 @@ pub enum RowKind {
     /// What the lead and another chat said to each other, folded into one line that opens to
     /// the words: `Talked to <name>`.
     Talk,
+    /// A task's root that waits on the owner, drawn as a card with its need (`thread::open_now`).
+    Need,
+    /// An ask drawn in its thread, with its buttons (`thread::open_now`).
+    Ask,
+    /// A To check item among the rows (`thread::open_now`).
+    Check,
 }
 
 /// Who wrote a row: `owner`, `manager` (the chat's other side) or `peer:<key>` on the wire.
@@ -675,6 +681,10 @@ pub struct ChatRow {
     /// The To check item the row is, of a view that draws it among the rows (`thread::open_now`).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub check_item: Option<String>,
+    /// On a mark (`thread::open_now`): the key of the row it takes the place of in a read made
+    /// earlier, when its own key is another (a task's line that became its root).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub supersedes: Option<String>,
     /// On the row of a task that waits for the owner (`thread::mark_asks`): what lands and its
     /// title, under the `text` that says what to do and the `note` that says what to check.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -784,6 +794,7 @@ impl ChatRow {
             approvals: Vec::new(),
             turn: None,
             check_item: None,
+            supersedes: None,
             provisional: None,
             danger: false,
             queued: false,

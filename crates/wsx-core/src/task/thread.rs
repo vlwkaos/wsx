@@ -6,7 +6,7 @@ use super::chat::{ChatRow, Last, RowKind, Speaker};
 use super::chat_host::{first_line, Author, ChatEntry, ChatEvent, Thread, STOPPED_BY_OWNER};
 use super::checks::{CheckItem, CheckState};
 use super::feed::{plain, title_of, LINE_CHARS};
-use super::needs::{self, Ask, AskKind, TaskThread, Word};
+use super::needs::{self, Ask, AskKind, Card, TaskThread, Word};
 use super::owner::Asked;
 use super::view::clip;
 use serde::Serialize;
@@ -587,7 +587,9 @@ pub fn mark_asks(rows: &mut Vec<ChatRow>, asks: &[Ask]) {
         // ^ A message that asked stays as written.
         if task.is_some() {
             root.kind = RowKind::Line;
-            root.key = key.clone();
+            if root.key != key {
+                root.supersedes = Some(std::mem::replace(&mut root.key, key.clone()));
+            }
             root.task = task;
             root.text = turn.line.clone();
             root.note = Some(turn.check.clone()).filter(|check| !check.is_empty());
@@ -597,36 +599,39 @@ pub fn mark_asks(rows: &mut Vec<ChatRow>, asks: &[Ask]) {
             });
             root.turn = Some(Box::new(turn.clone()));
         }
-        // ^ An approval its reply in this thread carries has its buttons there.
-        let carried = |rows: &[ChatRow], id: &str| {
-            rows.iter().any(|row| {
-                (row.key == key || row.thread.as_deref() == Some(&key))
-                    && row.approvals.iter().any(|asked| asked == id)
-            })
-        };
-        // ^ A To check item is a row of the thread already.
-        let own = asks
+        // ^ The row of this thread that carries `ask`'s buttons, by the kind's card.
+        let in_thread = |row: &ChatRow| row.key == key || row.thread.as_deref() == Some(&key);
+        let mut nth = 0;
+        for ask in asks
             .iter()
-            .filter(|ask| ask.chat == turn.chat && ask.thread == key && ask.kind != AskKind::Check);
-        for (nth, ask) in own.enumerate() {
-            if ask.kind == AskKind::Approval
-                && ask.id.as_deref().is_some_and(|id| carried(rows, id))
-            {
-                continue;
-            }
-            // ^ The reply that asks is there already: no second copy of its words.
-            let said = |row: &ChatRow| {
-                ask.ask.is_some()
-                    && row.id == ask.ask
-                    && (row.key == key || row.thread.as_deref() == Some(&key))
-            };
-            if let Some(reply) = rows.iter_mut().find(|row| said(row)) {
-                // ^ Also the root of a question of no task: its thread draws the buttons. A
-                // task's root says its need instead.
-                if reply.thread.is_some() || task.is_none() {
-                    reply.turn = Some(Box::new(ask.clone()));
+            .filter(|ask| ask.chat == turn.chat && ask.thread == key)
+        {
+            let card = ask.kind.card();
+            nth += usize::from(card != Card::Item);
+            match card {
+                Card::Item => continue,
+                Card::Carrier => {
+                    let carried = ask.id.as_deref().is_some_and(|id| {
+                        rows.iter().any(|row| {
+                            in_thread(row) && row.approvals.iter().any(|asked| asked == id)
+                        })
+                    });
+                    if carried {
+                        continue;
+                    }
                 }
-                continue;
+                Card::Reply => {
+                    let said =
+                        |row: &ChatRow| ask.ask.is_some() && row.id == ask.ask && in_thread(row);
+                    if let Some(reply) = rows.iter_mut().find(|row| said(row)) {
+                        // ^ Also the root of a question of no task: its thread draws the buttons.
+                        // A task's root says its need instead.
+                        if reply.thread.is_some() || task.is_none() {
+                            reply.turn = Some(Box::new(ask.clone()));
+                        }
+                        continue;
+                    }
+                }
             }
             if ask.text.is_empty() && ask.options.is_empty() {
                 continue;
@@ -648,7 +653,7 @@ pub fn mark_asks(rows: &mut Vec<ChatRow>, asks: &[Ask]) {
                 .map(|item| item.since_unix_ms.saturating_sub(1))
                 .fold(ask.since_unix_ms, u64::min);
             let mut row = ChatRow::line(
-                format!("ask-{key}-{nth}"),
+                format!("ask-{key}-{}", nth - 1),
                 asked_at,
                 format!("{}\n{choices}", ask.text).trim().to_string(),
             );
@@ -762,7 +767,9 @@ fn task_roots(rows: &mut Vec<ChatRow>, tasks: &[TaskThread]) {
             None => continue,
         };
         let root = &mut rows[at];
-        root.key = key;
+        if root.key != key {
+            root.supersedes = Some(std::mem::replace(&mut root.key, key));
+        }
         root.task = Some(task.id);
         root.thread = None;
         root.word = Some(task.word);
@@ -813,11 +820,21 @@ pub fn open_now(rows: Vec<ChatRow>, items: &[CheckItem]) -> (Vec<ChatRow>, Vec<C
                 || row.key.starts_with(DONE_KEY)
                 || (row.thread.is_none() && row.thread_state == Some(ThreadState::YourTurn))
         })
-        // ^ The list's line: on a placed row it would only draw the row again at each read.
-        .map(|row| ChatRow { last: None, ..row })
+        // ^ The list's line: on a placed row it would only draw the row again at each read. What
+        // asks draws as a card (a task's root) or in its thread (an ask).
+        .map(|row| ChatRow {
+            last: None,
+            kind: match (&row.turn, &row.thread, row.task) {
+                (Some(_), Some(_), _) => RowKind::Ask,
+                (Some(_), None, Some(_)) => RowKind::Need,
+                _ => row.kind,
+            },
+            ..row
+        })
         .collect();
     marks.extend(items.iter().map(|item| {
         let mut row = ChatRow::line(check_key(&item.id), item.added_unix_ms, String::new());
+        row.kind = RowKind::Check;
         row.thread = Some(task_key(item.task));
         row.check_item = Some(item.id.clone());
         row
