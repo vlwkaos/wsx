@@ -30,7 +30,7 @@ const sameFields = (a, b) => {
 };
 
 // Outcomes of actions, by `<project>/<item>`, kept across the cards' re-renders.
-// One row of the For you, Tasks and Routines lists, the same in each (docs/web-client-tasks.md
+// One row of the Threads, Tasks and Routines lists, the same in each (docs/web-client-tasks.md
 // "Project screen"): the label, then the task's number after it (small, muted, never cut) or,
 // for a row without a task, an icon before it; the one line under it, with its glyph;
 // the row's actions in a line of their own. The text opens `href`, or `onOpen` when it is a
@@ -748,7 +748,7 @@ export function Manager({ project: id, sheet = null, task = null, item = null, c
   const counts = { ...trayCounts(overview, routineList?.counts), turns, threads: turns + states("lead_working"), listed: threadRows.length };
   const chatName = room ?? overview?.main_chat;
   const [tray, toggleTray, setTray] = useTray(counts, Boolean(chat));
-  // ^ A link to `#/c/<chat>/threads` (Home's For you) opens the Threads list.
+  // ^ A link to `#/c/<chat>/threads` opens the Threads list.
   useEffect(() => { if (linked) setTray(linked); }, [linked]);
   // ^ The system's back goes where a sheet's close does: a sheet opened from outside the chat gets
   // the chat beneath it (store.js `stackUnder`). An older `#/p/` link waits for its chat's route.
@@ -833,7 +833,7 @@ export function Manager({ project: id, sheet = null, task = null, item = null, c
   const context = `${id} ${finding} ${names.lead} ${store.projects.map((other) => `${other.id}:${other.name}`)} ${new Date().toDateString()}`;
   const show = useRowNodes(rows, { ready, place, own: (row) => (sent && row.id === sent.id) || row.key === "sending", context, draw });
   // ^ A sheet closes to the chat drawn under it: Back only when the entry before is this chat
-  // or another of its sheets. A thread opened from For you or Home closed to that screen, so
+  // or another of its sheets. A thread opened from Home closed to that screen, so
   // closing it took the chat away too (2026-12-09); Back from the chat still returns there.
   const here = chatName ? chatHash(chatName) : `#/p/${id}`;
   const leave = () => (backTarget("").startsWith(`${here}/`) ? goBack(here) : leaveFor(here));
