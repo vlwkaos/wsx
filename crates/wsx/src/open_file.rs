@@ -30,6 +30,16 @@ pub fn file(path: &Path) -> Result<(), String> {
 
 /// `file` with the program that opens it, so a test names its own.
 fn with(program: &str, path: &Path) -> Result<(), String> {
+    let mut child = start(program, path)?;
+    // ^ The viewer is its own process: wait for it off this thread, so no zombie is left.
+    std::thread::spawn(move || {
+        let _ = child.wait();
+    });
+    Ok(())
+}
+
+/// The opener's process for `path`, once the path is a media file of a known name.
+fn start(program: &str, path: &Path) -> Result<std::process::Child, String> {
     // ^ The opener follows a symlink and goes by the target's name, so the target is checked.
     let path = path
         .canonicalize()
@@ -43,18 +53,13 @@ fn with(program: &str, path: &Path) -> Result<(), String> {
     if !(named && is_media(&path)) {
         return Err("not opened: not a picture, PDF, sound or video file".into());
     }
-    let mut child = Command::new(program)
+    Command::new(program)
         .arg(&path)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null())
         .spawn()
-        .map_err(|error| format!("{program}: {error}"))?;
-    // ^ The viewer is its own process: wait for it off this thread, so no zombie is left.
-    std::thread::spawn(move || {
-        let _ = child.wait();
-    });
-    Ok(())
+        .map_err(|error| format!("{program}: {error}"))
 }
 
 #[cfg(test)]
@@ -77,15 +82,11 @@ mod tests {
         .unwrap();
         std::fs::set_permissions(&opener, std::os::unix::fs::PermissionsExt::from_mode(0o755))
             .unwrap();
-        with(opener.to_str().unwrap(), &shot).unwrap();
-        for _ in 0..100 {
-            if record.exists()
-                && std::fs::read_to_string(&record).is_ok_and(|text| !text.is_empty())
-            {
-                break;
-            }
-            std::thread::sleep(std::time::Duration::from_millis(20));
-        }
+        // ^ Waits on the opener itself: a poll with a time limit failed on a loaded host.
+        start(opener.to_str().unwrap(), &shot)
+            .unwrap()
+            .wait()
+            .unwrap();
         assert_eq!(
             std::fs::read_to_string(&record).unwrap(),
             shot.canonicalize().unwrap().to_str().unwrap()
