@@ -38,6 +38,8 @@ for (const scheme of ["dark", "light"]) {
   const writers = await page.evaluate("[...document.querySelectorAll('.talk .bubble .bubble-author')].map((node) => [node.textContent.trim(), getComputedStyle(node).color])");
   console.log(scheme, "opened", JSON.stringify(writers));
   if (writers.length !== 2 || writers[0][1] === writers[1][1]) throw new Error(`writers: ${JSON.stringify(writers)}`);
+  const cards = await page.evaluate("[...document.querySelectorAll('.talk')].map((card) => [card.querySelector('.fold-count').textContent.trim().split(' · ')[0], card.querySelector('.bubble .bubble-author').textContent.trim(), card.querySelector('.bubble .bubble-box').textContent.trim().slice(0, 12)])");
+  if (JSON.stringify(cards) !== JSON.stringify([["from wsx", "Rowan", "Beaver, wsx "], ["to wsx", "Beaver", "It takes mai"]])) throw new Error(`cards: ${JSON.stringify(cards)}`);
   // ^ The linked name is underlined, the muted "(lead)" after it is not: the link itself has no line, its name span has.
   const lines = await page.evaluate("(() => { const link = document.querySelector('.talk a.bubble-author'); return [getComputedStyle(link).textDecorationLine, getComputedStyle(link.querySelector('span')).textDecorationLine, getComputedStyle(link, '::after').content]; })()");
   if (lines[0] !== "none" || !lines[1].includes("underline") || !lines[2].includes("(lead)")) throw new Error(`lead tag underline: ${JSON.stringify(lines)}`);
