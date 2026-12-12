@@ -7,6 +7,7 @@ use super::project::{owner_config_path, parse_yaml, read_bounded, read_tasks, MA
 use crate::fs_util::{write_atomic, AtomicWrite};
 use crate::model::workspace::OwnerReminderConfig;
 use std::fs;
+use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 
 fn owner_file() -> Result<PathBuf, String> {
