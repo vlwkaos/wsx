@@ -4,7 +4,7 @@
 use super::chat::lifecycle;
 use crate::runtime_util::print_json;
 use crate::task::args::WorkflowCmd;
-use crate::task::claude::{config_root, missing_skills, shown_prompt, stored_prompt};
+use crate::task::claude::{config_root, shown_prompt, stored_prompt};
 use crate::task::{acting_as_chat, project_entry};
 use anyhow::Result;
 use serde_json::json;
@@ -24,16 +24,12 @@ pub(crate) fn workflow(action: WorkflowCmd, project: Option<&str>, json: bool) -
             let main = main_of(global)?;
             let (file, steps) =
                 workflow_steps(main.as_deref().filter(|_| !global)).map_err(anyhow::Error::msg)?;
-            let missing = missing_skills(&steps, root_of(&main)?.as_deref());
             if json {
-                return print_json(&json!({"file": file, "steps": steps, "missing": missing}));
+                return print_json(&json!({"file": file, "steps": steps}));
             }
             println!("{}", file.display());
             for step in &steps {
                 println!("\n{}:\n{}", step.name, shown_prompt(step));
-            }
-            for line in missing {
-                println!("\nmissing: {line}");
             }
         }
         WorkflowCmd::Step {
@@ -59,10 +55,6 @@ pub(crate) fn workflow(action: WorkflowCmd, project: Option<&str>, json: bool) -
                 name,
                 prompt: stored_prompt(&prompt.read(MAX_PROMPT_BYTES)?, root.as_deref()),
             };
-            let missing = missing_skills(std::slice::from_ref(&step), root.as_deref());
-            if let Some(line) = missing.first() {
-                anyhow::bail!("{line}; nothing was written");
-            }
             let repo = main.as_deref().filter(|_| !global);
             let file =
                 set_workflow_prompt(repo, &step.name, &step.prompt).map_err(anyhow::Error::msg)?;

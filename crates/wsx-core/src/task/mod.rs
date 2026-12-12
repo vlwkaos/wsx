@@ -59,6 +59,7 @@ pub mod replace;
 pub mod report;
 pub mod schedule;
 pub mod session_news;
+pub mod skills;
 pub mod stall;
 pub mod status;
 pub mod store;
@@ -378,6 +379,10 @@ pub struct TaskRecord {
         skip_serializing_if = "std::ops::Not::not"
     )]
     pub reviewed: bool,
+    /// The skills wsx picked for each step that has begun and the ones its worker read
+    /// (`skills::route`). ref: docs/design/skill-routing/README.md
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub skills: Vec<skills::StepSkills>,
     /// The host sent the worker back once to run the review skill.
     #[serde(
         default,
@@ -726,13 +731,19 @@ impl TaskRecord {
         self.moved_to.as_deref().or(self.created_by.chat())
     }
 
-    /// The owner skills the `review` step names: a read of any one is the review's proof.
-    /// None when there is no such step or it names none. ref: docs/tasks.md "Workflow"
+    /// The skills wsx picked for the review step: a read of any one is the review's proof.
+    /// None before that step began, or when the task has none. ref: docs/design/skill-routing/README.md
     pub fn review_skills(&self) -> Vec<&str> {
-        self.steps
+        let review = |name: &str| {
+            self.steps
+                .iter()
+                .any(|step| step.name == name && skills::Stage::of(step) == skills::Stage::Review)
+        };
+        self.skills
             .iter()
-            .find(|step| step.name == "review")
-            .map_or_else(Vec::new, |step| step.skills())
+            .filter(|step| review(&step.step))
+            .flat_map(|step| step.picked.iter().map(|pick| pick.skill.as_str()))
+            .collect()
     }
 
     /// The worker was sent back to run the review skill and still did not.

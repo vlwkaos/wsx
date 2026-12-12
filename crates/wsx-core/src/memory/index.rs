@@ -112,7 +112,7 @@ pub struct Target {
 }
 
 /// The distinct lowercase words of a query.
-pub(super) fn terms(words: &str) -> Result<Vec<String>> {
+pub fn terms(words: &str) -> Result<Vec<String>> {
     let words = words.to_lowercase();
     let mut terms: Vec<String> = Vec::new();
     each_token(&words, |token| {
@@ -127,7 +127,7 @@ pub(super) fn terms(words: &str) -> Result<Vec<String>> {
 }
 
 /// The distinct lowercase words of a text, cut as the query is.
-pub(super) fn tokens(text: &str) -> HashSet<String> {
+pub fn tokens(text: &str) -> HashSet<String> {
     let mut tokens = HashSet::new();
     each_token(&text.to_lowercase(), |token| {
         tokens.insert(token.to_string());
@@ -136,7 +136,7 @@ pub(super) fn tokens(text: &str) -> HashSet<String> {
 }
 
 /// The BM25 score of every text that holds a term, as `(score, position)`, unsorted.
-pub(super) struct Ranked {
+pub struct Ranked {
     pub scored: Vec<(f64, usize)>,
     /// What a text could score at most for these terms in this corpus (the tf limit of every
     /// term, length 0). A score over it is in 0..1; the idf of a term depends on the corpus, so
@@ -144,7 +144,7 @@ pub(super) struct Ranked {
     pub bound: f64,
 }
 
-pub(super) fn rank<'a>(texts: impl Iterator<Item = &'a str>, terms: &[String]) -> Ranked {
+pub fn rank<'a>(texts: impl Iterator<Item = &'a str>, terms: &[String]) -> Ranked {
     let index: HashMap<&str, usize> = terms
         .iter()
         .enumerate()

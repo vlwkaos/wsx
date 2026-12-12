@@ -428,7 +428,7 @@ fn a_worker_reads_the_owners_skills_by_path_and_a_missed_review_skill_goes_back_
 }
 
 /// The review step names the skill the owner has: a renamed skill moves the check with it, and
-/// a name the owner does not have refuses the task before any worker runs.
+/// a name the owner does not have is left out with a line in the task's log.
 // ref: docs/tasks.md "Workflow"
 #[test]
 fn the_review_check_follows_the_skill_the_review_step_names() {
@@ -473,12 +473,21 @@ fn the_review_check_follows_the_skill_the_review_step_names() {
             ),
         ],
     );
-    let refused = fixture.refusal(&["task", "new", "WORK f.txt"]);
+    // ^ A step naming a skill the owner lacks makes no refusal: the task runs, the log says the
+    // name was left out, and the skill it still names keeps the review check.
+    let lacking = new_id(&fixture, &["WORK f.txt"]);
+    let lacking = ready(&fixture, &lacking);
+    assert_eq!(sent_back(&fixture, &lacking), 1);
+    let log = fixture
+        .entries(&lacking)
+        .iter()
+        .map(Value::to_string)
+        .collect::<String>();
     assert!(
-        refused.contains("\"review\"") && refused.contains("/backpressure"),
-        "{refused}"
+        log.contains("step \\\"review\\\" names /backpressure, which is not installed: left out")
+            && log.contains("skills for step review: /simplify"),
+        "{log}"
     );
-    assert!(!refused.contains("/simplify"), "{refused}");
     // ^ A step left out is not checked.
     let skipped = new_id(&fixture, &["--skip", "review", "WORK g.txt"]);
     assert_eq!(
@@ -487,8 +496,61 @@ fn the_review_check_follows_the_skill_the_review_step_names() {
     );
 }
 
-/// `project workflow step` changes one prompt of the owner's file in place, refuses a skill the
-/// owner lacks, and a chat runs it only on the owner's message.
+/// Steps that name no skill get the skills wsx picks from the task's files: a UI file adds the
+/// UI standards to build and review, and the review check follows the picked skill.
+// ref: docs/design/skill-routing/README.md
+#[test]
+fn steps_get_the_skills_wsx_picks_from_the_task_files() {
+    let fixture = Fixture::new();
+    let skills = fixture.root.join("home/.claude/skills");
+    for (name, description) in [
+        ("vet", "The one review loop for a finished change: correctness and the diff."),
+        ("ui-view-standards", "Design and review usable views. Load before ANY change a person sees: layout, panels, UI text."),
+    ] {
+        fs::create_dir_all(skills.join(name)).expect("skill folder");
+        fs::write(
+            skills.join(name).join("SKILL.md"),
+            format!("---\nname: {name}\ndescription: \"{description}\"\n---\nThe {name} rule.\n"),
+        )
+        .expect("write the skill");
+    }
+    owner_steps(
+        &fixture,
+        &[("build", "Build it."), ("review", "Review your diff.")],
+    );
+    let ui = new_id(
+        &fixture,
+        &["--files", "crates/wsx/src/ui/home.rs", "WORK a.txt"],
+    );
+    let ui = ready(&fixture, &ui);
+    let log = fixture
+        .entries(&ui)
+        .iter()
+        .map(Value::to_string)
+        .collect::<String>();
+    assert!(
+        log.contains("skills for step review: /vet (review step: "),
+        "{log}"
+    );
+    assert!(log.contains("/ui-view-standards (ui work: "), "{log}");
+    // ^ The picked skills are the review's proof: this worker read none, so it went back once.
+    assert_eq!(sent_back(&fixture, &ui), 1);
+    let plain = new_id(
+        &fixture,
+        &["--files", "crates/wsx-core/src/stale.rs", "WORK c.txt"],
+    );
+    let plain = ready(&fixture, &plain);
+    let log = fixture
+        .entries(&plain)
+        .iter()
+        .map(Value::to_string)
+        .collect::<String>();
+    assert!(log.contains("skills for step review: /vet ("), "{log}");
+    assert!(!log.contains("/ui-view-standards"), "{log}");
+}
+
+/// `project workflow step` changes one prompt of the owner's file in place, also one that names a
+/// skill the owner lacks, and a chat runs it only on the owner's message.
 // ref: docs/tasks.md "Workflow"
 #[test]
 fn a_workflow_step_is_changed_in_place_by_the_owner_or_on_the_owners_word() {
@@ -501,21 +563,14 @@ fn a_workflow_step_is_changed_in_place_by_the_owner_or_on_the_owners_word() {
     fs::write(&file, written).expect("write the owner config");
     let read = || fs::read_to_string(&file).expect("read the owner config");
 
-    let shown = fixture.json(&["project", "workflow", "show", "--json"]);
-    assert!(
-        shown["missing"][0]
-            .as_str()
-            .is_some_and(|line| line.contains("names /backpressure")),
-        "{shown}"
-    );
     let step = ["project", "workflow", "step", "review"];
-    let refused = fixture.refusal(&[&step[..], &["Run owner:gone.", "--global"]].concat());
-    assert!(refused.contains("names /gone"), "{refused}");
     // ^ The project names no step of its own, so there is none of its to change.
     let refused = fixture.refusal(&[&step[..], &["Run owner:vet."]].concat());
     assert!(refused.contains("--global"), "{refused}");
     assert_eq!(read(), written);
 
+    let changed = fixture.wsx(&[&step[..], &["Run owner:gone.", "--global"]].concat());
+    assert!(changed.status.success(), "{changed:?}");
     let changed = fixture.wsx(&[&step[..], &["Run owner:vet.", "--global"]].concat());
     assert!(changed.status.success(), "{changed:?}");
     let vetted = written.replace("Run owner:backpressure.", "\"Run owner:vet.\"");

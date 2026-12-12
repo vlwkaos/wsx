@@ -14,12 +14,12 @@ ran `/ui-view-standards` because no step named it. Both are the same defect: the
 | Part | Rule |
 |---|---|
 | **Index** | Scanned from `<skills>/*/SKILL.md` at each routing call (about 70 small files; nothing to refresh or go stale). A skill is `name`, `description`, and `globs`: extensions (`.tsx`) and path globs the description writes. |
-| **Work kind** | Each path of `--files` and the diff (`changed_paths(copy, base, HEAD)`) gives kind words by one table: `.tsx .css .html`, dirs `ui web views` → `ui view layout screen`; `tests/`, `*_test.*` → `test`; `.rs` → `rust`; `.ts .js` → `typescript`; `.md docs/` → `docs`. |
+| **Work kind** | Each path of `--files` and the diff (`changed_paths(copy, base, HEAD)`; `docs/` is skipped) gives a kind by one table: `.tsx .css .html` or a dir `ui web views components pages tui` → `ui` (words `ui view layout screen`); a dir `tests`, a stem `*_test`, `tests`, `*.spec` → `test` (`tests verification regression scenarios`). `ui` comes before `test`. Languages have no kind: BM25 on "rust" finds `rust-release`, not a standard. |
 | **Stage** | From the step name, else its prompt: context, plan, build, review, memo, other. One small word list, no skill names. |
-| **Pick** | Query = stage words + step prompt (every stage) and kind words (build and review only). Rank the index by BM25 on `name + description`, plus a glob hit on a path. Keep skills at or over `CUTOFF` of the score bound, at most 3, ties by name. Each pick keeps its reason: the matched terms or glob. |
-| **Pin** | `owner:<name>` in an old prompt stays a pin. A pin the index lacks is matched by the name's words; none → dropped with a notice. Never a refusal. |
-| **Flow** | At land, per kind and stage, one `fact` of the project's memory `skill-flow-<kind>-<stage>` (source `wsx:land`): the skills read per step (`skills_read`, which each adapter already reports), last 5 landings, each marked clean or not. Clean = landed at its first revision. A skill in 2+ clean lines gets a bonus to its score and joins the picks even when its text misses. |
-| **Renamed / removed** | A flow line keeps the skill's name and its description tokens. A name the index lacks is resolved to the skill whose description is Jaccard ≥ 0.9 of it (the memory's duplicate rule); none → dropped, one notice line in the task log. |
+| **Pick** | Query = the stage's words (an unknown stage: its prompt); kind words at build and review only. BM25 on `name + description` keeps a skill at 0.2 of the best possible score and 0.7 of the best skill's; an extension a description writes (`.tsx`) takes a path that ends so. A skill whose description names another picked skill (`simplify` → `vet`) is left out. At most 3, ties by name. Each pick keeps its reason: the matched terms. |
+| **Pin** | `owner:<name>` in an old prompt stays a pin and replaces the stage's picks. A pin the index lacks is dropped with a notice. Never a refusal. |
+| **Flow** | At a clean land (revision ≤ 1), per kind and stage, one `fact` of the project's memory `skill-flow-<kinds>-<stage>`, a line per landing `t<id> name@digest ...`: the skills read in that stage (`skills_read`, which each adapter reports), last 5 landings. A skill in 2+ lines joins the picks even when its text misses. |
+| **Renamed / removed** | `digest` is a hash of the description's words. A flow name the index lacks resolves to the skill with the same digest; none → dropped, one notice in the task log. |
 
 ```mermaid
 flowchart LR
@@ -37,7 +37,7 @@ flowchart LR
 
 - `host.rs step_text()` (shared by the Claude and Pi adapters) calls `skills::route` and appends
   `Skills for this step, read each SKILL.md first: <link>/<name>/SKILL.md (why)`. Paths, not `/name`: every adapter reads files.
-- `TaskRecord` gets `skills: Vec<StepSkills{step, picked, read}>` (serde default). `review_skills()` and
+- `TaskRecord` gets `skills: Vec<StepSkills{step, picked, read}>` (serde default); the same note is added to a rotated conversation. `review_skills()` and
   `host.rs` `reviewed` read the review step's picks, not the prompt text.
 - `settle_landed` writes the flow. `missing_skills` in `new.rs`, `workflow.rs` and its test go; `claude.rs`
   keeps `skill_names`/`skill_read` for the link and the proof.
@@ -45,17 +45,19 @@ flowchart LR
 
 ## Tests (model and one seam)
 
-1. Index: frontmatter, globs, a folder with no `SKILL.md` skipped.
-2. Routing: files → skills (`web/**` → ui at review, not at memo; `.rs` core → no ui), cutoff, cap, tie order.
-3. A renamed skill (same description, new name) still resolves in picks and in a flow; a removed one drops with a notice.
-4. Integration (`task_workflow.rs`): `task new` with a pin to a missing skill creates the task.
+`wsx-core/tests/skill_routing.rs`: the index (a folder with no `SKILL.md` is no skill), files → skills (ui at review, not at memo; `.tsx` by extension), a pin to a missing skill left out with a notice, a flow written by clean landings and read back, a renamed skill still resolving, a removed one dropped. `wsx/tests/task_workflow.rs`: the host log says the picks and why, and a missing name no longer refuses `task new`.
 
-## Proof: three real tasks (filled by the build from the routing's own output)
+## Proof: three real tasks
 
-| Task | Files and diff | Expected picks |
-|---|---|---|
-| #641 Home rows | `crates/wsx-web/web/home.js`, `crates/wsx/src/ui/home.rs`, docs | plan: develop; build: develop, ui-view-standards; review: vet, ui-view-standards; memo: memo |
-| #645 Rust core | `crates/wsx-core/src/{stale,fs_util}.rs`, `tests/stale*.rs` | develop; vet; memo; no ui skill |
-| #651 tests | `crates/*/tests/**`, `plugins.rs`, `cache/**` | build: develop, write-test; review: vet, write-test |
+Run on the owner's 75 skills with the files and diff paths of each task, steps named `context plan build review memo`
+(no skill in any prompt), no flows yet. Each pick: `skill [why]`.
 
-The build replaces "Expected" with the output and the matched terms, or fixes the table, whichever is wrong.
+| Task | Kinds | context · plan · memo | build | review |
+|---|---|---|---|---|
+| #641 Home rows (web + TUI ui, docs) | ui, test | recall · develop · memo | develop; **ui-view-standards** [ui, view, layout]; write-test | vet; **ui-view-standards**; write-test |
+| #645 stale removal (Rust core + one test) | test | recall · develop · memo | develop; write-test [tests, verification, scenarios] | vet; write-test |
+| #651 tests (daemon, cache, `tests/**`) | test | recall · develop · memo | develop; write-test | vet; write-test |
+
+#641 got ui-view-standards at build and review with no step naming it; #645 got none, since no path is a view. `write-test`
+follows any path under `tests/` or `tests.rs`, also an incidental one: the cost of a deterministic rule, and a flow that
+landed cleanly without it would not remove it (flows only add). Calibrated with `CUTOFF 0.2`, `RELATIVE 0.7`: at 0.25 `write-test` fell out.

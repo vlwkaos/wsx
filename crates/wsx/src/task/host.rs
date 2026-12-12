@@ -28,6 +28,7 @@ use wsx_core::task::chat_host::asks_owner;
 use wsx_core::task::phase::{self, AnswerTo, SettleTo};
 use wsx_core::task::replace::{Binary, HANDOFF_FILE};
 use wsx_core::task::schedule;
+use wsx_core::task::skills;
 use wsx_core::task::status::{self, STOPPED_BY_REQUEST};
 use wsx_core::task::text::question;
 use wsx_core::task::view::{checked_files, checked_title, short_commit};
@@ -1879,6 +1880,20 @@ impl Host {
         if self.pinging() {
             return self.on_ping(turn);
         }
+        if let Some(step) = self.record.steps.get(self.record.step as usize) {
+            if let Some(ran) = self
+                .record
+                .skills
+                .iter_mut()
+                .find(|ran| ran.step == step.name)
+            {
+                for read in &turn.skills_read {
+                    if !ran.read.contains(read) {
+                        ran.read.push(read.clone());
+                    }
+                }
+            }
+        }
         if !self.record.reviewed
             && turn
                 .skills_read
@@ -1886,8 +1901,8 @@ impl Host {
                 .any(|read| self.record.review_skills().contains(&read.as_str()))
         {
             self.record.reviewed = true;
-            self.save();
         }
+        self.save();
         // ^ A result is the agent answering again, also one that waits for background jobs.
         self.limit_slot = None;
         let Some(turn) = self.wait_for_background(turn) else {
@@ -2501,6 +2516,14 @@ impl Host {
             self.pending.drain(..).collect(),
             &notes,
         );
+        // ^ The picks of the step come again: the new conversation never saw them.
+        let text = match step
+            .and_then(|(_, _, step)| self.record.skills.iter().find(|ran| ran.step == step.name))
+            .and_then(|ran| skills::note(&super::claude::skills_dir(&self.dir.path), &ran.picked))
+        {
+            Some(note) => format!("{text}\n\n{note}"),
+            None => text,
+        };
         self.start_turn(&text, TurnTrigger::Rotation);
     }
 
@@ -2562,10 +2585,116 @@ impl Host {
         (!out.is_empty()).then(|| format!("Task context from the host:\n{}", out.join("\n")))
     }
 
+    /// The skills wsx picks for step `index`, with the reasons, from the task's files and diff
+    /// and the flows of earlier landings; kept in the record and told to the task's log.
+    /// None when the owner has no skills or nothing fits. ref: docs/design/skill-routing/README.md
+    fn route_step(&mut self, index: usize) -> Option<String> {
+        let step = self.record.steps.get(index)?.clone();
+        let folder = super::claude::skills_dir(&self.dir.path);
+        let skills = skills::Index::scan(&folder);
+        if skills.is_empty() {
+            return None;
+        }
+        let mut paths = self.record.files.clone();
+        if let Ok((diff, _)) =
+            copy::changed_paths(&self.record.working_copy, &self.record.base, "HEAD")
+        {
+            paths.extend(diff);
+        }
+        let store = Store::project(
+            &self.record.project_id,
+            &self.record.project,
+            &self.record.project_path,
+        )
+        .ok();
+        let stage = skills::Stage::of(&step);
+        let flows = skills::flows(store.as_ref(), &skills::kinds(&paths), stage);
+        let routed = skills::route(&skills, &step, &paths, &flows);
+        for notice in &routed.notices {
+            self.skills_log(notice.clone());
+        }
+        let said: Vec<String> = routed
+            .picks
+            .iter()
+            .map(|pick| format!("/{} ({})", pick.skill, pick.why))
+            .collect();
+        self.skills_log(format!(
+            "skills for step {}: {}",
+            step.name,
+            said.join(", ")
+        ));
+        let note = skills::note(&folder, &routed.picks);
+        let read = match self
+            .record
+            .skills
+            .iter()
+            .position(|have| have.step == step.name)
+        {
+            Some(at) => self.record.skills.remove(at).read,
+            None => Vec::new(),
+        };
+        self.record.skills.push(skills::StepSkills {
+            step: step.name,
+            picked: routed.picks,
+            read,
+        });
+        self.save();
+        note
+    }
+
+    /// A line of the task's log about its skills, also on the host's progress.
+    fn skills_log(&self, text: String) {
+        self.say(&text);
+        self.log(LogEvent::Agent { said: false, text });
+    }
+
+    /// A clean landing's skills, as the flow of its kind of work at each stage: what its worker
+    /// read per step. ref: docs/design/skill-routing/README.md "Flow"
+    fn remember_flow(&self) {
+        if self.record.revision > 1 || self.record.skills.iter().all(|step| step.read.is_empty()) {
+            return;
+        }
+        let Ok(store) = Store::project(
+            &self.record.project_id,
+            &self.record.project,
+            &self.record.project_path,
+        ) else {
+            return;
+        };
+        let index = skills::Index::scan(&super::claude::skills_dir(&self.dir.path));
+        let paths = match self.record.paths.is_empty() {
+            true => &self.record.files,
+            false => &self.record.paths,
+        };
+        let kinds = skills::kinds(paths);
+        let mut by_stage: Vec<(skills::Stage, Vec<String>)> = Vec::new();
+        for ran in &self.record.skills {
+            let Some(step) = self.record.steps.iter().find(|step| step.name == ran.step) else {
+                continue;
+            };
+            let stage = skills::Stage::of(step);
+            match by_stage.iter_mut().find(|(have, _)| *have == stage) {
+                Some((_, read)) => read.extend(ran.read.iter().cloned()),
+                None => by_stage.push((stage, ran.read.clone())),
+            }
+        }
+        for (stage, read) in by_stage {
+            if let Err(error) =
+                skills::record_flow(&store, &index, self.record.id, &kinds, stage, &read)
+            {
+                self.say(&format!(
+                    "cannot remember the skills of {}: {error}",
+                    stage.as_str()
+                ));
+            }
+        }
+    }
+
     /// The turn text of the current workflow step, when the task has steps.
-    fn step_text(&self) -> Option<String> {
+    fn step_text(&mut self) -> Option<String> {
         let total = self.record.steps.len();
         let index = self.record.step as usize;
+        let skills_note = self.route_step(index);
         let step = self.record.steps.get(index)?;
         let end = match index + 1 == total {
             true => {
@@ -2581,11 +2710,12 @@ impl Host {
         // ^ A job that ends after the result wakes the worker for a turn that answers nothing
         // new. ref: docs/tasks.md "Workflow"
         Some(format!(
-            "Step {} of {total}, {}: {}\n{end} Before the result, wait for or stop each \
+            "Step {} of {total}, {}: {}\n{}{end} Before the result, wait for or stop each \
              background job you started.",
             index + 1,
             step.name,
-            step.prompt
+            step.prompt,
+            skills_note.map_or_else(String::new, |note| format!("{note}\n")),
         ))
     }
 
@@ -4416,6 +4546,7 @@ impl Host {
         self.write_report();
         self.record.after = None;
         self.set_state(TaskState::Landed);
+        self.remember_flow();
         if moved && self.record.parent.is_none() {
             self.tell_overlaps(commit);
         }

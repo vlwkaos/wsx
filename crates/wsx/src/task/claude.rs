@@ -151,6 +151,11 @@ fn written(prompt: &str, names: &[String], mark: &str) -> String {
         .collect()
 }
 
+/// The folder of the owner's skills behind the link in the task folder `folder`.
+pub(super) fn skills_dir(folder: &Path) -> PathBuf {
+    folder.join(SKILLS_LINK)
+}
+
 /// The files of the skills `names` behind the link in the task folder `folder`, those the
 /// owner has.
 pub(super) fn skill_files(folder: &Path, names: &[&str]) -> Vec<PathBuf> {
@@ -168,29 +173,6 @@ pub(super) fn skill_read(path: &str) -> Option<&str> {
         .parent()?
         .ends_with(SKILLS_LINK)
         .then(|| skill.file_name()?.to_str())?
-}
-
-/// A line for each `owner:<name>` skill the workflow `steps` name that the owner does not
-/// have: the one check of a workflow against `owner_skills(root)`, for both adapters.
-/// ref: docs/tasks.md "Workflow"
-pub(super) fn missing_skills(steps: &[WorkflowStep], root: Option<&Path>) -> Vec<String> {
-    let folder = owner_skills(root);
-    let mut missing = Vec::new();
-    for step in steps {
-        for name in step.skills() {
-            let have = folder
-                .as_ref()
-                .is_some_and(|dir| dir.join(name).join("SKILL.md").is_file());
-            let line = format!(
-                "step {:?} names /{name}, but the owner's skills folder has no {name}/SKILL.md",
-                step.name
-            );
-            if !have && !missing.contains(&line) {
-                missing.push(line);
-            }
-        }
-    }
-    missing
 }
 
 impl Launch {
@@ -1033,8 +1015,7 @@ fn run_probe(model: &str) {
 
 #[cfg(test)]
 mod skill_tests {
-    use super::{missing_skills, skill_read};
-    use wsx_core::model::workspace::WorkflowStep;
+    use super::skill_read;
 
     #[test]
     fn a_read_names_the_skill_of_the_listed_path_only() {
@@ -1042,26 +1023,5 @@ mod skill_tests {
         assert_eq!(skill_read(&format!("{listed}/vet/SKILL.md")), Some("vet"));
         assert_eq!(skill_read(&format!("{listed}/vet/notes.md")), None);
         assert_eq!(skill_read("/elsewhere/vet/SKILL.md"), None);
-    }
-
-    #[test]
-    fn a_step_naming_a_skill_the_owner_lacks_is_missing_once() {
-        let root = std::env::temp_dir().join(format!("wsx-skills-{}", std::process::id()));
-        let have = root.join("skills/vet");
-        std::fs::create_dir_all(&have).expect("skill folder");
-        std::fs::write(have.join("SKILL.md"), "x").expect("skill file");
-        let step = |name: &str, prompt: &str| WorkflowStep {
-            name: name.into(),
-            prompt: prompt.into(),
-        };
-        let steps = [
-            step("plan", "Use owner:vet and owner:gone and owner:gone."),
-            step("review", "Run owner:backpressure."),
-        ];
-        let missing = missing_skills(&steps, Some(&root));
-        assert_eq!(missing.len(), 2, "{missing:?}");
-        assert!(missing[0].starts_with("step \"plan\" names /gone,"));
-        assert!(missing[1].starts_with("step \"review\" names /backpressure,"));
-        std::fs::remove_dir_all(&root).expect("clean up");
     }
 }
