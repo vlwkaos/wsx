@@ -28,7 +28,7 @@ export function openViewer(images, index, opener, { dark = true } = {}) {
   render(html`<${Viewer} images=${images} start=${index} dark=${dark} onClosed=${closed} />`, host);
 }
 
-// The tap target of a picture or a video that opens in the viewer: a To check capture (checks.js)
+// The tap target of a picture or a video that opens in the viewer: a look's picture (bubbles.js `Pictures`)
 // and a video a chat message shows (chat.js `Attachments`). A video shows its `poster` (or its first frame)
 // with a play mark. `size`: the capture's [width, height], so its box is there before the image.
 export const Capture = ({ href, label, download, video, poster, size, duration }) => html`
