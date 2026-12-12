@@ -104,11 +104,10 @@ const wrap = (text, width) => {
   return line ? [...lines, line] : lines;
 };
 const L = (...runs) => runs.map((run) => (typeof run === "string" ? [run, C.text] : run));
-const words = (text) => plain(text);
 const tuiHead = (said, open) => L([said.peer ? "← " : "→ ", C.muted], ["wsx", C.peer], [" · 1 message  ", C.muted], [open ? "Hide" : "Show", C.accent, false, true]);
 const tuiBody = (said) => [
   L(["  " + said.name, said.peer ? C.peer : C.lead, true], [" (lead)", C.subtle], [`  ${said.at}`, C.subtle]),
-  ...wrap(words(said.text), 76).map((line) => L("  " + line)),
+  ...wrap(plain(said.text), 76).map((line) => L("  " + line)),
 ];
 const ownerLines = [L(["you", C.accent, true], ["  10:40", C.subtle]), L("  " + OWNER_SAYS)];
 const leadLines = [L(["Beaver", C.lead, true], [" (lead)", C.subtle], ["  10:45", C.subtle]), L("  " + LEAD_SAYS)];
@@ -117,8 +116,8 @@ const TUI = {
   "a-folded": [...ownerLines, blank, tuiHead(ROWAN, false), tuiHead(BEAVER, false), blank, ...leadLines],
   "a-opened": [...ownerLines, blank, tuiHead(ROWAN, true), ...tuiBody(ROWAN), blank, tuiHead(BEAVER, true), ...tuiBody(BEAVER), blank, ...leadLines],
   "b-bubbles": [...ownerLines, blank,
-    L(["Rowan", C.peer, true], [" (lead)", C.subtle], ["  from wsx  10:42", C.subtle]), ...wrap(words(ROWAN.text), 78).map((line) => L("  " + line)), blank,
-    L(["Beaver", C.lead, true], [" (lead)", C.subtle], ["  to wsx  10:44", C.subtle]), ...wrap(words(BEAVER.text), 78).map((line) => L("  " + line)), blank, ...leadLines],
+    L(["Rowan", C.peer, true], [" (lead)", C.subtle], ["  from wsx  10:42", C.subtle]), ...wrap(plain(ROWAN.text), 78).map((line) => L("  " + line)), blank,
+    L(["Beaver", C.lead, true], [" (lead)", C.subtle], ["  to wsx  10:44", C.subtle]), ...wrap(plain(BEAVER.text), 78).map((line) => L("  " + line)), blank, ...leadLines],
 };
 const tuiPage = (lines) => {
   const rgb = (color) => `rgb(${color.join(",")})`;

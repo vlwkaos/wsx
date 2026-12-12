@@ -13,14 +13,14 @@ the peer gold and this lead teal. The pictures add no token.
 to" gone) and adds the direction: the arrow, and one card per direction instead of one card for a run of both. Opened,
 each message is a real bubble under its writer's name (Rowan in the peer colour, Beaver in the manager colour). B shows
 every message and says its way in a tag, but it drops the fold: a long exchange with another chat fills the log with
-bubbles the owner did not write for them.
+bubbles when one line each would do.
 
 | | A: a card per direction (recommended) | B: bubbles, no card |
 |---|---|---|
 | Folded | `← wsx · 1 message` (received), `→ wsx · 1 message` (sent); the preview starts with the writer's name in its colour | none |
 | Opened | each message a bubble, its writer's name over it | always: `from wsx` / `to wsx` tag in the box, writer's name over it |
 | Long exchange | one line per run | one bubble per message |
-| Change | `talk_row`: the tag per direction and runs split by direction (`push_row` joins by peer and direction); `TalkLine`: preview always names its writer, opened messages as `Frame` bubbles; TUI `muted_lines` the same | no card: a talk row becomes message rows with a `from`/`to` tag; `RowKind::Talk` and `TalkLine` go |
+| Change | `talk_row`: the tag per direction and runs split by direction (`push_row` joins by peer and direction); `TalkLine`: preview always names its writer, opened messages as `Frame` bubbles (a small CSS rule for bubbles inside the card, `MOCK_CSS` in `capture.mjs`); TUI `muted_lines` the same | no card: a talk row becomes message rows with a `from`/`to` tag; `RowKind::Talk` and `TalkLine` go |
 
 | picture | A | B |
 |---|---|---|
