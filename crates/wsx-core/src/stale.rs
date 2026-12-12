@@ -1246,7 +1246,7 @@ fn sweep_scratch(main: &Path, copies: &[PathBuf], keep_ms: u64, tell: &mut dyn F
                 continue;
             }
             let removed = match entry.file_type() {
-                Ok(kind) if kind.is_dir() => std::fs::remove_dir_all(&path),
+                Ok(kind) if kind.is_dir() => crate::fs_util::remove_tree(&path),
                 _ => std::fs::remove_file(&path),
             };
             let shown = format!("{SCRATCH_DIR}/{name} in {}", checkout.display());

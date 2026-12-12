@@ -169,6 +169,38 @@ pub fn private_dir(dir: &Path) -> io::Result<()> {
     Ok(())
 }
 
+/// Remove the tree at `path`. A folder without the owner's write bit makes the removal fail with
+/// `PermissionDenied`: then every real folder under `path` gets the owner's read, write and
+/// search bits and the removal runs again. Symlinks are never followed or changed, so nothing
+/// outside the tree is touched.
+pub fn remove_tree(path: &Path) -> io::Result<()> {
+    match fs::remove_dir_all(path) {
+        Err(error) if error.kind() == io::ErrorKind::PermissionDenied => {
+            open_folders(path);
+            fs::remove_dir_all(path)
+        }
+        done => done,
+    }
+}
+
+fn open_folders(path: &Path) {
+    let Ok(metadata) = fs::symlink_metadata(path) else {
+        return;
+    };
+    if !metadata.is_dir() {
+        return;
+    }
+    let _ = fs::set_permissions(
+        path,
+        fs::Permissions::from_mode((metadata.mode() & 0o7777) | 0o700),
+    );
+    if let Ok(entries) = fs::read_dir(path) {
+        for entry in entries.flatten() {
+            open_folders(&entry.path());
+        }
+    }
+}
+
 /// Text of a small file that only this user may read or write: a regular file, not a
 /// symlink, owned by the effective user, with no group or other permission bits, at most
 /// `cap` bytes. `None` when any of it fails or the file is missing.

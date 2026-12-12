@@ -225,7 +225,7 @@ fn fill(main: &Path, path: &Path, base: &str, branch: Option<&str>) -> Result<()
     for nested in list_worktrees(main)? {
         if let Ok(relative) = nested.path.strip_prefix(main) {
             if !relative.as_os_str().is_empty() {
-                let _ = fs::remove_dir_all(path.join(relative));
+                let _ = crate::fs_util::remove_tree(&path.join(relative));
             }
         }
     }
@@ -280,7 +280,7 @@ fn clear_except_git(path: &Path) -> Result<()> {
             continue;
         }
         if entry.file_type()?.is_dir() {
-            fs::remove_dir_all(entry.path())?;
+            crate::fs_util::remove_tree(&entry.path())?;
         } else {
             fs::remove_file(entry.path())?;
         }
@@ -328,7 +328,8 @@ pub fn remove_run(main: &Path, path: &Path, keep: bool) -> Result<Option<PathBuf
 /// in `git worktree list` and the call fails. ref: docs/tasks.md "Close"
 pub fn remove_folder(main: &Path, path: &Path) -> Result<()> {
     if fs::symlink_metadata(path).is_ok() {
-        fs::remove_dir_all(path).with_context(|| format!("cannot remove {}", path.display()))?;
+        crate::fs_util::remove_tree(path)
+            .with_context(|| format!("cannot remove {}", path.display()))?;
     }
     crate::stale::crash_point("files");
     git(main, &["worktree", "prune"])?;
