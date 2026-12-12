@@ -1,7 +1,8 @@
 // The browser half of capture.py: `<site-url> <pairing code> <out dir>` captures iam-studio's main chat at 390 px, dark and
 // light, with its two talk cards folded and then opened, by real presses, and asserts what the owner reads: a card says
-// `from wsx` or `to wsx` with its message count, never `Talked to`; the two writers' names differ in color, a linked name's "(lead)" is not underlined; opened, every
-// message is a bubble.
+// `from wsx` or `to wsx` with its message count, never `Talked to`; the two writers' names differ in color; opened, every
+// message is `Name: text` like the folded preview, with no bubble in the card, and this chat's lead (Beaver) has a peer color
+// in its own bubbles and in the card, the same one.
 import path from "node:path";
 import { designLint, launch, pair, pause } from "../../../scripts/web-cdp.mjs";
 
@@ -32,19 +33,19 @@ for (const scheme of ["dark", "light"]) {
   await lint.lint(`folded-${scheme}-390`);
 
   await page.evaluate("document.querySelectorAll('.talk .fold-toggle').forEach((button) => button.click())");
-  await until("document.querySelectorAll('.talk .bubble').length === 2", "the cards did not open to bubbles");
+  await until("document.querySelectorAll('.talk .talk-said').length === 2", "the cards did not open to their messages");
   await pause(500);
   await toEnd();
-  const writers = await page.evaluate("[...document.querySelectorAll('.talk .bubble .bubble-author')].map((node) => [node.textContent.trim(), getComputedStyle(node).color])");
-  console.log(scheme, "opened", JSON.stringify(writers));
-  if (writers.length !== 2 || writers[0][1] === writers[1][1]) throw new Error(`writers: ${JSON.stringify(writers)}`);
-  const cards = await page.evaluate("[...document.querySelectorAll('.talk')].map((card) => [card.querySelector('.fold-count').textContent.trim().split(' · ')[0], card.querySelector('.bubble .bubble-author').textContent.trim(), card.querySelector('.bubble .bubble-box').textContent.trim().slice(0, 12)])");
-  if (JSON.stringify(cards) !== JSON.stringify([["from wsx", "Rowan", "Beaver, wsx "], ["to wsx", "Beaver", "It takes mai"]])) throw new Error(`cards: ${JSON.stringify(cards)}`);
-  const labels = await page.evaluate("[...document.querySelectorAll('.talk .bubble')].map((node) => node.getAttribute('aria-label'))");
-  if (JSON.stringify(labels) !== JSON.stringify(["Rowan, lead", "Beaver, lead"])) throw new Error(`bubble labels: ${JSON.stringify(labels)}`);
-  // ^ The linked name is underlined, the muted "(lead)" after it is not: the link itself has no line, its name span has.
-  const lines = await page.evaluate("(() => { const link = document.querySelector('.talk a.bubble-author'); return [getComputedStyle(link).textDecorationLine, getComputedStyle(link.querySelector('span')).textDecorationLine, getComputedStyle(link, '::after').content]; })()");
-  if (lines[0] !== "none" || !lines[1].includes("underline") || !lines[2].includes("(lead)")) throw new Error(`lead tag underline: ${JSON.stringify(lines)}`);
+  if (await page.evaluate("document.querySelectorAll('.talk .bubble, .talk .bubble-author').length")) throw new Error("an opened card holds a bubble");
+  const said = await page.evaluate("[...document.querySelectorAll('.talk .talk-said')].map((node) => [node.firstElementChild.className, node.firstElementChild.textContent.trim(), getComputedStyle(node.firstElementChild).color, node.textContent.trim().slice(0, 14)])");
+  console.log(scheme, "opened", JSON.stringify(said));
+  if (said.length !== 2 || said.some(([cls]) => cls !== "talk-writer") || said[0][1] !== "Rowan:" || said[1][1] !== "Beaver:") throw new Error(`lines: ${JSON.stringify(said)}`);
+  const accent = await page.evaluate("(() => { const probe = document.createElement('i'); probe.style.color = 'var(--color-accent)'; document.body.append(probe); const color = getComputedStyle(probe).color; probe.remove(); return color; })()");
+  const text = await page.evaluate("getComputedStyle(document.body).color");
+  if (said[0][2] === said[1][2] || said.some(([, , color]) => color === accent || color === text)) throw new Error(`writer colors: ${JSON.stringify(said)}`);
+  // ^ Beaver's own bubbles name it in the same color as its line in the card.
+  const own = await page.evaluate("(() => { const names = [...document.querySelectorAll('.bubble[data-speaker=manager] .bubble-author')]; return names.length ? getComputedStyle(names[0]).color : null; })()");
+  if (own !== said[1][2]) throw new Error(`this chat's lead: ${own} against ${said[1][2]}`);
   await page.capture(`opened-${scheme}-390`);
   await lint.lint(`opened-${scheme}-390`);
 }

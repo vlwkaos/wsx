@@ -8,7 +8,7 @@ import { backTarget, can, chatHash, goBack, leaveFor, sheetHash, shows, stackUnd
 import { Back, confirmDialog, MoreMenu, PrivateMark, SheetPage, toast, useWide } from "./ui.js";
 import { STATE_WORDS, ThreadLink, ThreadPage, threadsOf } from "./threads.js";
 import { ComposerBox, grow, JumpButton, Suggestions, useDraft, useListKeys, useRecent, withNewLine } from "./chat.js";
-import { AskBubble, Bubble, CheckBubble, conversation, DeployLine, Dots, leadSpeaksLast, managerState, NeedLine, Replying, StatusLine, TalkLine, Typing } from "./bubbles.js";
+import { AskBubble, Bubble, CheckBubble, conversation, DeployLine, Dot, leadSpeaksLast, managerState, NeedLine, Replying, StatusLine, TalkLine, Typing } from "./bubbles.js";
 import { FindBar, FindButton } from "./find.js";
 import { markFound, useReply } from "./reply.js";
 import { useGesture, useKey } from "./interact.js";
@@ -93,8 +93,8 @@ const ThreadRow = ({ row, onThread }) => {
   const { last } = row;
   return html`
     <${ListRow} rowKey=${row.key} icon=${row.task != null ? "play" : "reply"} tone=${row.thread_state === "your_turn" ? "attention" : null}
-      label=${title} onOpen=${() => onThread(row.key)} openLabel=${`Open the thread: ${title}`} context=${html`<span class="thread-line">
-        ${row.unread && html`<span class="thread-unread" role="img" aria-label="Unread"></span>`}<span>${state}</span>
+      label=${title} onOpen=${() => onThread(row.key)} openLabel=${`Open the thread: ${title}`} context=${html`<span class="thread-line" data-unread=${row.unread ? "" : null}>
+        ${row.unread && html`<span class="visually-hidden">Unread, </span>`}<span>${state}</span>
         ${last && html`<span class="thread-said">· ${last.who && `${last.who}: `}${last.line}</span>`}
         <span>· ${ago(Date.now() - (last ?? row).unix_ms)}</span></span>`} />`;
 };
@@ -845,7 +845,7 @@ export function Manager({ project: id, sheet = null, task = null, item = null, c
         ${chat && html`<span class="bar-projects">${[room && chat.manager.projects?.join(", "), `${chat.manager.name} (lead)`].filter(Boolean).join(" · ")}</span>`}
         ${!managerWord && chat?.manager.agent && html`<span class="bar-model" title="Model">${agentWords(chat.manager.agent)}</span>`}
         ${managerWord && html`<span class="bar-state" key=${managerWord.replace(/ · .*/, "")} data-tone=${typing ? "working" : stopped ? "danger" : null}>${typing
-          ? html`<span class="typing-dots"><span class="visually-hidden">typing</span><${Dots} /></span>`
+          ? html`<span class="visually-hidden">typing</span><${Dot} />`
           : managerWord}</span>`}
       </div>
       <div class="bar-tools">
@@ -876,7 +876,7 @@ export function Manager({ project: id, sheet = null, task = null, item = null, c
             ${earlier}
             ${withNewLine(recent, firstNew, show)}
             ${room && chat?.changes && around == null && !finding && html`<${CopyCard} project=${id} chat=${room} lead=${names.lead} changes=${chat.changes} onDone=${reread} />`}
-            ${typingHere && html`<${Typing} name=${names.lead} line=${chat?.activity} joined=${leadSpeaksLast(rows)} />`}
+            ${typingHere && html`<${Typing} project=${id} name=${names.lead} line=${chat?.activity} joined=${leadSpeaksLast(rows)} />`}
             ${typing && !typingHere && chat.replying && html`<${Replying} name=${names.lead} replying=${chat.replying} onOpen=${openThread} />`}
           </div>
           ${away && html`<${JumpButton} unread=${unread} onClick=${around != null ? newest : toEnd} />`}
@@ -900,7 +900,7 @@ export function Manager({ project: id, sheet = null, task = null, item = null, c
       ${over && html`
         <${Sheet} key=${`${sheet}${task ?? ""}`} label=${task != null ? `${over.label} #${task}` : over.label} fit=${over.fit} side=${over.side} onClose=${leave}>
           ${(grip) => html`<${over.Page} project=${id} task=${task} item=${item} onClose=${leave} onReply=${replyTo} grip=${grip} room=${room}
-            rows=${everything} draw=${draw} reading=${reading} typing=${typing && html`<${Typing} name=${names.lead} line=${chat?.activity} joined=${false} />`} composer=${sheet === "thread" && can("task_act") && html`<${ManagerComposer} project=${id} room=${room} thread=${rootOf(item)}
+            rows=${everything} draw=${draw} reading=${reading} typing=${typing && html`<${Typing} project=${id} name=${names.lead} line=${chat?.activity} joined=${false} />`} composer=${sheet === "thread" && can("task_act") && html`<${ManagerComposer} project=${id} room=${room} thread=${rootOf(item)}
               field=${threadField} reply=${aimed?.thread === rootOf(item) ? aimed : null} onUnquote=${() => setAimed(null)}
               onSent=${(message) => { setAimed(null); setSent({ ...message, thread: rootOf(item) }); back(); }} />`} />`}
         </${Sheet}>`}

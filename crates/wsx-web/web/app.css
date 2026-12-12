@@ -935,10 +935,10 @@ body[data-short] .app:not([data-wide]) .slash { max-height: calc(var(--size-cont
 .bubble[data-level="bad"] .bubble-tag { color: var(--color-danger); }
 /* Each speaker's color on its name only, never on its box; the name stays (docs/web-themes.md). */
 [data-speaker="manager"] { --speaker: var(--color-text); }
-:is(.bubble, .talk)[data-peer="1"] { --speaker: var(--color-peer-1); }
-:is(.bubble, .talk)[data-peer="2"] { --speaker: var(--color-peer-2); }
-:is(.bubble, .talk)[data-peer="3"] { --speaker: var(--color-peer-3); }
-:is(.bubble, .talk)[data-peer="4"] { --speaker: var(--color-peer-4); }
+[data-peer="1"] { --speaker: var(--color-peer-1); }
+[data-peer="2"] { --speaker: var(--color-peer-2); }
+[data-peer="3"] { --speaker: var(--color-peer-3); }
+[data-peer="4"] { --speaker: var(--color-peer-4); }
 [data-speaker] .bubble-author { color: var(--speaker); }
 /* Another project's manager is a link to its chat: underlined, 44 px high and wide on the touch rule while the negative margin keeps the name's own line height. */
 a.bubble-author { align-self: flex-start; display: flex; align-items: center; min-width: var(--size-control); min-height: var(--size-control); margin-block: calc(-1 * var(--space-3)); text-decoration: none; }
@@ -997,7 +997,8 @@ a.bubble-author > span { text-decoration: underline; text-underline-offset: var(
 .task-block { display: flex; flex-direction: column; gap: var(--space-1); }
 .task-block > p { margin: 0; }
 .task-block .task-heading { padding: 0; }
-.thread-unread { flex: none; width: var(--space-2); height: var(--space-2); border-radius: 50%; background: var(--color-accent); }
+/* ^ An unread thread is told by its weight, not by a dot that takes a column: its second line and its newest words in the text color. */
+.thread-line[data-unread], .thread-bar[data-unread] .thread-newest { color: var(--color-text); font-weight: var(--font-weight-strong); }
 .thread-newest { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .thread-newest b { color: var(--color-text); font-weight: var(--font-weight-medium); }
 .thread-age { flex: none; }
@@ -1063,13 +1064,13 @@ a.bubble-author > span { text-decoration: underline; text-underline-offset: var(
 /* ^ The name's tap area is a control's size however short the name, and moves nothing: from just under its text up
    into the gap over the card, so the preview under it still opens the messages. */
 a.talk-name::after { content: ""; position: absolute; bottom: 0; left: 50%; translate: -50% 0; width: max(100%, var(--size-control)); height: var(--size-control); }
-.talk-writer { font-weight: var(--font-weight-medium); color: var(--color-text); }
-.talk-writer[data-from="peer"] { color: var(--speaker); }
-/* ^ Open, each message is a bubble on the card's inset, the first one right under the head: it moves up into the bar's
-   spare height, which stays the toggle's. The writer's name is the bubble's author line, a link for a chat the site lists. */
-.fold.talk > .bubble { max-width: none; margin: 0 var(--space-3) var(--space-2); }
-.fold.talk > .talk-bar + .bubble { margin-top: calc(-1 * var(--space-2)); }
-.fold.talk > .bubble a { position: relative; z-index: 1; }
+.talk-writer { font-weight: var(--font-weight-medium); color: var(--speaker, var(--color-text)); }
+/* ^ Open, each message is the preview line's form, `Name: text`, the whole text, on the card's inset: the name in its lead's color
+   (`data-peer` on it, as the bubbles'), the words beside it, its links over the toggle's area. */
+.talk-said { display: flex; gap: var(--space-1); margin: 0 var(--space-3) var(--space-2); font-size: var(--font-size-sm); overflow-wrap: anywhere; }
+.talk-said > .talk-writer { flex: none; }
+.talk-said > .markdown { min-width: 0; flex: 1 1 auto; }
+.talk-said a { position: relative; z-index: 1; }
 /* The open list: Tasks, Threads or Routines, one at a time, opened by the pills in the composer row. It is the top of
    the composer's card, a hairline under it (docs/design/web-polish.md "Box in a box"); a device that cannot act shows it
    as a band over the pills. Its rows are not boxes: hairlines part them, and the text starts on the card's inset. */
@@ -1078,8 +1079,7 @@ a.talk-name::after { content: ""; position: absolute; bottom: 0; left: 50%; tran
 .composer > .reservoir { margin: calc(-1 * var(--space-1)) 0 var(--space-2); border-bottom: var(--border-width) solid var(--color-hairline); }
 .chat > .reservoir { padding-inline: var(--column-inset); background: var(--color-surface); border-top: var(--border-width) solid var(--color-hairline); }
 .tick { display: inline-block; font-variant-numeric: tabular-nums; }
-.typing-dots { display: inline-flex; align-items: center; gap: var(--space-1); }
-.thread-count .typing-dots { margin-left: var(--space-1); }
+.thread-count .typing-dot { display: inline-block; margin-left: var(--space-1); }
 /* The list opens by its height (a grid row from 0fr to 1fr). */
 .reservoir-reveal { flex: 0 1 auto; min-height: 0; display: grid; grid-template-rows: 1fr; overflow: hidden; }
 .reservoir-body { min-height: 0; min-width: 0; display: flex; flex-direction: column; }

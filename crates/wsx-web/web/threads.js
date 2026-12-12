@@ -5,7 +5,7 @@
 import { ago, html, useEffect, useFollowEnd, useRef } from "./lib.js";
 import { SheetBar } from "./ui.js";
 import { replaceHash, rootRoute } from "./store.js";
-import { Dots, runs } from "./bubbles.js";
+import { Dot, runs } from "./bubbles.js";
 import { markFound, useReply } from "./reply.js";
 import { TaskState } from "./task.js";
 
@@ -51,8 +51,7 @@ export function ThreadLink({ row, bar, onOpen }) {
     return html`
       <button class="thread-bar" type="button" data-state=${row.thread_state} data-unread=${row.unread ? "" : null} onClick=${() => onOpen(row.key)}
         aria-label=${`Open the thread: ${STATE_WORDS[row.thread_state] ?? ""}, ${bar.replies} ${bar.replies === 1 ? "reply" : "replies"}${row.unread ? ", unread" : ""}`}>
-        ${row.unread && html`<span class="thread-unread" aria-hidden="true"></span>`}
-        <span class="thread-count">${STATE_WORDS[row.thread_state] ? `${STATE_WORDS[row.thread_state]} · ` : ""}${bar.replies} ${bar.replies === 1 ? "reply" : "replies"}${row.reading && html` <span class="typing-dots"><${Dots} /></span>`}</span>
+        <span class="thread-count">${STATE_WORDS[row.thread_state] ? `${STATE_WORDS[row.thread_state]} · ` : ""}${bar.replies} ${bar.replies === 1 ? "reply" : "replies"}${row.reading && row.thread_state !== "lead_working" && html` <${Dot} />`}</span>
         <span class="thread-newest"><b>${newest.name ?? "You"}</b> ${words}</span>
         <span class="thread-age">${ago(Date.now() - newest.at)}</span>
       </button>`;

@@ -760,7 +760,7 @@ impl ChatRow {
     }
 
     /// A muted line of wsx that no log entry says: a task's root row (`thread::group_checks`).
-    pub(super) fn line(key: String, unix_ms: u64, text: String) -> Self {
+    pub fn line(key: String, unix_ms: u64, text: String) -> Self {
         Self::blank(RowKind::Line, key, None, unix_ms, text)
     }
 

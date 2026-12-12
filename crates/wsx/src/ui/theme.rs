@@ -20,6 +20,16 @@ pub const SUCCESS: Color = Color::Rgb(88, 190, 112);
 pub const WORKING: Color = Color::Rgb(137, 220, 158);
 pub const IDLE: Color = Color::Rgb(226, 190, 118);
 pub const DONE: Color = Color::Rgb(91, 199, 188);
+/// A lead's color: one of four, from its key (its project, or `chat:<name>` for another chat), the same for
+/// every message it writes, this chat's own lead's included. The owner's accent is not among them.
+pub fn lead_color(key: &str) -> Color {
+    let hash = key
+        .strip_prefix("chat:")
+        .unwrap_or(key)
+        .chars()
+        .fold(0u32, |hash, char| hash.wrapping_mul(31).wrapping_add(char as u32));
+    [IDLE, DONE, Color::Rgb(240, 137, 196), Color::Rgb(169, 209, 106)][hash as usize % 4]
+}
 pub const BLOCKED: Color = Color::Rgb(234, 105, 126);
 pub const UNKNOWN: Color = Color::Rgb(99, 108, 123);
 pub const WARNING: Color = Color::Rgb(224, 151, 91);

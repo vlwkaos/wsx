@@ -99,14 +99,18 @@ const MessageMark = ({ state }) => html`
     <path d="M6.5 10.2 9 12.7l4.5-5" />
   </svg>`;
 
-// ^ Another project's manager keeps one of the `color-peer-N` colors, from its project
-// (docs/web-themes.md "Tokens").
+// ^ Every lead keeps one of the `color-peer-N` colors (docs/web-themes.md "Tokens"), from its
+// project: the project's id, so two projects in a row never share one; a name of a chat the site
+// has no project for yet is hashed. This chat's lead has its own too; the accent stays the owner's.
 const PEER_COLORS = 4;
-const peerColor = (project) => {
+export const leadColor = (project) => {
+  if (typeof project === "number") return project % PEER_COLORS + 1;
   let hash = 0;
-  for (const char of project) hash = (hash * 31 + char.codePointAt(0)) >>> 0;
+  for (const char of String(project)) hash = (hash * 31 + char.codePointAt(0)) >>> 0;
   return hash % PEER_COLORS + 1;
 };
+// ^ The color of a message's writer: `peer` is a row's peer key (none for this chat's own lead, of `project`).
+export const writerColor = (project, peer) => leadColor(peer ? chatPlace(peerChat(peer) ?? "").id ?? peer : project);
 
 // A relative link in a reply opens a page: `files/<path>` (the session news, a manager's message about a routine) the project's files
 // page at that file, for a reader who may read files; `session/<id>` (a session that needs the
@@ -181,7 +185,7 @@ export function Bubble({ project, row, words: home, fresh, asking, link }) {
       ${asking}`;
   // ^ `link`: a thread root's bar, or the way into the thread of an open ask (threads.js `ThreadLink`).
   const attrs = {
-    "data-peer": peer == null ? null : peerColor(peer), "data-fresh": fresh ? "" : null,
+    "data-peer": own || peer ? writerColor(project, peer) : null, "data-fresh": fresh ? "" : null,
     "data-at": row.pending ? null : row.at, "data-key": row.key, "data-in": out || row.pending ? null : "",
     "data-quote": row.quote ?? null, "data-id": row.quote != null ? row.id ?? null : null,
     "data-pending": row.pending ? "" : null, "data-asks": row.asks ? "" : null, "data-routine": row.post ? "" : null, "data-level": row.level ?? null,
@@ -201,7 +205,7 @@ export function Bubble({ project, row, words: home, fresh, asking, link }) {
 export function CheckBubble({ project, row, names, fresh, onReply, link }) {
   const attrs = {
     class: "bubble check-bubble", "data-fresh": fresh ? "" : null, "data-at": row.at, "data-key": row.key, "data-in": "",
-    "data-quote": checkQuote(row.item), "data-id": row.item.id, "aria-label": `${names.lead}, lead, to check, ${clock(row.at)}`,
+    "data-peer": leadColor(project), "data-quote": checkQuote(row.item), "data-id": row.item.id, "aria-label": `${names.lead}, lead, to check, ${clock(row.at)}`,
   };
   return html`
     <${Frame} side="in" speaker="manager" first last time=${clock(row.at)} attrs=${attrs}
@@ -244,8 +248,10 @@ export const leadSpeaksLast = (rows) => rows.at(-1)?.kind === "message" && rows.
 // line it wrote this turn (`activity` of the chat, not a tool step), one muted line before the
 // dots. `joined`: its last bubble is right above, so the name is not said again.
 export const Dots = () => html`<span class="typing-dot" aria-hidden="true"></span><span class="typing-dot" aria-hidden="true"></span><span class="typing-dot" aria-hidden="true"></span>`;
-export const Typing = ({ name, line, joined }) => html`
-  <article class="bubble" data-side="in" data-speaker="manager" data-first=${joined ? null : ""} data-last="" role="status">
+// ^ Where the words already say who works (the header, a thread's bar, the replying line) the mark is one dot, a character wide.
+export const Dot = () => html`<span class="typing-dot" aria-hidden="true"></span>`;
+export const Typing = ({ project, name, line, joined }) => html`
+  <article class="bubble" data-side="in" data-speaker="manager" data-peer=${leadColor(project)} data-first=${joined ? null : ""} data-last="" role="status">
     ${!joined && html`<${Author} name=${name} />`}
     <div class="bubble-box typing"><span class="visually-hidden">${name} is typing</span>${line && html`<span class="typing-line">${line}</span>`}<${Dots} /></div>
   </article>`;
@@ -256,7 +262,7 @@ export const Typing = ({ name, line, joined }) => html`
 export const Replying = ({ name, replying: { thread, title, more }, onOpen }) => html`
   <div role="status">
     <button class="replying" type="button" onClick=${() => onOpen(thread)} aria-label=${`${name} is replying in the thread ${title}${more > 0 ? ` and ${more} more` : ""}: open it`}>
-      <${Icon} name="reply" /><span class="replying-words">${name} · in thread “${title}”</span>${more > 0 && html`<span>+${more}</span>`}<span class="typing-dots"><${Dots} /></span><span aria-hidden="true">›</span>
+      <${Icon} name="reply" /><span class="replying-words">${name} · in thread “${title}”</span>${more > 0 && html`<span>+${more}</span>`}<${Dot} /><span aria-hidden="true">›</span>
     </button>
   </div>`;
 
@@ -284,7 +290,7 @@ export function NeedLine({ row, fresh, onOpen }) {
 
 // A waiting task's ask, first in its thread: its words and pictures, then `children`, its buttons.
 export function AskBubble({ project, row, words, fresh, children }) {
-  const attrs = { class: "bubble ask-bubble", "data-fresh": fresh ? "" : null, "data-at": row.at, "data-key": row.key, "data-in": "", "aria-label": `${row.name}, your turn, ${clock(row.at)}` };
+  const attrs = { class: "bubble ask-bubble", "data-peer": leadColor(project), "data-fresh": fresh ? "" : null, "data-at": row.at, "data-key": row.key, "data-in": "", "aria-label": `${row.name}, your turn, ${clock(row.at)}` };
   return html`
     <${Frame} side="in" speaker="manager" first last time=${clock(row.at)} attrs=${attrs}
       author=${html`<p class="bubble-author" aria-hidden="true">${row.name}</p>`} head=${html`<p class="bubble-tag">Your turn</p>`}>
@@ -299,37 +305,36 @@ const TalkName = ({ name, chat }) => chat
   ? html`<a class="talk-name" href=${`#/c/${encodeURIComponent(chat)}`} aria-label=${`Open chat ${chat}`}>${name}</a>`
   : html`<span class="talk-name">${name}</span>`;
 
+// One message of a talk, `Name: text` with the name in its lead's color: the first line cut (`first`, the folded
+// card's preview) or the whole text (the opened card's line, its words as a chat's).
+export const TalkSaid = ({ project, said, home, first = false }) => {
+  const name = html`<span class="talk-writer" data-peer=${writerColor(project, said.peer)}>${said.name}:</span>`;
+  if (first) return html`<span class="talk-preview">${name} ${said.text.split("\n").find((line) => line.trim())}</span>`;
+  const { words } = speakerWords(project, said.peer, home);
+  return html`<div class="talk-said">${name}<${Markdown} text=${said.text} words=${words} relative=${relativeOf(project)} prose /></div>`;
+};
+
 // What the lead and another chat said to each other: a rounded card under the bubbles and over the
 // muted lines, "from <chat>" or "to <chat>" (one card for each direction) with the chat's name in its color, how many
-// messages, the time and a chevron, then the newest message's first line, its writer first; a tap on the name opens that chat, a tap anywhere else on the card
-// shows each message as a bubble under its writer's name (`row.said`), another closes them.
+// messages, the time and a chevron, then the newest message, `Name: text` with the name in its lead's color; a tap on the name opens that chat, a tap anywhere else on the card
+// opens the card to every message (`row.said`) in that form, whole, another closes them.
 // ^ The name is a link, so it sits beside the toggle, not in it; the toggle's area covers the card.
 export function TalkLine({ project, row, words: home, all = false }) {
   const [opened, setOpen] = useState(false);
   const open = opened || all;
-  const newest = row.said.at(-1);
   const peer = row.author?.startsWith("peer:") ? row.author.slice(5) : null;
   const chat = peerChat(peer);
   const cut = row.name ? row.tag.lastIndexOf(row.name) : -1;
   const tag = cut < 0 ? row.tag : html`${row.tag.slice(0, cut)}<${TalkName} name=${row.name} chat=${chat} />${row.tag.slice(cut + row.name.length)}`;
   return html`
-    <div class="fold talk" data-talk data-peer=${peer ? peerColor(peer) : null} data-key=${row.key} data-at=${row.at}>
+    <div class="fold talk" data-talk data-peer=${peer ? writerColor(project, peer) : null} data-key=${row.key} data-at=${row.at}>
       <div class="talk-bar">
         <span class="talk-head"><span class="fold-count">${tag} · ${row.said.length} ${row.said.length === 1 ? "message" : "messages"}</span><span class="talk-time">${clock(row.at)}</span></span>
         <span class="talk-open" aria-hidden="true"><${Icon} name="chevron" /></span>
         <button class="fold-toggle" type="button" aria-expanded=${open} aria-label=${`${open ? "Hide" : "Show"} the messages ${row.tag}`} onClick=${() => setOpen(!open)}>
-          ${!open && html`<span class="talk-preview"><span class="talk-writer" data-from=${newest.peer ? "peer" : null}>${newest.name}:</span> ${newest.text.split("\n").find((line) => line.trim())}</span>`}
+          ${!open && html`<${TalkSaid} project=${project} said=${row.said.at(-1)} first />`}
         </button>
       </div>
-      ${open && row.said.map((said, index) => {
-        const { words, target } = speakerWords(project, said.peer, home);
-        // ^ The plain `Author` is aria-hidden: the bubble's label names its writer, as `Bubble`'s does.
-        return html`
-          <${Frame} key=${index} side="in" speaker=${said.peer ? "peer" : "manager"} first=${true}
-            attrs=${{ "data-peer": said.peer ? peerColor(said.peer) : null, "aria-label": `${said.name}, lead` }}
-            author=${html`<${Author} name=${said.name} target=${target} />`}>
-            <div class="bubble-body"><${Markdown} text=${said.text} words=${words} relative=${relativeOf(project)} prose /></div>
-          <//>`;
-      })}
+      ${open && row.said.map((said, index) => html`<${TalkSaid} key=${index} project=${project} said=${said} home=${home} />`)}
     </div>`;
 }

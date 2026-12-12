@@ -2218,6 +2218,7 @@ impl ChatScreen {
             &self.opened,
             &self.bars,
             &self.skill_names(),
+            &self.project,
         ));
         self.laid.set(self.laid.get() + 1);
         layouts.insert(key, made.clone());

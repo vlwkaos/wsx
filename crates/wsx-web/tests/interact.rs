@@ -21,6 +21,7 @@ fn interaction_recognizers() {
             [
                 "interact.test.mjs",
                 "typing.test.mjs",
+                "talk.test.mjs",
                 "decisions.test.mjs",
                 "skills.test.mjs",
                 "follow.test.mjs",

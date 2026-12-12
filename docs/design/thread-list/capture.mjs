@@ -21,6 +21,11 @@ if (journey === "screens") {
   await until("!!document.querySelector('.log .replying')", "no replying line in the main chat");
   await pause(900);
   await page.evaluate("(() => { const log = document.querySelector('.log'); log.scrollTop = log.scrollHeight; })()");
+  // ^ The working mark is one dot where the words already say who works: the header, the thread's bar, the replying line.
+  const marks = await page.evaluate("['.bar-state', '.thread-bar', '.replying'].map((at) => [at, document.querySelectorAll(`${at} .typing-dot`).length])");
+  console.log("typing marks", JSON.stringify(marks));
+  if (JSON.stringify(marks) !== JSON.stringify([[".bar-state", 1], [".thread-bar", 0], [".replying", 1]])) throw new Error(`typing marks: ${JSON.stringify(marks)}`);
+  if (await page.evaluate("!!document.querySelector('.thread-unread')")) throw new Error("an unread dot is still drawn");
   await shot("chat-replying-390");
   await press(".log .replying");
   await until("location.hash.includes('thread') && !!document.querySelector('dialog .typing')", "the line did not open the thread with its typing bubble");
@@ -37,8 +42,8 @@ if (journey === "screens") {
   const rowSays = async (words) => {
     await until(`${text(`${ROW} .thread-line`)}.includes(${JSON.stringify(words)})`, `the row does not say ${words}`);
     const at = await page.evaluate(`[...document.querySelectorAll('.reservoir .need')].map((row) => row.dataset.key).indexOf("reply-81") + 1`);
-    const unread = await page.evaluate(`!!document.querySelector(${JSON.stringify(`${ROW} .thread-unread`)})`);
-    console.log(`  row ${at}${unread ? ", unread dot" : ""}: ${await page.evaluate(text(`${ROW} .thread-line`))}`);
+    const unread = await page.evaluate(`!!document.querySelector(${JSON.stringify(`${ROW} .thread-line[data-unread]`)})`);
+    console.log(`  row ${at}${unread ? ", unread" : ""}: ${await page.evaluate(text(`${ROW} .thread-line`))}`);
     console.log(`  main chat ends: ${await page.evaluate(text(".log .replying")) || "(no replying line)"}`);
   };
 

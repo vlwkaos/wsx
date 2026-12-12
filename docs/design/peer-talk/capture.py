@@ -127,11 +127,18 @@ def web_pictures():
         stop(env, daemon)
 
 
+def lead_color(key):
+    """theme::lead_color: one of four from the key's hash (a `chat:` prefix off), the same for every message of a lead."""
+    hash_ = 0
+    for char in key.removeprefix("chat:"):
+        hash_ = (hash_ * 31 + ord(char)) & 0xFFFFFFFF
+    return [[226, 190, 118], [91, 199, 188], [240, 137, 196], [169, 209, 106]][hash_ % 4]
+
+
 def check_tui(screens):
     """What the owner reads in the terminal: each direction's head with its count, `Talked to` gone, the other chat's name
-    and its lead in the peer color (the TUI's IDLE gold), this lead in its own (DONE teal), each opened message under its
-    writer's name."""
-    idle, done = [226, 190, 118], [91, 199, 188]
+    in its lead's color, each opened message as `Name: text` in its writer's lead color (this chat's lead has one too, not
+    the owner's accent), no `(lead)` line under the head."""
     lines = {name: ["".join(cell[0] for cell in row) for row in rows] for name, rows in screens.items()}
 
     def color(name, line, word):
@@ -148,10 +155,13 @@ def check_tui(screens):
     for head in ("from wsx · 1 message  Show", "to wsx · 1 message  Show"):
         at("folded", head)
     received, sent = at("opened", "from wsx · 1 message  Hide"), at("opened", "to wsx · 1 message  Hide")
-    assert "Rowan (lead)" in lines["opened"][received + 1] and "Beaver (lead)" in lines["opened"][sent + 1], lines["opened"]
-    assert color("opened", received, "wsx") == idle and color("opened", sent, "wsx") == idle
-    assert color("opened", received + 1, "Rowan") == idle and color("opened", sent + 1, "Beaver") == done
-    print("TUI checks: from/to heads, no Talked to, name colors, writers under their heads")
+    assert "Rowan: " in lines["opened"][received + 1] and "Beaver: " in lines["opened"][sent + 1], lines["opened"]
+    assert not any("(lead)" in line for line in lines["opened"][received : sent + 3]), lines["opened"]
+    rowan, beaver, accent = lead_color("wsx"), lead_color("iam-studio"), [102, 153, 255]
+    assert color("opened", received, "wsx") == rowan and color("opened", sent, "wsx") == rowan
+    assert color("opened", received + 1, "Rowan") == rowan and color("opened", sent + 1, "Beaver") == beaver
+    assert beaver != accent and rowan != accent
+    print("TUI checks: from/to heads, no Talked to, name colors, `Name: text` lines")
 
 
 def tui_pictures():
