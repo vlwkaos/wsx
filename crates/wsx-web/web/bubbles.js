@@ -310,9 +310,10 @@ export function TalkLine({ project, row, words: home, all = false }) {
       </div>
       ${open && row.said.map((said, index) => {
         const { words, target } = speakerWords(project, said.peer, home);
+        // ^ The plain `Author` is aria-hidden: the bubble's label names its writer, as `Bubble`'s does.
         return html`
           <${Frame} key=${index} side="in" speaker=${said.peer ? "peer" : "manager"} first=${true}
-            attrs=${{ "data-peer": said.peer ? peerColor(said.peer) : null }}
+            attrs=${{ "data-peer": said.peer ? peerColor(said.peer) : null, "aria-label": `${said.name}, lead` }}
             author=${html`<${Author} name=${said.name} target=${target} />`}>
             <div class="bubble-body"><${Markdown} text=${said.text} words=${words} relative=${relativeOf(project)} prose /></div>
           <//>`;
