@@ -1,0 +1,2 @@
+# ^ The web client's lint only (crates/wsx-web/tests/lint.rs); a release must be a week old.
+minimumReleaseAge: 10080

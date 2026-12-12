@@ -1,0 +1,7 @@
+{
+  "private": true,
+  "packageManager": "pnpm@11.16.0",
+  "devDependencies": {
+    "oxlint": "1.95.0"
+  }
+}

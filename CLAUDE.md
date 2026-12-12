@@ -9,6 +9,7 @@ Release rules, verified gotchas and the recurring audit axes are in @AGENTS.md.
 
 ```bash
 cargo build -p wsx -p wsx-daemon          # adjacent target/debug/wsx and wsxd
+pnpm install --frozen-lockfile            # oxlint (pinned) for the web lint test, crates/wsx-web/tests/lint.rs
 cargo nextest run --workspace --locked    # unit and integration tests
 cargo test --workspace --locked --doc     # doctests
 scripts/dev.sh [web|env|stop|reset]       # this build as a separate wsx (own wsxd, web on :4699, TUI) under .work/dev

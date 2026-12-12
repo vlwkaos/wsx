@@ -295,4 +295,4 @@ An `.html` or `.htm` file opens as a page, with the same **Source** (the text an
 
 ## Verification
 
-`cargo nextest run --workspace --locked` runs the web server's integration tests (`crates/wsx-web/tests`, `crates/wsx/tests/web_chat_scope.rs`). A page's general design is checked by the design lint over a rendered page, never by its exact text (AGENTS.md "Test placement").
+`cargo nextest run --workspace --locked` runs the web server's integration tests (`crates/wsx-web/tests`, `crates/wsx/tests/web_chat_scope.rs`). The browser files are served with no build step, so a name a change leaves undeclared blanks the page at render: `crates/wsx-web/tests/lint.rs` runs oxlint's `no-undef` over `web/` (`.oxlintrc.json`; oxlint pinned in `package.json`, installed by `pnpm install --frozen-lockfile`). A page's general design is checked by the design lint over a rendered page, never by its exact text (AGENTS.md "Test placement").

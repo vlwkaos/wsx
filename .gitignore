@@ -207,3 +207,5 @@ __pycache__/
 # Zig output of the libghostty-vt build (crates/wsx-terminal/build.rs).
 vendor/libghostty-vt/.zig-cache/
 vendor/libghostty-vt/zig-out/
+node_modules/
+.pnpm-store/

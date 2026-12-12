@@ -55,6 +55,17 @@ jobs:
         with:
           key: ${{ matrix.os }}
 
+      # ^ The web lint test (crates/wsx-web/tests/lint.rs) runs oxlint through pnpm; pnpm 11 needs Node 22.13+.
+      - name: Install Node
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 22
+
+      - name: Install pnpm and the web lint
+        run: |
+          npm install --global pnpm@11.16.0
+          pnpm install --frozen-lockfile
+
       - name: Validate release workflow
         if: matrix.os == 'ubuntu-24.04'
         run: python3 scripts/validate-release-workflow.py
