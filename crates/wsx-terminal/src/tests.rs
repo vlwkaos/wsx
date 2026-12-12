@@ -360,8 +360,8 @@ fn spawned_process_receives_bounded_runtime_environment() {
 #[cfg(target_os = "macos")]
 #[test]
 fn query_reply_to_a_child_that_reads_no_input_does_not_stall_its_output() {
-    let flag = std::env::temp_dir().join(format!("wsx-reply-stall-{}", std::process::id()));
-    let _ = std::fs::remove_file(&flag);
+    let _tmp_flag = tempfile::tempdir().unwrap();
+    let flag = _tmp_flag.path().join("flag");
     let script = format!(
         "stty raw -echo; printf ready; while [ ! -e '{}' ]; do sleep 0.05; done; \
          printf '\\033[c'; head -c 3000000 /dev/zero | tr '\\0' x",
@@ -405,7 +405,6 @@ fn query_reply_to_a_child_that_reads_no_input_does_not_stall_its_output() {
         .is_err());
     std::fs::write(&flag, b"").unwrap();
     wait_until("child output drained", &|| runtime.exited());
-    let _ = std::fs::remove_file(&flag);
     runtime.terminate();
 }
 

@@ -135,16 +135,15 @@ fn with_reminder(text: &str, value: &str) -> Option<String> {
 mod tests {
     use super::*;
 
-    fn scratch(name: &str) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!("wsx-reminder-{name}-{}", std::process::id()));
-        let _ = fs::remove_dir_all(&dir);
-        fs::create_dir_all(&dir).unwrap();
-        dir.join("wsx.config.yml")
+    fn scratch() -> (tempfile::TempDir, PathBuf) {
+        let tmp = tempfile::tempdir().unwrap();
+        let file = tmp.path().join("wsx.config.yml");
+        (tmp, file)
     }
 
     #[test]
     fn the_number_round_trips_and_zero_turns_reminders_off() {
-        let file = scratch("round");
+        let (_tmp, file) = scratch();
         assert_eq!(hours_in(&file), Ok(4), "no file: the default");
         for hours in [12, 1, 720, 0, 6] {
             set_in(&file, hours).unwrap();
@@ -161,7 +160,7 @@ mod tests {
 
     #[test]
     fn the_edit_keeps_comments_and_other_keys() {
-        let file = scratch("keep");
+        let (_tmp, file) = scratch();
         let before = "# mine\ntasks:\n  # how long\n  ownerReminder:\n    firstHours: 9\n    everyHours: 9\n  workflow:\n    steps:\n      - name: a\n        prompt: b\nhooks:\n  postCreate: make\n";
         fs::write(&file, before).unwrap();
         fs::set_permissions(&file, fs::Permissions::from_mode(0o640)).unwrap();

@@ -5689,7 +5689,8 @@ fn the_close_question_shows_whole_on_home() {
 #[test]
 fn usage_sums_every_project_and_a_counts_one_agent() {
     use wsx_core::task::store::{self, ChatDir};
-    let home = std::env::temp_dir().join(format!("wsx-usage-{}", std::process::id()));
+    let _tmp_home = tempfile::tempdir().unwrap();
+    let home = _tmp_home.path().to_path_buf();
     // SAFETY: nextest runs this test in its own process; nothing else reads the environment.
     unsafe { std::env::set_var("WSX_HOME", &home) };
     let now = wsx_core::task::now_unix_ms();
@@ -5742,7 +5743,6 @@ fn usage_sums_every_project_and_a_counts_one_agent() {
     );
     app.dispatch(Action::NextActive, &mut terminal).unwrap();
     until(&mut app, "All projects Today $0.03");
-    let _ = std::fs::remove_dir_all(home);
 }
 
 /// The New chat form refuses a bad, empty or open name and makes a good one; in the chat `?` is
@@ -5750,7 +5750,8 @@ fn usage_sums_every_project_and_a_counts_one_agent() {
 /// draws at once (a wrap that cuts one character at a time takes seconds).
 #[test]
 fn a_new_chat_is_made_from_the_form_and_its_keys_work() {
-    let home = std::env::temp_dir().join(format!("wsx-new-chat-{}", std::process::id()));
+    let _tmp_home = tempfile::tempdir().unwrap();
+    let home = _tmp_home.path().to_path_buf();
     // SAFETY: nextest runs this test in its own process; nothing else reads the environment.
     unsafe { std::env::set_var("WSX_HOME", &home) };
     let (mut app, mut terminal) = chats_app(160);
@@ -5858,7 +5859,6 @@ fn a_new_chat_is_made_from_the_form_and_its_keys_work() {
         "a 20 KB line drew in {:?}",
         started.elapsed()
     );
-    let _ = std::fs::remove_dir_all(home);
 }
 
 /// A chat's log as the TUI draws it (docs/tasks.md "TUI"), and its open question: the older of two
@@ -5867,7 +5867,8 @@ fn a_new_chat_is_made_from_the_form_and_its_keys_work() {
 #[test]
 fn a_chat_draws_each_kind_of_row_and_its_open_question_takes_keys() {
     use wsx_core::task::store::{self, ChatDir};
-    let home = std::env::temp_dir().join(format!("wsx-chat-rows-{}", std::process::id()));
+    let _tmp_home = tempfile::tempdir().unwrap();
+    let home = _tmp_home.path().to_path_buf();
     // SAFETY: nextest runs this test in its own process; nothing else reads the environment.
     unsafe { std::env::set_var("WSX_HOME", &home) };
     let project = std::path::Path::new("/tmp/navigation");
@@ -5993,7 +5994,6 @@ fn a_chat_draws_each_kind_of_row_and_its_open_question_takes_keys() {
         })
         .collect();
     assert_eq!(answered, [16]);
-    let _ = std::fs::remove_dir_all(home);
 }
 
 /// A web link in a message shows its words, and a click on it says where it goes: the address on
@@ -6164,7 +6164,8 @@ fn a_folder_folds_to_its_heading_and_a_click_opens_it() {
 #[test]
 fn a_chat_is_renamed_and_foldered_from_its_row() {
     use wsx_core::task::{chats, chats_home as folders, store};
-    let state = std::env::temp_dir().join(format!("wsx-line-form-{}", std::process::id()));
+    let _tmp_state = tempfile::tempdir().unwrap();
+    let state = _tmp_state.path().to_path_buf();
     // SAFETY: nextest runs this test in its own process; nothing else reads the environment.
     unsafe { std::env::set_var("WSX_HOME", &state) };
     let dir = store::ChatDir::open_as(&store::project_id("navigation", &state), "plain").unwrap();
@@ -6232,7 +6233,6 @@ fn a_chat_is_renamed_and_foldered_from_its_row() {
     press(&mut app, vec![Action::Select]);
     let home = chats_home(&mut app);
     assert!(home.line.is_some() && home.notice.as_ref().is_some_and(|(_, failed)| *failed));
-    std::fs::remove_dir_all(state).unwrap();
 }
 
 /// A `#`, `@` or `/` word in the message line lists tasks, chats or skills above it: arrows
@@ -6459,7 +6459,8 @@ fn the_routines_screen_lists_the_routines_in_words() {
 #[test]
 fn a_long_paste_is_attached_through_the_sites_media_store() {
     use std::os::unix::fs::PermissionsExt;
-    let home = std::env::temp_dir().join(format!("wsx-attach-{}", std::process::id()));
+    let _tmp_home = tempfile::tempdir().unwrap();
+    let home = _tmp_home.path().to_path_buf();
     std::fs::create_dir_all(home.join("config/web")).unwrap();
     // ^ Safe: nextest runs each test in its own process.
     unsafe { std::env::set_var("WSX_HOME", &home) };
@@ -6534,7 +6535,6 @@ fn a_long_paste_is_attached_through_the_sites_media_store() {
     // ^ Backspace on the empty line drops it.
     press(&mut app, Action::InputBackspace);
     assert!(chat(&mut app).0.is_empty());
-    let _ = std::fs::remove_dir_all(home);
 }
 
 /// The items are cards in the chat, after its last row and not in a strip under it: `-` folds

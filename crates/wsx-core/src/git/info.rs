@@ -406,8 +406,6 @@ mod tests {
     use std::fs;
     use std::path::{Path, PathBuf};
     use std::process::Command;
-    use std::sync::atomic::{AtomicUsize, Ordering};
-    use std::time::{SystemTime, UNIX_EPOCH};
 
     /// One fetch per repository at a time: the lock is taken once, refused while held, separate
     /// per repository, and gone when its guard drops.
@@ -434,8 +432,6 @@ mod tests {
         drop(FetchLockGuard(again));
     }
 
-    static NEXT_TEMP_ID: AtomicUsize = AtomicUsize::new(0);
-
     fn git(path: &Path, args: &[&str]) {
         let status = Command::new("git")
             .arg("-C")
@@ -451,20 +447,9 @@ mod tests {
         );
     }
 
-    fn init_temp_repo() -> PathBuf {
-        let mut path = std::env::temp_dir();
-        let suffix = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .expect("clock should be after unix epoch")
-            .as_nanos();
-        let id = NEXT_TEMP_ID.fetch_add(1, Ordering::Relaxed);
-        path.push(format!(
-            "wsx-git-info-test-{}-{}-{}",
-            std::process::id(),
-            suffix,
-            id
-        ));
-        fs::create_dir_all(&path).expect("temp repo dir should be created");
+    fn init_temp_repo() -> (tempfile::TempDir, PathBuf) {
+        let tmp = tempfile::tempdir().expect("temp repo dir should be created");
+        let path = tmp.path().to_path_buf();
 
         git(&path, &["init", "-q"]);
         git(&path, &["config", "user.email", "test@example.com"]);
@@ -472,12 +457,12 @@ mod tests {
         fs::write(path.join("tracked.txt"), "first\n").expect("tracked file should be written");
         git(&path, &["add", "tracked.txt"]);
         git(&path, &["commit", "-m", "init", "-q"]);
-        path
+        (tmp, path)
     }
 
     #[test]
     fn get_git_info_reports_dirty_file() {
-        let repo = init_temp_repo();
+        let (_tmp, repo) = init_temp_repo();
         fs::write(repo.join("tracked.txt"), "changed\n").expect("tracked file should be updated");
         let info = get_git_info(&repo, "main", &[]).expect("git info should be available");
         assert!(
@@ -485,7 +470,6 @@ mod tests {
             "expected tracked.txt in modified files, got {:?}",
             info.modified_files
         );
-        let _ = fs::remove_dir_all(repo);
     }
 
     #[test]
@@ -501,7 +485,7 @@ mod tests {
 
     #[test]
     fn nul_porcelain_preserves_spaced_and_renamed_paths() {
-        let repo = init_temp_repo();
+        let (_tmp, repo) = init_temp_repo();
         fs::write(repo.join("old name.txt"), "one\n").unwrap();
         git(&repo, &["add", "old name.txt"]);
         git(&repo, &["commit", "-m", "add spaced file", "-q"]);
@@ -520,7 +504,6 @@ mod tests {
             .modified_files
             .iter()
             .any(|path| path == "old name.txt"));
-        let _ = fs::remove_dir_all(repo);
     }
 
     #[test]
@@ -540,8 +523,8 @@ mod tests {
 
     #[test]
     fn submodule_changes_are_separate_from_ordinary_local_files() {
-        let child = init_temp_repo();
-        let parent = init_temp_repo();
+        let (_child_tmp, child) = init_temp_repo();
+        let (_parent_tmp, parent) = init_temp_repo();
         git(
             &parent,
             &[
@@ -572,14 +555,11 @@ mod tests {
         let advanced = get_git_info(&parent, "main", &[]).unwrap();
         let submodule = &advanced.submodules.as_ref().unwrap()[0];
         assert_eq!(submodule.commit_state, SubmoduleCommitState::CommitChanged);
-
-        let _ = fs::remove_dir_all(parent);
-        let _ = fs::remove_dir_all(child);
     }
 
     #[test]
     fn configured_subtree_changes_are_separate_from_local_files() {
-        let repo = init_temp_repo();
+        let (_tmp, repo) = init_temp_repo();
         fs::create_dir_all(repo.join("vendor/asched")).unwrap();
         fs::write(repo.join("vendor/asched/source.rs"), "one\n").unwrap();
         fs::write(repo.join("ordinary.txt"), "one\n").unwrap();
@@ -594,12 +574,11 @@ mod tests {
         assert_eq!(info.subtrees.len(), 1);
         assert_eq!(info.subtrees[0].path, "vendor/asched");
         assert_eq!(info.subtrees[0].modified_files, ["vendor/asched/source.rs"]);
-        let _ = fs::remove_dir_all(repo);
     }
 
     #[test]
     fn get_git_info_returns_none_when_status_fails() {
-        let repo = init_temp_repo();
+        let (_tmp, repo) = init_temp_repo();
         // Corrupt index so branch detection still works but status exits non-zero.
         fs::write(repo.join(".git").join("index"), "broken").expect("index should be overwritten");
 
@@ -609,6 +588,5 @@ mod tests {
             "expected None when status fails, got {:?}",
             info
         );
-        let _ = fs::remove_dir_all(repo);
     }
 }

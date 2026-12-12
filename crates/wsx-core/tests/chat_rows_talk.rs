@@ -8,7 +8,8 @@ use wsx_core::task::chat_host::ChatEntry;
 
 #[test]
 fn a_talk_splits_where_its_direction_changes_and_says_which_way() {
-    let home = std::env::temp_dir().join(format!("wsx-chat-talk-{}", std::process::id()));
+    let _tmp_home = tempfile::tempdir().unwrap();
+    let home = _tmp_home.path().to_path_buf();
     // SAFETY: nextest runs this test in its own process; nothing else reads the environment.
     unsafe { std::env::set_var("WSX_HOME", &home) };
     let log: Vec<ChatEntry> = [

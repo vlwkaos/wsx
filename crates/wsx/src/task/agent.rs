@@ -881,8 +881,8 @@ mod tests {
     /// environment. ref: docs/tasks.md "Private chats"
     #[test]
     fn a_private_chats_stand_in_runs_on_this_mac() {
-        let home = std::env::temp_dir().join(format!("wsx-stand-in-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&home);
+        let _tmp_home = tempfile::tempdir().unwrap();
+        let home = _tmp_home.path().to_path_buf();
         std::fs::create_dir_all(home.join("config")).unwrap();
         std::fs::create_dir_all(home.join("pi")).unwrap();
         std::fs::write(
@@ -910,6 +910,5 @@ mod tests {
         assert_eq!(name(stand_in(&names, 0, false)), Some("far".into()));
         assert_eq!(name(stand_in(&names, 0, true)), Some("near".into()));
         assert_eq!(name(stand_in(&names[..1], 0, true)), None);
-        let _ = std::fs::remove_dir_all(&home);
     }
 }

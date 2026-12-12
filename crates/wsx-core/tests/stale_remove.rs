@@ -15,11 +15,10 @@ fn lock(path: &Path) {
     std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o555)).unwrap();
 }
 
-fn scratch(name: &str) -> std::path::PathBuf {
-    let root = std::env::temp_dir().join(format!("wsx-stale-remove-{name}-{}", std::process::id()));
-    let _ = remove_tree(&root);
-    std::fs::create_dir_all(&root).unwrap();
-    root
+fn scratch() -> (tempfile::TempDir, std::path::PathBuf) {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path().to_path_buf();
+    (tmp, root)
 }
 
 /// Read-only folders (one inside another) holding files.
@@ -35,7 +34,7 @@ fn read_only_logs(inside: &Path) {
 
 #[test]
 fn a_tree_with_read_only_folders_is_removed_and_a_link_out_keeps_its_target() {
-    let root = scratch("tree");
+    let (_tmp, root) = scratch();
     let outside = root.join("outside");
     std::fs::create_dir_all(&outside).unwrap();
     std::fs::write(outside.join("keep"), "k").unwrap();
@@ -70,7 +69,7 @@ fn git(dir: &Path, args: &[&str]) {
 
 #[test]
 fn a_worktree_with_a_read_only_folder_is_removed_and_forgotten_by_git() {
-    let root = scratch("worktree");
+    let (_tmp, root) = scratch();
     let main = root.join("repo");
     std::fs::create_dir_all(&main).unwrap();
     git(&main, &["init", "-q", "-b", "main"]);

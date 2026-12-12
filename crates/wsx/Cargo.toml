@@ -40,3 +40,6 @@ serde_json = { workspace = true }
 # took about 30 ms at utility QoS, so pane output showed about 30 ms late.
 [target.'cfg(target_os = "linux")'.dependencies]
 crossterm = { workspace = true, features = ["use-dev-tty"] }
+
+[dev-dependencies]
+tempfile = "=3.27.0"

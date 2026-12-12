@@ -409,8 +409,8 @@ mod tests {
     /// (ffmpeg and whisper start their own) end with the tool.
     #[test]
     fn a_timeout_leaves_no_child_process() {
-        let dir = std::env::temp_dir().join(format!("wsx-compact-{}", std::process::id()));
-        fs::create_dir_all(&dir).unwrap();
+        let _tmp_dir = tempfile::tempdir().unwrap();
+        let dir = _tmp_dir.path().to_path_buf();
         let pid_file = dir.join("child.pid");
         let tool = dir.join("ffprobe");
         fs::write(
@@ -444,7 +444,6 @@ mod tests {
         if left {
             unsafe { libc::kill(child, libc::SIGKILL) };
         }
-        let _ = fs::remove_dir_all(&dir);
         assert!(!left, "the tool's child {child} is still running");
     }
 }

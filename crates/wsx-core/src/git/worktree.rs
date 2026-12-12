@@ -342,9 +342,9 @@ mod submodule_tests {
     }
 
     /// A repo whose worktree `wt` (branch `wt`) has its submodule `sub` checked out.
-    fn fixture(name: &str) -> (PathBuf, PathBuf, PathBuf) {
-        let root = std::env::temp_dir().join(format!("wsx-wt-sub-{name}-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&root);
+    fn fixture() -> (tempfile::TempDir, PathBuf, PathBuf) {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().to_path_buf();
         let (sub, main, wt) = (root.join("sub"), root.join("main"), root.join("wt"));
         for dir in [&sub, &main] {
             std::fs::create_dir_all(dir).unwrap();
@@ -361,25 +361,23 @@ mod submodule_tests {
             &["worktree", "add", "-q", wt.to_str().unwrap(), "-b", "wt"],
         );
         git(&wt, &["submodule", "-q", "update", "--init"]);
-        (root, main, wt)
+        (tmp, main, wt)
     }
 
     #[test]
     fn a_clean_worktree_with_a_submodule_is_removed() {
-        let (root, main, wt) = fixture("clean");
+        let (_tmp, main, wt) = fixture();
         assert!(has_submodules(&wt));
         assert!(remove_worktree(&main, &wt, "wt", false).unwrap());
         assert!(!wt.exists());
-        let _ = std::fs::remove_dir_all(root);
     }
 
     #[test]
     fn work_inside_a_submodule_refuses_the_removal() {
-        let (root, main, wt) = fixture("dirty");
+        let (_tmp, main, wt) = fixture();
         std::fs::write(wt.join("sub/new.txt"), "work").unwrap();
         let error = remove_worktree(&main, &wt, "wt", false).unwrap_err();
         assert!(error.to_string().contains("sub"), "{error}");
         assert!(wt.join("sub/new.txt").exists());
-        let _ = std::fs::remove_dir_all(root);
     }
 }

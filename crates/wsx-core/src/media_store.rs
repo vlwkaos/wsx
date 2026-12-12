@@ -540,7 +540,8 @@ mod tests {
     /// chip stops polling; the prompt line of the empty copy names the original.
     #[test]
     fn a_failed_or_panicking_copy_clears_preparing() {
-        let root = std::env::temp_dir().join(format!("wsx-media-claim-{}", std::process::id()));
+        let _tmp_root = tempfile::tempdir().unwrap();
+        let root = _tmp_root.path().to_path_buf();
         let media = Media::open(&root, Limits::default()).unwrap();
         let mut upload = media.begin().unwrap();
         upload.write(b"%PDF-1.4 a real enough file").unwrap();
@@ -574,6 +575,5 @@ mod tests {
             media.prompt_line(&entry),
             format!("{} (doc.pdf)", media.path(&entry).display())
         );
-        let _ = fs::remove_dir_all(root);
     }
 }

@@ -56,8 +56,8 @@ fn an_asked_approval_is_one_row_with_one_tag() {
 
 #[test]
 fn a_read_after_an_id_hangs_no_approval_on_a_later_reply() {
-    let path = std::env::temp_dir().join(format!("wsx-chat-after-{}", std::process::id()));
-    std::fs::create_dir_all(&path).unwrap();
+    let _tmp_path = tempfile::tempdir().unwrap();
+    let path = _tmp_path.path().to_path_buf();
     // ^ The owner asks, the turn asks a3 and replies; then an events turn answers in a line.
     let log = [
         json!({ "unix_ms": 100, "kind": "message", "id": 1, "from": "owner", "text": "land it" }),
@@ -108,7 +108,6 @@ fn a_read_after_an_id_hangs_no_approval_on_a_later_reply() {
             .any(|row| row.0 == "reply-2" && row.2 == ["a3"]),
         "{after_owner:?}"
     );
-    std::fs::remove_dir_all(&path).unwrap();
 }
 
 #[test]

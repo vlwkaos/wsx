@@ -427,8 +427,8 @@ mod tests {
     // 2026-12-10).
     #[test]
     fn main_loses_old_build_output_and_keeps_what_builds_use() {
-        let main = std::env::temp_dir().join(format!("wsx-prune-main-{}", std::process::id()));
-        let _ = fs::remove_dir_all(&main);
+        let _tmp_main = tempfile::tempdir().unwrap();
+        let main = _tmp_main.path().to_path_buf();
         let profile = main.join("target/debug");
         let deps = profile.join("deps");
         let incremental = profile.join("incremental");
@@ -494,6 +494,5 @@ mod tests {
         );
         assert_eq!(prune_main(&main, 24 * HOUR, true), 1, "low disk");
         assert_eq!(kept(&incremental), ["app-now"]);
-        fs::remove_dir_all(main).unwrap();
     }
 }

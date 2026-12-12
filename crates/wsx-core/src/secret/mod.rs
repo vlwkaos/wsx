@@ -502,7 +502,8 @@ mod tests {
     /// asked (here a socket path that is no socket) is an error: the check keeps an allow list.
     #[test]
     fn stored_names_are_empty_only_when_no_wsxd_runs() {
-        let dir = std::env::temp_dir().join(format!("wsx-names-{}", std::process::id()));
+        let _tmp_dir = tempfile::tempdir().unwrap();
+        let dir = _tmp_dir.path().to_path_buf();
         std::fs::create_dir_all(&dir).expect("a folder");
         let missing = crate::runtime::Client::new(dir.join("none.sock"));
         assert_eq!(
@@ -512,6 +513,5 @@ mod tests {
         std::fs::write(dir.join("file.sock"), b"").expect("a file");
         let broken = crate::runtime::Client::new(dir.join("file.sock"));
         assert!(stored_names(&broken).is_err());
-        let _ = std::fs::remove_dir_all(&dir);
     }
 }

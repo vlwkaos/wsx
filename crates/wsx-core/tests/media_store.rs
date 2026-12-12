@@ -48,8 +48,8 @@ fn aged(path: &Path) {
 
 #[test]
 fn two_processes_add_files_while_a_cleanup_runs_and_none_is_lost() {
-    let root = std::env::temp_dir().join(format!("wsx-media-shared-{}", std::process::id()));
-    let _ = fs::remove_dir_all(&root);
+    let _tmp_root = tempfile::tempdir().unwrap();
+    let root = _tmp_root.path().to_path_buf();
     // The long-lived one, as the web server's: open before the others write.
     let server = Media::open(&root, Limits::default()).unwrap();
     let dir = root.join("media");
@@ -111,5 +111,4 @@ fn two_processes_add_files_while_a_cleanup_runs_and_none_is_lost() {
     let mut upload = server.begin().unwrap();
     upload.write(b"more").unwrap();
     assert!(server.finish(upload, "more.txt").is_err());
-    let _ = fs::remove_dir_all(&root);
 }

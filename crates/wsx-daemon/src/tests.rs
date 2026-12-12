@@ -1526,8 +1526,8 @@ fn agent_clear_rotates_runtime_authority_before_shell_fallback() {
 fn a_session_on_a_removed_worktree_moves_to_the_main_checkout() {
     // ^ A worktree removed outside wsx left its session on a folder that is gone, and a chat
     // to it failed with "cannot resolve worktree".
-    let root = std::env::temp_dir().join(format!("wsx-gone-wt-{}", std::process::id()));
-    let _ = fs::remove_dir_all(&root);
+    let _tmp_root = tempfile::tempdir().unwrap();
+    let root = _tmp_root.path().to_path_buf();
     let (main, copy) = (root.join("p"), root.join("p-copy"));
     fs::create_dir_all(&main).unwrap();
     fs::create_dir_all(&copy).unwrap();
@@ -1582,7 +1582,6 @@ fn a_session_on_a_removed_worktree_moves_to_the_main_checkout() {
         .all(|worktree| worktree.path != copy));
     drop(state);
     let _ = fs::remove_file(path);
-    fs::remove_dir_all(root).unwrap();
 }
 
 #[test]

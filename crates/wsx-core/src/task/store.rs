@@ -1739,9 +1739,8 @@ mod tests {
     /// thread. The decision now reads only the open's own error, so these cases cover it.
     #[test]
     fn open_if_exists_decides_from_the_open_error() {
-        let dir = std::env::temp_dir().join(format!("wsx-store-open-{}", std::process::id()));
-        let _ = fs::remove_dir_all(&dir);
-        fs::create_dir_all(&dir).unwrap();
+        let _tmp_dir = tempfile::tempdir().unwrap();
+        let dir = _tmp_dir.path().to_path_buf();
         let real = dir.join("real");
         fs::write(&real, "x").unwrap();
         symlink(dir.join("gone"), dir.join("dangling")).unwrap();
@@ -1752,6 +1751,5 @@ mod tests {
         assert!(open_if_exists(&dir.join("live")).is_err());
         assert!(open_if_exists(&real).unwrap().is_some());
         assert!(open_if_exists(&real.join("below")).is_err());
-        fs::remove_dir_all(&dir).unwrap();
     }
 }

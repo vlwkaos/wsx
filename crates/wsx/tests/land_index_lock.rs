@@ -28,11 +28,9 @@ fn git(dir: &Path, args: &[&str]) -> String {
 }
 
 /// A repository on `main` and a commit ahead of it: (checkout, old tip, new commit).
-fn fixture(name: &str) -> (PathBuf, String, String) {
-    let root = std::env::temp_dir().join(format!("wsx-{name}-{}", std::process::id()));
-    let _ = fs::remove_dir_all(&root);
-    fs::create_dir_all(&root).unwrap();
-    let root = root.canonicalize().unwrap();
+fn fixture() -> (tempfile::TempDir, PathBuf, String, String) {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path().canonicalize().unwrap();
     git(&root, &["init", "-q", "-b", "main"]);
     git(&root, &["commit", "-q", "--allow-empty", "-m", "base"]);
     let tip = git(&root, &["rev-parse", "HEAD"]);
@@ -42,7 +40,7 @@ fn fixture(name: &str) -> (PathBuf, String, String) {
     git(&root, &["commit", "-q", "-m", "task"]);
     let commit = git(&root, &["rev-parse", "HEAD"]);
     git(&root, &["checkout", "-q", "main"]);
-    (root, tip, commit)
+    (tmp, root, tip, commit)
 }
 
 fn age(lock: &Path, seconds: u64) {
@@ -56,7 +54,7 @@ fn age(lock: &Path, seconds: u64) {
 
 #[test]
 fn a_stale_lock_is_cleared_and_the_land_goes_on() {
-    let (root, tip, commit) = fixture("lock-stale");
+    let (_tmp, root, tip, commit) = fixture();
     let lock = root.join(".git/index.lock");
     let other = root.join(".git/shallow.lock");
     fs::write(&lock, "").unwrap();
@@ -74,7 +72,7 @@ fn a_stale_lock_is_cleared_and_the_land_goes_on() {
 
 #[test]
 fn a_fresh_lock_refuses_and_stays() {
-    let (root, tip, commit) = fixture("lock-fresh");
+    let (_tmp, root, tip, commit) = fixture();
     let lock = root.join(".git/index.lock");
     fs::write(&lock, "").unwrap();
     age(&lock, 240);
@@ -93,7 +91,7 @@ fn a_fresh_lock_refuses_and_stays() {
 
 #[test]
 fn an_old_lock_a_live_process_holds_refuses_with_its_pid() {
-    let (root, tip, commit) = fixture("lock-held");
+    let (_tmp, root, tip, commit) = fixture();
     let lock = root.join(".git/index.lock");
     fs::write(&lock, "").unwrap();
     age(&lock, 600);
@@ -120,7 +118,7 @@ fn an_old_lock_a_live_process_holds_refuses_with_its_pid() {
 
 #[test]
 fn a_stale_lock_is_cleared_in_a_checkout_with_the_owners_changes() {
-    let (root, _, _) = fixture("lock-dirty");
+    let (_tmp, root, _, _) = fixture();
     fs::write(root.join("mine.txt"), "1\n").unwrap();
     git(&root, &["add", "mine.txt"]);
     git(&root, &["commit", "-q", "-m", "mine"]);
@@ -145,7 +143,7 @@ fn a_stale_lock_is_cleared_in_a_checkout_with_the_owners_changes() {
 /// The land waits for it (shopfront #34, 2026-11-05) instead of refusing on that plain error.
 #[test]
 fn a_lock_a_watcher_takes_after_the_clearing_is_waited_for() {
-    let (root, tip, commit) = fixture("lock-race");
+    let (_tmp, root, tip, commit) = fixture();
     let lock = root.join(".git/index.lock");
     fs::write(&lock, "").unwrap();
     age(&lock, 600);

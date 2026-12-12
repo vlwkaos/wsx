@@ -21,3 +21,6 @@ glob = { workspace = true }
 libc = { workspace = true }
 sha2 = "=0.10.9"
 zeroize = { version = "=1.9.1", features = ["serde"] }
+
+[dev-dependencies]
+tempfile = "=3.27.0"

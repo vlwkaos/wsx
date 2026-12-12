@@ -661,8 +661,8 @@ fn a_thread_is_active_quiet_then_past_and_a_new_message_brings_it_back() {
     assert_eq!(said(&seen, 200), ["reply-2"]);
     assert_eq!(said(&seen, 4 * DAY), [""; 0]);
     let up = json!({ "unix_ms": 10 * DAY, "kind": "reply", "id": 5, "answers": [], "text": "That one again.", "about": "reply-2" });
-    let path = std::env::temp_dir().join(format!("wsx-thread-up-{}", std::process::id()));
-    std::fs::create_dir_all(&path).unwrap();
+    let _tmp_path = tempfile::tempdir().unwrap();
+    let path = _tmp_path.path().to_path_buf();
     let lines: String = seen
         .iter()
         .chain([&&up])
@@ -690,7 +690,6 @@ fn a_thread_is_active_quiet_then_past_and_a_new_message_brings_it_back() {
         .map(|row| (row.key.clone(), row.life))
         .collect();
     assert_eq!(up, [("reply-2".to_string(), Some(ThreadLife::Active))]);
-    std::fs::remove_dir_all(&path).unwrap();
 
     seen.push(&again);
     assert_eq!(life(&seen, 10 * DAY), [thread(ThreadLife::Active), task]);
@@ -781,8 +780,8 @@ fn the_feed_holds_the_newest_line_of_each_place() {
 /// the ask. A dismiss leaves one line there; a question settled by an answer leaves none.
 #[test]
 fn a_main_chat_question_is_asked_on_its_reply_and_a_dismiss_leaves_its_line() {
-    let path = std::env::temp_dir().join(format!("wsx-thread-ask-{}", std::process::id()));
-    std::fs::create_dir_all(&path).unwrap();
+    let _tmp_path = tempfile::tempdir().unwrap();
+    let path = _tmp_path.path().to_path_buf();
     let dir = ChatDir {
         project_id: "p".into(),
         path: path.clone(),
@@ -825,5 +824,4 @@ fn a_main_chat_question_is_asked_on_its_reply_and_a_dismiss_leaves_its_line() {
     };
     assert_eq!(left(read(Some(true))), ["Dismissed"]);
     assert_eq!(left(read(Some(false))), [""; 0]);
-    std::fs::remove_dir_all(&path).unwrap();
 }

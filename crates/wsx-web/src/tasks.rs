@@ -1842,8 +1842,8 @@ mod tests {
     /// The pushes `wrote` notes for what `write` adds to a chat after its first sight.
     fn pushed(project: &str, write: impl FnOnce(&ChatDir)) -> Vec<Alert> {
         let _own = serial();
-        let state = std::env::temp_dir().join(format!("wsx-web-wrote-{}", std::process::id()));
-        std::fs::create_dir_all(&state).unwrap();
+        let _tmp_state = tempfile::tempdir().unwrap();
+        let state = _tmp_state.path().to_path_buf();
         // SAFETY: `serial` holds the other tests off while the value is set and read.
         unsafe { std::env::set_var("XDG_STATE_HOME", state.canonicalize().unwrap()) };
         let dir = task::chats::create(project, project, None, None, false).unwrap();
@@ -1883,8 +1883,8 @@ mod tests {
     #[test]
     fn an_ask_in_a_thread_keeps_the_pictures_its_text_shows() {
         let _own = serial();
-        let state = std::env::temp_dir().join(format!("wsx-web-ask-media-{}", std::process::id()));
-        std::fs::create_dir_all(&state).unwrap();
+        let _tmp_state = tempfile::tempdir().unwrap();
+        let state = _tmp_state.path().to_path_buf();
         // SAFETY: `serial` holds the other tests off while the value is set and read.
         unsafe { std::env::set_var("XDG_STATE_HOME", state.canonicalize().unwrap()) };
         let dir = task::chats::create("ask-media", "demo", None, None, false).unwrap();

@@ -47,22 +47,15 @@ mod tests {
     use std::fs;
     use std::path::PathBuf;
 
-    fn test_root(name: &str) -> PathBuf {
-        let path = std::env::temp_dir().join(format!(
-            "wsx-integration-{name}-{}-{}",
-            std::process::id(),
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .unwrap()
-                .as_nanos()
-        ));
-        fs::create_dir_all(&path).unwrap();
-        path
+    fn test_root() -> (tempfile::TempDir, PathBuf) {
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().to_path_buf();
+        (tmp, path)
     }
 
     #[test]
     fn availability_and_status_are_path_injected() {
-        let root = test_root("availability");
+        let (_tmp, root) = test_root();
         let executable = root.join("claude");
         fs::write(&executable, "#!/bin/sh\n").unwrap();
         #[cfg(unix)]
@@ -85,7 +78,7 @@ mod tests {
 
     #[test]
     fn every_target_installs_idempotently_in_isolation() {
-        let parent = test_root("all-targets");
+        let (_tmp, parent) = test_root();
         for target in IntegrationTarget::ALL {
             let root = parent.join(target.cli_value());
             fs::create_dir_all(&root).unwrap();
@@ -122,7 +115,7 @@ mod tests {
 
     #[test]
     fn omp_rejects_the_pi_extension_directory() {
-        let shared = test_root("shared-agent");
+        let (_tmp, shared) = test_root();
         let omp = paths::asset_path_in(&shared, IntegrationTarget::Omp);
         let pi = paths::asset_path_in(&shared, IntegrationTarget::Pi);
 
@@ -134,7 +127,7 @@ mod tests {
 
     #[test]
     fn invalid_config_does_not_publish_a_current_version_marker() {
-        let root = test_root("invalid-config");
+        let (_tmp, root) = test_root();
         fs::write(root.join("settings.json"), "[]\n").unwrap();
 
         assert!(install::install_for_test(IntegrationTarget::Claude, &root).is_err());
@@ -152,7 +145,7 @@ mod tests {
     #[test]
     fn rejects_unsafe_destinations() {
         use std::os::unix::fs::{symlink, PermissionsExt};
-        let dir = test_root("unsafe");
+        let (_tmp, dir) = test_root();
         let target = dir.join("target");
         fs::write(&target, "x").unwrap();
         let link = dir.join("link");
@@ -181,7 +174,7 @@ mod tests {
         use std::os::unix::fs::PermissionsExt;
         use std::process::{Command, Stdio};
 
-        let root = test_root("claude-wake-heartbeat");
+        let (_tmp, root) = test_root();
         let hook = root.join("wsx-agent-status.sh");
         let fake_wsx = root.join("wsx");
         let log = root.join("args.log");
@@ -261,7 +254,7 @@ mod tests {
         use std::os::unix::fs::PermissionsExt;
         use std::process::{Command, Stdio};
 
-        let root = test_root("failed-status-hook");
+        let (_tmp, root) = test_root();
         fs::create_dir_all(&root).unwrap();
         let hook = root.join("wsx-agent-status.sh");
         let reporter = root.join("wsx");
@@ -308,7 +301,7 @@ mod tests {
         use std::io::Write;
         use std::os::unix::fs::PermissionsExt;
         use std::process::{Command, Stdio};
-        let root = test_root("portable-hook");
+        let (_tmp, root) = test_root();
         let command = config_edit::command(IntegrationTarget::Claude, "idle");
         assert!(command.contains("CLAUDE_CONFIG_DIR") && command.contains("HOME"));
         assert!(!command.contains(root.to_str().unwrap()));

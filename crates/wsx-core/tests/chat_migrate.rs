@@ -11,8 +11,8 @@ const PROJECT: &str = "migrate-0a1b2c3d";
 
 #[test]
 fn an_old_log_is_rewritten_to_the_places_it_showed() {
-    let state = std::env::temp_dir().join(format!("wsx-chat-migrate-{}", std::process::id()));
-    fs::create_dir_all(&state).unwrap();
+    let _tmp_state = tempfile::tempdir().unwrap();
+    let state = _tmp_state.path().to_path_buf();
     // SAFETY: this file has one test; nothing else reads the environment meanwhile.
     unsafe { std::env::set_var("XDG_STATE_HOME", state.canonicalize().unwrap()) };
     let dir = chats::create(PROJECT, "demo", None, None, false).unwrap();
@@ -283,5 +283,4 @@ fn an_old_log_is_rewritten_to_the_places_it_showed() {
     let old_lines = || fs::read_to_string(&path).unwrap().contains(r#""to":["#);
     assert_eq!(after_the_host_left(), Vec::<String>::new());
     assert!(!old_lines());
-    fs::remove_dir_all(&state).unwrap();
 }

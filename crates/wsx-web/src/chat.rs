@@ -1655,7 +1655,8 @@ mod tests {
 
     #[test]
     fn a_message_shows_every_picture_it_links_past_eight() {
-        let dir = std::env::temp_dir().join(format!("wsx-granted-{}", std::process::id()));
+        let _tmp_dir = tempfile::tempdir().unwrap();
+        let dir = _tmp_dir.path().to_path_buf();
         let (project, state) = (dir.join("project"), dir.join("state"));
         fs::create_dir_all(&project).unwrap();
         let mut text = String::new();
@@ -1669,7 +1670,6 @@ mod tests {
         let media = Media::open(&state, Default::default()).unwrap();
         let root = Root::pin(&project).unwrap();
         let shown = Chat::new().granted_files(&text, &root, &|_| None, &media);
-        let _ = fs::remove_dir_all(&dir);
         assert_eq!(shown.len(), 12);
     }
 }

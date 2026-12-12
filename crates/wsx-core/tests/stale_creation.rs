@@ -24,8 +24,8 @@ fn git(dir: &std::path::Path, args: &[&str]) {
 
 #[test]
 fn a_copy_made_while_the_pass_looks_is_not_a_copy_of_no_task() {
-    let root = std::env::temp_dir().join(format!("wsx-stale-creation-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&root);
+    let _tmp_root = tempfile::tempdir().unwrap();
+    let root = _tmp_root.path().to_path_buf();
     let main = root.join("repo");
     std::fs::create_dir_all(&main).unwrap();
     std::env::set_var("XDG_STATE_HOME", root.join("state"));
@@ -57,6 +57,5 @@ fn a_copy_made_while_the_pass_looks_is_not_a_copy_of_no_task() {
         done.store(true, Ordering::Relaxed);
         looking.join().unwrap()
     });
-    let _ = std::fs::remove_dir_all(&root);
     assert!(named.is_empty(), "copies named as of no task: {named:?}");
 }

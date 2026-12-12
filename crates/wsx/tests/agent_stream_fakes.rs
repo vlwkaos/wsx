@@ -223,12 +223,6 @@ fn compare(adapter: &str, fake: &[Value], must_cover: &[&str]) {
     );
 }
 
-fn scratch(name: &str) -> PathBuf {
-    let home = std::env::temp_dir().join(format!("wsx-fakes-{name}-{}", std::process::id()));
-    let _ = fs::remove_dir_all(&home);
-    home
-}
-
 fn user(text: &str) -> Value {
     json!({ "type": "user", "message": { "role": "user", "content": text } })
 }
@@ -238,7 +232,8 @@ fn fake_claude_writes_the_recorded_lines() {
     let script = repository().join("scripts/fake-claude-stream.py");
     let script = script.to_str().expect("UTF-8 path");
     let is_result = |line: &Value| line["type"] == "result";
-    let (manager_home, worker_home) = (scratch("claude-manager"), scratch("claude-worker"));
+    let (manager_tmp, worker_tmp) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let (manager_home, worker_home) = (manager_tmp.path(), worker_tmp.path());
     // ^ A chat turn: text, a tool call and its result, more text, a subagent's call.
     let manager = drive(
         &[
@@ -284,15 +279,13 @@ fn fake_claude_writes_the_recorded_lines() {
             "result/success///",
         ],
     );
-    for home in [manager_home, worker_home] {
-        fs::remove_dir_all(home).expect("remove the home");
-    }
 }
 
 #[test]
 fn fake_pi_writes_the_recorded_lines() {
     let script = repository().join("scripts/fake-pi-rpc.py");
-    let home = scratch("pi");
+    let tmp = tempfile::tempdir().unwrap();
+    let home = tmp.path();
     fs::create_dir_all(&home).expect("create the home");
     let refusal = home.join("refusal.txt");
     fs::write(&refusal, "Your credit balance is too low.").expect("write the refusal");
@@ -326,5 +319,4 @@ fn fake_pi_writes_the_recorded_lines() {
             "agent_settled////",
         ],
     );
-    fs::remove_dir_all(home).expect("remove the home");
 }

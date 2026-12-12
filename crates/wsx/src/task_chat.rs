@@ -2236,7 +2236,8 @@ mod tests {
     /// first message, and the lines in view stay where they are.
     #[test]
     fn scrolling_past_the_loaded_top_reads_older_entries_and_the_view_stays() {
-        let home = std::env::temp_dir().join(format!("wsx-paging-{}", std::process::id()));
+        let _tmp_home = tempfile::tempdir().unwrap();
+        let home = _tmp_home.path().to_path_buf();
         let main = home.join("repo");
         std::fs::create_dir_all(&main).unwrap();
         // SAFETY: nextest runs this test in its own process; nothing else reads the environment.
@@ -2308,7 +2309,6 @@ mod tests {
             chat.poll(Due::default());
         }
         assert_eq!(chat.rows.len(), 450);
-        std::fs::remove_dir_all(home).unwrap();
     }
 
     /// A private chat's changes are an item: Enter lists its files and patches, `A` and `D` ask
@@ -2316,7 +2316,8 @@ mod tests {
     #[test]
     fn a_private_chats_changes_are_listed_then_applied_or_dropped_by_key() {
         use wsx_core::task::chats;
-        let home = std::env::temp_dir().join(format!("wsx-copy-keys-{}", std::process::id()));
+        let _tmp_home = tempfile::tempdir().unwrap();
+        let home = _tmp_home.path().to_path_buf();
         let main = home.join("repo");
         std::fs::create_dir_all(&main).unwrap();
         // SAFETY: nextest runs this test in its own process; nothing else reads the environment.
@@ -2421,7 +2422,6 @@ mod tests {
         });
         assert_eq!(in_main(), "echo later\n");
         assert!(!private_copy::exists(&dir));
-        std::fs::remove_dir_all(home).unwrap();
     }
 
     /// The TUI draws wsx-core's threads: the chat leaves a thread's replies out and shows the

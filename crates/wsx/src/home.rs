@@ -1391,7 +1391,8 @@ mod tests {
     /// chat at that place.
     #[test]
     fn activity_lists_each_places_newest_line_and_enter_opens_it() {
-        let state = std::env::temp_dir().join(format!("wsx-activity-{}", std::process::id()));
+        let _tmp_state = tempfile::tempdir().unwrap();
+        let state = _tmp_state.path().to_path_buf();
         let main = state.join("repo");
         std::fs::create_dir_all(&main).unwrap();
         // SAFETY: nextest runs this test in its own process; nothing else reads the environment.

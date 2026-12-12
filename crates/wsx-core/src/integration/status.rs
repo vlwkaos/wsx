@@ -141,15 +141,10 @@ pub(crate) fn metadata_for_test(
 mod tests {
     use super::*;
 
-    fn test_root(name: &str) -> std::path::PathBuf {
-        std::env::temp_dir().join(format!(
-            "wsx-integration-{name}-{}-{}",
-            std::process::id(),
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .unwrap()
-                .as_nanos()
-        ))
+    fn test_root() -> (tempfile::TempDir, std::path::PathBuf) {
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().to_path_buf();
+        (tmp, path)
     }
 
     #[test]
@@ -165,7 +160,7 @@ mod tests {
 
     #[test]
     fn stale_adapter_without_agent_does_not_need_install() {
-        let root = test_root("stale-opencode");
+        let (_tmp, root) = test_root();
         let asset = paths::asset_path_in(&root, IntegrationTarget::Opencode);
         fs::create_dir_all(asset.parent().unwrap()).unwrap();
         fs::write(&asset, "// WSX_INTEGRATION_VERSION=1\n").unwrap();
@@ -179,7 +174,7 @@ mod tests {
 
     #[test]
     fn detected_agent_without_adapter_needs_install() {
-        let root = test_root("missing-pi");
+        let (_tmp, root) = test_root();
 
         let metadata = metadata_in(IntegrationTarget::Pi, &root, true, true, None).unwrap();
 

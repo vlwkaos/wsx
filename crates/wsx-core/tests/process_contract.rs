@@ -17,8 +17,10 @@ fn options(timeout: Duration, stdout: Bound, stderr: Stderr, reap: bool) -> Opti
     }
 }
 
-fn pid_file(name: &str) -> PathBuf {
-    std::env::temp_dir().join(format!("wsx-process-{}-{name}", std::process::id()))
+fn pid_file() -> (tempfile::TempDir, PathBuf) {
+    let tmp = tempfile::tempdir().unwrap();
+    let file = tmp.path().join("pid");
+    (tmp, file)
 }
 
 fn alive(pid: i32) -> bool {
@@ -67,7 +69,7 @@ fn with_child(file: &Path, rest: &str) -> Command {
 
 #[test]
 fn a_timeout_keeps_the_output_read_and_stops_the_group() {
-    let file = pid_file("timeout");
+    let (_tmp, file) = pid_file();
     let mut command = with_child(&file, "echo partial; echo warned >&2; wait");
     let ran = run_bounded(
         &mut command,
@@ -142,7 +144,7 @@ fn more_output_than_the_limit_is_an_error() {
 
 #[test]
 fn reap_stops_what_the_command_left_holding_the_pipe() {
-    let file = pid_file("reap");
+    let (_tmp, file) = pid_file();
     let mut command = with_child(&file, "echo done");
     let ran = run_bounded(
         &mut command,
@@ -161,7 +163,7 @@ fn reap_stops_what_the_command_left_holding_the_pipe() {
 
 #[test]
 fn without_reap_the_leftover_runs_on_and_the_output_read_is_the_result() {
-    let file = pid_file("no-reap");
+    let (_tmp, file) = pid_file();
     let mut command = with_child(&file, "echo done");
     let ran = run_bounded(
         &mut command,

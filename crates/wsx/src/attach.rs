@@ -144,8 +144,8 @@ mod tests {
 
     #[test]
     fn a_paste_attaches_dropped_media_or_long_text_and_leaves_the_rest() {
-        let root = std::env::temp_dir().join(format!("wsx-paste-{}", std::process::id()));
-        std::fs::create_dir_all(&root).unwrap();
+        let _tmp_root = tempfile::tempdir().unwrap();
+        let root = _tmp_root.path().to_path_buf();
         let (shot, code) = (root.join("a shot.png"), root.join("main.rs"));
         std::fs::write(&shot, b"\x89PNG\r\n\x1a\n").unwrap();
         std::fs::write(&code, "fn main() {}").unwrap();
@@ -168,6 +168,5 @@ mod tests {
         ] {
             assert!(from_paste(&text).is_none(), "{text}");
         }
-        let _ = std::fs::remove_dir_all(root);
     }
 }

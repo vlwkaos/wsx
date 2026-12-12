@@ -71,8 +71,8 @@ mod tests {
     /// The opener gets the file's path as its one argument; a missing file or opener is words.
     #[test]
     fn the_opener_gets_the_path_and_a_failure_is_words() {
-        let dir = std::env::temp_dir().join(format!("wsx-open-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let _tmp_dir = tempfile::tempdir().unwrap();
+        let dir = _tmp_dir.path().to_path_buf();
         let (shot, record, opener) = (dir.join("a.png"), dir.join("argv"), dir.join("opener.sh"));
         std::fs::write(&shot, PNG).unwrap();
         std::fs::write(
@@ -97,15 +97,14 @@ mod tests {
         assert!(with("/no/such/opener", &shot)
             .unwrap_err()
             .contains("/no/such/opener"));
-        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     /// A name that runs code is refused whatever its bytes are, also behind a picture's name;
     /// so is a picture's name over other bytes.
     #[test]
     fn only_a_media_name_over_media_bytes_reaches_the_opener() {
-        let dir = std::env::temp_dir().join(format!("wsx-open-refused-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let _tmp_dir = tempfile::tempdir().unwrap();
+        let dir = _tmp_dir.path().to_path_buf();
         for (name, bytes) in [
             ("run.command", &b"#!/bin/sh\n"[..]),
             ("shot.command", PNG),
@@ -126,6 +125,5 @@ mod tests {
             let error = with("/no/such/opener", &dir.join(name)).unwrap_err();
             assert!(error.starts_with("not opened"), "{name}: {error}");
         }
-        std::fs::remove_dir_all(&dir).unwrap();
     }
 }
