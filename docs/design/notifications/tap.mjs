@@ -66,8 +66,20 @@ for (const hash of ["#/c/wsx/thread/task-4", "#/c/wsx", "#/s/12/chat"]) {
   await pause(500);
   results.push({ tapped: hash, handler: said, pageAt: await page.evaluate("location.hash"), windows: await windows() });
 }
-console.log(JSON.stringify({ windowsBefore: before, results }, null, 1));
-const wrong = results.filter((one) => one.pageAt !== one.tapped || one.windows !== before);
+// ^ No window open: `openWindow(scope + hash)` makes a new page at that address. A new target at the same address is
+// what the browser then loads; it must boot into the place, not into the start page.
+const cold = [];
+for (const hash of ["#/c/wsx/thread/task-4", "#/s/12/chat"]) {
+  const { targetId } = await send("Target.createTarget", { url: `${url}/${hash}` });
+  const { sessionId: coldSession } = await send("Target.attachToTarget", { targetId, flatten: true });
+  await pause(2500);
+  const { result } = await send("Runtime.evaluate", { expression: "location.hash + '|' + !!document.querySelector('.app')", returnByValue: true }, coldSession);
+  cold.push({ opened: hash, pageAt: result.value.split("|")[0], app: result.value.endsWith("true") });
+  await send("Target.closeTarget", { targetId });
+}
+console.log(JSON.stringify({ windowsBefore: before, results, cold }, null, 1));
+const wrong = [...results.filter((one) => one.pageAt !== one.tapped || one.windows !== before),
+  ...cold.filter((one) => one.pageAt !== one.opened || !one.app)];
 await page.cleanup();
 if (wrong.length) { console.error("FAIL", JSON.stringify(wrong)); process.exit(1); }
 process.exit(0);
