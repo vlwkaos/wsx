@@ -7,10 +7,10 @@ Owner (wsx 7547, 7629): the search the leads use (`wsx chat search`) for the own
 | Where | What the owner does | What shows |
 |---|---|---|
 | Home | types in one field above the Chats list | the list becomes ranked hits from every chat; chips cut them: **Your turn**, **Chat: …**, **Tasks**, **Decisions** |
-| A hit | taps it | that thread (or the main chat) opens at the message, scrolled to it, its words marked |
+| A hit | taps it | by kind ("Tapping a hit" below): a message opens its thread or the main chat at that message, scrolled and marked; a task opens its thread; a decision opens a sheet with the line |
 | In a chat | taps the existing search icon | the Find bar, and under it the ranked hits of this chat (chip **All chats** widens it); in-place marks stay |
-| A hit in a chat | **Quote** | the composer gets the leads' `> message <id>` line |
-| Composer | types `#words` (today: tasks by title) | the list also shows decision and message hits; picking one inserts its `reference` (`wsx#612`, `wsx:7590`) |
+| A hit in a chat | **Quote**, only on a hit that carries `quote` | the composer gets the leads' `> message <id>` line |
+| Composer | types `#words` (today: tasks by title) | the list also shows this project's message hits; picking a task or message inserts its `reference` (`wsx#612`, `wsx:7590`) |
 
 Pictures, web 390 px dark (the first is the one to judge) and the same four in the TUI at 80 columns:
 
@@ -25,6 +25,18 @@ The words are the same on every picture (`land button`): the same four hits in t
 
 `chat · thread` in bold (the main chat is only its name; inside one chat only the thread), who (owner, lead, a chat) or a kind label (`decision`, `task`), the excerpt of at most two lines with the matched words marked, the time on the right. Same marks as Find today (`::highlight(find)`; the current one filled). The count line says `4 hits in 3 chats · 41 ms`, so a slow search shows itself.
 
+### Tapping a hit
+
+A hit's `kind` decides, because only messages and replies have an `id` (`line_hit`, `backend.rs:250-258`):
+
+| Kind | Carries | Tap does |
+|---|---|---|
+| `message`, `reply` | `id`, `chat`, new `thread` | opens that thread (or the main chat) at the message through `around=<id>`, scrolled and marked |
+| `task`, `result`, `history` | `task` (reference `<project>#<n>`) | opens the task's thread `task-<n>` in the chat that started it (the build sets `chat` and `thread` on the hit); the marked words are in the story rows there |
+| `decision`, `memo` | no `id`; reference is the file (`<project>:notes/decisions.md`), the line is the hit's `text` | opens a sheet over the results with the whole line, who and when; if the line names a task (`- #612: …`, which the index already reads into `task`) the sheet has an **Open #612** button. Back closes the sheet to the same results. It does not jump into the file: no web page shows `notes/`, and the line is all there is to show |
+
+Not pictured: the decision sheet (a sheet with the line and one button). The Decisions chip is `kind` in `decision`, the Tasks chip `kind` in `task`, `result`, `history`.
+
 ### Lifecycle
 
 ```mermaid
@@ -33,7 +45,7 @@ stateDiagram-v2
   Idle --> Typing: a key
   Typing --> Results: 250 ms pause, GET api/search
   Results --> Typing: a key (the old hits stay until the new ones come)
-  Results --> Opened: tap a hit (around=<id>)
+  Results --> Opened: tap a hit (a message: around=<id>; a task: its thread; a decision: a sheet)
   Opened --> Results: back (the query and hits are kept)
   Opened --> Composer: Quote
   Results --> Idle: clear or Esc
@@ -72,8 +84,8 @@ The icon and bar stay. The typed words go to the same call as Home (scoped to th
 
 ### Chat link
 
-- **Quote** on a hit: puts the line the leads use (`QUOTE_REF` + id: `> message 7590`) in the composer; sending it is the existing quote path (the reader gets a tap to the original).
-- **`#words`** in the composer: `#` already opens a list of this project's tasks (`LIST_LABELS` in `tasks.js`: `#` Tasks, `@` Chats, `/` Skills). It gains the same call's hits under the tasks (a decision, a message), three at most; picking one inserts its `reference`. A task found by what was said in it, not only by its title, comes with it. `@` and `/` stay as they are.
+- **Quote** on a hit: puts the line the leads use (`QUOTE_REF` + id: `> message 7590`) in the composer; sending it is the existing quote path (the reader gets a tap to the original). It shows only on a hit that carries `quote`: `line_hit` sets it for a message or reply in the project's **main chat** when that project is the asker's own (`backend.rs:278-283`). A hit from another chat or project (Home, or Find with **All chats**) has none and shows no Quote button, and neither do tasks and decisions. The pictures show it only where it applies (this chat's Find, the opened wsx hit). Widening it (a quote line that names a chat or project) is a change to `QUOTE_REF`'s reader, not part of this design.
+- **`#words`** in the composer: `#` already opens a list of this project's tasks (`LIST_LABELS` in `tasks.js`: `#` Tasks, `@` Chats, `/` Skills). It gains the same call's hits under the tasks, **messages only** (three at most, this project's, as the list is), and picking a task or a message inserts its `reference` (`wsx#612`, `wsx:7590`). Decisions are not offered: a decision's `reference` is the whole file (`wsx:notes/decisions.md`), not the line the pick shows, so it would insert something other than what was picked. A task found by what was said in it, not only by its title, comes with it. `@` and `/` stay as they are.
 
 The one real choice: **Quote only** (smallest) or **Quote + `#`** (the fourth picture). Recommended: both; `#` is the same call and an existing list, no new endpoint.
 
@@ -81,6 +93,15 @@ The one real choice: **Quote only** (smallest) or **Quote + `#`** (the fourth pi
 
 - A session's chat finds in the timeline the server reads (`docs/web-client-chat.md` "Find"), not in a chat log. Assuming the engine indexes chat logs and tasks only (not verified), that Find keeps today's in-place read; the hits list is for chats.
 - The build updates `docs/tasks.md` "Search" (it says the web and the TUI have no search box), `docs/web-client-chat.md` "Find" and `docs/web-client.md` (Home), and drops the `?find=` words there.
+
+## Captions of the pictures
+
+1. **Home with results** (web, TUI): `land button` over every chat; four hits (a message in a thread, a lead message, a decision, a task); the hits of other projects carry no Quote.
+2. **A chat's Find** (web, TUI): the hits of wsx's main chat under the log, the first one marked in place; Quote on each, because they are main-chat messages of the asker's project.
+3. **The hit opened** (web, TUI): the thread opened at the owner's message, marked as the current match, with Quote in the bar.
+4. **`#` pick** (web, TUI): `#land` in the composer lists two tasks and one message of this project; the quote line above the input came from Quote.
+
+The TUI pictures are drawn as text at 14 px with the font's own line height, so box lines join as in a terminal (the earlier gaps in the `│` sides were the picture's 20 px lines, not the characters).
 
 ## How it is verified
 

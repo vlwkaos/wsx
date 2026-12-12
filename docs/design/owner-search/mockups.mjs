@@ -100,7 +100,7 @@ const web = {
     </div>
     <div class="pick"><ul>${[
       { line: "wsx #612 To check in words", time: "4d", kind: "task", text: "the sheet's <mark>Land</mark> <mark>button</mark> moves under To check" },
-      { line: "iam-studio", time: "1d", kind: "decision", text: "<mark>Land</mark> and Pass <mark>buttons</mark> are gone from the To check sheet" },
+      { line: "wsx #601 Land after review", time: "6d", kind: "task", text: "changes <mark>land</mark> by themselves after review; no <mark>Land</mark> <mark>button</mark>" },
       { line: "wsx:7590", time: "2h", who: "owner", text: "the owner does not want <mark>Land</mark> or Pass <mark>buttons</mark>…" },
     ].map(hit).join("")}</ul></div>
     <div class="composer"><div class="q">&gt; message 7590 · owner: the owner does not want Land or Pass buttons…</div><div class="input">why did we drop #<mark>land</mark></div></div>`),
@@ -165,8 +165,8 @@ const tui = {
     "{d}┌─ #land " + "─".repeat(70) + "┐{/}",
     row("{d}│{/}{b}wsx #612 To check in words{/} {d}task{/}", "{d}4d{/} {d}│{/}", true),
     row("{d}│{/}  the sheet's {m}Land{/} {m}button{/} moves under To check", "{d}│{/}", true),
-    row("{d}│{/}{b}iam-studio{/} {d}decision{/}", "{d}1d │{/}"),
-    row("{d}│{/}  {m}Land{/} and Pass {m}buttons{/} are gone from the To check sheet", "{d}│{/}"),
+    row("{d}│{/}{b}wsx #601 Land after review{/} {d}task{/}", "{d}6d │{/}"),
+    row("{d}│{/}  changes {m}land{/} by themselves after review; no {m}Land{/} {m}button{/}", "{d}│{/}"),
     row("{d}│{/}{b}wsx:7590{/} {d}owner{/}", "{d}2h │{/}"),
     row("{d}│{/}  the owner does not want {m}Land{/} or Pass {m}buttons{/}…", "{d}│{/}"),
     "{d}└" + "─".repeat(58) + " (enter)insert ref ─┘{/}",
@@ -184,7 +184,7 @@ const tuiHtml = (lines) => {
     });
     return html + "</span>".repeat(open);
   });
-  return `<!doctype html><meta charset="utf-8"><style>body{margin:0;background:#08090b;color:#e0e5ed;font:14px/20px Menlo,monospace}pre{margin:0;padding:16px}</style><pre>${body.join("\n")}</pre>`;
+  return `<!doctype html><meta charset="utf-8"><style>body{margin:0;background:#08090b;color:#e0e5ed;font:14px/normal Menlo,monospace}pre{margin:0;padding:16px}</style><pre>${body.join("\n")}</pre>`;
 };
 
 for (const [name, lines] of Object.entries(tui)) {
@@ -204,12 +204,13 @@ const work = fs.mkdtempSync(path.join(os.tmpdir(), "owner-search-"));
 const lint = designLint({ evaluate: browser.evaluate, captures: work, file: "owner-search" });
 for (const name of Object.keys(pages)) {
   const isWeb = name.startsWith("web-");
-  const rows = isWeb ? 0 : tui[name].length;
-  await browser.viewport(isWeb ? 390 : 707, isWeb ? 844 : rows * 20 + 32, isWeb ? 2 : 1);
+  await browser.viewport(isWeb ? 390 : 707, 844, isWeb ? 2 : 1);
   if (isWeb) await browser.send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-color-scheme", value: "dark" }] });
   await browser.send("Page.navigate", { url: `http://127.0.0.1:${server.address().port}/${name}` });
   await browser.until("document.readyState === 'complete'", name);
   await pause(150);
+  // ^ A TUI picture is as tall as its rows: lines of the font's own height, so box glyphs join.
+  if (!isWeb) await browser.viewport(707, await browser.evaluate("Math.ceil(document.querySelector('pre').getBoundingClientRect().height)"), 1);
   await browser.capture(name);
   if (isWeb) await lint.lint(name);
 }
