@@ -564,7 +564,7 @@ pub enum RowKind {
 
 /// Who wrote a row: `owner`, `manager` (the chat's other side) or `peer:<key>` on the wire.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(type = "string"))]
 #[serde(into = "String")]
 pub enum Speaker {
     Owner,

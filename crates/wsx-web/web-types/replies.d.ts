@@ -12,7 +12,7 @@ thread: string,
  */
 words?: string | null, };
 export type ActAnswer = { ok: boolean, state?: TaskState | null, message?: string | null, };
-export type Actor = "Owner" | { "Chat": string };
+export type Actor = string;
 export type AfterKind = "needs" | "files" | "check";
 export type Agent = { adapter: string, model: string, effort: string, };
 export type AgentExchangeAccess = "read_only" | "writer";
@@ -490,7 +490,6 @@ run: PanelRun,
  * Milliseconds since the run finished, by wsxd's clock; 0 while `Pending`.
  */
 age_ms: number, running: boolean, };
-export type Party = { "Chat": string };
 export type Place = { 
 /**
  * The head of the chain, or of the parent's group, this task sits in.
@@ -715,7 +714,7 @@ conversation?: boolean | null, };
 export type Sibling = { at: number, of: number, };
 export type SiteInfo = { id: string, name: string, panels: Array<Panel>, capabilities: Array<Capability>, max_file_bytes: number, terminal: TerminalInfo, manage_projects: boolean, };
 export type Source = "capture" | "file" | "upload";
-export type Speaker = "Owner" | "Agent" | { "Peer": Party };
+export type Speaker = string;
 export type Started = { session_id: number, };
 export type Status = { 
 /**

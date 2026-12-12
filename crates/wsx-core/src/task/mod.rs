@@ -252,7 +252,7 @@ pub struct Waiting {
 /// records it as `created_by`; its events go to that chat, or to the chat it moved to
 /// (`TaskRecord::owner_chat`, `chats::owner`). ref: docs/tasks.md "Chats"
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(type = "string"))]
 #[serde(into = "String", try_from = "String")]
 pub enum Actor {
     #[default]
