@@ -27,10 +27,14 @@ for (const scheme of ["dark", "light"]) {
   }
   await page.until("document.querySelector('.folder-toggle[aria-expanded=false] .news-mark')", "Later is not folded with its dot");
   await pause(900);
+  // ^ The tap area as a finger finds it: what is under the button's top edge and bottom edge (1 px in), at the label's x.
   measured[scheme] = JSON.parse(await page.evaluate(`JSON.stringify([...document.querySelectorAll('.folder-head')].map((li) => {
-    const button = li.querySelector('.folder-toggle'), style = getComputedStyle(button);
-    return { name: button.textContent.trim(), row: li.getBoundingClientRect().height, button: button.getBoundingClientRect().height, fontSize: style.fontSize, weight: style.fontWeight, transform: style.textTransform };
+    const button = li.querySelector('.folder-toggle'), style = getComputedStyle(button), box = button.getBoundingClientRect();
+    const x = li.querySelector('.folder-name').getBoundingClientRect().left + 2;
+    const hit = (y) => button.contains(document.elementFromPoint(x, y));
+    return { name: button.textContent.trim(), row: li.getBoundingClientRect().height, button: box.height, tapTop: hit(box.top + 1), tapBottom: hit(box.bottom - 1), fontSize: style.fontSize, weight: style.fontWeight, transform: style.textTransform };
   }))`));
+  for (const heading of measured[scheme]) if (!heading.tapTop || !heading.tapBottom) throw new Error(`${scheme}: a tap at the ${heading.tapTop ? "bottom" : "top"} edge of ${heading.name} misses its button`);
   await page.capture(`${label}-${scheme}`);
   await lint.lint(`home-${scheme}`);
 }

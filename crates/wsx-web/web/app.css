@@ -162,13 +162,16 @@ div.row-link { cursor: default; }
 
 .home-rows .row-link { -webkit-touch-callout: none; }
 /* Hook: .folder-head — a folder's heading on Home: a small muted section label with a fold arrow (open turns it down) and a dot while folded.
-   Drawn one line of label text and a 4 px gap each side (24 px of list); the padding makes the tap area 32 px tall and the negative margin takes the rest back (the .summary-label pattern). */
-.folder-head { list-style: none; padding-inline: var(--column-inset, var(--space-4)); }
+   Drawn one line of label text and a 4 px gap each side (24 px of list); the padding makes the tap area 32 px tall and the negative margin takes the rest back (the .summary-label pattern). z-index 1 puts the heading over the rows it overlaps, so all of the tap area reaches the button. */
+.folder-head { list-style: none; padding-inline: var(--column-inset, var(--space-4)); z-index: 1; }
 .folder-toggle {
   width: 100%; display: flex; align-items: center; gap: var(--space-1); border: 0; background: none;
   padding: calc((32px - var(--font-size-label) * var(--line-height)) / 2) 0; margin-block: calc(var(--space-1) * -1);
   color: var(--color-muted); font: inherit; font-size: var(--font-size-label); text-align: left; cursor: pointer;
 }
+/* Two headings in a row (a folded folder, then the next): no overlap between them, so neither loses part of its tap area to the other. */
+.folder-head:has(+ .folder-head) .folder-toggle { margin-bottom: 0; }
+.folder-head + .folder-head .folder-toggle { margin-top: 0; }
 .folder-toggle .icon { flex: none; width: 1em; height: 1em; }
 .folder-toggle[aria-expanded="true"] .icon { transform: rotate(90deg); }
 .folder-toggle .news-mark { margin-left: var(--space-1); }

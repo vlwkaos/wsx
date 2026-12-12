@@ -90,7 +90,7 @@ try:
     chrome = work / "chrome"
     chrome.write_text('#!/bin/sh\nexec "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome" --no-sandbox "$@"\n')
     chrome.chmod(0o755)
-    browser = {**os.environ, "CHROME_BIN": str(chrome), "WSX_TEST_WORK": str(work), "WSX_FH_PROJECT": next(path.name for path in (work / "w/state/tasks").iterdir() if path.name.startswith("demo-"))}
+    browser = {**os.environ, "CHROME_BIN": str(chrome), "WSX_TEST_WORK": str(work)}
     node = shutil.which("node")
     subprocess.run([node, str(HERE / "capture.mjs"), f"http://127.0.0.1:{port}", code, str(out), label], cwd=ROOT, env=browser, check=True, timeout=300)
 finally:
