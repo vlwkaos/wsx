@@ -222,6 +222,12 @@ fn raw_text(stream: &RawTerminalStream, expected: &str) -> (String, Option<Strin
                     Some("exited".into()),
                 )
             }
+            Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => {
+                return (
+                    String::from_utf8_lossy(&bytes).into_owned(),
+                    Some("disconnected".into()),
+                )
+            }
             Ok(_) | Err(_) => {}
         }
         let text = String::from_utf8_lossy(&bytes);
