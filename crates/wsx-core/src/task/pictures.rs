@@ -61,34 +61,32 @@ pub fn removed(dir: &TaskDir, name: &str) -> bool {
 /// files of the oldest task that has ended (landed or closed); an open task's are never
 /// removed. Returns how many files went. ref: docs/tasks.md "Looks"
 pub fn prune(project_id: &str, budget_bytes: u64) -> Result<usize> {
-    // ^ (when its task ended, its picture files with their sizes)
-    let mut tasks: Vec<(bool, u64, Vec<(std::path::PathBuf, u64)>)> = Vec::new();
+    let mut total = 0;
+    // ^ (when its task ended, its picture files with their sizes), of the tasks that ended.
+    let mut ended: Vec<(u64, Vec<(std::path::PathBuf, u64)>)> = Vec::new();
     for (dir, record) in view::project_tasks(project_id)? {
         let Ok(record) = record else { continue };
-        let files = std::fs::read_dir(dir.file(CAPTURES))
+        let files: Vec<_> = std::fs::read_dir(dir.file(CAPTURES))
             .into_iter()
             .flatten()
             .flatten()
             .filter_map(|entry| Some((entry.path(), entry.metadata().ok()?.len())))
             .collect();
-        tasks.push((record.state.is_open(), record.state_unix_ms, files));
+        total += files.iter().map(|file| file.1).sum::<u64>();
+        if !record.state.is_open() {
+            ended.push((record.state_unix_ms, files));
+        }
     }
-    let mut total: u64 = tasks
-        .iter()
-        .flat_map(|task| &task.2)
-        .map(|file| file.1)
-        .sum();
-    let mut ended: Vec<_> = tasks.iter().filter(|task| !task.0).collect();
-    ended.sort_by_key(|task| task.1);
+    ended.sort_by_key(|task| task.0);
     let mut removed = 0;
-    for (_, _, files) in ended {
+    for (_, files) in ended {
         if total <= budget_bytes {
             break;
         }
         for (path, size) in files {
             if std::fs::remove_file(path).is_ok() {
                 removed += 1;
-                total = total.saturating_sub(*size);
+                total = total.saturating_sub(size);
             }
         }
     }

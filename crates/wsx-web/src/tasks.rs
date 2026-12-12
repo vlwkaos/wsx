@@ -48,8 +48,6 @@ const TIMELINE_ENTRIES: usize = 300;
 const STATUS_TIMEOUT: Duration = Duration::from_secs(2);
 /// The Routines list lists at most this many.
 const MAX_ROUTINES: usize = 100;
-/// The newest To check items the chat shows as bubbles.
-
 /// A granted project and its task store.
 pub struct Scope {
     pub project: u64,

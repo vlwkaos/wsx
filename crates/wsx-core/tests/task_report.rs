@@ -57,12 +57,7 @@ fn the_report_reads_the_result_when_asked_and_the_file_holds_git_facts_only() {
     let headings: Vec<&str> = first.lines().filter(|l| l.starts_with("## ")).collect();
     assert_eq!(
         headings,
-        [
-            "## Summary",
-            "## Changes",
-            "## Evidence",
-            "## Left open"
-        ],
+        ["## Summary", "## Changes", "## Evidence", "## Left open"],
         "{first}"
     );
     for part in [
