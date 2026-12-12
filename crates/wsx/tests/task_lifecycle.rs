@@ -550,3 +550,48 @@ fn a_host_that_restarts_on_a_stopped_task_keeps_the_stop() {
     let said = String::from_utf8_lossy(&again.stdout);
     assert!(said.contains("already stopped"), "{said}");
 }
+
+/// An add that arrives while the land checks run is new work from its sender: the checks pass,
+/// the task does not land, the worker gets the add as its next turn, and the task lands after
+/// that turn's checks (docs/tasks.md "Landing", "Adds are new work").
+#[test]
+fn an_add_during_the_land_checks_goes_to_the_worker_and_the_task_lands_after_it() {
+    let fixture = Fixture::with_tasks_config(
+        "  checks:\n    - \"while [ -e {root}/hold ]; do sleep 0.2; done\"\n",
+    );
+    fixture.json(&["task", "new", "WORK a.txt", "--json"]);
+    fixture.wait("the task is ready", |task| {
+        (task["state"] == "ready").then_some(())
+    });
+    // ^ A moved default branch makes the land rebase and check the new revision.
+    fs::write(fixture.root.join("hold"), "").expect("hold the checks");
+    fs::write(fixture.root.join("project/b.txt"), "b\n").expect("write b.txt");
+    fixture.git(&["add", "b.txt"]);
+    fixture.git(&["commit", "-q", "-m", "tip moves"]);
+    let started = fixture.wsx(&["task", "land", "1"]);
+    assert!(started.status.success(), "{started:?}");
+    fixture.wait("the land checks run", |task| {
+        (task["state"] == "checking").then_some(())
+    });
+    let added = fixture.wsx(&["task", "add", "1", "ADDED words", "--json"]);
+    assert!(added.status.success(), "{added:?}");
+    fs::remove_file(fixture.root.join("hold")).expect("release the checks");
+    until("the add is the worker's next turn", || {
+        (!received(&fixture, "ADDED words").is_empty()).then_some(())
+    });
+    let task = fixture.wait("the add turn's checks end", |task| {
+        (task["state"] == "ready").then(|| task.clone())
+    });
+    let log = fixture.log(&task);
+    assert!(
+        !log.contains("\"kind\":\"landed\""),
+        "landed with an add waiting: {log}"
+    );
+    assert!(!log.contains("not delivered"), "{log}");
+    assert_eq!(received(&fixture, "ADDED words").len(), 1);
+    let landed = fixture.wsx(&["task", "land", "1"]);
+    assert!(landed.status.success(), "{landed:?}");
+    fixture.wait("the task lands", |task| {
+        (task["state"] == "landed").then_some(())
+    });
+}

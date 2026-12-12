@@ -9,7 +9,7 @@ wsx task show <n> -p <project> --json            # record, result.json, report p
 wsx task why <n> --json                          # status, what it waits on, the last message, the end of its story
 wsx task review <n> --json                       # its prompt, adds and steers, commits and diff against its base
 wsx task add <n> --now "<text>" --json            # into the running turn (no --files or --title; with no turn running it is a plain add)
-wsx task add <n> "<text>" [--files <glob>]... [--title <words>] --json   # after the turn (queued while one runs); --title renames the task to what it now carries
+wsx task add <n> "<text>" [--files <glob>]... [--title <words>] --json   # after the turn (queued while a turn or the land checks run; a task with a queued add does not land); --title renames the task to what it now carries
 wsx task stop <n> --json                         # interrupt, and nothing else wakes it (see Host, Stop); the next add resumes the conversation
 wsx project stop -p <project> [--off] --json     # every chat turn and running task of the project at once (see Stop all)
 wsx task land <n> [--owner-said <id> [--after <m>]] --json   # rebase, check, fast-forward (see Landing)
@@ -410,7 +410,9 @@ The owner can take a build over, with the worker's context.
    - a clean rebase with the current revision's tree and unchanged checks keeps its results and fast-forwards;
    - any other clean rebase reruns the checks as a new revision, then returns to 3 (a moved default is rebased again). A failure logs `land_stopped`;
 4. fast-forward the default branch (`git merge --ff-only`, refused only when that checkout has changed or new files the land also changes; `git update-ref` with an old-tip guard when no checkout has it). wsx never stashes or commits the owner's files. An `index.lock` older than 5 minutes that no process holds is removed (`lock_cleared`) and the merge retried once; otherwise the land names the lock, age and holder;
-5. log `landed{commit}`, set `landed`. Adds that waited are dropped, and the owning (else main) chat gets one event that starts its turn naming them. A landed or closed task refuses `add`.
+5. log `landed{commit}`, set `landed`. A landed or closed task refuses `add`.
+
+**Adds are new work.** An add that waits for the worker (queued while a turn or the land checks run) is never dropped by a land. When the land checks end with an add waiting, the task does not land: the add is the worker's next turn, and the task goes through ready, review and land again after it. `wsx task land` (also `--owner-said`) is refused while an add waits (`an add waits for the worker`). Every land (auto land after review, after land checks, a child into its parent) goes through `land` or `AfterRebase::Land`, which hold this rule.
 
 **Auto land** (`tasks.land.auto`, default `true`): a ready task with at least one check, not held and not waiting for another goes to its review job, which lands it. Only a landing's own revision lands at once (after a resolved conflict). A stopped landing (dirty main checkout, uncommitted work) logs `land_stopped` and leaves it `ready` waiting on `land_stopped`, the owner's need; the next move out of `ready` ends it. With no checks, or `auto: false`, a task waits for a land by hand.
 

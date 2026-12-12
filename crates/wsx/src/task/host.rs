@@ -3715,6 +3715,10 @@ impl Host {
                 );
             }
             None => self.set_state(state),
+            // ^ An add is new work from its sender: a task with one waiting does not land by
+            // itself. It goes to the worker next (`deliver_pending`) and takes the usual way
+            // to ready, review and land again. ref: docs/tasks.md "Landing"
+            Some(AfterRebase::Land) if !self.pending.is_empty() => self.set_state(state),
             Some(AfterRebase::Land) => {
                 let finished = if state == TaskState::Ready {
                     self.land_on_tip()
@@ -4146,6 +4150,9 @@ impl Host {
     /// `auto`: the checks of this revision just passed, so the task is not yet `ready`.
     fn land(&mut self, auto: bool) -> Result<String> {
         self.require_ready(auto)?;
+        if !self.pending.is_empty() {
+            bail!("an add waits for the worker; the task lands after its next turn");
+        }
         view::refuse_open_children(&self.record.project_id, self.record.id, "land")?;
         self.require_committed()?;
         self.require_contracts_kept(auto)?;
@@ -4467,7 +4474,7 @@ impl Host {
             },
             false => LogEvent::Delivered { artifacts },
         });
-        self.refuse_queued(commit);
+        self.notices.clear();
         self.write_report();
         self.record.after = None;
         self.set_state(TaskState::Landed);
@@ -4496,36 +4503,6 @@ impl Host {
         if !(moved && self.run_landed_scenarios()) {
             self.spawn_close();
         }
-    }
-
-    /// The adds that waited for the worker while the checks of this land ran are not delivered:
-    /// the task is `landed`. Each is logged as it came; the lead hears of them once, with
-    /// their first lines, since their sender was told "queued".
-    fn refuse_queued(&mut self, commit: &str) {
-        let adds: Vec<String> = self.pending.drain(..).collect();
-        self.notices.clear();
-        if adds.is_empty() {
-            return;
-        }
-        let lines: Vec<String> = adds
-            .iter()
-            .map(|add| format!("\n  {}", view::clip(first_line(add), 120)))
-            .collect();
-        let text = format!(
-            "#{} landed at {commit:.12} while {} add(s) to it waited for the worker; they were not delivered because the task landed:{}",
-            self.record.id,
-            adds.len(),
-            lines.concat()
-        );
-        self.say(&text);
-        // ^ The add was its sender's action: the chat that owns the task hears it and acts again.
-        let owner = self.record.owner_chat().map(str::to_string);
-        self.tell_chat(
-            format!("add-dropped-{}-{commit}", self.record.id),
-            text,
-            owner,
-            true,
-        );
     }
 
     /// A result's look is one message in the task's thread: its pictures are kept with the task
