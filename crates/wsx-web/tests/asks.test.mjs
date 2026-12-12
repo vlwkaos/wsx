@@ -8,7 +8,7 @@ import assert from "node:assert/strict";
 const htm = new URL("../web/vendor/htm.js", import.meta.url).href;
 // ^ The page's modules as far as these two reach: `html` builds plain nodes, `useState` keeps nothing.
 const stubs = {
-  "./api.js": "export const api = () => {};",
+  "./api.js": "export const api = () => {}, messageOf = (error) => error.message;",
   "./lib.js": `import htm from ${JSON.stringify(htm)};
     export const html = htm.bind((type, props, ...children) => ({ type, props: props ?? {}, children }));
     export const useState = (value) => [value, () => {}];

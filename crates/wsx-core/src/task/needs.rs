@@ -17,6 +17,7 @@ use std::collections::HashMap;
 /// The word the owner reads for a task, by whose move it is; the store keeps the rest.
 /// ref: docs/tasks.md "Words"
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[serde(rename_all = "snake_case")]
 pub enum Word {
     YourTurn,
@@ -108,6 +109,7 @@ pub fn word(record: &TaskRecord, own: Option<AskKind>, asks: &[Ask], live: &Live
 
 /// What the owner does about an ask, the most urgent first.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, serde::Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[serde(rename_all = "snake_case")]
 pub enum AskKind {
     /// Answer it.
@@ -171,6 +173,7 @@ pub(super) enum Card {
 
 /// A button wsx puts on an ask's bubble; the choices the ask itself ends with are its `options`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[serde(rename_all = "snake_case")]
 pub enum Press {
     Deny,
@@ -242,6 +245,7 @@ pub fn sign_in_asks_owner(record: &TaskRecord) -> Option<u64> {
 /// says what the owner does: a line, and for all but a look a text or an action.
 /// ref: docs/design/owner-state/README.md "The model"
 #[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct Ask {
     /// The open chat that owns it (`chats::owner`).
     pub chat: String,
@@ -256,12 +260,12 @@ pub struct Ask {
     /// The task's title; empty without one.
     pub title: String,
     /// Of a task that waits to land (`status::ReadyAsk`): what to check first, and what lands.
-    #[serde(skip_serializing_if = "String::is_empty")]
+    #[serde(default, skip_serializing_if = "String::is_empty")]
     pub check: String,
-    #[serde(skip_serializing_if = "String::is_empty")]
+    #[serde(default, skip_serializing_if = "String::is_empty")]
     pub lands: String,
     /// It changed nothing: its button is Close, not Land.
-    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub close: bool,
     pub since_unix_ms: u64,
     /// The ask whole, in markdown; empty for a look.
@@ -271,10 +275,10 @@ pub struct Ask {
     /// wsx's own buttons of its kind (`AskKind::buttons`).
     pub buttons: &'static [Press],
     /// The id of the reply that asks it: it is then the ask, and an answer quotes it.
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ask: Option<u64>,
     /// The approval's id.
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub id: Option<String>,
 }
 
@@ -485,6 +489,7 @@ pub fn rows(asks: &[Ask]) -> Vec<Ask> {
 /// ownership rule (`chats::owner`): the tasks the chat made, its own approvals and open
 /// questions, and the looks of its tasks. ref: docs/web-client-tasks.md "Home"
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[serde(default)]
 pub struct ChatCounts {
     pub running: usize,
@@ -497,6 +502,9 @@ pub struct ChatCounts {
     pub needs: usize,
     /// Of `turns`, the questions.
     pub asks: usize,
+    /// The Threads pill's count; set by the web's overview only.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub threads: Option<usize>,
 }
 
 impl ChatCounts {
@@ -735,6 +743,7 @@ impl Attention {
                 turns: all.turns + own.turns,
                 needs: all.needs + own.needs,
                 asks: all.asks + own.asks,
+                threads: None,
             })
     }
 }

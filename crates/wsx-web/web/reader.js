@@ -43,6 +43,7 @@ export function openTextLink(event, file) {
 function TextReader({ file, onClosed }) {
   const dialog = useRef();
   const { close, closed, cancel } = useOverlay(dialog, onClosed);
+  /** @type {State<string | null>} */
   const [text, setText] = useState(null);
   const [failure, setFailure] = useState("");
   const [source, setSource] = useState(false);
@@ -51,7 +52,7 @@ function TextReader({ file, onClosed }) {
     fetch(file.src, { credentials: "same-origin", signal: reading.signal })
       .then((response) => response.ok ? response.text() : Promise.reject(new Error(String(response.status))))
       .then(setText)
-      .catch((error) => { if (error?.name !== "AbortError") setFailure("The file could not be read."); });
+      .catch((error) => { if (!(error instanceof Error && error.name === "AbortError")) setFailure("The file could not be read."); });
     return () => reading.abort();
   }, []);
   // ^ iPhone: a download link leaves the home-screen app for a page with no way back, so a
@@ -65,7 +66,7 @@ function TextReader({ file, onClosed }) {
       if (!navigator.canShare?.({ files: [shared] })) throw new Error("cannot share");
       await navigator.share({ files: [shared] });
     } catch (error) {
-      if (error?.name !== "AbortError") setFailure("This device cannot share the file.");
+      if (!(error instanceof Error && error.name === "AbortError")) setFailure("This device cannot share the file.");
     }
   };
   const saveLabel = coarse() ? "Share" : "Download";

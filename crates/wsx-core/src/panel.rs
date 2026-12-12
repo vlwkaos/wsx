@@ -46,6 +46,7 @@ pub struct PanelConfig {
 
 /// Whose state a panel shows: one project's, or the machine's (the web's Machine tab, the TUI's `M`).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[serde(rename_all = "lowercase")]
 pub enum PanelScope {
     #[default]
@@ -146,6 +147,7 @@ pub(crate) fn validate(files: Vec<PanelFile>) -> Result<Vec<PanelConfig>, String
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[serde(rename_all = "snake_case")]
 pub enum PanelStatus {
     /// No run has finished yet.
@@ -162,6 +164,7 @@ pub enum PanelStatus {
 
 /// What wsxd keeps per panel: the last finished run.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct PanelRun {
     pub status: PanelStatus,
     /// Plain text without ANSI codes, at most `MAX_OUTPUT_BYTES`; `truncated` when its start
@@ -180,6 +183,7 @@ pub struct PanelRun {
 
 /// A JSON panel's document: sections of items, checked and cut to the limits.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct PanelDoc {
     pub title: Option<String>,
     pub sections: Vec<Section>,
@@ -189,6 +193,7 @@ pub struct PanelDoc {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct Section {
     pub title: Option<String>,
     pub items: Vec<Item>,
@@ -196,6 +201,7 @@ pub struct Section {
 
 /// The theme's state colours, by word.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[serde(rename_all = "snake_case")]
 pub enum Level {
     Ok,
@@ -205,12 +211,14 @@ pub enum Level {
 
 /// A number the parse found finite (JSON has no NaN), so `Eq` holds.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[serde(transparent)]
 pub struct Num(pub f64);
 impl Eq for Num {}
 
 /// One item. A string field also takes a number; an unknown field is ignored.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum Item {
     /// A bar of `used` out of `total` (`total` > 0, `used` >= 0).
@@ -261,6 +269,7 @@ pub enum Item {
 
 /// One card of a `cards` item (docs/panels.md "Cards"). `image` and `url` are checked.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct Card {
     #[serde(deserialize_with = "scalar")]
     pub title: String,
@@ -294,6 +303,7 @@ impl Card {
 /// The target of one table cell or list entry (docs/panels.md "Links"). A separate list, not a
 /// cell type, so a client from before links reads the text and ignores the field.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct Link {
     /// A table's row; a list's entry.
     pub row: usize,
@@ -669,6 +679,7 @@ pub enum Action {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct PanelInfo {
     pub name: String,
     pub refresh: u64,
@@ -678,6 +689,7 @@ pub struct PanelInfo {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct PanelView {
     pub name: String,
     pub refresh: u64,

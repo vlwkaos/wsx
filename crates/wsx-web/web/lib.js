@@ -402,8 +402,8 @@ export function useFollowEnd(name, ready) {
     for (const row of element.children) sizes.observe(row);
     const rows = new MutationObserver((changes) => {
       for (const change of changes) {
-        for (const row of change.addedNodes) if (row.nodeType === Node.ELEMENT_NODE) sizes.observe(row);
-        for (const row of change.removedNodes) if (row.nodeType === Node.ELEMENT_NODE) sizes.unobserve(row);
+        for (const row of change.addedNodes) if (row instanceof Element) sizes.observe(row);
+        for (const row of change.removedNodes) if (row instanceof Element) sizes.unobserve(row);
       }
       settle();
     });

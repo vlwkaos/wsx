@@ -6,7 +6,7 @@ use super::store::{self, ChatDir, TaskDir};
 use super::view::project_tasks;
 use super::{LogEvent, TurnUsage};
 use serde::{Deserialize, Serialize};
-use serde_json::{json, Value};
+use serde_json::Value;
 use std::collections::{BTreeSet, HashMap};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
@@ -16,6 +16,7 @@ const DAY_MS: u64 = 24 * 3_600_000;
 
 /// What some turns cost: the sum of their `usage`.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[serde(default)]
 pub struct Usage {
     pub cost_micro_usd: u64,
@@ -319,15 +320,13 @@ fn week_start(now_ms: u64) -> u64 {
 
 /// When `filter`'s period starts. A limit window not in `limits` has reset and its next one
 /// starts with Claude's next turn, so it holds none yet.
-fn start(filter: &Filter, now_ms: u64, limits: &Value) -> u64 {
+fn start(filter: &Filter, now_ms: u64, limits: &[LimitState]) -> u64 {
     let window = |kind: &str| {
         limits
-            .as_array()
-            .into_iter()
-            .flatten()
-            .flat_map(|limit| limit["windows"].as_array().into_iter().flatten())
-            .find(|window| window["kind"] == kind)
-            .and_then(|window| window["start_ms"].as_u64())
+            .iter()
+            .flat_map(|limit| &limit.windows)
+            .find(|window| window.kind == kind)
+            .and_then(|window| window.start_ms)
             .unwrap_or(now_ms)
     };
     let since = match filter.period {
@@ -341,7 +340,8 @@ fn start(filter: &Filter, now_ms: u64, limits: &Value) -> u64 {
 
 /// Workers and lead apart, over one window.
 #[derive(Debug, Clone, Copy, Default, Serialize)]
-struct Window {
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+pub struct Window {
     workers: Usage,
     manager: Usage,
 }
@@ -386,22 +386,84 @@ impl Spend {
         self.agents.extend(other.agents.iter().cloned());
     }
 
-    fn json(&self) -> Value {
-        let days: Vec<Value> = self
-            .days
-            .iter()
-            .map(|day| {
-                let parts: serde_json::Map<String, Value> = PARTS
-                    .iter()
-                    .zip(day.costs)
-                    .filter(|(_, cost)| *cost > 0)
-                    .map(|(part, cost)| (part.to_string(), json!(cost)))
-                    .collect();
-                json!({ "day_ms": day.day_ms, "parts": parts, "usage": day.usage })
-            })
-            .collect();
-        json!({ "today": self.today, "week": self.week, "days": days })
+    fn report(&self) -> SpendReport {
+        SpendReport {
+            today: self.today,
+            week: self.week,
+            days: self
+                .days
+                .iter()
+                .map(|day| DayReport {
+                    day_ms: day.day_ms,
+                    parts: PARTS
+                        .iter()
+                        .zip(day.costs)
+                        .filter(|(_, cost)| *cost > 0)
+                        .map(|(part, cost)| (part.to_string(), cost))
+                        .collect(),
+                    usage: day.usage,
+                })
+                .collect(),
+        }
     }
+}
+
+/// A spend: today's and the week's windows, and each day's.
+#[derive(Debug, Clone, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+pub struct SpendReport {
+    pub today: Window,
+    pub week: Window,
+    pub days: Vec<DayReport>,
+}
+
+/// One day: the cost of each part (workers, lead, ...) that spent, and the day's usage.
+#[derive(Debug, Clone, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+pub struct DayReport {
+    pub day_ms: u64,
+    pub parts: std::collections::BTreeMap<String, u64>,
+    pub usage: Usage,
+}
+
+/// The granted projects' spend of a filter (`all`).
+#[derive(Debug, Clone, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+pub struct AllReport {
+    #[serde(flatten)]
+    pub spend: SpendReport,
+    pub total: Usage,
+    pub agents: BTreeSet<String>,
+    pub projects: Vec<ProjectCost>,
+    pub limits: Vec<LimitState>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+pub struct ProjectCost {
+    pub name: String,
+    pub cost_micro_usd: u64,
+}
+
+/// Claude's limit state (`limits`).
+#[derive(Debug, Clone, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+pub struct LimitState {
+    pub agent: &'static str,
+    pub as_of_ms: Option<u64>,
+    pub status: String,
+    pub windows: Vec<LimitWindow>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+pub struct LimitWindow {
+    pub kind: String,
+    pub status: String,
+    /// 0 to 1, when known.
+    pub utilization: Option<f64>,
+    pub resets_ms: u64,
+    pub start_ms: Option<u64>,
 }
 
 /// The project's spend: see `Spend`. The windows follow the filter's agent and hands; the
@@ -472,15 +534,15 @@ fn spend(project_id: &str, now_ms: u64, filter: &Filter, since: u64) -> Spend {
 
 /// The project's spend today (since local midnight) and in the last 7 days from a local
 /// midnight, workers and lead apart, and per day (newest first) by `PARTS`.
-pub fn project(project_id: &str, now_ms: u64) -> Value {
-    spend(project_id, now_ms, &Filter::default(), week_start(now_ms)).json()
+pub fn project(project_id: &str, now_ms: u64) -> SpendReport {
+    spend(project_id, now_ms, &Filter::default(), week_start(now_ms)).report()
 }
 
 /// `project`'s spend of `filter` summed over `projects` (name, task store id), plus `total`
 /// (the filter's slice), `agents` (each adapter and `adapter/model` of the 7 days, for the
 /// agent choice), `projects` (each one's cost in the slice, the dearest first; one that spent
 /// nothing has no row) and `limits` (see `limits`). ref: docs/web-client-tasks.md "Usage"
-pub fn all(projects: &[(String, String)], now_ms: u64, filter: &Filter) -> Value {
+pub fn all(projects: &[(String, String)], now_ms: u64, filter: &Filter) -> AllReport {
     let mut sum = Spend::default();
     let mut rows: Vec<(String, u64)> = Vec::new();
     let limits = limits(now_ms);
@@ -493,15 +555,19 @@ pub fn all(projects: &[(String, String)], now_ms: u64, filter: &Filter) -> Value
         }
     }
     rows.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
-    let mut value = sum.json();
-    value["total"] = json!(sum.total);
-    value["agents"] = json!(sum.agents);
-    value["projects"] = rows
-        .into_iter()
-        .map(|(name, cost)| json!({ "name": name, "cost_micro_usd": cost }))
-        .collect();
-    value["limits"] = limits;
-    value
+    AllReport {
+        spend: sum.report(),
+        total: sum.total,
+        agents: sum.agents,
+        projects: rows
+            .into_iter()
+            .map(|(name, cost_micro_usd)| ProjectCost {
+                name,
+                cost_micro_usd,
+            })
+            .collect(),
+        limits,
+    }
 }
 
 /// How long each of Claude's limit windows lasts, by the kind `rate_limit_info` names.
@@ -512,26 +578,26 @@ const WINDOWS: [(&str, u64); 2] = [("five_hour", 5 * 3_600_000), ("seven_day", 7
 /// resets_ms, start_ms}` that has not reset yet. `utilization` (0 to 1) and `start_ms`
 /// (`resets_ms` less the window's length) only when known. Empty with no record or none left.
 /// ref: docs/tasks.md "Usage"
-pub fn limits(now_ms: u64) -> Value {
+pub fn limits(now_ms: u64) -> Vec<LimitState> {
     let Some(record) = store::rate_limit("claude", now_ms) else {
-        return json!([]);
+        return Vec::new();
     };
     let info = &record["info"];
     let window = |kind: &str, each: &Value| {
         let resets_ms = each["resetsAt"].as_u64()?.checked_mul(1000)?;
         (resets_ms > now_ms).then(|| {
             let length = WINDOWS.iter().find(|(name, _)| *name == kind);
-            json!({
-                "kind": kind,
-                "status": each["status"].as_str().unwrap_or(""),
-                "utilization": each["utilization"].as_f64(),
-                "resets_ms": resets_ms,
-                "start_ms": length.map(|(_, length)| resets_ms.saturating_sub(*length)),
-            })
+            LimitWindow {
+                kind: kind.to_string(),
+                status: each["status"].as_str().unwrap_or("").to_string(),
+                utilization: each["utilization"].as_f64(),
+                resets_ms,
+                start_ms: length.map(|(_, length)| resets_ms.saturating_sub(*length)),
+            }
         })
     };
     // ^ Claude Code 2.1.316 names each window in `unifiedWindows`; an older line names one.
-    let windows: Vec<Value> = match info["unifiedWindows"].as_object() {
+    let windows: Vec<LimitWindow> = match info["unifiedWindows"].as_object() {
         Some(each) => each
             .iter()
             .filter_map(|(kind, each)| window(kind, each))
@@ -543,14 +609,14 @@ pub fn limits(now_ms: u64) -> Value {
             .collect(),
     };
     if windows.is_empty() {
-        return json!([]);
+        return Vec::new();
     }
-    json!([{
-        "agent": "claude",
-        "as_of_ms": record["unix_ms"],
-        "status": info["status"].as_str().unwrap_or(""),
-        "windows": windows,
-    }])
+    vec![LimitState {
+        agent: "claude",
+        as_of_ms: record["unix_ms"].as_u64(),
+        status: info["status"].as_str().unwrap_or("").to_string(),
+        windows,
+    }]
 }
 
 /// The start of `now_ms`'s day in this machine's zone; 24 hours back when that cannot be told.

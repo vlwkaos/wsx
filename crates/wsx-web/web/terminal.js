@@ -1,7 +1,7 @@
 // Terminal view of one session: xterm.js on the pane's raw byte stream over one WebSocket.
 // Contract: docs/web-client-terminal.md. Input behaviour follows remotty's Terminal.tsx.
 // ^ wsxd's own emulator already answers terminal queries, so this one must stay silent.
-import { QUIET_MS, RETRY_MS } from "./api.js";
+import { QUIET_MS, RETRY_MS, messageOf } from "./api.js";
 import { add, fill, h } from "./dom.js";
 import { keep, kept } from "./lib.js";
 import { can, state as store, touch as touchDevice } from "./store.js";
@@ -57,8 +57,9 @@ function loadLibrary() {
     const asset = (name) => new URL(name, import.meta.url).href;
     add(document.head, h("link", { rel: "stylesheet", href: asset("xterm.css") }));
     add(document.head, h("link", { rel: "stylesheet", href: asset("terminal-fonts.css") }));
+    /** @param {string[]} files */
     const next = ([name, ...rest]) => {
-      if (!name) return done();
+      if (!name) return done(undefined);
       const script = h("script", { src: asset(name) });
       script.onload = () => next(rest);
       script.onerror = () => { library = undefined; failed(new Error("Cannot load the terminal. Check the connection.")); };
@@ -293,6 +294,7 @@ export function terminalView(mount, current, tools) {
     // ^ iOS moves the focus in the tap that follows touchend, so touchend is cancelled too:
     // a blur unpins the page from the keyboard and the refocus pins it again (a flicker).
     const keepFocus = (event) => event.preventDefault();
+    /** @param {string[]} key @param {boolean} repeats */
     const keyButton = ([label, sequence, name], repeats) => h("button", {
       type: "button", tabIndex: -1, class: "terminal-key", "aria-label": name,
       onpointerdown: (event) => {
@@ -422,7 +424,7 @@ export function terminalView(mount, current, tools) {
     } catch (failure) {
       if (closed) return;
       setState("failed");
-      say(failure.message, ["Try again", open]);
+      say(messageOf(failure), ["Try again", open]);
       return;
     }
     if (closed) return;

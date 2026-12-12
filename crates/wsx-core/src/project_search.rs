@@ -210,6 +210,7 @@ pub fn display_path(path: &Path, tilde: bool) -> String {
 /// What a typed folder is, before Add: a git repository (its branch and worktrees) or not, and
 /// the project that already has it.
 #[derive(Debug, Clone, serde::Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct Folder {
     pub path: String,
     pub name: String,

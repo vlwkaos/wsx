@@ -1,7 +1,7 @@
 // Projects: every project this site may reach. A project opens its worktrees and
 // their sessions (with task_view too, not its chat); Files and New session stay on each row.
 import { html, Icon, Loading, plural, useEffect, useNow, useRef, useState } from "./lib.js";
-import { api } from "./api.js";
+import { api, messageOf } from "./api.js";
 import { can, listedSessions, shows, stateOf, useStore } from "./store.js";
 import { NewSession, SessionRow } from "./inbox.js";
 import { Back, useOverlay } from "./ui.js";
@@ -24,12 +24,15 @@ const filesLink = (project) => shows("files") && can("files_read") && html`
 // a row in the field and lists its folders. When the field names a folder, a line under it says
 // what it is and where it will show, or why Add is off. The server's refusal stays in the sheet;
 // the row comes with the next workspace event. `onAdded(name)` hears of the new project.
+/** @type {import("../web-types/replies").Suggestions & { q: string | null }} */
+const NOTHING_FOUND = { rows: [], more: 0, scanning: true, folder: null, q: null };
+
 export function AddProject({ onClose, onAdded }) {
   const dialog = useRef();
   const field = useRef();
   const [text, setText] = useState("");
   // ^ `q` is the text the answer is for: a folder named by an older text is never added.
-  const [found, setFound] = useState({ rows: [], more: 0, scanning: true, folder: null, q: null });
+  const [found, setFound] = useState(NOTHING_FOUND);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const { active, setActive, shut, keys } = useListKeys(text);
@@ -38,7 +41,7 @@ export function AddProject({ onClose, onAdded }) {
   // ^ Read on each change of the text, the newest answer wins; while the scan runs, again each second.
   useEffect(() => {
     let live = true;
-    const read = (first) => api(`api/projects/suggest?q=${encodeURIComponent(text)}`).then((answer) => {
+    const read = (first) => api("api/projects/suggest", { query: { q: text } }).then((answer) => {
       if (!live) return;
       setFound({ ...answer, q: text });
       setError("");
@@ -66,7 +69,7 @@ export function AddProject({ onClose, onAdded }) {
       onAdded?.(answer.added);
       close();
     } catch (failure) {
-      setError(failure.message);
+      setError(messageOf(failure));
       setBusy(false);
       field.current.focus();
     }
@@ -122,7 +125,7 @@ function RemoveProject({ project, onClose }) {
       await api(`api/projects/${project.id}${halt ? "?halt=true" : ""}`, { method: "DELETE" });
       close();
     } catch (failure) {
-      setError(failure.message);
+      setError(messageOf(failure));
       setBusy(false);
     }
   };
@@ -150,7 +153,9 @@ export function Projects({ rail }) {
   const [, , open] = location.hash.split("/");
   // ^ Where the site manages projects, the + adds one and a slide to the left removes one: the projects are no Home rows.
   const manage = store.site.manage_projects;
+  /** @type {State<string | null>} */
   const [sheet, setSheet] = useState(null);
+  /** @type {State<import("../web-types/replies").ProjectView | null>} */
   const [removing, setRemoving] = useState(null);
   // ^ The project just added: its row is marked (the found tint) when the workspace lists it.
   const [fresh, setFresh] = useState(null);
@@ -205,6 +210,7 @@ export const ProjectSessions = ({ id }) => html`<${Project} id=${id} back=${`#/p
 // the button that names the loss. A failure stays in the sheet.
 function DeleteWorktree({ worktree, onClose }) {
   const dialog = useRef();
+  /** @type {State<import("../web-types/replies").WorktreeLoss | null>} */
   const [facts, setFacts] = useState(null);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
@@ -221,7 +227,7 @@ function DeleteWorktree({ worktree, onClose }) {
       await api(`api/worktrees/${worktree.id}${lost ? "?confirm=true" : ""}`, { method: "DELETE" });
       close();
     } catch (failure) {
-      setError(failure.message);
+      setError(messageOf(failure));
       setBusy(false);
     }
   };
@@ -245,6 +251,7 @@ export function Project({ id, back = "#/projects" }) {
   const project = store.projects.find((candidate) => candidate.id === id);
   const sessions = project ? listedSessions(store.sessions).filter((session) => session.project.id === id) : [];
   const now = useNow(sessions.some((session) => stateOf(session).key === "working"));
+  /** @type {State<import("../web-types/replies").WorktreeView | null>} */
   const [deleting, setDeleting] = useState(null);
   if (!project) {
     return html`

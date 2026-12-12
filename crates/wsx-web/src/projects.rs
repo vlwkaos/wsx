@@ -7,9 +7,58 @@ use crate::{
     site::config_or_fault,
     App,
 };
-use serde_json::{json, Value};
+use serde::Serialize;
 use std::sync::Mutex;
+use ts_rs::TS;
 use wsx_core::{config::global::GlobalConfig, ops, project_search};
+
+/// `GET api/projects/suggest`.
+#[derive(Serialize, TS)]
+pub struct Suggestions {
+    rows: Vec<Suggestion>,
+    more: usize,
+    scanning: bool,
+    folder: Option<project_search::Folder>,
+}
+
+#[derive(Serialize, TS)]
+struct Suggestion {
+    path: String,
+    name: String,
+    git: bool,
+    added: Option<String>,
+}
+
+/// `POST api/projects`.
+#[derive(Serialize, TS)]
+pub struct ProjectAdded {
+    added: String,
+}
+
+/// `DELETE api/projects/<id>`.
+#[derive(Serialize, TS)]
+pub struct ProjectRemoved {
+    removed: u64,
+    halted: usize,
+}
+
+/// `GET api/worktrees/<id>`: what deleting it loses.
+#[derive(Serialize, TS)]
+pub struct WorktreeLoss {
+    branch: String,
+    sessions: usize,
+    dirty: Vec<String>,
+    dirty_total: usize,
+    unmerged: usize,
+    lost: String,
+}
+
+/// `DELETE api/worktrees/<id>`.
+#[derive(Serialize, TS)]
+pub struct WorktreeRemoved {
+    removed: u64,
+    branch_deleted: bool,
+}
 
 /// Load, change and save of the config run one at a time: two calls would lose one change.
 static CONFIG: Mutex<()> = Mutex::new(());
@@ -88,33 +137,36 @@ fn scanned() -> (Vec<String>, bool) {
 /// What the Add project sheet lists for `query` (the TUI's `p` list, `project_search::suggestions`):
 /// each row's path, name, whether it is a git repository and the project that already has it;
 /// and, when the text names a folder, what that folder is.
-pub fn suggest(app: &App, query: &str) -> Outcome<Value> {
+pub fn suggest(app: &App, query: &str) -> Outcome<Suggestions> {
     gate(app)?;
     let config = config_or_fault()?;
     let (repos, scanning) = scanned();
     let all = project_search::suggestions(query.trim_start(), &repos);
-    let rows: Vec<Value> = all
+    let rows = all
         .iter()
         .take(SHOWN)
         .map(|shown| {
             let path = project_search::expand(shown);
-            json!({
-                "path": shown,
-                "name": path.file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or_default(),
-                "git": path.join(".git").exists(),
-                "added": project_search::added(&config, &path),
-            })
+            Suggestion {
+                path: shown.clone(),
+                name: path
+                    .file_name()
+                    .map(|name| name.to_string_lossy().into_owned())
+                    .unwrap_or_default(),
+                git: path.join(".git").exists(),
+                added: project_search::added(&config, &path),
+            }
         })
         .collect();
-    Ok(json!({
-        "rows": rows,
-        "more": all.len().saturating_sub(SHOWN),
-        "scanning": scanning,
-        "folder": project_search::folder(query, &config),
-    }))
+    Ok(Suggestions {
+        rows,
+        more: all.len().saturating_sub(SHOWN),
+        scanning,
+        folder: project_search::folder(query, &config),
+    })
 }
 
-pub fn add(app: &App, path: &str) -> Outcome<Value> {
+pub fn add(app: &App, path: &str) -> Outcome<ProjectAdded> {
     gate(app)?;
     let path = ops::expand_path(path.trim());
     if !path.is_absolute() {
@@ -129,14 +181,16 @@ pub fn add(app: &App, path: &str) -> Outcome<Value> {
     let project = ops::register_project(path, &mut config)
         .map_err(|error| Fault::new(409, "project_refused", format!("{error:#}")))?;
     save_and_sync(app, &config)?;
-    Ok(json!({ "added": project.name }))
+    Ok(ProjectAdded {
+        added: project.name,
+    })
 }
 
 /// Only unregisters, as the TUI's `d` does: no task, worktree, branch or file is closed or
 /// deleted, and nothing refuses it. Sessions stay unless `halt`, which closes them first with
 /// `ops::halt_project_sessions`, as the TUI's confirmation does. wsxd keeps the project while a
 /// session stands on it, so `chat::projects` lists from the config and the row leaves Home at once.
-pub fn remove(app: &App, id: u64, halt: bool) -> Outcome<Value> {
+pub fn remove(app: &App, id: u64, halt: bool) -> Outcome<ProjectRemoved> {
     gate(app)?;
     let snapshot = chat::snapshot(&app.client)?;
     let project = chat::project(&snapshot, &app.site.access, id)?;
@@ -150,7 +204,10 @@ pub fn remove(app: &App, id: u64, halt: bool) -> Outcome<Value> {
     let mut config = config_or_fault()?;
     ops::unregister_project(&project.path, &mut config);
     save_and_sync(app, &config)?;
-    Ok(json!({ "removed": id, "halted": halted }))
+    Ok(ProjectRemoved {
+        removed: id,
+        halted,
+    })
 }
 
 /// The granted project and its worktree `id`, refused when the delete is not the page's to
@@ -195,7 +252,7 @@ fn loss_of(
 }
 
 /// What deleting the worktree closes and loses, for the page's confirmation.
-pub fn worktree_loss(app: &App, id: u64) -> Outcome<Value> {
+pub fn worktree_loss(app: &App, id: u64) -> Outcome<WorktreeLoss> {
     let snapshot = chat::snapshot(&app.client)?;
     let (project, worktree) = deletable(app, &snapshot, id)?;
     let loss = loss_of(project, worktree)?;
@@ -204,16 +261,20 @@ pub fn worktree_loss(app: &App, id: u64) -> Outcome<Value> {
         .iter()
         .filter(|session| session.worktree_id == worktree.id)
         .count();
-    Ok(json!({
-        "branch": worktree.branch, "sessions": sessions, "dirty": loss.dirty,
-        "dirty_total": loss.dirty_total, "unmerged": loss.unmerged, "lost": loss.words(),
-    }))
+    Ok(WorktreeLoss {
+        branch: worktree.branch.clone(),
+        sessions,
+        lost: loss.words(),
+        dirty: loss.dirty,
+        dirty_total: loss.dirty_total,
+        unmerged: loss.unmerged,
+    })
 }
 
 /// Delete the worktree and its sessions. A loss (uncommitted work, commits neither merged nor
 /// pushed) needs `confirm`, which the page sets only after it named the loss; the server
 /// reads the loss again, so a confirmation of an older state does not widen.
-pub fn worktree_remove(app: &App, id: u64, confirm: bool) -> Outcome<Value> {
+pub fn worktree_remove(app: &App, id: u64, confirm: bool) -> Outcome<WorktreeRemoved> {
     let snapshot = chat::snapshot(&app.client)?;
     let (project, worktree) = deletable(app, &snapshot, id)?;
     let loss = loss_of(project, worktree)?;
@@ -232,5 +293,8 @@ pub fn worktree_remove(app: &App, id: u64, confirm: bool) -> Outcome<Value> {
         !loss.is_empty(),
     )
     .map_err(|error| Fault::new(409, "delete_failed", format!("{error:#}")))?;
-    Ok(json!({ "removed": id, "branch_deleted": kept }))
+    Ok(WorktreeRemoved {
+        removed: id,
+        branch_deleted: kept,
+    })
 }

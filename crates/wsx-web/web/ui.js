@@ -1,12 +1,12 @@
 // Notices, the confirmation dialog, and the device's light or dark choice.
-import { api } from "./api.js";
+import { messageOf } from "./api.js";
 import { html, Icon, keep, kept, Loading, useCoalescedLoad, useEffect, useExit, useRef, useState } from "./lib.js";
 import { useDismiss, useGesture } from "./interact.js";
 import { backTarget, can, goBack, openOverlay, parseRoute, reloadForBuild, stackUnder, state, update, useStore } from "./store.js";
 
 // A theme with a dark scheme is dark unless this device chose light (docs/web-themes.md).
 const SCHEME_KEY = "wsx-scheme";
-export const hasDarkScheme = () => document.querySelector("meta[name=color-scheme]").content.includes("dark");
+export const hasDarkScheme = () => document.querySelector("meta[name=color-scheme]").getAttribute("content").includes("dark");
 export function scheme() {
   return kept(SCHEME_KEY) === "light" ? "light" : "dark";
 }
@@ -16,7 +16,7 @@ export function applyScheme() {
   else delete document.documentElement.dataset.scheme;
   // The browser's own bars take the page background.
   const background = getComputedStyle(document.documentElement).getPropertyValue("--color-bg").trim();
-  if (background) document.querySelector("meta[name=theme-color]").content = background;
+  if (background) document.querySelector("meta[name=theme-color]").setAttribute("content", background);
 }
 export function setScheme(value) {
   keep(SCHEME_KEY, value);
@@ -106,6 +106,7 @@ export function Notices() {
 
 // Modal confirmation on the native <dialog>: focus is trapped while it is open,
 // Escape cancels, and focus returns to the control that opened it.
+/** @param {{ title: string, text: string, confirm: string, alt?: string, danger?: boolean }} options */
 export function confirmDialog({ title, text, confirm, alt, danger = false }) {
   return new Promise((done) => {
     const opener = document.activeElement;
@@ -133,7 +134,7 @@ export function confirmDialog({ title, text, confirm, alt, danger = false }) {
     let leave;
     dialog.addEventListener("close", async () => {
       dialog.remove();
-      opener?.focus?.();
+      if (opener instanceof HTMLElement) opener.focus();
       await leave();
       done(dialog.returnValue === "alt" ? "alt" : dialog.returnValue === "confirm");
     });
@@ -229,16 +230,23 @@ export const SheetBar = ({ grip, onClose, tools, children }) => html`
 
 // ^ A sheet page's one read of `path`: [value, failure, read]. It reads on open and when
 // `again` changes.
-export function useSheetRead(path, { again = [] } = {}) {
+/**
+ * @template T
+ * @param {() => Promise<T>} fetch the read, which answers the server's reply
+ * @param {unknown[]} deps what the read stands for: it reads again when one changes
+ * @returns {[T | null, string, () => void]}
+ */
+export function useSheetRead(fetch, deps) {
+  /** @type {State<T | null>} */
   const [value, setValue] = useState(null);
   const [failure, setFailure] = useState("");
   const read = useCoalescedLoad(async (current) => {
-    const next = await api(path);
+    const next = await fetch();
     if (!current()) return;
     setValue(next);
     setFailure("");
-  }, (error) => setFailure(error.message), [path]);
-  useEffect(() => { read(); }, [path, ...again]);
+  }, (error) => setFailure(messageOf(error)), deps);
+  useEffect(() => { read(); }, deps);
   return [value, failure, read];
 }
 

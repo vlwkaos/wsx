@@ -6,9 +6,9 @@ use crate::{
     chat::{call, Fault, Outcome},
     devices::hex,
 };
-use serde::Deserialize;
-use serde_json::{json, Value};
+use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
+use ts_rs::TS;
 use wsx_core::{
     integration::memory::{Item, ToolStatus},
     runtime::{self, Client, KeyCode, KeyEvent, PaneId, Request, Response},
@@ -96,7 +96,7 @@ pub fn stamp(client: &Client, pane: PaneId) -> Option<String> {
 /// One generic rule for numbered dialogs: a row that starts, after a box edge and an
 /// optional cursor mark, with `1.` to `9.` and a label. Only the last list that counts
 /// up from 1 is taken, so a numbered list in the agent's earlier text is not offered.
-fn options(rows: &[String]) -> Vec<Value> {
+fn options(rows: &[String]) -> Vec<QuestionOption> {
     let numbered = |row: &String| -> Option<(u32, String)> {
         let text = row.trim_start_matches(|character: char| {
             character.is_whitespace() || "│┃|❯›>▶▸●◉→*".contains(character)
@@ -122,24 +122,51 @@ fn options(rows: &[String]) -> Vec<Value> {
         .iter()
         .zip(1..)
         .take_while(|((key, _), expected)| key == expected)
-        .map(|((key, label), _)| json!({ "key": key.to_string(), "label": label }))
+        .map(|((key, label), _)| QuestionOption {
+            key: key.to_string(),
+            label: label.clone(),
+        })
         .collect()
 }
 
 /// The timeline's `question`: the dialog rows, the choices found in them, and the tool
 /// call that waits, when the saved conversation ends with one.
-pub fn view(client: &Client, pane: PaneId, last: Option<&Item>) -> Option<Value> {
+/// The timeline's `question`.
+#[derive(Serialize, TS)]
+pub struct Question {
+    stamp: String,
+    options: Vec<QuestionOption>,
+    screen: Vec<String>,
+    request: Option<QuestionRequest>,
+}
+
+#[derive(Serialize, TS)]
+struct QuestionOption {
+    key: String,
+    label: String,
+}
+
+#[derive(Serialize, TS)]
+struct QuestionRequest {
+    name: String,
+    title: String,
+}
+
+pub fn view(client: &Client, pane: PaneId, last: Option<&Item>) -> Option<Question> {
     let rows = screen(client, pane).ok()?;
     let request = last
         .and_then(|item| item.tool.as_ref())
         .filter(|tool| tool.status == ToolStatus::Running)
-        .map(|tool| json!({ "name": tool.name, "title": tool.title }));
-    Some(json!({
-        "stamp": stamp_of(&rows),
-        "options": options(&rows),
-        "screen": rows,
-        "request": request,
-    }))
+        .map(|tool| QuestionRequest {
+            name: tool.name.clone(),
+            title: tool.title.clone(),
+        });
+    Some(Question {
+        stamp: stamp_of(&rows),
+        options: options(&rows),
+        screen: rows,
+        request,
+    })
 }
 
 #[derive(Deserialize)]
@@ -212,7 +239,13 @@ impl Answer {
 /// ^ The lease comes first, so nobody else types between the check of the stamp and the
 /// write. It takes the pane from a terminal or a wsx window that holds it: answering is
 /// the person's own action, and the displaced controller says that control moved.
-pub fn answer(client: &Client, pane: PaneId, answer: &Answer) -> Outcome<Value> {
+/// `POST api/chat/<session>/answer`.
+#[derive(Serialize, TS)]
+pub struct Sent {
+    sent: bool,
+}
+
+pub fn answer(client: &Client, pane: PaneId, answer: &Answer) -> Outcome<Sent> {
     let keys = answer.keys()?;
     with_lease(client, pane, |client_id| {
         if screen(client, pane).map(|rows| stamp_of(&rows))? != answer.stamp {
@@ -234,7 +267,7 @@ pub fn answer(client: &Client, pane: PaneId, answer: &Answer) -> Outcome<Value> 
                 bytes,
             },
         };
-        call(client, &request).map(|_| json!({ "sent": true }))
+        call(client, &request).map(|_| Sent { sent: true })
     })
 }
 

@@ -21,7 +21,9 @@ export const trayWords = (tray, counts) => tray.words(counts);
 // The open list's name, or null; one list is open at a time. A list whose count fell to 0 closes.
 // A tap on the open pill closes it; a tap on another pill switches to its list. A list a link asks
 // for waits until the chat is read (`loaded`): until then it counts nothing.
+/** @returns {[string | null, (key: string) => void, (key: string | null) => void]} */
 export function useTray(counts, loaded) {
+  /** @type {State<string | null>} */
   const [tray, setTray] = useState(null);
   const open = tray && present(counts, TRAYS.find((each) => each.key === tray)) ? tray : null;
   useEffect(() => { if (loaded && tray && !open) setTray(null); }, [loaded, tray, open]);

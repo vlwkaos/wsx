@@ -1,7 +1,7 @@
 // The one fetch wrapper and the one event stream. Every URL is relative to
 // <base href>, so the same files work at a sub-path and at an alt-port root.
 
-class ApiError extends Error {
+export class ApiError extends Error {
   constructor(status, code, message) {
     super(message);
     this.status = status;
@@ -14,15 +14,30 @@ class ApiError extends Error {
 export const RETRY_MS = [250, 500, 1000, 2000, 5000];
 export const QUIET_MS = 5000;
 
+/** What a failed call says, whatever was thrown. */
+export const messageOf = (error) => (error instanceof Error ? error.message : String(error));
+
 export const resolve = (path) => new URL(path, document.baseURI).href;
 
 // `timeout`: a request on a connection that went silent (a phone back from sleep) would
 // wait for minutes, and a chat waits for its read; a read gives up after READ_MS.
 const READ_MS = 20_000;
 const RATE_TRIES = 2;
-export async function api(path, { method = "GET", json, body, query, timeout = method === "GET" ? READ_MS : 0 } = {}) {
+/**
+ * The one place a server reply enters the page: its type is the reply of the route that `method` and
+ * `path` name (`web-types/routes.d.ts`, written from the server's Rust route table).
+ * @template {import("../web-types/api").Patterns<M>} P
+ * @template {import("../web-types/api").Method} [M="GET"]
+ * @param {P} path
+ * @param {{ method?: M, json?: unknown, body?: BodyInit, query?: Record<string, string | number | boolean>, timeout?: number }} [options]
+ * @returns {Promise<import("../web-types/api").Reply<M, P>>}
+ */
+export async function api(path, options = {}) {
+  const { method = "GET", json, body, query } = options;
+  const timeout = options.timeout ?? (method === "GET" ? READ_MS : 0);
   const url = new URL(path, document.baseURI);
-  for (const [key, value] of Object.entries(query ?? {})) url.searchParams.set(key, value);
+  for (const [key, value] of Object.entries(query ?? {})) url.searchParams.set(key, String(value));
+  /** @type {RequestInit & { headers: Record<string, string> }} */
   const init = { method, credentials: "same-origin", headers: {} };
   if (json !== undefined) {
     init.headers["content-type"] = "application/json";
@@ -42,9 +57,10 @@ export async function api(path, { method = "GET", json, body, query, timeout = m
       await new Promise((resolve) => setTimeout(resolve, (Number(response.headers.get("retry-after")) || 1) * 1000));
     }
   } catch (error) {
-    if (error?.name === "TimeoutError") throw new ApiError(0, "timeout", "The server did not answer in time. Try again.");
+    if (error instanceof Error && error.name === "TimeoutError") throw new ApiError(0, "timeout", "The server did not answer in time. Try again.");
     throw new ApiError(0, "offline", "Cannot reach the server. Check the connection.");
   }
+  /** @type {any} */
   let data = null;
   try { data = JSON.parse(text); } catch { /* not JSON: the status says what happened */ }
   if (!response.ok) {
@@ -54,6 +70,7 @@ export async function api(path, { method = "GET", json, body, query, timeout = m
   return data;
 }
 
+/** @typedef {import("../web-types/replies").ServerEvent} ServerEvent */
 // handlers: { workspace, history, exchange, daemon, resync, revoked, tasks, task, manager, page, down, up }
 // ^ This page's id for its event stream and its presence (docs/web-client-tasks.md "Task notifications").
 export const pageId = crypto.randomUUID?.() ?? `${Date.now()}-${Math.random().toString(36).slice(2)}`;
@@ -65,6 +82,9 @@ const SILENT_MS = 25_000;
 // Returns `resume`, for a page back from the background or the network: its stream may look
 // open and be dead, so it opens again, and `up` reads again what the events would have changed
 // (docs/web-client.md "Event stream").
+/**
+ * @param {{ [K in ServerEvent["event"]]?: (data: Extract<ServerEvent, { event: K }>["data"]) => void } & { down?: () => void, up?: () => void }} handlers
+ */
 export function openEvents(handlers) {
   let stream, retry, silent, retries = 0;
   const heard = () => {

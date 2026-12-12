@@ -83,6 +83,7 @@ function take(element, held) {
 export const slideRow = (element) => { if (element) attach(element, { slide: true }); };
 
 // Each element from `target` up whose spec takes `kind`, as [element, spec], the closest first.
+/** @returns {Generator<[Element, any], void, void>} */
 function* chain(target, kind) {
   for (let node = target instanceof Element ? target : target?.parentElement; node; node = node.parentElement) {
     const spec = specs.get(node)?.current;
@@ -90,7 +91,11 @@ function* chain(target, kind) {
   }
 }
 // The closest one: a gesture belongs to one element.
-const declared = (target, kind) => chain(target, kind).next().value ?? [null, null];
+/** @returns {[Element | null, any]} */
+const declared = (target, kind) => {
+  for (const found of chain(target, kind)) return found;
+  return [null, null];
+};
 
 // A floating thing (a menu) that a press outside `node`, Escape, or (with `scroll`) a scroll
 // closes. Open ones stack: Escape closes the top one only.

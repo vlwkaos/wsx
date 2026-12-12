@@ -158,7 +158,7 @@ fn build_with(
             }
         };
         let summary = task_summary(dir, record);
-        let title = clip(summary["title"].as_str().unwrap_or_default(), TITLE_CHARS);
+        let title = clip(summary.title.as_deref().unwrap_or_default(), TITLE_CHARS);
         // ^ Read once; the memo, the counts and the status all come from it.
         let result = read_result(dir);
         if record.state.is_open() {
@@ -216,7 +216,7 @@ fn build_with(
     let attention = super::needs::Attention::read(&project_id, settings.land_auto);
     let chats: Vec<Value> = super::chats::open_rows(&project_id, &attention)
         .into_iter()
-        .map(|(_, row)| row)
+        .map(|(_, row)| json!(row))
         .collect();
     let mut ledger = json!({
         "project": project_name,
@@ -225,7 +225,7 @@ fn build_with(
         // ^ Everything that waits for the owner in the project's chats (the TUI's For you list).
         "for_you": super::needs::rows(&attention.asks),
         // ^ Spend today and in 7 days, workers and lead apart (docs/tasks.md "Usage").
-        "usage": if with_usage { usage::project(&project_id, now) } else { Value::Null },
+        "usage": if with_usage { json!(usage::project(&project_id, now)) } else { Value::Null },
         "main": main_checkout,
         "stray_worktrees": strays,
         "stray_worktrees_omitted": stray_omitted,
@@ -561,6 +561,48 @@ pub fn kind_name(kind: DeployKind) -> &'static str {
     }
 }
 
+/// The routines `routine_rows` lists, or why it cannot: an `error` when the scheduler does not
+/// answer and the project has routines.
+#[derive(Debug, Clone, serde::Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[serde(untagged)]
+pub enum RoutineList {
+    Rows(Vec<RoutineRow>),
+    Failed { error: String },
+}
+
+/// One routine as the scheduler lists it. `command` and the last run's `finished_unix_ms` come
+/// with `full`, its `message` with a `chat`.
+#[derive(Debug, Clone, serde::Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+pub struct RoutineRow {
+    pub name: String,
+    pub enabled: bool,
+    pub post: bool,
+    pub trigger: String,
+    pub next_run_unix_ms: Option<i64>,
+    pub running: bool,
+    pub last: Option<RoutineLast>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub findings_exit: Vec<u8>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub command: Option<Vec<String>>,
+}
+
+#[derive(Debug, Clone, serde::Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+pub struct RoutineLast {
+    pub status: crate::routine::RunStatus,
+    pub exit: Option<i32>,
+    pub unix_ms: i64,
+    pub duration_ms: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub finished_unix_ms: Option<i64>,
+    /// The id of the events message that told of the run's end.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub message: Option<u64>,
+}
+
 /// The ledger lists at most this many routines.
 const ROUTINES: usize = 20;
 
@@ -572,7 +614,7 @@ const ARGV_CHARS: usize = 200;
 /// next run and the last run; `{error}` when the scheduler does not answer and the project
 /// has routines. ref: docs/tasks.md "Routines"
 pub fn routines(main: &Path) -> Value {
-    routine_rows(main, ROUTINES, false, None).0
+    json!(routine_rows(main, ROUTINES, false, None).0)
 }
 
 /// The counts of the project's routines (`routine::Counts`), zero when the scheduler does not
@@ -591,7 +633,7 @@ pub fn routine_rows(
     limit: usize,
     full: bool,
     chat: Option<&super::store::ChatDir>,
-) -> (Value, crate::routine::Counts) {
+) -> (RoutineList, crate::routine::Counts) {
     let none = crate::routine::Counts::default();
     use crate::routine::{request, store, Action, Response};
     let listed = request(&crate::runtime::Client::local(), main, Action::List);
@@ -599,7 +641,9 @@ pub fn routine_rows(
         Ok(Response::Routines { routines, .. }) => routines,
         Ok(other) => {
             return (
-                json!({ "error": format!("unexpected answer: {other:?}") }),
+                RoutineList::Failed {
+                    error: format!("unexpected answer: {other:?}"),
+                },
                 none,
             )
         }
@@ -609,10 +653,12 @@ pub fn routine_rows(
                 .is_ok_and(|project| store::project_file(&store::root(), &project).exists());
             return match defined {
                 true => (
-                    json!({ "error": format!("the routine scheduler does not answer: {error}") }),
+                    RoutineList::Failed {
+                        error: format!("the routine scheduler does not answer: {error}"),
+                    },
                     none,
                 ),
-                false => (json!([]), none),
+                false => (RoutineList::Rows(Vec::new()), none),
             };
         }
     };
@@ -633,51 +679,41 @@ pub fn routine_rows(
             })
             .collect::<Vec<_>>()
     });
-    let rows: Vec<Value> = shown
+    let rows: Vec<RoutineRow> = shown
         .iter()
         .enumerate()
-        .map(|(at, view)| {
-            let last = view.latest_run.as_ref().map(|run| {
-                let mut last = json!({
-                    "status": run.status,
-                    "exit": run.exit_code,
-                    "unix_ms": run.started_epoch * 1000,
-                    "duration_ms": run.finished_epoch.map(|end| (end - run.started_epoch) * 1000),
-                });
-                if full {
-                    last["finished_unix_ms"] = json!(run.finished_epoch.map(|epoch| epoch * 1000));
-                }
-                if let Some(messages) = &messages {
-                    last["message"] = json!(messages[at]);
-                }
-                last
-            });
-            let mut row = json!({
-                "name": view.routine.name,
-                "enabled": view.routine.enabled,
-                "post": view.routine.post,
-                "trigger": crate::routine::local::trigger_text(&view.routine.trigger),
-                "next_run_unix_ms": view.next_run_epoch.map(|epoch| epoch * 1000),
-                "running": view.running,
-                "last": last,
-            });
-            if !view.routine.findings_exit.is_empty() {
-                row["findings_exit"] = json!(view.routine.findings_exit);
-            }
-            if full {
-                let words: Vec<String> = view
-                    .routine
+        .map(|(at, view)| RoutineRow {
+            name: view.routine.name.clone(),
+            enabled: view.routine.enabled,
+            post: view.routine.post,
+            trigger: crate::routine::local::trigger_text(&view.routine.trigger),
+            next_run_unix_ms: view.next_run_epoch.map(|epoch| epoch * 1000),
+            running: view.running,
+            last: view.latest_run.as_ref().map(|run| RoutineLast {
+                status: run.status,
+                exit: run.exit_code,
+                unix_ms: run.started_epoch * 1000,
+                duration_ms: run
+                    .finished_epoch
+                    .map(|end| (end - run.started_epoch) * 1000),
+                finished_unix_ms: run
+                    .finished_epoch
+                    .filter(|_| full)
+                    .map(|epoch| epoch * 1000),
+                message: messages.as_ref().and_then(|messages| messages[at]),
+            }),
+            findings_exit: view.routine.findings_exit.clone(),
+            command: full.then(|| {
+                view.routine
                     .command
                     .iter()
                     .take(ARGV_WORDS)
                     .map(|word| word.chars().take(ARGV_CHARS).collect())
-                    .collect();
-                row["command"] = json!(words);
-            }
-            row
+                    .collect()
+            }),
         })
         .collect();
-    (json!(rows), crate::routine::Counts::of(&views))
+    (RoutineList::Rows(rows), crate::routine::Counts::of(&views))
 }
 
 /// The ledger's `deploys` show this many last lines of a failed attempt's output.
@@ -733,11 +769,21 @@ pub fn made_live(
 }
 
 /// The deploy or release that runs now, as `{kind, commit, since_unix_ms}`, or `null`.
-pub fn running_deploy(project_id: &str) -> Value {
-    store::running_deploy(project_id).map_or(
-        Value::Null,
-        |run| json!({ "kind": run.kind, "commit": run.commit, "since_unix_ms": run.since_unix_ms }),
-    )
+pub fn running_deploy(project_id: &str) -> Option<RunningNow> {
+    store::running_deploy(project_id).map(|run| RunningNow {
+        kind: run.kind,
+        commit: run.commit,
+        since_unix_ms: run.since_unix_ms,
+    })
+}
+
+/// The deploy or release that runs now.
+#[derive(Debug, Clone, serde::Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+pub struct RunningNow {
+    pub kind: DeployKind,
+    pub commit: String,
+    pub since_unix_ms: u64,
 }
 
 /// The last successful deploy and release, how far each is behind the default branch,

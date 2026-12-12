@@ -11,16 +11,17 @@ use std::collections::HashMap;
 
 /// One place's newest line.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct Event {
     /// The thread's key; none for the main chat.
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub thread: Option<String>,
     /// The thread's first words, a task's `#n title`, else "main".
     pub title: String,
     pub who: String,
     pub line: String,
     pub unix_ms: u64,
-    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub unread: bool,
 }
 

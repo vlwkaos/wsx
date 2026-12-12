@@ -1,6 +1,6 @@
 // Inbox: every session by what it needs: your answer, nothing yet, a look, or nothing at all.
 // The home screen without task_view; with it, the Sessions tab (#/sessions) beside home.
-import { api } from "./api.js";
+import { api, messageOf } from "./api.js";
 import { elapsed, html, Icon, Loading, useNow, useState } from "./lib.js";
 import { can, isNew, listedSessions, sessionLink, shows, stateOf, useStore } from "./store.js";
 import { toast } from "./ui.js";
@@ -28,7 +28,7 @@ export function SessionRow({ session, now, current, place }) {
     try {
       await api(`api/sessions/${session.id}`, { method: "DELETE" });
     } catch (failure) {
-      toast(failure.message, { failure: true });
+      toast(messageOf(failure), { failure: true });
       setRemoving(false);
     }
   };
@@ -70,7 +70,7 @@ export function NewSession({ project, worktree }) {
       const created = await api("api/sessions", { method: "POST", json: { project: project.id, worktree: worktree?.id, label: shell ? "shell" : "chat", shell } });
       location.hash = `#/s/${created.session_id}/${!shell && shows("chat") ? "chat" : "terminal"}`;
     } catch (failure) {
-      setError(failure.message);
+      setError(messageOf(failure));
     }
     setBusy(false);
   };

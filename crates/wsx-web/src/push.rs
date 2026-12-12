@@ -28,7 +28,7 @@ const MAX_PAYLOAD_BYTES: usize = 3000;
 /// The two switches (docs/web-client.md "Notifications"), named as the keys of `Choices`.
 /// A page or file of before the Reminders switch may still name `reminders` as silent: that is
 /// "A chat needs me" now, which carries the reminders.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, ts_rs::TS)]
 #[serde(rename_all = "snake_case")]
 pub enum Switch {
     #[serde(rename = "manager", alias = "reminders")]
@@ -38,7 +38,7 @@ pub enum Switch {
 
 /// What a device chose: the API's body and part of its stored subscription. Keys of earlier
 /// versions (`reminders`, `digest`, `topics`) are ignored.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, ts_rs::TS)]
 pub struct Choices {
     #[serde(default)]
     pub manager: bool,

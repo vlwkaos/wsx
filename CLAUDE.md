@@ -9,7 +9,7 @@ Release rules, verified gotchas and the recurring audit axes are in @AGENTS.md.
 
 ```bash
 cargo build -p wsx -p wsx-daemon          # adjacent target/debug/wsx and wsxd
-pnpm install --frozen-lockfile            # oxlint (pinned) for the web lint test, crates/wsx-web/tests/lint.rs
+pnpm install --frozen-lockfile            # tsc (pinned) for the web type check, crates/wsx-web/tests/typecheck.rs
 cargo nextest run --workspace --locked    # unit and integration tests
 cargo test --workspace --locked --doc     # doctests
 scripts/dev.sh [web|env|stop|reset]       # this build as a separate wsx (own wsxd, web on :4699, TUI) under .work/dev
@@ -23,7 +23,7 @@ Tests that open a PTY or a Unix socket fail inside a command sandbox. Rerun them
 - `crates/wsx-terminal/` — PTY runtime and embedded `libghostty-vt` (`vendor/libghostty-vt`).
 - `crates/wsx-daemon/` — `wsxd`: state, leases, streams, agent lifecycle, live handoff.
 - `crates/wsx/` — TUI (`app.rs`, `ui/`) and CLI (`cli.rs`).
-- `crates/wsx-web/` — hosted web client behind `wsx web serve`: `src/` server, `web/` browser files embedded as written (`docs/web-client.md`).
+- `crates/wsx-web/` — hosted web client behind `wsx web serve`: `src/` server, `web/` browser files embedded as written, `web-types/` the server's reply types as TypeScript, written from the Rust (`docs/web-client.md` "Verification").
 - `crates/wsx-mermaid/` — the TUI chat's mermaid drawings: `lovely-mermaid`'s released JavaScript (vendored, pinned by `scripts/vendor-lovely-mermaid.sh`) on QuickJS.
 
 ## Where to look

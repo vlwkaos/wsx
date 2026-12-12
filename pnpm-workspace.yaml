@@ -1,2 +1,2 @@
-# ^ The web client's lint only (crates/wsx-web/tests/lint.rs); a release must be a week old.
+# ^ The web client's type check only (crates/wsx-web/tests/typecheck.rs); a release must be a week old.
 minimumReleaseAge: 10080

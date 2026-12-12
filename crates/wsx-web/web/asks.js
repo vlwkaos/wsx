@@ -1,6 +1,6 @@
 // What the owner presses on a bubble: its buttons, what the pressed one reads while its press
 // runs, and what came of it, in the same place (docs/web-client-tasks.md "Presses").
-import { api } from "./api.js";
+import { api, messageOf } from "./api.js";
 import { clock, html, useState } from "./lib.js";
 import { can } from "./store.js";
 import { act } from "./task-api.js";
@@ -29,7 +29,7 @@ export function useRowAction(key) {
     try {
       status.busy = (await action()) !== false && keep;
     } catch (failure) {
-      status.error = failure.message;
+      status.error = messageOf(failure);
       status.busy = false;
     }
     refresh();
@@ -44,6 +44,7 @@ const PRESSING = { Approve: "Approving…", Deny: "Denying…", Land: "Landing�
 
 // The buttons of one ask and its error: `button` makes one that reads what it is doing once
 // pressed (docs/web-client-tasks.md "Presses").
+/** @returns {[(label: string, action: () => Promise<unknown>, tone?: string | null, keep?: boolean) => ReturnType<typeof html>, ReturnType<typeof html> | string | false]} */
 function usePress(key) {
   const [status, run] = useRowAction(key);
   // ^ A choice is a sent message: the ask may stand until the lead acts on it, so its buttons

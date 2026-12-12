@@ -2,7 +2,7 @@
 // Phone: top-level screens share a bottom tab bar; a session owns the full height.
 // Wide (900 px and more): a left rail with the home list (the inbox or the projects without
 // task_view), the rest beside it.
-import { api, openEvents, pageId, QUIET_MS } from "./api.js";
+import { ApiError, api, openEvents, pageId, QUIET_MS, messageOf } from "./api.js";
 import { html, Icon, render, useEffect, useLayoutEffect, useRef } from "./lib.js";
 import { askPlace, can, chatHash, events, openNotified, leaveFor, noteBuild, parseRoute, replaceRoute, restorePlace, shownTabs, shows, sheetSuffix, state, tabs, trackHistory, update, useRoute, useStore } from "./store.js";
 import { placesOf } from "./places.js";
@@ -24,7 +24,7 @@ import { listen } from "./interact.js";
 // ^ A form's field takes the caret after its value, nothing selected, also when Tab brings it (the
 // browser selects all then). A click or a tap keeps the place it points at.
 document.addEventListener("focusin", ({ target }) => {
-  if (target.matches(".field :is(input[type=text], textarea)")) target.setSelectionRange(target.value.length, target.value.length);
+  if (target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement) if (target.matches(".field :is(input[type=text], textarea)")) target.setSelectionRange(target.value.length, target.value.length);
 });
 
 // ^ iOS Safari and an installed PWA keep the layout viewport when the keyboard opens:
@@ -313,12 +313,12 @@ async function boot() {
   try {
     session = await api("api/session");
   } catch (error) {
-    if (error.status === 401) {
+    if (error instanceof ApiError && error.status === 401) {
       render(html`<${Pair} linked=${linked} onPaired=${() => { render(null, root); boot(); }} />`, root);
     } else {
       render(html`
         <main class="screen pair" id="main">
-          <p class="error" role="alert">${error.message}</p>
+          <p class="error" role="alert">${messageOf(error)}</p>
           <button class="button" type="button" onClick=${() => location.reload()}>Try again</button>
         </main>`, root);
     }

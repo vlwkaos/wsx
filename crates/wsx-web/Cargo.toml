@@ -14,7 +14,7 @@ libc = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 toml = { workspace = true }
-wsx-core = { path = "../wsx-core", version = "=0.44.0" }
+wsx-core = { path = "../wsx-core", version = "=0.44.0", features = ["ts"] }
 
 # docs/web-client.md lists why each of these is here.
 axum = { version = "=0.8.9", default-features = false, features = ["http1", "tokio", "json", "query", "ws"] }
@@ -26,6 +26,7 @@ p256 = { version = "=0.13.2", features = ["ecdh", "ecdsa"] }
 hkdf = "=0.12.4"
 aes-gcm = "=0.10.3"
 ureq = { version = "=3.3.0", default-features = false, features = ["rustls"] }
+ts-rs = { version = "=12.0.1", features = ["serde-json-impl", "no-serde-warnings"] }
 
 [dev-dependencies]
 tempfile = "=3.27.0"

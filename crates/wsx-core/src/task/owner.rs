@@ -650,16 +650,17 @@ pub fn decision_words(label: &str, approved: bool, result: &DecisionResult) -> S
 /// An approval as its bubble draws it: Deny and Approve while it waits, then one line of what
 /// came of it, in every place that shows the bubble. ref: docs/tasks.md "Approvals"
 #[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct Asked {
     pub approval: String,
     pub label: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub task: Option<u32>,
     /// The line in the buttons' place: what came of it, or what it waits for; none while the
     /// owner decides.
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub done: Option<String>,
-    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub failed: bool,
     /// When it came to its outcome, else when it was asked.
     pub unix_ms: u64,

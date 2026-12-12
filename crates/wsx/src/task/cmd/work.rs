@@ -42,10 +42,10 @@ pub(crate) fn list(project: Option<&str>, all: bool, json: bool) -> Result<()> {
     for (dir, record) in &tasks {
         match record {
             Ok(record) if all || record.state.is_open() => {
-                let mut row = task_summary(dir, record);
+                let mut row = json!(task_summary(dir, record));
                 row["paths_total"] = json!(record.paths_total);
                 if record.state.is_open() {
-                    row["overlaps"] = overlaps(record, &records, false);
+                    row["overlaps"] = json!(overlaps(record, &records, false));
                 }
                 rows.push((row, record.state.as_str()));
             }
@@ -87,7 +87,7 @@ pub(crate) fn show(dir: &TaskDir, json: bool) -> Result<()> {
     let report = dir.file(REPORT_FILE);
     let report = report.exists().then_some(report);
     let host = call_host(&dir.socket_path(), &HostRequest::Status, HOST_TIMEOUT).is_ok();
-    let mut summary = task_summary(dir, &record);
+    let mut summary = json!(task_summary(dir, &record));
     let (status, tasks) = one_status(dir, &record)?;
     let records: Vec<&TaskRecord> = tasks
         .iter()
@@ -110,7 +110,7 @@ pub(crate) fn show(dir: &TaskDir, json: bool) -> Result<()> {
         }
         summary["socket"] = json!(dir.socket_path());
         summary["overlaps"] = if record.state.is_open() {
-            overlaps(&record, &records, true)
+            json!(overlaps(&record, &records, true))
         } else {
             json!([])
         };

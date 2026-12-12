@@ -610,35 +610,29 @@ impl Registered {
 /// web overview: `shown` (`shown_name`, the project `project_id`'s name for its main chat),
 /// `projects` (where it runs, its own first, by name), `lead` (its agent's name, `lead_name`) and
 /// `title` when it has one.
-pub fn naming(
-    dir: &ChatDir,
-    project_id: &str,
-    is_main: bool,
-    registered: &Registered,
-) -> serde_json::Map<String, Value> {
+pub fn naming(dir: &ChatDir, project_id: &str, is_main: bool, registered: &Registered) -> Naming {
     let file = chat_file(dir);
     let own = registered.name(project_id);
-    let mut fields = serde_json::Map::new();
-    fields.insert(
-        "shown".into(),
-        shown_of(&file.title, is_main.then_some(own.as_str()), dir.name()).into(),
-    );
-    fields.insert(
-        "projects".into(),
-        file.repos
-            .iter()
-            .map(|id| registered.name(id))
-            .collect::<Vec<_>>()
-            .into(),
-    );
-    if !file.title.is_empty() {
-        fields.insert("title".into(), file.title.into());
-    }
     let configured = is_main
         .then(|| registered.lead_config(project_id))
         .flatten();
-    fields.insert("lead".into(), lead_name(dir, configured.as_deref()).into());
-    fields
+    Naming {
+        shown: shown_of(&file.title, is_main.then_some(own.as_str()), dir.name()),
+        projects: file.repos.iter().map(|id| registered.name(id)).collect(),
+        title: Some(file.title).filter(|title| !title.is_empty()),
+        lead: lead_name(dir, configured.as_deref()),
+    }
+}
+
+/// How a chat is named (`naming`): the fields of a row (`ChatRow`).
+#[derive(Debug, Clone, serde::Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+pub struct Naming {
+    pub shown: String,
+    pub projects: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
+    pub lead: String,
 }
 
 /// A new chat folder gets its `chat.json` with its repo.
@@ -975,7 +969,7 @@ pub fn hand_back(dir: &ChatDir) -> String {
 /// own, `projects` the names of the projects it runs in, its own first; `goal` is the goal's
 /// first line; `agent` is the entry's name, `adapter` and `model` its own, left out for a chat on
 /// the lead's.
-pub fn rows(project_id: &str) -> Vec<Value> {
+pub fn rows(project_id: &str) -> Vec<ChatRow> {
     let (main, registered) = (store::main_chat(project_id), Registered::load());
     all(project_id)
         .iter()
@@ -985,17 +979,17 @@ pub fn rows(project_id: &str) -> Vec<Value> {
 
 /// The open chats with their row (`rows`) and pill counts (`Attention::counts`): the ledger and
 /// the web's Home rows read the same row. A closed chat is history.
-pub fn open_rows(project_id: &str, attention: &super::needs::Attention) -> Vec<(ChatDir, Value)> {
+pub fn open_rows(project_id: &str, attention: &super::needs::Attention) -> Vec<(ChatDir, ChatRow)> {
     let counts = &attention.counts;
     let (main, registered) = (store::main_chat(project_id), Registered::load());
     open_chats(project_id)
         .into_iter()
         .map(|dir| {
             let mut row = row(&dir, project_id, main.as_deref(), &registered);
-            row["counts"] = serde_json::json!(counts.get(dir.name()).copied().unwrap_or_default());
+            row.counts = Some(counts.get(dir.name()).copied().unwrap_or_default());
             let last = last_reply(&dir);
-            row["last_reply"] = last.as_ref().map(|(words, _)| words.clone()).into();
-            row["last_thread"] = last.and_then(|(_, thread)| thread).into();
+            row.last_reply = last.as_ref().map(|(words, _)| words.clone());
+            row.last_thread = last.and_then(|(_, thread)| thread);
             (dir, row)
         })
         .collect()
@@ -1013,34 +1007,73 @@ fn last_reply(dir: &ChatDir) -> Option<(String, Option<String>)> {
     Some(super::thread::preview(&tail, entry, LAST_REPLY_CHARS))
 }
 
-fn row(dir: &ChatDir, project_id: &str, main: Option<&str>, registered: &Registered) -> Value {
+fn row(dir: &ChatDir, project_id: &str, main: Option<&str>, registered: &Registered) -> ChatRow {
     let last = chats_home::last_message_ms(dir);
     let is_main = main == Some(dir.name());
-    let mut row = serde_json::json!({
-        "name": dir.name(),
-        "state": if is_open(dir) { "open" } else { "closed" },
-        "goal": goal(dir).lines().map(str::trim).find(|line| !line.is_empty()).unwrap_or_default(),
-        "last_unix_ms": last,
-        "listed": chats_home::listed_at(dir, || last),
-        "folder": chats_home::folder(dir),
-        "main": is_main,
-    });
-    row.as_object_mut()
-        .expect("a row is an object")
-        .extend(naming(dir, project_id, is_main, registered));
-    if is_private(dir) {
-        row["private"] = true.into();
+    let (agent, adapter, model) = match (chat_file(dir).agent, agent(dir)) {
+        (Some(entry), Some(own)) => (Some(entry), Some(own.adapter), Some(own.model)),
+        _ => (None, None, None),
+    };
+    ChatRow {
+        name: dir.name().to_string(),
+        state: if is_open(dir) { "open" } else { "closed" },
+        goal: goal(dir)
+            .lines()
+            .map(str::trim)
+            .find(|line| !line.is_empty())
+            .unwrap_or_default()
+            .to_string(),
+        last_unix_ms: last,
+        listed: chats_home::listed_at(dir, || last),
+        folder: chats_home::folder(dir),
+        main: is_main,
+        naming: naming(dir, project_id, is_main, registered),
+        private: is_private(dir),
+        // ^ Counted for any chat with a copy, whatever its `chat.json`, which its agent can write.
+        unapplied: match super::private_copy::pending(dir) {
+            Ok(count @ 1..) => Some(count),
+            _ => None,
+        },
+        agent,
+        adapter,
+        model,
+        counts: None,
+        last_reply: None,
+        last_thread: None,
     }
-    // ^ Counted for any chat with a copy, whatever its `chat.json`, which its agent can write.
-    if let Ok(count @ 1..) = super::private_copy::pending(dir) {
-        row["unapplied"] = count.into();
-    }
-    if let (Some(entry), Some(own)) = (chat_file(dir).agent, agent(dir)) {
-        row["agent"] = entry.into();
-        row["adapter"] = own.adapter.into();
-        row["model"] = own.model.into();
-    }
-    row
+}
+
+/// A chat as a row: the ledger's, `chat list`'s and the web's Home row's. `agent`, `adapter` and
+/// `model` are left out for a chat on the lead's; `counts`, `last_reply` and `last_thread` come
+/// with `open_rows`.
+#[derive(Debug, Clone, serde::Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+pub struct ChatRow {
+    pub name: String,
+    pub state: &'static str,
+    pub goal: String,
+    pub last_unix_ms: u64,
+    pub listed: bool,
+    pub folder: Option<String>,
+    pub main: bool,
+    #[serde(flatten)]
+    pub naming: Naming,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub private: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub unapplied: Option<usize>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agent: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub adapter: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub counts: Option<super::needs::ChatCounts>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_reply: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_thread: Option<String>,
 }
 
 #[cfg(test)]

@@ -7,6 +7,7 @@ use crate::{
     push::{Subscription, Switch},
     App,
 };
+use serde::Serialize;
 use serde_json::{json, Value};
 use std::{
     collections::HashMap,
@@ -14,6 +15,7 @@ use std::{
     thread,
     time::{Duration, Instant},
 };
+use ts_rs::TS;
 use wsx_core::runtime::{self, AgentState, Request, Response, TuiClientPresence};
 
 // Below the runtime client's 5 s read timeout.
@@ -25,17 +27,100 @@ const UPGRADE_CHECK: Duration = Duration::from_secs(30);
 // How often the server drops the subscription of a device revoked by the CLI.
 const REVOKED_CHECK: Duration = Duration::from_secs(5);
 
+/// The `workspace` event: the granted projects and sessions.
+#[derive(Serialize, TS)]
+pub struct Workspace {
+    projects: Vec<chat::ProjectView>,
+    sessions: Vec<WorkspaceSession>,
+    build: String,
+}
+
+#[derive(Serialize, TS)]
+struct WorkspaceSession {
+    #[serde(flatten)]
+    session: chat::SessionView,
+    /// What a working agent does now.
+    activity: Option<String>,
+}
+
 /// A named server-sent event with a JSON body.
 #[derive(Clone)]
 pub struct Message {
-    pub event: &'static str,
+    pub event: Arc<str>,
     pub data: Arc<str>,
 }
 
-fn message(event: &'static str, data: Value) -> Message {
-    Message {
-        event,
-        data: data.to_string().into(),
+/// The events of `GET api/events`, each by its name with the body it carries: the page reads
+/// them in `web/api.js` `openEvents` by the same names and types (`web-types/replies.d.ts`).
+#[derive(Serialize, TS)]
+#[serde(tag = "event", content = "data", rename_all = "snake_case")]
+pub enum ServerEvent {
+    Workspace(Workspace),
+    History(HistoryChanged),
+    Exchange(chat::ExchangeView),
+    Daemon(DaemonState),
+    Tasks(Box<crate::tasks::Overview>),
+    Task(TaskChanged),
+    Manager(ManagerChanged),
+    /// A quiet stream says so every 10 s.
+    Ping(Empty),
+    /// The page missed events: it reads its state again.
+    Resync(Empty),
+    /// The device was revoked.
+    Revoked(Empty),
+}
+
+/// A body with nothing in it.
+#[derive(Serialize, TS)]
+pub struct Empty {}
+
+/// A session's timeline, including its queue, changed.
+#[derive(Serialize, TS)]
+pub struct HistoryChanged {
+    session_id: u64,
+}
+
+/// Whether wsxd answers, and why an upgrade of it failed.
+#[derive(Serialize, TS)]
+pub struct DaemonState {
+    available: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    upgrade_failed: Option<String>,
+}
+
+impl DaemonState {
+    /// What a page that opens before the first look is told.
+    pub fn stopped() -> Self {
+        Self {
+            available: false,
+            upgrade_failed: None,
+        }
+    }
+}
+
+/// A file of a task's folder changed.
+#[derive(Serialize, TS)]
+pub struct TaskChanged {
+    pub project: u64,
+    pub task: u32,
+}
+
+/// A file of a chat's folder changed (the first chat's: no `chat`).
+#[derive(Serialize, TS)]
+pub struct ManagerChanged {
+    pub project: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub chat: Option<String>,
+}
+
+impl From<ServerEvent> for Message {
+    fn from(event: ServerEvent) -> Self {
+        let mut value = serde_json::to_value(&event).unwrap_or_default();
+        let name = value["event"].as_str().unwrap_or_default().to_owned();
+        Message {
+            event: name.into(),
+            data: value["data"].take().to_string().into(),
+        }
     }
 }
 
@@ -114,7 +199,13 @@ fn observe(app: Arc<App>) {
                     workspace.clear();
                     // A page that opens now must not start from the last session list.
                     *crate::locked(&app.workspace) = None;
-                    publish(app, message("daemon", json!({ "available": false })));
+                    publish(
+                        app,
+                        ServerEvent::Daemon(DaemonState {
+                            available: false,
+                            upgrade_failed: None,
+                        }),
+                    );
                 }
                 revision = 0;
                 first = true;
@@ -140,10 +231,10 @@ fn observe(app: Arc<App>) {
             let failed = crate::locked(&app.upgrade_failed).clone();
             publish(
                 app,
-                message(
-                    "daemon",
-                    json!({ "available": true, "upgrade_failed": failed }),
-                ),
+                ServerEvent::Daemon(DaemonState {
+                    available: true,
+                    upgrade_failed: failed,
+                }),
             );
         }
         let Ok(snapshot) = chat::snapshot(&app.client) else {
@@ -166,7 +257,7 @@ fn observe(app: Arc<App>) {
                         != Some(exchange.revision)
                         && started
                     {
-                        publish(app, message("exchange", exchange_view(exchange)));
+                        publish(app, ServerEvent::Exchange(exchange_view(exchange)));
                     }
                 }
             }
@@ -222,27 +313,29 @@ fn observe(app: Arc<App>) {
             }
         }
         // The session list, with what a working agent does.
-        let sessions: Vec<Value> = targets
+        let sessions: Vec<WorkspaceSession> = targets
             .iter()
             .map(|target| {
-                let mut view = session_view(target);
+                let mut session = session_view(target);
                 // ^ The chat outlives the agent while its conversation is remembered.
-                view["conversation"] =
-                    json!(!app.queue.conversations(target.session_id.0).is_empty());
-                view["activity"] = json!(activities.get(&target.session_id.0));
-                view
+                session.conversation =
+                    Some(!app.queue.conversations(target.session_id.0).is_empty());
+                WorkspaceSession {
+                    session,
+                    activity: activities.get(&target.session_id.0).cloned(),
+                }
             })
             .collect();
         // The build lets a page of an older build offer a reload (docs/web-client.md "Build").
-        let view = json!({
-            "projects": chat::projects_view(&snapshot, &app.site.access),
-            "sessions": sessions,
-            "build": app.assets.build,
-        });
-        let text = view.to_string();
+        let view = Workspace {
+            projects: chat::projects_view(&snapshot, &app.site.access),
+            sessions,
+            build: app.assets.build.clone(),
+        };
+        let text = serde_json::to_string(&view).unwrap_or_default();
         if text != workspace {
             workspace = text;
-            publish(app, message("workspace", view));
+            publish(app, ServerEvent::Workspace(view));
         }
         if let Some(new) = agents.due(Duration::from_secs(app.site.notify.agents.merge_seconds)) {
             notify_agents(app, &targets, &new, badge);
@@ -287,16 +380,18 @@ fn observe(app: Arc<App>) {
 
 /// Tell every open page that a session's timeline, including its queue, changed.
 pub fn history_changed(app: &App, session: u64) {
-    publish(app, message("history", json!({ "session_id": session })));
+    publish(
+        app,
+        ServerEvent::History(HistoryChanged {
+            session_id: session,
+        }),
+    );
 }
 
-/// Send a named event with a JSON body to every open page.
-pub fn publish_json(app: &App, event: &'static str, data: Value) {
-    publish(app, message(event, data));
-}
-
-fn publish(app: &App, message: Message) {
-    if message.event == "workspace" {
+/// Send an event to every open page.
+pub fn publish(app: &App, event: ServerEvent) {
+    let message = Message::from(event);
+    if &*message.event == "workspace" {
         *crate::locked(&app.workspace) = Some(message.clone());
     }
     // No receiver is not an error: no page is open.

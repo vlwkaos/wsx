@@ -1,7 +1,7 @@
 // Home with task_view: one row per chat, as a messenger lists them (docs/web-client-tasks.md
 // "Home"). A row opens the chat. The projects are not rows: the Projects page lists them.
 import { ago, html, Icon, keepIn, Loading, READ_EVENT, readMap, unreadNews, useEffect, useFlip, useNow, useRef, useState } from "./lib.js";
-import { api } from "./api.js";
+import { api, messageOf } from "./api.js";
 import { can, chatHash, parseRoute, useStore } from "./store.js";
 import { loadTasks } from "./task-api.js";
 import { agentWords, needTone } from "./task-words.js";
@@ -217,6 +217,7 @@ function NewChat({ projects, tasks, project, manage, added, onAdd, onClose }) {
   const [asked, setAsked] = useState(false);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
+  /** @type {State<import("../web-types/replies").ChatAgentEntry[]>} */
   const [agents, setAgents] = useState([]);
   // ^ A private chat needs a local agent: the switch follows the agent chosen, on for a local one.
   const [picked, setPicked] = useState("");
@@ -244,7 +245,7 @@ function NewChat({ projects, tasks, project, manage, added, onAdd, onClose }) {
     try {
       await api(`api/tasks/${chosen}/chats`, { method: "POST", json: { name, goal: form.get("goal"), agent: form.get("agent"), private: Boolean(form.get("private")) } });
     } catch (failure) {
-      setError(failure.message);
+      setError(messageOf(failure));
       setBusy(false);
       return;
     }
@@ -322,6 +323,7 @@ export function Home({ rail }) {
   const inChat = at?.room ?? null;
   const list = useRef();
   useFlip(list);
+  /** @type {State<string | null>} */
   const [sheet, setSheet] = useState(null);
   // ^ The project Add project made last, which New chat chooses when it comes back.
   const [added, setAdded] = useState(null);
@@ -339,7 +341,7 @@ export function Home({ rail }) {
       await api(`api/tasks/${project.id}/chats/${encodeURIComponent(chat.name)}/dismiss`, { method: "POST" });
       await loadTasks(project.id);
     } catch (failure) {
-      toast(failure.message, { failure: true });
+      toast(messageOf(failure), { failure: true });
     }
   };
   // ^ The folder is the owner's alone: the row's own chat takes it (`POST .../folder`), null is "No folder".
@@ -348,7 +350,7 @@ export function Home({ rail }) {
       await api(`api/tasks/${project.id}/chats/${encodeURIComponent(chat.name)}/folder`, { method: "POST", json: { folder } });
       await loadTasks(project.id);
     } catch (failure) {
-      toast(failure.message, { failure: true });
+      toast(messageOf(failure), { failure: true });
     }
   };
   let body;

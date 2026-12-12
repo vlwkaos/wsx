@@ -1,6 +1,6 @@
 // Settings: General (notifications, version, pairing), UI (appearance, header, bottom bar), Usage and Secrets.
 // The settings here are kept per device, except the reminder, which is the owner's (their config file).
-import { api } from "./api.js";
+import { api, messageOf } from "./api.js";
 import { html, useEffect, useNow, useState } from "./lib.js";
 import { can, loadPush, MAX_TABS, shownTabs, pageBuild, reloadForBuild, replaceRoute, setMuted, state, tabs, update, useStore } from "./store.js";
 import { confirmDialog, hasDarkScheme, scheme, setBar, setScheme, setTabHidden } from "./ui.js";
@@ -8,6 +8,7 @@ import { Secrets } from "./secrets.js";
 import { AllUsage } from "./usage.js";
 
 // The switches of this device (docs/web-client.md "Notifications").
+/** @type {[import("../web-types/replies").Switch, string, string, string?][]} */
 const SWITCHES = [
   ["manager", "A chat needs me", "Asks, answers, reminders", "task_view"],
   ["agents", "An agent needs me", "Input needed or an error"],
@@ -26,6 +27,7 @@ function keyBytes(base64url) {
 // A failed save leaves the switches as stored and keeps its error until the next save.
 function Push() {
   const store = useStore();
+  /** @type {State<{ text: string, failed?: boolean }>} */
   const [status, setStatus] = useState({ text: "" });
   const [busy, setBusy] = useState(true);
   const supported = "serviceWorker" in navigator && "PushManager" in window && "Notification" in window;
@@ -34,7 +36,7 @@ function Push() {
       setStatus({ text: "This browser cannot receive notifications here. On iPhone, add the site to the Home Screen first.", failed: true });
       return;
     }
-    loadPush().then(() => setBusy(false), (failure) => setStatus({ text: failure.message, failed: true }));
+    loadPush().then(() => setBusy(false), (failure) => setStatus({ text: messageOf(failure), failed: true }));
   }, []);
   const choices = store.push?.choices ?? { manager: false, agents: false, silent: [] };
   const muted = store.push?.muted ?? [];
@@ -57,7 +59,7 @@ function Push() {
         setStatus({ text: "Saved." });
       }
     } catch (failure) {
-      setStatus({ text: failure.message, failed: true });
+      setStatus({ text: messageOf(failure), failed: true });
     }
     setBusy(false);
   };
@@ -70,7 +72,7 @@ function Push() {
       for (const session of muted) await setMuted(session, false);
       setStatus({ text: "Every session is unmuted." });
     } catch (failure) {
-      setStatus({ text: failure.message, failed: true });
+      setStatus({ text: messageOf(failure), failed: true });
     }
     setBusy(false);
   };
@@ -110,6 +112,7 @@ function Push() {
 // The owner's reminder: hours until the first and between the rest, 0 for none. It is written to
 // the owner's config file when the number is set, and is the same on every device.
 function Reminder() {
+  /** @type {State<number | null>} */
   const [hours, setHours] = useState(null);
   const [text, setText] = useState("");
   const [error, setError] = useState("");
@@ -127,7 +130,7 @@ function Reminder() {
       setHours((await api("api/push/reminders", { method: "PUT", json: { hours: next } })).hours);
       setError("");
     } catch (failure) {
-      setError(failure.message);
+      setError(messageOf(failure));
     }
   };
   if (hours === null && !error) return null;
@@ -192,6 +195,7 @@ let issued = null;
 function PairDevice() {
   const [made, setMade] = useState(issued);
   const [busy, setBusy] = useState(false);
+  /** @type {State<{ text: string, failed?: boolean }>} */
   const [status, setStatus] = useState({ text: "" });
   const now = useNow(!!made && made.expires > Date.now());
   const left = made ? Math.max(0, Math.ceil((made.expires - now) / 60_000)) : 0;
@@ -205,7 +209,7 @@ function PairDevice() {
       issued = { code: answer.code, url: answer.url, expires: Date.now() + answer.expires_in_seconds * 1000 };
       setMade(issued);
     } catch (failure) {
-      setStatus({ text: failure.message, failed: true });
+      setStatus({ text: messageOf(failure), failed: true });
     }
     setBusy(false);
   };
@@ -221,7 +225,7 @@ function PairDevice() {
     try {
       await navigator.share({ title: "Pair a device", url: link });
     } catch (failure) {
-      if (failure.name !== "AbortError") setStatus({ text: failure.message, failed: true });
+      if (!(failure instanceof Error && failure.name === "AbortError")) setStatus({ text: messageOf(failure), failed: true });
     }
   };
   return html`
@@ -257,7 +261,7 @@ function General() {
       await api("api/logout", { method: "POST", json: {} });
       location.reload();
     } catch (failure) {
-      setError(failure.message);
+      setError(messageOf(failure));
     }
   };
   return html`
@@ -293,6 +297,7 @@ function General() {
 
 // ^ #/settings/<sub>: General is the bare route. Usage needs task_view, as its route does; Secrets
 // either secrets capability (docs/secrets.md "Web").
+/** @type {[string, string, string[]?][]} */
 const SUBS = [["general", "General"], ["ui", "UI"], ["usage", "Usage", ["task_view"]], ["secrets", "Secrets", ["secrets_read", "secrets_write"]]];
 export function Settings({ sub, add }) {
   const subs = SUBS.filter(([, , needs]) => !needs || needs.some(can));

@@ -78,8 +78,10 @@ function Viewer({ images, start, dark, onClosed }) {
   const [at, setAt] = useState(start);
   const image = images[at];
   // ^ An image's size: the opener's when it knows it (a diagram), else measured when it loads.
+  /** @type {State<{ width: number, height: number } | null>} */
   const [measured, setMeasured] = useState(null);
   const natural = image.width ? image : measured;
+  /** @type {State<{ width: number, height: number } | null>} */
   const [room, setRoom] = useState(null);
   const [zoom, setZoom] = useState(1);
   const pointers = useRef(new Map());
@@ -224,7 +226,7 @@ function Viewer({ images, start, dark, onClosed }) {
       if (!navigator.canShare({ files: [file] })) throw new Error("cannot share");
       await navigator.share({ files: [file] });
     } catch (error) {
-      if (error?.name !== "AbortError") location.href = image.download;
+      if (!(error instanceof Error && error.name === "AbortError")) location.href = image.download;
     }
   };
   const clicked = () => {

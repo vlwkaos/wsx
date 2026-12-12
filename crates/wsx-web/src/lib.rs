@@ -16,6 +16,7 @@ mod projects;
 mod push;
 mod question;
 mod queue;
+mod routes;
 mod sandbox;
 mod shell;
 mod site;
@@ -23,6 +24,9 @@ mod tasks;
 mod terminal;
 mod theme;
 mod views;
+
+#[doc(hidden)]
+pub use routes::typescript;
 
 use anyhow::{Context, Result};
 use std::future::IntoFuture;

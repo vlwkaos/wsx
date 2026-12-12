@@ -111,6 +111,7 @@ pub struct Passkey {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[serde(rename_all = "snake_case")]
 pub enum AuditAction {
     Set,
@@ -126,6 +127,7 @@ pub enum AuditAction {
 
 /// One audit line: never a value. `by`: `cli`, `web:<device name>`, or who was refused.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct AuditLine {
     pub unix_ms: u64,
     pub action: AuditAction,
@@ -333,6 +335,7 @@ pub enum Action {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct ListView {
     /// `global` or a project id.
     pub list: String,
@@ -348,6 +351,7 @@ pub struct ListView {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct NameView {
     pub name: String,
     /// A project's name that Global has too.
@@ -356,6 +360,7 @@ pub struct NameView {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct Saved {
     pub name: String,
     pub action: AuditAction,

@@ -403,7 +403,10 @@ pub(crate) fn chat_command(action: ChatCmd, project: Option<&str>, json: bool) -
         ChatCmd::List => {
             owner_only("chat list")?;
             let (name, main) = project_entry(project)?;
-            let mut rows = chats::rows(&store::project_id(&name, &main));
+            let mut rows: Vec<Value> = chats::rows(&store::project_id(&name, &main))
+                .iter()
+                .map(|row| json!(row))
+                .collect();
             for row in &mut rows {
                 let socket = row["name"]
                     .as_str()

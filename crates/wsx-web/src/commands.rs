@@ -21,8 +21,9 @@ const MAX_JSON_BYTES: u64 = 256 * 1024;
 const MAX_NAME_BYTES: usize = 64;
 const MAX_DESCRIPTION_CHARS: usize = 160;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, ts_rs::TS)]
 #[serde(rename_all = "snake_case")]
+#[ts(rename = "CommandSource")]
 pub enum Source {
     Builtin,
     Project,
@@ -30,7 +31,7 @@ pub enum Source {
     Plugin,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, ts_rs::TS)]
 pub struct Command {
     pub name: String,
     pub description: String,

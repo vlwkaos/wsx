@@ -5295,6 +5295,7 @@ fn a_home_row_says_what_waits_in_words_and_marks_the_working_lead_on_its_name() 
         turns: 2,
         needs: 1,
         asks: 1,
+        threads: None,
     };
     home.chats[0].line = "#617: Pick A or B".into();
     home.chats[0].busy = true;

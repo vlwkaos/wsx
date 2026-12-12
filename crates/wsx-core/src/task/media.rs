@@ -23,6 +23,7 @@ const IMAGE_EXTENSIONS: [&str; 5] = ["jpg", "jpeg", "png", "webp", "gif"];
 const VIDEO_EXTENSIONS: [&str; 2] = ["mp4", "webm"];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[serde(rename_all = "snake_case")]
 pub enum Kind {
     Image,
@@ -52,6 +53,7 @@ impl Kind {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[serde(rename_all = "snake_case")]
 pub enum Source {
     /// A picture of a task's look; `path` is its name in the task folder (`captures/l1-1.png`).
@@ -63,6 +65,7 @@ pub enum Source {
 }
 
 #[derive(Debug, Clone, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(rename = "MediaItem"))]
 pub struct Item {
     /// `m<message>.<n>` for the n-th file or picture of a message.
     pub id: String,

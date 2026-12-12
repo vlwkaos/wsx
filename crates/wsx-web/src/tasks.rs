@@ -9,14 +9,16 @@ use crate::{
     site::Access,
     App,
 };
+use serde::Serialize;
 use serde_json::{json, Value};
 use std::{
     cell::OnceCell,
-    collections::{HashMap, HashSet},
+    collections::{BTreeMap, HashMap, HashSet},
     path::PathBuf,
     sync::Arc,
     time::{Duration, Instant},
 };
+use ts_rs::TS;
 use wsx_core::config::project::load_task_config;
 use wsx_core::model::workspace::TaskConfig;
 use wsx_core::runtime::Snapshot;
@@ -107,7 +109,7 @@ pub struct OverviewKey {
 }
 
 /// A built overview and when, by project and the chat that looks ("" is the main chat).
-pub type Overviews = HashMap<(u64, String), (OverviewKey, Instant, Value)>;
+pub type Overviews = HashMap<(u64, String), (OverviewKey, Instant, Overview)>;
 
 /// A chat's agent status; `None` when its lead or chat is not running.
 fn chat_status(dir: &ChatDir) -> Option<ChatResponse> {
@@ -136,12 +138,12 @@ fn viewer_dir(scope: &Scope, chat: Option<&str>) -> Option<ChatDir> {
 /// What the strip, the inbox, the chips and the `#` picker need, in one answer. The body is
 /// kept while the project's stamp and settings are the same (and for `OVERVIEW_TTL`): the
 /// files it reads change only with the stamp.
-pub fn overview(app: &App, scope: &Scope) -> Value {
+pub fn overview(app: &App, scope: &Scope) -> Overview {
     overview_of(app, scope, None)
 }
 
 /// `overview_of` for a chat the page asked for: an unknown, a closed or another project's is 404.
-pub fn chat_overview(app: &App, scope: &Scope, chat: Option<&str>) -> Outcome<Value> {
+pub fn chat_overview(app: &App, scope: &Scope, chat: Option<&str>) -> Outcome<Overview> {
     if let Some(chat) = chat {
         chat_in(scope, chat, 404, "not_found")?;
     }
@@ -150,7 +152,7 @@ pub fn chat_overview(app: &App, scope: &Scope, chat: Option<&str>) -> Outcome<Va
 
 /// The overview as chat `chat` shows it (`None`: the main chat): the tasks, needs
 /// and counts of what that chat owns (`chats::Viewer`), the rest of the body the same.
-pub fn overview_of(app: &App, scope: &Scope, chat: Option<&str>) -> Value {
+pub fn overview_of(app: &App, scope: &Scope, chat: Option<&str>) -> Overview {
     overview_in(app, scope, chat, &OnceCell::new())
 }
 
@@ -161,7 +163,7 @@ fn overview_in(
     scope: &Scope,
     chat: Option<&str>,
     shared: &OnceCell<Attention>,
-) -> Value {
+) -> Overview {
     let settings = load_task_config(&scope.path).ok();
     // ^ The stamp comes before the build: a file that changes during it makes the next call build again.
     let viewer = task::chats::Viewer::new(&scope.store, chat);
@@ -181,25 +183,111 @@ fn overview_in(
         let mut body = build_overview(scope, settings.as_ref(), &viewer, you);
         // ^ The main chat's overview (`chat` none) carries the rows of Home: one per open chat (`chat_contacts`).
         if chat.is_none() {
-            body["chats"] = json!(chat_contacts(app, scope, settings.as_ref(), &body, shared));
+            body.chats = Some(chat_contacts(app, scope, settings.as_ref(), &body, shared));
         }
         locked(&app.overviews).insert(kept_as, (key, Instant::now(), body.clone()));
         body
     });
-    body["busy"] = json!(chat_busy(viewer_dir(scope, chat).as_ref()));
+    body.busy = chat_busy(viewer_dir(scope, chat).as_ref());
     // ^ Each row's `busy` is read on each call too, as the overview's.
-    for row in body["chats"].as_array_mut().into_iter().flatten() {
-        let name = row["name"].as_str().unwrap_or_default().to_string();
-        let dir = viewer_dir(scope, (row["main"] != true).then_some(name.as_str()));
-        row["busy"] = json!(chat_busy(dir.as_ref()));
+    for row in body.chats.iter_mut().flatten() {
+        let dir = viewer_dir(scope, (!row.row.main).then_some(row.row.name.as_str()));
+        row.busy = chat_busy(dir.as_ref());
     }
     // ^ The routine pill's counts (docs/web-client-tasks.md "Home"): the scheduler's, not a store
     // file's, so they are read on each call and not kept with the body.
-    body["routines"] = json!(ledger::routine_counts(&scope.path));
+    body.routines = ledger::routine_counts(&scope.path);
     // ^ The header's "deploying" line: a process that was killed changes no file, so it too is
     // read on each call.
-    body["deploying"] = ledger::running_deploy(&scope.store);
+    body.deploying = ledger::running_deploy(&scope.store);
     body
+}
+
+/// What the strip, the inbox, the chips and the `#` picker need (`GET api/tasks/<project>`).
+#[derive(Clone, Default, Serialize, TS)]
+pub struct Overview {
+    project: u64,
+    // ^ The For you rows, the most urgent first, then the oldest (`needs::rows`).
+    for_you: Vec<ForYou>,
+    approvals: Vec<ApprovalItem>,
+    working: usize,
+    counts: needs::ChatCounts,
+    // ^ What was last said in each place of this chat (docs/web-client-tasks.md "Activity").
+    feed: Vec<task::feed::Event>,
+    tasks: Vec<TaskRow>,
+    decisions: Vec<DecisionRow>,
+    last_reply: Option<String>,
+    news: Option<News>,
+    // ^ The project's main chat (null when the owner set none), whose route is the project's
+    // lead: the rows of Home mark it (docs/web-client-tasks.md "Home").
+    main_chat: Option<String>,
+    // ^ The agent the New chat sheet's Default runs on.
+    default_agent: Option<view::Agent>,
+    last_unix_ms: Option<u64>,
+    /// The rows of Home, one per open chat: the main chat's overview only.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    chats: Option<Vec<ChatContact>>,
+    busy: bool,
+    routines: wsx_core::routine::Counts,
+    deploying: Option<ledger::RunningNow>,
+}
+
+/// One For you row: the ask, with the fields of its approval when it is one.
+#[derive(Clone, Serialize, TS)]
+struct ForYou {
+    #[serde(flatten)]
+    ask: Ask,
+    label: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    approval: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    action: Option<&'static str>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    revision: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    commit: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    path: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    url: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    why: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    unix_ms: Option<u64>,
+}
+
+/// A pending approval request as the page lists it, with its task's title.
+#[derive(Clone, Serialize, TS)]
+struct ApprovalItem {
+    kind: &'static str,
+    approval: String,
+    action: &'static str,
+    label: String,
+    task: Option<u32>,
+    revision: Option<u32>,
+    commit: Option<String>,
+    path: Option<String>,
+    url: Option<String>,
+    why: Option<String>,
+    title: Option<String>,
+    unix_ms: u64,
+}
+
+/// One task of the list.
+#[derive(Clone, Serialize, TS)]
+struct TaskRow {
+    id: u32,
+    title: String,
+    state: TaskState,
+    stage: Word,
+    word: String,
+    tone: Option<&'static str>,
+    revision: u32,
+    updated_unix_ms: u64,
+    waiting: Option<wsx_core::task::Waiting>,
+    status: status::Status,
+    flow: view::Flow,
+    agent: Option<view::Agent>,
 }
 
 fn build_overview(
@@ -207,14 +295,14 @@ fn build_overview(
     settings: Option<&wsx_core::model::workspace::TaskConfig>,
     viewer: &task::chats::Viewer,
     you: &Attention,
-) -> Value {
+) -> Overview {
     // ^ What waits for the owner in this chat, and its For you rows (`needs::rows`).
     let mine = you.of(viewer.name());
     let turns = needs::rows(&mine);
     let tasks = view::project_tasks(&scope.store).unwrap_or_default();
     let records: Vec<&TaskRecord> = tasks.iter().filter_map(|(_, r)| r.as_ref().ok()).collect();
     let now = task::now_unix_ms();
-    let mut listed: Vec<(usize, u64, Value)> = Vec::new();
+    let mut listed: Vec<(usize, u64, TaskRow)> = Vec::new();
     let mut working = 0;
     let mut titles: HashMap<u32, String> = HashMap::new();
     let land_auto = settings.is_some_and(|settings| settings.land_auto);
@@ -251,26 +339,30 @@ fn build_overview(
         listed.push((
             order,
             u64::MAX - record.updated_unix_ms,
-            json!({
-                "id": record.id, "title": title, "state": record.state, "stage": word,
-                "word": word.words(),
-                "tone": status::tone(record.state.as_str()),
-                "revision": record.revision, "updated_unix_ms": record.updated_unix_ms,
-                "waiting": record.waiting,
-                "status": status,
-                "flow": flow,
-                "agent": record.state.is_open().then(|| view::task_agent(record)),
-            }),
+            TaskRow {
+                id: record.id,
+                title,
+                state: record.state,
+                stage: word,
+                word: word.words().to_string(),
+                tone: status::tone(record.state.as_str()),
+                revision: record.revision,
+                updated_unix_ms: record.updated_unix_ms,
+                waiting: record.waiting.clone(),
+                status,
+                flow,
+                agent: record.state.is_open().then(|| view::task_agent(record)),
+            },
         ));
         working += usize::from(record.state.is_open() && word == Word::InProgress);
     }
     // ^ This chat's own pending approvals, each with the web's fields: an approval's For you row
     // is one of them.
-    let approvals_open: Vec<Value> = pending
+    let approvals_open: Vec<ApprovalItem> = pending
         .into_iter()
         .filter_map(|line| approval_item(line, |task| titles.get(&task).cloned()))
         .collect();
-    let for_you: Vec<Value> = turns
+    let for_you: Vec<ForYou> = turns
         .iter()
         .map(|turn| turn_row(turn, &approvals_open))
         .collect();
@@ -312,7 +404,7 @@ fn build_overview(
         .max();
     // ^ The Tasks and For you marks, as a chat row counts its own (`ChatCounts`),
     // and the Threads pill's count.
-    let mut counts = json!(you.counts.get(viewer.name()).copied().unwrap_or_default());
+    let mut counts = you.counts.get(viewer.name()).copied().unwrap_or_default();
     let mut feed = Vec::new();
     if let Some(dir) = &chat_dir {
         let named = settings
@@ -329,34 +421,33 @@ fn build_overview(
             you,
             past_days.unwrap_or(TaskConfig::default().chats_thread_past_days),
         );
-        counts["threads"] = json!(open);
+        counts.threads = Some(open);
         feed = said;
     }
-    json!({
-        "project": scope.project,
-        // ^ The For you rows, the most urgent first, then the oldest (`needs::rows`).
-        "for_you": for_you,
-        "approvals": approvals_open,
-        "working": working,
-        "counts": counts,
-        // ^ What was last said in each place of this chat (docs/web-client-tasks.md "Activity").
-        "feed": feed,
-        "tasks": listed.into_iter().map(|(_, _, row)| row).collect::<Vec<_>>(),
-        "decisions": decisions(&approvals),
-        "last_reply": last_reply.map(|news| news.text),
-        "news": news,
-        // ^ The project's main chat (null when the owner set none), whose route is the project's
-        // lead: the rows of Home mark it (docs/web-client-tasks.md "Home").
-        "main_chat": store::main_chat(&scope.store),
-        // ^ The agent the New chat sheet's Default runs on.
-        "default_agent": settings.map(view::default_agent),
-        "last_unix_ms": last_unix_ms,
-    })
+    Overview {
+        project: scope.project,
+        for_you,
+        approvals: approvals_open,
+        working,
+        counts,
+        feed,
+        tasks: listed.into_iter().map(|(_, _, row)| row).collect(),
+        decisions: decisions(&approvals),
+        last_reply: last_reply.map(|news| news.text),
+        news,
+        main_chat: store::main_chat(&scope.store),
+        default_agent: settings.map(view::default_agent),
+        last_unix_ms,
+        chats: None,
+        busy: false,
+        routines: Default::default(),
+        deploying: None,
+    }
 }
 
 /// The latest decisions, newest first, with what was asked.
-fn decisions(lines: &[ApprovalLine]) -> Value {
-    let rows: Vec<Value> = lines
+fn decisions(lines: &[ApprovalLine]) -> Vec<DecisionRow> {
+    lines
         .iter()
         .enumerate()
         .rev()
@@ -378,33 +469,62 @@ fn decisions(lines: &[ApprovalLine]) -> Value {
                 }
                 _ => None,
             };
-            Some(json!({
-                "approval": id, "approved": approved, "note": note,
-                "state": result.state, "outcome": result.outcome,
-                "unix_ms": unix_ms, "owner_said": owner_said,
-                "action": asked.map(|(action, _)| action),
-                "task": asked.and_then(|(_, task)| task),
-                "session": asked.filter(|(action, _)| *action == "run").map(|_| owner::run_session(id)),
+            Some(DecisionRow {
+                approval: id.clone(),
+                approved: *approved,
+                note: note.clone(),
+                state: result.state,
+                outcome: result.outcome.clone(),
+                unix_ms: *unix_ms,
+                owner_said: *owner_said,
+                action: asked.map(|(action, _)| action),
+                task: asked.and_then(|(_, task)| task),
+                session: asked
+                    .filter(|(action, _)| *action == "run")
+                    .map(|_| owner::run_session(id)),
                 // ^ An approved run ended: the page reads the chat's line of it again.
-                "ran": lines.iter().any(|line| matches!(line, ApprovalLine::Ran { id: of, .. } if of == id)),
-            }))
+                ran: lines
+                    .iter()
+                    .any(|line| matches!(line, ApprovalLine::Ran { id: of, .. } if of == id)),
+            })
         })
         .take(DECISIONS_SHOWN)
-        .collect();
-    json!(rows)
+        .collect()
+}
+
+/// A decided approval and what it asked.
+#[derive(Clone, Serialize, TS)]
+struct DecisionRow {
+    approval: String,
+    approved: bool,
+    note: Option<String>,
+    state: wsx_core::task::chat_host::DecisionState,
+    outcome: String,
+    unix_ms: u64,
+    owner_said: Option<u64>,
+    action: Option<&'static str>,
+    task: Option<u32>,
+    session: Option<String>,
+    ran: bool,
 }
 
 /// Whether the project deploys, and for a landed task whether the last deploy has its
 /// commit, so the task story can end at Deployed. `null` when the config does not parse.
-fn deployed(scope: &Scope, landed: Option<&str>) -> Value {
-    let Ok(settings) = load_task_config(&scope.path) else {
-        return Value::Null;
-    };
+fn deployed(scope: &Scope, landed: Option<&str>) -> Option<Deploy> {
+    let settings = load_task_config(&scope.path).ok()?;
     if settings.deploy_command.is_none() {
-        return json!({ "configured": false });
+        return Some(Deploy {
+            configured: false,
+            deployed: None,
+            behind: None,
+        });
     }
     let Ok(status) = ledger::deploy_status(&scope.name, &scope.path, &settings) else {
-        return json!({ "configured": true });
+        return Some(Deploy {
+            configured: true,
+            deployed: None,
+            behind: None,
+        });
     };
     let deploy = &status["deploy"];
     let has_landed = match (landed, deploy["commit"].as_str()) {
@@ -413,16 +533,71 @@ fn deployed(scope: &Scope, landed: Option<&str>) -> Value {
             .map(|count| count == 0),
         _ => Some(false),
     };
-    json!({ "configured": true, "deployed": has_landed, "behind": deploy["behind"] })
+    Some(Deploy {
+        configured: true,
+        deployed: has_landed,
+        behind: deploy["behind"].as_u64(),
+    })
+}
+
+/// Whether the project deploys, and how far its last deploy is behind.
+#[derive(Serialize, TS)]
+struct Deploy {
+    configured: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    deployed: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    behind: Option<u64>,
 }
 
 /// One task: its report, talk, timeline (the History fold), overlaps and the actions
-/// its state allows.
-pub fn detail(scope: &Scope, task: u32, can_act: bool) -> Outcome<Value> {
+/// its state allows (`GET api/tasks/<project>/t/<task>`).
+#[derive(Serialize, TS)]
+pub struct TaskDetail {
+    #[serde(flatten)]
+    summary: view::TaskSummary,
+    project: u64,
+    created_unix_ms: u64,
+    default_branch: String,
+    result: Option<wsx_core::task::WorkerResult>,
+    denials: Vec<String>,
+    waiting: Option<wsx_core::task::Waiting>,
+    checks: Vec<wsx_core::task::CheckResult>,
+    report: Option<String>,
+    talk: Vec<Talk>,
+    timeline: task::history::Timeline,
+    usage: task::usage::Usage,
+    overlaps: Vec<view::Overlap>,
+    progress: Option<Progress>,
+    agent: view::Agent,
+    stage: Word,
+    word: String,
+    conflict: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    land_blocked_by: Option<Vec<String>>,
+    deploy: Option<Deploy>,
+    flow: view::Flow,
+    status: StatusView,
+    hold: Option<String>,
+    landed_commit: Option<String>,
+    approvals: Vec<ApprovalRow>,
+    actions: Vec<&'static str>,
+}
+
+/// A task's status as its page reads it: the label and the age, and the rest of the sentence.
+#[derive(Serialize, TS)]
+struct StatusView {
+    #[serde(flatten)]
+    status: status::Status,
+    rest: String,
+    ask: Option<String>,
+}
+
+pub fn detail(scope: &Scope, task: u32, can_act: bool) -> Outcome<TaskDetail> {
     let dir = open_task(scope, task)?;
     let record = dir.read_record().map_err(internal)?;
     let log = dir.read_log().map_err(internal)?;
-    let result = view::read_result(&dir).unwrap_or(Value::Null);
+    let result = view::read_result_file(&dir);
     let report = task::report::compose(&dir, &record);
     let tasks = view::project_tasks(&scope.store).unwrap_or_default();
     let records: Vec<&TaskRecord> = tasks
@@ -435,93 +610,103 @@ pub fn detail(scope: &Scope, task: u32, can_act: bool) -> Outcome<Value> {
         .filter(|line| matches!(line, ApprovalLine::Request { task: Some(id), .. } if *id == task))
         .collect();
     let mut summary = view::task_summary(&dir, &record);
-    summary["title"] = json!(view::readable_title(&dir, &record));
-    summary["project"] = json!(scope.project);
-    summary["created_unix_ms"] = json!(record.created_unix_ms);
-    summary["default_branch"] = json!(record.default_branch);
-    summary["result"] = result["result"].clone();
-    summary["denials"] = result["denials"].clone();
-    summary["waiting"] = json!(record.waiting);
-    summary["checks"] = result["checks"].clone();
-    summary["report"] = json!(report);
-    summary["talk"] = talk(&log);
-    summary["timeline"] = json!(task::history::timeline(&log, TIMELINE_ENTRIES));
-    summary["usage"] = json!(task::usage::task(&dir));
-    summary["overlaps"] = if record.state.is_open() {
-        view::overlaps(&record, &records, true)
-    } else {
-        json!([])
-    };
+    summary.title = view::readable_title(&dir, &record);
     // ^ It asks the task host, so it is read once for the progress and the status.
     let now = task::now_unix_ms();
     let stuck = stall::stuck(&dir, &record, now);
-    summary["progress"] = progress(&dir, &record, &log, stuck.as_deref());
     let settings = load_task_config(&scope.path);
     let land_auto = settings.as_ref().is_ok_and(|settings| settings.land_auto);
-    summary["agent"] = view::task_agent(&record);
     let word = Attention::read(&scope.store, land_auto)
         .words
         .get(&record.id)
         .copied()
         .unwrap_or_default();
-    summary["stage"] = json!(word);
-    summary["word"] = json!(word.words());
-    summary["conflict"] =
-        json!(record.state == TaskState::Working && view::resolving_conflict(&dir));
-    if record.state == TaskState::Ready {
-        summary["land_blocked_by"] = json!(ledger::land_blockers(&record));
-    }
     let landed = log.iter().rev().find_map(|entry| match &entry.event {
         LogEvent::Landed { commit } => Some(commit.clone()),
         _ => None,
     });
-    summary["deploy"] = deployed(scope, landed.as_deref());
+    let deploy = deployed(scope, landed.as_deref());
     // ^ One task, so it knows whether it is stuck and deployed (docs/tasks.md "Status").
     let waiters = status::waiters(records.iter().copied(), task);
     let facts = status::Facts {
         approvals: &approvals,
         stuck: stuck.as_deref(),
-        deployed: summary["deploy"]["deployed"].as_bool(),
+        deployed: deploy.as_ref().and_then(|deploy| deploy.deployed),
         waiters: &waiters,
     };
     let status = status::status(&dir, &record, &facts, now);
-    summary["flow"] = view::flow(&record, &records, &status, &Chains::of(&tasks, land_auto));
-    summary["status"] = json!(status);
-    // ^ The page shows the label and the age itself: the rest of the sentence goes in More.
-    summary["status"]["rest"] = json!(status.rest());
-    summary["status"]["ask"] = json!(status.ask());
-    summary["hold"] = json!(record.hold);
-    summary["landed_commit"] = json!(landed);
-    summary["approvals"] = approval_rows(&approvals);
-    summary["actions"] = if can_act {
+    let flow = view::flow(&record, &records, &status, &Chains::of(&tasks, land_auto));
+    let actions = if can_act {
         let on = record.waiting.as_ref().map(|waiting| waiting.on);
-        json!(view::owner_actions(
-            record.state,
-            on,
-            summary["status"]["kind"].as_str(),
-        ))
+        view::owner_actions(record.state, on, Some(status.kind))
     } else {
-        json!([])
+        Vec::new()
     };
-    Ok(summary)
+    let (result, checks, denials) = match result {
+        Some(file) => (Some(file.result), file.checks, file.denials),
+        None => (None, Vec::new(), Vec::new()),
+    };
+    Ok(TaskDetail {
+        summary,
+        project: scope.project,
+        created_unix_ms: record.created_unix_ms,
+        default_branch: record.default_branch.clone(),
+        result,
+        denials,
+        waiting: record.waiting.clone(),
+        checks,
+        report,
+        talk: talk(&log),
+        timeline: task::history::timeline(&log, TIMELINE_ENTRIES),
+        usage: task::usage::task(&dir),
+        overlaps: if record.state.is_open() {
+            view::overlaps(&record, &records, true)
+        } else {
+            Vec::new()
+        },
+        progress: progress(&dir, &record, &log, stuck.as_deref()),
+        agent: view::task_agent(&record),
+        stage: word,
+        word: word.words().to_string(),
+        conflict: record.state == TaskState::Working && view::resolving_conflict(&dir),
+        land_blocked_by: (record.state == TaskState::Ready).then(|| ledger::land_blockers(&record)),
+        deploy,
+        flow,
+        status: StatusView {
+            rest: status.rest(),
+            ask: status.ask(),
+            status,
+        },
+        hold: record.hold.clone(),
+        landed_commit: landed,
+        approvals: approval_rows(&approvals),
+        actions,
+    })
 }
 
-/// A task's pending approvals; a request carries its label.
-/// A pending request as the page lists it among the needs, with its task's title (`task_of`).
 /// One For you row: the ask, with the fields of its approval when it is one.
-fn turn_row(turn: &Ask, approvals: &[Value]) -> Value {
-    let mut row = serde_json::to_value(turn).unwrap_or_default();
+fn turn_row(turn: &Ask, approvals: &[ApprovalItem]) -> ForYou {
     let own = approvals.iter().find(|item| {
-        turn.kind == AskKind::Approval && item["approval"].as_str() == turn.id.as_deref()
+        turn.kind == AskKind::Approval && Some(item.approval.as_str()) == turn.id.as_deref()
     });
-    if let (Some(row), Some(Value::Object(own))) = (row.as_object_mut(), own) {
-        row.extend(own.clone());
+    ForYou {
+        ask: turn.clone(),
+        label: turn.line.clone(),
+        approval: own.map(|own| own.approval.clone()),
+        action: own.map(|own| own.action),
+        revision: own.and_then(|own| own.revision),
+        commit: own.and_then(|own| own.commit.clone()),
+        path: own.and_then(|own| own.path.clone()),
+        url: own.and_then(|own| own.url.clone()),
+        why: own.and_then(|own| own.why.clone()),
+        unix_ms: own.map(|own| own.unix_ms),
     }
-    row["label"] = json!(turn.line);
-    row
 }
 
-fn approval_item(line: &ApprovalLine, task_of: impl Fn(u32) -> Option<String>) -> Option<Value> {
+fn approval_item(
+    line: &ApprovalLine,
+    task_of: impl Fn(u32) -> Option<String>,
+) -> Option<ApprovalItem> {
     let ApprovalLine::Request {
         id,
         action,
@@ -543,27 +728,40 @@ fn approval_item(line: &ApprovalLine, task_of: impl Fn(u32) -> Option<String>) -
         true => format!("in {}", run.cwd),
         false => format!("{} · in {}", run.why, run.cwd),
     });
-    Some(json!({
-        "kind": "approval", "approval": id, "action": owner::action_name(*action),
-        "label": owner::approval_label(line),
-        "task": task, "revision": revision, "commit": commit,
-        "path": path, "url": url, "why": why,
-        "title": found,
-        "unix_ms": unix_ms,
-    }))
+    Some(ApprovalItem {
+        kind: "approval",
+        approval: id.clone(),
+        action: owner::action_name(*action),
+        label: owner::approval_label(line),
+        task: *task,
+        revision: *revision,
+        commit: commit.clone(),
+        path: path.clone(),
+        url: url.clone(),
+        why,
+        title: found,
+        unix_ms: *unix_ms,
+    })
 }
 
-fn approval_rows(lines: &[&ApprovalLine]) -> Value {
-    json!(lines
+/// A task's pending approval line; a request carries its label.
+#[derive(Serialize, TS)]
+struct ApprovalRow {
+    #[serde(flatten)]
+    line: ApprovalLine,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    label: Option<String>,
+}
+
+fn approval_rows(lines: &[&ApprovalLine]) -> Vec<ApprovalRow> {
+    lines
         .iter()
-        .map(|line| {
-            let mut row = json!(line);
-            if matches!(line, ApprovalLine::Request { .. }) {
-                row["label"] = json!(owner::approval_label(line));
-            }
-            row
+        .map(|line| ApprovalRow {
+            line: (*line).clone(),
+            label: matches!(line, ApprovalLine::Request { .. })
+                .then(|| owner::approval_label(line)),
         })
-        .collect::<Vec<_>>())
+        .collect()
 }
 
 /// What the top of an open task's sheet shows: its workflow steps, whether it is stuck, the
@@ -576,37 +774,67 @@ fn progress(
     record: &TaskRecord,
     log: &[task::LogEntry],
     stuck: Option<&str>,
-) -> Value {
+) -> Option<Progress> {
     if !record.state.is_open() {
-        return Value::Null;
+        return None;
     }
     let now = log.last().and_then(|entry| match &entry.event {
-        LogEvent::Agent { text, said } => Some(json!({ "line": text, "said": said })),
+        LogEvent::Agent { text, said } => Some(ProgressNow {
+            line: text.clone(),
+            said: *said,
+        }),
         _ => None,
     });
-    json!({
-        "steps": record.steps.iter().map(|step| &step.name).collect::<Vec<_>>(),
-        "step": record.step,
-        "stuck": stuck,
-        "last_unix_ms": stall::progress_ms(dir, record),
-        "now": now,
-        "running": if record.state == TaskState::Checking { json!(record.checks) } else { Value::Null },
+    Some(Progress {
+        steps: record.steps.iter().map(|step| step.name.clone()).collect(),
+        step: record.step,
+        stuck: stuck.map(str::to_owned),
+        last_unix_ms: stall::progress_ms(dir, record),
+        now,
+        running: (record.state == TaskState::Checking).then(|| record.checks.clone()),
     })
 }
 
+/// The progress of an open task.
+#[derive(Serialize, TS)]
+struct Progress {
+    steps: Vec<String>,
+    step: u32,
+    stuck: Option<String>,
+    last_unix_ms: u64,
+    now: Option<ProgressNow>,
+    running: Option<Vec<String>>,
+}
+
+#[derive(Serialize, TS)]
+struct ProgressNow {
+    line: String,
+    said: bool,
+}
+
+/// A message the owner or the lead added or steered after the prompt.
+#[derive(Serialize, TS)]
+struct Talk {
+    from: &'static str,
+    text: String,
+    unix_ms: u64,
+}
+
 /// The messages the owner or the lead added or steered after the prompt, in order.
-fn talk(log: &[task::LogEntry]) -> Value {
-    let rows: Vec<Value> = log
-        .iter()
+fn talk(log: &[task::LogEntry]) -> Vec<Talk> {
+    log.iter()
         .filter_map(|entry| match &entry.event {
             LogEvent::Message {
                 mode: MessageKind::Add | MessageKind::Steer,
                 text,
-            } => Some(json!({ "from": "owner", "text": text, "unix_ms": entry.unix_ms })),
+            } => Some(Talk {
+                from: "owner",
+                text: text.clone(),
+                unix_ms: entry.unix_ms,
+            }),
             _ => None,
         })
-        .collect();
-    json!(rows)
+        .collect()
 }
 
 /// The lead conversation, or the chat `chat`'s, after message `after`, and whether it
@@ -620,36 +848,39 @@ pub fn chat(
     (after, find, around): (Option<u64>, Option<&str>, Option<u64>),
     media: &wsx_core::media_store::Media,
     granted: &dyn Fn(&str) -> Vec<chat::Attachment>,
-) -> Outcome<Value> {
+) -> Outcome<ChatPage> {
     // ^ The first chat stays `manager` inside.
     let settings = load_task_config(&scope.path).unwrap_or_default();
     let shown = settings.lead_shown_name(&scope.name);
-    let mut manager = json!({ "shown": chat.unwrap_or(&scope.name), "name": shown });
+    let mut manager = Manager {
+        shown: chat.unwrap_or(&scope.name).to_string(),
+        name: shown.to_string(),
+        projects: None,
+        id: None,
+        private: false,
+        agent: None,
+    };
     let dir = match chat {
         None => ChatDir::main(&scope.store).map_err(internal)?,
         Some(chat) => Some(chat_in(scope, chat, 404, "not_found")?),
     };
     let Some(dir) = dir else {
-        return Ok(
-            json!({ "rows": [], "skipped": 0, "asks": [], "running": false, "busy": false, "manager": manager }),
-        );
+        return Ok(ChatPage::empty(manager));
     };
     // ^ `shown` is the chat's name (`chats::shown_name`), `name` its agent's, the lead
     // (`chats::lead_name`); `projects` where the chat runs, its own first.
-    manager["shown"] = task::chats::shown_name(&dir, &scope.name).into();
-    manager["name"] = task::chats::lead_name(&dir, settings.lead_name.as_deref()).into();
+    manager.shown = task::chats::shown_name(&dir, &scope.name);
+    manager.name = task::chats::lead_name(&dir, settings.lead_name.as_deref());
     if dir.named().is_some() {
-        manager["projects"] = task::chats::project_names(&dir).into();
+        manager.projects = Some(task::chats::project_names(&dir));
     }
-    manager["id"] = dir.name().into();
-    if task::chats::is_private(&dir) {
-        manager["private"] = true.into();
-    }
+    manager.id = Some(dir.name().to_string());
+    manager.private = task::chats::is_private(&dir);
     // ^ The agent in use now, a fallback's while one runs; a chat's own, else the lead's.
-    manager["agent"] = view::chat_agent(&dir, &settings);
+    manager.agent = Some(view::chat_agent(&dir, &settings));
     let window = task::chat::Window::new(find, after, around);
     // ^ An owner message's files show as attachments, not as their paths.
-    let mut attachments: HashMap<u64, Value> = HashMap::new();
+    let mut attachments: HashMap<u64, Vec<chat::Attachment>> = HashMap::new();
     let mut read = |window: &task::chat::Window| {
         let project = (scope.name.as_str(), scope.store.as_str());
         task::chat::read_for(Some(&dir), project, &settings, window, |entry| {
@@ -663,7 +894,7 @@ pub fn chat(
                 let (shown, files) = chat::sent_message(text, media);
                 if !files.is_empty() {
                     *text = shown;
-                    attachments.insert(*id, json!(files));
+                    attachments.insert(*id, files);
                 }
             }
         })
@@ -683,16 +914,19 @@ pub fn chat(
     };
     // ^ Where each unanswered message stands and which places the running turn answers, whole
     // in every read: the page keeps rows of earlier ones.
-    let states: serde_json::Map<String, Value> = newest
+    let states: BTreeMap<String, task::thread::MessageState> = newest
         .iter()
         .filter_map(|row| {
             let state = row
                 .message_state
                 .filter(|state| *state != task::thread::MessageState::Answered)?;
-            Some((row.id?.to_string(), json!(state)))
+            Some((row.id?.to_string(), state))
         })
         .collect();
-    let reading = json!(task::thread::reading(&newest));
+    let reading: Vec<Option<String>> = task::thread::reading(&newest)
+        .into_iter()
+        .map(|place| place.map(str::to_owned))
+        .collect();
     let replying = task::thread::replying(&newest);
     let mut newest = newest;
     let past_days = settings.chats_thread_past_days;
@@ -704,7 +938,7 @@ pub fn chat(
     let shown = |row: task::chat::ChatRow| {
         // ^ The files an owner message carries; for any other message, the pictures and
         // videos it links or shows (docs/web-client.md "Media").
-        let files = row
+        let mut files = row
             .id
             .and_then(|id| attachments.get(&id))
             .cloned()
@@ -715,48 +949,123 @@ pub fn chat(
                 )
                 .then(|| granted(&row.text))
                 .filter(|files| !files.is_empty())
-                .map(|files| json!(files))
             });
-        let mut value = serde_json::to_value(row).unwrap_or_default();
-        if let Some(files) = files {
-            value["attachments"] = files;
-        }
         // ^ An ask shows its own pictures, also one the lead's reply makes.
-        if let Some(turn) = value.get("turn").and_then(|turn| turn["text"].as_str()) {
-            let files = granted(turn);
-            if !files.is_empty() {
-                value["attachments"] = json!(files);
+        if let Some(turn) = row.turn.as_ref() {
+            let own = granted(&turn.text);
+            if !own.is_empty() {
+                files = Some(own);
             }
         }
-        value
+        RowView {
+            row,
+            attachments: files,
+        }
     };
-    let rows: Vec<Value> = page.rows.into_iter().map(shown).collect();
-    let marks: Vec<Value> = marks.into_iter().map(shown).collect();
-    let threads: Vec<Value> = threads.into_iter().map(shown).collect();
+    let rows: Vec<RowView> = page.rows.into_iter().map(shown).collect();
+    let marks: Vec<RowView> = marks.into_iter().map(shown).collect();
+    let threads: Vec<RowView> = threads.into_iter().map(shown).collect();
     let status = chat_status(&dir);
     let busy = status.as_ref().is_some_and(|status| status.busy);
     // ^ What a private chat's copy changed and the owner has not applied.
     let changes = match task::private_copy::changes(&dir) {
-        Ok(changes) => json!(changes),
-        Err(error) => json!({ "error": format!("{error:#}") }),
+        Ok(changes) => changes.map(ChatChanges::Found),
+        Err(error) => Some(ChatChanges::Failed {
+            error: format!("{error:#}"),
+        }),
     };
-    Ok(json!({
-        "manager": manager,
-        "changes": changes,
-        "rows": rows,
-        "marks": marks,
-        "threads": threads,
-        "asked": asked,
-        "states": states,
-        "reading": reading,
-        "replying": replying,
-        "skipped": page.skipped,
-        "paused_until": task::chat::paused_until(&page.log),
-        "asks": page.asks.iter().map(|ask| ask.id).collect::<Vec<_>>(),
-        "running": status.is_some(),
-        "busy": busy,
-        "activity": if busy { activity } else { None },
-    }))
+    Ok(ChatPage {
+        manager,
+        changes,
+        rows,
+        marks,
+        threads,
+        asked,
+        states,
+        reading,
+        replying,
+        skipped: page.skipped,
+        paused_until: task::chat::paused_until(&page.log),
+        asks: page.asks.iter().map(|ask| ask.id).collect(),
+        running: status.is_some(),
+        busy,
+        activity: if busy { activity } else { None },
+    })
+}
+
+/// The lead conversation or a chat's page (`GET api/tasks/<project>/chat`).
+#[derive(Serialize, TS)]
+pub struct ChatPage {
+    manager: Manager,
+    changes: Option<ChatChanges>,
+    rows: Vec<RowView>,
+    marks: Vec<RowView>,
+    threads: Vec<RowView>,
+    asked: Vec<task::owner::Asked>,
+    states: BTreeMap<String, task::thread::MessageState>,
+    reading: Vec<Option<String>>,
+    replying: Option<task::thread::Replying>,
+    skipped: usize,
+    paused_until: Option<String>,
+    asks: Vec<u64>,
+    running: bool,
+    busy: bool,
+    activity: Option<String>,
+}
+
+impl ChatPage {
+    /// A project without a main chat.
+    fn empty(manager: Manager) -> Self {
+        Self {
+            manager,
+            changes: None,
+            rows: Vec::new(),
+            marks: Vec::new(),
+            threads: Vec::new(),
+            asked: Vec::new(),
+            states: BTreeMap::new(),
+            reading: Vec::new(),
+            replying: None,
+            skipped: 0,
+            paused_until: None,
+            asks: Vec::new(),
+            running: false,
+            busy: false,
+            activity: None,
+        }
+    }
+}
+
+/// The chat a page shows: the name it is shown by and its agent's.
+#[derive(Serialize, TS)]
+struct Manager {
+    shown: String,
+    name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    projects: Option<Vec<String>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    id: Option<String>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    private: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    agent: Option<view::Agent>,
+}
+
+/// What a private chat's copy changed, or why that is unknown.
+#[derive(Serialize, TS)]
+#[serde(untagged)]
+enum ChatChanges {
+    Found(task::private_copy::Changes),
+    Failed { error: String },
+}
+
+/// A chat row with the files its message carries.
+#[derive(Serialize, TS)]
+struct RowView {
+    #[serde(flatten)]
+    row: task::chat::ChatRow,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    attachments: Option<Vec<chat::Attachment>>,
 }
 
 /// Of the chat at `dir`: how many threads are open (`thread::open_count`), the number its Threads
@@ -804,7 +1113,7 @@ fn newest_news(tail: &[ChatEntry]) -> Option<News> {
 }
 
 /// A news item as the page reads it: `{unix_ms, text, thread}`; a tap on it opens `thread`.
-#[derive(Clone, serde::Serialize)]
+#[derive(Clone, Serialize, TS)]
 struct News {
     unix_ms: u64,
     text: String,
@@ -821,9 +1130,9 @@ fn chat_contacts(
     app: &App,
     scope: &Scope,
     settings: Option<&wsx_core::model::workspace::TaskConfig>,
-    main_body: &Value,
+    main_body: &Overview,
     you: &OnceCell<Attention>,
-) -> Vec<Value> {
+) -> Vec<ChatContact> {
     let land_auto = settings.is_some_and(|settings| settings.land_auto);
     task::chats::open_rows(
         &scope.store,
@@ -831,24 +1140,34 @@ fn chat_contacts(
     )
     .into_iter()
     .map(|(dir, mut row)| {
-        let own = match row["main"] == true {
+        let own = match row.main {
             true => main_body.clone(),
             false => overview_in(app, scope, Some(dir.name()), you),
         };
-        row["news"] = own["news"].clone();
-        row["asks"] = own["counts"]["asks"].clone();
-        row["counts"]["threads"] = own["counts"]["threads"].clone();
-        row["feed"] = own["feed"].clone();
-        let first = own["for_you"].as_array().into_iter().flatten();
-        row["first"] = first
-            .into_iter()
-            .find(|turn| turn["kind"] != "check")
-            .cloned()
-            .unwrap_or(Value::Null);
-        row["busy"] = json!(false);
-        row
+        row.counts.get_or_insert_with(Default::default).threads = own.counts.threads;
+        ChatContact {
+            row,
+            news: own.news,
+            asks: own.counts.asks,
+            feed: own.feed,
+            first: own.for_you.into_iter().next(),
+            busy: false,
+        }
     })
     .collect()
+}
+
+/// One Home row: an open chat's row with its overview's news, open questions, feed and most
+/// urgent need.
+#[derive(Clone, Serialize, TS)]
+struct ChatContact {
+    #[serde(flatten)]
+    row: task::chats::ChatRow,
+    news: Option<News>,
+    asks: usize,
+    feed: Vec<task::feed::Event>,
+    first: Option<ForYou>,
+    busy: bool,
 }
 
 /// A new chat of the project, opened for the owner: its name, an optional goal and an
@@ -859,12 +1178,22 @@ pub fn new_chat(
     goal: Option<&str>,
     agent: Option<&str>,
     private: bool,
-) -> Outcome<Value> {
+) -> Outcome<ChatMade> {
     let goal = goal.map(str::trim).filter(|goal| !goal.is_empty());
     let agent = agent.filter(|agent| !agent.is_empty());
     task::chats::create(&scope.store, name, goal, agent, private)
         .map_err(|error| Fault::new(400, "invalid_chat", format!("{error:#}")))?;
-    Ok(json!({ "ok": true, "chat": name }))
+    Ok(ChatMade {
+        ok: true,
+        chat: name.to_string(),
+    })
+}
+
+/// `POST api/tasks/<project>/chats`.
+#[derive(Serialize, TS)]
+pub struct ChatMade {
+    ok: bool,
+    chat: String,
 }
 
 /// The owner applies (`seen`: the `seal` of the changes shown) or drops what a private chat's
@@ -875,7 +1204,7 @@ pub fn copy_act(
     name: &str,
     action: &str,
     seen: Option<&str>,
-) -> Outcome<Value> {
+) -> Outcome<CopyActed> {
     chat_in(scope, name, 409, "invalid_chat")?;
     let refused = |error: anyhow::Error| Fault::new(409, "invalid_chat", format!("{error:#}"));
     let files = match (action, seen) {
@@ -888,17 +1217,41 @@ pub fn copy_act(
         ("drop", _) => owner::drop_copy(name).map_err(refused)?,
         _ => return Err(Fault::new(404, "not_found", "no such action")),
     };
-    Ok(json!({ "ok": true, "chat": name, "files": files }))
+    Ok(CopyActed {
+        ok: true,
+        chat: name.to_string(),
+        files,
+    })
+}
+
+/// `POST api/tasks/<project>/chats/<name>/copy/<action>`.
+#[derive(Serialize, TS)]
+pub struct CopyActed {
+    ok: bool,
+    chat: String,
+    files: usize,
 }
 
 /// The owner closes an open chat from its header menu; its log and notes stay (docs/tasks.md
 /// "Chats"). An unknown or a closed name is refused. Closing the main chat leaves the project with none.
-pub fn close_chat(app: &App, scope: &Scope, name: &str) -> Outcome<Value> {
+pub fn close_chat(app: &App, scope: &Scope, name: &str) -> Outcome<ChatClosed> {
     chat_in(scope, name, 409, "invalid_chat")?;
     let wsx = std::env::current_exe().map_err(|error| internal(error.into()))?;
     owner::close_chat((&scope.name, &scope.path), &wsx, name, launcher(app, scope))
         .map_err(|error| Fault::new(409, "invalid_chat", format!("{error:#}")))?;
-    Ok(json!({ "ok": true, "chat": name, "state": "closed" }))
+    Ok(ChatClosed {
+        ok: true,
+        chat: name.to_string(),
+        state: "closed",
+    })
+}
+
+/// `POST api/tasks/<project>/chats/<name>/close`.
+#[derive(Serialize, TS)]
+pub struct ChatClosed {
+    ok: bool,
+    chat: String,
+    state: &'static str,
 }
 
 /// The owner sets (or, empty, clears) the name a chat is shown by (`title`) and its agent's
@@ -910,7 +1263,7 @@ pub fn rename_chat(
     name: &str,
     title: Option<&str>,
     lead: Option<&str>,
-) -> Outcome<Value> {
+) -> Outcome<ChatRenamed> {
     title
         .map_or(Ok(""), task::chats::checked_title)
         .and(lead.map_or(Ok(""), task::chats::checked_lead))
@@ -918,39 +1271,93 @@ pub fn rename_chat(
     chat_in(scope, name, 409, "invalid_chat")?;
     let (title, lead) = task::chats::rename(name, title, lead)
         .map_err(|error| Fault::new(409, "invalid_chat", format!("{error:#}")))?;
-    Ok(json!({ "ok": true, "chat": name, "title": title, "lead": lead }))
+    Ok(ChatRenamed {
+        ok: true,
+        chat: name.to_string(),
+        title,
+        lead,
+    })
+}
+
+/// `POST api/tasks/<project>/chats/<name>/rename`.
+#[derive(Serialize, TS)]
+pub struct ChatRenamed {
+    ok: bool,
+    chat: String,
+    title: String,
+    lead: String,
 }
 
 /// The owner dismisses an open chat's row from Home; the chat, its repo and its tasks go on
 /// (`chats_home`, docs/tasks.md "Chats"). An unknown or a closed name is refused.
-pub fn dismiss_chat(scope: &Scope, name: &str) -> Outcome<Value> {
+pub fn dismiss_chat(scope: &Scope, name: &str) -> Outcome<ChatDismissed> {
     chat_in(scope, name, 409, "invalid_chat")?;
     task::chats_home::dismiss(name, task::now_unix_ms())
         .map_err(|error| Fault::new(409, "invalid_chat", format!("{error:#}")))?;
-    Ok(json!({ "ok": true, "chat": name, "listed": false }))
+    Ok(ChatDismissed {
+        ok: true,
+        chat: name.to_string(),
+        listed: false,
+    })
+}
+
+/// `POST api/tasks/<project>/chats/<name>/dismiss`.
+#[derive(Serialize, TS)]
+pub struct ChatDismissed {
+    ok: bool,
+    chat: String,
+    listed: bool,
 }
 
 /// The owner puts an open chat in a Home folder, or in none (`folder` null). An unknown or a
 /// closed name, or a bad folder name, is refused (`chats_home::set_folder`).
-pub fn set_chat_folder(scope: &Scope, name: &str, folder: Option<&str>) -> Outcome<Value> {
+pub fn set_chat_folder(scope: &Scope, name: &str, folder: Option<&str>) -> Outcome<ChatFiled> {
     chat_in(scope, name, 409, "invalid_chat")?;
     task::chats_home::set_folder(name, folder)
         .map_err(|error| Fault::new(409, "invalid_chat", format!("{error:#}")))?;
-    Ok(json!({ "ok": true, "chat": name, "folder": folder.map(str::trim) }))
+    Ok(ChatFiled {
+        ok: true,
+        chat: name.to_string(),
+        folder: folder.map(|folder| folder.trim().to_string()),
+    })
+}
+
+/// `POST api/tasks/<project>/chats/<name>/folder`.
+#[derive(Serialize, TS)]
+pub struct ChatFiled {
+    ok: bool,
+    chat: String,
+    folder: Option<String>,
 }
 
 /// The `[[agents]]` entries a chat may run on, for the New chat sheet.
-pub fn chat_agents() -> Value {
-    json!(task::chats::agent_entries()
-        .into_iter()
-        .map(|(name, agent)| json!({
-            "name": name,
-            "adapter": agent.adapter,
-            "model": agent.model,
-            // ^ A private chat runs on one of these only (docs/tasks.md "Private chats").
-            "local": task::local::is_local(&agent.adapter, &agent.model),
-        }))
-        .collect::<Vec<_>>())
+pub fn chat_agents() -> ChatAgents {
+    ChatAgents {
+        agents: task::chats::agent_entries()
+            .into_iter()
+            .map(|(name, agent)| ChatAgentEntry {
+                local: task::local::is_local(&agent.adapter, &agent.model),
+                name,
+                adapter: agent.adapter,
+                model: agent.model,
+            })
+            .collect(),
+    }
+}
+
+/// `GET api/tasks/agents`.
+#[derive(Serialize, TS)]
+pub struct ChatAgents {
+    agents: Vec<ChatAgentEntry>,
+}
+
+#[derive(Serialize, TS)]
+struct ChatAgentEntry {
+    name: String,
+    adapter: String,
+    model: String,
+    // ^ A private chat runs on one of these only (docs/tasks.md "Private chats").
+    local: bool,
 }
 
 /// A project's lead name as the owner reads it (`TaskConfig::lead_shown_name`).
@@ -964,18 +1371,36 @@ fn lead_name(scope: &Scope) -> String {
 /// The project's routines as wsxd's scheduler lists them: `{routines}`, at most 100, each last
 /// run with the id of its events message, or with `error` when the scheduler does not answer.
 /// ref: docs/web-client-tasks.md "Routines"
-pub fn routines(scope: &Scope) -> Value {
+pub fn routines(scope: &Scope) -> Routines {
     let dir = ChatDir::main(&scope.store).ok().flatten();
     match ledger::routine_rows(&scope.path, MAX_ROUTINES, true, dir.as_ref()) {
-        (rows @ Value::Array(_), counts) => json!({ "routines": rows, "counts": counts }),
-        (failed, _) => json!({ "routines": [], "error": failed["error"] }),
+        (ledger::RoutineList::Rows(routines), counts) => Routines {
+            routines,
+            counts: Some(counts),
+            error: None,
+        },
+        (ledger::RoutineList::Failed { error }, _) => Routines {
+            routines: Vec::new(),
+            counts: None,
+            error: Some(error),
+        },
     }
+}
+
+/// `GET api/tasks/<project>/routines`.
+#[derive(Serialize, TS)]
+pub struct Routines {
+    routines: Vec<ledger::RoutineRow>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    counts: Option<wsx_core::routine::Counts>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    error: Option<String>,
 }
 
 /// `run`, `enable` or `disable` for the routine `name` through wsxd's scheduler, then the list
 /// as `routines` gives it. The scheduler refuses a routine that does not exist or is already
 /// running (409). ref: docs/web-client-tasks.md "Routines"
-pub fn routine_act(scope: &Scope, name: &str, action: &str) -> Outcome<Value> {
+pub fn routine_act(scope: &Scope, name: &str, action: &str) -> Outcome<Routines> {
     use wsx_core::routine::{self, Action};
     let client = wsx_core::runtime::Client::local();
     let sent = match action {
@@ -999,33 +1424,50 @@ pub fn routine_act(scope: &Scope, name: &str, action: &str) -> Outcome<Value> {
 /// project (`@`) but the one the owner writes in (`chat`, else this project's main chat), each as
 /// `{id, name, project}`: `id` is what `wsx chat say --to` takes, `name` the shown name. The
 /// rows are the Home list's (`chat_contacts`). ref: docs/web-client-tasks.md "Project screen"
-pub fn mentions(app: &App, scope: &Scope, chat: Option<&str>) -> Outcome<Value> {
+pub fn mentions(app: &App, scope: &Scope, chat: Option<&str>) -> Outcome<Mentions> {
     let skills = crate::commands::owner_skills(&scope.path);
     let current = chat
         .map(str::to_string)
         .or_else(|| store::main_chat(&scope.store))
         .unwrap_or_default();
-    let chats: Vec<Value> = scopes(&chat::snapshot(&app.client)?, &app.site.access)
+    let chats: Vec<MentionChat> = scopes(&chat::snapshot(&app.client)?, &app.site.access)
         .iter()
         .flat_map(|other| {
             // ^ Only the names: not `chat_contacts`, which reads every chat's overview.
             task::chats::open_rows(&other.store, &Attention::default())
                 .into_iter()
-                .filter(|(_, row)| row["listed"] == true)
-                .map(|(_, row)| (row["name"].clone(), row["shown"].clone(), row["goal"].clone()))
-                .collect::<Vec<_>>()
-                .into_iter()
-                .map(move |(name, shown, goal)| {
-                    json!({ "id": name, "name": shown, "goal": goal, "project": other.name })
+                .filter(|(_, row)| row.listed)
+                .map(|(_, row)| MentionChat {
+                    id: row.name,
+                    name: row.naming.shown,
+                    goal: row.goal,
+                    project: other.name.clone(),
                 })
+                .collect::<Vec<_>>()
         })
-        .filter(|row| row["id"] != json!(current))
+        .filter(|row| row.id != current)
         .collect();
-    Ok(json!({
-        "skills": skills.commands,
-        "truncated": skills.truncated,
-        "chats": chats,
-    }))
+    Ok(Mentions {
+        skills: skills.commands,
+        truncated: skills.truncated,
+        chats,
+    })
+}
+
+/// `GET api/tasks/<project>/mentions`.
+#[derive(Serialize, TS)]
+pub struct Mentions {
+    skills: Vec<crate::commands::Command>,
+    truncated: bool,
+    chats: Vec<MentionChat>,
+}
+
+#[derive(Serialize, TS)]
+struct MentionChat {
+    id: String,
+    name: String,
+    goal: String,
+    project: String,
 }
 
 fn message(text: &str, what: &str) -> Outcome<String> {
@@ -1043,7 +1485,7 @@ fn message(text: &str, what: &str) -> Outcome<String> {
 }
 
 /// One request to a task's host. The host's refusal is a 409 with its reason.
-pub fn act(scope: &Scope, task: u32, request: HostRequest) -> Outcome<Value> {
+pub fn act(scope: &Scope, task: u32, request: HostRequest) -> Outcome<ActAnswer> {
     match &request {
         HostRequest::Land => {}
         HostRequest::Hold { reason, .. } => {
@@ -1077,7 +1519,21 @@ pub fn act(scope: &Scope, task: u32, request: HostRequest) -> Outcome<Value> {
     if !response.ok {
         return Err(Fault::new(409, "refused", response.message));
     }
-    Ok(json!({ "ok": true, "state": response.state, "message": response.message }))
+    Ok(ActAnswer {
+        ok: true,
+        state: Some(response.state),
+        message: Some(response.message),
+    })
+}
+
+/// The answer of a task's action: its host's state and words (`POST api/tasks/<project>/t/<task>/<action>`).
+#[derive(Serialize, TS)]
+pub struct ActAnswer {
+    ok: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    state: Option<TaskState>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    message: Option<String>,
 }
 
 /// A picture kept with a task's look, an image or a video. `file` is its name in the task's
@@ -1092,21 +1548,23 @@ pub fn picture(scope: &Scope, task: u32, file: &str) -> Outcome<(Vec<u8>, &'stat
 
 /// The owner dismisses an open question: `wsx chat dismiss <id>` without `WSX_TASK_ACTOR`
 /// (docs/tasks.md "Chat host"); a reply that is not an open question is a 409.
-pub fn dismiss(scope: &Scope, id: u64) -> Outcome<Value> {
-    run_wsx(scope, vec!["chat".into(), "dismiss".into(), id.to_string()])
+pub fn dismiss(scope: &Scope, id: u64) -> Outcome<crate::http::Done> {
+    run_wsx(scope, vec!["chat".into(), "dismiss".into(), id.to_string()])?;
+    Ok(crate::http::Done::ok())
 }
 
 /// The owner read a thread of the chat `chat`, else of the main one: `wsx chat read-thread <key>`
 /// (docs/design/task-threads.md "Threads view").
-pub fn read_thread(scope: &Scope, key: &str, chat: Option<&str>) -> Outcome<Value> {
+pub fn read_thread(scope: &Scope, key: &str, chat: Option<&str>) -> Outcome<crate::http::Done> {
     let mut argv = vec!["chat".into(), "read-thread".into(), key.into()];
     argv.extend(chat.map(|chat| format!("--chat={chat}")));
-    run_wsx(scope, argv)
+    run_wsx(scope, argv)?;
+    Ok(crate::http::Done::ok())
 }
 
 /// `wsx task <command> <task>`: `close`, and `hand` and `handback` (`hand --back`), which open and
 /// close the hand session the way the CLI does (docs/tasks.md "By hand").
-pub fn run_task(scope: &Scope, command: &str, task: u32) -> Outcome<Value> {
+pub fn run_task(scope: &Scope, command: &str, task: u32) -> Outcome<ActAnswer> {
     // ^ The pages offer Close only for a ready task that changed nothing, and so does this route.
     if command == "close" {
         let record = open_task(scope, task)?.read_record().map_err(internal)?;
@@ -1115,7 +1573,12 @@ pub fn run_task(scope: &Scope, command: &str, task: u32) -> Outcome<Value> {
             return Err(Fault::new(409, "refused", why.to_string()));
         }
     }
-    run_wsx(scope, view::action_argv(command, task.into()))
+    run_wsx(scope, view::action_argv(command, task.into()))?;
+    Ok(ActAnswer {
+        ok: true,
+        state: None,
+        message: None,
+    })
 }
 
 /// Run `wsx <argv> -p <project> --json` as the owner and return its JSON answer.
@@ -1166,7 +1629,7 @@ pub fn say(
     text: &str,
     quote: Option<Quote>,
     thread: Option<Thread>,
-) -> Outcome<Value> {
+) -> Outcome<SayAnswer> {
     let text = message(text, "the message")?;
     if let Some(chat) = chat {
         chat_in(scope, chat, 404, "not_found")?;
@@ -1189,23 +1652,43 @@ pub fn say(
     if !response.ok {
         return Err(Fault::new(409, "refused", response.message));
     }
-    Ok(json!({ "ok": true, "id": response.id, "message": response.message }))
+    Ok(SayAnswer {
+        ok: true,
+        id: response.id,
+        message: response.message,
+    })
+}
+
+/// `POST api/tasks/<project>/say`: the message the lead took.
+#[derive(Serialize, TS)]
+pub struct SayAnswer {
+    ok: bool,
+    id: Option<u64>,
+    message: String,
 }
 
 /// Start an approved action. Its outcome is the decision line, which reaches the page as
 /// a `tasks` event; a deploy can run for minutes, so the answer does not wait for it.
 /// A second tap while it runs, or after it was decided, is not an error.
-pub fn approve(app: &Arc<App>, scope: Scope, id: &str) -> Outcome<Value> {
+pub fn approve(app: &Arc<App>, scope: Scope, id: &str) -> Outcome<Decided> {
     let lines = store::read_approvals(&scope.store).map_err(internal)?;
     if let Err(error) = owner::find_request(&lines, id) {
         return match owner::decided_outcome(&lines, id) {
-            Some(outcome) => Ok(json!({ "ok": true, "decided": true, "message": outcome })),
+            Some(outcome) => Ok(Decided {
+                decided: Some(true),
+                message: Some(outcome.to_string()),
+                ..Decided::ok()
+            }),
             None => Err(Fault::new(409, "not_pending", format!("{error:#}"))),
         };
     }
     let key = format!("{}/{id}", scope.store);
     if !crate::locked(&app.approving).insert(key.clone()) {
-        return Ok(json!({ "ok": true, "running": true, "message": "already running" }));
+        return Ok(Decided {
+            running: Some(true),
+            message: Some("already running".to_string()),
+            ..Decided::ok()
+        });
     }
     let wsx = std::env::current_exe().map_err(|error| internal(error.into()))?;
     let app = app.clone();
@@ -1216,13 +1699,42 @@ pub fn approve(app: &Arc<App>, scope: Scope, id: &str) -> Outcome<Value> {
         }
         crate::locked(&app.approving).remove(&key);
     });
-    Ok(json!({ "ok": true, "started": true }))
+    Ok(Decided {
+        started: Some(true),
+        ..Decided::ok()
+    })
 }
 
-pub fn deny(scope: &Scope, id: &str, note: Option<String>) -> Outcome<Value> {
+/// The answer of an approval's decision (`POST api/tasks/<project>/approvals/<id>/<decision>`).
+#[derive(Serialize, TS)]
+pub struct Decided {
+    ok: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    decided: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    running: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    started: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    message: Option<String>,
+}
+
+impl Decided {
+    fn ok() -> Self {
+        Self {
+            ok: true,
+            decided: None,
+            running: None,
+            started: None,
+            message: None,
+        }
+    }
+}
+
+pub fn deny(scope: &Scope, id: &str, note: Option<String>) -> Outcome<Decided> {
     owner::deny(&scope.name, &scope.path, id, note)
         .map_err(|error| Fault::new(409, "not_pending", format!("{error:#}")))?;
-    Ok(json!({ "ok": true }))
+    Ok(Decided::ok())
 }
 
 /// What the event observer remembers about each project's tasks between polls.
@@ -1297,55 +1809,53 @@ struct Open {
 /// The items that wait on the owner in a chat's overview, in its order: `#4: pick a layout`,
 /// `Approve land #5`, a look's words. A task's words are its row's (`needs::Ask::line`); each opens its task's
 /// thread in the chat that owns it (`own` when the row names none), titled `<name> · #<task>`.
-fn attention(name: &str, own: Option<&str>, overview: &Value) -> Vec<Open> {
+fn attention(name: &str, own: Option<&str>, overview: &Overview) -> Vec<Open> {
     let place = |chat: Option<&str>, thread: Option<String>| match (chat.or(own), thread) {
         (Some(chat), Some(thread)) => format!("#/c/{chat}/thread/{thread}"),
         (Some(chat), None) => format!("#/c/{chat}"),
         (None, _) => "#/".to_string(),
     };
-    let title = |task: Option<u64>| match task {
+    let title = |task: Option<u32>| match task {
         Some(task) => view::clip(&format!("{name} · #{task}"), 60),
         None => view::clip(name, 60),
     };
     let mut open = Vec::new();
-    for turn in overview["for_you"].as_array().into_iter().flatten() {
-        if let (Some(kind @ ("question" | "fix" | "look")), Some(task)) =
-            (turn["kind"].as_str(), turn["task"].as_u64())
+    for turn in &overview.for_you {
+        let ask = &turn.ask;
+        if let (AskKind::Question | AskKind::Fix | AskKind::Look, Some(task)) = (ask.kind, ask.task)
         {
             open.push(Open {
-                key: match kind {
-                    "look" => Key::Look(task as u32),
-                    _ => Key::Task(task as u32),
+                key: match ask.kind {
+                    AskKind::Look => Key::Look(task),
+                    _ => Key::Task(task),
                 },
                 title: title(Some(task)),
-                line: turn["line"].as_str().unwrap_or_default().to_string(),
-                url: place(turn["chat"].as_str(), Some(format!("task-{task}"))),
+                line: ask.line.clone(),
+                url: place(Some(ask.chat.as_str()), Some(format!("task-{task}"))),
             });
         }
     }
     // ^ Each request, also one behind a more urgent ask of its thread.
-    for request in overview["approvals"].as_array().into_iter().flatten() {
-        let task = request["task"].as_u64();
+    for request in &overview.approvals {
         open.push(Open {
-            key: Key::Approval(request["approval"].as_str().unwrap_or("").to_owned()),
-            title: title(task),
-            line: request["label"].as_str().unwrap_or("").to_owned(),
-            url: place(None, task.map(|task| format!("task-{task}"))),
+            key: Key::Approval(request.approval.clone()),
+            title: title(request.task),
+            line: request.label.clone(),
+            url: place(None, request.task.map(|task| format!("task-{task}"))),
         });
     }
     open
 }
 
 /// Every look that waits in an overview: its task and when it was posted.
-fn look_ids(overview: &Value) -> impl Iterator<Item = (u32, String)> + '_ {
-    overview["for_you"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter(|turn| turn["kind"] == "look")
+fn look_ids(overview: &Overview) -> impl Iterator<Item = (u32, String)> + '_ {
+    overview
+        .for_you
+        .iter()
+        .filter(|turn| turn.ask.kind == AskKind::Look)
         .filter_map(|turn| {
-            let task = turn["task"].as_u64()?;
-            Some((task as u32, format!("{task}-{}", turn["since_unix_ms"])))
+            let task = turn.ask.task?;
+            Some((task, format!("{task}-{}", turn.ask.since_unix_ms)))
         })
 }
 
@@ -1599,27 +2109,28 @@ fn flush_alerts(app: &Arc<App>, alerts: Vec<Alert>, badge: usize) {
 /// differs from the last one published.
 fn watch_overview(app: &Arc<App>, scope: &Scope, watch: &mut Watch) {
     let overview = overview(app, scope);
-    match overview["deploying"].is_null() {
+    match overview.deploying.is_none() {
         true => watch.deploying.remove(&scope.project),
         false => watch.deploying.insert(scope.project),
     };
-    let mut text = overview.to_string();
-    let waits = |body: &Value| body["counts"]["needs"].as_u64().unwrap_or(0) as usize;
+    let mut text = serde_json::to_string(&overview).unwrap_or_default();
+    let waits = |body: &Overview| body.counts.needs;
     let mut needs = waits(&overview);
-    let mut open = attention(&lead_name(scope), overview["main_chat"].as_str(), &overview);
+    let mut open = attention(&lead_name(scope), overview.main_chat.as_deref(), &overview);
     let mut looks: Vec<(u32, String)> = look_ids(&overview).collect();
     // ^ What the open chats own needs the owner too: the push and the badge count it.
     // ^ The main chat is the project's own overview above: its row is not counted again.
-    for chat in overview["chats"].as_array().into_iter().flatten() {
-        let Some(name) = chat["name"].as_str().filter(|_| chat["main"] != true) else {
+    for chat in overview.chats.iter().flatten() {
+        let name = chat.row.name.as_str();
+        if chat.row.main {
             continue;
-        };
+        }
         let own = overview_of(app, scope, Some(name));
         // ^ A change of what a chat owns is published as a `tasks` event too: its page reads its own overview again.
-        text.push_str(&own.to_string());
+        text.push_str(&serde_json::to_string(&own).unwrap_or_default());
         needs += waits(&own);
         looks.extend(look_ids(&own));
-        let private = chat["private"] == true;
+        let private = chat.row.private;
         for mut item in attention(name, Some(name), &own) {
             if private {
                 // ^ The title goes through the push service: no chat's name, no word of it.
@@ -1643,7 +2154,7 @@ fn watch_overview(app: &Arc<App>, scope: &Scope, watch: &mut Watch) {
     watch.open.insert(scope.project, open);
     if watch.overviews.get(&scope.project) != Some(&text) {
         watch.overviews.insert(scope.project, text);
-        crate::events::publish_json(app, "tasks", overview);
+        crate::events::publish(app, crate::events::ServerEvent::Tasks(Box::new(overview)));
     }
 }
 
@@ -1656,11 +2167,15 @@ fn publish_changes(app: &Arc<App>, scope: &Scope, changed: Vec<&PathBuf>) {
         };
         if let Some(chat) = store::chat_of(path) {
             // ^ Another chat's page reads its folder, the lead's its contacts.
-            let event = match store::main_chat(&scope.store).as_deref() == Some(chat) {
-                false => json!({ "project": scope.project, "chat": chat }),
-                true => json!({ "project": scope.project }),
-            };
-            crate::events::publish_json(app, "manager", event);
+            let chat =
+                (store::main_chat(&scope.store).as_deref() != Some(chat)).then(|| chat.to_string());
+            crate::events::publish(
+                app,
+                crate::events::ServerEvent::Manager(crate::events::ManagerChanged {
+                    project: scope.project,
+                    chat,
+                }),
+            );
         } else if let Some(id) = parent
             .file_name()
             .and_then(|name| name.to_str()?.parse::<u32>().ok())
@@ -1669,10 +2184,12 @@ fn publish_changes(app: &Arc<App>, scope: &Scope, changed: Vec<&PathBuf>) {
         }
     }
     for task in tasks {
-        crate::events::publish_json(
+        crate::events::publish(
             app,
-            "task",
-            json!({ "project": scope.project, "task": task }),
+            crate::events::ServerEvent::Task(crate::events::TaskChanged {
+                project: scope.project,
+                task,
+            }),
         );
     }
 }
@@ -1746,7 +2263,7 @@ pub fn watch(app: &Arc<App>, snapshot: &Snapshot, watch: &mut Watch) {
 }
 
 /// The granted projects' spend of `filter` summed (docs/web-client-tasks.md "Usage").
-pub fn usage_all(app: &App, filter: &task::usage::Filter) -> Outcome<Value> {
+pub fn usage_all(app: &App, filter: &task::usage::Filter) -> Outcome<task::usage::AllReport> {
     let snapshot = chat::snapshot(&app.client)?;
     let projects: Vec<(String, String)> = scopes(&snapshot, &app.site.access)
         .into_iter()
@@ -1759,18 +2276,17 @@ pub fn usage_all(app: &App, filter: &task::usage::Filter) -> Outcome<Value> {
 /// is served by its item's route; a file a message links goes through the chat's grant (it needs
 /// `media_download`, else the item has no `url`); an upload is in the media store or `gone`
 /// (expired).
-pub fn media(app: &App, scope: &Scope, filter: &task::media::Filter) -> Outcome<Value> {
+pub fn media(app: &App, scope: &Scope, filter: &task::media::Filter) -> Outcome<MediaPage> {
     let page = task::media::list(&scope.store, filter, &scope.path).map_err(internal)?;
     let root = app
         .site
         .allows(crate::site::Capability::MediaDownload)
         .then(|| app.root(&scope.path).ok())
         .flatten();
-    let rows: Vec<Value> = page
+    let rows: Vec<MediaRow> = page
         .items
-        .iter()
-        .map(|item| {
-            let mut row = json!(item);
+        .into_iter()
+        .map(|mut item| {
             let shown = match item.source {
                 task::media::Source::Capture => item
                     .task
@@ -1804,29 +2320,58 @@ pub fn media(app: &App, scope: &Scope, filter: &task::media::Filter) -> Outcome<
                         )
                     }),
             };
-            if let Some((url, poster, file)) = shown {
-                row["url"] = json!(url);
-                row["poster_url"] = json!(poster);
-                if let Some((mime, size)) = file {
-                    row["mime"] = json!(mime);
-                    row["size"] = json!(size);
-                }
-            } else if item.source == task::media::Source::Upload {
-                row["gone"] = json!(true);
+            // ^ An upload the store no longer holds is gone.
+            if shown.is_none() && item.source == task::media::Source::Upload {
+                item.gone = true;
             }
-            row
+            let (url, poster_url, file) = match shown {
+                Some((url, poster, file)) => (Some(url), poster, file),
+                None => (None, None, None),
+            };
+            MediaRow {
+                item,
+                url,
+                poster_url,
+                mime: file.as_ref().map(|(mime, _)| mime.clone()),
+                size: file.map(|(_, size)| size),
+            }
         })
         .collect();
-    Ok(json!({ "items": rows, "next": page.next }))
+    Ok(MediaPage {
+        items: rows,
+        next: page.next,
+    })
+}
+
+/// One page of the media archive (`GET api/tasks/<project>/media`).
+#[derive(Serialize, TS)]
+pub struct MediaPage {
+    items: Vec<MediaRow>,
+    next: Option<String>,
+}
+
+/// An item of the archive with where the page reads it: `url`, and for a file its `mime` and `size`.
+#[derive(Serialize, TS)]
+struct MediaRow {
+    #[serde(flatten)]
+    item: task::media::Item,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    url: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    poster_url: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    mime: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    size: Option<u64>,
 }
 
 /// Every granted project's overview, for a page that just opened.
-pub fn overviews(app: &App) -> Outcome<Value> {
+pub fn overviews(app: &App) -> Outcome<Vec<Overview>> {
     let snapshot = chat::snapshot(&app.client)?;
-    Ok(json!(scopes(&snapshot, &app.site.access)
+    Ok(scopes(&snapshot, &app.site.access)
         .iter()
         .map(|scope| overview(app, scope))
-        .collect::<Vec<_>>()))
+        .collect())
 }
 
 #[cfg(test)]
@@ -1923,14 +2468,13 @@ mod tests {
                 .collect()
         };
         let view = chat(&scope, Some("demo"), (None, None, None), &media, &granted).unwrap();
-        let ask = view["marks"]
-            .as_array()
-            .unwrap()
+        let ask = view
+            .marks
             .iter()
-            .find(|mark| mark["key"] == "reply-4")
+            .find(|mark| mark.row.key == "reply-4")
             .expect("the open ask is a mark");
-        assert_eq!(ask["kind"], "ask");
-        assert_eq!(ask["attachments"][0]["name"], "shot.png");
+        assert_eq!(ask.row.kind, task::chat::RowKind::Ask);
+        assert_eq!(ask.attachments.as_ref().unwrap()[0].name, "shot.png");
     }
 
     #[test]
@@ -2090,17 +2634,44 @@ mod tests {
 
     #[test]
     fn what_waits_on_the_owner_is_one_push_for_each_thread() {
-        let overview = json!({
-            "for_you": [
-                { "kind": "question", "task": 4, "chat": "demo", "line": "#4: pick a layout" },
-                { "kind": "ready", "task": 5, "chat": "demo", "line": "#5 is ready" },
-                { "kind": "look", "task": 6, "chat": "demo", "line": "#6: the header at 390 px" },
+        let ask = |kind, task: u32, line: &str| {
+            turn_row(
+                &Ask {
+                    kind,
+                    task: Some(task),
+                    chat: "demo".into(),
+                    line: line.into(),
+                    ..Ask::default()
+                },
+                &[],
+            )
+        };
+        let approval = |id: &str, task: Option<u32>, label: &str| ApprovalItem {
+            kind: "approval",
+            approval: id.into(),
+            action: "land",
+            label: label.into(),
+            task,
+            revision: None,
+            commit: None,
+            path: None,
+            url: None,
+            why: None,
+            title: None,
+            unix_ms: 0,
+        };
+        let overview = Overview {
+            for_you: vec![
+                ask(AskKind::Question, 4, "#4: pick a layout"),
+                ask(AskKind::Land, 5, "#5 is ready"),
+                ask(AskKind::Look, 6, "#6: the header at 390 px"),
             ],
-            "approvals": [
-                { "approval": "a1", "task": 5, "label": "Approve land #5" },
-                { "approval": "a2", "label": "Allow curl" },
+            approvals: vec![
+                approval("a1", Some(5), "Approve land #5"),
+                approval("a2", None, "Allow curl"),
             ],
-        });
+            ..Overview::default()
+        };
         let open = attention("Lead", Some("demo"), &overview);
         let lines: Vec<_> = open
             .iter()

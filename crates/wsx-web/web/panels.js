@@ -3,14 +3,16 @@
 // icon exists only for a project that declares a panel and a device that may run commands; the page
 // reads the last result at once, starts a run on open and on Refresh, and reads again when the run
 // is done and when the panel's `refresh` is due.
-import { api } from "./api.js";
+import { api, messageOf } from "./api.js";
 import { html, Icon, Loading, useEffect, useNow, useState } from "./lib.js";
 import { backTarget, can, goBack, sheetHash, shows, stackUnder, state, useStore } from "./store.js";
 import { SheetPage, useSheetRead } from "./ui.js";
 
-// `base`: a project's panels, or the machine card (api/machine).
-const projectPanels = (project) => `api/projects/${project}/panels`;
-const url = (base, name = "", run = false) => `${base}${name ? `/${encodeURIComponent(name)}` : ""}${run ? "?run=1" : ""}`;
+// One panel's result: a project's panel, or with no `project` the machine card. `run`: start a run now.
+const readPanel = (project, name, run) => {
+  const query = run ? { run: 1 } : {};
+  return project == null ? api("api/machine", { query }) : api(`api/projects/${project}/panels/${encodeURIComponent(name)}`, { query });
+};
 
 // "12 s ago", "3 min ago": the age of a result.
 // ^ The clock tick can be older than the read that was just made: never below 0 s.
@@ -18,10 +20,11 @@ const age = (ms) => (ms < 60000 ? `${Math.max(0, Math.floor(ms / 1000))} s ago` 
 
 // ^ The project's panels sheet, when the project has a panel.
 export function PanelsButton({ project }) {
+  /** @type {State<import("../web-types/replies").PanelInfo[]>} */
   const [names, setNames] = useState([]);
   useEffect(() => {
     if (!can("terminal_input")) return;
-    api(url(projectPanels(project))).then((value) => setNames(value.panels ?? []), () => {});
+    api(`api/projects/${project}/panels`).then((value) => setNames(value.panels), () => {});
   }, [project]);
   if (!names.length) return null;
   return html`<a class="icon-button" href=${sheetHash(project, "panels")} aria-label="Panels" title="Panels"><${Icon} name="panel" /></a>`;
@@ -128,7 +131,8 @@ const Doc = ({ doc, project }) => html`
   </div>`;
 
 // One panel: its last result, kept fresh while it is shown.
-function Panel({ base, name, project }) {
+function Panel({ name, project }) {
+  /** @type {State<import("../web-types/replies").PanelView | null>} */
   const [view, setView] = useState(null);
   const [failure, setFailure] = useState("");
   const [again, setAgain] = useState(0);
@@ -141,7 +145,7 @@ function Panel({ base, name, project }) {
       // ^ A hidden page shows nothing: no read, so no run.
       if (document.hidden) { timer = setTimeout(() => read(false), 5000); return; }
       try {
-        const value = await api(url(base, name, run));
+        const value = await readPanel(project, name, run);
         if (!live) return;
         setView(value);
         setReadAt(Date.now());
@@ -151,13 +155,13 @@ function Panel({ base, name, project }) {
         if (wait) timer = setTimeout(() => read(false), wait);
       } catch (error) {
         if (!live) return;
-        setFailure(error.message);
+        setFailure(messageOf(error));
         timer = setTimeout(() => read(false), 10000);
       }
     };
     read(true);
     return () => { live = false; clearTimeout(timer); };
-  }, [base, name, again]);
+  }, [project, name, again]);
   if (failure && !view) return html`<p class="error empty" role="alert">${failure}</p>`;
   if (!view) return html`<${Loading} />`;
   const { run } = view;
@@ -182,7 +186,8 @@ function Panel({ base, name, project }) {
 
 // The page: the project's panels, one at a time.
 export function PanelsPage({ project, onClose, grip }) {
-  const [list, failure] = useSheetRead(projectPanels(project));
+  const [list, failure] = useSheetRead(() => api(`api/projects/${project}/panels`), [project]);
+  /** @type {State<string | null>} */
   const [open, setOpen] = useState(null);
   const panels = list?.panels ?? [];
   // ^ The first panel until another is chosen.
@@ -195,7 +200,7 @@ export function PanelsPage({ project, onClose, grip }) {
           ${panels.length > 1 && html`<div class="panel-tabs segmented" role="tablist" aria-label="Panels">
             ${panels.map((panel) => html`<button class="button button-quiet button-sm" type="button" role="tab" key=${panel.name} aria-selected=${shown === panel.name} onClick=${() => setOpen(panel.name)}>${panel.name}</button>`)}
           </div>`}
-          ${shown && html`<${Panel} key=${shown} base=${projectPanels(project)} name=${shown} project=${project} />`}`}
+          ${shown && html`<${Panel} key=${shown} name=${shown} project=${project} />`}`}
     </${SheetPage}>`;
 }
 
@@ -208,7 +213,7 @@ export function MachineScreen() {
       <h1 class="title">Machine</h1>
       <div class="scroll panels">
         <section class="machine-panel" aria-label="Machine">
-          <${Panel} key=${projects.map((project) => project.id).join()} base="api/machine" name="" />
+          <${Panel} key=${projects.map((project) => project.id).join()} name="" />
         </section>
       </div>
     </div>`;

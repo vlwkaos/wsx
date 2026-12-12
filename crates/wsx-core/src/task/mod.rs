@@ -75,6 +75,7 @@ use std::path::PathBuf;
 pub const MAX_MESSAGE_BYTES: usize = 64 * 1024;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[serde(rename_all = "snake_case")]
 pub enum TaskState {
     /// An agent turn runs, also one that resolves a landing conflict.
@@ -126,6 +127,7 @@ impl TaskState {
 
 /// What a `waiting` task waits for. ref: docs/tasks.md "Store"
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[serde(rename_all = "snake_case")]
 pub enum WaitOn {
     /// An answer: the worker asked, was stopped, or its host restarted during a turn, or a wait
@@ -201,6 +203,7 @@ pub struct After {
 
 /// Why a task waits for another to land (`wsx task after --because`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[serde(rename_all = "snake_case")]
 pub enum AfterKind {
     /// It builds on the other task's change.
@@ -235,6 +238,7 @@ impl AfterKind {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct Waiting {
     pub on: WaitOn,
     /// What it waits for, in plain words.
@@ -248,6 +252,7 @@ pub struct Waiting {
 /// records it as `created_by`; its events go to that chat, or to the chat it moved to
 /// (`TaskRecord::owner_chat`, `chats::owner`). ref: docs/tasks.md "Chats"
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[serde(into = "String", try_from = "String")]
 pub enum Actor {
     #[default]
@@ -404,6 +409,7 @@ pub struct TaskRecord {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[serde(rename_all = "snake_case")]
 pub enum MessageKind {
     Prompt,
@@ -413,6 +419,7 @@ pub enum MessageKind {
 
 /// What a review decided. ref: docs/tasks.md "Review"
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[serde(rename_all = "snake_case")]
 pub enum ReviewVerdict {
     Land,
@@ -422,7 +429,20 @@ pub enum ReviewVerdict {
     None,
 }
 
+/// A task's `result.json`: the worker's result of the latest revision, what wsx ran on it and what
+/// the task host refused the worker (written by the host, read by the ledger and the web page).
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[serde(default)]
+pub struct ResultFile {
+    pub revision: u32,
+    pub result: WorkerResult,
+    pub checks: Vec<CheckResult>,
+    pub denials: Vec<String>,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct CheckResult {
     pub command: String,
     pub exit: Option<i32>,
@@ -442,6 +462,7 @@ pub struct CheckResult {
 
 /// One line of `log.jsonl`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum LogEvent {
     Created {
@@ -643,6 +664,7 @@ pub enum LogEvent {
 
 /// What started a worker turn, logged on its `result`. ref: docs/tasks.md "Usage"
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[serde(rename_all = "snake_case")]
 pub enum TurnTrigger {
     /// The task's first turn, or a workflow step's start.
@@ -689,6 +711,7 @@ impl LogEvent {
 
 /// What one turn cost, as the adapter reported it. ref: docs/tasks.md "Claude adapter"
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[serde(default)]
 pub struct TurnUsage {
     pub duration_ms: u64,
@@ -706,17 +729,18 @@ pub struct TurnUsage {
     /// The context of the turn's last model call (input, cache read and cache write tokens).
     pub context_tokens: u64,
     /// The model of the turn's last model call.
-    #[serde(skip_serializing_if = "String::is_empty")]
+    #[serde(default, skip_serializing_if = "String::is_empty")]
     pub model: String,
     /// The adapter that ran the turn (`claude`, `pi`); empty on a line from before it.
-    #[serde(skip_serializing_if = "String::is_empty")]
+    #[serde(default, skip_serializing_if = "String::is_empty")]
     pub adapter: String,
     /// Main-conversation model calls in the turn (distinct `assistant` message ids).
-    #[serde(skip_serializing_if = "is_zero")]
+    #[serde(default, skip_serializing_if = "is_zero")]
     pub calls: u32,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct LogEntry {
     pub unix_ms: u64,
     #[serde(flatten)]
@@ -882,6 +906,7 @@ pub struct RunningDeploy {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[serde(rename_all = "snake_case")]
 pub enum DeployKind {
     Deploy,
@@ -1275,6 +1300,7 @@ pub fn no_host(error: &anyhow::Error) -> bool {
 /// What a close dropped, and the ref that keeps it (`copy::keep_dropped`).
 /// ref: docs/tasks.md "Close"
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct Dropped {
     /// `refs/wsx/dropped/<task>/<unix ms>`: a commit with all of it.
     pub reference: String,
@@ -1318,6 +1344,7 @@ impl Dropped {
 
 /// The structured result a worker returns at the end of each turn.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[serde(default)]
 pub struct WorkerResult {
     pub status: String,
@@ -1344,6 +1371,7 @@ pub struct WorkerResult {
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[serde(default)]
 pub struct Decision {
     pub choice: String,
@@ -1351,6 +1379,7 @@ pub struct Decision {
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[serde(default)]
 pub struct Evidence {
     pub check: String,
@@ -1362,6 +1391,7 @@ pub struct Evidence {
 /// this", "I'll change it like this", "it's changed, check it") and the pictures. wsx posts it as
 /// one message in the task's thread; the owner answers in words.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[serde(default)]
 pub struct Look {
     pub say: String,

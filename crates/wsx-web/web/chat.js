@@ -1,6 +1,6 @@
 // Chat: the agent's own saved conversation as a typed timeline, what the agent does
 // now, the messages that wait for it, and the composer (docs/web-client-chat.md).
-import { api, resolve } from "./api.js";
+import { ApiError, api, resolve, messageOf } from "./api.js";
 import { bytes, clock, elapsed, html, Icon, keepIn, plural, readMap, useCoalescedLoad, useEffect, useExit, useFollowEnd, useLayoutEffect, useNow, useRef, useState } from "./lib.js";
 import { can, replaceRoute, shows, stateOf, state, touch, useEventLoad } from "./store.js";
 import { Markdown } from "./markdown.js";
@@ -164,7 +164,7 @@ export async function uploadFiles(picked, files, changed, fail) {
       try {
         stored = await api("api/media", { method: "PUT", query: { name: item.name }, body: item });
       } catch (failure) {
-        fail(`${item.name}: ${failure.message}`);
+        fail(`${item.name}: ${messageOf(failure)}`);
       }
     }
     if (stored?.preparing) {
@@ -217,8 +217,9 @@ export const pasteFiles = (onFiles) => can("media_upload") ? (event) => {
     const text = clipboard?.getData("text/plain") ?? "";
     if (!isLongPaste(text)) return;
     event.preventDefault();
-    const file = new File([text], `pasted-${time}.txt`, { type: "text/plain" });
-    file.pasted = { lines: lineCount(text), first: text.trimStart().split(/\r\n|\r|\n/)[0].slice(0, 80) };
+    const file = Object.assign(new File([text], `pasted-${time}.txt`, { type: "text/plain" }), {
+      pasted: { lines: lineCount(text), first: text.trimStart().split(/\r\n|\r|\n/)[0].slice(0, 80) },
+    });
     onFiles([file]);
     return;
   }
@@ -359,13 +360,14 @@ const SOURCE_WORDS = { builtin: "built-in", project: "project", user: "yours", p
 const OTHER_FIELDS = "input, select, textarea:not(.composer-field)";
 export function isolate() {
   for (const node of document.querySelectorAll(OTHER_FIELDS)) {
-    if (node.hasAttribute("data-tab-index")) continue;
+    if (!(node instanceof HTMLElement) || node.hasAttribute("data-tab-index")) continue;
     node.dataset.tabIndex = node.getAttribute("tabindex") ?? "";
     node.tabIndex = -1;
   }
 }
 export function release() {
   for (const node of document.querySelectorAll("[data-tab-index]")) {
+    if (!(node instanceof HTMLElement)) continue;
     if (node.dataset.tabIndex === "") node.removeAttribute("tabindex");
     else node.setAttribute("tabindex", node.dataset.tabIndex);
     delete node.dataset.tabIndex;
@@ -438,6 +440,7 @@ export function grow(node) {
 // the key: Arrows move, Tab and Enter pick, Escape closes.
 export function useListKeys(text) {
   const [active, setActive] = useState(0);
+  /** @type {State<string | null>} */
   const [closed, setClosed] = useState(null);
   const keys = (event, options, pick) => {
     const move = { ArrowDown: 1, ArrowUp: -1 }[event.key];
@@ -546,6 +549,7 @@ function Composer({ session, working, reply, onReply, onSent }) {
   // ^ An agent that exited is started again by the next message (docs/web-client-chat.md "Conversations").
   const resumes = !session.agent?.attached && Boolean(session.conversation);
   const ready = (Boolean(session.agent?.attached && session.agent.prompt) || resumes) && !session.exited;
+  /** @type {State<import("../web-types/replies").Commands | null>} */
   const [listing, setListing] = useState(null);
   const { active, setActive, shut, keys } = useListKeys(draft.text);
   const matches = shut ? null : matching(listing, draft.text);
@@ -606,7 +610,7 @@ function Composer({ session, working, reply, onReply, onSent }) {
       onSent(answer);
     } catch (failure) {
       // The draft stays in the field; nothing was sent.
-      setError(failure.message);
+      setError(messageOf(failure));
     }
     setBusy(false);
   };
@@ -649,6 +653,7 @@ const ANSWER_KEYS = [["enter", "Enter", "Enter"], ["escape", "Esc", "Escape"], [
 // ^ No choice is marked or filled: an approval must be a deliberate tap. An answer is
 // bound to the screen it was read from; the server refuses it when the dialog changed.
 function Question({ session, question, onAnswered }) {
+  /** @type {State<string | null>} */
   const [sent, setSent] = useState(null);
   const [busy, setBusy] = useState(false);
   const [typing, setTyping] = useState(false);
@@ -664,7 +669,7 @@ function Question({ session, question, onAnswered }) {
       setSent(question.stamp);
       setTyping(false);
     } catch (failure) {
-      setError(failure.code === "question_changed" ? "The question changed. Read it again." : failure.message);
+      setError(failure instanceof ApiError && failure.code === "question_changed" ? "The question changed. Read it again." : messageOf(failure));
     }
     setBusy(false);
     onAnswered();
@@ -754,6 +759,7 @@ export const JumpButton = ({ unread, leaving = false, onClick }) => html`
 // `finding`: the find bar is open (session.js has its button); `onFindClose` closes it.
 export function Chat({ session, onModel, finding = false, onFindClose }) {
   const id = session.id;
+  /** @type {State<import("../web-types/replies").Timeline | null>} */
   const [data, setData] = useState(null);
   // ^ The model of the newest reply, or of a switch the person made, for the top row.
   useEffect(() => { if (data?.model) onModel?.(data.model); }, [data?.model]);
@@ -769,7 +775,8 @@ export function Chat({ session, onModel, finding = false, onFindClose }) {
   const [reply, setReply] = useState(null);
   const quote = (line) => {
     setReply(line);
-    document.querySelector(".chat .composer-field")?.focus();
+    const composer = document.querySelector(".chat .composer-field");
+    if (composer instanceof HTMLElement) composer.focus();
   };
   const [logRef, menu] = useReply(quote, log);
 
@@ -803,12 +810,13 @@ export function Chat({ session, onModel, finding = false, onFindClose }) {
   useEffect(() => { if (data) load(); }, [status.key]);
 
 
-  const act = async (path, method = "POST") => {
+  // ^ One call on this session's chat (stop, send again, steer, remove); the chat is read again after it.
+  const act = async (request) => {
     try {
-      await api(`api/chat/${id}/${path}`, { method, json: {} });
+      await request();
       setFailure("");
     } catch (error) {
-      setFailure(error.message);
+      setFailure(messageOf(error));
     }
     load();
   };
@@ -879,7 +887,7 @@ export function Chat({ session, onModel, finding = false, onFindClose }) {
             attrs=${{ "data-kind": "user", "data-pending": "", "data-key": `sent-${queued.id}`, "data-quote": queued.quote ?? null }}
             after=${html`<div class="bubble-actions">
               ${queued.text && html`<${CopyText} text=${queued.text} label="Copy the sent message" />`}
-              ${can("chat_send") && html`<button class="link-action" type="button" onClick=${() => act(`queue/${queued.id}/retry`)}>Send again</button>`}
+              ${can("chat_send") && html`<button class="link-action" type="button" onClick=${() => act(() => api(`api/chat/${id}/queue/${queued.id}/retry`, { method: "POST", json: {} }))}>Send again</button>`}
             </div>`}>
             <div class="bubble-body">${queued.text && html`<${Quoted} text=${queued.text} />`}</div>
             <${Attachments} files=${queued.attachments} />
@@ -890,7 +898,7 @@ export function Chat({ session, onModel, finding = false, onFindClose }) {
             <span class="pulse" aria-hidden="true"></span>
             <span class="working-activity">${working.activity}</span>
             ${working.since_unix_ms != null && html`<span class="time">${elapsed(now - working.since_unix_ms)}</span>`}
-            ${can("chat_send") && html`<button class="link-action" type="button" onClick=${() => act("cancel")}>Stop</button>`}
+            ${can("chat_send") && html`<button class="link-action" type="button" onClick=${() => act(() => api(`api/chat/${id}/cancel`, { method: "POST", json: {} }))}>Stop</button>`}
           </div>`}
       </div>
       ${jump && html`<${JumpButton} unread=${unread} leaving=${leaving} onClick=${toEnd} />`}
@@ -904,12 +912,12 @@ export function Chat({ session, onModel, finding = false, onFindClose }) {
               <span class="queued-text">${queued.text || `${queued.attachments.length} files`}</span>
               ${steers && !queued.failed && html`<button class="icon-button" type="button" title="Send now"
                 aria-label=${`Send now, Claude takes it at its next step: ${queued.text.slice(0, 40)}`}
-                onClick=${() => act(`queue/${queued.id}/steer`)}><${Icon} name="send" /></button>`}
+                onClick=${() => act(() => api(`api/chat/${id}/queue/${queued.id}/steer`, { method: "POST", json: {} }))}><${Icon} name="send" /></button>`}
               ${queued.text && html`<${CopyText} icon text=${queued.text} label=${`Copy waiting message: ${queued.text.slice(0, 40)}`} />`}
               ${queued.failed && html`<button class="icon-button" type="button" title="Send again"
-                aria-label=${`Send again: ${queued.text.slice(0, 40)}`} onClick=${() => act(`queue/${queued.id}/retry`)}><${Icon} name="retry" /></button>`}
+                aria-label=${`Send again: ${queued.text.slice(0, 40)}`} onClick=${() => act(() => api(`api/chat/${id}/queue/${queued.id}/retry`, { method: "POST", json: {} }))}><${Icon} name="retry" /></button>`}
               <button class="icon-button" type="button" title="Remove" aria-label=${`Remove waiting message: ${queued.text.slice(0, 40)}`}
-                onClick=${() => act(`queue/${queued.id}`, "DELETE")}><${Icon} name="fail" /></button>
+                onClick=${() => act(() => api(`api/chat/${id}/queue/${queued.id}`, { method: "DELETE", json: {} }))}><${Icon} name="fail" /></button>
               ${queued.failed && html`<p class="queued-reason" role="alert">Not delivered to the agent: ${inWords(queued.failed)}</p>`}
             </li>`)}
         </ul>` : null}

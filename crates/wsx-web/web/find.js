@@ -18,7 +18,7 @@ function find(log, query) {
   const pattern = new RegExp(query.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "gi");
   const walker = document.createTreeWalker(log, NodeFilter.SHOW_TEXT);
   const ranges = [];
-  for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+  for (let node = walker.nextNode(); node instanceof Text; node = walker.nextNode()) {
     const closed = node.parentElement.closest("details:not([open])");
     if (closed && !node.parentElement.closest("summary")) continue;
     for (const match of node.data.matchAll(pattern)) {
@@ -40,6 +40,7 @@ const QUERY_MS = 250;
 export function FindBar({ log, reveal, loading, onQuery, onClose }) {
   const [query, setQuery] = useState("");
   // ^ The current match from the oldest; null starts at the newest.
+  /** @type {State<number | null>} */
   const [at, setAt] = useState(null);
   const [ranges, setRanges] = useState([]);
   const count = ranges.length;

@@ -32,7 +32,9 @@ const failedRun = (last) => Boolean(last) && last.status !== "succeeded" && last
 // chat row: a run's end comes as a message, and it carries the run's message id), and every
 // 2 s while a routine runs. `setList` takes the answer of an action and renews the project's
 // overview, whose routine counts Home shows.
+/** @returns {[import("../web-types/replies").Routines | null, (answer: import("../web-types/replies").Routines) => void]} */
 export function useRoutines(project, active, key) {
+  /** @type {State<import("../web-types/replies").Routines | null>} */
   const [list, setList] = useState(null);
   const read = useCoalescedLoad(async (current) => {
     const next = await api(`api/tasks/${project}/routines`);

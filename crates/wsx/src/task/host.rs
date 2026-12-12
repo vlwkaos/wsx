@@ -2489,20 +2489,11 @@ impl Host {
                 .iter()
                 .filter_map(|(_, record)| record.as_ref().ok())
                 .collect();
-            for row in view::overlaps(&self.record, &records, true)
-                .as_array()
-                .into_iter()
-                .flatten()
-            {
-                let Some(other) = records.iter().find(|other| row["id"] == other.id) else {
+            for row in view::overlaps(&self.record, &records, true) {
+                let Some(other) = records.iter().find(|other| row.id == other.id) else {
                     continue;
                 };
-                let paths: Vec<&str> = row["paths"]
-                    .as_array()
-                    .into_iter()
-                    .flatten()
-                    .filter_map(|path| path.as_str())
-                    .collect();
+                let paths: Vec<&str> = row.paths.iter().flatten().map(String::as_str).collect();
                 out.push(format!(
                     "Open task #{} \"{}\" ({}) shares: {}",
                     other.id,
@@ -4413,16 +4404,11 @@ impl Host {
             .filter_map(|(_, record)| record.as_ref().ok())
             .collect();
         let overlaps = view::overlaps(&self.record, &records, true);
-        for row in overlaps.as_array().into_iter().flatten() {
-            let Some((dir, _)) = tasks.iter().find(|(dir, _)| row["id"] == dir.id) else {
+        for row in &overlaps {
+            let Some((dir, _)) = tasks.iter().find(|(dir, _)| row.id == dir.id) else {
                 continue;
             };
-            let paths: Vec<&str> = row["paths"]
-                .as_array()
-                .into_iter()
-                .flatten()
-                .filter_map(|path| path.as_str())
-                .collect();
+            let paths: Vec<&str> = row.paths.iter().flatten().map(String::as_str).collect();
             let text = format!(
                 "#{} landed on {} at {commit}, changing files this task shares: {}. At your \
                  next step boundary run `git rebase {commit}`, resolve any conflict and commit, \
@@ -4434,8 +4420,8 @@ impl Host {
             );
             let request = HostRequest::Notice { text };
             match call_host(&dir.socket_path(), &request, HOST_TIMEOUT) {
-                Ok(response) => self.say(&format!("#{}: {}", row["id"], response.message)),
-                Err(error) => self.say(&format!("#{} did not hear the land: {error:#}", row["id"])),
+                Ok(response) => self.say(&format!("#{}: {}", row.id, response.message)),
+                Err(error) => self.say(&format!("#{} did not hear the land: {error:#}", row.id)),
             }
         }
     }
@@ -4626,23 +4612,23 @@ impl Host {
     }
 
     fn write_result(&self, result: &WorkerResult, checks: &[CheckResult]) {
-        let mut bytes = serde_json::to_vec_pretty(&serde_json::json!({
-            "revision": self.record.revision,
-            "result": result,
-            "checks": checks,
-            "denials": self.last_denials,
-        }))
-        .unwrap_or_default();
+        let file = wsx_core::task::ResultFile {
+            revision: self.record.revision,
+            result: result.clone(),
+            checks: checks.to_vec(),
+            denials: self.last_denials.clone(),
+        };
+        let mut bytes = serde_json::to_vec_pretty(&file).unwrap_or_default();
         if bytes.len() > MAX_RESULT_BYTES {
-            bytes = serde_json::to_vec_pretty(&serde_json::json!({
-                "revision": self.record.revision,
-                "result": WorkerResult {
+            bytes = serde_json::to_vec_pretty(&wsx_core::task::ResultFile {
+                result: WorkerResult {
                     status: "failed".into(),
                     summary: format!("the worker result was larger than {MAX_RESULT_BYTES} bytes"),
                     ..WorkerResult::default()
                 },
-                "checks": checks,
-            }))
+                denials: Vec::new(),
+                ..file
+            })
             .unwrap_or_default();
         }
         if let Err(error) = self.dir.write_file(RESULT_FILE, &bytes) {

@@ -92,6 +92,7 @@ async function confirmWithPasskey({ title, text, confirm = "Use passkey", danger
       timeout: 60_000,
     },
   });
+  if (!(credential instanceof PublicKeyCredential) || !(credential.response instanceof AuthenticatorAssertionResponse)) throw new Error("The passkey did not answer.");
   return {
     credential_id: b64url(credential.rawId),
     client_data_json: b64url(credential.response.clientDataJSON),
@@ -126,6 +127,7 @@ function SetUpPasskey({ done }) {
           timeout: 60_000,
         },
       });
+      if (!(credential instanceof PublicKeyCredential) || !(credential.response instanceof AuthenticatorAttestationResponse)) throw new Error("The passkey was not made.");
       await api("api/secrets/passkey", {
         method: "POST",
         json: {
@@ -158,7 +160,9 @@ function SetUpPasskey({ done }) {
 // The masked NAME=value field at the top of the list it adds to, and the rows it parsed.
 function Field({ list, lists, start, close, saved }) {
   const [text, setText] = useState(start);
+  /** @type {State<Array<[string, string]>>} */
   const [pending, setPending] = useState([]);
+  /** @type {State<string[]>} */
   const [skipped, setSkipped] = useState([]);
   const own = new Set(list.names.map((entry) => entry.name));
   const global = new Set(lists.find((other) => other.list === GLOBAL)?.names.map((entry) => entry.name) ?? []);
@@ -186,12 +190,12 @@ function Field({ list, lists, start, close, saved }) {
   };
   const save = async () => {
     const changes = pending.map(([name, value]) => ({ name, value }));
-    const groups = ["new", "replaces", "overrides Global"].map((kind) => [kind, pending.filter(([name]) => note(name) === kind).map(([name]) => name)]).filter(([, names]) => names.length);
+    const groups = ["new", "replaces", "overrides Global"].map((kind) => ({ kind, names: pending.filter(([name]) => note(name) === kind).map(([name]) => name) })).filter(({ names }) => names.length);
     const words = { new: "New", replaces: "Replaced", "overrides Global": "Overrides Global" };
     try {
       const assertion = await confirmWithPasskey({
         title: `Save ${pending.length} to ${listLabel(list)}`,
-        text: groups.map(([kind, names]) => `${words[kind]}: ${names.join(", ")}.`).join(" "),
+        text: groups.map(({ kind, names }) => `${words[kind]}: ${names.join(", ")}.`).join(" "),
         purpose: { kind: "save", digest: await saveDigest(list.list, changes) },
         list: list.list,
       });
@@ -246,9 +250,12 @@ function Row({ list, entry, shown, now, show, hide, copy, replace, remove, write
 }
 
 export function Secrets({ add }) {
+  /** @type {State<import("../web-types/replies").SecretsList | null>} */
   const [data, setData] = useState(null);
   const [error, setError] = useState("");
+  /** @type {State<{ list: string, name: string, value: string, until: number } | null>} */
   const [shown, setShown] = useState(null);
+  /** @type {State<{ list: string, start: string } | null>} */
   const [field, setField] = useState(null);
   const now = useNow(Boolean(shown));
   const load = () => api("api/secrets").then(setData, (failure) => setError(failure.message));
@@ -305,7 +312,7 @@ export function Secrets({ add }) {
   // ^ A project picked from Add to a project, or named by a link, shows as an empty list.
   if (field && !lists.some((list) => list.list === field.list)) {
     const project = data.projects.find((known) => known.id === field.list);
-    if (project) lists.push({ list: project.id, project: project.name, sessions: false, names: [] });
+    if (project) lists.push({ list: project.id, project: project.name, path: null, sessions: false, names: [] });
   }
   const others = data.projects.filter((project) => !lists.some((list) => list.list === project.id));
   return html`

@@ -51,15 +51,15 @@ export function noteDecisions(overview) {
 // host took but has not done (its checks run again, a conflict is being resolved) leaves nothing
 // there: the host's own words are said.
 export async function act(project, item, action) {
-  const path = item.kind === "approval" ? `approvals/${item.approval}/${action}`
-    : item.kind === "question" ? `asks/${item.ask}/${action}`
-    : `t/${item.task}/${action}`;
-  const post = (at) => api(`api/tasks/${project}/${at}`, { method: "POST", json: {} });
-  const answer = await post(path);
-  if (action === "land" && answer?.state !== "landed") {
-    toast(`#${item.task}: ${answer?.message}`);
-    await loadTasks(project);
-    return false;
+  if (item.kind === "approval") await api(`api/tasks/${project}/approvals/${item.approval}/${action}`, { method: "POST", json: {} });
+  else if (item.kind === "question") await api(`api/tasks/${project}/asks/${item.ask}/dismiss`, { method: "POST", json: {} });
+  else {
+    const answer = await api(`api/tasks/${project}/t/${item.task}/${action}`, { method: "POST", json: {} });
+    if (action === "land" && answer.state !== "landed") {
+      toast(`#${item.task}: ${answer.message}`);
+      await loadTasks(project);
+      return false;
+    }
   }
   await loadTasks(project);
 }

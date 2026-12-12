@@ -1049,7 +1049,9 @@ impl Home {
             return;
         };
         let default = load_task_config(path).ok().and_then(|config| {
-            wsx_core::task::view::agent_label(&wsx_core::task::view::default_agent(&config))
+            wsx_core::task::view::agent_label(&serde_json::json!(
+                wsx_core::task::view::default_agent(&config)
+            ))
         });
         self.new_chat = Some((project, crate::task_new_chat::NewChat::new(default)));
     }
@@ -1140,7 +1142,11 @@ impl UsageView {
         let (tx, rx) = mpsc::sync_channel(1);
         self.pending = Some(rx);
         std::thread::spawn(move || {
-            let _ = tx.send(usage::all(&stores, now_unix_ms(), &filter));
+            let _ = tx.send(serde_json::json!(usage::all(
+                &stores,
+                now_unix_ms(),
+                &filter
+            )));
         });
     }
 

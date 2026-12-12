@@ -1,5 +1,5 @@
 // Files: browse one granted project; edit text when the site allows it.
-import { api } from "./api.js";
+import { api, messageOf } from "./api.js";
 import { html, Loading, useEffect, useState } from "./lib.js";
 import { FileText, isMarkdown } from "./reader.js";
 import { can, useStore } from "./store.js";
@@ -21,7 +21,7 @@ function Editor({ project, path, text, onSaved }) {
       toast(`Saved ${path}.`);
     } catch (failure) {
       // The edited text stays in the editor so nothing typed is lost.
-      setError(failure.message);
+      setError(messageOf(failure));
     }
     setBusy(false);
   };
@@ -62,6 +62,7 @@ export function Files({ project, file: linked = "" }) {
   const store = useStore();
   const file = linked !== "" && !linked.endsWith("/");
   const path = linked.replace(/\/$/, "");
+  /** @type {State<(Partial<import("../web-types/replies").FileList> & { file?: boolean, pageToken?: string | null, error?: string, text?: string, binary?: boolean, sourceError?: string }) | null>} */
   const [view, setView] = useState(null);
   const [rendered, setRendered] = useState(true);
   const name = store.projects.find((candidate) => candidate.id === project)?.name ?? "Project";
@@ -73,12 +74,12 @@ export function Files({ project, file: linked = "" }) {
       // ^ A page over the 1 MiB text limit still shows; only its Source says why it cannot.
       const asPage = file && isPage(path);
       const [data, token] = await Promise.all([
-        asPage ? content.catch((failure) => ({ sourceError: failure.message })) : content,
+        asPage ? content.catch((failure) => ({ sourceError: messageOf(failure) })) : content,
         asPage ? api("api/file/page", { query }).then((answer) => answer.token) : null,
       ]);
       setView({ file, pageToken: token, ...data });
     } catch (failure) {
-      setView({ error: failure.message });
+      setView({ error: messageOf(failure) });
     }
   };
   useEffect(() => { read(); }, []);

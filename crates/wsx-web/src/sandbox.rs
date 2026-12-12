@@ -30,7 +30,7 @@ pub enum SandboxError {
     Conflict,
 }
 
-#[derive(Debug, serde::Serialize)]
+#[derive(Debug, serde::Serialize, ts_rs::TS)]
 pub struct Entry {
     pub name: String,
     pub directory: bool,

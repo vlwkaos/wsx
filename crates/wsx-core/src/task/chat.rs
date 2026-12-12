@@ -543,6 +543,7 @@ pub fn mark_read(dir: &ChatDir, key: &str) -> Result<()> {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[serde(rename_all = "snake_case")]
 pub enum RowKind {
     /// A message with its author: the owner's, a reply of the lead, what it sent another
@@ -563,6 +564,7 @@ pub enum RowKind {
 
 /// Who wrote a row: `owner`, `manager` (the chat's other side) or `peer:<key>` on the wire.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[serde(into = "String")]
 pub enum Speaker {
     Owner,
@@ -589,12 +591,13 @@ pub struct Names<'a> {
 
 /// One message of a `Talk` row.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct Said {
     /// Who wrote it: the other chat's agent's name, or the chat's own lead's.
     pub name: String,
     /// The other chat's key (`Party::key`) when it wrote it; none for the chat's own lead, so
     /// a client reads a bare `#n` as the right project's task.
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub peer: Option<String>,
     pub text: String,
 }
@@ -602,12 +605,13 @@ pub struct Said {
 /// One row of the chat.
 /// The card of a thread a row is about.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct About {
     /// The thread's key.
     pub thread: String,
     /// The first line of its root, of a message's or a reply's thread the log holds
     /// (`fill_quotes`), or its task's title (`title_cards`).
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub words: Option<String>,
 }
 
@@ -623,92 +627,94 @@ impl About {
 
 /// A thread's newest row after its root, as the Threads list says it under the thread's title.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct Last {
     /// None for a line of wsx (`Landed #1`), which no one says.
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub who: Option<String>,
     pub line: String,
     pub unix_ms: u64,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct ChatRow {
     pub kind: RowKind,
     /// Stable while rows come and go: `<entry kind>-<id>`, `-<n>` for an event line.
     pub key: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub id: Option<u64>,
     pub unix_ms: u64,
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub author: Option<Speaker>,
     /// The author's shown name: "You", the lead's, a peer's.
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub name: Option<String>,
     /// "Recap", "Reply", "To <name>", "Reply to <name>".
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tag: Option<String>,
     /// The line of what the message quotes, drawn from the referent (`fill_quotes`).
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub quoted: Option<String>,
     pub text: String,
     /// The line a quote of this message draws (`first_line`); of a task's root line, the task's
     /// name `#<n> <title>`, which the lists draw as the thread's title (`thread::name_tasks`).
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub quote: Option<String>,
     /// The id of the entry the message quotes: a tap goes to it at any age.
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub quoted_id: Option<u64>,
     /// The thread of the quoted entry, where a tap opens it; none for the main chat.
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub quoted_thread: Option<String>,
     /// A pointer (`ChatEvent::Reply::see`): no words, and its quote line says where the answer is.
-    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub pointer: bool,
     /// The thread these words are about and are not in (`ChatEvent::Reply::about`): the card
     /// under them opens it.
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub about: Option<About>,
     /// What the row asks the owner (`thread::mark_asks`): of a task's root, its thread's row; of
     /// a row in a thread, that ask.
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub turn: Option<Box<super::needs::Ask>>,
     /// On the row of a task that waits for the owner (`thread::mark_asks`): what lands and its
     /// title, under the `text` that says what to do and the `note` that says what to check.
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub need: Option<String>,
     /// On a `need` row: what to check.
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub note: Option<String>,
     /// An event line's leading task.
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub task: Option<u32>,
     /// A look's pictures: the names of the task's kept pictures (`pictures::save`), drawn inline.
-    #[serde(skip_serializing_if = "Vec::is_empty")]
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub pictures: Vec<String>,
     /// A `Talk` row's messages, oldest first; its `text` is empty.
-    #[serde(skip_serializing_if = "Vec::is_empty")]
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub said: Vec<Said>,
     /// A reply that asks the owner, with no owner message after it.
-    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub asks: bool,
     /// A reply wsx posted with no agent turn.
-    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub post: bool,
     /// A post's level (`wsx task post --level warn|bad`): the chats show its word and color.
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub level: Option<Level>,
     /// The approvals this reply carries, decided ones too: each goes to the reply of the turn that asked, else the newest reply before it (`carrier`; a post carries none).
-    #[serde(skip_serializing_if = "Vec::is_empty")]
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub approvals: Vec<String>,
     /// A stand-in agent wrote this reply: its name.
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub provisional: Option<String>,
     /// The lead stopped.
-    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub danger: bool,
     /// An owner message the held lead has not taken into a turn (`waiting_ids`): the chats
     /// show it as waiting, after the other rows.
-    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub queued: bool,
     /// On an owner message: where it stands (`thread::message_states`). The web reads it from
     /// the chat's `states`, whole in every read.
@@ -716,23 +722,23 @@ pub struct ChatRow {
     pub message_state: Option<super::thread::MessageState>,
     /// The key of the row this one is a reply in (`thread::place`): the thread shows it, the
     /// main chat does not, except an open ask (docs/design/task-threads.md "Threads").
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub thread: Option<String>,
     /// On a thread's root: where the thread stands (`thread::set_states`); the main chat shows it
     /// in the root's bar.
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub thread_state: Option<super::thread::ThreadState>,
     /// On a thread's root: a lead reply the owner has not read (`thread::mark_unread`).
-    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub unread: bool,
     /// On a thread's root: where it is in its life (`thread::set_life`).
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub life: Option<super::thread::ThreadLife>,
     /// On a task's thread: the task's word, shown as the thread's state.
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub word: Option<super::needs::Word>,
     /// A task's root made only so its thread is listed and opens: the main chat leaves it out.
-    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub listed_only: bool,
     /// On a task's root that no log entry wrote: the words that follow the task's number and
     /// title (`thread::follow_tasks`).
@@ -743,7 +749,7 @@ pub struct ChatRow {
     #[serde(skip)]
     pub asked: Vec<super::owner::Asked>,
     /// Of a thread's root: what happened last in it (`thread::set_life`).
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub last: Option<Last>,
 }
 

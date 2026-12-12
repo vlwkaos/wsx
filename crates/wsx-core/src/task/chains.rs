@@ -13,6 +13,7 @@ use std::collections::{HashMap, HashSet};
 /// Who has the ball at the head of a chain: a worker or its checks, or nobody who acts now. A chain that
 /// waits for the owner is `Waiting`. The bands are in this order.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[serde(rename_all = "snake_case")]
 pub enum Band {
     Moving,
@@ -23,6 +24,7 @@ pub enum Band {
 const DEPTH_SHOWN: u8 = 2;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct Place {
     /// The head of the chain, or of the parent's group, this task sits in.
     pub root: u32,
@@ -42,6 +44,7 @@ pub struct Place {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct Sibling {
     pub at: u32,
     pub of: u32,

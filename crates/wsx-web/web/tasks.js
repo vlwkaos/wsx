@@ -2,7 +2,7 @@
 // the owner and what runs in pills in the composer row that open lists over it, the `#` task picker, and a
 // task's sheet over the chat (docs/web-client-tasks.md). Fixed actions
 // go straight to wsx.
-import { api } from "./api.js";
+import { api, messageOf } from "./api.js";
 import { ago, clock, html, Icon, keepIn, readMap, useCoalescedLoad, useEffect, useFollowEnd, useLayoutEffect, useMemo, useNow, useRef, useState } from "./lib.js";
 import { backTarget, can, chatHash, goBack, leaveFor, sheetHash, shows, stackUnder, state, touch, useEventLoad, useStore } from "./store.js";
 import { Back, confirmDialog, MoreMenu, PrivateMark, SheetPage, toast, useWide } from "./ui.js";
@@ -107,7 +107,8 @@ function Reservoir({ project, open, threads, routines, onRoutines, onRun, onThre
   const [past, setPast] = useState(false);
   // ^ A focus inside the list would fall to the body when the list goes: it goes to the open pill.
   const close = () => {
-    if (node.current?.contains(document.activeElement)) document.querySelector(`.pill[data-kind=${open}]`)?.focus({ preventScroll: true });
+    const pill = document.querySelector(`.pill[data-kind=${open}]`);
+    if (node.current?.contains(document.activeElement) && pill instanceof HTMLElement) pill.focus({ preventScroll: true });
     onClose();
   };
   const now = useNow(open === "routines");
@@ -231,6 +232,7 @@ function ManagerComposer({ project, room, thread = null, reply = null, onUnquote
   const filesChanged = () => renew((count) => count + 1);
   const tasks = store.tasks[project]?.tasks ?? [];
   const typed = shut ? null : wordQuery(text, caret);
+  /** @type {State<import("../web-types/replies").Mentions | null>} */
   const [mentions, setMentions] = useState(null);
   // ^ A failed read shows its error and a Retry in the list, not "Loading…" for ever.
   const [failed, setFailed] = useState("");
@@ -290,7 +292,7 @@ function ManagerComposer({ project, room, thread = null, reply = null, onUnquote
       onSent({ id: answer.id, text: body, quoted: reply?.line ?? null });
     } catch (failure) {
       // The draft stays in the field; nothing was sent.
-      setError(failure.message);
+      setError(messageOf(failure));
     }
     setBusy(false);
   };
@@ -326,7 +328,7 @@ function ProjectShell({ project }) {
       const { session_id } = await api(`api/projects/${project.id}/shell`, { method: "POST" });
       location.hash = `#/s/${session_id}/terminal`;
     } catch (failure) {
-      toast(failure.message, { failure: true });
+      toast(messageOf(failure), { failure: true });
     }
     setBusy(false);
   };
@@ -361,7 +363,7 @@ function ChatMore({ project, chat, shown, changes, onRename }) {
       await api(`api/tasks/${project}/chats/${encodeURIComponent(chat)}/close`, { method: "POST" });
       leaveFor("#/");
     } catch (failure) {
-      toast(failure.message, { failure: true });
+      toast(messageOf(failure), { failure: true });
     }
   };
   return html`
@@ -391,7 +393,7 @@ function RenameSheet({ project, chat, value, fallback, lead = "", onDone, onClos
     try {
       await api(`api/tasks/${project}/chats/${encodeURIComponent(chat)}/rename`, { method: "POST", json: { title: field.current.value, lead: named.current.value.trim() === lead ? undefined : named.current.value } });
     } catch (failure) {
-      setError(failure.message);
+      setError(messageOf(failure));
       setBusy(false);
       return;
     }
@@ -482,6 +484,7 @@ const SHEETS = {
 // (docs/web-client-chat.md "Replies"): the rows are a snapshot of that part, no later read adds to
 // them, until `back` reads the newest part.
 function useManagerLog(id, room) {
+  /** @type {State<import("../web-types/replies").ChatPage | null>} */
   const [chat, setChat] = useState(null);
   const [failure, setFailure] = useState("");
   const [finding, setFinding] = useState(false);
@@ -544,6 +547,7 @@ function useManagerLog(id, room) {
   // ^ A tap on a quote whose bubble is not in its log (`Quote`, reply.js): the page goes to the
   // quoted entry's place (`thread`, none for the main chat), reads the chat around the entry when
   // the rows lack it, and shows it once it is drawn.
+  /** @type {State<{ id: number, until: number } | null>} */
   const [wanted, setWanted] = useState(null);
   const jumping = useRef(null);
   jumping.current = ({ id: message, thread }) => {
@@ -630,6 +634,7 @@ function useRowNodes(rows, { ready, place, own, context, draw }) {
 // what any chat owns publishes (wsx-web `watch_overview`).
 function useOverview(id, room) {
   const project = useStore().tasks[id];
+  /** @type {State<{ room: string | undefined, value: import("../web-types/replies").Overview } | null>} */
   const [own, setOwn] = useState(null);
   useEffect(() => {
     if (!room) return undefined;
@@ -650,6 +655,7 @@ export function Manager({ project: id, sheet = null, task = null, item = null, c
   const overview = useOverview(id, room);
   const { reread, seen, chat, failure, around, aroundRead, finding, setFinding, cut, loading, jump, back, findWords } = useManagerLog(id, room);
   const ready = Boolean(chat);
+  /** @type {State<{ id: number | null, text: string, quoted: string | null, thread?: string } | null>} */
   const [sent, setSent] = useState(null);
   const place = [`project-${id}`, room && `c-${room}`].filter(Boolean).join("-");
   const { log, node: logNode, away, unread, since, scrolled, toEnd, reveal } = useFollowEnd(place, ready);
@@ -660,6 +666,7 @@ export function Manager({ project: id, sheet = null, task = null, item = null, c
   // or the thread it is already in (docs/design/task-threads.md); the main composer writes new
   // messages only.
   const focusThread = useRef(false);
+  /** @type {State<{ thread: string, line: string, quote: number } | null>} */
   const [aimed, setAimed] = useState(null);
   const rootOf = (key) => everything.find((row) => row.key === key)?.thread ?? key;
   const replyTo = (line, id, key) => {
@@ -821,7 +828,7 @@ export function Manager({ project: id, sheet = null, task = null, item = null, c
     <header class="bar">
       <${Back} fallback=${room ? `#/p/${id}` : "#/"} />
       <div class="bar-title">
-        <span class="bar-label">${room ? shown : project.name}</span>${chat?.manager.private ? html`<${PrivateMark} />` : null}${chat?.changes?.files ? html`<span class="copy-count">${notApplied(chat.changes.files.length)}</span>` : null}
+        <span class="bar-label">${room ? shown : project.name}</span>${chat?.manager.private ? html`<${PrivateMark} />` : null}${chat?.changes && "files" in chat.changes ? html`<span class="copy-count">${notApplied(chat.changes.files.length)}</span>` : null}
         ${chat && html`<span class="bar-projects">${[room && chat.manager.projects?.join(", "), `${chat.manager.name} (lead)`].filter(Boolean).join(" · ")}</span>`}
         ${!managerWord && chat?.manager.agent && html`<span class="bar-model" title="Model">${agentWords(chat.manager.agent)}</span>`}
         ${managerWord && html`<span class="bar-state" key=${managerWord.replace(/ · .*/, "")} data-tone=${typing ? "working" : stopped ? "danger" : null}>${typing

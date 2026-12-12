@@ -3,6 +3,20 @@
 import { api } from "./api.js";
 import { readMap, useEffect, useState, writeMap } from "./lib.js";
 
+/**
+ * @type {{
+ *   site: import("../web-types/replies").SessionInfo["site"],
+ *   device: import("../web-types/replies").SessionInfo["device"],
+ *   projects: import("../web-types/replies").ProjectView[],
+ *   sessions: import("../web-types/replies").WorkspaceSession[],
+ *   loaded: boolean, daemon: boolean, online: boolean, newBuild: string | null,
+ *   build: import("../web-types/replies").SessionInfo["build"],
+ *   tasks: Record<number, import("../web-types/replies").Overview>,
+ *   skills: Record<number, string[]>,
+ *   push: import("../web-types/replies").PushView | null,
+ *   bar: string, hiddenTabs: string[],
+ * }}
+ */
 export const state = {
   site: null,
   device: null,
@@ -197,6 +211,7 @@ const sheetOf = (name, arg) => {
   return sheet ? { sheet } : {};
 };
 // The end of a route that has a sheet: `/thread/task-7`, `/media`.
+/** @param {{ sheet?: string, item?: string }} route */
 export const sheetSuffix = ({ sheet, item }) => sheet ? `/${sheet}${item ? `/${item}` : ""}` : "";
 // ^ A sheet's link: the open window's route and the sheet, so the chat stays under it. Outside
 // a chat of this project it is the older `#/p/<project>/<sheet>`, which App replaces by the project's chat.
@@ -218,6 +233,8 @@ export function askPlace() {
   const worker = globalThis.navigator?.serviceWorker;
   worker?.ready.then((registration) => registration.active?.postMessage({ take: true })).catch(() => {});
 }
+/** @typedef {{ screen: string, id?: number, tab?: string, chat?: string, room?: string | null, task?: number, sheet?: string, item?: string, thread?: string, tray?: string, old?: boolean, file?: string, sub?: string, add?: string | null }} Route */
+/** @returns {Route} */
 export function parseRoute(hash) {
   const [, first = "", second, third, fourth] = hash.split("/");
   if (first === "s" && Number(second)) return { screen: "session", id: Number(second), tab: third === "terminal" ? "terminal" : "chat" };
@@ -352,7 +369,7 @@ export function openOverlay(close) {
   history.pushState({ ...history.state, overlay: overlays.push(overlay) }, "");
   return () => overlay.gone ??= new Promise((done) => {
     const at = overlays.indexOf(overlay);
-    if (at < 0) return done();
+    if (at < 0) return done(undefined);
     overlay.done = done;
     // ^ The screen changed under it: its entry is no longer the current one, so nothing goes back.
     if ((history.state?.overlay ?? 0) === overlays.length) history.go(at - overlays.length);

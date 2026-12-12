@@ -116,6 +116,7 @@ impl Routine {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[serde(rename_all = "snake_case")]
 pub enum RunStatus {
     Running,
@@ -264,6 +265,7 @@ pub struct RoutineView {
 /// many failed or found something on their last run.
 /// ref: docs/web-client-tasks.md "Routines", docs/tasks.md "TUI"
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct Counts {
     pub total: usize,
     pub on: usize,

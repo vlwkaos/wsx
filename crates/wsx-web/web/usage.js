@@ -12,6 +12,7 @@ export const tokens = (count) => count < 1e3 ? String(count) : count < 1e6 ? `${
 // "$3.42 · in 12k · cache 1.2M read / 80k write · out 9k · 14 turns", as `Usage::line`.
 export const usageLine = (usage) => `${usd(usage.cost_micro_usd)} · in ${tokens(usage.input_tokens)} · cache ${tokens(usage.cache_read_tokens)} read / ${tokens(usage.cache_creation_tokens)} write · out ${tokens(usage.output_tokens)} · ${plural(usage.turns, "turn")}`;
 
+/** @type {[string, (usage: import("../web-types/replies").Usage) => string][]} */
 const ROWS = [
   ["Cost", (usage) => usd(usage.cost_micro_usd)],
   ["Input", (usage) => tokens(usage.input_tokens)],
@@ -49,6 +50,7 @@ const Bar = ({ chart, parts, share }) => html`
 // first, on one scale. A tap on a day shows its exact amounts (docs/web-client-tasks.md "Usage").
 // The token chart's rows end with the cache hit rate: a small kind is never narrower than 4 px.
 function DayRows({ days, chart, label }) {
+  /** @type {State<number | null>} */
   const [open, setOpen] = useState(null);
   const totals = days.map((day) => sum(chart.of(day)));
   const most = Math.max(1, ...totals);

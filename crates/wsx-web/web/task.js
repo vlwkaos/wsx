@@ -1,7 +1,7 @@
 // One task, in its sheet over the project chat: what it is about, where it stands, what it does now
 // and the one action when it needs the owner, then three folds at one
 // level: the report, the messages to the worker and the history (docs/web-client-tasks.md "Task thread").
-import { api } from "./api.js";
+import { api, messageOf } from "./api.js";
 import { clock, html, Icon, Loading, plural, short, useCoalescedLoad, useEffect, useState } from "./lib.js";
 import { can, useEventLoad, useStore } from "./store.js";
 import { Markdown } from "./markdown.js";
@@ -117,7 +117,7 @@ function useAction(project, task) {
     try {
       await act(project, item, name);
     } catch (failure) {
-      setError(failure.message);
+      setError(messageOf(failure));
     }
     setBusy("");
   };

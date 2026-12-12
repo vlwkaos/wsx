@@ -11,6 +11,7 @@ use std::collections::BTreeMap;
 
 /// How urgent a post of `wsx task post` is, besides the default info (no level).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(rename = "ThreadLevel"))]
 #[serde(rename_all = "lowercase")]
 pub enum Level {
     Warn,
@@ -31,6 +32,7 @@ impl Level {
 /// a row's peer carry it; a row of before chats shared a store carries a chat's project name
 /// instead, read as the name of that project's chat. ref: docs/tasks.md "Chats"
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub enum Party {
     Chat(String),
 }
@@ -686,6 +688,7 @@ pub fn instructions_digest(instructions: &str) -> String {
 
 /// What the lead asked the owner to approve.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[serde(rename_all = "snake_case")]
 pub enum ApprovalAction {
     Land,
@@ -705,6 +708,7 @@ pub enum ApprovalAction {
 
 /// The command of a `Run` request: run as given, no shell.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct RunSpec {
     pub argv: Vec<String>,
     pub cwd: String,
@@ -715,6 +719,7 @@ pub struct RunSpec {
 
 /// One line of `approvals.jsonl`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum ApprovalLine {
     Request {
@@ -783,6 +788,7 @@ pub enum ApprovalLine {
 // ^ A build drops a line whose state it does not know, and the request reads as pending
 // again: a new value needs a read that older builds survive.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[serde(rename_all = "snake_case")]
 pub enum DecisionState {
     Done,
@@ -798,6 +804,7 @@ pub enum DecisionState {
 
 /// A decision's state, and in words what the action said or why nothing ran.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[serde(from = "StoredResult")]
 pub struct DecisionResult {
     pub state: DecisionState,

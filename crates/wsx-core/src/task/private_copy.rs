@@ -39,6 +39,7 @@ struct Record {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct Change {
     /// `added`, `changed` or `deleted`.
     pub kind: &'static str,
@@ -51,6 +52,7 @@ pub struct Change {
 
 /// What the copy changed and the owner has not applied.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct Changes {
     pub files: Vec<Change>,
     /// A digest of the changed files: Apply refuses when they are no longer the ones shown.

@@ -1,6 +1,6 @@
 // A private chat's changes in its own copy of the project: the card under the chat's rows, and
 // what the owner does with them (docs/tasks.md "Private chats").
-import { api } from "./api.js";
+import { api, messageOf } from "./api.js";
 import { Frame } from "./bubbles.js";
 import { html, plural, useState } from "./lib.js";
 import { Code } from "./markdown.js";
@@ -27,7 +27,7 @@ export function CopyCard({ project, chat, lead, changes, onDone }) {
     try {
       await copyAct(project, chat, action, changes.seal);
     } catch (refused) {
-      setFailure(refused.message);
+      setFailure(messageOf(refused));
     }
     setBusy(false);
     onDone();

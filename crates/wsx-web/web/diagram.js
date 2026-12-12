@@ -12,9 +12,12 @@ const MAX_SOURCE_CHARS = 20_000;
 const MAX_KEPT = 40;
 
 let library = null;
+/** @typedef {{ url?: string, width?: number, height?: number, failed?: boolean }} Drawn */
+/** @type {Promise<unknown>} */
 let turn = Promise.resolve();
 let serial = 0;
 // Drawn diagrams by scheme and source, so a timeline refresh does not draw again.
+/** @type {Map<string, Promise<Drawn>>} */
 const kept = new Map();
 
 const token = (name) => getComputedStyle(document.documentElement).getPropertyValue(`--${name}`).trim();
@@ -37,6 +40,7 @@ function theme() {
 }
 
 // One drawing at a time: Mermaid's configuration and the two hooks below are global.
+/** @returns {Promise<Drawn>} */
 async function draw(source) {
   library ??= import(LIBRARY);
   await library;
@@ -53,7 +57,7 @@ async function draw(source) {
     document.adoptedStyleSheets = [...document.adoptedStyleSheets, sheet];
   };
   Element.prototype.setAttribute = function (name, value) {
-    if (name === "style") this.style.cssText = value;
+    if (name === "style" && (this instanceof HTMLElement || this instanceof SVGElement)) this.style.cssText = value;
     else setAttribute.call(this, name, value);
   };
   let svg;
@@ -66,7 +70,7 @@ async function draw(source) {
   // The text is HTML-serialized SVG: make it a complete XML document with a real size.
   const box = /viewBox="[-\d.]+ [-\d.]+ ([\d.]+) ([\d.]+)"/.exec(svg);
   if (!box) throw new Error("no viewBox");
-  const [width, height] = [Math.ceil(box[1]), Math.ceil(box[2])];
+  const [width, height] = [Math.ceil(Number(box[1])), Math.ceil(Number(box[2]))];
   svg = svg.replace("<metadata>", "<style>").replace("</metadata>", "</style>").replaceAll("&nbsp;", "&#160;")
     .replace(/^<svg [^>]*>/, (tag) => tag.replace(/ (width|height|style|xmlns:xlink)="[^"]*"/g, "")
       .replace("<svg ", `<svg xmlns:xlink="http://www.w3.org/1999/xlink" width="${width}" height="${height}" `));
@@ -82,11 +86,12 @@ async function draw(source) {
   return { url, width, height };
 }
 
+/** @returns {Promise<Drawn>} */
 function drawn(source, scheme) {
   const key = `${scheme}\n${source}`;
   if (!kept.has(key)) {
     const result = source.length > MAX_SOURCE_CHARS ? Promise.resolve({ failed: true })
-      : (turn = turn.then(() => draw(source)).catch(() => ({ failed: true })));
+      : draw(source).catch(() => ({ failed: true }));
     kept.set(key, result);
     if (kept.size > MAX_KEPT) {
       const [oldest, gone] = kept.entries().next().value;
@@ -116,7 +121,9 @@ const SIDEWAYS = /^(\s*(?:flowchart|graph)\s+)(LR|RL)\b/m;
 // `fallback` is the diagram's source as a code block, shown when it cannot be drawn.
 export function Diagram({ source, fallback }) {
   const scheme = useScheme();
+  /** @type {State<Drawn | null>} */
   const [diagram, setDiagram] = useState(null);
+  /** @type {State<Drawn | null>} */
   const [turned, setTurned] = useState(null);
   useEffect(() => {
     let current = true;
@@ -132,6 +139,7 @@ export function Diagram({ source, fallback }) {
   const frame = useRef();
   // Safari does not focus a tapped button, so the way back is kept here (viewer.js).
   const opener = useRef();
+  /** @type {State<number | null>} */
   const [width, setWidth] = useState(null);
   const [more, setMore] = useState("");
   const readable = Math.min(1, MIN_TEXT_PX / parseFloat(token("font-size-md")));

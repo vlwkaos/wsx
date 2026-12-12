@@ -5,8 +5,9 @@ use crate::{
     assets,
     chat::{self, Fault, Outcome},
     devices::Device,
-    events::Message,
+    events::{DaemonState, Empty, Message, ServerEvent},
     push::{Choices, SubscriptionInput},
+    routes::Table,
     sandbox::{SandboxError, MAX_TEXT_BYTES},
     site::{Capability, Panel},
     tasks::Scope,
@@ -14,21 +15,18 @@ use crate::{
 };
 use axum::{
     body::{Body, Bytes},
-    extract::{
-        ws::WebSocketUpgrade, DefaultBodyLimit, FromRequestParts, Path as UrlPath, Query, Request,
-        State,
-    },
+    extract::{ws::WebSocketUpgrade, FromRequestParts, Path as UrlPath, Query, Request, State},
     http::{header, request::Parts, HeaderMap, HeaderValue, Method, StatusCode},
     middleware::{self, Next},
     response::{
         sse::{Event, Sse},
         IntoResponse, Response,
     },
-    routing::{delete, get, post, put},
+    routing::get,
     Json, Router,
 };
-use serde::Deserialize;
-use serde_json::{json, Value};
+use serde::{Deserialize, Serialize};
+use serde_json::json;
 use std::{
     collections::HashMap,
     convert::Infallible,
@@ -38,6 +36,7 @@ use std::{
     time::{Duration, Instant},
 };
 use tokio_stream::{wrappers::ReceiverStream, StreamExt};
+use ts_rs::TS;
 use wsx_core::config::reminder::{owner_reminder_hours, set_owner_reminder};
 use wsx_core::media_store::MediaError;
 use wsx_core::runtime::{Request as Daemon, Response as DaemonResponse};
@@ -52,119 +51,110 @@ const PING: Duration = Duration::from_secs(10);
 
 type Shared = Arc<App>;
 
+pub(crate) fn routes() -> Table {
+    Table::new()
+        .other("/", get(index))
+        .other("/manifest.webmanifest", get(manifest))
+        .other("/sw.js", get(service_worker))
+        .other("/theme/{file}", get(theme_file))
+        .other("/assets/{name}", get(asset))
+        .other("/assets/{build}/{name}", get(built_asset))
+        .other("/media/{file}", get(media_get))
+        .other("/view/{token}/{*path}", get(view_get))
+        .post("/api/pair", pair)
+        .post("/api/pair/code", pair_code)
+        .get("/api/session", session)
+        .post("/api/logout", logout)
+        .other("/api/events", get(events))
+        .post("/api/presence", presence)
+        .post("/api/sessions", session_start)
+        .delete("/api/sessions/{session}", session_remove)
+        .post("/api/projects", project_add)
+        .get("/api/projects/suggest", project_suggest)
+        .delete("/api/projects/{project}", project_remove)
+        .post("/api/projects/{project}/shell", project_shell)
+        .get("/api/worktrees/{worktree}", worktree_loss)
+        .delete("/api/worktrees/{worktree}", worktree_remove)
+        .get("/api/machine", machine)
+        .get("/api/projects/{project}/panels", project_panels)
+        .get("/api/projects/{project}/panels/{name}", project_panel)
+        .get("/api/chat/{session}/timeline", timeline)
+        .post("/api/chat/{session}/send", send)
+        .get("/api/chat/{session}/commands", commands)
+        .post("/api/chat/{session}/cancel", cancel)
+        .post("/api/chat/{session}/answer", answer)
+        .delete("/api/chat/{session}/queue/{id}", queue_edit)
+        .post("/api/chat/{session}/queue/{id}/retry", queue_edit)
+        .post("/api/chat/{session}/queue/{id}/steer", queue_steer)
+        .get("/api/tasks", tasks_all)
+        .get("/api/tasks/usage", tasks_usage)
+        .get("/api/tasks/agents", tasks_agents)
+        .post("/api/tasks/{project}/chats", tasks_chat_new)
+        .post("/api/tasks/{project}/chats/{name}/close", tasks_chat_close)
+        .post(
+            "/api/tasks/{project}/chats/{name}/rename",
+            tasks_chat_rename,
+        )
+        .post(
+            "/api/tasks/{project}/chats/{name}/dismiss",
+            tasks_chat_dismiss,
+        )
+        .post(
+            "/api/tasks/{project}/chats/{name}/copy/{action}",
+            tasks_chat_copy,
+        )
+        .post(
+            "/api/tasks/{project}/chats/{name}/folder",
+            tasks_chat_folder,
+        )
+        .get("/api/tasks/{project}", tasks_overview)
+        .get("/api/tasks/{project}/chat", tasks_chat)
+        .get("/api/tasks/{project}/mentions", tasks_mentions)
+        .get("/api/tasks/{project}/routines", tasks_routines)
+        .post(
+            "/api/tasks/{project}/routines/{name}/{action}",
+            tasks_routine_act,
+        )
+        .get("/api/tasks/{project}/media", tasks_media)
+        .post("/api/tasks/{project}/say", tasks_say)
+        .get("/api/tasks/{project}/t/{task}", task_detail)
+        .post("/api/tasks/{project}/t/{task}/{action}", task_act)
+        .post(
+            "/api/tasks/{project}/approvals/{id}/{decision}",
+            task_decide,
+        )
+        .post("/api/tasks/{project}/asks/{id}/dismiss", task_dismiss)
+        .post("/api/tasks/{project}/threads/{key}/read", task_thread_read)
+        .other(
+            "/api/tasks/{project}/t/{task}/pictures/{file}",
+            get(task_picture),
+        )
+        .put("/api/media", media_put)
+        .get("/api/media/{hash}", media_state)
+        .get("/api/files", files_list)
+        // A text file is at most 1 MiB and a write carries the old and the new text.
+        .get("/api/file", file_read)
+        .put_limited("/api/file", 3 * 1024 * 1024, file_write)
+        .get("/api/file/page", file_page)
+        .other("/api/file/image", get(file_image))
+        .other("/api/terminal/{session}/ws", get(terminal_socket))
+        .get("/api/push", push_get)
+        .post("/api/push", push_set)
+        .delete("/api/push", push_delete)
+        .post("/api/push/mute", push_mute)
+        .get("/api/push/reminders", push_reminder)
+        .put("/api/push/reminders", push_reminder_set)
+        .get("/api/secrets", secrets_list)
+        .post("/api/secrets", secrets_save)
+        .post("/api/secrets/challenge", secrets_challenge)
+        .post("/api/secrets/reveal", secrets_reveal)
+        .post("/api/secrets/passkey", secrets_passkey)
+}
+
 pub fn router(app: Shared) -> Router {
     let routes = || {
-        Router::new()
-            .route("/", get(index))
-            .route("/manifest.webmanifest", get(manifest))
-            .route("/sw.js", get(service_worker))
-            .route("/theme/{file}", get(theme_file))
-            .route("/assets/{name}", get(asset))
-            .route("/assets/{build}/{name}", get(built_asset))
-            .route("/media/{file}", get(media_get))
-            .route("/view/{token}/{*path}", get(view_get))
-            .route("/api/pair", post(pair))
-            .route("/api/pair/code", post(pair_code))
-            .route("/api/session", get(session))
-            .route("/api/logout", post(logout))
-            .route("/api/events", get(events))
-            .route("/api/presence", post(presence))
-            .route("/api/sessions", post(session_start))
-            .route("/api/sessions/{session}", delete(session_remove))
-            .route("/api/projects", post(project_add))
-            .route("/api/projects/suggest", get(project_suggest))
-            .route("/api/projects/{project}", delete(project_remove))
-            .route("/api/projects/{project}/shell", post(project_shell))
-            .route(
-                "/api/worktrees/{worktree}",
-                get(worktree_loss).delete(worktree_remove),
-            )
-            .route("/api/machine", get(machine))
-            .route("/api/projects/{project}/panels", get(project_panels))
-            .route("/api/projects/{project}/panels/{name}", get(project_panel))
-            .route("/api/chat/{session}/timeline", get(timeline))
-            .route("/api/chat/{session}/send", post(send))
-            .route("/api/chat/{session}/commands", get(commands))
-            .route("/api/chat/{session}/cancel", post(cancel))
-            .route("/api/chat/{session}/answer", post(answer))
-            .route("/api/chat/{session}/queue/{id}", delete(queue_edit))
-            .route("/api/chat/{session}/queue/{id}/retry", post(queue_edit))
-            .route("/api/chat/{session}/queue/{id}/steer", post(queue_steer))
-            .route("/api/tasks", get(tasks_all))
-            .route("/api/tasks/usage", get(tasks_usage))
-            .route("/api/tasks/agents", get(tasks_agents))
-            .route("/api/tasks/{project}/chats", post(tasks_chat_new))
-            .route(
-                "/api/tasks/{project}/chats/{name}/close",
-                post(tasks_chat_close),
-            )
-            .route(
-                "/api/tasks/{project}/chats/{name}/rename",
-                post(tasks_chat_rename),
-            )
-            .route(
-                "/api/tasks/{project}/chats/{name}/dismiss",
-                post(tasks_chat_dismiss),
-            )
-            .route(
-                "/api/tasks/{project}/chats/{name}/copy/{action}",
-                post(tasks_chat_copy),
-            )
-            .route(
-                "/api/tasks/{project}/chats/{name}/folder",
-                post(tasks_chat_folder),
-            )
-            .route("/api/tasks/{project}", get(tasks_overview))
-            .route("/api/tasks/{project}/chat", get(tasks_chat))
-            .route("/api/tasks/{project}/mentions", get(tasks_mentions))
-            .route("/api/tasks/{project}/routines", get(tasks_routines))
-            .route(
-                "/api/tasks/{project}/routines/{name}/{action}",
-                post(tasks_routine_act),
-            )
-            .route("/api/tasks/{project}/media", get(tasks_media))
-            .route("/api/tasks/{project}/say", post(tasks_say))
-            .route("/api/tasks/{project}/t/{task}", get(task_detail))
-            .route("/api/tasks/{project}/t/{task}/{action}", post(task_act))
-            .route(
-                "/api/tasks/{project}/approvals/{id}/{decision}",
-                post(task_decide),
-            )
-            .route("/api/tasks/{project}/asks/{id}/dismiss", post(task_dismiss))
-            .route(
-                "/api/tasks/{project}/threads/{key}/read",
-                post(task_thread_read),
-            )
-            .route(
-                "/api/tasks/{project}/t/{task}/pictures/{file}",
-                get(task_picture),
-            )
-            .route("/api/media", put(media_put))
-            .route("/api/media/{hash}", get(media_state))
-            .route("/api/files", get(files_list))
-            // A text file is at most 1 MiB and a write carries the old and the new text.
-            .route(
-                "/api/file",
-                get(file_read)
-                    .put(file_write)
-                    .layer(DefaultBodyLimit::max(3 * 1024 * 1024)),
-            )
-            .route("/api/file/page", get(file_page))
-            .route("/api/file/image", get(file_image))
-            .route("/api/terminal/{session}/ws", get(terminal_socket))
-            .route(
-                "/api/push",
-                get(push_get).post(push_set).delete(push_delete),
-            )
-            .route("/api/push/mute", post(push_mute))
-            .route(
-                "/api/push/reminders",
-                get(push_reminder).put(push_reminder_set),
-            )
-            .route("/api/secrets", get(secrets_list).post(secrets_save))
-            .route("/api/secrets/challenge", post(secrets_challenge))
-            .route("/api/secrets/reveal", post(secrets_reveal))
-            .route("/api/secrets/passkey", post(secrets_passkey))
+        routes()
+            .into_router()
             .layer(middleware::from_fn_with_state(app.clone(), guard))
             .with_state(app.clone())
     };
@@ -457,7 +447,48 @@ struct PairInput {
     name: String,
 }
 
-async fn pair(State(app): State<Shared>, Json(input): Json<PairInput>) -> Outcome<Response> {
+/// `POST /api/pair/code`.
+#[derive(Serialize, TS)]
+struct PairCode {
+    code: String,
+    expires_in_seconds: u64,
+    url: String,
+}
+
+/// An acknowledged action with nothing to report.
+#[derive(Serialize, TS)]
+pub struct Done {
+    ok: bool,
+}
+
+impl Done {
+    pub fn ok() -> Self {
+        Self { ok: true }
+    }
+}
+
+/// `DELETE api/sessions/<id>`.
+#[derive(Serialize, TS)]
+struct SessionRemoved {
+    removed: u64,
+}
+
+/// `POST api/sessions` and `api/projects/<id>/shell`: the session that was started.
+#[derive(Serialize, TS)]
+struct Started {
+    session_id: u64,
+}
+
+/// `POST /api/pair` and `/api/logout`: whether this device is paired after the call.
+#[derive(Serialize, TS)]
+struct PairState {
+    paired: bool,
+}
+
+async fn pair(
+    State(app): State<Shared>,
+    Json(input): Json<PairInput>,
+) -> Outcome<([(header::HeaderName, String); 1], Json<PairState>)> {
     // The proxy hides the client address, so guessing is limited for the whole site.
     if !app.limiter.allow("pair", 5.0, 5.0) {
         return Err(Fault::new(
@@ -481,15 +512,14 @@ async fn pair(State(app): State<Shared>, Json(input): Json<PairInput>) -> Outcom
     );
     Ok((
         [(header::SET_COOKIE, cookie)],
-        Json(json!({ "paired": true })),
-    )
-        .into_response())
+        Json(PairState { paired: true }),
+    ))
 }
 
 /// A paired device makes the code for the next one (docs/web-client.md "Pairing"). The site
 /// grants `terminal_input`, which already gives a full shell, so a new device adds no power.
 /// The page puts the code in a link's fragment, which no request carries.
-async fn pair_code(State(app): State<Shared>, Paired(device): Paired) -> Outcome<Json<Value>> {
+async fn pair_code(State(app): State<Shared>, Paired(device): Paired) -> Outcome<Json<PairCode>> {
     allow(&app, Capability::TerminalInput, "pairing a new device")?;
     if !app.limiter.allow(&format!("code:{}", device.id), 5.0, 0.5) {
         return Err(Fault::new(
@@ -500,14 +530,17 @@ async fn pair_code(State(app): State<Shared>, Paired(device): Paired) -> Outcome
     }
     let code = blocking(|| app.devices.create_pairing())
         .map_err(|error| Fault::new(409, "pairing_refused", format!("{error:#}")))?;
-    Ok(Json(json!({
-        "code": code,
-        "expires_in_seconds": crate::devices::PAIRING_SECONDS,
-        "url": format!("{}{}", app.site.public.origin, app.site.scope()),
-    })))
+    Ok(Json(PairCode {
+        code,
+        expires_in_seconds: crate::devices::PAIRING_SECONDS,
+        url: format!("{}{}", app.site.public.origin, app.site.scope()),
+    }))
 }
 
-async fn logout(State(app): State<Shared>, Paired(device): Paired) -> Outcome<Response> {
+async fn logout(
+    State(app): State<Shared>,
+    Paired(device): Paired,
+) -> Outcome<([(header::HeaderName, String); 1], Json<PairState>)> {
     blocking(|| app.devices.revoke(&device.id))
         .map_err(|error| Fault::new(500, "device_store", format!("{error:#}")))?;
     if let Some(push) = &app.push {
@@ -529,30 +562,73 @@ async fn logout(State(app): State<Shared>, Paired(device): Paired) -> Outcome<Re
     );
     Ok((
         [(header::SET_COOKIE, cookie)],
-        Json(json!({ "paired": false })),
-    )
-        .into_response())
+        Json(PairState { paired: false }),
+    ))
 }
 
-async fn session(State(app): State<Shared>, Paired(device): Paired) -> Json<Value> {
-    Json(json!({
-        "site": {
-            "id": app.site.id,
-            "name": app.site.name,
-            "panels": app.site.panels,
-            "capabilities": app.site.capabilities,
-            "max_file_bytes": app.site.media.max_file_bytes,
-            "terminal": { "ligatures": app.site.terminal_ligatures },
-            "manage_projects": app.site.manages_projects(),
+/// `GET /api/session`: the site's grant, this device and the running build.
+#[derive(Serialize, TS)]
+struct SessionInfo {
+    site: SiteInfo,
+    device: DeviceInfo,
+    build: BuildInfo,
+    upgrade_failed: Option<String>,
+}
+
+#[derive(Serialize, TS)]
+struct SiteInfo {
+    id: String,
+    name: String,
+    panels: Vec<Panel>,
+    capabilities: Vec<Capability>,
+    max_file_bytes: u64,
+    terminal: TerminalInfo,
+    manage_projects: bool,
+}
+
+#[derive(Serialize, TS)]
+struct TerminalInfo {
+    ligatures: bool,
+}
+
+#[derive(Serialize, TS)]
+struct DeviceInfo {
+    id: String,
+    name: String,
+}
+
+#[derive(Serialize, TS)]
+struct BuildInfo {
+    version: &'static str,
+    commit: Option<&'static str>,
+    id: String,
+    started_unix: u64,
+}
+
+async fn session(State(app): State<Shared>, Paired(device): Paired) -> Outcome<Json<SessionInfo>> {
+    Ok(Json(SessionInfo {
+        site: SiteInfo {
+            id: app.site.id.clone(),
+            name: app.site.name.clone(),
+            panels: app.site.panels.clone(),
+            capabilities: app.site.capabilities.clone(),
+            max_file_bytes: app.site.media.max_file_bytes,
+            terminal: TerminalInfo {
+                ligatures: app.site.terminal_ligatures,
+            },
+            manage_projects: app.site.manages_projects(),
         },
-        "device": { "id": device.id, "name": device.name },
-        "build": {
-            "version": env!("CARGO_PKG_VERSION"),
-            "commit": assets::COMMIT,
-            "id": app.assets.build,
-            "started_unix": app.started_unix,
+        device: DeviceInfo {
+            id: device.id,
+            name: device.name,
         },
-        "upgrade_failed": crate::locked(&app.upgrade_failed).clone(),
+        build: BuildInfo {
+            version: env!("CARGO_PKG_VERSION"),
+            commit: assets::COMMIT,
+            id: app.assets.build.clone(),
+            started_unix: app.started_unix,
+        },
+        upgrade_failed: crate::locked(&app.upgrade_failed).clone(),
     }))
 }
 
@@ -704,7 +780,7 @@ async fn presence(
     State(app): State<Shared>,
     Paired(device): Paired,
     Json(input): Json<PresenceInput>,
-) -> Outcome<Json<Value>> {
+) -> Outcome<Json<Done>> {
     page_id(&input.page)?;
     let mut pages = crate::locked(&app.pages);
     let page = pages
@@ -716,7 +792,7 @@ async fn presence(
         .filter(|link| link.len() <= PLACE_BYTES)
         .take(PLACES)
         .collect();
-    Ok(Json(json!({ "ok": true })))
+    Ok(Json(Done { ok: true }))
 }
 
 /// The page's one event stream. It ends when the device is revoked.
@@ -742,11 +818,10 @@ async fn events(
         let _page = page;
         let app = &slot.app;
         let event =
-            |message: Message| Ok(Event::default().event(message.event).data(&*message.data));
+            |message: Message| Ok(Event::default().event(&*message.event).data(&*message.data));
         if sender
-            .send(event(first.unwrap_or(Message {
-                event: "daemon",
-                data: r#"{"available":false}"#.into(),
+            .send(event(first.unwrap_or_else(|| {
+                ServerEvent::Daemon(DaemonState::stopped()).into()
             })))
             .await
             .is_err()
@@ -764,23 +839,19 @@ async fn events(
             // Revocation is checked on every event and at least every ping.
             if blocking(|| authenticate(app, &headers)).is_err() {
                 let _ = sender
-                    .send(Ok(Event::default().event("revoked").data("{}")))
+                    .send(event(ServerEvent::Revoked(Empty {}).into()))
                     .await;
                 return;
             }
             let message = match next {
                 // ^ A named event, not a comment: the page sees it, so a stream that says
                 // nothing for longer is dead (docs/web-client.md "Event stream").
-                Err(_) => Message {
-                    event: "ping",
-                    data: "{}".into(),
-                },
+                Err(_) => ServerEvent::Ping(Empty {}).into(),
                 Ok(Ok(message)) => message,
                 // The page missed events: tell it to reload its state.
-                Ok(Err(tokio::sync::broadcast::error::RecvError::Lagged(_))) => Message {
-                    event: "resync",
-                    data: "{}".into(),
-                },
+                Ok(Err(tokio::sync::broadcast::error::RecvError::Lagged(_))) => {
+                    ServerEvent::Resync(Empty {}).into()
+                }
                 Ok(Err(_)) => return,
             };
             if sender.send(event(message)).await.is_err() {
@@ -798,7 +869,7 @@ async fn session_remove(
     State(app): State<Shared>,
     Paired(_): Paired,
     UrlPath(session): UrlPath<u64>,
-) -> Outcome<Json<Value>> {
+) -> Outcome<Json<SessionRemoved>> {
     need(&app, Panel::Chat)?;
     allow(&app, Capability::SessionStart, "removing a session")?;
     blocking(|| {
@@ -830,7 +901,7 @@ async fn session_remove(
                 expected_revision: revision,
             },
         )? {
-            DaemonResponse::Ack { .. } => Ok(Json(json!({ "removed": session }))),
+            DaemonResponse::Ack { .. } => Ok(Json(SessionRemoved { removed: session })),
             _ => Err(Fault::protocol("unexpected close response")),
         }
     })
@@ -866,7 +937,7 @@ async fn session_start(
     State(app): State<Shared>,
     Paired(device): Paired,
     Json(input): Json<StartInput>,
-) -> Outcome<Json<Value>> {
+) -> Outcome<Json<Started>> {
     need(&app, Panel::Chat)?;
     allow(&app, Capability::SessionStart, "starting a session")?;
     // ^ A shell is only of use where the page can type into it.
@@ -919,7 +990,7 @@ async fn session_start(
                 cols: 120,
             },
         )? {
-            DaemonResponse::Created { id, .. } => Ok(Json(json!({ "session_id": id }))),
+            DaemonResponse::Created { id, .. } => Ok(Json(Started { session_id: id })),
             _ => Err(Fault::protocol("unexpected create response")),
         }
     })
@@ -943,7 +1014,7 @@ async fn project_suggest(
     State(app): State<Shared>,
     Paired(_): Paired,
     Query(query): Query<SuggestQuery>,
-) -> Outcome<Json<Value>> {
+) -> Outcome<Json<crate::projects::Suggestions>> {
     blocking(|| crate::projects::suggest(&app, &query.q).map(Json))
 }
 
@@ -952,7 +1023,7 @@ async fn project_add(
     State(app): State<Shared>,
     Paired(_): Paired,
     Json(input): Json<ProjectInput>,
-) -> Outcome<Json<Value>> {
+) -> Outcome<Json<crate::projects::ProjectAdded>> {
     blocking(|| crate::projects::add(&app, &input.path).map(Json))
 }
 
@@ -970,7 +1041,7 @@ async fn project_remove(
     Paired(_): Paired,
     UrlPath(project): UrlPath<u64>,
     Query(query): Query<RemoveQuery>,
-) -> Outcome<Json<Value>> {
+) -> Outcome<Json<crate::projects::ProjectRemoved>> {
     blocking(|| crate::projects::remove(&app, project, query.halt).map(Json))
 }
 
@@ -995,7 +1066,7 @@ async fn worktree_loss(
     State(app): State<Shared>,
     Paired(_): Paired,
     UrlPath(worktree): UrlPath<u64>,
-) -> Outcome<Json<Value>> {
+) -> Outcome<Json<crate::projects::WorktreeLoss>> {
     may_delete_worktree(&app)?;
     blocking(|| crate::projects::worktree_loss(&app, worktree).map(Json))
 }
@@ -1005,7 +1076,7 @@ async fn worktree_remove(
     Paired(_): Paired,
     UrlPath(worktree): UrlPath<u64>,
     Query(query): Query<WorktreeQuery>,
-) -> Outcome<Json<Value>> {
+) -> Outcome<Json<crate::projects::WorktreeRemoved>> {
     may_delete_worktree(&app)?;
     blocking(|| crate::projects::worktree_remove(&app, worktree, query.confirm).map(Json))
 }
@@ -1016,7 +1087,7 @@ async fn project_shell(
     State(app): State<Shared>,
     Paired(device): Paired,
     UrlPath(project): UrlPath<u64>,
-) -> Outcome<Json<Value>> {
+) -> Outcome<Json<Started>> {
     need(&app, Panel::Terminal)?;
     allow(&app, Capability::SessionStart, "starting a session")?;
     allow(&app, Capability::TerminalInput, "starting a shell")?;
@@ -1027,7 +1098,9 @@ async fn project_shell(
         let config = crate::site::config_or_fault()?;
         let session = wsx_core::ops::project_shell(&app.client, &config, &path)
             .map_err(|error| Fault::new(409, "shell_unavailable", format!("{error:#}")))?;
-        Ok(Json(json!({ "session_id": session.0 })))
+        Ok(Json(Started {
+            session_id: session.0,
+        }))
     })
 }
 
@@ -1035,7 +1108,7 @@ async fn machine(
     State(app): State<Shared>,
     Paired(_): Paired,
     Query(query): Query<crate::panels::GetQuery>,
-) -> Outcome<Json<Value>> {
+) -> Outcome<Json<wsx_core::panel::PanelView>> {
     crate::panels::machine(&app, query).map(Json)
 }
 
@@ -1043,7 +1116,7 @@ async fn project_panels(
     State(app): State<Shared>,
     Paired(_): Paired,
     UrlPath(project): UrlPath<u64>,
-) -> Outcome<Json<Value>> {
+) -> Outcome<Json<crate::panels::PanelList>> {
     crate::panels::list(&app, project).map(Json)
 }
 
@@ -1052,7 +1125,7 @@ async fn project_panel(
     Paired(_): Paired,
     UrlPath((project, name)): UrlPath<(u64, String)>,
     Query(query): Query<crate::panels::GetQuery>,
-) -> Outcome<Json<Value>> {
+) -> Outcome<Json<wsx_core::panel::PanelView>> {
     crate::panels::get(&app, project, name, query).map(Json)
 }
 
@@ -1070,7 +1143,7 @@ async fn timeline(
     Paired(_): Paired,
     UrlPath(session): UrlPath<u64>,
     Query(query): Query<TimelineQuery>,
-) -> Outcome<Json<Value>> {
+) -> Outcome<Json<chat::Timeline>> {
     need(&app, Panel::Chat)?;
     let from = query.from.zip(query.at);
     blocking(|| {
@@ -1088,7 +1161,7 @@ async fn commands(
     State(app): State<Shared>,
     Paired(_): Paired,
     UrlPath(session): UrlPath<u64>,
-) -> Outcome<Json<Value>> {
+) -> Outcome<Json<chat::Commands>> {
     need(&app, Panel::Chat)?;
     blocking(|| app.chat.commands(&app.client, &app.site, session).map(Json))
 }
@@ -1106,7 +1179,7 @@ async fn send(
     Paired(device): Paired,
     UrlPath(session): UrlPath<u64>,
     Json(input): Json<SendInput>,
-) -> Outcome<Json<Value>> {
+) -> Outcome<Json<chat::Submitted>> {
     need(&app, Panel::Chat)?;
     act_budget(&app, &device)?;
     blocking(|| {
@@ -1123,7 +1196,7 @@ async fn queue_edit(
     Paired(_): Paired,
     method: Method,
     UrlPath((session, id)): UrlPath<(u64, u64)>,
-) -> Outcome<Json<Value>> {
+) -> Outcome<Json<chat::Queue>> {
     need(&app, Panel::Chat)?;
     let retry = method == Method::POST;
     blocking(|| app.chat.edit_queue(&app, session, id, retry).map(Json))
@@ -1134,7 +1207,7 @@ async fn queue_steer(
     State(app): State<Shared>,
     Paired(device): Paired,
     UrlPath((session, id)): UrlPath<(u64, u64)>,
-) -> Outcome<Json<Value>> {
+) -> Outcome<Json<chat::Queue>> {
     need(&app, Panel::Chat)?;
     act_budget(&app, &device)?;
     blocking(|| app.chat.steer(&app, session, id).map(Json))
@@ -1144,7 +1217,7 @@ async fn cancel(
     State(app): State<Shared>,
     Paired(_): Paired,
     UrlPath(session): UrlPath<u64>,
-) -> Outcome<Json<Value>> {
+) -> Outcome<Json<chat::ExchangeView>> {
     need(&app, Panel::Chat)?;
     blocking(|| app.chat.cancel(&app.client, &app.site, session).map(Json))
 }
@@ -1154,7 +1227,7 @@ async fn answer(
     Paired(device): Paired,
     UrlPath(session): UrlPath<u64>,
     Json(input): Json<crate::question::Answer>,
-) -> Outcome<Json<Value>> {
+) -> Outcome<Json<crate::question::Sent>> {
     need(&app, Panel::Chat)?;
     // The same budget as messages: an answer is also typed into the agent.
     act_budget(&app, &device)?;
@@ -1205,14 +1278,20 @@ async fn with_scope_long<T: Send + 'static>(
         .map_err(|_| Fault::new(500, "task_action", "the action stopped unexpectedly"))?
 }
 
-async fn tasks_all(State(app): State<Shared>, Paired(_): Paired) -> Outcome<Json<Value>> {
+async fn tasks_all(
+    State(app): State<Shared>,
+    Paired(_): Paired,
+) -> Outcome<Json<Vec<crate::tasks::Overview>>> {
     tasks_allowed(&app, false)?;
     blocking(|| crate::tasks::overviews(&app).map(Json))
 }
 
-async fn tasks_agents(State(app): State<Shared>, Paired(_): Paired) -> Outcome<Json<Value>> {
+async fn tasks_agents(
+    State(app): State<Shared>,
+    Paired(_): Paired,
+) -> Outcome<Json<crate::tasks::ChatAgents>> {
     tasks_allowed(&app, false)?;
-    Ok(Json(json!({ "agents": crate::tasks::chat_agents() })))
+    Ok(Json(crate::tasks::chat_agents()))
 }
 
 #[derive(Deserialize)]
@@ -1229,7 +1308,7 @@ async fn tasks_chat_close(
     State(app): State<Shared>,
     Paired(device): Paired,
     UrlPath((project, name)): UrlPath<(u64, String)>,
-) -> Outcome<Json<Value>> {
+) -> Outcome<Json<crate::tasks::ChatClosed>> {
     tasks_allowed(&app, true)?;
     act_budget(&app, &device)?;
     with_scope(&app, project, |scope| {
@@ -1250,7 +1329,7 @@ async fn tasks_chat_copy(
     Paired(device): Paired,
     UrlPath((project, name, action)): UrlPath<(u64, String, String)>,
     Json(input): Json<CopyInput>,
-) -> Outcome<Json<Value>> {
+) -> Outcome<Json<crate::tasks::CopyActed>> {
     tasks_allowed(&app, true)?;
     act_budget(&app, &device)?;
     with_scope(&app, project, |scope| {
@@ -1271,7 +1350,7 @@ async fn tasks_chat_rename(
     Paired(device): Paired,
     UrlPath((project, name)): UrlPath<(u64, String)>,
     Json(input): Json<RenameInput>,
-) -> Outcome<Json<Value>> {
+) -> Outcome<Json<crate::tasks::ChatRenamed>> {
     tasks_allowed(&app, true)?;
     act_budget(&app, &device)?;
     with_scope(&app, project, |scope| {
@@ -1284,7 +1363,7 @@ async fn tasks_chat_dismiss(
     State(app): State<Shared>,
     Paired(device): Paired,
     UrlPath((project, name)): UrlPath<(u64, String)>,
-) -> Outcome<Json<Value>> {
+) -> Outcome<Json<crate::tasks::ChatDismissed>> {
     tasks_allowed(&app, true)?;
     act_budget(&app, &device)?;
     with_scope(&app, project, |scope| {
@@ -1304,7 +1383,7 @@ async fn tasks_chat_folder(
     Paired(device): Paired,
     UrlPath((project, name)): UrlPath<(u64, String)>,
     Json(input): Json<FolderInput>,
-) -> Outcome<Json<Value>> {
+) -> Outcome<Json<crate::tasks::ChatFiled>> {
     tasks_allowed(&app, true)?;
     act_budget(&app, &device)?;
     with_scope(&app, project, |scope| {
@@ -1318,7 +1397,7 @@ async fn tasks_chat_new(
     Paired(device): Paired,
     UrlPath(project): UrlPath<u64>,
     Json(input): Json<ChatInput>,
-) -> Outcome<Json<Value>> {
+) -> Outcome<Json<crate::tasks::ChatMade>> {
     tasks_allowed(&app, true)?;
     act_budget(&app, &device)?;
     with_scope(&app, project, |scope| {
@@ -1337,7 +1416,7 @@ async fn tasks_usage(
     State(app): State<Shared>,
     Paired(_): Paired,
     Query(filter): Query<wsx_core::task::usage::Filter>,
-) -> Outcome<Json<Value>> {
+) -> Outcome<Json<wsx_core::task::usage::AllReport>> {
     tasks_allowed(&app, false)?;
     blocking(|| crate::tasks::usage_all(&app, &filter).map(Json))
 }
@@ -1358,7 +1437,7 @@ async fn tasks_media(
     Paired(_): Paired,
     UrlPath(project): UrlPath<u64>,
     Query(query): Query<MediaQuery>,
-) -> Outcome<Json<Value>> {
+) -> Outcome<Json<crate::tasks::MediaPage>> {
     tasks_allowed(&app, false)?;
     let kind = match query.kind.as_deref() {
         None => None,
@@ -1385,7 +1464,7 @@ async fn tasks_overview(
     Paired(_): Paired,
     UrlPath(project): UrlPath<u64>,
     Query(query): Query<ChatQuery>,
-) -> Outcome<Json<Value>> {
+) -> Outcome<Json<crate::tasks::Overview>> {
     tasks_allowed(&app, false)?;
     let shared = app.clone();
     with_scope(&app, project, move |scope| {
@@ -1412,7 +1491,7 @@ async fn tasks_chat(
     Paired(_): Paired,
     UrlPath(project): UrlPath<u64>,
     Query(query): Query<AfterQuery>,
-) -> Outcome<Json<Value>> {
+) -> Outcome<Json<crate::tasks::ChatPage>> {
     tasks_allowed(&app, false)?;
     blocking(|| {
         let scopes = crate::tasks::scopes(&crate::chat::snapshot(&app.client)?, &app.site.access);
@@ -1446,7 +1525,7 @@ async fn tasks_mentions(
     Paired(_): Paired,
     UrlPath(project): UrlPath<u64>,
     Query(query): Query<ChatQuery>,
-) -> Outcome<Json<Value>> {
+) -> Outcome<Json<crate::tasks::Mentions>> {
     tasks_allowed(&app, true)?;
     with_scope(&app, project, |scope| {
         crate::tasks::mentions(&app, scope, query.chat.as_deref())
@@ -1458,7 +1537,7 @@ async fn tasks_routines(
     State(app): State<Shared>,
     Paired(_): Paired,
     UrlPath(project): UrlPath<u64>,
-) -> Outcome<Json<Value>> {
+) -> Outcome<Json<crate::tasks::Routines>> {
     tasks_allowed(&app, false)?;
     with_scope(&app, project, |scope| Ok(crate::tasks::routines(scope))).map(Json)
 }
@@ -1467,7 +1546,7 @@ async fn tasks_routine_act(
     State(app): State<Shared>,
     Paired(device): Paired,
     UrlPath((project, name, action)): UrlPath<(u64, String, String)>,
-) -> Outcome<Json<Value>> {
+) -> Outcome<Json<crate::tasks::Routines>> {
     tasks_allowed(&app, true)?;
     act_budget(&app, &device)?;
     with_scope(&app, project, |scope| {
@@ -1480,7 +1559,7 @@ async fn task_detail(
     State(app): State<Shared>,
     Paired(_): Paired,
     UrlPath((project, task)): UrlPath<(u64, u32)>,
-) -> Outcome<Json<Value>> {
+) -> Outcome<Json<crate::tasks::TaskDetail>> {
     tasks_allowed(&app, false)?;
     let can_act = app.site.allows(Capability::TaskAct);
     with_scope(&app, project, |scope| {
@@ -1512,7 +1591,7 @@ async fn tasks_say(
     Paired(device): Paired,
     UrlPath(project): UrlPath<u64>,
     Json(input): Json<SayInput>,
-) -> Outcome<Json<Value>> {
+) -> Outcome<Json<crate::tasks::SayAnswer>> {
     tasks_allowed(&app, true)?;
     act_budget(&app, &device)?;
     blocking(|| {
@@ -1542,7 +1621,7 @@ async fn task_act(
     Paired(device): Paired,
     UrlPath((project, task, action)): UrlPath<(u64, u32, String)>,
     Json(input): Json<ActInput>,
-) -> Outcome<Json<Value>> {
+) -> Outcome<Json<crate::tasks::ActAnswer>> {
     use wsx_core::task::HostRequest;
     tasks_allowed(&app, true)?;
     // ^ `close` is plain, and only of a ready task that changed nothing (`run_task`).
@@ -1586,7 +1665,7 @@ async fn task_decide(
     Paired(device): Paired,
     UrlPath((project, id, decision)): UrlPath<(u64, String, String)>,
     Json(input): Json<DecideInput>,
-) -> Outcome<Response> {
+) -> Outcome<(StatusCode, Json<crate::tasks::Decided>)> {
     tasks_allowed(&app, true)?;
     act_budget(&app, &device)?;
     blocking(|| {
@@ -1595,9 +1674,11 @@ async fn task_decide(
             "approve" => Ok((
                 StatusCode::ACCEPTED,
                 Json(crate::tasks::approve(&app, scope, &id)?),
-            )
-                .into_response()),
-            "deny" => Ok(Json(crate::tasks::deny(&scope, &id, input.note)?).into_response()),
+            )),
+            "deny" => Ok((
+                StatusCode::OK,
+                Json(crate::tasks::deny(&scope, &id, input.note)?),
+            )),
             _ => Err(Fault::not_found()),
         }
     })
@@ -1727,7 +1808,7 @@ async fn task_dismiss(
     State(app): State<Shared>,
     Paired(device): Paired,
     UrlPath((project, id)): UrlPath<(u64, u64)>,
-) -> Outcome<Json<Value>> {
+) -> Outcome<Json<Done>> {
     tasks_allowed(&app, true)?;
     act_budget(&app, &device)?;
     with_scope_long(&app, project, move |scope| {
@@ -1750,7 +1831,7 @@ async fn task_thread_read(
     Paired(device): Paired,
     UrlPath((project, key)): UrlPath<(u64, String)>,
     Json(input): Json<ThreadReadInput>,
-) -> Outcome<Json<Value>> {
+) -> Outcome<Json<Done>> {
     tasks_allowed(&app, true)?;
     act_budget(&app, &device)?;
     with_scope_long(&app, project, move |scope| {
@@ -1777,7 +1858,7 @@ async fn media_put(
     Paired(_): Paired,
     Query(query): Query<HashMap<String, String>>,
     body: Body,
-) -> Outcome<Json<Value>> {
+) -> Outcome<Json<chat::Attachment>> {
     allow(&app, Capability::MediaUpload, "uploads")?;
     let mut upload = app.media.begin().map_err(media_fault)?;
     let mut stream = body.into_data_stream();
@@ -1814,7 +1895,7 @@ async fn media_put(
         }
         None => entry,
     };
-    Ok(Json(json!(chat::Attachment::from(entry))))
+    Ok(Json(chat::Attachment::from(entry)))
 }
 
 /// One stored file as the upload answered, to see whether its copy is ready.
@@ -1822,10 +1903,10 @@ async fn media_state(
     State(app): State<Shared>,
     Paired(_): Paired,
     UrlPath(hash): UrlPath<String>,
-) -> Outcome<Json<Value>> {
+) -> Outcome<Json<chat::Attachment>> {
     allow(&app, Capability::MediaUpload, "uploads")?;
     let entry = app.media.by_hash(&hash).ok_or_else(Fault::not_found)?;
-    Ok(Json(json!(chat::Attachment::from(entry))))
+    Ok(Json(chat::Attachment::from(entry)))
 }
 
 /// Immutable by construction: the URL names the content hash, and the cache
@@ -1941,11 +2022,39 @@ fn project_root(app: &App, project: u64) -> Outcome<Arc<crate::sandbox::Root>> {
         .map_err(|_| Fault::not_found())
 }
 
+/// `GET api/files`.
+#[derive(Serialize, TS)]
+struct FileList {
+    path: String,
+    entries: Vec<crate::sandbox::Entry>,
+    truncated: bool,
+}
+
+/// `GET api/file`: the text of a file, or `binary` when it is not text.
+#[derive(Serialize, TS)]
+#[serde(untagged)]
+enum FileRead {
+    Text { path: String, text: String },
+    Binary { path: String, binary: bool },
+}
+
+/// `PUT api/file`.
+#[derive(Serialize, TS)]
+struct FileSaved {
+    saved: bool,
+}
+
+/// `GET api/file/page`: the token of the HTML page's frame (`/view/<token>/...`).
+#[derive(Serialize, TS)]
+struct PageToken {
+    token: String,
+}
+
 async fn files_list(
     State(app): State<Shared>,
     Paired(_): Paired,
     Query(query): Query<PathQuery>,
-) -> Outcome<Json<Value>> {
+) -> Outcome<Json<FileList>> {
     need(&app, Panel::Files)?;
     allow(&app, Capability::FilesRead, "reading files")?;
     let (entries, truncated) = blocking(|| {
@@ -1953,16 +2062,18 @@ async fn files_list(
             .list(Path::new(&query.path))
             .map_err(sandbox_fault)
     })?;
-    Ok(Json(
-        json!({ "path": query.path, "entries": entries, "truncated": truncated }),
-    ))
+    Ok(Json(FileList {
+        path: query.path,
+        entries,
+        truncated,
+    }))
 }
 
 async fn file_read(
     State(app): State<Shared>,
     Paired(_): Paired,
     Query(query): Query<PathQuery>,
-) -> Outcome<Json<Value>> {
+) -> Outcome<Json<FileRead>> {
     need(&app, Panel::Files)?;
     allow(&app, Capability::FilesRead, "reading files")?;
     let bytes = blocking(|| {
@@ -1971,8 +2082,14 @@ async fn file_read(
             .map_err(sandbox_fault)
     })?;
     Ok(Json(match String::from_utf8(bytes) {
-        Ok(text) if !text.contains('\0') => json!({ "path": query.path, "text": text }),
-        _ => json!({ "path": query.path, "binary": true }),
+        Ok(text) if !text.contains('\0') => FileRead::Text {
+            path: query.path,
+            text,
+        },
+        _ => FileRead::Binary {
+            path: query.path,
+            binary: true,
+        },
     }))
 }
 
@@ -1989,7 +2106,7 @@ async fn file_write(
     State(app): State<Shared>,
     Paired(_): Paired,
     Json(input): Json<WriteInput>,
-) -> Outcome<Json<Value>> {
+) -> Outcome<Json<FileSaved>> {
     need(&app, Panel::Files)?;
     allow(&app, Capability::FilesWrite, "editing files")?;
     blocking(|| {
@@ -1997,7 +2114,7 @@ async fn file_write(
             .write_text(Path::new(&input.path), &input.original, &input.content)
             .map_err(sandbox_fault)
     })?;
-    Ok(Json(json!({ "saved": true })))
+    Ok(Json(FileSaved { saved: true }))
 }
 
 /// A token that shows an HTML file of the project in a sandboxed frame: `view/<token>/<name>`.
@@ -2005,7 +2122,7 @@ async fn file_page(
     State(app): State<Shared>,
     Paired(device): Paired,
     Query(query): Query<PathQuery>,
-) -> Outcome<Json<Value>> {
+) -> Outcome<Json<PageToken>> {
     need(&app, Panel::Files)?;
     allow(&app, Capability::FilesRead, "reading files")?;
     let path = Path::new(&query.path);
@@ -2026,7 +2143,7 @@ async fn file_page(
         .views
         .mint(&device.id, query.project, folder)
         .map_err(|error| Fault::new(500, "randomness", format!("{error:#}")))?;
-    Ok(Json(json!({ "token": token })))
+    Ok(Json(PageToken { token }))
 }
 
 /// A picture of a project file for a panel card (docs/panels.md "Cards"): the files path's rule
@@ -2229,16 +2346,35 @@ async fn terminal_socket(
 }
 
 /// This device's switches and muted sessions (docs/web-client.md "Notifications").
-fn push_view(push: &crate::push::Push, device: &str) -> Value {
+fn push_view(push: &crate::push::Push, device: &str) -> PushView {
     let subscription = push.device(device);
-    json!({
-        "public_key": push.public_key(),
-        "choices": subscription.as_ref().map(|subscription| subscription.choices.clone()).unwrap_or_default(),
-        "muted": subscription.map(|subscription| subscription.muted).unwrap_or_default(),
-    })
+    PushView {
+        public_key: push.public_key().to_owned(),
+        choices: subscription
+            .as_ref()
+            .map(|subscription| subscription.choices.clone())
+            .unwrap_or_default(),
+        muted: subscription
+            .map(|subscription| subscription.muted)
+            .unwrap_or_default(),
+    }
 }
 
-async fn push_get(State(app): State<Shared>, Paired(device): Paired) -> Outcome<Json<Value>> {
+/// `GET`, `POST` and `DELETE api/push` and `POST api/push/mute`.
+#[derive(Serialize, TS)]
+struct PushView {
+    public_key: String,
+    choices: Choices,
+    muted: Vec<u64>,
+}
+
+/// `GET` and `PUT api/push/reminders`: the owner's reminder in hours, 0 off.
+#[derive(Serialize, TS)]
+struct Reminder {
+    hours: u64,
+}
+
+async fn push_get(State(app): State<Shared>, Paired(device): Paired) -> Outcome<Json<PushView>> {
     allow(&app, Capability::Push, "notifications")?;
     let push = app
         .push
@@ -2258,7 +2394,7 @@ async fn push_set(
     State(app): State<Shared>,
     Paired(device): Paired,
     Json(input): Json<PushInput>,
-) -> Outcome<Json<Value>> {
+) -> Outcome<Json<PushView>> {
     allow(&app, Capability::Push, "notifications")?;
     if input.choices.manager {
         allow(&app, Capability::TaskView, "chat notifications")?;
@@ -2272,7 +2408,7 @@ async fn push_set(
     Ok(Json(push_view(push, &device.id)))
 }
 
-async fn push_delete(State(app): State<Shared>, Paired(device): Paired) -> Outcome<Json<Value>> {
+async fn push_delete(State(app): State<Shared>, Paired(device): Paired) -> Outcome<Json<PushView>> {
     allow(&app, Capability::Push, "notifications")?;
     let push = app
         .push
@@ -2283,11 +2419,11 @@ async fn push_delete(State(app): State<Shared>, Paired(device): Paired) -> Outco
 }
 
 /// The owner's reminder, in hours: 0 is off (`wsx_core::config::reminder`).
-async fn push_reminder(State(app): State<Shared>, Paired(_): Paired) -> Outcome<Json<Value>> {
+async fn push_reminder(State(app): State<Shared>, Paired(_): Paired) -> Outcome<Json<Reminder>> {
     allow(&app, Capability::Push, "notifications")?;
     allow(&app, Capability::TaskView, "chat notifications")?;
     let hours = blocking(owner_reminder_hours).map_err(config_fault)?;
-    Ok(Json(json!({ "hours": hours })))
+    Ok(Json(Reminder { hours }))
 }
 
 #[derive(Deserialize)]
@@ -2301,11 +2437,11 @@ async fn push_reminder_set(
     State(app): State<Shared>,
     Paired(_): Paired,
     Json(input): Json<ReminderInput>,
-) -> Outcome<Json<Value>> {
+) -> Outcome<Json<Reminder>> {
     allow(&app, Capability::Push, "notifications")?;
     allow(&app, Capability::TaskAct, "changing the reminder")?;
     blocking(|| set_owner_reminder(input.hours)).map_err(config_fault)?;
-    Ok(Json(json!({ "hours": input.hours })))
+    Ok(Json(Reminder { hours: input.hours }))
 }
 
 fn config_fault(message: String) -> Fault {
@@ -2324,7 +2460,7 @@ async fn push_mute(
     State(app): State<Shared>,
     Paired(device): Paired,
     Json(input): Json<MuteInput>,
-) -> Outcome<Json<Value>> {
+) -> Outcome<Json<PushView>> {
     allow(&app, Capability::Push, "notifications")?;
     let push = app
         .push
@@ -2423,7 +2559,50 @@ fn secret_body<T: serde::de::DeserializeOwned>(body: Bytes) -> Outcome<T> {
     parsed
 }
 
-async fn secrets_list(State(app): State<Shared>, Paired(device): Paired) -> Outcome<Json<Value>> {
+/// `GET api/secrets`: the names (never values) of the lists this site reaches.
+#[derive(Serialize, TS)]
+struct SecretsList {
+    lists: Vec<secret::ListView>,
+    projects: Vec<SecretProject>,
+    recent: Vec<secret::AuditLine>,
+    passkey: bool,
+    write: bool,
+    hide_after: u64,
+}
+
+#[derive(Serialize, TS)]
+struct SecretProject {
+    id: String,
+    name: String,
+}
+
+/// `POST api/secrets/challenge`.
+#[derive(Serialize, TS)]
+struct SecretChallenge {
+    challenge: String,
+    credential_id: String,
+    rp_id: String,
+}
+
+/// `POST api/secrets/reveal`.
+#[derive(Serialize, TS)]
+struct SecretValue {
+    name: String,
+    value: String,
+}
+
+/// `POST api/secrets`.
+#[derive(Serialize, TS)]
+struct SecretSaved {
+    list: String,
+    saved: Vec<secret::Saved>,
+    unix_ms: u64,
+}
+
+async fn secrets_list(
+    State(app): State<Shared>,
+    Paired(device): Paired,
+) -> Outcome<Json<SecretsList>> {
     allow_names(&app)?;
     let SecretAnswer::Lists {
         lists,
@@ -2449,10 +2628,13 @@ async fn secrets_list(State(app): State<Shared>, Paired(device): Paired) -> Outc
             list
         })
         .collect();
-    let projects: Vec<Value> = reached
+    let projects: Vec<SecretProject> = reached
         .iter()
         .filter(|(id, _)| id != secret::GLOBAL)
-        .map(|(id, name)| json!({ "id": id, "name": name }))
+        .map(|(id, name)| SecretProject {
+            id: id.clone(),
+            name: name.clone(),
+        })
         .collect();
     // ^ A passkey's line (no list) names a device of any site: only for a site that reaches all.
     let recent: Vec<_> = audit
@@ -2465,14 +2647,14 @@ async fn secrets_list(State(app): State<Shared>, Paired(device): Paired) -> Outc
             }
         })
         .collect();
-    Ok(Json(json!({
-        "lists": lists,
-        "projects": projects,
-        "recent": recent,
-        "passkey": passkeys.contains(&app.site.passkey_device(&device.id)),
-        "write": app.site.allows(Capability::SecretsWrite),
-        "hide_after": app.site.hide_after,
-    })))
+    Ok(Json(SecretsList {
+        lists,
+        projects,
+        recent,
+        passkey: passkeys.contains(&app.site.passkey_device(&device.id)),
+        write: app.site.allows(Capability::SecretsWrite),
+        hide_after: app.site.hide_after,
+    }))
 }
 
 #[derive(Deserialize)]
@@ -2488,7 +2670,7 @@ async fn secrets_challenge(
     State(app): State<Shared>,
     Paired(device): Paired,
     Json(body): Json<ChallengeBody>,
-) -> Outcome<Json<Value>> {
+) -> Outcome<Json<SecretChallenge>> {
     match &body.purpose {
         secret::Purpose::Reveal { list, .. } => {
             allow(&app, Capability::SecretsRead, "showing secrets")?;
@@ -2510,9 +2692,11 @@ async fn secrets_challenge(
             challenge,
             credential_id,
             rp_id,
-        } => Ok(Json(json!({
-            "challenge": challenge, "credential_id": credential_id, "rp_id": rp_id,
-        }))),
+        } => Ok(Json(SecretChallenge {
+            challenge,
+            credential_id,
+            rp_id,
+        })),
         _ => Err(Fault::new(
             502,
             "unexpected",
@@ -2536,7 +2720,7 @@ async fn secrets_reveal(
     State(app): State<Shared>,
     Paired(device): Paired,
     Json(body): Json<RevealBody>,
-) -> Outcome<Json<Value>> {
+) -> Outcome<Json<SecretValue>> {
     allow(&app, Capability::SecretsRead, "showing secrets")?;
     secret_list_reached(&app, &body.list)?;
     match secret_call(
@@ -2549,7 +2733,10 @@ async fn secrets_reveal(
             assertion: body.assertion,
         },
     )? {
-        SecretAnswer::Value { name, value } => Ok(Json(json!({ "name": name, "value": &*value }))),
+        SecretAnswer::Value { name, value } => Ok(Json(SecretValue {
+            name,
+            value: value.to_string(),
+        })),
         _ => Err(Fault::new(
             502,
             "unexpected",
@@ -2574,7 +2761,7 @@ async fn secrets_save(
     State(app): State<Shared>,
     Paired(device): Paired,
     body: Bytes,
-) -> Outcome<Json<Value>> {
+) -> Outcome<Json<SecretSaved>> {
     allow(&app, Capability::SecretsWrite, "changing secrets")?;
     let body: SaveBody = secret_body(body)?;
     secret_list_reached(&app, &body.list)?;
@@ -2592,9 +2779,11 @@ async fn secrets_save(
             list,
             saved,
             unix_ms,
-        } => Ok(Json(
-            json!({ "list": list, "saved": saved, "unix_ms": unix_ms }),
-        )),
+        } => Ok(Json(SecretSaved {
+            list,
+            saved,
+            unix_ms,
+        })),
         _ => Err(Fault::new(
             502,
             "unexpected",
@@ -2614,7 +2803,7 @@ async fn secrets_passkey(
     State(app): State<Shared>,
     Paired(device): Paired,
     Json(body): Json<PasskeyBody>,
-) -> Outcome<Json<Value>> {
+) -> Outcome<Json<Done>> {
     allow_names(&app)?;
     secret_call(
         &app,
@@ -2624,5 +2813,5 @@ async fn secrets_passkey(
             registration: body.registration,
         },
     )?;
-    Ok(Json(json!({ "ok": true })))
+    Ok(Json(Done { ok: true }))
 }

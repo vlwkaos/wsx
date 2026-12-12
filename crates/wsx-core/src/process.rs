@@ -617,6 +617,7 @@ fn path_of(bytes: &[u8]) -> PathBuf {
 
 /// A process `under` found, with the executable that placed it under a root.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct Stopped {
     pub pid: libc::pid_t,
     pub path: PathBuf,

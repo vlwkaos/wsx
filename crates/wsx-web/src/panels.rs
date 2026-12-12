@@ -7,9 +7,11 @@ use crate::{
     App,
 };
 use serde::Deserialize;
-use serde_json::{json, Value};
+use serde::Serialize;
 use std::path::Path;
+use ts_rs::TS;
 use wsx_core::panel;
+use wsx_core::panel::{PanelInfo, PanelView};
 
 fn allowed(app: &App) -> Outcome<()> {
     if !app.site.shows(Panel::Terminal) || !app.site.allows(Capability::TerminalInput) {
@@ -27,9 +29,16 @@ fn ask<T>(app: &App, project: u64, read: impl FnOnce(&Path) -> Result<T, String>
 }
 
 /// `GET api/projects/<id>/panels`: the names and the config notice.
-pub fn list(app: &App, project: u64) -> Outcome<Value> {
+/// `GET api/projects/<id>/panels`.
+#[derive(Serialize, TS)]
+pub struct PanelList {
+    panels: Vec<PanelInfo>,
+    notice: Option<String>,
+}
+
+pub fn list(app: &App, project: u64) -> Outcome<PanelList> {
     let (panels, notice) = ask(app, project, |path| panel::list(&app.client, Some(path)))?;
-    Ok(json!({ "panels": panels, "notice": notice }))
+    Ok(PanelList { panels, notice })
 }
 
 #[derive(Deserialize)]
@@ -41,21 +50,20 @@ pub struct GetQuery {
 
 /// `GET api/projects/<id>/panels/<name>[?run=1]`: the last result, with its age and whether a
 /// run is in flight.
-pub fn get(app: &App, project: u64, name: String, query: GetQuery) -> Outcome<Value> {
+pub fn get(app: &App, project: u64, name: String, query: GetQuery) -> Outcome<PanelView> {
     let run = query.run == Some(1);
-    let view = ask(app, project, |path| {
+    ask(app, project, |path| {
         panel::get(&app.client, Some(path), name, run)
-    })?;
-    Ok(json!(view))
+    })
 }
 
 /// `GET api/machine[?run=1]`: the Machine tab's one card, wsxd's built-in panel with the sections of
 /// the machine panels (`scope: machine`) of the granted projects (`panel::machine_view`). A project
 /// outside the grant is never asked.
-pub fn machine(app: &App, query: GetQuery) -> Outcome<Value> {
+pub fn machine(app: &App, query: GetQuery) -> Outcome<PanelView> {
     allowed(app)?;
     let run = query.run == Some(1);
-    let view = blocking(|| {
+    blocking(|| {
         let snapshot = chat::snapshot(&app.client)?;
         let projects: Vec<_> = chat::projects(&snapshot, &app.site.access)
             .into_iter()
@@ -63,6 +71,5 @@ pub fn machine(app: &App, query: GetQuery) -> Outcome<Value> {
             .collect();
         panel::machine_view(&app.client, &projects, run)
             .map_err(|message| Fault::new(409, "panel_unavailable", message))
-    })?;
-    Ok(json!(view))
+    })
 }

@@ -10,50 +10,53 @@ use anyhow::Result;
 use serde::Serialize;
 
 /// A run of agent progress lines, folded into one row.
-#[derive(Debug, Serialize)]
-pub struct Steps<'a> {
+#[derive(Debug, Clone, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+pub struct Steps {
     kind: &'static str,
     pub count: u64,
-    pub last: &'a str,
+    pub last: String,
     pub unix_ms: u64,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Clone, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[serde(untagged)]
-pub enum Row<'a> {
-    Steps(Steps<'a>),
-    Event(&'a LogEntry),
+pub enum Row {
+    Steps(Steps),
+    Event(LogEntry),
 }
 
 /// The newest rows of a log and how many older ones were left out.
-#[derive(Debug, Serialize)]
-pub struct Timeline<'a> {
-    pub entries: Vec<Row<'a>>,
+#[derive(Debug, Clone, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(rename = "TaskTimeline"))]
+pub struct Timeline {
+    pub entries: Vec<Row>,
     pub skipped: usize,
 }
 
 /// The log without agent progress: each run of progress lines becomes one `Steps` row with its
 /// count and last line. At most the newest `cap` rows. ref: docs/web-client-tasks.md "Task thread"
-pub fn timeline(log: &[LogEntry], cap: usize) -> Timeline<'_> {
+pub fn timeline(log: &[LogEntry], cap: usize) -> Timeline {
     let mut rows: Vec<Row> = Vec::new();
     for entry in log {
         if let LogEvent::Agent { text, .. } = &entry.event {
             match rows.last_mut() {
                 Some(Row::Steps(last)) => {
                     last.count += 1;
-                    last.last = text;
+                    last.last = text.clone();
                     last.unix_ms = entry.unix_ms;
                 }
                 _ => rows.push(Row::Steps(Steps {
                     kind: "steps",
                     count: 1,
-                    last: text,
+                    last: text.clone(),
                     unix_ms: entry.unix_ms,
                 })),
             }
             continue;
         }
-        rows.push(Row::Event(entry));
+        rows.push(Row::Event(entry.clone()));
     }
     let skipped = rows.len().saturating_sub(cap);
     Timeline {
@@ -163,7 +166,7 @@ pub fn read(dir: &TaskDir, limit: usize) -> Result<History> {
             Row::Steps(steps) => Some(Entry {
                 unix_ms: steps.unix_ms,
                 label: "steps",
-                text: format!("{} steps, last: {}", steps.count, first_line(steps.last)),
+                text: format!("{} steps, last: {}", steps.count, first_line(&steps.last)),
             }),
             Row::Event(entry) => line(&entry.event).map(|(label, text)| Entry {
                 unix_ms: entry.unix_ms,

@@ -122,7 +122,9 @@ export function Code({ source, language, limit = MAX_HIGHLIGHT_CHARS }) {
   const body = useMemo(() => {
     if (!grammar || source.length > limit) return source;
     try {
-      return colored(hljs.highlight(source, { language: grammar, ignoreIllegals: true })._emitter.rootNode);
+      const { _emitter: emitter } = hljs.highlight(source, { language: grammar, ignoreIllegals: true });
+      // ^ The highlighter's own tree of the source, which it keeps in a private field.
+      return "rootNode" in emitter ? colored(emitter.rootNode) : source;
     } catch {
       return source;
     }

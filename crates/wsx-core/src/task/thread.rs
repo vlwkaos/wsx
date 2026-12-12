@@ -13,6 +13,7 @@ use std::collections::{HashMap, HashSet};
 
 /// Where a thread stands, derived from its rows: nothing stores it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[serde(rename_all = "snake_case")]
 pub enum ThreadState {
     /// A row of it asks the owner.
@@ -36,6 +37,7 @@ impl ThreadState {
 
 /// Where one owner message stands, derived from the log alone (`message_states`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[serde(rename_all = "snake_case")]
 pub enum MessageState {
     /// Logged, for the next turn.
@@ -184,6 +186,7 @@ pub fn reading(rows: &[ChatRow]) -> Vec<Option<&str>> {
 /// Where the lead answers while its turn reads messages of threads alone: the main chat's end
 /// names the first such thread and opens it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct Replying {
     pub thread: String,
     /// A task's `#n`, else its root's first words.
@@ -412,6 +415,7 @@ pub fn read_since(log: &[ChatEntry], key: &str, unix_ms: u64) -> bool {
 /// chat's own feed and pushes. It is read from the stored log, tasks and asks; `Past` also from
 /// the clock, so no second copy of it is stored. ref: docs/design/approve-feedback/README.md
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[serde(rename_all = "snake_case")]
 pub enum ThreadLife {
     /// Something waits on the owner or the lead, or a message the owner has not read.

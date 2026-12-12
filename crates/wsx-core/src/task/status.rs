@@ -17,6 +17,7 @@ const FACT_CHARS: usize = 240;
 pub const STOPPED_BY_REQUEST: &str = "stopped by request";
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct Status {
     /// Which row of the table in docs/tasks.md "Status" matched: "check_slot", "review",
     /// "owner". A client picks its tone or icon by it, never by the words.
@@ -29,17 +30,17 @@ pub struct Status {
     pub sentence: String,
     /// When the wait the sentence counts began: a page that shows the sentence reads it again
     /// as minutes pass.
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub since_unix_ms: Option<u64>,
     /// What an open task that waits for another task (`wsx task after`) adds to its row, in few
     /// words (`kind_words`): "its checks fail".
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub wait: Option<String>,
     /// The open tasks that wait for this one (`Facts::waiters`); the sentence names them too.
-    #[serde(skip_serializing_if = "Vec::is_empty")]
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub waited_by: Vec<Waiter>,
     /// Who the open task waits on now (`waits_on`); none for a landed or closed one.
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub waits_on: Option<WaitsOn>,
     /// Where the label and the time end in `sentence`, and the facts `words` put after them.
     #[serde(skip)]
@@ -83,6 +84,7 @@ fn upper_first(text: &str) -> String {
 
 /// Who holds an open task now: whose deed, or which resource, it waits on.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[serde(rename_all = "snake_case")]
 pub enum Holder {
     Owner,
@@ -104,9 +106,10 @@ pub enum Holder {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct WaitsOn {
     pub kind: Holder,
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub task: Option<u32>,
     pub since_unix_ms: u64,
 }
@@ -304,6 +307,7 @@ fn queued_since(dir: &TaskDir, record: &TaskRecord, entered: u64) -> Option<u64>
 
 /// An open task that waits for another task to land, and why.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct Waiter {
     pub task: u32,
     pub because: AfterKind,

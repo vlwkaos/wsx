@@ -1,6 +1,6 @@
 // Pairing: the host owner runs `wsx web pair --site <file>` and reads out the code, or a paired
 // device shows one in Settings and shares `<site>#pair=<code>` (docs/web-client.md "Pairing").
-import { api } from "./api.js";
+import { api, messageOf } from "./api.js";
 import { html, useEffect, useRef, useState } from "./lib.js";
 
 // The code of a `#pair=<code>` link, taken out of the address bar and the history entry at once:
@@ -27,7 +27,7 @@ export function Pair({ onPaired, linked = "" }) {
       onPaired();
     } catch (failure) {
       // The typed code stays in the field so a typo can be fixed.
-      setError(failure.message);
+      setError(messageOf(failure));
       setBusy(false);
       code.current.focus();
     }

@@ -12,7 +12,7 @@ use std::{
 use wsx_core::config::global::GlobalConfig;
 use wsx_core::media_store::Limits as MediaLimits;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Deserialize, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Deserialize, Serialize, ts_rs::TS)]
 #[serde(rename_all = "snake_case")]
 pub enum Panel {
     Chat,
@@ -20,7 +20,7 @@ pub enum Panel {
     Terminal,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Deserialize, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Deserialize, Serialize, ts_rs::TS)]
 #[serde(rename_all = "snake_case")]
 pub enum Capability {
     ChatSend,

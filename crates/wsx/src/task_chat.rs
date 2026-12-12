@@ -1325,7 +1325,7 @@ fn read(
     // ^ A fallback's while one runs, else the chat's own or the lead's (docs/tasks.md "Agents").
     let agent = dir
         .map(|dir| view::chat_agent(dir, &settings))
-        .and_then(|agent| view::agent_label(&agent));
+        .and_then(|agent| view::agent_label(&serde_json::json!(agent)));
     let mut rows = rows;
     // ^ The TUI shows no pixels: a look's pictures are the paths of their files.
     for row in rows.iter_mut().filter(|row| !row.pictures.is_empty()) {

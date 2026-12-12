@@ -1,7 +1,7 @@
 // The project's media archive: the pictures of looks, the pictures and videos that messages link
 // and the files the owner attached, newest first, from `api/tasks/<project>/media`
 // (docs/web-client-tasks.md "Media"). A tile opens the image viewer (viewer.js) with the others.
-import { api, resolve } from "./api.js";
+import { api, resolve, messageOf } from "./api.js";
 import { ago, bytes, html, Loading, useEffect, useState } from "./lib.js";
 import { useSheetRead, SheetPage } from "./ui.js";
 import { TaskChip } from "./task-words.js";
@@ -36,9 +36,8 @@ function Tile({ project, item }) {
 
 // One filtered list: the first page, then the pages "More" brings. Keyed by its filters, so a
 // filter starts a new list.
-function Results({ project, query, onTasks }) {
-  const path = `api/tasks/${project}/media${query}`;
-  const [first, failure] = useSheetRead(path);
+function Results({ project, filter, onTasks }) {
+  const [first, failure] = useSheetRead(() => api(`api/tasks/${project}/media`, { query: filter }), [project]);
   const [more, setMore] = useState({ pages: [], busy: false, failure: "" });
   const pages = first ? [first, ...more.pages] : [];
   const items = pages.flatMap((page) => page.items);
@@ -47,10 +46,10 @@ function Results({ project, query, onTasks }) {
   const load = async () => {
     setMore({ ...more, busy: true, failure: "" });
     try {
-      const page = await api(path, { query: { before: next } });
+      const page = await api(`api/tasks/${project}/media`, { query: { ...filter, before: next } });
       setMore({ pages: [...more.pages, page], busy: false, failure: "" });
     } catch (error) {
-      setMore({ ...more, busy: false, failure: error.message });
+      setMore({ ...more, busy: false, failure: messageOf(error) });
     }
   };
   if (failure) return html`<p class="error empty" role="alert">${failure}</p>`;
@@ -64,8 +63,9 @@ function Results({ project, query, onTasks }) {
 
 function MediaView({ project }) {
   const [filter, setFilter] = useState({ kind: "", task: "" });
+  /** @type {State<number[]>} */
   const [tasks, setTasks] = useState([]);
-  const query = `?${new URLSearchParams(Object.entries(filter).filter(([, value]) => value))}`;
+  const asked = Object.fromEntries(Object.entries(filter).filter(([, value]) => value));
   const seen = (found) => setTasks((known) => [...new Set([...known, ...found])].sort((a, b) => b - a));
   return html`
     <div class="media-filters">
@@ -80,7 +80,7 @@ function MediaView({ project }) {
           </select>
         </label>`}
     </div>
-    <${Results} key=${query} project=${project} query=${query === "?" ? "" : query} onTasks=${seen} />`;
+    <${Results} key=${JSON.stringify(asked)} project=${project} filter=${asked} onTasks=${seen} />`;
 }
 
 export const MediaPage = ({ project, onClose, grip }) => html`

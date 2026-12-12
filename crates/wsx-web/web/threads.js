@@ -34,7 +34,7 @@ export function threadsOf(rows) {
 export function rowsOf(rows, key) {
   const root = rows.find((row) => row.key === key)?.thread ?? key;
   return rows.filter((row) => row.key === root || row.thread === root)
-    .sort((left, right) => (left.key !== root) - (right.key !== root) || left.at - right.at);
+    .sort((left, right) => Number(left.key !== root) - Number(right.key !== root) || left.at - right.at);
 }
 
 // What a thread's state says in its bar (wsx-core `ThreadState`, set on the root row).

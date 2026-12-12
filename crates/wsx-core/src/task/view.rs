@@ -6,7 +6,7 @@ use super::store::{self, TaskDir, RESULT_FILE};
 use super::{DeployKind, TaskRecord, TaskState, WaitOn};
 use crate::model::workspace::TaskConfig;
 use anyhow::Result;
-use serde_json::{json, Value};
+use serde_json::Value;
 
 pub const MAX_RESULT_READ_BYTES: u64 = 1024 * 1024;
 /// Paths shown per overlapping task in `show`.
@@ -98,6 +98,14 @@ pub fn clip(text: &str, chars: usize) -> String {
             format!("{}…", cut.trim_end())
         }
     }
+}
+
+/// A task's `result.json` as the file holds it: none when it is missing or unreadable.
+pub fn read_result_file(dir: &TaskDir) -> Option<super::ResultFile> {
+    dir.read_file(RESULT_FILE, MAX_RESULT_READ_BYTES)
+        .ok()
+        .flatten()
+        .and_then(|bytes| serde_json::from_slice(&bytes).ok())
 }
 
 /// A task's `result.json`, or none when it is missing or unreadable.
@@ -328,27 +336,41 @@ fn bracketed(lead: &str) -> Option<&str> {
 }
 
 /// The agent a task runs on. ref: docs/tasks.md "Agents"
-pub fn task_agent(record: &TaskRecord) -> Value {
-    json!({
-        "adapter": record.adapter, "model": record.model, "effort": record.effort,
-    })
+pub fn task_agent(record: &TaskRecord) -> Agent {
+    Agent {
+        adapter: record.adapter.clone(),
+        model: record.model.clone(),
+        effort: record.effort.clone(),
+    }
+}
+
+/// An agent: the adapter, the model and the effort it runs on.
+#[derive(Debug, Clone, serde::Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+pub struct Agent {
+    pub adapter: String,
+    pub model: String,
+    pub effort: String,
 }
 
 /// The agent the lead's turns run on: `chats::runs_on`. ref: docs/tasks.md "Agents"
-pub fn chat_agent(dir: &store::ChatDir, settings: &TaskConfig) -> Value {
+pub fn chat_agent(dir: &store::ChatDir, settings: &TaskConfig) -> Agent {
     let runs = super::chats::runs_on(dir, settings);
-    json!({
-        "adapter": runs.adapter, "model": runs.model, "effort": settings.chats_effort,
-    })
+    Agent {
+        adapter: runs.adapter,
+        model: runs.model,
+        effort: settings.chats_effort.clone(),
+    }
 }
 
 /// The agent a project's chats run on unless they name their own: the lead's, as the
 /// New chat form's Default.
-pub fn default_agent(settings: &TaskConfig) -> Value {
-    json!({
-        "adapter": settings.chats_adapter, "model": settings.chats_model,
-        "effort": settings.chats_effort,
-    })
+pub fn default_agent(settings: &TaskConfig) -> Agent {
+    Agent {
+        adapter: settings.chats_adapter.clone(),
+        model: settings.chats_model.clone(),
+        effort: settings.chats_effort.clone(),
+    }
 }
 
 /// An `agent` field in few words: `sonnet high`, `pi/qwen high`. The web client writes the
@@ -420,16 +442,29 @@ pub fn action_argv(action: &str, task: u64) -> Vec<String> {
     argv
 }
 
-pub fn task_summary(dir: &TaskDir, record: &TaskRecord) -> Value {
-    json!({
-        "id": record.id,
-        "state": record.state,
-        "title": title(dir, record),
-        "branch": record.branch,
-        "revision": record.revision,
-        "parent": record.parent,
-        "updated_unix_ms": record.updated_unix_ms,
-    })
+pub fn task_summary(dir: &TaskDir, record: &TaskRecord) -> TaskSummary {
+    TaskSummary {
+        id: record.id,
+        state: record.state,
+        title: title(dir, record),
+        branch: record.branch.clone(),
+        revision: record.revision,
+        parent: record.parent,
+        updated_unix_ms: record.updated_unix_ms,
+    }
+}
+
+/// A task in few fields: what every list and a task's own page start from.
+#[derive(Debug, Clone, serde::Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+pub struct TaskSummary {
+    pub id: u32,
+    pub state: TaskState,
+    pub title: Option<String>,
+    pub branch: String,
+    pub revision: u32,
+    pub parent: Option<u32>,
+    pub updated_unix_ms: u64,
 }
 
 /// Every task of a project with its record, or the error that hid it. A task whose folder
@@ -475,7 +510,7 @@ pub fn flow(
     records: &[&TaskRecord],
     status: &super::status::Status,
     chains: &Chains,
-) -> Value {
+) -> Flow {
     let place = chains.place(record.id);
     let open = record.state.is_open();
     let children: Vec<&TaskRecord> = records
@@ -589,19 +624,53 @@ pub fn flow(
         }
         _ => {}
     }
-    json!({
-        "held": hold,
-        "after": after.map(|after| json!({
-            "task": after.task, "because": super::status::kind_words(after.because),
-        })),
-        "parent": record.parent,
-        "into": into,
-        "step": step.map(|step| json!({ "name": step.name, "at": record.step + 1, "of": record.steps.len() })),
-        "place": place,
+    Flow {
+        held: hold.map(str::to_owned),
+        after: after.map(|after| FlowAfter {
+            task: after.task,
+            because: super::status::kind_words(after.because),
+        }),
+        parent: record.parent,
+        into,
+        step: step.map(|step| FlowStep {
+            name: step.name.clone(),
+            at: record.step + 1,
+            of: record.steps.len(),
+        }),
+        place: place.copied(),
         // ^ Who it waits on (`status::waits_on`): clients group and word by it, never derive it.
-        "waits_on": status.waits_on,
-        "phrase": phrase.join(" · "),
-    })
+        waits_on: status.waits_on,
+        phrase: phrase.join(" · "),
+    }
+}
+
+/// Where a task stands among the others and where it goes (`flow`).
+#[derive(Debug, Clone, serde::Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+pub struct Flow {
+    pub held: Option<String>,
+    pub after: Option<FlowAfter>,
+    pub parent: Option<u32>,
+    pub into: Option<String>,
+    pub step: Option<FlowStep>,
+    pub place: Option<super::chains::Place>,
+    pub waits_on: Option<super::status::WaitsOn>,
+    pub phrase: String,
+}
+
+#[derive(Debug, Clone, serde::Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+pub struct FlowAfter {
+    pub task: u32,
+    pub because: &'static str,
+}
+
+#[derive(Debug, Clone, serde::Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+pub struct FlowStep {
+    pub name: String,
+    pub at: u32,
+    pub of: usize,
 }
 
 /// Refuse to `act` on a task while it has open children, naming them.
@@ -649,9 +718,9 @@ pub fn task_list(ids: impl IntoIterator<Item = u32>) -> String {
 /// revisions changed plus its declared `files` globs; `declared` marks a meeting found only
 /// through a glob. Changed paths are capped per record, so `complete` is false when either
 /// side kept fewer paths than it changed. ref: docs/tasks.md "Store"
-pub fn overlaps(record: &TaskRecord, others: &[&TaskRecord], with_paths: bool) -> Value {
+pub fn overlaps(record: &TaskRecord, others: &[&TaskRecord], with_paths: bool) -> Vec<Overlap> {
     let mine: std::collections::HashSet<&str> = record.paths.iter().map(String::as_str).collect();
-    let rows: Vec<_> = others
+    let rows: Vec<Overlap> = others
         .iter()
         // ^ A parent and its children always share paths: not an overlap.
         .filter(|other| {
@@ -676,17 +745,36 @@ pub fn overlaps(record: &TaskRecord, others: &[&TaskRecord], with_paths: bool) -
             }
             let complete = record.paths.len() as u32 == record.paths_total
                 && other.paths.len() as u32 == other.paths_total;
-            let mut row = json!({ "id": other.id, "count": common.len(), "complete": complete });
-            if declared {
-                row["declared"] = json!(true);
-            }
-            if with_paths {
-                row["paths"] = json!(common.iter().take(OVERLAP_PATHS_SHOWN).collect::<Vec<_>>());
-            }
-            Some(row)
+            Some(Overlap {
+                id: other.id,
+                count: common.len(),
+                complete,
+                declared,
+                paths: with_paths.then(|| {
+                    common
+                        .iter()
+                        .take(OVERLAP_PATHS_SHOWN)
+                        .map(|path| path.to_string())
+                        .collect()
+                }),
+            })
         })
         .collect();
-    json!(rows)
+    rows
+}
+
+/// An open task that meets this one's paths (`overlaps`).
+#[derive(Debug, Clone, serde::Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+pub struct Overlap {
+    pub id: u32,
+    pub count: usize,
+    pub complete: bool,
+    /// The meeting is by declared files, not by changed paths.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub declared: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub paths: Option<Vec<String>>,
 }
 
 /// The globs of `files`, a task not made yet, that meet `other`'s files or changed paths, by

@@ -9,15 +9,15 @@ use crate::{
     App,
 };
 use serde::Serialize;
-use serde_json::{json, Value};
 use std::{
     collections::{HashMap, HashSet},
     os::unix::fs::MetadataExt,
     path::{Path, PathBuf},
     sync::{Arc, Mutex},
 };
+use ts_rs::TS;
 use wsx_core::{
-    integration::memory::{Item, ItemKind, Reader, ToolStatus},
+    integration::memory::{Item, ItemKind, Reader, ToolCall, ToolStatus},
     media_store::Media,
     runtime::{
         AgentExchange, AgentExchangeAccess, AgentExchangeEvidence, AgentExchangeState,
@@ -179,30 +179,70 @@ pub fn target<'a>(snapshot: &'a Snapshot, access: &Access, session: u64) -> Outc
         .ok_or_else(Fault::not_found)
 }
 
-pub fn session_view(target: &Target) -> Value {
-    json!({
-        "id": target.session_id,
-        "label": target.label,
-        "project": { "id": target.project.id, "name": target.project.name },
-        "worktree": target.worktree_id,
-        "branch": target.branch,
-        "pane_id": target.pane.id,
-        "exited": target.pane.exited,
-        // ^ A task's or a chat's own session: the lists leave it out (wsx-core `is_task_session`).
-        "task_session": is_task_session(target),
-        // ^ wsxd's time, so a restart of this server does not reset it (null before revision 28).
-        "state_since_unix_ms": target.pane.agent.as_ref().and_then(|agent| agent.state_since_unix_ms),
-        "agent": target.pane.agent.as_ref().map(|agent| json!({
-            "provider": agent.provider,
-            "state": agent.state,
-            "attached": agent.attached,
-            "prompt": agent.capabilities.prompt,
-        })),
-    })
+/// A session as the page lists it.
+#[derive(Serialize, TS)]
+pub struct SessionView {
+    id: SessionId,
+    label: String,
+    project: ProjectRef,
+    worktree: WorktreeId,
+    branch: String,
+    pane_id: PaneId,
+    exited: bool,
+    // ^ A task's or a chat's own session: the lists leave it out (wsx-core `is_task_session`).
+    task_session: bool,
+    // ^ wsxd's time, so a restart of this server does not reset it (null before revision 28).
+    state_since_unix_ms: Option<u64>,
+    agent: Option<SessionAgent>,
+    /// Set by a timeline: whether the session has had a conversation.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub conversation: Option<bool>,
+}
+
+#[derive(Serialize, TS)]
+struct ProjectRef {
+    id: wsx_core::runtime::ProjectId,
+    name: String,
+}
+
+#[derive(Serialize, TS)]
+struct SessionAgent {
+    provider: String,
+    state: AgentState,
+    attached: bool,
+    prompt: bool,
+}
+
+pub fn session_view(target: &Target) -> SessionView {
+    SessionView {
+        id: target.session_id,
+        label: target.label.to_string(),
+        project: ProjectRef {
+            id: target.project.id,
+            name: target.project.name.clone(),
+        },
+        worktree: target.worktree_id,
+        branch: target.branch.to_string(),
+        pane_id: target.pane.id,
+        exited: target.pane.exited,
+        task_session: is_task_session(target),
+        state_since_unix_ms: target
+            .pane
+            .agent
+            .as_ref()
+            .and_then(|agent| agent.state_since_unix_ms),
+        agent: target.pane.agent.as_ref().map(|agent| SessionAgent {
+            provider: agent.provider.clone(),
+            state: agent.state,
+            attached: agent.attached,
+            prompt: agent.capabilities.prompt,
+        }),
+        conversation: None,
+    }
 }
 
 /// Plain words for each evidence level, so the page never overstates delivery.
-pub fn exchange_view(exchange: &AgentExchange) -> Value {
+pub fn exchange_view(exchange: &AgentExchange) -> ExchangeView {
     let delivery = match exchange.evidence {
         AgentExchangeEvidence::IntentPersisted => "saved, not delivered to the agent",
         AgentExchangeEvidence::PtyDelivery => {
@@ -212,19 +252,35 @@ pub fn exchange_view(exchange: &AgentExchange) -> Value {
             "the agent changed state after delivery; not confirmed for this message"
         }
     };
-    json!({
-        "id": exchange.id,
-        "pane_id": exchange.pane_id,
-        "session_id": exchange.session_id,
-        "round": exchange.round,
-        "state": exchange.state,
-        "evidence": exchange.evidence,
-        "delivery": delivery,
-        "access": exchange.access,
-        "active": !exchange.state.is_terminal(),
-        "failure": exchange.failure,
-        "updated_unix_ms": exchange.updated_unix_ms,
-    })
+    ExchangeView {
+        id: exchange.id,
+        pane_id: exchange.pane_id,
+        session_id: exchange.session_id,
+        round: exchange.round,
+        state: exchange.state,
+        evidence: exchange.evidence,
+        delivery,
+        access: exchange.access,
+        active: !exchange.state.is_terminal(),
+        failure: exchange.failure.clone(),
+        updated_unix_ms: exchange.updated_unix_ms,
+    }
+}
+
+/// One agent exchange, with plain words for how far the message got.
+#[derive(Serialize, TS)]
+pub struct ExchangeView {
+    id: wsx_core::runtime::AgentExchangeId,
+    pane_id: PaneId,
+    session_id: SessionId,
+    round: u32,
+    state: AgentExchangeState,
+    evidence: AgentExchangeEvidence,
+    delivery: &'static str,
+    access: AgentExchangeAccess,
+    active: bool,
+    failure: Option<String>,
+    updated_unix_ms: u64,
 }
 
 pub fn exchanges(client: &Client, pane: Option<PaneId>) -> Outcome<Vec<AgentExchange>> {
@@ -240,7 +296,7 @@ fn latest_exchange(client: &Client, pane: PaneId) -> Outcome<Option<AgentExchang
         .max_by_key(|exchange| exchange.updated_unix_ms))
 }
 
-#[derive(Serialize)]
+#[derive(Clone, Serialize, TS)]
 pub struct Attachment {
     pub name: String,
     pub mime: String,
@@ -250,13 +306,13 @@ pub struct Attachment {
     pub url: String,
     pub hash: String,
     /// A video's compact copy is still being made (`Media::prepare`).
-    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub preparing: bool,
     /// A file a message names: the path of `files/<path>`, or `task/<n>/<path>`, which the page matches.
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub src: Option<String>,
     /// A video's poster, the image beside it with the same name: `media/<sha256>.jpg`.
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub poster: Option<String>,
 }
 
@@ -309,7 +365,12 @@ impl Chat {
     /// the timeline the answer starts there and names it in `from`: everything before
     /// it is unchanged on the page. A record without its own id is named by position,
     /// so the time must match too.
-    pub fn timeline(&self, app: &App, session: u64, from: Option<(&str, u64)>) -> Outcome<Value> {
+    pub fn timeline(
+        &self,
+        app: &App,
+        session: u64,
+        from: Option<(&str, u64)>,
+    ) -> Outcome<Timeline> {
         let (client, site, media) = (&app.client, &app.site, &app.media);
         let snapshot = snapshot(client)?;
         let target = target(&snapshot, &site.access, session)?;
@@ -363,13 +424,18 @@ impl Chat {
                 (None, _) => (None, Vec::new()),
             };
             // ^ `quote`: the line a quote of this message carries, cut once in core.
-            let quote = text.as_deref().map(quote_line);
-            json!({
-                "id": item.id, "kind": item.kind, "at_unix_ms": item.at_unix_ms,
-                "text": text, "attachments": attachments, "tool": item.tool, "quote": quote,
-            })
+            let quote = text.as_deref().and_then(quote_line);
+            TimelineItem {
+                id: item.id.clone(),
+                kind: item.kind.into(),
+                at_unix_ms: item.at_unix_ms,
+                text,
+                attachments,
+                tool: item.tool.clone(),
+                quote,
+            }
         };
-        let mut items: Vec<Value> = timeline
+        let mut items: Vec<TimelineItem> = timeline
             .iter()
             .flat_map(|timeline| &timeline.items)
             .skip(start.unwrap_or(0))
@@ -389,15 +455,12 @@ impl Chat {
                 EARLIER_ITEMS,
                 TIMELINE_BYTES,
             );
-            let mut before: Vec<Value> = read
+            let mut before: Vec<TimelineItem> = read
                 .items
                 .iter()
                 .map(item_view)
                 .map(|mut item| {
-                    item["id"] = json!(format!(
-                        "earlier-{}",
-                        item["id"].as_str().unwrap_or_default()
-                    ));
+                    item.id = format!("earlier-{}", item.id);
                     item
                 })
                 .collect();
@@ -414,10 +477,10 @@ impl Chat {
             .map(|agent| {
                 let activity =
                     activity_of(agent, timeline.iter().flat_map(|timeline| &timeline.items));
-                json!({
-                    "since_unix_ms": agent.state_since_unix_ms,
-                    "activity": activity,
-                })
+                Working {
+                    since_unix_ms: agent.state_since_unix_ms,
+                    activity,
+                }
             });
         let exchange = latest_exchange(client, target.pane.id)?;
         // What a blocked agent asks, for a site that may answer it from the chat.
@@ -460,25 +523,29 @@ impl Chat {
         // A delivered queued message leaves the queue once the conversation shows it.
         let shown: Vec<(&str, Option<u64>)> = items
             .iter()
-            .filter(|item| item["kind"] == "user")
-            .filter_map(|item| Some((item["text"].as_str()?.trim(), item["at_unix_ms"].as_u64())))
+            .filter(|item| item.kind == TimelineKind::User)
+            .filter_map(|item| Some((item.text.as_deref()?.trim(), item.at_unix_ms)))
             .collect();
         app.queue.settle(session, &shown);
         let mut session_value = session_view(&target);
-        session_value["conversation"] = json!(!conversations.is_empty());
-        Ok(json!({
-            "session": session_value,
-            "status": timeline.as_ref().map_or("no_agent", |timeline| timeline.status),
-            "truncated": timeline.as_ref().is_some_and(|timeline| timeline.truncated),
-            "model": timeline.as_ref().and_then(|timeline| timeline.model.as_deref()),
-            "items": items,
-            "from": start.and(from).map(|(id, _)| id),
-            "exchange": exchange.as_ref().map(exchange_view),
-            "queue": app.queue.list(session).iter().map(|queued| queued_view(queued, media)).collect::<Vec<_>>(),
-            "working": working,
-            "question": question,
-            "screen": screen,
-        }))
+        session_value.conversation = Some(!conversations.is_empty());
+        Ok(Timeline {
+            session: session_value,
+            status: timeline
+                .as_ref()
+                .map_or("no_agent", |timeline| timeline.status),
+            truncated: timeline.as_ref().is_some_and(|timeline| timeline.truncated),
+            model: timeline
+                .as_ref()
+                .and_then(|timeline| timeline.model.clone()),
+            items,
+            from: start.and(from).map(|(id, _)| id.to_owned()),
+            exchange: exchange.as_ref().map(exchange_view),
+            queue: queue_of(app, session),
+            working,
+            question,
+            screen,
+        })
     }
 
     /// Find project files named in an assistant message and copy allowed ones into
@@ -624,7 +691,7 @@ impl Chat {
         session: u64,
         text: &str,
         attachments: &[String],
-    ) -> Outcome<Value> {
+    ) -> Outcome<Submitted> {
         let (client, site, media) = (&app.client, &app.site, &app.media);
         prompt_of(site, media, text, attachments)?;
         let shell = crate::shell::command(text).filter(|_| attachments.is_empty());
@@ -656,10 +723,10 @@ impl Chat {
                 .into_iter()
                 .find(|exchange| exchange.id.0 == sent.exchange)
         });
-        Ok(json!({
-            "queued": queued_view(&now, media),
-            "exchange": exchange.as_ref().map(exchange_view),
-        }))
+        Ok(Submitted::Queued {
+            queued: Box::new(queued_view(&now, media)),
+            exchange: exchange.as_ref().map(exchange_view),
+        })
     }
 
     fn enqueue(
@@ -681,7 +748,13 @@ impl Chat {
     /// Run a `!` line in the session's worktree; when it ends, its output goes to the agent
     /// as the person's next message (docs/web-client-chat.md "Shell lines"). Answers at once:
     /// the chat shows a notice now and the message when the command ends.
-    fn run_shell(&self, app: &Arc<App>, session: u64, dir: &Path, command: &str) -> Outcome<Value> {
+    fn run_shell(
+        &self,
+        app: &Arc<App>,
+        session: u64,
+        dir: &Path,
+        command: &str,
+    ) -> Outcome<Submitted> {
         if !crate::locked(&self.shells).insert(session) {
             return Err(Fault::new(
                 409,
@@ -691,7 +764,6 @@ impl Chat {
         }
         app.queue.notice(session, format!("Running `{command}`"));
         crate::events::history_changed(app, session);
-        let answer = json!({ "ok": true });
         let (app, dir, command) = (Arc::clone(app), dir.to_owned(), command.to_owned());
         std::thread::spawn(move || {
             let text = match crate::shell::run(&command, &dir) {
@@ -704,7 +776,7 @@ impl Chat {
             crate::locked(&app.chat.shells).remove(&session);
             app.chat.relay(&app, session, &command, &text);
         });
-        Ok(answer)
+        Ok(Submitted::Shell { ok: true })
     }
 
     /// Queue a finished command's message and deliver it when the agent can take it.
@@ -728,7 +800,7 @@ impl Chat {
         app: &App,
         session: u64,
         answer: &crate::question::Answer,
-    ) -> Outcome<Value> {
+    ) -> Outcome<crate::question::Sent> {
         if !app.site.allows(Capability::ChatAnswer) {
             return Err(Fault::forbidden("answering the agent from the chat"));
         }
@@ -752,7 +824,7 @@ impl Chat {
     }
 
     /// Remove a waiting message, or let a failed one be delivered again.
-    pub fn edit_queue(&self, app: &App, session: u64, id: u64, retry: bool) -> Outcome<Value> {
+    pub fn edit_queue(&self, app: &App, session: u64, id: u64, retry: bool) -> Outcome<Queue> {
         if !app.site.allows(Capability::ChatSend) {
             return Err(Fault::forbidden("sending messages"));
         }
@@ -775,15 +847,15 @@ impl Chat {
             self.deliver_queued(app, &target);
         }
         crate::events::history_changed(app, session);
-        Ok(
-            json!({ "queue": app.queue.list(session).iter().map(|queued| queued_view(queued, &app.media)).collect::<Vec<_>>() }),
-        )
+        Ok(Queue {
+            queue: queue_of(app, session),
+        })
     }
 
     /// Type a waiting message into the working Claude now: it takes the message at its next
     /// step (docs/web-client-chat.md "Queue and Stop"). It then leaves the queue as a
     /// delivered message does without a round, when the conversation shows its words.
-    pub fn steer(&self, app: &App, session: u64, id: u64) -> Outcome<Value> {
+    pub fn steer(&self, app: &App, session: u64, id: u64) -> Outcome<Queue> {
         let _one = crate::locked(&self.delivering);
         let snapshot = snapshot(&app.client)?;
         if !snapshot.capabilities.agent_steer {
@@ -815,9 +887,9 @@ impl Chat {
             _ => return Err(Fault::protocol("unexpected steer response")),
         };
         crate::events::history_changed(app, session);
-        Ok(
-            json!({ "queue": app.queue.list(session).iter().map(|queued| queued_view(queued, &app.media)).collect::<Vec<_>>() }),
-        )
+        Ok(Queue {
+            queue: queue_of(app, session),
+        })
     }
 
     /// Settle the rounds that carried delivered messages once each round is over. A taken one
@@ -1040,20 +1112,19 @@ impl Chat {
         ) {
             // ^ wsxd answers a failed delivery with the exchange, not an error. The
             // message must stay, failed with the reason, or it is lost without a word.
-            Ok(exchange) if exchange["state"] == "delivery_failed" => {
-                let reason = exchange["failure"]
-                    .as_str()
+            Ok(exchange) if exchange.state == AgentExchangeState::DeliveryFailed => {
+                let reason = exchange
+                    .failure
+                    .as_deref()
                     .unwrap_or("not delivered to the agent");
                 app.queue.fail(session, queued.id, reason);
                 true
             }
             Ok(exchange) => {
-                let round = exchange["id"].as_u64().zip(exchange["round"].as_u64()).map(
-                    |(exchange, round)| crate::queue::SentRound {
-                        exchange,
-                        round: round as u32,
-                    },
-                );
+                let round = Some(crate::queue::SentRound {
+                    exchange: exchange.id.0,
+                    round: exchange.round,
+                });
                 app.queue.delivered(session, queued.id, round)
             }
             // Not at a wait boundary yet, such as Claude's editor that is drawn idle a moment
@@ -1082,7 +1153,7 @@ impl Chat {
         session: u64,
         text: &str,
         attachments: &[String],
-    ) -> Outcome<Value> {
+    ) -> Outcome<AgentExchange> {
         let prompt = prompt_of(site, media, text, attachments)?;
         let snapshot = snapshot(client)?;
         let target = target(&snapshot, &site.access, session)?;
@@ -1170,13 +1241,13 @@ impl Chat {
             }
         };
         match call(client, &request)? {
-            Response::AgentExchange { exchange, .. } => Ok(exchange_view(&exchange)),
+            Response::AgentExchange { exchange, .. } => Ok(exchange),
             _ => Err(Fault::protocol("unexpected exchange response")),
         }
     }
 
     /// The `/` list of a session's agent: names and one-line descriptions only.
-    pub fn commands(&self, client: &Client, site: &Site, session: u64) -> Outcome<Value> {
+    pub fn commands(&self, client: &Client, site: &Site, session: u64) -> Outcome<Commands> {
         if !site.allows(Capability::ChatSend) {
             return Err(Fault::forbidden("sending messages"));
         }
@@ -1188,17 +1259,17 @@ impl Chat {
             .as_ref()
             .map_or("", |agent| agent.provider.as_str());
         let listing = crate::commands::list(provider, target.worktree, &target.project.path);
-        Ok(json!({
-            "provider": provider,
-            "listed": listing.listed,
-            "commands": listing.commands,
-            "truncated": listing.truncated,
-            "skipped": listing.skipped,
-            "runs": snapshot.capabilities.exchange_command,
-        }))
+        Ok(Commands {
+            provider: provider.to_owned(),
+            listed: listing.listed,
+            commands: listing.commands,
+            truncated: listing.truncated,
+            skipped: listing.skipped,
+            runs: snapshot.capabilities.exchange_command,
+        })
     }
 
-    pub fn cancel(&self, client: &Client, site: &Site, session: u64) -> Outcome<Value> {
+    pub fn cancel(&self, client: &Client, site: &Site, session: u64) -> Outcome<ExchangeView> {
         if !site.allows(Capability::ChatSend) {
             return Err(Fault::forbidden("cancelling messages"));
         }
@@ -1452,18 +1523,14 @@ const NEW_CONVERSATION: &str = "New conversation";
 /// The server's notices among the conversation's items, each before the first item saved
 /// after it. A partial answer (`from`) gets only the notices from its first item on.
 fn with_notices(
-    mut items: Vec<Value>,
+    mut items: Vec<TimelineItem>,
     notices: Vec<crate::queue::Notice>,
     partial: bool,
-) -> Vec<Value> {
-    let first = items.first().and_then(|item| item["at_unix_ms"].as_u64());
+) -> Vec<TimelineItem> {
+    let first = items.first().and_then(|item| item.at_unix_ms);
     // ^ The line is stamped when this server saw the new conversation, which can be after
     // its first message: in a full read after the earlier conversation it opens the current one.
-    let earlier = |item: &Value| {
-        item["id"]
-            .as_str()
-            .is_some_and(|id| id.starts_with("earlier-"))
-    };
+    let earlier = |item: &TimelineItem| item.id.starts_with("earlier-");
     let opens = (!partial && items.first().is_some_and(earlier))
         .then(|| {
             notices
@@ -1478,22 +1545,26 @@ fn with_notices(
         }
         let mut index = items
             .iter()
-            .position(|item| {
-                item["at_unix_ms"]
-                    .as_u64()
-                    .is_some_and(|item_at| item_at > at)
-            })
+            .position(|item| item.at_unix_ms.is_some_and(|item_at| item_at > at))
             .unwrap_or(items.len());
         if Some(number) == opens {
             let current = items
                 .iter()
-                .position(|item| !earlier(item) && item["kind"] != "notice")
+                .position(|item| !earlier(item) && item.kind != TimelineKind::Notice)
                 .unwrap_or(items.len());
             index = index.min(current);
         }
         items.insert(
             index,
-            json!({ "id": format!("notice-{at}"), "kind": "notice", "at_unix_ms": at, "text": notice.text, "attachments": [] }),
+            TimelineItem {
+                id: format!("notice-{at}"),
+                kind: TimelineKind::Notice,
+                at_unix_ms: Some(at),
+                text: Some(notice.text),
+                attachments: Vec::new(),
+                tool: None,
+                quote: None,
+            },
         );
     }
     items
@@ -1527,18 +1598,131 @@ fn quote_line(text: &str) -> Option<String> {
     Some(wsx_core::task::chat_host::first_line(words)).filter(|quote| !quote.is_empty())
 }
 
-fn queued_view(queued: &crate::queue::Queued, media: &Media) -> Value {
+fn queued_view(queued: &crate::queue::Queued, media: &Media) -> QueuedView {
     let attachments: Vec<Attachment> = queued
         .attachments
         .iter()
         .filter_map(|hash| media.by_hash(hash))
         .map(Attachment::from)
         .collect();
-    json!({
-        "id": queued.id, "text": queued.text, "quote": quote_line(&queued.text), "attachments": attachments,
-        "at_unix_ms": queued.at_unix_ms, "failed": queued.failed,
-        "delivered_unix_ms": queued.delivered_unix_ms, "resent": queued.resent,
-    })
+    QueuedView {
+        id: queued.id,
+        text: queued.text.clone(),
+        quote: quote_line(&queued.text),
+        attachments,
+        at_unix_ms: queued.at_unix_ms,
+        failed: queued.failed.clone(),
+        delivered_unix_ms: queued.delivered_unix_ms,
+        resent: queued.resent,
+    }
+}
+
+fn queue_of(app: &App, session: u64) -> Vec<QueuedView> {
+    app.queue
+        .list(session)
+        .iter()
+        .map(|queued| queued_view(queued, &app.media))
+        .collect()
+}
+
+/// One message waiting for the agent, or delivered and not yet shown by the conversation.
+#[derive(Serialize, TS)]
+pub struct QueuedView {
+    id: u64,
+    text: String,
+    quote: Option<String>,
+    attachments: Vec<Attachment>,
+    at_unix_ms: u64,
+    failed: Option<String>,
+    delivered_unix_ms: Option<u64>,
+    resent: bool,
+}
+
+/// `GET api/chat/<session>/timeline`.
+#[derive(Serialize, TS)]
+pub struct Timeline {
+    session: SessionView,
+    status: &'static str,
+    truncated: bool,
+    model: Option<String>,
+    items: Vec<TimelineItem>,
+    from: Option<String>,
+    exchange: Option<ExchangeView>,
+    queue: Vec<QueuedView>,
+    working: Option<Working>,
+    question: Option<crate::question::Question>,
+    screen: Option<Vec<String>>,
+}
+
+#[derive(Serialize, TS)]
+pub struct TimelineItem {
+    id: String,
+    kind: TimelineKind,
+    at_unix_ms: Option<u64>,
+    text: Option<String>,
+    attachments: Vec<Attachment>,
+    tool: Option<ToolCall>,
+    quote: Option<String>,
+}
+
+/// What a timeline item is: the conversation's own kinds and the server's `notice`.
+#[derive(Serialize, TS, Clone, Copy, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum TimelineKind {
+    User,
+    Assistant,
+    Tool,
+    Thinking,
+    Summary,
+    Notice,
+}
+
+impl From<ItemKind> for TimelineKind {
+    fn from(kind: ItemKind) -> Self {
+        match kind {
+            ItemKind::User => Self::User,
+            ItemKind::Assistant => Self::Assistant,
+            ItemKind::Tool => Self::Tool,
+            ItemKind::Thinking => Self::Thinking,
+            ItemKind::Summary => Self::Summary,
+        }
+    }
+}
+
+#[derive(Serialize, TS)]
+pub struct Working {
+    since_unix_ms: Option<u64>,
+    activity: String,
+}
+
+/// `POST api/chat/<session>/send`: the queued message, or `ok` for a `!` line that runs now.
+#[derive(Serialize, TS)]
+#[serde(untagged)]
+pub enum Submitted {
+    Queued {
+        queued: Box<QueuedView>,
+        exchange: Option<ExchangeView>,
+    },
+    Shell {
+        ok: bool,
+    },
+}
+
+/// `DELETE`/`POST api/chat/<session>/queue/<id>[/retry|/steer]`: the queue after the change.
+#[derive(Serialize, TS)]
+pub struct Queue {
+    queue: Vec<QueuedView>,
+}
+
+/// `GET api/chat/<session>/commands`.
+#[derive(Serialize, TS)]
+pub struct Commands {
+    provider: String,
+    listed: bool,
+    commands: Vec<crate::commands::Command>,
+    truncated: bool,
+    skipped: usize,
+    runs: bool,
 }
 
 /// Files a message may name but the web client must not hand out: the folders and files that
@@ -1628,24 +1812,38 @@ pub fn history_stamp(pane: &Pane) -> Option<(PathBuf, u64, i64)> {
 
 /// The granted projects and their worktrees, for the page's session list and
 /// its "new session" and files actions.
-pub fn projects_view(snapshot: &Snapshot, access: &Access) -> Vec<Value> {
+pub fn projects_view(snapshot: &Snapshot, access: &Access) -> Vec<ProjectView> {
     projects(snapshot, access)
         .into_iter()
-        .map(|project| {
-            let worktrees: Vec<Value> = snapshot
+        .map(|project| ProjectView {
+            id: project.id,
+            name: project.name.clone(),
+            worktrees: snapshot
                 .worktrees
                 .iter()
                 .filter(|worktree| worktree.project_id == project.id)
-                .map(|worktree| {
-                    json!({
-                        "id": worktree.id, "branch": worktree.branch,
-                        "main": worktree.path == project.path,
-                    })
+                .map(|worktree| WorktreeView {
+                    id: worktree.id,
+                    branch: worktree.branch.clone(),
+                    main: worktree.path == project.path,
                 })
-                .collect();
-            json!({ "id": project.id, "name": project.name, "worktrees": worktrees })
+                .collect(),
         })
         .collect()
+}
+
+#[derive(Serialize, TS)]
+pub struct ProjectView {
+    id: wsx_core::runtime::ProjectId,
+    name: String,
+    worktrees: Vec<WorktreeView>,
+}
+
+#[derive(Serialize, TS)]
+struct WorktreeView {
+    id: WorktreeId,
+    branch: String,
+    main: bool,
 }
 
 #[cfg(test)]
