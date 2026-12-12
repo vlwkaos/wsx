@@ -139,7 +139,7 @@ impl AskKind {
 
     /// Where its buttons are drawn in its thread (`Card`): one answer for each kind, so a kind
     /// added later has to say where its ask lives.
-    pub fn card(self) -> Card {
+    pub(super) fn card(self) -> Card {
         match self {
             Self::Check => Card::Item,
             Self::Approval => Card::Carrier,
@@ -160,7 +160,7 @@ impl AskKind {
 
 /// Where an ask is drawn in its thread (`thread::mark_asks`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Card {
+pub(super) enum Card {
     /// A To check item is a row of its thread already.
     Item,
     /// The row that carries the approval; else a row made for the ask.

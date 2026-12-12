@@ -8,9 +8,9 @@ Status: building, owner 7519. Rules: places and quotes are stored (chat-places.m
 |---|---|---|
 | Place, quote | stored `Thread`, `Quote` (`compose_reply` writes) | done in #630 |
 | Message state | `thread::message_states`, laid by the server | the web's `states[row.id]` re-lay |
-| Thread state, life, unread, last line | one `ThreadView` from `thread::views` | `thread_state`, `life`, `last`, `unread`, `word` set in five places |
+| Thread state, life, unread, last line | stays as built: set in two phases, `page` (log) then `arrange` (asks, tasks); a `ThreadView` was not built (see Open) | none |
 | Task root | `thread::follow_tasks` (one naming) | `name_root` in two places |
-| Ask | `needs::home(&Ask) -> AskHome`, an exhaustive `match AskKind` | `mark_asks` special cases |
+| Ask | `AskKind::card`, an exhaustive `match AskKind` | `mark_asks` special cases |
 | Row kind | `RowKind` with `Need`, `Ask`, `Check`, set by the server | kinds the web derived (`bubbles.js`) |
 
 ## Duplicates and what replaces them
@@ -19,10 +19,10 @@ Status: building, owner 7519. Rules: places and quotes are stored (chat-places.m
 |---|---|---|
 | `name_root` (`thread.rs`), called from `chat::title_tasks` and `task_roots` | `follow_tasks` names every row; a made root says `task.name()` | 1 |
 | `follow_tasks` in `read_for` and in the web's `threads_and_feed`, `title_tasks` only in `read_for` | one `follow_tasks(rows, words, tasks)` | 1 |
-| `mark_asks` makes root and `ask-<key>-<n>` rows by kind | `needs::home` says where each ask is drawn | 2 |
+| `mark_asks` makes root and `ask-<key>-<n>` rows by kind | `AskKind::card` says where each ask is drawn | 2 |
 | `bubbles.js` finds the row a mark replaces (`findLastIndex`) and derives `need`/`ask` | the mark carries `kind` and `supersedes`; the web merges by key | 2, 3 |
-| `thread_state` set in `set_states`, `mark_asks`, `task_roots`, `follow_tasks`, `set_states_but_asking`, and the web | `ThreadView.state` | 4 |
-| `set_life` `Last` and `feed::of_chat` pick the newest said line twice | `ThreadView.last`; the feed reads views | 4 |
+| `thread_state` set in `set_states`, `mark_asks`, `task_roots`, `follow_tasks`, `set_states_but_asking`, and the web | kept: two phases need different inputs (see Open); `follow_tasks`' change is a tested contract | 4, not built |
+| `set_life` `Last` and `feed::of_chat` pick the newest said line twice | kept on purpose: the feed leaves out the owner's words, the list shows them | – |
 | `threads.js` `threadsOf`/`rowsOf` copy `in_main`/`rows_of`/`bars` | the server's `threads` | 4, 5 |
 
 ## Steps (each a commit with its checks green)
