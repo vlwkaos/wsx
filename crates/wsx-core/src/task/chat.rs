@@ -553,8 +553,8 @@ pub enum RowKind {
     Line,
     /// A new conversation, or the lead stopped.
     Note,
-    /// What the lead and another chat said to each other, folded into one line that opens to
-    /// the words: `Talked to <name>`.
+    /// What the lead and another chat said to each other in one direction, folded into one line
+    /// that opens to the words: `from <name>` (that chat wrote) or `to <name>` (the lead did).
     Talk,
     /// A task's root that waits on the owner, drawn as a card with its need (`thread::open_now`).
     Need,
@@ -1349,9 +1349,9 @@ fn message_row(entry: &ChatEntry, from: &Author, text: &str) -> Option<ChatRow> 
     talk(key, entry, peer, Some(peer), "", text)
 }
 
-/// The row of what another chat and the lead said to each other: the muted line `Talked to
-/// <name>` that opens to the words (`push_row` joins a run with one chat). Empty words (`-`) show
-/// nothing. ref: docs/tasks.md "Chat host"
+/// The row of what another chat and the lead said to each other, one way: the line `from <name>`
+/// (`from` is the writer) or `to <name>` (the lead wrote) that opens to the words (`push_row`
+/// joins a run of one chat and one way). Empty words (`-`) show nothing. ref: docs/tasks.md "Chat host"
 fn talk(
     key: String,
     entry: &ChatEntry,
@@ -1367,7 +1367,10 @@ fn talk(
     let name = peer_name(with);
     Some(ChatRow {
         author: Some(Speaker::Peer(with.clone())),
-        tag: Some(format!("Talked to {name}")),
+        tag: Some(format!(
+            "{} {name}",
+            if from.is_some() { "from" } else { "to" }
+        )),
         said: vec![Said {
             name: from.map_or_else(|| own.to_string(), peer_lead),
             peer: from.map(Party::key),
@@ -1378,14 +1381,16 @@ fn talk(
     })
 }
 
-/// `row` after the rows shown, a `Talk` joined to the `Talk` with the same chat before it: one
-/// line for a run of messages, which keeps its first key and takes the last time.
+/// `row` after the rows shown, a `Talk` joined to the `Talk` with the same chat and the same
+/// direction before it: one line for a run of messages, which keeps its first key and takes the
+/// last time. A change of direction starts a new line.
 fn push_row(rows: &mut Vec<ChatRow>, row: ChatRow) {
     match rows.last_mut() {
         Some(last)
             if row.kind == RowKind::Talk
                 && last.kind == RowKind::Talk
-                && last.author == row.author =>
+                && last.author == row.author
+                && last.tag == row.tag =>
         {
             last.said.extend(row.said);
             last.unix_ms = row.unix_ms;

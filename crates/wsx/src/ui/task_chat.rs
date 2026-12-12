@@ -1080,7 +1080,11 @@ fn muted_lines(
     }
     let mut spans: Vec<Span<'static>> = Vec::new();
     let words = match row.kind {
-        RowKind::Talk => row.tag.clone().unwrap_or_default(),
+        RowKind::Talk => {
+            let count = row.said.len();
+            let noun = if count == 1 { "message" } else { "messages" };
+            format!("{} · {count} {noun}", row.tag.clone().unwrap_or_default())
+        }
         _ => row.text.clone(),
     };
     let style = match row.danger {
@@ -1090,10 +1094,23 @@ fn muted_lines(
     if !words.is_empty() {
         let used: usize = spans.iter().map(|span| span.width()).sum();
         let room = width.saturating_sub(used + if more { word.len() + 2 } else { 0 });
-        spans.push(Span::styled(
-            truncate_to_width(&words.replace('\n', " "), room.max(1)),
-            style,
-        ));
+        let shown = truncate_to_width(&words.replace('\n', " "), room.max(1));
+        // ^ The other chat's name in its color, as the web's card head draws it.
+        let name = row
+            .name
+            .as_deref()
+            .filter(|name| row.kind == RowKind::Talk && !name.is_empty());
+        match name.and_then(|name| shown.find(name).map(|at| (at, name.len()))) {
+            Some((at, len)) => {
+                spans.push(Span::styled(shown[..at].to_string(), style));
+                spans.push(Span::styled(
+                    shown[at..at + len].to_string(),
+                    Style::default().fg(theme::IDLE),
+                ));
+                spans.push(Span::styled(shown[at + len..].to_string(), style));
+            }
+            None => spans.push(Span::styled(shown, style)),
+        }
     }
     let mut columns = None;
     if more {
@@ -1104,19 +1121,31 @@ fn muted_lines(
     }
     let mut lines = vec![Line::from(spans)];
     if open && more {
-        let said: Vec<String> = row
-            .said
-            .iter()
-            .map(|said| format!("{}: {}", said.name, said.text))
-            .collect();
-        for paragraph in said.iter().flat_map(|said| said.lines()) {
-            let cells: Vec<text::Cell> = paragraph
-                .chars()
-                .map(|char| (char, None, Style::default()))
-                .collect();
-            for part in wrap_cells(&cells, width.saturating_sub(2).max(1)) {
-                let text: String = part.into_iter().map(|(char, ..)| char).collect();
-                lines.push(Line::from(vec![Span::raw("  "), Span::styled(text, faint)]));
+        // ^ Each message under its writer's name, in the colors of a chat's own messages: the other chat's lead
+        // as a peer, this chat's lead as itself.
+        for said in &row.said {
+            let color = if said.peer.is_some() {
+                theme::IDLE
+            } else {
+                theme::DONE
+            };
+            lines.push(Line::from(vec![
+                Span::raw("  "),
+                Span::styled(said.name.clone(), Style::default().fg(color).bold()),
+                Span::styled(" (lead)", Style::default().fg(theme::TEXT_SUBTLE)),
+            ]));
+            for paragraph in said.text.lines() {
+                let cells: Vec<text::Cell> = paragraph
+                    .chars()
+                    .map(|char| (char, None, Style::default()))
+                    .collect();
+                for part in wrap_cells(&cells, width.saturating_sub(2).max(1)) {
+                    let text: String = part.into_iter().map(|(char, ..)| char).collect();
+                    lines.push(Line::from(vec![
+                        Span::raw("  "),
+                        Span::styled(text, Style::default().fg(theme::TEXT)),
+                    ]));
+                }
             }
         }
     }

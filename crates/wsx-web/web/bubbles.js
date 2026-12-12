@@ -142,7 +142,7 @@ function speakerWords(project, peer, home) {
 // ^ The name is a chat's agent's (the lead's): the stylesheet draws "(lead)" after it; the bubble's
 // own label says it, so the author's text stays the name.
 const Author = ({ name, target }) => target
-  ? html`<a class="bubble-author" href=${`#/c/${encodeURIComponent(target)}`} aria-label=${`Open chat ${target}`}>${name}</a>`
+  ? html`<a class="bubble-author" href=${`#/c/${encodeURIComponent(target)}`} aria-label=${`Open chat ${target}`} data-role="lead">${name}</a>`
   : html`<p class="bubble-author" aria-hidden="true" data-role="lead">${name}</p>`;
 
 // One message. `home` turns its text runs into task chips; a message of another project's chat
@@ -287,9 +287,9 @@ const TalkName = ({ name, chat }) => chat
   : html`<span class="talk-name">${name}</span>`;
 
 // What the lead and another chat said to each other: a rounded card under the bubbles and over the
-// muted lines, "Talked to <chat>" with the chat's name in its color, the time and a chevron, then the
-// newest message's first line; a tap on the name opens that chat, a tap anywhere else on the card
-// shows each message under its writer's name (`row.said`), another closes them.
+// muted lines, "from <chat>" or "to <chat>" (one card for each direction) with the chat's name in its color, how many
+// messages, the time and a chevron, then the newest message's first line, its writer first; a tap on the name opens that chat, a tap anywhere else on the card
+// shows each message as a bubble under its writer's name (`row.said`), another closes them.
 // ^ The name is a link, so it sits beside the toggle, not in it; the toggle's area covers the card.
 export function TalkLine({ project, row, words: home, all = false }) {
   const [opened, setOpen] = useState(false);
@@ -302,18 +302,20 @@ export function TalkLine({ project, row, words: home, all = false }) {
   return html`
     <div class="fold talk" data-talk data-peer=${peer ? peerColor(peer) : null} data-key=${row.key} data-at=${row.at}>
       <div class="talk-bar">
-        <span class="talk-head"><span class="fold-count">${tag}</span><span class="talk-time">${clock(row.at)}</span></span>
+        <span class="talk-head"><span class="fold-count">${tag} · ${row.said.length} ${row.said.length === 1 ? "message" : "messages"}</span><span class="talk-time">${clock(row.at)}</span></span>
         <span class="talk-open" aria-hidden="true"><${Icon} name="chevron" /></span>
-        <button class="fold-toggle" type="button" aria-expanded=${open} aria-label=${`${open ? "Hide" : "Show"} the messages with ${row.name}`} onClick=${() => setOpen(!open)}>
-          ${!open && html`<span class="talk-preview">${!newest.peer && html`<span class="talk-writer" data-role="lead">${newest.name}</span> `}${newest.text.split("\n").find((line) => line.trim())}</span>`}
+        <button class="fold-toggle" type="button" aria-expanded=${open} aria-label=${`${open ? "Hide" : "Show"} the messages ${row.tag}`} onClick=${() => setOpen(!open)}>
+          ${!open && html`<span class="talk-preview"><span class="talk-writer" data-from=${newest.peer ? "peer" : null}>${newest.name}:</span> ${newest.text.split("\n").find((line) => line.trim())}</span>`}
         </button>
       </div>
       ${open && row.said.map((said, index) => {
-        const { words } = speakerWords(project, said.peer, home);
-        return html`<div class="reply-text reply-open" key=${index}>
-          ${said.peer ? html`<span class="talk-name" data-role="lead">${said.name}</span>` : html`<p class="bubble-author" data-role="lead">${said.name}</p>`}
-          <${Markdown} text=${said.text} words=${words} relative=${relativeOf(project)} prose />
-        </div>`;
+        const { words, target } = speakerWords(project, said.peer, home);
+        return html`
+          <${Frame} key=${index} side="in" speaker=${said.peer ? "peer" : "manager"} first=${true}
+            attrs=${{ "data-peer": said.peer ? peerColor(said.peer) : null }}
+            author=${html`<${Author} name=${said.name} target=${target} />`}>
+            <div class="bubble-body"><${Markdown} text=${said.text} words=${words} relative=${relativeOf(project)} prose /></div>
+          <//>`;
       })}
     </div>`;
 }

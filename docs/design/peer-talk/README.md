@@ -1,46 +1,30 @@
 # Sent or received between two leads (task 638)
 
-A message between this chat's lead and another chat's lead must say at a glance which way it went. Today both
-directions have the card head `Talked to wsx`, and one card holds both (wsx-core `talk_row` in `task/chat.rs`,
-`TalkLine` in `bubbles.js`). The case below is iam-studio's main chat: Rowan (wsx's lead) wrote to Beaver (this
-chat's lead), then Beaver wrote to wsx.
+A message between this chat's lead and another chat's lead says which way it went. The owner picked option A (wsx
+7533, "showing from / to is good"), with the direction in words: each direction is its own card, headed
+`from <chat> · <n> messages` when that chat wrote and `to <chat> · <n> messages` when this lead did, with the other chat's
+name in its peer colour. "Talked to" is gone. A run splits where the direction changes. The folded card's preview
+names its writer in the writer's colour (the other chat's lead in its peer colour, this lead in the manager colour).
+Opened, each message is a bubble under its writer's name.
 
-Colours today: the other chat's name has one of four `color-peer-N`, chosen by its project (`peerColor`). This chat's
-lead is the manager colour, plain text, so on the web only the other chat's name carries colour. The TUI already gives
-the peer gold and this lead teal. The pictures add no token.
+The case is iam-studio's main chat: Rowan (wsx's lead) wrote to Beaver (this chat's lead), then Beaver wrote to wsx.
 
-**Pick: A.** It keeps the owner's 11-22 fold (the other chat's name in its colour, an arrow, `<n> messages`, "Talked
-to" gone) and adds the direction: the arrow, and one card per direction instead of one card for a run of both. Opened,
-each message is a real bubble under its writer's name (Rowan in the peer colour, Beaver in the manager colour). B shows
-every message and says its way in a tag, but it drops the fold: a long exchange with another chat fills the log with
-bubbles when one line each would do.
-
-| | A: a card per direction (recommended) | B: bubbles, no card |
+| | folded | opened |
 |---|---|---|
-| Folded | `← wsx · 1 message` (received), `→ wsx · 1 message` (sent); the preview starts with the writer's name in its colour | none |
-| Opened | each message a bubble, its writer's name over it | always: `from wsx` / `to wsx` tag in the box, writer's name over it |
-| Long exchange | one line per run | one bubble per message |
-| Change | `talk_row`: the tag per direction and runs split by direction (`push_row` joins by peer and direction); `TalkLine`: preview always names its writer, opened messages as `Frame` bubbles (a small CSS rule for bubbles inside the card, `MOCK_CSS` in `capture.mjs`); TUI `muted_lines` the same | no card: a talk row becomes message rows with a `from`/`to` tag; `RowKind::Talk` and `TalkLine` go |
+| web 390 px, dark | ![](built/folded-dark-390.png) | ![](built/opened-dark-390.png) |
+| web 390 px, light | ![](built/folded-light-390.png) | ![](built/opened-light-390.png) |
+| TUI 80 columns | ![](built/tui-folded-80.png) | ![](built/tui-opened-80.png) |
 
-| picture | A | B |
-|---|---|---|
-| web 390 px, dark | ![](built/a-folded-dark-390.png) ![](built/a-opened-dark-390.png) | ![](built/b-bubbles-dark-390.png) |
-| web 390 px, light | ![](built/a-folded-light-390.png) ![](built/a-opened-light-390.png) | ![](built/b-bubbles-light-390.png) |
-| TUI 80 columns | ![](built/tui-a-folded-80.png) ![](built/tui-a-opened-80.png) | ![](built/tui-b-bubbles-80.png) |
+## Where it lives
 
-A's web pictures show the cards folded, then opened. Not decided here: whether a talk row that mixes directions in
-one run (the other chat wrote twice, then this lead answered) splits at each change. The pictures assume it does.
+| | |
+|---|---|
+| the tag and the split | wsx-core `task::chat` `talk` (`from`/`to` by who wrote) and `push_row` (a run joins only when the chat and the tag match); test `crates/wsx-core/tests/chat_rows_talk.rs` |
+| web | `TalkLine` in `bubbles.js` (head, count, writer-first preview, `Frame` bubbles), the talk rules in `app.css` |
+| TUI | `muted_lines` in `ui/task_chat.rs`: the head with the name in the peer colour, opened messages under their names |
 
-## Pictures again
-
-Chrome needs `--no-sandbox` inside the task boundary, so give `CHROME_BIN` a wrapper that adds it:
-
-```sh
-printf '#!/bin/sh\nexec "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome" --no-sandbox "$@"\n' > .work/chrome-nosandbox
-chmod +x .work/chrome-nosandbox
-WSX_TEST_WORK=$PWD/.work CHROME_BIN=$PWD/.work/chrome-nosandbox node docs/design/peer-talk/capture.mjs
-```
-
-`capture.mjs` builds the pages from the real `app.css` and `themes/default/theme.toml`, runs the design lint on the
-dark web pages, and fails when a card head lacks its arrow, Rowan and Beaver share a colour, or a page scrolls
-sideways. The TUI lines are checked to fit 80 columns.
+`python3 -B docs/design/peer-talk/capture.py` builds wsx, stages the two projects under `.work/pt` and takes the
+pictures again: the web by real presses (`capture.mjs`, which fails when a head is not `from wsx · 1 message` /
+`to wsx · 1 message`, when the page says `Talked to`, when the two writers share a colour, or when the design lint
+errors) and the TUI by keys (`]` steps to a card's Show, Enter opens it). Chrome needs `--no-sandbox` inside the task
+boundary; `capture.py` writes the wrapper itself.

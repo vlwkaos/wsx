@@ -911,8 +911,8 @@ body[data-short] .app:not([data-wide]) .slash { max-height: calc(var(--size-cont
 .message-mark[data-state="read"] path { stroke: var(--color-bg); }
 .bubble-author { font-weight: var(--font-weight-medium); }
 /* The lead's tag after its agent's name: the muted text, regular weight (docs/web-client-tasks.md "Project screen"). */
-:is(.bubble-author, .talk-name, .talk-writer)[data-role]::after { content: "(" attr(data-role) ")"; color: var(--color-muted); font-weight: normal; }
-:is(.bubble-author, .talk-name, .talk-writer)[data-role]:not(:empty)::after { margin-inline-start: var(--space-1); }
+.bubble-author[data-role]::after { content: "(" attr(data-role) ")"; color: var(--color-muted); font-weight: normal; }
+.bubble-author[data-role]:not(:empty)::after { margin-inline-start: var(--space-1); }
 .bubble-tag { padding: 0 0 var(--space-1); }
 .bubble-box {
   min-width: 0; max-width: 100%; padding: var(--space-2) var(--space-3); border-radius: var(--radius-control);
@@ -1008,10 +1008,8 @@ a.bubble-author { align-self: flex-start; display: flex; align-items: center; mi
 /* ^ The lead's last line, one muted line that gives way to the dots. */
 .typing-line { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--font-size-sm); color: var(--color-muted); margin-inline-end: var(--space-1); }
 .typing-dot { flex: none; width: var(--space-2); height: var(--space-2); border-radius: 50%; background: var(--color-working); }
-/* A task change or a host's quiet post: one muted line, left-aligned (docs/web-client-tasks.md "Project screen"); `.reply-text` is a talk card's words. */
-.status-line, .reply-text { max-width: var(--size-prose); padding-inline: var(--space-1); font-size: var(--font-size-sm); color: var(--color-muted); overflow-wrap: anywhere; }
-.reply-text { white-space: pre-line; }
-.reply-text.reply-open { white-space: normal; }
+/* A task change or a host's quiet post: one muted line, left-aligned (docs/web-client-tasks.md "Project screen"). */
+.status-line { max-width: var(--size-prose); padding-inline: var(--space-1); font-size: var(--font-size-sm); color: var(--color-muted); overflow-wrap: anywhere; }
 /* A folded run of those lines: its tasks with their newest words and a count, one tap target;
    open, its rows under it as the log spaces them (Fold in bubbles.js). */
 .fold { display: flex; flex-direction: column; gap: var(--space-3); }
@@ -1058,16 +1056,13 @@ a.bubble-author { align-self: flex-start; display: flex; align-items: center; mi
 /* ^ The name's tap area is a control's size however short the name, and moves nothing: from just under its text up
    into the gap over the card, so the preview under it still opens the messages. */
 a.talk-name::after { content: ""; position: absolute; bottom: 0; left: 50%; translate: -50% 0; width: max(100%, var(--size-control)); height: var(--size-control); }
-.talk-writer { font-weight: var(--font-weight-medium); }
-.fold.talk > .reply-open { padding: 0 var(--space-3) var(--space-2); color: var(--color-text); }
-/* ^ Open, the writers' names sit on the card's inset as the head does, the first one right under it: its message
-   moves up into the bar's spare height, which stays the toggle's. */
-.fold.talk > .reply-open > .bubble-author { padding-inline: 0; }
-.fold.talk > .talk-bar + .reply-open { margin-top: calc(-1 * var(--space-3)); }
-/* ^ There a name's tap area grows down, over its own message, whose links stay on top: above it are the head,
-   whose tap closes the card, and the message before. */
-.fold.talk > .reply-open > a.talk-name::after { top: 0; bottom: auto; }
-.fold.talk > .reply-open .markdown a { position: relative; z-index: 1; }
+.talk-writer { font-weight: var(--font-weight-medium); color: var(--color-text); }
+.talk-writer[data-from="peer"] { color: var(--speaker); }
+/* ^ Open, each message is a bubble on the card's inset, the first one right under the head: it moves up into the bar's
+   spare height, which stays the toggle's. The writer's name is the bubble's author line, a link for a chat the site lists. */
+.fold.talk > .bubble { max-width: none; margin: 0 var(--space-3) var(--space-2); }
+.fold.talk > .talk-bar + .bubble { margin-top: calc(-1 * var(--space-2)); }
+.fold.talk > .bubble a { position: relative; z-index: 1; }
 /* The open list: Tasks, Threads or Routines, one at a time, opened by the pills in the composer row. It is the top of
    the composer's card, a hairline under it (docs/design/web-polish.md "Box in a box"); a device that cannot act shows it
    as a band over the pills. Its rows are not boxes: hairlines part them, and the text starts on the card's inset. */
