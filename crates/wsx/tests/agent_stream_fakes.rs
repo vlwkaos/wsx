@@ -286,7 +286,6 @@ fn fake_pi_writes_the_recorded_lines() {
     let script = repository().join("scripts/fake-pi-rpc.py");
     let tmp = tempfile::tempdir().unwrap();
     let home = tmp.path();
-    fs::create_dir_all(home).expect("create the home");
     let refusal = home.join("refusal.txt");
     fs::write(&refusal, "Your credit balance is too low.").expect("write the refusal");
     let prompt = |message: String| json!({ "type": "prompt", "id": "1", "message": message });
