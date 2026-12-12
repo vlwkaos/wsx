@@ -81,7 +81,7 @@ The one real choice: **Quote only** (smallest) or **Quote + `#`** (the fourth pi
 
 - **Same words, same hits.** One Rust test builds a fixture store (two projects, a thread, a task, a decision), runs `wsx chat search --all --json <words>` as a process and calls the web's `GET api/search` handler in process, and asserts the same `reference` list in the same order, plus the same `marks`. It lives where both are reachable (the `wsx` crate, which depends on `wsx-web`). The words include a prefix (`butt`) and a Korean word (CJK bigrams).
 - **The web half in a browser:** a node test on `find.js` that the marks of `terms` land on the same words as `marks` of the excerpt.
-- **Design lint** on the three web screens at 390 px (the mockups here already pass it: 0 errors).
+- **Design lint** on the four web screens at 390 px (the mockups here already pass it: 0 errors).
 
 ### Latency
 
