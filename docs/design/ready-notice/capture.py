@@ -222,11 +222,11 @@ try:
 
     tui = open_chat()
     try:
-        shows(tui, "#1: open, check 2 things, then Land")
+        shows(tui, "#1: Check 2: The title fits one line in a search row on a phone")
         save(tui, "home")
         tui.send("\t")
         tui.wait_text(r"! #1", "For you did not open", seconds=10, idle=0.5)
-        for row in ("! #1: open, check 2 things, then Land · Search finds a chat by its title",
+        for row in ("! #1: Check 2: The title fits one line in a search row on a phone · Search finds a chat by its title",
                     "! #2: open and Land, nothing to check · A failed push is sent once more",
                     "! #3: open and close it, it changed nothing · Why the search is slow"):
             shows(tui, row)
