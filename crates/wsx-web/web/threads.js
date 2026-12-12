@@ -4,6 +4,7 @@
 // `#/c/<chat>/thread/<key>`: a root's key, or the key of a row in it.
 import { ago, html, useEffect, useFollowEnd, useRef } from "./lib.js";
 import { SheetBar } from "./ui.js";
+import { replaceHash, rootRoute } from "./store.js";
 import { Dots, runs } from "./bubbles.js";
 import { markFound, useReply } from "./reply.js";
 import { TaskState } from "./task.js";
@@ -75,7 +76,8 @@ export function ThreadPage({ project, item: key, rows = [], draw, composer, onCl
     const ask = node.current?.querySelector(".ask-bubble, .ask-options, .check-item[data-state=open]");
     reveal(ask?.closest(".bubble"), "start");
   }, [root, shown.length > 0]);
-  // ^ A route that names a row of the thread (a notification's) opens at that row, marked, once.
+  // ^ A route that names a row of the thread (a notification's) opens at that row, marked, once;
+  // the route then names the root, as the page's place the server holds pushes back by.
   const aimed = useRef(null);
   useEffect(() => {
     if (key === root || aimed.current === key) return;
@@ -84,6 +86,7 @@ export function ThreadPage({ project, item: key, rows = [], draw, composer, onCl
     aimed.current = key;
     reveal(row);
     markFound(row);
+    replaceHash(rootRoute(location.hash, root));
   }, [key, shown.length]);
   // ^ Reply on a bubble quotes it in this thread's composer; without it the words quote nothing.
   const [logRef, menu] = useReply(onReply, log);

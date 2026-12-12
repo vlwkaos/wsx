@@ -375,13 +375,16 @@ export function replaceRoute(event, hash) {
   event.preventDefault();
   leaveFor(hash);
 }
+// ^ The route of a thread named by a row's key, named by its root: the page reports the root
+// as its place (places.js), which is what the server compares a push with.
+export const rootRoute = (hash, root) => hash.replace(/\/thread\/[^/]+$/, `/thread/${root}`);
 // Go to `hash` without a new entry: Back when the previous entry is `hash`, else replace this
 // entry, so the next Back does not return to the screen left.
 export function leaveFor(hash) {
   if (previous() === hash) history.back();
   else replaceHash(hash);
 }
-function replaceHash(hash) {
+export function replaceHash(hash) {
   if (location.hash === hash) return;
   const oldURL = location.href;
   history.replaceState(history.state, "", hash);

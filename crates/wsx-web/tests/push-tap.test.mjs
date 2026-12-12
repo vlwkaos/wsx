@@ -153,3 +153,13 @@ test("a message of the worker's answer opens its place and asks nothing about a 
   store.openNotified({ open: "#/c/wsx/thread/reply-12", taken: true });
   assert.equal(place.hash, "#/c/wsx/thread/reply-12");
 });
+
+test("a thread opened at a row reports the thread's root as the page's place, the one the server holds a push back by", async () => {
+  const { placesOf } = await import("../web/places.js");
+  const at = (hash) => placesOf({ ...store.parseRoute(hash), id: 3, room: null });
+  const tapped = "#/c/wsx/thread/reply-12";
+  const root = store.rootRoute(tapped, "reply-2");
+  assert.equal(root, "#/c/wsx/thread/reply-2");
+  assert.deepEqual(at(root), ["#/c/wsx/thread/reply-2", "#/p/3/thread/reply-2"]);
+  assert.equal(store.rootRoute("#/c/wsx", "reply-2"), "#/c/wsx", "a route with no thread is left alone");
+});
