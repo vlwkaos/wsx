@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""The built Settings > Notifications at 390 px (capture.mjs), in a wsx of its own under .work/n640. Build first
+"""The built Settings > Notifications at 390 px (capture.mjs) and a tap on a notification in a real browser (tap.mjs), in a wsx of its own under .work/n640. Build first
 (`cargo build -p wsx -p wsx-daemon`), then, from the repository:
     python3 -B docs/design/notifications/capture.py"""
 import os
@@ -65,6 +65,10 @@ try:
     time.sleep(2)
     code = run("web", "pair", "--site", "mock").splitlines()[0].rsplit(" ", 1)[1]
     subprocess.run([shutil.which("node"), str(HERE / "capture.mjs"), f"http://127.0.0.1:{port}", code, str(HERE)],
+                   cwd=ROOT, env=browser, check=True, timeout=240)
+    # ^ A tap in a real browser: the worker's own handler moves an open page to the notification's place.
+    code = run("web", "pair", "--site", "mock").splitlines()[0].rsplit(" ", 1)[1]
+    subprocess.run([shutil.which("node"), str(HERE / "tap.mjs"), f"http://127.0.0.1:{port}", code],
                    cwd=ROOT, env=browser, check=True, timeout=240)
 finally:
     if web and web.poll() is None:
