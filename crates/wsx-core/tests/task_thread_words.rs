@@ -1,6 +1,6 @@
 //! A task thread that is the owner's turn says in its own line what to do, and under it which
 //! task it is, so the Threads list needs no tap to tell them apart (`needs::rows`,
-//! `thread::arrange`, `thread::set_life`). ref: docs/design/thread-row-words/README.md
+//! `thread::arrange`). ref: docs/design/thread-row-words/README.md
 
 use serde_json::json;
 use wsx_core::task::chat::{chat_rows, ChatRow, Names};
