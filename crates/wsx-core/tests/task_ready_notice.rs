@@ -88,7 +88,7 @@ fn each_kind_of_ready_task_says_what_to_do_check_and_land() {
     let two = ready(json!({}));
     items(two.id, "open", &["The title fits", "The words stand out"]);
     let said = need(&two);
-    assert_eq!(said.line, "#1: check The title fits · +1 more");
+    assert_eq!(said.line, "#1: Check 2: The title fits");
     assert_eq!(said.check, "First: The title fits");
     assert_eq!(said.lands, "2 commits, 3 files");
     assert_eq!(
@@ -181,7 +181,7 @@ fn each_kind_of_ready_task_says_what_to_do_check_and_land() {
     // For you has the row's words, with the title beside them.
     let you = needs::rows(&needs::Attention::read(PROJECT, false).asks);
     let first = you.iter().find(|item| item.task == Some(two.id)).unwrap();
-    assert_eq!(first.line, "#1: check The title fits · +1 more");
+    assert_eq!(first.line, "#1: Check 2: The title fits");
     let title = first.title.clone();
     assert!(!title.is_empty(), "the title beside the words");
 

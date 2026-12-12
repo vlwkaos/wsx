@@ -41,7 +41,8 @@ fn main() -> anyhow::Result<()> {
     {
         let state = row.word.map_or("-", |word| word.name());
         let line = row.last.as_ref().map_or("", |last| last.line.as_str());
-        let title = row.text.lines().next().unwrap_or_default();
+        let title = row.quote.as_deref().unwrap_or(&row.text);
+        let title = title.lines().next().unwrap_or_default();
         println!("{state:<12} {title}\n{:<12} {line}", "");
     }
     Ok(())

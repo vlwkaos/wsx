@@ -97,7 +97,7 @@ A ready task that waits for the owner says what to do, what to check and what la
 | its land stopped | open: the land stopped | the reason |
 | held, with a change | open, try it, then Land | the hold's words |
 | the review did not pass, or gave no verdict | open: the review did not pass, or open: the review gave no verdict | its first finding, or why |
-| open To check items | check <first item> · +1 more (the first item cut to one line; the Threads list names the task under it) | First: <item> (one item: the item) |
+| open To check items | Check 2: <first item> (the count first, the first item cut to one line) | First: <item> (one item: the item) |
 | changed nothing | open and close it, it changed nothing | none (a held one: the hold's words) |
 | every item decided | open and Land | All 2 checked |
 | no item | open and Land, nothing to check | The checks passed, or No checks ran |

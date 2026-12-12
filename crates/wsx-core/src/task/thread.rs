@@ -800,20 +800,32 @@ pub fn arrange(
         row.asked = own.cloned().collect();
     }
     set_life(rows, now, past_days);
-    // ^ A task that waits for the owner says which it is, under what to do.
+    name_tasks(rows, tasks);
+}
+
+/// Each task's thread in the Threads list is two lines: what it is about (`#<n> <title>`, as the
+/// root's `quote`, which the lists and the feed draw before its `text`) and where it stands. A
+/// task that waits for the owner stands at its ask's words, without the `#<n>: ` the name line
+/// has; any other, at its newest message (`last`). A root that is a message keeps its `quote`: a
+/// reply to it quotes that.
+fn name_tasks(rows: &mut [ChatRow], tasks: &[TaskThread]) {
     for task in tasks {
         let key = task_key(task.id);
         let Some(root) = rows.iter_mut().find(|row| row.key == key) else {
             continue;
         };
-        let Some(since) = root.turn.as_ref().map(|turn| turn.since_unix_ms) else {
-            continue;
-        };
-        root.last = Some(Last {
-            who: None,
-            line: task.name(),
-            unix_ms: since,
-        });
+        if root.kind == RowKind::Line {
+            root.quote = Some(task.name());
+        }
+        if let Some(turn) = &root.turn {
+            let own = format!("#{}: ", task.id);
+            let line = turn.line.strip_prefix(&own).unwrap_or(&turn.line);
+            root.last = Some(Last {
+                who: None,
+                line: line.to_string(),
+                unix_ms: turn.since_unix_ms,
+            });
+        }
     }
 }
 

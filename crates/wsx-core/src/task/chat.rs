@@ -654,7 +654,8 @@ pub struct ChatRow {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub quoted: Option<String>,
     pub text: String,
-    /// The line a quote of this message draws (`first_line`).
+    /// The line a quote of this message draws (`first_line`); of a task's root line, the task's
+    /// name `#<n> <title>`, which the lists draw as the thread's title (`thread::name_tasks`).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub quote: Option<String>,
     /// The id of the entry the message quotes: a tap goes to it at any age.

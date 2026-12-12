@@ -97,7 +97,7 @@ fn the_list_and_the_counts_of_a_chat_agree() {
         [
             "#1: Pick a layout for the list",
             "Which one?",
-            "#2: check look at it"
+            "#2: Check 1: look at it"
         ]
     );
     assert_eq!(you[2].thread, "reply-1", "{you:?}");
@@ -147,7 +147,7 @@ fn the_list_and_the_counts_of_a_chat_agree() {
     assert_eq!(
         main,
         [
-            "#2: check look at it",
+            "#2: Check 1: look at it",
             "Which one?",
             "#1: Pick a layout for the list"
         ]

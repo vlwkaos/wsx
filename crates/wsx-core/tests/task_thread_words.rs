@@ -1,6 +1,6 @@
-//! A task thread that is the owner's turn says in its own line what to do, and under it which
-//! task it is, so the Threads list needs no tap to tell them apart (`needs::rows`,
-//! `thread::arrange`). ref: docs/design/thread-row-words/README.md
+//! A task thread is two lines in the Threads list: what it is about (`#<n> <title>`, the row's
+//! `quote`) and where it stands (`last`): the owner's turn says what to do, so no tap is needed
+//! to tell the threads apart (`needs::rows`, `thread::arrange`). ref: docs/design/thread-row-words/README.md
 
 use serde_json::json;
 use wsx_core::task::chat::{chat_rows, ChatRow, Names};
@@ -59,42 +59,55 @@ fn root(asks: &[Ask], word: Word) -> ChatRow {
         .expect("the task is listed")
 }
 
+/// The two lines a list draws: the title and the words under it.
+fn lines(row: &ChatRow) -> (String, Option<String>) {
+    let title = row.quote.as_deref().unwrap_or(&row.text).to_string();
+    (title, row.last.as_ref().map(|last| last.line.clone()))
+}
+
 #[test]
-fn open_items_are_the_line_and_the_task_is_under_it() {
+fn open_items_say_their_count_and_the_first_under_the_task() {
     let one = [item("c1", 90, "**The row** is one block.\nSecond line.")];
     let three = [
         item("c1", 90, "The row is one block"),
         item("c2", 91, "The bar stays"),
         item("c3", 92, "Dark mode"),
     ];
-    for (asks, line) in [
-        (&one[..], "#7: check The row is one block."),
-        (&three[..], "#7: check The row is one block · +2 more"),
+    for (asks, second) in [
+        (&one[..], "Check 1: The row is one block."),
+        (&three[..], "Check 3: The row is one block"),
     ] {
         let row = root(asks, Word::YourTurn);
-        // ^ A row the list draws: its text is the title, its `last` the line under it.
-        assert_eq!(row.text, line, "{asks:?}");
         assert_eq!(row.thread_state, Some(ThreadState::YourTurn));
-        let last = row.last.expect("the task's name");
-        assert_eq!((last.who, last.line.as_str()), (None, "#7 Row layout"));
-        assert_eq!(last.unix_ms, 90);
+        assert_eq!(
+            lines(&row),
+            ("#7 Row layout".into(), Some(second.into())),
+            "{asks:?}"
+        );
+        // ^ The age under it is the item's wait.
+        assert_eq!(
+            row.last.map(|last| (last.who, last.unix_ms)),
+            Some((None, 90))
+        );
     }
 }
 
 #[test]
-fn a_question_keeps_its_words_and_the_task_is_named_under_them() {
+fn a_question_is_the_second_line_and_the_task_the_first() {
     let question = ask(AskKind::Question, "#7: pick a layout");
     let row = root(&[question], Word::YourTurn);
-    assert_eq!(row.text, "#7: pick a layout");
-    assert_eq!(row.last.map(|last| last.line), Some("#7 Row layout".into()));
+    assert_eq!(
+        lines(&row),
+        ("#7 Row layout".into(), Some("pick a layout".into()))
+    );
 }
 
 #[test]
-fn a_task_that_is_not_your_turn_keeps_its_state_word() {
+fn a_task_that_is_not_your_turn_is_named_and_stands_at_its_state() {
     let row = root(&[], Word::InProgress);
     assert_eq!(row.thread_state, Some(ThreadState::LeadWorking));
     assert_eq!(row.word, Some(Word::InProgress));
     assert!(row.turn.is_none());
-    assert!(!row.text.contains("Check"), "{}", row.text);
-    assert!(row.last.is_none());
+    // ^ No message after its root: the list draws the state word under the name.
+    assert_eq!(lines(&row), ("#7 Row layout".into(), None));
 }

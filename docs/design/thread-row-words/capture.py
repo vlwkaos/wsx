@@ -49,7 +49,7 @@ while not Path(env["WSX_SOCKET"]).exists():
     assert time.monotonic() < deadline, "wsxd did not start"
     time.sleep(0.1)
 run("wsx", "chat", "new", "lead", "-p", "demo")
-titles = ["Search finds a chat by its title", "Settings keep their place after a reload", "Web push says who wrote"]
+titles = ["Search finds a chat by its title", "Settings keep their place after a reload", "Web push says who wrote", "Old chats get a title"]
 for title in titles:
     run("wsx", "task", "new", title, "--title", title, "-p", "demo")
 # ^ Ends the task host, so nothing writes the records while they are staged.
@@ -58,7 +58,7 @@ daemon.wait(timeout=30)
 
 store = next(path for path in (work / "w/state/tasks").iterdir() if path.name.startswith("demo-"))
 now = int(time.time() * 1000)
-# ^ #1 and #2 are ready with items to check (one and three); #3 still runs.
+# ^ #1 and #2 are ready with items to check (one and three); #3 is the lead's turn; #4 is landed.
 items = {1: ["The search box finds a chat by a word of its title\nOn the phone too."],
          2: ["The scroll position stays after a reload", "The open panel is the one you left", "The theme does not flash"]}
 lines, n = [], 0
@@ -74,11 +74,25 @@ for task, texts in items.items():
         at = now - (25 * task + n) * 60_000
         lines.append({"id": f"c{n}", "task": task, "revision": 1, "commit": "abc", "check": text, "where": "web 390 px",
                       "pass_if": "it does", "state": "open", "unix_ms": at, "added_unix_ms": at})
+for task, state in ((3, "working"), (4, "landed")):
+    path = store / f"{task}/task.json"
+    record = json.loads(path.read_text())
+    record.update(state=state, created_unix_ms=now - 90 * 60_000, state_unix_ms=now - 5 * 60_000 * task,
+                  updated_unix_ms=now - 5 * 60_000 * task)
+    record.pop("waiting", None)
+    path.write_text(json.dumps(record))
 (store / "checks.jsonl").write_text("".join(json.dumps(line) + "\n" for line in lines))
 chat_dir = store.parent / "chats/lead"
 entries = [{"unix_ms": now - 100 * 60_000, "kind": "message", "id": 1, "from": "owner", "text": "Start the three."},
            {"unix_ms": now - 100 * 60_000 + 1, "kind": "delivered", "ids": [1]},
-           {"unix_ms": now - 99 * 60_000, "kind": "reply", "id": 2, "answers": [1], "text": "Started #1, #2 and #3."}]
+           {"unix_ms": now - 99 * 60_000, "kind": "reply", "id": 2, "answers": [1], "text": "Started #1, #2 and #3."},
+           {"unix_ms": now - 8 * 60_000, "kind": "reply", "id": 3, "answers": [1], "thread": "task-3",
+            "text": "Reading how a push names its writer."},
+           {"unix_ms": now - 9 * 60_000, "kind": "message", "id": 4, "from": "events", "text": "#4 landed",
+            "short": [{"task": 4, "text": "#4 landed", "state": "landed"}]},
+           {"unix_ms": now - 7 * 60_000, "kind": "reply", "id": 5, "answers": [1], "thread": "task-4",
+            "text": "Old chats have a title now."},
+           {"unix_ms": now - 6 * 60_000, "kind": "thread_read", "key": "task-4"}]
 (chat_dir / "log.jsonl").write_text("".join(json.dumps(entry) + "\n" for entry in entries))
 daemon = subprocess.Popen([str(ROOT / "target/debug/wsxd")], env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 time.sleep(2)

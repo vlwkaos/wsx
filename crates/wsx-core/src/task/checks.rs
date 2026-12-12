@@ -79,13 +79,11 @@ pub struct CheckItem {
     pub added_unix_ms: u64,
 }
 
-/// What to do about `open` items to check, by the first one's `line`: "check <line>", and how
-/// many more. The one place these words are made: the task's rows, its land and its thread.
+/// What to do about `open` items to check, by the first one's `line`: "Check 3: <line>", the
+/// count first so a cut line never hides it. The one place these words are made: the task's rows,
+/// its land and its thread's second line.
 pub(super) fn words(line: &str, open: usize) -> String {
-    match open {
-        0 | 1 => format!("check {line}"),
-        more => format!("check {line} \u{b7} +{} more", more - 1),
-    }
+    format!("Check {}: {line}", open.max(1))
 }
 
 /// Every item in its current row, in the order collected, but the withdrawn.
