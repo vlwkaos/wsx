@@ -145,7 +145,7 @@ fn clean_landings_leave_their_skills_in_memory_and_a_renamed_or_removed_skill_st
     let (store, tasks) = landed_tasks(&home, 3);
     let read = |names: &[&str]| names.iter().map(|n| n.to_string()).collect::<Vec<_>>();
     for task in &tasks {
-        let ran = read(&["write-test", "gone"]);
+        let ran = read(&["write-test", "gone", "write-test"]);
         skills::record_flow(&store, &index, *task, &["ui"], Stage::Review, &ran).unwrap();
     }
     skills::record_flow(&store, &index, tasks[0], &["ui"], Stage::Review, &[]).unwrap();

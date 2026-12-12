@@ -416,11 +416,14 @@ pub fn record_flow(
     stage: Stage,
     read: &[String],
 ) -> Result<(), crate::memory::Error> {
-    let known: Vec<String> = read
+    // ^ A skill read in two steps of the stage is one run of it: a landing counts once.
+    let mut known: Vec<String> = read
         .iter()
         .filter_map(|name| index.get(name))
         .map(|skill| format!("{}@{}", skill.name, skill.digest()))
         .collect();
+    let mut seen = std::collections::HashSet::new();
+    known.retain(|word| seen.insert(word.clone()));
     if known.is_empty() {
         return Ok(());
     }
