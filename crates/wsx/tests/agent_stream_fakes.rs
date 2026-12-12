@@ -246,7 +246,7 @@ fn fake_claude_writes_the_recorded_lines() {
             "--append-system-prompt",
             "You run a chat of the wsx project demo.",
         ],
-        &manager_home,
+        manager_home,
         &[user("BLOCKS First, the answer.|TOOL|Then, the close.")],
         is_result,
     );
@@ -262,7 +262,7 @@ fn fake_claude_writes_the_recorded_lines() {
             "--json-schema",
             r#"{"type":"object"}"#,
         ],
-        &worker_home,
+        worker_home,
         &[user("NOOP")],
         is_result,
     );
@@ -286,7 +286,7 @@ fn fake_pi_writes_the_recorded_lines() {
     let script = repository().join("scripts/fake-pi-rpc.py");
     let tmp = tempfile::tempdir().unwrap();
     let home = tmp.path();
-    fs::create_dir_all(&home).expect("create the home");
+    fs::create_dir_all(home).expect("create the home");
     let refusal = home.join("refusal.txt");
     fs::write(&refusal, "Your credit balance is too low.").expect("write the refusal");
     let prompt = |message: String| json!({ "type": "prompt", "id": "1", "message": message });
@@ -300,7 +300,7 @@ fn fake_pi_writes_the_recorded_lines() {
             "--session-id",
             "pi-session",
         ],
-        &home,
+        home,
         &[
             prompt("Say hello".into()),
             prompt(format!("PIERROR {}", refusal.display())),
