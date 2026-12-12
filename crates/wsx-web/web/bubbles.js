@@ -142,7 +142,7 @@ function speakerWords(project, peer, home) {
 // ^ The name is a chat's agent's (the lead's): the stylesheet draws "(lead)" after it; the bubble's
 // own label says it, so the author's text stays the name.
 const Author = ({ name, target }) => target
-  ? html`<a class="bubble-author" href=${`#/c/${encodeURIComponent(target)}`} aria-label=${`Open chat ${target}`} data-role="lead">${name}</a>`
+  ? html`<a class="bubble-author" href=${`#/c/${encodeURIComponent(target)}`} aria-label=${`Open chat ${target}`} data-role="lead"><span>${name}</span></a>`
   : html`<p class="bubble-author" aria-hidden="true" data-role="lead">${name}</p>`;
 
 // One message. `home` turns its text runs into task chips; a message of another project's chat
@@ -281,7 +281,7 @@ export function AskBubble({ project, row, words, fresh, children }) {
     <//>`;
 }
 
-// The other chat's name, on the card's head and over its open messages: a link to `chat`, plain without one.
+// The other chat's name on the card's head: a link to `chat`, plain without one.
 const TalkName = ({ name, chat }) => chat
   ? html`<a class="talk-name" href=${`#/c/${encodeURIComponent(chat)}`} aria-label=${`Open chat ${chat}`}>${name}</a>`
   : html`<span class="talk-name">${name}</span>`;

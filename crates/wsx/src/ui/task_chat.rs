@@ -1047,6 +1047,14 @@ fn link_style(on: bool) -> Style {
     }
 }
 
+/// Where the other chat's name sits in a talk card's head (`shown`, which starts with the card's `tag`,
+/// "from <name>" or "to <name>"): the last match inside the tag, never a letter of "from" or "to" when
+/// the name is a part of them. None when the name was cut off.
+fn name_in_head(tag: &str, name: &str, shown: &str) -> Option<usize> {
+    let at = tag.rfind(name)?;
+    (shown.get(at..at + name.len()) == Some(name)).then_some(at)
+}
+
 /// A muted row: an event line or a note as one line; a talk as its heading and `Show`, which
 /// shows its words wrapped under it. `on`: the row's `Show` is the selected link.
 fn muted_lines(
@@ -1100,7 +1108,8 @@ fn muted_lines(
             .name
             .as_deref()
             .filter(|name| row.kind == RowKind::Talk && !name.is_empty());
-        match name.and_then(|name| shown.find(name).map(|at| (at, name.len()))) {
+        let tag = row.tag.as_deref().unwrap_or_default();
+        match name.and_then(|name| name_in_head(tag, name, &shown).map(|at| (at, name.len()))) {
             Some((at, len)) => {
                 spans.push(Span::styled(shown[..at].to_string(), style));
                 spans.push(Span::styled(
@@ -1501,6 +1510,22 @@ mod tests {
     use super::*;
     use std::path::PathBuf;
     use wsx_core::task::thread::ThreadState;
+
+    /// The name's colour starts after "from " or "to ", also for a name that is a part of those words.
+    #[test]
+    fn a_short_chat_name_is_found_after_the_direction_word() {
+        for (tag, name, at) in [
+            ("from o", "o", 5),
+            ("to o", "o", 3),
+            ("from from", "from", 5),
+            ("to m", "m", 3),
+            ("from wsx", "wsx", 5),
+        ] {
+            let shown = format!("{tag} · 2 messages");
+            assert_eq!(name_in_head(tag, name, &shown), Some(at), "{tag}");
+        }
+        assert_eq!(name_in_head("from wsx", "wsx", "from w"), None);
+    }
 
     /// A bar's state word has the tone of its state (your turn the attention color, as the web's
     /// bar count) and the unread dot the accent.

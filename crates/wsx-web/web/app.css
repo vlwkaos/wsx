@@ -936,7 +936,9 @@ body[data-short] .app:not([data-wide]) .slash { max-height: calc(var(--size-cont
 :is(.bubble, .talk)[data-peer="4"] { --speaker: var(--color-peer-4); }
 [data-speaker] .bubble-author { color: var(--speaker); }
 /* Another project's manager is a link to its chat: underlined, 44 px high and wide on the touch rule while the negative margin keeps the name's own line height. */
-a.bubble-author { align-self: flex-start; display: flex; align-items: center; min-width: var(--size-control); min-height: var(--size-control); margin-block: calc(-1 * var(--space-3)); text-decoration: underline; text-underline-offset: var(--space-1); }
+a.bubble-author { align-self: flex-start; display: flex; align-items: center; min-width: var(--size-control); min-height: var(--size-control); margin-block: calc(-1 * var(--space-3)); text-decoration: none; }
+a.bubble-author > span { text-decoration: underline; text-underline-offset: var(--space-1); }
+/* ^ The link is the name: the muted "(lead)" after it is not underlined with it. */
 .bubble[data-pending] .bubble-box { color: var(--color-muted); }
 /* The card of a reply that answered in a thread (bubbles.js `Bubble`): where, then its words; the whole card opens it. */
 .thread-card { display: flex; flex-direction: column; gap: var(--space-1); min-height: var(--size-control); padding: var(--space-2) var(--space-3); border: var(--border-width) solid var(--color-hairline); border-radius: var(--radius-control); color: var(--color-text); text-decoration: none; }
