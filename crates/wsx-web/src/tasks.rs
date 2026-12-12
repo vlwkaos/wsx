@@ -12,7 +12,7 @@ use crate::{
 use serde_json::{json, Value};
 use std::{
     cell::OnceCell,
-    collections::{BTreeMap, HashMap, HashSet},
+    collections::{HashMap, HashSet},
     path::PathBuf,
     sync::Arc,
     time::{Duration, Instant},
@@ -28,9 +28,9 @@ use wsx_core::task::{
         decided_request, last_line, pending_approvals, ApprovalLine, Author, ChatEntry, ChatEvent,
         ChatRequest, ChatResponse,
     },
-    checks, copy, ledger,
+    copy, ledger,
     needs::{self, Ask, AskKind, Attention, Word},
-    owner, stall, status,
+    owner, pictures, stall, status,
     store::{self, ChatDir, TaskDir},
     view, HostRequest, LogEvent, MessageKind, TaskRecord, TaskState, WaitOn, MAX_MESSAGE_BYTES,
 };
@@ -49,7 +49,6 @@ const STATUS_TIMEOUT: Duration = Duration::from_secs(2);
 /// The Routines list lists at most this many.
 const MAX_ROUTINES: usize = 100;
 /// The newest To check items the chat shows as bubbles.
-const CHAT_CHECKS: usize = 100;
 
 /// A granted project and its task store.
 pub struct Scope {
@@ -288,44 +287,15 @@ fn build_overview(
         .as_ref()
         .and_then(|dir| dir.read_tail(MANAGER_TAIL_BYTES).ok())
         .unwrap_or_default();
-    let every_check = checks::read(&scope.store).unwrap_or_default();
     let last_reply = newest_news(&tail);
-    let check_items = task::chats::checks_of(&scope.store, every_check, viewer);
-    // ^ The open To check items, each a bubble of its task's thread (docs/web-client-tasks.md
-    // "To check").
-    let open_checks: Vec<Value> = check_items
-        .iter()
-        .filter(|item| {
-            mine.iter()
-                .any(|ask| ask.kind == AskKind::Check && ask.id.as_deref() == Some(&item.id))
-        })
-        .map(|item| json!({ "id": item.id, "task": item.task, "check": item.check, "pass_if": item.pass_if }))
-        .collect();
-    // ^ The newest message the chat counts as new: a reply that is not quiet or a To check
-    // item. The home row marks it until this device read the chat that far
-    // (docs/web-client-tasks.md "Home"). A reply in a thread is no row of the chat, so reading
-    // its thread is what ends it.
+    // ^ The newest message the chat counts as new: a reply that is not quiet. The home row marks
+    // it until this device read the chat that far (docs/web-client-tasks.md "Home"). A reply in a
+    // thread is no row of the chat, so reading its thread is what ends it.
     let seen = |news: &News| {
         let key = news.thread.as_deref();
         key.is_some_and(|key| task::thread::read_since(&tail, key, news.unix_ms))
     };
-    // ^ An item of a task that waits for the owner is part of that task's row, not a message of
-    // its own.
-    let news = check_items
-        .iter()
-        .rfind(|item| {
-            !turns
-                .iter()
-                .any(|turn| turn.task == Some(item.task) && turn.kind != AskKind::Check)
-        })
-        .map(|item| News {
-            unix_ms: item.added_unix_ms,
-            text: format!("To check: {}", item.check),
-            thread: Some(task::thread::task_key(item.task)),
-        })
-        .into_iter()
-        .chain(last_reply.clone().filter(|news| !seen(news)))
-        .max_by_key(|news| news.unix_ms);
+    let news = last_reply.clone().filter(|news| !seen(news));
     // ^ The owner-facing activity the home row orders by: the newest message, the owner's own
     // message, a task entering its state and, in the page, an agent session's state change.
     // Record saves and the lead's `agent`, event and quiet entries do not count.
@@ -359,7 +329,6 @@ fn build_overview(
             &lead,
             (&mine, &approvals),
             you,
-            &check_items,
             past_days.unwrap_or(TaskConfig::default().chats_thread_past_days),
         );
         counts["threads"] = json!(open);
@@ -374,9 +343,6 @@ fn build_overview(
         "counts": counts,
         // ^ What was last said in each place of this chat (docs/web-client-tasks.md "Activity").
         "feed": feed,
-        // ^ What the owner checks of landed tasks (docs/tasks.md "To check").
-        "to_check": open_checks.len(),
-        "check_items": open_checks,
         "tasks": listed.into_iter().map(|(_, _, row)| row).collect::<Vec<_>>(),
         "decisions": decisions(&approvals),
         "last_reply": last_reply.map(|news| news.text),
@@ -507,12 +473,6 @@ pub fn detail(scope: &Scope, task: u32, can_act: bool) -> Outcome<Value> {
     if record.state == TaskState::Ready {
         summary["land_blocked_by"] = json!(ledger::land_blockers(&record));
     }
-    let items = checks::read(&scope.store).unwrap_or_default();
-    summary["to_check"] = to_check_rows(&dir, &items, task);
-    summary["fixes"] = json!(record
-        .fixes
-        .as_ref()
-        .and_then(|id| items.iter().find(|item| &item.id == id)));
     let landed = log.iter().rev().find_map(|entry| match &entry.event {
         LogEvent::Landed { commit } => Some(commit.clone()),
         _ => None,
@@ -546,22 +506,6 @@ pub fn detail(scope: &Scope, task: u32, can_act: bool) -> Outcome<Value> {
         json!([])
     };
     Ok(summary)
-}
-
-/// This task's items of the project's "To check" list. A capture the budget removed: the row
-/// says so (docs/tasks.md "To check").
-fn to_check_rows(dir: &TaskDir, items: &[checks::CheckItem], task: u32) -> Value {
-    json!(items
-        .iter()
-        .filter(|item| item.task == task)
-        .map(|item| {
-            let mut row = json!(item);
-            if checks::capture_removed(dir, item) {
-                row["capture_removed"] = json!(true);
-            }
-            row
-        })
-        .collect::<Vec<_>>())
 }
 
 /// A task's pending approvals; a request carries its label.
@@ -731,7 +675,6 @@ pub fn chat(
         page,
         approvals,
         asks,
-        checked,
         tasks,
         ..
     } = read(&window)?;
@@ -758,7 +701,7 @@ pub fn chat(
     let asked = task::owner::asked(&approvals);
     let now = task::now_unix_ms();
     task::thread::arrange(&mut newest, &asks, &asked, &tasks, now, past_days);
-    let (marks, threads) = task::thread::open_now(newest, &checked);
+    let (marks, threads) = task::thread::open_now(newest);
     let activity = last_line(&page.log).map(str::to_string);
     let shown = |row: task::chat::ChatRow| {
         // ^ The files an owner message carries; for any other message, the pictures and
@@ -820,21 +763,20 @@ pub fn chat(
 
 /// Of the chat at `dir`: how many threads are open (`thread::open_count`), the number its Threads
 /// list gives, and its activity feed, both over the chat's newest part as `chat` places it.
-/// `asks` and `approvals`: the chat's own; `checks`: its To check items; `past_days`:
+/// `asks` and `approvals`: the chat's own; `past_days`:
 /// `tasks.chats.threadPastDays`.
 fn threads_and_feed(
     dir: &ChatDir,
     own: &str,
     (asks, approvals): (&[Ask], &[ApprovalLine]),
     you: &Attention,
-    checks: &[checks::CheckItem],
     past_days: u32,
 ) -> (usize, Vec<task::feed::Event>) {
     let names = task::chat::Names { own };
     let tail = task::chat::Window::Tail;
     let now = task::now_unix_ms();
     let lines: Vec<&ApprovalLine> = approvals.iter().collect();
-    let Ok(mut page) = task::chat::page(dir, &tail, &names, &lines, checks, now, |_| {}) else {
+    let Ok(mut page) = task::chat::page(dir, &tail, &names, &lines, now, |_| {}) else {
         return (0, Vec::new());
     };
     let tasks = you
@@ -1140,122 +1082,14 @@ pub fn act(scope: &Scope, task: u32, request: HostRequest) -> Outcome<Value> {
     Ok(json!({ "ok": true, "state": response.state, "message": response.message }))
 }
 
-/// The open "To check" items, oldest first, each with its task's title and what the task
-/// did (the first sentence of its worker's summary, when it is not the title).
-pub fn checks(scope: &Scope, chat: Option<&str>) -> Outcome<Value> {
-    // ^ The items of the tasks that chat owns (`chats::owner`); the main chat's without one.
-    let items = task::chats::checks_of(
-        &scope.store,
-        checks::read(&scope.store).map_err(internal)?,
-        &task::chats::Viewer::new(&scope.store, chat),
-    );
-    // ^ The chat shows each item once, as a bubble at the time it was added, decided or not:
-    // every open item and the newest decided ones.
-    let recent = items.len().saturating_sub(CHAT_CHECKS);
-    let rows: Vec<Value> = items
-        .iter()
-        .enumerate()
-        .filter(|(index, item)| *index >= recent || item.state == checks::CheckState::Open)
-        .map(|(_, item)| {
-            let mut row = json!(item);
-            let dir = open_task(scope, item.task).ok();
-            let title = dir
-                .as_ref()
-                .and_then(|dir| view::readable_title(dir, &dir.read_record().ok()?));
-            let did = dir
-                .as_ref()
-                .and_then(view::summary_sentence)
-                .filter(|sentence| Some(sentence) != title.as_ref());
-            row["title"] = json!(title);
-            row["did"] = json!(did);
-            // ^ The page sizes each capture's box before the image arrives, so the sheet
-            // does not grow when it comes (docs/web-client-tasks.md "To check"). A video
-            // shows its poster, so its box is the poster's.
-            row["capture_sizes"] = json!(item
-                .captures
-                .iter()
-                .map(|name| {
-                    let name = match name.ends_with(".mp4") {
-                        true => item.poster.as_deref().unwrap_or(name),
-                        false => name,
-                    };
-                    dir.as_ref().and_then(|dir| checks::capture_size(dir, name))
-                })
-                .collect::<Vec<_>>());
-            // ^ A capture the budget removed: its chat bubble says so.
-            if dir.is_some_and(|dir| checks::capture_removed(&dir, item)) {
-                row["capture_removed"] = json!(true);
-            }
-            row
-        })
-        .collect();
-    let open: Vec<&Value> = rows.iter().filter(|row| row["state"] == "open").collect();
-    Ok(json!({ "open": open, "items": rows }))
-}
-
-/// The `slot`-th capture kept with an item, an image or a video, or with `poster` the poster of
-/// its first video. ref: docs/tasks.md "To check"
-pub fn check_capture(
-    scope: &Scope,
-    id: &str,
-    poster: bool,
-    slot: usize,
-) -> Outcome<(Vec<u8>, &'static str, String)> {
-    let items = checks::read(&scope.store).map_err(internal)?;
-    let item = items
-        .iter()
-        .find(|item| item.id == id)
-        .ok_or_else(Fault::not_found)?;
-    let name = match poster {
-        true => item.poster.as_deref(),
-        false => item.captures.get(slot).map(String::as_str),
-    }
-    .ok_or_else(Fault::not_found)?;
-    let dir = open_task(scope, item.task).map_err(|_| Fault::not_found())?;
-    let (bytes, media) = checks::read_capture(&dir, name).map_err(|_| Fault::not_found())?;
-    // ^ The name a saved copy gets: task, item and kind, such as `task-7-c12.png`.
-    let kind = if poster { "-poster" } else { "" };
-    let number = if slot == 0 {
-        String::new()
-    } else {
-        format!("-{}", slot + 1)
-    };
-    let ext = media.rsplit('/').next().unwrap_or("bin");
-    Ok((
-        bytes,
-        media,
-        format!("task-{}-{id}{number}{kind}.{ext}", item.task),
-    ))
-}
-
-/// Pass, skip or fail an item as the owner, through `wsx project check`; a fail with a note starts
-/// its task the way the CLI does. `all` with `pass` or `skip` closes every open item.
-pub fn check(scope: &Scope, id: &str, decision: &str, note: Option<String>) -> Outcome<Value> {
-    let valid_id = id == "all"
-        || id
-            .strip_prefix('c')
-            .is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()));
-    if !valid_id {
-        return Err(Fault::not_found());
-    }
-    let mut argv: Vec<String> = vec!["project".into(), "check".into()];
-    match (decision, id) {
-        ("pass" | "skip", "all") => argv.extend([decision.into(), "--all".into()]),
-        ("pass" | "skip", id) => argv.extend([decision.into(), id.into()]),
-        ("fail", "all") => return Err(Fault::not_found()),
-        ("fail", id) => {
-            argv.extend(["fail".into(), id.into()]);
-            // ^ A note starts the task that fixes it; none closes the item as failed, and the
-            // owner's reply to the item is the lead's cue.
-            if let Some(note) = note.as_deref().filter(|note| !note.trim().is_empty()) {
-                let note = message(note, "the note")
-                    .map_err(|_| Fault::new(400, "note_invalid", "the note is too large"))?;
-                argv.extend(["--note".into(), note]);
-            }
-        }
-        _ => return Err(Fault::not_found()),
-    }
-    run_wsx(scope, argv)
+/// A picture kept with a task's look, an image or a video. `file` is its name in the task's
+/// `captures/`. ref: docs/tasks.md "Looks"
+pub fn picture(scope: &Scope, task: u32, file: &str) -> Outcome<(Vec<u8>, &'static str, String)> {
+    let dir = open_task(scope, task).map_err(|_| Fault::not_found())?;
+    let (bytes, media) =
+        pictures::read(&dir, &format!("captures/{file}")).map_err(|_| Fault::not_found())?;
+    // ^ The name a saved copy gets: the task and the picture, such as `task-7-l1700-0.png`.
+    Ok((bytes, media, format!("task-{task}-{file}")))
 }
 
 /// The owner dismisses an open question: `wsx chat dismiss <id>` without `WSX_TASK_ACTOR`
@@ -1417,7 +1251,7 @@ pub struct Watch {
     /// What waits on the owner now, by project.
     open: HashMap<u64, Vec<Open>>,
     /// The To check items seen, by project: a new one is news.
-    checked: HashMap<u64, HashSet<String>>,
+    looked: HashMap<u64, HashSet<String>>,
     /// How many items need the owner, by project: the overview's `needs`.
     needs: HashMap<u64, usize>,
 }
@@ -1429,13 +1263,13 @@ impl Watch {
     }
 }
 
-/// A task, an approval request or To check items that wait on the owner.
+/// A task, an approval request or a look that waits on the owner.
 #[derive(Clone, PartialEq, Eq)]
 enum Key {
     Task(u32),
     Approval(String),
-    /// A task's open To check items.
-    Checks(u32),
+    /// A task's look.
+    Look(u32),
 }
 
 /// One push, about one thread or the main chat (docs/web-client.md "Notifications"): the title
@@ -1463,7 +1297,7 @@ struct Open {
 }
 
 /// The items that wait on the owner in a chat's overview, in its order: `#4: pick a layout`,
-/// `Approve land #5`, `2 to check`. A task's words are its row's (`needs::Ask::line`); each opens its task's
+/// `Approve land #5`, a look's words. A task's words are its row's (`needs::Ask::line`); each opens its task's
 /// thread in the chat that owns it (`own` when the row names none), titled `<name> · #<task>`.
 fn attention(name: &str, own: Option<&str>, overview: &Value) -> Vec<Open> {
     let place = |chat: Option<&str>, thread: Option<String>| match (chat.or(own), thread) {
@@ -1477,11 +1311,14 @@ fn attention(name: &str, own: Option<&str>, overview: &Value) -> Vec<Open> {
     };
     let mut open = Vec::new();
     for turn in overview["for_you"].as_array().into_iter().flatten() {
-        if let (Some("question" | "fix"), Some(task)) =
+        if let (Some(kind @ ("question" | "fix" | "look")), Some(task)) =
             (turn["kind"].as_str(), turn["task"].as_u64())
         {
             open.push(Open {
-                key: Key::Task(task as u32),
+                key: match kind {
+                    "look" => Key::Look(task as u32),
+                    _ => Key::Task(task as u32),
+                },
                 title: title(Some(task)),
                 line: turn["line"].as_str().unwrap_or_default().to_string(),
                 url: place(turn["chat"].as_str(), Some(format!("task-{task}"))),
@@ -1498,41 +1335,19 @@ fn attention(name: &str, own: Option<&str>, overview: &Value) -> Vec<Open> {
             url: place(None, task.map(|task| format!("task-{task}"))),
         });
     }
-    // ^ A task's To check items are one item of its thread.
-    let mut checked: BTreeMap<u64, Vec<&str>> = BTreeMap::new();
-    for item in overview["check_items"].as_array().into_iter().flatten() {
-        if let Some(task) = item["task"].as_u64() {
-            checked
-                .entry(task)
-                .or_default()
-                .push(item["check"].as_str().unwrap_or(""));
-        }
-    }
-    for (task, checks) in checked {
-        open.push(Open {
-            key: Key::Checks(task as u32),
-            title: title(Some(task)),
-            line: match checks[..] {
-                [one] if !one.is_empty() => one.to_string(),
-                _ => format!("{} to check", checks.len()),
-            },
-            url: place(None, Some(format!("task-{task}"))),
-        });
-    }
     open
 }
 
-/// Every open To check item of an overview: its task and id.
-fn check_ids(overview: &Value) -> impl Iterator<Item = (u32, String)> + '_ {
-    overview["check_items"]
+/// Every look that waits in an overview: its task and when it was posted.
+fn look_ids(overview: &Value) -> impl Iterator<Item = (u32, String)> + '_ {
+    overview["for_you"]
         .as_array()
         .into_iter()
         .flatten()
-        .filter_map(|item| {
-            Some((
-                item["task"].as_u64()? as u32,
-                item["id"].as_str()?.to_string(),
-            ))
+        .filter(|turn| turn["kind"] == "look")
+        .filter_map(|turn| {
+            let task = turn["task"].as_u64()?;
+            Some((task as u32, format!("{task}-{}", turn["since_unix_ms"])))
         })
 }
 
@@ -1744,7 +1559,7 @@ fn waiting(watch: &Watch, new: Vec<(u64, Key)>) -> Vec<Alert> {
             let tag = match &key {
                 Key::Task(task) => format!("task-{project}-{task}"),
                 Key::Approval(id) => format!("approval-{project}-{id}"),
-                Key::Checks(task) => format!("check-{project}-{task}"),
+                Key::Look(task) => format!("look-{project}-{task}"),
             };
             Some(Alert {
                 tag,
@@ -1791,11 +1606,10 @@ fn watch_overview(app: &Arc<App>, scope: &Scope, watch: &mut Watch) {
         false => watch.deploying.insert(scope.project),
     };
     let mut text = overview.to_string();
-    // ^ The badge counts what asks more than a look at To check items: those push, not count.
     let waits = |body: &Value| body["counts"]["needs"].as_u64().unwrap_or(0) as usize;
     let mut needs = waits(&overview);
     let mut open = attention(&lead_name(scope), overview["main_chat"].as_str(), &overview);
-    let mut checks: Vec<(u32, String)> = check_ids(&overview).collect();
+    let mut looks: Vec<(u32, String)> = look_ids(&overview).collect();
     // ^ What the open chats own needs the owner too: the push and the badge count it.
     // ^ The main chat is the project's own overview above: its row is not counted again.
     for chat in overview["chats"].as_array().into_iter().flatten() {
@@ -1806,7 +1620,7 @@ fn watch_overview(app: &Arc<App>, scope: &Scope, watch: &mut Watch) {
         // ^ A change of what a chat owns is published as a `tasks` event too: its page reads its own overview again.
         text.push_str(&own.to_string());
         needs += waits(&own);
-        checks.extend(check_ids(&own));
+        looks.extend(look_ids(&own));
         let private = chat["private"] == true;
         for mut item in attention(name, Some(name), &own) {
             if private {
@@ -1818,14 +1632,14 @@ fn watch_overview(app: &Arc<App>, scope: &Scope, watch: &mut Watch) {
         }
     }
     watch.needs.insert(scope.project, needs);
-    // ^ New To check items are news; a project first seen is not.
-    let seen = watch.checked.insert(
+    // ^ New looks are news; a project first seen is not.
+    let seen = watch.looked.insert(
         scope.project,
-        checks.iter().map(|(_, id)| id.clone()).collect(),
+        looks.iter().map(|(_, id)| id.clone()).collect(),
     );
-    for (task, id) in &checks {
+    for (task, id) in &looks {
         if seen.as_ref().is_some_and(|seen| !seen.contains(id)) {
-            watch.pending.add((scope.project, Key::Checks(*task)));
+            watch.pending.add((scope.project, Key::Look(*task)));
         }
     }
     watch.open.insert(scope.project, open);
@@ -1960,13 +1774,21 @@ pub fn media(app: &App, scope: &Scope, filter: &task::media::Filter) -> Outcome<
         .map(|item| {
             let mut row = json!(item);
             let shown = match item.source {
-                task::media::Source::Capture => {
-                    item.check.as_deref().filter(|_| !item.gone).map(|id| {
-                        let base = format!("api/tasks/{}/checks/{id}", scope.project);
-                        let poster = item.poster.then(|| format!("{base}/poster"));
-                        (format!("{base}/capture/{}", item.slot), poster, None)
+                task::media::Source::Capture => item
+                    .task
+                    .zip(
+                        item.path
+                            .as_deref()
+                            .and_then(|name| name.strip_prefix("captures/")),
+                    )
+                    .filter(|(task, name)| {
+                        !open_task(scope, *task)
+                            .is_ok_and(|dir| pictures::removed(&dir, &format!("captures/{name}")))
                     })
-                }
+                    .map(|(task, name)| {
+                        let url = format!("api/tasks/{}/t/{task}/pictures/{name}", scope.project);
+                        (url, None, None)
+                    }),
                 task::media::Source::File => root
                     .as_ref()
                     .filter(|_| !item.gone)

@@ -3,7 +3,7 @@
 use super::approve::{after_landing, ask_covering, request_of};
 use crate::runtime_util::print_json;
 use crate::task::args::{DeployArgs, PushArgs};
-use crate::task::{acting_as_chat, actor, project_entry};
+use crate::task::{acting_as_chat, project_entry};
 use crate::task::{asks_owner, outward_said};
 use crate::task::{host, hosting};
 use anyhow::{bail, Context, Result};
@@ -16,7 +16,6 @@ use wsx_core::git::ssh_agent;
 use wsx_core::ops;
 use wsx_core::runtime;
 use wsx_core::task::chat_host::{ApprovalAction, ApprovalLine, ChatEvent};
-use wsx_core::task::checks::{self};
 use wsx_core::task::ledger::{default_ref, deploy_status, kind_name, made_live};
 use wsx_core::task::owner::{self};
 use wsx_core::task::view::short_commit;
@@ -297,9 +296,6 @@ pub(crate) fn deploy(
     let commit = commit.as_deref();
     let run_locked = run.run_locked;
     let (owner_said, after) = outward_said(&said)?;
-    // ^ The run of an approved `release --after`: the owner's message asked for it, so open To
-    // check items stay on it. The lead cannot pass the flag.
-    let waived = run.checks_waived && kind == DeployKind::Release && !acting_as_chat();
     let by_hand = !if_new && run_locked.is_none();
     // ^ The run of an approved request (the owner's go, now or after a land) waits for the
     // lock instead of refusing: a refused approval is spent. The lead cannot pass the flag.
@@ -330,16 +326,14 @@ pub(crate) fn deploy(
     }
     let settings =
         load_task_config(&main).map_err(|error| anyhow::anyhow!("{error}; nothing was run"))?;
-    let (command, public, approve, action) = match kind {
+    let (command, approve, action) = match kind {
         DeployKind::Deploy => (
             settings.deploy_command.clone(),
-            settings.deploy_public,
             settings.deploy_approve,
             ApprovalAction::Deploy,
         ),
         DeployKind::Release => (
             settings.release_command.clone(),
-            true,
             settings.release_approve,
             ApprovalAction::Release,
         ),
@@ -348,19 +342,6 @@ pub(crate) fn deploy(
         format!("tasks.{name}.command is not set in wsx.config.yml; nothing was run")
     })?;
     let project_id = store::project_id(&project_name, &main);
-    // ^ Only public output waits for what the owner has to check, and a release the owner's
-    // message asked for runs: some items can be checked only on the released build.
-    // ref: docs/tasks.md "Deploy and release"
-    let open = checks::open_items(&project_id)?;
-    let to_check = open.len();
-    if public && to_check > 0 && (run_locked.is_none() || if_new) && !waived {
-        match (kind, owner_said) {
-            (DeployKind::Release, Some(said)) => owner::check_owner_said(&project_id, actor().chat(), said)?,
-            _ => bail!(
-                "{to_check} item(s) to check are open; the owner checks them first (`wsx project check`). Nothing was run"
-            ),
-        }
-    }
     if run_locked.is_none()
         && (after.is_some() || asks_owner(approve))
         && ask_covering(
@@ -401,17 +382,6 @@ pub(crate) fn deploy(
             );
         }
     }
-    let check_suffix = match kind {
-        _ if to_check == 0 => String::new(),
-        DeployKind::Deploy => format!("; {to_check} to check on the deployed site"),
-        DeployKind::Release => format!(
-            "; still to check on the release: {}",
-            open.iter()
-                .map(|item| item.id.as_str())
-                .collect::<Vec<_>>()
-                .join(", ")
-        ),
-    };
     if by_hand {
         let commit = copy::resolve_commit(&main, &revision)?;
         let log = store::follow_up_log(&project_id)?;
@@ -429,10 +399,9 @@ pub(crate) fn deploy(
         ];
         hosting::spawn_wsx(&args, log, Some(&running))?;
         let message = format!(
-            "{name} of {commit:.12} started{}; its output goes to {}, its result to `wsx project deployed`{}",
+            "{name} of {commit:.12} started{}; its output goes to {}, its result to `wsx project deployed`",
             if waited { " after waiting for the deploy or release that ran" } else { "" },
             store::follow_up_log_path(&project_id)?.display(),
-            check_suffix
         );
         return answer(
             json!({ "kind": kind, "commit": commit, "started": true, "message": message }),
@@ -533,13 +502,10 @@ pub(crate) fn deploy(
     let Some(status) = status else {
         bail!("tasks.{name}.command: {output}; recorded with no exit code");
     };
-    let mut message = format!(
+    let message = format!(
         "{name} of {commit:.12}: exit {}",
         exit.map_or("none".into(), |code| code.to_string())
     );
-    if status.success() {
-        message.push_str(&check_suffix);
-    }
     let mut value = serde_json::to_value(&record)?;
     value["message"] = json!(message);
     answer(value)?;

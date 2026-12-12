@@ -6,11 +6,12 @@ Releases before 0.43.0 are on [GitHub Releases](https://github.com/vlwkaos/wsx/r
 
 ### Changed
 
+- To check is gone. A task shows how something looks as a plain message in its thread, with the pictures inline, in words that fit the moment ("it will change like this", "it's changed, check it"); a worker's result has `look: {say, pictures}` in place of `human_verify`. It is your turn while the newest message of the thread is such a look and you have not written since; you answer in words. No Pass, Skip or Fail, `wsx project check` and `checks.jsonl` are removed, and a look holds no land, deploy or release (`tasks.deploy.public` is read and ignored).
 - Home (web and TUI): the For you entry is gone and the list starts with the chats; each chat's row still shows its count. In the TUI, `Tab` goes Home, Activity, Routines. `GET api/tasks/for-you` is removed.
 
 ### Fixed
 
-- Threads: each task row is two lines: `#<n> <title>`, then where it stands. On your turn that is what to check (`Check 3: <first item>`) or the ask's words; otherwise the newest message (web and TUI).
+- Threads: each task row is two lines: `#<n> <title>`, then where it stands. On your turn that is the ask's words or the look's; otherwise the newest message (web and TUI).
 - Threads: a task's row with no line in the chat shows the task's title, not only `#<n>` (web and TUI).
 - New chat (web and TUI) lists the built-in local model `local-model` with no `[[agents]]` entry, so the Private switch shows and a private chat can be made on it.
 

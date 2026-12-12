@@ -11,8 +11,7 @@ import { TaskState } from "./task.js";
 
 // The main chat's rows and each thread's bar (reply count and newest reply), by root key. A row in
 // a thread stays out of the main chat, also the one that asks: its root's bar says so. A row whose
-// root is not among `rows` stays, but a To check item: the task has no row here, and the item is in its
-// thread.
+// root is not among `rows` stays.
 export function threadsOf(rows) {
   const keys = new Set(rows.map((row) => row.key));
   const bars = new Map();
@@ -28,7 +27,7 @@ export function threadsOf(rows) {
     const root = rows.find((row) => row.key === key);
     if (root) root.bar = `${bar.replies} ${bar.newest.key} ${root.thread_state} ${root.unread}`;
   }
-  return { main: rows.filter((row) => !row.listed_only && (!row.thread || (!keys.has(row.thread) && row.kind !== "check"))), bars };
+  return { main: rows.filter((row) => !row.listed_only && (!row.thread || !keys.has(row.thread))), bars };
 }
 
 // The rows of the thread `key` names: its root, then its replies in time order.
@@ -47,7 +46,7 @@ export function ThreadLink({ row, bar, onOpen }) {
   if (bar) {
     const newest = bar.newest;
     // ^ A pointer has only its quote line (wsx-core `thread::bar_words`).
-    const words = (newest.text || newest.item?.check || newest.quoted || "").split("\n")[0];
+    const words = (newest.text || newest.quoted || "").split("\n")[0];
     return html`
       <button class="thread-bar" type="button" data-state=${row.thread_state} data-unread=${row.unread ? "" : null} onClick=${() => onOpen(row.key)}
         aria-label=${`Open the thread: ${STATE_WORDS[row.thread_state] ?? ""}, ${bar.replies} ${bar.replies === 1 ? "reply" : "replies"}${row.unread ? ", unread" : ""}`}>
@@ -72,7 +71,7 @@ export function ThreadPage({ project, item: key, rows = [], draw, composer, onCl
   const { log, node, scrolled, toEnd, reveal } = useFollowEnd(`thread-${root}`, shown.length > 0);
   // ^ A marker leads to where it is answered: a thread that asks opens at the first bubble that does.
   useEffect(() => {
-    const ask = node.current?.querySelector(".ask-bubble, .ask-options, .check-item[data-state=open]");
+    const ask = node.current?.querySelector(".ask-bubble, .ask-options");
     reveal(ask?.closest(".bubble"), "start");
   }, [root, shown.length > 0]);
   // ^ A route that names a row of the thread (a notification's) opens at that row, marked, once;

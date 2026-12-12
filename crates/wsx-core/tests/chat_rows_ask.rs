@@ -78,7 +78,7 @@ fn a_read_after_an_id_hangs_no_approval_on_a_later_reply() {
     .unwrap();
     let names = Names { own: "manager" };
     let read = |window: &Window| {
-        page(&dir, window, &names, &[&request], &[], 600, |_| {})
+        page(&dir, window, &names, &[&request], 600, |_| {})
             .unwrap()
             .rows
             .into_iter()

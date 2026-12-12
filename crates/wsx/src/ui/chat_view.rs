@@ -237,10 +237,10 @@ fn detail(task: &Value, rows: &[TaskRow]) -> Vec<Line<'static>> {
         }
         lines.push(row("Checks", words));
     }
-    if let Some(items) = task["human_verify"].as_u64().filter(|items| *items > 0) {
+    if let Some(pictures) = task["pictures"].as_u64().filter(|pictures| *pictures > 0) {
         lines.push(row(
-            "To check",
-            format!("{items} item{}", if items == 1 { "" } else { "s" }),
+            "Shown",
+            format!("{pictures} picture{}", if pictures == 1 { "" } else { "s" }),
         ));
     }
     // ^ A landed task's report (`ledger::closed_row`).
@@ -372,7 +372,7 @@ mod tests {
                       "place": { "root": 1, "depth": 1 } },
             "checks": [{ "command": "cargo build", "outcome": "passed" },
                        { "command": "cargo nextest run", "outcome": "failed" }],
-            "human_verify": 1, "summary": "Rows show where each task goes." });
+            "pictures": 1, "summary": "Rows show where each task goes." });
         let first = serde_json::json!({ "id": 1, "title": "Base", "state": "working",
             "flow": { "place": { "root": 1, "depth": 0 } } });
         let rows = crate::chat_view::rows(&serde_json::json!({ "open": [first, task.clone()] }));

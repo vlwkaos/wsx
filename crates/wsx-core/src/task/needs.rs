@@ -4,7 +4,7 @@
 use super::{
     chat,
     chat_host::{pending_approvals, waiting_approvals, ApprovalLine, ChatEntry, Thread},
-    chats, checks, owner,
+    chats, owner,
     status::{self, Holder},
     store::{self, ChatDir, TaskDir},
     thread, view, DeployKind, DeployRecord, TaskRecord, TaskState, WaitOn,
@@ -88,7 +88,7 @@ impl Live {
 }
 
 /// The word of a task: `own` is what it asks by its record (`own_ask`), `asks` what the project
-/// asks (its approvals, questions and To check items count too).
+/// asks (its approvals, questions and looks count too).
 pub fn word(record: &TaskRecord, own: Option<AskKind>, asks: &[Ask], live: &Live) -> Word {
     let of_task = asks.iter().filter(|ask| ask.task == Some(record.id));
     let mut stopped = false;
@@ -121,8 +121,8 @@ pub enum AskKind {
     Approval,
     /// Land a ready task, or close one that changed nothing.
     Land,
-    /// Pass, fail or reply to a To check item.
-    Check,
+    /// Look at what a task showed and answer in words.
+    Look,
 }
 
 impl AskKind {
@@ -133,7 +133,7 @@ impl AskKind {
             Self::Stopped => "stopped",
             Self::Approval => "approval",
             Self::Land => "land",
-            Self::Check => "check",
+            Self::Look => "look",
         }
     }
 
@@ -141,7 +141,7 @@ impl AskKind {
     /// added later has to say where its ask lives.
     pub(super) fn card(self) -> Card {
         match self {
-            Self::Check => Card::Item,
+            Self::Look => Card::Look,
             Self::Approval => Card::Carrier,
             Self::Question | Self::Fix | Self::Stopped | Self::Land => Card::Reply,
         }
@@ -161,8 +161,8 @@ impl AskKind {
 /// Where an ask is drawn in its thread (`thread::mark_asks`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Card {
-    /// A To check item is a row of its thread already.
-    Item,
+    /// A look is a row of its thread already.
+    Look,
     /// The row that carries the approval; else a row made for the ask.
     Carrier,
     /// The lead's reply that asks (`Ask::ask`); else a row made for the ask.
@@ -196,8 +196,8 @@ impl AskKind {
             Self::Stopped => &[],
             // ^ The owner frees the disk or signs in; the task then goes on by itself.
             Self::Fix => &[],
-            // ^ A To check item draws its own Pass, Fail and Reply (`checks`).
-            Self::Check => &[],
+            // ^ The owner answers a look in words.
+            Self::Look => &[],
         }
     }
 }
@@ -239,7 +239,7 @@ pub fn sign_in_asks_owner(record: &TaskRecord) -> Option<u64> {
 }
 
 /// One thing that waits for the owner. Derived at each read; nothing stores it. An ask always
-/// says what the owner does: a line, and for all but a To check item a text or an action.
+/// says what the owner does: a line, and for all but a look a text or an action.
 /// ref: docs/design/owner-state/README.md "The model"
 #[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize)]
 pub struct Ask {
@@ -250,8 +250,8 @@ pub struct Ask {
     /// The key of the thread it is answered in: `task-<n>`, else the thread of the message that
     /// asks (`reply-<id>`).
     pub thread: String,
-    /// Its row: "#598: pick 4 layout choices", an approval's action, a question's line, a To
-    /// check item.
+    /// Its row: "#598: pick 4 layout choices", an approval's action, a question's line, a look's
+    /// words.
     pub line: String,
     /// The task's title; empty without one.
     pub title: String,
@@ -264,7 +264,7 @@ pub struct Ask {
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub close: bool,
     pub since_unix_ms: u64,
-    /// The ask whole, in markdown, its pictures as `task/<n>/<path>`; empty for a To check item.
+    /// The ask whole, in markdown; empty for a look.
     pub text: String,
     /// The choices the ask ends with, each a button that sends its words.
     pub options: Vec<String>,
@@ -273,7 +273,7 @@ pub struct Ask {
     /// The id of the reply that asks it: it is then the ask, and an answer quotes it.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub ask: Option<u64>,
-    /// The approval's or the To check item's id.
+    /// The approval's id.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub id: Option<String>,
 }
@@ -283,7 +283,6 @@ const ASK_CHARS: usize = 70;
 /// How many choices make buttons, and the longest one.
 const OPTIONS: std::ops::RangeInclusive<usize> = 2..=6;
 const OPTION_CHARS: usize = 80;
-const PICTURES: [&str; 4] = [".png", ".jpg", ".jpeg", ".webp"];
 
 /// The first line of `text` as "what to do": no markdown marks, no `#<n>:` of its own.
 pub(super) fn what(task: u32, text: &str) -> Option<String> {
@@ -325,54 +324,6 @@ fn split_options(text: &str) -> (String, Vec<String>) {
     }
     let words = lines[..lines.len() - options.len()].join("\n");
     (words.trim().to_string(), options)
-}
-
-/// The most pictures an ask shows: one thread is a conversation, not a gallery.
-const ASK_PICTURES: usize = 4;
-
-/// What the owner picks from, of the last result's To check items: the first picture of each
-/// item, as markdown images the chat serves (`task/<n>/<path>`), at most `ASK_PICTURES`; the rest
-/// are named by the folder they are in.
-fn pictures(record: &TaskRecord, result: Option<&serde_json::Value>) -> String {
-    let items = result.and_then(|result| result["result"]["human_verify"].as_array());
-    let mut all: Vec<(String, &str)> = Vec::new();
-    for item in items.into_iter().flatten() {
-        let first = item["captures"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .find_map(|capture| {
-                let path = std::path::Path::new(capture.as_str()?);
-                let path = path.strip_prefix(&record.working_copy).unwrap_or(path);
-                let path = path.to_str().filter(|_| path.is_relative())?;
-                PICTURES
-                    .iter()
-                    .any(|end| path.ends_with(end))
-                    .then(|| path.to_string())
-            });
-        all.extend(first.map(|path| (path, item["check"].as_str().unwrap_or_default())));
-    }
-    let mut shown = String::new();
-    for (path, check) in all.iter().take(ASK_PICTURES) {
-        let alt = view::clip(check, ASK_CHARS);
-        shown.push_str(&format!(
-            "\n\n![{}](task/{}/{})",
-            alt.replace(['[', ']'], ""),
-            record.id,
-            path.replace(' ', "%20")
-        ));
-    }
-    if let Some((path, _)) = all.get(ASK_PICTURES) {
-        let rest = all.len() - ASK_PICTURES;
-        let folder = std::path::Path::new(path)
-            .parent()
-            .and_then(|dir| dir.to_str());
-        shown.push_str(&format!(
-            "\n\n{rest} more in `{}`",
-            folder.filter(|dir| !dir.is_empty()).unwrap_or(".")
-        ));
-    }
-    shown
 }
 
 /// The choices of a stopped task: each is sent to its chat as the owner's answer.
@@ -445,11 +396,6 @@ fn task_ask(dir: &TaskDir, record: &TaskRecord, kind: AskKind) -> Ask {
         };
         text = format!("**{}**\n\n{lands}{text}", ready.head);
     }
-    // ^ An open To check item shows its own pictures in the thread: not a second time here.
-    let checked = checks::open_items(&record.project_id).unwrap_or_default();
-    if !checked.iter().any(|item| item.task == record.id) {
-        text.push_str(&pictures(record, result.as_ref()));
-    }
     let (check, lands, close) = ready.map_or_else(Default::default, |ready| {
         (ready.check, ready.lands, ready.close)
     });
@@ -521,9 +467,8 @@ fn approval_ask(dir: &ChatDir, line: &ApprovalLine, log: &[ChatEntry]) -> Option
     })
 }
 
-/// The For you list: one row for each thread that asks, with its most urgent ask; a thread of
-/// To check items alone says how many. `asks` in `Attention`'s order. The one place a count of
-/// "your turn" comes from.
+/// The For you list: one row for each thread that asks, with its most urgent ask. `asks` in
+/// `Attention`'s order. The one place a count of "your turn" comes from.
 pub fn rows(asks: &[Ask]) -> Vec<Ask> {
     let mut rows: Vec<Ask> = Vec::new();
     for ask in asks {
@@ -531,24 +476,14 @@ pub fn rows(asks: &[Ask]) -> Vec<Ask> {
         if rows.iter().any(same) {
             continue;
         }
-        let mut row = ask.clone();
-        if row.kind == AskKind::Check {
-            let task = row.task.unwrap_or_default();
-            let count = asks.iter().filter(|other| same(other)).count();
-            let first = what(task, &row.line).unwrap_or_default();
-            row.line = format!("#{task}: {}", checks::words(&first, count));
-            if count > 1 {
-                row.id = None;
-            }
-        }
-        rows.push(row);
+        rows.push(ask.clone());
     }
     rows
 }
 
-/// What an open chat has for the owner, as the Tasks, For you and To check marks count it, by
-/// the one ownership rule (`chats::owner`): the tasks the chat made, its own approvals and open
-/// questions, and the To check items of its tasks. ref: docs/web-client-tasks.md "Home"
+/// What an open chat has for the owner, as the Tasks and For you marks count it, by the one
+/// ownership rule (`chats::owner`): the tasks the chat made, its own approvals and open
+/// questions, and the looks of its tasks. ref: docs/web-client-tasks.md "Home"
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(default)]
 pub struct ChatCounts {
@@ -558,10 +493,8 @@ pub struct ChatCounts {
     pub open: usize,
     /// The For you rows (`rows`), one per thread that asks.
     pub turns: usize,
-    /// Of `turns`, those that ask more than a look at To check items.
+    /// Of `turns`, those that wait for the owner.
     pub needs: usize,
-    /// The open To check items.
-    pub check: usize,
     /// Of `turns`, the questions.
     pub asks: usize,
 }
@@ -569,7 +502,7 @@ pub struct ChatCounts {
 impl ChatCounts {
     /// Whether anything waits for the owner.
     pub fn waits(&self) -> bool {
-        self.needs + self.check > 0
+        self.needs > 0
     }
 }
 
@@ -681,7 +614,6 @@ impl Attention {
                 });
             }
         }
-        let checked = checks::open_items(project_id).unwrap_or_default();
         let now = super::now_unix_ms();
         let requests = |lines: Vec<&ApprovalLine>| {
             lines
@@ -689,7 +621,7 @@ impl Attention {
                 .filter(|line| matches!(line, ApprovalLine::Request { .. }))
                 .count()
         };
-        let (mut owned_pending, mut owned_waiting, mut owned_checks) = (0, 0, 0);
+        let (mut owned_pending, mut owned_waiting) = (0, 0);
         for dir in &dirs {
             let viewer = chats::Viewer::named(&dir.chat, open.clone(), main.as_deref());
             let own = chats::approvals_of(approvals.clone(), &viewer);
@@ -721,18 +653,26 @@ impl Attention {
                     ..Ask::default()
                 });
             }
-            let mine = chats::checks_of(project_id, checked.clone(), &viewer);
-            owned_checks += mine.len();
-            for item in mine {
+            // ^ A look waits while its task is open: a task that ended asks nothing.
+            for look in thread::waiting_looks(log()) {
+                if !tasks
+                    .iter()
+                    .any(|(record, _)| record.id == look.task && record.state.is_open())
+                {
+                    continue;
+                }
                 attention.asks.push(Ask {
                     chat: dir.chat.clone(),
-                    kind: AskKind::Check,
-                    task: Some(item.task),
-                    thread: thread::task_key(item.task),
-                    title: title_of(project_id, item.task),
-                    line: item.check,
-                    since_unix_ms: item.added_unix_ms,
-                    id: Some(item.id),
+                    kind: AskKind::Look,
+                    task: Some(look.task),
+                    thread: thread::task_key(look.task),
+                    title: title_of(project_id, look.task),
+                    line: format!(
+                        "#{}: {}",
+                        look.task,
+                        what(look.task, &look.say).unwrap_or_default()
+                    ),
+                    since_unix_ms: look.unix_ms,
                     ..Ask::default()
                 });
             }
@@ -745,17 +685,10 @@ impl Attention {
         attention
             .asks
             .sort_by_key(|ask| (ask.kind, ask.since_unix_ms));
-        for ask in attention
-            .asks
-            .iter()
-            .filter(|ask| ask.kind == AskKind::Check)
-        {
-            attention.counts.entry(ask.chat.clone()).or_default().check += 1;
-        }
         for row in rows(&attention.asks) {
             let counts = attention.counts.entry(row.chat).or_default();
             counts.turns += 1;
-            counts.needs += usize::from(row.kind != AskKind::Check);
+            counts.needs += 1;
             counts.asks += usize::from(row.kind == AskKind::Question);
         }
         // ^ What no open chat owns still counts in the project's marks.
@@ -764,7 +697,6 @@ impl Attention {
         attention.unowned.needs += loose;
         attention.unowned.running += waiting;
         attention.unowned.open += waiting;
-        attention.unowned.check += checked.len().saturating_sub(owned_checks);
         for ask in &mut attention.asks {
             let in_task = ask.thread.starts_with("task-");
             ask.buttons = ask.kind.buttons(ask.close, in_task);
@@ -801,7 +733,6 @@ impl Attention {
                 open: all.open + own.open,
                 turns: all.turns + own.turns,
                 needs: all.needs + own.needs,
-                check: all.check + own.check,
                 asks: all.asks + own.asks,
             })
     }

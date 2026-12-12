@@ -129,7 +129,7 @@ pub enum ChatEvent {
         /// event is made; none for an owner's or a peer's message (docs/tasks.md "Chat host").
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         short: Vec<Short>,
-        /// What the words answer: the owner's Reply, a To check item or a task's ask row.
+        /// What the words answer: the owner's Reply or a task's ask row.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         quote: Option<Quote>,
         /// The owner messages another chat's answer comes back for (`asked_for_owner`): the
@@ -286,6 +286,10 @@ pub struct Short {
     /// The checks of a task event: how many passed, of how many (`3 of 4`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub checks: Option<[u32; 2]>,
+    /// A look (`Look`): the names of the task's kept pictures (`pictures::keep`). The line is the
+    /// worker's own words. ref: docs/tasks.md "Looks"
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub pictures: Vec<String>,
 }
 
 fn wakes_default() -> bool {
@@ -314,6 +318,16 @@ impl Short {
             wakes,
             state: None,
             checks: None,
+            pictures: Vec::new(),
+        }
+    }
+
+    /// A task's look: the worker's words and its kept pictures, which wake no chat.
+    pub fn look(task: u32, say: &str, pictures: Vec<String>) -> Self {
+        Self {
+            task: Some(task),
+            pictures,
+            ..Self::event(say.trim(), false)
         }
     }
 
@@ -464,7 +478,7 @@ impl TryFrom<String> for Thread {
 pub enum Quote {
     /// A message or reply of this chat, by its id.
     Entry(u64),
-    /// A To check item, by its `c<n>`.
+    /// A To check item, by its `c<n>`: only a log from before looks holds one; none is written.
     Check { check: String },
     /// A task's ask row, with the line it showed then: the row is no entry and its words change
     /// with the task. Nothing is matched against the line.
@@ -600,9 +614,6 @@ pub struct RepoState {
     pub decisions_seen: u64,
     /// Ends of approved runs (`Ran` lines) already turned into events. Absent: none yet.
     pub runs_seen: Option<u64>,
-    /// The `unix_ms` of the newest bare Fail of a To check item seen.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub checks_seen_ms: Option<u64>,
     /// The `unix_ms` of the newest deploy record already turned into events.
     pub deploys_seen_ms: Option<u64>,
     /// The `finished_epoch` of the newest routine run already turned into events.
@@ -1004,7 +1015,7 @@ pub enum ChatRequest {
         /// The chat's short form of an events message (`ChatEvent::Message::short`).
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         short: Vec<Short>,
-        /// What the owner's words answer (a Reply, a To check item, a task's ask row).
+        /// What the owner's words answer (a Reply, a task's ask row).
         #[serde(default, skip_serializing_if = "Option::is_none")]
         quote: Option<Quote>,
         /// The thread the owner wrote them in; none for the main chat.

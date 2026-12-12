@@ -1,4 +1,4 @@
-// The project's media archive: the To check captures, the pictures and videos that messages link
+// The project's media archive: the pictures of looks, the pictures and videos that messages link
 // and the files the owner attached, newest first, from `api/tasks/<project>/media`
 // (docs/web-client-tasks.md "Media"). A tile opens the image viewer (viewer.js) with the others.
 import { api, resolve } from "./api.js";
@@ -8,13 +8,12 @@ import { TaskChip } from "./task-words.js";
 import { Capture } from "./viewer.js";
 
 const KINDS = [["", "All"], ["image", "Images"], ["video", "Videos"]];
-const VERDICTS = { passed: "Passed", failed: "Failed", replied: "Replied", skipped: "Skipped" };
 
-// What a tile says about its file: a capture's verdict, where a file came from, and why it is
-// not shown (a capture the budget removed, a file off the checkout or an upload past its TTL).
+// What a tile says about its file: where it came from, and why it is not shown (a picture the
+// budget removed, a file off the checkout or an upload past its TTL).
 function caption(item) {
   const gone = item.gone ? (item.source === "upload" ? "Expired" : "Removed") : !item.url ? "Unavailable" : "";
-  const from = item.source === "capture" ? VERDICTS[item.verdict] ?? "To check" : item.source === "upload" ? "Upload" : item.who;
+  const from = item.source === "capture" ? "Look" : item.source === "upload" ? "Upload" : item.who;
   return [gone, from, ago(Date.now() - item.unix_ms)].filter(Boolean).join(" · ");
 }
 

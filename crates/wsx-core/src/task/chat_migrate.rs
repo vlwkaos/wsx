@@ -127,12 +127,6 @@ pub fn migrate(dir: &ChatDir) -> Result<bool> {
         next_id: state.next_id.max(newest),
         ..Old::default()
     };
-    // ^ Without an item a `check-<id>` thread is the main chat: an unreadable list stops here.
-    for repo in super::chats::repos(dir) {
-        let items = super::checks::read(&repo)?;
-        old.checks
-            .extend(items.into_iter().map(|item| (item.id, item.task)));
-    }
     let mut rewritten = Vec::new();
     for (path, bytes) in &files {
         let mut out = Vec::with_capacity(bytes.len() + bytes.len() / 16);
@@ -202,8 +196,6 @@ struct Part {
 #[derive(Default)]
 struct Old {
     next_id: u64,
-    /// The task of each To check item.
-    checks: HashMap<String, u32>,
     placed: HashMap<u64, Placed>,
     /// The one task each events message is about, by the old rule.
     events: HashMap<u64, Option<u32>>,
@@ -389,8 +381,9 @@ impl Old {
 
     fn thread(&self, place: Option<&str>) -> Option<Thread> {
         let place = place?;
-        if let Some(check) = place.strip_prefix("check-") {
-            return self.checks.get(check).map(|task| Thread::Task(*task));
+        // ^ A `check-<id>` thread of a log from before looks is the main chat.
+        if place.starts_with("check-") {
+            return None;
         }
         self.part(place).or_else(|| place.parse().ok())
     }

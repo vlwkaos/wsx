@@ -5,7 +5,6 @@ use serde_json::{json, Value};
 use std::fs;
 use std::time::Duration;
 use wsx_core::task::chat::{self, chat_rows, Names};
-use wsx_core::task::checks::{self, CheckItem};
 use wsx_core::task::{chat_migrate, chats};
 
 const PROJECT: &str = "migrate-0a1b2c3d";
@@ -17,13 +16,6 @@ fn an_old_log_is_rewritten_to_the_places_it_showed() {
     // SAFETY: this file has one test; nothing else reads the environment meanwhile.
     unsafe { std::env::set_var("XDG_STATE_HOME", state.canonicalize().unwrap()) };
     let dir = chats::create(PROJECT, "demo", None, None, false).unwrap();
-    let item: CheckItem = serde_json::from_value(json!({
-        "id": "", "task": 7, "revision": 1, "commit": "abc", "check": "the row",
-        "pass_if": "it is", "state": "open", "unix_ms": 5,
-    }))
-    .unwrap();
-    checks::change(PROJECT, |_| Ok(vec![item])).unwrap();
-
     let events = |id: u64, task: u32| {
         json!({ "kind": "message", "id": id, "from": "events", "text": format!("#{task} landed"),
             "short": [{ "task": task, "text": format!("#{task} landed") }] })
@@ -161,19 +153,9 @@ fn an_old_log_is_rewritten_to_the_places_it_showed() {
 
     assert_eq!(
         placed(12),
-        (json!("task-7"), json!({ "check": "c1" }), null.clone())
+        (null.clone(), json!({ "check": "c1" }), null.clone())
     );
-    assert_eq!(placed(14), (null.clone(), json!(13), json!([13])));
-    let pointer = of(25);
-    assert_eq!(
-        (
-            &pointer["thread"],
-            &pointer["see"],
-            &pointer["answers"],
-            &pointer["text"]
-        ),
-        (&json!("task-7"), &json!(14), &json!([12]), &json!(""))
-    );
+    assert_eq!(placed(14), (null.clone(), json!(13), json!([13, 12])));
 
     // ^ The muted line becomes a bubble, and its thread does not turn unread for it.
     assert!(of(16)["quiet"].is_null(), "{}", of(16));
@@ -187,7 +169,7 @@ fn an_old_log_is_rewritten_to_the_places_it_showed() {
     assert_eq!(placed(16).0, json!("task-3"));
     assert_eq!(placed(20), (null.clone(), null.clone(), null.clone()));
     assert_eq!(of(20)["text"], "> a line of their own\n\nsee above");
-    assert_eq!(dir.read_state().unwrap().next_id, 25);
+    assert_eq!(dir.read_state().unwrap().next_id, 24);
 
     // ^ Read back, every line parses and the rows stand where the fields say.
     let log = dir.read_log().unwrap();
@@ -280,7 +262,7 @@ fn an_old_log_is_rewritten_to_the_places_it_showed() {
 
     // ^ The web server's sweep: it comes back for a chat once its old host has left, and a
     // rewrite that fails then is said, not dropped.
-    let after_the_host_left = |break_the_list: bool| -> Vec<String> {
+    let after_the_host_left = || -> Vec<String> {
         let old = json!({ "unix_ms": 2_003, "kind": "reply", "id": 40, "to": [], "text": "late" });
         let text = fs::read_to_string(&path).unwrap();
         fs::write(&path, format!("{text}{old}\n")).unwrap();
@@ -289,11 +271,6 @@ fn an_old_log_is_rewritten_to_the_places_it_showed() {
         chat_migrate::sweep_until_done(Duration::from_millis(10), move |problem| {
             say.send(problem.to_string()).unwrap()
         });
-        if break_the_list {
-            let list = state.join("wsx/tasks").join(PROJECT).join("checks.jsonl");
-            fs::remove_file(&list).unwrap();
-            fs::create_dir(&list).unwrap();
-        }
         drop(host);
         fs::remove_file(dir.socket_path()).unwrap();
         // ^ The channel closes when the sweep has ended.
@@ -304,13 +281,7 @@ fn an_old_log_is_rewritten_to_the_places_it_showed() {
         .collect()
     };
     let old_lines = || fs::read_to_string(&path).unwrap().contains(r#""to":["#);
-    assert_eq!(after_the_host_left(false), Vec::<String>::new());
+    assert_eq!(after_the_host_left(), Vec::<String>::new());
     assert!(!old_lines());
-    let problems = after_the_host_left(true);
-    assert!(
-        problems.len() == 1 && problems[0].starts_with("cannot rewrite chat demo"),
-        "{problems:?}"
-    );
-    assert!(old_lines());
     fs::remove_dir_all(&state).unwrap();
 }

@@ -5,7 +5,6 @@
 // host draws the line. A tap on a quote goes to what it quotes (`Quote`). A row that can be quoted
 // has `data-quote`, its first line as the server cuts it (sent as `quote`).
 import { html, Icon, useLayoutEffect, useRef, useState } from "./lib.js";
-import { sheetHash } from "./store.js";
 import { toast } from "./ui.js";
 import { useDismiss, useGesture } from "./interact.js";
 
@@ -31,22 +30,16 @@ export function markFound(target) {
 
 // A quote as a button that goes to what it quotes. `id`: the quoted entry's id; the bubble with
 // that `data-id` in this log shows it, else the page goes to its place (`thread`, none for the
-// main chat) and reads the chat around it there (`quote-jump`, tasks.js). `check`: the To check
-// item (`c<n>`) quoted; its bubble has that `data-id`, and when the log lacks it its task's
-// thread opens. `thread` with no `id`: the thread of the task whose ask is quoted. None of these:
+// main chat) and reads the chat around it there (`quote-jump`, tasks.js). `thread` with no `id`: the thread of the task whose ask is quoted. None of these:
 // a session chat's quoted words, shown at the newest message above with that first line.
-export function Quote({ quote, id = null, check = null, thread = null, project = null }) {
+export function Quote({ quote, id = null, thread = null }) {
   const go = (event) => {
     const button = event.currentTarget;
     const log = button.closest("[role=log]");
     const above = (other) => other.dataset.quote === quote && (other.compareDocumentPosition(button) & Node.DOCUMENT_POSITION_FOLLOWING)
       && !other.contains(button);
-    const target = check != null || id != null ? log?.querySelector(`[data-id="${check ?? id}"]`)
+    const target = id != null ? log?.querySelector(`[data-id="${id}"]`)
       : thread == null ? [...(log?.querySelectorAll("[data-quote]") ?? [])].filter(above).at(-1) : null;
-    if (!target && check != null && thread != null) {
-      location.hash = sheetHash(project, "thread", thread);
-      return;
-    }
     if (!target && (id != null || thread != null)) {
       dispatchEvent(new CustomEvent("quote-jump", { detail: { id, thread } }));
       return;

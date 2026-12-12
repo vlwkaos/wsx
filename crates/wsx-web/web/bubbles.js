@@ -5,7 +5,7 @@ import { Markdown } from "./markdown.js";
 import { Attachments } from "./chat.js";
 import { Quote } from "./reply.js";
 import { calm, TaskChip, withChips } from "./task-words.js";
-import { checkQuote, CheckRow } from "./checks.js";
+import { Capture } from "./viewer.js";
 import { can, chatPlace, sessionLink, sheetHash, shows, state } from "./store.js";
 
 // Bubbles of one author closer together than this read as one group.
@@ -17,14 +17,13 @@ const leading = (row) => row.task != null && row.text.startsWith(`#${row.task} `
 
 // The conversation in time order: the chat route's rows, which wsx-core `chat_rows` classifies
 // (kind, author and name, tag, asks, post, quote), with the
-// To check items at the time each was added and the approvals each reply carries
-// (docs/web-client-tasks.md "Project screen").
+// approvals each reply carries (docs/web-client-tasks.md "Project screen").
 // `asks`: the ids of the open questions in the newest read (wsx-core `open_asks`), also for
 // rows an earlier read brought.
 // `now`: what is whole in the newest read, laid over rows an earlier one brought: each unanswered
 // message's state (`states`), the places a running turn holds one in (`reading`, a thread's key
 // or null for the main chat) and the open threads.
-export function conversation(entries, approvals = [], checks = [], asks = [], marks = [], { states = {}, reading = [], threads = [] } = {}) {
+export function conversation(entries, approvals = [], asks = [], marks = [], { states = {}, reading = [], threads = [] } = {}) {
   const open = new Map(threads.map((row) => [row.key, row.thread_state]));
   const read = (row) => ({
     ...row, at: row.unix_ms, asks: row.id != null && asks.includes(row.id),
@@ -41,13 +40,7 @@ export function conversation(entries, approvals = [], checks = [], asks = [], ma
   // read, so an answered one goes. A mark has its kind and takes the place of the row of its own
   // key; a task's root (its `task`, no `thread`) takes the place of the task's newest line, also
   // one of an earlier read the server's window does not hold: a task has one row.
-  const items = new Map(checks.map((item) => [item.id, item]));
   for (const mark of marks) {
-    if (mark.kind === "check") {
-      const item = items.get(mark.check_item);
-      if (item) rows.push({ ...mark, at: item.added_unix_ms, item });
-      continue;
-    }
     const root = (mark.turn || mark.word) && mark.task != null && !mark.thread;
     const at = rows.findLastIndex((row) => row.key === mark.key || (root && (row.kind === "line" || row.post) && row.task === mark.task));
     const marked = { ...read(mark), post: false };
@@ -149,6 +142,20 @@ const Author = ({ name, target }) => target
   ? html`<a class="bubble-author" href=${`#/c/${encodeURIComponent(target)}`} aria-label=${`Open chat ${target}`} data-role="lead"><span>${name}</span></a>`
   : html`<p class="bubble-author" aria-hidden="true" data-role="lead">${name}</p>`;
 
+// A look's pictures under its words, each opening the viewer with the others (wsx-core `Short::pictures`).
+function Pictures({ project, row }) {
+  if (!row.pictures?.length) return null;
+  return html`
+    <div class="check-strip" data-gallery>
+      ${row.pictures.map((name, slot) => {
+        const href = `api/tasks/${project}/t/${row.task}/pictures/${name.split("/").pop()}`;
+        const video = name.endsWith(".mp4");
+        return html`<${Capture} key=${slot} href=${href} download=${`${href}?download=1`} video=${video}
+          label=${`${video ? "Video" : "Picture"} ${row.pictures.length > 1 ? `${slot + 1} of ${row.pictures.length} ` : ""}from #${row.task}`} />`;
+      })}
+    </div>`;
+}
+
 // One message. `home` turns its text runs into task chips; a message of another project's chat
 // reads its bare `#n` as that project's task.
 export function Bubble({ project, row, words: home, fresh, asking, link }) {
@@ -163,7 +170,7 @@ export function Bubble({ project, row, words: home, fresh, asking, link }) {
   // ^ In a chat's small space the stand-in mark is an icon; an asking reply is set off by its border, and its words are in the aria-label.
   const mark = row.provisional ? ["unchecked", "Stand-in, not checked"] : null;
   // ^ A message quotes an earlier one in the owner's format (docs/tasks.md "Chat host").
-  const quoted = row.quoted != null && html`<${Quote} quote=${row.quoted} id=${row.quoted_id} check=${row.quoted_check} thread=${row.quoted_id != null ? row.quoted_thread : row.thread} project=${project} />`;
+  const quoted = row.quoted != null && html`<${Quote} quote=${row.quoted} id=${row.quoted_id} thread=${row.quoted_id != null ? row.quoted_thread : row.thread} />`;
   // ^ A pointer is the stored link to where the lead answered (wsx-core `Reply::see`): a card
   // that opens that thread (docs/design/chat-places.md).
   const card = row.pointer && row.quoted_thread != null && html`
@@ -181,6 +188,7 @@ export function Bubble({ project, row, words: home, fresh, asking, link }) {
     : out
     ? html`<div class="bubble-body" id=${id}>${quoted}${row.text && html`<p class="prose">${words ? words(row.text) : row.text}</p>`}</div><${Attachments} files=${row.attachments} />`
     : html`<div class="bubble-body" id=${id}>${quoted}<${Markdown} text=${row.text} files=${row.attachments} words=${words} relative=${relativeOf(project)} prose />${linked}</div>
+      <${Pictures} project=${project} row=${row} />
       <${Attachments} files=${row.attachments} />
       ${asking}`;
   // ^ `link`: a thread root's bar, or the way into the thread of an open ask (threads.js `ThreadLink`).
@@ -197,20 +205,6 @@ export function Bubble({ project, row, words: home, fresh, asking, link }) {
       author=${!out && (row.first || target) && html`<${Author} name=${row.name} target=${target} />`}
       head=${html`${mark && html`<p class="bubble-tag" role="img" aria-label=${mark[1]} title=${mark[1]}><${Icon} name=${mark[0]} /></p>`}${tag && html`<p class="bubble-tag">${tag}</p>`}`}>
       ${body}${link}
-    <//>`;
-}
-
-// A To check item in the chat: from the manager, with what to check, its capture and Try, Fail,
-// Skip and Pass, or its result once decided (checks.js `CheckRow`). It counts as a new message.
-export function CheckBubble({ project, row, names, fresh, onReply, link }) {
-  const attrs = {
-    class: "bubble check-bubble", "data-fresh": fresh ? "" : null, "data-at": row.at, "data-key": row.key, "data-in": "",
-    "data-peer": leadColor(project), "data-quote": checkQuote(row.item), "data-id": row.item.id, "aria-label": `${names.lead}, lead, to check, ${clock(row.at)}`,
-  };
-  return html`
-    <${Frame} side="in" speaker="manager" first last time=${clock(row.at)} attrs=${attrs}
-      author=${html`<p class="bubble-author" aria-hidden="true" data-role="lead">${names.lead}</p>`} head=${html`<p class="bubble-tag">To check</p>`}>
-      <${CheckRow} project=${project} item=${row.item} onReply=${onReply} />${link}
     <//>`;
 }
 

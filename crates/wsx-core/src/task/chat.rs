@@ -6,7 +6,6 @@ use super::chat_host::{
     first_line, says_nothing, ApprovalAction, ApprovalLine, Author, ChatEntry, ChatEvent, Level,
     Party, Quote, Short, Thread, STOPPED_BY_OWNER,
 };
-use super::checks::CheckItem;
 use super::store::{self, contains_bytes, ChatDir, FIRST_READ_BYTES};
 use crate::routine::RunRecord;
 use anyhow::{bail, Result};
@@ -560,8 +559,6 @@ pub enum RowKind {
     Need,
     /// An ask drawn in its thread, with its buttons (`thread::open_now`).
     Ask,
-    /// A To check item among the rows (`thread::open_now`).
-    Check,
 }
 
 /// Who wrote a row: `owner`, `manager` (the chat's other side) or `peer:<key>` on the wire.
@@ -664,10 +661,6 @@ pub struct ChatRow {
     /// The thread of the quoted entry, where a tap opens it; none for the main chat.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub quoted_thread: Option<String>,
-    /// The To check item the message quotes: a tap goes to its bubble, else to the To check
-    /// list at it.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub quoted_check: Option<String>,
     /// A pointer (`ChatEvent::Reply::see`): no words, and its quote line says where the answer is.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub pointer: bool,
@@ -679,9 +672,6 @@ pub struct ChatRow {
     /// a row in a thread, that ask.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub turn: Option<Box<super::needs::Ask>>,
-    /// The To check item the row is, of a view that draws it among the rows (`thread::open_now`).
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub check_item: Option<String>,
     /// On the row of a task that waits for the owner (`thread::mark_asks`): what lands and its
     /// title, under the `text` that says what to do and the `note` that says what to check.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -692,6 +682,9 @@ pub struct ChatRow {
     /// An event line's leading task.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub task: Option<u32>,
+    /// A look's pictures: the names of the task's kept pictures (`pictures::keep`), drawn inline.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub pictures: Vec<String>,
     /// A `Talk` row's messages, oldest first; its `text` is empty.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub said: Vec<Said>,
@@ -780,7 +773,6 @@ impl ChatRow {
             quoted_thread: None,
             pointer: false,
             about: None,
-            quoted_check: None,
             need: None,
             note: None,
             task: None,
@@ -790,7 +782,7 @@ impl ChatRow {
             level: None,
             approvals: Vec::new(),
             turn: None,
-            check_item: None,
+            pictures: Vec::new(),
             provisional: None,
             danger: false,
             queued: false,
@@ -809,13 +801,12 @@ impl ChatRow {
 
     /// A message of `author`, its leading quote apart.
     fn said(key: String, entry: &ChatEntry, author: Speaker, name: String, text: &str) -> Self {
-        let (quoted, quoted_id, quoted_check) = match entry.quote() {
-            Some(Quote::Entry(id)) => (None, Some(*id), None),
-            Some(Quote::Check { check }) => {
-                (Some(format!("To check {check}")), None, Some(check.clone()))
-            }
-            Some(Quote::Task { line, .. }) => (Some(line.clone()), None, None),
-            None => (None, None, None),
+        let (quoted, quoted_id) = match entry.quote() {
+            Some(Quote::Entry(id)) => (None, Some(*id)),
+            // ^ A quote of a log from before looks.
+            Some(Quote::Check { check }) => (Some(format!("To check {check}")), None),
+            Some(Quote::Task { line, .. }) => (Some(line.clone()), None),
+            None => (None, None),
         };
         Self {
             author: Some(author),
@@ -823,7 +814,6 @@ impl ChatRow {
             quoted,
             quote: Some(first_line(text)).filter(|quote| !quote.is_empty()),
             quoted_id,
-            quoted_check,
             thread: entry.thread().map(|thread| thread.to_string()),
             ..Self::new(RowKind::Message, key, entry, text.trim().to_string())
         }
@@ -835,12 +825,8 @@ pub struct Reading {
     pub page: Page,
     /// The approvals this chat shows: its own requests (`chats::owner`) and their decisions.
     pub approvals: Vec<ApprovalLine>,
-    /// The open To check items of the tasks this chat owns.
-    pub items: Vec<CheckItem>,
     /// What this chat asks the owner (`needs::Attention::of`).
     pub asks: Vec<super::needs::Ask>,
-    /// Every To check item of the viewer's tasks, decided ones too.
-    pub checked: Vec<CheckItem>,
     /// This chat's tasks (`needs::Attention`): each has a thread.
     pub tasks: Vec<super::needs::TaskThread>,
 }
@@ -863,21 +849,12 @@ pub fn read_for(
     let names = Names { own: &own };
     let viewer = super::chats::Viewer::new(store_id, dir.map(|dir| dir.chat.as_str()));
     let approvals = super::chats::approvals_of(super::store::read_approvals(store_id)?, &viewer);
-    // ^ Every item of the viewer's tasks, decided ones too: a task's To check talk is one thread
-    // (`thread::group_checks`), and the open items are the ones that still wait.
-    let every = super::chats::checks_of(store_id, super::checks::read(store_id)?, &viewer);
-    let items: Vec<CheckItem> = every
-        .iter()
-        .filter(|item| item.state == super::checks::CheckState::Open)
-        .cloned()
-        .collect();
     let mut page = match dir {
         Some(dir) => page(
             dir,
             window,
             &names,
             &approvals.iter().collect::<Vec<_>>(),
-            &every,
             super::now_unix_ms(),
             edit,
         )?,
@@ -892,9 +869,7 @@ pub fn read_for(
     Ok(Reading {
         page,
         approvals,
-        items,
         asks,
-        checked: every,
         tasks,
     })
 }
@@ -915,13 +890,11 @@ pub struct Page {
 /// Read `dir`'s chat at `window` and classify it: the log, the window's entries, the open
 /// questions and the rows. `edit` changes each entry of the window before its row is made (the
 /// web turns an owner message's file paths into attachments). `approvals`: see `chat_rows`.
-/// `checks`: the To check items of the chat's tasks, decided ones too (`thread::group_checks`).
 pub fn page(
     dir: &ChatDir,
     window: &Window,
     names: &Names,
     approvals: &[&ApprovalLine],
-    checks: &[CheckItem],
     now: u64,
     mut edit: impl FnMut(&mut ChatEntry),
 ) -> Result<Page> {
@@ -956,24 +929,24 @@ pub fn page(
     let waiting = waiting_ids(&log);
     // ^ From the whole log: the window's entries hold no delivery.
     let states = super::thread::message_states(&log);
-    let mut classify = |entries: Vec<&ChatEntry>, items: Option<&[CheckItem]>| {
+    let mut classify = |entries: Vec<&ChatEntry>, roots: bool| {
         let mut entries: Vec<ChatEntry> = entries.into_iter().cloned().collect();
         entries.iter_mut().for_each(&mut edit);
         let refs: Vec<&ChatEntry> = entries.iter().collect();
         let mut rows = chat_rows(&refs, &approvals, &asks, &waiting, names);
         super::thread::set_message_states(&mut rows, &states);
-        if let Some(items) = items {
-            super::thread::group_checks(&mut rows, items);
+        if roots {
+            super::thread::root_tasks(&mut rows);
         }
         (entries, rows)
     };
     // ^ A read after an id answers what is new alone, so no root is made for it: an unchanged
     // chat answers no rows.
     let after = matches!(window, Window::After(_));
-    let (entries, mut rows) = classify(entries, (!after).then_some(checks));
+    let (entries, mut rows) = classify(entries, !after);
     if after && !rows.is_empty() {
         let tail = chat_window(&log, &Window::Tail, names).0;
-        rows = placed(rows, classify(tail, Some(checks)).1);
+        rows = placed(rows, classify(tail, true).1);
     }
     // ^ What a row quotes may be older than the window: read back to it.
     fill_quotes(&mut rows, log.iter());
@@ -1180,11 +1153,17 @@ pub fn chat_rows(
             continue;
         }
         match &entry.event {
-            // ^ wsx's own lines (events) are the lead's: the log keeps them, no row shows them.
+            // ^ wsx's own lines (events) are the lead's: the log keeps them, no row shows them,
+            // but a look, which is the task's message to the owner.
             ChatEvent::Message {
                 from: Author::Events,
+                short,
                 ..
-            } => {}
+            } => {
+                if let Some(row) = look_row(entry, short) {
+                    push_row(&mut rows, row);
+                }
+            }
             ChatEvent::Message { from, text, .. } => {
                 let row = message_row(entry, from, text);
                 match row {
@@ -1222,6 +1201,25 @@ pub fn chat_rows(
     super::thread::place(&mut rows);
     rows.extend(queued);
     rows
+}
+
+/// A look as the task's message in its thread: spoken by `#<n>`, with its pictures inline.
+fn look_row(entry: &ChatEntry, short: &[Short]) -> Option<ChatRow> {
+    let look = short.iter().find(|short| !short.pictures.is_empty())?;
+    let task = look.task?;
+    let key = super::thread::task_key(task);
+    Some(ChatRow {
+        thread: Some(key),
+        task: Some(task),
+        pictures: look.pictures.clone(),
+        ..ChatRow::said(
+            row_key(entry, "look"),
+            entry,
+            Speaker::Agent,
+            format!("#{task}"),
+            &look.text,
+        )
+    })
 }
 
 /// Draw each row's quote line from the entry it quotes, and its thread card's words from the

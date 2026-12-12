@@ -4,7 +4,6 @@
 //! them: they test the record. ref: docs/tasks.md "Status"
 
 use super::chat_host::ApprovalLine;
-use super::checks::{self, CheckState};
 use super::needs::what;
 use super::store::TaskDir;
 use super::view::{check_outcomes, clip, read_result, resolving_conflict};
@@ -1046,15 +1045,6 @@ pub fn ready_ask(
     record: &TaskRecord,
     outcomes: &[(String, &'static str)],
 ) -> ReadyAsk {
-    let items: Vec<_> = checks::read(&record.project_id)
-        .unwrap_or_default()
-        .into_iter()
-        .filter(|item| item.task == record.id)
-        .collect();
-    let open: Vec<_> = items
-        .iter()
-        .filter(|item| item.state == CheckState::Open)
-        .collect();
     let short = |text: &str| what(record.id, text).unwrap_or_default();
     let unchanged = record.nothing_to_land();
     let lands = match (record.paths_total, record.commits) {
@@ -1111,24 +1101,14 @@ pub fn ready_ask(
             );
         }
     }
-    let (end, close) = match unchanged {
-        true => ("close it", true),
-        false => ("Land", false),
-    };
-    let found = match open.as_slice() {
-        [] if unchanged => ask(
+    let found = match unchanged {
+        true => ask(
             "open and close it, it changed nothing",
             "close it, it changed nothing",
             "Close it: it changed nothing.",
             record.hold.as_deref().map(short).unwrap_or_default(),
         ),
-        [] if !items.is_empty() => ask(
-            "open and Land",
-            "Land it",
-            &format!("Land it: all {} checked.", items.len()),
-            format!("All {} checked", items.len()),
-        ),
-        [] => {
+        false => {
             let passed = outcomes.iter().filter(|(_, o)| *o == "passed").count();
             let ran = match outcomes.len() {
                 0 => "no checks ran".to_string(),
@@ -1136,26 +1116,14 @@ pub fn ready_ask(
                 total => format!("{passed} of {total} checks passed"),
             };
             ask(
-                "open and Land, nothing to check",
-                "Land it, nothing to check",
-                &format!("Land it: nothing to check, {ran}."),
+                "open and Land",
+                "Land it",
+                &format!("Land it: {ran}."),
                 upper_first(&ran),
             )
         }
-        [first, ..] => {
-            let things = count(open.len(), "thing");
-            let check = match open.len() {
-                1 => short(&first.check),
-                _ => format!("First: {}", short(&first.check)),
-            };
-            ask(
-                &checks::words(&short(&first.check), open.len()),
-                &format!("check {things}, then {end}"),
-                &format!("Check the {things} below, then {end}."),
-                check,
-            )
-        }
     };
+    let close = unchanged;
     ReadyAsk { close, ..found }
 }
 

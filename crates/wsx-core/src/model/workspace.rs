@@ -134,8 +134,8 @@ pub struct TaskConfig {
     /// `tasks.boundary.writable`, read from the owner config only: folders under `/Volumes`
     /// an agent may write (docs/tasks.md "Permissions").
     pub writable: Vec<std::path::PathBuf>,
-    /// `tasks.captureBudgetMb`: the most a project's kept To check captures may take; over it the
-    /// chat host removes the oldest decided ones (docs/tasks.md "To check").
+    /// `tasks.captureBudgetMb`: the most a project's kept look pictures may take; over it the
+    /// chat host removes those of the oldest ended tasks (docs/tasks.md "Looks").
     pub capture_budget_mb: u64,
     /// Whether the lead's land, deploy and release need the owner's approval (only a
     /// release does by default: docs/tasks.md "Approvals").
@@ -146,8 +146,6 @@ pub struct TaskConfig {
     /// of moving the default branch (docs/tasks.md "Landing").
     pub land_pr: bool,
     pub deploy_approve: bool,
-    /// Whether the deployed site is public: open "To check" items then stop a deploy.
-    pub deploy_public: bool,
     /// Whether a land of the default branch deploys it (docs/tasks.md "Deploy and release").
     pub deploy_auto: bool,
     /// `tasks.deploy.quietMinutes` in seconds: the default branch must stay unchanged this long
@@ -342,7 +340,6 @@ impl Default for TaskConfig {
             land_auto: true,
             land_pr: false,
             deploy_approve: false,
-            deploy_public: false,
             deploy_auto: false,
             deploy_quiet_secs: DEFAULT_DEPLOY_QUIET_SECS,
             release_approve: true,

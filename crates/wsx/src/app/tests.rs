@@ -5294,7 +5294,6 @@ fn a_home_row_says_what_waits_in_words_and_marks_the_working_lead_on_its_name() 
         open: 3,
         turns: 2,
         needs: 1,
-        check: 1,
         asks: 1,
     };
     home.chats[0].line = "#617: Pick A or B".into();
@@ -6556,13 +6555,6 @@ fn the_chats_items_are_cards_in_the_chat() {
             ..Ask::default()
         }),
     };
-    let check = Item::Check(Box::new(
-        serde_json::from_value(serde_json::json!({
-            "id": "c1", "task": 4, "revision": 1, "commit": "a", "check": "the row is one block",
-            "pass_if": "it is", "state": "open", "unix_ms": 1,
-        }))
-        .unwrap(),
-    ));
     let approval = Item::Approval {
         id: "a1".into(),
         label: "push main".into(),
@@ -6573,9 +6565,9 @@ fn the_chats_items_are_cards_in_the_chat() {
     chat.items = vec![
         approval.clone(),
         need(2, AskKind::Land, "#2: land it, or say what to change"),
-        need(4, AskKind::Check, "#4: check the row is one block"),
+        need(4, AskKind::Look, "#4: the row is one block"),
     ];
-    chat.every = chat.items.iter().cloned().chain([check]).collect();
+    chat.every = chat.items.clone();
     let cards = |app: &mut App| -> Vec<(String, bool)> {
         let chat = &chats_home(app).view.as_ref().unwrap().chat;
         chat.wrapped(76)

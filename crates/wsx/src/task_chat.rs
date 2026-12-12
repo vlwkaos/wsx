@@ -24,7 +24,6 @@ use wsx_core::task::{
     call_socket,
     chat::{self, ChatRow, Page, Reading, RowKind, Window},
     chat_host::{activity, pending_approvals, ChatEntry, ChatRequest, ChatResponse, Quote, Thread},
-    checks::{self, CheckItem, CheckState},
     media::{self, Kind},
     needs::{self, Ask, AskKind},
     no_host, owner,
@@ -45,12 +44,10 @@ pub enum Target {
     Session(u64),
     File(String),
     /// A message's quote line: it goes to the quoted entry `id` in `thread`, that entry's
-    /// place; with none, to `thread`, the task's whose ask it quotes. `check` is the To check
-    /// item quoted: it selects that item.
+    /// place; with none, to `thread`, the task's whose ask it quotes.
     Quote {
         id: Option<u64>,
         thread: Option<String>,
-        check: Option<String>,
     },
     /// The `Show` of a muted row (a talk with another chat): it opens the row's words, or folds
     /// them again. The row's key.
@@ -166,7 +163,6 @@ pub fn links(rows: &[ChatRow], bars: &HashMap<String, String>) -> Links {
                 Some(_) => row.quoted_thread.clone(),
                 None => row.thread.clone(),
             },
-            check: row.quoted_check.clone(),
         });
         // ^ The thread card is under the words: its link is the last.
         let about = row.about.as_ref();
@@ -336,7 +332,7 @@ fn read_file(main: &Path, relative: &str) -> Result<Vec<String>, String> {
     Ok(lines)
 }
 
-/// What the owner decides: a task that waits (its To check items show in its thread), a waiting
+/// What the owner decides: a task that waits (its looks show in its thread), a waiting
 /// approval or an open question.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Item {
@@ -349,7 +345,6 @@ pub enum Item {
         key: String,
         need: Box<Ask>,
     },
-    Check(Box<CheckItem>),
     Approval {
         id: String,
         label: String,
@@ -368,7 +363,6 @@ impl Item {
     fn id(&self) -> &str {
         match self {
             Self::Copy(_) | Self::Unread(_) => "changes",
-            Self::Check(item) => &item.id,
             Self::Approval { id, .. } => id,
             Self::Ask { key, .. } | Self::Task { key, .. } => key,
         }
@@ -576,8 +570,7 @@ pub struct ChatScreen {
     /// The conversation's links (`links`), until its rows change.
     links_at: RefCell<Option<Arc<Links>>>,
     pub want: Cell<usize>,
-    /// The To check item `r` was pressed on (its id): what the next message written in its task's
-    /// thread answers, so the words close it as replied (wsx-core `checks::item_reply`).
+    /// What the next message written in the open thread answers (`r` on a question).
     answering: Option<Quote>,
     /// What runs now ("Sending", "Failing c3"), until its answer comes.
     pub acting: Option<String>,
@@ -977,19 +970,19 @@ impl ChatScreen {
         self.thread.as_deref()?.strip_prefix("task-")?.parse().ok()
     }
 
-    /// What the task of the open thread asks, when it is more than its To check items.
+    /// What the task of the open thread asks, when it is more than a look.
     pub fn thread_need(&self) -> Option<&Ask> {
         let task = self.thread_task()?;
         self.every.iter().find_map(|item| match item {
-            Item::Task { need, .. } if need.task == Some(task) && need.kind != AskKind::Check => {
+            Item::Task { need, .. } if need.task == Some(task) && need.kind != AskKind::Look => {
                 Some(&**need)
             }
             _ => None,
         })
     }
 
-    /// The items under the chat: in a task's thread its To check items, else one for each task
-    /// that waits, the approvals and the questions. The selection follows its item.
+    /// The items under the chat: in a task's thread none, else one for each task that waits, the
+    /// approvals and the questions. The selection follows its item.
     fn show_items(&mut self) {
         let selected = self
             .items
@@ -999,10 +992,7 @@ impl ChatScreen {
         self.items = self
             .every
             .iter()
-            .filter(|item| match item {
-                Item::Check(check) => task == Some(check.task),
-                _ => task.is_none(),
-            })
+            .filter(|_| task.is_none())
             .cloned()
             .collect();
         self.selected = selected
@@ -1042,7 +1032,7 @@ impl ChatScreen {
     }
 
     /// The row that is `item`'s card in the chat: a task's own row, the lead's reply that asks, the
-    /// reply an approval was asked under. A To check item, or one whose row is not in the chat,
+    /// reply an approval was asked under. One whose row is not in the chat,
     /// has no row: its lines stand after the last one (`ui::task_chat::card_lines`).
     fn card_row(&self, item: &Item) -> Option<usize> {
         match item {
@@ -1052,7 +1042,7 @@ impl ChatScreen {
                 .rows
                 .iter()
                 .rposition(|row| row.approvals.iter().any(|asked| asked == id)),
-            Item::Check(_) | Item::Copy(_) | Item::Unread(_) => None,
+            Item::Copy(_) | Item::Unread(_) => None,
         }
     }
 
@@ -1206,22 +1196,6 @@ impl ChatScreen {
         self.focus = Focus::Compose;
     }
 
-    /// Pass or fail the selected To check item at once.
-    pub fn close_check(&mut self, state: CheckState) {
-        let Some(Item::Check(item)) = self.selected_item() else {
-            return;
-        };
-        let id = item.id.clone();
-        let verb = checks::state_name(state);
-        self.run(
-            format!("Marking {id} {verb}"),
-            move |_, _, store| match checks::close(&store, std::slice::from_ref(&id), state, None) {
-                Ok(_) => (format!("{id} {verb}"), false, None),
-                Err(error) => (format!("{id} not {verb}: {error:#}"), true, None),
-            },
-        );
-    }
-
     /// Dismiss the open question of reply `id`, as `wsx chat dismiss` does.
     fn dismiss(&mut self, id: u64) {
         let chat = self.chat.clone();
@@ -1336,9 +1310,7 @@ fn read(
             log, entries, rows, ..
         },
         approvals,
-        items: open,
         asks: owed,
-        checked: _,
         tasks,
     } = chat::read_for(dir, (project, store), &settings, window, |_| {})?;
     let home = settings.lead_shown_name(project);
@@ -1356,11 +1328,21 @@ fn read(
         .map(|dir| view::chat_agent(dir, &settings))
         .and_then(|agent| view::agent_label(&agent));
     let mut rows = rows;
+    // ^ The TUI shows no pixels: a look's pictures are the paths of their files.
+    for row in rows.iter_mut().filter(|row| !row.pictures.is_empty()) {
+        let dir = wsx_core::task::store::TaskDir::open(store, row.task.unwrap_or_default());
+        for name in &row.pictures {
+            let path = dir
+                .as_ref()
+                .map_or_else(|_| name.clone(), |dir| dir.file(name).display().to_string());
+            row.text.push_str(&format!("\n{path}"));
+        }
+    }
     let now = wsx_core::task::now_unix_ms();
     let asked = owner::asked(&approvals);
     let past_days = settings.chats_thread_past_days;
     thread::arrange(&mut rows, &owed, &asked, &tasks, now, past_days);
-    // ^ A task's thread is one item; its approval and To check items have their own keys.
+    // ^ A task's thread is one item; its approval has its own key.
     let turns = needs::rows(&owed);
     let in_task = |turn: &Ask| turn.thread.starts_with("task-");
     let mut items: Vec<Item> = turns
@@ -1379,7 +1361,6 @@ fn read(
         ))),
         _ => {}
     }
-    items.extend(open.into_iter().map(|item| Item::Check(Box::new(item))));
     items.extend(
         pending_approvals(&approvals)
             .into_iter()
@@ -1606,15 +1587,6 @@ impl ChatScreen {
             // ^ Enter on an open question opens its thread (docs/design/task-threads.md).
             (Action::Select, Some(Item::Ask { thread, .. })) => self.open_thread(Some(thread)),
             (Action::InputChar('i') | Action::Select, _) => self.focus = Focus::Compose,
-            (Action::InputChar('p'), Some(Item::Check(_))) => self.close_check(CheckState::Passed),
-            (Action::InputChar('f'), Some(Item::Check(_))) => self.close_check(CheckState::Failed),
-            // ^ A reply opens the item's thread with the message line focused, the item kept as what
-            // the words answer: they close it as replied, its words the lead's note ("x" skips
-            // it, wsx-core `checks::item_reply`).
-            (Action::InputChar('r'), Some(Item::Check(item))) => {
-                let quote = Quote::Check { check: item.id };
-                self.reply_in(thread::task_key(item.task), Some(quote))
-            }
             (Action::InputChar('r'), Some(Item::Ask { id, thread, .. })) => {
                 self.reply_in(thread, Some(Quote::Entry(id)))
             }
@@ -1689,9 +1661,6 @@ impl ChatScreen {
                 Err(error) => self.notice = Some((format!("files/{path}: {error}"), true)),
             },
             Some(Target::Quote {
-                check: Some(check), ..
-            }) => self.show_check(&check),
-            Some(Target::Quote {
                 id: Some(id),
                 thread,
                 ..
@@ -1704,22 +1673,6 @@ impl ChatScreen {
                 self.forget_layout();
             }
             None => self.link = None,
-        }
-    }
-
-    /// Select the open To check item `check` in the list of items, or say it is closed.
-    fn show_check(&mut self, check: &str) {
-        // ^ An open item is in its task's thread.
-        let task = self.every.iter().find_map(|item| match item {
-            Item::Check(item) if item.id == check => Some(item.task),
-            _ => None,
-        });
-        if let Some(task) = task.filter(|task| self.thread_task() != Some(*task)) {
-            self.open_thread(Some(format!("task-{task}")));
-        }
-        match self.items.iter().position(|item| item.id() == check) {
-            Some(at) => self.selected = at,
-            None => self.notice = Some((format!("{check} is not open to check any more."), true)),
         }
     }
 
@@ -1967,8 +1920,7 @@ impl ChatScreen {
         };
         let from = match item.source {
             media::Source::Capture => format!(
-                "To check {}{}",
-                item.check.as_deref().unwrap_or_default(),
+                "look{}",
                 item.task
                     .map_or(String::new(), |task| format!(" of task #{task}")),
             ),
@@ -1976,9 +1928,6 @@ impl ChatScreen {
             media::Source::Upload => format!("uploaded by {}", item.who),
         };
         lines.push(format!("{kind}, {from}"));
-        if let Some(verdict) = item.verdict {
-            lines.push(format!("verdict: {verdict:?}").to_lowercase());
-        }
         lines.push(format!("posted {} ago", age(item.unix_ms)));
         match (self.media_path(item), item.gone) {
             (Some(path), false) => lines.push(format!("file: {}", path.display())),
@@ -2677,28 +2626,10 @@ mod tests {
         );
     }
 
-    /// `r` on a To check item or a question opens its thread with the message line focused, and
-    /// the next message quotes that one bubble; a message written otherwise quotes nothing.
+    /// `r` on a question opens its thread with the message line focused, and the next message
+    /// quotes that one bubble; a message written otherwise quotes nothing.
     #[test]
     fn r_makes_the_message_quote_the_one_thing_picked() {
-        let item: CheckItem = serde_json::from_value(serde_json::json!({ "id": "c3", "task": 7,
-            "revision": 1, "commit": "abc", "check": "item three", "pass_if": "it is", "state": "open",
-            "unix_ms": 90, "added_unix_ms": 90 }))
-        .unwrap();
-        let mut chat = ChatScreen::new("p".into(), PathBuf::from("/nonexistent"), None);
-        chat.every = vec![Item::Check(Box::new(item))];
-        chat.open_thread(Some("task-7".into()));
-        assert_eq!(
-            (chat.written_in(), chat.answering.clone()),
-            (Some(Thread::Task(7)), None)
-        );
-        assert!(chat.key(&Action::InputChar('r')));
-        assert!(matches!(chat.focus, Focus::Compose));
-        assert_eq!(chat.answering, Some(Quote::Check { check: "c3".into() }));
-        // ^ A link to a To check item selects that item.
-        chat.show_check("c3");
-        assert_eq!(chat.selected_item().map(Item::id), Some("c3"));
-
         // ^ The second entry of one turn asks: Reply quotes it, not the first.
         let log: Vec<ChatEntry> = [
             serde_json::json!({ "unix_ms": 100, "kind": "reply", "id": 5, "answers": [3], "text": "Done.", "thread": "task-7" }),

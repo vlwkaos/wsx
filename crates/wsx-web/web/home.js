@@ -48,15 +48,13 @@ function folderSections(rows) {
 }
 
 // The row's one status line, the same for every chat: the unread message, else the most urgent
-// need, else what only the owner can check, else the last reply, else the goal, else whether the
+// need, else the last reply, else the goal, else whether the
 // chat has any task. Agent sessions are not the chat's news: their states show in the Sessions list.
 function statusLine({ chat, news }) {
   if (news) return { text: news.text.split("\n")[0], thread: news.thread };
   if (chat.first) return { text: chat.first.line, tone: needTone(chat.first) };
   // ^ A private chat's changes wait for Apply or Drop.
   if (chat.unapplied) return { text: notApplied(chat.unapplied) };
-  // ^ What only the owner can check waits for them, before a release (docs/tasks.md "To check").
-  if (chat.counts?.check) return { text: `${chat.counts.check} to check` };
   if (chat.last_reply) return { text: chat.last_reply, thread: chat.last_thread };
   return { text: chat.goal || (chat.counts?.open ? "Nothing needs you" : "No tasks yet") };
 }
@@ -361,7 +359,7 @@ export function Home({ rail }) {
     const viewing = rail && open != null && document.visibilityState === "visible" ? { project: open, room: inChat } : null;
     const rows = homeOrder(store.projects, store.tasks, viewing);
     if (rows.length) {
-      const waiting = (row) => row.news || row.waits || row.chat.counts?.check > 0;
+      const waiting = (row) => row.news || row.waits;
       const chatRow = (row) => html`<${ChatRow} key=${`${row.project.id}/${row.chat.name}`} row=${row} now=${now} onDismiss=${dismiss} onFolder=${setMoving}
         current=${rail && open === row.project.id && (inChat ?? row.overview.main_chat) === row.chat.name} />`;
       const sections = folderSections(rows);

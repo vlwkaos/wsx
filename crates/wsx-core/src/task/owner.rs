@@ -943,11 +943,6 @@ fn run_request(
             if let Some(commit) = commit {
                 argv.extend(["--commit".into(), commit]);
             }
-            // ^ The owner's message asked for it, as it would a release now: open To check
-            // items stay on the release.
-            if owner_said.is_some() && action == ApprovalAction::Release {
-                argv.push("--checks-waived".into());
-            }
         }
     }
     argv.extend(["-p".into(), name.into(), "--json".into()]);

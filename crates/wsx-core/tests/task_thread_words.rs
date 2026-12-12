@@ -13,7 +13,7 @@ const TASK: u32 = 7;
 fn item(id: &str, since: u64, check: &str) -> Ask {
     Ask {
         chat: "demo".into(),
-        kind: AskKind::Check,
+        kind: AskKind::Look,
         task: Some(TASK),
         thread: format!("task-{TASK}"),
         title: "Row layout".into(),

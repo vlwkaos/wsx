@@ -1,6 +1,6 @@
 //! The For you list and the chat's pill counts are one answer (`needs::Attention`):
-//! a chat with one task that waits for an answer, one approval, one open question and one To check
-//! item asks in as many threads as the counts say, also summed for the project (the TUI's Workspace marks, the web's Home). Real files
+//! a chat with one task that waits for an answer, one approval, one open question and one look
+//! asks in as many threads as the counts say, also summed for the project (the TUI's Workspace marks, the web's Home). Real files
 //! in a temp state folder, read through the store. A task that waits is one row that says what to
 //! do (`needs::rows`), and an answer that quotes it is in its thread. ref: docs/web-client-tasks.md "Home"
 
@@ -8,9 +8,8 @@ use serde_json::json;
 use std::fs;
 use wsx_core::task::chat_host::{ApprovalLine, ChatEvent};
 use wsx_core::task::chats;
-use wsx_core::task::checks::{self, CheckItem};
 use wsx_core::task::needs;
-use wsx_core::task::store::{self, TaskDir, RECORD_FILE, RESULT_FILE};
+use wsx_core::task::store::{self, TaskDir, RECORD_FILE};
 use wsx_core::task::{chat, stall, status, thread, LogEvent};
 
 const PROJECT: &str = "demo-0a1b2c3d";
@@ -43,7 +42,7 @@ fn the_list_and_the_counts_of_a_chat_agree() {
 
     // ^ The project's first chat is its main chat, which owns what no other chat does.
     let home = chats::create(PROJECT, "demo", None, None, false).unwrap();
-    // ^ One task that waits for the owner's answer, one landed task whose To check item is open.
+    // ^ One task that waits for the owner's answer, one task at work whose look the owner has not answered.
     let waits = TaskDir::allocate(PROJECT).unwrap();
     let body = record(
         waits.id,
@@ -51,23 +50,20 @@ fn the_list_and_the_counts_of_a_chat_agree() {
         json!({ "waiting": { "on": "owner", "reason": "**Pick a layout** for the list\n\n- Wide rows\n- Two columns" } }),
     );
     fs::write(waits.file(RECORD_FILE), serde_json::to_vec(&body).unwrap()).unwrap();
-    let result = json!({ "result": { "human_verify": [
-        { "check": "the list", "captures": ["/p-t/docs/a b.png", "/elsewhere/c.png", "notes.txt"] },
-    ] } });
+    let looking = TaskDir::allocate(PROJECT).unwrap();
+    let body = record(looking.id, "working", json!({}));
     fs::write(
-        waits.file(RESULT_FILE),
-        serde_json::to_vec(&result).unwrap(),
+        looking.file(RECORD_FILE),
+        serde_json::to_vec(&body).unwrap(),
     )
     .unwrap();
-    let landed = TaskDir::allocate(PROJECT).unwrap();
-    let body = record(landed.id, "landed", json!({}));
-    fs::write(landed.file(RECORD_FILE), serde_json::to_vec(&body).unwrap()).unwrap();
-    let item: CheckItem = serde_json::from_value(json!({
-        "id": "", "task": landed.id, "revision": 0, "commit": "abc", "check": "look at it",
-        "pass_if": "it looks right", "state": "open", "unix_ms": 5,
+    let look: ChatEvent = serde_json::from_value(json!({
+        "kind": "message", "id": 50, "from": "events", "text": "showed the owner",
+        "short": [{ "task": looking.id, "text": "it looks like this", "wakes": false,
+                    "pictures": ["captures/l1-0.png"] }],
     }))
     .unwrap();
-    checks::change(PROJECT, |_| Ok(vec![item])).unwrap();
+    home.append(look).unwrap();
     // ^ One request nobody decided, one reply that asks and nobody answered.
     let request: ApprovalLine = serde_json::from_value(
         json!({ "kind": "request", "id": "", "action": "deploy", "unix_ms": 6 }),
@@ -85,7 +81,7 @@ fn the_list_and_the_counts_of_a_chat_agree() {
     let kinds: Vec<&str> = you.iter().map(|ask| ask.kind.name()).collect();
     assert_eq!(
         kinds,
-        ["question", "question", "approval", "check"],
+        ["question", "question", "approval", "look"],
         "{you:?}"
     );
 
@@ -97,16 +93,13 @@ fn the_list_and_the_counts_of_a_chat_agree() {
         [
             "#1: Pick a layout for the list",
             "Which one?",
-            "#2: Check 1: look at it"
+            "#2: it looks like this"
         ]
     );
     assert_eq!(you[2].thread, "reply-1", "{you:?}");
     let asked = &turns[0];
     assert_eq!(asked.options, ["Wide rows", "Two columns"]);
-    assert_eq!(
-        asked.text,
-        "**Pick a layout** for the list\n\n![the list](task/1/docs/a%20b.png)"
-    );
+    assert_eq!(asked.text, "**Pick a layout** for the list");
     // ^ The answer quotes the task's ask row, and is in the task's thread, under its one row.
     let answer: ChatEvent = serde_json::from_value(json!({
         "kind": "message", "id": 2, "from": "owner", "text": "Wide rows",
@@ -117,7 +110,7 @@ fn the_list_and_the_counts_of_a_chat_agree() {
     let log = home.read_log().unwrap();
     let names = chat::Names { own: "Atlas" };
     let mut rows = chat::chat_rows(&log.iter().collect::<Vec<_>>(), &[], &[], &[], &names);
-    thread::group_checks(&mut rows, &[]);
+    thread::root_tasks(&mut rows);
     thread::mark_asks(&mut rows, &you);
     // ^ The count, the For you rows and the threads that say they ask are one number.
     let asking = rows
@@ -144,12 +137,15 @@ fn the_list_and_the_counts_of_a_chat_agree() {
         .filter(|row| thread::in_main(row, &keys))
         .map(|row| row.text.as_str())
         .collect();
+    // ^ Order follows the entries' own times, which a fast test does not tell apart.
+    let mut main = main;
+    main.sort_unstable();
     assert_eq!(
         main,
         [
-            "#2: Check 1: look at it",
+            "#1: Pick a layout for the list",
+            "#2: it looks like this",
             "Which one?",
-            "#1: Pick a layout for the list"
         ]
     );
 
@@ -159,11 +155,7 @@ fn the_list_and_the_counts_of_a_chat_agree() {
         own,
         "one open chat: the project's marks are its pills"
     );
-    assert_eq!(
-        (own.needs, own.check, own.asks, own.open),
-        (2, 1, 2, 1),
-        "{own:?}"
-    );
+    assert_eq!((own.needs, own.asks, own.open), (3, 2, 2), "{own:?}");
     // ^ A task with a pending approval of its own asks through it, in the task's thread, and not
     // a second time.
     let land: ApprovalLine = serde_json::from_value(
@@ -266,7 +258,7 @@ fn the_list_and_the_counts_of_a_chat_agree() {
     );
     let after = chat::Window::After(5);
     let now = wsx_core::task::now_unix_ms();
-    let page = chat::page(&home, &after, &names, &[], &[], now, |_| {}).unwrap();
+    let page = chat::page(&home, &after, &names, &[], now, |_| {}).unwrap();
     let placed: Vec<(&str, Option<&str>)> = page
         .rows
         .iter()

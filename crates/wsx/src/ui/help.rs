@@ -146,7 +146,6 @@ pub(crate) const CHATS: &[&str] = &[
     "  Tab           Next card to answer, lit in the chat; with a task open, the task",
     "  ^g            Sidebar (wide terminal): j/k move, Enter writes; else Home",
     "  Mouse         Wheel scrolls what is under it; click selects, opens a link",
-    "  p / f / r     To check: pass, fail, reply (x skips)",
     "  L             Thread of a task to land: land it, or close it",
     "  y / n         Approval: approve, deny",
     "  r / d         Question: reply, dismiss",

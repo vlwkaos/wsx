@@ -31,7 +31,7 @@ export function useTray(counts, loaded) {
 // The counts of the trays: the server's `counts` of a project's overview or of a chat's row
 // (wsx-core `ChatCounts`), and the project's `routines` counts, newer ones when the caller has
 // them. A chat's row has no routines.
-const NONE = { running: 0, open: 0, turns: 0, needs: 0, check: 0 };
+const NONE = { running: 0, open: 0, turns: 0, needs: 0 };
 export const trayCounts = (source, routines = source?.routines) => {
   const counts = source?.counts ?? NONE;
   return { ...counts, threads: counts.threads ?? counts.turns, routines: routineCounts(routines) };

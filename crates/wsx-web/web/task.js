@@ -58,26 +58,16 @@ function sections(report) {
 }
 
 // The report's parts, in the order of report.md after its summary; sections of older reports
-// (Asked, Decisions, Human Verify) are not shown. They are headings in the one Report fold.
-const PARTS = ["Changes", "Evidence", "To check", "Left open"];
+// (Asked, Decisions, Human Verify, To check) are not shown. They are headings in the one Report fold.
+const PARTS = ["Changes", "Evidence", "Left open"];
 const items = (body) => body.split("\n").filter((line) => line.startsWith("- ")).length;
-// A part's text: Evidence without its first line (the fold's head says it); To check items with
-// no row of their own (a child's, before its parent lands) as plain items, not checkboxes nobody can tick.
-const partBody = (title, body) => title === "Evidence" ? body.split("\n").slice(1).join("\n").trim()
-  : title === "To check" ? body.replace(/^- \[ \] /gm, "- ") : body;
-// What To check says beside its heading: "2 open", "all checked", "1 item".
-function checkNote(body, detail) {
-  const open = detail.to_check.filter((item) => item.state === "open").length;
-  if (detail.to_check.length) return open ? `${open} open` : "all checked";
-  return plural(items(body), "item");
-}
-// The Report fold's head: the checks' line, the To check items it holds and the open items left:
-// "4 checks passed · all checked · 2 left open". Open To check items are above the fold, not in it.
-function reportNote(report, detail, toCheckAbove) {
+// A part's text: Evidence without its first line (the fold's head says it).
+const partBody = (title, body) => title === "Evidence" ? body.split("\n").slice(1).join("\n").trim() : body;
+// The Report fold's head: the checks' line and the open items left: "4 checks passed · 2 left open".
+function reportNote(report) {
   const checks = report.Evidence?.split("\n")[0].replace(/\.$/, "").replace(/ \(`tasks.checks`\)$/, "");
-  const check = report["To check"] != null && !toCheckAbove && checkNote(report["To check"], detail);
   const left = report["Left open"] ? items(report["Left open"]) : 0;
-  return [checks, check && `To check: ${check}`, left && `${left} left open`].filter(Boolean).join(" · ");
+  return [checks, left && `${left} left open`].filter(Boolean).join(" · ");
 }
 
 // The subjects of the commits `## Changes` lists (wsx's own git facts), for a task whose result has
@@ -157,7 +147,7 @@ const keepDetail = (key, value) => {
   if (details.size > DETAILS_KEPT) details.delete(details.keys().next().value);
 };
 // A task's thread starts with where the task stands (docs/web-client-tasks.md "Task thread"):
-// its state, what changed, the actions that are no ask's (Take over, Hand back, All passed) and
+// its state, what changed, the actions that are no ask's (Take over, Hand back) and
 // the rest folded. Land, Close, Approve and Deny sit on the bubble that asks.
 export function TaskState({ project, task }) {
   const store = useStore();
@@ -190,15 +180,12 @@ export function TaskState({ project, task }) {
   const acting = can("task_act");
   const busy = Boolean(action.busy);
   const actions = detail.actions;
-  const open = detail.to_check.filter((item) => item.state === "open");
   const button = (label, onClick, extra = {}) => html`
     <button class="button button-sm" type="button" disabled=${busy} onClick=${onClick} ...${extra}>${label}</button>`;
-  const passAll = () => action.run("pass", { kind: "checks", ids: open.map((item) => item.id) });
   const buttons = acting ? [
     // ^ By hand: the owner's own session in the task's copy, with the worker's conversation.
     actions.includes("hand") && button(action.busy === "hand" ? "Taking over…" : "Take over", () => action.run("hand"), { title: "Stops the worker; you continue in its session" }),
     actions.includes("handback") && button(action.busy === "handback" ? "Handing back…" : "Hand back", () => action.run("handback")),
-    open.length > 1 && button(action.busy === "pass" ? "Passing…" : "All passed", passAll),
   ].filter(Boolean) : [];
   // ^ The main checkout's changed files a land would overwrite, said before the press
   // (docs/tasks.md "Landing"); Land stays, it refuses until they are committed or stashed.
@@ -207,8 +194,8 @@ export function TaskState({ project, task }) {
   const report = sections(detail.report);
   const entries = detail.timeline.entries;
   const landed = detail.state === "landed";
-  const parts = landed ? [] : PARTS.filter((title) => report[title] != null && title !== "To check");
-  const reportNoted = reportNote(report, detail, open.length > 0);
+  const parts = landed ? [] : PARTS.filter((title) => report[title] != null);
+  const reportNoted = reportNote(report);
   return html`
     <section class="thread-state" aria-label=${`Task ${task}`}>
         <${TaskStory} project=${project} detail=${detail} words=${words}>${buttons.length || blocked ? html`

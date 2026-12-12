@@ -1610,7 +1610,6 @@ pub fn watched_files(project_id: &str) -> Result<Vec<PathBuf>> {
     let mut files = vec![
         dir.join(APPROVALS_FILE),
         dir.join(MAIN_FILE),
-        dir.join(super::checks::CHECKS_FILE),
         dir.join(DEPLOYS_FILE),
         dir.join(RUNNING_DEPLOY_FILE),
     ];

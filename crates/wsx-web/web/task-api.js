@@ -55,15 +55,11 @@ export async function act(project, item, action) {
     : item.kind === "question" ? `asks/${item.ask}/${action}`
     : `t/${item.task}/${action}`;
   const post = (at) => api(`api/tasks/${project}/${at}`, { method: "POST", json: {} });
-  // ^ All passed passes the task's own open items, one by one.
-  if (item.kind === "checks") for (const id of item.ids) await post(`checks/${id}/pass`);
-  else {
-    const answer = await post(path);
-    if (action === "land" && answer?.state !== "landed") {
-      toast(`#${item.task}: ${answer?.message}`);
-      await loadTasks(project);
-      return false;
-    }
+  const answer = await post(path);
+  if (action === "land" && answer?.state !== "landed") {
+    toast(`#${item.task}: ${answer?.message}`);
+    await loadTasks(project);
+    return false;
   }
   await loadTasks(project);
 }

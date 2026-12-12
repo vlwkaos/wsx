@@ -10,7 +10,6 @@ pub mod chains;
 pub mod chat;
 pub mod chats;
 pub mod chats_home;
-pub mod checks;
 pub mod compose;
 pub mod copy;
 
@@ -52,6 +51,7 @@ pub mod media;
 pub mod needs;
 pub mod owner;
 pub mod phase;
+pub mod pictures;
 pub mod policy;
 pub mod private_copy;
 pub mod procs;
@@ -343,9 +343,6 @@ pub struct TaskRecord {
     /// `task new --title`; without one the title comes from the prompt (`view::title`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub title: Option<String>,
-    /// The `checks.jsonl` item whose fail started this task (docs/tasks.md "To check").
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub fixes: Option<String>,
     /// Who ran `task new`: the chat that owns its events (`chats::owner`) and the ledger's
     /// maker. ref: docs/tasks.md "Chats"
     #[serde(default)]
@@ -654,7 +651,7 @@ pub enum TurnTrigger {
     Message,
     /// Failed checks sent back to the worker.
     CheckRetry,
-    /// Human Verify items the worker proves itself.
+    /// Only a log from before looks holds it: a turn that sent unproven Human Verify items back.
     Verify,
     /// The one turn that asks the worker to run the review skill.
     #[serde(alias = "simplify")]
@@ -1333,8 +1330,9 @@ pub struct WorkerResult {
     pub changed: Vec<String>,
     /// What the worker proved, each with the command or capture that shows it.
     pub evidence: Vec<Evidence>,
-    /// Only how it looks or feels, with a capture; without one, a real device or real data.
-    pub human_verify: Vec<HumanVerify>,
+    /// How something looks, said to the owner as a plain message in the task's thread
+    /// (`Look`); empty when there is nothing to show. ref: docs/tasks.md "Looks"
+    pub look: Look,
     pub left_open: Vec<String>,
     /// The absolute paths of deliverables outside the repository: a done result with these and
     /// no change to the repository ends the task. ref: docs/tasks.md "Artifacts"
@@ -1360,80 +1358,15 @@ pub struct Evidence {
     pub proof: String,
 }
 
+/// What the worker shows the owner: free words that fit the moment ("it will change like
+/// this", "I'll change it like this", "it's changed, check it") and the pictures. wsx posts it as
+/// one message in the task's thread; the owner answers in words.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
-pub struct HumanVerify {
-    pub check: String,
-    /// Where a person looks: a URL, a page path such as `/#/p/wsx/checks`, or a screen name.
-    #[serde(rename = "where")]
-    pub place: String,
-    /// Captures of it: the path of each image or short MP4 video in the working copy, kept with
-    /// the task when the items are added.
-    pub captures: Vec<String>,
-    /// The thumbnail image of the first video capture in the working copy, or empty.
-    pub poster: String,
-    pub pass_if: String,
-}
-
-impl HumanVerify {
-    /// An item the worker proves, not a person: it names a command (a code span), or it has
-    /// no capture and its `where` does not name a real device or real data.
-    /// ref: docs/tasks.md "To check"
-    pub fn is_for_worker(&self) -> bool {
-        let place = self.place.to_lowercase();
-        self.check.contains('`')
-            || self.pass_if.contains('`')
-            || (self.captures.is_empty()
-                && !place.contains("real device")
-                && !place.contains("real data"))
-    }
-
-    /// The image or video files the item's words name that none of its `captures` is: such a
-    /// file is not kept with the task, so the owner never sees it. ref: docs/tasks.md "To check"
-    pub fn unattached_images(&self) -> Vec<String> {
-        let base = |path: &str| path.rsplit('/').next().unwrap_or(path).to_string();
-        let kept: Vec<String> = self.captures.iter().map(|path| base(path)).collect();
-        let mut named: Vec<String> = Vec::new();
-        for words in [&self.check, &self.place, &self.pass_if] {
-            let tokens = words
-                .split(|c: char| !(c.is_alphanumeric() || "-_./".contains(c)))
-                .map(|word| base(word.trim_matches('.')));
-            for file in tokens {
-                let lower = file.to_lowercase();
-                let image = [".png", ".jpg", ".jpeg", ".webp", ".mp4"]
-                    .iter()
-                    .any(|ext| lower.len() > ext.len() && lower.ends_with(ext));
-                if image && !kept.contains(&file) && !named.contains(&file) {
-                    named.push(file);
-                }
-            }
-        }
-        named
-    }
-}
-
-impl WorkerResult {
-    /// The files `HumanVerify::unattached_images` finds in any item, in a sentence for the task
-    /// log and the ready event; empty when there are none.
-    pub fn unattached_images(&self) -> String {
-        let mut files: Vec<String> = Vec::new();
-        for file in self
-            .human_verify
-            .iter()
-            .flat_map(HumanVerify::unattached_images)
-        {
-            if !files.contains(&file) {
-                files.push(file);
-            }
-        }
-        if files.is_empty() {
-            return String::new();
-        }
-        format!(
-            "a To check item names {} but has no capture of it (images go in `captures`)",
-            files.join(", ")
-        )
-    }
+pub struct Look {
+    pub say: String,
+    /// The path of each image or short MP4 video in the working copy, kept with the task.
+    pub pictures: Vec<String>,
 }
 
 /// JSON Schema of a review job's answer: `land` or `changes`, with the findings a change
@@ -1493,19 +1426,19 @@ pub fn worker_result_schema() -> serde_json::Value {
     serde_json::json!({
         "type": "object",
         "additionalProperties": false,
-        "required": ["status", "summary", "changed", "decisions", "evidence", "human_verify", "left_open", "artifacts", "notes", "memo"],
+        "required": ["status", "summary", "changed", "decisions", "evidence", "look", "left_open", "artifacts", "notes", "memo"],
         "properties": {
             "status": { "type": "string", "enum": ["done", "blocked", "waits_on", "failed"] },
             "summary": text,
             "changed": { "type": "array", "items": text },
             "decisions": { "type": "array", "items": pair("choice", "reason") },
             "evidence": { "type": "array", "items": pair("check", "proof") },
-            "human_verify": { "type": "array", "items": {
+            "look": {
                 "type": "object",
                 "additionalProperties": false,
-                "required": ["check", "where", "captures", "poster", "pass_if"],
-                "properties": { "check": text, "where": text, "captures": { "type": "array", "items": text }, "poster": text, "pass_if": text },
-            } },
+                "required": ["say", "pictures"],
+                "properties": { "say": text, "pictures": { "type": "array", "items": text } },
+            },
             "left_open": { "type": "array", "items": text },
             "artifacts": { "type": "array", "items": text },
             "notes": text,

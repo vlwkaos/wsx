@@ -76,7 +76,7 @@ fn main() -> Result<()> {
             subcommand.as_ref().is_some_and(|sub| sub.without_daemon())
         }
         Some(cli::Command::Task { subcommand, .. }) => subcommand.without_daemon(),
-        Some(cli::Command::Project { subcommand, .. }) => subcommand.without_daemon(),
+        Some(cli::Command::Project { .. }) => true,
         _ => false,
     } {
         return cli::run(args.command.expect("matched Some"));

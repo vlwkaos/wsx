@@ -222,14 +222,12 @@ fn asks(attention: &HashMap<PathBuf, ProjectAttention>, path: &PathBuf) -> bool 
     attention.get(path).is_some_and(|project| project.asks > 0)
 }
 
-/// The marks of the first three trays, each with its count and a space before, a zero count
-/// left out: `…` running, `!` needs you, `✓` to check. A project's row and a chat's row in the
-/// Home use them.
-pub(super) fn tray_marks(running: usize, needs: usize, check: usize) -> Vec<Span<'static>> {
+/// The marks of the first two trays, each with its count and a space before, a zero count
+/// left out: `…` running, `!` needs you. A project's row and a chat's row in the Home use them.
+pub(super) fn tray_marks(running: usize, needs: usize) -> Vec<Span<'static>> {
     [
         (running, "…", theme::TEXT_SUBTLE),
         (needs, "!", theme::WARNING),
-        (check, "✓", theme::ACCENT),
     ]
     .into_iter()
     .filter(|(count, _, _)| *count > 0)
@@ -239,7 +237,7 @@ pub(super) fn tray_marks(running: usize, needs: usize, check: usize) -> Vec<Span
 
 /// The marks after a project's name, each with its count and a space before, in the order of the
 /// web's tray icons (`web/trays.js`): `…` for tasks at work and approved actions that wait for a
-/// landing, `!` for what waits for the owner (tasks and approvals), `✓` for To check items, `◈`
+/// landing, `!` for what waits for the owner (tasks, approvals and looks), `◈`
 /// for the enabled routines while the project has any, in the warning color after a run that
 /// found something and the error color after one that failed (docs/tasks.md "TUI"). A zero count
 /// shows nothing.
@@ -255,7 +253,7 @@ fn need_marks(
         (0, _) => theme::WARNING,
         _ => theme::ERROR,
     };
-    let mut marks = tray_marks(needs.running, needs.needs, needs.check);
+    let mut marks = tray_marks(needs.running, needs.needs);
     if counts.total > 0 {
         marks.push(Span::styled(
             format!(" ◈{}", counts.on),

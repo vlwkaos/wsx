@@ -29,7 +29,7 @@ use wsx_core::task::stall;
 use wsx_core::task::store::{self, ChatDir};
 use wsx_core::task::view::{self, clip, project_tasks, read_result};
 use wsx_core::task::{
-    call_host, chats, checks, ledger, now_unix_ms, owner, session_news, test_secs, HostRequest,
+    call_host, chats, ledger, now_unix_ms, owner, pictures, session_news, test_secs, HostRequest,
     LogEvent, TaskRecord, TaskState, MAX_MESSAGE_BYTES,
 };
 
@@ -44,7 +44,7 @@ fn event_quiet() -> Duration {
 }
 /// A chat that did not take its events is tried again after this long.
 const RETRY: Duration = Duration::from_secs(10);
-/// How often the host keeps the "To check" captures within their budget.
+/// How often the host keeps the look pictures within their budget.
 const CAPTURE_SWEEP: Duration = Duration::from_secs(60 * 60);
 /// How often the host looks at wsxd for sessions that need the owner.
 const SESSION_LOOK: Duration = Duration::from_secs(2);
@@ -110,8 +110,6 @@ struct Repo {
     observed_runs: u64,
     /// The `unix_ms` of the newest deploy record seen.
     observed_deploys_ms: u64,
-    /// The `unix_ms` of the newest bare Fail of a To check item seen.
-    observed_checks_ms: u64,
     /// The `finished_epoch` of the newest routine run seen.
     observed_routines: i64,
     /// The stall reported for each open task, by marker, including ones not yet logged.
@@ -173,7 +171,6 @@ pub fn run(project_id: &str) -> Result<()> {
         observed_decisions: 0,
         observed_runs: 0,
         observed_deploys_ms: 0,
-        observed_checks_ms: 0,
         observed_routines: 0,
         observed_stalls: BTreeMap::new(),
         observed_stops: BTreeMap::new(),
@@ -423,7 +420,6 @@ impl Repo {
             decisions_seen: self.observed_decisions,
             runs_seen: Some(self.observed_runs),
             deploys_seen_ms: Some(self.observed_deploys_ms),
-            checks_seen_ms: Some(self.observed_checks_ms),
             routines_seen: Some(self.observed_routines),
             stalls: self.observed_stalls.clone(),
             stops_seen: self.observed_stops.clone(),
@@ -537,10 +533,6 @@ impl Repo {
                     .state
                     .deploys_seen_ms
                     .unwrap_or_else(|| self.newest_deploy_ms());
-                self.observed_checks_ms = self
-                    .state
-                    .checks_seen_ms
-                    .unwrap_or_else(|| self.newest_bare_fail());
                 self.observed_routines = self
                     .state
                     .routines_seen
@@ -552,7 +544,6 @@ impl Repo {
                 self.observed_decisions = self.approval_lines().len() as u64;
                 self.observed_runs = self.ran_lines() as u64;
                 self.observed_deploys_ms = self.newest_deploy_ms();
-                self.observed_checks_ms = self.newest_bare_fail();
                 self.observed_routines = self.newest_routine_run();
                 let tasks = project_tasks(&self.project_id).unwrap_or_default();
                 self.watch_stops(&tasks, false);
@@ -818,47 +809,6 @@ impl Repo {
         });
     }
 
-    /// The To check items the owner failed with no words: such a Fail starts no fix task.
-    fn bare_fails(&self) -> Vec<checks::CheckItem> {
-        let mut items = checks::read(&self.project_id).unwrap_or_default();
-        items.retain(|item| {
-            item.state == checks::CheckState::Failed
-                && item.fix_task.is_none()
-                && item.note.is_none()
-        });
-        items
-    }
-
-    fn newest_bare_fail(&self) -> u64 {
-        let items = self.bare_fails();
-        items.iter().map(|item| item.unix_ms).max().unwrap_or(0)
-    }
-
-    /// A bare Fail reaches the chat of its task, which takes a turn: nothing else would hear it.
-    /// Nothing opens for the owner. ref: docs/tasks.md "To check"
-    fn watch_fails(&mut self, open_chats: &[String]) {
-        let seen = self.observed_checks_ms;
-        for item in self.bare_fails() {
-            if item.unix_ms <= seen {
-                continue;
-            }
-            self.observed_checks_ms = self.observed_checks_ms.max(item.unix_ms);
-            let record =
-                store::TaskDir::open(&self.project_id, item.task).and_then(|dir| dir.read_record());
-            let Ok(record) = record else { continue };
-            let line = format!(
-                "#{} check {} failed by the owner with no note: {} (passes if {})",
-                item.task,
-                item.id,
-                wsx_core::task::text::first_line(&item.check),
-                wsx_core::task::text::first_line(&item.pass_if),
-            );
-            let mut short = Short::task(item.task, &format!("check {} failed", item.id));
-            short.wakes = true;
-            self.task_event(&record, open_chats, line, short);
-        }
-    }
-
     fn newest_deploy_ms(&self) -> u64 {
         store::read_deploys(&self.project_id)
             .ok()
@@ -1016,7 +966,7 @@ impl Repo {
     }
 
     /// Keep the project's captures within `tasks.captureBudgetMb`, at the start and hourly:
-    /// over it the oldest decided items' files go. ref: docs/tasks.md "To check"
+    /// over it the pictures of the oldest ended tasks go. ref: docs/tasks.md "Looks"
     fn sweep_captures(&mut self) {
         if self
             .captures_swept
@@ -1030,7 +980,7 @@ impl Repo {
             return;
         };
         let budget_mb = settings.capture_budget_mb;
-        match checks::prune_captures(&self.project_id, budget_mb.saturating_mul(1 << 20)) {
+        match pictures::prune(&self.project_id, budget_mb.saturating_mul(1 << 20)) {
             Ok(0) => {}
             Ok(removed) => self.say(&format!(
                 "removed {removed} capture file(s) over the {budget_mb} MB capture budget"
@@ -1193,7 +1143,6 @@ impl Repo {
         };
         self.watch_stops(&tasks, true);
         let open_chats = chats::open_names();
-        self.watch_fails(&open_chats);
         // ^ A child's land waits for its parent at rest: the parent's event names them.
         // ref: docs/tasks.md "Parent tasks"
         let ready_children: Vec<(u32, u32)> = tasks
@@ -1328,15 +1277,6 @@ impl Repo {
                 if record.state == TaskState::Ready && record.review_missing() {
                     summary.push_str(&format!("; {}", wsx_core::task::REVIEW_MISSING));
                 }
-                // ^ An item that names an image file it has no capture of: the owner never sees it.
-                if record.state == TaskState::Ready {
-                    let result: wsx_core::task::WorkerResult =
-                        serde_json::from_value(result["result"].clone()).unwrap_or_default();
-                    let unattached = result.unattached_images();
-                    if !unattached.is_empty() {
-                        summary.push_str(&format!("; {unattached}"));
-                    }
-                }
                 // ^ The worker's memo reaches the lead when its task leaves, never later:
                 // the ledger lists only the last few. ref: docs/tasks.md "Memo"
                 if !record.state.is_open() {
@@ -1346,36 +1286,6 @@ impl Repo {
                     self.fold_memo(&record, &dir, &memo);
                     if !memo.is_empty() {
                         summary.push_str(&format!("; memo: {memo}"));
-                    }
-                }
-                // ^ The To check items exist from ready: the ready event names them, so the owner
-                // reads them in the chat before the land; the landed one counts those still open.
-                if matches!(record.state, TaskState::Ready | TaskState::Landed) {
-                    let open: Vec<_> = checks::open_items(&self.project_id)
-                        .unwrap_or_default()
-                        .into_iter()
-                        .filter(|item| item.task == record.id)
-                        .collect();
-                    if record.state == TaskState::Landed {
-                        if !open.is_empty() {
-                            summary.push_str(&format!("; {} to check", open.len()));
-                        }
-                    } else if !open.is_empty() {
-                        let items: Vec<String> = open
-                            .iter()
-                            .map(|item| {
-                                format!(
-                                    "{} (passes if {})",
-                                    wsx_core::task::text::first_line(&item.check),
-                                    wsx_core::task::text::first_line(&item.pass_if)
-                                )
-                            })
-                            .collect();
-                        summary.push_str(&format!(
-                            "; {} to check: {}",
-                            open.len(),
-                            items.join("; ")
-                        ));
                     }
                 }
                 summary

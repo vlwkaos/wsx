@@ -257,7 +257,7 @@ struct TaskCommandFile {
     command: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     approve: Option<bool>,
-    /// Deploy only: the deployed site is public, so open "To check" items stop it.
+    /// Deploy only: no longer a setting (a look holds no deploy); read so an old config loads.
     #[serde(skip_serializing_if = "Option::is_none")]
     public: Option<bool>,
     /// Deploy only: run after each land of the default branch.
@@ -718,9 +718,6 @@ fn validate_tasks(file: Option<TasksFile>) -> Result<TaskConfig, String> {
     }
     if let Some(approve) = file.deploy.as_ref().and_then(|deploy| deploy.approve) {
         config.deploy_approve = approve;
-    }
-    if let Some(public) = file.deploy.as_ref().and_then(|deploy| deploy.public) {
-        config.deploy_public = public;
     }
     if let Some(auto) = file.deploy.as_ref().and_then(|deploy| deploy.auto) {
         config.deploy_auto = auto;

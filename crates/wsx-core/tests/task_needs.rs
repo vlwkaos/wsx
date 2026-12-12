@@ -465,7 +465,7 @@ fn each_state_wait_and_ask_has_one_word(state: &std::path::Path) {
         let own = needs::own_ask(dir, &record, false);
         let ask = needs::Ask {
             task: Some(dir.id),
-            kind: AskKind::Check,
+            kind: AskKind::Look,
             ..Default::default()
         };
         let asked = needs::word(&record, own, &[ask], &Default::default());

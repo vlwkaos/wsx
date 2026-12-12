@@ -43,7 +43,7 @@ fn until_or<T>(
     }
 }
 
-/// A task that lands by hand; with `HV` in its prompt it leaves one To check item.
+/// A task that lands by hand.
 fn land_by_hand(fixture: &Fixture, prompt: &str) -> String {
     let id = fixture.new_task(prompt);
     fixture.wait_task(&id, "ready", |task| {
@@ -169,102 +169,6 @@ fn a_deploy_without_a_command_is_refused_and_runs_nothing() {
         said.contains("tasks.deploy.command is not set") && said.contains("nothing was run"),
         "{said}"
     );
-}
-
-// ref: docs/tasks.md "To check"
-#[test]
-fn open_items_stop_a_release_and_a_public_deploy_but_not_a_plain_deploy() {
-    let fixture = deploy_fixture();
-    land_by_hand(&fixture, "WORK w0.txt HV");
-    assert!(deployed(&fixture)["deploy"]["commit"].is_null());
-    let said = fixture.refusal(&["project", "release", "--json"]);
-    assert!(
-        said.contains("1 item(s) to check are open") && said.contains("Nothing was run"),
-        "{said}"
-    );
-    // ^ A deploy marked public stops too; the marker goes before the commit that does not have it.
-    let config = fixture.root.join("project/wsx.config.yml");
-    let text = fs::read_to_string(&config).unwrap();
-    fs::write(
-        &config,
-        text.replace("  deploy:\n", "  deploy:\n    public: true\n"),
-    )
-    .unwrap();
-    assert!(fixture
-        .refusal(&["project", "deploy"])
-        .contains("to check are open"));
-    fixture.git(&["checkout", "--", "wsx.config.yml"]);
-    assert!(!deploy_log(&fixture).exists());
-    let plain = started(&fixture, &["deploy"]);
-    assert!(
-        plain["message"]
-            .as_str()
-            .unwrap()
-            .ends_with("; 1 to check on the deployed site"),
-        "{plain}"
-    );
-}
-
-// ref: docs/tasks.md "To check"
-#[test]
-fn a_skip_records_skipped_starts_no_task_and_is_the_owners_alone() {
-    let fixture = deploy_fixture();
-    land_by_hand(&fixture, "WORK w0.txt HV");
-    let tasks = |f: &Fixture| {
-        f.json(&["task", "list", "--all", "--json"])["tasks"]
-            .as_array()
-            .unwrap()
-            .len()
-    };
-    let before = tasks(&fixture);
-    let as_chat = |args: &[&str]| {
-        fixture
-            .command(Path::new(env!("CARGO_BIN_EXE_wsx")))
-            .env("WSX_TASK_ACTOR", "chat:demo")
-            .args(args)
-            .output()
-            .expect("run wsx")
-    };
-    let skip = as_chat(&["project", "check", "skip", "--all"]);
-    assert!(!skip.status.success());
-    assert!(String::from_utf8_lossy(&skip.stderr).contains("check skip is for the owner"));
-    // ^ A dismiss of a question is the owner's too (docs/tasks.md "Questions" under "Chat host").
-    let dismiss = as_chat(&["chat", "dismiss", "1"]);
-    assert!(!dismiss.status.success());
-    assert!(String::from_utf8_lossy(&dismiss.stderr).contains("dismiss is for the owner"));
-    let skipped = fixture.json(&["project", "check", "skip", "--all", "--json"]);
-    let states: Vec<&Value> = skipped["changed"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|c| &c["state"])
-        .collect();
-    assert_eq!(states, ["skipped"], "{skipped}");
-    assert_eq!(skipped["open"], 0);
-    assert_eq!(skipped["message"], "1 skipped. 0 to check");
-    let item = &skipped["changed"][0];
-    assert!(
-        item["fix_task"].is_null() && item["note"].is_null(),
-        "{item}"
-    );
-    let id = item["id"].as_str().unwrap();
-    assert!(fixture
-        .refusal(&["project", "check", "pass", id])
-        .contains("already skipped"));
-    let shown = fixture.json(&["task", "show", &item["task"].to_string(), "--json"]);
-    let row = shown["to_check"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|i| i["id"] == id)
-        .unwrap();
-    assert_eq!(row["state"], "skipped");
-    assert_eq!(tasks(&fixture), before);
-    // ^ With no item open, a release runs (and fails, as this command does).
-    started(&fixture, &["release"]);
-    until("the release is recorded", || {
-        (deployed(&fixture)["release"]["failed"]["exit"] == 3).then_some(())
-    });
 }
 
 // ref: docs/tasks.md "Deploy and release"

@@ -155,7 +155,7 @@ pub fn render_changes(record: &TaskRecord, commit: &str) -> String {
 
 /// The task's report as every reader sees it (the web sheet, the review job, the pull request,
 /// `wsx task show`): the state and the worker's summary from the record and `result.json`, the
-/// git facts of `report.md`, then the checks, what the worker showed, the To check items and
+/// git facts of `report.md`, then the checks, what the worker showed and
 /// what is left open. None before the first revision, which writes `report.md`.
 /// ref: docs/tasks.md "Checks, revisions and report"
 pub fn compose(dir: &TaskDir, record: &TaskRecord) -> Option<String> {
@@ -264,17 +264,6 @@ pub fn compose(dir: &TaskDir, record: &TaskRecord) -> Option<String> {
         for denial in denials {
             let _ = writeln!(out, "- `{denial}`");
         }
-        out.push('\n');
-    }
-
-    out.push_str("## To check\n\n");
-    if result.human_verify.is_empty() {
-        out.push_str("Nothing needs a person.\n\n");
-    }
-    for item in &result.human_verify {
-        let _ = writeln!(out, "- [ ] {} (pass if: {})", item.check, item.pass_if);
-    }
-    if !result.human_verify.is_empty() {
         out.push('\n');
     }
 

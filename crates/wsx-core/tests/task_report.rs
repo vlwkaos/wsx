@@ -45,7 +45,7 @@ fn the_report_reads_the_result_when_asked_and_the_file_holds_git_facts_only() {
         json!({ "result": {
             "status": "done", "summary": summary,
             "evidence": [{ "check": "it runs", "proof": "cargo test" }],
-            "human_verify": [{ "check": "look at it", "pass_if": "it looks right" }],
+            "look": { "say": "it looks like this", "pictures": ["a.png"] },
             "left_open": [left],
         }})
         .to_string()
@@ -61,7 +61,6 @@ fn the_report_reads_the_result_when_asked_and_the_file_holds_git_facts_only() {
             "## Summary",
             "## Changes",
             "## Evidence",
-            "## To check",
             "## Left open"
         ],
         "{first}"
@@ -71,7 +70,6 @@ fn the_report_reads_the_result_when_asked_and_the_file_holds_git_facts_only() {
         "first words",
         "No commits.",
         "- it runs: `cargo test`",
-        "- [ ] look at it (pass if: it looks right)",
         "- one thing",
     ] {
         assert!(first.contains(part), "{part}: {first}");

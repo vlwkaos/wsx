@@ -806,7 +806,6 @@ mod task_global_args_tests {
         parse(&["task", "digest", "-p", "demo", "--json"]);
         parse(&["task", "post", "--json"]);
         parse(&["chat", "checkin", "--in", "1h", "--why", "x", "--json"]);
-        parse(&["project", "check", "pass", "c1", "-p", "demo", "--json"]);
     }
 
     #[test]

@@ -31,7 +31,6 @@ use cmd::approve::{approve, deny};
 use cmd::chat::{
     boundary_profile, chat, chat_command, dismiss, lead_command, read_thread, say_command, search,
 };
-use cmd::check::check;
 use cmd::commit::commit;
 use cmd::deploy::{deploy, deployed, push, sync};
 use cmd::land::{after_command, hold_command, land_command};
@@ -79,7 +78,6 @@ pub fn run(command: Invocation, common: Common) -> Result<()> {
             now,
         }) => add_command(&task, text, &files, title.as_deref(), now, project, json),
         Invocation::Task(TaskCmd::Stop { task }) => stop_command(&task, project, json),
-        Invocation::Project(ProjectGroup::Check { action }) => check(action, project, json),
         Invocation::Task(TaskCmd::Land { task, said }) => land_command(task, said, project, json),
         Invocation::Task(TaskCmd::Move { task, chat }) => move_command(&task, &chat, project, json),
         Invocation::Task(TaskCmd::Hold {

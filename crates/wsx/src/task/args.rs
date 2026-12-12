@@ -36,9 +36,6 @@ pub struct OwnerSaidAfter {
 pub struct RunLocked {
     #[arg(long, hide = true, value_name = "FD")]
     pub(super) run_locked: Option<i32>,
-    /// A release the owner's message approved (`--after`): open To check items stay on it
-    #[arg(long, hide = true)]
-    pub(super) checks_waived: bool,
     /// Run from an approval (now or after a land): wait for a running deploy or release
     #[arg(long, hide = true)]
     pub(super) approved: bool,
@@ -95,7 +92,7 @@ pub enum TaskCmd {
         #[command(flatten)]
         said: OwnerSaidAfter,
     },
-    /// Give tasks to another chat of the repo: its events, waits and To check items go there
+    /// Give tasks to another chat of the repo: its events, waits and looks go there
     Move {
         #[arg(required = true, num_args = 1..)]
         task: Vec<String>,
@@ -431,11 +428,6 @@ pub enum ProjectGroup {
         #[arg(long)]
         off: bool,
     },
-    /// List what the owner has to check of the landed tasks, or pass, skip or fail items (owner; the lead passes with --owner-said)
-    Check {
-        #[command(subcommand)]
-        action: Option<CheckAction>,
-    },
     /// Ask the owner to run one command outside the boundary, in a session pane the owner can
     /// watch and type into (sudo); its exit and last lines come back (docs/tasks.md "Approved runs")
     Run {
@@ -609,7 +601,7 @@ impl Invocation {
                 | ChatGroup::Deny { .. } => &[Approve],
             },
             Self::Project(command) => match command {
-                ProjectGroup::Deployed | ProjectGroup::Check { .. } => &[Read],
+                ProjectGroup::Deployed => &[Read],
                 ProjectGroup::Commit { .. } => &[Land],
                 ProjectGroup::Deploy(_)
                 | ProjectGroup::Release(_)
@@ -670,16 +662,6 @@ impl ProjectGroup {
     pub fn prints_json(&self) -> bool {
         matches!(self, Self::Routine { action, .. } if action.json())
     }
-
-    pub fn without_daemon(&self) -> bool {
-        !matches!(
-            self,
-            Self::Check {
-                action: Some(CheckAction::Fail { note: Some(_), .. }),
-                ..
-            }
-        )
-    }
 }
 
 impl TaskCmd {
@@ -689,34 +671,4 @@ impl TaskCmd {
             Self::New(_) | Self::Close { .. } | Self::Hand { .. } | Self::Move { .. }
         )
     }
-}
-
-#[derive(Subcommand)]
-pub enum CheckAction {
-    /// The named items passed, or every open item with --all (the lead: named items with --owner-said)
-    Pass {
-        #[command(flatten)]
-        chosen: Chosen,
-        #[command(flatten)]
-        said: OwnerSaid,
-    },
-    /// Close the named items, or every open item with --all, without a verdict: no fix task
-    Skip(Chosen),
-    /// The item failed. With --note a new task fixes it, linked to the item; without, the item
-    /// only closes as failed (the lead starts the fix from the owner's words)
-    Fail {
-        id: String,
-        /// What is wrong; the new task gets it
-        #[arg(long)]
-        note: Option<String>,
-    },
-}
-
-/// The items a pass or a skip closes.
-#[derive(clap::Args)]
-pub struct Chosen {
-    #[arg(required_unless_present = "all", conflicts_with = "all")]
-    pub(super) ids: Vec<String>,
-    #[arg(long)]
-    pub(super) all: bool,
 }

@@ -30,7 +30,6 @@ use wsx_core::task::chat_host::{
     Author, ChatEntry, ChatEvent, ChatRequest, ChatResponse, ChatState, Level, LimitHold, Party,
     Seen, Short,
 };
-use wsx_core::task::checks::{CheckState, ItemReply};
 use wsx_core::task::compose;
 use wsx_core::task::policy;
 use wsx_core::task::replace::Binary;
@@ -41,9 +40,7 @@ use wsx_core::task::store::ChatDir;
 use wsx_core::task::thread;
 use wsx_core::task::view::{self, clip, project_tasks};
 use wsx_core::task::{chats, owner, private_copy, Actor};
-use wsx_core::task::{
-    checks, ledger, now_unix_ms, TaskRecord, TaskState, TurnUsage, MAX_MESSAGE_BYTES,
-};
+use wsx_core::task::{ledger, now_unix_ms, TaskRecord, TaskState, TurnUsage, MAX_MESSAGE_BYTES};
 
 use wsx_core::task::owner::ACTOR_ENV;
 const MAX_REQUEST_BYTES: u64 = 2 * MAX_MESSAGE_BYTES as u64;
@@ -711,33 +708,17 @@ impl ChatRunner {
         &mut self,
         from: Author,
         typed: bool,
-        mut text: String,
+        text: String,
         short: Vec<Short>,
         mut quote: Option<Quote>,
         mut thread: Option<Thread>,
     ) -> Result<u64> {
-        // ^ A reply to a To check item: "x" skips it here and starts no turn; other words go on
-        // quoting the item. The item keeps the message's id, so it is taken first.
-        // ref: `checks::item_reply`
-        let mut reserved = None;
         if from != Author::Owner {
             (quote, thread) = (None, None);
         }
-        if let Some(Quote::Check { check }) = &quote {
-            let message = self.next_id();
-            reserved = Some(message);
-            let item = checks::read(&self.dir.project_id)
-                .unwrap_or_default()
-                .into_iter()
-                .find(|item| item.id == *check);
-            thread = thread.or(item.map(|item| Thread::Task(item.task)));
-            text = text.trim().to_string();
-            match checks::item_reply(&self.dir.project_id, check, &text, message) {
-                ItemReply::Skip { item, check, was } => {
-                    return Ok(self.skipped(message, text, (item, thread), &check, was))
-                }
-                ItemReply::Words { item } => quote = item.map(|check| Quote::Check { check }),
-            }
+        // ^ A quote of a To check item is from a page of before looks: the words stand alone.
+        if matches!(quote, Some(Quote::Check { .. })) {
+            quote = None;
         }
         self.place(&mut quote, &mut thread);
         if text.trim().is_empty() {
@@ -748,7 +729,7 @@ impl ChatRunner {
         }
         // ^ The router: `/new <name>` sends the owner's message on; this chat logs it
         // as delivered and takes no turn on it (docs/tasks.md "Router").
-        if typed && !matches!(quote, Some(Quote::Check { .. })) {
+        if typed {
             if let Some(route) = chats::route_rule(&text)? {
                 return self.route_away(route, text, short, quote);
             }
@@ -759,7 +740,7 @@ impl ChatRunner {
                 self.say(&format!("cannot end the project's stop: {error:#}"));
             }
         }
-        let id = reserved.unwrap_or_else(|| self.next_id());
+        let id = self.next_id();
         let wakes = Short::any_wakes(&short);
         // ^ Here, while the log still holds the question: the chat's window may not.
         let for_owner = match &from {
@@ -861,52 +842,6 @@ impl ChatRunner {
         Ok(id)
     }
 
-    /// The owner's "x" on a To check item, logged as delivered, and the muted line that says what
-    /// became of the item: no turn reads either. Returns the owner message's id.
-    fn skipped(
-        &mut self,
-        id: u64,
-        text: String,
-        (item, thread): (String, Option<Thread>),
-        check: &str,
-        was: Option<CheckState>,
-    ) -> u64 {
-        self.log(ChatEvent::Message {
-            id,
-            from: Author::Owner,
-            text,
-            short: Vec::new(),
-            quote: Some(Quote::Check { check: item }),
-            for_owner: Vec::new(),
-            thread,
-        });
-        self.log(ChatEvent::Delivered { ids: vec![id] });
-        let check = clip(check, 60);
-        let said = match was {
-            None => format!("Skipped: {check}"),
-            Some(state) => format!("Already {}: {check}", checks::state_name(state)),
-        };
-        // ^ A quiet post answers it, so a restart does not hand the message to the agent.
-        let reply = self.next_id();
-        self.log(ChatEvent::Reply {
-            id: reply,
-            answers: vec![id],
-            text: said,
-            usage: None,
-            quiet: true,
-            asks: false,
-            provisional: None,
-            level: None,
-            post: true,
-            quote: None,
-            thread,
-            see: None,
-            about: None,
-        });
-        self.last_activity = Instant::now();
-        id
-    }
-
     /// Owner messages go first, then other chats', then events.
     fn enqueue(&mut self, message: Queued) {
         let rank = |author: &Author| match author {
@@ -978,7 +913,6 @@ impl ChatRunner {
             Author::Owner => self.log_of(&owners),
             _ => Vec::new(),
         };
-        let items = checks::read(&self.dir.project_id).unwrap_or_default();
         while self
             .queue
             .front()
@@ -993,7 +927,7 @@ impl ChatRunner {
                 heads.extend(body.lines().filter_map(event_head));
             }
             let named = match queued.from {
-                Author::Owner => named(&log, &items, id),
+                Author::Owner => named(&log, id),
                 _ => format!("message {id}"),
             };
             text.push_str(&format!("{heading} ({named}):\n{body}\n\n"));
@@ -1480,7 +1414,6 @@ impl ChatRunner {
         let account = agent::account(&agent.adapter, &agent.model);
         let log = self.dir.read_log().unwrap_or_default();
         let (mut asked, mut text) = (Vec::new(), String::new());
-        let items = checks::read(&self.dir.project_id).unwrap_or_default();
         for entry in &log {
             if let ChatEvent::Message {
                 id,
@@ -1491,7 +1424,7 @@ impl ChatRunner {
             {
                 if queued.contains(id) || held.contains(id) {
                     asked.push(*id);
-                    let named = named(&log, &items, *id);
+                    let named = named(&log, *id);
                     text.push_str(&format!("Owner ({named}):\n{said}\n\n"));
                 }
             }
@@ -1646,12 +1579,11 @@ impl ChatRunner {
     /// The held turn of a switch in full: a new conversation never saw its messages.
     fn held_messages(&self, ids: &[u64]) -> String {
         let log = self.log_of(ids);
-        let items = checks::read(&self.dir.project_id).unwrap_or_default();
         log.iter()
             .filter_map(|entry| match &entry.event {
                 ChatEvent::Message { id, from, text, .. } if ids.contains(id) => {
                     let head = match from {
-                        Author::Owner => format!("Owner ({})", named(&log, &items, *id)),
+                        Author::Owner => format!("Owner ({})", named(&log, *id)),
                         _ => format!("Message {id}"),
                     };
                     Some(format!("{head}:\n{text}\n\n"))
@@ -1706,10 +1638,10 @@ impl ChatRunner {
 
     /// A few lines of the ledger for the end of a turn's message: the open tasks by state,
     /// the tasks changed since the last turn (every open one in a fresh conversation), the
-    /// To check and approval counts and the deploy. The lead reads the full ledger only
+    /// approval counts and the deploy. The lead reads the full ledger only
     /// when it needs more. ref: docs/tasks.md "Chat host"
     fn ledger_summary(&mut self) -> String {
-        // ^ The chat's own tasks, To check items and approvals (`chats::Viewer`), as its page lists them.
+        // ^ The chat's own tasks and approvals (`chats::Viewer`), as its page lists them.
         let viewer = chats::Viewer::new(&self.dir.project_id, Some(&self.dir.chat));
         let tasks: Vec<(store::TaskDir, wsx_core::task::TaskRecord)> =
             project_tasks(&self.dir.project_id)
@@ -1722,12 +1654,6 @@ impl ChatRunner {
             (0, _) => "none".to_string(),
             (_, states) => states,
         };
-        let to_check = chats::checks_of(
-            &self.dir.project_id,
-            checks::open_items(&self.dir.project_id).unwrap_or_default(),
-            &viewer,
-        )
-        .len();
         let approvals =
             pending_approvals(&chats::approvals_of(self.approval_lines(), &viewer)).len();
         let baseline = self.state.turn_seen.take();
@@ -1764,7 +1690,7 @@ impl ChatRunner {
         self.state.turn_seen = Some(seen);
         let mut out = format!(
             "Ledger summary from wsx (`wsx chat ledger -p {}` has the details):\n\
-             - open: {open}; to check: {to_check}; approvals waiting: {approvals}\n",
+             - open: {open}; approvals waiting: {approvals}\n",
             self.project
         );
         let heading = match baseline {
@@ -2487,7 +2413,7 @@ fn handover_answers(log: &[ChatEntry], dir: &ChatDir) -> String {
             "- You asked (reply {}): {}\n  Owner ({}): {}",
             pair.ask.id,
             one_line(&pair.question),
-            named(log, &[], pair.answer_id),
+            named(log, pair.answer_id),
             one_line(&pair.answer)
         );
         bytes += line.len() + 1;
@@ -2549,10 +2475,10 @@ fn handover_routines(mut runs: Vec<RunRecord>, replied: i64) -> Vec<String> {
     lines
 }
 
-/// `compose::named` of the logged message `id`, with the words of a To check item of `items`.
-fn named(log: &[ChatEntry], items: &[checks::CheckItem], id: u64) -> String {
+/// `compose::named` of the logged message `id`.
+fn named(log: &[ChatEntry], id: u64) -> String {
     match log.iter().find(|entry| entry.id() == Some(id)) {
-        Some(entry) => compose::named(entry, log, items),
+        Some(entry) => compose::named(entry, log),
         None => format!("message {id}"),
     }
 }
@@ -2570,11 +2496,7 @@ fn recent_exchanges(log: &[ChatEntry], limit: usize) -> Vec<String> {
                 from: Author::Owner,
                 text,
                 ..
-            } => Some(format!(
-                "Owner ({}): {}",
-                named(log, &[], *id),
-                one_line(text)
-            )),
+            } => Some(format!("Owner ({}): {}", named(log, *id), one_line(text))),
             ChatEvent::Reply {
                 id,
                 text,

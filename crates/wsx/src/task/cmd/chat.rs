@@ -143,9 +143,7 @@ pub(crate) fn chat(
     let Reading {
         page,
         approvals,
-        items,
         asks: _,
-        checked: _,
         tasks: _,
     } = chat::read_for(
         dir.as_ref(),
@@ -168,7 +166,6 @@ pub(crate) fn chat(
             "entries": page.entries, "skipped": page.skipped, "asks": asks, "waiting": waiting,
             "bubbles": bubbles,
             "approvals": pending_approvals(&approvals).iter().map(|line| line.id()).collect::<Vec<_>>(),
-            "to_check": items.iter().map(|item| &item.id).collect::<Vec<_>>(),
         }));
     }
     // ^ The lead reads what wsx wrote for its upkeep too; the owner's chat shows none of it.

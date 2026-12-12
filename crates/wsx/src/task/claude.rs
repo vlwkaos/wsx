@@ -295,7 +295,7 @@ fn worker_instructions(record: &TaskRecord, workflow: &TaskWorkflow, skills: &st
          folder, such as iCloud or a vault) is not copied into it: write it where it belongs, \
          list its absolute path in `artifacts` of your last result, and make no commit for it; \
          a done result with artifacts and no change to the repository ends the task, so what \
-         a person should look at goes in `human_verify`. \
+         a person should look at goes in `look`. \
          Build and test what you change. {skills}{build} \
          Every model call reads your whole context again, so use few calls: put the searches \
          and reads you already know you need in one message, not one after another, and read \
@@ -306,16 +306,14 @@ fn worker_instructions(record: &TaskRecord, workflow: &TaskWorkflow, skills: &st
          `evidence` with that command or the capture's path, and a number or a cause in the \
          summary names its source. Anything a test, an assert or a \
          capture can show is yours to prove, also a state you must stage in a fixture (a \
-         dirty checkout, a failed deploy, an error); never put a command in `human_verify`. \
-         `human_verify` keeps only how it looks or feels, and an item about a screen comes \
-         with a capture of that state; an item without a capture is only for a real device \
-         or the owner's real data, and its `where` says so. Each item says in plain words \
-         what to look at, `where` (a URL, a page path or the screen), `captures` (a list: the \
-         path of each image of it in this working copy, or of a short MP4 video of at most 25 MiB; \
-         the first is the one shown with your question, so it is what you propose, and a capture \
-         of today's screen comes after it; every image goes in this list, never as a file name in `pass_if` or `check`, and \
-         the working copy goes when the task lands), \
-         `poster` (the thumbnail image of the first video, else empty) and `pass_if`. \
+         dirty checkout, a failed deploy, an error). `look` is how something looks or feels, said \
+         to the owner as a plain message in the task's thread: `say` in free words that fit the \
+         moment (\"it will change like this\", \"I'll change it like this\", or, once built, \"it's \
+         changed; it should look like this now, check it\") and `pictures`, the path of each image \
+         of it in this working copy or of a short MP4 video of at most 25 MiB (the working copy goes \
+         when the task lands). The owner answers in words, nothing is pressed and nothing waits: \
+         show a picture in the plan step before a screen is built, and again once it is built. \
+         Leave `pictures` empty when there is nothing to show. \
          Before you finish a build, put in the result's memo a short, lean memo of durable \
          project knowledge a later task needs, a few lines at most: when you learned a \
          project convention, a gotcha or a decision and its reason, the memo must say it. \
@@ -334,7 +332,7 @@ fn worker_instructions(record: &TaskRecord, workflow: &TaskWorkflow, skills: &st
          owns the task answers, else the owner. The first line of a blocked summary, and a question \
          that ends a done one, is what the reader must do, in at most 70 characters (`pick a layout`, \
          `look at the settings mockups`). Choices end a blocked summary as a list, `- ` and at most \
-         80 characters each: they become buttons. Pictures to look at go in `human_verify` captures. A run the boundary refuses because it is a sandbox (a \
+         80 characters each: they become buttons. Pictures to look at go in `look`. A run the boundary refuses because it is a sandbox (a \
          nested `sandbox-exec`, a test that starts its own boundary) \
          blocks nothing: the host runs a declared scenario outside it (`wsx task check-run \
          <name>`); with none declared, put the unproved part in `left_open` and go on. When \

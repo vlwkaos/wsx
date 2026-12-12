@@ -25,9 +25,6 @@ use wsx_core::task::chat_host::Level;
 use wsx_core::task::needs::Press;
 use wsx_core::task::thread::MessageState;
 
-/// Below this width a To check row drops where to look.
-const WHERE_MIN_WIDTH: usize = 100;
-
 pub fn render(frame: &mut Frame, area: Rect, chat: &ChatScreen, areas: &Areas) {
     frame.render_widget(Clear, area);
     let inner = Rect {
@@ -337,8 +334,6 @@ fn render_media(
         };
         let state = if item.gone {
             "removed".to_string()
-        } else if let Some(verdict) = item.verdict {
-            format!("{verdict:?}").to_lowercase()
         } else {
             item.who.clone()
         };
@@ -508,9 +503,6 @@ pub fn hints(chat: &ChatScreen) -> Vec<String> {
             // ^ A waiting task's keys follow Esc: the footer of a narrow screen keeps Esc.
             let on_task = matches!(chat.selected_item(), Some(Item::Task { .. }));
             match chat.selected_item() {
-                Some(Item::Check(_)) => {
-                    hints.extend(["(p)ass".into(), "(f)ail".into(), "(r)eply".into()])
-                }
                 Some(Item::Approval { .. }) => {
                     hints.extend(["(y)approve".into(), "(n)deny".into()])
                 }
@@ -1258,9 +1250,8 @@ fn mark(line: Line<'static>, range: Range<usize>, style: Style) -> Line<'static>
     Line { spans, ..line }
 }
 
-/// One item as lines in the chat, for an item that has no row of its own: a check as its id, task
-/// and words, then when it passes (and where to look on a wide screen); an approval, a task and an
-/// open question as one line. `on`: the item the keys act on, lit across the width.
+/// One item as lines in the chat, for an item that has no row of its own: an approval, a task and
+/// an open question as one line. `on`: the item the keys act on, lit across the width.
 pub fn card_lines(item: &Item, on: bool, width: usize) -> Vec<Line<'static>> {
     let marker = if on { "▸ " } else { "  " };
     let mut lines = match item {
@@ -1289,40 +1280,6 @@ pub fn card_lines(item: &Item, on: bool, width: usize) -> Vec<Line<'static>> {
             ),
             Span::raw(truncate_to_width(&need.line, width.saturating_sub(12))),
         ])],
-        Item::Check(item) => {
-            let mut lines = vec![Line::from(vec![
-                Span::raw(marker),
-                Span::styled(
-                    format!("{:<5}#{:<4}", item.id, item.task),
-                    Style::default().fg(theme::TEXT_MUTED),
-                ),
-                Span::styled(
-                    truncate_to_width(&item.check, width.saturating_sub(12)),
-                    Style::default().fg(theme::TEXT),
-                ),
-            ])];
-            let mut detail = format!("pass if: {}", item.pass_if);
-            if width >= WHERE_MIN_WIDTH && !item.place.is_empty() {
-                detail = format!("{detail}  where: {}", item.place);
-            }
-            lines.push(Line::styled(
-                truncate_to_width(&format!("{:12}{detail}", ""), width),
-                Style::default().fg(theme::TEXT_MUTED),
-            ));
-            // ^ The kept captures by file name; `wsx project check` prints their paths.
-            if !item.captures.is_empty() {
-                let names: Vec<&str> = item
-                    .captures
-                    .iter()
-                    .map(|name| name.rsplit('/').next().unwrap_or(name))
-                    .collect();
-                lines.push(Line::styled(
-                    truncate_to_width(&format!("{:12}captures: {}", "", names.join(" ")), width),
-                    Style::default().fg(theme::TEXT_MUTED),
-                ));
-            }
-            lines
-        }
         Item::Approval { id, label } => vec![Line::from(vec![
             Span::raw(marker),
             Span::styled(format!("{id:<10}"), Style::default().fg(theme::TEXT_MUTED)),

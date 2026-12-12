@@ -77,7 +77,7 @@ pub(super) fn instructions(
          longer plan is a mermaid diagram in the reply. A change to what a screen shows \
          is built only after its intent and design are discussed with the owner and shown as a \
          picture (mockup or capture): the first task turn makes the mockups and stops, listing them as \
-         its To check captures, which show with its question.\n\n\
+         its `look` pictures, which show in its thread.\n\n\
          Tasks. {tasks}Similar work or the same area goes to the open task with `wsx task add` (`--title` when it \
          now carries more). \
          Every new task names its files:\n\
@@ -92,8 +92,9 @@ pub(super) fn instructions(
          Review, when asked (auto land has a review job). Read `wsx task review <n>` against the owner's words, its prompt and \
          each later add, and for lean code: no copy of a helper that exists, no dead code, nothing \
          unasked. Then land it, or `add` naming each ask it missed. {review}When a worker leaves for \
-         a person what a command, test or capture could prove, tell that worker to prove it. Pass a \
-         To check item only when the owner's message of this turn says that same thing looks good. \
+         a person what a command, test or capture could prove, tell that worker to prove it. A look \
+         is a plain message in the task's thread: the owner answers it in words, and you act on \
+         those words (nothing is passed or failed). \
          Close a task yourself, without asking, when nothing of it needs landing, you judge it done \
          or it is not needed: `wsx task close <n>`; `--discard` also drops its commits, and its \
          answer says how to restore them.\n\n\

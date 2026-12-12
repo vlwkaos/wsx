@@ -63,7 +63,6 @@ pub(crate) fn new(args: NewArgs, project: Option<&str>, json: bool) -> Result<()
         after,
         title,
         model,
-        fixes: None,
         hold,
         files,
         plan,
@@ -179,8 +178,7 @@ pub(crate) enum Size {
     Full,
 }
 
-/// What `create` starts a task from. `new` builds it from the command line (checked); a failed
-/// To check item builds it for its fix task.
+/// What `create` starts a task from. `new` builds it from the command line (checked).
 pub(crate) struct NewTask {
     pub(crate) prompt: String,
     pub(crate) from: Option<String>,
@@ -189,8 +187,6 @@ pub(crate) struct NewTask {
     pub(crate) after: Option<(u32, AfterKind)>,
     pub(crate) title: Option<String>,
     pub(crate) model: Option<String>,
-    /// The "To check" item it fixes.
-    pub(crate) fixes: Option<String>,
     pub(crate) hold: Option<String>,
     pub(crate) files: Vec<String>,
     pub(crate) plan: bool,
@@ -198,7 +194,7 @@ pub(crate) struct NewTask {
     pub(crate) project: Option<String>,
 }
 
-/// Create a task and start its host; `fixes` names the "To check" item it fixes; with `plan`
+/// Create a task and start its host; with `plan`
 /// its first turn writes a plan; `steps` picks its turns from `tasks.workflow.steps`, with
 /// `context` and `memo` folded (docs/tasks.md "Workflow"). The state is none when the host
 /// did not answer in time.
@@ -210,7 +206,6 @@ pub(crate) fn create(task: NewTask) -> Result<(TaskDir, TaskRecord, Option<TaskS
         after,
         title,
         model,
-        fixes,
         hold,
         files,
         plan,
@@ -346,7 +341,6 @@ pub(crate) fn create(task: NewTask) -> Result<(TaskDir, TaskRecord, Option<TaskS
         commits: 0,
         files,
         title,
-        fixes,
         created_by: actor(),
         moved_to: None,
         hold: hold.clone(),

@@ -3,21 +3,19 @@
 //! task's event lines fold into one row. ref: docs/design/task-threads.md "Threads"
 
 use serde_json::json;
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 use wsx_core::task::chat::{
     chat_rows, open_asks, page, paused_until, waiting_task, ChatRow, Names, OpenAsk, RowKind,
     Window,
 };
 use wsx_core::task::chat_host::{ChatEntry, ChatEvent, Quote, Thread};
-use wsx_core::task::checks::CheckItem;
 use wsx_core::task::compose::{compose_reply, named};
 use wsx_core::task::feed;
 use wsx_core::task::needs::{Ask, AskKind, TaskThread, Word};
 use wsx_core::task::store::ChatDir;
 use wsx_core::task::thread::{
-    arrange, bars, follow_tasks, group_checks, in_main, listed, mark_unread, open_count, open_now,
-    preview, read_since, reading, rows_of, set_life, to_queue, MessageState, ThreadLife,
-    ThreadState,
+    arrange, bars, in_main, listed, mark_unread, open_count, open_now, preview, read_since,
+    reading, root_tasks, rows_of, set_life, to_queue, MessageState, ThreadLife, ThreadState,
 };
 
 #[test]
@@ -61,7 +59,7 @@ fn a_reply_an_ask_and_a_task_place_rows_in_threads() {
         text: "Which check?".into(),
     }];
     let mut rows = chat_rows(&refs, &[], &asks, &[], &Names { own: "Atlas" });
-    group_checks(&mut rows, &[]);
+    root_tasks(&mut rows);
     let thread = |key: &str| {
         rows.iter()
             .find(|row| row.key == key)
@@ -227,191 +225,6 @@ fn the_owners_rows_hold_no_upkeep_and_the_pause_is_the_headers() {
 }
 
 #[test]
-fn a_tasks_check_items_and_the_talk_about_them_are_one_thread_under_its_row() {
-    let log = entries(&[
-        json!({ "unix_ms": 100, "kind": "message", "id": 1, "from": "events", "text": "#7 landed", "short": [{ "task": 7, "text": "#7 landed", "state": "landed" }] }),
-        // ^ Three items of #7, each answered by the owner (one answer has a lead reply).
-        json!({ "unix_ms": 110, "kind": "message", "id": 2, "from": "owner", "text": "looks fine", "quote": {"check": "c1"}, "thread": "task-7" }),
-        json!({ "unix_ms": 120, "kind": "message", "id": 3, "from": "owner", "text": "good", "quote": {"check": "c2"}, "thread": "task-7" }),
-        json!({ "unix_ms": 130, "kind": "message", "id": 4, "from": "owner", "text": "show it in one place", "quote": {"check": "c3"}, "thread": "task-7" }),
-        json!({ "unix_ms": 140, "kind": "reply", "id": 5, "answers": [4], "text": "It is one thread now.", "thread": "task-7" }),
-        // ^ Another task's line and a message of the main chat stay.
-        json!({ "unix_ms": 150, "kind": "message", "id": 6, "from": "events", "text": "#8 started", "short": [{ "task": 8, "text": "#8 started" }] }),
-        json!({ "unix_ms": 160, "kind": "message", "id": 7, "from": "owner", "text": "and #8?" }),
-    ]);
-    let item = |id: &str, state: &str| -> CheckItem {
-        serde_json::from_value(json!({ "id": id, "task": 7, "revision": 1, "commit": "abc", "check": format!("item {id}"),
-            "pass_if": "it is", "state": state, "unix_ms": 90, "added_unix_ms": 90 })).unwrap()
-    };
-    let items = [
-        item("c1", "passed"),
-        item("c2", "replied"),
-        item("c3", "open"),
-    ];
-    // ^ The turn text says the owner's verdict from the item: their stored words hold none.
-    for (message, id, said) in [
-        (&log[2], "c2", "To check c2 replied; the item: \"item c2\""),
-        (&log[3], "c3", "replying to To check c3: \"item c3\""),
-    ] {
-        assert_eq!(
-            named(message, &log, &items),
-            format!(
-                "message {}, in thread task-7, {said}",
-                message.id().unwrap()
-            ),
-            "{id}"
-        );
-    }
-    // ^ Outside the chat, a reply about a To check item is named by the item's task.
-    assert_eq!(
-        preview(&log, &log[4], 120),
-        (
-            "in thread: #7 · It is one thread now.".into(),
-            Some("task-7".into())
-        )
-    );
-    let refs: Vec<&ChatEntry> = log.iter().collect();
-    let mut rows = chat_rows(&refs, &[], &[], &[], &Names { own: "Atlas" });
-    group_checks(&mut rows, &items);
-    let thread = |key: &str| {
-        rows.iter()
-            .find(|row| row.key == key)
-            .unwrap_or_else(|| panic!("{key}: {rows:#?}"))
-            .thread
-            .as_deref()
-    };
-    for key in ["message-2", "message-3", "message-4", "reply-5"] {
-        assert_eq!(thread(key), Some("task-7"), "{key}");
-    }
-    // ^ The main chat: the task's one row (it says how many items wait) and the message.
-    let shown: HashSet<&str> = rows.iter().map(|row| row.key.as_str()).collect();
-    let main: Vec<(&str, &str)> = rows
-        .iter()
-        .filter(|row| in_main(row, &shown))
-        .map(|row| (row.key.as_str(), row.text.as_str()))
-        .collect();
-    assert_eq!(
-        main,
-        [("task-7", "#7 · 1 to check"), ("message-7", "and #8?")]
-    );
-    let bar = &bars(&rows)["task-7"];
-    assert_eq!((bar.replies, bar.state), (4, Some(ThreadState::YourTurn)));
-    // ^ A Reply on an item is in the task's thread, and so is the lead's answer.
-    let mut more = log.clone();
-    more.extend(entries(&[
-        json!({ "unix_ms": 170, "kind": "message", "id": 8, "from": "owner", "text": "and the last one?", "quote": {"check": "c3"}, "thread": "task-7" }),
-        json!({ "unix_ms": 180, "kind": "reply", "id": 9, "answers": [8], "text": "It is open.", "thread": "task-7" }),
-    ]));
-    let refs_more: Vec<&ChatEntry> = more.iter().collect();
-    let mut again = chat_rows(&refs_more, &[], &[], &[], &Names { own: "Atlas" });
-    group_checks(&mut again, &items);
-    for key in ["message-8", "reply-9"] {
-        let row = again.iter().find(|row| row.key == key).unwrap();
-        assert_eq!(row.thread.as_deref(), Some("task-7"), "{key}");
-    }
-    // ^ All decided: the same thread, no item waits.
-    let done = [
-        item("c1", "passed"),
-        item("c2", "replied"),
-        item("c3", "passed"),
-    ];
-    let mut answered = log.clone();
-    answered.extend(entries(&[
-        json!({ "unix_ms": 190, "kind": "reply", "id": 10, "answers": [2, 3], "text": "Noted.", "thread": "task-7" }),
-    ]));
-    let refs: Vec<&ChatEntry> = answered.iter().collect();
-    let mut rows = chat_rows(&refs, &[], &[], &[], &Names { own: "Atlas" });
-    group_checks(&mut rows, &done);
-    let root = rows.iter().find(|row| row.key == "task-7").unwrap();
-    assert_eq!(
-        (root.text.as_str(), root.thread_state),
-        ("#7 · all checked", Some(ThreadState::Done))
-    );
-}
-
-/// A mark's key, thread, ask and To check item.
-type Placed<'a> = (&'a str, Option<&'a str>, Option<AskKind>, Option<&'a str>);
-
-/// The web places nothing: what it lays over its rows (`thread::open_now`) carries the task's
-/// row that asks, each ask in its thread, each To check item and the Threads list.
-#[test]
-fn what_is_open_comes_placed_with_its_rows() {
-    let log: Vec<ChatEntry> = [
-        json!({ "unix_ms": 100, "kind": "message", "id": 1, "from": "events", "text": "#7 ready", "short": [{ "task": 7, "text": "#7 ready" }] }),
-        json!({ "unix_ms": 110, "kind": "reply", "id": 2, "answers": [1], "asks": true, "text": "#7 asks for a push too. Land it?", "thread": "task-7" }),
-    ]
-    .iter()
-    .map(|line| serde_json::from_value(line.clone()).unwrap())
-    .collect();
-    let item: CheckItem = serde_json::from_value(json!({
-        "id": "c1", "task": 7, "revision": 1, "commit": "abc", "check": "the row",
-        "pass_if": "it is", "state": "open", "unix_ms": 90, "added_unix_ms": 90,
-    }))
-    .unwrap();
-    let ask = |kind: AskKind, since: u64, reply: Option<u64>, text: &str| Ask {
-        chat: "demo".into(),
-        kind,
-        task: Some(7),
-        thread: "task-7".into(),
-        line: "#7: land it".into(),
-        since_unix_ms: since,
-        ask: reply,
-        text: text.into(),
-        ..Ask::default()
-    };
-    // ^ In `Attention`'s order: the most urgent kind first.
-    let asks = [
-        ask(AskKind::Approval, 120, None, "Approve push of #7"),
-        ask(AskKind::Land, 110, Some(2), "Land it?"),
-        ask(AskKind::Check, 90, None, ""),
-    ];
-    let refs: Vec<&ChatEntry> = log.iter().collect();
-    let mut rows = chat_rows(&refs, &[], &[], &[], &Names { own: "Atlas" });
-    group_checks(&mut rows, std::slice::from_ref(&item));
-    arrange(&mut rows, &asks, &[], &[], 200, 3);
-    let (marks, threads) = open_now(rows, &[item]);
-    let placed: Vec<Placed> = marks
-        .iter()
-        .map(|row| {
-            (
-                row.key.as_str(),
-                row.thread.as_deref(),
-                row.turn.as_ref().map(|turn| turn.kind),
-                row.check_item.as_deref(),
-            )
-        })
-        .collect();
-    assert_eq!(
-        placed,
-        [
-            // ^ The task's one row, the lead's reply that asks the land, the approval, the item.
-            ("task-7", None, Some(AskKind::Approval), None),
-            ("reply-2", Some("task-7"), Some(AskKind::Land), None),
-            (
-                "ask-task-7-0",
-                Some("task-7"),
-                Some(AskKind::Approval),
-                None
-            ),
-            ("check-c1", Some("task-7"), None, Some("c1")),
-        ]
-    );
-    // ^ The server says how each is drawn.
-    let drawn: Vec<RowKind> = marks.iter().map(|row| row.kind).collect();
-    assert_eq!(
-        drawn,
-        [RowKind::Need, RowKind::Ask, RowKind::Ask, RowKind::Check]
-    );
-    let listed: Vec<(&str, Option<ThreadState>)> = threads
-        .iter()
-        .map(|row| (row.key.as_str(), row.thread_state))
-        .collect();
-    assert_eq!(listed, [("task-7", Some(ThreadState::YourTurn))]);
-}
-
-/// A task's root mark names its task and no thread, whether its line is in the window or older:
-/// a view that holds the line of an earlier read puts the root in its place (a task has one row).
-#[test]
 fn a_task_root_mark_names_its_task_also_when_its_line_is_not_in_the_window() {
     let ask = Ask {
         chat: "demo".into(),
@@ -440,7 +253,7 @@ fn a_task_root_mark_names_its_task_also_when_its_line_is_not_in_the_window() {
         200,
         3,
     );
-    let (marks, _) = open_now(rows, &[]);
+    let (marks, _) = open_now(rows);
     let roots: Vec<_> = marks
         .iter()
         .filter(|row| row.thread.is_none())
@@ -712,7 +525,7 @@ fn a_reply_is_written_as_one_entry_in_each_place_it_answers() {
 
     // ^ The turn text names the place and what is quoted.
     assert_eq!(
-        named(&log[4], &log, &[]),
+        named(&log[4], &log),
         "message 5, in thread task-617, replying to reply 1 in the main chat: \"#617 is landing. Which screens?\""
     );
     let asked: ChatEntry = ChatEntry {
@@ -731,7 +544,7 @@ fn a_reply_is_written_as_one_entry_in_each_place_it_answers() {
         },
     };
     assert_eq!(
-        named(&asked, &log, &[]),
+        named(&asked, &log),
         "message 20, in thread task-617, answering #617: Pick A or B"
     );
 }
@@ -785,64 +598,6 @@ fn a_link_line_is_written_as_the_replys_thread() {
     );
 }
 
-/// A task's root that no log entry wrote says the task's number and title, never the number
-/// alone: with To check items, and with the owner's messages only. One that asks keeps the ask.
-#[test]
-fn a_task_root_with_no_line_says_the_tasks_title() {
-    let item = |id: &str, task: u32| -> CheckItem {
-        serde_json::from_value(
-            json!({ "id": id, "task": task, "revision": 1, "commit": "abc",
-            "check": "the row", "pass_if": "it is", "state": "open", "unix_ms": 90,
-            "added_unix_ms": 90 }),
-        )
-        .unwrap()
-    };
-    let log = entries(&[
-        json!({ "unix_ms": 100, "kind": "message", "id": 1, "from": "owner", "text": "yes", "thread": "task-2" }),
-    ]);
-    let task = |id, title: &str, word| TaskThread {
-        id,
-        title: title.into(),
-        word,
-        ..TaskThread::default()
-    };
-    let tasks = [
-        task(1, "Search by title", Word::YourTurn),
-        task(2, "Web push", Word::Live),
-        task(3, "Sign in", Word::Stopped),
-    ];
-    let asks = [Ask {
-        chat: "lead".into(),
-        kind: AskKind::Fix,
-        task: Some(3),
-        thread: "task-3".into(),
-        line: "#3: sign in again".into(),
-        ..Ask::default()
-    }];
-    let refs: Vec<&ChatEntry> = log.iter().collect();
-    let mut rows = chat_rows(&refs, &[], &[], &[], &Names { own: "Atlas" });
-    group_checks(&mut rows, &[item("c1", 1), item("c2", 3)]);
-    // ^ The read names the roots (`chat::read_for`), before `arrange`.
-    follow_tasks(&mut rows, &HashMap::new(), &tasks);
-    arrange(&mut rows, &asks, &[], &tasks, 200, 3);
-    let mut said: Vec<(&str, &str)> = listed(&rows)
-        .iter()
-        .map(|row| (row.key.as_str(), row.text.as_str()))
-        .collect();
-    said.sort_unstable();
-    assert_eq!(
-        said,
-        [
-            ("task-1", "#1 Search by title · 1 to check"),
-            ("task-2", "#2 Web push"),
-            ("task-3", "#3: sign in again"),
-        ]
-    );
-}
-
-/// One value decides what is listed: Active while something waits or a reply is unread, Quiet
-/// once read, Past after `threadPastDays` with no new message, Active again with one. An open
-/// task is a thread also with no row in the window, and only the list shows it.
 #[test]
 fn a_thread_is_active_quiet_then_past_and_a_new_message_brings_it_back() {
     const DAY: u64 = 24 * 60 * 60 * 1000;
@@ -921,7 +676,7 @@ fn a_thread_is_active_quiet_then_past_and_a_new_message_brings_it_back() {
     };
     // ^ A real read: `page` fills the card's words before it says who has read what.
     let names = Names { own: "Atlas" };
-    let mut rows = page(&dir, &Window::Tail, &names, &[], &[], 10 * DAY, |_| {})
+    let mut rows = page(&dir, &Window::Tail, &names, &[], 10 * DAY, |_| {})
         .unwrap()
         .rows;
     let card = rows.iter().find_map(|row| row.about.as_ref()).unwrap();
@@ -1052,7 +807,7 @@ fn a_main_chat_question_is_asked_on_its_reply_and_a_dismiss_leaves_its_line() {
         let lines: String = lines.iter().map(|line| format!("{line}\n")).collect();
         std::fs::write(path.join("log.jsonl"), lines).unwrap();
         let names = Names { own: "Atlas" };
-        page(&dir, &Window::Tail, &names, &[], &[], 200, |_| {})
+        page(&dir, &Window::Tail, &names, &[], 200, |_| {})
             .unwrap()
             .rows
     };

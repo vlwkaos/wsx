@@ -29,7 +29,7 @@ test("a kept row takes its message's state, its thread's dots and a thread that 
     { kind: "message", key: "reply-2", author: "manager", id: 2, unix_ms: 3, thread_state: "lead_working" },
   ];
   const now = { states: { 3: "read" }, reading: ["reply-1"], threads: [{ key: "reply-1", thread_state: "lead_working" }] };
-  const rows = conversation(kept, [], [], [], [], now);
+  const rows = conversation(kept, [], [], [], now);
   assert.deepEqual(rows.map((row) => [row.message_state, row.thread_state, row.reading]),
     [["read", undefined, false], [undefined, "lead_working", true], [undefined, "done", false]]);
 });
@@ -53,14 +53,14 @@ test("no rows, a muted line or another chat's bubble last keeps the name", () =>
 // showed twice (the web check's "the answer's status line is not back").
 test("a placed row keeps the approvals its reply carries, with their words", () => {
   const reply = { kind: "message", key: "reply-2", id: 2, unix_ms: 10, author: "manager", text: "May I push?", approvals: ["a1"] };
-  const rows = conversation([reply], [{ approval: "a1", label: "Approve push" }], [], [], [{ ...reply, thread_state: "your_turn" }]);
+  const rows = conversation([reply], [{ approval: "a1", label: "Approve push" }], [], [{ ...reply, thread_state: "your_turn" }]);
   assert.deepEqual(rows.map((row) => [row.key, row.thread_state, row.approvals.map((item) => item.label)]),
     [["reply-2", "your_turn", ["Approve push"]]]);
 });
 
 test("a waiting task's row stays one: its root takes the place of the task's newest line", () => {
   const root = { kind: "line", key: "task-1", task: 1, unix_ms: 2000, text: "#1: land it" };
-  const rows = conversation([root], [], [], [], [{ key: "task-1", kind: "need", task: 1, unix_ms: 2000, text: "#1: land it", turn: { line: "#1: land it" } }]);
+  const rows = conversation([root], [], [], [{ key: "task-1", kind: "need", task: 1, unix_ms: 2000, text: "#1: land it", turn: { line: "#1: land it" } }]);
   assert.deepEqual(rows.map((row) => [row.kind, row.at, row.text]), [["need", 2000, "#1: land it"]]);
 });
 
@@ -81,7 +81,7 @@ test("a running deploy is words for the line over the composer, never a header s
 test("Threads is the one tray of the owner's turns: no tray of its own for them, the Home row counts open threads", () => {
   assert.ok(!TRAYS.some((tray) => tray.key === "you"));
   // ^ The row counts every open thread; its accent only the owner's turns.
-  const counts = trayCounts({ counts: { running: 0, open: 1, turns: 2, needs: 2, check: 0, threads: 3 } });
+  const counts = trayCounts({ counts: { running: 0, open: 1, turns: 2, needs: 2, threads: 3 } });
   assert.deepEqual(shownTrays(counts).map((tray) => tray.key), ["threads"]);
   const threads = TRAYS.find((tray) => tray.key === "threads");
   assert.deepEqual([threads.count(counts), threads.tone(counts)], [3, "attention"]);

@@ -8,7 +8,7 @@ import { backTarget, can, chatHash, goBack, leaveFor, sheetHash, shows, stackUnd
 import { Back, confirmDialog, MoreMenu, PrivateMark, SheetPage, toast, useWide } from "./ui.js";
 import { STATE_WORDS, ThreadLink, ThreadPage, threadsOf } from "./threads.js";
 import { ComposerBox, grow, JumpButton, Suggestions, useDraft, useListKeys, useRecent, withNewLine } from "./chat.js";
-import { AskBubble, Bubble, CheckBubble, conversation, DeployLine, Dot, leadSpeaksLast, managerState, NeedLine, Replying, StatusLine, TalkLine, Typing } from "./bubbles.js";
+import { AskBubble, Bubble, conversation, DeployLine, Dot, leadSpeaksLast, managerState, NeedLine, Replying, StatusLine, TalkLine, Typing } from "./bubbles.js";
 import { FindBar, FindButton } from "./find.js";
 import { markFound, useReply } from "./reply.js";
 import { useGesture, useKey } from "./interact.js";
@@ -643,49 +643,30 @@ function useOverview(id, room) {
 // The project screen with task_view: the manager chat as messages, what is open in the
 // reservoir, and with a task or the page in the route its sheet over the chat. With `chat`, another
 // chat (#/p/<project>/c/<chat>): the same bubbles without the manager's reservoir, and with its own
-// approvals and To check items (docs/web-client-tasks.md "Chats").
+// approvals (docs/web-client-tasks.md "Chats").
 export function Manager({ project: id, sheet = null, task = null, item = null, chat: room = null, tray: linked = null }) {
   const store = useStore();
   const project = store.projects.find((candidate) => candidate.id === id);
   const overview = useOverview(id, room);
   const { reread, seen, chat, failure, around, aroundRead, finding, setFinding, cut, loading, jump, back, findWords } = useManagerLog(id, room);
-  // ^ The To check items, each a bubble at the time it was added; read again when the open
-  // count changes (a new item, a pass or a fail).
-  const [checkItems, setCheckItems] = useState(null);
-  // ^ Another chat's rows change when an item comes or goes, as its overview's count does.
-  const toCheck = overview?.to_check;
-  const roomRows = room ? chat?.rows?.length : null;
-  // ^ A reply to a decided item is its note: read again when one more reply names an item.
-  const noted = chat?.rows?.filter((row) => row.quoted_check).map((row) => row.id).join();
-  // ^ Read once the chat is in: `noted` is unknown before it, and a read at the mount followed by
-  // another when the chat arrives asked twice for one list.
-  const chatIn = Boolean(chat);
-  useEffect(() => {
-    if (!chatIn) return undefined;
-    let live = true;
-    api(`api/tasks/${id}/checks`, { query: room && { chat: room } }).then((value) => { if (live) setCheckItems(value.items); }, () => { if (live) setCheckItems((now) => now ?? []); });
-    return () => { live = false; };
-  }, [id, room, toCheck, roomRows, noted, chatIn]);
-  const ready = Boolean(chat) && checkItems !== null;
+  const ready = Boolean(chat);
   const [sent, setSent] = useState(null);
   const place = [`project-${id}`, room && `c-${room}`].filter(Boolean).join("-");
   const { log, node: logNode, away, unread, since, scrolled, toEnd, reveal } = useFollowEnd(place, ready);
   const field = useRef();
   const threadField = useRef();
   const wide = useWide();
-  // ^ Reply on a message or a To check item opens its thread with the composer in it: a thread's root
-  // is the message, or the thread it is already in (docs/design/task-threads.md); the main composer
-  // writes new messages only.
-  // ^ A To check item's Reply keeps the item (`aimed`): the words sent in the thread close it as
-  // replied (the say request's `quote`, wsx-core `checks::item_reply`).
+  // ^ Reply on a message opens its thread with the composer in it: a thread's root is the message,
+  // or the thread it is already in (docs/design/task-threads.md); the main composer writes new
+  // messages only.
   const focusThread = useRef(false);
   const [aimed, setAimed] = useState(null);
   const rootOf = (key) => everything.find((row) => row.key === key)?.thread ?? key;
   const replyTo = (line, id, key) => {
-    const row = everything.find((row) => row.key === key || (row.kind === "check" && row.item.id === id));
-    const target = row ? row.thread ?? row.key : key ?? `check-${id}`;
-    // ^ The Reply quotes the bubble tapped: each is one entry, or a To check item.
-    setAimed(id == null ? null : { thread: target, line, quote: /^c\d+$/.test(id) ? { check: id } : Number(id) });
+    const row = everything.find((row) => row.key === key);
+    const target = row ? row.thread ?? row.key : key;
+    // ^ The Reply quotes the bubble tapped: one entry.
+    setAimed(id == null ? null : { thread: target, line, quote: Number(id) });
     // ^ The thread is open already: the route does not change, so the focus goes there at once.
     if (sheet === "thread" && rootOf(item) === target) {
       threadField.current?.focus();
@@ -774,7 +755,7 @@ export function Manager({ project: id, sheet = null, task = null, item = null, c
   // ^ The places the lead's running turn holds an unanswered message in, as the server says
   // them: the typing dots show there.
   const reading = chat?.busy ? chat.reading ?? [] : [];
-  const everything = ready ? conversation(entries, items, checkItems, chat?.asks ?? [], chat?.marks ?? [], { states: chat?.states, reading, threads: chat?.threads }) : [];
+  const everything = ready ? conversation(entries, items, chat?.asks ?? [], chat?.marks ?? [], { states: chat?.states, reading, threads: chat?.threads }) : [];
   // The sent message shows until the log has it: one sent in a thread among that thread's rows.
   const pending = sent && !all.some((row) => row.kind === "message" && row.id === sent.id);
   if (pending && sent.thread) {
@@ -811,7 +792,7 @@ export function Manager({ project: id, sheet = null, task = null, item = null, c
   // the owner's turn: danger for a stop.
   const managerWord = managerState(chat, typing, stopped);
   // ^ `inThread`: drawn in a thread's sheet, where a root has no bar. A waiting task's row has one
-  // once its thread holds more than the ask and its To check items, as the TUI's (`thread_bars`).
+  // once its thread holds more than the ask, as the TUI's (`thread_bars`).
   const draw = (row, isNew, inThread = false) => {
     const link = !inThread && html`<${ThreadLink} row=${row} bar=${bars.get(row.key)} onOpen=${openThread} />`;
     const asking = row.approvals?.map((asked) => html`<${Approval} key=${asked.approval} project=${id} asked=${asked} />`);
@@ -821,7 +802,6 @@ export function Manager({ project: id, sheet = null, task = null, item = null, c
     : row.kind === "line" && asking?.length ? html`<div class="asked-line" key=${row.key} data-key=${row.key} data-at=${row.at}>${asking}</div>`
     : row.kind === "line" ? html`<${StatusLine} key=${row.key} project=${id} row=${row} fresh=${isNew} />`
     : row.kind === "talk" ? html`<${TalkLine} key=${row.key} project=${id} row=${row} words=${words} all=${finding} />`
-    : row.kind === "check" ? html`<${CheckBubble} key=${row.key} project=${id} row=${row} names=${names} fresh=${isNew} onReply=${replyTo} link=${link} />`
     : row.kind === "need" ? (inThread ? null : html`<${NeedLine} key=${row.key} row=${row} fresh=${isNew} onOpen=${openThread} />`)
     : row.kind === "ask" ? html`<${AskBubble} key=${row.key} project=${id} row=${row} words=${words} fresh=${isNew}>
         <${AskActions} project=${id} room=${room} need=${row.turn} /></${AskBubble}>`

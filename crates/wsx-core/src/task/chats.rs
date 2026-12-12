@@ -6,7 +6,6 @@
 
 use super::chat_host::ApprovalLine;
 use super::chats_home;
-use super::checks::CheckItem;
 use super::store::{self, ChatDir};
 use anyhow::{bail, Context, Result};
 use serde::{Deserialize, Serialize};
@@ -271,18 +270,6 @@ pub fn approvals_of(lines: Vec<ApprovalLine>, viewer: &Viewer) -> Vec<ApprovalLi
     lines
         .into_iter()
         .filter(|line| ids.contains(line.id()))
-        .collect()
-}
-
-/// The To check items of the tasks that `viewer` owns.
-pub fn checks_of(project_id: &str, items: Vec<CheckItem>, viewer: &Viewer) -> Vec<CheckItem> {
-    items
-        .into_iter()
-        .filter(|item| {
-            let record =
-                store::TaskDir::open(project_id, item.task).and_then(|dir| dir.read_record());
-            viewer.owns(record.as_ref().ok().and_then(|record| record.owner_chat()))
-        })
         .collect()
 }
 

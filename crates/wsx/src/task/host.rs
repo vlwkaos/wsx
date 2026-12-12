@@ -35,15 +35,14 @@ use wsx_core::task::view::{checked_files, checked_title, short_commit};
 use wsx_core::task::{
     build, call_host,
     chat_host::{Author, Level, Short},
-    checks,
     copy::{self, Rebase},
     failure::{self, NO_SPACE},
     now_unix_ms, owner,
     owner::HOST_TIMEOUT,
-    report, stall,
+    pictures, report, stall,
     store::{self, TaskDir, RECORD_FILE, REPORT_FILE, RESULT_FILE},
-    view, Actor, After, AfterKind, CheckResult, Evidence, HostRequest, HostResponse, HumanVerify,
-    LogEvent, MessageKind, TaskRecord, TaskState, TurnTrigger, WaitOn, Waiting, WorkerResult,
+    view, Actor, After, AfterKind, CheckResult, Evidence, HostRequest, HostResponse, LogEvent,
+    Look, MessageKind, TaskRecord, TaskState, TurnTrigger, WaitOn, Waiting, WorkerResult,
     MAX_MESSAGE_BYTES,
 };
 use wsx_core::task::{ReviewVerdict, TurnUsage};
@@ -299,9 +298,8 @@ struct Host {
     gate: Option<(Option<String>, bool)>,
     /// The check-run results of one clean tree: a repeat on that tree answers from them.
     stored_checks: Option<StoredChecks>,
-    /// The Human Verify items of the revision whose landing conflicted: the turn that
-    /// resolves it rarely repeats them, and they still need a person.
-    carried_verify: Vec<HumanVerify>,
+    /// The look the owner was last shown: a result that repeats it posts nothing.
+    looked: Option<Look>,
     /// The contract files this land adds to and changes no line of: the main chat hears of them
     /// once the land is done (`require_contracts_kept`).
     stricter_contracts: Vec<String>,
@@ -388,6 +386,7 @@ pub fn run(project_id: &str, id: u32) -> Result<()> {
         last_result: None,
         last_denials: Vec::new(),
         check_retries: 0,
+        looked: None,
         review: None,
         reviews: 0,
         result_asked: false,
@@ -410,7 +409,6 @@ pub fn run(project_id: &str, id: u32) -> Result<()> {
         turn_text: String::new(),
         gate: None,
         stored_checks: None,
-        carried_verify: Vec::new(),
         stricter_contracts: Vec::new(),
         context_tokens: 0,
         rotating: None,
@@ -1145,15 +1143,7 @@ impl Host {
             discarded: discard,
             dropped,
         });
-        // ^ A landed task keeps `landed`: its work is on the default branch. One that never
-        // landed takes its open To check items with it, unless a plain close ends it ready
-        // with nothing to land: that takes its result as it is.
-        let accepted = !discard && self.record.nothing_to_land();
-        if self.record.state != TaskState::Landed && !accepted {
-            if let Err(error) = checks::withdraw_open(&self.record.project_id, self.record.id) {
-                self.say(&format!("cannot withdraw the items to check: {error:#}"));
-            }
-        }
+        // ^ A landed task keeps `landed`: its work is on the default branch.
         if self.record.state != TaskState::Landed || discard {
             self.set_state(TaskState::Closed);
         }
@@ -1544,12 +1534,11 @@ impl Host {
     /// Commits made outside the worker's turns become a `done` result whose checks run as
     /// the next revision.
     fn revise(&mut self, summary: String) {
-        // ^ The worker's Human Verify items and memo still describe the work.
+        // ^ The worker's memo still describes the work.
         let previous = self.current_result();
         let result = WorkerResult {
             status: "done".into(),
             summary,
-            human_verify: previous.human_verify,
             memo: previous.memo,
             ..WorkerResult::default()
         };
@@ -2212,12 +2201,7 @@ impl Host {
         if let Some((_, newer)) = &mut self.gate {
             *newer = true;
         }
-        let items: Vec<&str> = result
-            .human_verify
-            .iter()
-            .filter(|item| item.is_for_worker())
-            .map(|item| item.check.as_str())
-            .collect();
+        self.post_look(&result);
         let step = self.record.step as usize;
         let to = phase::settle_to(&phase::Settle {
             status: &result.status,
@@ -2233,26 +2217,8 @@ impl Host {
                 && !self.review_files().is_empty()
                 // ^ No change to the repository: nothing to review.
                 && !matches!(self.delivery(&result), Some(Ok(_))),
-            // ^ What a test, an assert or a capture shows is the worker's to prove: such an
-            // item goes back once, within the check retries. ref: docs/tasks.md "To check"
-            verify_unproven: !items.is_empty()
-                && self.pending.is_empty()
-                && self.check_retries < MAX_CHECK_RETRIES,
             checks_out: self.gate.is_some(),
         });
-        if matches!(
-            to,
-            SettleTo::Verify | SettleTo::JoinChecks | SettleTo::Checks
-        ) {
-            let unattached = result.unattached_images();
-            if !unattached.is_empty() {
-                self.say(&unattached);
-                self.log(LogEvent::Agent {
-                    text: unattached,
-                    said: false,
-                });
-            }
-        }
         match to {
             // ^ With no run out, nobody would move it on. ref: docs/tasks.md "Check-run"
             SettleTo::CheckRun => self.wait_on_check_run(),
@@ -2298,20 +2264,6 @@ impl Host {
                     files.join(" or ")
                 );
                 self.start_turn(&text, TurnTrigger::ReviewSkill);
-            }
-            SettleTo::Verify => {
-                self.check_retries += 1;
-                self.say("human_verify has items the worker proves: sent back to the worker");
-                let text = format!(
-                    "These human_verify items are yours to prove: {}. A command, a test, an assert \
-                     or a capture is yours: stage the state it needs in a fixture, run it and put \
-                     what it shows in evidence. Keep in human_verify only how a screen looks or \
-                     feels, with a capture of that state; an item without a capture is only for a \
-                     real device or the owner's real data, and its where says so. Then finish as \
-                     before.",
-                    items.join(" | ")
-                );
-                self.start_turn(&text, TurnTrigger::Verify);
             }
             SettleTo::JoinChecks => {
                 self.say("the checks of an earlier result still run: they answer this one");
@@ -3689,16 +3641,9 @@ impl Host {
             TaskState::Failed
         };
         let after_rebase = self.after_rebase.take();
-        // ^ A revision the land's rebase made or a conflict's resolution made is the ready one
-        // again: its items move on with their answers (`checks::collect`).
-        let carries = after_rebase.is_some() || !self.carried_verify.is_empty();
         // ^ Readers act on the state: the result and report must be complete before it.
         self.write_result(result, results);
         self.write_report();
-        // ^ A child's items wait in its `result.json` until its parent lands.
-        if state == TaskState::Ready && self.record.parent.is_none() {
-            self.collect_verify(commit, carries);
-        }
         self.say(&format!("revision r{revision} at {commit:.12}"));
         if state == TaskState::Ready && after_rebase.is_none() {
             match self.delivery(result) {
@@ -3806,11 +3751,11 @@ impl Host {
             {
                 return Ok(false);
             }
-            // ^ A capture of a To check item may sit in the copy: it is kept with the task.
+            // ^ A picture of the look may sit in the copy: it is kept with the task.
             let captures: Vec<&Path> = result
-                .human_verify
+                .look
+                .pictures
                 .iter()
-                .flat_map(|item| item.captures.iter().chain(std::iter::once(&item.poster)))
                 .map(|path| {
                     Path::new(path)
                         .strip_prefix(copy)
@@ -4250,10 +4195,7 @@ impl Host {
             return Ok(self.check_then_land("HEAD moved after the ready revision"));
         }
         match copy::rebase(&working_copy, &tip)? {
-            Rebase::Conflict(paths) => {
-                self.carried_verify = self.current_result().human_verify;
-                Ok(self.resolve_conflict(&tip, &paths))
-            }
+            Rebase::Conflict(paths) => Ok(self.resolve_conflict(&tip, &paths)),
             // ^ The rebase kept the tree whose checks passed: their results stand.
             Rebase::Done if self.rebase_kept_tree()? => self.fast_forward(),
             Rebase::Done => Ok(self.check_then_land(&format!(
@@ -4509,10 +4451,7 @@ impl Host {
         }
     }
 
-    /// The revision is on the default branch: its Human Verify items, on the project's "To check"
-    /// list since it was ready, name the commit before readers see `landed` (docs/tasks.md
-    /// "To check"). A child's items wait in its `result.json`, its captures kept, until its
-    /// parent lands.
+    /// The revision is on the default branch.
     fn landed(&mut self, commit: &str) {
         self.settle_landed(commit, true, Vec::new());
     }
@@ -4521,23 +4460,6 @@ impl Host {
     /// tasks that overlap hear of it and a deploy may be due; a pull request moves nothing.
     /// With `artifacts` it ended as delivered: nothing landed, its result is those files.
     fn settle_landed(&mut self, commit: &str, moved: bool, artifacts: Vec<String>) {
-        // ^ A child's artifacts do not wait for the parent's land: its items join now.
-        if self.record.parent.is_some() && artifacts.is_empty() {
-            self.keep_verify_for_parent();
-        } else {
-            self.collect_verify(commit, false);
-            self.collect_children_verify(commit);
-            if let Err(error) = checks::landed(
-                &self.record.project_id,
-                self.record.id,
-                self.record.revision,
-                commit,
-            ) {
-                self.say(&format!(
-                    "cannot name the commit on the items to check: {error:#}"
-                ));
-            }
-        }
         self.log(match artifacts.is_empty() {
             true => LogEvent::Landed {
                 commit: commit.to_string(),
@@ -4605,119 +4527,35 @@ impl Host {
         );
     }
 
-    /// Add the ready revision's Human Verify items, with their captures, to "To check", once per
-    /// revision; a newer revision replaces the open items of the older one. A task that landed
-    /// without them (it was ready before they were added at ready) gets them at its land.
-    fn collect_verify(&mut self, commit: &str, carry: bool) {
-        let (project, task, revision) = (
-            self.record.project_id.clone(),
-            self.record.id,
-            self.record.revision,
-        );
-        let known = checks::read(&project).is_ok_and(|items| {
-            items
-                .iter()
-                .any(|item| item.task == task && item.revision == revision)
-        });
-        if known {
+    /// A result's look is one message in the task's thread: its pictures are kept with the task
+    /// and the words the worker chose go with them. A result that repeats the last look posts
+    /// nothing. ref: docs/tasks.md "Looks"
+    fn post_look(&mut self, result: &WorkerResult) {
+        let look = &result.look;
+        if look.pictures.is_empty() || self.looked.as_ref() == Some(look) {
             return;
         }
-        let verify = self.kept_verify(carry);
-        if let Err(error) = checks::collect(&project, task, revision, commit, &verify, carry) {
-            self.say(&format!("cannot add the items to check: {error:#}"));
-        }
-    }
-
-    /// The items of the children that landed on this task join "To check" under their own
-    /// numbers. ref: docs/tasks.md "Parent tasks"
-    fn collect_children_verify(&mut self, commit: &str) {
-        for (dir, child) in
-            view::children(&self.record.project_id, self.record.id).unwrap_or_default()
-        {
-            if child.state != TaskState::Landed {
-                continue;
-            }
-            let verify = view::read_result(&dir)
-                .and_then(|result| {
-                    serde_json::from_value::<WorkerResult>(result["result"].clone()).ok()
-                })
-                .unwrap_or_default()
-                .human_verify;
-            if let Err(error) = checks::collect(
-                &self.record.project_id,
-                child.id,
-                child.revision,
-                commit,
-                &verify,
-                false,
-            ) {
-                self.say(&format!("cannot add the items to check: {error:#}"));
+        let now = now_unix_ms();
+        let mut kept = Vec::new();
+        for (k, path) in look.pictures.iter().enumerate() {
+            match pictures::keep(&self.dir, &self.record.working_copy, now, k, path) {
+                Ok(name) => kept.push(name),
+                Err(error) => self.say(&format!("picture not kept: {error:#}")),
             }
         }
-    }
-
-    /// A child's items with their captures kept in its task folder, written back to its
-    /// `result.json`: its working copy goes before the parent lands.
-    fn keep_verify_for_parent(&mut self) {
-        let mut result = self.current_result();
-        result.human_verify = self.kept_verify(false);
-        let checks: Vec<CheckResult> = view::read_result(&self.dir)
-            .and_then(|stored| serde_json::from_value(stored["checks"].clone()).ok())
-            .unwrap_or_default();
-        self.write_result(&result, &checks);
-        self.last_result = Some(result);
-    }
-
-    /// The revision's Human Verify items with their captures copied into the task folder.
-    fn kept_verify(&mut self, carrying: bool) -> Vec<HumanVerify> {
-        let mut verify = self.current_result().human_verify;
-        for item in std::mem::take(&mut self.carried_verify) {
-            if !verify.iter().any(|known| known.check == item.check) {
-                verify.push(item);
-            }
+        self.looked = Some(look.clone());
+        if kept.is_empty() {
+            return;
         }
-        // ^ An item that moves on from an earlier revision keeps that revision's files.
-        let earlier = if carrying {
-            checks::read(&self.record.project_id).unwrap_or_default()
-        } else {
-            Vec::new()
-        };
-        for (index, item) in verify.iter_mut().enumerate() {
-            if checks::earlier(&earlier, self.record.id, self.record.revision, item).is_some() {
-                continue;
-            }
-            for (k, path) in std::mem::take(&mut item.captures).iter().enumerate() {
-                let kept = checks::keep_capture(
-                    &self.dir,
-                    &self.record.working_copy,
-                    self.record.revision,
-                    index + 1,
-                    k + 1,
-                    path,
-                );
-                match kept {
-                    Ok(name) => item.captures.push(name),
-                    Err(error) => self.say(&format!("capture not kept: {error:#}")),
-                }
-            }
-            // ^ A poster only goes with a video capture.
-            if !item.captures.iter().any(|name| name.ends_with(".mp4")) || item.poster.is_empty() {
-                item.poster.clear();
-                continue;
-            }
-            let kept = checks::keep_poster(
-                &self.dir,
-                &self.record.working_copy,
-                self.record.revision,
-                index + 1,
-                &item.poster,
-            );
-            if let Err(error) = &kept {
-                self.say(&format!("poster not kept: {error:#}"));
-            }
-            item.poster = kept.unwrap_or_default();
-        }
-        verify
+        let id = self.record.id;
+        let text = format!("#{id} showed the owner {}: {}", kept.len(), look.say.trim());
+        let owner = self.record.owner_chat().map(str::to_string);
+        self.tell_chat_as(
+            format!("look-{id}-{now}"),
+            text,
+            owner,
+            Short::look(id, &look.say, kept),
+        );
     }
 
     /// Deploy the default branch when the project deploys by itself. It runs as its own
@@ -4907,6 +4745,12 @@ impl Host {
     /// next turn, as a task's events (docs/tasks.md "Chat host"). The chat starts if it does not
     /// run, and a busy host takes a while to answer, so it goes from its own thread.
     fn tell_chat(&self, key: String, text: String, chat: Option<String>, wakes: bool) {
+        let short = Short::plain(&text);
+        self.tell_chat_as(key, text, chat, if wakes { short } else { short.quiet() });
+    }
+
+    /// `tell_chat` with the event line it shows (`Short`).
+    fn tell_chat_as(&self, key: String, text: String, chat: Option<String>, short: Short) {
         let (project, main, project_id) = (
             self.record.project.clone(),
             self.record.project_path.clone(),
@@ -4918,7 +4762,6 @@ impl Host {
                 return;
             };
             let _ = store::post_once(&project_id, &key, now / 1000, SHARED_WINDOW_SECS, || {
-                let short = Short::plain(&text);
                 let sent = owner::say(
                     &project,
                     &main,
@@ -4927,7 +4770,7 @@ impl Host {
                     super::launch_chat(&main),
                     text.clone(),
                     Some(Author::Events),
-                    vec![if wakes { short } else { short.quiet() }],
+                    vec![short.clone()],
                     None,
                     None,
                 )?;

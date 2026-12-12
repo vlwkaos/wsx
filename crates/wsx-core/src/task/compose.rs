@@ -8,7 +8,6 @@ use super::chat_host::{
     asks_owner, says_nothing, Author, ChatEntry, ChatEvent, Quote, Thread, LINK_REF, QUOTE_REF,
     TASK_REF,
 };
-use super::checks::{CheckItem, CheckState};
 use super::view::clip;
 
 /// How much of a quoted entry the turn text shows.
@@ -23,8 +22,8 @@ pub fn place_words(thread: Option<Thread>) -> String {
 }
 
 /// How the turn text names an owner message: `message 7302, in thread task-617, replying to
-/// reply 7301 in thread task-617: "…"`. `log` holds the quoted entry, `checks` the quoted item.
-pub fn named(entry: &ChatEntry, log: &[ChatEntry], checks: &[CheckItem]) -> String {
+/// reply 7301 in thread task-617: "…"`. `log` holds the quoted entry.
+pub fn named(entry: &ChatEntry, log: &[ChatEntry]) -> String {
     let id = entry.id().unwrap_or_default();
     let mut out = format!("message {id}, {}", place_words(entry.thread()));
     let opening = |text: &str| {
@@ -48,27 +47,8 @@ pub fn named(entry: &ChatEntry, log: &[ChatEntry], checks: &[CheckItem]) -> Stri
             }
             None => out.push_str(&format!(", replying to message {of}")),
         },
-        // ^ The words on an item are the owner's verdict: said here, from the item, never
-        // written into their message.
-        Some(Quote::Check { check }) => {
-            let item = checks.iter().find(|item| item.id == *check);
-            let words = item.map(|item| format!("\"{}\"", opening(&item.check)));
-            match item.map(|item| item.state) {
-                Some(CheckState::Replied) => {
-                    out.push_str(&format!(", To check {check} replied; the item: "))
-                }
-                Some(CheckState::Failed) => {
-                    out.push_str(&format!(", To check {check} failed; the item: "))
-                }
-                _ => {
-                    out.push_str(&format!(", replying to To check {check}"));
-                    if words.is_some() {
-                        out.push_str(": ");
-                    }
-                }
-            }
-            out.push_str(&words.unwrap_or_default());
-        }
+        // ^ A quote of a log from before looks.
+        Some(Quote::Check { check }) => out.push_str(&format!(", replying to To check {check}")),
         Some(Quote::Task { line, .. }) => out.push_str(&format!(", answering {line}")),
         None => {}
     }

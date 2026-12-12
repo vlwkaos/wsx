@@ -135,14 +135,9 @@ pub fn router(app: Shared) -> Router {
                 "/api/tasks/{project}/threads/{key}/read",
                 post(task_thread_read),
             )
-            .route("/api/tasks/{project}/checks", get(tasks_checks))
             .route(
-                "/api/tasks/{project}/checks/{id}/{decision}",
-                post(task_check).get(check_capture),
-            )
-            .route(
-                "/api/tasks/{project}/checks/{id}/capture/{slot}",
-                get(check_capture_slot),
+                "/api/tasks/{project}/t/{task}/pictures/{file}",
+                get(task_picture),
             )
             .route("/api/media", put(media_put))
             .route("/api/media/{hash}", get(media_state))
@@ -1615,59 +1610,29 @@ struct ChatQuery {
     chat: Option<String>,
 }
 
-async fn tasks_checks(
+/// A picture kept with a task's look, `GET .../t/<task>/pictures/<file>`. One byte range is
+/// answered 206, so iPhone Safari plays a video.
+async fn task_picture(
     State(app): State<Shared>,
     Paired(_): Paired,
-    UrlPath(project): UrlPath<u64>,
-    Query(query): Query<ChatQuery>,
-) -> Outcome<Json<Value>> {
-    tasks_allowed(&app, false)?;
-    with_scope(&app, project, move |scope| {
-        crate::tasks::checks(scope, query.chat.as_deref())
-    })
-    .map(Json)
-}
-
-/// The first capture kept with a "To check" item, `GET .../checks/<id>/capture`, and a video's
-/// poster, `.../poster`. One byte range is answered 206, so iPhone Safari plays a video.
-async fn check_capture(
-    State(app): State<Shared>,
-    Paired(_): Paired,
-    UrlPath((project, id, part)): UrlPath<(u64, String, String)>,
+    UrlPath((project, task, file)): UrlPath<(u64, u32, String)>,
     Query(query): Query<HashMap<String, String>>,
     headers: HeaderMap,
 ) -> Outcome<Response> {
-    let poster = match part.as_str() {
-        "capture" => false,
-        "poster" => true,
-        _ => return Err(Fault::not_found()),
-    };
-    capture_response(&app, project, &id, poster, 0, &query, &headers)
-}
-
-/// The `slot`-th (from 0) capture of an item, `GET .../checks/<id>/capture/<slot>`.
-async fn check_capture_slot(
-    State(app): State<Shared>,
-    Paired(_): Paired,
-    UrlPath((project, id, slot)): UrlPath<(u64, String, usize)>,
-    Query(query): Query<HashMap<String, String>>,
-    headers: HeaderMap,
-) -> Outcome<Response> {
-    capture_response(&app, project, &id, false, slot, &query, &headers)
+    capture_response(&app, project, task, &file, &query, &headers)
 }
 
 fn capture_response(
     app: &Shared,
     project: u64,
-    id: &str,
-    poster: bool,
-    slot: usize,
+    task: u32,
+    file: &str,
     query: &HashMap<String, String>,
     headers: &HeaderMap,
 ) -> Outcome<Response> {
     tasks_allowed(app, false)?;
     let (bytes, media, name) = with_scope(app, project, |scope| {
-        crate::tasks::check_capture(scope, id, poster, slot)
+        crate::tasks::picture(scope, task, file)
     })?;
     let size = bytes.len() as u64;
     let range = match byte_range(headers, size) {
@@ -1755,23 +1720,6 @@ fn byte_range(headers: &HeaderMap, size: u64) -> Result<Option<(u64, u64)>, Rang
         return Err(RangeRefused(size));
     }
     Ok(Some((start, end)))
-}
-
-/// Pass, skip or fail one "To check" item, or pass or skip them all (`all/pass`, `all/skip`).
-async fn task_check(
-    State(app): State<Shared>,
-    Paired(device): Paired,
-    UrlPath((project, id, decision)): UrlPath<(u64, String, String)>,
-    Json(input): Json<DecideInput>,
-) -> Outcome<Json<Value>> {
-    tasks_allowed(&app, true)?;
-    act_budget(&app, &device)?;
-    // ^ A fail starts a task, which waits for its host for a few seconds.
-    with_scope_long(&app, project, move |scope| {
-        crate::tasks::check(&scope, &id, &decision, input.note)
-    })
-    .await
-    .map(Json)
 }
 
 /// The owner dismisses an open question (docs/tasks.md "Chat host").

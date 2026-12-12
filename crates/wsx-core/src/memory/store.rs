@@ -1,7 +1,6 @@
 //! A scope's store: `records.jsonl` and its lock in one folder. ref: docs/memory.md "Store"
 
 use super::record::{duplicate, fold, Folded, Kind, Line, Record, Status, MAX_TEXT_BYTES};
-use crate::task::checks::{self, CheckState};
 use crate::task::store::{self as task_store, ChatDir, TaskDir};
 use crate::task::{now_unix_ms, TaskState};
 use std::fmt;
@@ -149,7 +148,7 @@ pub struct Patch {
 pub struct Store {
     scope: String,
     dir: PathBuf,
-    /// A project scope: the task ID, for `task:` and `check:` in `verified_by`, and the
+    /// A project scope: the task ID, for `task:` in `verified_by`, and the
     /// registered name, for the references of the project's transcripts.
     project: Option<(String, String)>,
     /// Where a relative `verified_by` path lives: the project path, else the current folder.
@@ -610,8 +609,8 @@ impl Store {
         }
     }
 
-    /// `owner:<digits>` or `owner:transcript:<ref>`, `task:<n>` of a landed task, `check:<id>` of a passed item (the two
-    /// need a project scope), or a relative path that exists under the root.
+    /// `owner:<digits>` or `owner:transcript:<ref>`, `task:<n>` of a landed task (it
+    /// needs a project scope), or a relative path that exists under the root.
     fn check_verified_by(&self, value: &str) -> Result<()> {
         let project = |what: &str| {
             self.project_id()
@@ -653,17 +652,6 @@ impl Store {
                 usage(format!("{value}: the task has not landed"))
             };
         }
-        if let Some(id) = value.strip_prefix("check:") {
-            let items =
-                checks::read(project("check:<id>")?).map_err(|e| Error::Store(e.to_string()))?;
-            return match items
-                .iter()
-                .any(|i| i.id == id && i.state == CheckState::Passed)
-            {
-                true => Ok(()),
-                false => usage(format!("{value}: no passed check item {id}")),
-            };
-        }
         let relative = Path::new(value);
         let plain = !value.is_empty()
             && relative
@@ -671,7 +659,7 @@ impl Store {
                 .all(|c| matches!(c, Component::Normal(_) | Component::CurDir));
         if !plain {
             return usage(format!(
-                "{value:?}: use owner:<id>, owner:transcript:<file>, task:<n>, check:<id>, url:<https URL> or a relative path without .."
+                "{value:?}: use owner:<id>, owner:transcript:<file>, task:<n>, url:<https URL> or a relative path without .."
             ));
         }
         // ^ A link under the root may point out of it: compare the real paths.

@@ -11,16 +11,10 @@ Each user message is a small script of words:
   ARTIFACT <path>  write <path> (a deliverable outside the repository) and list it in the
                result's artifacts; GONE <path> lists a path nothing wrote
   HUGE         first print one 5 MiB stdout line
-  HV           return one Human Verify item
   LINE <file> <n>  replace line n of <file> with the message and commit
   MEMO <words> return the rest of the line as the result's memo
   NORESULT <n> end this turn and the next n-1 without a result, each after a 0-token result as
                Claude's own turn for a background-task notification ends
-  CAPTURE      (with HV) the item has a page path and a small PNG capture
-  CAPTURES3    (with HV) another item with three PNG captures
-  NAMEDHV      another item that names an image file in its words with no capture
-  CMDHV        return a Human Verify item that names a command
-  BAREHV       return a Human Verify item about a page without a capture
   WAIT <file>  keep working until <file> exists, at most an hour
   MEMORY       run a few `wsx memory` commands through the host's broker and trace each answer
   CHECKRUN_AGAIN  start `wsx task check-run`, kill it after 1 s, run it again and trace that answer (`queued` while it waits)
@@ -93,11 +87,9 @@ import os
 import re
 import select
 import signal
-import struct
 import subprocess
 import sys
 import time
-import zlib
 
 # ^ The records the host attaches to an owner message: their text is no one's word to the fake.
 MATCHED_RECORDS = re.compile(r'Memory records that match this message[^\n]*\n(?:- [^\n]*\n)*\n?')
@@ -309,44 +301,6 @@ def probe(script, spec, out):
     subprocess.run([sys.executable, script, spec, out], check=True)
     with open(out) as answer:
         trace({'probe': json.load(answer)})
-
-
-def png_chunk(kind, data):
-    return struct.pack('>I', len(data)) + kind + data + struct.pack('>I', zlib.crc32(kind + data))
-
-
-# 3x5 glyphs for a capture's label, a row per string, '#' an on cell.
-GLYPHS = {'C': ['###', '#..', '#..', '#..', '###'], 'A': ['###', '#.#', '###', '#.#', '#.#'],
-          'P': ['###', '#.#', '###', '#..', '#..'], 'T': ['###', '.#.', '.#.', '.#.', '.#.'],
-          'U': ['#.#', '#.#', '#.#', '#.#', '###'], 'R': ['###', '#.#', '##.', '#.#', '#.#'],
-          'E': ['###', '#..', '###', '#..', '###'], 'D': ['##.', '#.#', '#.#', '#.#', '##.'],
-          ' ': ['...'] * 5}
-
-
-def capture_png(label):
-    """A visible, non-square capture: a light border, a grid, a blue corner block and `label`
-    in large letters, so a viewer's fit, centering and edges show in a screenshot."""
-    width, height, scale, x0, y0 = 480, 300, 10, 60, 120
-    on = {(index * 4 + col, row) for index, char in enumerate(label)
-          for row, line in enumerate(GLYPHS.get(char, GLYPHS[' '])) for col, cell in enumerate(line) if cell == '#'}
-    rows = []
-    for y in range(height):
-        row = bytearray(b'\x00')
-        for x in range(width):
-            if x < 6 or y < 6 or x >= width - 6 or y >= height - 6:
-                pixel = (230, 230, 230)
-            elif x < 90 and y < 60:
-                pixel = (70, 140, 220)
-            elif x >= x0 and y >= y0 and ((x - x0) // scale, (y - y0) // scale) in on:
-                pixel = (250, 200, 60)
-            elif x % 30 == 0 or y % 30 == 0:
-                pixel = (90, 95, 105)
-            else:
-                pixel = (40, 44, 52)
-            row += bytes(pixel)
-        rows.append(bytes(row))
-    return (b'\x89PNG\r\n\x1a\n' + png_chunk(b'IHDR', struct.pack('>IIBBBBB', width, height, 8, 2, 0, 0, 0))
-            + png_chunk(b'IDAT', zlib.compress(b''.join(rows))) + png_chunk(b'IEND', b''))
 
 
 def own_repo():
@@ -784,49 +738,6 @@ def main():
                            env=dict(os.environ, GIT_AUTHOR_NAME='fake', GIT_AUTHOR_EMAIL='fake@example.invalid',
                                     GIT_COMMITTER_NAME='fake', GIT_COMMITTER_EMAIL='fake@example.invalid'))
         status = 'blocked' if blocked or 'THREEQ' in words else 'waits_on' if 'WAITS_ON' in words else 'done'
-        # ^ CAPTURE leaves a small PNG for the item; CMDHV names a command and BAREHV is a page
-        # without a capture: wsx sends both back.
-        verify = []
-        # ^ VIDEO leaves the small committed MP4 and a PNG poster; BIGVIDEO and NOTVIDEO add items with a
-        # video over 25 MiB and a text file named .mp4: wsx drops both captures.
-        if 'HV' in words:
-            shown = 'CAPTURE' in words or 'VIDEO' in words
-            verify.append({'check': 'open the file', 'where': '/#/x' if shown else 'a real device',
-                           'captures': ['clip.mp4'] if 'VIDEO' in words else ['shot.png'] if 'CAPTURE' in words else [],
-                           'poster': 'poster.png' if 'VIDEO' in words else '', 'pass_if': 'it has text'})
-            if 'CAPTURE' in words:
-                # ^ Labeled by the first worked file's stem, so two captures differ: "CAPTURE D".
-                stem = words[words.index('WORK') + 1][:1].upper() if 'WORK' in words else ''
-                with open('shot.png', 'wb') as out:
-                    out.write(capture_png('CAPTURE ' + stem))
-            if 'VIDEO' in words:
-                with open(os.path.join(os.path.dirname(os.path.realpath(__file__)), 'fixtures', 'check-clip.mp4'), 'rb') as clip:
-                    with open('clip.mp4', 'wb') as out:
-                        out.write(clip.read())
-                with open('poster.png', 'wb') as out:
-                    out.write(capture_png('CAPTURE'))
-        if 'BIGVIDEO' in words:
-            with open('huge.mp4', 'wb') as out:
-                out.write(b'\0\0\0\x20ftypisom')
-                out.truncate(26 * 1024 * 1024)
-            verify.append({'check': 'the long video plays', 'where': '/#/x', 'captures': ['huge.mp4'], 'poster': '', 'pass_if': 'it plays'})
-        if 'NOTVIDEO' in words:
-            with open('notes.mp4', 'w') as out:
-                out.write('not a video\n')
-            verify.append({'check': 'the text video plays', 'where': '/#/x', 'captures': ['notes.mp4'], 'poster': '', 'pass_if': 'it plays'})
-        # ^ CAPTURES3 is one item with three images; NAMEDHV names an image in its words with no
-        # capture: wsx reports it in the log and in the ready event.
-        if 'CAPTURES3' in words:
-            for n in (1, 2, 3):
-                with open('shot%d.png' % n, 'wb') as out:
-                    out.write(capture_png('CAPTURE %d' % n))
-            verify.append({'check': 'the three sizes', 'where': '/#/x', 'captures': ['shot1.png', 'shot2.png', 'shot3.png'], 'poster': '', 'pass_if': 'all three read well'})
-        if 'NAMEDHV' in words:
-            verify.append({'check': 'the dark home', 'where': 'a real device', 'captures': [], 'poster': '', 'pass_if': 'it looks like tasks-390x844-home-dark.png'})
-        if 'CMDHV' in words:
-            verify.append({'check': 'run `wsx task list`', 'where': '', 'captures': [], 'pass_if': 'it lists the task'})
-        if 'BAREHV' in words:
-            verify.append({'check': 'the page reads well', 'where': '/#/x', 'captures': [], 'pass_if': 'it reads well'})
         if 'BACKGROUND' in words:
             # ^ BACKGROUND <s>: the turn ends while a job runs, which ends after s seconds and
             # gets Claude's own turn with the result. BACKGROUND never: it never ends.
@@ -864,7 +775,7 @@ def main():
                   'structured_output': {'status': status, 'summary': summary,
                                         'decisions': [{'choice': 'fake choice', 'reason': 'fixture'}],
                                         'evidence': [{'check': 'the fixture ran', 'proof': 'fake-claude-stream.py'}] if status == 'done' else [],
-                                        'human_verify': verify,
+                                        'look': {'say': '', 'pictures': []},
                                         'left_open': ['nothing real'], 'artifacts': artifacts, 'notes': '',
                                         'memo': rest_of_line(text, 'MEMO') if 'MEMO' in words else ''}})
         if 'BGRESULT' in words:

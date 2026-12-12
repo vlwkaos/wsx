@@ -15,7 +15,6 @@ use std::path::Path;
 use std::time::{Duration, Instant};
 use wsx_core::task::chat_host::Author;
 use wsx_core::task::chats;
-use wsx_core::task::checks::{self};
 use wsx_core::task::owner::{self, HOST_TIMEOUT};
 use wsx_core::task::status::Status;
 use wsx_core::task::view::{checked_files, checked_title, short_commit};
@@ -110,10 +109,6 @@ pub(crate) fn show(dir: &TaskDir, json: bool) -> Result<()> {
             });
         }
         summary["socket"] = json!(dir.socket_path());
-        summary["to_check"] = json!(checks::read(&dir.project_id)?
-            .into_iter()
-            .filter(|item| item.task == record.id)
-            .collect::<Vec<_>>());
         summary["overlaps"] = if record.state.is_open() {
             overlaps(&record, &records, true)
         } else {

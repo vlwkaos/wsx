@@ -1,16 +1,15 @@
 //! The media archive of a project: what was captured or posted, newest first, for the web's
 //! Media sheet and the TUI's list, which only render it. ref: docs/tasks.md "Media"
 //!
-//! Three sources: the To check captures (`checks`), the pictures and videos that messages of the
+//! Three sources: the pictures of looks (`Short::pictures`), the pictures and videos that messages of the
 //! lead, its chats and its peers link (`files/<path>`), and the files an owner message
 //! attached (the web's media store, which this crate cannot read: an upload's item names the
 //! store's file and the web says whether the store still has it).
 
 use super::chat::linked_files;
-use super::chat_host::{Author, ChatEntry, ChatEvent};
+use super::chat_host::{Author, ChatEntry, ChatEvent, Short};
 use super::chats;
-use super::checks::{self, CheckState};
-use super::store::{contains_bytes, TaskDir, FIRST_READ_BYTES};
+use super::store::{contains_bytes, FIRST_READ_BYTES};
 use anyhow::Result;
 use serde::Serialize;
 use std::path::{Component, Path};
@@ -54,8 +53,7 @@ impl Kind {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Source {
-    /// A To check item's capture; `check` names the item.
-    /// `path` is its name in the task folder (`captures/r1-1.mp4`).
+    /// A picture of a task's look; `path` is its name in the task folder (`captures/l1-1.png`).
     Capture,
     /// A file of the main checkout that a message links; `path` is relative to it.
     File,
@@ -65,26 +63,20 @@ pub enum Source {
 
 #[derive(Debug, Clone, Serialize)]
 pub struct Item {
-    /// `c<n>` for a capture, `m<message>.<n>` for the n-th file of a message.
+    /// `m<message>.<n>` for the n-th file or picture of a message.
     pub id: String,
     pub source: Source,
     pub kind: Kind,
-    /// When the capture was collected or the message written.
+    /// When the message was written.
     pub unix_ms: u64,
     pub task: Option<u32>,
-    /// Who posted it: `owner`, `manager`, a chat or a peer project; `checks` for a capture.
+    /// Who posted it: `owner`, `manager`, a chat or a peer project; `task` for a look.
     pub who: String,
-    /// The check's text, the file's path or the upload's name.
+    /// The look's words, the file's path or the upload's name.
     pub text: String,
-    pub verdict: Option<CheckState>,
-    pub check: Option<String>,
     pub path: Option<String>,
-    /// Which capture of its check a capture tile is (0 for the first), for the URL.
-    pub slot: usize,
-    /// A capture has a poster image.
-    pub poster: bool,
-    /// The file is gone: a capture the budget removed, or a file no longer in the checkout. An
-    /// upload's is decided by the web.
+    /// The file is gone: a picture the budget removed, or a file no longer in the checkout. A
+    /// look's and an upload's are decided by the reader.
     pub gone: bool,
 }
 
@@ -122,29 +114,28 @@ pub fn list(project_id: &str, filter: &Filter, checkout: &Path) -> Result<Page> 
             .as_ref()
             .is_none_or(|at| key(item) < (at.0, at.1.as_str()))
     };
-    let mut items = capture_items(project_id, filter)?;
-    // ^ A message has no task: a task filter leaves the logs unread.
-    if filter.task.is_none() {
-        for dir in chats::all(project_id) {
-            let items_of = |entries: &[ChatEntry]| -> Vec<Item> {
-                entries
-                    .iter()
-                    .flat_map(|entry| entry_items(entry, dir.name(), checkout, filter.with_uploads))
-                    .filter(|item| filter.kind.is_none_or(|kind| kind == item.kind))
-                    .collect()
-            };
-            // ^ Newest first: a log read back until `PAGE_ITEMS` + 1 items older than the cursor are
-            // in has every item that can be in the page or show that another page follows.
-            let entries = dir.read_all_where(
-                FIRST_READ_BYTES,
-                |line| {
-                    contains_bytes(line, b"files/")
-                        || contains_bytes(line, ATTACHMENT_HEADER.as_bytes())
-                },
-                |entries| items_of(entries).iter().filter(|item| older(item)).count() > PAGE_ITEMS,
-            )?;
-            items.extend(items_of(&entries));
-        }
+    let mut items = Vec::new();
+    for dir in chats::all(project_id) {
+        let items_of = |entries: &[ChatEntry]| -> Vec<Item> {
+            entries
+                .iter()
+                .flat_map(|entry| entry_items(entry, dir.name(), checkout, filter.with_uploads))
+                .filter(|item| filter.kind.is_none_or(|kind| kind == item.kind))
+                .filter(|item| filter.task.is_none_or(|task| item.task == Some(task)))
+                .collect()
+        };
+        // ^ Newest first: a log read back until `PAGE_ITEMS` + 1 items older than the cursor are
+        // in has every item that can be in the page or show that another page follows.
+        let entries = dir.read_all_where(
+            FIRST_READ_BYTES,
+            |line| {
+                contains_bytes(line, b"files/")
+                    || contains_bytes(line, b"\"pictures\"")
+                    || contains_bytes(line, ATTACHMENT_HEADER.as_bytes())
+            },
+            |entries| items_of(entries).iter().filter(|item| older(item)).count() > PAGE_ITEMS,
+        )?;
+        items.extend(items_of(&entries));
     }
     items.retain(&older);
     items.sort_by(|a, b| key(b).cmp(&key(a)));
@@ -162,52 +153,6 @@ fn parse_cursor(cursor: &str) -> Option<(u64, String)> {
     Some((ms.parse().ok()?, id.to_string()))
 }
 
-fn capture_items(project_id: &str, filter: &Filter) -> Result<Vec<Item>> {
-    let mut found = Vec::new();
-    for item in checks::read(project_id)? {
-        if filter.task.is_some_and(|task| task != item.task) {
-            continue;
-        }
-        let gone = TaskDir::open(project_id, item.task)
-            .map_or(true, |dir| checks::capture_removed(&dir, &item));
-        // ^ Each capture of an item is a tile; the first keeps the item's id.
-        for (slot, capture) in item.captures.iter().enumerate() {
-            let Some(kind) =
-                Kind::of(capture).filter(|kind| filter.kind.is_none_or(|k| k == *kind))
-            else {
-                continue;
-            };
-            found.push(Item {
-                id: match slot {
-                    0 => item.id.clone(),
-                    _ => format!("{}.{slot}", item.id),
-                },
-                source: Source::Capture,
-                kind,
-                unix_ms: item.added_unix_ms,
-                task: Some(item.task),
-                who: "checks".into(),
-                text: item.check.clone(),
-                verdict: Some(item.state),
-                check: Some(item.id.clone()),
-                path: Some(capture.clone()),
-                slot,
-                poster: item.poster.is_some() && slot == first_video(&item),
-                gone,
-            });
-        }
-    }
-    Ok(found)
-}
-
-/// The slot of an item's first video capture, the one its poster belongs to.
-fn first_video(item: &checks::CheckItem) -> usize {
-    item.captures
-        .iter()
-        .position(|capture| Kind::of(capture) == Some(Kind::Video))
-        .unwrap_or(usize::MAX)
-}
-
 /// The files one log entry posts: its links, and the uploads of an owner message.
 fn entry_items(
     entry: &ChatEntry,
@@ -217,10 +162,17 @@ fn entry_items(
 ) -> Vec<Item> {
     let (id, who, text, uploads) = match &entry.event {
         ChatEvent::Reply { id, text, .. } => (*id, dir_name.to_string(), text, false),
-        ChatEvent::Message { id, from, text, .. } => match from {
+        ChatEvent::Message {
+            id,
+            from,
+            text,
+            short,
+            ..
+        } => match from {
             Author::Owner => (*id, "owner".to_string(), text, with_uploads),
             Author::Peer { from, .. } => (*id, from.name().to_string(), text, false),
-            Author::Events | Author::Recap => return Vec::new(),
+            Author::Events => return look_items(entry, *id, short),
+            Author::Recap => return Vec::new(),
         },
         _ => return Vec::new(),
     };
@@ -232,11 +184,7 @@ fn entry_items(
         task: None,
         who: who.clone(),
         text: text.to_string(),
-        verdict: None,
-        check: None,
         path: Some(path.to_string()),
-        slot: 0,
-        poster: false,
         gone,
     };
     let mut found = Vec::new();
@@ -254,6 +202,28 @@ fn entry_items(
                 continue;
             };
             found.push(item(found.len(), Source::Upload, kind, &name, &file, false));
+        }
+    }
+    found
+}
+
+/// The pictures of a look: each is a tile of its task; the reader says whether the file is gone.
+fn look_items(entry: &ChatEntry, id: u64, short: &[Short]) -> Vec<Item> {
+    let mut found = Vec::new();
+    for look in short.iter().filter(|short| !short.pictures.is_empty()) {
+        for name in &look.pictures {
+            let Some(kind) = Kind::of(name) else { continue };
+            found.push(Item {
+                id: format!("m{id}.{}", found.len()),
+                source: Source::Capture,
+                kind,
+                unix_ms: entry.unix_ms,
+                task: look.task,
+                who: "task".into(),
+                text: look.text.clone(),
+                path: Some(name.clone()),
+                gone: false,
+            });
         }
     }
     found
