@@ -6,7 +6,8 @@
 //! a jump to the end and at a render (web/lib.js `useFollowEnd`, `follow.test.mjs`) and where the
 //! system's back goes (web/store.js `stackUnder`, `openOverlay`, `back.test.mjs`), what a
 //! press on a bubble leaves (web/asks.js, `asks.test.mjs`) and the list a link asks for before
-//! its chat is read (web/trays.js `useTray`, `tray.test.mjs`).
+//! its chat is read (web/trays.js `useTray`, `tray.test.mjs`) and where a tap on a notification
+//! goes (web/sw.js, web/store.js `openNotified`, `push-tap.test.mjs`).
 
 use std::path::Path;
 use std::process::Command;
@@ -26,6 +27,7 @@ fn interaction_recognizers() {
                 "back.test.mjs",
                 "asks.test.mjs",
                 "tray.test.mjs",
+                "push-tap.test.mjs",
             ]
             .map(|name| tests.join(name)),
         )

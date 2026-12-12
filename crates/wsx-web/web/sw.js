@@ -62,7 +62,7 @@ async function notify(data) {
     renotify: replace,
     silent: data.silent === true,
     icon: "__WSX_ICON__",
-    data: { session_id: data.session_id, url: data.url },
+    data: { url: data.url },
   });
   if (older.length && (await sameTag()).length > 1) for (const notice of older) notice.close();
 }
@@ -73,17 +73,20 @@ self.addEventListener("push", (event) => {
   event.waitUntil(Promise.all([notify(data), showBadge(data.badge)]));
 });
 
-// Open the session the notification is about, in an existing window when one is open.
+// A tap opens the notification's place: its `url` is a route of the page (`#/c/<chat>/thread/<key>`,
+// `#/s/<id>/chat`), and the page's `parseRoute` owns which routes there are. An open window is told
+// the route and focused: `WindowClient.navigate` rejects for a window this worker does not control
+// and is unreliable in an installed iOS app, so it is not used. With no window the app opens at it.
 self.addEventListener("notificationclick", (event) => {
   event.notification.close();
-  const { session_id: session, url } = event.notification.data ?? {};
-  // Any other notification names a route of this page. A fragment cannot leave it, and the
-  // page's `parseRoute` owns which routes there are (an unknown one is Home).
-  const target = session ? `${scope}#/s/${session}/chat` : url?.startsWith("#/") ? `${scope}${url}` : scope;
-  event.waitUntil(
-    self.clients.matchAll({ type: "window", includeUncontrolled: true }).then((windows) => {
-      const open = windows.find((client) => client.url.startsWith(scope));
-      return open ? open.navigate(target).then((client) => client?.focus()) : self.clients.openWindow(target);
-    }),
-  );
+  const { url } = event.notification.data ?? {};
+  event.waitUntil(openPlace(url?.startsWith("#/") ? url : ""));
 });
+
+async function openPlace(hash) {
+  const windows = await self.clients.matchAll({ type: "window", includeUncontrolled: true });
+  const page = windows.find((client) => client.url.startsWith(scope));
+  if (!page) return self.clients.openWindow(`${scope}${hash}`);
+  if (hash) page.postMessage({ open: hash });
+  await page.focus().catch(() => {});
+}

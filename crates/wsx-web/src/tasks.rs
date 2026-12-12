@@ -12,7 +12,7 @@ use crate::{
 use serde_json::{json, Value};
 use std::{
     cell::OnceCell,
-    collections::{HashMap, HashSet},
+    collections::{BTreeMap, HashMap, HashSet},
     path::PathBuf,
     sync::Arc,
     time::{Duration, Instant},
@@ -69,24 +69,6 @@ pub fn scopes(snapshot: &Snapshot, access: &Access) -> Vec<Scope> {
             store: store::project_id(&project.name, &project.path),
         })
         .collect()
-}
-
-/// Each granted project's `tasks.ownerReminder`, as the project's task service reads it: a config
-/// that does not parse counts as the defaults.
-pub fn reminder_timing(app: &App) -> Outcome<Value> {
-    let projects: Vec<Value> = scopes(&chat::snapshot(&app.client)?, &app.site.access)
-        .iter()
-        .map(|scope| {
-            let set = load_task_config(&scope.path)
-                .unwrap_or_default()
-                .owner_reminder;
-            json!({
-                "name": scope.name, "enabled": set.enabled,
-                "first_hours": set.first_hours, "every_hours": set.every_hours,
-            })
-        })
-        .collect();
-    Ok(json!({ "projects": projects }))
 }
 
 pub fn scope(app: &App, project: u64) -> Outcome<Scope> {
@@ -1428,12 +1410,14 @@ pub struct Watch {
     requests: HashMap<u64, HashSet<String>>,
     /// The last reply id seen, by project and chat (`manager` for the lead).
     replies: HashMap<(u64, String), u64>,
-    /// New items for "A chat needs me" that wait for the merge window.
+    /// New tasks and approval requests that wait for the merge window.
     pending: crate::events::Pending<(u64, Key)>,
-    /// New posts with a level, by project; each is a push of its own.
-    alerts: crate::events::Pending<(u64, Alert)>,
-    /// What waits on the owner now, by project, with the project's name.
-    open: HashMap<u64, (String, Vec<Open>)>,
+    /// New replies that push, each of its own.
+    alerts: crate::events::Pending<Alert>,
+    /// What waits on the owner now, by project.
+    open: HashMap<u64, Vec<Open>>,
+    /// The To check items seen, by project: a new one is news.
+    checked: HashMap<u64, HashSet<String>>,
     /// How many items need the owner, by project: the overview's `needs`.
     needs: HashMap<u64, usize>,
 }
@@ -1445,94 +1429,110 @@ impl Watch {
     }
 }
 
-/// One item of "A chat needs me".
+/// A task, an approval request or To check items that wait on the owner.
 #[derive(Clone, PartialEq, Eq)]
 enum Key {
     Task(u32),
     Approval(String),
-    Checks,
-    /// A question the lead or a chat asked on its own: its line `<name> wrote to you`, or the
-    /// lines of a post wsx wrote, the place it opens and the other place it is on screen in.
-    Wrote(String, String, Option<String>),
+    /// A task's open To check items.
+    Checks(u32),
 }
 
-/// A reply with a push of its own: a post with a level (`wsx task post --level warn|bad`) and
-/// an answer to the owner. The text as `wrote` cut it, the reply's id and the place it opens.
+/// One push, about one thread or the main chat (docs/web-client.md "Notifications"): the title
+/// `<chat> · <thread>`, the line, the place a tap opens and the other place it is on screen in.
+/// Its `tag` names the thread or reply, so a later push of the same one takes its place when
+/// `replace` (sw.js reads it).
 #[derive(Clone, PartialEq, Eq)]
 struct Alert {
-    reply: u64,
+    tag: String,
     title: String,
     body: String,
     url: String,
     /// A reply of the main chat is on screen there too, not only in the thread `url` opens.
     also: Option<String>,
-    /// The task of the owner's reminder: its push is of its own switch and replaces the last one.
-    reminder: Option<u32>,
+    replace: bool,
 }
 
-/// An item that waits on the owner: a task that waits on them, an approval request, or the
-/// project's open To check items (`count` of them).
+/// An item that waits on the owner.
 struct Open {
     key: Key,
+    title: String,
     line: String,
     url: String,
-    count: usize,
 }
 
-/// The items of "A chat needs me" in an overview, in its order (docs/web-client.md
-/// "Notifications"): `#4: pick a layout`, `Approve land #5`, `2 to check`. A task's words are its
-/// row's (`needs::Ask::line`) and open its thread in `chat`, or the project's own.
-fn attention(project: u64, chat: Option<&str>, overview: &Value) -> Vec<Open> {
-    let mut open = Vec::new();
-    let thread = |task: u64| match chat {
-        Some(chat) => format!("#/c/{chat}/thread/task-{task}"),
-        None => format!("#/p/{project}/thread/task-{task}"),
+/// The items that wait on the owner in a chat's overview, in its order: `#4: pick a layout`,
+/// `Approve land #5`, `2 to check`. A task's words are its row's (`needs::Ask::line`); each opens its task's
+/// thread in the chat that owns it (`own` when the row names none), titled `<name> · #<task>`.
+fn attention(name: &str, own: Option<&str>, overview: &Value) -> Vec<Open> {
+    let place = |chat: Option<&str>, thread: Option<String>| match (chat.or(own), thread) {
+        (Some(chat), Some(thread)) => format!("#/c/{chat}/thread/{thread}"),
+        (Some(chat), None) => format!("#/c/{chat}"),
+        (None, _) => "#/".to_string(),
     };
-    let turns = || overview["for_you"].as_array().into_iter().flatten();
-    let url = |task: Option<u64>| task.map_or_else(|| format!("#/p/{project}"), thread);
-    for turn in turns() {
-        let task = turn["task"].as_u64();
-        if let (Some("question" | "fix"), Some(task_id)) = (turn["kind"].as_str(), task) {
+    let title = |task: Option<u64>| match task {
+        Some(task) => view::clip(&format!("{name} · #{task}"), 60),
+        None => view::clip(name, 60),
+    };
+    let mut open = Vec::new();
+    for turn in overview["for_you"].as_array().into_iter().flatten() {
+        if let (Some("question" | "fix"), Some(task)) =
+            (turn["kind"].as_str(), turn["task"].as_u64())
+        {
             open.push(Open {
-                key: Key::Task(task_id as u32),
+                key: Key::Task(task as u32),
+                title: title(Some(task)),
                 line: turn["line"].as_str().unwrap_or_default().to_string(),
-                url: url(task),
-                count: 1,
+                url: place(turn["chat"].as_str(), Some(format!("task-{task}"))),
             });
         }
     }
     // ^ Each request, also one behind a more urgent ask of its thread.
     for request in overview["approvals"].as_array().into_iter().flatten() {
+        let task = request["task"].as_u64();
         open.push(Open {
             key: Key::Approval(request["approval"].as_str().unwrap_or("").to_owned()),
+            title: title(task),
             line: request["label"].as_str().unwrap_or("").to_owned(),
-            url: url(request["task"].as_u64()),
-            count: 1,
+            url: place(None, task.map(|task| format!("task-{task}"))),
         });
     }
-    let line_of = |task: u64| {
-        turns()
-            .find(|turn| turn["task"].as_u64() == Some(task))
-            .and_then(|turn| turn["line"].as_str())
-    };
-    let checks = overview["to_check"].as_u64().unwrap_or(0) as usize;
-    if checks > 0 {
-        // ^ Items of one task say that task's line.
-        let mut of = overview["check_items"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .filter_map(|item| item["task"].as_u64());
-        let one = of.next().filter(|first| of.all(|task| task == *first));
-        let line = one.and_then(line_of).map(str::to_string);
+    // ^ A task's To check items are one item of its thread.
+    let mut checked: BTreeMap<u64, Vec<&str>> = BTreeMap::new();
+    for item in overview["check_items"].as_array().into_iter().flatten() {
+        if let Some(task) = item["task"].as_u64() {
+            checked
+                .entry(task)
+                .or_default()
+                .push(item["check"].as_str().unwrap_or(""));
+        }
+    }
+    for (task, checks) in checked {
         open.push(Open {
-            key: Key::Checks,
-            line: line.unwrap_or_else(|| format!("{checks} to check")),
-            url: url(one),
-            count: checks,
+            key: Key::Checks(task as u32),
+            title: title(Some(task)),
+            line: match checks[..] {
+                [one] if !one.is_empty() => one.to_string(),
+                _ => format!("{} to check", checks.len()),
+            },
+            url: place(None, Some(format!("task-{task}"))),
         });
     }
     open
+}
+
+/// Every open To check item of an overview: its task and id.
+fn check_ids(overview: &Value) -> impl Iterator<Item = (u32, String)> + '_ {
+    overview["check_items"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|item| {
+            Some((
+                item["task"].as_u64()? as u32,
+                item["id"].as_str()?.to_string(),
+            ))
+        })
 }
 
 /// Note new tasks that wait on the owner and new approval requests for "A chat needs me".
@@ -1604,24 +1604,32 @@ fn wrote(scope: &Scope, watch: &mut Watch) {
         let key = (scope.project, dir.name().to_string());
         // ^ A chat seen for the first time, as at a server start, notifies nothing.
         let last = watch.replies.get(&key).copied();
-        // ^ A push goes through the push service, outside this Mac: a private chat's pushes name
-        // no chat and carry no word of it (docs/tasks.md "Private chats").
+        // ^ A private chat's push names no chat and carries no word of it (docs/tasks.md
+        // "Private chats"); a tap still opens the chat.
         let private = task::chats::is_private(&dir);
-        let url = match private {
-            true => format!("#/p/{}", scope.project),
-            false => format!("#/c/{}", dir.chat),
-        };
+        let url = format!("#/c/{}", dir.chat);
         // ^ A question and a post with a level open their thread (docs/design/task-threads.md):
         // of a main-chat reply, the one it roots, though the chat shows the reply too.
-        let thread = |id: &u64| match private {
-            true => url.clone(),
-            false => {
-                let key = task::thread::of_reply(&log, *id);
-                format!("#/c/{}/thread/{key}", dir.chat)
-            }
+        let thread = |id: &u64| {
+            format!(
+                "#/c/{}/thread/{}",
+                dir.chat,
+                task::thread::of_reply(&log, *id)
+            )
         };
         let also = |entry: &ChatEntry| entry.thread().is_none().then(|| url.clone());
         let name = dir.named().map_or_else(|| lead_name(scope), str::to_string);
+        // ^ `<chat> · <thread>`: the chat alone in the main chat. The body is the line.
+        let heading = |within: &Option<(String, String)>| match (private, within) {
+            (true, _) => PRIVATE_PUSH.to_string(),
+            (false, Some((_, root))) => view::clip(&format!("{name} · {root}"), 60),
+            (false, None) => view::clip(&name, 60),
+        };
+        let line = |text: &str| match private {
+            true => String::new(),
+            false => view::clip(text.trim(), 160),
+        };
+        let reply_tag = |id: &u64| format!("reply-{}-{id}", scope.project);
         let mut asked = None;
         // ^ Read only for a new reply that asks.
         let open = OnceCell::new();
@@ -1647,239 +1655,130 @@ fn wrote(scope: &Scope, watch: &mut Watch) {
             if news && !post && answers.iter().any(owners) {
                 // ^ It opens where it is: the owner may have left the thread they wrote in.
                 let within = task::thread::within(&log, entry);
-                let (title, body) = match (private, &within) {
-                    (true, _) => (PRIVATE_PUSH.to_string(), String::new()),
-                    (false, within) => (
-                        match within {
-                            Some((_, root)) => view::clip(&format!("{name} · {root}"), 60),
-                            None => view::clip(&name, 60),
-                        },
-                        view::clip(text.trim(), 160),
-                    ),
-                };
                 let url = match within {
                     Some(_) => thread(id),
                     None => url.clone(),
                 };
-                watch.alerts.add((
-                    scope.project,
-                    Alert {
-                        reply: *id,
-                        title,
-                        body,
-                        url,
-                        also: None,
-                        reminder: None,
-                    },
-                ));
+                watch.alerts.add(Alert {
+                    tag: reply_tag(id),
+                    title: heading(&within),
+                    body: line(text),
+                    url,
+                    also: None,
+                    replace: false,
+                });
             } else if news && answers.iter().all(own) {
                 match (post, level) {
                     (false, _) if *asks && open().iter().any(|ask| ask.id == *id) => {
-                        asked = Some(*id);
+                        asked = Some((*id, text.as_str()));
                     }
                     (false, _) => {}
-                    // ^ Push text is written by wsx: `<project>: <title>` over the first line.
-                    (true, Some(_)) => {
-                        let title = answers.first().and_then(event_of).unwrap_or_default();
-                        let reminder = task::chat::waiting_task(text)
-                            .filter(|_| title == stall::REMINDER_EVENT);
-                        let (title, body) = match private {
-                            true => (PRIVATE_PUSH.to_string(), String::new()),
-                            false => (
-                                view::clip(&format!("{}: {title}", scope.name), 60),
-                                view::clip(text.trim(), 160),
-                            ),
+                    // ^ Push text is written by wsx, not the agent.
+                    (true, level) => {
+                        let within = task::thread::within(&log, entry);
+                        let reminder = answers
+                            .first()
+                            .and_then(event_of)
+                            .filter(|title| *title == stall::REMINDER_EVENT)
+                            .and_then(|_| task::chat::waiting_task(text))
+                            .filter(|_| level.is_some());
+                        let url = match level.is_some() || within.is_some() {
+                            true => thread(id),
+                            false => url.clone(),
                         };
-                        watch.alerts.add((
-                            scope.project,
-                            Alert {
-                                reply: *id,
-                                title,
-                                body,
-                                url: thread(id),
-                                also: also(entry),
-                                reminder,
+                        watch.alerts.add(Alert {
+                            tag: match reminder {
+                                Some(task) => format!("remind-{}-{task}", scope.project),
+                                None => reply_tag(id),
                             },
-                        ));
-                    }
-                    (true, None) => {
-                        let line = if private { PRIVATE_PUSH } else { text };
-                        let key = Key::Wrote(line.to_string(), url.clone(), None);
-                        watch.pending.add((scope.project, key))
+                            title: heading(&within),
+                            body: line(text),
+                            url,
+                            also: also(entry),
+                            replace: reminder.is_some(),
+                        });
                     }
                 }
             }
             watch.replies.insert(key.clone(), *id);
         }
         watch.replies.entry(key).or_default();
-        if let Some(question) = asked {
-            // ^ A reply in a thread is not in the chat the push opens: it says which.
+        if let Some((question, text)) = asked {
+            // ^ A reply in a thread is not in the chat the push opens: its title says which.
             let entry = log.iter().find(|entry| entry.id() == Some(question));
             let within = entry.and_then(|entry| task::thread::within(&log, entry));
-            let line = match (private, &within) {
-                (true, _) => PRIVATE_PUSH.to_string(),
-                (false, None) => format!("{name} wrote to you"),
-                (false, Some((_, root))) => format!("{name} wrote to you in thread: {root}"),
-            };
-            let key = Key::Wrote(line, thread(&question), entry.and_then(also));
-            watch.pending.add((scope.project, key));
+            watch.alerts.add(Alert {
+                tag: reply_tag(&question),
+                title: heading(&within),
+                body: line(text),
+                url: thread(&question),
+                also: entry.and_then(also),
+                replace: false,
+            });
         }
     }
 }
 
-/// Once the merge window of new items passed: one push of its own for each reply of `Alert`,
-/// and one "A chat needs me" push that names every open item, replacing the one before (its
-/// tag). A device whose page shows the place of every new item is skipped. `badge` is what
-/// needs the owner now, for the app badge.
+/// Once the merge window passed: one push for each new alert and each new item that still waits
+/// on the owner, to the devices whose page does not show its place. `badge` is what needs the
+/// owner now, for the app badge.
 pub fn flush(app: &Arc<App>, watch: &mut Watch, badge: usize) {
     let merge = Duration::from_secs(app.site.notify.manager.merge_seconds);
-    if let Some(alerts) = watch.alerts.due(merge) {
-        flush_alerts(app, alerts, badge);
-    }
+    let mut alerts = watch.alerts.due(merge).unwrap_or_default();
     if let Some(new) = watch.pending.due(merge) {
-        flush_needs(app, watch, new, badge);
+        alerts.extend(waiting(watch, new));
     }
+    flush_alerts(app, alerts, badge);
 }
 
-/// The switch and payload of a post's push. Each post is a notice of its own, but a task's next
-/// reminder takes the tag of the last one, so the phone holds one (sw.js reads `replace`).
-fn alert_push(site: &str, project: u64, alert: &Alert, badge: usize) -> (Switch, Value) {
-    let (switch, tag) = match alert.reminder {
-        Some(task) => (Switch::Reminders, format!("remind-{project}-{task}")),
-        None => (Switch::Needs, format!("alert-{project}-{}", alert.reply)),
-    };
-    let payload = json!({
-        "kind": switch,
+/// The alerts of `new` items still waiting on the owner: one answered within the window is no news.
+fn waiting(watch: &Watch, new: Vec<(u64, Key)>) -> Vec<Alert> {
+    new.into_iter()
+        .filter_map(|(project, key)| {
+            let item = watch
+                .open
+                .get(&project)?
+                .iter()
+                .find(|item| item.key == key)?;
+            let tag = match &key {
+                Key::Task(task) => format!("task-{project}-{task}"),
+                Key::Approval(id) => format!("approval-{project}-{id}"),
+                Key::Checks(task) => format!("check-{project}-{task}"),
+            };
+            Some(Alert {
+                tag,
+                title: item.title.clone(),
+                body: view::clip(&item.line, 160),
+                url: item.url.clone(),
+                also: None,
+                replace: !matches!(key, Key::Approval(_)),
+            })
+        })
+        .collect()
+}
+
+/// The payload of an alert's push (sw.js reads `url`, `tag` and `replace`).
+fn alert_push(site: &str, alert: &Alert, badge: usize) -> Value {
+    json!({
+        "kind": Switch::Needs,
         "title": alert.title,
         "body": alert.body,
         "url": alert.url,
-        "tag": format!("wsx-{site}-{tag}"),
-        "replace": alert.reminder.is_some(),
+        "tag": format!("wsx-{site}-{}", alert.tag),
+        "replace": alert.replace,
         "badge": badge,
-    });
-    (switch, payload)
+    })
 }
 
 /// One push for each of `alerts`, to the devices whose page does not show its place.
-fn flush_alerts(app: &Arc<App>, alerts: Vec<(u64, Alert)>, badge: usize) {
-    for (project, alert) in alerts {
+fn flush_alerts(app: &Arc<App>, alerts: Vec<Alert>, badge: usize) {
+    for alert in alerts {
         let showing = app.showing(&alert.url, alert.also.as_deref());
-        let (switch, payload) = alert_push(&app.site.id, project, &alert, badge);
-        crate::events::deliver(app, switch, |device| {
+        let payload = alert_push(&app.site.id, &alert, badge);
+        crate::events::deliver(app, Switch::Needs, |device| {
             (!showing.contains(&device.device_id)).then(|| payload.clone())
         });
     }
-}
-
-/// The "A chat needs me" push for `new`, once per merge window.
-fn flush_needs(app: &Arc<App>, watch: &Watch, new: Vec<(u64, Key)>, badge: usize) {
-    // ^ An item answered within the window is no news.
-    let new: Vec<(u64, Key)> = new
-        .into_iter()
-        .filter(|(project, key)| {
-            matches!(key, Key::Wrote(..))
-                || watch
-                    .open
-                    .get(project)
-                    .is_some_and(|(_, items)| items.iter().any(|item| item.key == *key))
-        })
-        .collect();
-    if new.is_empty() {
-        return;
-    }
-    // ^ A reply the lead wrote is an item of this push only: it waits on nothing.
-    let wrote: Vec<(u64, Open)> = new
-        .iter()
-        .filter_map(|(project, key)| match key {
-            Key::Wrote(line, url, _) => Some((
-                *project,
-                Open {
-                    key: key.clone(),
-                    line: line.clone(),
-                    url: url.clone(),
-                    count: 1,
-                },
-            )),
-            _ => None,
-        })
-        .collect();
-    let mut projects: Vec<(u64, &str, Vec<&Open>)> = watch
-        .open
-        .iter()
-        .map(|(project, (name, items))| {
-            let wrote = wrote.iter().filter(|(of, _)| of == project);
-            let items: Vec<&Open> = items.iter().chain(wrote.map(|(_, item)| item)).collect();
-            (*project, name.as_str(), items)
-        })
-        .filter(|(_, _, items)| !items.is_empty())
-        .collect();
-    projects.sort_by_key(|(project, _, _)| *project);
-    let count: usize = projects
-        .iter()
-        .flat_map(|(_, _, items)| items)
-        .map(|item| item.count)
-        .sum();
-    let names: Vec<&str> = projects.iter().map(|(_, name, _)| *name).collect();
-    let several = names.len() > 1;
-    let lines: Vec<String> = projects
-        .iter()
-        .flat_map(|(_, name, items)| {
-            items
-                .iter()
-                .flat_map(|item| item.line.lines())
-                .map(move |line| match several {
-                    false => line.to_string(),
-                    true => format!("{name}: {line}"),
-                })
-        })
-        .collect();
-    // ^ A device that shows the place of every new item has seen them.
-    let mut places = projects.iter().flat_map(|(project, _, items)| {
-        let project = *project;
-        let new = &new;
-        let fresh = move |item: &&&Open| {
-            new.iter()
-                .any(|(of, key)| *of == project && *key == item.key)
-        };
-        items.iter().filter(fresh).map(|item| {
-            let also = match &item.key {
-                Key::Wrote(_, _, also) => also.as_deref(),
-                _ => None,
-            };
-            (item.url.as_str(), also)
-        })
-    });
-    let mut skip = places
-        .next()
-        .map_or_else(Vec::new, |(url, also)| app.showing(url, also));
-    for (url, also) in places {
-        let showing = app.showing(url, also);
-        skip.retain(|device| showing.contains(device));
-    }
-    let items: Vec<&Open> = projects
-        .iter()
-        .flat_map(|(_, _, items)| items.iter().copied())
-        .collect();
-    let url = match (items.as_slice(), projects.as_slice()) {
-        ([item], _) => item.url.clone(),
-        (_, [(project, _, _)]) => format!("#/p/{project}"),
-        _ => "#/".into(),
-    };
-    let payload = json!({
-        "kind": "manager",
-        "title": format!(
-            "{count} {}: {}",
-            if count == 1 { "item needs you" } else { "items need you" },
-            names.join(", ")
-        ),
-        "body": crate::events::notice_body(&lines),
-        "url": url,
-        "tag": format!("wsx-{}-manager", app.site.id),
-        "badge": badge,
-    });
-    crate::events::deliver(app, Switch::Needs, |device| {
-        (!skip.contains(&device.device_id)).then(|| payload.clone())
-    });
 }
 
 /// Build the project's overview: note what needs the owner, and publish `tasks` when it
@@ -1891,13 +1790,12 @@ fn watch_overview(app: &Arc<App>, scope: &Scope, watch: &mut Watch) {
         false => watch.deploying.insert(scope.project),
     };
     let mut text = overview.to_string();
-    // ^ The badge counts what asks more than a look at To check items: those fold into the
-    // push's own line.
+    // ^ The badge counts what asks more than a look at To check items: those push, not count.
     let waits = |body: &Value| body["counts"]["needs"].as_u64().unwrap_or(0) as usize;
     let mut needs = waits(&overview);
-    let mut open = attention(scope.project, None, &overview);
-    // ^ What the open chats own needs the owner too: the push and the badge count it (a chat's
-    // To check items fold into the project's one line).
+    let mut open = attention(&lead_name(scope), overview["main_chat"].as_str(), &overview);
+    let mut checks: Vec<(u32, String)> = check_ids(&overview).collect();
+    // ^ What the open chats own needs the owner too: the push and the badge count it.
     // ^ The main chat is the project's own overview above: its row is not counted again.
     for chat in overview["chats"].as_array().into_iter().flatten() {
         let Some(name) = chat["name"].as_str().filter(|_| chat["main"] != true) else {
@@ -1907,39 +1805,29 @@ fn watch_overview(app: &Arc<App>, scope: &Scope, watch: &mut Watch) {
         // ^ A change of what a chat owns is published as a `tasks` event too: its page reads its own overview again.
         text.push_str(&own.to_string());
         needs += waits(&own);
+        checks.extend(check_ids(&own));
         let private = chat["private"] == true;
-        for mut item in attention(scope.project, Some(name), &own) {
+        for mut item in attention(name, Some(name), &own) {
             if private {
-                // ^ The line goes through the push service: no chat's name, no word of it.
-                item.line = PRIVATE_PUSH.to_string();
-                item.url = format!("#/p/{}", scope.project);
+                // ^ The title goes through the push service: no chat's name, no word of it.
+                item.title = PRIVATE_PUSH.to_string();
+                item.line.clear();
             }
-            match open
-                .iter_mut()
-                .find(|kept| kept.key == item.key && item.key == Key::Checks)
-            {
-                Some(kept) => {
-                    kept.count += item.count;
-                    kept.line = format!("{} to check", kept.count);
-                }
-                None => open.push(item),
-            }
+            open.push(item);
         }
     }
     watch.needs.insert(scope.project, needs);
-    let checks = |items: &[Open]| {
-        items
-            .iter()
-            .find(|item| item.key == Key::Checks)
-            .map_or(0, |item| item.count)
-    };
     // ^ New To check items are news; a project first seen is not.
-    if let Some((_, before)) = watch.open.get(&scope.project) {
-        if checks(&open) > checks(before) {
-            watch.pending.add((scope.project, Key::Checks));
+    let seen = watch.checked.insert(
+        scope.project,
+        checks.iter().map(|(_, id)| id.clone()).collect(),
+    );
+    for (task, id) in &checks {
+        if seen.as_ref().is_some_and(|seen| !seen.contains(id)) {
+            watch.pending.add((scope.project, Key::Checks(*task)));
         }
     }
-    watch.open.insert(scope.project, (scope.name.clone(), open));
+    watch.open.insert(scope.project, open);
     if watch.overviews.get(&scope.project) != Some(&text) {
         watch.overviews.insert(scope.project, text);
         crate::events::publish_json(app, "tasks", overview);
@@ -2127,13 +2015,20 @@ pub fn overviews(app: &App) -> Outcome<Value> {
 mod tests {
     use super::*;
 
-    /// The push lines `wrote` notes for what `write` adds to a chat after its first sight.
-    fn pushed(project: &str, write: impl FnOnce(&ChatDir)) -> Vec<(String, String)> {
+    /// The tests that set `XDG_STATE_HOME` run one at a time.
+    fn serial() -> std::sync::MutexGuard<'static, ()> {
+        static ONE: std::sync::Mutex<()> = std::sync::Mutex::new(());
+        ONE.lock().unwrap_or_else(|held| held.into_inner())
+    }
+
+    /// The pushes `wrote` notes for what `write` adds to a chat after its first sight.
+    fn pushed(project: &str, write: impl FnOnce(&ChatDir)) -> Vec<Alert> {
+        let _own = serial();
         let state = std::env::temp_dir().join(format!("wsx-web-wrote-{}", std::process::id()));
         std::fs::create_dir_all(&state).unwrap();
-        // SAFETY: every caller sets the one same value, and no other test of this crate reads it.
+        // SAFETY: `serial` holds the other tests off while the value is set and read.
         unsafe { std::env::set_var("XDG_STATE_HOME", state.canonicalize().unwrap()) };
-        let dir = task::chats::create(project, "demo", None, None, false).unwrap();
+        let dir = task::chats::create(project, project, None, None, false).unwrap();
         let scope = Scope {
             project: 1,
             name: "demo".into(),
@@ -2144,13 +2039,20 @@ mod tests {
         wrote(&scope, &mut watch);
         write(&dir);
         wrote(&scope, &mut watch);
-        let keys = watch.pending.due(Duration::ZERO).unwrap_or_default();
-        keys.into_iter()
-            .filter_map(|(_, key)| match key {
-                Key::Wrote(line, url, _) => Some((line, url)),
-                _ => None,
-            })
-            .collect()
+        watch.alerts.due(Duration::ZERO).unwrap_or_default()
+    }
+
+    /// Whether a push's `url` is a place the page opens: a chat, one of its threads, a session's
+    /// chat (web/store.js `parseRoute`, `tests/push-route.test.mjs`).
+    fn opens_a_place(url: &str) -> bool {
+        let part = |text: &str| !text.is_empty() && !text.contains('/');
+        let at: Vec<&str> = url.strip_prefix("#/").unwrap_or("").split('/').collect();
+        match at[..] {
+            ["c", chat] => part(chat),
+            ["c", chat, "thread", key] => part(chat) && part(key),
+            ["s", id, "chat"] => id.parse::<u64>().is_ok(),
+            _ => false,
+        }
     }
 
     /// Append `entries`, written as their log lines are.
@@ -2162,9 +2064,10 @@ mod tests {
 
     #[test]
     fn an_ask_in_a_thread_keeps_the_pictures_its_text_shows() {
+        let _own = serial();
         let state = std::env::temp_dir().join(format!("wsx-web-ask-media-{}", std::process::id()));
         std::fs::create_dir_all(&state).unwrap();
-        // SAFETY: every caller sets the one same value, and no other test of this crate reads it.
+        // SAFETY: `serial` holds the other tests off while the value is set and read.
         unsafe { std::env::set_var("XDG_STATE_HOME", state.canonicalize().unwrap()) };
         let dir = task::chats::create("ask-media", "demo", None, None, false).unwrap();
         let now = task::now_unix_ms();
@@ -2213,7 +2116,7 @@ mod tests {
     }
 
     #[test]
-    fn a_reply_that_asks_nothing_pushes_nothing() {
+    fn a_reply_that_asks_nothing_to_events_alone_pushes_nothing() {
         // ^ A turn of only events, however long the answer; a turn with the owner in it, whose
         // message is answered in its own entry and the event beside it in another; and a turn
         // that asked for an approval, whose card is the question.
@@ -2245,7 +2148,10 @@ mod tests {
                 ],
             );
         });
-        assert_eq!(quiet, []);
+        // ^ The one push is the answer to the owner's message 3: an answer to the owner pushes
+        // whatever it says (docs/web-client.md "Notifications").
+        let bodies: Vec<_> = quiet.iter().map(|alert| alert.body.as_str()).collect();
+        assert_eq!(bodies, ["Landed. Deploy it?"]);
     }
 
     #[test]
@@ -2261,41 +2167,195 @@ mod tests {
                 ],
             );
         });
-        let [(line, url)] = &asked[..] else {
-            panic!("{asked:?}")
+        let [alert] = &asked[..] else {
+            panic!("one push, not {}", asked.len())
         };
-        assert!(line.ends_with("wrote to you"), "{line}");
-        assert_eq!(url, "#/c/demo/thread/reply-2");
+        assert_eq!(
+            (alert.title.as_str(), alert.body.as_str()),
+            ("demo", "Retry it?")
+        );
+        assert_eq!(alert.url, "#/c/wrote-asks-0a1b2c3d/thread/reply-2");
+        assert_eq!(
+            alert.also.as_deref(),
+            Some("#/c/wrote-asks-0a1b2c3d"),
+            "a main-chat reply is on screen there too"
+        );
+        assert!(opens_a_place(&alert.url));
+    }
+
+    #[test]
+    fn an_answer_to_the_owner_pushes_on_its_own_and_opens_its_thread() {
+        let answers = pushed("wrote-answers-0a1b2c3d", |dir| {
+            add(
+                dir,
+                &[
+                    json!({ "kind": "message", "id": 1, "from": "owner", "text": "plan?" }),
+                    json!({ "kind": "reply", "id": 2, "answers": [1], "text": "Here is the plan." }),
+                    json!({ "kind": "message", "id": 3, "from": "owner", "text": "and cost?",
+                        "quote": 2, "thread": "reply-2" }),
+                    json!({ "kind": "reply", "id": 4, "answers": [3], "thread": "reply-2",
+                        "text": "Cheap." }),
+                ],
+            );
+        });
+        let lines: Vec<_> = answers
+            .iter()
+            .map(|alert| {
+                (
+                    alert.title.as_str(),
+                    alert.body.as_str(),
+                    alert.url.as_str(),
+                )
+            })
+            .collect();
+        assert_eq!(
+            lines,
+            [
+                ("demo", "Here is the plan.", "#/c/wrote-answers-0a1b2c3d"),
+                (
+                    "demo · Here is the plan.",
+                    "Cheap.",
+                    "#/c/wrote-answers-0a1b2c3d/thread/reply-2",
+                ),
+            ]
+        );
+        assert!(answers.iter().all(|alert| opens_a_place(&alert.url)));
+    }
+
+    #[test]
+    fn a_post_with_a_level_and_a_reminder_are_one_thread_each() {
+        let posts = pushed("wrote-posts-0a1b2c3d", |dir| {
+            add(
+                dir,
+                &[
+                    json!({ "kind": "message", "id": 1, "from": "events", "text": "deploy failed" }),
+                    json!({ "kind": "reply", "id": 2, "answers": [1], "post": true, "level": "bad",
+                        "text": "Deploy failed on #7." }),
+                    json!({ "kind": "message", "id": 3, "from": "events", "text": stall::REMINDER_EVENT }),
+                    json!({ "kind": "reply", "id": 4, "answers": [3], "post": true, "level": "warn",
+                        "text": "demo #7 waits on you for 4 h 0 min: a question" }),
+                ],
+            );
+        });
+        let [bad, _] = &posts[..] else {
+            panic!("two pushes, not {}", posts.len())
+        };
+        assert_eq!(
+            (bad.title.as_str(), bad.body.as_str()),
+            ("demo", "Deploy failed on #7.")
+        );
+        assert!(
+            posts.iter().all(|alert| opens_a_place(&alert.url)),
+            "{}",
+            posts
+                .iter()
+                .map(|alert| alert.url.as_str())
+                .collect::<Vec<_>>()
+                .join(" ")
+        );
+    }
+
+    #[test]
+    fn what_waits_on_the_owner_is_one_push_for_each_thread() {
+        let overview = json!({
+            "for_you": [
+                { "kind": "question", "task": 4, "chat": "demo", "line": "#4: pick a layout" },
+                { "kind": "ready", "task": 5, "chat": "demo", "line": "#5 is ready" },
+            ],
+            "approvals": [
+                { "approval": "a1", "task": 5, "label": "Approve land #5" },
+                { "approval": "a2", "label": "Allow curl" },
+            ],
+            "check_items": [
+                { "id": "c1", "task": 6, "check": "the header at 390 px" },
+                { "id": "c2", "task": 7, "check": "one" }, { "id": "c3", "task": 7, "check": "two" },
+            ],
+        });
+        let open = attention("Lead", Some("demo"), &overview);
+        let lines: Vec<_> = open
+            .iter()
+            .map(|item| (item.title.as_str(), item.line.as_str(), item.url.as_str()))
+            .collect();
+        assert_eq!(
+            lines,
+            [
+                ("Lead · #4", "#4: pick a layout", "#/c/demo/thread/task-4"),
+                ("Lead · #5", "Approve land #5", "#/c/demo/thread/task-5"),
+                ("Lead", "Allow curl", "#/c/demo"),
+                (
+                    "Lead · #6",
+                    "the header at 390 px",
+                    "#/c/demo/thread/task-6"
+                ),
+                ("Lead · #7", "2 to check", "#/c/demo/thread/task-7"),
+            ]
+        );
+        assert!(open.iter().all(|item| opens_a_place(&item.url)));
+        // ^ Each becomes its own push, tagged by its thread: a task's replaces the last one of it.
+        let mut watch = Watch::default();
+        let keys: Vec<_> = open.iter().map(|item| item.key.clone()).collect();
+        watch.open.insert(1, open);
+        let mut new: Vec<_> = keys.into_iter().map(|key| (1, key)).collect();
+        new.push((1, Key::Task(99)));
+        let alerts = waiting(&watch, new);
+        let tags: Vec<_> = alerts
+            .iter()
+            .map(|alert| (alert.tag.as_str(), alert.replace))
+            .collect();
+        assert_eq!(
+            tags,
+            [
+                ("task-1-4", true),
+                ("approval-1-a1", false),
+                ("approval-1-a2", false),
+                ("check-1-6", true),
+                ("check-1-7", true),
+            ],
+            "a task that no longer waits (99) is no news"
+        );
     }
 
     #[test]
     fn a_tasks_next_reminder_takes_the_tag_of_the_last_and_other_posts_keep_their_own() {
-        let push = |reply, reminder| {
+        let push = |tag: &str, replace| {
             let alert = Alert {
-                reply,
-                title: "demo: waits on you".into(),
+                tag: tag.into(),
+                title: "demo · #7".into(),
                 body: "demo #7 waits on you for 4 h 0 min: a question".into(),
-                url: "#/p/1".into(),
+                url: "#/c/demo/thread/task-7".into(),
                 also: None,
-                reminder,
+                replace,
             };
-            let (switch, payload) = alert_push("site", 1, &alert, 0);
+            let payload = alert_push("site", &alert, 0);
             (
-                switch,
+                payload["kind"].clone(),
                 payload["tag"].as_str().unwrap().to_string(),
                 payload["replace"] == true,
+                payload["url"].as_str().unwrap().to_string(),
             )
         };
-        let first = push(10, Some(7));
+        let first = push("remind-1-7", true);
         assert_eq!(
             first,
-            (Switch::Reminders, "wsx-site-remind-1-7".into(), true)
+            (
+                json!("manager"),
+                "wsx-site-remind-1-7".into(),
+                true,
+                "#/c/demo/thread/task-7".into()
+            )
         );
-        assert_eq!(push(11, Some(7)), first);
-        assert_eq!(push(12, Some(8)).1, "wsx-site-remind-1-8");
-        assert_eq!(
-            push(13, None),
-            (Switch::Needs, "wsx-site-alert-1-13".into(), false)
-        );
+        assert_eq!(push("remind-1-7", true), first);
+        assert_ne!(push("remind-1-8", true).1, first.1);
+        assert_eq!(push("reply-1-13", false).1, "wsx-site-reply-1-13");
+        assert!(!push("reply-1-13", false).2);
+    }
+
+    #[test]
+    fn an_agent_session_push_opens_its_chat() {
+        let payload =
+            crate::events::agent_payload("site", 12, "demo › main: fix", "Needs your input", 2);
+        assert_eq!(payload["url"], "#/s/12/chat");
+        assert_eq!(payload["tag"], "wsx-site-agent-12");
+        assert!(opens_a_place(payload["url"].as_str().unwrap()));
     }
 }

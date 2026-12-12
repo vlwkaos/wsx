@@ -495,9 +495,11 @@ pub fn load_task_config(repo_path: &Path) -> Result<TaskConfig, String> {
             repo_path.join(PROJECT_CONFIG_FILE).display()
         ));
     }
-    // ^ The owner's workflow and stand-in agents apply to every project that names none of
+    // ^ The owner's workflow, stand-in agents and reminder apply to every project that names none of
     // its own (docs/tasks.md "Workflow", "Agents").
-    let wants_owner = tasks.workflow.steps.is_empty() || tasks.chats_stand_ins.is_empty();
+    let wants_owner = tasks.workflow.steps.is_empty()
+        || tasks.chats_stand_ins.is_empty()
+        || !tasks.owner_reminder_own;
     if let Some(path) = owner_config_path().filter(|_| wants_owner) {
         let owner = read_tasks(&path)?;
         if tasks.workflow.steps.is_empty() {
@@ -505,6 +507,9 @@ pub fn load_task_config(repo_path: &Path) -> Result<TaskConfig, String> {
         }
         if tasks.chats_stand_ins.is_empty() {
             tasks.chats_stand_ins = owner.chats_stand_ins;
+        }
+        if !tasks.owner_reminder_own {
+            tasks.owner_reminder = owner.owner_reminder;
         }
     }
     Ok(tasks)
@@ -680,6 +685,7 @@ fn validate_tasks(file: Option<TasksFile>) -> Result<TaskConfig, String> {
         config.drop_idle_hours = hours;
     }
     if let Some(reminder) = file.owner_reminder {
+        config.owner_reminder_own = true;
         let set = &mut config.owner_reminder;
         set.enabled = reminder.enabled.unwrap_or(set.enabled);
         for (key, value, into) in [

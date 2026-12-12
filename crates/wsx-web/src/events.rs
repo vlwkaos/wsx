@@ -336,117 +336,56 @@ impl<K: PartialEq> Pending<K> {
     }
 }
 
-/// A push body stays far below the push service's 4 KiB with the rest of the payload.
-const NOTICE_BODY_BYTES: usize = 1500;
-
-/// One line per item; a body that would pass 1500 bytes ends `and <n> more`.
-pub fn notice_body(lines: &[String]) -> String {
-    let mut body = String::new();
-    for (index, line) in lines.iter().enumerate() {
-        if body.len() + line.len() + 1 > NOTICE_BODY_BYTES {
-            body.push_str(&format!("\nand {} more", lines.len() - index));
-            break;
-        }
-        if !body.is_empty() {
-            body.push('\n');
-        }
-        body.push_str(line);
-    }
-    body
-}
-
-/// The "An agent needs me" push: every session that needs input or stopped with an error,
-/// except the device's muted ones, sent when one of them is new to it. One session reads
-/// `<project> › <branch>: <label>` over its state and one line of its turn
-/// (docs/web-client.md "Notifications").
+/// The "An agent needs me" push: one for each session that needs input or stopped with an error
+/// and is new to the device (not muted there), `<project> › <branch>: <label>` over its state and
+/// one line of its turn. A tap opens the session's chat; its tag lets a later push of the same
+/// session replace this one (docs/web-client.md "Notifications").
 fn notify_agents(app: &Arc<App>, targets: &[chat::Target], new: &[u64], badge: usize) {
     if app.push.is_none() {
         return;
     }
     let clip = |text: &str, chars| wsx_core::task::view::clip(text, chars);
-    // (session, blocked, name, title, body) of each open item; the notice reads the saved
-    // conversation once per session.
-    let open: Vec<(u64, bool, String, String, String)> = targets
+    for target in targets
         .iter()
-        .filter_map(|target| {
-            let state = chat::needs_owner(target)?;
-            let words = match state {
-                AgentState::Blocked => "Needs your input",
-                _ => "Stopped with an error",
-            };
-            let body = match chat::notice_line(target, state) {
-                Some(line) => format!("{words}: {line}"),
-                None => words.to_owned(),
-            };
-            Some((
-                target.session_id.0,
-                state == AgentState::Blocked,
-                clip(target.label, 30),
-                format!(
-                    "{} › {}: {}",
-                    clip(&target.project.name, 60),
-                    clip(target.branch, 60),
-                    clip(target.label, 60)
-                ),
-                body,
-            ))
-        })
-        .collect();
-    let list = if app.site.allows(crate::site::Capability::TaskView) {
-        "#/sessions"
-    } else {
-        "#/"
-    };
-    let tag = format!("wsx-{}-agents", app.site.id);
-    deliver(app, Switch::Agents, |device| {
-        let shown: Vec<_> = open
-            .iter()
-            .filter(|(session, ..)| !device.muted.contains(session))
-            .collect();
-        if !shown.iter().any(|(session, ..)| new.contains(session)) {
-            return None;
-        }
-        if let [(session, _, _, title, body)] = shown.as_slice() {
-            return Some(json!({
-                "kind": "agents", "title": title, "body": body, "session_id": session,
-                "tag": tag, "badge": badge,
-            }));
-        }
-        let group = |blocked: bool, one: &str, many: &str| {
-            let names: Vec<&str> = shown
-                .iter()
-                .filter(|item| item.1 == blocked)
-                .map(|item| item.2.as_str())
-                .collect();
-            (!names.is_empty()).then(|| counted(&names, one, many))
+        .filter(|target| new.contains(&target.session_id.0))
+    {
+        let Some(state) = chat::needs_owner(target) else {
+            continue;
         };
-        let title: Vec<String> = [
-            group(true, "agent needs input", "agents need input"),
-            group(
-                false,
-                "agent stopped with an error",
-                "agents stopped with an error",
-            ),
-        ]
-        .into_iter()
-        .flatten()
-        .collect();
-        let lines: Vec<String> = shown
-            .iter()
-            .map(|(_, _, name, _, body)| clip(&format!("{name}: {body}"), 160))
-            .collect();
-        Some(json!({
-            "kind": "agents", "title": title.join("; "), "body": notice_body(&lines), "url": list,
-            "tag": tag, "badge": badge,
-        }))
-    });
+        let words = match state {
+            AgentState::Blocked => "Needs your input",
+            _ => "Stopped with an error",
+        };
+        let body = match chat::notice_line(target, state) {
+            Some(line) => format!("{words}: {line}"),
+            None => words.to_owned(),
+        };
+        let title = format!(
+            "{} › {}: {}",
+            clip(&target.project.name, 60),
+            clip(target.branch, 60),
+            clip(target.label, 60)
+        );
+        let session = target.session_id.0;
+        let payload = agent_payload(&app.site.id, session, &title, &body, badge);
+        deliver(app, Switch::Agents, |device| {
+            (!device.muted.contains(&session)).then(|| payload.clone())
+        });
+    }
 }
 
-/// `2 agents finished: a, b`.
-fn counted(names: &[impl AsRef<str>], one: &str, many: &str) -> String {
-    let words = if names.len() == 1 { one } else { many };
-    let names: Vec<&str> = names.iter().map(AsRef::as_ref).collect();
-    format!("{} {words}: {}", names.len(), names.join(", "))
+/// The payload of one session's push; its `url` is the session's chat (`#/s/<id>/chat`).
+pub(crate) fn agent_payload(
+    site: &str,
+    session: u64,
+    title: &str,
+    body: &str,
+    badge: usize,
+) -> Value {
+    json!({
+        "kind": "agents", "title": title, "body": body, "url": format!("#/s/{session}/chat"),
+        "tag": format!("wsx-{site}-agent-{session}"), "badge": badge,
+    })
 }
 
 /// The ids of the paired devices: a revoked device gets nothing.

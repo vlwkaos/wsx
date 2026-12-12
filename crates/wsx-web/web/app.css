@@ -1465,6 +1465,8 @@ body[data-keyboard] .task-sheet { padding-bottom: 0; }
 .held > .question-screen { margin: 0 var(--column-inset) var(--space-2); }
 .option-status, .option-note { margin: 0; padding: var(--space-2) var(--space-4); font-size: var(--font-size-sm); }
 .notify + .notify { border-top: var(--border-width) solid var(--color-hairline); }
+.remind { display: flex; align-items: center; gap: var(--space-2); }
+.remind .input { width: 4.5rem; text-align: center; }
 .option-sound { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-3); padding: 0 var(--space-4) var(--space-2); }
 .device { padding: 0 var(--space-4); font-size: var(--font-size-sm); }
 /* Version facts: the label left, the value beside it. */

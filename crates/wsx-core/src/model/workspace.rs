@@ -129,6 +129,8 @@ pub struct TaskConfig {
     pub drop_idle_hours: u64,
     /// `tasks.ownerReminder`: when the owner is reminded of a task that waits on them.
     pub owner_reminder: OwnerReminderConfig,
+    /// The project's file names it; else the owner config's applies (`config::reminder`).
+    pub owner_reminder_own: bool,
     /// `tasks.boundary.writable`, read from the owner config only: folders under `/Volumes`
     /// an agent may write (docs/tasks.md "Permissions").
     pub writable: Vec<std::path::PathBuf>,
@@ -333,6 +335,7 @@ impl Default for TaskConfig {
             warm_copies: 8,
             drop_idle_hours: 24,
             owner_reminder: OwnerReminderConfig::default(),
+            owner_reminder_own: false,
             writable: Vec::new(),
             capture_budget_mb: DEFAULT_CAPTURE_BUDGET_MB,
             land_approve: false,

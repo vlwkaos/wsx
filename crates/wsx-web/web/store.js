@@ -206,6 +206,11 @@ export function sheetHash(project, sheet, arg = null) {
   const at = here ? `#/c/${chat}` : `#/p/${project}`;
   return `${at}/${sheet}${arg != null ? `/${arg}` : ""}`;
 }
+// ^ The route a tapped notification names (sw.js): only a route of this page, `#/...`.
+export function openNotified(data) {
+  const hash = data?.open;
+  if (typeof hash === "string" && hash.startsWith("#/") && location.hash !== hash) location.hash = hash;
+}
 export function parseRoute(hash) {
   const [, first = "", second, third, fourth] = hash.split("/");
   if (first === "s" && Number(second)) return { screen: "session", id: Number(second), tab: third === "terminal" ? "terminal" : "chat" };

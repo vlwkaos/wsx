@@ -1,7 +1,7 @@
 // Settings: General (notifications, version, pairing), UI (appearance, header, bottom bar), Usage and Secrets.
-// Every setting here is kept per device; Reminder timing only shows what a lead set.
+// The settings here are kept per device, except the reminder, which is the owner's (their config file).
 import { api } from "./api.js";
-import { html, plural, useEffect, useNow, useState } from "./lib.js";
+import { html, useEffect, useNow, useState } from "./lib.js";
 import { can, loadPush, MAX_TABS, shownTabs, pageBuild, reloadForBuild, replaceRoute, setMuted, state, tabs, update, useStore } from "./store.js";
 import { confirmDialog, hasDarkScheme, scheme, setBar, setScheme, setTabHidden } from "./ui.js";
 import { Secrets } from "./secrets.js";
@@ -9,9 +9,8 @@ import { AllUsage } from "./usage.js";
 
 // The switches of this device (docs/web-client.md "Notifications").
 const SWITCHES = [
-  ["manager", "A chat needs me", "Tasks, approvals, things to check", "task_view"],
+  ["manager", "A chat needs me", "Asks, answers, reminders", "task_view"],
   ["agents", "An agent needs me", "Input needed or an error"],
-  ["reminders", "Reminders", "A wait on you, again and again", "task_view"],
 ];
 const SOUNDS = [["sound", "With sound"], ["silent", "Silent"]];
 // ^ No source says `silent` mutes a Home Screen app's push on iOS, so it offers no choice there
@@ -37,7 +36,7 @@ function Push() {
     }
     loadPush().then(() => setBusy(false), (failure) => setStatus({ text: failure.message, failed: true }));
   }, []);
-  const choices = store.push?.choices ?? { manager: false, agents: false, reminders: false, silent: [] };
+  const choices = store.push?.choices ?? { manager: false, agents: false, silent: [] };
   const muted = store.push?.muted ?? [];
   const save = async (next) => {
     setBusy(true);
@@ -93,6 +92,7 @@ function Push() {
                   value=${choices.silent.includes(name) ? "silent" : "sound"} items=${SOUNDS} onChange=${(value) => sound(name, value)} />
               </div>`}
           </div>`)}
+        ${can("task_view") && can("task_act") && html`<${Reminder} />`}
         ${muted.length > 0 && html`
           <div class="option option-row">
             <span class="option-text">${muted.length} ${muted.length === 1 ? "session" : "sessions"} muted</span>
@@ -107,39 +107,41 @@ function Push() {
     </section>`;
 }
 
-const Fact = ({ name, value }) => html`
-  <div class="option option-row"><span class="option-text">${name}</span><span class="muted">${value}</span></div>`;
-
-// When the owner is reminded of a wait on them, read on each visit: a lead may change it at any
-// time. Projects with the same timing share one block; more than one block names its projects.
-function ReminderTiming() {
-  const [projects, setProjects] = useState([]);
+// The owner's reminder: hours until the first and between the rest, 0 for none. It is written to
+// the owner's config file when the number is set, and is the same on every device.
+function Reminder() {
+  const [hours, setHours] = useState(null);
+  const [text, setText] = useState("");
   const [error, setError] = useState("");
   useEffect(() => {
-    api("api/push/reminders").then((answer) => setProjects(answer.projects), (failure) => setError(failure.message));
+    api("api/push/reminders").then((answer) => { setHours(answer.hours); setText(String(answer.hours)); }, (failure) => setError(failure.message));
   }, []);
-  const blocks = new Map();
-  for (const { name, ...set } of projects) {
-    const key = JSON.stringify(set.enabled ? set : { enabled: false });
-    if (!blocks.has(key)) blocks.set(key, { ...set, names: [] });
-    blocks.get(key).names.push(name);
-  }
-  if (!blocks.size && !error) return null;
+  const save = async () => {
+    const next = Number(text);
+    if (text.trim() === "" || !Number.isInteger(next) || next < 0 || next > 720) {
+      setError("A whole number of hours, 0 to 720.");
+      return;
+    }
+    if (next === hours) return setError("");
+    try {
+      setHours((await api("api/push/reminders", { method: "PUT", json: { hours: next } })).hours);
+      setError("");
+    } catch (failure) {
+      setError(failure.message);
+    }
+  };
+  if (hours === null && !error) return null;
   return html`
-    <section aria-label="Reminder timing">
-      <h2 class="label">Reminder timing</h2>
-      ${[...blocks].map(([key, block]) => html`
-        <div class="options" key=${key}>
-          ${blocks.size > 1 && html`<p class="option-note muted">${block.names.join(", ")}</p>`}
-          <${Fact} name="Reminders" value=${block.enabled ? "On" : "Off"} />
-          ${block.enabled && html`
-            <${Fact} name="First reminder after" value=${plural(block.first_hours, "hour")} />
-            <${Fact} name="Then every" value=${plural(block.every_hours, "hour")} />`}
-        </div>`)}
-      ${error
-        ? html`<p class="option-status error" role="alert">${error}</p>`
-        : html`<p class="option-note muted">The same for every device. A lead changes it: <code>tasks.ownerReminder</code> in the project's wsx.config.yml.</p>`}
-    </section>`;
+    <div class="option option-row">
+      <span class="option-text">Remind me after<span class="option-hint">${error
+        ? html`<span class="error" role="alert">${error}</span>`
+        : hours ? `Then every ${hours} hours; 0 is off` : "Reminders are off"}</span></span>
+      <span class="remind">
+        <input class="input" type="number" inputmode="numeric" min="0" max="720" value=${text}
+          aria-label="Hours until a reminder" onInput=${(event) => setText(event.target.value)}
+          onChange=${save} onKeyDown=${(event) => event.key === "Enter" && event.target.blur()} /> hours
+      </span>
+    </div>`;
 }
 
 // A pair of choices as one segmented control: radios under the labels, so the keyboard and the checks keep the native group.
@@ -260,7 +262,6 @@ function General() {
   };
   return html`
     ${can("push") && html`<${Push} />`}
-    ${can("push") && can("task_view") && html`<${ReminderTiming} />`}
     ${state.build && html`
       <section aria-label="Version">
         <h2 class="label">Version</h2>

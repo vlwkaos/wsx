@@ -1,6 +1,6 @@
 # Notifications that fit the thread model (#640)
 
-Status: plan, waiting on the owner (wsx 7537). Nothing is built. Mockups: [dark](settings-390-dark.png), [light](settings-390-light.png), [dark, 0 = off](settings-390-dark-off.png), [light, 0 = off](settings-390-light-off.png) (made by `mock.py` from the real `app.css` and theme tokens, 390 px).
+Status: built (wsx 7537); [As built](#as-built) lists what differs from the plan. The plan's mockups: [dark](settings-390-dark.png), [light](settings-390-light.png), [dark, 0 = off](settings-390-dark-off.png), [light, 0 = off](settings-390-light-off.png) (made by `mock.py` from the real `app.css` and theme tokens, 390 px).
 
 The rule in one line: **a push is one thread, or the main chat. Title `<chat> · <thread>`, body the line, a tap opens that place.** The Threads list is the notification center ([chat-places.md](chat-places.md), owner 7426); a push is only its knock at the door.
 
@@ -113,3 +113,13 @@ Proof at build: a `.mjs` test with a fake `self` (a window whose `navigate` reje
 2. Drop the "N to check" push (a task's own push covers it)? Recommended: yes, after the build confirms `counts.needs` includes tasks with To check items.
 3. Reminder number per owner (owner config), as above? Recommended: yes.
 4. Private chat: real url (recommended) or none?
+
+## As built
+
+Built as planned, with these differences:
+
+- **To check stays a push, as one push per task thread** (`Key::Checks(task)`, body the item's check text or `<n> to check`, tag `wsx-<site>-check-<project>-<task>`). The plan dropped it on the condition that `counts.needs` covers tasks with To check items; it does not (the badge counts what asks, not To check items, `tasks.rs` `watch_overview`), so dropping it would lose news. `Open.count` and the folded `2 to check` line of a project are gone.
+- **Private chats** push the real `#/c/<chat>` url (question 4); title `A private chat needs you`, no body.
+- **A stored `silent: ["reminders"]`** reads as `manager` (`#[serde(alias)]`): one attribute, so an old file or open page cannot make `push.json` unreadable and drop every device.
+- The reminder row needs `task_view` and `task_act` (it writes the owner's file); the number is written to the owner config and a project's own `tasks.ownerReminder` still wins.
+- Captures of the built page: [dark](built-390-dark.png), [light](built-390-light.png), [dark, 0](built-390-dark-off.png), [light, 0](built-390-light-off.png), from `capture.py`. The headless browser looks like an iPad to the page, so the Sound rows of the mockups are replaced by the iOS note there.

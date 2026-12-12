@@ -25,64 +25,33 @@ const MAX_ENDPOINT_BYTES: usize = 2048;
 // Push services reject bodies above 4096 bytes; keep one aes128gcm record.
 const MAX_PAYLOAD_BYTES: usize = 3000;
 
-/// The topics of earlier versions. Read once from `push.json` and mapped to the switches; never written.
-#[derive(Clone, Copy, PartialEq, Eq, Deserialize)]
-#[serde(rename_all = "snake_case")]
-enum OldTopic {
-    Blocked,
-    Done,
-    Error,
-    Tasks,
-}
-
-/// The three switches (docs/web-client.md "Notifications"), named as the keys of `Choices`.
+/// The two switches (docs/web-client.md "Notifications"), named as the keys of `Choices`.
+/// A page or file of before the Reminders switch may still name `reminders` as silent: that is
+/// "A chat needs me" now, which carries the reminders.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Switch {
-    #[serde(rename = "manager")]
+    #[serde(rename = "manager", alias = "reminders")]
     Needs,
     Agents,
-    Reminders,
 }
 
-/// What a device chose: the API's body and part of its stored subscription.
+/// What a device chose: the API's body and part of its stored subscription. Keys of earlier
+/// versions (`reminders`, `digest`, `topics`) are ignored.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(from = "ChoicesRead")]
 pub struct Choices {
+    #[serde(default)]
     pub manager: bool,
+    #[serde(default)]
     pub agents: bool,
-    pub reminders: bool,
     /// The switches whose pushes make no sound and no vibration.
+    #[serde(default)]
     pub silent: BTreeSet<Switch>,
-}
-
-/// ^ No `deny_unknown_fields`: `open` drops every device when `push.json` does not parse, and
-/// a file or an open page of an earlier version still has `digest`.
-#[derive(Default, Deserialize)]
-#[serde(default)]
-struct ChoicesRead {
-    manager: bool,
-    agents: bool,
-    /// Absent in a file or page from before the switch: reminders came with "A chat needs me".
-    /// `ChoicesRead` goes once no `push.json` or open page predates it.
-    reminders: Option<bool>,
-    silent: BTreeSet<Switch>,
-}
-
-impl From<ChoicesRead> for Choices {
-    fn from(read: ChoicesRead) -> Self {
-        Self {
-            manager: read.manager,
-            agents: read.agents,
-            reminders: read.reminders.unwrap_or(read.manager),
-            silent: read.silent,
-        }
-    }
 }
 
 impl Choices {
     pub fn any(&self) -> bool {
-        self.manager || self.agents || self.reminders
+        self.manager || self.agents
     }
 }
 
@@ -113,8 +82,6 @@ pub struct Subscription {
     /// Sessions this device hears nothing about.
     #[serde(default)]
     pub muted: Vec<u64>,
-    #[serde(default, skip_serializing)]
-    topics: Vec<OldTopic>,
 }
 
 impl Subscription {
@@ -122,7 +89,6 @@ impl Subscription {
         match switch {
             Switch::Needs => self.choices.manager,
             Switch::Agents => self.choices.agents,
-            Switch::Reminders => self.choices.reminders,
         }
     }
 
@@ -130,16 +96,6 @@ impl Subscription {
     pub fn sounding(&self, switch: Switch, mut payload: serde_json::Value) -> serde_json::Value {
         payload["silent"] = self.choices.silent.contains(&switch).into();
         payload
-    }
-
-    /// Earlier topics as switches: blocked and error are "An agent needs me", tasks is
-    /// "A chat needs me" and "Reminders", and done maps to nothing.
-    fn migrate(&mut self) {
-        let topics = std::mem::take(&mut self.topics);
-        let choices = &mut self.choices;
-        choices.agents |= topics.contains(&OldTopic::Blocked) || topics.contains(&OldTopic::Error);
-        choices.manager |= topics.contains(&OldTopic::Tasks);
-        choices.reminders |= topics.contains(&OldTopic::Tasks);
     }
 }
 
@@ -185,15 +141,9 @@ impl Push {
             .ok()
             .and_then(|bytes| serde_json::from_slice(&bytes).ok())
             .unwrap_or_default();
-        let old = subscriptions
-            .iter()
-            .any(|subscription| !subscription.topics.is_empty());
-        for subscription in &mut subscriptions {
-            subscription.migrate();
-        }
-        // ^ A device whose topics map to no switch has nothing left to receive.
+        // ^ A device with no switch on has nothing to receive.
         subscriptions.retain(|subscription| subscription.choices.any());
-        let push = Self {
+        Ok(Self {
             file,
             subject: settings.subject.clone(),
             origins: settings.service_origins.clone(),
@@ -207,11 +157,7 @@ impl Push {
                 .http_status_as_error(false)
                 .build()
                 .into(),
-        };
-        if old {
-            push.save(&crate::locked(&push.subscriptions));
-        }
-        Ok(push)
+        })
     }
 
     pub fn public_key(&self) -> &str {
@@ -266,7 +212,6 @@ impl Push {
                     .as_ref()
                     .map(|before| before.muted.clone())
                     .unwrap_or_default(),
-                topics: Vec::new(),
             });
         }
         self.save(&subscriptions);
@@ -436,17 +381,19 @@ mod tests {
 
     #[test]
     fn a_push_says_whether_its_kind_is_silent_for_the_device() {
+        // ^ `reminders` and `topics` are keys of earlier versions: ignored, or "A chat needs me".
         let device: Subscription = serde_json::from_value(json!({
             "device_id": "d", "endpoint": "https://push.example/1", "keys": {"p256dh": "", "auth": ""},
-            "choices": {"manager": true, "agents": true, "silent": ["agents", "reminders"]},
+            "choices": {"manager": true, "agents": true, "reminders": true, "silent": ["agents"]},
+            "topics": ["tasks"],
         }))
         .unwrap();
-        // ^ A subscription from before the Reminders switch keeps the reminders it had.
-        assert!(device.wants(Switch::Reminders));
         let silent = |switch| device.sounding(switch, json!({"title": "t"}))["silent"].clone();
         assert_eq!(
-            [Switch::Needs, Switch::Agents, Switch::Reminders].map(silent),
-            [json!(false), json!(true), json!(true)]
+            [Switch::Needs, Switch::Agents].map(silent),
+            [json!(false), json!(true)]
         );
+        let old: Choices = serde_json::from_value(json!({"silent": ["reminders"]})).unwrap();
+        assert_eq!(old.silent, BTreeSet::from([Switch::Needs]));
     }
 }

@@ -38,6 +38,7 @@ use std::{
     time::{Duration, Instant},
 };
 use tokio_stream::{wrappers::ReceiverStream, StreamExt};
+use wsx_core::config::reminder::{owner_reminder_hours, set_owner_reminder};
 use wsx_core::media_store::MediaError;
 use wsx_core::runtime::{Request as Daemon, Response as DaemonResponse};
 use wsx_core::task::chat_host::{Quote, Thread};
@@ -161,7 +162,10 @@ pub fn router(app: Shared) -> Router {
                 get(push_get).post(push_set).delete(push_delete),
             )
             .route("/api/push/mute", post(push_mute))
-            .route("/api/push/reminders", get(push_reminders))
+            .route(
+                "/api/push/reminders",
+                get(push_reminder).put(push_reminder_set),
+            )
             .route("/api/secrets", get(secrets_list).post(secrets_save))
             .route("/api/secrets/challenge", post(secrets_challenge))
             .route("/api/secrets/reveal", post(secrets_reveal))
@@ -2308,7 +2312,7 @@ async fn push_set(
     Json(input): Json<PushInput>,
 ) -> Outcome<Json<Value>> {
     allow(&app, Capability::Push, "notifications")?;
-    if input.choices.manager || input.choices.reminders {
+    if input.choices.manager {
         allow(&app, Capability::TaskView, "chat notifications")?;
     }
     let push = app
@@ -2330,11 +2334,34 @@ async fn push_delete(State(app): State<Shared>, Paired(device): Paired) -> Outco
     Ok(Json(push_view(push, &device.id)))
 }
 
-/// When each granted project reminds the owner, for Settings to show. A lead sets it.
-async fn push_reminders(State(app): State<Shared>, Paired(_): Paired) -> Outcome<Json<Value>> {
+/// The owner's reminder, in hours: 0 is off (`wsx_core::config::reminder`).
+async fn push_reminder(State(app): State<Shared>, Paired(_): Paired) -> Outcome<Json<Value>> {
     allow(&app, Capability::Push, "notifications")?;
     allow(&app, Capability::TaskView, "chat notifications")?;
-    blocking(|| crate::tasks::reminder_timing(&app)).map(Json)
+    let hours = blocking(owner_reminder_hours).map_err(config_fault)?;
+    Ok(Json(json!({ "hours": hours })))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ReminderInput {
+    hours: u64,
+}
+
+/// Set it; the owner's config file is written, so a device needs `task_act` too.
+async fn push_reminder_set(
+    State(app): State<Shared>,
+    Paired(_): Paired,
+    Json(input): Json<ReminderInput>,
+) -> Outcome<Json<Value>> {
+    allow(&app, Capability::Push, "notifications")?;
+    allow(&app, Capability::TaskAct, "changing the reminder")?;
+    blocking(|| set_owner_reminder(input.hours)).map_err(config_fault)?;
+    Ok(Json(json!({ "hours": input.hours })))
+}
+
+fn config_fault(message: String) -> Fault {
+    Fault::new(400, "reminder", message)
 }
 
 #[derive(Deserialize)]

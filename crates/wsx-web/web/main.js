@@ -4,7 +4,7 @@
 // task_view), the rest beside it.
 import { api, openEvents, pageId, QUIET_MS } from "./api.js";
 import { html, Icon, render, useEffect, useLayoutEffect, useRef } from "./lib.js";
-import { can, chatHash, events, leaveFor, noteBuild, parseRoute, replaceRoute, restorePlace, shownTabs, shows, sheetSuffix, state, tabs, trackHistory, update, useRoute, useStore } from "./store.js";
+import { can, chatHash, events, openNotified, leaveFor, noteBuild, parseRoute, replaceRoute, restorePlace, shownTabs, shows, sheetSuffix, state, tabs, trackHistory, update, useRoute, useStore } from "./store.js";
 import { placesOf } from "./places.js";
 import { Home } from "./home.js";
 import { applyBar, applyScheme, applyTabs, Notices, toast, useWide } from "./ui.js";
@@ -290,7 +290,11 @@ function start(session) {
   const root = document.getElementById("app");
   root.replaceChildren();
   render(html`<${App} />`, root);
-  if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js", { scope: "./" }).catch(() => {});
+  if ("serviceWorker" in navigator) {
+    navigator.serviceWorker.register("sw.js", { scope: "./" }).catch(() => {});
+    // ^ A tap on a notification names its place (sw.js `notificationclick`).
+    navigator.serviceWorker.addEventListener("message", (event) => openNotified(event.data));
+  }
 }
 
 async function boot() {
