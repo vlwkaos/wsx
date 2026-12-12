@@ -5300,14 +5300,7 @@ fn a_home_row_says_what_waits_in_words_and_marks_the_working_lead_on_its_name() 
     home.chats[0].line = "#617: Pick A or B".into();
     home.chats[0].busy = true;
     let spinner = home.areas.spinner.get();
-    let buffer = draw_chats(&mut app, 80);
-    let lines: Vec<String> = (0..buffer.area.height)
-        .map(|y| {
-            (0..buffer.area.width)
-                .map(|x| buffer[(x, y)].symbol())
-                .collect()
-        })
-        .collect();
+    let lines = screen_lines(&draw_chats(&mut app, 80));
     let first = lines
         .iter()
         .position(|line| line.contains("shared"))
