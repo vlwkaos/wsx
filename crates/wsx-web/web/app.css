@@ -162,11 +162,11 @@ div.row-link { cursor: default; }
 
 .home-rows .row-link { -webkit-touch-callout: none; }
 /* Hook: .folder-head — a folder's heading on Home: a small muted section label with a fold arrow (open turns it down) and a dot while folded.
-   Drawn one line of label text and a 4 px gap each side (24 px of list); the padding makes the tap area --folder-hit tall and the negative margin takes the rest back (the .summary-label pattern). */
-.folder-head { list-style: none; padding-inline: var(--column-inset, var(--space-4)); --folder-hit: 32px; --folder-line: calc(var(--font-size-label) * var(--line-height)); }
+   Drawn one line of label text and a 4 px gap each side (24 px of list); the padding makes the tap area 32 px tall and the negative margin takes the rest back (the .summary-label pattern). */
+.folder-head { list-style: none; padding-inline: var(--column-inset, var(--space-4)); }
 .folder-toggle {
   width: 100%; display: flex; align-items: center; gap: var(--space-1); border: 0; background: none;
-  padding: calc((var(--folder-hit) - var(--folder-line)) / 2) 0; margin-block: calc(var(--space-1) * -1);
+  padding: calc((32px - var(--font-size-label) * var(--line-height)) / 2) 0; margin-block: calc(var(--space-1) * -1);
   color: var(--color-muted); font: inherit; font-size: var(--font-size-label); text-align: left; cursor: pointer;
 }
 .folder-toggle .icon { flex: none; width: 1em; height: 1em; }
