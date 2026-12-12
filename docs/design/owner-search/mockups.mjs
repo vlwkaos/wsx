@@ -192,7 +192,7 @@ for (const [name, lines] of Object.entries(tui)) {
   if (wide.length) throw new Error(`${name}: ${wide.length} lines over 80 columns, first: ${text(wide[0])}`);
 }
 
-const pages = { ...Object.fromEntries(Object.entries(web).map(([name, html]) => [name, html])), ...Object.fromEntries(Object.entries(tui).map(([name, lines]) => [name, tuiHtml(lines)])) };
+const pages = { ...web, ...Object.fromEntries(Object.entries(tui).map(([name, lines]) => [name, tuiHtml(lines)])) };
 const server = http.createServer((request, response) => {
   const html = pages[request.url.slice(1)];
   if (!html) return response.writeHead(404).end();

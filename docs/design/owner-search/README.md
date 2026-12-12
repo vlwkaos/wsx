@@ -53,7 +53,7 @@ The ranking is already in `wsx-core`: `memory::backend::lines`, `Engines::config
 
 What the hit lacks today and the build adds **in core** (the CLI gains it too):
 
-- `thread` (`message:<id>`, `reply:<id>` or `task:<n>`, `chat_host::Thread`): `Doc` has none; the web needs it to open the thread. The id of a message resolves it from the chat log.
+- `thread` (`message-<id>`, `reply-<id>` or `task-<n>`, `chat_host::Thread`'s text form): `Doc` has none; the web needs it to open the thread. The id of a message resolves it from the chat log.
 - `text` and `marks`: today `line` is `first_line(&doc.text)`. A hit needs the excerpt around the first match and the character ranges of the matched words in it. The ranges are computed in Rust with the engine's own tokenizer (`each_token`: CJK bigrams, lower-casing), so the browser does not re-implement tokenising.
 - `terms`: the typed words as the engine cut them, so `find.js` marks the loaded text with the same words.
 - filters beside `only` (task): `chat`, `kinds` (the chips; `Kind` already names them) and `your_turn` (hits whose thread is `ThreadState::YourTurn`, `task/thread.rs`).
@@ -76,6 +76,11 @@ The icon and bar stay. The typed words go to the same call as Home (scoped to th
 - **`#words`** in the composer: `#` already opens a list of this project's tasks (`LIST_LABELS` in `tasks.js`: `#` Tasks, `@` Chats, `/` Skills). It gains the same call's hits under the tasks (a decision, a message), three at most; picking one inserts its `reference`. A task found by what was said in it, not only by its title, comes with it. `@` and `/` stay as they are.
 
 The one real choice: **Quote only** (smallest) or **Quote + `#`** (the fourth picture). Recommended: both; `#` is the same call and an existing list, no new endpoint.
+
+### Left as it is, and docs the build changes
+
+- A session's chat finds in the timeline the server reads (`docs/web-client-chat.md` "Find"), not in a chat log. Assuming the engine indexes chat logs and tasks only (not verified), that Find keeps today's in-place read; the hits list is for chats.
+- The build updates `docs/tasks.md` "Search" (it says the web and the TUI have no search box), `docs/web-client-chat.md` "Find" and `docs/web-client.md` (Home), and drops the `?find=` words there.
 
 ## How it is verified
 
