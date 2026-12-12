@@ -41,9 +41,9 @@ The last line of the transcript says `Deploying a4538f1 · 2m` and turns into `#
 - **Nothing moves.** The pill has its own row above the box, so it adds one row only while a deploy
   runs. B inserts a line that later changes under the reader, and a failure turns in place into a
   line the owner may have scrolled past.
-- **The end is kept.** A leaves exactly one line in the transcript, in order with what was said
-  around it, so the history shows when it went live or failed. B also keeps it, but only A makes the
-  start and the end two different things: a state while it runs, a record when it is over.
+- **The end is kept, apart from the state.** A shows the run as a state (the pill) and leaves one
+  line when it is over, in order with what was said around it. B has only the one line, so a failure
+  that turns in place can be missed by an owner who scrolled past it.
 
 B costs less (no pill row, no new element above the box); choose it if one more row above the box
 is too much on a phone.
