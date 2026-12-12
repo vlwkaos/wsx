@@ -257,6 +257,27 @@ pub struct StepSkills {
     pub read: Vec<String>,
 }
 
+/// `TaskRecord.skills` as stored: a record from before skill routing holds the old
+/// `task new --skills` names (removed in 5ed4bda7) under the same key, which say nothing now
+/// and are dropped, so the record still reads.
+pub fn read_steps<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Vec<StepSkills>, D::Error> {
+    #[derive(Deserialize)]
+    #[serde(untagged)]
+    enum Stored {
+        Step(StepSkills),
+        Name(#[allow(dead_code)] String),
+    }
+    Ok(Vec::<Stored>::deserialize(deserializer)?
+        .into_iter()
+        .filter_map(|stored| match stored {
+            Stored::Step(step) => Some(step),
+            Stored::Name(_) => None,
+        })
+        .collect())
+}
+
 /// One clean landing of a kind of work: the skills its worker read at a stage, each as
 /// `name@digest` of its description.
 #[derive(Debug, Clone, PartialEq)]
@@ -506,4 +527,29 @@ pub fn note(dir: &Path, picks: &[Pick]) -> Option<String> {
             files.join("; ")
         )
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[derive(Deserialize)]
+    struct Record {
+        #[serde(default, deserialize_with = "read_steps")]
+        skills: Vec<StepSkills>,
+    }
+
+    /// A record written before skill routing (`"skills": ["<name>"]`) still reads; a routed
+    /// step reads whole.
+    #[test]
+    fn old_skill_names_read_as_no_steps() {
+        let old: Record = serde_json::from_str(r#"{"skills":["ui-view-standards"]}"#).unwrap();
+        assert!(old.skills.is_empty());
+        let new: Record = serde_json::from_str(
+            r#"{"skills":[{"step":"review","picked":[{"skill":"vet","why":"named"}],"read":["vet"]}]}"#,
+        )
+        .unwrap();
+        assert_eq!(new.skills[0].step, "review");
+        assert_eq!(new.skills[0].read, ["vet"]);
+    }
 }

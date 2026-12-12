@@ -381,7 +381,11 @@ pub struct TaskRecord {
     pub reviewed: bool,
     /// The skills wsx picked for each step that has begun and the ones its worker read
     /// (`skills::route`). ref: docs/design/skill-routing/README.md
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[serde(
+        default,
+        deserialize_with = "skills::read_steps",
+        skip_serializing_if = "Vec::is_empty"
+    )]
     pub skills: Vec<skills::StepSkills>,
     /// The host sent the worker back once to run the review skill.
     #[serde(
