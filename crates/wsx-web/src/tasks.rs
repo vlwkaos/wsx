@@ -852,12 +852,12 @@ fn threads_and_feed(
     let Ok(mut page) = task::chat::page(dir, &tail, &names, &lines, checks, now, |_| {}) else {
         return (0, Vec::new());
     };
-    task::thread::follow_tasks(&mut page.rows, &you.words);
     let tasks = you
         .tasks
         .get(&dir.chat)
         .map(Vec::as_slice)
         .unwrap_or_default();
+    task::thread::follow_tasks(&mut page.rows, &you.words, tasks);
     let asked = task::owner::asked(approvals);
     task::thread::arrange(&mut page.rows, asks, &asked, tasks, now, past_days);
     let feed = task::feed::of_chat(&page.rows, tasks);

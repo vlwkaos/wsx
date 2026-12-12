@@ -735,7 +735,7 @@ pub struct ChatRow {
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub listed_only: bool,
     /// On a task's root that no log entry wrote: the words that follow the task's number and
-    /// title (`thread::name_root`).
+    /// title (`thread::follow_tasks`).
     #[serde(skip)]
     pub(super) unnamed: Option<String>,
     /// The state of each of `approvals` (`thread::arrange`); the web reads it from the chat's
@@ -823,24 +823,6 @@ impl ChatRow {
     }
 }
 
-/// A card of a task's thread says its title, and so does a task's root no log entry wrote: the
-/// web draws an older page's rows as read here, with no `thread::arrange`.
-fn title_tasks(rows: &mut [ChatRow], tasks: &[super::needs::TaskThread]) {
-    for row in rows.iter_mut() {
-        if let Some(task) = tasks.iter().find(|task| row.task == Some(task.id)) {
-            super::thread::name_root(row, task);
-        }
-    }
-    for about in rows.iter_mut().filter_map(|row| row.about.as_mut()) {
-        let task = tasks
-            .iter()
-            .find(|task| super::thread::task_key(task.id) == about.thread);
-        if let Some(task) = task {
-            about.words = Some(task.title.clone());
-        }
-    }
-}
-
 /// A chat read for a viewer: the page and the approvals that go with it.
 pub struct Reading {
     pub page: Page,
@@ -896,9 +878,8 @@ pub fn read_for(
     };
     let (asks, tasks) = dir.map_or_else(Default::default, |dir| {
         let mut attention = super::needs::Attention::read(store_id, settings.land_auto);
-        super::thread::follow_tasks(&mut page.rows, &attention.words);
         let tasks = attention.tasks.remove(&dir.chat).unwrap_or_default();
-        title_tasks(&mut page.rows, &tasks);
+        super::thread::follow_tasks(&mut page.rows, &attention.words, &tasks);
         (attention.of(&dir.chat), tasks)
     });
     Ok(Reading {

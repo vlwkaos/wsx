@@ -3,7 +3,7 @@
 //! task's event lines fold into one row. ref: docs/design/task-threads.md "Threads"
 
 use serde_json::json;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use wsx_core::task::chat::{
     chat_rows, open_asks, page, paused_until, waiting_task, ChatRow, Names, OpenAsk, RowKind,
     Window,
@@ -15,8 +15,9 @@ use wsx_core::task::feed;
 use wsx_core::task::needs::{Ask, AskKind, TaskThread, Word};
 use wsx_core::task::store::ChatDir;
 use wsx_core::task::thread::{
-    arrange, bars, group_checks, in_main, listed, mark_unread, open_count, open_now, preview,
-    read_since, reading, rows_of, set_life, to_queue, MessageState, ThreadLife, ThreadState,
+    arrange, bars, follow_tasks, group_checks, in_main, listed, mark_unread, open_count, open_now,
+    preview, read_since, reading, rows_of, set_life, to_queue, MessageState, ThreadLife,
+    ThreadState,
 };
 
 #[test]
@@ -769,6 +770,8 @@ fn a_task_root_with_no_line_says_the_tasks_title() {
     let refs: Vec<&ChatEntry> = log.iter().collect();
     let mut rows = chat_rows(&refs, &[], &[], &[], &Names { own: "Atlas" });
     group_checks(&mut rows, &[item("c1", 1), item("c2", 3)]);
+    // ^ The read names the roots (`chat::read_for`), before `arrange`.
+    follow_tasks(&mut rows, &HashMap::new(), &tasks);
     arrange(&mut rows, &asks, &[], &tasks, 200, 3);
     let mut said: Vec<(&str, &str)> = listed(&rows)
         .iter()

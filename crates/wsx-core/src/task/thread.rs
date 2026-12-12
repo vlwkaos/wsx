@@ -737,14 +737,6 @@ fn decided_rows(rows: &mut Vec<ChatRow>, approvals: &[Asked]) {
     }
 }
 
-/// A task's root that no log entry wrote says `#<n> <title>`, then what `group_checks` counted;
-/// one that asks keeps its ask (`mark_asks`).
-pub(super) fn name_root(root: &mut ChatRow, task: &TaskThread) {
-    if let (Some(words), None) = (&root.unnamed, &root.turn) {
-        root.text = format!("{}{words}", task.name());
-    }
-}
-
 /// Give each of the chat's tasks its thread: its root says the task's word, and an open task
 /// with no row in the window gets one that only the list shows. ref: docs/design/approve-feedback
 fn task_roots(rows: &mut Vec<ChatRow>, tasks: &[TaskThread]) {
@@ -762,8 +754,7 @@ fn task_roots(rows: &mut Vec<ChatRow>, tasks: &[TaskThread]) {
             Some(at) => at,
             None if open => {
                 let at = rows.partition_point(|row| row.unix_ms <= task.since_unix_ms);
-                let mut root = ChatRow::line(key.clone(), task.since_unix_ms, String::new());
-                root.unnamed = Some(String::new());
+                let mut root = ChatRow::line(key.clone(), task.since_unix_ms, task.name());
                 root.listed_only = true;
                 rows.insert(at, root);
                 at
@@ -775,7 +766,6 @@ fn task_roots(rows: &mut Vec<ChatRow>, tasks: &[TaskThread]) {
         root.task = Some(task.id);
         root.thread = None;
         root.word = Some(task.word);
-        name_root(root, task);
         if root.thread_state != Some(ThreadState::YourTurn) {
             root.thread_state = Some(match task.word {
                 Word::YourTurn | Word::Stopped => ThreadState::YourTurn,
@@ -835,10 +825,13 @@ pub fn open_now(rows: Vec<ChatRow>, items: &[CheckItem]) -> (Vec<ChatRow>, Vec<C
     (marks, threads)
 }
 
-/// A task's thread follows its task, not who wrote last: while the task is in progress the lead
-/// is working, whatever it wrote.
-pub fn follow_tasks(rows: &mut [ChatRow], words: &HashMap<u32, Word>) {
-    for row in rows {
+/// Rows follow their tasks, the one place a task's word reaches them (the read, `chat::read_for`,
+/// and the feed's, both before `arrange`): a task's thread is in progress while its task is, not
+/// when the lead wrote last; a task's card and a root no log entry wrote say its `#<n> <title>`
+/// (then what `group_checks` counted), unless it asks (`mark_asks` words it); a card of its thread
+/// says its title.
+pub fn follow_tasks(rows: &mut [ChatRow], words: &HashMap<u32, Word>, tasks: &[TaskThread]) {
+    for row in rows.iter_mut() {
         let task = row
             .key
             .strip_prefix("task-")
@@ -848,6 +841,16 @@ pub fn follow_tasks(rows: &mut [ChatRow], words: &HashMap<u32, Word>) {
             && task.is_some_and(|task| words.get(&task) == Some(&Word::InProgress))
         {
             row.thread_state = Some(ThreadState::LeadWorking);
+        }
+        let named = tasks.iter().find(|task| row.task == Some(task.id));
+        if let (Some(task), Some(unnamed), None) = (named, &row.unnamed, &row.turn) {
+            row.text = format!("{}{unnamed}", task.name());
+        }
+    }
+    for about in rows.iter_mut().filter_map(|row| row.about.as_mut()) {
+        let task = tasks.iter().find(|task| task_key(task.id) == about.thread);
+        if let Some(task) = task {
+            about.words = Some(task.title.clone());
         }
     }
 }
