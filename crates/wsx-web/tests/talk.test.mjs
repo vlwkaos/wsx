@@ -27,13 +27,15 @@ const classes = (node) => walk(node).map((vnode) => vnode.props?.class).filter(B
 state.site = { capabilities: [], panels: [] };
 state.tasks = { 7: { main_chat: "mine" }, 8: { main_chat: "other", chats: [{ name: "other-room" }] }, 9: { main_chat: "third" } };
 
-test("each lead keeps one of four peer colors from its project, and projects in a row differ", () => {
-  assert.deepEqual([7, 8, 9, 10, 11].map(leadColor), [4, 1, 2, 3, 4]);
+test("each lead keeps one of five peer colors from its project, and projects in a row differ", () => {
+  assert.deepEqual([7, 8, 9, 10, 11].map(leadColor), [3, 4, 5, 1, 2]);
+  // ^ The ids of `wsx`, `iam-studio`, `pizzahouse` and `kaos` on the owner's site, the projects that talk: four colors gave the last two one.
+  assert.equal(new Set([13, 1342, 916, 5134].map(leadColor)).size, 4);
   assert.equal(writerColor(7, null), leadColor(7), "this chat's own lead");
   assert.equal(writerColor(7, "chat:other"), leadColor(8), "another project's lead, by its project");
   assert.equal(writerColor(7, "chat:other-room"), leadColor(8), "a room of that project has its project's color");
   assert.notEqual(writerColor(7, null), writerColor(7, "chat:other"), "two leads in one card");
-  assert.ok([1, 2, 3, 4].includes(leadColor("chat:unknown")), "a chat no project lists yet");
+  assert.ok([1, 2, 3, 4, 5].includes(leadColor("chat:unknown")), "a chat no project lists yet");
 });
 
 test("an opened talk line is `Name: text` in its lead's color, with no bubble in it", () => {

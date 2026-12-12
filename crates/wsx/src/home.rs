@@ -1004,6 +1004,12 @@ impl Home {
         let Some(view) = &mut self.view else {
             return;
         };
+        view.chat.place_leads(
+            self.chats
+                .iter()
+                .map(|row| (row.chat.clone(), self.projects[row.project].0.clone()))
+                .collect(),
+        );
         view.chat.mentions.chats = self
             .chats
             .iter()

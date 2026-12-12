@@ -477,6 +477,8 @@ struct Read {
 
 pub struct ChatScreen {
     pub project: String,
+    /// Whose color each writer's name takes (`theme::Leads`); Home fills in the other chats' projects.
+    leads: crate::ui::theme::Leads,
     /// The chat this one talks to; none is the lead.
     pub chat: Option<String>,
     main: PathBuf,
@@ -608,6 +610,13 @@ struct Wrapped {
 type Answer = (String, bool, Option<String>);
 
 impl ChatScreen {
+    /// The project that runs each other chat, by chat name: a lead keeps its project's color in every chat.
+    pub fn place_leads(&mut self, peers: std::collections::HashMap<String, String>) {
+        if self.leads.place(peers) {
+            self.layouts.borrow_mut().clear();
+        }
+    }
+
     pub fn new(project: String, main: PathBuf, chat: Option<String>) -> Self {
         let store = store::project_id(&project, &main);
         // ^ The names before the first read, which reads them again.
@@ -616,6 +625,7 @@ impl ChatScreen {
             name: shown.clone(),
             shown,
             private: false,
+            leads: crate::ui::theme::Leads::new(&project),
             project,
             chat,
             main,
@@ -2218,7 +2228,7 @@ impl ChatScreen {
             &self.opened,
             &self.bars,
             &self.skill_names(),
-            &self.project,
+            &self.leads,
         ));
         self.laid.set(self.laid.get() + 1);
         layouts.insert(key, made.clone());

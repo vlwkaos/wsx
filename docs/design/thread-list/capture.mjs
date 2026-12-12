@@ -17,25 +17,31 @@ await pair(page, url, code);
 await page.send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-reduced-motion", value: "reduce" }] });
 
 if (journey === "screens") {
-  await page.go("#/c/lead");
-  await until("!!document.querySelector('.log .replying')", "no replying line in the main chat");
-  await pause(900);
-  await page.evaluate("(() => { const log = document.querySelector('.log'); log.scrollTop = log.scrollHeight; })()");
-  // ^ The working mark is one dot where the words already say who works: the header, the thread's bar, the replying line.
-  const marks = await page.evaluate("['.bar-state', '.thread-bar', '.replying'].map((at) => [at, document.querySelectorAll(`${at} .typing-dot`).length])");
-  console.log("typing marks", JSON.stringify(marks));
-  if (JSON.stringify(marks) !== JSON.stringify([[".bar-state", 1], [".thread-bar", 0], [".replying", 1]])) throw new Error(`typing marks: ${JSON.stringify(marks)}`);
-  if (await page.evaluate("!!document.querySelector('.thread-unread')")) throw new Error("an unread dot is still drawn");
-  await shot("chat-replying-390");
-  await press(".log .replying");
-  await until("location.hash.includes('thread') && !!document.querySelector('dialog .typing')", "the line did not open the thread with its typing bubble");
-  console.log("opened", await page.evaluate("location.hash"));
-  await shot("thread-working-390");
-  await page.go("#/");
-  await page.go("#/c/lead/threads");
-  await until("!!document.querySelector('.reservoir-past')", "no Threads list");
-  console.log("rows", await page.evaluate("document.querySelectorAll('.reservoir .need').length"));
-  await shot("threads-390");
+  // ^ Both schemes, as Settings > Appearance sets one; the dark captures keep their names.
+  for (const scheme of ["dark", "light"]) {
+    const tag = scheme === "dark" ? "" : "-light";
+    await page.go("#/");
+    await page.evaluate(`document.documentElement.dataset.scheme = ${JSON.stringify(scheme)}`);
+    await page.go("#/c/lead");
+    await until("!!document.querySelector('.log .replying')", "no replying line in the main chat");
+    await pause(900);
+    await page.evaluate("(() => { const log = document.querySelector('.log'); log.scrollTop = log.scrollHeight; })()");
+    // ^ The working mark is one dot where the words already say who works: the header, the thread's bar, the replying line.
+    const marks = await page.evaluate("['.bar-state', '.thread-bar', '.replying'].map((at) => [at, document.querySelectorAll(`${at} .typing-dot`).length])");
+    console.log("typing marks", JSON.stringify(marks));
+    if (JSON.stringify(marks) !== JSON.stringify([[".bar-state", 1], [".thread-bar", 0], [".replying", 1]])) throw new Error(`typing marks: ${JSON.stringify(marks)}`);
+    if (await page.evaluate("!!document.querySelector('.thread-unread')")) throw new Error("an unread dot is still drawn");
+    await shot(`chat-replying${tag}-390`);
+    await press(".log .replying");
+    await until("location.hash.includes('thread') && !!document.querySelector('dialog .typing')", "the line did not open the thread with its typing bubble");
+    console.log("opened", await page.evaluate("location.hash"));
+    await shot(`thread-working${tag}-390`);
+    await page.go("#/");
+    await page.go("#/c/lead/threads");
+    await until("!!document.querySelector('.reservoir-past')", "no Threads list");
+    console.log("rows", await page.evaluate("document.querySelectorAll('.reservoir .need').length"));
+    await shot(`threads${tag}-390`);
+  }
 } else {
   const ROW = ".reservoir .need[data-key=reply-81]";
   const text = (selector) => `(document.querySelector(${JSON.stringify(selector)})?.textContent ?? "").replace(/\\s+/g, " ").trim()`;

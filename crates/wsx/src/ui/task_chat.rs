@@ -663,8 +663,8 @@ fn clock(unix_ms: u64) -> String {
 /// limit or note as one muted line (`chat_rows`). A link shows its words underlined, the selected one reversed; the second
 /// value is the line of the selected link. The heading of the `marked` message is reversed.
 /// `bars`: a thread's bar under its root, by row key (`ChatScreen::bars`), a link. `skills`: the
-/// names a message's skill words are read against. `lead`: this chat's own lead's key (its project), whose color
-/// its messages' names take as another chat's lead takes its own (`theme::lead_color`).
+/// names a message's skill words are read against. `leads`: whose color each writer's name takes, this chat's own
+/// lead's included (`theme::Leads`).
 #[allow(clippy::too_many_arguments)]
 pub fn row_lines(
     rows: &[ChatRow],
@@ -675,7 +675,7 @@ pub fn row_lines(
     opened: &HashSet<String>,
     bars: &HashMap<String, String>,
     skills: &[String],
-    lead: &str,
+    leads: &theme::Leads,
 ) -> RowLayout {
     let mut hits = Hits::new();
     // ^ A thread's bar: one line under its row, the row's last link.
@@ -726,8 +726,8 @@ pub fn row_lines(
         let before = index.checked_sub(1).map(|at| &rows[at]);
         let color = match &row.author {
             Some(Speaker::Owner) => theme::ACCENT,
-            Some(Speaker::Peer(party)) => theme::lead_color(&party.key()),
-            _ => theme::lead_color(lead),
+            Some(Speaker::Peer(party)) => leads.color(Some(&party.key())),
+            _ => leads.color(None),
         };
         let name = row.name.clone().unwrap_or_default();
         if row.queued {
@@ -762,7 +762,7 @@ pub fn row_lines(
             if on {
                 selected_line = Some(lines.len());
             }
-            let (muted, link) = muted_lines(row, width, opened.contains(&row.key), on, lead);
+            let (muted, link) = muted_lines(row, width, opened.contains(&row.key), on, leads);
             if let Some(columns) = link {
                 hits.entry(lines.len())
                     .or_default()
@@ -1072,7 +1072,7 @@ fn muted_lines(
     width: usize,
     open: bool,
     on: bool,
-    lead: &str,
+    leads: &theme::Leads,
 ) -> (Vec<Line<'static>>, Option<Range<usize>>) {
     let faint = Style::default().fg(theme::TEXT_MUTED);
     let more = row.kind == RowKind::Talk;
@@ -1124,15 +1124,15 @@ fn muted_lines(
             .filter(|name| row.kind == RowKind::Talk && !name.is_empty());
         let tag = row.tag.as_deref().unwrap_or_default();
         let peer_key = match &row.author {
-            Some(Speaker::Peer(party)) => party.key(),
-            _ => String::new(),
+            Some(Speaker::Peer(party)) => Some(party.key()),
+            _ => None,
         };
         match name.and_then(|name| name_in_head(tag, name, &shown).map(|at| (at, name.len()))) {
             Some((at, len)) => {
                 spans.push(Span::styled(shown[..at].to_string(), style));
                 spans.push(Span::styled(
                     shown[at..at + len].to_string(),
-                    Style::default().fg(theme::lead_color(&peer_key)),
+                    Style::default().fg(leads.color(peer_key.as_deref())),
                 ));
                 spans.push(Span::styled(shown[at + len..].to_string(), style));
             }
@@ -1151,7 +1151,7 @@ fn muted_lines(
         // ^ Each message as `Name: text`, the whole text, the name in its lead's color: the card opened looks as
         // the web's does, with no label of its own.
         for said in &row.said {
-            let color = theme::lead_color(said.peer.as_deref().unwrap_or(lead));
+            let color = leads.color(said.peer.as_deref());
             let head = format!("{}: ", said.name);
             let indent = " ".repeat(2 + head.chars().count());
             let mut first = true;
@@ -1564,9 +1564,16 @@ mod tests {
         row.said = vec![
             said("Beaver", Some("chat:other"), "one\nsecond paragraph"),
             said("Rowan", None, "two"),
+            said("Fern", Some("chat:room"), "three"),
         ];
         let rows = vec![row];
         let opened = HashSet::from(["talk-1".to_string()]);
+        // ^ `other` is run by project "elsewhere"; this chat's own lead is of "mine", and so is the room `room`.
+        let mut leads = theme::Leads::new("mine");
+        leads.place(HashMap::from([
+            ("other".into(), "elsewhere".into()),
+            ("room".into(), "mine".into()),
+        ]));
         let layout = row_lines(
             &rows,
             0,
@@ -1576,7 +1583,7 @@ mod tests {
             &opened,
             &HashMap::new(),
             &[],
-            "mine",
+            &leads,
         );
         let text = |line: &Line| {
             line.spans
@@ -1601,10 +1608,12 @@ mod tests {
             .iter()
             .any(|line| text(line).contains("(lead)")));
         let color = |name: &str| named(name).spans[1].style.fg;
-        assert_eq!(color("Beaver"), Some(theme::lead_color("chat:other")));
+        assert_eq!(color("Beaver"), Some(theme::lead_color("elsewhere")));
         assert_eq!(color("Rowan"), Some(theme::lead_color("mine")));
         assert_ne!(color("Rowan"), Some(theme::ACCENT));
-        assert_ne!(theme::lead_color("chat:other"), theme::ACCENT);
+        // ^ A room's lead as a peer takes its project's color, the one this chat's own lead has.
+        assert_eq!(color("Fern"), color("Rowan"));
+        assert_ne!(theme::lead_color("elsewhere"), theme::ACCENT);
     }
 
     /// A bar's state word has the tone of its state (your turn the attention color, as the web's

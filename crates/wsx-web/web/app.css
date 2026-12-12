@@ -939,6 +939,7 @@ body[data-short] .app:not([data-wide]) .slash { max-height: calc(var(--size-cont
 [data-peer="2"] { --speaker: var(--color-peer-2); }
 [data-peer="3"] { --speaker: var(--color-peer-3); }
 [data-peer="4"] { --speaker: var(--color-peer-4); }
+[data-peer="5"] { --speaker: var(--color-peer-5); }
 [data-speaker] .bubble-author { color: var(--speaker); }
 /* Another project's manager is a link to its chat: underlined, 44 px high and wide on the touch rule while the negative margin keeps the name's own line height. */
 a.bubble-author { align-self: flex-start; display: flex; align-items: center; min-width: var(--size-control); min-height: var(--size-control); margin-block: calc(-1 * var(--space-3)); text-decoration: none; }

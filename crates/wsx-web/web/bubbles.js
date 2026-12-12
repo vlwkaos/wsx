@@ -102,7 +102,7 @@ const MessageMark = ({ state }) => html`
 // ^ Every lead keeps one of the `color-peer-N` colors (docs/web-themes.md "Tokens"), from its
 // project: the project's id, so two projects in a row never share one; a name of a chat the site
 // has no project for yet is hashed. This chat's lead has its own too; the accent stays the owner's.
-const PEER_COLORS = 4;
+const PEER_COLORS = 5;
 export const leadColor = (project) => {
   if (typeof project === "number") return project % PEER_COLORS + 1;
   let hash = 0;
