@@ -84,7 +84,12 @@ try:
         grab("tui-activity-80")
         print(home_text, tui.text(), sep="\n")
         assert "web-income · Rowan · iam-studio" in home_text, home_text
-        assert "web-income · main · iam-studio" in tui.text(), tui.text()
+        activity = tui.text().splitlines()
+        first = next(at for at, line in enumerate(activity) if "web-income · main · iam-studio" in line)
+        assert "Rowan: The page is built" in activity[first + 1] and "iam-studio" not in activity[first + 1], activity[first + 1]
+        home = home_text.splitlines()
+        first = next(at for at, line in enumerate(home) if "web-income · Rowan · iam-studio" in line)
+        assert "The page is built" in home[first + 1] and "iam-studio" not in home[first + 1], home[first + 1]
     finally:
         tui.close()
 

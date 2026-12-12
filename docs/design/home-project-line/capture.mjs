@@ -55,6 +55,13 @@ if (args[0] === "--tui") {
     if (!row || !row[0].includes("Rowan · iam-studio") || row[1].includes("iam-studio")) throw new Error(`the project is not on line 1: ${JSON.stringify(lines)}`);
     const main = await page.evaluate(`document.querySelectorAll('.home-row .row-proj').length`);
     if (main !== 0) throw new Error(`a main chat row names a project: ${main}`);
+    // ^ Line 2 of an unread chat is bold; the long project is cut (its line overflows) while the name, lead and time are whole.
+    const look = JSON.parse(await page.evaluate(`JSON.stringify([...document.querySelectorAll('.chat-row')].map((row) => {
+      const name = row.querySelector('.row-name'), box = name.getBoundingClientRect(), time = row.querySelector('.time').getBoundingClientRect();
+      return { weight: Number(getComputedStyle(row.querySelector('.row-context')).fontWeight), cut: name.scrollWidth > name.clientWidth, noOverlap: box.right <= time.left,
+        proj: getComputedStyle(row.querySelector('.row-proj')).color === getComputedStyle(row.querySelector('.row-lead')).color };
+    }))`));
+    if (!look.every((row) => row.weight >= 600 && row.noOverlap && row.proj) || look.map((row) => row.cut).join() !== "false,true") throw new Error(`row look: ${JSON.stringify(look)}`);
     await shot(`home-390-${scheme}`);
     await lint.lint(`home-${scheme}`);
     console.log(`web 390 ${scheme}: ${JSON.stringify(lines)}`);
