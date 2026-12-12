@@ -711,7 +711,7 @@ export function Manager({ project: id, sheet = null, task = null, item = null, c
 
   // ^ What waits for the owner, one row a thread (docs/web-client-tasks.md "Project screen").
   const waitingForYou = overview?.for_you ?? [];
-  const [routineList, setRoutineList] = useRoutines(id, !room && chatIn, chat?.rows?.at(-1)?.key);
+  const [routineList, setRoutineList] = useRoutines(id, !room && ready, chat?.rows?.at(-1)?.key);
   // ^ A chat's Threads list is the server's (wsx-core `thread::listed`), whole in every read.
   const threadRows = chat?.threads ?? [];
   // ^ Opening a thread with a reply not read yet reads it (`wsx chat read-thread`).
