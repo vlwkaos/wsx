@@ -284,7 +284,7 @@ wsx secret sessions on|off -p <project>                           # new owner se
 | The broker refuses | `secret_store.rs`: `wsx secret set` as a worker, `wsx session send-text` as a chat on a project whose sessions get values | exit 2 |
 | wsx's own sessions get nothing; a deploy outlives wsxd | `secret_store.rs`: with demo's switch on, the chat runner's environment (`ps -E`); a deploy that runs `wsx daemon restart` | No stored name in the runner, so none in what its broker runs. The deploy is recorded as a success and its output holds `‹DEPLOY_KEY›` |
 | A check starts only with names | `secret::tests::stored_names_are_empty_only_when_no_wsxd_runs` | No wsxd: no names. A wsxd that cannot be asked: an error, so the check keeps only `host::CHECK_ENV` |
-| No agent reaches the pasteboard | `task::boundary::pasteboard_tests`, run by the host | Every profile denies `com.apple.pasteboard.1`; `pbpaste` fails under it; headless Chrome renders under it, with `--no-sandbox`: its own sandbox cannot start inside any Seatbelt profile |
+| No agent reaches the pasteboard | `task::boundary::pasteboard_tests`, run by the host | Every profile denies `com.apple.pasteboard.1`; `pbpaste` fails under it |
 
 ## Pictures
 
@@ -306,4 +306,4 @@ The owner (wsx 6678) said yes to each recommendation:
 2. **Routines an agent added or changed.** Every routine gets Global plus its project's values, whoever wrote it. wsx's instruction text is the guard (`secret::ROUTINE_GUARD` in `wsx routine add|edit --help`, `wsx project --help` and the chat instructions; [tasks.md](tasks.md) "Routines"). An agent that ignores it can still reach a value.
 3. **Owner sessions.** A per-project switch *My new sessions get these*, off by default.
 4. **The gate.** A passkey check for each reveal and each Save, with no window.
-5. **The Mac's pasteboard.** Every agent profile denies `com.apple.pasteboard.1` (`boundary.rs` `PASTEBOARD_DENY`); headless Chrome still runs under it.
+5. **The Mac's pasteboard.** Every agent profile denies `com.apple.pasteboard.1` (`boundary.rs` `PASTEBOARD_DENY`).

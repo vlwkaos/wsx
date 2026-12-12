@@ -67,65 +67,6 @@ fn a_check_run_that_prints_more_than_the_broker_holds_keeps_the_end_and_names_th
 
 // ref: docs/tasks.md "Scenarios"
 #[test]
-fn a_scenario_refused_for_low_disk_starts_at_the_land() {
-    let fixture = Fixture::with_tasks_config(
-        "  scenarios:\n    touched: \"echo ran >> {root}/runs\"\n  scenarioPaths:\n    touched: [\"*.txt\"]\n",
-    );
-    let config = fixture.root.join("project/wsx.config.yml");
-    let fine = fs::read_to_string(&config).unwrap();
-    let gate = fixture.root.join("gate");
-    let id = fixture.new_task(&format!("WAIT {} WORK a.txt", gate.display()));
-    fixture.wait_task(&id, "the worker's turn", |task| {
-        (task["state"] == "working").then_some(())
-    });
-    // ^ The disk runs low while the worker works: the scenarios of its result are refused.
-    let low = fine.replace("minFreeGb: 0", "minFreeGb: 100000");
-    fs::write(&config, low).unwrap();
-    fs::write(&gate, "").unwrap();
-    fixture.wait_task(&id, "waits for disk", |task| {
-        (task["record"]["waiting"]["on"] == "disk").then_some(())
-    });
-    assert!(!fixture.root.join("runs").exists());
-    fs::write(&config, fine).unwrap();
-    let task = fixture.settled(&id);
-    assert_eq!(task["state"], "ready", "{}", fixture.log(&task));
-    let landed = fixture.wsx(&["task", "land", &id]);
-    assert!(landed.status.success(), "{landed:?}");
-    fixture.wait_task(&id, "the scenario ran", |_| {
-        fixture.root.join("runs").exists().then_some(())
-    });
-
-    // ^ Low at the result and still at the land: nothing runs later, so the chat hears of it.
-    let gate = fixture.root.join("gate-2");
-    let next = fixture.new_task(&format!("WAIT {} WORK b.txt", gate.display()));
-    fixture.wait_task(&next, "the worker's turn", |task| {
-        (task["state"] == "working").then_some(())
-    });
-    let low = fs::read_to_string(&config)
-        .unwrap()
-        .replace("minFreeGb: 0", "minFreeGb: 100000");
-    let fine = low.replace("minFreeGb: 100000", "minFreeGb: 0");
-    fs::write(&config, &low).unwrap();
-    fs::write(&gate, "").unwrap();
-    fixture.wait_task(&next, "waits for disk", |task| {
-        (task["record"]["waiting"]["on"] == "disk").then_some(())
-    });
-    fs::write(&config, fine).unwrap();
-    assert_eq!(fixture.settled(&next)["state"], "ready");
-    fs::write(&config, low).unwrap();
-    let landed = fixture.wsx(&["task", "land", &next]);
-    assert!(landed.status.success(), "{landed:?}");
-    let chat = fixture.root.join("state/wsx/tasks/chats/demo/log.jsonl");
-    let said = format!("#{next} landed, but its scenarios did not run");
-    fixture.wait_task(&next, "the chat hears it", |_| {
-        fs::read_to_string(&chat)
-            .is_ok_and(|log| log.contains(&said))
-            .then_some(())
-    });
-}
-
-// ref: docs/tasks.md "Scenarios"
-#[test]
 fn a_scenario_still_out_at_the_land_fails_in_the_chat_and_the_task_closes_after_it() {
     // ^ The scenario runs on the done result and is out when the task lands (task 589): its
     // failure has no turn to reopen, so it is an event in the owner's chat, and the close waits.

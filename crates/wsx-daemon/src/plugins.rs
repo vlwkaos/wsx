@@ -366,7 +366,8 @@ mod tests {
         fs::create_dir_all(&root).unwrap();
         let mut plugin = sidecar_manifest("view", 0);
         // ^ The system shell runs the script: a new executable file waits for macOS's first-launch
-        // check, which a loaded Mac queues past the bound below.
+        // check, which a loaded Mac queues for long. The timeout is the plugin's feature, not
+        // this test's: it is an hour here and nextest's slow-timeout ends a hang.
         plugin.command = [
             "/bin/sh",
             "-c",
@@ -385,7 +386,7 @@ mod tests {
                 rows: 10,
                 generation: 3,
             },
-            Duration::from_secs(30),
+            Duration::from_secs(3600),
         )
         .unwrap();
         assert_eq!(view.epoch, 7);

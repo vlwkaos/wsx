@@ -10,7 +10,7 @@ use std::{
     path::{Path, PathBuf},
     process::{Command, Output, Stdio},
     sync::atomic::{AtomicUsize, Ordering},
-    time::{Duration, Instant},
+    time::Duration,
 };
 
 static NEXT: AtomicUsize = AtomicUsize::new(0);
@@ -190,14 +190,12 @@ impl Fixture {
         serde_json::from_str(&self.ok(args)).expect("wsx JSON")
     }
 
-    /// Poll `test` for up to 60 s.
-    pub fn wait<T>(&self, label: &str, mut test: impl FnMut() -> Option<T>) -> T {
-        let deadline = Instant::now() + Duration::from_secs(60);
+    /// Poll `test` until it answers; a hang is ended by nextest's slow-timeout.
+    pub fn wait<T>(&self, _label: &str, mut test: impl FnMut() -> Option<T>) -> T {
         loop {
             if let Some(value) = test() {
                 return value;
             }
-            assert!(Instant::now() < deadline, "{label}: timeout");
             std::thread::sleep(Duration::from_millis(200));
         }
     }

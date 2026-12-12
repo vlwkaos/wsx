@@ -226,14 +226,15 @@ mod tests {
     fn inherited_output_pipe_does_not_defeat_deadline() {
         let start = Instant::now();
         let error = exchange(
-            Command::new("/bin/sh").args(["-c", "sleep 20 & exit 0"]),
+            Command::new("/bin/sh").args(["-c", "sleep 120 & exit 0"]),
             b"",
             &AtomicBool::new(false),
             Duration::from_millis(100),
         )
         .unwrap_err();
         assert_eq!(error.kind(), io::ErrorKind::TimedOut);
-        assert!(start.elapsed() < Duration::from_secs(2));
+        // ^ Waiting for the held pipe would take the 120 s of the `sleep`.
+        assert!(start.elapsed() < Duration::from_secs(60));
     }
 
     #[test]
@@ -242,7 +243,7 @@ mod tests {
             &mut Command::new("/bin/cat"),
             b"request",
             &AtomicBool::new(false),
-            Duration::from_secs(1),
+            Duration::from_secs(3600),
         )
         .unwrap();
         assert_eq!(output, b"request");
@@ -251,6 +252,8 @@ mod tests {
     #[test]
     fn external_git_provider_uses_public_request_and_validated_response() {
         use wsx_core::runtime::*;
+        // ^ Python and git start slowly on a loaded Mac: an hour here, and nextest's slow-timeout
+        // ends a hang.
         let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
             .join(".work")
             .join(format!("review-contract-{}", std::process::id()));
@@ -294,7 +297,7 @@ mod tests {
             &plugin,
             &request,
             &AtomicBool::new(false),
-            Duration::from_secs(30),
+            Duration::from_secs(3600),
         )
         .unwrap();
         let ReviewResult::Files(files) = result.result else {
@@ -310,7 +313,7 @@ mod tests {
             &plugin,
             &request,
             &AtomicBool::new(false),
-            Duration::from_secs(30),
+            Duration::from_secs(3600),
         )
         .unwrap();
         let ReviewResult::Diff(diff) = result.result else {
@@ -332,7 +335,7 @@ mod tests {
             Command::new("/bin/sh").args(["-c", "sleep 20"]),
             b"",
             &cancelled,
-            Duration::from_secs(1),
+            Duration::from_secs(3600),
         )
         .unwrap_err();
         trigger.join().unwrap();

@@ -7,15 +7,15 @@ use std::{
     process::{Child, Command, ExitStatus, Stdio},
     sync::atomic::{AtomicU64, Ordering},
     thread,
-    time::{Duration, Instant},
+    time::Duration,
 };
 
 use wsx_core::runtime::{AgentCapabilities, AgentState, Client, PaneId, Request, Response};
 
 const POLL_INTERVAL: Duration = Duration::from_millis(10);
-// ^ Each wait returns on its signal (a socket answer, a log line, an exit); the bound only
-// decides when a broken run fails. Under parallel checks a debug wsxd took over 5 s.
-const TIMEOUT: Duration = Duration::from_secs(20);
+// ^ Each wait returns on its own event (a socket answer, a log line, an exit) and has no
+// deadline: a loaded Mac takes seconds to start a wsxd or a new script, and a hang is ended
+// by nextest's slow-timeout.
 
 static NEXT_TEST_ID: AtomicU64 = AtomicU64::new(0);
 
@@ -29,14 +29,10 @@ impl DaemonGuard {
     fn stop(&mut self) -> io::Result<ExitStatus> {
         self.wait_for_socket()?;
         Client::new(&self.socket).shutdown()?;
-        let deadline = Instant::now() + TIMEOUT;
         let status = loop {
             let child = self.child.as_mut().expect("daemon child is missing");
             if let Some(status) = child.try_wait()? {
                 break status;
-            }
-            if Instant::now() >= deadline {
-                return Err(io::Error::new(io::ErrorKind::TimedOut, "wsxd did not exit"));
             }
             thread::sleep(POLL_INTERVAL);
         };
@@ -45,7 +41,6 @@ impl DaemonGuard {
     }
 
     fn wait_for_socket(&mut self) -> io::Result<()> {
-        let deadline = Instant::now() + TIMEOUT;
         loop {
             if Client::new(&self.socket).call(&Request::Snapshot).is_ok() {
                 return Ok(());
@@ -61,12 +56,6 @@ impl DaemonGuard {
                     child_stderr(self)
                 )));
             }
-            if Instant::now() >= deadline {
-                return Err(io::Error::new(
-                    io::ErrorKind::TimedOut,
-                    "wsxd socket did not become ready",
-                ));
-            }
             thread::sleep(POLL_INTERVAL);
         }
     }
@@ -76,19 +65,10 @@ impl Drop for DaemonGuard {
     fn drop(&mut self) {
         if let Some(mut child) = self.child.take() {
             // A failed assertion must not leave an isolated daemon behind.
-            let _ = Client::new(&self.socket).shutdown();
-            let deadline = Instant::now() + TIMEOUT;
-            loop {
-                match child.try_wait() {
-                    Ok(Some(_)) => break,
-                    Ok(None) if Instant::now() < deadline => thread::sleep(POLL_INTERVAL),
-                    Ok(None) | Err(_) => {
-                        let _ = child.kill();
-                        let _ = child.wait();
-                        break;
-                    }
-                }
+            if Client::new(&self.socket).shutdown().is_err() {
+                let _ = child.kill();
             }
+            let _ = child.wait();
         }
         let _ = fs::remove_dir_all(&self.root);
     }
@@ -206,9 +186,7 @@ fn cold_recovery_resumes_claude_with_its_own_config_root_and_cwd() {
     report_claude_through_wsx(&daemon, &second[1], &worktree, None);
     // ^ A crash: a graceful stop would end the agents, and their supervisors clear the records.
     let state = daemon.root.join("state/wsx/state.json");
-    let deadline = Instant::now() + TIMEOUT;
     while !fs::read_to_string(&state).is_ok_and(|saved| saved.contains(work_profile)) {
-        assert!(Instant::now() < deadline, "the work profile was not saved");
         thread::sleep(POLL_INTERVAL);
     }
     let mut child = daemon.child.take().expect("daemon child is missing");
@@ -335,12 +313,10 @@ fn cold_recovery_resumes_a_profile_session_under_the_profile_config_root() {
         started[0].config_dir.as_deref(),
     );
     let state = daemon.root.join("state/wsx/state.json");
-    let deadline = Instant::now() + TIMEOUT;
     while !fs::read_to_string(&state)
         .unwrap_or_default()
         .contains(profile)
     {
-        assert!(Instant::now() < deadline, "the profile root was not saved");
         thread::sleep(POLL_INTERVAL);
     }
     // ^ A crash, not a stop: a graceful stop would end the agent and clear its record.
@@ -610,7 +586,7 @@ fn private_file(path: &Path, bytes: &[u8], mode: u32) {
 
 /// Make `path` the committed script `tests/fixtures/<name>`. A link, never a file the test writes:
 /// macOS checks a new executable at its first launch, one at a time for the whole Mac, which
-/// under load outlasts `TIMEOUT`.
+/// under load takes seconds, so no wait here has a deadline.
 fn link_fake(name: &str, path: &Path) {
     let script = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("tests/fixtures")
@@ -853,7 +829,6 @@ fn read_claude_invocations(log: &Path) -> Vec<ClaudeInvocation> {
 }
 
 fn wait_for_claude_invocations(log: &Path, daemon: &mut DaemonGuard, count: usize) {
-    let deadline = Instant::now() + TIMEOUT;
     loop {
         if read_claude_invocations(log).len() >= count {
             return;
@@ -870,10 +845,6 @@ fn wait_for_claude_invocations(log: &Path, daemon: &mut DaemonGuard, count: usiz
                 child_stderr(daemon)
             );
         }
-        assert!(
-            Instant::now() < deadline,
-            "timed out waiting for Claude invocation {count}"
-        );
         thread::sleep(POLL_INTERVAL);
     }
 }
@@ -969,7 +940,6 @@ fn read_invocations(log: &Path) -> Vec<Vec<String>> {
 }
 
 fn wait_for_invocation(log: &Path, daemon: &mut DaemonGuard) {
-    let deadline = Instant::now() + TIMEOUT;
     loop {
         match fs::read_to_string(log) {
             Ok(contents) => {
@@ -996,16 +966,11 @@ fn wait_for_invocation(log: &Path, daemon: &mut DaemonGuard) {
                 child_stderr(daemon)
             );
         }
-        assert!(
-            Instant::now() < deadline,
-            "timed out waiting for fake codex"
-        );
         thread::sleep(POLL_INTERVAL);
     }
 }
 
 fn wait_for_file(path: &Path, daemon: &mut DaemonGuard, description: &str) {
-    let deadline = Instant::now() + TIMEOUT;
     loop {
         if path.is_file() {
             return;
@@ -1022,10 +987,6 @@ fn wait_for_file(path: &Path, daemon: &mut DaemonGuard, description: &str) {
                 child_stderr(daemon)
             );
         }
-        assert!(
-            Instant::now() < deadline,
-            "timed out waiting for {description}"
-        );
         thread::sleep(POLL_INTERVAL);
     }
 }

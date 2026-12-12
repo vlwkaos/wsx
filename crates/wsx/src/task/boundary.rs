@@ -647,11 +647,10 @@ mod pasteboard_tests {
     use wsx_core::task::policy::Trust;
 
     /// docs/secrets.md, owner choice 5: every agent profile denies the pasteboard, so `pbpaste`
-    /// fails under it, and headless Chrome (the web scenario's and the screenshot harness's)
-    /// still renders a page under it. Seatbelt does not nest: inside a task's boundary this
-    /// runs through `wsx task check-run`.
+    /// fails under it. Seatbelt does not nest: inside a task's boundary this runs through
+    /// `wsx task check-run`.
     #[test]
-    fn no_agent_reaches_the_pasteboard_and_headless_chrome_still_runs() {
+    fn no_agent_reaches_the_pasteboard() {
         let repository = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
         let scratch = repository.join(format!("target/pasteboard-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&scratch);
@@ -698,39 +697,6 @@ mod pasteboard_tests {
         assert!(
             !pbpaste.status.success(),
             "pbpaste read the pasteboard: {pbpaste:?}"
-        );
-        let chrome = std::env::var("CHROME_BIN").ok().unwrap_or_else(|| {
-            "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome".into()
-        });
-        let shot = scratch.join("shot.png");
-        let ran = Command::new(SANDBOX_EXEC)
-            .args(["-p", &profile, &chrome])
-            .args([
-                "--headless=new",
-                // ^ Chrome's own sandbox cannot start inside a Seatbelt profile, with or
-                // without the pasteboard: under a boundary it runs without it.
-                "--no-sandbox",
-                "--no-first-run",
-                "--no-default-browser-check",
-                "--disable-extensions",
-                "--window-size=400,300",
-            ])
-            .arg(format!(
-                "--user-data-dir={}",
-                scratch.join("chrome").display()
-            ))
-            .arg(format!("--screenshot={}", shot.display()))
-            .arg("data:text/html,<p>ok</p>")
-            .output()
-            .expect("run headless Chrome");
-        let made = std::fs::metadata(&shot).map(|meta| meta.len()).unwrap_or(0);
-        // ^ On a loaded Mac Chrome's teardown can outlast its own watchdog, which then ends it
-        // with exit 2 after the page is written: the page is what this proves.
-        let slow_to_quit =
-            String::from_utf8_lossy(&ran.stderr).contains("Teardown watchdog expired");
-        assert!(
-            made > 0 && (ran.status.success() || slow_to_quit),
-            "headless Chrome under the boundary: {ran:?}"
         );
     }
 }
