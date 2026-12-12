@@ -51,8 +51,8 @@ function open() {
     parentElement: { style: { setProperty() {} } },
     get scrollHeight() { return this.children.length * ROW; },
     get scrollTop() { return top; },
-    set scrollTop(value) { top = Math.min(Math.max(value, 0), this.scrollHeight - BOX); },
-    getBoundingClientRect: () => ({ top: 0 }),
+    set scrollTop(value) { top = Math.min(Math.max(value, 0), this.scrollHeight - this.clientHeight); },
+    getBoundingClientRect() { return { top: 0, bottom: this.clientHeight }; },
     querySelector: () => null,
     addEventListener: (kind, fn) => { listeners[kind] = fn; },
     removeEventListener: () => {},
@@ -81,7 +81,7 @@ function open() {
     log, addRow, emit, scroll, drag, wheel, render,
     resize: () => resized(),
     away: () => render().away,
-    end: () => log.scrollHeight - BOX,
+    end: () => log.scrollHeight - log.clientHeight,
     jump: () => { clock += 16; render().toEnd(); },
   };
 }
@@ -221,6 +221,37 @@ test("a render as a flick leaves the end does not pull the log back", () => {
   page.log.scrollTop = own;
   page.resize();
   assert.equal(page.log.scrollTop, own);
+});
+
+// ^ The keyboard shrinks the log from its bottom (main.js `followViewport` pins the page to the
+// visual viewport): the row at the bottom edge stays at it, and comes back when the keyboard closes.
+test("a box that shrinks from the bottom keeps the row at its bottom edge, and gives it back", () => {
+  const page = open();
+  page.scroll(page.end() - 400);
+  const place = page.log.scrollTop;
+  const bottom = () => page.log.scrollTop + page.log.clientHeight;
+  const edge = bottom();
+  for (const height of [BOX - 100, BOX - 250, BOX - 380]) {
+    page.log.clientHeight = height;
+    page.resize();
+    assert.equal(bottom(), edge, `with a box of ${height}`);
+  }
+  assert.equal(page.away(), true);
+  for (const height of [BOX - 250, BOX]) {
+    page.log.clientHeight = height;
+    page.resize();
+  }
+  assert.equal(page.log.scrollTop, place);
+});
+
+test("a box that shrinks under a reader at the end keeps the end", () => {
+  const page = open();
+  page.log.clientHeight = BOX - 380;
+  page.resize();
+  atEnd(page, "with the keyboard up");
+  page.log.clientHeight = BOX;
+  page.resize();
+  assert.equal(page.log.scrollTop, page.end());
 });
 
 test("rows that grow above a reader who scrolled up keep the row they read in place", () => {

@@ -218,7 +218,7 @@ export function useFollowEnd(name, ready) {
   const node = useRef(null);
   const atEnd = useRef(true);
   const watchers = useRef([]);
-  // The first row that starts in view and its distance from the top of the screen.
+  // The first row that starts in view, its distance from the top of the screen and the log's bottom edge.
   const anchor = useRef(null);
   const height = useRef(0);
   // The scroll position and the content height after the last settle or scroll.
@@ -250,6 +250,8 @@ export function useFollowEnd(name, ready) {
   // visual viewport down the layout viewport (main.js), which does not move it on the screen.
   const onScreen = (row) => node.current.getBoundingClientRect().top - document.body.getBoundingClientRect().top
     + row.offsetTop - node.current.scrollTop;
+  // ^ The log's bottom edge on the same footing: the page's bottom moves with the keyboard.
+  const bottomEdge = () => node.current.getBoundingClientRect().bottom - document.body.getBoundingClientRect().top;
   const incoming = () => [...node.current.children].filter((row) => row.dataset.in != null && row.dataset.at);
   // ^ A message counts as read once its end was on a visible screen.
   const seen = () => {
@@ -277,7 +279,7 @@ export function useFollowEnd(name, ready) {
     // ^ A named row: a control above the rows (Show earlier) stays put while rows go in under it.
     const rows = [...element.children].filter((child) => child.dataset.key);
     const row = rows.find((child) => child.offsetTop >= element.scrollTop) ?? rows.at(-1);
-    anchor.current = row ? { row, top: onScreen(row) } : null;
+    anchor.current = row ? { row, top: onScreen(row), bottom: bottomEdge() } : null;
     top.current = element.scrollTop;
     full.current = element.scrollHeight;
     if (placed.current) seen();
@@ -360,7 +362,9 @@ export function useFollowEnd(name, ready) {
       // ^ Held, also the steps of a pixel that a fling's tail takes, which add up unseen.
       if (changed || held.current != null) element.scrollTop = element.scrollHeight;
     } else if (anchor.current?.row.isConnected) {
-      const moved = onScreen(anchor.current.row) - anchor.current.top;
+      // ^ The box's bottom edge carries the rows with it: the keyboard or the reservoir that shrinks
+      // the box lifts the row at the bottom edge with it, and its closing sets it down again.
+      const moved = onScreen(anchor.current.row) - anchor.current.top - (bottomEdge() - anchor.current.bottom);
       // ^ Smaller moves add up against the same mark until they come to a pixel; the rows
       // below may still have changed, so the unread count is taken again.
       if (Math.abs(moved) < 1) return seen();
