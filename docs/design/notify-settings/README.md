@@ -51,4 +51,4 @@ Mock-ups from before the build (the real styles over hand-written markup).
 - *Reminders* is its own row, so a lead's reminder can be silent while a chat's need is loud.
 - One plain line under the rows says what the device cannot do (Android: no vibration-only; iPhone: where
   the sound is set). No control that does nothing.
-- *Reminder timing* shows the lead-set numbers, the same for every device.
+- *Reminder timing* showed the lead-set numbers; since #640 it is one number, *Remind me after N hours*, the owner's (docs/design/notifications), and *Reminders* is no longer a switch.

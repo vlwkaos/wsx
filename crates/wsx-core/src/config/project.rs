@@ -1271,7 +1271,8 @@ mod tests {
         let read = |yaml: &str| {
             let dir = TestDir::new("reminder");
             fs::write(dir.0.join(PROJECT_CONFIG_FILE), yaml).unwrap();
-            load_task_config(&dir.0).map(|config| config.owner_reminder)
+            // ^ The project's file alone: `load_task_config` also reads the machine's owner config.
+            read_tasks(&dir.0.join(PROJECT_CONFIG_FILE)).map(|config| config.owner_reminder)
         };
         let default = OwnerReminderConfig::default();
         assert_eq!(
@@ -1279,6 +1280,17 @@ mod tests {
             (true, 4, 24)
         );
         assert_eq!(read("tasks: {}\n"), Ok(default));
+        // ^ Only a file that names the key keeps its own against the owner's.
+        let own = |yaml: &str| {
+            let dir = TestDir::new("reminder-own");
+            fs::write(dir.0.join(PROJECT_CONFIG_FILE), yaml).unwrap();
+            read_tasks(&dir.0.join(PROJECT_CONFIG_FILE)).map(|config| config.owner_reminder_own)
+        };
+        assert_eq!(own("tasks: {}\n"), Ok(false));
+        assert_eq!(
+            own("tasks:\n  ownerReminder: { enabled: false }\n"),
+            Ok(true)
+        );
         assert_eq!(
             read("tasks:\n  ownerReminder: { everyHours: 72 }\n"),
             Ok(OwnerReminderConfig {
