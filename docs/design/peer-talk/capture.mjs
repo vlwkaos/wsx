@@ -62,7 +62,7 @@ const peerName = `<a class="talk-name" href="#/c/wsx">wsx</a>`;
 // Option A: one card per direction. Folded it is its head and the newest words; opened, its messages are bubbles.
 const card = (said, open) => {
   const arrow = said.peer ? "←" : "→";
-  const head = said.peer ? `<span class="talk-dir">${arrow}</span> ${peerName}` : `<span class="talk-dir">${arrow}</span> ${peerName}`;
+  const head = `<span class="talk-dir">${arrow}</span> ${peerName}`;
   return `
   <div class="fold talk" data-talk data-peer="${PEER}">
     <div class="talk-bar">
