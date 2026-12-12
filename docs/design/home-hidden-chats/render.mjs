@@ -41,6 +41,7 @@ const open = async (url, ready) => {
 };
 const SHOTS = [["new", "a-new-chat"], ["sheet", "b-project-sheet"], ["home", "c-home-hidden-folded"], ["hidden", "d-home-hidden-open"], ["name", "e-name-hidden"]];
 const lints = [];
+let failed = false;
 await page.viewport(390, 844, 2);
 for (const [screen, name] of SHOTS) {
   await open(`${base}/docs/design/home-hidden-chats/mock.html?screen=${screen}`, "window.mockReady");
@@ -62,7 +63,7 @@ for (const [screen, name] of SHOTS) {
     name: [`document.querySelector('.field-note').textContent.includes('brings it back') && document.querySelector('.button-primary').textContent === 'Bring back'`, "the note and Bring back"],
     new: [`document.querySelector('.field-pick').textContent.trim() === 'dgv3' && !document.querySelector('select[name=project]')`, "the Project field is a button showing dgv3, no select"],
   }[screen];
-  if (facts && !(await read(facts[0]))) { console.log(`FAIL ${name}: ${facts[1]}`); process.exitCode = 1; }
+  if (facts && !(await read(facts[0]))) { console.log(`FAIL ${name}: ${facts[1]}`); failed = true; }
   fs.writeFileSync(path.join(here, `${name}-390.png`), await page.capture(name));
 }
 fs.writeFileSync(path.join(work, "design-lint.json"), JSON.stringify(lints, null, 1));
@@ -76,4 +77,4 @@ for (const [id, name] of [["home", "tui-home-folded"], ["home-open", "tui-home-o
 if (page.problems.length) console.log(page.problems.join("\n"));
 await page.cleanup();
 server.close();
-process.exit(lints.some((lint) => lint.findings.some((f) => f.level === "error" && !f.kept)) ? 1 : 0);
+process.exit(failed || lints.some((lint) => lint.findings.some((f) => f.level === "error" && !f.kept)) ? 1 : 0);

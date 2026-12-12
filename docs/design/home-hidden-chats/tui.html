@@ -29,7 +29,7 @@ const chat = (name, lead, tag, when, line, cls) => [row([["b", name], ["", ` · 
 const tabs = `<span class="tab"> Home </span>  For you  Routines\n`;
 const main = [...chat("dgv3", "Juniper", "", "2m", "The import finished; 3 rows need a look."), ...chat("research", "Otter", "", "1h", "dgv3 · Compared the two parsers; the second is faster."), ...chat("wsx-ui", "Fennel", "", "3h", "wsx · Quiet since 11:20")];
 const folded = [tabs, ...main, row([["m b", "▸ Hidden"], ["f", " (3)"]]), "", "", "", bar("HOME", "(j/k)move (enter)open (n)ew chat (d)close chat (x)dismiss")].join("\n");
-const hidden = [tabs, ...main.slice(0, 4), row([["m b", "▾ Hidden"]]),
+const hidden = [tabs, ...main, row([["m b", "▾ Hidden"], ["f", " (3)"]]),
   ...chat("private-brain", "Basalt", "", "3h", "dgv3 · Noted: Thursday.", "sel"),
   ...chat("old-benchmarks", "Sorrel", "", "2d", "wsx · The run is saved under bench/."),
   ...chat("release-notes", "Birch", "", "5d", "dgv3 · Draft is in the notes."), "",
