@@ -30,3 +30,14 @@ its To check lines as text and a quote of an old item as `To check c1`.
 `crates/wsx-core/tests/task_look.rs` (model): a result with pictures is one message of `#<n>` in
 its thread; your turn from the newest look and its ends; a task that landed asks nothing; a
 `checks.jsonl` left in the folder changes nothing; only an image or video inside the copy is kept.
+
+Dump of the real `wsx` chat's log (a copy, 4 616 rows before) with `examples/chat_threads`, the
+old build with the project's `checks.jsonl`, the new build with none:
+
+| | before | after |
+|---|---|---|
+| messages, notes, talk rows | 3 924, 37, 411 | 3 924, 37, 411 |
+| task threads with replies | 241 | 241 |
+| task roots | 244 (3 made only for open items) | 241 |
+| roots saying "N to check" or "all checked" | 56 | 0 |
+| roots in your turn from open items | 9 | 0 |
