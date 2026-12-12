@@ -64,10 +64,12 @@ fn set_in(file: &Path, hours: u64) -> Result<(), String> {
     if let Some(parent) = target.parent() {
         fs::create_dir_all(parent).map_err(|error| error.to_string())?;
     }
+    // ^ A file that exists keeps its mode; a new one is the owner's alone.
+    let mode = fs::metadata(&target).map_or(0o600, |meta| meta.permissions().mode() & 0o7777);
     write_atomic(
         &target,
         changed.as_bytes(),
-        AtomicWrite::replace().mode(0o600).durable(true),
+        AtomicWrite::replace().mode(mode).durable(true),
     )
     .map_err(|error| format!("cannot write {}: {error}", file.display()))
 }
@@ -162,7 +164,12 @@ mod tests {
         let file = scratch("keep");
         let before = "# mine\ntasks:\n  # how long\n  ownerReminder:\n    firstHours: 9\n    everyHours: 9\n  workflow:\n    steps:\n      - name: a\n        prompt: b\nhooks:\n  postCreate: make\n";
         fs::write(&file, before).unwrap();
+        fs::set_permissions(&file, fs::Permissions::from_mode(0o640)).unwrap();
         set_in(&file, 3).unwrap();
+        assert_eq!(
+            fs::metadata(&file).unwrap().permissions().mode() & 0o777,
+            0o640
+        );
         let after = fs::read_to_string(&file).unwrap();
         assert_eq!(
             after,
