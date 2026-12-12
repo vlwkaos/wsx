@@ -99,7 +99,7 @@ test("a sent choice gives its buttons back: the ask may stand until the lead act
 
 test("a task's root takes the place of its line, also when it asks nothing: one row, not two", () => {
   const entries = [{ kind: "line", key: "message-5-0", task: 5, unix_ms: 100, text: "#5 landed" }];
-  const mark = { kind: "line", key: "task-5", task: 5, word: "live", thread_state: "done", unix_ms: 100, text: "#5 landed" };
+  const mark = { kind: "line", key: "task-5", supersedes: "message-5-0", task: 5, word: "live", thread_state: "done", unix_ms: 100, text: "#5 landed" };
   const rows = conversation(entries, [], [], [], [mark]);
   assert.deepEqual(rows.map((row) => row.key), ["task-5"]);
 });
@@ -109,4 +109,13 @@ test("a main-chat question stays the message it is: its buttons are its thread's
   const mark = { ...entries[0], thread_state: "your_turn", turn: { kind: "question", task: null, options: ["Wide"], buttons: ["dismiss"] } };
   const [row] = conversation(entries, [], [], [], [mark]);
   assert.deepEqual([row.kind, row.turn.buttons], ["message", ["dismiss"]]);
+});
+
+test("a mark is drawn as the server's kind: an ask in its thread, a To check item at its time", () => {
+  const entries = [{ kind: "message", key: "reply-2", id: 2, thread: "task-1", unix_ms: 100, author: "manager", text: "Land it?" }];
+  const ask = { ...entries[0], kind: "ask", turn: { kind: "land", task: 1, buttons: ["land"] } };
+  const item = { id: "c1", added_unix_ms: 50 };
+  const check = { kind: "check", key: "check-c1", thread: "task-1", unix_ms: 50, check_item: "c1" };
+  const rows = conversation(entries, [], [item], [], [ask, check, { ...check, key: "check-gone", check_item: "c9" }]);
+  assert.deepEqual(rows.map((row) => [row.key, row.kind, row.at]), [["check-c1", "check", 50], ["reply-2", "ask", 100]]);
 });

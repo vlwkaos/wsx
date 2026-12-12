@@ -60,7 +60,7 @@ test("a placed row keeps the approvals its reply carries, with their words", () 
 
 test("a waiting task's row stays one: its root takes the place of the task's newest line", () => {
   const root = { kind: "line", key: "task-1", task: 1, unix_ms: 2000, text: "#1: land it" };
-  const rows = conversation([root], [], [], [], [{ key: "task-1", kind: "line", task: 1, unix_ms: 2000, text: "#1: land it", turn: { line: "#1: land it" } }]);
+  const rows = conversation([root], [], [], [], [{ key: "task-1", kind: "need", task: 1, unix_ms: 2000, text: "#1: land it", turn: { line: "#1: land it" } }]);
   assert.deepEqual(rows.map((row) => [row.kind, row.at, row.text]), [["need", 2000, "#1: land it"]]);
 });
 
