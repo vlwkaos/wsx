@@ -534,13 +534,10 @@ pub fn rows(asks: &[Ask]) -> Vec<Ask> {
         let mut row = ask.clone();
         if row.kind == AskKind::Check {
             let task = row.task.unwrap_or_default();
-            let count = asks.iter().filter(|other| same(other)).count();
-            let words = match count {
-                1 => format!("check {}", what(task, &row.line).unwrap_or_default()),
-                _ => format!("check {count} things"),
-            };
-            row.line = format!("#{task}: {words}");
-            if count > 1 {
+            let items: Vec<&Ask> = asks.iter().filter(|other| same(other)).collect();
+            let first = what(task, &row.line).unwrap_or_default();
+            row.line = format!("#{task}: {}", checks::words(&first, items.len()));
+            if items.len() > 1 {
                 row.id = None;
             }
         }

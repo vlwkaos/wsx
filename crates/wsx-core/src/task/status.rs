@@ -1018,7 +1018,7 @@ fn ready(
 /// Home, the task's thread and its status all read them. ref: docs/tasks.md "Ready"
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ReadyAsk {
-    /// After the task's number in its row: "open, check 2 things, then Land".
+    /// After the task's number in its row: "check <the first item> · +1 more".
     pub row: String,
     /// After "Ready: " where the task is already open.
     pub label: String,
@@ -1149,7 +1149,7 @@ pub fn ready_ask(
                 _ => format!("First: {}", short(&first.check)),
             };
             ask(
-                &format!("open, check {things}, then {end}"),
+                &checks::words(&short(&first.check), open.len()),
                 &format!("check {things}, then {end}"),
                 &format!("Check the {things} below, then {end}."),
                 check,

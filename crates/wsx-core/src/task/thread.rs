@@ -800,6 +800,21 @@ pub fn arrange(
         row.asked = own.cloned().collect();
     }
     set_life(rows, now, past_days);
+    // ^ A task that waits for the owner says which it is, under what to do.
+    for task in tasks {
+        let key = task_key(task.id);
+        let Some(root) = rows.iter_mut().find(|row| row.key == key) else {
+            continue;
+        };
+        let Some(since) = root.turn.as_ref().map(|turn| turn.since_unix_ms) else {
+            continue;
+        };
+        root.last = Some(Last {
+            who: None,
+            line: task.name(),
+            unix_ms: since,
+        });
+    }
 }
 
 /// What is open in a chat now, placed, for a view that holds the rows of earlier reads and

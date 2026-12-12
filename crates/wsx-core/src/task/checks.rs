@@ -79,6 +79,15 @@ pub struct CheckItem {
     pub added_unix_ms: u64,
 }
 
+/// What to do about `open` items to check, by the first one's `line`: "check <line>", and how
+/// many more. The one place these words are made: the task's rows, its land and its thread.
+pub fn words(line: &str, open: usize) -> String {
+    match open {
+        0 | 1 => format!("check {line}"),
+        more => format!("check {line} \u{b7} +{} more", more - 1),
+    }
+}
+
 /// Every item in its current row, in the order collected, but the withdrawn.
 pub fn read(project_id: &str) -> Result<Vec<CheckItem>> {
     let path = project_dir(project_id)?.join(CHECKS_FILE);
