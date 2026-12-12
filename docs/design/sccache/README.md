@@ -43,8 +43,8 @@ what the task asked (a second copy). It is the one case the layer would help, if
 
 ## Layer, if it is wanted later
 
-The finished layer is the commit tagged `sccache-layer-t655` (on top of main at `c6d4b9be`; it
-has not had the full checks, only clippy and the hand checks below). To use it, cherry-pick that
+The finished layer is the commit tagged `sccache-layer-t655` (it changes only the layer's own
+files; it has not had the full checks, only clippy and the hand checks below). To use it, cherry-pick that
 commit, run the full checks and restart wsxd. Its contract:
 
 - One `sccache` server per machine, owned by wsxd: started in its own session when wsxd starts,
