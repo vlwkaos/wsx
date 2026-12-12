@@ -1,5 +1,4 @@
-//! Chat mode (`wsx chat`): Home, the open chats of every project newest first, For you, what waits
-//! for the owner in all of them, and the chat a row opens (`chat_view.rs`). Each project's
+//! Chat mode (`wsx chat`): Home, the open chats of every project newest first, and the chat a row opens (`chat_view.rs`). Each project's
 //! ledger is read off the UI thread and read again when a file of its task store changes.
 //! ref: docs/tasks.md "TUI", docs/web-client-tasks.md "Home"
 use crate::{
@@ -30,8 +29,7 @@ use wsx_core::task::{
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Screen {
-    /// The open chats; with `Home::you` only those that wait for the owner (the web's For you
-    /// row), in the same layout, sidebar included.
+    /// The open chats, sidebar included.
     Home,
     /// What was last said in every place of every chat (`Said`, the web's Activity).
     Activity,
@@ -193,10 +191,6 @@ pub struct Home {
     read_now: bool,
     pub screen: Screen,
     pub chats: Vec<ChatRow>,
-    /// Only the chats that wait for the owner (`Tab` from Home), the rows of `chats` in the same
-    /// layout; `waiting` counts the threads that wait in every chat.
-    pub you: bool,
-    pub waiting: usize,
     pub routines: Vec<RoutineRow>,
     /// What a routine action (`r` run now, `e` on or off) is doing, read off the UI thread.
     acting: Option<mpsc::Receiver<(String, bool)>>,
@@ -244,8 +238,6 @@ impl Home {
             read_now: false,
             screen: Screen::Home,
             chats: Vec::new(),
-            you: false,
-            waiting: 0,
             routines: Vec::new(),
             acting: None,
             selected: 0,
@@ -502,10 +494,6 @@ impl Home {
         let ledgers: Vec<Option<&Value>> =
             self.reads.iter().map(|read| read.ledger.as_ref()).collect();
         self.chats = build(&self.projects, &ledgers);
-        self.waiting = self.chats.iter().map(|row| row.counts.turns).sum();
-        if self.you {
-            self.chats.retain(|row| row.counts.turns > 0);
-        }
         self.routines = routines_of(&ledgers);
         self.mark_busy();
         self.selected = before
@@ -559,14 +547,13 @@ impl Home {
         }
     }
 
-    /// `Tab`: Home, For you (Home's chats that wait), Activity, Routines, Home again.
+    /// `Tab`: Home, Activity, Routines, Home again.
     pub fn switch(&mut self) {
-        match (self.screen, self.you) {
-            (Screen::Home, false) => self.you = true,
-            (Screen::Home, true) => (self.screen, self.you) = (Screen::Activity, false),
-            (Screen::Activity, _) => self.screen = Screen::Routines,
-            (Screen::Routines, _) => self.screen = Screen::Home,
-        }
+        self.screen = match self.screen {
+            Screen::Home => Screen::Activity,
+            Screen::Activity => Screen::Routines,
+            Screen::Routines => Screen::Home,
+        };
         self.rebuild();
         self.point(0);
     }
@@ -665,7 +652,7 @@ impl Home {
         self.line = Some(form);
     }
 
-    /// One key on Home or For you. True when the key leaves the screen for good (`q`, or `Esc` on
+    /// One key on Home. True when the key leaves the screen for good (`q`, or `Esc` on
     /// Home): `wsx chat` ends.
     pub fn key(&mut self, action: &Action) -> bool {
         if let Some(usage) = &mut self.usage {
@@ -721,8 +708,8 @@ impl Home {
             Action::Delete if self.screen == Screen::Home => {
                 self.close_chat = self.selected_chat().map(|_| self.selected);
             }
-            Action::InputEscape if self.screen != Screen::Home || self.you => {
-                (self.screen, self.you) = (Screen::Home, false);
+            Action::InputEscape if self.screen != Screen::Home => {
+                self.screen = Screen::Home;
                 self.rebuild();
                 self.selected = 0;
             }
@@ -799,7 +786,7 @@ impl Home {
         }
         let spot = self.areas.at(col, row);
         let Some(view) = &mut self.view else {
-            // ^ Home or For you alone: the list.
+            // ^ Home alone: the list.
             match (spot, wheel) {
                 (Some(Spot::List(_)), Some(delta)) => self.select(isize::from(delta)),
                 (Some(Spot::List(Some(at))), None) => {
@@ -883,7 +870,7 @@ impl Home {
             }
             Action::InputTab | Action::InputBackTab => {
                 self.switch();
-                // ^ The chats that wait keep the sidebar; Routines fills the screen.
+                // ^ Home keeps the sidebar; Activity and Routines fill the screen.
                 match self.screen {
                     Screen::Home => {
                         self.sync_preview();
@@ -1433,7 +1420,6 @@ mod tests {
         };
         wait(&mut home, &|home| !home.chats.is_empty());
         home.switch();
-        home.switch();
         assert_eq!(home.screen, Screen::Activity);
         wait(&mut home, &|home| !home.said.is_empty());
         let said: Vec<_> = home
@@ -1457,56 +1443,36 @@ mod tests {
         std::fs::remove_dir_all(state).unwrap();
     }
 
-    /// `Tab` on Home goes to For you, Home's chats that wait for the owner, in the same layout (a
-    /// wide Home keeps its sidebar and the chat beside it follows), then Activity, Routines, then
-    /// Home. `Esc`
-    /// on For you is Home. The rows say what waits in words.
+    /// `Tab` on Home goes to Activity, Routines, then Home; `Esc` is Home. A wide Home keeps its
+    /// sidebar and the chat beside it follows the selection until Activity fills the screen.
     #[test]
-    fn for_you_is_a_filter_of_home_and_keeps_the_sidebar() {
+    fn tab_cycles_home_activity_routines_and_keeps_the_sidebar() {
         let mut home = Home::new(vec![("wsx".into(), "/nonexistent".into())]);
-        let waiting = |name: &str, turns: u32, at: u64| {
+        let chat = |name: &str, turns: u32, at: u64| {
             json!({ "name": name, "shown": name, "main": false, "projects": ["wsx"], "last_unix_ms": at,
                     "counts": { "turns": turns, "needs": turns } })
         };
-        home.reads[0].ledger = Some(
-            json!({ "chats": [waiting("qa", 0, 30), waiting("docs", 2, 20), waiting("ops", 1, 10)] }),
-        );
+        home.reads[0].ledger =
+            Some(json!({ "chats": [chat("qa", 0, 30), chat("docs", 2, 20), chat("ops", 1, 10)] }));
         home.wide.set(true);
         home.rebuild();
-        assert_eq!(home.waiting, 3);
-        assert_eq!(home.chats.len(), 3);
-        home.switch();
         let names: Vec<_> = home.chats.iter().map(|row| row.chat.as_str()).collect();
         assert_eq!(
-            (home.screen, home.you, names),
-            (Screen::Home, true, vec!["docs", "ops"])
+            names,
+            ["qa", "docs", "ops"],
+            "a need does not move or hide a row"
         );
-        assert!(
-            home.sync_preview(),
-            "the chat beside follows the filtered list"
-        );
-        assert_eq!(
-            home.view.as_ref().unwrap().chat.chat.as_deref(),
-            Some("docs")
-        );
-        // ^ A key of the sidebar: Tab goes on to Activity, which fills the screen; Esc is Home.
+        assert!(home.sync_preview(), "the chat beside follows the list");
+        assert_eq!(home.view.as_ref().unwrap().chat.chat.as_deref(), Some("qa"));
+        // ^ A key of the sidebar: Tab goes on to Activity, which fills the screen.
         home.rail_key(&Action::InputTab);
-        assert_eq!(
-            (home.screen, home.you, home.view.is_none()),
-            (Screen::Activity, false, true)
-        );
+        assert_eq!((home.screen, home.view.is_none()), (Screen::Activity, true));
         home.switch();
         assert_eq!(home.screen, Screen::Routines);
         home.switch();
-        assert_eq!(
-            (home.screen, home.you, home.chats.len()),
-            (Screen::Home, false, 3)
-        );
+        assert_eq!((home.screen, home.chats.len()), (Screen::Home, 3));
         home.switch();
         home.key(&Action::InputEscape);
-        assert_eq!(
-            (home.screen, home.you, home.chats.len()),
-            (Screen::Home, false, 3)
-        );
+        assert_eq!((home.screen, home.chats.len()), (Screen::Home, 3));
     }
 }

@@ -150,7 +150,7 @@ impl App {
                 }
                 return Ok(());
             }
-            // ^ Home and For you, and a popup or form of Home's own over a chat, take their own
+            // ^ Home, and a popup or form of Home's own over a chat, take their own
             // keys; `q` or `Esc` on Home ends `wsx chat`.
             if home.view.is_none() || home.overlay() {
                 if home.key(&action) {

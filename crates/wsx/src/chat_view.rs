@@ -47,7 +47,7 @@ pub struct TaskRow {
     pub depth: u8,
 }
 
-/// The chat of one project, opened from Home or For you. `chat` is the chat shown; the rest
+/// The chat of one project, opened from Home. `chat` is the chat shown; the rest
 /// reads the project's ledger for the task beside it.
 pub struct ChatView {
     pub project: String,

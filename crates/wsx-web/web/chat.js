@@ -508,7 +508,7 @@ const sendTouch = (disabled, onSend) => (event) => {
 };
 
 // ^ The one composer of a session's chat and a project's chat (docs/web-client-chat.md "Composer"):
-// the open Tasks, For you or Routines list (`tray`), the files, an error, the open suggestion list, then the card: a quote, attach, the pills, the field
+// the open Tasks, Threads or Routines list (`tray`), the files, an error, the open suggestion list, then the card: a quote, attach, the pills, the field
 // and Send. `draft` is what useDraft gives; `list` the open list or nothing, `active` its active
 // option's id; `mirror` what the overlay behind the field draws (a command or skill word); `field` the rest of the textarea's props.
 // ^ A press on Send keeps the focus in the field: a phone's keyboard that closed on it moved a

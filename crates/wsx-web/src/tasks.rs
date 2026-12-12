@@ -2123,37 +2123,6 @@ pub fn overviews(app: &App) -> Outcome<Value> {
         .collect::<Vec<_>>()))
 }
 
-/// What waits for the owner in every open chat of every granted project, one entry per chat that
-/// has anything: the chat's own `for_you` rows as its overview has them, so the
-/// For you list of Home holds the rows of each chat's For you pill and its count is the sum of
-/// the chats' `counts` (docs/web-client-tasks.md "Home").
-pub fn for_you(app: &App) -> Outcome<Value> {
-    let snapshot = chat::snapshot(&app.client)?;
-    let mut chats = Vec::new();
-    for scope in scopes(&snapshot, &app.site.access) {
-        let project = overview(app, &scope);
-        for row in project["chats"].as_array().into_iter().flatten() {
-            let waits = row["counts"]["turns"].as_u64().unwrap_or_default() > 0;
-            // ^ A chat that runs in several projects is one entry, under its first.
-            let own =
-                row["main"] == true || row["projects"][0].as_str() == Some(scope.name.as_str());
-            let Some(name) = row["name"].as_str().filter(|_| waits && own) else {
-                continue;
-            };
-            let body = if row["main"] == true {
-                project.clone()
-            } else {
-                overview_of(app, &scope, Some(name))
-            };
-            chats.push(json!({
-                "project": scope.project, "chat": name, "shown": row["shown"], "main": row["main"],
-                "for_you": body["for_you"],
-            }));
-        }
-    }
-    Ok(json!(chats))
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

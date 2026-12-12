@@ -1,5 +1,5 @@
 //! Where chat mode drew each region in the last frame, and the one map from a point on the screen
-//! to the region under it (`Areas::at`). Every screen of chat mode (Home, For you, the sidebar,
+//! to the region under it (`Areas::at`). Every screen of chat mode (Home, the sidebar,
 //! the chat, the task beside it) fills its own area while it
 //! draws; the mouse reads them, so no screen keeps a copy of its layout. ref: docs/tasks.md "TUI"
 use ratatui::layout::Rect;
@@ -8,7 +8,7 @@ use std::cell::{Cell, RefCell};
 /// The region under a point.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Spot {
-    /// Home's or For you's list, or the sidebar: the row under the point, none on a gap.
+    /// Home's list, or the sidebar: the row under the point, none on a gap.
     List(Option<usize>),
     /// A folder's heading in the list: the folder's first row.
     Heading(usize),

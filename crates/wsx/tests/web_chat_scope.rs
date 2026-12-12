@@ -341,14 +341,6 @@ fn the_server_sends_what_is_open_placed_and_counted() {
     assert_eq!(chat["threads"][0]["thread_state"], "your_turn", "{chat}");
     assert_eq!(chat["threads"][1]["key"], "task-2", "{chat}");
     assert_eq!(chat["threads"][1]["listed_only"], true, "{chat}");
-    let (status, _, body) = site.request("GET", "/api/tasks/for-you", None);
-    assert_eq!(status, 200, "{body}");
-    let listed: Value = serde_json::from_str(&body).expect("JSON");
-    assert_eq!(
-        listed[0]["for_you"].as_array().map(Vec::len),
-        Some(1),
-        "{listed}"
-    );
 }
 
 /// A message said in a thread is in the Threads list on the next read, with where it stands and,

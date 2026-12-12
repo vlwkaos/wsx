@@ -820,15 +820,10 @@ fn status_bar_view(app: &App) -> StatusBarView {
                     "(?)help".into(),
                     "Esc: quit".into(),
                 ]);
-                match (home.screen, home.you) {
-                    (crate::home::Screen::Home, false) => ("HOME", theme::ModeBadge::Info, hints),
-                    (crate::home::Screen::Home, true) => ("FOR YOU", theme::ModeBadge::Info, hints),
-                    (crate::home::Screen::Activity, _) => {
-                        ("ACTIVITY", theme::ModeBadge::Info, hints)
-                    }
-                    (crate::home::Screen::Routines, _) => {
-                        ("ROUTINES", theme::ModeBadge::Info, hints)
-                    }
+                match home.screen {
+                    crate::home::Screen::Home => ("HOME", theme::ModeBadge::Info, hints),
+                    crate::home::Screen::Activity => ("ACTIVITY", theme::ModeBadge::Info, hints),
+                    crate::home::Screen::Routines => ("ROUTINES", theme::ModeBadge::Info, hints),
                 }
             }
             Some(view) => chat_view_status(view),
@@ -1060,7 +1055,7 @@ fn chat_view_status(
                 "Enter: write".into(),
                 "(n)ew chat".into(),
                 "(d)close chat".into(),
-                "(tab)For you".into(),
+                "(tab)Activity".into(),
                 "(?)help".into(),
                 "Esc: quit".into(),
             ],

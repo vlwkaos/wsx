@@ -111,7 +111,7 @@ pub enum Command {
         #[arg(long, global = true)]
         json: bool,
     },
-    /// Chat mode: Home (the open chats of every project), For you, a chat. With a subcommand: say, read, search, approve (docs/tasks.md "Chats")
+    /// Chat mode: Home (the open chats of every project), a chat. With a subcommand: say, read, search, approve (docs/tasks.md "Chats")
     Chat {
         #[command(flatten)]
         common: crate::task::Common,

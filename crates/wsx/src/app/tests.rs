@@ -5366,7 +5366,7 @@ fn the_chat_header_shows_no_zero_counts_and_the_help_matches_the_keys() {
     );
     let help = crate::ui::help::CHATS.join("\n");
     assert!(!help.contains("  P  "), "P has no handler in chat mode");
-    for key in ["  T  ", "  1-6  ", "For you", "Routines"] {
+    for key in ["  T  ", "  1-6  ", "Activity", "Routines"] {
         assert!(help.contains(key), "{key}");
     }
 }
@@ -5707,7 +5707,7 @@ fn a_new_chat_is_made_from_the_form_and_its_keys_work() {
     press(&mut app, vec![Action::InputEscape, Action::Help]);
     let help = shown(&mut app);
     assert!(
-        help.contains("Help: Chats") && help.contains("Home (Tab: For you, Routines)"),
+        help.contains("Help: Chats") && help.contains("Home (Tab: Activity, Routines)"),
         "{help}"
     );
     press(&mut app, vec![Action::InputEscape]);
@@ -6315,8 +6315,7 @@ fn a_click_on_an_image_line_goes_to_the_opener() {
 #[test]
 fn the_routines_screen_lists_the_routines_in_words() {
     let (mut app, mut terminal) = chats_app(80);
-    // ^ Tab: Home, For you (the chats that wait), Routines.
-    app.dispatch(Action::InputTab, &mut terminal).unwrap();
+    // ^ Tab: Home, Activity, Routines.
     app.dispatch(Action::InputTab, &mut terminal).unwrap();
     app.dispatch(Action::InputTab, &mut terminal).unwrap();
     chats_home(&mut app).routines = vec![

@@ -1,6 +1,6 @@
 // When the typing bubble joins the lead's last bubble (web/bubbles.js `leadSpeaksLast`): only with the
 // lead's own bubble as the chat's last row; and that a waiting task's row takes no resolution's place
-// (`conversation`); and the Home row's For you words (web/trays.js `forYouWords`). Run by
+// (`conversation`); and the Threads tray's counts (web/trays.js). Run by
 // interact.rs with `node --test`.
 import { register } from "node:module";
 import { test } from "node:test";
@@ -74,9 +74,9 @@ test("the header says the pause until its time, and typing and a stop first", ()
   assert.equal(managerState({}, true, false, run, 0), "typing · deploying 7f1d963c");
 });
 
-test("For you is the Threads list: no tray of its own, the Home row counts open threads", () => {
+test("Threads is the one tray of the owner's turns: no tray of its own for them, the Home row counts open threads", () => {
   assert.ok(!TRAYS.some((tray) => tray.key === "you"));
-  // ^ The row counts every open thread; its accent and Home's For you only the owner's turns.
+  // ^ The row counts every open thread; its accent only the owner's turns.
   const counts = trayCounts({ counts: { running: 0, open: 1, turns: 2, needs: 2, check: 0, threads: 3 } });
   assert.deepEqual(shownTrays(counts).map((tray) => tray.key), ["threads"]);
   const threads = TRAYS.find((tray) => tray.key === "threads");

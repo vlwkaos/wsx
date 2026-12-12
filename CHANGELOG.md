@@ -4,6 +4,10 @@ Releases before 0.43.0 are on [GitHub Releases](https://github.com/vlwkaos/wsx/r
 
 ## [Unreleased]
 
+### Changed
+
+- Home (web and TUI): the For you entry is gone and the list starts with the chats; each chat's row still shows its count. In the TUI, `Tab` goes Home, Activity, Routines. `GET api/tasks/for-you` is removed.
+
 ### Fixed
 
 - Threads: a task's row with no line in the chat shows the task's title, not only `#<n>` (web and TUI).

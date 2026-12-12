@@ -518,7 +518,7 @@ pub enum Mode {
         routine_name: String,
         scroll: u16,
     },
-    /// Chat mode (`wsx chat`): Home, For you and the chat a row opens.
+    /// Chat mode (`wsx chat`): Home and the chat a row opens.
     Chats {
         home: Box<crate::home::Home>,
     },

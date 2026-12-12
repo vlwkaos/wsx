@@ -117,9 +117,9 @@ const WORKSPACE: &[&str] = &[
 ];
 
 pub(crate) const CHATS: &[&str] = &[
-    " Home (Tab: For you, Routines)",
+    " Home (Tab: Activity, Routines)",
     "  j/k / ↑↓     Move",
-    "  Tab           Home, For you (the chats that wait for you), Routines; keeps the sidebar",
+    "  Tab           Home, Activity, Routines; keeps the sidebar",
     "  Enter         Open the chat",
     "  n             New chat in the row's project: name, goal, agent",
     "  d             Close the chat selected (y confirms; its log and notes stay)",
@@ -128,7 +128,7 @@ pub(crate) const CHATS: &[&str] = &[
     "  g             Put the chat in a folder (empty: none)",
     "  h/l / Space   Fold or open the row's folder",
     "  u             Usage of every project (u again: cost or tokens; a: agent)",
-    "  Esc / q       Quit (Esc on For you or Routines: Home)",
+    "  Esc / q       Quit (Esc on Activity or Routines: Home)",
     "",
     " Chat (list focus)",
     "  i / Enter     Write a message",

@@ -3,9 +3,9 @@
 import { ago, html, Icon, keepIn, Loading, READ_EVENT, readMap, unreadNews, useEffect, useFlip, useNow, useRef, useState } from "./lib.js";
 import { api } from "./api.js";
 import { can, chatHash, parseRoute, useStore } from "./store.js";
-import { loadTasks, useForYou } from "./task-api.js";
+import { loadTasks } from "./task-api.js";
 import { agentWords, needTone } from "./task-words.js";
-import { forYouWords, shownTrays, TrayIcons, trayCounts, trayWords } from "./trays.js";
+import { shownTrays, TrayIcons, trayCounts, trayWords } from "./trays.js";
 import { Dots } from "./bubbles.js";
 import { PrivateMark, toast, useOverlay } from "./ui.js";
 import { notApplied } from "./copy.js";
@@ -14,8 +14,7 @@ import { AddProject } from "./projects.js";
 
 // The listed chats (`listed`: wsx-core `chats_home::listed`, the owner's Dismiss and a new
 // message decide it), newest first: by the newest of the chat's last message (`last_unix_ms`) and
-// its unread one. A need does not move a row: its tray count shows it, and the For you row on top
-// holds every need. `viewing` is the chat this device shows, `{project, room}`: read at once.
+// its unread one. A need does not move a row: its tray count shows it. `viewing` is the chat this device shows, `{project, room}`: read at once.
 function homeOrder(projects, tasks, viewing) {
   const rows = [];
   for (const project of projects) {
@@ -113,7 +112,7 @@ function ChatRow({ row, current, now, onDismiss, onFolder }) {
 }
 
 // A folder's heading: a fold button. A folded folder shows a dot while one of its chats has an unread
-// message or something for the owner (a need or a To check item), as the For you row counts them.
+// message or something for the owner (a need or a To check item).
 function FolderHead({ id, name, folded, dot, onFold }) {
   return html`
     <li class="row folder-head" data-key=${`folder/${id}`}>
@@ -192,24 +191,6 @@ function ActivityList({ events, now }) {
           </a>
         </li>`)}
     </ul>`;
-}
-
-// The row on top of Home: everything that waits for the owner in every chat, as one count and the
-// words of its kinds; it opens the Threads list of the first chat that has any. Not shown at 0 or before the list is read.
-function ForYouRow({ chats }) {
-  const { total, words } = forYouWords(chats);
-  if (!total) return null;
-  const counts = trayCounts({ counts: { running: 0, open: 0, turns: total } });
-  const [first] = chats;
-  return html`
-    <li class="row" data-key="for-you">
-      <a class="row-link list-row chat-row" href=${`${chatHash(first.chat)}/threads`} aria-label=${`For you, ${words}`}>
-        <span class="row-main">
-          <span class="row-head"><span class="row-work"><span class="row-label">For you</span></span><${TrayIcons} counts=${counts} /></span>
-          <span class="row-context">${words}</span>
-        </span>
-      </a>
-    </li>`;
 }
 
 // ^ A chat's name as the store keeps it (wsx-core `chats::checked_name`): a lowercase letter, then
@@ -325,7 +306,6 @@ function NewChat({ projects, tasks, project, manage, added, onAdd, onClose }) {
 
 export function Home({ rail }) {
   const store = useStore();
-  const forYou = useForYou();
   // ^ The chat keeps what it read as it goes, and as it closes, which is after this list drew.
   const [, renew] = useState(0);
   useEffect(() => {
@@ -381,7 +361,7 @@ export function Home({ rail }) {
   else {
     const viewing = rail && open != null && document.visibilityState === "visible" ? { project: open, room: inChat } : null;
     const rows = homeOrder(store.projects, store.tasks, viewing);
-    if (rows.length || forYou?.length) {
+    if (rows.length) {
       const waiting = (row) => row.news || row.waits || row.chat.counts?.check > 0;
       const chatRow = (row) => html`<${ChatRow} key=${`${row.project.id}/${row.chat.name}`} row=${row} now=${now} onDismiss=${dismiss} onFolder=${setMoving}
         current=${rail && open === row.project.id && (inChat ?? row.overview.main_chat) === row.chat.name} />`;
@@ -397,7 +377,6 @@ export function Home({ rail }) {
         </div>`;
       body = html`${views}${events.length > 0 && homeView === "activity" ? html`<${ActivityList} events=${events} now=${now} />` : html`
         <ul class="rows home-rows list" aria-label="Chats" ref=${list}>
-          ${forYou && html`<${ForYouRow} chats=${forYou} />`}
           ${sections.map(({ name, rows: inside }) => (headed
             ? [html`<${FolderHead} key=${`folder/${name ?? ""}`} id=${name ?? ""} name=${name ?? "No folder"} folded=${Boolean(folded[name ?? ""])} dot=${inside.some(waiting)} onFold=${fold} />`,
               ...(folded[name ?? ""] ? [] : inside.map(chatRow))]

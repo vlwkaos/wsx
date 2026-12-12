@@ -2,14 +2,14 @@
 // tone. The composer shows them as pills that open lists (tasks.js `Pills`), Home as icons beside
 // a row's name (`TrayIcons`): one definition, so the two agree (docs/web-client-tasks.md
 // "Project screen", "Home").
-import { html, Icon, plural, useEffect, useState } from "./lib.js";
+import { html, Icon, useEffect, useState } from "./lib.js";
 import { routineCounts, routineWords } from "./routines.js";
 
 // A count of 0 has no pill, except none: Routines shows only while a run needs a look (its count is
 // the enabled ones; its tone is the worst last run).
 export const TRAYS = [
   // ^ Threads: every open thread, the owner's turn and the lead's (wsx-core `thread::open_count`).
-  // The accent only while one is the owner's turn (`turns`), which For you counts.
+  // The accent only while one is the owner's turn (`turns`), which the row's mark shows.
   // ^ A chat with only quiet threads still has its list (`listed`).
   { key: "threads", icon: "reply", label: "Threads", count: (c) => c.threads, shown: (c) => c.threads > 0 || c.listed > 0, words: (c) => `${c.threads} ${c.threads === 1 ? "thread" : "threads"}${c.turns ? `, ${c.turns} for you` : ""}`, tone: (c) => c.turns ? "attention" : null },
   { key: "routines", icon: "routines", label: "Routines", count: (c) => c.routines.on, shown: (c) => Boolean(c.routines.tone), words: (c) => routineWords(c.routines), tone: (c) => c.routines.tone },
@@ -50,24 +50,3 @@ export function TrayIcons({ counts }) {
     </span>`;
 }
 
-// What Home's For you row says: the threads that wait for the owner in every chat (`api/tasks/for-you`,
-// one entry for each chat that has any: its `for_you` rows, wsx-core `needs::rows`). The row's
-// words sort them by what the owner does.
-const WORD = { question: ["question", "questions"], fix: ["to fix", "to fix"], stopped: ["stopped", "stopped"],
-  approval: ["approval", "approvals"], land: ["to land", "to land"], unchanged: ["to close", "to close"], check: ["check", "checks"] };
-export function forYouWords(chats) {
-  const kinds = new Map();
-  let total = 0;
-  for (const chat of chats) {
-    for (const item of chat.for_you) {
-      // ^ A ready task that changed nothing is closed, not landed.
-      const [one, many] = WORD[item.kind === "land" && item.close ? "unchanged" : item.kind];
-      const at = kinds.get(one) ?? { one, many, count: 0 };
-      at.count += 1;
-      kinds.set(one, at);
-      total += 1;
-    }
-  }
-  const parts = [...kinds.values()].map(({ one, many, count }) => (count === 1 ? `1 ${one}` : `${count} ${many}`));
-  return { total, words: `${plural(total, "item")} in ${plural(chats.length, "chat")}${parts.length ? `: ${parts.join(", ")}` : ""}` };
-}

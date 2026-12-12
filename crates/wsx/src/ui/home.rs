@@ -1,4 +1,4 @@
-//! Chat mode's Home (and its For you filter), the New chat form over them, and the usage screen (`u`).
+//! Chat mode's Home, the New chat form over them, and the usage screen (`u`).
 //! ref: docs/tasks.md "TUI"
 use super::{
     chat_view::muted,
@@ -114,7 +114,7 @@ fn below(area: Rect, rows: usize) -> Rect {
     }
 }
 
-/// The header row: `Home`, `For you` with what waits and `Routines`, the shown one as a chip; nothing while a
+/// The header row: `Home`, `Activity` and `Routines`, the shown one as a chip; nothing while a
 /// chat shows.
 pub fn render_header(frame: &mut Frame, area: Rect, home: &Home) {
     if (home.view.is_none() || home.wide.get()) && home.usage.is_none() {
@@ -123,21 +123,12 @@ pub fn render_header(frame: &mut Frame, area: Rect, home: &Home) {
 }
 
 fn tabs(home: &Home) -> Line<'static> {
-    let waiting = home.waiting;
     let tab = |name: String, shown: bool| match shown {
         true => Span::styled(format!(" {name} "), theme::group_chip(true)),
         false => Span::styled(format!(" {name} "), Style::default().fg(theme::TEXT)),
     };
     Line::from(vec![
-        tab("Home".into(), home.screen == Screen::Home && !home.you),
-        Span::raw(" "),
-        tab(
-            match waiting {
-                0 => "For you".into(),
-                waiting => format!("For you {waiting}"),
-            },
-            home.screen == Screen::Home && home.you,
-        ),
+        tab("Home".into(), home.screen == Screen::Home),
         Span::raw(" "),
         tab("Activity".into(), home.screen == Screen::Activity),
         Span::raw(" "),
@@ -220,13 +211,7 @@ fn empty(home: &Home, words: &str) -> Listed {
 /// question's name is in the warning colour. The selected chat is one block over both lines.
 fn chat_lines(home: &Home, width: usize) -> Listed {
     if home.chats.is_empty() {
-        return empty(
-            home,
-            match home.you {
-                true => "Nothing waits for you",
-                false => "No chats yet: (n)ew chat",
-            },
-        );
+        return empty(home, "No chats yet: (n)ew chat");
     }
     let mut lines = Vec::new();
     let (mut owners, mut headings, mut selected_at) = (Vec::new(), Vec::new(), 0);

@@ -20,8 +20,6 @@ export const state = {
   tasks: {},
   // The names of the owner's skills by project id, once read (task-words.js `readSkills`).
   skills: {},
-  // What waits for the owner in every chat, `api/tasks/for-you` (task-api.js `useForYou`); null until read.
-  forYou: null,
   // This device's notification switches and muted sessions (api/push), once read.
   push: null,
   // Where the header bar sits on this device: "top" or "bottom" (ui.js, settings.js).
