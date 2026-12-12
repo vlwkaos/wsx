@@ -72,11 +72,11 @@ The data is unchanged: `overview.deploying` (`crates/wsx-web/src/tasks.rs`) and 
 | `crates/wsx-web/web/bubbles.js` | `managerState` loses its running-deploy argument; `deployWords` feeds the pill; a `StatusLine` form for the end line |
 | `crates/wsx-web/web/app.css` | `.pill-row`, `.pill`; drop the `.bar-title:has(.bar-state[data-run])` rule (~l.371) |
 | `crates/wsx-web/src/tasks.rs` | the end line: a deploy that is recorded writes `#<n> live` / `deploy failed` as an events line (the watch already sees the end, ~l.1878) |
-| `crates/wsx/src/task_chat.rs` | `deploy_words` stays; `ChatView.deploying` is drawn by the input, not the header |
+| `crates/wsx/src/task_chat.rs` | `deploy_words` stays; `ChatScreen.deploying` is drawn by the input, not the header |
 | `crates/wsx/src/ui/task_chat.rs` | header words (~l.589-620) drop the deploy; a one-row pill above the input box |
 | `crates/wsx-web/tests/typing.test.mjs` | `managerState` cases without the deploy |
 | `crates/wsx/tests/web_chat_scope.rs` | the deploy end line in the transcript; the existing start/kill test stays |
-| `docs/web-client-tasks.md`, `docs/tasks.md` | top row text; where the running deploy and its end show |
+| `docs/web-client-tasks.md` (l.71), `docs/tasks.md` (l.841) | top row text and "the open chat's second header line reads deploying ..."; where the running deploy and its end show |
 | `docs/design/deploy-running/` | marked superseded (its capture asserts the header word) |
 
 B changes the same files except the pill row, `.pill` styles and the TUI input row; the line is a

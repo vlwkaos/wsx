@@ -55,7 +55,7 @@ let log = [
   bubble("out", "land #640 and ship it"),
   lead("Landed #640 on main. Deploying it now."),
 ];
-if (opt === "b") log.push(running && state !== "scrolled" ? doing : state === "scrolled" ? doing : end);
+if (opt === "b") log.push(running ? doing : end);
 if (opt === "a" && !running) log.push(end);
 if (state === "scrolled") log.push(bubble("out", "meanwhile, is the web test flaky?"), lead("Checking. The last three runs passed on the first try."), bubble("out", "ok, and the release notes?"), lead("Drafting them from the commits since the last tag."), bubble("out", "add the push fix to them"), lead("Added: taps on a push open the right page."), bubble("out", "and bump the version"), lead("Bumped to the next patch."), bubble("out", "did the docs change?"), lead("Two pages: web-client-tasks and tasks."), bubble("out", "fine, show me the diff stat"), lead("Eight files, about sixty lines."));
 const pill = opt === "a" && running ? `<div class="pill-row"><span class="pill"><span class="dot"></span>Deploying a4538f1 · 2m</span></div>` : "";
