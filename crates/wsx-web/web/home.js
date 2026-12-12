@@ -61,23 +61,23 @@ function statusLine({ chat, news }) {
   return { text: chat.goal || (chat.counts?.open ? "Nothing needs you" : "No tasks yet") };
 }
 
-// What a Home row says, in two lines: the name and its agent's (muted), the tray icons (trays.js:
-// Running, Needs you, To check, Routines, each with its count, none at 0) and the time; then the
-// projects of a chat that is not a project's first (muted) before the status line, or, while the
-// chat has a message this device has not read, that message in bold (docs/web-client-tasks.md
-// "Home"). `typing`: the manager's name while its turn runs.
+// What a Home row says, in two lines: the name, its agent's and the projects of a chat that is not a
+// project's first (both muted, cut first from the end: projects, agent, never the name), the tray
+// icons (trays.js: Running, Needs you, To check, Routines, each with its count, none at 0) and the
+// time; then the status line, or, while the chat has a message this device has not read, that
+// message in bold (docs/web-client-tasks.md "Home"). `typing`: the manager's name while its turn runs.
 function RowText({ name, lead, projects, asks, counts, last, now, line, news, typing, isPrivate }) {
   return html`
     <span class="row-main">
       <span class="row-head">
         <span class="row-work">
-          ${news ? html`<span class="news-mark" role="img" aria-label="New message"></span>` : null}<span class="row-label" data-tone=${asks ? "accent" : null}><span class="row-name">${name}${lead ? html`<span class="row-lead"> · ${lead}</span>` : null}</span>${asks ? html`<span class="visually-hidden">, Your turn</span>` : null}${isPrivate ? html`<${PrivateMark} />` : null}</span>
+          ${news ? html`<span class="news-mark" role="img" aria-label="New message"></span>` : null}<span class="row-label" data-tone=${asks ? "accent" : null}><span class="row-name">${name}${lead ? html`<span class="row-lead"> · ${lead}</span>` : null}${projects ? html`<span class="row-proj"> · ${projects}</span>` : null}</span>${asks ? html`<span class="visually-hidden">, Your turn</span>` : null}${isPrivate ? html`<${PrivateMark} />` : null}</span>
         </span>
         <${TrayIcons} counts=${counts} />
         ${last ? html`<span class="time">${ago(now - last)}</span>` : null}
       </span>
       <span class="row-context" key=${line.text} data-tone=${line.tone ?? null} data-loading=${line.loading ? "" : null} data-news=${news ? "" : null}>
-        ${projects ? html`<span class="row-proj">${projects} · </span>` : null}${typing ? html`<span class="row-typing" role="img" aria-label=${`${typing} is typing`}><${Dots} /></span>` : null}${line.text}
+        ${typing ? html`<span class="row-typing" role="img" aria-label=${`${typing} is typing`}><${Dots} /></span>` : null}${line.text}
       </span>
     </span>`;
 }
@@ -85,7 +85,7 @@ function RowText({ name, lead, projects, asks, counts, last, now, line, news, ty
 // A chat's row, built from the chat's own row of the server (`overview.chats`), the same for every
 // chat: its state (typing, unread, asks, counts) and its status line, two lines for each. The
 // project's main chat (`.home-row`) is keyed by its project; any other (`.chat-row`) has the
-// projects it runs in before the status line. Each shows its shown name (the project's for a main
+// projects it runs in after the lead's name. Each shows its shown name (the project's for a main
 // chat with no title). A slide to the left shows Dismiss;
 // the ⋯ and a long press on a phone open the folder sheet.
 const FOLDED_KEY = "wsx-home-folded";
@@ -182,11 +182,11 @@ function ActivityList({ events, now }) {
             <span class="row-main">
               <span class="row-head">
                 <span class="row-work">
-                  ${event.unread ? html`<span class="news-mark" role="img" aria-label="Unread"></span>` : null}<span class="row-label"><span class="row-name">${event.shown}<span class="row-lead"> · ${event.title}</span></span></span>
+                  ${event.unread ? html`<span class="news-mark" role="img" aria-label="Unread"></span>` : null}<span class="row-label"><span class="row-name">${event.shown}<span class="row-lead"> · ${event.title}</span>${event.projects ? html`<span class="row-proj"> · ${event.projects}</span>` : null}</span></span>
                 </span>
                 <span class="time">${ago(now - event.unix_ms)}</span>
               </span>
-              <span class="row-context">${event.projects ? html`<span class="row-proj">${event.projects} · </span>` : null}${event.who}: ${event.line}</span>
+              <span class="row-context">${event.who}: ${event.line}</span>
             </span>
           </a>
         </li>`)}

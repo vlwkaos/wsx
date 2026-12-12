@@ -5335,6 +5335,102 @@ fn a_home_row_says_what_waits_in_words_and_marks_the_working_lead_on_its_name() 
     assert!(!lines[quiet].contains("for you"), "{}", lines[quiet]);
 }
 
+/// The screen's rows as text.
+fn screen_lines(buffer: &ratatui::buffer::Buffer) -> Vec<String> {
+    (0..buffer.area.height)
+        .map(|y| {
+            (0..buffer.area.width)
+                .map(|x| buffer[(x, y)].symbol())
+                .collect()
+        })
+        .collect()
+}
+
+/// A chat's project stands on the first line after its name and its agent's, and the second line
+/// is the message only; a narrow screen cuts the project first (the name and the time stay); a
+/// main chat names no project. Activity rows do the same.
+#[test]
+fn a_row_names_its_project_on_the_first_line_and_cuts_it_before_the_name() {
+    let (mut app, _terminal) = chats_app(80);
+    let home = chats_home(&mut app);
+    home.chats[0].projects = vec!["iam-studio-with-a-very-long-name".into()];
+    home.chats[0].shown = "web-income".into();
+    home.chats[1].main = true;
+    home.chats[1].projects = vec!["navigation".into()];
+    let wide = screen_lines(&draw_chats(&mut app, 80));
+    let first = wide
+        .iter()
+        .position(|line| line.contains("web-income"))
+        .unwrap();
+    assert!(
+        wide[first].contains("Otter · iam-studio"),
+        "{}",
+        wide[first]
+    );
+    assert!(
+        wide[first + 1].contains("shared said hello") && !wide[first + 1].contains("iam-studio"),
+        "{}",
+        wide[first + 1]
+    );
+    let plain = wide.iter().position(|line| line.contains("plain")).unwrap();
+    assert!(!wide[plain].contains("navigation"), "{}", wide[plain]);
+    // ^ At 40 columns the project is cut with an ellipsis; the name and the time are whole.
+    let narrow = screen_lines(&draw_chats(&mut app, 40));
+    let first = narrow
+        .iter()
+        .position(|line| line.contains("web-income"))
+        .unwrap();
+    assert!(
+        narrow[first].contains("Otter · iam") && narrow[first].contains('…'),
+        "{}",
+        narrow[first]
+    );
+    assert!(
+        !narrow[first].contains("long-name")
+            && narrow[first].trim_end().ends_with(['s', 'm', 'h', 'd']),
+        "{}",
+        narrow[first]
+    );
+}
+
+#[test]
+fn an_activity_row_names_its_project_on_the_first_line() {
+    use crate::home::{Said, Screen};
+    let (mut app, _terminal) = chats_app(80);
+    let home = chats_home(&mut app);
+    home.screen = Screen::Activity;
+    home.said = vec![Said {
+        project: 0,
+        chat: Some("web-income".into()),
+        shown: "web-income".into(),
+        projects: "iam-studio".into(),
+        event: wsx_core::task::feed::Event {
+            thread: None,
+            title: "main".into(),
+            who: "Rowan".into(),
+            line: "the build is green".into(),
+            unix_ms: 1,
+            unread: true,
+        },
+    }];
+    let lines = screen_lines(&draw_chats(&mut app, 80));
+    let first = lines
+        .iter()
+        .position(|line| line.contains("web-income"))
+        .unwrap();
+    assert!(
+        lines[first].contains("main · iam-studio"),
+        "{}",
+        lines[first]
+    );
+    assert!(
+        lines[first + 1].contains("Rowan: the build is green")
+            && !lines[first + 1].contains("iam-studio"),
+        "{}",
+        lines[first + 1]
+    );
+}
+
 /// The chat's header shows one count of what waits for the owner, and nothing for none; the help
 /// names the keys the chat has.
 #[test]

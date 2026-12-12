@@ -206,8 +206,8 @@ fn empty(home: &Home, words: &str) -> Listed {
 }
 
 /// Home's rows, two lines a chat as the web's: its name (the project's own for its main chat) and
-/// its agent's, its marks and the time since its newest message; under it, after the projects of a
-/// chat that is not a main chat, the most urgent need, else the last reply, else the goal. A
+/// its agent's and the projects of a chat that is not a main chat (cut first), its marks and the
+/// time since its newest message; under it the most urgent need, else the last reply, else the goal. A
 /// question's name is in the warning colour. The selected chat is one block over both lines.
 fn chat_lines(home: &Home, width: usize) -> Listed {
     if home.chats.is_empty() {
@@ -277,21 +277,27 @@ fn chat_lines(home: &Home, width: usize) -> Listed {
             },
             Style::default().fg(theme::WORKING),
         );
-        let rest = rest.saturating_sub(lead.width() + working.width()) + private.len();
+        // ^ The projects of a chat that is not a main chat come last, so they are cut first.
+        let rest = rest.saturating_sub(lead.width());
+        let projects = match row.main {
+            true => String::new(),
+            false => format!(" · {}", row.projects.join(", ")),
+        };
+        let projects = Span::styled(
+            truncate_to_width(&projects, rest.saturating_sub(working.width())),
+            quiet,
+        );
+        let rest = rest.saturating_sub(projects.width() + working.width()) + private.len();
         let mut first = vec![
             name,
             lead,
+            projects,
             working,
             Span::styled(fit(private, rest), subtle),
         ];
         first.extend(marks);
         first.push(Span::styled(format!(" {when}"), subtle));
-        let projects = match row.main {
-            true => "  ".to_string(),
-            false => format!("  {} · ", row.projects.join(", ")),
-        };
-        let projects = Span::styled(truncate_to_width(&projects, block), quiet);
-        let rest = block.saturating_sub(projects.width());
+        let rest = block.saturating_sub(2);
         let said = Span::styled(
             truncate_to_width(&row.line, rest),
             Style::default().fg(tone(theme::TEXT_MUTED)),
@@ -299,7 +305,7 @@ fn chat_lines(home: &Home, width: usize) -> Listed {
         let pad = " ".repeat(rest.saturating_sub(said.width()));
         let both = [
             Line::from(first),
-            Line::from(vec![projects, said, Span::raw(pad)]),
+            Line::from(vec![Span::raw("  "), said, Span::raw(pad)]),
         ];
         match selected {
             true => lines.extend(both.map(|line| line.patch_style(theme::selected_block()))),
@@ -315,8 +321,8 @@ fn chat_lines(home: &Home, width: usize) -> Listed {
 }
 
 /// Activity's rows, two lines each as the web's: the chat and the place, a dot ahead of an
-/// unread one and the time since; under it the projects of a chat that is not a main chat (as
-/// Chats shows them), then who said what.
+/// unread one, the projects of a chat that is not a main chat (as Chats shows them; cut first) and
+/// the time since; under it who said what.
 fn said_lines(home: &Home, width: usize) -> Listed {
     if home.said.is_empty() {
         let words = match home.reads_said() {
@@ -337,25 +343,26 @@ fn said_lines(home: &Home, width: usize) -> Listed {
             Style::default().fg(theme::TEXT).bold(),
         );
         let place = truncate_to_width(&format!(" · {}", event.title), room - name.width());
-        let pad = " ".repeat(room.saturating_sub(name.width() + cells(&place)));
+        let projects = match said.projects.is_empty() {
+            true => String::new(),
+            false => format!(" · {}", said.projects),
+        };
+        let used = name.width() + cells(&place);
+        let projects = truncate_to_width(&projects, room.saturating_sub(used));
+        let pad = " ".repeat(room.saturating_sub(used + cells(&projects)));
         let first = Line::from(vec![
             Span::styled(mark, Style::default().fg(theme::ACCENT)),
             name,
             Span::styled(place, Style::default().fg(theme::TEXT_MUTED)),
+            Span::styled(projects, Style::default().fg(theme::TEXT_SUBTLE)),
             Span::raw(pad),
             Span::styled(when, Style::default().fg(theme::TEXT_SUBTLE)),
         ]);
-        let projects = match said.projects.is_empty() {
-            true => String::new(),
-            false => format!("{} · ", said.projects),
-        };
-        let projects = truncate_to_width(&projects, block.saturating_sub(2));
         let words = format!("{}: {}", event.who, event.line);
-        let words = truncate_to_width(&words, block.saturating_sub(2 + cells(&projects)));
-        let pad = " ".repeat(block.saturating_sub(2 + cells(&projects) + cells(&words)));
+        let words = truncate_to_width(&words, block.saturating_sub(2));
+        let pad = " ".repeat(block.saturating_sub(2 + cells(&words)));
         let second = Line::from(vec![
             Span::raw("  "),
-            Span::styled(projects, Style::default().fg(theme::TEXT_SUBTLE)),
             Span::styled(words, Style::default().fg(theme::TEXT_MUTED)),
             Span::raw(pad),
         ]);
