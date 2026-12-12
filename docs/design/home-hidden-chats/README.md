@@ -29,6 +29,7 @@ stateDiagram-v2
 |---|---|
 | **a** New chat: the Project field shows the chosen project; a tap opens the sheet | ![a](a-new-chat-390.png) |
 | **b** The project sheet, "dg" typed: Recent first, then the rest, "Add project…" last. Rows are the composer's `@` rows (`Suggestions`): name and age, then the chat count and the path | ![b](b-project-sheet-390.png) |
+| For comparison, the composer's `@` list as it is today (the same `Suggestions` rows, 60 px two-line) | ![@ list](f-at-list-today-390.png) |
 | **c** Home: "Hidden (3)" folded at the bottom, as a folder heading | ![c](c-home-hidden-folded-390.png) |
 | **d** The fold open: each hidden row has Open and Close, small, in the row | ![d](d-home-hidden-open-390.png) |
 | **e** New chat with `private-brain`, a hidden chat: the note says it comes back, and Create reads "Bring back" | ![e](e-name-hidden-390.png) |

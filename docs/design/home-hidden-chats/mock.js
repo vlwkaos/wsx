@@ -103,7 +103,16 @@ const ProjectSheet = () => html`
     <${Suggestions} label="Projects" options=${[option(PROJECTS[3]), ADD]} active=${-1} onHover=${() => {}} onPick=${() => {}} notes=${[]} />
   <//>`;
 
+// ^ Today's `@` list, for the picture beside the project sheet: the same component with chat options.
+const AtList = () => html`
+  <div class="page"><div class="scroll" style="padding-top: var(--space-6)">
+    <${Suggestions} label="Chats" active=${0} onHover=${() => {}} onPick=${() => {}} notes=${[]}
+      options=${[{ key: "research", name: "research", project: "dgv3", state: "idle", handle: "@research", description: "Compared the two parsers" },
+        { key: "wsx-ui", name: "wsx-ui", project: "wsx", state: "idle", handle: "@wsx-ui", description: "Quiet since 11:20" }]} />
+  </div></div>`;
+
 const body = () => {
+  if (screen === "at") return html`<${AtList} />`;
   if (screen === "new") return html`<${Home} /><${NewChat} name="research" />`;
   if (screen === "sheet") return html`<${Home} /><${NewChat} name="research"><${ProjectSheet} /><//>`;
   if (screen === "hidden") return html`<${Home} open />`;
