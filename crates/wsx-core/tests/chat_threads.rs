@@ -396,19 +396,11 @@ fn what_is_open_comes_placed_with_its_rows() {
             ("check-c1", Some("task-7"), None, Some("c1")),
         ]
     );
-    // ^ The server says how each is drawn, and which row of an earlier read the root replaces.
-    let drawn: Vec<(RowKind, Option<&str>)> = marks
-        .iter()
-        .map(|row| (row.kind, row.supersedes.as_deref()))
-        .collect();
+    // ^ The server says how each is drawn.
+    let drawn: Vec<RowKind> = marks.iter().map(|row| row.kind).collect();
     assert_eq!(
         drawn,
-        [
-            (RowKind::Need, None),
-            (RowKind::Ask, None),
-            (RowKind::Ask, None),
-            (RowKind::Check, None),
-        ]
+        [RowKind::Need, RowKind::Ask, RowKind::Ask, RowKind::Check]
     );
     let listed: Vec<(&str, Option<ThreadState>)> = threads
         .iter()
@@ -417,14 +409,10 @@ fn what_is_open_comes_placed_with_its_rows() {
     assert_eq!(listed, [("task-7", Some(ThreadState::YourTurn))]);
 }
 
-/// A task's line no item grouped becomes the task's root when it asks; the mark says which row
-/// of an earlier read it takes the place of.
+/// A task's root mark names its task and no thread, whether its line is in the window or older:
+/// a view that holds the line of an earlier read puts the root in its place (a task has one row).
 #[test]
-fn a_task_root_that_asks_names_the_line_it_replaces() {
-    let log = entries(&[
-        json!({ "unix_ms": 100, "kind": "message", "id": 1, "from": "events", "text": "#7 ready", "short": [{ "task": 7, "text": "#7 ready" }] }),
-        json!({ "unix_ms": 105, "kind": "reply", "id": 2, "answers": [1], "post": true, "level": "warn", "text": "#7 needs a look" }),
-    ]);
+fn a_task_root_mark_names_its_task_also_when_its_line_is_not_in_the_window() {
     let ask = Ask {
         chat: "demo".into(),
         kind: AskKind::Land,
@@ -435,15 +423,35 @@ fn a_task_root_that_asks_names_the_line_it_replaces() {
         text: "Land it?".into(),
         ..Ask::default()
     };
-    let refs: Vec<&ChatEntry> = log.iter().collect();
-    let mut rows = chat_rows(&refs, &[], &[], &[], &Names { own: "Atlas" });
-    group_checks(&mut rows, &[]);
-    arrange(&mut rows, &[ask], &[], &[], 200, 3);
+    let task = |id, word| TaskThread {
+        id,
+        title: "Fix it".into(),
+        word,
+        since_unix_ms: 120,
+        ended: None,
+    };
+    // ^ #7 asks and #8 only works; neither has a line in the window.
+    let mut rows = Vec::new();
+    arrange(
+        &mut rows,
+        &[ask],
+        &[],
+        &[task(7, Word::YourTurn), task(8, Word::InProgress)],
+        200,
+        3,
+    );
     let (marks, _) = open_now(rows, &[]);
-    let root = marks.iter().find(|row| row.key == "task-7").unwrap();
+    let roots: Vec<_> = marks
+        .iter()
+        .filter(|row| row.thread.is_none())
+        .map(|row| (row.key.as_str(), row.task, row.thread.as_deref(), row.kind))
+        .collect();
     assert_eq!(
-        (root.kind, root.supersedes.as_deref()),
-        (RowKind::Need, Some("reply-2"))
+        roots,
+        [
+            ("task-7", Some(7), None, RowKind::Need),
+            ("task-8", Some(8), None, RowKind::Line),
+        ]
     );
 }
 

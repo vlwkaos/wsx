@@ -39,7 +39,8 @@ export function conversation(entries, approvals = [], checks = [], asks = [], ma
   const rows = entries.map(read);
   // ^ What is open now, placed by the server (wsx-core `thread::open_now`) and whole in every
   // read, so an answered one goes. A mark has its kind and takes the place of the row of its own
-  // key or the one it `supersedes` (a task's line that became its root).
+  // key; a task's root (its `task`, no `thread`) takes the place of the task's newest line, also
+  // one of an earlier read the server's window does not hold: a task has one row.
   const items = new Map(checks.map((item) => [item.id, item]));
   for (const mark of marks) {
     if (mark.kind === "check") {
@@ -47,7 +48,8 @@ export function conversation(entries, approvals = [], checks = [], asks = [], ma
       if (item) rows.push({ ...mark, at: item.added_unix_ms, item });
       continue;
     }
-    const at = rows.findLastIndex((row) => row.key === mark.key || row.key === mark.supersedes);
+    const root = (mark.turn || mark.word) && mark.task != null && !mark.thread;
+    const at = rows.findLastIndex((row) => row.key === mark.key || (root && (row.kind === "line" || row.post) && row.task === mark.task));
     const marked = { ...read(mark), post: false };
     if (at < 0) rows.push(marked); else rows[at] = { ...rows[at], ...marked, at: rows[at].at };
   }

@@ -786,10 +786,13 @@ pub fn chat(
             .and_then(|id| attachments.get(&id))
             .cloned()
             .or_else(|| {
-                (row.kind == task::chat::RowKind::Message)
-                    .then(|| granted(&row.text))
-                    .filter(|files| !files.is_empty())
-                    .map(|files| json!(files))
+                matches!(
+                    row.kind,
+                    task::chat::RowKind::Message | task::chat::RowKind::Ask
+                )
+                .then(|| granted(&row.text))
+                .filter(|files| !files.is_empty())
+                .map(|files| json!(files))
             });
         let mut value = serde_json::to_value(row).unwrap_or_default();
         if let Some(files) = files {
@@ -2186,6 +2189,58 @@ mod tests {
         let entries = entries.iter().cloned().map(serde_json::from_value);
         dir.append_all(entries.collect::<Result<_, _>>().unwrap())
             .unwrap();
+    }
+
+    #[test]
+    fn an_ask_in_a_thread_keeps_the_pictures_its_text_shows() {
+        let state = std::env::temp_dir().join(format!("wsx-web-ask-media-{}", std::process::id()));
+        std::fs::create_dir_all(&state).unwrap();
+        // SAFETY: every caller sets the one same value, and no other test of this crate reads it.
+        unsafe { std::env::set_var("XDG_STATE_HOME", state.canonicalize().unwrap()) };
+        let dir = task::chats::create("ask-media", "demo", None, None, false).unwrap();
+        let now = task::now_unix_ms();
+        add(
+            &dir,
+            &[
+                json!({ "unix_ms": now - 400, "kind": "message", "id": 1, "from": "owner", "text": "status?" }),
+                json!({ "unix_ms": now - 300, "kind": "reply", "id": 2, "answers": [1], "text": "Two tasks run." }),
+                json!({ "unix_ms": now - 200, "kind": "message", "id": 3, "from": "owner", "text": "which?", "quote": 2, "thread": "reply-2" }),
+                json!({ "unix_ms": now - 100, "kind": "reply", "id": 4, "answers": [3], "asks": true, "text": "Wide or narrow? shot.png", "thread": "reply-2" }),
+            ],
+        );
+        let scope = Scope {
+            project: 1,
+            name: "demo".into(),
+            path: state.clone(),
+            store: "ask-media".into(),
+        };
+        let media = wsx_core::media_store::Media::open(&state, Default::default()).unwrap();
+        let granted = |text: &str| {
+            let one = |name: &str| chat::Attachment {
+                name: name.into(),
+                mime: "image/png".into(),
+                size: 1,
+                image: true,
+                url: format!("media/{name}"),
+                hash: name.into(),
+                preparing: false,
+                src: None,
+                poster: None,
+            };
+            text.contains("shot.png")
+                .then(|| one("shot.png"))
+                .into_iter()
+                .collect()
+        };
+        let view = chat(&scope, Some("demo"), (None, None, None), &media, &granted).unwrap();
+        let ask = view["marks"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|mark| mark["key"] == "reply-4")
+            .expect("the open ask is a mark");
+        assert_eq!(ask["kind"], "ask");
+        assert_eq!(ask["attachments"][0]["name"], "shot.png");
     }
 
     #[test]

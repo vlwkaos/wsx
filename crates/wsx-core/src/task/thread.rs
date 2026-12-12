@@ -587,9 +587,7 @@ pub fn mark_asks(rows: &mut Vec<ChatRow>, asks: &[Ask]) {
         // ^ A message that asked stays as written.
         if task.is_some() {
             root.kind = RowKind::Line;
-            if root.key != key {
-                root.supersedes = Some(std::mem::replace(&mut root.key, key.clone()));
-            }
+            root.key = key.clone();
             root.task = task;
             root.text = turn.line.clone();
             root.note = Some(turn.check.clone()).filter(|check| !check.is_empty());
@@ -767,9 +765,7 @@ fn task_roots(rows: &mut Vec<ChatRow>, tasks: &[TaskThread]) {
             None => continue,
         };
         let root = &mut rows[at];
-        if root.key != key {
-            root.supersedes = Some(std::mem::replace(&mut root.key, key));
-        }
+        root.key = key;
         root.task = Some(task.id);
         root.thread = None;
         root.word = Some(task.word);
@@ -810,8 +806,8 @@ pub fn arrange(
 /// replaces this with each read: the rows to lay over its own (a task's thread, an ask in its
 /// thread, a thread that asks, each To check item) and the Threads list. `rows`: the chat's
 /// newest window, arranged (`arrange`); `items`: every To check item of its tasks. A mark has the
-/// `kind` it is drawn as (`Need`, `Ask`, `Check`) and, for a task's line that became its root,
-/// the key it `supersedes`.
+/// `kind` it is drawn as (`Need`, `Ask`, `Check`). A task's root carries its `task` and no
+/// `thread`: the view puts it in place of the task's one line, whatever read holds it.
 pub fn open_now(rows: Vec<ChatRow>, items: &[CheckItem]) -> (Vec<ChatRow>, Vec<ChatRow>) {
     let threads = listed(&rows).into_iter().cloned().collect();
     let mut marks: Vec<ChatRow> = rows

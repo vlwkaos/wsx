@@ -681,10 +681,6 @@ pub struct ChatRow {
     /// The To check item the row is, of a view that draws it among the rows (`thread::open_now`).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub check_item: Option<String>,
-    /// On a mark (`thread::open_now`): the key of the row it takes the place of in a read made
-    /// earlier, when its own key is another (a task's line that became its root).
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub supersedes: Option<String>,
     /// On the row of a task that waits for the owner (`thread::mark_asks`): what lands and its
     /// title, under the `text` that says what to do and the `note` that says what to check.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -794,7 +790,6 @@ impl ChatRow {
             approvals: Vec::new(),
             turn: None,
             check_item: None,
-            supersedes: None,
             provisional: None,
             danger: false,
             queued: false,

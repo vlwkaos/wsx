@@ -99,9 +99,17 @@ test("a sent choice gives its buttons back: the ask may stand until the lead act
 
 test("a task's root takes the place of its line, also when it asks nothing: one row, not two", () => {
   const entries = [{ kind: "line", key: "message-5-0", task: 5, unix_ms: 100, text: "#5 landed" }];
-  const mark = { kind: "line", key: "task-5", supersedes: "message-5-0", task: 5, word: "live", thread_state: "done", unix_ms: 100, text: "#5 landed" };
+  const mark = { kind: "line", key: "task-5", task: 5, word: "live", thread_state: "done", unix_ms: 100, text: "#5 landed" };
   const rows = conversation(entries, [], [], [], [mark]);
   assert.deepEqual(rows.map((row) => row.key), ["task-5"]);
+});
+
+test("a task's root replaces its line held from an earlier read, newer than the line", () => {
+  // ^ The server's window holds no such line, so the root names no key: it is the task's one row.
+  const entries = [{ kind: "line", key: "message-5-0", task: 5, unix_ms: 100, text: "#5 waits" }, { kind: "message", key: "message-9", id: 9, unix_ms: 150, author: "owner", text: "hi" }];
+  const need = { kind: "need", key: "task-5", task: 5, thread_state: "your_turn", unix_ms: 900, turn: { kind: "land", task: 5, buttons: ["land"] }, text: "#5 waits" };
+  const rows = conversation(entries, [], [], [], [need]);
+  assert.deepEqual(rows.map((row) => [row.key, row.kind, row.at]), [["task-5", "need", 100], ["message-9", "message", 150]]);
 });
 
 test("a main-chat question stays the message it is: its buttons are its thread's", () => {

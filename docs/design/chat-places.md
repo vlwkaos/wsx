@@ -87,7 +87,7 @@ flowchart TD
 
 - One entry, one row (events and bookkeeping entries stay unshown). `row.thread = entry.thread`.
 - A row's quote line is the first line of the referenced entry, the check item's text, or `Task.line`. The page looks up referents older than its window in one `read_around`.
-- Still derived, from stored fields only: a root line for a root older than the window, task roots and open counts (`group_checks`), thread state, unread, ask marks (`thread::open_now`: each mark carries its drawn `kind` and the key it `supersedes`; `needs::AskKind::card` says where each kind of ask is drawn).
+- Still derived, from stored fields only: a root line for a root older than the window, task roots and open counts (`group_checks`), thread state, unread, ask marks (`thread::open_now`: each mark carries its drawn `kind`; a task's root its `task` and no `thread`, which a view lays over the task's line; `needs::AskKind::card` says where each kind of ask is drawn).
 - A question closes when an owner message quotes it, when `Answered` names it, or by an unquoted owner message **in the same place** (the newest open one there). Likewise any owner message in a task's thread, not only one quoting its ask row, starts the lead's try at a stop over.
 - Outside the chat (push link, Home, `needs`): the thread is `entry.thread`, else `reply-<id>`.
 

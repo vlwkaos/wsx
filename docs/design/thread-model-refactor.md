@@ -20,7 +20,7 @@ Status: building, owner 7519. Rules: places and quotes are stored (chat-places.m
 | `name_root` (`thread.rs`), called from `chat::title_tasks` and `task_roots` | `follow_tasks` names every row; a made root says `task.name()` | 1 |
 | `follow_tasks` in `read_for` and in the web's `threads_and_feed`, `title_tasks` only in `read_for` | one `follow_tasks(rows, words, tasks)` | 1 |
 | `mark_asks` makes root and `ask-<key>-<n>` rows by kind | `AskKind::card` says where each ask is drawn | 2 |
-| `bubbles.js` finds the row a mark replaces (`findLastIndex`) and derives `need`/`ask` | the mark carries `kind` and `supersedes`; the web merges by key | 2, 3 |
+| `bubbles.js` finds the row a mark replaces (`findLastIndex`) and derives `need`/`ask` | the mark carries `kind`; the web merges by key, a task's root over the task's line | 2, 3 |
 | `thread_state` set in `set_states`, `mark_asks`, `task_roots`, `follow_tasks`, `set_states_but_asking`, and the web | kept: two phases need different inputs (see Open); `follow_tasks`' change is a tested contract | 4, not built |
 | `set_life` `Last` and `feed::of_chat` pick the newest said line twice | kept on purpose: the feed leaves out the owner's words, the list shows them | – |
 | `threads.js` `threadsOf`/`rowsOf` copy `in_main`/`rows_of`/`bars` | the server's `threads` | 4, 5 |
@@ -30,8 +30,8 @@ Status: building, owner 7519. Rules: places and quotes are stored (chat-places.m
 | # | Change | Proof | State |
 |---|---|---|---|
 | 1 | this doc; one `follow_tasks`, no `name_root` | crate tests; dump diff empty | built |
-| 2 | `AskKind::card` (exhaustive); `RowKind` `Need`/`Ask`/`Check` and `supersedes` on the mark | crate tests; dump diff: only the kind of marks | built |
-| 3 | web merges marks by key or `supersedes`; no `findLastIndex`, no derived kind | `.mjs` tests; old and new `conversation` over the dump: 0 differences | built |
+| 2 | `AskKind::card` (exhaustive); `RowKind` `Need`/`Ask`/`Check` on the mark | crate tests; dump diff: only the kind of marks | built |
+| 3 | web merges marks by key (a task's root over the task's line: held rows may be older than the server's window, so no key names it); no derived kind | `.mjs` tests; old and new `conversation` over the dump: 0 differences | built |
 | 4 | one `ThreadView` for the thread-level fields of a root | dump diff | open (see below) |
 | 5 | web list code reads `threads` only | `.mjs` tests | open (see below) |
 | 6 | docs | docs | built for 1-3 |
