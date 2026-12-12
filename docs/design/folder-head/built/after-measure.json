@@ -1,0 +1,54 @@
+{
+ "dark": [
+  {
+   "name": "Work",
+   "row": 23.984375,
+   "button": 31.984375,
+   "fontSize": "12px",
+   "weight": "400",
+   "transform": "none"
+  },
+  {
+   "name": "Later",
+   "row": 23.984375,
+   "button": 31.984375,
+   "fontSize": "12px",
+   "weight": "400",
+   "transform": "none"
+  },
+  {
+   "name": "No folder",
+   "row": 23.984375,
+   "button": 31.984375,
+   "fontSize": "12px",
+   "weight": "400",
+   "transform": "none"
+  }
+ ],
+ "light": [
+  {
+   "name": "Work",
+   "row": 23.984375,
+   "button": 31.984375,
+   "fontSize": "12px",
+   "weight": "400",
+   "transform": "none"
+  },
+  {
+   "name": "Later",
+   "row": 23.984375,
+   "button": 31.984375,
+   "fontSize": "12px",
+   "weight": "400",
+   "transform": "none"
+  },
+  {
+   "name": "No folder",
+   "row": 23.984375,
+   "button": 31.984375,
+   "fontSize": "12px",
+   "weight": "400",
+   "transform": "none"
+  }
+ ]
+}

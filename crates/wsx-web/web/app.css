@@ -161,13 +161,15 @@ div.row-link { cursor: default; }
 .home-rows .row-head { padding-right: calc(var(--size-control) - var(--space-3)); }
 
 .home-rows .row-link { -webkit-touch-callout: none; }
-/* Hook: .folder-head — a folder's heading on Home: the band of the Tasks list with a fold arrow (open turns it down) and a dot while folded. */
-.folder-head { list-style: none; padding-inline: var(--column-inset, var(--space-4)); }
+/* Hook: .folder-head — a folder's heading on Home: a small muted section label with a fold arrow (open turns it down) and a dot while folded.
+   Drawn one line of label text and a 4 px gap each side (24 px of list); the padding makes the tap area --folder-hit tall and the negative margin takes the rest back (the .summary-label pattern). */
+.folder-head { list-style: none; padding-inline: var(--column-inset, var(--space-4)); --folder-hit: 32px; --folder-line: calc(var(--font-size-label) * var(--line-height)); }
 .folder-toggle {
-  width: 100%; min-height: var(--size-control); display: flex; align-items: center; gap: var(--space-1); padding: 0; border: 0; background: none;
-  color: var(--color-muted); font: inherit; font-size: var(--font-size-label); font-weight: var(--font-weight-strong); letter-spacing: var(--tracking-label); text-transform: uppercase; text-align: left; cursor: pointer;
+  width: 100%; display: flex; align-items: center; gap: var(--space-1); border: 0; background: none;
+  padding: calc((var(--folder-hit) - var(--folder-line)) / 2) 0; margin-block: calc(var(--space-1) * -1);
+  color: var(--color-muted); font: inherit; font-size: var(--font-size-label); text-align: left; cursor: pointer;
 }
-.folder-toggle .icon { width: var(--space-4); height: var(--space-4); }
+.folder-toggle .icon { flex: none; width: 1em; height: 1em; }
 .folder-toggle[aria-expanded="true"] .icon { transform: rotate(90deg); }
 .folder-toggle .news-mark { margin-left: var(--space-1); }
 .folder-toggle:focus-visible { color: var(--color-text); }
