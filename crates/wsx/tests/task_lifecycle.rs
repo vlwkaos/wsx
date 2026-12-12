@@ -579,8 +579,10 @@ fn an_add_during_the_land_checks_goes_to_the_worker_and_the_task_lands_after_it(
     until("the add is the worker's next turn", || {
         (!received(&fixture, "ADDED words").is_empty()).then_some(())
     });
+    // ^ The add turn's own result, then ready: a ready seen before it is the one the land left.
     let task = fixture.wait("the add turn's checks end", |task| {
-        (task["state"] == "ready").then(|| task.clone())
+        (task["state"] == "ready" && fixture.log(task).matches("\"kind\":\"result\"").count() >= 2)
+            .then(|| task.clone())
     });
     let log = fixture.log(&task);
     assert!(
