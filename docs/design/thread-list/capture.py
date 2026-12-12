@@ -224,7 +224,7 @@ def tui_pictures():
         tui = TuiPty([str(ROOT / "target/debug/wsx"), "chat"], str(demo), env, rows=34, cols=80)
         tui.wait_text(r"demo", "Home shows no chat row", seconds=30, idle=0.5)
         tui.send("\r")
-        tui.wait_text(r"replying in", "the chat shows no replying line", seconds=30, idle=0)
+        tui.wait_text(r"Rowan · in thread", "the chat shows no replying line", seconds=30, idle=0)
         screen("chat-replying")
         tui.send("T")
         tui.wait_text(r"Threads\s+\d", "the Threads list did not open", seconds=10, idle=0)

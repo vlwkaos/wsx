@@ -1015,7 +1015,7 @@ a.bubble-author > span { text-decoration: underline; text-underline-offset: var(
 .typing { display: inline-flex; align-self: flex-start; align-items: center; gap: var(--space-1); min-height: calc(var(--font-size-md) * var(--line-height-prose)); max-width: 100%; }
 /* ^ The lead's last line, one muted line that gives way to the dots. */
 .typing-line { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--font-size-sm); color: var(--color-muted); margin-inline-end: var(--space-1); }
-.typing-dot { flex: none; width: var(--space-2); height: var(--space-2); border-radius: 50%; background: var(--color-working); }
+.typing-dot { flex: none; display: inline-block; vertical-align: middle; width: var(--space-2); height: var(--space-2); border-radius: 50%; background: var(--color-working); }
 /* A task change or a host's quiet post: one muted line, left-aligned (docs/web-client-tasks.md "Project screen"). */
 .status-line { max-width: var(--size-prose); padding-inline: var(--space-1); font-size: var(--font-size-sm); color: var(--color-muted); overflow-wrap: anywhere; }
 /* A folded run of those lines: its tasks with their newest words and a count, one tap target;
@@ -1079,7 +1079,7 @@ a.talk-name::after { content: ""; position: absolute; bottom: 0; left: 50%; tran
 .composer > .reservoir { margin: calc(-1 * var(--space-1)) 0 var(--space-2); border-bottom: var(--border-width) solid var(--color-hairline); }
 .chat > .reservoir { padding-inline: var(--column-inset); background: var(--color-surface); border-top: var(--border-width) solid var(--color-hairline); }
 .tick { display: inline-block; font-variant-numeric: tabular-nums; }
-.thread-count .typing-dot { display: inline-block; margin-left: var(--space-1); }
+.thread-count .typing-dot, .bar-state .typing-dot { margin-left: var(--space-1); }
 /* The list opens by its height (a grid row from 0fr to 1fr). */
 .reservoir-reveal { flex: 0 1 auto; min-height: 0; display: grid; grid-template-rows: 1fr; overflow: hidden; }
 .reservoir-body { min-height: 0; min-width: 0; display: flex; flex-direction: column; }
