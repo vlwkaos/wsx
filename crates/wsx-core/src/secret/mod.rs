@@ -504,7 +504,6 @@ mod tests {
     fn stored_names_are_empty_only_when_no_wsxd_runs() {
         let _tmp_dir = tempfile::tempdir().unwrap();
         let dir = _tmp_dir.path().to_path_buf();
-        std::fs::create_dir_all(&dir).expect("a folder");
         let missing = crate::runtime::Client::new(dir.join("none.sock"));
         assert_eq!(
             stored_names(&missing).expect("no wsxd"),
