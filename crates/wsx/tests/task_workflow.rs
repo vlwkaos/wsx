@@ -590,19 +590,21 @@ fn clean_landings_route_the_next_task_of_the_same_kind_of_work() {
         &fixture,
         &[("build", "Build it."), ("review", "Review your diff.")],
     );
-    let memory = fixture.root.join("state/wsx/memory");
+    // ^ A project's memory lives with its tasks: state/wsx/tasks/<project>/memory.
+    let memory = fixture.root.join("state/wsx/tasks");
     let saved = || {
         let mut dirs = vec![memory.clone()];
         while let Some(dir) = dirs.pop() {
             for entry in fs::read_dir(&dir).into_iter().flatten().flatten() {
                 match entry.path().is_dir() {
                     true => dirs.push(entry.path()),
-                    false => {
+                    false if entry.path().to_string_lossy().contains("/memory/") => {
                         let text = fs::read_to_string(entry.path()).unwrap_or_default();
                         if text.contains("skill-flow-ui-build") {
                             return true;
                         }
                     }
+                    false => {}
                 }
             }
         }
