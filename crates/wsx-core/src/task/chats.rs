@@ -198,7 +198,7 @@ pub(super) fn slug_name(name: &str) -> String {
 /// maker) or an approval request (`chat`) of an open chat belongs to that chat; every other one,
 /// also one of a closed chat, belongs to the repo's main chat (`main`) when that is open, else to
 /// no chat. The chat hears the task's events and the request's decision, and its view shows the
-/// request and the task's To check items.
+/// request and the task's looks.
 pub fn owner<'a>(
     made_by: Option<&'a str>,
     open: &[String],
@@ -210,7 +210,7 @@ pub fn owner<'a>(
 
 /// The chat that looks at a list and the open chats and main chat it is told apart from:
 /// `owns` is `owner` for that chat, the one rule every list a chat shows reads (tasks,
-/// approvals, To check items, the web overview, the ledger).
+/// approvals, the web overview, the ledger).
 #[derive(Debug, Clone)]
 pub struct Viewer {
     name: String,

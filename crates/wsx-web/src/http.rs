@@ -1499,7 +1499,7 @@ struct SayInput {
     /// To this open chat instead of the lead.
     #[serde(default)]
     chat: Option<String>,
-    /// What the text answers: a message by its id (a Reply), a To check item or a task's ask row.
+    /// What the text answers: a message by its id (a Reply) or a task's ask row.
     #[serde(default)]
     quote: Option<Quote>,
     /// The thread it was written in; none for the main chat.

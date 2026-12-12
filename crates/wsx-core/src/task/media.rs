@@ -9,7 +9,8 @@
 use super::chat::linked_files;
 use super::chat_host::{Author, ChatEntry, ChatEvent, Short};
 use super::chats;
-use super::store::{contains_bytes, FIRST_READ_BYTES};
+use super::pictures;
+use super::store::{contains_bytes, TaskDir, FIRST_READ_BYTES};
 use anyhow::Result;
 use serde::Serialize;
 use std::path::{Component, Path};
@@ -119,7 +120,9 @@ pub fn list(project_id: &str, filter: &Filter, checkout: &Path) -> Result<Page> 
         let items_of = |entries: &[ChatEntry]| -> Vec<Item> {
             entries
                 .iter()
-                .flat_map(|entry| entry_items(entry, dir.name(), checkout, filter.with_uploads))
+                .flat_map(|entry| {
+                    entry_items(entry, project_id, dir.name(), checkout, filter.with_uploads)
+                })
                 .filter(|item| filter.kind.is_none_or(|kind| kind == item.kind))
                 .filter(|item| filter.task.is_none_or(|task| item.task == Some(task)))
                 .collect()
@@ -156,6 +159,7 @@ fn parse_cursor(cursor: &str) -> Option<(u64, String)> {
 /// The files one log entry posts: its links, and the uploads of an owner message.
 fn entry_items(
     entry: &ChatEntry,
+    project_id: &str,
     dir_name: &str,
     checkout: &Path,
     with_uploads: bool,
@@ -171,7 +175,7 @@ fn entry_items(
         } => match from {
             Author::Owner => (*id, "owner".to_string(), text, with_uploads),
             Author::Peer { from, .. } => (*id, from.name().to_string(), text, false),
-            Author::Events => return look_items(entry, *id, short),
+            Author::Events => return look_items(entry, project_id, *id, short),
             Author::Recap => return Vec::new(),
         },
         _ => return Vec::new(),
@@ -207,8 +211,9 @@ fn entry_items(
     found
 }
 
-/// The pictures of a look: each is a tile of its task; the reader says whether the file is gone.
-fn look_items(entry: &ChatEntry, id: u64, short: &[Short]) -> Vec<Item> {
+/// The pictures of a look: each is a tile of its task, `gone` once the budget sweep removed the
+/// file (`pictures::prune`).
+fn look_items(entry: &ChatEntry, project_id: &str, id: u64, short: &[Short]) -> Vec<Item> {
     let mut found = Vec::new();
     for look in short.iter().filter(|short| !short.pictures.is_empty()) {
         for name in &look.pictures {
@@ -222,7 +227,10 @@ fn look_items(entry: &ChatEntry, id: u64, short: &[Short]) -> Vec<Item> {
                 who: "task".into(),
                 text: look.text.clone(),
                 path: Some(name.clone()),
-                gone: false,
+                gone: look.task.is_none_or(|task| {
+                    TaskDir::open(project_id, task)
+                        .map_or(true, |dir| pictures::removed(&dir, name))
+                }),
             });
         }
     }

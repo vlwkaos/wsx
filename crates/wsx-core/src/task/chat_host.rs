@@ -286,7 +286,7 @@ pub struct Short {
     /// The checks of a task event: how many passed, of how many (`3 of 4`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub checks: Option<[u32; 2]>,
-    /// A look (`Look`): the names of the task's kept pictures (`pictures::keep`). The line is the
+    /// A look (`Look`): the names of the task's kept pictures (`pictures::save`). The line is the
     /// worker's own words. ref: docs/tasks.md "Looks"
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub pictures: Vec<String>,

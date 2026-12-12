@@ -42,7 +42,7 @@ use wsx_core::task::{
     pictures, report, stall,
     store::{self, TaskDir, RECORD_FILE, REPORT_FILE, RESULT_FILE},
     view, Actor, After, AfterKind, CheckResult, Evidence, HostRequest, HostResponse, LogEvent,
-    Look, MessageKind, TaskRecord, TaskState, TurnTrigger, WaitOn, Waiting, WorkerResult,
+    MessageKind, TaskRecord, TaskState, TurnTrigger, WaitOn, Waiting, WorkerResult,
     MAX_MESSAGE_BYTES,
 };
 use wsx_core::task::{ReviewVerdict, TurnUsage};
@@ -298,8 +298,9 @@ struct Host {
     gate: Option<(Option<String>, bool)>,
     /// The check-run results of one clean tree: a repeat on that tree answers from them.
     stored_checks: Option<StoredChecks>,
-    /// The look the owner was last shown: a result that repeats it posts nothing.
-    looked: Option<Look>,
+    /// The look the owner was last shown (`pictures::signature`): a result that repeats it, with the
+    /// same words and the same picture bytes, posts nothing.
+    looked: Option<u64>,
     /// The contract files this land adds to and changes no line of: the main chat hears of them
     /// once the land is done (`require_contracts_kept`).
     stricter_contracts: Vec<String>,
@@ -4532,18 +4533,26 @@ impl Host {
     /// nothing. ref: docs/tasks.md "Looks"
     fn post_look(&mut self, result: &WorkerResult) {
         let look = &result.look;
-        if look.pictures.is_empty() || self.looked.as_ref() == Some(look) {
+        let mut loaded = Vec::new();
+        for path in &look.pictures {
+            match pictures::load(&self.record.working_copy, path) {
+                Ok(picture) => loaded.push(picture),
+                Err(error) => self.say(&format!("picture not kept: {error:#}")),
+            }
+        }
+        let signature = pictures::signature(&look.say, &loaded);
+        if loaded.is_empty() || self.looked == Some(signature) {
             return;
         }
+        self.looked = Some(signature);
         let now = now_unix_ms();
         let mut kept = Vec::new();
-        for (k, path) in look.pictures.iter().enumerate() {
-            match pictures::keep(&self.dir, &self.record.working_copy, now, k, path) {
+        for (k, picture) in loaded.iter().enumerate() {
+            match pictures::save(&self.dir, now, k, picture) {
                 Ok(name) => kept.push(name),
                 Err(error) => self.say(&format!("picture not kept: {error:#}")),
             }
         }
-        self.looked = Some(look.clone());
         if kept.is_empty() {
             return;
         }

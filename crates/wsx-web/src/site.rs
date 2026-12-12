@@ -111,7 +111,7 @@ impl Default for SecretsFile {
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(deny_unknown_fields, default)]
 pub struct Notify {
-    /// "A chat needs me": tasks that wait on the owner, approval requests, To check items.
+    /// "A chat needs me": tasks that wait on the owner, approval requests, looks.
     pub manager: Merge,
     /// "An agent needs me": session agents that need input or stopped with an error.
     pub agents: Merge,

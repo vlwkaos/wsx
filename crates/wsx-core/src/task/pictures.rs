@@ -12,16 +12,15 @@ const MAX_IMAGE_BYTES: u64 = 2 * 1024 * 1024;
 const MAX_VIDEO_BYTES: u64 = 25 * 1024 * 1024;
 const CAPTURES: &str = "captures";
 
-/// Keep a worker's picture in the task folder as `captures/l<unix_ms>-<k>.<ext>` (the look's
-/// `k`-th picture): a PNG, JPEG or WebP image of at most 2 MiB or an MP4 video of at most
-/// 25 MiB inside the working copy. Returns the kept name.
-pub fn keep(
-    dir: &TaskDir,
-    working_copy: &Path,
-    unix_ms: u64,
-    k: usize,
-    path: &str,
-) -> Result<String> {
+/// A worker's picture read from its working copy, not yet kept.
+pub struct Loaded {
+    ext: &'static str,
+    bytes: Vec<u8>,
+}
+
+/// Read a worker's picture: a PNG, JPEG or WebP image of at most 2 MiB or an MP4 video of at
+/// most 25 MiB inside the working copy.
+pub fn load(working_copy: &Path, path: &str) -> Result<Loaded> {
     let root = working_copy.canonicalize()?;
     let source = root
         .join(path)
@@ -37,9 +36,27 @@ pub fn keep(
     if bytes.len() as u64 > limit(ext) {
         bail!("{path} is larger than {} bytes", limit(ext));
     }
+    Ok(Loaded { ext, bytes })
+}
+
+/// What a look is, for telling a repeat from a new look: the words and the bytes of each picture,
+/// so a picture written over the same path is a new look.
+pub fn signature(say: &str, loaded: &[Loaded]) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    say.hash(&mut hasher);
+    for picture in loaded {
+        picture.bytes.hash(&mut hasher);
+    }
+    hasher.finish()
+}
+
+/// Keep a loaded picture in the task folder as `captures/l<unix_ms>-<k>.<ext>` (the look's
+/// `k`-th picture). Returns the kept name.
+pub fn save(dir: &TaskDir, unix_ms: u64, k: usize, picture: &Loaded) -> Result<String> {
     create_private_dir(&dir.file(CAPTURES))?;
-    let name = format!("{CAPTURES}/l{unix_ms}-{k}.{ext}");
-    dir.write_file(&name, &bytes)?;
+    let name = format!("{CAPTURES}/l{unix_ms}-{k}.{}", picture.ext);
+    dir.write_file(&name, &picture.bytes)?;
     Ok(name)
 }
 

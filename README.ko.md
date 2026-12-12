@@ -24,7 +24,7 @@ flowchart LR
   W -->|check 통과| R[Review job]
   R -->|land| D[기본 브랜치]
   D -->|deploy 설정 시| S[Site]
-  L -.->|Needs you, To check| O
+  L -.->|Needs you, look| O
 ```
 
 project마다 **lead**가 있습니다. lead는 project main chat의 agent입니다. 원하는 것을 lead에게 말하면 나머지는 lead가 합니다.
@@ -33,7 +33,7 @@ project마다 **lead**가 있습니다. lead는 project main chat의 agent입니
 2. lead는 요청을 **task**로 나눕니다. task는 `wsx/t<n>` 브랜치의 자기 작업 사본에서 도는 worker입니다. 큰 task는 plan, build, review를 각각 다른 turn으로 돌리고, `--size small`은 build turn 하나만 돕니다.
 3. host는 turn마다 project의 check를 돌립니다. 실패하면 worker에게 돌아갑니다.
 4. review job이 diff를 리뷰하고 기본 브랜치에 **land**합니다. `tasks.deploy.auto`가 켜져 있으면 배포가 이어집니다.
-5. 사용자가 정할 것은 두 가지뿐입니다. **Needs you**에는 push, deploy, release, discard, project add처럼 비용이 들거나 내보내는 일이 옵니다. **To check**에는 사람이 직접 봐야 하는 것이 옵니다.
+5. 사용자가 정할 것은 두 가지뿐입니다. **Needs you**에는 push, deploy, release, discard, project add처럼 비용이 들거나 내보내는 일이 옵니다. **look**은 task가 어떻게 보이는지(보일지) 사진과 함께 보내는 메시지입니다. 말로 답하면 되고, 아무것도 막지 않습니다.
 
 일을 더 나누려면 `wsx chat new <name> --goal <file>`로 자기 goal과 log를 가진 **chat**을 엽니다. project의 task, file, memory는 함께 씁니다. lead는 등록된 다른 project에서도 task를 돌릴 수 있습니다. routine(cron 또는 event)은 lead를 깨우고, `wsx memory`는 lead가 배운 것을 남깁니다.
 

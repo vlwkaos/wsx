@@ -1208,7 +1208,7 @@ body[data-keyboard] .task-sheet { padding-bottom: 0; }
   border-top: 0; border-left: var(--border-width) solid var(--color-hairline); border-radius: var(--radius-sheet) 0 0 var(--radius-sheet);
 }
 .app[data-wide] .task-sheet-top { display: none; }
-/* A sheet of a short list (To check) is as high as its rows, up to 85%, on the visible bottom. */
+/* A sheet of a short list is as high as its rows, up to 85%, on the visible bottom. */
 .task-sheet[data-fit] {
   margin: var(--viewport-height, 100dvh) 0 0 0; height: auto; max-height: calc(var(--viewport-height, 100dvh) * 0.85);
   transform: translateY(-100%);

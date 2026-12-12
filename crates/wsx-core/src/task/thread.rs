@@ -533,8 +533,8 @@ pub fn root_tasks(rows: &mut Vec<ChatRow>) {
     set_states_but_asking(rows);
 }
 
-/// A look that still waits for the owner: the newest message of a task's thread is a look
-/// (`Short::look`) and the owner has not written in the thread since. Nothing is stored; a task
+/// A look that still waits for the owner: the newest look of a task (`Short::look`) with no owner message
+/// in the task's thread, and no owner quote of the task, after it. Nothing is stored; a task
 /// that ended asks nothing (the caller reads open tasks only).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Look {

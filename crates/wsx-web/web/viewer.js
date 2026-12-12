@@ -1,5 +1,5 @@
-// Images full screen over the page (docs/web-client.md "Image viewer"): a To check capture, a
-// chat image, a drawn diagram; a To check video plays here with its own controls and no zoom.
+// Images full screen over the page (docs/web-client.md "Image viewer"): a look's picture, a
+// chat image, a drawn diagram; a look's video plays here with its own controls and no zoom.
 // Pinch, the buttons, a double tap or ctrl+wheel zoom; a drag moves a zoomed image; a swipe or
 // an arrow key goes to the other images of the same set. ×, Escape, a tap beside the image (not
 // zoomed) and Back close it: it has its own history entry, so the phone's back gesture closes it

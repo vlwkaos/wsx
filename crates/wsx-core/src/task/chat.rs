@@ -682,7 +682,7 @@ pub struct ChatRow {
     /// An event line's leading task.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub task: Option<u32>,
-    /// A look's pictures: the names of the task's kept pictures (`pictures::keep`), drawn inline.
+    /// A look's pictures: the names of the task's kept pictures (`pictures::save`), drawn inline.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub pictures: Vec<String>,
     /// A `Talk` row's messages, oldest first; its `text` is empty.

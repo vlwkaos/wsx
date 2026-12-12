@@ -1,5 +1,5 @@
 // One task, in its sheet over the project chat: what it is about, where it stands, what it does now
-// and the one action when it needs the owner, the To check items to act on, then three folds at one
+// and the one action when it needs the owner, then three folds at one
 // level: the report, the messages to the worker and the history (docs/web-client-tasks.md "Task thread").
 import { api } from "./api.js";
 import { clock, html, Icon, Loading, plural, short, useCoalescedLoad, useEffect, useState } from "./lib.js";

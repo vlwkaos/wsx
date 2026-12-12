@@ -10,7 +10,7 @@ use wsx_core::task::chat_host::ChatEntry;
 use wsx_core::task::needs::{AskKind, Attention};
 use wsx_core::task::store::{TaskDir, RECORD_FILE};
 use wsx_core::task::thread::waiting_looks;
-use wsx_core::task::{chats, pictures, WorkerResult};
+use wsx_core::task::{chats, media, pictures, WorkerResult};
 
 const PROJECT: &str = "look-0a1b2c3d";
 
@@ -176,16 +176,37 @@ fn a_look_asks_while_its_task_is_open_and_no_file_of_old_checks_is_read() {
     fs::write(copy.join("notes.txt"), "words").unwrap();
     fs::write(elsewhere.join("b.png"), &png).unwrap();
     std::os::unix::fs::symlink(elsewhere.join("b.png"), copy.join("link.png")).unwrap();
-    let kept = pictures::keep(&open, &copy, 1700, 0, "a.png").unwrap();
+    let load = |path: &str| pictures::load(&copy, path);
+    let first = load("a.png").unwrap();
+    let kept = pictures::save(&open, 1700, 0, &first).unwrap();
     assert_eq!(kept, "captures/l1700-0.png");
     assert!(!pictures::removed(&open, &kept));
     assert_eq!(pictures::read(&open, &kept).unwrap().1, "image/png");
     for refused in ["notes.txt", "link.png", "../out/b.png", "missing.png"] {
-        assert!(
-            pictures::keep(&open, &copy, 1700, 1, refused).is_err(),
-            "{refused}"
-        );
+        assert!(load(refused).is_err(), "{refused}");
     }
+    // ^ A new picture written over the same path is a new look; the same bytes and words repeat it.
+    let same = pictures::signature("it changed", &[load("a.png").unwrap()]);
+    assert_eq!(same, pictures::signature("it changed", &[first]));
+    fs::write(copy.join("a.png"), [png.as_slice(), &[1]].concat()).unwrap();
+    assert_ne!(
+        same,
+        pictures::signature("it changed", &[load("a.png").unwrap()])
+    );
+    assert_ne!(
+        same,
+        pictures::signature("again", &[load("a.png").unwrap()])
+    );
+
+    // ^ The media list marks a look's picture gone once its file is: this one is kept, the other task's is not.
+    pictures::save(&open, 1, 0, &load("a.png").unwrap()).unwrap();
+    let page = media::list(PROJECT, &media::Filter::default(), &copy).unwrap();
+    let gone: Vec<_> = page
+        .items
+        .iter()
+        .map(|item| (item.task, item.gone))
+        .collect();
+    assert_eq!(gone, [(Some(landed.id), true), (Some(open.id), false)]);
     assert!(pictures::read(&open, "captures/../record.json").is_err());
     fs::remove_dir_all(&state).unwrap();
 }

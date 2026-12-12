@@ -61,7 +61,7 @@ function statusLine({ chat, news }) {
 
 // What a Home row says, in two lines: the name and the projects of a chat that is not a project's
 // first (muted, cut first from the end, never the name), the tray icons (trays.js: Running, Needs
-// you, To check, Routines, each with its count, none at 0) and the time; then the status line, or, while the chat has a message this device has not read, that
+// you, Routines, each with its count, none at 0) and the time; then the status line, or, while the chat has a message this device has not read, that
 // message in bold (docs/web-client-tasks.md "Home"). `typing`: the manager's name while its turn runs.
 function RowText({ name, projects, asks, counts, last, now, line, news, typing, isPrivate }) {
   return html`
@@ -109,7 +109,7 @@ function ChatRow({ row, current, now, onDismiss, onFolder }) {
 }
 
 // A folder's heading: a fold button. A folded folder shows a dot while one of its chats has an unread
-// message or something for the owner (a need or a To check item).
+// message or something for the owner (a need or a look).
 function FolderHead({ id, name, folded, dot, onFold }) {
   return html`
     <li class="row folder-head" data-key=${`folder/${id}`}>

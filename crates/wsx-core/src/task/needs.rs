@@ -627,7 +627,8 @@ impl Attention {
             let own = chats::approvals_of(approvals.clone(), &viewer);
             owned_pending += requests(pending_approvals(&own));
             owned_waiting += requests(waiting_approvals(&own));
-            // ^ Read only for an ask whose thread the log decides.
+            // ^ The tail of the log: read once for each open chat, for an ask whose thread the log decides
+            // and for the looks that wait (`thread::waiting_looks`).
             let log = OnceCell::new();
             let log = || {
                 log.get_or_init(|| chat::read_chat(dir, &chat::Window::Tail).unwrap_or_default())

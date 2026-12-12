@@ -24,7 +24,7 @@ flowchart LR
   W -->|checks pass| R[Review job]
   R -->|land| D[Default branch]
   D -->|deploy if set| S[Site]
-  L -.->|Needs you, To check| O
+  L -.->|Needs you, looks| O
 ```
 
 Each project has a **lead**: the agent of its main chat. You tell the lead what you want; it does the rest.
@@ -33,7 +33,7 @@ Each project has a **lead**: the agent of its main chat. You tell the lead what 
 2. The lead turns the request into **tasks**. A task is a worker on branch `wsx/t<n>` in its own working copy. A full task runs as separate turns (plan, build, review); `--size small` runs one build turn.
 3. The host runs the project's checks after each turn. A failure goes back to the worker.
 4. A review job reviews the diff and **lands** it on the default branch. A deploy follows where `tasks.deploy.auto` is set.
-5. You decide two things only. **Needs you** holds what spends or ships: push, deploy, release, discard, project add. **To check** holds what a person must look at.
+5. You decide two things only. **Needs you** holds what spends or ships: push, deploy, release, discard, project add. A **look** is a message from a task with pictures of how something looks or will look: you answer it in words, and it holds nothing.
 
 More work at once: `wsx chat new <name> --goal <file>` opens a **chat** with its own goal and log for one area; the project's tasks, files and memory stay shared. The lead can also run tasks in another registered project. Routines (cron or event) wake the lead; `wsx memory` keeps what it learns.
 
