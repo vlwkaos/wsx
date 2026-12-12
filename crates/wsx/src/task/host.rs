@@ -2593,7 +2593,12 @@ impl Host {
     /// None when the owner has no skills or nothing fits. ref: docs/design/skill-routing/README.md
     fn route_step(&mut self, index: usize) -> Option<String> {
         let step = self.record.steps.get(index)?.clone();
-        let folder = super::claude::skills_dir(&self.dir.path);
+        // ^ The first step's text is made before the agent starts, which is when the link to
+        // the owner's skills is made: make it now (it is the same link either way).
+        let root = super::claude::config_root(&self.record.project_path).ok()?;
+        let folder = super::claude::skills_link(&self.dir.path, root.as_deref())
+            .ok()
+            .flatten()?;
         let skills = skills::Index::scan(&folder);
         if skills.is_empty() {
             return None;
