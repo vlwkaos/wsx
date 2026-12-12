@@ -95,9 +95,9 @@ export function Files({ project, file: linked = "" }) {
       : html`<${FileView} key=${path} project=${project} path=${path} text=${view.text} pageToken=${view.pageToken} sourceError=${view.sourceError} source=${rendering && !rendered} />`;
   } else if (view) {
     body = html`
-      ${view.entries.length ? html`
+      ${view.entries?.length ? html`
         <ul class="rows">
-          ${view.entries.map((entry) => {
+          ${(view.entries ?? []).map((entry) => {
             const target = path ? `${path}/${entry.name}` : entry.name;
             return html`
               <li class="row" key=${entry.name}>

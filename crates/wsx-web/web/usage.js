@@ -181,7 +181,9 @@ function UsageView() {
   // ^ One tab at a time, so each datum shows once.
   const [tab, setTab] = useState("cost");
   // ^ The newest read and the query it answered: the filters are busy until it is this one's.
-  const [{ usage, loaded }, setRead] = useState({ usage: null, loaded: null });
+  /** @type {{ usage: import("../web-types/replies").AllReport | null, loaded: string | null }} */
+  const nothingRead = { usage: null, loaded: null };
+  const [{ usage, loaded }, setRead] = useState(nothingRead);
   const [error, setError] = useState("");
   const windows = (usage?.limits ?? []).flatMap((limit) => limit.windows).filter((each) => each.start_ms);
   // ^ A limit window counts Claude's turns: absent with another agent or no known window.
@@ -191,12 +193,12 @@ function UsageView() {
   const search = query({ ...filters, period: period === "week" ? "" : period });
   useEffect(() => {
     let live = true;
-    api(search ? `api/tasks/usage?${search}` : "api/tasks/usage").then((value) => { if (live) { setRead({ usage: value, loaded: search }); setError(""); } }, (failure) => { if (live) setError(failure.message); });
+    api("api/tasks/usage", { query: Object.fromEntries(new URLSearchParams(search)) }).then((value) => { if (live) { setRead({ usage: value, loaded: search }); setError(""); } }, (failure) => { if (live) setError(failure.message); });
     return () => { live = false; };
   }, [search, tasks]);
   if (!usage) return error ? html`<p class="error" role="alert">${error}</p>` : html`<p class="empty">Loading usage</p>`;
   const choose = (change) => setFilters({ ...filters, period, ...change });
-  const label = PERIODS.find(([each]) => each === period)[1];
+  const label = PERIODS.find(([each]) => each === period)?.[1];
   const total = usage.total ?? {};
   const tabs = [["cost", "Cost"], ["tokens", "Tokens"], ["projects", "Projects"]];
   const chart = { cost: COST, tokens: TOKENS }[tab];

@@ -172,8 +172,12 @@ function arrived(row) {
 }
 
 // --- The one listener set.
+/** @type {{ id: number, x: number, y: number, target: EventTarget | null, mouse: boolean, moved: boolean } | null} */
 let down = null; // the last press: { id, x, y, target, mouse, moved }
+/** @typedef {{ id: number, x: number, y: number, timer?: ReturnType<typeof setTimeout>, done: boolean }} Press */
+/** @type {Press | null} */
 let press = null; // a touch being held: { id, x, y, timer, done }
+/** @type {{ row: Element, at: number, x: number, y: number, mouse: boolean, detail: number } | null} */
 let lastTap = null; // the first tap of a double tap
 const drags = new Map(); // pointerId -> { spec, y }
 
@@ -187,8 +191,10 @@ const handlers = {
     press = null;
     const [held, heldSpec] = declared(event.target, "press");
     if (held && event.pointerType === "touch") {
-      press = { ...point, id: event.pointerId, done: false };
-      press.timer = setTimeout(() => { press.done = true; heldSpec.press(point); }, LIMITS.pressMs);
+      /** @type {Press} */
+      const mine = { ...point, id: event.pointerId, done: false };
+      press = mine;
+      mine.timer = setTimeout(() => { mine.done = true; heldSpec.press(point); }, LIMITS.pressMs);
     }
     const [row] = declared(event.target, "slide");
     if (row && event.pointerType === "touch") slideDown(row);
@@ -200,21 +206,21 @@ const handlers = {
     declared(event.target, "pointers")[1]?.pointers.down?.(event);
   },
   pointermove(event) {
-    if (down?.id === event.pointerId && !isTap(down, { x: event.clientX, y: event.clientY })) down.moved = true;
-    if (press?.id === event.pointerId && !press.done && !isTap(press, { x: event.clientX, y: event.clientY })) clearTimeout(press.timer);
+    if (down != null && down.id === event.pointerId && !isTap(down, { x: event.clientX, y: event.clientY })) down.moved = true;
+    if (press != null && press.id === event.pointerId && !press.done && !isTap(press, { x: event.clientX, y: event.clientY })) clearTimeout(press.timer);
     const drag = drags.get(event.pointerId);
     if (drag) drag.spec.drag.move(event.clientY - drag.y);
     declared(event.target, "pointers")[1]?.pointers.move?.(event);
   },
   pointerup(event) {
-    if (press?.id === event.pointerId) clearTimeout(press.timer);
+    if (press != null && press.id === event.pointerId) clearTimeout(press.timer);
     const drag = drags.get(event.pointerId);
     drags.delete(event.pointerId);
     if (drag) drag.spec.drag.end(event.clientY - drag.y);
     declared(event.target, "pointers")[1]?.pointers.up?.(event);
   },
   pointercancel(event) {
-    if (down?.id === event.pointerId) down.moved = true;
+    if (down != null && down.id === event.pointerId) down.moved = true;
     handlers.pointerup(event);
   },
   // ^ A held press gets no system menu; a double click selects no word on a row that takes it.
@@ -239,7 +245,7 @@ const handlers = {
     // on its own click at once, and the menu it opens comes after the second click, not under it.
     const [element, spec] = declared(event.target, "doubleTap");
     const row = element && event.target.closest(spec.over);
-    if (!tapped || !row || row.parentElement !== element || startsOn(event.target) || !getSelection().isCollapsed) {
+    if (!tapped || !row || row.parentElement !== element || startsOn(event.target) || getSelection()?.isCollapsed === false) {
       lastTap = null;
       return;
     }

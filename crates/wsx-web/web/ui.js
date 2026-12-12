@@ -6,7 +6,7 @@ import { backTarget, can, goBack, openOverlay, parseRoute, reloadForBuild, stack
 
 // A theme with a dark scheme is dark unless this device chose light (docs/web-themes.md).
 const SCHEME_KEY = "wsx-scheme";
-export const hasDarkScheme = () => document.querySelector("meta[name=color-scheme]").getAttribute("content").includes("dark");
+export const hasDarkScheme = () => document.querySelector("meta[name=color-scheme]")?.getAttribute("content")?.includes("dark") ?? false;
 export function scheme() {
   return kept(SCHEME_KEY) === "light" ? "light" : "dark";
 }
@@ -16,7 +16,7 @@ export function applyScheme() {
   else delete document.documentElement.dataset.scheme;
   // The browser's own bars take the page background.
   const background = getComputedStyle(document.documentElement).getPropertyValue("--color-bg").trim();
-  if (background) document.querySelector("meta[name=theme-color]").setAttribute("content", background);
+  if (background) document.querySelector("meta[name=theme-color]")?.setAttribute("content", background);
 }
 export function setScheme(value) {
   keep(SCHEME_KEY, value);
@@ -43,7 +43,7 @@ const TABS_KEY = "wsx-tabs-hidden";
 export function applyTabs() {
   let hidden = [];
   try {
-    const stored = JSON.parse(kept(TABS_KEY));
+    const stored = JSON.parse(kept(TABS_KEY) ?? "null");
     if (Array.isArray(stored)) hidden = stored.filter((name) => typeof name === "string" && name !== "settings");
   } catch { /* the default */ }
   update({ hiddenTabs: hidden });

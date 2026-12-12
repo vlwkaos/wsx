@@ -2,9 +2,11 @@
   "private": true,
   "packageManager": "pnpm@11.16.0",
   "devDependencies": {
+    "@xterm/addon-fit": "0.10.0",
+    "@xterm/xterm": "5.5.0",
+    "highlight.js": "11.11.1",
     "htm": "3.1.1",
     "preact": "10.29.7",
-    "typescript": "7.0.2",
-    "highlight.js": "11.11.1"
+    "typescript": "7.0.2"
   }
 }

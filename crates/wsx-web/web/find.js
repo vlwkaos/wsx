@@ -19,8 +19,10 @@ function find(log, query) {
   const walker = document.createTreeWalker(log, NodeFilter.SHOW_TEXT);
   const ranges = [];
   for (let node = walker.nextNode(); node instanceof Text; node = walker.nextNode()) {
-    const closed = node.parentElement.closest("details:not([open])");
-    if (closed && !node.parentElement.closest("summary")) continue;
+    const parent = node.parentElement;
+    if (!parent) continue;
+    const closed = parent.closest("details:not([open])");
+    if (closed && !parent.closest("summary")) continue;
     for (const match of node.data.matchAll(pattern)) {
       const range = new Range();
       range.setStart(node, match.index);
@@ -42,7 +44,9 @@ export function FindBar({ log, reveal, loading, onQuery, onClose }) {
   // ^ The current match from the oldest; null starts at the newest.
   /** @type {State<number | null>} */
   const [at, setAt] = useState(null);
-  const [ranges, setRanges] = useState([]);
+  /** @type {Range[]} */
+  const noRanges = [];
+  const [ranges, setRanges] = useState(noRanges);
   const count = ranges.length;
   const field = useRef(null);
   const before = useRef(null);

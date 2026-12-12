@@ -20,8 +20,9 @@ const age = (ms) => (ms < 60000 ? `${Math.max(0, Math.floor(ms / 1000))} s ago` 
 
 // ^ The project's panels sheet, when the project has a panel.
 export function PanelsButton({ project }) {
-  /** @type {State<import("../web-types/replies").PanelInfo[]>} */
-  const [names, setNames] = useState([]);
+  /** @type {import("../web-types/replies").PanelInfo[]} */
+  const noneNames = [];
+  const [names, setNames] = useState(noneNames);
   useEffect(() => {
     if (!can("terminal_input")) return;
     api(`api/projects/${project}/panels`).then((value) => setNames(value.panels), () => {});
@@ -140,7 +141,8 @@ function Panel({ name, project }) {
   const now = useNow(true);
   useEffect(() => {
     let live = true;
-    let timer = null;
+    /** @type {ReturnType<typeof setTimeout> | undefined} */
+    let timer;
     const read = async (run) => {
       // ^ A hidden page shows nothing: no read, so no run.
       if (document.hidden) { timer = setTimeout(() => read(false), 5000); return; }

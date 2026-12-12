@@ -114,6 +114,7 @@ export function skillCuts(text, names = []) {
 // (docs/web-client-tasks.md "Project screen").
 const chipWords = new Map();
 const escaped = (name) => name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+/** @param {number | string} project @param {string | null} [source] */
 export function withChips(project, source = null) {
   const named = state.projects.filter((other) => other.name).sort((left, right) => right.name.length - left.name.length);
   const skills = state.skills[project];
@@ -123,7 +124,7 @@ export function withChips(project, source = null) {
     // ^ Whose a bare `#n` is: this project's, the sender's, or none (a sender the site does not grant).
     const bareOwner = source == null ? project : named.find((other) => other.name === source)?.id;
     const find = new RegExp(`${named.length ? `(${named.map((other) => escaped(other.name)).join("|")})[ \\t]+#(\\d+)\\b` : "(?!)()()"}|#(\\d+)\\b`, "gi");
-    const chip = (owner, id) => html`<${TaskChip} project=${owner} id=${Number(id)} name=${owner === project ? "" : named.find((other) => other.id === owner).name} />`;
+    const chip = (owner, id) => html`<${TaskChip} project=${owner} id=${Number(id)} name=${owner === project ? "" : named.find((other) => other.id === owner)?.name} />`;
     const skilled = (text, linked) => skillCuts(text, linked ? [] : skills).map((part) => typeof part === "string" ? part : html`<span class="skill-word">/${part.name}</span>`);
     // ^ `linked`: the text is a link's words (markdown.js `inline`), where a skill stays as written.
     chipWords.set(key, (text, linked) => {
@@ -140,7 +141,7 @@ export function withChips(project, source = null) {
         nodes.push(text.slice(from, found.index));
         from = found.index + word.length;
         if (mentioned) {
-          const owner = named.find((other) => other.name.toLowerCase() === name.toLowerCase()).id;
+          const owner = named.find((other) => other.name.toLowerCase() === name.toLowerCase())?.id;
           if (owner === project) nodes.push(word.slice(0, word.indexOf("#")));
           nodes.push(chip(owner, mentioned));
         } else {

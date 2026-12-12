@@ -18,12 +18,7 @@
       "crates/wsx-web/web",
       "crates/wsx-web/web-types"
     ],
-    "strictNullChecks": false,
-    "strictFunctionTypes": true,
-    "strictBindCallApply": true,
-    "noImplicitThis": true,
-    "useUnknownInCatchVariables": true,
-    "alwaysStrict": true
+    "strict": true
   },
   "include": [
     "crates/wsx-web/web/*.js",

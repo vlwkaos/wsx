@@ -38,7 +38,9 @@ function Tile({ project, item }) {
 // filter starts a new list.
 function Results({ project, filter, onTasks }) {
   const [first, failure] = useSheetRead(() => api(`api/tasks/${project}/media`, { query: filter }), [project]);
-  const [more, setMore] = useState({ pages: [], busy: false, failure: "" });
+  /** @type {{ pages: import("../web-types/replies").MediaPage[], busy: boolean, failure: string }} */
+  const nothingMore = { pages: [], busy: false, failure: "" };
+  const [more, setMore] = useState(nothingMore);
   const pages = first ? [first, ...more.pages] : [];
   const items = pages.flatMap((page) => page.items);
   const next = pages.at(-1)?.next;
@@ -63,8 +65,9 @@ function Results({ project, filter, onTasks }) {
 
 function MediaView({ project }) {
   const [filter, setFilter] = useState({ kind: "", task: "" });
-  /** @type {State<number[]>} */
-  const [tasks, setTasks] = useState([]);
+  /** @type {number[]} */
+  const noneTasks = [];
+  const [tasks, setTasks] = useState(noneTasks);
   const asked = Object.fromEntries(Object.entries(filter).filter(([, value]) => value));
   const seen = (found) => setTasks((known) => [...new Set([...known, ...found])].sort((a, b) => b - a));
   return html`

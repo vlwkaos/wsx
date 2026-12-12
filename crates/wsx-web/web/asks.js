@@ -76,7 +76,7 @@ export function AskActions({ project, room, need }) {
   if (!can("task_act")) return null;
   // ^ The words quote what is asked: the reply that asks, else the task's ask row.
   const quote = need.ask ?? (need.task != null ? { task: need.task, line: need.line } : null);
-  const send = (words) => () => api(`api/tasks/${project}/say`, { method: "POST", json: { text: words, ...(quote != null && { quote }), ...asThread(need.thread), ...(room && { chat: room }) }, timeout: 60_000 });
+  const send = (words) => () => api(`api/tasks/${project}/say`, { method: "POST", json: { text: words, ...(quote != null && { quote }), ...asThread(need.thread), ...(room ? { chat: room } : {}) }, timeout: 60_000 });
   const item = { kind: need.kind, task: need.task, approval: need.id, ask: need.ask };
   const decide = (action) => () => act(project, item, action);
   const own = (press) => button(BUTTONS[press][0], decide(press), BUTTONS[press][1]);

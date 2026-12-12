@@ -5,12 +5,12 @@ import { readMap, useEffect, useState, writeMap } from "./lib.js";
 
 /**
  * @type {{
- *   site: import("../web-types/replies").SessionInfo["site"],
- *   device: import("../web-types/replies").SessionInfo["device"],
+ *   site: import("../web-types/replies").SessionInfo["site"] | null,
+ *   device: import("../web-types/replies").SessionInfo["device"] | null,
  *   projects: import("../web-types/replies").ProjectView[],
  *   sessions: import("../web-types/replies").WorkspaceSession[],
  *   loaded: boolean, daemon: boolean, online: boolean, newBuild: string | null,
- *   build: import("../web-types/replies").SessionInfo["build"],
+ *   build: import("../web-types/replies").SessionInfo["build"] | null,
  *   tasks: Record<number, import("../web-types/replies").Overview>,
  *   skills: Record<number, string[]>,
  *   push: import("../web-types/replies").PushView | null,
@@ -57,6 +57,7 @@ export async function reloadForBuild() {
   location.reload();
 }
 // ^ Read once when Settings or a session's menu first needs it; each change answers the new state.
+/** @type {Promise<unknown> | null} */
 let pushRead = null;
 export function loadPush() {
   pushRead ??= api("api/push").then((data) => update({ push: data })).catch((failure) => { pushRead = null; throw failure; });
@@ -115,8 +116,8 @@ export function useEventLoad(names, load, wanted, deps) {
   }, deps);
 }
 
-export const can = (capability) => state.site.capabilities.includes(capability);
-export const shows = (panel) => state.site.panels.includes(panel);
+export const can = (capability) => state.site?.capabilities.includes(capability) ?? false;
+export const shows = (panel) => state.site?.panels.includes(panel) ?? false;
 export const touch = () => matchMedia("(pointer: coarse)").matches || innerWidth < 700;
 
 // State in words. `group` places a session in the inbox; `tone` repeats the word in color.
@@ -215,6 +216,7 @@ const sheetOf = (name, arg) => {
 export const sheetSuffix = ({ sheet, item }) => sheet ? `/${sheet}${item ? `/${item}` : ""}` : "";
 // ^ A sheet's link: the open window's route and the sheet, so the chat stays under it. Outside
 // a chat of this project it is the older `#/p/<project>/<sheet>`, which App replaces by the project's chat.
+/** @param {number | string} project @param {string} sheet @param {string | null} [arg] */
 export function sheetHash(project, sheet, arg = null) {
   const [, first, chat] = location.hash.split("/");
   const here = first === "c" && chatPlace(decodeURIComponent(chat)).id === project;
@@ -288,7 +290,9 @@ let depth = 0;
 // browser restores only the window's scroll. Held until a reload, one value per entry.
 const places = new Map();
 // ^ A hash change that a popstate started is a return; an overlay's popstate changes no hash.
-let popped = null, returning = false;
+/** @type {string | null} */
+let popped = null;
+let returning = false;
 // ^ A dialog or a full-screen viewer over the page is one history entry with the same hash, so the
 // system's back closes it before it leaves the screen. `history.state.overlay` counts the open
 // ones at an entry.
@@ -297,6 +301,7 @@ const overlays = [];
 // that added it (WebKit `itemStartingAtIndexSkippingItemsAddedByJSWithoutUserGesture`), while
 // history.back() does not. So with no recent tap `stackUnder` adds its entry only in a history of
 // one (nothing before it to skip to), else at the next tap.
+/** @type {(() => void) | null} */
 let atTap = null;
 const screenScroll = () => document.querySelector("#main > .page > .scroll");
 export function trackHistory() {

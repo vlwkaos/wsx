@@ -30,6 +30,7 @@ export function parseEnv(text) {
     if (at < 0) { skipped.push(number); continue; }
     const name = body.slice(0, at).trim();
     const rest = body.slice(at + 1).trimStart();
+    /** @type {string | null} */
     let value = null;
     if (rest.startsWith('"')) {
       let part = rest.slice(1);
@@ -119,8 +120,8 @@ function SetUpPasskey({ done }) {
       const credential = await navigator.credentials.create({
         publicKey: {
           challenge: utf8(code.trim()),
-          rp: { id: location.hostname, name: state.site.name },
-          user: { id: utf8(state.device.id), name: state.device.name, displayName: state.device.name },
+          rp: { id: location.hostname, name: state.site?.name ?? "" },
+          user: { id: utf8(state.device?.id ?? ""), name: state.device?.name ?? "", displayName: state.device?.name ?? "" },
           pubKeyCredParams: [{ type: "public-key", alg: -7 }],
           authenticatorSelection: { userVerification: "required", residentKey: "preferred" },
           attestation: "none",
@@ -160,10 +161,12 @@ function SetUpPasskey({ done }) {
 // The masked NAME=value field at the top of the list it adds to, and the rows it parsed.
 function Field({ list, lists, start, close, saved }) {
   const [text, setText] = useState(start);
-  /** @type {State<Array<[string, string]>>} */
-  const [pending, setPending] = useState([]);
-  /** @type {State<string[]>} */
-  const [skipped, setSkipped] = useState([]);
+  /** @type {Array<[string, string]>} */
+  const nonePending = [];
+  const [pending, setPending] = useState(nonePending);
+  /** @type {string[]} */
+  const noneSkipped = [];
+  const [skipped, setSkipped] = useState(noneSkipped);
   const own = new Set(list.names.map((entry) => entry.name));
   const global = new Set(lists.find((other) => other.list === GLOBAL)?.names.map((entry) => entry.name) ?? []);
   const note = (name) => own.has(name) ? "replaces" : list.list !== GLOBAL && global.has(name) ? "overrides Global" : "new";
@@ -286,7 +289,7 @@ export function Secrets({ add }) {
   }).catch(failed);
   const copy = async (list, name) => {
     try {
-      const open = shown?.list === list.list && shown?.name === name;
+      const open = shown != null && shown.list === list.list && shown.name === name;
       const value = open ? shown.value : await reveal(list, name, true);
       if (value == null) return;
       await navigator.clipboard.writeText(value);

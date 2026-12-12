@@ -135,7 +135,7 @@ function App() {
     // ^ The hash now, not the one drawn: a Back between the render and this effect left that entry,
     // and its replacement would put the deep link's sheet back over the chat beneath.
     const now = parseRoute(location.hash);
-    const tasks = now.screen === "project" && can("task_view") ? state.tasks[now.id] : null;
+    const tasks = now.screen === "project" && can("task_view") && now.id != null ? state.tasks[now.id] : null;
     // ^ A project with no main chat (the owner set none) has no screen of its own: Home lists its chats.
     const to = now.old ? chatHash(now.chat) : tasks ? (tasks.main_chat ? chatHash(tasks.main_chat) + sheetSuffix(now) : "#/") : null;
     if (to) leaveFor(to);
@@ -147,7 +147,7 @@ function App() {
       projects: "Projects", machine: "Machine", settings: "Settings", files: "Files" };
     const session = route.screen === "session" && state.sessions.find((candidate) => candidate.id === route.id);
     const project = ["project", "sessions", "chat"].includes(route.screen) && state.projects.find((candidate) => candidate.id === route.id);
-    document.title = `${session ? session.label : project ? project.name : titles[route.screen] ?? "Session"} - ${state.site.name}`;
+    document.title = `${session ? session.label : project ? project.name : titles[route.screen] ?? "Session"} - ${state.site?.name}`;
   });
   useLayoutEffect(restorePlace);
   if (!wide) {
@@ -172,7 +172,7 @@ function App() {
   return html`
     <div class="app" data-wide>
       <aside class="rail">
-        <div class="rail-head"><span class="rail-name">${state.site.name}</span><${Tabs} current=${top ? route.screen : railTab} rail /></div>
+        <div class="rail-head"><span class="rail-name">${state.site?.name}</span><${Tabs} current=${top ? route.screen : railTab} rail /></div>
         <div class="rail-body">${railList}</div>
       </aside>
       <div class="stage">
@@ -232,6 +232,7 @@ function reread() {
 }
 
 function start(session) {
+  /** @type {number | null} */
   let offline = null;
   update({ site: session.site, device: session.device, build: session.build });
   noteBuild(session.build?.id);
@@ -262,7 +263,7 @@ function start(session) {
     // and the stream; a reconnected or resumed stream may have missed changes.
     up: () => {
       streamUp = true;
-      clearTimeout(offline);
+      clearTimeout(offline ?? undefined);
       offline = null;
       update({ online: true });
       reread();
@@ -288,6 +289,7 @@ function start(session) {
   // existing child only of the same element type, and the app's root is a div, so the
   // placeholder would stay beside the app and take half of the screen.
   const root = document.getElementById("app");
+  if (!root) throw new Error("the page has no #app");
   root.replaceChildren();
   render(html`<${App} />`, root);
   if ("serviceWorker" in navigator) {
@@ -307,6 +309,7 @@ function start(session) {
 
 async function boot() {
   const root = document.getElementById("app");
+  if (!root) throw new Error("the page has no #app");
   // Only the session request decides between the app, pairing and the error page: a
   // fault inside the started app must not draw a second screen beside it.
   let session;

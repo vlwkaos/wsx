@@ -53,7 +53,7 @@ function Push() {
         if (permission === "denied") throw new Error("The browser blocks notifications for this site. Allow them in the browser's site settings, then turn the switch on again.");
         if (permission !== "granted") throw new Error("The browser did not allow notifications for this site.");
         const subscription = (await registration.pushManager.getSubscription())
-          ?? (await registration.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: keyBytes(store.push.public_key) }));
+          ?? (await registration.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: keyBytes(store.push?.public_key ?? "") }));
         const { endpoint, keys, expirationTime } = subscription.toJSON();
         update({ push: await api("api/push", { method: "POST", json: { subscription: { endpoint, keys, expirationTime }, choices: next } }) });
         setStatus({ text: "Saved." });
@@ -104,7 +104,7 @@ function Push() {
       ${status.text && html`
         <p class=${`option-status ${status.failed ? "error" : "muted"}`} role=${status.failed ? "alert" : "status"}>${status.text}</p>`}
       <p class="option-note muted">${ios
-        ? `On iPhone the sound is set in iOS Settings > Notifications > ${state.site.name}.`
+        ? `On iPhone the sound is set in iOS Settings > Notifications > ${state.site?.name}.`
         : "Silent shows the notice with no sound and no vibration. A web page cannot vibrate without a sound."}</p>
     </section>`;
 }
@@ -191,6 +191,7 @@ function Interface() {
 
 // A code from this device for the next one (docs/web-client.md "Pairing"). It lives in memory
 // until it expires, so leaving General and coming back does not spend another of the 5 codes.
+/** @type {{ code: string, url: string, expires: number } | null} */
 let issued = null;
 function PairDevice() {
   const [made, setMade] = useState(issued);
@@ -215,7 +216,7 @@ function PairDevice() {
   };
   const copy = async () => {
     try {
-      await navigator.clipboard.writeText(link);
+      await navigator.clipboard.writeText(link ?? "");
       setStatus({ text: "Link copied." });
     } catch {
       setStatus({ text: "This browser refused the clipboard. Select the code instead.", failed: true });
@@ -223,7 +224,7 @@ function PairDevice() {
   };
   const share = async () => {
     try {
-      await navigator.share({ title: "Pair a device", url: link });
+      await navigator.share({ title: "Pair a device", url: link ?? undefined });
     } catch (failure) {
       if (!(failure instanceof Error && failure.name === "AbortError")) setStatus({ text: messageOf(failure), failed: true });
     }
@@ -239,7 +240,7 @@ function PairDevice() {
         ${live
           ? html`
             <button class="button" type="button" onClick=${copy}>Copy link</button>
-            ${navigator.share && html`<button class="button" type="button" onClick=${share}>Share</button>`}`
+            ${"share" in navigator && html`<button class="button" type="button" onClick=${share}>Share</button>`}`
           : html`<button class="button" type="button" disabled=${busy} onClick=${show}>Show a pairing code</button>`}
       </div>
       ${status.text && html`
@@ -286,7 +287,7 @@ function General() {
     ${can("terminal_input") && html`<${PairDevice} />`}
     <section aria-label="This device">
       <h2 class="label">This device</h2>
-      <p class="muted device">Paired as "${state.device.name}" (device ${state.device.id}).</p>
+      <p class="muted device">Paired as "${state.device?.name}" (device ${state.device?.id}).</p>
       <div class="actions">
         <button class="button button-danger" type="button" onClick=${unpair}>Unpair this device</button>
         ${error && html`<span class="error" role="alert">${error}</span>`}

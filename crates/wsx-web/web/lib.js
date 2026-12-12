@@ -101,7 +101,7 @@ export function keep(key, value) {
 // A map kept per device. A private window, cleared site data or a broken value reads as
 // empty, and a write that fails keeps the page working without it.
 export function readMap(key) {
-  try { return JSON.parse(localStorage.getItem(key)) ?? {}; } catch { return {}; }
+  try { return JSON.parse(localStorage.getItem(key) ?? "null") ?? {}; } catch { return {}; }
 }
 export function writeMap(key, map) {
   try { localStorage.setItem(key, JSON.stringify(map)); } catch { /* kept in memory only */ }
@@ -121,8 +121,9 @@ export function keepIn(key, id, value) {
 // the old ones, and their answers are dropped. `fail(error)` is called for a failed read that
 // is still current. The generation guard is chat.js's pattern, shared.
 export function useCoalescedLoad(step, fail, deps) {
+  /** @type {{ current: { generation: number, loading: boolean, again: boolean, pending: Promise<void> | null } }} */
   const run = useRef({ generation: 0, loading: false, again: false, pending: null });
-  const latest = useRef(null);
+  const latest = useRef({ step, fail });
   latest.current = { step, fail };
   useEffect(() => () => {
     run.current.generation += 1;
@@ -217,6 +218,7 @@ const HOLD_QUIET_MS = 300;
 export function useFollowEnd(name, ready) {
   const node = useRef(null);
   const atEnd = useRef(true);
+  /** @type {{ current: { disconnect(): void }[] }} */
   const watchers = useRef([]);
   // The first row that starts in view, its distance from the top of the screen and the log's bottom edge.
   const anchor = useRef(null);
@@ -227,6 +229,7 @@ export function useFollowEnd(name, ready) {
   const [away, setAway] = useState(false);
   // ^ The place the log shows: its read mark and where the reader left it. A new `name` is a first
   // opening of that place: the old one is kept first.
+  /** @type {{ current: { name: string | null, opened: { read?: number | null, place?: { key: string, offset: number } } | null } }} */
   const entered = useRef({ name: null, opened: null });
   const placed = useRef(false);
   // ^ The row the reader left, held where they left it until they scroll: the rows above it
@@ -242,6 +245,7 @@ export function useFollowEnd(name, ready) {
   // ^ The observers keep the first render's functions: they read the props through refs.
   const loaded = useRef(ready);
   loaded.current = ready;
+  /** @type {{ current: number | null }} */
   const read = useRef(null);
   const [unread, setUnread] = useState(0);
   // ^ Layout positions, not getBoundingClientRect: a row's entry animation moves it with a
@@ -262,9 +266,9 @@ export function useFollowEnd(name, ready) {
       const before = read.current;
       for (const row of rows) if (row.offsetTop + row.offsetHeight <= bottom) read.current = Math.max(read.current ?? 0, Number(row.dataset.at));
       // ^ Kept at once, so a list beside the chat (the rail's home) sees it read.
-      if (read.current !== before) keepRead(entered.current.name, { ...readMap(READ_KEY)[entered.current.name], read: read.current });
+      if (read.current !== before) keepRead(entered.current.name, { ...readMap(READ_KEY)[entered.current.name ?? ""], read: read.current });
     }
-    setUnread(rows.filter((row) => Number(row.dataset.at) > read.current).length);
+    setUnread(rows.filter((row) => Number(row.dataset.at) > (read.current ?? 0)).length);
   };
   // ^ The one reading of "at the end" (within 80 px), after the reader's scroll or a placement.
   const readEnd = () => {

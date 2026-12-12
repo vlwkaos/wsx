@@ -29,14 +29,14 @@ const RATE_TRIES = 2;
  * @template {import("../web-types/api").Patterns<M>} P
  * @template {import("../web-types/api").Method} [M="GET"]
  * @param {P} path
- * @param {{ method?: M, json?: unknown, body?: BodyInit, query?: Record<string, string | number | boolean>, timeout?: number }} [options]
+ * @param {{ method?: M, json?: unknown, body?: BodyInit, query?: Record<string, string | number | boolean | undefined>, timeout?: number }} [options]
  * @returns {Promise<import("../web-types/api").Reply<M, P>>}
  */
 export async function api(path, options = {}) {
   const { method = "GET", json, body, query } = options;
   const timeout = options.timeout ?? (method === "GET" ? READ_MS : 0);
   const url = new URL(path, document.baseURI);
-  for (const [key, value] of Object.entries(query ?? {})) url.searchParams.set(key, String(value));
+  for (const [key, value] of Object.entries(query ?? {})) if (value !== undefined) url.searchParams.set(key, String(value));
   /** @type {RequestInit & { headers: Record<string, string> }} */
   const init = { method, credentials: "same-origin", headers: {} };
   if (json !== undefined) {

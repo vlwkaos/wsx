@@ -23,6 +23,13 @@ const leading = (row) => row.task != null && row.text.startsWith(`#${row.task} `
 // `now`: what is whole in the newest read, laid over rows an earlier one brought: each unanswered
 // message's state (`states`), the places a running turn holds one in (`reading`, a thread's key
 // or null for the main chat) and the open threads.
+/**
+ * @param {any[]} entries
+ * @param {any[]} [approvals]
+ * @param {number[]} [asks]
+ * @param {import("../web-types/replies").RowView[]} [marks]
+ * @param {{ states?: Record<string, string>, reading?: (string | null)[], threads?: import("../web-types/replies").RowView[] }} [now]
+ */
 export function conversation(entries, approvals = [], asks = [], marks = [], { states = {}, reading = [], threads = [] } = {}) {
   const open = new Map(threads.map((row) => [row.key, row.thread_state]));
   const read = (row) => ({
@@ -61,12 +68,13 @@ export function runs(rows, bubble) {
     row.first = !(before && bubble(before) && before.author === row.author && row.at - before.at < GROUP_MS);
   });
   // ^ From the end, so each bubble meets the next one of the chat once.
+  /** @type {(typeof rows)[number] | null} */
   let next = null;
   for (let at = rows.length - 1; at >= 0; at--) {
     const row = rows[at];
     if (!bubble(row)) continue;
     // ^ A message that stands elsewhere than the next one says so itself.
-    row.last = !(next?.author === row.author && next.message_state === row.message_state && Math.floor(next.at / 60_000) === Math.floor(row.at / 60_000));
+    row.last = !(next != null && next.author === row.author && next.message_state === row.message_state && Math.floor(next.at / 60_000) === Math.floor(row.at / 60_000));
     next = row;
   }
   return rows;
@@ -99,7 +107,7 @@ const PEER_COLORS = 5;
 export const leadColor = (project) => {
   if (typeof project === "number") return project % PEER_COLORS + 1;
   let hash = 0;
-  for (const char of String(project)) hash = (hash * 31 + char.codePointAt(0)) >>> 0;
+  for (const char of String(project)) hash = (hash * 31 + (char.codePointAt(0) ?? 0)) >>> 0;
   return hash % PEER_COLORS + 1;
 };
 // ^ The color of a message's writer: `peer` is a row's peer key (none for this chat's own lead, of `project`).

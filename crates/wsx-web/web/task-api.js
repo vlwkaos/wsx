@@ -6,6 +6,7 @@ import { toast } from "./ui.js";
 
 // Every granted project's overview, or one project's. `missing` reads one project only when
 // the read of every project (at the stream's open) ended without it.
+/** @type {Promise<import("../web-types/replies").Overview[]> | null} */
 let readingAll = null;
 export async function loadTasks(project, { missing = false } = {}) {
   try {

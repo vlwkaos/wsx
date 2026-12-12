@@ -121,7 +121,7 @@ function Reservoir({ project, open, threads, routines, onRoutines, onRun, onThre
     close();
   });
   if (!open) return null;
-  const label = TRAYS.find((tray) => tray.key === open).label;
+  const label = TRAYS.find((tray) => tray.key === open)?.label ?? "";
   const listed = threads.filter((row) => row.life !== "past");
   const older = threads.filter((row) => row.life === "past");
   const rows = (list) => list.map((row) => html`<${ThreadRow} key=${row.key} row=${row} onThread=${onThread} />`);
@@ -188,7 +188,7 @@ const mentionLists = new Map();
 function loadMentions(project, room) {
   const key = `${project}/${room ?? ""}`;
   if (!mentionLists.has(key)) {
-    mentionLists.set(key, api(`api/tasks/${project}/mentions`, { query: room && { chat: room } }).catch((failure) => {
+    mentionLists.set(key, api(`api/tasks/${project}/mentions`, { query: room ? { chat: room } : {} }).catch((failure) => {
       mentionLists.delete(key);
       throw failure;
     }));
@@ -217,6 +217,7 @@ const foldedNote = (tasks, query) => {
   return folded ? `${folded} done more than a day ago: type a number or a word to find ${folded === 1 ? "it" : "them"}.` : null;
 };
 
+/** @param {{ reply?: { line: string, quote: number } | null } & Record<string, any>} props */
 function ManagerComposer({ project, room, thread = null, reply = null, onUnquote, onSent, field, pills, tray }) {
   const store = useStore();
   // ^ Another chat's draft is its own, and so is a thread's (`thread`: its root's key; `reply`: what
@@ -227,6 +228,7 @@ function ManagerComposer({ project, room, thread = null, reply = null, onUnquote
   const { active, setActive, shut, keys } = useListKeys(text);
   const [busy, setBusy] = useState(false);
   // ^ Files to send with the next message; they are lost on leaving the project.
+  /** @type {{ attachments: import("../web-types/replies").Attachment[], uploads: unknown[] }} */
   const files = useRef({ attachments: [], uploads: [] }).current;
   const [, renew] = useState(0);
   const filesChanged = () => renew((count) => count + 1);
@@ -271,6 +273,7 @@ function ManagerComposer({ project, room, thread = null, reply = null, onUnquote
   const { setError } = drafting;
   const pick = ({ insert }) => {
     const node = field.current;
+    if (!typed) return;
     node.value = text.slice(0, typed.start) + insert + text.slice(caret);
     const at = typed.start + insert.length;
     node.focus();
@@ -285,7 +288,7 @@ function ManagerComposer({ project, room, thread = null, reply = null, onUnquote
     try {
       const attachments = files.attachments.map((item) => item.hash);
       // ^ A say may start the manager first: up to about 40 s (docs/tasks.md "Chat host").
-      const answer = await api(`api/tasks/${project}/say`, { method: "POST", json: { text: body, attachments, ...(room && { chat: room }), ...(reply && { quote: reply.quote }), ...asThread(thread) }, timeout: 60_000 });
+      const answer = await api(`api/tasks/${project}/say`, { method: "POST", json: { text: body, attachments, ...(room ? { chat: room } : {}), ...(reply ? { quote: reply.quote } : {}), ...asThread(thread) }, timeout: 60_000 });
       field.current.value = "";
       files.attachments = [];
       changed();
@@ -308,7 +311,7 @@ function ManagerComposer({ project, room, thread = null, reply = null, onUnquote
       mirror=${coloured && cuts.map((part) => typeof part === "string" ? part : html`<span class="composer-token">${part.word}</span>`)}
       list=${listOpen && html`<${Suggestions} label=${LIST_LABELS[mark]} active=${active} onHover=${setActive} onPick=${pick}
         options=${options}
-        notes=${[!options.length && emptyNote(mark, tasks, mentions, failed, () => setAttempt((count) => count + 1)), mark === "#" && foldedNote(tasks, typed.query)]} />`}
+        notes=${[!options.length && emptyNote(mark, tasks, mentions, failed, () => setAttempt((count) => count + 1)), mark === "#" && foldedNote(tasks, typed?.query)]} />`}
       active=${listOpen && options.length ? `slash-${active}` : null}
       field=${{
         "aria-label": `Message to ${room ?? "the lead"}`, placeholder: "Message · # task @ chat / skill",
@@ -489,6 +492,7 @@ function useManagerLog(id, room) {
   const [failure, setFailure] = useState("");
   const [finding, setFinding] = useState(false);
   const [, renew] = useState(0);
+  /** @type {{ current: import("../web-types/replies").RowView[] }} */
   const shown = useRef([]);
   const cut = useRef(false);
   const search = useRef({ words: "", read: "", around: null, readAround: null });
@@ -500,9 +504,9 @@ function useManagerLog(id, room) {
     // ^ A queued row is read again until a turn takes it: the read starts after the newest row
     // before the oldest queued one, and the later rows it brings join by their keys.
     const taken = shown.current.filter((entry) => !entry.queued);
-    const oldest = Math.min(...shown.current.filter((entry) => entry.queued).map((entry) => entry.id));
+    const oldest = Math.min(...shown.current.filter((entry) => entry.queued).map((entry) => entry.id ?? Infinity));
     const last = fresh ? null : taken.findLast((entry) => entry.id != null && entry.id < oldest)?.id;
-    const next = await api(`api/tasks/${id}/chat`, { query: { ...(last != null && { after: last }), ...(fresh && words && { find: words }), ...(fresh && !words && at != null && { around: at }), ...(room && { chat: room }) } });
+    const next = await api(`api/tasks/${id}/chat`, { query: { ...(last != null && { after: last }), ...(fresh && words && { find: words }), ...(fresh && !words && at != null && { around: at }), ...(room ? { chat: room } : {}) } });
     if (!current()) return;
     if (fresh) {
       search.current.read = words;
@@ -642,7 +646,7 @@ function useOverview(id, room) {
     api(`api/tasks/${id}`, { query: { chat: room } }).then((value) => { if (live) setOwn({ room, value }); }, () => {});
     return () => { live = false; };
   }, [id, room, project]);
-  return room ? (own?.room === room ? own.value : null) : project;
+  return room ? (own && own.room === room ? own.value : null) : project;
 }
 
 // The project screen with task_view: the manager chat as messages, what is open in the
@@ -725,7 +729,7 @@ export function Manager({ project: id, sheet = null, task = null, item = null, c
   const opened = sheet === "thread" ? (chat?.rows ?? []).find((row) => row.key === item)?.thread ?? item : null;
   const unreadOpened = opened && (chat?.rows ?? []).some((row) => row.key === opened && row.unread);
   useEffect(() => {
-    if (unreadOpened) api(`api/tasks/${id}/threads/${opened}/read`, { method: "POST", json: { ...(room && { chat: room }) } }).then(() => seen(opened), () => {});
+    if (unreadOpened) api(`api/tasks/${id}/threads/${opened}/read`, { method: "POST", json: { ...(room ? { chat: room } : {}) } }).then(() => seen(opened), () => {});
   }, [unreadOpened, opened]);
   // ^ A task that stops waiting may say nothing in the chat: its row goes with the next read. So
   // does an approved run that ends, whose line then says how.
@@ -847,7 +851,7 @@ export function Manager({ project: id, sheet = null, task = null, item = null, c
   // ^ The header sits at the bottom, above the composer, when this device chose it (settings.js).
   const low = store.bar === "bottom";
   // ^ The open list is the top of the composer's card; a device that cannot act shows it over the pills.
-  const reservoir = html`<${Reservoir} project=${id} open=${tray} onClose=${() => toggleTray(tray)} threads=${threadRows} onThread=${(key) => { setTray(null); openThread(key); }} routines=${routineList ?? { routines: [] }} onRoutines=${setRoutineList} onRun=${goToReply} />`;
+  const reservoir = html`<${Reservoir} project=${id} open=${tray} onClose=${() => tray && toggleTray(tray)} threads=${threadRows} onThread=${(key) => { setTray(null); openThread(key); }} routines=${routineList ?? { routines: [] }} onRoutines=${setRoutineList} onRun=${goToReply} />`;
   return html`
     <div class="page manager" data-beside=${(wide && sheet === "thread") || undefined}>
       ${!low && header}
@@ -864,7 +868,7 @@ export function Manager({ project: id, sheet = null, task = null, item = null, c
             ${withNewLine(recent, firstNew, show)}
             ${room && chat?.changes && around == null && !finding && html`<${CopyCard} project=${id} chat=${room} lead=${names.lead} changes=${chat.changes} onDone=${reread} />`}
             ${typingHere && html`<${Typing} project=${id} name=${names.lead} line=${chat?.activity} joined=${leadSpeaksLast(rows)} />`}
-            ${typing && !typingHere && chat.replying && html`<${Replying} name=${names.lead} replying=${chat.replying} onOpen=${openThread} />`}
+            ${typing && !typingHere && chat?.replying && html`<${Replying} name=${names.lead} replying=${chat.replying} onOpen=${openThread} />`}
           </div>
           ${away && html`<${JumpButton} unread=${unread} onClick=${around != null ? newest : toEnd} />`}
         </div>

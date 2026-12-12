@@ -217,8 +217,9 @@ function NewChat({ projects, tasks, project, manage, added, onAdd, onClose }) {
   const [asked, setAsked] = useState(false);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
-  /** @type {State<import("../web-types/replies").ChatAgentEntry[]>} */
-  const [agents, setAgents] = useState([]);
+  /** @type {import("../web-types/replies").ChatAgentEntry[]} */
+  const noneAgents = [];
+  const [agents, setAgents] = useState(noneAgents);
   // ^ A private chat needs a local agent: the switch follows the agent chosen, on for a local one.
   const [picked, setPicked] = useState("");
   const [priv, setPriv] = useState(false);
@@ -331,7 +332,7 @@ export function Home({ rail }) {
   const [folded, setFolded] = useState(() => readMap(FOLDED_KEY));
   const [moving, setMoving] = useState(null);
   const fold = (name) => { keepIn(FOLDED_KEY, name, folded[name] ? "" : "1"); setFolded(readMap(FOLDED_KEY)); };
-  const manage = store.site.manage_projects;
+  const manage = store.site?.manage_projects;
   // ^ A chat is the owner's to open where the site acts on tasks; the first chat of a project always exists.
   // ^ A site that manages projects but may not act on tasks has nothing to chat in: its + adds a project.
   const plus = can("task_act") && store.projects.length > 0 ? "chat" : manage ? "project" : null;

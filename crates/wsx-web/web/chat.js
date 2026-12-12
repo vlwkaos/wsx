@@ -49,6 +49,7 @@ async function shrink(file) {
       canvas.width = Math.round(bitmap.width * scale);
       canvas.height = Math.round(bitmap.height * scale);
       const context = canvas.getContext("2d");
+      if (!context) return Promise.resolve(null);
       // JPEG has no transparency: what was transparent becomes white, not black.
       if (background) { context.fillStyle = background; context.fillRect(0, 0, canvas.width, canvas.height); }
       context.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
@@ -158,8 +159,8 @@ export async function uploadFiles(picked, files, changed, fail) {
   for (const original of picked) {
     const item = await shrink(original);
     let stored;
-    if (item.size > state.site.max_file_bytes) {
-      fail(`${item.name} is larger than ${bytes(state.site.max_file_bytes)}.`);
+    if (item.size > (state.site?.max_file_bytes ?? Infinity)) {
+      fail(`${item.name} is larger than ${bytes(state.site?.max_file_bytes ?? 0)}.`);
     } else {
       try {
         stored = await api("api/media", { method: "PUT", query: { name: item.name }, body: item });
@@ -369,7 +370,7 @@ export function release() {
   for (const node of document.querySelectorAll("[data-tab-index]")) {
     if (!(node instanceof HTMLElement)) continue;
     if (node.dataset.tabIndex === "") node.removeAttribute("tabindex");
-    else node.setAttribute("tabindex", node.dataset.tabIndex);
+    else node.setAttribute("tabindex", node.dataset.tabIndex ?? "");
     delete node.dataset.tabIndex;
   }
 }
@@ -636,7 +637,7 @@ function Composer({ session, working, reply, onReply, onSent }) {
   return html`
     <${ComposerBox} shell=${shellMode} files=${draft} draft=${drafting} quote=${reply} onQuote=${() => onReply(null)} inputRef=${field}
       list=${listOpen && html`<${CommandList} listing=${listing} matches=${matches} active=${active} onPick=${pick} onHover=${setActive} />`}
-      active=${listOpen && matches.length ? `slash-${active}` : null}
+      active=${listOpen && matches?.length ? `slash-${active}` : null}
       mirror=${token && html`<span class="composer-token">${token}</span>${draft.text.slice(token.length)}`}
       field=${{
         "aria-label": "Message", disabled: !ready, onKeyDown: keydown,

@@ -11,10 +11,11 @@ const LIBRARY = "./mermaid-11.17.2.js";
 const MAX_SOURCE_CHARS = 20_000;
 const MAX_KEPT = 40;
 
+/** @type {Promise<unknown> | null} */
 let library = null;
 /** @typedef {{ url?: string, width?: number, height?: number, failed?: boolean }} Drawn */
-/** @type {Promise<unknown>} */
-let turn = Promise.resolve();
+/** @type {Promise<Drawn>} */
+let turn = Promise.resolve({});
 let serial = 0;
 // Drawn diagrams by scheme and source, so a timeline refresh does not draw again.
 /** @type {Map<string, Promise<Drawn>>} */
@@ -50,11 +51,13 @@ async function draw(source) {
     flowchart: { htmlLabels: false }, theme: "base", themeVariables: theme(),
   });
   const setAttribute = Element.prototype.setAttribute;
+  /** @type {CSSStyleSheet | null} */
   let sheet = null;
   globalThis.__wsxDiagramStyle = (css) => {
-    sheet = new CSSStyleSheet();
-    sheet.replaceSync(css);
-    document.adoptedStyleSheets = [...document.adoptedStyleSheets, sheet];
+    const made = new CSSStyleSheet();
+    sheet = made;
+    made.replaceSync(css);
+    document.adoptedStyleSheets = [...document.adoptedStyleSheets, made];
   };
   Element.prototype.setAttribute = function (name, value) {
     if (name === "style" && (this instanceof HTMLElement || this instanceof SVGElement)) this.style.cssText = value;
@@ -91,15 +94,17 @@ function drawn(source, scheme) {
   const key = `${scheme}\n${source}`;
   if (!kept.has(key)) {
     const result = source.length > MAX_SOURCE_CHARS ? Promise.resolve({ failed: true })
-      : draw(source).catch(() => ({ failed: true }));
+      : (turn = turn.then(() => draw(source)).catch(() => ({ failed: true })));
     kept.set(key, result);
     if (kept.size > MAX_KEPT) {
-      const [oldest, gone] = kept.entries().next().value;
-      kept.delete(oldest);
-      gone.then((entry) => entry.url && URL.revokeObjectURL(entry.url));
+      for (const [oldest, gone] of kept) {
+        kept.delete(oldest);
+        gone.then((entry) => entry.url && URL.revokeObjectURL(entry.url));
+        break;
+      }
     }
   }
-  return kept.get(key);
+  return kept.get(key) ?? Promise.resolve({ failed: true });
 }
 
 // The device's scheme choice, followed while a diagram is on the screen.
@@ -169,13 +174,13 @@ export function Diagram({ source, fallback }) {
   }, [diagram]);
   useLayoutEffect(edges, [scale]);
   if (!diagram) return html`<p class="note" role="status">Drawing the diagram…</p>`;
-  if (diagram.failed) return html`<div class="diagram-failed">${fallback}<p class="note">Diagram could not be drawn</p></div>`;
+  if (diagram.failed || !shown?.url) return html`<div class="diagram-failed">${fallback}<p class="note">Diagram could not be drawn</p></div>`;
   return html`
     <div class="diagram">
       <div class="diagram-scroll" ref=${frame} data-more=${more || null} onScroll=${edges}>
         <button class="diagram-open" type="button" ref=${opener} aria-label="Open the diagram full screen" onClick=${() => openViewer([{ src: shown.url, alt: "Diagram", width: shown.width, height: shown.height }], 0, opener.current, { dark: false })}>
           <img src=${shown.url} alt="Diagram"
-            width=${Math.round(shown.width * (scale ?? 1))} height=${Math.round(shown.height * (scale ?? 1))} />
+            width=${Math.round((shown.width ?? 0) * (scale ?? 1))} height=${Math.round((shown.height ?? 0) * (scale ?? 1))} />
         </button>
       </div>
       ${upright && html`<p class="note">Drawn top to bottom to fit this screen</p>`}

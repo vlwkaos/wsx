@@ -151,8 +151,9 @@ export function Code({ source, language, limit = MAX_HIGHLIGHT_CHARS }) {
 const ALIGN = /text-align:(left|center|right)/;
 
 function inline(tokens, files, words, relative) {
+  /** @type {any[][]} */
   const stack = [[]];
-  const push = (node) => stack.at(-1).push(node);
+  const push = (node) => stack[stack.length - 1].push(node);
   let linked = 0;
   for (const token of tokens ?? []) {
     if (token.nesting === 1) {
@@ -216,8 +217,9 @@ function task(children) {
 const plain = (nodes) => [nodes].flat(Infinity).map((node) => typeof node === "string" ? node : plain(node?.props?.children ?? "")).join("");
 
 function blocks(tokens, files, words, relative) {
+  /** @type {{ open?: any, children: any[], heads?: string[], cells?: number }[]} */
   const stack = [{ children: [] }];
-  const push = (...nodes) => stack.at(-1).children.push(...nodes);
+  const push = (...nodes) => stack[stack.length - 1].children.push(...nodes);
   for (const token of tokens) {
     if (token.type === "inline") {
       push(...inline(token.children, files, words, relative));
@@ -226,6 +228,7 @@ function blocks(tokens, files, words, relative) {
       stack.push({ open: token, children: [] });
     } else if (token.nesting === -1) {
       const frame = stack.pop();
+      if (!frame) continue;
       const { open, children } = frame;
       const tag = open.tag;
       if (tag === "p") {
@@ -244,8 +247,8 @@ function blocks(tokens, files, words, relative) {
         const fold = (frame.heads?.length ?? 0) > 3 ? "" : null;
         push(html`<div class="table-wrap" tabindex="0" data-fold=${fold}><table>${children}</table></div>`);
       } else if (tag === "th" || tag === "td") {
-        const row = stack.at(-1);
-        const table = stack.findLast((other) => other.open?.tag === "table");
+        const row = stack[stack.length - 1];
+        const table = stack.findLast((other) => other.open?.tag === "table") ?? row;
         const column = row.cells = (row.cells ?? 0) + 1;
         if (tag === "th") (table.heads ??= []).push(plain(children));
         push(h(tag, { "data-align": ALIGN.exec(open.attrGet("style") ?? "")?.[1], "data-head": tag === "td" && column > 2 ? table.heads?.[column - 1] : undefined }, children));

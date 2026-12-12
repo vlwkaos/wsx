@@ -36,7 +36,7 @@ self.addEventListener("fetch", (event) => {
         }
         return response;
       })
-      .catch(() => caches.match(key, { cacheName: CACHE })),
+      .catch(() => caches.match(key, { cacheName: CACHE }).then((cached) => cached ?? Response.error())),
   );
 });
 
@@ -69,7 +69,7 @@ async function notify(data) {
 
 self.addEventListener("push", (event) => {
   let data = {};
-  try { data = event.data.json(); } catch { /* an unreadable push still must show something */ }
+  try { data = event.data?.json() ?? {}; } catch { /* an unreadable push still must show something */ }
   event.waitUntil(Promise.all([notify(data), showBadge(data.badge)]));
 });
 

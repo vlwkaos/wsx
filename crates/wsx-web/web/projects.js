@@ -152,7 +152,7 @@ export function Projects({ rail }) {
   const count = (project) => listedSessions(store.sessions).filter((session) => session.project.id === project.id).length;
   const [, , open] = location.hash.split("/");
   // ^ Where the site manages projects, the + adds one and a slide to the left removes one: the projects are no Home rows.
-  const manage = store.site.manage_projects;
+  const manage = store.site?.manage_projects;
   /** @type {State<string | null>} */
   const [sheet, setSheet] = useState(null);
   /** @type {State<import("../web-types/replies").ProjectView | null>} */

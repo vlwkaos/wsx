@@ -111,13 +111,16 @@ export function terminalView(mount, current, tools) {
     target.addEventListener(type, handler, options);
     disposers.push(() => target.removeEventListener(type, handler, options));
   };
+  /** @type {import("@xterm/xterm").Terminal | null} */
   let term = null;
+  /** @type {import("@xterm/addon-fit").FitAddon | null} */
   let fit = null;
+  /** @type {WebSocket | null} */
   let socket = null;
   let generation = 0;
   let retries = 0;
   let retryTimer = 0;
-  let quietTimer = null;
+  let quietTimer = 0;
   let heard = 0;
   let state = "loading";
 
@@ -144,7 +147,7 @@ export function terminalView(mount, current, tools) {
   // One line above the screen. `action` is [label, handler] for a decision the reader must take.
   function say(text, action) {
     clearTimeout(quietTimer);
-    quietTimer = null;
+    quietTimer = 0;
     notice.hidden = !text;
     noticeText.textContent = text ?? "";
     noticeText.title = text ?? "";
@@ -187,7 +190,7 @@ export function terminalView(mount, current, tools) {
     if (!hostSize) {
       delete host.dataset.size;
       host.style.transform = "";
-      fit.fit();
+      fit?.fit();
       return;
     }
     host.dataset.size = "host";
@@ -201,7 +204,7 @@ export function terminalView(mount, current, tools) {
     setState("reconnecting");
     // ^ docs/web-client-terminal.md "Reconnect": the screen stays as it was, and the line says
     // so only when the stream is still away after QUIET_MS.
-    quietTimer ??= setTimeout(() => say(text), QUIET_MS);
+    if (!quietTimer) quietTimer = setTimeout(() => say(text), QUIET_MS);
     clearTimeout(retryTimer);
     retryTimer = setTimeout(connect, RETRY_MS[Math.min(retries++, RETRY_MS.length - 1)]);
   }
@@ -212,15 +215,16 @@ export function terminalView(mount, current, tools) {
     socket?.close();
     socket = null;
     if (closed || !term || !current) return;
+    const screen = term;
     setState("connecting");
     const url = new URL(`api/terminal/${current}/ws`, document.baseURI);
     url.protocol = url.protocol === "https:" ? "wss:" : "ws:";
     url.searchParams.set("client", client);
     if (takeover) url.searchParams.set("takeover", "true");
     if (!hostSize) {
-      fit.fit();
-      url.searchParams.set("rows", term.rows);
-      url.searchParams.set("cols", term.cols);
+      fit?.fit();
+      url.searchParams.set("rows", String(screen.rows));
+      url.searchParams.set("cols", String(screen.cols));
     }
     const link = new WebSocket(url);
     link.binaryType = "arraybuffer";
@@ -231,7 +235,7 @@ export function terminalView(mount, current, tools) {
       if (mine !== generation) return;
       heard = Date.now();
       if (typeof event.data !== "string") {
-        term.write(new Uint8Array(event.data));
+        screen.write(new Uint8Array(event.data));
         return;
       }
       const message = JSON.parse(event.data);
@@ -240,15 +244,15 @@ export function terminalView(mount, current, tools) {
           retries = 0;
           setState("live");
           say(message.truncated ? "Older scrollback was left out." : null);
-          term.write(REPLAY, () => {
-            if (hostSize) term.resize(message.cols, message.rows);
-            else if (term.rows !== message.rows || term.cols !== message.cols) sendControl({ type: "resize", rows: term.rows, cols: term.cols });
+          screen.write(REPLAY, () => {
+            if (hostSize) screen.resize(message.cols, message.rows);
+            else if (screen.rows !== message.rows || screen.cols !== message.cols) sendControl({ type: "resize", rows: screen.rows, cols: screen.cols });
             layout();
           });
-          if (!touch) term.focus();
+          if (!touch) screen.focus();
           break;
         case "resized":
-          if (hostSize) term.write("", () => { term.resize(message.cols, message.rows); layout(); });
+          if (hostSize) screen.write("", () => { screen.resize(message.cols, message.rows); layout(); });
           break;
         case "clipboard":
           navigator.clipboard?.writeText(message.text).catch(() => say("The program copied text, but this browser refused the clipboard."));
@@ -360,11 +364,15 @@ export function terminalView(mount, current, tools) {
         h("div", { class: "terminal-line-keys", role: "group", "aria-label": "Line keys" }, LINE_KEYS.map((key) => keyButton(key, false)))));
   }
 
+  /** @param {unknown} value @returns {value is { _core?: { coreMouseService?: { triggerMouseEvent(event: object): void } } }} */
+  const hasMouseService = (value) => typeof value === "object" && value !== null && "_core" in value;
+
   // Wheel report to a program that tracks the mouse. xterm.js has no public call for it.
   function sendWheel(direction, clientX, clientY) {
     const rect = host.getBoundingClientRect();
     const x = Math.max(0, Math.floor(clientX - rect.left));
     const y = Math.max(0, Math.floor(clientY - rect.top));
+    if (!term || !hasMouseService(term)) return;
     term._core?.coreMouseService?.triggerMouseEvent({
       col: Math.min(term.cols - 1, Math.floor((x / rect.width) * term.cols)),
       row: Math.min(term.rows - 1, Math.floor((y / rect.height) * term.rows)),
@@ -373,7 +381,9 @@ export function terminalView(mount, current, tools) {
   }
 
   function touchInput() {
-    const textarea = term.textarea;
+    const screen = term;
+    const textarea = screen?.textarea;
+    if (!screen || !textarea) return;
     let composing = false;
     const isComposing = (event) => composing || event.isComposing || event.keyCode === 229;
     listen(textarea, "compositionstart", () => { composing = true; });
@@ -396,7 +406,7 @@ export function terminalView(mount, current, tools) {
       if (active && active !== textarea && ["INPUT", "TEXTAREA", "SELECT"].includes(active.tagName)) return;
       textarea.focus();
     }, 50));
-    listen(host, "click", () => term.focus());
+    listen(host, "click", () => screen.focus());
 
     let lastY = 0;
     let moved = 0;
@@ -410,9 +420,9 @@ export function terminalView(mount, current, tools) {
       event.stopPropagation();
       while (Math.abs(moved) >= TOUCH_SCROLL_STEP) {
         const direction = moved > 0 ? 1 : -1;
-        if (term.modes.mouseTrackingMode !== "none") sendWheel(direction, point.clientX, point.clientY);
-        else if (term.buffer.active.type === "alternate") sendText(direction < 0 ? "\x1b[A" : "\x1b[B");
-        else term.scrollLines(direction);
+        if (screen.modes.mouseTrackingMode !== "none") sendWheel(direction, point.clientX, point.clientY);
+        else if (screen.buffer.active.type === "alternate") sendText(direction < 0 ? "\x1b[A" : "\x1b[B");
+        else screen.scrollLines(direction);
         moved -= direction * TOUCH_SCROLL_STEP;
       }
     }, { passive: false, capture: true });
@@ -441,45 +451,48 @@ export function terminalView(mount, current, tools) {
       [name, token(`--color-ansi-${index}`)],
       [`bright${name[0].toUpperCase()}${name.slice(1)}`, token(`--color-ansi-${index + 8}`)],
     ]));
-    term = new globalThis.Terminal({
+    const screen = new globalThis.Terminal({
       cursorBlink: true, fontSize, fontFamily,
       theme: { ...palette, background, foreground: token("--color-text"), cursor: token("--color-accent"), cursorAccent: background,
         selectionBackground: `${token("--color-accent")}55` },
       scrollback: SCROLLBACK, allowProposedApi: true, disableStdin: !canType,
     });
-    fit = new globalThis.FitAddon.FitAddon();
-    term.loadAddon(fit);
-    term.open(host);
-    silenceQueries(term);
-    if (store.site.terminal.ligatures) joinLigatures(term);
+    const fitter = new globalThis.FitAddon.FitAddon();
+    fit = fitter;
+    term = screen;
+    screen.loadAddon(fitter);
+    screen.open(host);
+    silenceQueries(screen);
+    if (store.site?.terminal.ligatures) joinLigatures(screen);
     else host.dataset.ligatures = "off";
     // A font that arrived after the first measurement: set the family again so the cell is measured again.
     listen(document.fonts, "loadingdone", () => {
-      term.options.fontFamily = `${fontFamily}, monospace`;
-      term.options.fontFamily = fontFamily;
+      screen.options.fontFamily = `${fontFamily}, monospace`;
+      screen.options.fontFamily = fontFamily;
       layout();
     });
+    const input = screen.textarea;
     for (const [name, value] of [["autocomplete", "off"], ["autocorrect", "off"], ["autocapitalize", "off"], ["spellcheck", "false"]]) {
-      term.textarea.setAttribute(name, value);
+      input?.setAttribute(name, value);
     }
-    term.textarea.setAttribute("aria-label", "Terminal input");
+    input?.setAttribute("aria-label", "Terminal input");
     if (touch && canType) touchInput();
     // The newest output is at the end of the buffer; the view is away from it after a scroll back.
     const away = () => {
-      const buffer = term.buffer.active;
+      const buffer = screen.buffer.active;
       jump.hidden = buffer.viewportY >= buffer.baseY;
     };
-    term.onScroll(away);
-    term.onWriteParsed(away);
+    screen.onScroll(away);
+    screen.onWriteParsed(away);
     listen(host, "wheel", () => requestAnimationFrame(away), { passive: true });
     listen(host, "touchend", () => requestAnimationFrame(away), { passive: true });
-    term.onData(sendText);
-    term.onBinary((data) => send(Uint8Array.from(data, (character) => character.charCodeAt(0))));
+    screen.onData(sendText);
+    screen.onBinary((data) => send(Uint8Array.from(data, (character) => character.charCodeAt(0))));
     // One resize after the size settles: each one makes wsxd send a new replay.
     let resizing = 0;
-    term.onResize(() => {
+    screen.onResize(() => {
       clearTimeout(resizing);
-      resizing = setTimeout(() => { if (!hostSize && !closed) sendControl({ type: "resize", rows: term.rows, cols: term.cols }); }, 80);
+      resizing = setTimeout(() => { if (!hostSize && !closed) sendControl({ type: "resize", rows: screen.rows, cols: screen.cols }); }, 80);
     });
     disposers.push(() => clearTimeout(resizing));
     const observer = new ResizeObserver(() => requestAnimationFrame(layout));
