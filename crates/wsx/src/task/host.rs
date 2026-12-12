@@ -1894,13 +1894,16 @@ impl Host {
                 }
             }
         }
-        if !self.record.reviewed
-            && turn
-                .skills_read
+        // ^ Any step's read counts: the review step's picks are known only when it begins, and
+        // a worker may have read the skill earlier.
+        if !self.record.reviewed {
+            let review = self.record.review_skills();
+            self.record.reviewed = self
+                .record
+                .skills
                 .iter()
-                .any(|read| self.record.review_skills().contains(&read.as_str()))
-        {
-            self.record.reviewed = true;
+                .flat_map(|ran| &ran.read)
+                .any(|read| review.contains(&read.as_str()));
         }
         self.save();
         // ^ A result is the agent answering again, also one that waits for background jobs.
