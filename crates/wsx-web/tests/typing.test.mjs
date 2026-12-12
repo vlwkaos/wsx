@@ -71,7 +71,7 @@ test("the header says the pause until its time, and typing and a stop first", ()
   assert.equal(managerState({ paused_until: null }, false, false), "");
   const run = { kind: "deploy", commit: "7f1d963c0000", since_unix_ms: 0 };
   assert.equal(managerState({ paused_until: "13:30" }, false, false, run, 7 * 60_000), "deploying 7f1d963c · 7m");
-  assert.equal(managerState({}, true, false, run, 0), "typing");
+  assert.equal(managerState({}, true, false, run, 0), "typing · deploying 7f1d963c");
 });
 
 test("For you is the Threads list: no tray of its own, the Home row counts open threads", () => {

@@ -216,8 +216,9 @@ export function CheckBubble({ project, row, names, fresh, onReply, link }) {
 // sending, puts the name back).
 // The header's second line while the lead is stopped or typing, a deploy or release runs
 // (`running`, wsx-core `ledger::running_deploy`) or a usage limit pauses the lead
-// (`chat::paused_until`); nothing otherwise.
-export const managerState = (chat, typing, stopped, running, now) => (typing ? "typing" : stopped ? "stopped" : running ? runningWords(running, now)
+// (`chat::paused_until`); nothing otherwise. A running deploy shows beside the typing too.
+export const managerState = (chat, typing, stopped, running, now) => (typing ? ["typing", running && runningWords(running, now)].filter(Boolean).join(" · ")
+  : stopped ? "stopped" : running ? runningWords(running, now)
   : chat?.paused_until ? `paused until ${chat.paused_until}` : "");
 
 // "deploying 7f1d963c · 7m"; the minutes from the first full one (the TUI's `deploy_words`).

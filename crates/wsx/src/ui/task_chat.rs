@@ -587,7 +587,7 @@ fn heading(chat: &ChatScreen, width: usize) -> Line<'static> {
 }
 
 /// A read failure, else what the last action said (after the running deploy, unless it failed),
-/// else what runs, else a running deploy, else the pause of a usage limit (the header's second
+/// else what runs (after the running deploy), else a running deploy, else the pause of a usage limit (the header's second
 /// line on the web). The line is there when empty too, so nothing under it moves.
 fn status(chat: &ChatScreen, width: usize, spinner: char) -> Line<'static> {
     let (text, color) = if let Some(error) = &chat.error {
@@ -608,10 +608,13 @@ fn status(chat: &ChatScreen, width: usize, spinner: char) -> Line<'static> {
         (words, color)
     } else if chat.busy {
         let doing = chat.activity.as_deref().unwrap_or("thinking");
-        (
-            format!("{spinner} {} (lead) is working: {doing}", chat.who()),
-            theme::WORKING,
-        )
+        let working = format!("{spinner} {} (lead) is working: {doing}", chat.who());
+        // ^ A running deploy shows beside the lead's work, first, so a cut keeps it.
+        let words = match &chat.deploying {
+            Some(deploying) => format!("{deploying} · {working}"),
+            None => working,
+        };
+        (words, theme::WORKING)
     } else if let Some(deploying) = &chat.deploying {
         (deploying.clone(), theme::WORKING)
     } else if let Some(until) = &chat.paused_until {
@@ -1492,8 +1495,13 @@ mod tests {
         );
         chat.busy = true;
         assert!(text(&chat).contains("is working"), "{}", text(&chat));
-        chat.busy = false;
         chat.deploying = Some("deploying 7f1d963c · 7m".into());
+        assert!(
+            text(&chat).starts_with("deploying 7f1d963c · 7m · "),
+            "{}",
+            text(&chat)
+        );
+        chat.busy = false;
         chat.notice = Some(("Sent".into(), false));
         assert_eq!(text(&chat), "deploying 7f1d963c · 7m · Sent");
     }
