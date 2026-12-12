@@ -1,7 +1,8 @@
 // The chat log while the iPhone's keyboard opens and closes, in WebKit: `node keyboard.mjs` with
 // PLAYWRIGHT_DIR set to a folder that has the `playwright` package (not a repo dependency) and
 // `WSX_LIB` optionally a lib.js to try instead of the page's (the "before" run). Not a test: it is
-// the picture of docs/design/keyboard-scroll/README.md; the test is tests/follow.test.mjs.
+// the picture of docs/design/keyboard-scroll/README.md (`CAPTURE=<prefix>` also saves the screen of
+// each reader with the keyboard up: the part of the page above the keyboard); the test is tests/follow.test.mjs.
 // The page is the real app.css, the real lib.js `useFollowEnd` and the real main.js `followViewport`
 // (cut out of the file); only `window.visualViewport` is a stand-in that steps the way iOS does:
 // height and offsetTop change, `resize` and `scroll` after each step.
@@ -74,6 +75,11 @@ for (const [name, up] of [["at the end", 0], ["40 px up", 40], ["in the middle",
   for (const [height, top] of [[760, 0], [700, 40], [600, 140], [480, 320]]) { await viewport(height, top); await page.waitForTimeout(30); }
   await page.waitForTimeout(100);
   const open = await measure();
+  if (process.env.CAPTURE) {
+    // ^ What the phone shows above the keyboard: the visual viewport's part of the page.
+    const clip = await page.evaluate(() => ({ x: 0, y: window.__vv.offsetTop, width: 390, height: window.__vv.height }));
+    await page.screenshot({ path: `${process.env.CAPTURE}-${name.replaceAll(" ", "-")}.png`, clip });
+  }
   await viewport(800, 0);
   await page.evaluate(() => document.activeElement.blur());
   await page.waitForTimeout(600);

@@ -48,3 +48,13 @@ ok   in the middle: bottom row r35 (-48 px above) -> keyboard up r35 (-48 px, bo
 ```
 
 Rule kept: a reader within 80 px of the end follows the end (the "40 px up" line: 24 px above the bottom becomes the end's 64).
+
+## Captures
+
+The part of the page above the keyboard (the visual viewport, 390 x 480) for the reader in the middle, whose bottom row before the tap was row 35 (`CAPTURE=<prefix> node keyboard.mjs`; the other readers are saved too):
+
+| Before the fix | After the fix |
+|---|---|
+| ![before](before-in-the-middle.png) bottom row 30: rows 31 to 35 went under the keyboard | ![after](after-in-the-middle.png) bottom row 35: the row that was at the bottom edge still is |
+
+Also `before-at-the-end.png`, `after-at-the-end.png`, `before-40-px-up.png`, `after-40-px-up.png`.
