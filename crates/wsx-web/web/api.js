@@ -105,7 +105,9 @@ export function openEvents(handlers) {
     stream = new EventSource(resolve(`api/events?page=${encodeURIComponent(pageId)}`));
     heard();
     stream.addEventListener("ping", heard);
-    for (const name of ["workspace", "history", "exchange", "daemon", "resync", "revoked", "tasks", "task", "manager"]) {
+    /** @type {ServerEvent["event"][]} */
+    const named = ["workspace", "history", "exchange", "daemon", "resync", "revoked", "tasks", "task", "manager"];
+    for (const name of named) {
       stream.addEventListener(name, (event) => {
         heard();
         handlers[name]?.(JSON.parse(event.data));
