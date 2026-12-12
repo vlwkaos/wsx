@@ -3,7 +3,7 @@
 // task's sheet over the chat (docs/web-client-tasks.md). Fixed actions
 // go straight to wsx.
 import { api } from "./api.js";
-import { ago, html, Icon, keepIn, readMap, useCoalescedLoad, useEffect, useFollowEnd, useLayoutEffect, useMemo, useNow, useRef, useState } from "./lib.js";
+import { ago, clock, html, Icon, keepIn, readMap, useCoalescedLoad, useEffect, useFollowEnd, useLayoutEffect, useMemo, useNow, useRef, useState } from "./lib.js";
 import { backTarget, can, chatHash, goBack, leaveFor, sheetHash, shows, stackUnder, state, touch, useEventLoad, useStore } from "./store.js";
 import { Back, confirmDialog, MoreMenu, PrivateMark, SheetPage, toast, useWide } from "./ui.js";
 import { STATE_WORDS, ThreadLink, ThreadPage, threadsOf } from "./threads.js";
@@ -908,4 +908,7 @@ export function Manager({ project: id, sheet = null, task = null, item = null, c
 }
 
 // A rotation or a stop of the manager, said once.
-const Note = ({ row }) => html`<p class="note" data-tone=${row.danger ? "danger" : null}>${row.text}</p>`;
+// A deploy's end (`DEPLOY_NOTE`) leads with its mark, in the accent (done) or danger color, and says when.
+const Note = ({ row }) => html`<p class="note" data-tone=${row.danger ? "danger" : null}>${row.key.startsWith("deployed-")
+  ? html`<span style=${`color: var(--color-${row.text.startsWith("\u2713") ? "accent" : "danger"})`}>${row.text.slice(0, 1)}</span>${row.text.slice(1)} · ${clock(row.at)}`
+  : row.text}</p>`;

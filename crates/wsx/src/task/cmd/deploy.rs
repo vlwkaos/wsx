@@ -516,6 +516,7 @@ pub(crate) fn deploy(
     let ended = ChatEvent::DeployEnded {
         release: kind == DeployKind::Release,
         ok: succeeded,
+        commit: commit.clone(),
         live: record.live.clone().unwrap_or_default(),
     };
     if let Err(error) = store::ChatDir::main(&project_id)

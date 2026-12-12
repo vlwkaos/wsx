@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Captures the chat with and without a running deploy line, in a wsx of its own under .work/dr: the web at 390 px
+"""Captures the chat while a deploy runs and after it (live, failed: those two end notes are staged), dark and light on the web, in a wsx of its own under .work/dr: the web at 390 px
 (capture.mjs, with the keyboard closed and open) and the TUI at 80 columns, into built/. The deploy
 is a real `wsx project deploy` whose command waits for a file. Build first (`cargo build -p wsx -p wsx-daemon`), then,
 from the repository:
@@ -57,11 +57,17 @@ try:
     store = next(path for path in (work / "w/state/tasks").iterdir() if path.name.startswith("demo-"))
     log = store.parent / "chats/lead/log.jsonl"
     now = int(time.time() * 1000)
+    # ^ No agent starts inside a task's boundary, and the lead would take a turn on a deploy's news and say it stopped: the
+    # project is stopped (`wsx project stop`), so only an owner message starts a turn.
+    (store / "stopped.json").write_text(json.dumps({"since_ms": now}))
     # ^ A short conversation, written as the host logs one: no agent starts inside a task's boundary.
-    log.write_text("".join(json.dumps(entry) + "\n" for entry in [
+    conversation = [
         {"id": 1, "unix_ms": now - 600_000, "kind": "message", "from": "owner", "text": "Land the search fix."},
+        {"unix_ms": now - 595_000, "kind": "delivered", "ids": [1]},
         {"id": 2, "unix_ms": now - 590_000, "kind": "reply", "answers": [1], "text": "Landed. The deploy runs after it."},
-    ]))
+    ]
+    log.write_text("".join(json.dumps(entry) + "\n" for entry in conversation))
+    base_size = log.stat().st_size
 
     def since(minutes):
         """The running record, as if its run had started `minutes` ago."""
@@ -88,25 +94,41 @@ try:
         tui.wait_text(r"demo", "Home shows no chat row", seconds=30, idle=0.5)
         tui.send("\r")
         tui.wait_text(r"Landed\. The deploy runs", "the chat did not open", seconds=30, idle=0.5)
-        save(tui, "before")
+        def until(label, text):
+            deadline = time.monotonic() + 30
+            while text not in tui.text():
+                assert time.monotonic() < deadline, f"{label}: {tui.text()}"
+                time.sleep(0.5)
+
         run("wsx", "project", "deploy", "-p", "demo")
         since(7)
         tui.wait_text(r"> deploying [0-9a-f]{8} · 7m", "no deploy line over the message line", seconds=30, idle=0.5)
-        during = save(tui, "during")
-        assert not any("deploying" in line for line in during[:3]), f"the header names the deploy: {during[:3]}"
-        at = next(at for at, line in enumerate(during) if line.startswith("> deploying") or " > deploying" in line)
-        assert set(during[at - 1].strip()) == {"─"} == set(during[at + 1].strip()), "the line has no rule above and below"
+        running = save(tui, "running")
+        assert not any("deploying" in line for line in running[:3]), f"the header names the deploy: {running[:3]}"
+        at = next(at for at, line in enumerate(running) if " > deploying" in line)
+        assert set(running[at - 1].strip()) == {"─"} == set(running[at + 1].strip()), "the line has no rule above and below"
         go.touch()
-        deadline = time.monotonic() + 30
-        while "deploying " in tui.text() or "deploy done" not in tui.text():
-            assert time.monotonic() < deadline, tui.text()
-            time.sleep(0.5)
-        after = save(tui, "after")
-        print("TUI: the deploy line is between two rules over the message line, not in the header, and ends as the note 'deploy done'")
-        go.unlink()
+        until("the end note", "\u2713 deployed")
+        # ^ A deploy that put task 640 live: the log's end entry says so (staged: no task lands in this fixture).
+        with log.open("a") as out_log:
+            out_log.write(json.dumps({"unix_ms": int(time.time() * 1000), "kind": "deploy_ended", "release": False, "ok": True,
+                                      "commit": "51b6aecd0000", "live": [640]}) + "\n")
+        until("the live note", "\u2713 #640 live")
+        assert "deploying " not in tui.text(), tui.text()
+        live = save(tui, "live")
+        with log.open("a") as out_log:
+            out_log.write(json.dumps({"unix_ms": int(time.time() * 1000), "kind": "deploy_ended", "release": False, "ok": False,
+                                      "commit": "51b6aecd0000"}) + "\n")
+        until("the failure", "\u2717 deploy failed")
+        failed = save(tui, "failed")
+        print("TUI: the deploy line is between two rules over the message line, not in the header; it ends as the notes",
+              [line.strip() for line in live + failed if "\u2713" in line or "\u2717" in line])
     finally:
         tui.close()
 
+    # ^ The web starts from the short conversation again.
+    os.truncate(log, base_size)
+    go.unlink(missing_ok=True)
     with socket.socket() as probe:
         probe.bind(("127.0.0.1", 0))
         port = probe.getsockname()[1]
@@ -124,7 +146,7 @@ try:
     chrome.chmod(0o755)
     browser = {**os.environ, "CHROME_BIN": str(chrome), "WSX_TEST_WORK": str(work)}
     node = shutil.which("node")
-    wsx = json.dumps({"cwd": str(demo), "env": env, "go": str(go), "record": str(store / "deploying.json")})
+    wsx = json.dumps({"cwd": str(demo), "env": env, "go": str(go), "record": str(store / "deploying.json"), "log": str(log)})
     subprocess.run([node, str(HERE / "capture.mjs"), f"http://127.0.0.1:{port}", code, str(out), wsx], cwd=ROOT, env=browser, check=True, timeout=300)
     subprocess.run([node, str(HERE / "capture.mjs"), "--tui", str(cells), str(out)], cwd=ROOT, env=browser, check=True, timeout=120)
 finally:

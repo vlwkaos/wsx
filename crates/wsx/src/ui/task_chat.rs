@@ -620,17 +620,41 @@ fn status(chat: &ChatScreen, width: usize, spinner: char) -> Line<'static> {
     Line::styled(truncate_to_width(&text, width), Style::default().fg(color))
 }
 
+/// A deploy's end: its mark (✓ done in the success color, ✗ failed in the error color), the words
+/// muted, then the time, as the web's `Note`.
+fn deploy_end_line(row: &ChatRow, width: usize) -> Line<'static> {
+    let (mark, words) = row
+        .text
+        .split_at(row.text.chars().next().map_or(0, char::len_utf8));
+    let color = match mark {
+        "\u{2713}" => theme::SUCCESS,
+        _ => theme::ERROR,
+    };
+    let rest = truncate_to_width(
+        &format!("{words} · {}", clock(row.unix_ms)),
+        width.saturating_sub(1),
+    );
+    Line::from(vec![
+        Span::styled(mark.to_string(), Style::default().fg(color)),
+        Span::styled(rest, Style::default().fg(theme::TEXT_MUTED)),
+    ])
+}
+
 /// A running deploy or release (`ChatScreen::deploying`) over the message line: the prompt's `>`
-/// and its words between two rules, as the web's `DeployLine`. None when the pane is short.
+/// in the accent and its words muted, between two rules, as the web's `DeployLine`. None when the
+/// pane is short.
 fn deploy_lines(chat: &ChatScreen, width: usize, room: bool) -> Vec<Line<'static>> {
     let Some(words) = chat.deploying.as_ref().filter(|_| room) else {
         return Vec::new();
     };
     let rule = || Line::styled("─".repeat(width), Style::default().fg(theme::TEXT_SUBTLE));
-    let words = truncate_to_width(&format!("> {words}"), width);
+    let words = truncate_to_width(words, width.saturating_sub(2));
     vec![
         rule(),
-        Line::styled(words, Style::default().fg(theme::WORKING)),
+        Line::from(vec![
+            Span::styled("> ", Style::default().fg(theme::ACCENT)),
+            Span::styled(words, Style::default().fg(theme::TEXT_MUTED)),
+        ]),
         rule(),
     ]
 }
@@ -1092,6 +1116,9 @@ fn muted_lines(
             Span::styled(rest, faint),
         ]));
         return (lines, None);
+    }
+    if row.key.starts_with(wsx_core::task::chat::DEPLOY_NOTE) {
+        return (vec![deploy_end_line(row, width)], None);
     }
     let mut spans: Vec<Span<'static>> = Vec::new();
     let words = match row.kind {
@@ -1584,6 +1611,37 @@ mod tests {
         assert!(lines(&chat, false).is_empty());
         chat.deploying = None;
         assert!(lines(&chat, true).is_empty());
+    }
+
+    /// A deploy's end is its mark in a color, then the words muted and the time.
+    #[test]
+    fn a_deploys_end_has_a_colored_mark_and_muted_words() {
+        let end = |ok: bool| {
+            let entry: wsx_core::task::chat_host::ChatEntry = serde_json::from_value(serde_json::json!(
+                {"unix_ms": 1, "kind": "deploy_ended", "release": false, "ok": ok, "commit": "7f1d963c0000", "live": [640]}
+            ))
+            .unwrap();
+            let rows = wsx_core::task::chat::chat_rows(
+                &[&entry],
+                &[],
+                &[],
+                &[],
+                &wsx_core::task::chat::Names { own: "p" },
+            );
+            deploy_end_line(&rows[0], 80)
+        };
+        let done = end(true);
+        assert_eq!(done.spans[0].content, "\u{2713}");
+        assert_eq!(done.spans[0].style.fg, Some(theme::SUCCESS));
+        assert_eq!(done.spans[1].style.fg, Some(theme::TEXT_MUTED));
+        assert!(
+            done.spans[1].content.starts_with(" #640 live \u{b7} "),
+            "{}",
+            done.spans[1].content
+        );
+        let failed = end(false);
+        assert_eq!(failed.spans[0].content, "\u{2717}");
+        assert_eq!(failed.spans[0].style.fg, Some(theme::ERROR));
     }
 
     #[test]

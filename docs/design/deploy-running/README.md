@@ -1,23 +1,33 @@
-# A running deploy (task 617, moved by wsx 7594 and 7622)
+# A running deploy (task 617, moved by wsx 7594, 7622, 7647)
 
-While `wsx project deploy` or `release` runs, the open chat shows `> deploying 7f1d963c · 7m`
-(`releasing ...` for a release) just over the text box, on the web and in the TUI: the terminal's
-prompt symbol and the words between two hairlines (rules in the TUI), no side borders. The top bar
-keeps only the lead's state (`typing`, `stopped`, `paused until`). The line is gone when the run
-ends, and the project's main chat gets one note: `#640 live`, `deploy done` or `deploy failed`.
-The design choice is in `docs/design/deploy-indicator/README.md` (option A).
+While `wsx project deploy` or `release` runs, the open chat shows one quiet line just over the text
+box, on the web and in the TUI: `> deploying 7f1d963c · 7m` (`releasing ...` for a release). Only
+the prompt `>` is the accent (on the web it pulses, never under reduced motion); the words and the
+minutes are muted at label size, the commit in the terminal font. On the web its two hairlines are
+as wide as the composer card's, with the card's side margins; in the TUI they are two rules. The
+top bar keeps only the lead's state (`typing`, `stopped`, `paused until`).
+
+The line is gone when the run ends, and the project's main chat gets one note, muted, with its mark
+in color and the time: `✓ #640 live` (the tasks it put live), else `✓ deployed 7f1d963c`, or
+`✗ deploy failed`. The mark is the accent on the web and the success color in the TUI; the cross is
+the danger color.
 
 The step (`tests`, `install`) is left out: wsx runs any project's command, and the step lines this
 repository prints have already changed their format once (`== deploy step:` to `== live step:`).
 
-| | before | while a deploy runs | keyboard open | ended |
+| | running | keyboard open | live | failed |
 |---|---|---|---|---|
-| web, 390 px | ![](built/chat-before-390.png) | ![](built/chat-during-390.png) | ![](built/chat-during-keyboard-390.png) | ![](built/chat-after-390.png) |
-| TUI, 80 columns | ![](built/tui-before-80.png) | ![](built/tui-during-80.png) | | ![](built/tui-after-80.png) |
+| web, 390 px, dark | ![](built/web-running-dark-390.png) | ![](built/web-running-keyboard-390.png) | ![](built/web-live-dark-390.png) | ![](built/web-failed-dark-390.png) |
+| web, 390 px, light | ![](built/web-running-light-390.png) | | ![](built/web-live-light-390.png) | ![](built/web-failed-light-390.png) |
+| TUI, 80 columns | ![](built/tui-running-80.png) | | ![](built/tui-live-80.png) | ![](built/tui-failed-80.png) |
 
-`python3 -B docs/design/deploy-running/capture.py` takes these again, with a real deploy, and fails
-when the top bar names the deploy, when the line is not over the composer or the message line, or
-when the end is not a new note.
+`python3 -B docs/design/deploy-running/capture.py` takes these again, with a real deploy on the
+real build, and fails when the top bar names the deploy, when the line is not over the composer or
+the message line, when its rules, width or prompt colour are off, when the prompt pulses under
+reduced motion (or not otherwise), or when an end is not one new note with its mark; it runs the
+design lint on each web picture. The `live` and `failed` notes are staged log entries: no task
+lands in this fixture, and a real failure wakes the lead, whose agent cannot start inside a task's
+boundary (a real failed run is in `crates/wsx/tests/task_deploy_records.rs`).
 
 ## Lifecycle of the running record
 

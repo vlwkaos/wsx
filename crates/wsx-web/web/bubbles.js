@@ -4,7 +4,7 @@ import { ago, clock, html, Icon, short, useState } from "./lib.js";
 import { Markdown } from "./markdown.js";
 import { Attachments } from "./chat.js";
 import { Quote } from "./reply.js";
-import { TaskChip, withChips } from "./task-words.js";
+import { calm, TaskChip, withChips } from "./task-words.js";
 import { checkQuote, CheckRow } from "./checks.js";
 import { can, chatPlace, sessionLink, sheetHash, shows, state } from "./store.js";
 
@@ -224,12 +224,20 @@ export function deployWords({ kind, commit, since_unix_ms }, now) {
   return `${kind === "release" ? "releasing" : "deploying"} ${short(commit)}${minutes > 0 ? ` · ${minutes}m` : ""}`;
 }
 
-// A running deploy or release (`overview.deploying`): the terminal's prompt line between two
-// hairlines, just over the composer, gone when the run ends (its end is a note in the chat).
-export const DeployLine = ({ running, now }) => html`
-  <p class="deploy-line" role="status" style="margin: 0 var(--column-inset) var(--space-1); padding: var(--space-1) 0; border-block: var(--border-width) solid var(--color-hairline); font: var(--font-size-sm) var(--font-terminal); color: var(--color-working)">
-    <span aria-hidden="true">${"> "}</span>${deployWords(running, now)}
-  </p>`;
+// A running deploy or release (`overview.deploying`): one quiet line between two hairlines as wide
+// as the composer's card, just over it. Only the terminal's prompt symbol is the accent, and it
+// pulses while the run goes on (still under reduced motion). Gone when the run ends: its end is a
+// note in the chat (`Note`).
+export function DeployLine({ running, now }) {
+  const [doing, commit, ...minutes] = deployWords(running, now).split(" ");
+  const terminal = "font-family: var(--font-terminal)";
+  const pulse = calm() ? "" : "; animation: pulse calc(var(--motion-duration) * 8) ease-in-out infinite";
+  return html`
+    <p class="deploy-line" role="status" style="display: flex; align-items: baseline; gap: var(--space-2); margin: 0 calc(var(--column-inset) - var(--space-2)) var(--space-2); padding: var(--space-1) var(--space-2); border-block: var(--border-width) solid var(--color-hairline); font-size: var(--font-size-sm); color: var(--color-muted)">
+      <span aria-hidden="true" style=${`${terminal}; color: var(--color-accent)${pulse}`}>${">"}</span>
+      ${" "}<span>${doing}</span>${" "}<span style=${terminal}>${commit}</span>${minutes.length > 0 && html`${" "}<span>${minutes.join(" ")}</span>`}
+    </p>`;
+}
 export const leadSpeaksLast = (rows) => rows.at(-1)?.kind === "message" && rows.at(-1).author === "manager";
 
 // The manager writes: three dots, still where the user asked for less motion. `line` is the last

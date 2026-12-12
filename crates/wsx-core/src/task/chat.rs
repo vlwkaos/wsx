@@ -1575,11 +1575,16 @@ fn note_row(entry: &ChatEntry, names: &Names) -> Option<ChatRow> {
                 },
             ))
         }
-        ChatEvent::DeployEnded { release, ok, live } => Some(ChatRow::new(
+        ChatEvent::DeployEnded {
+            release,
+            ok,
+            commit,
+            live,
+        } => Some(ChatRow::new(
             RowKind::Note,
-            row_key(entry, "deployed"),
+            row_key(entry, DEPLOY_NOTE),
             entry,
-            deploy_end_words(*release, *ok, live),
+            deploy_end_words(*release, *ok, commit, live),
         )),
         ChatEvent::MoveFailed { to, reason, .. } => Some(ChatRow::new(
             RowKind::Note,
@@ -1591,18 +1596,26 @@ fn note_row(entry: &ChatEntry, names: &Names) -> Option<ChatRow> {
     }
 }
 
-/// The note a deploy's end leaves: the tasks it put live (`#640 live`), else its kind done or failed.
-fn deploy_end_words(release: bool, ok: bool, live: &[u32]) -> String {
-    let kind = if release { "release" } else { "deploy" };
+/// The note a deploy's end leaves, led by its mark (`DEPLOY_NOTE`: a renderer colors it): the
+/// tasks it put live (`✓ #640 live`), else the commit (`✓ deployed 7f1d963c`) or `✗ deploy failed`.
+fn deploy_end_words(release: bool, ok: bool, commit: &str, live: &[u32]) -> String {
+    let (kind, done) = match release {
+        true => ("release", "released"),
+        false => ("deploy", "deployed"),
+    };
     match (ok, live.is_empty()) {
-        (false, _) => format!("{kind} failed"),
-        (true, true) => format!("{kind} done"),
+        (false, _) => format!("\u{2717} {kind} failed"),
+        (true, true) => format!("\u{2713} {done} {}", commit.get(..8).unwrap_or(commit)),
         (true, false) => {
             let tasks: Vec<String> = live.iter().map(|id| format!("#{id}")).collect();
-            format!("{} live", tasks.join(" "))
+            format!("\u{2713} {} live", tasks.join(" "))
         }
     }
 }
+
+/// The key prefix of a deploy's end row: its mark is colored and the time follows (web `Note`,
+/// TUI `deploy_end_line`).
+pub const DEPLOY_NOTE: &str = "deployed";
 
 /// Whether an entry is a hold: the lead stopped, paused or resumed, or began a new
 /// conversation.
@@ -1729,21 +1742,13 @@ mod tests {
             assert_eq!(rows[0].kind, RowKind::Note);
             rows[0].text.clone()
         };
+        let end = |release: bool, ok: bool, live: &[u32]| serde_json::json!({"release": release, "ok": ok, "commit": "7f1d963c0000", "live": live});
+        assert_eq!(say(end(false, true, &[640])), "\u{2713} #640 live");
         assert_eq!(
-            say(serde_json::json!({"release": false, "ok": true, "live": [640]})),
-            "#640 live"
+            say(end(false, true, &[640, 641])),
+            "\u{2713} #640 #641 live"
         );
-        assert_eq!(
-            say(serde_json::json!({"release": false, "ok": true, "live": [640, 641]})),
-            "#640 #641 live"
-        );
-        assert_eq!(
-            say(serde_json::json!({"release": true, "ok": true})),
-            "release done"
-        );
-        assert_eq!(
-            say(serde_json::json!({"release": false, "ok": false})),
-            "deploy failed"
-        );
+        assert_eq!(say(end(true, true, &[])), "\u{2713} released 7f1d963c");
+        assert_eq!(say(end(false, false, &[])), "\u{2717} deploy failed");
     }
 }

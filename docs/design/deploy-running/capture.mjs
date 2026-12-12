@@ -36,57 +36,97 @@ if (args[0] === "--tui") {
 } else {
   const [url, code] = args;
   const wsx = JSON.parse(args[3]);
-  // ^ The header, and the deploy line over the composer, as the page draws them.
+  const sh = (program, argv) => execFileSync(program, argv, { cwd: wsx.cwd, env: wsx.env });
+  const deploy = () => sh("wsx", ["project", "deploy", "-p", "demo"]);
+  // ^ The device's scheme is its own choice (`wsx-scheme`, ui.js), read when the page loads: reload after it.
+  const media = async (scheme, motion) => {
+    await page.evaluate(`localStorage.setItem("wsx-scheme", ${JSON.stringify(scheme)})`);
+    await page.send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-reduced-motion", value: motion }] });
+  };
+  const opened = "!!document.querySelector('.log .bubble-box') && !!document.querySelector('.bar-projects')";
+  const reload = async () => { await page.send("Page.reload"); await page.until(opened, "the chat did not reopen"); await pause(900); };
+  const lint = designLint({ evaluate: page.evaluate, captures: process.env.WSX_TEST_WORK, file: "deploy" });
+  // ^ A picture and its design lint, both schemes drawn from the same state.
+  const look = async (name) => { await shot(name); await lint.lint(name); };
+  // ^ The header, the deploy line over the composer, and the notes, as the page draws them.
   const boxes = () => page.evaluate(`(() => { const box = (selector) => document.querySelector(selector)?.getBoundingClientRect();
-    const line = document.querySelector('.deploy-line'); const composer = box('.composer');
+    const line = document.querySelector('.deploy-line'); const composer = box('.composer'); const rect = line?.getBoundingClientRect();
+    const [prompt, doing] = line ? line.children : [];
     return { bar: box('.page.manager > .bar').height, state: document.querySelector('.bar-state')?.textContent ?? "",
-      line: line?.textContent.trim() ?? "", lineBottom: line ? line.getBoundingClientRect().bottom : null, composerTop: composer?.top ?? null,
-      notes: [...document.querySelectorAll('.log .note')].map((note) => note.textContent) }; })()`);
+      line: line?.textContent.replace(/\\s+/g, " ").trim() ?? "", lineBottom: rect?.bottom ?? null, composerTop: composer?.top ?? null,
+      sides: line ? [rect.left - composer.left, composer.right - rect.right] : null,
+      colors: line ? [getComputedStyle(prompt).color, getComputedStyle(doing).color] : null, animation: prompt ? getComputedStyle(prompt).animationName : null,
+      edges: line ? ["Top", "Bottom", "Left", "Right"].map((side) => getComputedStyle(line)["border" + side + "Width"]) : null,
+      notes: [...document.querySelectorAll('.log .note')].map((note) => note.textContent),
+      marks: [...document.querySelectorAll('.log .note > span')].map((mark) => [mark.textContent, getComputedStyle(mark).color]) }; })()`);
+  const waitNotes = (count, text) => page.until(`!document.querySelector('.deploy-line') && document.querySelectorAll('.log .note').length >= ${count}
+    && [...document.querySelectorAll('.log .note')].at(-1).textContent.includes(${JSON.stringify(text)})`, `no note with ${text}`, 30);
+  const fail = (message, value) => { throw new Error(`${message}: ${JSON.stringify(value)}`); };
   await page.viewport(390, 844, 2);
   await pair(page, url, code);
-  await page.send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-reduced-motion", value: "reduce" }] });
+  await media("dark", "reduce");
   await page.go("#/c/lead");
-  await page.until("!!document.querySelector('.log .bubble-box') && !!document.querySelector('.bar-projects')", "the chat did not open");
+  await page.until(opened, "the chat did not open");
   await pause(900);
   const before = await boxes();
-  await shot("chat-before-390");
-  execFileSync("wsx", ["project", "deploy", "-p", "demo"], { cwd: wsx.cwd, env: wsx.env });
+  deploy();
   await page.until("document.querySelector('.deploy-line')?.textContent.trim().startsWith('> deploying ')", "the open chat shows no deploy line", 30);
   const record = JSON.parse(fs.readFileSync(wsx.record, "utf8"));
   fs.writeFileSync(wsx.record, JSON.stringify({ ...record, since_unix_ms: record.since_unix_ms - 7 * 60_000 }));
   await page.until("document.querySelector('.deploy-line')?.textContent.trim().endsWith('7m')", "no minutes", 60);
   const during = await boxes();
-  // ^ The top bar keeps no deploy word; the line stands over the composer, nothing between.
-  if (/deploy/.test(during.state) || during.bar !== before.bar) throw new Error(`the top bar changed: ${JSON.stringify({ before, during })}`);
-  if (!(during.lineBottom <= during.composerTop && during.composerTop - during.lineBottom < 16)) throw new Error(`the line is not over the composer: ${JSON.stringify(during)}`);
-  // ^ The look as numbers: a hairline above and below, none at the sides, the prompt symbol first.
-  const edges = await page.evaluate(`(() => { const line = document.querySelector('.deploy-line'); const style = getComputedStyle(line);
-    return { top: style.borderTopWidth, bottom: style.borderBottomWidth, left: style.borderLeftWidth, right: style.borderRightWidth,
-      first: line.textContent.trim()[0], lines: document.querySelectorAll('.deploy-line').length }; })()`);
-  if (edges.top === "0px" || edges.bottom === "0px" || edges.left !== "0px" || edges.right !== "0px" || edges.first !== ">" || edges.lines !== 1) {
-    throw new Error(`the line is not a prompt between two rules: ${JSON.stringify(edges)}`);
-  }
-  await shot("chat-during-390");
-  const lint = designLint({ evaluate: page.evaluate, captures: process.env.WSX_TEST_WORK, file: "deploy" });
-  await lint.lint("chat-deploying");
+  // ^ The top bar keeps no deploy word; the line stands over the composer, as wide as its card, one hairline above and below,
+  // the prompt symbol alone in the accent, quiet words after it, and no motion under reduced motion.
+  if (/deploy/.test(during.state) || during.bar !== before.bar) fail("the top bar changed", { before, during });
+  if (!(during.lineBottom <= during.composerTop && during.composerTop - during.lineBottom < 16)) fail("the line is not over the composer", during);
+  if (during.sides.some((side) => Math.abs(side) > 1)) fail("the line is not as wide as the composer card", during.sides);
+  if (during.edges.join() !== "1px,1px,0px,0px" || !during.line.startsWith("> ")) fail("not a prompt between two rules", during);
+  if (during.colors[0] === during.colors[1]) fail("the prompt is not set apart from the words", during.colors);
+  if (during.animation !== "none") fail("motion under reduced motion", during.animation);
+  await look("web-running-dark-390");
   // ^ The on-screen keyboard open: the line goes up with the composer.
   await page.evaluate("document.querySelector('.composer-field')?.focus()");
   await page.keyboard(500);
   await pause(400);
   const keyed = await boxes();
-  if (!(keyed.line === during.line && keyed.lineBottom <= keyed.composerTop)) throw new Error(`the keyboard moved the line off the composer: ${JSON.stringify(keyed)}`);
-  await shot("chat-during-keyboard-390");
-  await lint.lint("chat-deploying-keyboard");
-  await lint.finish((message) => { throw new Error(message); });
+  if (!(keyed.line === during.line && keyed.lineBottom <= keyed.composerTop)) fail("the keyboard moved the line off the composer", keyed);
+  await look("web-running-keyboard-390");
   await page.keyboard(null);
+  // ^ Alive: the prompt symbol pulses, only where motion is welcome.
+  await media("dark", "no-preference");
+  await reload();
+  await page.until("!!document.querySelector('.deploy-line')", "the line did not return", 30);
+  const moving = await boxes();
+  if (moving.animation !== "pulse") fail("the prompt does not pulse", moving.animation);
+  await media("light", "reduce");
+  await reload();
+  await page.until("!!document.querySelector('.deploy-line')", "the line did not return", 30);
+  await look("web-running-light-390");
+  // ^ The end: the line goes and one note comes, its mark in the accent, words muted, then the time.
   fs.writeFileSync(wsx.go, "");
-  await page.until(`!document.querySelector('.deploy-line') && document.querySelectorAll('.log .note').length > ${before.notes.length}`, "the line did not go, or the chat has no new end note", 30);
-  const after = await boxes();
-  await shot("chat-after-390");
-  if (after.notes.length !== before.notes.length + 1) throw new Error(`the end is not one note: ${JSON.stringify({ before: before.notes, after: after.notes })}`);
-  if (after.notes.at(-1) !== "deploy done") throw new Error(`the end is not the last note: ${JSON.stringify(after.notes)}`);
-  if (after.bar !== before.bar || /deploy /.test(after.state)) throw new Error(`the top bar changed: ${JSON.stringify({ before, after })}`);
-  console.log(`web 390: top bar "${before.state}" before, "${during.state}" during; line "${during.line}" borders ${JSON.stringify(edges)}; after: notes ${JSON.stringify(after.notes)}`);
+  await waitNotes(before.notes.length + 1, "deployed");
+  const ended = await boxes();
+  if (ended.notes.length !== before.notes.length + 1 || !/^\u2713 deployed [0-9a-f]{8} \u00b7 \d/.test(ended.notes.at(-1))) fail("the end is not one note", ended.notes);
+  if (ended.marks.at(-1)[0] !== "\u2713" || ended.marks.at(-1)[1] === during.colors[1]) fail("the mark has no color of its own", ended.marks);
+  // ^ A deploy that put task 640 live: the log's end entry says so (staged: no task lands in this fixture).
+  fs.appendFileSync(wsx.log, JSON.stringify({ unix_ms: Date.now(), kind: "deploy_ended", release: false, ok: true, commit: "51b6aecd0000", live: [640] }) + "\n");
+  await waitNotes(before.notes.length + 2, "#640 live");
+  await look("web-live-light-390");
+  await media("dark", "reduce");
+  await reload();
+  await look("web-live-dark-390");
+  // ^ A failed deploy: the cross in the danger color (staged: a real failure wakes the lead, whose agent cannot start in a
+  // task's boundary; the real failing run is tests/task_deploy_records.rs).
+  fs.appendFileSync(wsx.log, JSON.stringify({ unix_ms: Date.now(), kind: "deploy_ended", release: false, ok: false, commit: "51b6aecd0000" }) + "\n");
+  await waitNotes(before.notes.length + 3, "deploy failed");
+  const failed = await boxes();
+  if (!failed.notes.at(-1).startsWith("\u2717 deploy failed \u00b7 ") || failed.marks.at(-1)[1] === ended.marks.at(-1)[1]) fail("the failure is not a cross in its own color", failed);
+  await look("web-failed-dark-390");
+  await media("light", "reduce");
+  await reload();
+  await look("web-failed-light-390");
+  await lint.finish((message) => { throw new Error(message); });
+  console.log(`web 390: top bar "${before.state}" before, "${during.state}" during; line "${during.line}", rules ${during.edges}, sides ${during.sides}, prompt/words ${during.colors}; notes ${JSON.stringify(failed.notes)}`);
 }
 await page.cleanup();
 process.exit(0);

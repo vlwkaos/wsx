@@ -19,7 +19,7 @@ const stubs = {
   "./markdown.js": "export const Markdown = () => null;",
   "./chat.js": "export const Attachments = () => null;",
   "./reply.js": "export const Quote = () => null;",
-  "./task-words.js": "export const TaskChip = () => null, withChips = () => null;",
+  "./task-words.js": "export const TaskChip = () => null, withChips = () => null, calm = () => true;",
   "./checks.js": "export const checkQuote = () => '', CheckRow = () => null;",
 };
 register(`data:text/javascript,${encodeURIComponent(`

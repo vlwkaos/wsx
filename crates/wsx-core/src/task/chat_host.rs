@@ -250,6 +250,8 @@ pub enum ChatEvent {
     DeployEnded {
         release: bool,
         ok: bool,
+        #[serde(default)]
+        commit: String,
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         live: Vec<u32>,
     },
