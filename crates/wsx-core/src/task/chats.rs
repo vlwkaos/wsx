@@ -666,7 +666,7 @@ pub(super) fn ensure_file(dir: &ChatDir) -> Result<()> {
     write_chat_file(dir, &file)
 }
 
-/// A chat's own agent: an `[[agents]]` entry's adapter and model.
+/// A chat's own agent: a registry agent's adapter and model.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ChatAgent {
     pub adapter: String,

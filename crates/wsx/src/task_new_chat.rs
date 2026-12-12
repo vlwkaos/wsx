@@ -1,4 +1,4 @@
-//! Chat mode's New chat form (`n`): a name, an optional goal and an `[[agents]]` entry, as
+//! Chat mode's New chat form (`n`): a name, an optional goal and an agent (an `[[agents]]` entry or the floor), as
 //! the web's New chat sheet. A name that is empty, bad or open is refused in the form, live.
 //! ref: docs/tasks.md "TUI", "Chats"
 use crate::action::Action;
@@ -16,7 +16,7 @@ pub enum Outcome {
 pub struct NewChat {
     pub name: InputState,
     pub goal: InputState,
-    /// The `[[agents]]` entries a chat may run on, and the one picked (none: the lead's).
+    /// The agents a chat may run on, and the one picked (none: the lead's).
     pub agents: Vec<(String, chats::ChatAgent)>,
     pub agent: Option<usize>,
     /// Whether each entry's model runs on this Mac (`local::is_local`): only those make a
