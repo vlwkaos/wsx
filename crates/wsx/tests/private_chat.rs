@@ -341,3 +341,28 @@ fn a_private_chats_copy_reaches_the_project_only_by_apply() {
     assert!(!copy.exists());
     assert_eq!(read("other.txt"), "mine too\n");
 }
+
+#[test]
+fn the_local_model_floor_makes_a_private_chat_with_no_agents_entry() {
+    let fixture = Fixture::new();
+    // ^ No `[[agents]]` in the config: `local-model` is the built-in floor.
+    let made = fixture.wsx(&["chat", "new", "main"]);
+    assert!(made.status.success(), "{made:?}");
+    let made = fixture.wsx(&[
+        "chat",
+        "new",
+        "secret",
+        "--agent",
+        "local-model",
+        "--private",
+    ]);
+    assert!(made.status.success(), "{made:?}");
+    let file: Value =
+        serde_json::from_slice(&std::fs::read(chat_dir(&fixture, "secret/chat.json")).unwrap())
+            .unwrap();
+    assert_eq!(
+        (&file["private"], &file["agent"]),
+        (&json!(true), &json!("local-model")),
+        "{file}"
+    );
+}

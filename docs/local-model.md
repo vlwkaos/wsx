@@ -15,6 +15,10 @@ Serving and model management belong to projk, not wsx. wsx starts no server and 
 
 The endpoint is healthy when `/health` answers, `/v1/models` lists a model with the key and answers 401 without it. A sleeping `llama-server` answers `/health` and loads the model on the next call. Other URL or key file: set `LOCAL_MODEL_URL` and `LOCAL_MODEL_KEY_FILE`.
 
+## Chats on the floor
+
+The floor is in the registry (`task::local::registry`: the global `[[agents]]` plus the floor `local-model`, which an entry with the same adapter and model replaces). New chat lists it as an Agent with no entry added, and `chat new --agent local-model` opens a chat on it. It runs on this Mac, so a chat on it may be **Private** too (`chats::create`). Its `may` is `answer` only, so a private chat on the floor answers, recalls and asks, but cannot read: `chat read`, `chat ledger` and `task list` are refused. An `[[agents]]` entry of yours for the same model replaces the floor and passes what its `may` lists. The list shows the floor while its endpoint is down; a turn on it then fails (the stand-in alone checks the endpoint first).
+
 ## Own entry (optional)
 
 The built-in floor needs none of this: wsx writes the `llama-wsx` provider into each launch's Pi folder from the endpoint above, unless your `~/.pi/agent/models.json` already has one, and counts the floor only while the endpoint answers. Add the entries below to use the model as a worker's or the lead's fallback (`may`), to load the lean runner, or to change the jobs it fills; an entry or list of yours wins over the floor.

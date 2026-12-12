@@ -75,7 +75,8 @@ impl NewChat {
         }
     }
 
-    /// How many fields show: the agent only when the config has entries.
+    /// How many fields show: the agent and the private switch only when there is an agent to pick
+    /// (the registry always has the floor).
     pub fn agents_rows(&self) -> usize {
         if self.agents.is_empty() {
             2

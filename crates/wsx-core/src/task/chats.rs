@@ -683,19 +683,15 @@ fn entry_agent(entry: &str) -> Option<ChatAgent> {
 /// `--model` is checked before it is kept.
 fn checked_agent(entry: &str) -> Result<&str> {
     if entry_agent(entry).is_none() {
-        bail!("--agent {entry}: no [[agents]] entry of that name has an adapter and a model");
+        bail!("--agent {entry}: no agent of that name has an adapter and a model (an [[agents]] entry or `local-model`)");
     }
     Ok(entry)
 }
 
-/// The `[[agents]]` entries a chat may run on: those with an adapter and a model, as
-/// `(name, agent)` in config order.
+/// The agents a chat may run on: the registry's (`local::registry`: `[[agents]]` and the
+/// floor) with an adapter and a model, as `(name, agent)`.
 pub fn agent_entries() -> Vec<(String, ChatAgent)> {
-    let Ok((config, _)) = crate::config::global::GlobalConfig::load() else {
-        return Vec::new();
-    };
-    config
-        .agents
+    super::local::registry()
         .into_iter()
         .filter_map(|entry| {
             Some((
@@ -787,7 +783,7 @@ pub fn create(
     if private {
         let own = agent.and_then(entry_agent);
         if !own.is_some_and(|own| super::local::is_local(&own.adapter, &own.model)) {
-            bail!("a private chat runs on a local agent: its --agent must name an [[agents]] entry whose model runs on this Mac");
+            bail!("a private chat runs on a local agent: its --agent must name an agent whose model runs on this Mac");
         }
         // ^ A project's first chat is its main chat, which a private chat is never: the lead
         // stays on Claude, and what no chat owns is not told to a local model.

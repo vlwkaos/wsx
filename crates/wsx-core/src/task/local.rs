@@ -4,11 +4,16 @@
 //! or the floor's, `LOCAL_MODEL_URL`) is on this Mac's loopback; any other adapter and a
 //! built-in provider are remote. ref: docs/local-model.md, docs/tasks.md "Private chats"
 
+use super::policy::Capability;
+use crate::config::global::{AgentEntry, GlobalConfig};
 use std::path::{Path, PathBuf};
 
 /// The Pi provider name of the local-model floor.
 pub const FLOOR_PROVIDER: &str = "llama-wsx";
 const FLOOR_URL: &str = "http://127.0.0.1:8090";
+/// The floor's name in the registry, and its default model id.
+pub const FLOOR_NAME: &str = "local-model";
+const FLOOR_MODEL: &str = "lfm3-1.7b";
 
 /// The floor's endpoint: `LOCAL_MODEL_URL`, else the default of docs/local-model.md.
 pub fn floor_url() -> String {
@@ -18,6 +23,43 @@ pub fn floor_url() -> String {
         .unwrap_or_else(|| FLOOR_URL.into())
         .trim_end_matches('/')
         .into()
+}
+
+/// The floor's model id: `LOCAL_MODEL_ID`, else the default of docs/local-model.md.
+pub fn floor_model_id() -> String {
+    std::env::var("LOCAL_MODEL_ID")
+        .ok()
+        .filter(|value| !value.is_empty())
+        .unwrap_or_else(|| FLOOR_MODEL.into())
+}
+
+/// The floor as a registry entry: Pi on `llama-wsx/<LOCAL_MODEL_ID or the default>`. It passed
+/// the stand-in's `answer`, no more. ref: docs/tasks.md "Agents"
+pub fn floor_entry() -> AgentEntry {
+    AgentEntry::built_in(
+        FLOOR_NAME,
+        "pi",
+        &format!("{FLOOR_PROVIDER}/{}", floor_model_id()),
+        vec![Capability::Answer],
+    )
+}
+
+/// The agents wsx knows: the owner's global `[[agents]]` and the floor, which a file that runs
+/// the same adapter and model replaces. A chat's agent, New chat's list and every host read it,
+/// so no entry is needed to use the floor, also for a private chat.
+/// ref: docs/tasks.md "Agents", docs/local-model.md
+pub fn registry() -> Vec<AgentEntry> {
+    let mut agents = GlobalConfig::load()
+        .map(|(config, _)| config.agents)
+        .unwrap_or_default();
+    let floor = floor_entry();
+    if !agents
+        .iter()
+        .any(|agent| agent.adapter == floor.adapter && agent.model == floor.model)
+    {
+        agents.push(floor);
+    }
+    agents
 }
 
 /// The owner's Pi folder: `PI_CODING_AGENT_DIR` or `~/.pi/agent`.

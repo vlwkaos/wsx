@@ -17,10 +17,9 @@ use std::process::{Child, ChildStderr, ChildStdout, Stdio};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{sync_channel, Sender, SyncSender, TrySendError};
 use std::time::{Duration, Instant};
-use wsx_core::config::global::{AgentEntry, GlobalConfig};
 use wsx_core::process::Tree;
 use wsx_core::task::replace::TREE_ENV;
-use wsx_core::task::{policy, status, store, usage, TurnUsage};
+use wsx_core::task::{local, policy, status, store, usage, TurnUsage};
 
 /// Ping turns in a row, without a real turn between: three keep a conversation warm for
 /// about 3 h 40 min and cost far less than the one rewrite they save.
@@ -337,7 +336,7 @@ pub fn policy(
         .find(|(name, _)| name == "ANTHROPIC_BASE_URL")
         .map(|(_, value)| value.as_os_str());
     let mut may: Option<Vec<policy::Capability>> = None;
-    for entry in registry().iter().filter(|entry| {
+    for entry in local::registry().iter().filter(|entry| {
         entry.adapter.as_deref() == Some(adapter) && entry.model.as_deref() == Some(model)
     }) {
         let Some(list) = entry.may.clone() else {
@@ -350,22 +349,6 @@ pub fn policy(
         });
     }
     policy::Policy::of(policy::trust(adapter, base_url), role, may.as_deref())
-}
-
-/// The agents wsx knows: the owner's global `[[agents]]` and the local floor, which a file
-/// that runs the same adapter and model replaces. ref: docs/tasks.md "Agents"
-pub fn registry() -> Vec<AgentEntry> {
-    let mut agents = GlobalConfig::load()
-        .map(|(config, _)| config.agents)
-        .unwrap_or_default();
-    let floor = floor::entry();
-    if !agents
-        .iter()
-        .any(|agent| agent.adapter == floor.adapter && agent.model == floor.model)
-    {
-        agents.push(floor);
-    }
-    agents
 }
 
 /// A registry agent a host can run headless.
@@ -405,7 +388,7 @@ pub fn fallback(names: &[String], now_ms: u64, role: policy::Role, local: bool) 
     if names.is_empty() {
         return None;
     }
-    let agents = registry();
+    let agents = local::registry();
     names.iter().find_map(|name| {
         let entry = agents.iter().find(|agent| &agent.name == name)?;
         if !entry.allows(role) {

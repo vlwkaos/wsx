@@ -11,19 +11,13 @@ use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
-use wsx_core::config::global::AgentEntry;
-use wsx_core::task::policy::Capability;
 
 /// The Pi provider name of the floor in the per-launch `models.json`.
 pub const PROVIDER: &str = wsx_core::task::local::FLOOR_PROVIDER;
-const NAME: &str = "local-model";
-const DEFAULT_MODEL: &str = "lfm3-1.7b";
 /// How long an answer (or no answer) of the endpoint holds.
 const CACHE: Duration = Duration::from_secs(15);
 const CONNECT: Duration = Duration::from_secs(1);
 const IO: Duration = Duration::from_secs(3);
-/// What the floor passed: the stand-in's `answer`, no more. ref: docs/tasks.md "Agents"
-const MAY: [Capability; 1] = [Capability::Answer];
 
 /// The endpoint's settings: `LOCAL_MODEL_URL`, `LOCAL_MODEL_KEY_FILE` and `LOCAL_MODEL_ID`,
 /// with the defaults of docs/local-model.md.
@@ -45,19 +39,8 @@ fn endpoint() -> Endpoint {
             },
             PathBuf::from,
         ),
-        id: env("LOCAL_MODEL_ID").unwrap_or_else(|| DEFAULT_MODEL.into()),
+        id: wsx_core::task::local::floor_model_id(),
     }
-}
-
-/// The floor as a registry entry; `agent::registry` adds it unless the owner's file already
-/// runs the same adapter and model.
-pub fn entry() -> AgentEntry {
-    AgentEntry::built_in(
-        NAME,
-        "pi",
-        &format!("{PROVIDER}/{}", endpoint().id),
-        MAY.into(),
-    )
 }
 
 /// `GET path` on `url` (plain http): the status and the body, or none with no answer.
@@ -140,7 +123,7 @@ fn up(endpoint: &Endpoint) -> bool {
 /// record. ref: docs/tasks.md "Agents"
 pub fn choice(now_ms: u64) -> Option<Choice> {
     let endpoint = endpoint();
-    let entry = entry();
+    let entry = wsx_core::task::local::floor_entry();
     let (adapter, model) = (entry.adapter?, entry.model?);
     if agent::blocked_until(&agent::account(&adapter, &model), now_ms).is_some() || !up(&endpoint) {
         return None;

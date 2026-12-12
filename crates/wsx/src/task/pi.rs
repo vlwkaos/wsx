@@ -111,7 +111,7 @@ impl Drop for LaunchHome {
 /// The `extension` of the first registry agent that runs `model` on the Pi adapter. A file
 /// that is gone fails the launch: a lean runner must not start as the plain one.
 fn extension_of(model: &str) -> Result<Option<PathBuf>> {
-    let Some(path) = super::agent::registry()
+    let Some(path) = wsx_core::task::local::registry()
         .into_iter()
         .find(|agent| {
             agent.adapter.as_deref() == Some("pi") && agent.model.as_deref() == Some(model)

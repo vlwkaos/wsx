@@ -204,8 +204,8 @@ function nameProblem(name, taken) {
   return "";
 }
 
-// ^ The + of Home: a new chat of a project, with an optional goal and an optional agent (an
-// `[[agents]]` entry; Default is the manager's). The project's first chat is its row. The project
+// ^ The + of Home: a new chat of a project, with an optional goal and an optional agent (a
+// registry agent: an `[[agents]]` entry or the floor; Default is the manager's). The project's first chat is its row. The project
 // list ends with "Add project…" where the site manages projects, which hands over to AddProject
 // (docs/web-client-tasks.md "Home").
 function NewChat({ projects, tasks, project, manage, added, onAdd, onClose }) {
