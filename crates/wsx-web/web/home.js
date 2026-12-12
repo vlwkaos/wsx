@@ -61,17 +61,16 @@ function statusLine({ chat, news }) {
   return { text: chat.goal || (chat.counts?.open ? "Nothing needs you" : "No tasks yet") };
 }
 
-// What a Home row says, in two lines: the name, its agent's and the projects of a chat that is not a
-// project's first (both muted, cut first from the end: projects, agent, never the name), the tray
-// icons (trays.js: Running, Needs you, To check, Routines, each with its count, none at 0) and the
-// time; then the status line, or, while the chat has a message this device has not read, that
+// What a Home row says, in two lines: the name and the projects of a chat that is not a project's
+// first (muted, cut first from the end, never the name), the tray icons (trays.js: Running, Needs
+// you, To check, Routines, each with its count, none at 0) and the time; then the status line, or, while the chat has a message this device has not read, that
 // message in bold (docs/web-client-tasks.md "Home"). `typing`: the manager's name while its turn runs.
-function RowText({ name, lead, projects, asks, counts, last, now, line, news, typing, isPrivate }) {
+function RowText({ name, projects, asks, counts, last, now, line, news, typing, isPrivate }) {
   return html`
     <span class="row-main">
       <span class="row-head">
         <span class="row-work">
-          ${news ? html`<span class="news-mark" role="img" aria-label="New message"></span>` : null}<span class="row-label" data-tone=${asks ? "accent" : null}><span class="row-name">${name}${lead ? html`<span class="row-lead"> · ${lead}</span>` : null}${projects ? html`<span class="row-proj"> · ${projects}</span>` : null}</span>${asks ? html`<span class="visually-hidden">, Your turn</span>` : null}${isPrivate ? html`<${PrivateMark} />` : null}</span>
+          ${news ? html`<span class="news-mark" role="img" aria-label="New message"></span>` : null}<span class="row-label" data-tone=${asks ? "accent" : null}><span class="row-name">${name}${projects ? html`<span class="row-proj"> · ${projects}</span>` : null}</span>${asks ? html`<span class="visually-hidden">, Your turn</span>` : null}${isPrivate ? html`<${PrivateMark} />` : null}</span>
         </span>
         <${TrayIcons} counts=${counts} />
         ${last ? html`<span class="time">${ago(now - last)}</span>` : null}
@@ -85,7 +84,7 @@ function RowText({ name, lead, projects, asks, counts, last, now, line, news, ty
 // A chat's row, built from the chat's own row of the server (`overview.chats`), the same for every
 // chat: its state (typing, unread, asks, counts) and its status line, two lines for each. The
 // project's main chat (`.home-row`) is keyed by its project; any other (`.chat-row`) has the
-// projects it runs in after the lead's name. Each shows its shown name (the project's for a main
+// projects it runs in after its name. Each shows its shown name (the project's for a main
 // chat with no title). A slide to the left shows Dismiss;
 // the ⋯ and a long press on a phone open the folder sheet.
 const FOLDED_KEY = "wsx-home-folded";
@@ -101,8 +100,8 @@ function ChatRow({ row, current, now, onDismiss, onFolder }) {
   return html`
     <li class=${slidable ? "row row-slide" : "row"} ref=${gestures} data-key=${main ? project.id : `${project.id}/c/${chat.name}`} data-news=${news ? "" : null}>
       <a class=${main ? "row-link list-row home-row" : "row-link list-row chat-row"} href=${line.thread ? `${chatHash(chat.name)}/thread/${line.thread}` : chatHash(chat.name)} aria-current=${current ? "page" : null}
-        aria-label=${main ? null : [`Chat ${chat.shown} of ${projects}`, chat.lead && `lead ${chat.lead}`, news && "unread", ...shownTrays(counts).map((tray) => trayWords(tray, counts))].filter(Boolean).join(", ")}>
-        <${RowText} name=${chat.shown} lead=${chat.lead} projects=${main ? null : projects} asks=${chat.asks > 0} counts=${counts}
+        aria-label=${main ? null : [`Chat ${chat.shown} of ${projects}`, news && "unread", ...shownTrays(counts).map((tray) => trayWords(tray, counts))].filter(Boolean).join(", ")}>
+        <${RowText} name=${chat.shown} projects=${main ? null : projects} asks=${chat.asks > 0} counts=${counts}
           last=${row.last} now=${now} line=${line} news=${Boolean(news)} typing=${chat.busy ? chat.lead : null} isPrivate=${Boolean(chat.private)} />
       </a>
       ${slidable && html`<button class="row-more" type="button" aria-label=${`Folder of chat ${chat.shown}`} aria-haspopup="dialog" onClick=${() => onFolder(row)}><span aria-hidden="true">⋯</span></button>`}

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Captures a chat row's project on its first line (`web-income · Rowan · iam-studio`) over its unread message, in a wsx of
+"""Captures a chat row's project on its first line (`web-income · iam-studio`, no agent's name) over its unread message, in a wsx of
 its own under .work/hpl: the web at 390 px dark and light, a long project name cut (capture.mjs, which also runs the design
 lint) and the TUI's Home and Activity at 80 columns, into built/. Build first (`cargo build -p wsx -p wsx-daemon`), then,
 from the repository:
@@ -83,12 +83,12 @@ try:
         time.sleep(1)
         grab("tui-activity-80")
         print(home_text, tui.text(), sep="\n")
-        assert "web-income · Rowan · iam-studio" in home_text, home_text
+        assert "web-income · iam-studio" in home_text and "Rowan ·" not in home_text, home_text
         activity = tui.text().splitlines()
         first = next(at for at, line in enumerate(activity) if "web-income · main · iam-studio" in line)
         assert "Rowan: The page is built" in activity[first + 1] and "iam-studio" not in activity[first + 1], activity[first + 1]
         home = home_text.splitlines()
-        first = next(at for at, line in enumerate(home) if "web-income · Rowan · iam-studio" in line)
+        first = next(at for at, line in enumerate(home) if "web-income · iam-studio" in line)
         assert "The page is built" in home[first + 1] and "iam-studio" not in home[first + 1], home[first + 1]
     finally:
         tui.close()

@@ -5339,7 +5339,7 @@ fn screen_lines(buffer: &ratatui::buffer::Buffer) -> Vec<String> {
         .collect()
 }
 
-/// A chat's project stands on the first line after its name and its agent's, and the second line
+/// A chat's project stands on the first line after its name (no agent's name), and the second line
 /// is the message only; a narrow screen cuts the project first (the name and the time stay); a
 /// main chat names no project. Activity rows do the same.
 #[test]
@@ -5356,7 +5356,7 @@ fn a_row_names_its_project_on_the_first_line_and_cuts_it_before_the_name() {
         .position(|line| line.contains("web-income"))
         .unwrap();
     assert!(
-        wide[first].contains("Otter · iam-studio"),
+        wide[first].contains("web-income · iam-studio") && !wide[first].contains("Otter"),
         "{}",
         wide[first]
     );
@@ -5374,7 +5374,7 @@ fn a_row_names_its_project_on_the_first_line_and_cuts_it_before_the_name() {
         .position(|line| line.contains("web-income"))
         .unwrap();
     assert!(
-        narrow[first].contains("Otter · iam") && narrow[first].contains('…'),
+        narrow[first].contains("web-income · iam") && narrow[first].contains('…'),
         "{}",
         narrow[first]
     );

@@ -205,10 +205,10 @@ fn empty(home: &Home, words: &str) -> Listed {
     }
 }
 
-/// Home's rows, two lines a chat as the web's: its name (the project's own for its main chat) and
-/// its agent's and the projects of a chat that is not a main chat (cut first), its marks and the
-/// time since its newest message; under it the most urgent need, else the last reply, else the goal. A
-/// question's name is in the warning colour. The selected chat is one block over both lines.
+/// Home's rows, two lines a chat as the web's: its name (the project's own for its main chat), the
+/// projects of a chat that is not a main chat (cut first), its marks and the time since its newest
+/// message; under it the most urgent need, else the last reply, else the goal. A question's name is
+/// in the warning colour. The selected chat is one block over both lines.
 fn chat_lines(home: &Home, width: usize) -> Listed {
     if home.chats.is_empty() {
         return empty(home, "No chats yet: (n)ew chat");
@@ -256,7 +256,7 @@ fn chat_lines(home: &Home, width: usize) -> Listed {
         };
         let subtle = Style::default().fg(theme::TEXT_SUBTLE);
         let quiet = Style::default().fg(theme::TEXT_MUTED);
-        // ^ The name and the agent's give way; "private" keeps its place, as the web's lock does.
+        // ^ The name and the projects give way; "private" keeps its place, as the web's lock does.
         let private = if row.private { " private" } else { "" };
         let name_width = block.saturating_sub(right + private.len());
         let name = Span::styled(
@@ -264,10 +264,6 @@ fn chat_lines(home: &Home, width: usize) -> Listed {
             Style::default().fg(tone(theme::TEXT)).bold(),
         );
         let rest = name_width.saturating_sub(name.width());
-        let lead = match row.lead.is_empty() {
-            true => Span::raw(""),
-            false => Span::styled(truncate_to_width(&format!(" · {}", row.lead), rest), quiet),
-        };
         // ^ A working lead is marked beside its name (session mode's spinner in the working tone):
         // the second line says what the chat needs, the mark says the lead is busy, nothing more.
         let working = Span::styled(
@@ -278,7 +274,6 @@ fn chat_lines(home: &Home, width: usize) -> Listed {
             Style::default().fg(theme::WORKING),
         );
         // ^ The projects of a chat that is not a main chat come last, so they are cut first.
-        let rest = rest.saturating_sub(lead.width());
         let projects = match row.main {
             true => String::new(),
             false => format!(" · {}", row.projects.join(", ")),
@@ -290,7 +285,6 @@ fn chat_lines(home: &Home, width: usize) -> Listed {
         let rest = rest.saturating_sub(projects.width() + working.width()) + private.len();
         let mut first = vec![
             name,
-            lead,
             projects,
             working,
             Span::styled(fit(private, rest), subtle),
