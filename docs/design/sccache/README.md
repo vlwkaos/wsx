@@ -2,7 +2,7 @@
 
 **Result: not clearly faster, so nothing is wired in.** A second copy at another path built
 9% less CPU and no faster in wall time than a build with no cache. The layer was built and
-works (`layer.patch`); it is not applied.
+works; it is kept on the tag `sccache-layer-t655` and not on main.
 
 ## Measurement
 
@@ -39,22 +39,30 @@ warm `target/`; it had nothing to add either.
 
 The same path is where it helps: a build folder dropped under low disk and rebuilt in the same
 copy, or the main checkout, hits 99.6% and takes 41% less CPU. That is one copy's own rebuild, not
-what the task asked (a second copy), and it is a case the layer has to be built for.
+what the task asked (a second copy). It is the one case the layer would help, if the owner wants it for that.
 
 ## Layer, if it is wanted later
 
-`layer.patch` is the finished layer, applied on `c6d4b9be` with `git apply`: `wsx-core`
-`buildcache` module (finds `sccache`, exports `RUSTC_WRAPPER`, `SCCACHE_SERVER_PORT`, `SCCACHE_DIR`
-and the CMake launcher variables on wsxd's own environment so every session, host, check, deploy and
-worker inherits them; keeps one server in wsxd's thread, started in its own session, stopped only by
-the wsxd that started it and not on a live handoff), `AGENT_ENV` and Pi's list carry the names,
-`wsx daemon status` ends with a `Build cache:` line, and docs/configuration.md and docs/tasks.md say
-it. Checked by hand, outside the unit tests: the server comes up, survives a handoff-style stop and
-stops on a final one; an empty `RUSTC_WRAPPER` turns it off (cargo then runs plain rustc, 0 sccache
-calls); a server that is down is started by the client itself and the build passes.
+The finished layer is the commit tagged `sccache-layer-t655` (on top of main at `c6d4b9be`; it
+has not had the full checks, only clippy and the hand checks below). To use it, cherry-pick that
+commit, run the full checks and restart wsxd. Its contract:
 
-One failure the patch had to guard: a program other than sccache holding port 4339 makes every build
-fail (`sccache` exit 2), so the layer stays off then and `wsx daemon status` says so. It could not be
-tried inside the task boundary (`sandbox-exec` does not nest here); the boundary needs no change,
-because the server is outside it and strict mode already allows localhost. The server's rustc runs
-outside the boundary, as a check-run's commands do.
+- One `sccache` server per machine, owned by wsxd: started in its own session when wsxd starts,
+  looked at every 20 s and started again when it died, stopped only by the wsxd that started it and
+  not on a live handoff. Port 4339 (wsx's own, so the owner's own `sccache` is left alone), cache
+  folder `~/Library/Caches/wsx/sccache`, capped at 10G. Only the default wsx home has it.
+- wsxd exports `RUSTC_WRAPPER`, `SCCACHE_SERVER_PORT`, `SCCACHE_DIR` and the CMake launcher
+  variables on its own environment, so every session, host, check, deploy and worker inherits them;
+  `AGENT_ENV` and Pi's list carry the names. Each copy keeps its own `target/`.
+- Opt-out: `RUSTC_WRAPPER=""` (a project's `tasks.env`, or wsxd's environment for the owner); a
+  value already set is never overridden. No `sccache` installed: the layer is off and changes nothing.
+- A build must not fail because of it: a program other than sccache holding port 4339 makes every
+  build fail (`sccache` exit 2), so the layer stays off then and `wsx daemon status` says so; a
+  server that is down is started by the client itself and the build passes.
+- `wsx daemon status` ends with a `Build cache:` line. `boundary.rs` needs no change: the server is
+  outside the boundary and strict mode already allows localhost. Its rustc runs outside the
+  boundary, as a check-run's commands do; this could not be tried inside the boundary here
+  (`sandbox-exec` does not nest).
+
+Checked by hand: the server comes up, survives a handoff-style stop and stops on a final one; an
+empty `RUSTC_WRAPPER` turns it off (cargo then runs plain rustc); a held port keeps it off.
