@@ -53,6 +53,16 @@ for (const [screen, name] of SHOTS) {
   for (const finding of result.findings.filter((each) => each.level !== "info")) console.log(`  ${JSON.stringify(finding)}`);
   // ^ The row heights the owner asked for: the `@` rows are 44 px at 390 px.
   if (screen === "sheet") console.log("pick rows (px):", JSON.stringify(await page.evaluate(`[...document.querySelectorAll('.slash-option')].map((row) => Math.round(row.getBoundingClientRect().height))`)));
+  // ^ What the README says each picture shows, read from the page: the run fails when a picture does not read so.
+  const read = (expression) => page.evaluate(expression);
+  const facts = {
+    sheet: [`[...document.querySelectorAll('.pick-sheet .label, .pick-sheet .slash-name')].map((node) => node.textContent.trim()).join('|') === 'Recent|dgv3|All projects|dgv-tools|Add project…'`, "sheet order: Recent, then the rest, Add project last"],
+    hidden: [`[...document.querySelectorAll('.hidden-row')].length === 3 && [...document.querySelectorAll('.hidden-row')].every((row) => [...row.querySelectorAll('button')].map((b) => b.textContent.trim()).join() === 'Open,Close')`, "three hidden rows, each with Open and Close"],
+    home: [`document.querySelector('.folder-name').textContent === 'Hidden (3)' && !document.querySelector('.hidden-row')`, "Hidden (3) folded: no hidden row shown"],
+    name: [`document.querySelector('.field-note').textContent.includes('brings it back') && document.querySelector('.button-primary').textContent === 'Bring back'`, "the note and Bring back"],
+    new: [`document.querySelector('.field-pick').textContent.trim() === 'dgv3' && !document.querySelector('select[name=project]')`, "the Project field is a button showing dgv3, no select"],
+  }[screen];
+  if (facts && !(await read(facts[0]))) { console.log(`FAIL ${name}: ${facts[1]}`); process.exitCode = 1; }
   fs.writeFileSync(path.join(here, `${name}-390.png`), await page.capture(name));
 }
 fs.writeFileSync(path.join(work, "design-lint.json"), JSON.stringify(lints, null, 1));
