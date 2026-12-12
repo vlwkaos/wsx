@@ -1,0 +1,32 @@
+<!doctype html>
+<meta charset="utf-8">
+<!-- Mockup of the deploy indicator in the TUI at 80 columns. ?opt=a|b &state=deploying|live|failed -->
+<style>
+body { margin: 0; background: #08090b; color: #e0e5ed; font: 14px/20px Menlo, monospace; }
+pre { margin: 0; padding: 16px; width: 80ch; box-sizing: content-box; }
+.m { color: #8b93a1; } .a { color: #6fe3c1; } .d { color: #ff7b72; } .b { font-weight: 700; }
+</style>
+<pre id="s"></pre>
+<script>
+const q = new URLSearchParams(location.search);
+const opt = q.get("opt") ?? "a", state = q.get("state") ?? "deploying";
+const running = state === "deploying";
+const pad = (text, n = 80) => text + " ".repeat(Math.max(0, n - [...text.replace(/<[^>]+>/g, "")].length));
+const span = (cls, text) => `<span class="${cls}">${text}</span>`;
+const endLine = state === "live" ? span("a", "  ✓ #640 live") : span("d", "  ✕ deploy failed");
+const doing = span("a", "  ● ") + span("m", "Deploying a4538f1 · 2m");
+const rows = [
+  span("b", " wsx") + span("m", " · Fable 5.2"),
+  span("m", "─".repeat(80)),
+  "",
+  span("m", "  you"), "  land #640 and ship it", "",
+  span("m", "  lead"), "  Landed #640 on main. Deploying it now.",
+  "",
+];
+if (opt === "b") rows.push(running ? doing : endLine); else if (!running) rows.push(endLine); else rows.push("");
+while (rows.length < 14) rows.push("");
+if (opt === "a" && running) rows.push(doing); else rows.push("");
+rows.push(span("m", "┌" + "─".repeat(78) + "┐"), span("m", "│") + " " + span("a", ">") + " " + span("m", pad("Message", 75)) + span("m", "│"), span("m", "└" + "─".repeat(78) + "┘"));
+rows.push(span("m", " Enter send · Esc back · ? help"));
+document.getElementById("s").innerHTML = rows.join("\n");
+</script>

@@ -1,0 +1,67 @@
+<!doctype html>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<!-- Mockup of the deploy indicator, 390 px dark. ?opt=a|b &state=deploying|live|failed|scrolled &kb=1 (keyboard open).
+     Token names and values are the client's (docs/design/web-polish/mock.css); nothing here ships. -->
+<style>
+:root {
+  --color-bg: #0a0b0d; --color-surface: #121417; --color-raised: #1a1d22; --color-hairline: #ffffff14;
+  --color-text: #ecedee; --color-muted: #9aa0a8; --color-faint: #80858e; --color-accent: #6fe3c1; --color-accent-text: #06231b;
+  --color-danger: #ff7b72;
+  --font-body: system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+  --font-size-md: 14px; --font-size-sm: 12px; --font-size-field: 16px; --font-weight-medium: 500;
+  --space-1: 4px; --space-2: 8px; --space-3: 12px; --space-4: 16px;
+  --size-control: 44px; --size-bar: 44px; --size-key-sm: 24px;
+  --radius-control: 16px; --radius-key: 8px; --border-width: 1px; color-scheme: dark;
+}
+* { box-sizing: border-box; }
+body { margin: 0; height: 844px; display: flex; flex-direction: column; background: var(--color-bg); color: var(--color-text); font: var(--font-size-md)/1.4 var(--font-body); overflow: hidden; }
+.chat { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+body[data-kb] .chat { flex: 0 0 553px; }
+.bar { flex: 0 0 var(--size-bar); display: flex; align-items: center; padding: 0 var(--space-4); border-bottom: var(--border-width) solid var(--color-hairline); }
+.bar-title { display: flex; flex-direction: column; line-height: 1.25; min-width: 0; }
+.bar-label { font-weight: var(--font-weight-medium); }
+.bar-state { font-size: var(--font-size-sm); color: var(--color-muted); }
+.log { flex: 1; min-height: 0; overflow: hidden; display: flex; flex-direction: column; justify-content: flex-end; gap: var(--space-3); padding: var(--space-4); }
+.bubble { max-width: 88%; padding: var(--space-2) var(--space-3); border-radius: var(--radius-control); background: var(--color-surface); align-self: flex-start; }
+.bubble[data-side="out"] { align-self: flex-end; background: var(--color-raised); }
+.line { display: flex; align-items: center; gap: var(--space-2); font-size: var(--font-size-sm); color: var(--color-muted); min-height: var(--size-key-sm); }
+.line[data-tone="live"] { color: var(--color-accent); }
+.line[data-tone="failed"] { color: var(--color-danger); }
+.dot { flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--color-accent); }
+.mark { flex: none; width: 12px; text-align: center; }
+.pill-row { flex: none; display: flex; padding: 0 var(--space-4) var(--space-2); }
+.pill { display: inline-flex; align-items: center; gap: var(--space-2); min-height: var(--size-key-sm); padding: 0 var(--space-3); border-radius: 999px; border: var(--border-width) solid var(--color-hairline); background: var(--color-surface); font-size: var(--font-size-sm); color: var(--color-muted); font-variant-numeric: tabular-nums; }
+.composer { flex: none; display: flex; align-items: flex-end; gap: var(--space-1); padding: var(--space-2) var(--space-2) var(--space-3); border-top: var(--border-width) solid var(--color-hairline); }
+body[data-kb] .composer { padding-bottom: var(--space-2); }
+.key { flex: none; width: var(--size-control); height: var(--size-control); display: grid; place-items: center; border-radius: 50%; color: var(--color-muted); font-size: 22px; }
+.key[data-send] { background: var(--color-accent); color: var(--color-accent-text); width: 36px; height: 36px; margin: 4px; font-size: 18px; }
+.field { flex: 1; min-height: var(--size-control); display: flex; align-items: center; padding: 0 var(--space-3); border-radius: var(--radius-control); background: var(--color-surface); border: var(--border-width) solid var(--color-hairline); font-size: var(--font-size-field); color: var(--color-faint); }
+.keyboard { flex: 1; background: #1d1f23; display: grid; place-items: center; color: var(--color-muted); font-size: var(--font-size-sm); letter-spacing: .1em; }
+</style>
+<body>
+<script>
+const q = new URLSearchParams(location.search);
+const opt = q.get("opt") ?? "a", state = q.get("state") ?? "deploying", kb = q.has("kb");
+if (kb) document.body.dataset.kb = "";
+const running = state === "deploying" || state === "scrolled";
+const bubble = (side, text) => `<div class="bubble" data-side="${side}">${text}</div>`;
+const lead = (text) => bubble("in", text);
+const live = `<div class="line" data-tone="live"><span class="mark">✓</span>#640 live</div>`;
+const failed = `<div class="line" data-tone="failed"><span class="mark">✕</span>deploy failed</div>`;
+const doing = `<div class="line"><span class="dot"></span>Deploying a4538f1 · 2m</div>`;
+const end = state === "live" ? live : failed;
+let log = [
+  bubble("out", "land #640 and ship it"),
+  lead("Landed #640 on main. Deploying it now."),
+];
+if (opt === "b") log.push(running && state !== "scrolled" ? doing : state === "scrolled" ? doing : end);
+if (opt === "a" && !running) log.push(end);
+if (state === "scrolled") log.push(bubble("out", "meanwhile, is the web test flaky?"), lead("Checking. The last three runs passed on the first try."), bubble("out", "ok, and the release notes?"), lead("Drafting them from the commits since the last tag."), bubble("out", "add the push fix to them"), lead("Added: taps on a push open the right page."), bubble("out", "and bump the version"), lead("Bumped to the next patch."), bubble("out", "did the docs change?"), lead("Two pages: web-client-tasks and tasks."), bubble("out", "fine, show me the diff stat"), lead("Eight files, about sixty lines."));
+const pill = opt === "a" && running ? `<div class="pill-row"><span class="pill"><span class="dot"></span>Deploying a4538f1 · 2m</span></div>` : "";
+document.body.innerHTML = `<div class="chat">
+  <div class="bar"><div class="bar-title"><span class="bar-label">wsx</span><span class="bar-state">Fable 5.2</span></div></div>
+  <div class="log">${log.join("")}</div>${pill}
+  <div class="composer"><span class="key">+</span><span class="field">Message</span><span class="key" data-send>↑</span></div>
+</div>${kb ? `<div class="keyboard">KEYBOARD</div>` : ""}`;
+</script>
