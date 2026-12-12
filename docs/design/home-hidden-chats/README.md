@@ -38,7 +38,7 @@ stateDiagram-v2
 | | |
 |---|---|
 | Home, Hidden folded (`▸ Hidden (3)`, like a folder) | ![](tui-home-folded.png) |
-| Hidden open: `Enter` opens, `d` closes for good, `h` folds | ![](tui-home-open.png) |
+| Hidden open: `Enter` opens, `d` closes for good (the same confirm as Close chat); the fold uses the keys folders already use (`←` `→`, Space) | ![](tui-home-open.png) |
 | New chat: `project:` is a line with a list under it, typing filters, recent first | ![](tui-new-chat.png) |
 | New chat with a hidden chat's name: Enter brings it back | ![](tui-new-chat-hidden-name.png) |
 
@@ -46,6 +46,6 @@ stateDiagram-v2
 
 - **Project order**: by each project's newest chat message (`last_unix_ms`, already in the store), the open project first.
 - **Sheet**: `Suggestions` (chat.js) as it is, with the search box of Add project (projects.js); a heading "Recent" and "All projects" only while both have matches; "Add project…" is a row with no second line. Two-line rows are 60 px, the one-line row 44 px: the `@` list's own heights.
-- **Hidden rows** are a `div.row-link` (no link): Open and Close share the row with its two lines.
+- **Hidden rows** are a `div.row-link` (no link): Open and Close share the row with its two lines. The heading says "Hidden", so a row does not repeat it; its time is the last message's, as on every Home row. Close is undone by New chat with the name, so the web asks no confirm; the TUI keeps the confirm `d` has today.
 - **Server**: `chats::create` of a hidden name clears the dismissal and returns the same chat (a goal typed is written); `name_problem` gets the listed names only. A new `open` call clears the dismissal for the Hidden row's Open; Close is the existing `close`.
 - **Proof at build**: an integration test that dismisses a chat, creates the same name, and finds the same chat open and listed.

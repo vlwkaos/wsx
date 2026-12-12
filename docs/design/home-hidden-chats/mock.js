@@ -36,7 +36,7 @@ const HiddenRow = ({ name, project, hid, line }) => html`
     <div class="row-link list-row chat-row">
       <span class="row-main">
         <span class="row-head"><span class="row-work"><span class="row-label"><span class="row-name">${name}<span class="row-proj"> · ${project}</span></span></span></span></span>
-        <span class="row-context">Hidden ${hid} · ${line}</span>
+        <span class="row-context">${hid} · ${line}</span>
       </span>
       <span class="row-actions">
         <button class="button button-sm" type="button" aria-label=${`Open chat ${name}`}>Open</button>
@@ -59,9 +59,9 @@ const Home = ({ open }) => html`
       <${Row} name="wsx-ui" project="wsx" age="3h" line="Quiet since 11:20" />
       <${Fold} open=${open} />
       ${open && html`
-        <${HiddenRow} name="private-brain" project="dgv3" hid="3h ago" line="Noted: Thursday." />
-        <${HiddenRow} name="old-benchmarks" project="wsx" hid="2d ago" line="The run is saved under bench/." />
-        <${HiddenRow} name="release-notes" project="dgv3" hid="5d ago" line="Draft is in the notes." />`}
+        <${HiddenRow} name="private-brain" project="dgv3" hid="3h" line="Noted: Thursday." />
+        <${HiddenRow} name="old-benchmarks" project="wsx" hid="2d" line="The run is saved under bench/." />
+        <${HiddenRow} name="release-notes" project="dgv3" hid="5d" line="Draft is in the notes." />`}
     </ul></div>
   </div>`;
 
@@ -107,7 +107,7 @@ const body = () => {
   if (screen === "new") return html`<${Home} /><${NewChat} name="research" />`;
   if (screen === "sheet") return html`<${Home} /><${NewChat} name="research"><${ProjectSheet} /><//>`;
   if (screen === "hidden") return html`<${Home} open />`;
-  if (screen === "name") return html`<${Home} /><${NewChat} name="private-brain" note="private-brain is hidden: New chat brings it back." create="Bring back" />`;
+  if (screen === "name") return html`<${Home} /><${NewChat} name="private-brain" note="private-brain is hidden: New chat brings it back" create="Bring back" />`;
   return html`<${Home} />`;
 };
 const App = () => {
