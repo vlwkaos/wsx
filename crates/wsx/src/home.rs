@@ -1440,7 +1440,15 @@ mod tests {
             let view = home.view.as_ref();
             view.is_some_and(|view| view.chat.thread.as_deref() == Some("reply-2"))
         });
-        std::fs::remove_dir_all(state).unwrap();
+        // ^ The open chat's reader thread may still write under `state` as it goes: try again.
+        drop(home);
+        for attempt in 0..50 {
+            match std::fs::remove_dir_all(&state) {
+                Ok(()) => break,
+                Err(error) if attempt == 49 => panic!("{error}"),
+                Err(_) => std::thread::sleep(std::time::Duration::from_millis(20)),
+            }
+        }
     }
 
     /// `Tab` on Home goes to Activity, Routines, then Home; `Esc` is Home. A wide Home keeps its
