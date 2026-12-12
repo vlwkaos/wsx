@@ -355,7 +355,7 @@ impl Store {
         match (&new.verified_by, new.kind) {
             (None, Kind::Rule | Kind::Fact) => {
                 return usage(
-                    "a rule or fact needs --verified-by (owner:<id>, owner:transcript:<file>, a path, task:<n>, check:<id>)",
+                    "a rule or fact needs --verified-by (owner:<id>, owner:transcript:<file>, a path, task:<n>)",
                 )
             }
             (Some(by), _) => self.check_verified_by(by)?,
