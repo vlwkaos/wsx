@@ -74,13 +74,42 @@ self.addEventListener("push", (event) => {
 });
 
 // A tap opens the notification's place: its `url` is a route of the page (`#/c/<chat>/thread/<key>`,
-// `#/s/<id>/chat`), and the page's `parseRoute` owns which routes there are. An open window is told
-// the route and focused: `WindowClient.navigate` rejects for a window this worker does not control
-// and is unreliable in an installed iOS app, so it is not used. With no window the app opens at it.
+// `#/s/<id>/chat`), and the page's `parseRoute` owns which routes there are. The place is kept first
+// (`remember`): an installed iOS app is suspended when the tap arrives, so the message to its window
+// is lost and `openWindow` opens the start URL without the hash. The page asks for the kept place
+// when it starts or comes back (`take`, store.js `askPlace`); the message to an open window stays as
+// the fast path. `WindowClient.navigate` rejects for a window this worker does not control and is
+// unreliable in an installed iOS app, so it is not used.
 self.addEventListener("notificationclick", (event) => {
   event.notification.close();
   const { url } = event.notification.data ?? {};
-  event.waitUntil(openPlace(url?.startsWith("#/") ? url : ""));
+  const hash = url?.startsWith("#/") ? url : "";
+  event.waitUntil(remember(hash, Date.now()).then(() => openPlace(hash)));
+});
+
+// The place a tap named and when, in the worker's own cache so it survives the worker's restart.
+const PLACE = "pending-place";
+const PLACE_TTL = 30_000;
+
+async function remember(hash, now) {
+  const cache = await caches.open(CACHE);
+  if (hash) await cache.put(PLACE, new Response(JSON.stringify({ hash, at: now })));
+  else await cache.delete(PLACE);
+}
+
+// The kept place if it was tapped at most `PLACE_TTL` ago, and then no more: a place is taken once.
+async function take(now) {
+  const cache = await caches.open(CACHE);
+  const kept = await cache.match(PLACE);
+  if (!kept) return "";
+  await cache.delete(PLACE);
+  const { hash, at } = await kept.json().catch(() => ({}));
+  return typeof hash === "string" && now - at <= PLACE_TTL ? hash : "";
+}
+
+self.addEventListener("message", (event) => {
+  if (event.data?.take !== true) return;
+  event.waitUntil(take(Date.now()).then((hash) => event.source?.postMessage({ open: hash, taken: true })));
 });
 
 async function openPlace(hash) {

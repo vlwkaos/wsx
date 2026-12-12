@@ -902,7 +902,7 @@ export function Manager({ project: id, sheet = null, task = null, item = null, c
           ${(grip) => html`<${over.Page} project=${id} task=${task} item=${item} onClose=${leave} onReply=${replyTo} grip=${grip} room=${room}
             rows=${everything} draw=${draw} reading=${reading} typing=${typing && html`<${Typing} name=${names.lead} line=${chat?.activity} joined=${false} />`} composer=${sheet === "thread" && can("task_act") && html`<${ManagerComposer} project=${id} room=${room} thread=${rootOf(item)}
               field=${threadField} reply=${aimed?.thread === rootOf(item) ? aimed : null} onUnquote=${() => setAimed(null)}
-              onSent=${(message) => { setAimed(null); setSent({ ...message, thread: item }); back(); }} />`} />`}
+              onSent=${(message) => { setAimed(null); setSent({ ...message, thread: rootOf(item) }); back(); }} />`} />`}
         </${Sheet}>`}
     </div>`;
 }

@@ -211,6 +211,13 @@ export function openNotified(data) {
   const hash = data?.open;
   if (typeof hash === "string" && hash.startsWith("#/") && location.hash !== hash) location.hash = hash;
 }
+// ^ The place a tapped notification kept in the worker (sw.js `take`): asked on boot, on return to
+// the page and on focus. The worker answers with the same message a tap sends, once and only
+// within seconds of the tap.
+export function askPlace() {
+  const worker = globalThis.navigator?.serviceWorker;
+  worker?.ready.then((registration) => registration.active?.postMessage({ take: true })).catch(() => {});
+}
 export function parseRoute(hash) {
   const [, first = "", second, third, fourth] = hash.split("/");
   if (first === "s" && Number(second)) return { screen: "session", id: Number(second), tab: third === "terminal" ? "terminal" : "chat" };

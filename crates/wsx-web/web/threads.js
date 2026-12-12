@@ -2,10 +2,10 @@
 // row it replies under; this only sorts the rows for drawing, as
 // wsx-core `thread::in_main`, `rows_of` and `bars` do for the TUI. A thread's route is
 // `#/c/<chat>/thread/<key>`: a root's key, or the key of a row in it.
-import { ago, html, useEffect, useFollowEnd } from "./lib.js";
+import { ago, html, useEffect, useFollowEnd, useRef } from "./lib.js";
 import { SheetBar } from "./ui.js";
 import { Dots, runs } from "./bubbles.js";
-import { useReply } from "./reply.js";
+import { markFound, useReply } from "./reply.js";
 import { TaskState } from "./task.js";
 
 // The main chat's rows and each thread's bar (reply count and newest reply), by root key. A row in
@@ -75,6 +75,16 @@ export function ThreadPage({ project, item: key, rows = [], draw, composer, onCl
     const ask = node.current?.querySelector(".ask-bubble, .ask-options, .check-item[data-state=open]");
     reveal(ask?.closest(".bubble"), "start");
   }, [root, shown.length > 0]);
+  // ^ A route that names a row of the thread (a notification's) opens at that row, marked, once.
+  const aimed = useRef(null);
+  useEffect(() => {
+    if (key === root || aimed.current === key) return;
+    const row = node.current?.querySelector(`[data-key="${key}"]`);
+    if (!row) return;
+    aimed.current = key;
+    reveal(row);
+    markFound(row);
+  }, [key, shown.length]);
   // ^ Reply on a bubble quotes it in this thread's composer; without it the words quote nothing.
   const [logRef, menu] = useReply(onReply, log);
   const newest = shown.at(-1);

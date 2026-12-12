@@ -62,6 +62,14 @@ test("the page opens the route a tapped notification names, and only a route", (
 // The worker file as the server serves it (placeholders filled), run on a stub scope.
 function worker(windows) {
   const log = { opened: [], posted: [], focused: 0, closed: 0, navigated: 0 };
+  // ^ The worker's cache, and its clock (a number the tests set).
+  const stored = new Map();
+  const cache = {
+    put: async (key, response) => { stored.set(key, await response.text()); },
+    match: async (key) => { const text = stored.get(key); return text === undefined ? undefined : { json: async () => JSON.parse(text) }; },
+    delete: async (key) => stored.delete(key),
+  };
+  const time = { now: 1_000_000 };
   const listeners = {};
   const scope = "https://wsx.test/";
   const client = {
@@ -82,7 +90,7 @@ function worker(windows) {
   };
   const source = readFileSync(new URL("../web/sw.js", import.meta.url), "utf8")
     .replace("__WSX_CACHE__", "c").replace("__WSX_SHELL__", "[]").replace("__WSX_LAZY__", "[]").replace("__WSX_ICON__", "i.png");
-  vm.runInNewContext(source, { self, navigator: {}, caches: {}, URL, console });
+  vm.runInNewContext(source, { self, navigator: {}, caches: { open: async () => cache }, Response, Date: { now: () => time.now }, URL, console });
   const tap = async (url) => {
     let done;
     listeners.notificationclick({
@@ -91,7 +99,19 @@ function worker(windows) {
     });
     await done;
   };
-  return { log, tap };
+  // ^ The page asks for the kept place: the worker answers the asking window.
+  const ask = async () => {
+    const answers = [];
+    let done;
+    listeners.message({
+      data: { take: true },
+      source: { postMessage: (message) => answers.push(JSON.parse(JSON.stringify(message))) },
+      waitUntil: (promise) => { done = promise; },
+    });
+    await done;
+    return answers;
+  };
+  return { log, tap, ask, time };
 }
 
 test("a tap tells an open window its route and focuses it; navigate is not used", async () => {
@@ -109,4 +129,27 @@ test("a tap with no window opens the app at the route; an unknown url opens it a
   await tap(undefined);
   await tap("https://elsewhere.test/");
   assert.deepEqual(log.opened, ["https://wsx.test/#/s/12/chat", "https://wsx.test/", "https://wsx.test/"]);
+});
+
+test("a tap keeps its place for a page that was suspended or closed: taken once, and only within 30 s", async () => {
+  const { tap, ask, time } = worker(false);
+  assert.deepEqual(await ask(), [{ open: "", taken: true }], "nothing tapped, nothing kept");
+  await tap("#/c/wsx/thread/reply-12");
+  time.now += 29_000;
+  assert.deepEqual(await ask(), [{ open: "#/c/wsx/thread/reply-12", taken: true }]);
+  assert.deepEqual(await ask(), [{ open: "", taken: true }], "a place is taken once");
+  await tap("#/c/wsx/thread/reply-13");
+  time.now += 31_000;
+  assert.deepEqual(await ask(), [{ open: "", taken: true }], "a place older than 30 s is gone");
+  await tap("#/c/wsx/thread/reply-14");
+  await tap("https://elsewhere.test/");
+  assert.deepEqual(await ask(), [{ open: "", taken: true }], "a tap with no route forgets the older place");
+});
+
+test("a message of the worker's answer opens its place and asks nothing about a place it names none", () => {
+  place.hash = "#/";
+  store.openNotified({ open: "", taken: true });
+  assert.equal(place.hash, "#/");
+  store.openNotified({ open: "#/c/wsx/thread/reply-12", taken: true });
+  assert.equal(place.hash, "#/c/wsx/thread/reply-12");
 });

@@ -1608,15 +1608,9 @@ fn wrote(scope: &Scope, watch: &mut Watch) {
         // "Private chats"); a tap still opens the chat.
         let private = task::chats::is_private(&dir);
         let url = format!("#/c/{}", dir.chat);
-        // ^ A question and a post with a level open their thread (docs/design/task-threads.md):
-        // of a main-chat reply, the one it roots, though the chat shows the reply too.
-        let thread = |id: &u64| {
-            format!(
-                "#/c/{}/thread/{}",
-                dir.chat,
-                task::thread::of_reply(&log, *id)
-            )
-        };
+        // ^ Every push opens its thread at the reply it is about: the route takes a row's key and
+        // the thread shows that row (a main-chat reply is the root of its own thread).
+        let thread = |id: &u64| format!("#/c/{}/thread/reply-{id}", dir.chat);
         let also = |entry: &ChatEntry| entry.thread().is_none().then(|| url.clone());
         let name = dir.named().map_or_else(|| lead_name(scope), str::to_string);
         // ^ `<chat> · <thread>`: the chat alone in the main chat. The body is the line.
@@ -1655,16 +1649,12 @@ fn wrote(scope: &Scope, watch: &mut Watch) {
             if news && !post && answers.iter().any(owners) {
                 // ^ It opens where it is: the owner may have left the thread they wrote in.
                 let within = task::thread::within(&log, entry);
-                let url = match within {
-                    Some(_) => thread(id),
-                    None => url.clone(),
-                };
                 watch.alerts.add(Alert {
                     tag: reply_tag(id),
                     title: heading(&within),
                     body: line(text),
-                    url,
-                    also: None,
+                    url: thread(id),
+                    also: also(entry),
                     replace: false,
                 });
             } else if news && answers.iter().all(own) {
@@ -1682,10 +1672,6 @@ fn wrote(scope: &Scope, watch: &mut Watch) {
                             .filter(|title| *title == stall::REMINDER_EVENT)
                             .and_then(|_| task::chat::waiting_task(text))
                             .filter(|_| level.is_some());
-                        let url = match level.is_some() || within.is_some() {
-                            true => thread(id),
-                            false => url.clone(),
-                        };
                         watch.alerts.add(Alert {
                             tag: match reminder {
                                 Some(task) => format!("remind-{}-{task}", scope.project),
@@ -1693,7 +1679,7 @@ fn wrote(scope: &Scope, watch: &mut Watch) {
                             },
                             title: heading(&within),
                             body: line(text),
-                            url,
+                            url: thread(id),
                             also: also(entry),
                             replace: reminder.is_some(),
                         });
@@ -2211,11 +2197,15 @@ mod tests {
         assert_eq!(
             lines,
             [
-                ("demo", "Here is the plan.", "#/c/wrote-answers-0a1b2c3d"),
+                (
+                    "demo",
+                    "Here is the plan.",
+                    "#/c/wrote-answers-0a1b2c3d/thread/reply-2",
+                ),
                 (
                     "demo · Here is the plan.",
                     "Cheap.",
-                    "#/c/wrote-answers-0a1b2c3d/thread/reply-2",
+                    "#/c/wrote-answers-0a1b2c3d/thread/reply-4",
                 ),
             ]
         );
@@ -2243,6 +2233,17 @@ mod tests {
         assert_eq!(
             (bad.title.as_str(), bad.body.as_str()),
             ("demo", "Deploy failed on #7.")
+        );
+        // ^ Each names its own reply, not the thread's root.
+        assert_eq!(
+            posts
+                .iter()
+                .map(|alert| alert.url.as_str())
+                .collect::<Vec<_>>(),
+            [
+                "#/c/wrote-posts-0a1b2c3d/thread/reply-2",
+                "#/c/wrote-posts-0a1b2c3d/thread/reply-4"
+            ]
         );
         assert!(
             posts.iter().all(|alert| opens_a_place(&alert.url)),

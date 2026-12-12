@@ -4,7 +4,7 @@
 // task_view), the rest beside it.
 import { api, openEvents, pageId, QUIET_MS } from "./api.js";
 import { html, Icon, render, useEffect, useLayoutEffect, useRef } from "./lib.js";
-import { can, chatHash, events, openNotified, leaveFor, noteBuild, parseRoute, replaceRoute, restorePlace, shownTabs, shows, sheetSuffix, state, tabs, trackHistory, update, useRoute, useStore } from "./store.js";
+import { askPlace, can, chatHash, events, openNotified, leaveFor, noteBuild, parseRoute, replaceRoute, restorePlace, shownTabs, shows, sheetSuffix, state, tabs, trackHistory, update, useRoute, useStore } from "./store.js";
 import { placesOf } from "./places.js";
 import { Home } from "./home.js";
 import { applyBar, applyScheme, applyTabs, Notices, toast, useWide } from "./ui.js";
@@ -292,8 +292,16 @@ function start(session) {
   render(html`<${App} />`, root);
   if ("serviceWorker" in navigator) {
     navigator.serviceWorker.register("sw.js", { scope: "./" }).catch(() => {});
-    // ^ A tap on a notification names its place (sw.js `notificationclick`).
-    navigator.serviceWorker.addEventListener("message", (event) => openNotified(event.data));
+    // ^ A tap on a notification names its place (sw.js `notificationclick`). A page that was
+    // suspended or closed missed that message: it asks for the kept place as it starts and returns.
+    // The message of a tap also drops the kept copy, so the place is not opened again later.
+    navigator.serviceWorker.addEventListener("message", (event) => {
+      openNotified(event.data);
+      if (!event.data?.taken) askPlace();
+    });
+    askPlace();
+    document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") askPlace(); });
+    addEventListener("focus", askPlace);
   }
 }
 
