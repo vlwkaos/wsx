@@ -27,7 +27,7 @@ Take spacing and taste from well-made apps, then change the shared tokens and pa
 7. **Box in a box.** At most one surface around a group. Inside it: rows split by hairlines, or space. The tray is the top of the composer card, not a second card above it. Its rows are not cards.
 8. **Focus.** A card's own edge takes the accent. Nothing inside it draws a second ring.
 9. **Color.** One accent for "active / yours / working" on every surface. A speaker's color is on their name only, never on a box, bar or tint. The bands of the tray ("Moving", "Waiting") are muted words.
-10. **One line where one line fits.** Top row: name, role, then the model, or the typing dots in the model's place. A message's time sits on its speaker line.
+10. **One line where one line fits.** Top row: name, role, then the model, or the typing mark (one dot) in the model's place. A message's time sits on its speaker line.
 
 ## Shared parts (step 2 builds these, each once)
 
@@ -72,7 +72,7 @@ design-linted by `node docs/design/web-polish/render.mjs` (0 errors on each page
 
 ![Attachments](web-polish/attach.png)
 
-**Top row while the lead writes.** The dots sit after "lead" on the one line.
+**Top row while the lead writes.** The mark (one dot since task 650; three dots in the picture) sits after "lead" on the one line.
 
 ![Typing](web-polish/typing.png)
 

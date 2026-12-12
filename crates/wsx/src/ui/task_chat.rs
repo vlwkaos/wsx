@@ -1569,8 +1569,23 @@ mod tests {
         ];
         let rows = vec![row];
         let opened = HashSet::from(["talk-1".to_string()]);
-        let layout = row_lines(&rows, 0, 40, None, None, &opened, &HashMap::new(), &[], "mine");
-        let text = |line: &Line| line.spans.iter().map(|s| s.content.as_ref()).collect::<String>();
+        let layout = row_lines(
+            &rows,
+            0,
+            40,
+            None,
+            None,
+            &opened,
+            &HashMap::new(),
+            &[],
+            "mine",
+        );
+        let text = |line: &Line| {
+            line.spans
+                .iter()
+                .map(|s| s.content.as_ref())
+                .collect::<String>()
+        };
         let named = |name: &str| {
             layout
                 .lines
@@ -1579,8 +1594,14 @@ mod tests {
                 .unwrap_or_else(|| panic!("no line for {name}"))
         };
         assert_eq!(text(named("Beaver")), "  Beaver: one");
-        assert!(layout.lines.iter().any(|line| text(line) == "          second paragraph"));
-        assert!(!layout.lines.iter().any(|line| text(line).contains("(lead)")));
+        assert!(layout
+            .lines
+            .iter()
+            .any(|line| text(line) == "          second paragraph"));
+        assert!(!layout
+            .lines
+            .iter()
+            .any(|line| text(line).contains("(lead)")));
         let color = |name: &str| named(name).spans[1].style.fg;
         assert_eq!(color("Beaver"), Some(theme::lead_color("chat:other")));
         assert_eq!(color("Rowan"), Some(theme::lead_color("mine")));

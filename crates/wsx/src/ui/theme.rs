@@ -27,8 +27,15 @@ pub fn lead_color(key: &str) -> Color {
         .strip_prefix("chat:")
         .unwrap_or(key)
         .chars()
-        .fold(0u32, |hash, char| hash.wrapping_mul(31).wrapping_add(char as u32));
-    [IDLE, DONE, Color::Rgb(240, 137, 196), Color::Rgb(169, 209, 106)][hash as usize % 4]
+        .fold(0u32, |hash, char| {
+            hash.wrapping_mul(31).wrapping_add(char as u32)
+        });
+    [
+        IDLE,
+        DONE,
+        Color::Rgb(240, 137, 196),
+        Color::Rgb(169, 209, 106),
+    ][hash as usize % 4]
 }
 pub const BLOCKED: Color = Color::Rgb(234, 105, 126);
 pub const UNKNOWN: Color = Color::Rgb(99, 108, 123);
