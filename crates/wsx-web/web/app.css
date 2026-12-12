@@ -942,8 +942,8 @@ a.bubble-author { align-self: flex-start; display: flex; align-items: center; mi
 .thread-card { display: flex; flex-direction: column; gap: var(--space-1); min-height: var(--size-control); padding: var(--space-2) var(--space-3); border: var(--border-width) solid var(--color-hairline); border-radius: var(--radius-control); color: var(--color-text); text-decoration: none; }
 .thread-card-where { font-size: var(--font-size-sm); font-weight: var(--font-weight-medium); color: var(--color-accent); }
 .thread-card-words { font-size: var(--font-size-sm); overflow-wrap: anywhere; }
-/* ^ The card is its own box. */
-.bubble-box:has(> .bubble-body > .thread-card) { padding: 0; border: 0; background: none; }
+/* ^ A pointer's card, alone in its body, is its own box; a card under words stays in the bubble. */
+.bubble-box:has(> .bubble-body > .thread-card:only-child) { padding: 0; border: 0; background: none; }
 /* An approval under the bubble that asks (tasks.js `Approval`): its words over Deny and Approve, then one line of what came of it. */
 .ask-label { margin: var(--space-2) 0 0; font-size: var(--font-size-sm); font-weight: var(--font-weight-medium); color: var(--color-attention); overflow-wrap: anywhere; }
 .bubble-box > .status-line { margin-top: var(--space-2); padding-inline: 0; }
