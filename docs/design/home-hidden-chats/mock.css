@@ -1,7 +1,6 @@
-/* Only what the build adds to app.css: the Project field as a button, and the Hidden rows' actions. */
+/* Only what the build adds to app.css: the Project field as a button, the Hidden rows' actions, the sheet's group labels. */
 .field-pick { display: flex; align-items: center; justify-content: space-between; gap: var(--space-2); width: 100%; text-align: left; cursor: pointer; }
 .field-pick .icon { flex: none; width: 1em; height: 1em; transform: rotate(90deg); color: var(--color-muted); }
-.hidden-row .row-head { gap: var(--space-2); }
 .hidden-row .row-actions { gap: var(--space-2); }
 .pick-group { margin: var(--space-2) var(--space-2) var(--space-1); }
 /* The project sheet's lists sit flat on the sheet (no box in a box); "Add project…" is a plain one-line row. */
