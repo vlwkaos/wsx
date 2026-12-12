@@ -59,6 +59,13 @@ if (args[0] === "--tui") {
   // ^ The top bar keeps no deploy word; the line stands over the composer, nothing between.
   if (/deploy/.test(during.state) || during.bar !== before.bar) throw new Error(`the top bar changed: ${JSON.stringify({ before, during })}`);
   if (!(during.lineBottom <= during.composerTop && during.composerTop - during.lineBottom < 16)) throw new Error(`the line is not over the composer: ${JSON.stringify(during)}`);
+  // ^ The look as numbers: a hairline above and below, none at the sides, the prompt symbol first.
+  const edges = await page.evaluate(`(() => { const line = document.querySelector('.deploy-line'); const style = getComputedStyle(line);
+    return { top: style.borderTopWidth, bottom: style.borderBottomWidth, left: style.borderLeftWidth, right: style.borderRightWidth,
+      first: line.textContent.trim()[0], lines: document.querySelectorAll('.deploy-line').length }; })()`);
+  if (edges.top === "0px" || edges.bottom === "0px" || edges.left !== "0px" || edges.right !== "0px" || edges.first !== ">" || edges.lines !== 1) {
+    throw new Error(`the line is not a prompt between two rules: ${JSON.stringify(edges)}`);
+  }
   await shot("chat-during-390");
   const lint = designLint({ evaluate: page.evaluate, captures: process.env.WSX_TEST_WORK, file: "deploy" });
   await lint.lint("chat-deploying");
@@ -76,9 +83,10 @@ if (args[0] === "--tui") {
   await page.until(`!document.querySelector('.deploy-line') && document.querySelectorAll('.log .note').length > ${before.notes.length}`, "the line did not go, or the chat has no new end note", 30);
   const after = await boxes();
   await shot("chat-after-390");
+  if (after.notes.length !== before.notes.length + 1) throw new Error(`the end is not one note: ${JSON.stringify({ before: before.notes, after: after.notes })}`);
   if (after.notes.at(-1) !== "deploy done") throw new Error(`the end is not the last note: ${JSON.stringify(after.notes)}`);
   if (after.bar !== before.bar || /deploy /.test(after.state)) throw new Error(`the top bar changed: ${JSON.stringify({ before, after })}`);
-  console.log(`web 390: top bar "${before.state}" before, "${during.state}" during; line "${during.line}"; after: notes ${JSON.stringify(after.notes)}`);
+  console.log(`web 390: top bar "${before.state}" before, "${during.state}" during; line "${during.line}" borders ${JSON.stringify(edges)}; after: notes ${JSON.stringify(after.notes)}`);
 }
 await page.cleanup();
 process.exit(0);
