@@ -1,6 +1,7 @@
 //! The web client's files are served as written, with no build step: a name a change leaves
 //! undeclared (`chatIn` after the To check removal) throws at render and blanks the page. oxlint's
-//! `no-undef` (`.oxlintrc.json`, pinned in `package.json`) finds it before a land or a deploy.
+//! `no-undef` (`.oxlintrc.json`, pinned in `package.json`) finds it before a land or a deploy, and
+//! `import/named` finds an import of an export a change removed, which stops the module loading.
 
 use std::path::Path;
 use std::process::Command;
