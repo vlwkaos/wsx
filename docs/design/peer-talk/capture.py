@@ -127,11 +127,39 @@ def web_pictures():
         stop(env, daemon)
 
 
+def check_tui(screens):
+    """What the owner reads in the terminal: each direction's head with its count, `Talked to` gone, the other chat's name
+    and its lead in the peer color (the TUI's IDLE gold), this lead in its own (DONE teal), each opened message under its
+    writer's name."""
+    idle, done = [226, 190, 118], [91, 199, 188]
+    lines = {name: ["".join(cell[0] for cell in row) for row in rows] for name, rows in screens.items()}
+
+    def color(name, line, word):
+        at = lines[name][line].index(word)
+        return list(screens[name][line][at][1])
+
+    def at(name, text):
+        found = [i for i, line in enumerate(lines[name]) if text in line]
+        assert found, f"{name}: no line with {text!r}:\n" + "\n".join(lines[name])
+        return found[0]
+
+    for name in screens:
+        assert not any("Talked to" in line for line in lines[name]), f"{name} still says Talked to"
+    for head in ("from wsx · 1 message  Show", "to wsx · 1 message  Show"):
+        at("folded", head)
+    received, sent = at("opened", "from wsx · 1 message  Hide"), at("opened", "to wsx · 1 message  Hide")
+    assert "Rowan (lead)" in lines["opened"][received + 1] and "Beaver (lead)" in lines["opened"][sent + 1], lines["opened"]
+    assert color("opened", received, "wsx") == idle and color("opened", sent, "wsx") == idle
+    assert color("opened", received + 1, "Rowan") == idle and color("opened", sent + 1, "Beaver") == done
+    print("TUI checks: from/to heads, no Talked to, name colors, writers under their heads")
+
+
 def tui_pictures():
     work, demo, env, run, daemon = stage("tui")
     cells = work / "tui"
     cells.mkdir()
     tui = None
+    screens = {}
 
     def screen(name, wait=1.5):
         time.sleep(wait)
@@ -140,6 +168,7 @@ def tui_pictures():
                     for texts, styles in zip(tui.view.grid, tui.view.styles)]
         rows = rows[: max(i for i, row in enumerate(rows) if "".join(cell[0] for cell in row).strip()) + 1]
         (cells / f"tui-{name}-80.json").write_text(json.dumps(rows))
+        screens[name] = rows
         print(f"--- {name}\n" + "\n".join("".join(cell[0] for cell in row).rstrip() for row in rows))
 
     try:
@@ -154,6 +183,7 @@ def tui_pictures():
             tui.send(keys)
             time.sleep(0.6)
         screen("opened")
+        check_tui(screens)
     finally:
         if tui:
             tui.close()

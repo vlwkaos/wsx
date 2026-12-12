@@ -26,5 +26,5 @@ The case is iam-studio's main chat: Rowan (wsx's lead) wrote to Beaver (this cha
 `python3 -B docs/design/peer-talk/capture.py` builds wsx, stages the two projects under `.work/pt` and takes the
 pictures again: the web by real presses (`capture.mjs`, which fails when a head is not `from wsx · 1 message` /
 `to wsx · 1 message`, when the page says `Talked to`, when the two writers share a colour, or when the design lint
-errors) and the TUI by keys (`]` steps to a card's Show, Enter opens it). Chrome needs `--no-sandbox` inside the task
+errors) and the TUI by keys (`]` steps to a card's Show, Enter opens it), whose screen `check_tui` asserts: both heads with their count, no `Talked to`, the names in the peer colour (the lead's own in its colour), each message under its writer. Chrome needs `--no-sandbox` inside the task
 boundary; `capture.py` writes the wrapper itself.
