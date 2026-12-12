@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-"""Captures the chat's header with and without a running deploy, in a wsx of its own under .work/dr: the web at 390 px
-(capture.mjs, which also asserts that the conversation does not move) and the TUI at 80 columns, into built/. The deploy
+"""Captures the chat with and without a running deploy line, in a wsx of its own under .work/dr: the web at 390 px
+(capture.mjs, with the keyboard closed and open) and the TUI at 80 columns, into built/. The deploy
 is a real `wsx project deploy` whose command waits for a file. Build first (`cargo build -p wsx -p wsx-daemon`), then,
 from the repository:
     python3 -B docs/design/deploy-running/capture.py"""
@@ -60,7 +60,7 @@ try:
     # ^ A short conversation, written as the host logs one: no agent starts inside a task's boundary.
     log.write_text("".join(json.dumps(entry) + "\n" for entry in [
         {"id": 1, "unix_ms": now - 600_000, "kind": "message", "from": "owner", "text": "Land the search fix."},
-        {"id": 2, "unix_ms": now - 590_000, "kind": "reply", "to": [1], "text": "Landed. The deploy runs after it."},
+        {"id": 2, "unix_ms": now - 590_000, "kind": "reply", "answers": [1], "text": "Landed. The deploy runs after it."},
     ]))
 
     def since(minutes):
@@ -88,20 +88,21 @@ try:
         tui.wait_text(r"demo", "Home shows no chat row", seconds=30, idle=0.5)
         tui.send("\r")
         tui.wait_text(r"Landed\. The deploy runs", "the chat did not open", seconds=30, idle=0.5)
-        before = save(tui, "before")
+        save(tui, "before")
         run("wsx", "project", "deploy", "-p", "demo")
         since(7)
-        tui.wait_text(r"deploying [0-9a-f]{8} · 7m", "the header says no deploy", seconds=30, idle=0.5)
+        tui.wait_text(r"> deploying [0-9a-f]{8} · 7m", "no deploy line over the message line", seconds=30, idle=0.5)
         during = save(tui, "during")
+        assert not any("deploying" in line for line in during[:3]), f"the header names the deploy: {during[:3]}"
+        at = next(at for at, line in enumerate(during) if line.startswith("> deploying") or " > deploying" in line)
+        assert set(during[at - 1].strip()) == {"─"} == set(during[at + 1].strip()), "the line has no rule above and below"
         go.touch()
         deadline = time.monotonic() + 30
-        while "deploying " in tui.text():
+        while "deploying " in tui.text() or "deploy done" not in tui.text():
             assert time.monotonic() < deadline, tui.text()
             time.sleep(0.5)
         after = save(tui, "after")
-        row = lambda lines: next(at for at, line in enumerate(lines) if "Land the search fix." in line)
-        assert row(before) == row(during) == row(after), (row(before), row(during), row(after))
-        print(f"TUI: the first message stays on row {row(before)} before, during and after the deploy")
+        print("TUI: the deploy line is between two rules over the message line, not in the header, and ends as the note 'deploy done'")
         go.unlink()
     finally:
         tui.close()

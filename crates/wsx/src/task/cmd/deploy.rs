@@ -15,7 +15,7 @@ use wsx_core::config::project::load_task_config;
 use wsx_core::git::ssh_agent;
 use wsx_core::ops;
 use wsx_core::runtime;
-use wsx_core::task::chat_host::{ApprovalAction, ApprovalLine};
+use wsx_core::task::chat_host::{ApprovalAction, ApprovalLine, ChatEvent};
 use wsx_core::task::checks::{self};
 use wsx_core::task::ledger::{default_ref, deploy_status, kind_name, made_live};
 use wsx_core::task::owner::{self};
@@ -511,8 +511,18 @@ pub(crate) fn deploy(
         output: (!succeeded).then(|| output.clone()),
     };
     store::append_deploy(&project_id, &record)?;
-    // ^ The record has the run now: it no longer reads as running.
+    // ^ The record has the run now: it no longer reads as running. The main chat says how it ended.
     drop(shown);
+    let ended = ChatEvent::DeployEnded {
+        release: kind == DeployKind::Release,
+        ok: succeeded,
+        live: record.live.clone().unwrap_or_default(),
+    };
+    if let Err(error) = store::ChatDir::main(&project_id)
+        .and_then(|chat| chat.map_or(Ok(()), |chat| chat.append(ended)))
+    {
+        eprintln!("cannot note the end in the main chat: {error}");
+    }
     removed.with_context(|| {
         format!(
             "the {name} was recorded, but its copy {} remains",

@@ -1,5 +1,7 @@
 # Where a running deploy shows (owner wsx 7594)
 
+**Decided (owner wsx 7594, 7622): A, drawn as the terminal's prompt line, not a pill**: `> deploying a4538f1 · 2m` between two hairlines, no side borders, over the text box. Built; its captures are in [../deploy-running/](../deploy-running/README.md). The mockups below are the options as asked.
+
 > "deploying indicator can move to bottom area I think floating above text box or sth or inside chat transcript"
 
 This replaces the 12-10 rule (`docs/design/deploy-running/`): a running deploy no longer takes the

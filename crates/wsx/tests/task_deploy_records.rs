@@ -325,6 +325,21 @@ fn a_failed_release_is_recorded_with_the_end_of_its_output_and_the_ledger_shows_
         "{status}"
     );
     assert_eq!(failed["commit"], tip.as_str());
+    // ^ The main chat says how the run ended: one entry, which the chat draws as the note
+    // "release failed".
+    let ended = until("the main chat notes the end", || {
+        fs::read_dir(fixture.root.join("state/wsx/tasks/chats"))
+            .ok()?
+            .filter_map(|dir| fs::read_to_string(dir.ok()?.path().join("log.jsonl")).ok())
+            .flat_map(|log| log.lines().map(str::to_string).collect::<Vec<_>>())
+            .filter_map(|line| serde_json::from_str::<Value>(&line).ok())
+            .find(|entry| entry["kind"] == "deploy_ended")
+    });
+    assert_eq!(
+        (&ended["release"], &ended["ok"]),
+        (&true.into(), &false.into()),
+        "{ended}"
+    );
     // ^ The last 40 lines: the command's own end, then a line that says which ssh agent was asked
     // (or why none) as a refused push does.
     let lines: Vec<&str> = failed["output"].as_str().unwrap().lines().collect();

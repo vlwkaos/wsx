@@ -47,9 +47,11 @@ pub fn render(frame: &mut Frame, area: Rect, chat: &ChatScreen, areas: &Areas) {
     let rows_left = usize::from(inner.height.saturating_sub(top.len() as u16)).max(1);
     let (composed, cursor) = composer(chat, width, rows_left, areas.composer_lines.get());
     let composer_height = composed.len() as u16;
+    let deploy = deploy_lines(chat, width, inner.height > 12);
+    let deploy_height = deploy.len() as u16;
     let room = inner
         .height
-        .saturating_sub(top.len() as u16 + composer_height);
+        .saturating_sub(top.len() as u16 + composer_height + deploy_height);
     // ^ The message line's list takes at most a third of the height, above the line, under a rule
     // that parts it from the messages.
     let offers = chat.offers();
@@ -158,8 +160,10 @@ pub fn render(frame: &mut Frame, area: Rect, chat: &ChatScreen, areas: &Areas) {
     }
     let composer_top = inner.height - composer_height;
     frame.render_widget(Paragraph::new(composed), row(composer_top, composer_height));
+    let deploy_top = composer_top - deploy_height;
+    frame.render_widget(Paragraph::new(deploy), row(deploy_top, deploy_height));
     if offers_height > 0 {
-        let area = row(composer_top - offers_height, offers_height);
+        let area = row(deploy_top - offers_height, offers_height);
         if rule > 0 {
             let line = Line::styled("─".repeat(width), Style::default().fg(theme::TEXT_SUBTLE));
             frame.render_widget(Paragraph::new(line), row(area.y - inner.y - 1, rule));
@@ -586,9 +590,9 @@ fn heading(chat: &ChatScreen, width: usize) -> Line<'static> {
     ])
 }
 
-/// A read failure, else what the last action said (after the running deploy, unless it failed),
-/// else what runs (after the running deploy), else a running deploy, else the pause of a usage limit (the header's second
-/// line on the web). The line is there when empty too, so nothing under it moves.
+/// A read failure, else what the last action said, else what runs, else the pause of a usage
+/// limit (the header's second line on the web). The line is there when empty too, so nothing under
+/// it moves. A running deploy is not here: it is `deploy_lines`, over the message line.
 fn status(chat: &ChatScreen, width: usize, spinner: char) -> Line<'static> {
     let (text, color) = if let Some(error) = &chat.error {
         (format!("Could not read the chat: {error}"), theme::ERROR)
@@ -600,23 +604,11 @@ fn status(chat: &ChatScreen, width: usize, spinner: char) -> Line<'static> {
         } else {
             theme::TEXT_MUTED
         };
-        // ^ "Sent" stays until the next action: a running deploy must not wait for it.
-        let words = match &chat.deploying {
-            Some(deploying) if !failed => format!("{deploying} · {words}"),
-            _ => words.clone(),
-        };
-        (words, color)
+        (words.clone(), color)
     } else if chat.busy {
         let doing = chat.activity.as_deref().unwrap_or("thinking");
         let working = format!("{spinner} {} (lead) is working: {doing}", chat.who());
-        // ^ A running deploy shows beside the lead's work, first, so a cut keeps it.
-        let words = match &chat.deploying {
-            Some(deploying) => format!("{deploying} · {working}"),
-            None => working,
-        };
-        (words, theme::WORKING)
-    } else if let Some(deploying) = &chat.deploying {
-        (deploying.clone(), theme::WORKING)
+        (working, theme::WORKING)
     } else if let Some(until) = &chat.paused_until {
         (
             format!("{} paused until {until}", chat.who()),
@@ -626,6 +618,21 @@ fn status(chat: &ChatScreen, width: usize, spinner: char) -> Line<'static> {
         (String::new(), theme::TEXT_MUTED)
     };
     Line::styled(truncate_to_width(&text, width), Style::default().fg(color))
+}
+
+/// A running deploy or release (`ChatScreen::deploying`) over the message line: the prompt's `>`
+/// and its words between two rules, as the web's `DeployLine`. None when the pane is short.
+fn deploy_lines(chat: &ChatScreen, width: usize, room: bool) -> Vec<Line<'static>> {
+    let Some(words) = chat.deploying.as_ref().filter(|_| room) else {
+        return Vec::new();
+    };
+    let rule = || Line::styled("─".repeat(width), Style::default().fg(theme::TEXT_SUBTLE));
+    let words = truncate_to_width(&format!("> {words}"), width);
+    vec![
+        rule(),
+        Line::styled(words, Style::default().fg(theme::WORKING)),
+        rule(),
+    ]
 }
 
 /// The main chat's last line while the lead answers in a thread (`ChatScreen::replying`), a
@@ -1549,15 +1556,34 @@ mod tests {
         );
         chat.busy = true;
         assert!(text(&chat).contains("is working"), "{}", text(&chat));
+        // ^ A running deploy is not a header word: it has its own lines over the message line.
         chat.deploying = Some("deploying 7f1d963c · 7m".into());
-        assert!(
-            text(&chat).starts_with("deploying 7f1d963c · 7m · "),
-            "{}",
-            text(&chat)
-        );
+        assert!(!text(&chat).contains("deploying"), "{}", text(&chat));
         chat.busy = false;
         chat.notice = Some(("Sent".into(), false));
-        assert_eq!(text(&chat), "deploying 7f1d963c · 7m · Sent");
+        assert_eq!(text(&chat), "Sent");
+        let lines = |chat: &ChatScreen, room| {
+            deploy_lines(chat, 40, room)
+                .iter()
+                .map(|line| {
+                    line.spans
+                        .iter()
+                        .map(|span| span.content.as_ref())
+                        .collect::<String>()
+                })
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            lines(&chat, true),
+            [
+                "─".repeat(40),
+                "> deploying 7f1d963c · 7m".into(),
+                "─".repeat(40)
+            ]
+        );
+        assert!(lines(&chat, false).is_empty());
+        chat.deploying = None;
+        assert!(lines(&chat, true).is_empty());
     }
 
     #[test]

@@ -68,7 +68,9 @@ The chat window is one screen: `#/c/<chat>[/<sheet>]`; a sheet is `thread/<row k
 
 `crates/wsx-web/web/tasks.js`, `task-words.js` (stages, status words, chips) and `bubbles.js`.
 
-**Top row**: back, the project, then the chat's name, and on a second line its agent's name and the model, or in the model's place one state while it matters ("stopped", the typing dots, a running deploy or release as "deploying 7f1d963c · 7m" from the overview's `deploying`, or "paused until"; the line keeps its height, so nothing under it moves; on a phone a running deploy takes the line without the lead's name), *Find in chat*, *Panels* when the project has a panel, the shell icon where the site shows the terminal and grants `session_start` and `terminal_input` (the TUI's `S` session, `POST api/projects/<project>/shell` → `{session_id}`), and `⋯`: *Sessions* and *Media*. The icons stay at every width. Routines are a pill by the composer, not a header button.
+**Top row**: back, the project, then the chat's name, and on a second line its agent's name and the model, or in the model's place one state while it matters ("stopped", the typing dots or "paused until"; the line keeps its height, so nothing under it moves), *Find in chat*, *Panels* when the project has a panel, the shell icon where the site shows the terminal and grants `session_start` and `terminal_input` (the TUI's `S` session, `POST api/projects/<project>/shell` → `{session_id}`), and `⋯`: *Sessions* and *Media*. The icons stay at every width. Routines are a pill by the composer, not a header button.
+
+**A running deploy** shows over the composer, not in the top row: `> deploying 7f1d963c · 7m` (`releasing` for a release; from the overview's `deploying`) in the terminal font between two hairlines, gone when the run ends. The end is a note in the project's main chat (`deploy_ended` in its log): `#640 live` for the tasks it put live, else `deploy done`, `deploy failed` (`release ...` for a release).
 
 **Bubbles**
 

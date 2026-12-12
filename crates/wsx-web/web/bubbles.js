@@ -213,18 +213,23 @@ export function CheckBubble({ project, row, names, fresh, onReply, link }) {
 // Whether the lead's own bubble is the last row of the chat, with no other speaker's row after
 // it: the typing bubble then joins it and leaves out the name (an owner message, even one still
 // sending, puts the name back).
-// The header's second line while the lead is stopped or typing, a deploy or release runs
-// (`running`, wsx-core `ledger::running_deploy`) or a usage limit pauses the lead
-// (`chat::paused_until`); nothing otherwise. A running deploy shows beside the typing too.
-export const managerState = (chat, typing, stopped, running, now) => (typing ? ["typing", running && runningWords(running, now)].filter(Boolean).join(" · ")
-  : stopped ? "stopped" : running ? runningWords(running, now)
+// The header's second line while the lead is stopped or typing, or a usage limit pauses it
+// (`chat::paused_until`); nothing otherwise. A running deploy is `DeployLine`, over the composer.
+export const managerState = (chat, typing, stopped) => (typing ? "typing" : stopped ? "stopped"
   : chat?.paused_until ? `paused until ${chat.paused_until}` : "");
 
 // "deploying 7f1d963c · 7m"; the minutes from the first full one (the TUI's `deploy_words`).
-function runningWords({ kind, commit, since_unix_ms }, now) {
+export function deployWords({ kind, commit, since_unix_ms }, now) {
   const minutes = Math.floor((now - since_unix_ms) / 60_000);
   return `${kind === "release" ? "releasing" : "deploying"} ${short(commit)}${minutes > 0 ? ` · ${minutes}m` : ""}`;
 }
+
+// A running deploy or release (`overview.deploying`): the terminal's prompt line between two
+// hairlines, just over the composer, gone when the run ends (its end is a note in the chat).
+export const DeployLine = ({ running, now }) => html`
+  <p class="deploy-line" role="status" style="margin: 0 var(--column-inset) var(--space-1); padding: var(--space-1) 0; border-block: var(--border-width) solid var(--color-hairline); font: var(--font-size-sm) var(--font-terminal); color: var(--color-working)">
+    <span aria-hidden="true">${"> "}</span>${deployWords(running, now)}
+  </p>`;
 export const leadSpeaksLast = (rows) => rows.at(-1)?.kind === "message" && rows.at(-1).author === "manager";
 
 // The manager writes: three dots, still where the user asked for less motion. `line` is the last

@@ -36,9 +36,12 @@ if (args[0] === "--tui") {
 } else {
   const [url, code] = args;
   const wsx = JSON.parse(args[3]);
-  const boxes = () => page.evaluate(`(() => { const box = (selector) => document.querySelector(selector).getBoundingClientRect(); const state = document.querySelector('.bar-state'); return {
-    bar: box('.page.manager > .bar').height, log: box('.page.manager .log').top, state: state?.textContent ?? "", cut: state ? state.scrollWidth - state.clientWidth : 0,
-    right: state ? state.getBoundingClientRect().right : 0, tools: box('.bar-tools').left }; })()`);
+  // ^ The header, and the deploy line over the composer, as the page draws them.
+  const boxes = () => page.evaluate(`(() => { const box = (selector) => document.querySelector(selector)?.getBoundingClientRect();
+    const line = document.querySelector('.deploy-line'); const composer = box('.composer');
+    return { bar: box('.page.manager > .bar').height, state: document.querySelector('.bar-state')?.textContent ?? "",
+      line: line?.textContent.trim() ?? "", lineBottom: line ? line.getBoundingClientRect().bottom : null, composerTop: composer?.top ?? null,
+      notes: [...document.querySelectorAll('.log .note')].map((note) => note.textContent) }; })()`);
   await page.viewport(390, 844, 2);
   await pair(page, url, code);
   await page.send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-reduced-motion", value: "reduce" }] });
@@ -48,28 +51,34 @@ if (args[0] === "--tui") {
   const before = await boxes();
   await shot("chat-before-390");
   execFileSync("wsx", ["project", "deploy", "-p", "demo"], { cwd: wsx.cwd, env: wsx.env });
-  await page.until("document.querySelector('.bar-state')?.textContent.startsWith('deploying ')", "the open chat says no deploy", 30);
+  await page.until("document.querySelector('.deploy-line')?.textContent.trim().startsWith('> deploying ')", "the open chat shows no deploy line", 30);
   const record = JSON.parse(fs.readFileSync(wsx.record, "utf8"));
   fs.writeFileSync(wsx.record, JSON.stringify({ ...record, since_unix_ms: record.since_unix_ms - 7 * 60_000 }));
-  await page.until("document.querySelector('.bar-state')?.textContent.endsWith('7m')", "no minutes", 60);
+  await page.until("document.querySelector('.deploy-line')?.textContent.trim().endsWith('7m')", "no minutes", 60);
   const during = await boxes();
+  // ^ The top bar keeps no deploy word; the line stands over the composer, nothing between.
+  if (/deploy/.test(during.state) || during.bar !== before.bar) throw new Error(`the top bar changed: ${JSON.stringify({ before, during })}`);
+  if (!(during.lineBottom <= during.composerTop && during.composerTop - during.lineBottom < 16)) throw new Error(`the line is not over the composer: ${JSON.stringify(during)}`);
   await shot("chat-during-390");
   const lint = designLint({ evaluate: page.evaluate, captures: process.env.WSX_TEST_WORK, file: "deploy" });
   await lint.lint("chat-deploying");
+  // ^ The on-screen keyboard open: the line goes up with the composer.
+  await page.evaluate("document.querySelector('.composer-field')?.focus()");
+  await page.keyboard(500);
+  await pause(400);
+  const keyed = await boxes();
+  if (!(keyed.line === during.line && keyed.lineBottom <= keyed.composerTop)) throw new Error(`the keyboard moved the line off the composer: ${JSON.stringify(keyed)}`);
+  await shot("chat-during-keyboard-390");
+  await lint.lint("chat-deploying-keyboard");
   await lint.finish((message) => { throw new Error(message); });
-  // ^ The most tools this header has: a project with a panel adds one more icon.
-  const four = await page.evaluate(`(() => { const tools = document.querySelector('.bar-tools'); const extra = tools.querySelector('.icon-button').cloneNode(true); tools.prepend(extra);
-    const out = { right: document.querySelector('.bar-state').getBoundingClientRect().right, tools: tools.getBoundingClientRect().left }; extra.remove(); return out; })()`);
-  if (four.right > four.tools) throw new Error(`the state does not fit beside four tools: ${JSON.stringify(four)}`);
-  console.log(JSON.stringify({ before, during }));
+  await page.keyboard(null);
   fs.writeFileSync(wsx.go, "");
-  await page.until("!document.querySelector('.bar-state')", "the state did not go", 30);
+  await page.until(`!document.querySelector('.deploy-line') && document.querySelectorAll('.log .note').length > ${before.notes.length}`, "the line did not go, or the chat has no new end note", 30);
   const after = await boxes();
-  for (const [name, box] of Object.entries({ during, after })) {
-    if (box.bar !== before.bar || box.log !== before.log) throw new Error(`${name}: the header or the conversation moved: ${JSON.stringify({ before, box })}`);
-  }
-  if (during.cut > 0 || during.right > during.tools) throw new Error(`the state does not fit: ${JSON.stringify(during)}`);
-  console.log(`web 390: header ${before.bar}px, conversation top ${before.log}px before, during ("${during.state}") and after`);
+  await shot("chat-after-390");
+  if (after.notes.at(-1) !== "deploy done") throw new Error(`the end is not the last note: ${JSON.stringify(after.notes)}`);
+  if (after.bar !== before.bar || /deploy /.test(after.state)) throw new Error(`the top bar changed: ${JSON.stringify({ before, after })}`);
+  console.log(`web 390: top bar "${before.state}" before, "${during.state}" during; line "${during.line}"; after: notes ${JSON.stringify(after.notes)}`);
 }
 await page.cleanup();
 process.exit(0);

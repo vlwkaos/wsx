@@ -8,7 +8,7 @@ import { backTarget, can, chatHash, goBack, leaveFor, sheetHash, shows, stackUnd
 import { Back, confirmDialog, MoreMenu, PrivateMark, SheetPage, toast, useWide } from "./ui.js";
 import { STATE_WORDS, ThreadLink, ThreadPage, threadsOf } from "./threads.js";
 import { ComposerBox, grow, JumpButton, Suggestions, useDraft, useListKeys, useRecent, withNewLine } from "./chat.js";
-import { AskBubble, Bubble, CheckBubble, conversation, Dots, leadSpeaksLast, managerState, NeedLine, Replying, StatusLine, TalkLine, Typing } from "./bubbles.js";
+import { AskBubble, Bubble, CheckBubble, conversation, DeployLine, Dots, leadSpeaksLast, managerState, NeedLine, Replying, StatusLine, TalkLine, Typing } from "./bubbles.js";
 import { FindBar, FindButton } from "./find.js";
 import { markFound, useReply } from "./reply.js";
 import { useGesture, useKey } from "./interact.js";
@@ -809,8 +809,7 @@ export function Manager({ project: id, sheet = null, task = null, item = null, c
   // ^ One state in the header's second line, only while it matters: it takes the model's place, so
   // the line's height never changes (docs/web-client-tasks.md "Project screen"). Colour marks only
   // the owner's turn: danger for a stop.
-  const managerWord = managerState(chat, typing, stopped, overview?.deploying, now);
-  const deployingShown = !stopped && Boolean(overview?.deploying);
+  const managerWord = managerState(chat, typing, stopped);
   // ^ `inThread`: drawn in a thread's sheet, where a root has no bar. A waiting task's row has one
   // once its thread holds more than the ask and its To check items, as the TUI's (`thread_bars`).
   const draw = (row, isNew, inThread = false) => {
@@ -845,8 +844,8 @@ export function Manager({ project: id, sheet = null, task = null, item = null, c
         <span class="bar-label">${room ? shown : project.name}</span>${chat?.manager.private ? html`<${PrivateMark} />` : null}${chat?.changes?.files ? html`<span class="copy-count">${notApplied(chat.changes.files.length)}</span>` : null}
         ${chat && html`<span class="bar-projects">${[room && chat.manager.projects?.join(", "), `${chat.manager.name} (lead)`].filter(Boolean).join(" · ")}</span>`}
         ${!managerWord && chat?.manager.agent && html`<span class="bar-model" title="Model">${agentWords(chat.manager.agent)}</span>`}
-        ${managerWord && html`<span class="bar-state" key=${managerWord.replace(/ · .*/, "")} data-run=${deployingShown ? "" : undefined} data-tone=${typing || deployingShown ? "working" : stopped ? "danger" : null}>${typing
-          ? html`<span class="typing-dots"><span class="visually-hidden">typing</span><${Dots} /></span>${managerWord.slice("typing".length)}`
+        ${managerWord && html`<span class="bar-state" key=${managerWord.replace(/ · .*/, "")} data-tone=${typing ? "working" : stopped ? "danger" : null}>${typing
+          ? html`<span class="typing-dots"><span class="visually-hidden">typing</span><${Dots} /></span>`
           : managerWord}</span>`}
       </div>
       <div class="bar-tools">
@@ -889,6 +888,7 @@ export function Manager({ project: id, sheet = null, task = null, item = null, c
           </ul>`}
         ${!can("task_act") && reservoir}
         ${low && header}
+        ${overview?.deploying && html`<${DeployLine} running=${overview.deploying} now=${now} />`}
         ${!can("task_act") && html`<${Pills} counts=${counts} open=${tray} onToggle=${toggleTray} bar />`}
         ${can("task_act") && html`<${ManagerComposer} project=${id} room=${room} field=${field}
           pills=${html`<${Pills} counts=${counts} open=${tray} onToggle=${toggleTray} />`} tray=${reservoir}

@@ -1,21 +1,23 @@
-# A running deploy (task 617)
+# A running deploy (task 617, moved by wsx 7594 and 7622)
 
-While `wsx project deploy` or `release` runs, the open chat's second header line says
-`deploying 7f1d963c · 7m` (`releasing ...` for a release), on the web and in the TUI. It takes the
-place of the model on the web and the empty status line in the TUI, so nothing under it moves. On a
-phone it takes the line without the lead's name. The owner chose this line only; the Overview
-screens were removed with it.
+While `wsx project deploy` or `release` runs, the open chat shows `> deploying 7f1d963c · 7m`
+(`releasing ...` for a release) just over the text box, on the web and in the TUI: the terminal's
+prompt symbol and the words between two hairlines (rules in the TUI), no side borders. The top bar
+keeps only the lead's state (`typing`, `stopped`, `paused until`). The line is gone when the run
+ends, and the project's main chat gets one note: `#640 live`, `deploy done` or `deploy failed`.
+The design choice is in `docs/design/deploy-indicator/README.md` (option A).
 
 The step (`tests`, `install`) is left out: wsx runs any project's command, and the step lines this
 repository prints have already changed their format once (`== deploy step:` to `== live step:`).
 
-| | before | while a deploy runs |
-|---|---|---|
-| web, 390 px | ![](built/chat-before-390.png) | ![](built/chat-during-390.png) |
-| TUI, 80 columns | ![](built/tui-before-80.png) | ![](built/tui-during-80.png) |
+| | before | while a deploy runs | keyboard open | ended |
+|---|---|---|---|---|
+| web, 390 px | ![](built/chat-before-390.png) | ![](built/chat-during-390.png) | ![](built/chat-during-keyboard-390.png) | ![](built/chat-after-390.png) |
+| TUI, 80 columns | ![](built/tui-before-80.png) | ![](built/tui-during-80.png) | | ![](built/tui-after-80.png) |
 
-`python3 -B docs/design/deploy-running/capture.py` takes these again and fails when the header or
-the conversation moves (web: header height and the log's top; TUI: the first message's row).
+`python3 -B docs/design/deploy-running/capture.py` takes these again, with a real deploy, and fails
+when the top bar names the deploy, when the line is not over the composer or the message line, or
+when the end is not a new note.
 
 ## Lifecycle of the running record
 

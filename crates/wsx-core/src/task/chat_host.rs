@@ -245,6 +245,14 @@ pub enum ChatEvent {
     /// A private chat's copy of the project ended: its changed files went into the project, or
     /// the owner dropped them (`private_copy`).
     CopyEnded { applied: bool, files: u32 },
+    /// A deploy or release of the project ended (`wsx project deploy`): `ok`, and the landed tasks
+    /// it put live (`DeployRecord::live`). The chat shows one note. No turn reads it.
+    DeployEnded {
+        release: bool,
+        ok: bool,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        live: Vec<u32>,
+    },
     /// The router could not fork the owner's message `message` into chat `to`; the owner says it
     /// again.
     MoveFailed {

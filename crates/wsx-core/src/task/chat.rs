@@ -1575,6 +1575,12 @@ fn note_row(entry: &ChatEntry, names: &Names) -> Option<ChatRow> {
                 },
             ))
         }
+        ChatEvent::DeployEnded { release, ok, live } => Some(ChatRow::new(
+            RowKind::Note,
+            row_key(entry, "deployed"),
+            entry,
+            deploy_end_words(*release, *ok, live),
+        )),
         ChatEvent::MoveFailed { to, reason, .. } => Some(ChatRow::new(
             RowKind::Note,
             row_key(entry, &format!("move-failed-{to}")),
@@ -1582,6 +1588,19 @@ fn note_row(entry: &ChatEntry, names: &Names) -> Option<ChatRow> {
             format!("\u{2442} Not forked to {to}: {reason}; say it again"),
         )),
         _ => None,
+    }
+}
+
+/// The note a deploy's end leaves: the tasks it put live (`#640 live`), else its kind done or failed.
+fn deploy_end_words(release: bool, ok: bool, live: &[u32]) -> String {
+    let kind = if release { "release" } else { "deploy" };
+    match (ok, live.is_empty()) {
+        (false, _) => format!("{kind} failed"),
+        (true, true) => format!("{kind} done"),
+        (true, false) => {
+            let tasks: Vec<String> = live.iter().map(|id| format!("#{id}")).collect();
+            format!("{} live", tasks.join(" "))
+        }
     }
 }
 
@@ -1693,5 +1712,38 @@ mod tests {
         let (page, skipped) = chat_window(&log, &Window::Around(300, 250), &Names { own: "p" });
         assert_eq!((page.len(), skipped), (251, 49));
         assert_eq!(page.last().and_then(|entry| entry.id()), Some(300));
+    }
+
+    /// A deploy's end is one note: the tasks it put live, else its kind done or failed.
+    #[test]
+    fn a_deploys_end_is_one_note_with_the_tasks_it_put_live() {
+        let say = |event: serde_json::Value| {
+            let mut value = serde_json::json!({"unix_ms": 1, "kind": "deploy_ended"});
+            value
+                .as_object_mut()
+                .unwrap()
+                .extend(event.as_object().unwrap().clone());
+            let entry = serde_json::from_value::<ChatEntry>(value).unwrap();
+            let rows = chat_rows(&[&entry], &[], &[], &[], &Names { own: "p" });
+            assert_eq!(rows.len(), 1);
+            assert_eq!(rows[0].kind, RowKind::Note);
+            rows[0].text.clone()
+        };
+        assert_eq!(
+            say(serde_json::json!({"release": false, "ok": true, "live": [640]})),
+            "#640 live"
+        );
+        assert_eq!(
+            say(serde_json::json!({"release": false, "ok": true, "live": [640, 641]})),
+            "#640 #641 live"
+        );
+        assert_eq!(
+            say(serde_json::json!({"release": true, "ok": true})),
+            "release done"
+        );
+        assert_eq!(
+            say(serde_json::json!({"release": false, "ok": false})),
+            "deploy failed"
+        );
     }
 }

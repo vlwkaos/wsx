@@ -15,7 +15,7 @@ register(`data:text/javascript,${encodeURIComponent(`
 // they load: a chain of no-ops stands in for the ones that are only called, never read, here.
 const noop = new Proxy(function () {}, { get: () => noop, apply: () => noop });
 globalThis.markdownit = noop;
-const { conversation, leadSpeaksLast, managerState } = await import("../web/bubbles.js");
+const { conversation, deployWords, leadSpeaksLast, managerState } = await import("../web/bubbles.js");
 const { shownTrays, trayCounts, TRAYS } = await import("../web/trays.js");
 
 const lead = { kind: "message", author: "manager" };
@@ -69,9 +69,13 @@ test("the header says the pause until its time, and typing and a stop first", ()
   assert.equal(managerState({ paused_until: "13:30" }, true, false), "typing");
   assert.equal(managerState({ paused_until: "13:30" }, false, true), "stopped");
   assert.equal(managerState({ paused_until: null }, false, false), "");
+});
+
+test("a running deploy is words for the line over the composer, never a header state", () => {
   const run = { kind: "deploy", commit: "7f1d963c0000", since_unix_ms: 0 };
-  assert.equal(managerState({ paused_until: "13:30" }, false, false, run, 7 * 60_000), "deploying 7f1d963c · 7m");
-  assert.equal(managerState({}, true, false, run, 0), "typing · deploying 7f1d963c");
+  assert.equal(deployWords(run, 7 * 60_000), "deploying 7f1d963c · 7m");
+  assert.equal(deployWords({ ...run, kind: "release" }, 0), "releasing 7f1d963c");
+  assert.equal(managerState({}, false, false), "");
 });
 
 test("Threads is the one tray of the owner's turns: no tray of its own for them, the Home row counts open threads", () => {
