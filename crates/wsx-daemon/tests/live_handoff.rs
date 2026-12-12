@@ -391,10 +391,7 @@ fn daemon_handoff_preserves_live_shell_pid_and_io() {
     let tuis = (0..32)
         .map(|_| {
             let (tui, signals) = EventMonitor::start(client.clone()).unwrap();
-            assert_eq!(
-                signals.recv_timeout(Duration::from_secs(5)).unwrap(),
-                EventSignal::Connected(None)
-            );
+            assert_eq!(signals.recv().unwrap(), EventSignal::Connected(None));
             (tui, signals)
         })
         .collect::<Vec<_>>();
@@ -594,10 +591,7 @@ fn an_attached_tui_hears_of_a_daemon_that_died() {
     let client = start(&mut fixture, &binary);
     std::env::set_var("WSX_DAEMON_BIN", &binary);
     let (tui, signals) = EventMonitor::start(client).unwrap();
-    assert_eq!(
-        signals.recv_timeout(Duration::from_secs(5)).unwrap(),
-        EventSignal::Connected(None)
-    );
+    assert_eq!(signals.recv().unwrap(), EventSignal::Connected(None));
     fixture.source.as_mut().unwrap().kill().unwrap();
     loop {
         match signals.recv_timeout(Duration::from_millis(100)) {
@@ -1509,7 +1503,8 @@ fn opening_a_stream_and_waiting_on_an_exchange_go_on_through_a_handoff() {
     }
 }
 
-// ^ The repeat must not hide a daemon that died: both calls fail at once, not after a wait.
+// ^ The repeat must not hide a daemon that died: both calls fail with the dead socket's own
+// error (refused or gone), not with a retry or a timeout.
 #[test]
 fn a_daemon_that_died_is_reported_by_opening_a_stream_and_by_a_wait() {
     let mut fixture = Fixture::new();
@@ -1518,13 +1513,18 @@ fn a_daemon_that_died_is_reported_by_opening_a_stream_and_by_a_wait() {
     let pane = sessions(&client, "dead", &[("live", "sleep 60")])[0];
     fixture.source.as_mut().unwrap().kill().unwrap();
     fixture.source.as_mut().unwrap().wait().unwrap();
-    assert!(TerminalStream::connect(&client, pane, 100, true, 12, 60).is_err());
-    assert!(client
+    let dead = |kind: ErrorKind| matches!(kind, ErrorKind::ConnectionRefused | ErrorKind::NotFound);
+    let Err(opened) = TerminalStream::connect(&client, pane, 100, true, 12, 60) else {
+        panic!("a stream opened on a dead daemon");
+    };
+    assert!(dead(opened.kind()), "{opened:?}");
+    let waited = client
         .wait_agent_exchange(&Request::AgentExchangeWait {
             exchange_id: wsx_core::runtime::AgentExchangeId(1),
             after_revision: 0,
             timeout_ms: 1_000,
             include_frame: false,
         })
-        .is_err());
+        .unwrap_err();
+    assert!(dead(waited.kind()), "{waited:?}");
 }

@@ -42,7 +42,7 @@ fn config() -> String {
 fn say(fixture: &Fixture, text: &str) -> String {
     let said = fixture.json(&["chat", "say", "--to", "demo", text, "--json"]);
     let id = said["id"].as_u64().expect("message id");
-    fixture.wait("the lead's reply", || {
+    fixture.wait(|| {
         let log = fixture.json(&["chat", "read", "--chat", "demo", "--json"]);
         log["entries"]
             .as_array()
@@ -59,7 +59,7 @@ fn say(fixture: &Fixture, text: &str) -> String {
 }
 
 fn routine_output(fixture: &Fixture, mark: &str) -> String {
-    fixture.wait(&format!("a routine's stored output with {mark:?}"), || {
+    fixture.wait(|| {
         fixture
             .files_holding(&fixture.root, mark.as_bytes())
             .into_iter()
@@ -128,7 +128,7 @@ fn values_reach_project_commands_and_nothing_stored_holds_one() {
         ),
         "--json",
     ]);
-    let sum = fixture.wait("the session's mark", || {
+    let sum = fixture.wait(|| {
         fs::read_to_string(fixture.root.join("t/session-sum"))
             .ok()
             .filter(|text| text.ends_with('\n'))
@@ -161,7 +161,7 @@ fn values_reach_project_commands_and_nothing_stored_holds_one() {
 
     // ^ A panel's result.
     let client = wsx_core::runtime::Client::new(fixture.socket());
-    let panel = fixture.wait("the panel's result", || {
+    let panel = fixture.wait(|| {
         let view = wsx_core::panel::request(
             &client,
             Some(&demo),
@@ -193,7 +193,7 @@ fn values_reach_project_commands_and_nothing_stored_holds_one() {
     fixture.ok(&[
         "project", "deploy", "-p", "demo", "--commit", "main", "--json",
     ]);
-    let deployed = fixture.wait("the deploy's record", || {
+    let deployed = fixture.wait(|| {
         let status = fixture.json(&["project", "deployed", "-p", "demo", "--json"]);
         status["deploy"]["failed"]["output"]
             .as_str()
@@ -239,7 +239,7 @@ fn values_reach_project_commands_and_nothing_stored_holds_one() {
     fixture.ok(&["routine", "run", "agent", "-p", "demo"]);
     let agent = routine_output(&fixture, "agent ");
     assert_eq!(agent.trim(), "agent ‹DEPLOY_KEY›");
-    fixture.wait("the routine's event in the chat", || {
+    fixture.wait(|| {
         let log = fixture.ok(&["chat", "read", "--chat", "demo", "--json"]);
         log.contains("agent ‹DEPLOY_KEY›").then_some(())
     });
@@ -293,7 +293,7 @@ fn values_reach_project_commands_and_nothing_stored_holds_one() {
     assert!(new.status.success(), "{new:?}");
     let task: Value = serde_json::from_slice(&new.stdout).expect("task JSON");
     let id = task["id"].to_string();
-    fixture.wait("the task's checks", || {
+    fixture.wait(|| {
         let task = fixture.json(&["task", "show", &id, "-p", "demo", "--json"]);
         matches!(task["state"].as_str(), Some("ready" | "failed")).then_some(())
     });
@@ -320,11 +320,11 @@ fn values_reach_project_commands_and_nothing_stored_holds_one() {
     fixture.ok(&[
         "project", "deploy", "-p", "demo", "--commit", "main", "--json",
     ]);
-    fixture.wait("the restarting deploy's success", || {
+    fixture.wait(|| {
         let status = fixture.json(&["project", "deployed", "-p", "demo", "--json"]);
         status["deploy"]["commit"].as_str().map(|_| ())
     });
-    let restarted = fixture.wait("the deploy's output", || {
+    let restarted = fixture.wait(|| {
         fixture
             .files_holding(&fixture.root, "restarted ‹".as_bytes())
             .into_iter()

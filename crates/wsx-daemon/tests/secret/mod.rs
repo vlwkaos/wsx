@@ -191,7 +191,7 @@ impl Fixture {
     }
 
     /// Poll `test` until it answers; a hang is ended by nextest's slow-timeout.
-    pub fn wait<T>(&self, _label: &str, mut test: impl FnMut() -> Option<T>) -> T {
+    pub fn wait<T>(&self, mut test: impl FnMut() -> Option<T>) -> T {
         loop {
             if let Some(value) = test() {
                 return value;

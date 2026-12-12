@@ -53,7 +53,7 @@ fn a_sandboxed_peer_gets_no_value_and_makes_no_change() {
         "--json",
     ]);
     assert!(session.status.success(), "{session:?}");
-    let sum = fixture.wait("the sandboxed session's mark", || {
+    let sum = fixture.wait(|| {
         fs::read_to_string(&mark)
             .ok()
             .filter(|text| text.ends_with('\n'))

@@ -84,7 +84,6 @@ fn a_scenario_still_out_at_the_land_fails_in_the_chat_and_the_task_closes_after_
         fixture.entries(&task).iter().any(|e| e["kind"] == "closed")
     };
     assert!(!closed(&fixture), "the close waits for the scenario");
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
     let note = loop {
         let entries = fixture.json(&["chat", "read", "--json"])["entries"]
             .as_array()
@@ -96,7 +95,6 @@ fn a_scenario_still_out_at_the_land_fails_in_the_chat_and_the_task_closes_after_
         if let Some(note) = found {
             break note;
         }
-        assert!(std::time::Instant::now() < deadline, "no event in the chat");
         std::thread::sleep(std::time::Duration::from_millis(200));
     };
     let text = note["text"].as_str().unwrap();
