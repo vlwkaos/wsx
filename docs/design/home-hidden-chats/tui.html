@@ -33,21 +33,21 @@ const hidden = [tabs, ...main, row([["m b", "▾ Hidden"], ["f", " (3)"]]),
   ...chat("private-brain", "Basalt", "", "3h", "dgv3 · Noted: Thursday.", "sel"),
   ...chat("old-benchmarks", "Sorrel", "", "2d", "wsx · The run is saved under bench/."),
   ...chat("release-notes", "Birch", "", "5d", "dgv3 · Draft is in the notes."), "",
-  bar("HIDDEN", "(j/k)move (enter)open (d)close for good")].join("\n");
+  bar("HIDDEN", "(j/k)move (enter)open (d)close")].join("\n");
 const N = 66, cell = (parts, cls) => pad(parts, N, cls);
+const proj = (mark, name, count, age, cls) => cell([["", `${mark}${name.padEnd(10)}${count.padStart(7)}  ${age.padStart(3)}`]], cls);
 const form = box("New chat", [
   cell([["a", "project: dg"]]),
   cell([["m", "Recent"]]),
-  cell([["", "▌dgv3"], ["", " ".repeat(8)], ["", "5 chats  2m   ~/ws/dgv3"]], "sel"),
-  cell([["m", "All projects"]]),
-  cell([["", " dgv-tools  1 chat   9d   ~/ws/dgv-tools"]]),
+  proj("▌", "dgv3", "5 chats", "2m", "sel"),
+  cell([["m", "All"]]),
+  proj(" ", "dgv-tools", "1 chat", "9d"),
   cell([["", " Add project…"]]),
-  cell([]),
   cell([["", "name: research"]]), cell([["", "goal:"]]), cell([["", "agent: default (Claude Opus)"]]),
-], "Type to search  ↑↓ pick  Tab next  Enter create  Esc cancel");
+], "↑↓ move  Enter pick  Tab next  Esc cancel");
 const bring = box("New chat", [
   cell([["", "project: dgv3"]]), cell([["", "name: private-brain"]]),
-  cell([["a", "private-brain is hidden: Enter brings it back"]]), cell([["", "goal:"]]), cell([["", "agent: default (Claude Opus)"]]),
+  cell([["a", "Hidden chat"]]), cell([["", "goal:"]]), cell([["", "agent: default (Claude Opus)"]]),
 ], "Tab next  Enter bring back  Esc cancel");
 const part = (id, title, text) => `<section id="${id}"><h2>${title}</h2><pre>${text}</pre></section>`;
 out.innerHTML = part("home", "Home: Hidden folded", folded) + part("home-open", "Home: Hidden open, a hidden row selected", hidden)

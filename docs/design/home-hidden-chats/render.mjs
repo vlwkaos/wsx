@@ -39,11 +39,13 @@ const open = async (url, ready) => {
   await page.send("Page.navigate", { url });
   await page.until(`location.href === ${JSON.stringify(url)} && document.readyState === 'complete' && (${ready})`, url);
 };
-const SHOTS = [["new", "a-new-chat"], ["sheet", "b-project-sheet"], ["home", "c-home-hidden-folded"], ["hidden", "d-home-hidden-open"], ["name", "e-name-hidden"], ["at", "f-at-list-today"]];
+const SHOTS = [["new", "a-new-chat"], ["sheet", "b-project-sheet"], ["home", "c-home-hidden-folded"], ["hidden", "d-home-hidden-open"], ["name", "e-name-hidden"], ["add", "f-add-project-today"], ["sheetkb", "b2-project-sheet-keyboard"]];
 const lints = [];
 let failed = false;
 await page.viewport(390, 844, 2);
 for (const [screen, name] of SHOTS) {
+  // ^ The keyboard up: the visible viewport is 390x420 (MOBILE.md).
+  await page.viewport(390, screen === "sheetkb" ? 420 : 844, 2);
   await open(`${base}/docs/design/home-hidden-chats/mock.html?screen=${screen}`, "window.mockReady");
   await new Promise((resolve) => setTimeout(resolve, 700));
   await page.evaluate(`globalThis.DESIGN_LINT = ${JSON.stringify({ touch: true, gutter: 16, keep })}`);
@@ -52,19 +54,20 @@ for (const [screen, name] of SHOTS) {
   lints.push({ name, counts: result.counts, findings: result.findings });
   console.log(`lint ${name}: ${errors.length} errors, ${result.counts.warn} warns`);
   for (const finding of result.findings.filter((each) => each.level !== "info")) console.log(`  ${JSON.stringify(finding)}`);
-  // ^ The row heights the owner asked for: the `@` rows are 44 px at 390 px.
-  if (screen === "sheet" || screen === "at") console.log(screen, "rows:", JSON.stringify(await page.evaluate(`[...document.querySelectorAll('.slash-option')].map((row) => [row.className, row.hasAttribute('data-two'), Math.round(row.getBoundingClientRect().height)])`)));
+  // ^ The row heights the owner asked for: the one-line rows are 44 px at 390 px.
+  if (screen === "sheet" || screen === "sheetkb" || screen === "add") console.log(screen, "rows (px):", JSON.stringify(await page.evaluate(`[...document.querySelectorAll('.slash-option')].map((row) => Math.round(row.getBoundingClientRect().height))`)));
+  if (screen === "sheet" || screen === "sheetkb") console.log(screen, "sheet (px high):", await page.evaluate(`Math.round(document.querySelector('.pick-sheet').getBoundingClientRect().height)`));
   if (screen === "hidden") console.log("hidden buttons (px high):", JSON.stringify(await page.evaluate(`[...document.querySelectorAll('.hidden-row button')].map((b) => Math.round(b.getBoundingClientRect().height))`)));
-  if (screen === "sheet") console.log("pick rows (px):", JSON.stringify(await page.evaluate(`[...document.querySelectorAll('.slash-option')].map((row) => Math.round(row.getBoundingClientRect().height))`)));
   // ^ What the README says each picture shows, read from the page: the run fails when a picture does not read so.
   const read = (expression) => page.evaluate(expression);
   const facts = {
-    sheet: [`[...document.querySelectorAll('.pick-sheet .label, .pick-sheet .slash-name')].map((node) => node.textContent.trim()).join('|') === 'Recent|dgv3|All projects|dgv-tools|Add project…'`, "sheet order: Recent, then the rest, Add project last"],
+    sheet: [`[...document.querySelectorAll('.pick-sheet .label, .pick-sheet .slash-name')].map((node) => node.textContent.trim()).join('|') === 'Recent|dgv3|All|dgv-tools|Add project…' && [...document.querySelectorAll('.slash-option')].every((row) => Math.round(row.getBoundingClientRect().height) === 44) && Math.round(document.querySelector('.pick-sheet').getBoundingClientRect().bottom) === innerHeight`, "sheet: Recent, then the rest, Add project last; 44 px rows; on the bottom"],
+    sheetkb: [`(() => { const box = document.querySelector('.pick-sheet').getBoundingClientRect(); return innerHeight === 420 && box.top > 0 && Math.round(box.bottom) === innerHeight; })()`, "keyboard up (390x420): the whole sheet is on screen, on the bottom"],
     hidden: [`[...document.querySelectorAll('.hidden-row')].length === 3 && [...document.querySelectorAll('.hidden-row')].every((row) => [...row.querySelectorAll('button')].map((b) => b.textContent.trim()).join() === 'Open,Close')`, "three hidden rows, each with Open and Close"],
     home: [`document.querySelector('.folder-name').textContent === 'Hidden (3)' && !document.querySelector('.hidden-row')`, "Hidden (3) folded: no hidden row shown"],
-    name: [`document.querySelector('.field-note').textContent.includes('brings it back') && document.querySelector('.button-primary').textContent === 'Bring back'`, "the note and Bring back"],
-    at: [`[...document.querySelectorAll('.slash-option')].every((row) => row.classList.contains('list-row') && row.hasAttribute('data-two'))`, "the @ list's rows are two-line list rows"],
-    new: [`document.querySelector('.field-pick').textContent.trim() === 'dgv3' && !document.querySelector('select[name=project]')`, "the Project field is a button showing dgv3, no select"],
+    name: [`document.querySelector('.field-note').textContent === 'Hidden chat' && document.querySelector('.button-primary').textContent === 'Bring back'`, "the note Hidden chat and Bring back"],
+    add: [`[...document.querySelectorAll('.slash-option')].every((row) => row.classList.contains('list-row') && !row.hasAttribute('data-two') && Math.round(row.getBoundingClientRect().height) === 44)`, "Add project's list rows are one-line 44 px list rows"],
+    new: [`document.querySelector('.field-pick').textContent.trim() === 'dgv3' && !document.querySelector('select[name=project]') && [...document.querySelectorAll('.sheet-actions .button')].every((b) => b.classList.contains('button-sm'))`, "the Project field is a button showing dgv3, no select; small Cancel and Create"],
   }[screen];
   if (facts && !(await read(facts[0]))) { console.log(`FAIL ${name}: ${facts[1]}`); failed = true; }
   fs.writeFileSync(path.join(here, `${name}-390.png`), await page.capture(name));

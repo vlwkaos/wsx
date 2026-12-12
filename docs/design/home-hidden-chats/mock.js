@@ -1,22 +1,20 @@
 // Mockups of docs/design/home-hidden-chats/README.md, in the client's own CSS and row markup, with fixture words.
-// ?screen=new|sheet|home|hidden|name. Run by render.mjs.
+// ?screen=new|sheet|sheetkb|home|hidden|name|add. Run by render.mjs.
 import { html, Icon, render, useEffect, useRef } from "../../../crates/wsx-web/web/lib.js";
 import { Suggestions } from "../../../crates/wsx-web/web/chat.js";
 import { update } from "../../../crates/wsx-web/web/store.js";
 
 const screen = new URLSearchParams(location.search).get("screen") ?? "home";
+// ^ The app sets this to the visible viewport (the keyboard shrinks it); the sheet is sized from it.
+document.documentElement.style.setProperty("--viewport-height", `${innerHeight}px`);
 update({ site: { name: "wsx", capabilities: ["task_view", "task_act", "chat_send"], panels: ["chat"] }, projects: [{ id: "dgv3", name: "dgv3" }] });
 
-// ^ `Suggestions` as the composer's `@` list uses it: two lines, the name and its age, then a boxed word and the path.
+// ^ `Suggestions` as the composer's `/` list draws it, in its one-line (inline) rows: the name, what it has, its age.
 const PROJECTS = [
-  { name: "dgv3", age: "2m", chats: "5 chats", path: "~/ws/dgv3" },
-  { name: "wsx", age: "1h", chats: "9 chats", path: "~/ws/wsx" },
-  { name: "webapp", age: "3d", chats: "2 chats", path: "~/ws/webapp" },
-  { name: "dgv-tools", age: "9d", chats: "1 chat", path: "~/ws/dgv-tools" },
-  { name: "docs-site", age: "3w", chats: "1 chat", path: "~/ws/docs-site" },
-  { name: "notes", age: "2mo", chats: "1 chat", path: "~/notes" },
+  { name: "dgv3", age: "2m", chats: "5 chats" },
+  { name: "dgv-tools", age: "9d", chats: "1 chat" },
 ];
-const option = (project) => ({ key: project.name, name: project.name, state: project.age, handle: project.chats, description: project.path });
+const option = (project) => ({ key: project.name, name: project.name, description: project.chats, source: project.age });
 const ADD = { key: "add", name: "Add project…" };
 
 const Row = ({ name, project, age, line, news, main }) => html`
@@ -85,8 +83,8 @@ const NewChatForm = ({ name, note, create }) => html`
     </label>
     <p class="error" role="alert"></p>
     <div class="actions sheet-actions">
-      <button class="button" type="button">Cancel</button>
-      <button class="button button-primary" type="submit">${create}</button>
+      <button class="button button-sm" type="button">Cancel</button>
+      <button class="button button-sm button-primary" type="submit">${create}</button>
     </div>
   </form>`;
 const NewChat = ({ name = "", note, create = "Create", children }) => html`
@@ -94,29 +92,26 @@ const NewChat = ({ name = "", note, create = "Create", children }) => html`
 
 const ProjectSheet = () => html`
   <${Dialog} id="project-title" title="Project" kind="pick-sheet">
-    <label class="field">Search
-      <input class="input" type="search" value="dg" autocomplete="off" role="combobox" aria-expanded="true" />
-    </label>
+    <input class="input" type="search" value="dg" aria-label="Search projects" autocomplete="off" role="combobox" aria-expanded="true" />
     <p class="label pick-group">Recent</p>
-    <${Suggestions} inline=${false} label="Recent projects" options=${[option(PROJECTS[0])]} active=${0} onHover=${() => {}} onPick=${() => {}} notes=${[]} />
-    <p class="label pick-group">All projects</p>
-    <${Suggestions} label="Projects" options=${[option(PROJECTS[3]), ADD]} active=${-1} onHover=${() => {}} onPick=${() => {}} notes=${[]} />
+    <${Suggestions} inline label="Recent projects" options=${[option(PROJECTS[0])]} active=${0} onHover=${() => {}} onPick=${() => {}} notes=${[]} />
+    <p class="label pick-group">All</p>
+    <${Suggestions} inline label="Projects" options=${[option(PROJECTS[1]), ADD]} active=${-1} onHover=${() => {}} onPick=${() => {}} notes=${[]} />
   <//>`;
 
-// ^ Today's `@` list, for the picture beside the project sheet: the same component with chat options.
-const AtList = () => html`
+// ^ Today's Add project list (projects.js), for the picture beside the project sheet: the same component, inline rows.
+const AddList = () => html`
   <div class="page"><div class="scroll" style="padding-top: var(--space-6)">
-    <${Suggestions} label="Chats" active=${0} onHover=${() => {}} onPick=${() => {}} notes=${[]}
-      options=${[{ key: "research", name: "research", project: "dgv3", state: "idle", handle: "@research", description: "Compared the two parsers" },
-        { key: "wsx-ui", name: "wsx-ui", project: "wsx", state: "idle", handle: "@wsx-ui", description: "Quiet since 11:20" }]} />
+    <${Suggestions} inline label="Folders" active=${0} onHover=${() => {}} onPick=${() => {}} notes=${[]}
+      options=${[{ key: "a", name: "dgv-tools", description: "~/ws/dgv-tools" }, { key: "b", name: "docs-site", description: "~/ws/docs-site" }]} />
   </div></div>`;
 
 const body = () => {
-  if (screen === "at") return html`<${AtList} />`;
+  if (screen === "add") return html`<${AddList} />`;
   if (screen === "new") return html`<${Home} /><${NewChat} name="research" />`;
-  if (screen === "sheet") return html`<${Home} /><${NewChat} name="research"><${ProjectSheet} /><//>`;
+  if (screen === "sheet" || screen === "sheetkb") return html`<${Home} /><${NewChat} name="research"><${ProjectSheet} /><//>`;
   if (screen === "hidden") return html`<${Home} open />`;
-  if (screen === "name") return html`<${Home} /><${NewChat} name="private-brain" note="private-brain is hidden: New chat brings it back" create="Bring back" />`;
+  if (screen === "name") return html`<${Home} /><${NewChat} name="private-brain" note="Hidden chat" create="Bring back" />`;
   return html`<${Home} />`;
 };
 const App = () => {
