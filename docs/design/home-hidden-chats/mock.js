@@ -9,7 +9,7 @@ const screen = new URLSearchParams(location.search).get("screen") ?? "home";
 document.documentElement.style.setProperty("--viewport-height", `${innerHeight}px`);
 update({ site: { name: "wsx", capabilities: ["task_view", "task_act", "chat_send"], panels: ["chat"] }, projects: [{ id: "dgv3", name: "dgv3" }] });
 
-// ^ `Suggestions` as the composer's `/` list draws it, in its one-line (inline) rows: the name, what it has, its age.
+// ^ `Suggestions` with `inline` (the rows Add project lists, one line on every width): the name, what it has, its age.
 const PROJECTS = [
   { name: "dgv3", age: "2m", chats: "5 chats" },
   { name: "dgv-tools", age: "9d", chats: "1 chat" },
