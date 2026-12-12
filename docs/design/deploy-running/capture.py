@@ -6,6 +6,7 @@ from the repository:
     python3 -B docs/design/deploy-running/capture.py"""
 import json
 import os
+import re
 import shutil
 import socket
 import subprocess
@@ -102,26 +103,30 @@ try:
 
         run("wsx", "project", "deploy", "-p", "demo")
         since(7)
-        tui.wait_text(r"> deploying [0-9a-f]{8} · 7m", "no deploy line over the message line", seconds=30, idle=0.5)
+        tui.wait_text(r"> deploying [0-9a-f]{8} · 7m", "no deploy words on the key bar", seconds=30, idle=0.5)
         running = save(tui, "running")
-        assert not any("deploying" in line for line in running[:3]), f"the header names the deploy: {running[:3]}"
-        at = next(at for at, line in enumerate(running) if " > deploying" in line)
-        assert set(running[at - 1].strip()) == {"─"} == set(running[at + 1].strip()), "the line has no rule above and below"
+        bar = running[-1]
+        assert re.search(r"> deploying [0-9a-f]{8} · 7m .*v\d", bar), f"the key bar does not end with the deploy before the version: {bar!r}"
+        assert sum("deploying" in line for line in running) == 1, f"the deploy is on more than the key bar: {running}"
+        kept = log.stat().st_size
         go.touch()
         until("the end note", "\u2713 deployed")
-        # ^ A deploy that put task 640 live: the log's end entry says so (staged: no task lands in this fixture).
+        # ^ One deploy is one note: the real end gives way to the entry each state stages (a deploy that put task 640 live: no
+        # task lands in this fixture).
+        os.truncate(log, kept)
         with log.open("a") as out_log:
             out_log.write(json.dumps({"unix_ms": int(time.time() * 1000), "kind": "deploy_ended", "release": False, "ok": True,
                                       "commit": "51b6aecd0000", "live": [640]}) + "\n")
         until("the live note", "\u2713 #640 live")
         assert "deploying " not in tui.text(), tui.text()
         live = save(tui, "live")
+        os.truncate(log, kept)
         with log.open("a") as out_log:
             out_log.write(json.dumps({"unix_ms": int(time.time() * 1000), "kind": "deploy_ended", "release": False, "ok": False,
                                       "commit": "51b6aecd0000"}) + "\n")
         until("the failure", "\u2717 deploy failed")
         failed = save(tui, "failed")
-        print("TUI: the deploy line is between two rules over the message line, not in the header; it ends as the notes",
+        print("TUI: the deploy is on the key bar before the version, no rows of its own; it ends as the notes",
               [line.strip() for line in live + failed if "\u2713" in line or "\u2717" in line])
     finally:
         tui.close()

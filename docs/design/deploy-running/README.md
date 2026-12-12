@@ -1,11 +1,13 @@
 # A running deploy (task 617, moved by wsx 7594, 7622, 7647)
 
-While `wsx project deploy` or `release` runs, the open chat shows one quiet line just over the text
-box, on the web and in the TUI: `> deploying 7f1d963c · 7m` (`releasing ...` for a release). Only
-the prompt `>` is the accent (on the web it pulses, never under reduced motion); the words and the
-minutes are muted at label size, the commit in the terminal font. On the web its two hairlines are
-as wide as the composer card's, with the card's side margins; in the TUI they are two rules. The
-top bar keeps only the lead's state (`typing`, `stopped`, `paused until`).
+While `wsx project deploy` or `release` runs, the open chat shows `> deploying 7f1d963c · 7m`
+(`releasing ...` for a release), the prompt `>` in the accent and the words muted. On the web it is
+one quiet line just over the text box (owner wsx 7647): the `>` pulses, never under reduced motion;
+the words and minutes are muted at label size, the commit in the terminal font; its two hairlines
+are as wide as the composer card's, with the card's side margins. In the TUI it has no row of its
+own and no rules (owner wsx 7675): it stands on the bottom key bar, at the right before the
+version, and the key bar's own width decides how much of it shows. The top bar keeps only the
+lead's state (`typing`, `stopped`, `paused until`).
 
 The line is gone when the run ends, and the project's main chat gets one note, muted, with its mark
 in color and the time: `✓ #640 live` (the tasks it put live), else `✓ deployed 7f1d963c`, or
@@ -22,8 +24,8 @@ repository prints have already changed their format once (`== deploy step:` to `
 | TUI, 80 columns | ![](built/tui-running-80.png) | | ![](built/tui-live-80.png) | ![](built/tui-failed-80.png) |
 
 `python3 -B docs/design/deploy-running/capture.py` takes these again, with a real deploy on the
-real build, and fails when the top bar names the deploy, when the line is not over the composer or
-the message line, when its rules, width or prompt colour are off, when the prompt pulses under
+real build, and fails when the top bar names the deploy, when the web line is not over the composer, when
+its rules, width or prompt colour are off, when the TUI key bar does not end with the deploy before the version, when the prompt pulses under
 reduced motion (or not otherwise), or when an end is not one new note with its mark; it runs the
 design lint on each web picture. The `live` and `failed` notes are staged log entries: no task
 lands in this fixture, and a real failure wakes the lead, whose agent cannot start inside a task's

@@ -103,23 +103,31 @@ if (args[0] === "--tui") {
   await page.until("!!document.querySelector('.deploy-line')", "the line did not return", 30);
   await look("web-running-light-390");
   // ^ The end: the line goes and one note comes, its mark in the accent, words muted, then the time.
+  const kept = fs.statSync(wsx.log).size;
   fs.writeFileSync(wsx.go, "");
   await waitNotes(before.notes.length + 1, "deployed");
   const ended = await boxes();
   if (ended.notes.length !== before.notes.length + 1 || !/^\u2713 deployed [0-9a-f]{8} \u00b7 \d/.test(ended.notes.at(-1))) fail("the end is not one note", ended.notes);
   if (ended.marks.at(-1)[0] !== "\u2713" || ended.marks.at(-1)[1] === during.colors[1]) fail("the mark has no color of its own", ended.marks);
-  // ^ A deploy that put task 640 live: the log's end entry says so (staged: no task lands in this fixture).
-  fs.appendFileSync(wsx.log, JSON.stringify({ unix_ms: Date.now(), kind: "deploy_ended", release: false, ok: true, commit: "51b6aecd0000", live: [640] }) + "\n");
-  await waitNotes(before.notes.length + 2, "#640 live");
+  // ^ One deploy is one note: the real end gives way to the one entry each state below stages (a deploy that put task 640 live
+  // and a failed one: no task lands in this fixture, and a real failure wakes a lead whose agent cannot start in a task's
+  // boundary; the real failing run is tests/task_deploy_records.rs).
+  const stage = async (entry, text) => {
+    fs.truncateSync(wsx.log, kept);
+    fs.appendFileSync(wsx.log, JSON.stringify({ unix_ms: Date.now(), kind: "deploy_ended", release: false, commit: "51b6aecd0000", ...entry }) + "\n");
+    await reload();
+    await waitNotes(before.notes.length + 1, text);
+    const now = await boxes();
+    if (now.notes.length !== before.notes.length + 1) fail("one deploy is not one note", now.notes);
+    return now;
+  };
+  await stage({ ok: true, live: [640] }, "#640 live");
   await look("web-live-light-390");
   await media("dark", "reduce");
   await reload();
   await look("web-live-dark-390");
-  // ^ A failed deploy: the cross in the danger color (staged: a real failure wakes the lead, whose agent cannot start in a
-  // task's boundary; the real failing run is tests/task_deploy_records.rs).
-  fs.appendFileSync(wsx.log, JSON.stringify({ unix_ms: Date.now(), kind: "deploy_ended", release: false, ok: false, commit: "51b6aecd0000" }) + "\n");
-  await waitNotes(before.notes.length + 3, "deploy failed");
-  const failed = await boxes();
+  // ^ A failed deploy: the cross in the danger color.
+  const failed = await stage({ ok: false }, "deploy failed");
   if (!failed.notes.at(-1).startsWith("\u2717 deploy failed \u00b7 ") || failed.marks.at(-1)[1] === ended.marks.at(-1)[1]) fail("the failure is not a cross in its own color", failed);
   await look("web-failed-dark-390");
   await media("light", "reduce");
