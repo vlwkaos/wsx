@@ -501,7 +501,7 @@ pub struct AgentEntry {
 
 impl AgentEntry {
     /// A headless agent wsx knows by itself, not from the owner's file (the local floor,
-    /// `task::floor`): `name` runs `model` on `adapter` and passed `may`.
+    /// `task::local::floor_entry`): `name` runs `model` on `adapter` and passed `may`.
     pub fn built_in(
         name: &str,
         adapter: &str,

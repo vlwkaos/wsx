@@ -12,6 +12,7 @@ Releases before 0.43.0 are on [GitHub Releases](https://github.com/vlwkaos/wsx/r
 
 - Threads: each task row is two lines: `#<n> <title>`, then where it stands. On your turn that is what to check (`Check 3: <first item>`) or the ask's words; otherwise the newest message (web and TUI).
 - Threads: a task's row with no line in the chat shows the task's title, not only `#<n>` (web and TUI).
+- New chat (web and TUI) lists the built-in local model `local-model` with no `[[agents]]` entry, so the Private switch shows and a private chat can be made on it.
 
 ## [0.44.0] - 2026-12-11
 
