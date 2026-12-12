@@ -60,7 +60,7 @@ pub fn save(dir: &TaskDir, unix_ms: u64, k: usize, picture: &Loaded) -> Result<S
     Ok(name)
 }
 
-/// A kept picture's bytes and media type. Only names `keep` writes are read.
+/// A kept picture's bytes and media type. Only names `save` writes are read.
 pub fn read(dir: &TaskDir, name: &str) -> Result<(Vec<u8>, &'static str)> {
     let bytes = read_bounded(&path_of(dir, name)?, MAX_VIDEO_BYTES)?;
     let (_, media) = kind(&bytes)

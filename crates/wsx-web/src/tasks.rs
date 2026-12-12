@@ -1779,10 +1779,7 @@ pub fn media(app: &App, scope: &Scope, filter: &task::media::Filter) -> Outcome<
                             .as_deref()
                             .and_then(|name| name.strip_prefix("captures/")),
                     )
-                    .filter(|(task, name)| {
-                        !open_task(scope, *task)
-                            .is_ok_and(|dir| pictures::removed(&dir, &format!("captures/{name}")))
-                    })
+                    .filter(|_| !item.gone)
                     .map(|(task, name)| {
                         let url = format!("api/tasks/{}/t/{task}/pictures/{name}", scope.project);
                         (url, None, None)

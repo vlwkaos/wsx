@@ -932,7 +932,7 @@ tasks:
   ownerReminder: { enabled: true, firstHours: 4, everyHours: 24 } # a wait on the owner: first reminder, repeat; hours 1..=720
   captureBudgetMb: 1024                                          # most the project's look pictures keep (see Looks)
   land: { approve: false, auto: true }
-  deploy: { command: "sh deploy.sh", approve: false, public: false, auto: true, quietMinutes: 10 }
+  deploy: { command: "sh deploy.sh", approve: false, auto: true, quietMinutes: 10 }
   release: { command: "sh release.sh", approve: true }
   chats: { adapter: claude, model: opus, effort: high, eventModel: off, standIns: [], threadPastDays: 3 }   # every chat's agent
   lead: { name: Atlas, model: sonnet, rotateTokens: 300000 }        # the main chat with no goal; unset, model and rotateTokens are tasks.chats'
