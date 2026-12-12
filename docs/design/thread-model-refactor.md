@@ -27,13 +27,15 @@ Status: building, owner 7519. Rules: places and quotes are stored (chat-places.m
 
 ## Steps (each a commit with its checks green)
 
-| # | Change | Proof |
-|---|---|---|
-| 1 | this doc; one `follow_tasks`, no `name_root` | crate tests; dump diff empty |
-| 2 | `needs::home`; `RowKind` `Need`/`Ask`/`Check` and `supersedes` on the mark | crate tests per `AskKind`; dump diff: kinds and `supersedes` on marks only |
-| 3 | web merges marks by key; no `findLastIndex`, no derived kind; nothing of step 2 is left unused | `.mjs` tests |
-| 4 | `ThreadView` replaces the per-row thread fields; core, TUI and web move together (the wire changes) | crate, `.mjs`, TUI tests; dump diff: fields move into `threads` |
-| 5 | web list code reads `threads` only | `.mjs` tests |
-| 6 | docs; remove what only served the deleted fields | docs and tests |
+| # | Change | Proof | State |
+|---|---|---|---|
+| 1 | this doc; one `follow_tasks`, no `name_root` | crate tests; dump diff empty | built |
+| 2 | `AskKind::card` (exhaustive); `RowKind` `Need`/`Ask`/`Check` and `supersedes` on the mark | crate tests; dump diff: only the kind of marks | built |
+| 3 | web merges marks by key or `supersedes`; no `findLastIndex`, no derived kind | `.mjs` tests; old and new `conversation` over the dump: 0 differences | built |
+| 4 | one `ThreadView` for the thread-level fields of a root | dump diff | open (see below) |
+| 5 | web list code reads `threads` only | `.mjs` tests | open (see below) |
+| 6 | docs | docs | built for 1-3 |
 
-Proof against real logs: a test-only dump prints the page rows, marks, threads and feed of copies of the `wsx`, `iam-studio` and `web-income` logs; each step's dump is diffed against the step before and only the moves the step names may differ.
+Open: the thread-level fields (`thread_state`, `unread`, `life`, `last`, `word`) are set in two phases that cannot merge: `page` has the log (state from replies, unread) but no asks or tasks; `arrange` has asks, tasks and words but no log. Grouping them in one struct moves fields and deletes no setter. The web's `threadsOf`/`rowsOf` hold rows across reads, which the server's window cannot. `feed::of_chat` and `Last` differ on purpose (the feed leaves out the owner's words, the list shows them).
+
+Proof against real logs: a test-only dump prints the page rows, marks, threads and feed of copies of the `wsx`, `iam-studio` and `web-income` logs, with the log's open questions as asks and its task numbers as tasks; each step's dump is diffed against the step before and only the moves the step names may differ.
