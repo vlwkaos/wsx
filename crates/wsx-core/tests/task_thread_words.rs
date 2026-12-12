@@ -10,14 +10,14 @@ use wsx_core::task::thread::{arrange, listed, ThreadState};
 
 const TASK: u32 = 7;
 
-fn item(id: &str, since: u64, check: &str) -> Ask {
+fn item(id: &str, since: u64, line: &str) -> Ask {
     Ask {
         chat: "demo".into(),
         kind: AskKind::Look,
         task: Some(TASK),
         thread: format!("task-{TASK}"),
         title: "Row layout".into(),
-        line: check.into(),
+        line: line.into(),
         since_unix_ms: since,
         id: Some(id.into()),
         ..Ask::default()
@@ -66,30 +66,19 @@ fn lines(row: &ChatRow) -> (String, Option<String>) {
 }
 
 #[test]
-fn open_items_say_their_count_and_the_first_under_the_task() {
-    let one = [item("c1", 90, "**The row** is one block.\nSecond line.")];
-    let three = [
-        item("c1", 90, "The row is one block"),
-        item("c2", 91, "The bar stays"),
-        item("c3", 92, "Dark mode"),
-    ];
-    for (asks, second) in [
-        (&one[..], "Check 1: The row is one block."),
-        (&three[..], "Check 3: The row is one block"),
-    ] {
-        let row = root(asks, Word::YourTurn);
-        assert_eq!(row.thread_state, Some(ThreadState::YourTurn));
-        assert_eq!(
-            lines(&row),
-            ("#7 Row layout".into(), Some(second.into())),
-            "{asks:?}"
-        );
-        // ^ The age under it is the item's wait.
-        assert_eq!(
-            row.last.map(|last| (last.who, last.unix_ms)),
-            Some((None, 90))
-        );
-    }
+fn a_look_that_waits_stands_at_its_words_under_the_task() {
+    let look = [item("l1", 90, "#7: The row is one block.")];
+    let row = root(&look, Word::YourTurn);
+    assert_eq!(row.thread_state, Some(ThreadState::YourTurn));
+    assert_eq!(
+        lines(&row),
+        ("#7 Row layout".into(), Some("The row is one block.".into()))
+    );
+    // ^ The age under it is the look's wait.
+    assert_eq!(
+        row.last.map(|last| (last.who, last.unix_ms)),
+        Some((None, 90))
+    );
 }
 
 #[test]
