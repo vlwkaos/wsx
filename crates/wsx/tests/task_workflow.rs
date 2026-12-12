@@ -535,6 +535,29 @@ fn steps_get_the_skills_wsx_picks_from_the_task_files() {
     assert!(log.contains("/ui-view-standards (ui work: "), "{log}");
     // ^ The picked skills are the review's proof: this worker read none, so it went back once.
     assert_eq!(sent_back(&fixture, &ui), 1);
+    // ^ A skill of the work's kind that the build read is no review: vet is still owed.
+    let kind = new_id(
+        &fixture,
+        &[
+            "--files",
+            "crates/wsx/src/ui/home.rs",
+            "SKILL ui-view-standards WORK d.txt",
+        ],
+    );
+    let kind = ready(&fixture, &kind);
+    assert_eq!(sent_back(&fixture, &kind), 1);
+    assert_ne!(kind["record"]["reviewed"], true);
+    let own = new_id(
+        &fixture,
+        &[
+            "--files",
+            "crates/wsx/src/ui/home.rs",
+            "SKILL vet WORK e.txt",
+        ],
+    );
+    let own = ready(&fixture, &own);
+    assert_eq!(sent_back(&fixture, &own), 0);
+    assert_eq!(own["record"]["reviewed"], true);
     let plain = new_id(
         &fixture,
         &["--files", "crates/wsx-core/src/stale.rs", "WORK c.txt"],
@@ -547,6 +570,72 @@ fn steps_get_the_skills_wsx_picks_from_the_task_files() {
         .collect::<String>();
     assert!(log.contains("skills for step review: /vet ("), "{log}");
     assert!(!log.contains("/ui-view-standards"), "{log}");
+}
+
+/// Two clean landings of one kind of work leave a flow that routes the third task: saved under
+/// the kinds each step was routed with, not the landed diff's (its files hold no `ui` path).
+// ref: docs/design/skill-routing/README.md "Flow"
+#[test]
+fn clean_landings_route_the_next_task_of_the_same_kind_of_work() {
+    let fixture = Fixture::new();
+    let skills = fixture.root.join("home/.claude/skills");
+    owner_skills(&skills, &["scribe"]);
+    fs::create_dir_all(skills.join("vet")).expect("skill folder");
+    fs::write(
+        skills.join("vet/SKILL.md"),
+        "---\nname: vet\ndescription: \"The one review loop for a finished change: the diff.\"\n---\nvet\n",
+    )
+    .expect("write the skill");
+    owner_steps(
+        &fixture,
+        &[("build", "Build it."), ("review", "Review your diff.")],
+    );
+    let memory = fixture.root.join("state/wsx/memory");
+    let saved = || {
+        let mut dirs = vec![memory.clone()];
+        while let Some(dir) = dirs.pop() {
+            for entry in fs::read_dir(&dir).into_iter().flatten().flatten() {
+                match entry.path().is_dir() {
+                    true => dirs.push(entry.path()),
+                    false => {
+                        let text = fs::read_to_string(entry.path()).unwrap_or_default();
+                        if text.contains("skill-flow-ui-build") {
+                            return true;
+                        }
+                    }
+                }
+            }
+        }
+        false
+    };
+    for file in ["f1.txt", "f2.txt"] {
+        let id = new_id(
+            &fixture,
+            &[
+                "--files",
+                "crates/wsx/src/ui/home.rs",
+                &format!("SKILL scribe SKILL vet WORK {file}"),
+            ],
+        );
+        ready(&fixture, &id);
+        let landed = fixture.json(&["task", "land", &id, "--json"]);
+        assert_eq!(landed["state"], "landed", "{landed}");
+        fixture.wait_task(&id, "the flow is saved", |_| saved().then_some(()));
+    }
+    let third = new_id(
+        &fixture,
+        &["--files", "crates/wsx/src/ui/home.rs", "WORK f3.txt"],
+    );
+    let third = ready(&fixture, &third);
+    let log = fixture
+        .entries(&third)
+        .iter()
+        .map(Value::to_string)
+        .collect::<String>();
+    assert!(
+        log.contains("/scribe (it ran here in 2 clean landings)"),
+        "{log}"
+    );
 }
 
 /// `project workflow step` changes one prompt of the owner's file in place, also one that names a

@@ -239,6 +239,10 @@ fn kind_words(kind: &str) -> &'static str {
 pub struct Pick {
     pub skill: String,
     pub why: String,
+    /// The step's own skill (named by it, or of its stage), not one of its kind of work or of
+    /// a flow: what the review proof asks of a read at any step.
+    #[serde(default)]
+    pub own: bool,
 }
 
 /// What a task's step got and what its worker read, kept in the record.
@@ -246,6 +250,9 @@ pub struct Pick {
 pub struct StepSkills {
     pub step: String,
     pub picked: Vec<Pick>,
+    /// The kinds of work the step was routed for: the key of its flow, as saved and as read.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub kinds: Vec<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub read: Vec<String>,
 }
@@ -298,17 +305,18 @@ pub struct Routed {
 pub fn route(index: &Index, step: &WorkflowStep, paths: &[String], flows: &[FlowLine]) -> Routed {
     let stage = Stage::of(step);
     let mut routed = Routed::default();
-    let add = |picks: &mut Vec<Pick>, skill: &str, why: String| {
+    let add = |picks: &mut Vec<Pick>, skill: &str, why: String, own: bool| {
         if !picks.iter().any(|pick| pick.skill == skill) {
             picks.push(Pick {
                 skill: skill.to_string(),
                 why,
+                own,
             });
         }
     };
     for name in step.skills() {
         match index.get(name) {
-            Some(_) => add(&mut routed.picks, name, "the step names it".into()),
+            Some(_) => add(&mut routed.picks, name, "the step names it".into(), true),
             None => routed.notices.push(format!(
                 "step {:?} names /{name}, which is not installed: left out",
                 step.name
@@ -325,6 +333,7 @@ pub fn route(index: &Index, step: &WorkflowStep, paths: &[String], flows: &[Flow
                 &mut routed.picks,
                 &skill.name,
                 format!("{} step: {matched}", stage.as_str()),
+                true,
             );
         }
     }
@@ -335,6 +344,7 @@ pub fn route(index: &Index, step: &WorkflowStep, paths: &[String], flows: &[Flow
                     &mut routed.picks,
                     &skill.name,
                     format!("{kind} work: {matched}"),
+                    false,
                 );
             }
         }
@@ -347,6 +357,7 @@ pub fn route(index: &Index, step: &WorkflowStep, paths: &[String], flows: &[Flow
                     &mut routed.picks,
                     &skill.name,
                     format!("its description names the extension of {path}"),
+                    false,
                 );
             }
         }
@@ -380,6 +391,7 @@ pub fn route(index: &Index, step: &WorkflowStep, paths: &[String], flows: &[Flow
             &mut routed.picks,
             &name,
             format!("it ran here in {count} clean landings"),
+            false,
         );
     }
     // ^ A skill that is an entry to another picked one (its description names it) is left out.

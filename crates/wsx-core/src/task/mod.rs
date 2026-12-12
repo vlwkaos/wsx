@@ -731,19 +731,38 @@ impl TaskRecord {
         self.moved_to.as_deref().or(self.created_by.chat())
     }
 
-    /// The skills wsx picked for the review step: a read of any one is the review's proof.
-    /// None before that step began, or when the task has none. ref: docs/design/skill-routing/README.md
+    /// What wsx picked for the review step(s): the entries of `skills`.
+    fn review_entries(&self) -> impl Iterator<Item = &skills::StepSkills> {
+        self.skills.iter().filter(|ran| {
+            self.steps.iter().any(|step| {
+                step.name == ran.step && skills::Stage::of(step) == skills::Stage::Review
+            })
+        })
+    }
+
+    /// The review step's own skills (named by it or of its stage), the ones the worker is sent
+    /// back to read. None before that step began. ref: docs/design/skill-routing/README.md
     pub fn review_skills(&self) -> Vec<&str> {
-        let review = |name: &str| {
-            self.steps
-                .iter()
-                .any(|step| step.name == name && skills::Stage::of(step) == skills::Stage::Review)
-        };
+        self.review_entries()
+            .flat_map(|ran| &ran.picked)
+            .filter(|pick| pick.own)
+            .map(|pick| pick.skill.as_str())
+            .collect()
+    }
+
+    /// The review ran: its own skill was read at any step, or any skill picked for it was read
+    /// during it. A skill of the work's kind that a build step read proves nothing.
+    pub fn review_proved(&self) -> bool {
+        let own = self.review_skills();
         self.skills
             .iter()
-            .filter(|step| review(&step.step))
-            .flat_map(|step| step.picked.iter().map(|pick| pick.skill.as_str()))
-            .collect()
+            .flat_map(|ran| &ran.read)
+            .any(|read| own.contains(&read.as_str()))
+            || self.review_entries().any(|ran| {
+                ran.read
+                    .iter()
+                    .any(|read| ran.picked.iter().any(|pick| &pick.skill == read))
+            })
     }
 
     /// The worker was sent back to run the review skill and still did not.

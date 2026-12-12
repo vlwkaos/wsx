@@ -1894,17 +1894,9 @@ impl Host {
                 }
             }
         }
-        // ^ Any step's read counts: the review step's picks are known only when it begins, and
-        // a worker may have read the skill earlier.
-        if !self.record.reviewed {
-            let review = self.record.review_skills();
-            self.record.reviewed = self
-                .record
-                .skills
-                .iter()
-                .flat_map(|ran| &ran.read)
-                .any(|read| review.contains(&read.as_str()));
-        }
+        // ^ The review step's picks are known only when it begins: its own skill read at an
+        // earlier step counts, one of the work's kind only when read during it.
+        self.record.reviewed = self.record.reviewed || self.record.review_proved();
         self.save();
         // ^ A result is the agent answering again, also one that waits for background jobs.
         self.limit_slot = None;
@@ -2616,7 +2608,8 @@ impl Host {
         )
         .ok();
         let stage = skills::Stage::of(&step);
-        let flows = skills::flows(store.as_ref(), &skills::kinds(&paths), stage);
+        let kinds = skills::kinds(&paths);
+        let flows = skills::flows(store.as_ref(), &kinds, stage);
         let routed = skills::route(&skills, &step, &paths, &flows);
         for notice in &routed.notices {
             self.skills_log(notice.clone());
@@ -2644,6 +2637,7 @@ impl Host {
         self.record.skills.push(skills::StepSkills {
             step: step.name,
             picked: routed.picks,
+            kinds: kinds.iter().map(|kind| kind.to_string()).collect(),
             read,
         });
         self.save();
@@ -2670,23 +2664,23 @@ impl Host {
             return;
         };
         let index = skills::Index::scan(&super::claude::skills_dir(&self.dir.path));
-        let paths = match self.record.paths.is_empty() {
-            true => &self.record.files,
-            false => &self.record.paths,
-        };
-        let kinds = skills::kinds(paths);
-        let mut by_stage: Vec<(skills::Stage, Vec<String>)> = Vec::new();
+        // ^ Under the kinds each step was routed with: the key its flow is read by.
+        let mut flows: Vec<(Vec<String>, skills::Stage, Vec<String>)> = Vec::new();
         for ran in &self.record.skills {
             let Some(step) = self.record.steps.iter().find(|step| step.name == ran.step) else {
                 continue;
             };
             let stage = skills::Stage::of(step);
-            match by_stage.iter_mut().find(|(have, _)| *have == stage) {
-                Some((_, read)) => read.extend(ran.read.iter().cloned()),
-                None => by_stage.push((stage, ran.read.clone())),
+            match flows
+                .iter_mut()
+                .find(|(kinds, have, _)| *kinds == ran.kinds && *have == stage)
+            {
+                Some((_, _, read)) => read.extend(ran.read.iter().cloned()),
+                None => flows.push((ran.kinds.clone(), stage, ran.read.clone())),
             }
         }
-        for (stage, read) in by_stage {
+        for (kinds, stage, read) in flows {
+            let kinds: Vec<&str> = kinds.iter().map(String::as_str).collect();
             if let Err(error) =
                 skills::record_flow(&store, &index, self.record.id, &kinds, stage, &read)
             {
