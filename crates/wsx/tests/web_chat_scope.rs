@@ -229,7 +229,8 @@ fn a_chat_of_another_project_is_not_reached_and_the_main_agent_is_named() {
         );
     }
 
-    for lead in ["Rowan", ""] {
+    // ^ A name outside `lead_names::WORDS`: an emptied name falls back to a random word of them.
+    for lead in ["Quillon", ""] {
         let sent = json!({ "lead": lead });
         let url = format!("{base}/chats/demo/rename");
         let (status, _, body) = site.request("POST", &url, Some(&sent));
@@ -238,7 +239,7 @@ fn a_chat_of_another_project_is_not_reached_and_the_main_agent_is_named() {
         let named = answer["lead"].as_str().unwrap_or_default();
         assert_eq!(answer["title"], "", "{answer}");
         assert!(!named.is_empty(), "{answer}");
-        assert_eq!(named == "Rowan", !lead.is_empty(), "{answer}");
+        assert_eq!(named == "Quillon", !lead.is_empty(), "{answer}");
     }
 }
 
