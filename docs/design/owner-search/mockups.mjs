@@ -210,7 +210,17 @@ for (const name of Object.keys(pages)) {
   await browser.until("document.readyState === 'complete'", name);
   await pause(150);
   // ^ A TUI picture is as tall as its rows: lines of the font's own height, so box glyphs join.
-  if (!isWeb) await browser.viewport(707, await browser.evaluate("Math.ceil(document.querySelector('pre').getBoundingClientRect().height)"), 1);
+  if (!isWeb) {
+    await browser.viewport(707, await browser.evaluate("Math.ceil(document.querySelector('pre').getBoundingClientRect().height)"), 1);
+    // ^ Box glyphs join when a line is as tall as the font's own cell: measured, not assumed.
+    const { line, cell } = await browser.evaluate(`(() => {
+      const pre = document.querySelector("pre");
+      const metrics = Object.assign(document.createElement("canvas").getContext("2d"), { font: "14px Menlo, monospace" }).measureText("│");
+      return { line: (pre.getBoundingClientRect().height - 32) / ${tui[name].length}, cell: metrics.fontBoundingBoxAscent + metrics.fontBoundingBoxDescent };
+    })()`);
+    if (Math.abs(line - cell) > 0.5) throw new Error(`${name}: lines are ${line}px, the font's cell is ${cell}px: box lines would not join`);
+    console.log(`${name}: line ${line.toFixed(2)} px = cell ${cell.toFixed(2)} px`);
+  }
   await browser.capture(name);
   if (isWeb) await lint.lint(name);
 }
