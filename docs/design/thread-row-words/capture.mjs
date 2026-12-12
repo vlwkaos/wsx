@@ -13,7 +13,12 @@ await page.send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-redu
 await page.go("#/c/lead/threads");
 await page.until("document.querySelectorAll('.reservoir .need').length >= 2", "no task rows in the Threads list", 100);
 await pause(600);
-console.log(await page.evaluate("[...document.querySelectorAll('.reservoir .need')].map((row) => row.innerText.replace(/\\s+/g, ' ').trim()).join('\\n')"));
+const rows = await page.evaluate("[...document.querySelectorAll('.reservoir .need')].map((row) => row.innerText.replace(/\\s+/g, ' ').trim())");
+console.log(rows.join("\n"));
+// ^ Each your-turn task row says what to check and, under it, which task it is, with no tap.
+const says = (at, words) => { if (!words.every((word) => rows[at]?.includes(word))) throw new Error(`row ${at} lacks ${words}: ${rows[at]}`); };
+says(0, ["#1: check The search box finds a chat by a word of its title", "Your turn", "#1 Search finds a chat by its title"]);
+says(1, ["#2: check The scroll position stays after a reload", "+2 more", "Your turn", "#2 Settings keep their place"]);
 await page.capture("threads-390-dark");
 await lint.lint("threads-390-dark");
 await lint.finish((message) => { throw new Error(message); });
