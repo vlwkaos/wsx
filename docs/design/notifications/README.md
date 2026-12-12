@@ -107,6 +107,8 @@ Fix, in that one place for every kind of push: `notificationclick` posts `{open:
 
 Proof at build: a `.mjs` test with a fake `self` (a window whose `navigate` rejects → the message is posted, nothing is lost; no window → `openWindow` with scope + hash; `session_id` and `url` both handled); the page's message handler sets the hash. A real phone check stays with the owner.
 
+**Follow-up (the owner's iPhone, after the fix above).** The tap still opened only the app: an installed iOS app is suspended when the tap arrives, so the message to its window is lost, and `openWindow` opens the start URL without the hash. The worker now keeps the tapped `{hash, at}` in its cache (`sw.js` `remember`) and the page asks for it on start, on becoming visible and on focus (`askPlace`); the worker answers once, within 30 s (`take`). The message stays as the fast path. Each reply push's `url` also names its message (`#/c/<chat>/thread/reply-<id>`), and `ThreadPage` scrolls to that row and marks it. Not verified on a phone.
+
 ## Questions for the owner
 
 1. Drop the "Reminders" switch (the number covers it)? Recommended: yes.
