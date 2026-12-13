@@ -759,8 +759,8 @@ div.steps .steps-summary { cursor: default; }
 .slash-note:has(.slash-failed) { display: flex; align-items: center; gap: var(--space-3); padding-block: 0; white-space: normal; }
 .slash-failed { flex: 1; min-width: 0; color: var(--color-danger); }
 .slash-note .link-action { min-height: var(--size-control); }
-/* The attach icon, not its touch target, starts at the card's inset, as the field's text does: first in the row, or first under the quote's row. */
-.composer-row > .icon-button:first-child, .composer-row > .reply-quote + .icon-button { margin-left: calc(-1 * var(--space-3)); }
+/* The attach icon's hit box reaches into the card's padding by the same amount as Send's (`.composer-send`, below), so its glyph's centre is as far from the left as Send's circle's centre is from the right: first in the row, or first under the quote's row. */
+.composer-row > .icon-button:first-child, .composer-row > .reply-quote + .icon-button { margin-left: calc(-1 * var(--button-hit)); }
 .send-mark { display: none; }
 /* One rounded card on every width, on no band, in a session's chat and a project's chat (docs/design/web-polish.md):
    the open list, the files, the one-line field, then a short row: attach at the left, the pills, a round Send at the right.
