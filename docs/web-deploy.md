@@ -107,6 +107,21 @@ Open the public URL on the device, enter the code, then use the browser's "Add t
 2. If every request answers `421`, the proxy did not pass the public `Host`; compare it with `public_origin`.
 3. A device without the grant cannot connect.
 
+## 6. Privacy grants for wsxd (macOS)
+
+macOS decides a file grant (Removable Volumes such as `/Volumes/<disk>`, Full Disk Access, Desktop and Documents) by the *responsible process* of the one that asks. Every agent and pane runs under `wsxd`, so `wsxd` must be its own responsible process and keep one identity across deploys:
+
+- `wsxd` is started by `wsx_core::process::spawn_detached` (`posix_spawn` with `responsibility_spawnattrs_setdisclaim`), by `wsx` and by a live handoff alike. A `wsxd` that an SSH login once started is no longer charged to `sshd-keygen-wrapper`.
+- `scripts/live.sh` signs the installed `wsxd` as `dev.wsx.wsxd` and `wsx` as `dev.wsx.wsx` (`scripts/codesign-local.sh`). Their designated requirement is `identifier "dev.wsx.wsxd"` for every build, where an unsigned build's is its `cdhash`, so a grant does not drop at the next deploy. Check: `codesign -d -r- ~/.local/bin/wsxd`.
+
+The owner's one-time step:
+
+1. System Settings > Privacy & Security > Full Disk Access (or Files & Folders > Removable Volumes), `+`, and add the file `wsxd` that `~/.local/bin/wsxd` links to: `<main checkout>/.work/web-live/wsxd` (here `/Users/vlwkaos/ws/wsx/.work/web-live/wsxd`; `readlink ~/.local/bin/wsxd`). Switch it on.
+2. After the **first** deploy that carries this, run `wsx daemon restart` once. The old `wsxd` that does that deploy's handoff starts the new one without the change, so the new `wsxd` is still charged to the old process; the restart's handoff is the first one started by a `wsxd` that has it. Panes and agents started before it keep the old charge until they are started again.
+3. No restart and no new grant after a later deploy: the path and the designated requirement stay the same.
+
+Check with `ls /Volumes/<disk>` from an agent pane. If it is still `Operation not permitted`, read the charge in the log: `log show --last 3m --predicate 'subsystem == "com.apple.TCC"' | grep AUTHREQ_ATTRIBUTION`, where `responsible=` must name `wsxd`.
+
 ## Other shapes
 
 Alt-port root: keep `base_path` omitted, set `public_origin = "https://<machine>.<tailnet>.ts.net:8443"`, then `tailscale serve --bg --https=8443 http://127.0.0.1:4690`. Remove it with `tailscale serve --bg --https=8443 off`.

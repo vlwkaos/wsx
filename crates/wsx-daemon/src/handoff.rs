@@ -4,15 +4,13 @@ use serde::{Deserialize, Serialize};
 use std::{
     io::{self, Read, Write},
     os::fd::{AsRawFd, FromRawFd, OwnedFd, RawFd},
-    os::unix::{
-        net::{UnixListener, UnixStream},
-        process::CommandExt,
-    },
+    os::unix::net::{UnixListener, UnixStream},
     path::{Path, PathBuf},
-    process::{Child, Command, Stdio},
     time::{Duration, Instant},
 };
 
+#[cfg(unix)]
+use wsx_core::process::{spawn_detached, Detached};
 #[cfg(unix)]
 const HANDOFF_VERSION: u32 = 1;
 #[cfg(unix)]
@@ -110,25 +108,15 @@ pub(super) fn bind(path: &Path) -> io::Result<UnixListener> {
 }
 
 #[cfg(unix)]
-pub(super) fn spawn_import(executable: &Path, socket: &Path, token: &str) -> io::Result<Child> {
-    let mut command = Command::new(executable);
-    command
-        .arg(super::HANDOFF_IMPORT_ARG)
-        .arg(socket)
-        .arg(token)
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::inherit());
-    unsafe {
-        command.pre_exec(|| {
-            if libc::setsid() < 0 {
-                Err(io::Error::last_os_error())
-            } else {
-                Ok(())
-            }
-        });
-    }
-    command.spawn().map_err(|error| {
+pub(super) fn spawn_import(executable: &Path, socket: &Path, token: &str) -> io::Result<Detached> {
+    // ^ The successor is its own macOS responsible process too: the old wsxd's own charge
+    // (an SSH login) must not carry over to the sessions it takes. ref: docs/daemon-live-upgrade.md
+    let args = [
+        super::HANDOFF_IMPORT_ARG.as_ref(),
+        socket.as_os_str(),
+        token.as_ref(),
+    ];
+    spawn_detached(executable, &args, &[], true).map_err(|error| {
         io::Error::new(
             error.kind(),
             format!("spawn handoff wsxd {}: {error}", executable.display()),
@@ -139,7 +127,7 @@ pub(super) fn spawn_import(executable: &Path, socket: &Path, token: &str) -> io:
 #[cfg(unix)]
 pub(super) fn accept_and_send(
     listener: UnixListener,
-    child: &mut Child,
+    child: &mut Detached,
     path: &Path,
     token: &str,
     manifest: &Manifest,
@@ -306,8 +294,8 @@ pub(super) fn report_owned(stream: &mut UnixStream) -> io::Result<()> {
 // successor lives would make two PTY readers. A successor that exited is certainly not
 // reading, so only then is the source told to take its sessions back (an error here).
 #[cfg(unix)]
-pub(super) fn wait_owned(stream: &mut UnixStream, child: &mut Child) -> io::Result<()> {
-    let exited = |child: &mut Child| child.try_wait().ok().flatten();
+pub(super) fn wait_owned(stream: &mut UnixStream, child: &mut Detached) -> io::Result<()> {
+    let exited = |child: &mut Detached| child.try_wait().ok().flatten();
     let died = |status: std::process::ExitStatus| {
         io::Error::other(format!(
             "the new wsxd exited before it took the sessions ({status})"
@@ -359,7 +347,7 @@ fn expect_line(stream: &mut UnixStream, expected: &str, timeout: Duration) -> io
 }
 
 #[cfg(unix)]
-pub(super) fn cleanup_child(child: &mut Child) {
+pub(super) fn cleanup_child(child: &mut Detached) {
     if child.try_wait().ok().flatten().is_none() {
         let _ = child.kill();
     }

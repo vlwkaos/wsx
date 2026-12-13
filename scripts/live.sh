@@ -23,13 +23,22 @@ need() { command -v "$1" >/dev/null || { echo "$1 is not on PATH${2:+ ($2)}" >&2
 step=start
 step() { step=$1; echo "== live step: $1 ($(date '+%H:%M:%S'))"; }
 
+# $1 identifier, $2 binary. On a Mac, a fixed signature (scripts/codesign-local.sh) so the owner's
+# privacy grants for the program survive the next build.
+sign() {
+  [ "$(uname)" = Darwin ] || return 0
+  sh "$repo/scripts/codesign-local.sh" "$1" "$2"
+}
+
 # $1: the folder with the release wsx and wsxd.
 install_build() {
   mkdir -p "$live"
   # ^ wsxd sits next to wsx so the web build and the daemon it hands off to stay one revision.
   cp "$1/wsxd" "$live/wsxd.new"
+  sign dev.wsx.wsxd "$live/wsxd.new"
   mv "$live/wsxd.new" "$live/wsxd"
   cp "$1/wsx" "$live/wsx.new"
+  sign dev.wsx.wsx "$live/wsx.new"
   # ^ Replace, never overwrite in place: hosts exec the new file. The rename over wsx is atomic, so
   # the path never goes missing (a host or `wsx task new` that starts then finds a file to run).
   rm -f "$live/wsx.previous"

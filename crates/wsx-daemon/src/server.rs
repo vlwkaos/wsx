@@ -309,6 +309,17 @@ pub(crate) fn install_shutdown_signals() -> io::Result<()> {
     if unsafe { libc::signal(libc::SIGHUP, libc::SIG_IGN) } == libc::SIG_ERR {
         return Err(io::Error::last_os_error());
     }
+    // ^ wsx_core::process::spawn_detached starts a daemon with SIGHUP blocked; the panes under
+    // it must not inherit that.
+    let mut hangup = unsafe { std::mem::zeroed::<libc::sigset_t>() };
+    unsafe {
+        libc::sigemptyset(&mut hangup);
+        libc::sigaddset(&mut hangup, libc::SIGHUP);
+    }
+    let result = unsafe { libc::pthread_sigmask(libc::SIG_UNBLOCK, &hangup, std::ptr::null_mut()) };
+    if result != 0 {
+        return Err(io::Error::from_raw_os_error(result));
+    }
     let previous = unsafe {
         libc::signal(
             libc::SIGTERM,

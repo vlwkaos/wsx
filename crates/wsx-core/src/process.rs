@@ -5,10 +5,12 @@
 //! and compact copies, the terminal, routines, previews and review providers all use it.
 //! `scan`, `owned` and `stop` are the stop by executable path or owner mark, for the processes
 //! that left every group; `stale` (a task's end) and a check run's end are their callers.
+//! `spawn_detached` starts a wsxd: its own session, its own macOS TCC responsible process.
 
 use std::{
+    ffi::{CString, OsStr},
     io::{self, Read},
-    os::unix::process::CommandExt,
+    os::unix::{ffi::OsStrExt, process::CommandExt, process::ExitStatusExt},
     path::{Path, PathBuf},
     process::{Command, ExitStatus, Stdio},
     sync::{mpsc, Arc, Mutex},
@@ -23,6 +25,173 @@ const STREAM_GRACE: Duration = Duration::from_secs(2);
 const KILL_WAIT: Duration = Duration::from_secs(2);
 /// How long a stop of an agent, a tool tree or a process outside any copy waits after SIGTERM.
 pub const STOP_GRACE: Duration = Duration::from_secs(5);
+
+/// A process `spawn_detached` started: the few `std::process::Child` calls its owners use.
+pub struct Detached {
+    pid: libc::pid_t,
+    status: Option<ExitStatus>,
+}
+
+impl Detached {
+    pub fn id(&self) -> u32 {
+        self.pid as u32
+    }
+
+    pub fn try_wait(&mut self) -> io::Result<Option<ExitStatus>> {
+        self.reap(libc::WNOHANG)
+    }
+
+    pub fn wait(&mut self) -> io::Result<ExitStatus> {
+        Ok(self.reap(0)?.expect("a blocking wait returns a status"))
+    }
+
+    pub fn kill(&mut self) -> io::Result<()> {
+        if self.status.is_some() || unsafe { libc::kill(self.pid, libc::SIGKILL) } == 0 {
+            return Ok(());
+        }
+        Err(io::Error::last_os_error())
+    }
+
+    fn reap(&mut self, flags: libc::c_int) -> io::Result<Option<ExitStatus>> {
+        if self.status.is_some() {
+            return Ok(self.status);
+        }
+        loop {
+            let mut raw = 0;
+            match unsafe { libc::waitpid(self.pid, &mut raw, flags) } {
+                0 => return Ok(None),
+                -1 if io::Error::last_os_error().kind() == io::ErrorKind::Interrupted => {}
+                -1 => return Err(io::Error::last_os_error()),
+                _ => {
+                    self.status = Some(ExitStatus::from_raw(raw));
+                    return Ok(self.status);
+                }
+            }
+        }
+    }
+}
+
+#[cfg(target_os = "macos")]
+const POSIX_SPAWN_SETSID: libc::c_short = 0x0400;
+#[cfg(not(target_os = "macos"))]
+use libc::POSIX_SPAWN_SETSID;
+
+#[cfg(target_os = "macos")]
+extern "C" {
+    // libsystem: the call Terminal and other launchers use. Without it a process stays charged
+    // to the process that started it for macOS privacy grants (TCC), so a wsxd that an SSH login
+    // started kept that login as its responsible process, and every agent under it lost the
+    // removable-volume and other file grants of its owner.
+    fn responsibility_spawnattrs_setdisclaim(
+        attr: *mut libc::posix_spawnattr_t,
+        disclaim: libc::c_int,
+    ) -> libc::c_int;
+}
+
+fn spawn_error(code: libc::c_int) -> io::Result<()> {
+    match code {
+        0 => Ok(()),
+        code => Err(io::Error::from_raw_os_error(code)),
+    }
+}
+
+/// Starts `program` (looked up on `PATH`) as the daemon the caller leaves running: its own
+/// session, SIGHUP blocked until it installs its own policy (crates/wsx-daemon `server.rs`),
+/// SIGPIPE back at its default, stdin and stdout on /dev/null, stderr on /dev/null or the
+/// caller's, and its own macOS responsible process (see `responsibility_spawnattrs_setdisclaim`).
+/// Std `Command` cannot set that attribute, so this is `posix_spawn`.
+pub fn spawn_detached(
+    program: &Path,
+    args: &[&OsStr],
+    env_remove: &[&str],
+    inherit_stderr: bool,
+) -> io::Result<Detached> {
+    let cstring = |value: &[u8]| {
+        CString::new(value).map_err(|_| io::Error::from(io::ErrorKind::InvalidInput))
+    };
+    let argv = std::iter::once(program.as_os_str())
+        .chain(args.iter().copied())
+        .map(|arg| cstring(arg.as_bytes()))
+        .collect::<io::Result<Vec<_>>>()?;
+    let envp = std::env::vars_os()
+        .filter(|(key, _)| !env_remove.iter().any(|name| OsStr::new(name) == key))
+        .map(|(key, value)| {
+            let mut pair = key.as_bytes().to_vec();
+            pair.push(b'=');
+            pair.extend_from_slice(value.as_bytes());
+            cstring(&pair)
+        })
+        .collect::<io::Result<Vec<_>>>()?;
+    let pointers = |values: &[CString]| {
+        values
+            .iter()
+            .map(|value| value.as_ptr())
+            .chain(std::iter::once(std::ptr::null()))
+            .collect::<Vec<_>>()
+    };
+    let (argv_ptrs, envp_ptrs) = (pointers(&argv), pointers(&envp));
+    let program = cstring(program.as_os_str().as_bytes())?;
+    let null = c"/dev/null";
+
+    // SAFETY: every posix_spawn object is initialized before use and destroyed on every path;
+    // the argument and environment arrays outlive the call.
+    unsafe {
+        let mut mask = std::mem::zeroed::<libc::sigset_t>();
+        libc::pthread_sigmask(libc::SIG_BLOCK, std::ptr::null(), &mut mask);
+        libc::sigaddset(&mut mask, libc::SIGHUP);
+        let mut default = std::mem::zeroed::<libc::sigset_t>();
+        libc::sigemptyset(&mut default);
+        libc::sigaddset(&mut default, libc::SIGPIPE);
+
+        let mut attr = std::mem::zeroed::<libc::posix_spawnattr_t>();
+        spawn_error(libc::posix_spawnattr_init(&mut attr))?;
+        let mut actions = std::mem::zeroed::<libc::posix_spawn_file_actions_t>();
+        if let Err(error) = spawn_error(libc::posix_spawn_file_actions_init(&mut actions)) {
+            libc::posix_spawnattr_destroy(&mut attr);
+            return Err(error);
+        }
+        let mut pid = 0;
+        let result = (|| {
+            spawn_error(libc::posix_spawnattr_setflags(
+                &mut attr,
+                POSIX_SPAWN_SETSID
+                    | libc::POSIX_SPAWN_SETSIGMASK as libc::c_short
+                    | libc::POSIX_SPAWN_SETSIGDEF as libc::c_short,
+            ))?;
+            spawn_error(libc::posix_spawnattr_setsigmask(&mut attr, &mask))?;
+            spawn_error(libc::posix_spawnattr_setsigdefault(&mut attr, &default))?;
+            #[cfg(target_os = "macos")]
+            spawn_error(responsibility_spawnattrs_setdisclaim(&mut attr, 1))?;
+            for (fd, flags) in [
+                (0, libc::O_RDONLY),
+                (1, libc::O_WRONLY),
+                (2, libc::O_WRONLY),
+            ] {
+                if fd != 2 || !inherit_stderr {
+                    spawn_error(libc::posix_spawn_file_actions_addopen(
+                        &mut actions,
+                        fd,
+                        null.as_ptr(),
+                        flags,
+                        0,
+                    ))?;
+                }
+            }
+            spawn_error(libc::posix_spawnp(
+                &mut pid,
+                program.as_ptr(),
+                &actions,
+                &attr,
+                argv_ptrs.as_ptr().cast(),
+                envp_ptrs.as_ptr().cast(),
+            ))
+        })();
+        libc::posix_spawn_file_actions_destroy(&mut actions);
+        libc::posix_spawnattr_destroy(&mut attr);
+        result?;
+        Ok(Detached { pid, status: None })
+    }
+}
 
 /// What a stream may hold.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

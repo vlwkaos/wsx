@@ -2,6 +2,7 @@ use super::protocol::{
     binary_identity, check_socket_path, encode_line, Request, Response, TerminalClientMessage,
     TerminalRawServerMessage, TerminalServerMessage, MAX_RESPONSE_BYTES, PROTOCOL_VERSION,
 };
+use crate::process::spawn_detached;
 use std::{
     borrow::Cow,
     collections::HashMap,
@@ -11,10 +12,8 @@ use std::{
         fs::{FileTypeExt, MetadataExt, OpenOptionsExt, PermissionsExt},
         io::AsRawFd,
         net::UnixStream,
-        process::CommandExt,
     },
     path::{Path, PathBuf},
-    process::{Child, Command, Stdio},
     sync::{
         atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering},
         mpsc, Arc, Mutex, OnceLock,
@@ -1596,87 +1595,6 @@ fn ready_without_transition(
     }
 }
 
-struct SignalMaskGuard {
-    previous: libc::sigset_t,
-    restored: bool,
-}
-
-impl SignalMaskGuard {
-    fn block(signal: libc::c_int) -> io::Result<Self> {
-        let mut blocked = unsafe { std::mem::zeroed::<libc::sigset_t>() };
-        if unsafe { libc::sigemptyset(&mut blocked) } == -1
-            || unsafe { libc::sigaddset(&mut blocked, signal) } == -1
-        {
-            return Err(io::Error::last_os_error());
-        }
-        let mut previous = unsafe { std::mem::zeroed::<libc::sigset_t>() };
-        let result = unsafe { libc::pthread_sigmask(libc::SIG_BLOCK, &blocked, &mut previous) };
-        if result != 0 {
-            return Err(io::Error::from_raw_os_error(result));
-        }
-        Ok(Self {
-            previous,
-            restored: false,
-        })
-    }
-
-    fn restore(&mut self) -> io::Result<()> {
-        if self.restored {
-            return Ok(());
-        }
-        let result = unsafe {
-            libc::pthread_sigmask(libc::SIG_SETMASK, &self.previous, std::ptr::null_mut())
-        };
-        if result != 0 {
-            return Err(io::Error::from_raw_os_error(result));
-        }
-        self.restored = true;
-        Ok(())
-    }
-}
-
-impl Drop for SignalMaskGuard {
-    fn drop(&mut self) {
-        let _ = self.restore();
-    }
-}
-
-fn spawn_detached(command: &mut Command) -> io::Result<Child> {
-    let mut signal_mask = SignalMaskGuard::block(libc::SIGHUP)?;
-    let child_signal_mask = signal_mask.previous;
-    // ^ crates/wsx-daemon/src/server.rs owns steady-state signal policy. Block
-    // SIGHUP across spawn, then detach and ignore it before the child unblocks.
-    unsafe {
-        command.pre_exec(move || {
-            if libc::setsid() == -1 {
-                return Err(io::Error::last_os_error());
-            }
-            if libc::signal(libc::SIGHUP, libc::SIG_IGN) == libc::SIG_ERR {
-                return Err(io::Error::last_os_error());
-            }
-            let result =
-                libc::pthread_sigmask(libc::SIG_SETMASK, &child_signal_mask, std::ptr::null_mut());
-            if result != 0 {
-                return Err(io::Error::from_raw_os_error(result));
-            }
-            Ok(())
-        });
-    }
-
-    let child = command.spawn();
-    if let Err(error) = signal_mask.restore() {
-        if let Ok(mut child) = child {
-            let _ = child.kill();
-            let _ = child.wait();
-        }
-        return Err(io::Error::new(
-            error.kind(),
-            format!("could not restore the daemon launcher signal mask: {error}"),
-        ));
-    }
-    child
-}
-
 fn start_daemon(
     client: &Client,
     binary: &Path,
@@ -1686,20 +1604,15 @@ fn start_daemon(
     wait_for_singleton_release(client.socket())?;
     record_start_attempt(&mut bootstrap.file, reset_crash_budget)?;
     let expected_binary_id = binary_identity(binary).ok();
-    let mut command = Command::new(binary);
     // ^ The owner's daemon is no task's: a task's end stops what carries its mark.
     // ref: docs/tasks.md "Close"
-    command
-        .env_remove(crate::process::OWNER_ENV)
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null());
-    let mut child = spawn_detached(&mut command).map_err(|error| {
-        io::Error::new(
-            error.kind(),
-            format!("could not start {}: {error}", binary.display()),
-        )
-    })?;
+    let mut child =
+        spawn_detached(binary, &[], &[crate::process::OWNER_ENV], false).map_err(|error| {
+            io::Error::new(
+                error.kind(),
+                format!("could not start {}: {error}", binary.display()),
+            )
+        })?;
     thread::Builder::new()
         .name("wsxd-reaper".into())
         .spawn(move || {

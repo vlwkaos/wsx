@@ -503,10 +503,13 @@ fn intentional_stop_marker_disables_background_recovery() {
 
 #[test]
 fn detached_spawn_is_session_leader_and_survives_hangup() {
-    let mut command = Command::new("sh");
-    command.arg("-c").arg("kill -HUP $$; exec sleep 5");
-
-    let mut child = spawn_detached(&mut command).unwrap();
+    let mut child = spawn_detached(
+        Path::new("sh"),
+        &["-c".as_ref(), "kill -HUP $$; exec sleep 5".as_ref()],
+        &[],
+        false,
+    )
+    .unwrap();
     thread::sleep(Duration::from_millis(20));
     let pid = child.id() as libc::pid_t;
     let session_id = unsafe { libc::getsid(pid) };
@@ -518,6 +521,19 @@ fn detached_spawn_is_session_leader_and_survives_hangup() {
 
     assert_eq!(session_id, pid, "detached daemon must own its session");
     assert!(status.is_none(), "detached daemon exited after SIGHUP");
+}
+
+#[test]
+fn detached_spawn_drops_named_env_and_reports_the_exit() {
+    let mut child = spawn_detached(
+        Path::new("sh"),
+        &["-c".as_ref(), "test -z \"$HOME\" && exit 7; exit 1".as_ref()],
+        &["HOME"],
+        false,
+    )
+    .unwrap();
+    assert_eq!(child.wait().unwrap().code(), Some(7));
+    assert_eq!(child.try_wait().unwrap().and_then(|s| s.code()), Some(7));
 }
 
 #[cfg(target_os = "macos")]

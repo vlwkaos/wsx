@@ -45,6 +45,10 @@ CLI commands show no screen. They keep the one-line notice.
 
 Before it hands off, the source takes the successor's executable only when it is a regular file owned by the same user or root, not group or world writable, and the build it was asked for (`validate_handoff_executable` in `live_handoff.rs`). The check does not depend on the version the source was compiled as.
 
+## The successor is its own responsible process
+
+`handoff::spawn_import` starts the successor with `wsx_core::process::spawn_detached`, as `wsx` starts a `wsxd`: its own session and, on macOS, `responsibility_spawnattrs_setdisclaim`, so the successor is no longer charged for privacy grants (Removable Volumes, Full Disk Access) to the process that started the old `wsxd`, an SSH login for one. The charge of a process is set when it is spawned: the first handoff after a deploy that adds this is made by the old code, and `wsx daemon restart` once afterwards moves the daemon over. [web-deploy.md](web-deploy.md) "Privacy grants for wsxd".
+
 ## A failed handoff
 
 A rolled-back handoff records `last_handoff_error` in the lifecycle status (revision 32 and later): `unix_ms`, the `step` that failed (`validate`, `pause`, `export`, `spawn`, `send`, `publish`, `ready`, `ownership`, `commit` or `owned`) and the `error`. It also goes to the daemon's stderr, which is a log only where something keeps it; a daemon that `wsx` starts sends its stderr nowhere. `wsx daemon status` prints it as "Last handoff failed …", and `wsx daemon restart` names it in its error. An older daemon keeps no reason, so the client says "the running wsxd rolled back the handoff and did not say why".
