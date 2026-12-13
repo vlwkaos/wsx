@@ -235,6 +235,16 @@ pub enum ChatEvent {
     /// The owner read the thread whose root row has the key `key` (`wsx chat read-thread`). No turn
     /// reads it; it is no row (`thread::mark_unread`).
     ThreadRead { key: String },
+    /// The lead moved the messages and replies `ids` to the place `to` (none: the main chat) on
+    /// the owner's message `said` (`wsx chat move`). The log is never rewritten: every reader
+    /// of the log has it applied (`apply_moves`). No turn reads it; it is no row.
+    Moved {
+        ids: Vec<u64>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        to: Option<Thread>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        said: Option<u64>,
+    },
     /// This chat forked the owner's message `message` into the new chat `to` (the owner's
     /// `/new`): that chat starts on it. No turn reads it. ref: docs/tasks.md "Lead"
     Forked { to: String, message: u64 },
@@ -385,6 +395,7 @@ pub fn progress_line(text: &str) -> bool {
         && text.chars().count() <= LINE_CHARS
         && !text.contains(QUOTE_REF)
         && !text.contains(TASK_REF)
+        && text != MAIN_REF
 }
 
 /// Whether a reply says nothing to the owner: `-` (nothing changed) or no text. Such a reply is
@@ -409,6 +420,9 @@ const QUOTE_CHARS: usize = 120;
 pub const QUOTE_REF: &str = "> message ";
 /// The lead's marker line ahead of its words about one task, in a turn of only events.
 pub const TASK_REF: &str = "> task ";
+/// The lead's marker line that ends a `> task <n>` or `> message <id>` part: the words after it
+/// are in the main chat.
+pub const MAIN_REF: &str = "> main";
 /// The lead's line under its words about a thread they are not in: `> link task <n>`, or
 /// `> link message <id>` of a message of that thread. The words stay where they are.
 pub const LINK_REF: &str = "> link ";
@@ -485,6 +499,34 @@ pub enum Quote {
     /// A task's ask row, with the line it showed then: the row is no entry and its words change
     /// with the task. Nothing is matched against the line.
     Task { task: u32, line: String },
+}
+
+/// Put each message and reply a `Moved` of `log` names in its new place; the later move wins.
+/// Called once, where a log is read, so `ChatEntry::thread` stays the one owner of where an
+/// entry is. A move is written after the entries it names, so a window that ends the log holds
+/// both. ref: docs/design/chat-places.md
+pub fn apply_moves(log: &mut [ChatEntry]) {
+    let moves: Vec<(Vec<u64>, Option<Thread>)> = log
+        .iter()
+        .filter_map(|entry| match &entry.event {
+            ChatEvent::Moved { ids, to, .. } => Some((ids.clone(), *to)),
+            _ => None,
+        })
+        .collect();
+    if moves.is_empty() {
+        return;
+    }
+    for entry in log.iter_mut() {
+        let Some(id) = entry.id() else { continue };
+        let Some((_, to)) = moves.iter().rev().find(|(ids, _)| ids.contains(&id)) else {
+            continue;
+        };
+        if let ChatEvent::Message { thread, .. } | ChatEvent::Reply { thread, .. } =
+            &mut entry.event
+        {
+            *thread = *to;
+        }
+    }
 }
 
 impl ChatEntry {

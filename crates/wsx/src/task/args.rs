@@ -534,6 +534,19 @@ pub enum ChatCmd {
         #[command(flatten)]
         said: OwnerSaid,
     },
+    /// Move messages and replies of the project's main chat to another place, stored as one
+    /// event (the log is not rewritten): `--to` a thread's root key such as `task-661` or
+    /// `reply-7`, or `main`. Ids, quotes and order stay. The owner's, or a chat's agent on the
+    /// owner's message of its turn
+    Move {
+        /// The ids of the messages and replies to move
+        #[arg(required = true, value_name = "ID")]
+        ids: Vec<u64>,
+        #[arg(long, value_name = "THREAD|main")]
+        to: String,
+        #[command(flatten)]
+        said: OwnerSaid,
+    },
     /// Show a chat's purpose, or set it from a file or - for standard input (an empty one
     /// clears it); the chat's agent reads it at its next turn. Setting is the owner's, or a
     /// chat's agent on the owner's message of its turn

@@ -6,6 +6,7 @@ use super::chat_host::{
     first_line, says_nothing, ApprovalAction, ApprovalLine, Author, ChatEntry, ChatEvent, Level,
     Party, Quote, Short, Thread, STOPPED_BY_OWNER,
 };
+use super::compose;
 use super::store::{self, contains_bytes, ChatDir, FIRST_READ_BYTES};
 use crate::routine::RunRecord;
 use anyhow::{bail, Result};
@@ -188,6 +189,7 @@ fn in_chat(entry: &ChatEntry) -> bool {
             | ChatEvent::Ping { .. }
             | ChatEvent::Answered { .. }
             | ChatEvent::ThreadRead { .. }
+            | ChatEvent::Moved { .. }
     )
 }
 
@@ -450,6 +452,7 @@ pub fn asking_since(dir: &ChatDir, since: u64) -> Result<Vec<OpenAsk>> {
         let head = &line[..line.len().min(128)];
         let tail = &line[line.len().saturating_sub(256)..];
         contains_bytes(head, b"\"answered\"")
+            || contains_bytes(head, b"\"moved\"")
             || contains_bytes(head, b"\"delivered\"")
             || (contains_bytes(head, b"\"message\"") && contains_bytes(head, b"\"owner\""))
             || (contains_bytes(head, b"\"reply\"")
@@ -540,6 +543,56 @@ pub fn dismiss(dir: &ChatDir, id: u64, now: u64) -> Result<()> {
 /// The owner read the thread whose root row has the key `key` (`wsx chat read-thread`).
 pub fn mark_read(dir: &ChatDir, key: &str) -> Result<()> {
     dir.append(ChatEvent::ThreadRead { key: key.into() })
+}
+
+/// The lead moves the messages and replies `ids` to `to` (a thread's root key, or `main`) on the
+/// owner's word (`wsx chat move`): one stored `Moved`, the log is not rewritten. Refused for an
+/// id that is no message or reply of the chat, a root that is not there, an entry moved under
+/// itself and one already in the place. Returns the place in words.
+pub fn move_entries(dir: &ChatDir, ids: &[u64], to: &str, said: Option<u64>) -> Result<String> {
+    let place = match to {
+        "main" => None,
+        key => Some(
+            key.parse::<Thread>()
+                .map_err(|error| anyhow::anyhow!(error))?,
+        ),
+    };
+    let mut wanted = ids.to_vec();
+    match place {
+        Some(Thread::Message(root) | Thread::Reply(root)) => wanted.push(root),
+        _ => {}
+    }
+    let log = dir.read_holding(FIRST_READ_BYTES, &wanted)?;
+    for id in ids {
+        let Some(entry) = log.iter().find(|entry| entry.id() == Some(*id)) else {
+            bail!("no message or reply {id} in this chat");
+        };
+        if entry.thread() == place {
+            bail!("{id} is already {}", compose::place_words(place));
+        }
+        if matches!(place, Some(Thread::Message(root) | Thread::Reply(root)) if root == *id) {
+            bail!("{id} cannot be moved into its own thread");
+        }
+    }
+    match place {
+        Some(Thread::Message(root) | Thread::Reply(root))
+            if !log.iter().any(|e| e.id() == Some(root)) =>
+        {
+            bail!("no message or reply {root} to be the thread's root")
+        }
+        Some(Thread::Task(task)) => {
+            if !store::task_numbers(&dir.project_id)?.contains(&task) {
+                bail!("the project has no task {task}");
+            }
+        }
+        _ => {}
+    }
+    dir.append(ChatEvent::Moved {
+        ids: ids.to_vec(),
+        to: place,
+        said,
+    })?;
+    Ok(compose::place_words(place))
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]

@@ -825,3 +825,62 @@ fn a_main_chat_question_is_asked_on_its_reply_and_a_dismiss_leaves_its_line() {
     assert_eq!(left(read(Some(true))), ["Dismissed"]);
     assert_eq!(left(read(Some(false))), [""; 0]);
 }
+
+/// `> main` ends a `> task` part, and a `> task` part never swallows the answer to a message of
+/// the turn: the 7836 shape (a reply to a chat's message that opened on a task's news).
+#[test]
+fn a_main_marker_ends_a_task_part_and_a_message_of_the_turn_is_never_left_unanswered() {
+    let log = entries(&[
+        json!({ "unix_ms": 100, "kind": "message", "id": 1, "from": "owner", "text": "disk?" }),
+        json!({ "unix_ms": 110, "kind": "message", "id": 2, "from": "chat:dgv3", "text": "ORICO?" }),
+    ]);
+    let write = |words: &str, to: &[u64]| {
+        let mut next = 10;
+        let (written, notes) = compose_reply(words, to, &log, || {
+            next += 1;
+            next
+        });
+        let said: Vec<_> = written
+            .into_iter()
+            .filter_map(|event| match event {
+                ChatEvent::Reply {
+                    text,
+                    thread,
+                    answers,
+                    see,
+                    ..
+                } => Some((text, thread, answers, see.is_some())),
+                _ => None,
+            })
+            .collect();
+        (said, notes)
+    };
+    let task = Some(Thread::Task(5));
+    // ^ Task words, then the main chat's: two entries, thread task-5 and main.
+    let (said, notes) = write("> task 5\n#5 landed.\n\n> main\nThe disk is fine.", &[1]);
+    assert_eq!(
+        said,
+        [
+            ("#5 landed.".into(), task, vec![], false),
+            ("The disk is fine.".into(), None, vec![1], false),
+        ]
+    );
+    assert!(notes.is_empty(), "{notes:?}");
+    // ^ Words under `> task` only, in a turn with an owner message: it is answered by a pointer
+    // in its place, and the agent is told.
+    for to in [1, 2] {
+        let (said, notes) = write("> task 5\n#5 landed. The disk is fine.", &[to]);
+        assert_eq!(
+            said,
+            [
+                ("#5 landed. The disk is fine.".into(), task, vec![], false),
+                (String::new(), None, vec![to], true),
+            ],
+            "{to}"
+        );
+        assert_eq!(notes.len(), 1, "{notes:?}");
+    }
+    // ^ A message marker and `> main` in one group: the message's place wins.
+    let (said, _) = write("> message 1\n> main\nFine.", &[1]);
+    assert_eq!(said, [("Fine.".into(), None, vec![1], false)]);
+}

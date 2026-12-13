@@ -530,6 +530,17 @@ pub(crate) fn chat_command(action: ChatCmd, project: Option<&str>, json: bool) -
             println!("{message}");
             Ok(())
         }
+        ChatCmd::Move { ids, to, said } => {
+            let (project, main) = lifecycle("chat move", project, said.owner_said)?;
+            let dir = chats::open_main(&store::project_id(&project, &main))?;
+            let place = chat::move_entries(&dir, &ids, &to, said.owner_said)?;
+            let message = format!("{} moved {place}", ids.len());
+            if json {
+                return print_json(&json!({ "ok": true, "moved": ids, "message": message }));
+            }
+            println!("{message}");
+            Ok(())
+        }
         ChatCmd::Main { name, said } => {
             let (project, main) = lifecycle("chat main", project, said.owner_said)?;
             chats::set_main(&name, &store::project_id(&project, &main))?;

@@ -597,6 +597,7 @@ impl Old {
                 segments.push(Segment {
                     ids: std::mem::take(&mut waiting),
                     task: None,
+                    main: false,
                     about: None,
                     text: words,
                 });

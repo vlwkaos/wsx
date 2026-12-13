@@ -5,8 +5,8 @@
 
 use super::chat::quoted_message;
 use super::chat_host::{
-    asks_owner, says_nothing, Author, ChatEntry, ChatEvent, Quote, Thread, LINK_REF, QUOTE_REF,
-    TASK_REF,
+    asks_owner, says_nothing, Author, ChatEntry, ChatEvent, Quote, Thread, LINK_REF, MAIN_REF,
+    QUOTE_REF, TASK_REF,
 };
 use super::view::clip;
 
@@ -62,6 +62,8 @@ pub struct Segment {
     pub ids: Vec<u64>,
     /// The task of its `> task <n>` marker.
     pub task: Option<u32>,
+    /// Its `> main` marker: the words are in the main chat.
+    pub main: bool,
     /// The thread of its `> link` line.
     pub about: Option<Thread>,
     pub text: String,
@@ -69,13 +71,14 @@ pub struct Segment {
 
 impl Segment {
     fn marked(&self) -> bool {
-        !self.ids.is_empty() || self.task.is_some()
+        !self.ids.is_empty() || self.task.is_some() || self.main
     }
 }
 
 enum Marker {
     Message(u64),
     Task(u32),
+    Main,
     Link(Linked),
 }
 
@@ -98,6 +101,9 @@ fn marker(line: &str) -> Option<Marker> {
             _ => return None,
         };
         return Some(Marker::Link(linked));
+    }
+    if line == MAIN_REF {
+        return Some(Marker::Main);
     }
     line.strip_prefix(TASK_REF)?.parse().ok().map(Marker::Task)
 }
@@ -161,7 +167,8 @@ fn segments(
         }
         match marker {
             Marker::Message(id) => open.ids.push(id),
-            Marker::Task(task) => open.task = Some(task),
+            Marker::Task(task) => (open.task, open.main) = (Some(task), false),
+            Marker::Main => (open.task, open.main) = (None, true),
             Marker::Link(_) => {}
         }
     }
@@ -170,7 +177,7 @@ fn segments(
         // ^ Markers with no words after them share the part before, which keeps its place: the
         // last of a segment's ids decides it, so theirs go ahead.
         Some(last) if open.text.is_empty() => {
-            if last.task.is_none() {
+            if last.task.is_none() && !last.main {
                 last.ids.splice(0..0, open.ids);
             }
             last.about = open.about.or(last.about);
@@ -212,8 +219,8 @@ fn said(log: &[ChatEntry], id: u64) -> Option<Said<'_>> {
 }
 
 /// The reply entries of `words`, the answer to the turn's messages `to`: one per segment, each
-/// in the place of the message it answers, then a pointer in every place that holds an owner
-/// message no segment is in. `log` holds `to` and every message the markers name. The caller
+/// in the place of the message it answers, then a pointer in every place that holds an owner or
+/// chat message no segment is in. `log` holds `to` and every message the markers name. The caller
 /// sets `usage` on the last entry and what else is the turn's. Returns the entries and what to
 /// note about dropped lines.
 pub fn compose_reply(
@@ -235,8 +242,30 @@ pub fn compose_reply(
         };
         Some(entry.thread().unwrap_or(root))
     };
-    let (segments, notes) = segments(words, answerable, thread_at);
-    (assemble(segments, to, log, next_id), notes)
+    let (segments, mut notes) = segments(words, answerable, thread_at);
+    let swallowing = segments
+        .iter()
+        .any(|segment| segment.ids.is_empty() && segment.task.is_some());
+    let entries = assemble(segments, to, log, next_id);
+    // ^ A `> task` part with no message of its own filed the turn's words in the task: the
+    // messages left with a pointer are answered by no words of theirs.
+    for entry in &entries {
+        if let ChatEvent::Reply {
+            answers,
+            see: Some(_),
+            ..
+        } = entry
+        {
+            if swallowing {
+                let ids: Vec<String> = answers.iter().map(u64::to_string).collect();
+                notes.push(format!(
+                    "message {} got only a pointer: your words under `> task` are filed in that task. Put the words to a message under its own `> message <id>`, or under `> main` for the main chat",
+                    ids.join(", ")
+                ));
+            }
+        }
+    }
+    (entries, notes)
 }
 
 /// `compose_reply` of segments already cut (the migration cuts old replies its own way).
@@ -263,11 +292,12 @@ pub(super) fn assemble(
     let mut places: Vec<Option<Thread>> = Vec::new();
     let mut answers: Vec<Vec<u64>> = Vec::new();
     for segment in &segments {
-        let place = match (segment.ids.last(), segment.task, newest) {
+        let place = match (segment.ids.last(), segment.task, segment.main, newest) {
             (Some(id), ..) => said(log, *id).and_then(|said| said.thread),
-            (None, Some(task), _) => Some(Thread::Task(task)),
-            (None, None, Some(id)) => said(log, id).and_then(|said| said.thread),
-            (None, None, None) => events_task().map(Thread::Task),
+            (None, Some(task), ..) => Some(Thread::Task(task)),
+            (None, None, true, _) => None,
+            (None, None, false, Some(id)) => said(log, id).and_then(|said| said.thread),
+            (None, None, false, None) => events_task().map(Thread::Task),
         };
         let mut here: Vec<u64> = Vec::new();
         for &id in &segment.ids {
@@ -289,7 +319,7 @@ pub(super) fn assemble(
     let mut pointers: Vec<(Option<Thread>, Vec<u64>)> = Vec::new();
     for id in rest {
         let at = match said(log, id) {
-            Some(said) if *said.from == Author::Owner => {
+            Some(said) if matches!(said.from, Author::Owner | Author::Peer { .. }) => {
                 match places.iter().position(|place| *place == said.thread) {
                     Some(at) => at,
                     None => {

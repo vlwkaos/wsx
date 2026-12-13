@@ -21,7 +21,7 @@ A place (thread or main chat) and a quote are worked out from text on every read
 2. A quote is a reference. No entry's text holds a quote line.
 3. A reply is cut when it is written: one entry per answered message.
 4. Every reply that says something is a bubble (owner 6832, 7318; rule `lead-replies-are-bubbles`). No length makes a reply quiet: `quiet` is written only on a host's quiet post (`Skipped: <check>`, drawn as a muted line) and on a reply that says nothing (`-`, drawn not at all).
-5. Readers read fields. Only two things read words, both at write time and both the lead's input: its `> message <id>` / `> task <n>` marker lines, and `asks_owner` (a last line that ends with `?`).
+5. Readers read fields. Only two things read words, both at write time and both the lead's input: its `> message <id>` / `> task <n>` / `> main` marker lines, and `asks_owner` (a last line that ends with `?`).
 
 ## Entry types
 
@@ -76,8 +76,10 @@ flowchart TD
 - A marker naming no owner or chat message is dropped and noted, as today.
 - Markers with no words between them share the next words. In one place: one entry answers both. In two places: the entry goes to the last one's place, the others get pointers.
 - No marker: one entry, in the place of the newest owner message of the turn.
+- `> main` ends the part before it and places the words after it in the main chat: a `> task <n>` part has no other end. Stacked with a `> message <id>`, the message's place wins.
 - A turn with no owner message: `> task <n>` places a segment; else the one task all its events name in `Short.task`; else the main chat. `#<n>` in the words places nothing.
-- Events, peer and recap ids of the turn join the first entry's `answers`.
+- Events and recap ids of the turn join the first entry's `answers`. An owner's or a chat's message with no entry in its place gets a pointer there, also when the only entry is a `> task <n>` one; the agent is told (`compose_reply`'s note).
+- Moving: `wsx chat move <id>... --to <thread key|main> --owner-said <id>` appends one `Moved { ids, to, said }` event. The log is never rewritten; the readers of the log apply it once (`chat_host::apply_moves`), so `ChatEntry::thread` stays the one owner of where an entry is. Ids, quotes and order stay; the later move wins.
 - `asks` is read per segment, so a question stays with the words that ask it. `usage` is on the last entry: it ends the turn.
 - A push and Home's "last reply" skip pointers; an asking entry wins over the newest. A pointer is drawn with the chat's own quote line (`Answered in the main chat: <line>`), a link to entry `see`, and no words.
 
@@ -107,7 +109,7 @@ Owner (message 7303, in the main chat):
 - The quoted opening is the referenced entry's first words, up to 300 characters.
 - One heading function serves the turn, a steer, held messages, open questions (`- 7312 (main chat): Should I go with B?`), the handover and the stand-in note.
 - `Your last reply: 7310 (thread task-617), 7312 (main chat).`
-- Instructions: a `> message <id>` line before each answer; in a turn of only events, `> task <n>` before words about one task. A line `> link task <n>` or `> link message <id>` under words about a thread they are not in stores `Reply::about`; it places nothing.
+- Instructions: a `> message <id>` line before each answer; in a turn of only events, `> task <n>` before words about one task; `> main` after a part, for the words that go back to the main chat. A line `> link task <n>` or `> link message <id>` under words about a thread they are not in stores `Reply::about`; it places nothing.
 
 ## Migration
 

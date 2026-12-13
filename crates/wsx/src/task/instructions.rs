@@ -68,7 +68,8 @@ pub(super) fn instructions(
          When one turn answers several messages, put a `> message <id>` line before the answer to each: wsx puts each answer where its message is, in the thread the owner wrote in. \
          When the owner writes in the main chat about a thread, end that answer with a line `> link task <n>`, \
          or `> link message <id>` of a message in that thread: wsx draws a card under it that opens the thread. \
-         In a turn of only Events, a line `> task <n>` before words about one task files them in that task's thread.\n\n\
+         In a turn of only Events, a line `> task <n>` before words about one task files them in that task's thread; a line `> main` ends such a part (or a `> message <id>` one), and the words after it are in the main chat. \
+         The words to each owner or chat message of the turn go under its own `> message <id>` or under `> main`, never under a `> task <n>`.\n\n\
          Talk or work. Judge from the owner's words whether the owner wants to talk it \
          over (a question, 'one by one') or work ('fix', 'go'). To talk, read the code yourself and \
          answer the points in turn; no task or `add` until the owner agrees, then one `new` \
