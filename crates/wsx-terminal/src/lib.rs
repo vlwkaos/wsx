@@ -58,6 +58,13 @@ const QUERY_REPLY_QUEUE: usize = 256;
 const INPUT_WRITE_LIMIT: Duration = Duration::from_secs(1);
 const BRACKETED_PASTE_MODE: u16 = 2004;
 const SYNCHRONIZED_OUTPUT_TIMEOUT: Duration = Duration::from_secs(1);
+
+// ^ Hot path (docs/design/hot-paths): every `notify` takes the daemon state lock and wakes every
+// stream and poller, and a PTY read is about 4 KiB, so one per read made a busy pane cost more
+// in wakeups than in parsing. The first read after a quiet gap notifies at once; the reads
+// that follow within this gap are announced together, and the last one is announced when the
+// reader would block, so no output waits longer than this for its wake.
+const NOTIFY_GAP: Duration = Duration::from_millis(4);
 // ^ docs/terminal-raw-stream.md: bounds of the PTY byte tap and of one stream message.
 const RAW_TAP_BYTES: usize = 1024 * 1024;
 
@@ -612,10 +619,26 @@ fn spawn_reader_fd(
             let wake_fd = wake.as_raw_fd();
             let mut buffer = [0_u8; 16 * 1024];
             let mut ended = false;
+            let mut announced = Instant::now();
+            let mut unannounced = false;
+            let announce = |announced: &mut Instant, unannounced: &mut bool| {
+                shared
+                    .last_io
+                    .store(wsx_core::task::now_unix_ms(), Ordering::Release);
+                (shared.notify)();
+                *announced = Instant::now();
+                *unannounced = false;
+            };
             loop {
                 {
                     let mut state = lock(&shared.reader.state);
                     if state.pause_requested {
+                        if unannounced {
+                            // ^ Not under the reader lock: `notify` takes the daemon state.
+                            drop(state);
+                            announce(&mut announced, &mut unannounced);
+                            state = lock(&shared.reader.state);
+                        }
                         state.paused = true;
                         shared.reader.changed.notify_all();
                         while state.pause_requested {
@@ -642,7 +665,13 @@ fn spawn_reader_fd(
                         revents: 0,
                     },
                 ];
-                let ready = unsafe { libc::poll(pollfds.as_mut_ptr(), pollfds.len() as _, -1) };
+                let wait_ms = if unannounced {
+                    NOTIFY_GAP.saturating_sub(announced.elapsed()).as_millis() as libc::c_int + 1
+                } else {
+                    -1
+                };
+                let ready =
+                    unsafe { libc::poll(pollfds.as_mut_ptr(), pollfds.len() as _, wait_ms) };
                 if ready < 0 {
                     let error = io::Error::last_os_error();
                     if error.kind() == io::ErrorKind::Interrupted {
@@ -650,6 +679,10 @@ fn spawn_reader_fd(
                     }
                     set_error(&shared.error, format!("PTY poll failed: {error}"));
                     break;
+                }
+                if ready == 0 {
+                    announce(&mut announced, &mut unannounced);
+                    continue;
                 }
                 if pollfds[1].revents != 0 {
                     let mut byte = 0_u8;
@@ -661,11 +694,11 @@ fn spawn_reader_fd(
                     let mut emulator = lock(&shared.emulator);
                     emulator.ingest(&buffer[..count as usize]);
                     shared.revision.fetch_add(1, Ordering::AcqRel);
-                    shared
-                        .last_io
-                        .store(wsx_core::task::now_unix_ms(), Ordering::Release);
                     drop(emulator);
-                    (shared.notify)();
+                    unannounced = true;
+                    if announced.elapsed() >= NOTIFY_GAP {
+                        announce(&mut announced, &mut unannounced);
+                    }
                     continue;
                 }
                 if count == 0 {
