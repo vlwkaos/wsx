@@ -40,6 +40,7 @@ fn main() -> anyhow::Result<()> {
                 .filter_map(|line| serde_json::from_str::<ChatEntry>(line).ok()),
         );
     }
+    wsx_core::task::chat_host::apply_moves(&mut log);
     let window: Vec<&ChatEntry> = log
         .iter()
         .filter(|entry| entry.unix_ms > since && entry.unix_ms <= until)
