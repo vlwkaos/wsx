@@ -79,7 +79,7 @@ flowchart TD
 - `> main` ends the part before it and places the words after it in the main chat: a `> task <n>` part has no other end. Stacked with a `> message <id>`, the message's place wins.
 - A turn with no owner message: `> task <n>` places a segment; else the one task all its events name in `Short.task`; else the main chat. `#<n>` in the words places nothing.
 - Events and recap ids of the turn join the first entry's `answers`. An owner's or a chat's message with no entry in its place gets a pointer there, also when the only entry is a `> task <n>` one; the agent is told (`compose_reply`'s note).
-- Moving: `wsx chat move <id>... --to <thread key|main> --owner-said <id>` appends one `Moved { ids, to, said }` event. The log is never rewritten; the readers of the log apply it once (`chat_host::apply_moves`), so `ChatEntry::thread` stays the one owner of where an entry is. Ids, quotes and order stay; the later move wins.
+- Moving: `wsx chat move <id>... --to <thread key|main> --owner-said <id>` appends one `Moved { ids, to, said }` event. The log is never rewritten; the readers of the log apply it once (`chat_host::apply_moves`), so `ChatEntry::thread` stays the one owner of where an entry is. Ids, quotes and order stay; the later move wins. A target key names a root of the main chat: a root that is itself in a thread, or that is not in the log, is refused.
 - `asks` is read per segment, so a question stays with the words that ask it. `usage` is on the last entry: it ends the turn.
 - A push and Home's "last reply" skip pointers; an asking entry wins over the newest. A pointer is drawn with the chat's own quote line (`Answered in the main chat: <line>`), a link to entry `see`, and no words.
 
