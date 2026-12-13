@@ -558,9 +558,8 @@ pub fn move_entries(dir: &ChatDir, ids: &[u64], to: &str, said: Option<u64>) -> 
         ),
     };
     let mut wanted = ids.to_vec();
-    match place {
-        Some(Thread::Message(root) | Thread::Reply(root)) => wanted.push(root),
-        _ => {}
+    if let Some(Thread::Message(root) | Thread::Reply(root)) = place {
+        wanted.push(root);
     }
     let log = dir.read_holding(FIRST_READ_BYTES, &wanted)?;
     for id in ids {
@@ -580,10 +579,8 @@ pub fn move_entries(dir: &ChatDir, ids: &[u64], to: &str, said: Option<u64>) -> 
         {
             bail!("no message or reply {root} to be the thread's root")
         }
-        Some(Thread::Task(task)) => {
-            if !store::task_numbers(&dir.project_id)?.contains(&task) {
-                bail!("the project has no task {task}");
-            }
+        Some(Thread::Task(task)) if !store::task_numbers(&dir.project_id)?.contains(&task) => {
+            bail!("the project has no task {task}")
         }
         _ => {}
     }
