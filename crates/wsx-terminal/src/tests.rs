@@ -353,6 +353,58 @@ fn spawned_process_receives_bounded_runtime_environment() {
     assert!(observed);
 }
 
+// ^ docs/design/hot-paths: the reader announces a burst of reads together, and the last read of a
+// burst is announced when the reader would block. A burst that ends with the child still alive
+// must end with every ingested byte announced, or a stream waits for output it already has.
+#[test]
+fn the_last_read_of_a_burst_is_announced_while_the_child_lives() {
+    let announced = Arc::new(AtomicU64::new(0));
+    let slot: Arc<std::sync::OnceLock<Arc<Shared>>> = Arc::default();
+    let notify = {
+        let (announced, slot) = (Arc::clone(&announced), Arc::clone(&slot));
+        Arc::new(move || {
+            if let Some(shared) = slot.get() {
+                announced.store(shared.revision.load(Ordering::Acquire), Ordering::Release);
+            }
+        })
+    };
+    let script =
+        "sleep 0.3; i=0; while [ $i -lt 300 ]; do printf 'line %d\\n' $i; i=$((i+1)); done; \
+                  printf END; sleep 30";
+    let runtime = TerminalRuntime::spawn(
+        PaneId(1),
+        TerminalId(2),
+        &std::env::current_dir().unwrap(),
+        &["/bin/sh".into(), "-c".into(), script.into()],
+        &[],
+        None,
+        24,
+        80,
+        notify,
+    )
+    .unwrap();
+    slot.set(Arc::clone(&runtime.shared)).ok();
+    let deadline = Instant::now() + Duration::from_secs(10);
+    let mut settled = false;
+    while Instant::now() < deadline {
+        let revision = runtime.revision();
+        let text = runtime
+            .frame()
+            .unwrap()
+            .cells
+            .iter()
+            .map(|cell| cell.symbol.as_str())
+            .collect::<String>();
+        if text.contains("END") && announced.load(Ordering::Acquire) == revision {
+            settled = true;
+            break;
+        }
+        thread::sleep(Duration::from_millis(10));
+    }
+    runtime.terminate();
+    assert!(settled, "output was ingested and never announced");
+}
+
 // ^ A query reply must not block the reader: a child that reads no input and floods its
 // output would otherwise wait for the reader while the reader waits for its input.
 // macOS only: there a PTY write blocked on the full input queue fails once the child exits.

@@ -11,6 +11,7 @@ Releases before 0.43.0 are on [GitHub Releases](https://github.com/vlwkaos/wsx/r
 
 ### Fixed
 
+- Output in a pane no longer makes `wsx web serve` fetch a workspace snapshot per PTY read: wsxd announces a burst of output at most every 4 ms. With the web server running, 200 MB through one pane costs 55% less CPU (wsxd and web server together); the raw and frame streams cost 15–18% less. Benchmark and numbers: docs/design/hot-paths/README.md.
 - macOS: every agent under wsxd can use the file grants (Removable Volumes, Full Disk Access) given to wsxd. wsxd starts as its own responsible process, also in a live handoff, so an SSH login that once started it is no longer charged; `scripts/live.sh` signs wsx and wsxd with a fixed identifier and requirement, so the grant survives a deploy. One-time step and one `wsx daemon restart`: docs/web-deploy.md "Privacy grants for wsxd".
 - Threads: each task row is two lines: `#<n> <title>`, then where it stands. On your turn that is the ask's words or the look's; otherwise the newest message (web and TUI).
 - Threads: a task's row with no line in the chat shows the task's title, not only `#<n>` (web and TUI).

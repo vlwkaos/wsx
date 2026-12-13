@@ -71,7 +71,7 @@ A runtime refresh and the timed collapse of stale projects keep the cursor on th
 
 ## Runtime refresh
 
-The TUI event monitor (`EventMonitor` in `wsx-core` runtime/client.rs) asks for a new snapshot only for an event other than `terminal.changed`. The daemon publishes `terminal.changed` for every PTY read, and no snapshot field derives from output: foreground jobs have `pane_activity.changed`, exits have `exited`. So a busy pane makes no TUI fetch a snapshot. The web server still reads `terminal.changed` for questions and activities. The daemon's accept loop waits in poll(2) on its socket, so a new connection gets its hello at once instead of after a sleep of up to 20 ms.
+The TUI event monitor (`EventMonitor` in `wsx-core` runtime/client.rs) asks for a new snapshot only for an event other than `terminal.changed`. The daemon publishes `terminal.changed` for the first PTY read after a quiet gap and then at most every 4 ms (`NOTIFY_GAP`, docs/design/hot-paths/README.md); the last read of a burst is published when the reader would block. No snapshot field derives from output: foreground jobs have `pane_activity.changed`, exits have `exited`. So a busy pane makes no TUI fetch a snapshot. The web server still reads `terminal.changed` for questions and activities. The daemon's accept loop waits in poll(2) on its socket, so a new connection gets its hello at once instead of after a sleep of up to 20 ms.
 
 ## Folded status
 
