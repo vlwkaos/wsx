@@ -304,7 +304,7 @@ pub(crate) extern "C" fn request_signal_shutdown(_signal: libc::c_int) {
 }
 
 pub(crate) fn install_shutdown_signals() -> io::Result<()> {
-    // ^ crates/wsx-core/src/runtime/client.rs detaches automatic starts before exec.
+    // ^ wsx_core::process::spawn_detached detaches automatic starts and handoff successors.
     // Ignore terminal hangup here as well so direct starts keep host-owned PTYs alive.
     if unsafe { libc::signal(libc::SIGHUP, libc::SIG_IGN) } == libc::SIG_ERR {
         return Err(io::Error::last_os_error());

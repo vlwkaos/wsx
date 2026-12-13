@@ -116,7 +116,7 @@ macOS decides a file grant (Removable Volumes such as `/Volumes/<disk>`, Full Di
 
 The owner's one-time step:
 
-1. System Settings > Privacy & Security > Full Disk Access (or Files & Folders > Removable Volumes), `+`, and add the file `wsxd` that `~/.local/bin/wsxd` links to: `<main checkout>/.work/web-live/wsxd` (here `/Users/vlwkaos/ws/wsx/.work/web-live/wsxd`; `readlink ~/.local/bin/wsxd`). Switch it on.
+1. System Settings > Privacy & Security > Full Disk Access (or Files & Folders > Removable Volumes), `+`, and add the file `wsxd` that `~/.local/bin/wsxd` links to: `<main checkout>/.work/web-live/wsxd` (`readlink ~/.local/bin/wsxd`). Switch it on.
 2. After the **first** deploy that carries this, run `wsx daemon restart` once. The old `wsxd` that does that deploy's handoff starts the new one without the change, so the new `wsxd` is still charged to the old process; the restart's handoff is the first one started by a `wsxd` that has it. Panes and agents started before it keep the old charge until they are started again.
 3. No restart and no new grant after a later deploy: the path and the designated requirement stay the same.
 
