@@ -14,11 +14,20 @@ fn event(value: serde_json::Value) -> ChatEvent {
     serde_json::from_value(value).unwrap()
 }
 
+/// One state folder for the file's tests, set once before any of them reads the environment.
+fn state() {
+    static STATE: std::sync::OnceLock<tempfile::TempDir> = std::sync::OnceLock::new();
+    STATE.get_or_init(|| {
+        let tmp = tempfile::tempdir().unwrap();
+        // SAFETY: set once, before a test of this file creates a chat.
+        unsafe { std::env::set_var("XDG_STATE_HOME", tmp.path().canonicalize().unwrap()) };
+        tmp
+    });
+}
+
 #[test]
 fn a_moved_entry_is_listed_in_its_new_place_and_not_in_its_old_one() {
-    let tmp = tempfile::tempdir().unwrap();
-    // SAFETY: this file has one test; nothing else reads the environment meanwhile.
-    unsafe { std::env::set_var("XDG_STATE_HOME", tmp.path().canonicalize().unwrap()) };
+    state();
     let dir = chats::create(PROJECT, "demo", None, None, false).unwrap();
     dir.append_all(vec![
         event(json!({ "kind": "reply", "id": 1, "answers": [], "text": "Hello" })),
@@ -43,6 +52,8 @@ fn a_moved_entry_is_listed_in_its_new_place_and_not_in_its_old_one() {
     assert_eq!(keys(&before, "task-5"), [2, 3]);
 
     let said = Some(4);
+    // ^ Message 2 is in task-5's thread: it is no thread's root.
+    assert!(chat::move_entries(&dir, &[4], "message-2", said).is_err());
     let place = chat::move_entries(&dir, &[2, 3], "main", said).unwrap();
     assert_eq!(place, "in the main chat");
     // ^ Refused: already there, no such entry, a root that is not there, an unknown task.
@@ -85,4 +96,37 @@ fn a_moved_entry_is_listed_in_its_new_place_and_not_in_its_old_one() {
     assert!(!last
         .iter()
         .any(|row| row.id == Some(4) && row.thread.is_none()));
+}
+
+/// The owner's message in a task's thread hands the stop back to the lead; moved out of it, it
+/// does not, and the lead's reply and question there count again.
+#[test]
+fn an_owner_message_moved_out_of_a_task_thread_no_longer_answers_the_stop() {
+    state();
+    let dir = chats::create("move-1b2c3d4e", "stop", None, None, false).unwrap();
+    dir.append_all(vec![
+        event(
+            json!({ "kind": "message", "id": 1, "from": "events", "text": "#5 failed",
+            "short": [{ "text": "#5 failed", "task": 5 }] }),
+        ),
+        event(
+            json!({ "kind": "reply", "id": 2, "answers": [1], "text": "Retry with B?",
+            "asks": true, "thread": "task-5" }),
+        ),
+        event(
+            json!({ "kind": "message", "id": 3, "from": "owner", "text": "disk?",
+            "thread": "task-5" }),
+        ),
+    ])
+    .unwrap();
+    assert_eq!(chat::lead_replied(&dir, 5, 0).unwrap(), None);
+    chat::move_entries(&dir, &[3], "main", Some(3)).unwrap();
+    assert_eq!(
+        chat::lead_replied(&dir, 5, 0).unwrap().as_deref(),
+        Some("Retry with B?")
+    );
+    assert_eq!(
+        chat::lead_asked(&dir, 5, 0).unwrap().map(|ask| ask.id),
+        Some(2)
+    );
 }

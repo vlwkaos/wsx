@@ -469,6 +469,7 @@ fn replies_to_events(dir: &ChatDir, task: u32, since: u64) -> Result<Vec<(u64, S
     let keep = |line: &[u8]| {
         let head = &line[..line.len().min(128)];
         contains_bytes(head, b"\"reply\"")
+            || contains_bytes(head, b"\"moved\"")
             || (contains_bytes(head, b"\"message\"")
                 && (contains_bytes(head, b"\"events\"") || contains_bytes(head, b"\"owner\"")))
     };
@@ -547,8 +548,8 @@ pub fn mark_read(dir: &ChatDir, key: &str) -> Result<()> {
 
 /// The lead moves the messages and replies `ids` to `to` (a thread's root key, or `main`) on the
 /// owner's word (`wsx chat move`): one stored `Moved`, the log is not rewritten. Refused for an
-/// id that is no message or reply of the chat, a root that is not there, an entry moved under
-/// itself and one already in the place. Returns the place in words.
+/// id that is no message or reply of the chat, a root that is not there or is in a thread, an
+/// entry moved under itself and one already in the place. Returns the place in words.
 pub fn move_entries(dir: &ChatDir, ids: &[u64], to: &str, said: Option<u64>) -> Result<String> {
     let place = match to {
         "main" => None,
@@ -574,10 +575,16 @@ pub fn move_entries(dir: &ChatDir, ids: &[u64], to: &str, said: Option<u64>) -> 
         }
     }
     match place {
-        Some(Thread::Message(root) | Thread::Reply(root))
-            if !log.iter().any(|e| e.id() == Some(root)) =>
-        {
-            bail!("no message or reply {root} to be the thread's root")
+        Some(Thread::Message(root) | Thread::Reply(root)) => {
+            // ^ A thread's key is its root's: a root inside a thread holds none, and what moved
+            // under it would show in no view.
+            match log.iter().find(|entry| entry.id() == Some(root)) {
+                None => bail!("no message or reply {root} to be the thread's root"),
+                Some(entry) if entry.thread().is_some() => {
+                    bail!("{root} is in a thread, so it is no thread's root")
+                }
+                Some(_) => {}
+            }
         }
         Some(Thread::Task(task)) if !store::task_numbers(&dir.project_id)?.contains(&task) => {
             bail!("the project has no task {task}")
