@@ -29,6 +29,7 @@ Tests that open a PTY or a Unix socket fail inside a command sandbox. Rerun them
 ## Where to look
 
 - `docs/` — one contract per file, for example `agent-orchestration.md`, `daemon-discovery.md`, `terminal-exit-ordering.md`, `terminal-synchronized-output.md`, `terminal-raw-stream.md`.
+- `docs/design/hot-paths/README.md` — where the terminal path spends CPU, the benchmark (`scripts/bench-terminal.sh`) and what each change gained.
 - `crates/wsx-core/src/runtime/protocol.rs` — protocol version and `DAEMON_REVISION`.
 - `crates/wsx-core/src/integration/` — agent hook installers and status mapping.
 - Unknown project term or prior decision: `/seek <topic>` before guessing.
