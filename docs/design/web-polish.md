@@ -19,7 +19,7 @@ Take spacing and taste from well-made apps, then change the shared tokens and pa
 ## Rules
 
 1. **Spacing.** 4, 8, 12, 16 (`space-1`…`space-4`); no other gap. 4 inside a group (name → bubble → tags), 16 between groups (turns), 8 between parts of a control.
-2. **One left edge.** Speaker names, muted lines, bubble and quote boxes, the composer's text and the attach glyph all start on the 16 px gutter. A card that holds controls is outset by its inset (margin 8, padding 8), so its content sits on the gutter too.
+2. **One left edge.** Speaker names, muted lines, bubble and quote boxes, and the composer's text all start on the 16 px gutter. The composer's attach icon mirrors Send instead: its glyph's centre is as far from the card's left edge (26 px) as Send's circle's centre is from the right. A card that holds controls is outset by its inset (margin 8, padding 8), so its content sits on the gutter too.
 3. **Radius in steps of the inset.** 24 (`radius-sheet`: composer, tray, sheets, menus) → 16 (`radius-control`: bubbles, quotes, rows inside a 24 card) → 8 (`radius-key`: tags, chips, tiles, small keys). Each nested surface is one step smaller and 8 in. A circle in a corner sets the outer radius: 8 inset + 16 (half of the 32 send key) = 24.
 4. **Keys.** The hit area is always 44 × 44. What is drawn is 32 (`size-key`: send, keys with a box) or 24 (`size-key-sm`: pills, tags). A glyph-only key draws no box.
 5. **Icons.** 20 px box, 1.75 stroke, 14 px in pills and tags. A key that starts or ends a row aligns its glyph's ink, not its box, to the edge (`--ink`: back 6, attach 3, ⋯ 4). These optical offsets are the only off-scale margins.

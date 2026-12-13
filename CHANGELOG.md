@@ -6,6 +6,7 @@ Releases before 0.43.0 are on [GitHub Releases](https://github.com/vlwkaos/wsx/r
 
 ### Changed
 
+- Web chat composer: the attach icon and the reply pill sit 8 px further right, so the attach icon is as far from the card's left edge as Send's circle is from the right.
 - To check is gone. A task shows how something looks as a plain message in its thread, with the pictures inline, in words that fit the moment ("it will change like this", "it's changed, check it"); a worker's result has `look: {say, pictures}` in place of `human_verify`. It is your turn while the newest message of the thread is such a look and you have not written since; you answer in words. No Pass, Skip or Fail, `wsx project check` and `checks.jsonl` are removed, and a look holds no land, deploy or release (`tasks.deploy.public` is read and ignored).
 - Home (web and TUI): the For you entry is gone and the list starts with the chats; each chat's row still shows its count. In the TUI, `Tab` goes Home, Activity, Routines. `GET api/tasks/for-you` is removed.
 
