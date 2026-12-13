@@ -11,6 +11,7 @@ Releases before 0.43.0 are on [GitHub Releases](https://github.com/vlwkaos/wsx/r
 
 ### Fixed
 
+- macOS: every agent under wsxd can use the file grants (Removable Volumes, Full Disk Access) given to wsxd. wsxd starts as its own responsible process, also in a live handoff, so an SSH login that once started it is no longer charged; `scripts/live.sh` signs wsx and wsxd with a fixed identifier and requirement, so the grant survives a deploy. One-time step and one `wsx daemon restart`: docs/web-deploy.md "Privacy grants for wsxd".
 - Threads: each task row is two lines: `#<n> <title>`, then where it stands. On your turn that is the ask's words or the look's; otherwise the newest message (web and TUI).
 - Threads: a task's row with no line in the chat shows the task's title, not only `#<n>` (web and TUI).
 - New chat (web and TUI) lists the built-in local model `local-model` with no `[[agents]]` entry, so the Private switch shows and a private chat can be made on it.
