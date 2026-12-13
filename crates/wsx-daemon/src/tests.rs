@@ -4433,3 +4433,15 @@ fn an_agent_neither_continues_nor_waits_on_an_exchange_in_a_pane_with_secrets() 
     assert_ne!(answer.as_deref(), Some("secret_refused"));
     let _ = fs::remove_file(path);
 }
+
+#[test]
+fn raw_output_line_is_the_line_serde_writes() {
+    let every_byte: Vec<u8> = (0..=255).collect();
+    for bytes in [vec![], vec![0], vec![255], vec![9, 10, 99, 100], every_byte] {
+        let message = TerminalRawServerMessage::Output(bytes.clone());
+        assert_eq!(
+            stream::encode_output_line(&bytes),
+            encode_line(&message).unwrap()
+        );
+    }
+}

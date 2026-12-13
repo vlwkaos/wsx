@@ -382,7 +382,7 @@ pub(crate) fn stream_raw_terminal_output(
         }
         drop(operation);
         for message in &messages {
-            write_stream_message(stream, message)?;
+            write_raw_message(stream, message)?;
         }
         if ended {
             break;
@@ -443,14 +443,76 @@ pub(crate) fn write_stream_message(
     stream: &mut UnixStream,
     message: &impl Serialize,
 ) -> io::Result<()> {
-    let bytes = encode_line(message).map_err(io::Error::other)?;
-    if bytes.len() > MAX_RESPONSE_BYTES {
+    write_stream_line(stream, &encode_line(message).map_err(io::Error::other)?)
+}
+
+fn write_stream_line(stream: &mut UnixStream, line: &[u8]) -> io::Result<()> {
+    if line.len() > MAX_RESPONSE_BYTES {
         return Err(io::Error::new(
             io::ErrorKind::InvalidData,
             "terminal update exceeds limit",
         ));
     }
-    stream.write_all(&bytes)
+    stream.write_all(line)
+}
+
+fn write_raw_message(
+    stream: &mut UnixStream,
+    message: &TerminalRawServerMessage,
+) -> io::Result<()> {
+    match message {
+        TerminalRawServerMessage::Output(bytes) => {
+            write_stream_line(stream, &encode_output_line(bytes))
+        }
+        other => write_stream_message(stream, other),
+    }
+}
+
+/// `{"type":"output","data":[27,91,…]}` and a newline: the line `encode_line` gives
+/// `TerminalRawServerMessage::Output`, byte for byte.
+// ^ Hot path (docs/design/hot-paths): serde writes each PTY byte as a separate number through
+// a generic sequence, which cost more CPU than the terminal parse itself. A table of the
+// digits of every byte and one copy per byte writes the same line.
+pub(crate) fn encode_output_line(bytes: &[u8]) -> Vec<u8> {
+    const HEAD: &[u8] = br#"{"type":"output","data":["#;
+    const NUMBERS: [([u8; 4], usize); 256] = {
+        let mut table = [([0; 4], 0); 256];
+        let mut value = 0;
+        while value < 256 {
+            let digits = if value < 10 {
+                1
+            } else if value < 100 {
+                2
+            } else {
+                3
+            };
+            let mut entry = [0_u8; 4];
+            let mut rest = value;
+            let mut at = digits;
+            while at > 0 {
+                at -= 1;
+                entry[at] = b'0' + (rest % 10) as u8;
+                rest /= 10;
+            }
+            entry[digits] = b',';
+            table[value] = (entry, digits + 1);
+            value += 1;
+        }
+        table
+    };
+    let mut line = vec![0_u8; HEAD.len() + bytes.len() * 4 + 3];
+    line[..HEAD.len()].copy_from_slice(HEAD);
+    let mut at = HEAD.len();
+    for &byte in bytes {
+        let (entry, length) = NUMBERS[usize::from(byte)];
+        line[at..at + 4].copy_from_slice(&entry);
+        at += length;
+    }
+    // The last byte's comma becomes the closing bracket; an empty array has none.
+    at = at.saturating_sub(usize::from(!bytes.is_empty()));
+    line[at..at + 3].copy_from_slice(b"]}\n");
+    line.truncate(at + 3);
+    line
 }
 
 pub(crate) fn with_stream_runtime<T>(
