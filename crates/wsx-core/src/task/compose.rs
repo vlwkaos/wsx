@@ -249,20 +249,18 @@ pub fn compose_reply(
     let entries = assemble(segments, to, log, next_id);
     // ^ A `> task` part with no message of its own filed the turn's words in the task: the
     // messages left with a pointer are answered by no words of theirs.
-    for entry in &entries {
+    for entry in entries.iter().filter(|_| swallowing) {
         if let ChatEvent::Reply {
             answers,
             see: Some(_),
             ..
         } = entry
         {
-            if swallowing {
-                let ids: Vec<String> = answers.iter().map(u64::to_string).collect();
-                notes.push(format!(
-                    "message {} got only a pointer: your words under `> task` are filed in that task. Put the words to a message under its own `> message <id>`, or under `> main` for the main chat",
-                    ids.join(", ")
-                ));
-            }
+            let ids: Vec<String> = answers.iter().map(u64::to_string).collect();
+            notes.push(format!(
+                "message {} got only a pointer: your words under `> task` are filed in that task. Put the words to a message under its own `> message <id>`, or under `> main` for the main chat",
+                ids.join(", ")
+            ));
         }
     }
     (entries, notes)
