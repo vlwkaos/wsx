@@ -471,7 +471,7 @@ fn write_raw_message(
 /// `{"type":"output","data":[27,91,…]}` and a newline: the line `encode_line` gives
 /// `TerminalRawServerMessage::Output`, byte for byte.
 // ^ Hot path (docs/design/hot-paths): serde writes each PTY byte as a separate number through
-// a generic sequence, which cost more CPU than the terminal parse itself. A table of the
+// a generic sequence, which added half again to the CPU of the parse. A table of the
 // digits of every byte and one copy per byte writes the same line.
 pub(crate) fn encode_output_line(bytes: &[u8]) -> Vec<u8> {
     const HEAD: &[u8] = br#"{"type":"output","data":["#;
