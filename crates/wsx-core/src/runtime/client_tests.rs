@@ -527,7 +527,10 @@ fn detached_spawn_is_session_leader_and_survives_hangup() {
 fn detached_spawn_drops_named_env_and_reports_the_exit() {
     let mut child = spawn_detached(
         Path::new("sh"),
-        &["-c".as_ref(), "test -z \"$HOME\" && exit 7; exit 1".as_ref()],
+        &[
+            "-c".as_ref(),
+            "test -z \"$HOME\" && exit 7; exit 1".as_ref(),
+        ],
         &["HOME"],
         false,
     )
