@@ -38,6 +38,12 @@ pub struct Request {
     pub argv: Vec<String>,
     pub stdin: Option<String>,
     cwd: PathBuf,
+    /// The wsx the caller's own environment names (`WSX_HOME`, `WSX_SOCKET`); an agent inherits
+    /// neither, so it sends none. `answer` refuses one that is not the host's.
+    #[serde(default)]
+    home: Option<PathBuf>,
+    #[serde(default)]
+    socket: Option<PathBuf>,
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -208,7 +214,14 @@ fn forward(socket: &Path, argv: Vec<String>) -> Result<i32> {
     // for its checks' own timeouts; its host always answers or closes the socket.
     let check_run = argv.get(1).is_some_and(|sub| sub == "check-run");
     stream.set_read_timeout((!check_run).then_some(RUN_LIMIT + Duration::from_secs(30)))?;
-    stream.write_all(&serde_json::to_vec(&Request { argv, stdin, cwd })?)?;
+    let request = Request {
+        argv,
+        stdin,
+        cwd,
+        home: wsx_core::folders::root(),
+        socket: wsx_core::runtime::socket_env(),
+    };
+    stream.write_all(&serde_json::to_vec(&request)?)?;
     // ^ The host reads one JSON value and needs no end mark. One that refuses the command at once has
     // answered and closed before this: macOS then fails the shutdown with ENOTCONN (os error 57),
     // and its answer is still readable.
@@ -484,12 +497,39 @@ fn answer(mut stream: UnixStream, handle: &dyn Fn(Request) -> Response) {
             "cannot read the request after {} ms: {error:#}",
             started.elapsed().as_millis()
         )),
-        Ok(request) => handle(request),
+        Ok(request) => match other_wsx(&request) {
+            Some(refusal) => refused(refusal),
+            None => handle(request),
+        },
     };
     if let Ok(line) = serde_json::to_vec(&response) {
         let _ = stream.write_all(&line);
     }
     let _ = stream.shutdown(std::net::Shutdown::Both);
+}
+
+/// Why a host does not run `request`: the caller's environment names another wsx than the host's.
+/// A host runs every command with its own environment, so it would reach its own wsx: on
+/// 2026-12-14 `scripts/dev.sh stop` in the lead's shell stopped the live wsxd, not the dev one.
+/// ref: docs/tasks.md "Permissions"
+fn other_wsx(request: &Request) -> Option<String> {
+    let home = request
+        .home
+        .as_ref()
+        .filter(|home| Some(*home) != wsx_core::folders::root().as_ref())
+        .map(|home| format!("WSX_HOME={}", home.display()));
+    let socket = request
+        .socket
+        .as_ref()
+        .filter(|socket| **socket != wsx_core::runtime::default_socket_path())
+        .map(|socket| format!("WSX_SOCKET={}", socket.display()));
+    let named: Vec<String> = home.into_iter().chain(socket).collect();
+    (!named.is_empty()).then(|| {
+        format!(
+            "{} names another wsx than this host's, which runs the command on its own; unset {BROKER_ENV} and {ACTOR_ENV} to run it there",
+            named.join(" ")
+        )
+    })
 }
 
 /// One JSON value from the stream, at most `limit` bytes, without waiting for its end. A

@@ -22,7 +22,8 @@ exports() {
 # ^ WSX_SOCKET too: an agent hook started from this shell, outside a pane, finds the dev wsxd by it.
 export WSX_HOME="$DEV" WSX_SOCKET="$DEV/state/wsx.sock" WSX_DAEMON_BIN="$REPO/target/debug/wsxd"
 export PATH="$REPO/target/debug:$PATH"
-unset WSX_PANE_ID
+# ^ A chat's shell sends its wsx commands to its host, which runs them on the installed wsx.
+unset WSX_PANE_ID WSX_TASK_BROKER WSX_TASK_ACTOR WSX_AGENT_TREE
 EOF
 }
 

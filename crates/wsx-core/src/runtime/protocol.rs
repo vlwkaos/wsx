@@ -772,10 +772,14 @@ pub use crate::folders::state_dir;
 /// gives it to its panes as `WSX_SOCKET` so a shell whose profile changes `XDG_STATE_HOME` or
 /// `HOME` per directory still reaches the daemon that owns it (docs/daemon-discovery.md).
 pub fn default_socket_path() -> PathBuf {
+    socket_env().unwrap_or_else(|| state_dir().join("wsx.sock"))
+}
+
+/// `WSX_SOCKET` when set: the daemon this environment names over the state folder's.
+pub fn socket_env() -> Option<PathBuf> {
     std::env::var_os("WSX_SOCKET")
         .filter(|path| !path.is_empty())
         .map(PathBuf::from)
-        .unwrap_or_else(|| state_dir().join("wsx.sock"))
 }
 
 /// The name every agent boundary (`wsx` `task/boundary.rs`) denies to look up, and nothing

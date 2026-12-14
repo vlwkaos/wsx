@@ -65,6 +65,36 @@ fn the_lead_runs_any_wsx_command_and_opens_only_tasks_that_meet_no_one() {
     // ^ A command outside `chat`, `task`, `project` and `memory` runs for a trusted chat.
     let reply = chat_runs(&fixture, "RUN wsx session list --json");
     assert!(ran(&reply, "wsx session list").contains("-> 0"), "{reply}");
+    // ^ A shell that names another wsx (`scripts/dev.sh`) is refused: its host would stop its own
+    // wsxd. Naming the host's own socket runs.
+    let dev = fixture.root.join("dev");
+    let own = fixture.root.join("d.sock");
+    let reply = chat_runs(
+        &fixture,
+        &format!(
+            "RUN WSX_HOME={dev} wsx daemon stop --force\nRUN WSX_SOCKET={other} wsx daemon stop --force\nRUN WSX_SOCKET={own} wsx session list --json",
+            dev = dev.display(),
+            other = dev.join("state/wsx.sock").display(),
+            own = own.display()
+        ),
+    );
+    assert!(
+        ran(&reply, "WSX_HOME=").contains("-> 2 wsx: WSX_HOME="),
+        "{reply}"
+    );
+    assert!(
+        ran(&reply, &format!("WSX_SOCKET={}", dev.display())).contains("-> 2 wsx: WSX_SOCKET="),
+        "{reply}"
+    );
+    assert!(
+        ran(&reply, &format!("WSX_SOCKET={}", own.display())).contains("-> 0"),
+        "{reply}"
+    );
+    let status = fixture.wsx(&["daemon", "status"]);
+    assert!(
+        String::from_utf8_lossy(&status.stdout).starts_with("Runtime: running"),
+        "{status:?}"
+    );
     // ^ A command clap does not run gets clap's answer, not a refusal that names the groups.
     let reply = chat_runs(
         &fixture,
