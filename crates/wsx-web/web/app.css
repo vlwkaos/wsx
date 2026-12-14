@@ -122,8 +122,8 @@ body[data-keyboard] .tabbar { padding-bottom: var(--space-2); }
 }
 .empty, .note { padding: var(--space-4); color: var(--color-muted); }
 .note { font-size: var(--font-size-sm); padding: var(--space-1) 0; }
-/* A note that opens something: a deploy's end. */
-.note-link { display: block; width: 100%; min-height: var(--size-control); margin: 0; border: 0; background: none; font: inherit; color: var(--color-muted); text-align: left; cursor: pointer; }
+/* A deploy's end: its time opens the Deploy sheet (its `#n` open their threads). */
+.note-time { color: inherit; text-decoration: none; }
 .deploy-view > section { padding-bottom: var(--space-3); }
 .deploy-view .deploy-part-title { padding: var(--space-3) var(--space-4) var(--space-1); }
 .deploy-commit { display: flex; align-items: baseline; gap: var(--space-3); padding: var(--space-2) var(--space-4); min-height: var(--size-row); box-sizing: border-box; }
@@ -772,14 +772,10 @@ div.steps .steps-summary { cursor: default; }
 .slash-note:has(.slash-failed) { display: flex; align-items: center; gap: var(--space-3); padding-block: 0; white-space: normal; }
 .slash-failed { flex: 1; min-width: 0; color: var(--color-danger); }
 .slash-note .link-action { min-height: var(--size-control); }
-/* The attach key: its drawn square is the glyph's own 20 px box (`--glyph`, the Icon's), its 44 px hit box reaches past it into the card's
-   padding and the page's margin. Placed by the paperclip's drawn edge (stroke included), not by its box: the drawn left edge is as far from
-   the card's left edge as Send's circle's right edge is from the right (the row's own inset, border and padding), and the drawn bottom is on the row's
-   bottom with Send's circle and the pills. `--glyph-inset-x` and `--glyph-inset-bottom` are the paperclip's path inside its 20 px box
-   (path bounds 4.2 and 15.6, less and plus half the 1.75 stroke: docs/design/composer-bottom-row/measure.mjs reads them back). */
-.composer-row > .icon-button {
-  --glyph: 20px; --glyph-inset-x: 3.3px; --glyph-inset-bottom: 3.5px; --button-height: var(--glyph);
-  margin-left: calc(-1 * (var(--button-hit) + var(--glyph-inset-x))); margin-bottom: calc(-1 * (var(--button-hit) + var(--glyph-inset-bottom))); align-self: flex-end;
+/* The attach key: a round raised key as large as Send's circle, at the row's left as Send is at its right, so both keys
+   show the same gap to the card's edge and sit on one line. Its 44 px hit box reaches into the card's padding, as Send's does. */
+.app .composer-row > .icon-button {
+  margin-left: calc(-1 * var(--button-hit)); align-self: flex-end; border-radius: 50%; background-color: var(--color-raised); color: var(--color-text);
 }
 .send-mark { display: none; }
 /* One rounded card on every width, on no band, in a session's chat and a project's chat (docs/design/web-polish.md):
@@ -806,8 +802,8 @@ div.steps .steps-summary { cursor: default; }
 .app .composer-input { order: -1; flex-basis: 100%; }
 /* ^ Pills under the field: a gap between them (a composer without pills stays compact). */
 .app .composer-row:has(.pills) .composer-input { margin-bottom: var(--space-1); }
-/* ^ The pills are shorter than Send: on the row's bottom with it, so their drawn bottoms are one line. */
-.app .composer-row > .pills { align-self: flex-end; }
+/* ^ The pills are shorter than the keys: centred on the keys' line. */
+.app .composer-row > .pills { align-self: flex-end; min-height: var(--size-key); }
 .app .composer-field, .app .composer-mirror { min-height: 0; padding: 0; }
 .app .composer .composer-send {
   margin-left: auto; margin-right: calc(-1 * var(--button-hit)); width: var(--size-control); padding: 0;

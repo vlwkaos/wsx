@@ -12,7 +12,7 @@ Releases before 0.43.0 are on [GitHub Releases](https://github.com/vlwkaos/wsx/r
 
 ### Fixed
 
-- Web chat composer: the attach icon, the pills and Send sit on the card's bottom row with their drawn bottoms on one line, and the attach glyph's left edge is as far from the card's left edge as Send's circle's right edge is from the right (it was measured by centres).
+- Web chat composer: attach is a round key as large as Send, on one line with it and as far from the card's left edge as Send is from the right.
 - Web: a chat's header on a phone no longer breaks into ragged lines. The name, the Private lock and the count of unapplied changes share the first line; the lead and the typing dot or model are the second.
 - Output in a pane no longer makes `wsx web serve` fetch a workspace snapshot per PTY read: wsxd announces a burst of output at most every 4 ms. With the web server running, 200 MB through one pane costs 55% less CPU (wsxd and web server together); the raw and frame streams cost 15–18% less. Benchmark and numbers: docs/design/hot-paths/README.md.
 - macOS: every agent under wsxd can use the file grants (Removable Volumes, Full Disk Access) given to wsxd. wsxd starts as its own responsible process, also in a live handoff, so an SSH login that once started it is no longer charged; `scripts/live.sh` signs wsx and wsxd with a fixed identifier and requirement, so the grant survives a deploy. One-time step and one `wsx daemon restart`: docs/web-deploy.md "Privacy grants for wsxd".

@@ -1,5 +1,5 @@
-// What a deploy's end note opens onto (web/deploy.js): a tap on the note names its row, and the
-// opened page lists the tasks the row carries, each linked, and the commits and output it read.
+// What a deploy's end note links (web/deploy.js): each `#n` it put live opens its thread and its time the
+// Deploy sheet, which lists the tasks the row carries, each linked, and the commits and output it read.
 // Run by interact.rs with `node --test`.
 import { register } from "node:module";
 import { test } from "node:test";
@@ -13,8 +13,8 @@ const stubs = {
     export const html = htm.bind((type, props, ...children) => ({ type, props: props ?? {}, children }));
     export const clock = () => "14:02";`,
   "./ui.js": "export const useSheetRead = (fetch) => { fetch(); return [globalThis.read, '']; }; export const SheetPage = () => null;",
-  "./store.js": "export const useStore = () => ({ tasks: { 1: { tasks: [{ id: 668, title: 'Chat chip opens its thread', stage: 'live' }] } } });",
-  "./task-words.js": "export const taskLink = (project, id) => `#/p/${project}/thread/task-${id}`; export const TaskChip = () => null, TaskTitle = () => null; export const WORDS = { live: 'Live' };",
+  "./store.js": "export const sheetHash = (project, sheet, arg) => `#/p/${project}/${sheet}/${arg}`; export const useStore = () => ({ tasks: { 1: { tasks: [{ id: 668, title: 'Chat chip opens its thread', stage: 'live' }] } } });",
+  "./task-words.js": "export const taskLink = (project, id) => `#/p/${project}/thread/task-${id}`; export const TaskChip = () => null, TaskTitle = () => null; export const withChips = (project) => (text) => text.split(/(#\\d+)/).map((part) => /^#\\d+$/.test(part) ? { type: 'a', props: { class: 'task-chip', href: taskLink(project, part.slice(1)) }, children: [part] } : part); export const WORDS = { live: 'Live' };",
 };
 register(`data:text/javascript,${encodeURIComponent(`
   const stubs = ${JSON.stringify(stubs)};
@@ -34,11 +34,12 @@ const text = (node) => Array.isArray(node) ? node.map(text).join("")
 const deploy = { release: false, ok: true, commit: "7f1d963c0000", since: "3a91c0de1111", live: [668, 700], at: 5000 };
 const row = { key: "deployed-9", kind: "note", at: 1, text: "✓ #668 #700 live", deploy };
 
-test("the note is a button that opens its own row", () => {
-  const opened = [];
-  const [button] = nodes(DeployNote({ row, onOpen: (key) => opened.push(key) })).filter((each) => each.type === "button");
-  button.props.onClick();
-  assert.deepEqual(opened, ["deployed-9"]);
+test("the note is one line: each task it put live opens its thread, its time opens its Deploy sheet", () => {
+  const note = DeployNote({ project: 1, row });
+  assert.equal(note.type, "p");
+  assert.equal(text(note), "✓ #668 #700 live · 14:02 ›");
+  const links = nodes(note).filter((each) => each.type === "a").map((each) => each.props.href);
+  assert.deepEqual(links, ["#/p/1/thread/task-668", "#/p/1/thread/task-700", "#/p/1/deploy/deployed-9"]);
 });
 
 test("the page reads the range the row carries and lists its tasks and commits", () => {

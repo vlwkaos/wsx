@@ -777,7 +777,6 @@ export function Manager({ project: id, sheet = null, task = null, item = null, c
   }
   const { main: rows, bars } = threadsOf(everything);
   const openThread = (key) => { location.hash = sheetHash(id, "thread", key); };
-  const openDeploy = (key) => { location.hash = sheetHash(id, "deploy", key); };
   if (pending && !sent.thread) {
     const last = rows.at(-1);
     const grouped = last?.kind === "message" && last.author === "owner";
@@ -819,7 +818,7 @@ export function Manager({ project: id, sheet = null, task = null, item = null, c
     : row.kind === "need" ? (inThread ? null : html`<${NeedLine} key=${row.key} row=${row} fresh=${isNew} onOpen=${openThread} />`)
     : row.kind === "ask" ? html`<${AskBubble} key=${row.key} project=${id} row=${row} words=${words} fresh=${isNew}>
         <${AskActions} project=${id} room=${room} need=${row.turn} /></${AskBubble}>`
-    : html`<${Note} key=${row.key} row=${row} onOpen=${openDeploy} />`;
+    : html`<${Note} key=${row.key} project=${id} row=${row} />`;
   };
   // ^ What the rows read besides their own fields: a new day (a row's time says its day once it is
   // not today's, lib.js `clock`) and the project names (what `<project> #n` reads, `withChips`).
@@ -904,7 +903,7 @@ export function Manager({ project: id, sheet = null, task = null, item = null, c
 }
 
 // A rotation or a stop of the manager, said once.
-// A deploy's end (`row.deploy`) opens what it put live (deploy.js).
-const Note = ({ row, onOpen }) => row.deploy
-  ? html`<${DeployNote} row=${row} onOpen=${onOpen} />`
+// A deploy's end (`row.deploy`) links what it put live (deploy.js).
+const Note = ({ project, row }) => row.deploy
+  ? html`<${DeployNote} project=${project} row=${row} />`
   : html`<p class="note" data-tone=${row.danger ? "danger" : null}>${row.text}</p>`;
