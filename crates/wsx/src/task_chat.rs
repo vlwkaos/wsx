@@ -1143,6 +1143,8 @@ impl ChatScreen {
         if (text.is_empty() && self.files.is_empty()) || self.acting.is_some() {
             return;
         }
+        // ^ The box empties now; a send that fails gives its words back in `poll`.
+        self.composer = InputState::new("> ");
         let quote = self.answering.take();
         let thread = self.written_in();
         self.say(text, quote, thread);
