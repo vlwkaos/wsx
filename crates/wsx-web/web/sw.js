@@ -86,8 +86,10 @@ self.addEventListener("notificationclick", (event) => {
   const { url } = event.notification.data ?? {};
   const hash = url?.startsWith("#/") ? url : "";
   const at = Date.now();
-  kept = kept.then(() => remember(hash, at));
-  event.waitUntil(trace("tap", { url, hash }).then(() => kept).then(() => openPlace(hash)));
+  const keeping = kept.then(() => remember(hash, at));
+  // ^ A failed keeping must not stop the queue: the next tap and ask still run.
+  kept = keeping.then(() => {}, () => {});
+  event.waitUntil(Promise.all([trace("tap", { url, hash }), keeping.then(() => openPlace(hash))]));
 });
 
 // The place a tap named and when, in the worker's own cache so it survives the worker's restart.

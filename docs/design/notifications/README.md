@@ -109,6 +109,8 @@ Proof at build: a `.mjs` test with a fake `self` (a window whose `navigate` reje
 
 **Follow-up (the owner's iPhone, after the fix above).** The tap still opened only the app: an installed iOS app is suspended when the tap arrives, so the message to its window is lost, and `openWindow` opens the start URL without the hash. The worker now keeps the tapped `{hash, at}` in its cache (`sw.js` `remember`) and the page asks for it on start, on becoming visible and on focus (`askPlace`); the worker answers once, within 30 s (`take`). The message stays as the fast path. Each reply push's `url` also names its message (`#/c/<chat>/thread/reply-<id>`), and `ThreadPage` scrolls to that row and marks it. Not verified on a phone.
 
+**Second follow-up (still the owner's iPhone, 12-14).** Two failures the tests had not modelled. A page that asked for the place while the worker was still writing it got none, and the message that carried the place was lost to the suspended page, so nothing asked again; and the thread's aim at its row ran before the sheet's dialog opened, where `scrollIntoView` does nothing, and was then spent. Now the kept place is the only way a place reaches the page (the worker sends `{tapped: true}` to a live window, which asks), keeping and taking go through one queue in the worker, and the thread aims once its log has a height (`push-tap.test.mjs`, `thread-aim.test.mjs`). The `postMessage({open})` of the diagram above is gone. `trace_taps` logs each step of a tap when a phone still disagrees (docs/web-client.md "Notifications").
+
 ## Questions for the owner
 
 1. Drop the "Reminders" switch (the number covers it)? Recommended: yes.
