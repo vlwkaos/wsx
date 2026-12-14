@@ -748,11 +748,12 @@ impl ChatRunner {
         })?;
         self.last_activity = Instant::now();
         // ^ The first owner message of a chat with no goal is its goal, as a fork's words are.
-        // The running agent has the message itself: it does not start again on this goal.
+        // An agent that began with no goal has the message itself: it does not start again on it.
         if from == Author::Owner && chats::goal(&self.dir).is_empty() {
             let goal = owner::fork_goal(&text);
             match chats::set_goal(&self.dir.chat, &goal) {
-                Ok(()) => self.agent_goal = goal,
+                Ok(()) if self.agent_goal.is_empty() => self.agent_goal = goal,
+                Ok(()) => {}
                 Err(error) => self.say(&format!("cannot set the chat's goal: {error:#}")),
             }
         }
