@@ -7,12 +7,12 @@ Releases before 0.43.0 are on [GitHub Releases](https://github.com/vlwkaos/wsx/r
 ### Changed
 
 - A chat's goal is one line of what the chat is about now. New chat (web and TUI) asks only for a name; the chat's first message becomes its goal, and its own agent rewrites it with `wsx chat goal` (no `--owner-said` for its own chat). Home's second line shows the goal before the last reply. A goal no longer takes the lead role from the main chat. `POST api/tasks/<project>/chats` no longer takes `goal`.
-- Web chat composer: the attach icon and the reply pill sit 8 px further right, so the attach icon is as far from the card's left edge as Send's circle is from the right.
 - To check is gone. A task shows how something looks as a plain message in its thread, with the pictures inline, in words that fit the moment ("it will change like this", "it's changed, check it"); a worker's result has `look: {say, pictures}` in place of `human_verify`. It is your turn while the newest message of the thread is such a look and you have not written since; you answer in words. No Pass, Skip or Fail, `wsx project check` and `checks.jsonl` are removed, and a look holds no land, deploy or release (`tasks.deploy.public` is read and ignored).
 - Home (web and TUI): the For you entry is gone and the list starts with the chats; each chat's row still shows its count. In the TUI, `Tab` goes Home, Activity, Routines. `GET api/tasks/for-you` is removed.
 
 ### Fixed
 
+- Web chat composer: the attach icon, the pills and Send sit on the card's bottom row with their drawn bottoms on one line, and the attach glyph's left edge is as far from the card's left edge as Send's circle's right edge is from the right (it was measured by centres).
 - Web: a chat's header on a phone no longer breaks into ragged lines. The name, the Private lock and the count of unapplied changes share the first line; the lead and the typing dot or model are the second.
 - Output in a pane no longer makes `wsx web serve` fetch a workspace snapshot per PTY read: wsxd announces a burst of output at most every 4 ms. With the web server running, 200 MB through one pane costs 55% less CPU (wsxd and web server together); the raw and frame streams cost 15–18% less. Benchmark and numbers: docs/design/hot-paths/README.md.
 - macOS: every agent under wsxd can use the file grants (Removable Volumes, Full Disk Access) given to wsxd. wsxd starts as its own responsible process, also in a live handoff, so an SSH login that once started it is no longer charged; `scripts/live.sh` signs wsx and wsxd with a fixed identifier and requirement, so the grant survives a deploy. One-time step and one `wsx daemon restart`: docs/web-deploy.md "Privacy grants for wsxd".

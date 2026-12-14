@@ -764,8 +764,15 @@ div.steps .steps-summary { cursor: default; }
 .slash-note:has(.slash-failed) { display: flex; align-items: center; gap: var(--space-3); padding-block: 0; white-space: normal; }
 .slash-failed { flex: 1; min-width: 0; color: var(--color-danger); }
 .slash-note .link-action { min-height: var(--size-control); }
-/* The attach icon's hit box reaches into the card's padding by the same amount as Send's (`.composer-send`, below), so its glyph's centre is as far from the left as Send's circle's centre is from the right: first in the row, or first under the quote's row. */
-.composer-row > .icon-button:first-child, .composer-row > .reply-quote + .icon-button { margin-left: calc(-1 * var(--button-hit)); }
+/* The attach key: its drawn square is the glyph's own 20 px box (`--glyph`, the Icon's), its 44 px hit box reaches past it into the card's
+   padding and the page's margin. Placed by the paperclip's drawn edge (stroke included), not by its box: the drawn left edge is as far from
+   the card's left edge as Send's circle's right edge is from the right (the row's own inset, border and padding), and the drawn bottom is on the row's
+   bottom with Send's circle and the pills. `--glyph-inset-x` and `--glyph-inset-bottom` are the paperclip's path inside its 20 px box
+   (path bounds 4.2 and 15.6, less and plus half the 1.75 stroke: docs/design/composer-bottom-row/measure.mjs reads them back). */
+.composer-row > .icon-button {
+  --glyph: 20px; --glyph-inset-x: 3.3px; --glyph-inset-bottom: 3.5px; --button-height: var(--glyph);
+  margin-left: calc(-1 * (var(--button-hit) + var(--glyph-inset-x))); margin-bottom: calc(-1 * (var(--button-hit) + var(--glyph-inset-bottom))); align-self: flex-end;
+}
 .send-mark { display: none; }
 /* One rounded card on every width, on no band, in a session's chat and a project's chat (docs/design/web-polish.md):
    the open list, the files, the one-line field, then a short row: attach at the left, the pills, a round Send at the right.
@@ -791,8 +798,8 @@ div.steps .steps-summary { cursor: default; }
 .app .composer-input { order: -1; flex-basis: 100%; }
 /* ^ Pills under the field: a gap between them (a composer without pills stays compact). */
 .app .composer-row:has(.pills) .composer-input { margin-bottom: var(--space-1); }
-/* ^ The pills are shorter than attach and Send: centred on their line, not on its bottom, so the three icons share one middle. */
-.app .composer-row > .pills { align-self: center; }
+/* ^ The pills are shorter than Send: on the row's bottom with it, so their drawn bottoms are one line. */
+.app .composer-row > .pills { align-self: flex-end; }
 .app .composer-field, .app .composer-mirror { min-height: 0; padding: 0; }
 .app .composer .composer-send {
   margin-left: auto; margin-right: calc(-1 * var(--button-hit)); width: var(--size-control); padding: 0;
