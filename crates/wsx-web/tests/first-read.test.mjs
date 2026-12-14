@@ -25,10 +25,10 @@ register(`data:text/javascript,${encodeURIComponent(`
 
 const { begin, change } = await import(HOOKS);
 const { useCoalescedLoad } = await import("../web/lib.js");
-const { RETRY_MS } = await import("../web/api.js");
+const { ApiError, RETRY_MS } = await import("../web/api.js");
 
 const settle = () => new Promise((resolve) => setImmediate(resolve));
-const timeout = () => new Error("The server did not answer in time. Try again.");
+const timeout = () => new ApiError(0, "timeout", "The server did not answer in time. Try again.");
 
 // A screen with one read; `answers` are what its reads do, in turn: an Error fails, a value returns.
 function screen(answers) {
@@ -69,6 +69,21 @@ test("a first read that fails is read again until it answers, with no event aski
     mock.timers.tick(60_000);
     await settle();
     assert.equal(page.log.length, 6);
+  } finally {
+    mock.timers.reset();
+    change();
+  }
+});
+
+test("a first read the server refused is not read again: only a missing answer is", async () => {
+  mock.timers.enable({ apis: ["setTimeout"] });
+  try {
+    const page = screen([async () => new ApiError(404, "not_found", "No such chat.")]);
+    page.render()();
+    await settle();
+    mock.timers.tick(60_000);
+    await settle();
+    assert.deepEqual(page.log, ["started 1", "failed"]);
   } finally {
     mock.timers.reset();
     change();

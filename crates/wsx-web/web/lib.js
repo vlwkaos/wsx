@@ -3,7 +3,7 @@
 import { h, render } from "./preact.js";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "./preact-hooks.js";
 import htm from "./htm.js";
-import { RETRY_MS } from "./api.js";
+import { ApiError, RETRY_MS } from "./api.js";
 
 export const html = htm.bind(h);
 export { render, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState };
@@ -120,7 +120,8 @@ export function keepIn(key, id, value) {
 // `step(current)` is one read that applies its answer, and checks `current()` after each
 // await: a change of `deps` (the screen shows another id) or the unmount ends the reads of
 // the old ones, and their answers are dropped. `fail(error)` is called for a failed read that
-// is still current. A screen's first read that fails (a timeout, a server that restarts) is
+// is still current. A screen's first read that fails for want of an answer (a timeout, no
+// connection, a server that restarts: status 0 or 5xx) is
 // read again after RETRY_MS until one answers: the screen reads again on a change only, and
 // until then it would show nothing. The generation guard is chat.js's pattern, shared.
 export function useCoalescedLoad(step, fail, deps) {
@@ -157,7 +158,7 @@ export function useCoalescedLoad(step, fail, deps) {
           } catch (error) {
             if (current()) {
               latest.current.fail(error);
-              if (!state.answered) clearTimeout(state.retry), state.retry = setTimeout(load, RETRY_MS[Math.min(state.tries++, RETRY_MS.length - 1)]);
+              if (!state.answered && error instanceof ApiError && (error.status === 0 || error.status >= 500)) clearTimeout(state.retry), state.retry = setTimeout(load, RETRY_MS[Math.min(state.tries++, RETRY_MS.length - 1)]);
             }
           }
           if (!current()) return;
