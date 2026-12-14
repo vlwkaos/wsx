@@ -6,11 +6,9 @@ Task 597. Owner (wsx chat): "private mode … only runs on local", "without send
 Built as shown (see "Built" at the end); the pictures are the mockups the build followed.
 Vet notes: `model-roles-private-vet.md` (task chats notes).
 
-## The pictures
+## The mockups
 
-`render.mjs` draws the web ones from the client's own `app.css` and markup (`node docs/design/private-chats/render.mjs`, light and dark, 390 px at 2x and 1280 px, `design-lint.js`: 0 errors). Only the lock mark and the switch's words are new.
-
-Light: the same names with `-light`. TUI (`tui.html`, one picture, 80 columns): 
+The web mockups used the client's own `app.css` and markup, light and dark, 390 px at 2x and 1280 px. Only the lock mark and the switch's words are new.
 
 - **Private is a switch in New chat** (web sheet; TUI form line `private:`, `Space` toggles). It is under *Agent*, because it follows it: on a remote agent (Claude, or a Pi entry whose endpoint is not on this Mac) it is off and disabled, with "Needs a local agent". Picking a local agent turns it on by default; the owner may turn it off before Create. After Create there is no switch: the flag never goes off.
 - **The mark** is a lock and the word *Private* (web), `private` (TUI), on the chat's Home row after its name, in the chat's bar, in the TUI chat's heading. Not a colour alone.

@@ -181,7 +181,6 @@ fn note(home: &Home, width: usize) -> Vec<Line<'static>> {
         .collect()
 }
 
-/// How long ago `unix_ms` was, in one short word: 5m, 3h, 2d.
 /// A line of the empty screen: loading, or what to do.
 fn empty(home: &Home, words: &str) -> Listed {
     let words = match (home.loaded, home.projects.is_empty()) {

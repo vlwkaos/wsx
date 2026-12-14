@@ -15,18 +15,8 @@ own. The owner's rule: the chat's name and its lead's name are two separate thin
 | Shows | Home row heading, top bar headline, `@` list, links, `Talked to wsx` | a bubble's author, a quiet line, the typing line, each message inside an opened talk line, one muted part under the top bar's headline |
 | Never | | stands in for the chat |
 
-In the pictures `wsx` is led by Juniper; the chat `lead-set-limits` has the title "Disk limits" and
+In the design `wsx` is led by Juniper; the chat `lead-set-limits` has the title "Disk limits" and
 is led by Otter.
-
-## Today and new
-
-## A named chat, its talk line open
-
-## While the lead works
-
-## TUI
-
-(Both from before the TUI split into session and chat modes; `render.mjs tui` now draws Home only.)
 
 ## What changes
 
@@ -74,22 +64,11 @@ instructions, and is the same after the agent restarts) and by `wsx task check-r
 - Picking and writing happen under one file lock, so two readers cannot take the same word.
 - With every word taken, a word repeats with a number (`Otter 2`).
 
-## How the pictures were made
-
-The first set (today-*, main-*, home-*, chat-*, main-typing, tui-main, tui-chat) came from a build
-that had the names written into the served files in memory. `render.mjs` renders the pictures of the
-two asks from the real build (the names are in its fixture's `chat.json`): `node
-docs/design/agent-names/render.mjs` the web's, `... tui` the TUI's with `tui.py`.
-
 ## Roomier `@` and `#` pick lists
 
 Built as proposed: rows 60 px at 390 px (`min-height: calc(var(--size-control) + var(--space-4))`,
 `padding-block: var(--space-2)`, `row-gap: var(--space-1)`), and a phone's list shows 4.5 rows. The
 keyboard-up height stays 3.5 control heights, 2.6 rows. The `/` list is unchanged.
-
-Light:
-
-Dark:
 
 ## The owner's two asks
 

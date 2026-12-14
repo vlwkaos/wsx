@@ -236,7 +236,7 @@ Captures of the first build (before 6685: the open ask moved to the chat's end; 
 
 ## Mockups
 
-`node docs/design/task-threads/render.mjs` draws them with the client's `app.css`, bubbles, composer, task chip and For you rows; mock.js composes the screens, mock.css holds the new styles.
+The mockups used the client's `app.css`, bubbles, composer, task chip and For you rows; their scripts were removed in 0.44.
 
 ## Decisions
 

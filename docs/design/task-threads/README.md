@@ -42,12 +42,6 @@ flowchart LR
 
 Deleted by it: the quote chip and `reply` state of the manager composer and `replyFrom` in `tasks.js` (`leaveFor` stays: a task's Answer uses it); the TUI's `reply_to`, `Answers` in the message line and its "Reply to “…”:" prompt; the main-chat quote sentence of the row rule in `docs/tasks.md`. Kept: `split_reply` (one lead turn can answer messages of several threads); the quote reader in `place` and `Quote` (old logs hold main-chat quotes, and the lead's own replies quote); `reply.js`'s menu, `QuoteChip` and `Quote` for the session chat (8), which has no threads.
 
-## Pictures (the real build, 390 px; the proposal's screens are the thread page the build already has, with the log the proposal writes)
-
-`CHROME_BIN=<a script adding --no-sandbox> node docs/design/task-threads/reply-pick/render.mjs` (after `cargo build -p wsx -p wsx-daemon`) writes them; `tui.py` paints the terminal's.
-
 ## Built (the owner picked A, wsx 7197)
 
 Web: `replyTo` in `tasks.js` opens the thread (`openThread`) of the row's key, or its thread when it is in one, or the task's for a To check item, and `focusThread` focuses its composer; `reply.js`'s menu passes the row's `data-key`. The manager composer has no quote chip and no `reply` state; the thread composer's `reply` is the fixed quote that keeps the lead's answer there (`threadReply`). TUI: `r` calls `reply_in` (opens `reply-<id>` or the item's `task-<n>`, message line focused); `reply_to`, the `reply` field and the "Reply to “…”:" prompt are gone; a To check item's Reply keeps the item as what the thread's next message answers (web `aimed`, TUI `answers_check`, used once), so `> check <id>` is still sent in `task-<n>` and closes it as replied. Core: `place` is unchanged (a thread's `thread` key already places the message and the lead's answer); a quote of a main-chat row with no thread (an older log) still stays in the main chat. Kept as decided: the session chat's quote Reply, the TUI replying only to a question or a To check item. Proof: `a_reply_from_the_main_chat_lands_in_that_messages_thread` in `crates/wsx-core/tests/chat_threads.rs`; the pictures below come from the build.
-
-`CHROME_BIN=<a script adding --no-sandbox> node docs/design/task-threads/reply-built/render.mjs` (after `cargo build -p wsx -p wsx-daemon`) writes them.
