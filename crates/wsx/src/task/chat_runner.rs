@@ -1089,9 +1089,12 @@ impl ChatRunner {
             // delivery; a send that failed logged one no reply answers, which `restore` queues.
             self.put_back(taken);
             if self.start_failed.replace(Instant::now()).is_none() {
+                let reason = format!("cannot start the chat agent: {error:#}");
                 self.log(ChatEvent::Stopped {
-                    reason: format!("cannot start the chat agent: {error:#}"),
+                    reason: reason.clone(),
                 });
+                let retry = now_unix_ms() + START_RETRY.as_millis() as u64;
+                self.alert_failed(&reason, Some(retry));
             }
             return;
         }

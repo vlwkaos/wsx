@@ -43,17 +43,32 @@ fn endpoint() -> Endpoint {
     }
 }
 
-/// `GET path` on `url` (plain http): the status and the body, or none with no answer.
-fn get(url: &str, path: &str, key: Option<&str>) -> Option<(u16, String)> {
-    let authority = url.strip_prefix("http://")?.split('/').next()?;
+/// `GET path` on `url` (plain http): the status and the body, or why there is none.
+fn get(url: &str, path: &str, key: Option<&str>) -> Result<(u16, String), String> {
+    let silent = || format!("{path} gave no answer in {} s", IO.as_secs());
+    let unreachable = |error: std::io::Error| match error.kind() {
+        std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut => silent(),
+        _ => format!("{path} could not be reached: {error}"),
+    };
+    let authority = url
+        .strip_prefix("http://")
+        .and_then(|rest| rest.split('/').next())
+        .ok_or_else(|| format!("{url} is not an http:// URL"))?;
     let with_port = match authority.contains(':') {
         true => authority.to_string(),
         false => format!("{authority}:80"),
     };
-    let addr = with_port.to_socket_addrs().ok()?.next()?;
-    let mut stream = TcpStream::connect_timeout(&addr, CONNECT).ok()?;
-    stream.set_read_timeout(Some(IO)).ok()?;
-    stream.set_write_timeout(Some(IO)).ok()?;
+    let addr = with_port
+        .to_socket_addrs()
+        .ok()
+        .and_then(|mut addrs| addrs.next())
+        .ok_or_else(|| format!("{authority} does not resolve"))?;
+    let mut stream = TcpStream::connect_timeout(&addr, CONNECT).map_err(unreachable)?;
+    let timeouts = |stream: &TcpStream| {
+        stream.set_read_timeout(Some(IO))?;
+        stream.set_write_timeout(Some(IO))
+    };
+    timeouts(&stream).map_err(unreachable)?;
     let auth = key.map_or(String::new(), |key| {
         format!("Authorization: Bearer {key}\r\n")
     });
@@ -62,13 +77,18 @@ fn get(url: &str, path: &str, key: Option<&str>) -> Option<(u16, String)> {
         stream,
         "GET {path} HTTP/1.0\r\nHost: {authority}\r\n{auth}\r\n"
     )
-    .ok()?;
+    .map_err(unreachable)?;
     let mut text = Vec::new();
-    stream.take(64 * 1024).read_to_end(&mut text).ok()?;
+    stream
+        .take(64 * 1024)
+        .read_to_end(&mut text)
+        .map_err(unreachable)?;
     let text = String::from_utf8_lossy(&text);
-    let (head, body) = text.split_once("\r\n\r\n")?;
-    let status = head.split_whitespace().nth(1)?.parse().ok()?;
-    Some((status, body.to_string()))
+    let parsed = text.split_once("\r\n\r\n").and_then(|(head, body)| {
+        let status = head.split_whitespace().nth(1)?.parse().ok()?;
+        Some((status, body.to_string()))
+    });
+    parsed.ok_or_else(|| format!("{path} gave no HTTP answer"))
 }
 
 fn key_of(file: &Path) -> Option<String> {
@@ -76,56 +96,76 @@ fn key_of(file: &Path) -> Option<String> {
     Some(key.trim().to_string()).filter(|key| !key.is_empty())
 }
 
-/// Whether `/health` answers and `/v1/models`, with the key, lists the model.
-fn answers(endpoint: &Endpoint) -> bool {
-    let Some(key) = key_of(&endpoint.key_file) else {
-        return false;
-    };
-    let health = get(&endpoint.url, "/health", None);
-    if health.is_none_or(|(status, _)| status != 200) {
-        return false;
+/// `get` that must answer 200: the body, or why not.
+fn get_ok(url: &str, path: &str, key: Option<&str>) -> Result<String, String> {
+    match get(url, path, key)? {
+        (200, body) => Ok(body),
+        (status, _) => Err(format!("{path} gave status {status}")),
     }
-    let Some((200, body)) = get(&endpoint.url, "/v1/models", Some(&key)) else {
-        return false;
-    };
-    serde_json::from_str::<Value>(&body)
-        .ok()
-        .and_then(|models| {
-            models.get("data")?.as_array().map(|data| {
-                data.iter()
-                    .any(|model| model.get("id").and_then(Value::as_str) == Some(&endpoint.id))
-            })
-        })
-        .unwrap_or(false)
 }
 
-/// `answers`, remembered briefly: a limit's hold asks on every tick.
-fn up(endpoint: &Endpoint) -> bool {
-    static LAST: Mutex<Option<(String, Instant, bool)>> = Mutex::new(None);
+/// Whether `/health` answers and `/v1/models`, with the key, lists the model; else the first
+/// check that failed, with the URL.
+fn answers(endpoint: &Endpoint) -> Result<(), String> {
+    let url = &endpoint.url;
+    let checks = || {
+        let key = key_of(&endpoint.key_file).ok_or_else(|| {
+            format!(
+                "the key file {} is missing or empty",
+                endpoint.key_file.display()
+            )
+        })?;
+        get_ok(url, "/health", None)?;
+        let body = get_ok(url, "/v1/models", Some(&key))?;
+        let listed = serde_json::from_str::<Value>(&body)
+            .ok()
+            .is_some_and(|models| {
+                models
+                    .get("data")
+                    .and_then(Value::as_array)
+                    .is_some_and(|data| {
+                        data.iter().any(|model| {
+                            model.get("id").and_then(Value::as_str) == Some(&endpoint.id)
+                        })
+                    })
+            });
+        listed
+            .then_some(())
+            .ok_or_else(|| format!("/v1/models does not list model {}", endpoint.id))
+    };
+    checks().map_err(|why| format!("the local model does not answer at {url}: {why}"))
+}
+
+/// `answers` for the floor's endpoint, remembered briefly: a limit's hold asks on every tick.
+/// The one gate of every launch on the floor (`add_provider`) and of the stand-in (`choice`).
+fn gate() -> Result<(), String> {
+    type Seen = Option<(String, Instant, Result<(), String>)>;
+    static LAST: Mutex<Seen> = Mutex::new(None);
     // ^ A test shortens the memory so it can take the endpoint down and up.
     let keep = std::env::var("WSX_TEST_FLOOR_CACHE_SECS")
         .ok()
         .and_then(|secs| secs.parse().ok())
         .map_or(CACHE, Duration::from_secs);
+    let endpoint = endpoint();
     let key = format!("{} {}", endpoint.url, endpoint.id);
     let mut last = LAST.lock().unwrap_or_else(|e| e.into_inner());
-    if let Some((seen, at, up)) = &*last {
+    if let Some((seen, at, result)) = &*last {
         if *seen == key && at.elapsed() < keep {
-            return *up;
+            return result.clone();
         }
     }
-    let up = answers(endpoint);
-    *last = Some((key, Instant::now(), up));
-    up
+    let result = answers(&endpoint);
+    *last = Some((key, Instant::now(), result.clone()));
+    result
 }
 
 /// The floor, when its endpoint answers and its account has no limit or failed sign-in on
 /// record. ref: docs/tasks.md "Agents"
 pub fn choice(now_ms: u64) -> Option<Choice> {
-    let endpoint = endpoint();
     let entry = wsx_core::task::local::floor_entry();
     let (adapter, model) = (entry.adapter?, entry.model?);
-    if agent::blocked_until(&agent::account(&adapter, &model), now_ms).is_some() || !up(&endpoint) {
+    if agent::blocked_until(&agent::account(&adapter, &model), now_ms).is_some() || gate().is_err()
+    {
         return None;
     }
     Some(Choice {
@@ -137,15 +177,18 @@ pub fn choice(now_ms: u64) -> Option<Choice> {
 
 /// Why no floor answers, for the line that says Claude is waited for.
 pub fn down_note() -> String {
-    format!(
-        "no stand-in answers; the local model does not answer at {}",
-        endpoint().url
-    )
+    match gate() {
+        Err(why) => format!("no stand-in answers; {why}"),
+        Ok(()) => {
+            "no stand-in answers; the local model is held by a limit or a failed sign-in".into()
+        }
+    }
 }
 
 /// Give a launch's `models.json` the floor's provider when `model` is the floor's and the file
 /// lacks one by that name: an owner's own `llama-wsx` wins. The file is the launch's copy,
-/// mode 600, gone with the launch. ref: docs/local-model.md
+/// mode 600, gone with the launch. It fails with the reason when the endpoint does not answer.
+/// ref: docs/local-model.md
 pub fn add_provider(models_json: &Path, model: &str) -> Result<()> {
     let Some(id) = model.strip_prefix(&format!("{PROVIDER}/")) else {
         return Ok(());
@@ -166,6 +209,8 @@ pub fn add_provider(models_json: &Path, model: &str) -> Result<()> {
     if providers.contains_key(PROVIDER) {
         return Ok(());
     }
+    // ^ Only a provider wsx supplies is asked: an owner's own `llama-wsx` points where they say.
+    gate().map_err(anyhow::Error::msg)?;
     let endpoint = endpoint();
     let key = key_of(&endpoint.key_file).context("the local model's key file is missing")?;
     providers.insert(
@@ -190,4 +235,79 @@ pub fn add_provider(models_json: &Path, model: &str) -> Result<()> {
         .with_context(|| format!("cannot write {}", models_json.display()))?;
     out.write_all(file.to_string().as_bytes())
         .context("cannot write Pi's models.json")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::{BufRead, BufReader};
+    use std::net::TcpListener;
+
+    /// A loopback endpoint: per path, `Some(reply)` is written, `None` is never answered.
+    fn serve(routes: &'static [(&'static str, Option<&'static str>)]) -> String {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        std::thread::spawn(move || {
+            let mut held = Vec::new();
+            for stream in listener.incoming().flatten() {
+                let mut line = String::new();
+                BufReader::new(&stream).read_line(&mut line).unwrap();
+                let path = line.split_whitespace().nth(1).unwrap_or("").to_string();
+                match routes.iter().find(|(route, _)| *route == path) {
+                    Some((_, Some(reply))) => {
+                        let _ = (&stream).write_all(reply.as_bytes());
+                    }
+                    Some((_, None)) => held.push(stream),
+                    None => {
+                        let _ = (&stream).write_all(b"HTTP/1.0 404 Not Found\r\n\r\n");
+                    }
+                }
+            }
+        });
+        url
+    }
+
+    const OK: &str = "HTTP/1.0 200 OK\r\n\r\n{}";
+    const LISTED: &str = "HTTP/1.0 200 OK\r\n\r\n{\"data\":[{\"id\":\"m\"}]}";
+    const DOWN: &str = "HTTP/1.0 503 Service Unavailable\r\n\r\n";
+
+    #[test]
+    fn answers_names_the_check_that_failed() {
+        let dir = std::env::temp_dir().join(format!("wsx-floor-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let key_file = dir.join("key");
+        std::fs::write(&key_file, "secret\n").unwrap();
+        let on = |url: String, key_file: &Path| Endpoint {
+            url,
+            key_file: key_file.into(),
+            id: "m".into(),
+        };
+        let why = |endpoint: &Endpoint| answers(endpoint).unwrap_err();
+        let up = serve(&[("/health", Some(OK)), ("/v1/models", Some(LISTED))]);
+        assert_eq!(answers(&on(up, &key_file)), Ok(()));
+        let url = serve(&[("/health", Some(OK)), ("/v1/models", Some(LISTED))]);
+        let said = why(&on(url.clone(), &dir.join("none")));
+        assert!(said.contains("key file") && said.contains(&url), "{said}");
+        let said = why(&on(serve(&[("/health", Some(DOWN))]), &key_file));
+        assert!(said.ends_with("/health gave status 503"), "{said}");
+        let said = why(&on(serve(&[("/health", None)]), &key_file));
+        assert!(said.ends_with("/health gave no answer in 3 s"), "{said}");
+        let url = serve(&[("/health", Some(OK)), ("/v1/models", None)]);
+        let said = why(&on(url.clone(), &key_file));
+        assert_eq!(
+            said,
+            format!("the local model does not answer at {url}: /v1/models gave no answer in 3 s")
+        );
+        let said = why(&on(
+            serve(&[("/health", Some(OK)), ("/v1/models", Some(OK))]),
+            &key_file,
+        ));
+        assert!(said.ends_with("/v1/models does not list model m"), "{said}");
+        let closed = TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}", closed.local_addr().unwrap());
+        drop(closed);
+        let said = why(&on(url, &key_file));
+        assert!(said.contains("/health could not be reached"), "{said}");
+        let _ = std::fs::remove_dir_all(dir);
+    }
 }
