@@ -2227,6 +2227,11 @@ impl ChatScreen {
                 hits.insert(lines.len(), vec![(columns, (REPLYING, 0))]);
                 lines.push(line);
             }
+            // ^ The lead's turn holds a message of this place: its working line ends the log.
+            if let Some(words) = self.working() {
+                lines.push(Line::raw(""));
+                lines.push(crate::ui::task_chat::working_line(&words, width));
+            }
             // ^ The items that have no row of their own stand after the last row, set apart by a blank line.
             if self.items.iter().any(|item| self.card_row(item).is_none()) {
                 lines.push(Line::raw(""));
@@ -2294,6 +2299,16 @@ impl ChatScreen {
                 Arc::new(found)
             })
             .clone()
+    }
+
+    /// The log's last line while the lead's turn holds a message of the place shown (the main
+    /// chat or the open thread) and has not answered it (wsx-core `thread::reading`): who works,
+    /// at what, and the spinner.
+    fn working(&self) -> Option<String> {
+        (self.busy && thread::reading(&self.all).contains(&self.thread.as_deref())).then(|| {
+            let doing = self.activity.as_deref().unwrap_or("thinking");
+            format!("{} is working: {doing}{SPINNING}", self.who())
+        })
     }
 
     /// The main chat's last line while the lead's turn answers in threads and not here
@@ -2945,6 +2960,51 @@ mod tests {
         let rows = chat_rows(&[&log], &[], &[], &[], &Names { own: "Atlas" });
         let found = links(&rows, &HashMap::new());
         assert_eq!(found, [(100, 0, Target::Thread("task-9".into()))]);
+    }
+
+    /// The log ends with the lead's working line while its turn holds a message of the place
+    /// shown, and with none when the turn is on a thread's message and this is the main chat.
+    #[test]
+    fn the_log_ends_with_a_working_line_where_the_lead_holds_a_message() {
+        let mut chat = chat_that_said(&["status?", "and in the thread"], answer(true));
+        chat.name = "Atlas".into();
+        let mut read = |chat: &mut ChatScreen, id: u64, thread: Option<&str>| {
+            let row = chat.all.iter_mut().find(|row| row.id == Some(id)).unwrap();
+            row.message_state = Some(thread::MessageState::Read);
+            row.thread = thread.map(Into::into);
+        };
+        assert_eq!(chat.working(), None);
+        chat.busy = true;
+        assert_eq!(
+            chat.working(),
+            None,
+            "a turn that holds no message of this place"
+        );
+        read(&mut chat, 1, None);
+        assert_eq!(
+            chat.working().map(|words| words.replace(SPINNING, "")),
+            Some("Atlas is working: thinking".into())
+        );
+        let (lines, _) = chat.wrapped(80);
+        let last: String = lines
+            .last()
+            .unwrap()
+            .spans
+            .iter()
+            .map(|span| span.content.as_ref())
+            .collect();
+        assert!(last.starts_with("Atlas is working"), "{last}");
+        chat.activity = Some("Edit".into());
+        assert!(chat.working().unwrap().contains("working: Edit"));
+        chat.busy = false;
+        assert_eq!(chat.working(), None);
+        // ^ A message of a thread: the thread's log has the line, the main chat's has none.
+        chat.busy = true;
+        chat.all.iter_mut().for_each(|row| row.message_state = None);
+        read(&mut chat, 2, Some("task-3"));
+        assert_eq!(chat.working(), None);
+        chat.thread = Some("task-3".into());
+        assert!(chat.working().is_some());
     }
 
     /// A deploy's end note opens the threads of the tasks it put live and, by its time, the Deploy

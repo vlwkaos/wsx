@@ -695,6 +695,14 @@ pub fn replying_line(words: &str, on: bool, width: usize) -> (Line<'static>, Ran
     )
 }
 
+/// The log's last line while the lead works (`ChatScreen::working`), in the working color.
+pub fn working_line(words: &str, width: usize) -> Line<'static> {
+    Line::styled(
+        truncate_to_width(words, width),
+        Style::default().fg(theme::WORKING),
+    )
+}
+
 /// "14:05" in this machine's zone.
 pub fn clock(unix_ms: u64) -> String {
     wsx_core::routine::local::local_tm((unix_ms / 1000) as i64).map_or_else(String::new, |tm| {
