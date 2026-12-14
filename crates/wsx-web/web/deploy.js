@@ -42,7 +42,7 @@ export function DeployPage({ project, item: key, rows = [], onClose, grip }) {
               })}
             </ul>
           </section>`}
-        ${read?.output && html`<section aria-label="Output"><h3 class="deploy-part-title">Output</h3><pre class="deploy-output">${read.output}</pre></section>`}
+        ${read?.output && html`<section aria-label="Output"><h3 class="deploy-part-title">Output</h3><pre class="deploy-output" tabindex="0">${read.output}</pre></section>`}
         ${commits.length > 0 && html`
           <section aria-label="Commits">
             <h3 class="deploy-part-title">Commits</h3>
