@@ -67,6 +67,7 @@ pub(crate) fn routes() -> Table {
         .post("/api/logout", logout)
         .other("/api/events", get(events))
         .post("/api/presence", presence)
+        .post("/api/tap-trace", tap_trace)
         .post("/api/sessions", session_start)
         .delete("/api/sessions/{session}", session_remove)
         .post("/api/projects", project_add)
@@ -793,6 +794,50 @@ async fn presence(
         .filter(|link| link.len() <= PLACE_BYTES)
         .take(PLACES)
         .collect();
+    Ok(Json(Done { ok: true }))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct TraceInput {
+    from: String,
+    step: String,
+    detail: serde_json::Value,
+}
+
+/// The longest the tap log grows, and the longest one step can be.
+const TRACE_LOG_BYTES: u64 = 256 * 1024;
+const TRACE_STEP_BYTES: usize = 2048;
+
+/// One step of a tapped notification, from the worker or the page, appended to `tap-trace.log`
+/// in the state folder. Off (404) unless the site file sets `trace_taps`.
+async fn tap_trace(
+    State(app): State<Shared>,
+    Paired(device): Paired,
+    Json(input): Json<TraceInput>,
+) -> Outcome<Json<Done>> {
+    use std::io::Write;
+    if !app.site.trace_taps {
+        return Err(Fault::new(404, "not_found", "the tap trace is off"));
+    }
+    let unix_ms = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |since| since.as_millis());
+    let line = json!({
+        "unix_ms": unix_ms, "device": device.id, "from": input.from, "step": input.step,
+        "detail": input.detail,
+    })
+    .to_string();
+    let path = app.site.state_dir.join("tap-trace.log");
+    let small = std::fs::metadata(&path).map_or(true, |meta| meta.len() < TRACE_LOG_BYTES);
+    if small && line.len() <= TRACE_STEP_BYTES {
+        let mut log = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(&path)
+            .map_err(|error| Fault::new(500, "trace_log", error.to_string()))?;
+        writeln!(log, "{line}").map_err(|error| Fault::new(500, "trace_log", error.to_string()))?;
+    }
     Ok(Json(Done { ok: true }))
 }
 

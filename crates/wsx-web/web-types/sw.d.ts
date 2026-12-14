@@ -4,6 +4,7 @@
 // capitals are filled in by the server (assets.rs `service_worker`).
 declare const __WSX_SHELL__: string[];
 declare const __WSX_LAZY__: string[];
+declare const __WSX_TRACE__: boolean;
 
 interface WorkerGlobalScope {
   readonly registration: ServiceWorkerGlobalScope["registration"];

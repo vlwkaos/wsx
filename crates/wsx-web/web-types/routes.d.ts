@@ -48,6 +48,7 @@ export type Routes = [
   ["DELETE", `api/projects/${string}`, ProjectRemoved],
   ["POST", `api/push/mute`, PushView],
   ["DELETE", `api/sessions/${string}`, SessionRemoved],
+  ["POST", `api/tap-trace`, Done],
   ["GET", `api/tasks/${string}/t/${string}`, TaskDetail],
   ["POST", `api/presence`, Done],
   ["POST", `api/projects`, ProjectAdded],

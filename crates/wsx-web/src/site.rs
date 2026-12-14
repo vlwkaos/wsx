@@ -92,6 +92,9 @@ struct SiteFile {
     notify: Notify,
     #[serde(default)]
     secrets: SecretsFile,
+    /// Log where a tapped notification goes (docs/web-client.md "Notifications").
+    #[serde(default)]
+    trace_taps: bool,
 }
 
 /// `[secrets]`: how long a shown value stays on screen (docs/secrets.md "Web").
@@ -295,6 +298,8 @@ pub struct Site {
     pub notify: Notify,
     /// Seconds a shown secret stays on screen.
     pub hide_after: u64,
+    /// `trace_taps`: the worker and the page report each step of a tap to `tap-trace.log`.
+    pub trace_taps: bool,
     pub state_dir: PathBuf,
 }
 
@@ -541,6 +546,7 @@ impl Site {
             terminal_ligatures: file.terminal.ligatures,
             notify,
             hide_after: file.secrets.hide_after,
+            trace_taps: file.trace_taps,
             state_dir,
         })
     }

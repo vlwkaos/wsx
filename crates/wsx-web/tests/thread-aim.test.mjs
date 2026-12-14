@@ -1,0 +1,123 @@
+// A tapped notification opens its thread at the message it names (web/threads.js `ThreadPage`),
+// also when the sheet's dialog is still closed as the page's first effects run (web/tasks.js
+// `Sheet` opens it in its own, later effect): the real `ThreadPage` and `useFollowEnd` on stub
+// hooks that run effects and a stub log that scrolls only while its dialog shows. Run by interact.rs
+// with `node --test`.
+import { register } from "node:module";
+import { test } from "node:test";
+import assert from "node:assert/strict";
+
+// ^ The page's hooks: a component's slots kept between renders, its effects run by `flush` when
+// their dependencies changed (layout effects first), cleanups before the next run.
+const HOOKS = `data:text/javascript,${encodeURIComponent(`
+  let slots = [], at = 0, effects = [];
+  const slot = (make) => at < slots.length ? slots[at++] : (slots[at++] = make());
+  export const useRef = (value) => slot(() => ({ current: value }));
+  export const useState = (value) => { const state = slot(() => ({ value })); return [state.value, (next) => { state.value = next; }]; };
+  export const useCallback = (fn) => slot(() => fn);
+  export const useMemo = (fn) => fn();
+  const effect = (layout) => (fn, deps) => {
+    const held = slot(() => ({ deps: undefined, cleanup: undefined, ran: false }));
+    const changed = !held.ran || !deps || deps.some((dep, index) => !Object.is(dep, held.deps?.[index]));
+    if (changed) effects.push({ held, fn, deps, layout });
+  };
+  export const useEffect = effect(false);
+  export const useLayoutEffect = effect(true);
+  export const mount = (component) => {
+    slots = [];
+    const render = () => { at = 0; effects = []; return component(); };
+    const flush = () => {
+      for (const layout of [true, false]) for (const { held, fn, deps, layout: is } of effects.filter((e) => e.layout === layout)) {
+        held.cleanup?.();
+        held.ran = true;
+        held.deps = deps;
+        held.cleanup = fn();
+      }
+      effects = [];
+    };
+    return { render, flush };
+  };`)}`;
+register(`data:text/javascript,${encodeURIComponent(`
+  export function resolve(name, context, next) {
+    if (name === "./preact-hooks.js") return { url: ${JSON.stringify(HOOKS)}, shortCircuit: true };
+    const vendored = /^\\.\\/(preact|preact-hooks|htm|markdown-it|mermaid|highlight)\\.js$/.test(name) && !context.parentURL.includes("/vendor/");
+    return next(vendored ? name.replace("./", "./vendor/") : name, context);
+  }`)}`);
+
+const noop = new Proxy(function () {}, { get: () => noop, apply: () => noop });
+globalThis.markdownit = noop;
+const ROW = 100;
+const BOX = 700;
+const place = { hash: "#/c/wsx/thread/reply-25" };
+let resizers = [];
+Object.assign(globalThis, {
+  requestAnimationFrame: () => 0,
+  ResizeObserver: class { constructor(fn) { this.fn = fn; } observe() { resizers.push(this.fn); } unobserve() {} disconnect() { resizers = resizers.filter((fn) => fn !== this.fn); } },
+  MutationObserver: class { observe() {} disconnect() {} },
+  localStorage: { getItem: () => null, setItem: () => {} },
+  document: { visibilityState: "visible", body: { getBoundingClientRect: () => ({ top: 0 }) }, addEventListener() {} },
+  addEventListener: () => {},
+  dispatchEvent: () => true,
+  HashChangeEvent: class {},
+  history: { state: { wsx: true, depth: 0 }, replaceState: (_, __, url) => { place.hash = url; } },
+  setTimeout: () => 0,
+});
+Object.defineProperty(globalThis, "location", { configurable: true, value: { get hash() { return place.hash; }, get href() { return `https://wsx.test/${place.hash}`; } } });
+Object.defineProperty(globalThis, "navigator", { configurable: true, value: {} });
+
+const { mount } = await import(HOOKS);
+const { ThreadPage } = await import("../web/threads.js");
+
+// A thread's log in a dialog that is `shown` or not: a closed dialog has no height, and
+// `scrollIntoView` there moves nothing, as in a browser.
+function dialogLog(keys) {
+  const dialog = { shown: false };
+  let top = 0;
+  const rows = keys.map((key, at) => ({
+    nodeType: 1, isConnected: true, dataset: { key, at: String(at + 1) }, offsetTop: at * ROW, offsetHeight: ROW,
+    scrollIntoView() { if (dialog.shown) top = Math.max(0, this.offsetTop - BOX / 2); },
+  }));
+  const log = {
+    children: rows, style: {}, offsetWidth: 390, clientWidth: 390,
+    parentElement: { style: { setProperty() {} } },
+    get clientHeight() { return dialog.shown ? BOX : 0; },
+    get scrollHeight() { return rows.length * ROW; },
+    get scrollTop() { return top; },
+    set scrollTop(value) { if (dialog.shown) top = Math.min(Math.max(value, 0), this.scrollHeight - this.clientHeight); },
+    getBoundingClientRect() { return { top: 0, bottom: this.clientHeight }; },
+    querySelector: (selector) => rows.find((row) => selector === `[data-key="${row.dataset.key}"]`) ?? null,
+    addEventListener() {}, removeEventListener() {},
+  };
+  return { dialog, log, rows };
+}
+
+const walk = (node, seen = []) => {
+  if (node == null || typeof node !== "object") return seen;
+  if (Array.isArray(node)) return node.reduce((all, child) => walk(child, all), seen);
+  seen.push(node);
+  return walk(node.props?.children, seen);
+};
+
+// The thread `task-4`: its root and twenty replies, the tapped one near the top.
+const KEYS = ["task-4", ...Array.from({ length: 20 }, (_, at) => `reply-${at + 10}`)];
+const rows = KEYS.map((key, at) => ({ key, kind: "message", at: at + 1, ...(at ? { thread: "task-4" } : {}), author: "manager", name: "Lead", text: key }));
+
+test("a thread opened at a row waits for its dialog to show, then scrolls to the row, marks it and names the root", () => {
+  place.hash = "#/c/wsx/thread/reply-25";
+  const { dialog, log, rows: nodes } = dialogLog(KEYS);
+  const page = mount(() => ThreadPage({ project: 1, item: "reply-25", rows, draw: () => null, onClose() {}, onReply() {} }));
+  const vnode = page.render();
+  const ref = walk(vnode).find((node) => String(node.props?.class).includes("thread-log")).ref;
+  if (typeof ref === "function") ref(log);
+  else ref.current = log;
+  page.flush();
+  assert.equal(log.scrollTop, 0, "a closed dialog cannot scroll");
+  assert.equal(place.hash, "#/c/wsx/thread/reply-25", "the aim is not spent");
+  // ^ The sheet's effect opens the dialog; the log gets its height.
+  dialog.shown = true;
+  for (const resize of resizers) resize([]);
+  const target = nodes[KEYS.indexOf("reply-25")];
+  assert.equal(log.scrollTop, target.offsetTop - BOX / 2, "the row is in the middle of the log");
+  assert.equal(target.dataset.found, "", "marked");
+  assert.equal(place.hash, "#/c/wsx/thread/task-4", "the route names the root now");
+});

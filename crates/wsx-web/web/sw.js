@@ -70,26 +70,32 @@ async function notify(data) {
 self.addEventListener("push", (event) => {
   let data = {};
   try { data = event.data?.json() ?? {}; } catch { /* an unreadable push still must show something */ }
-  event.waitUntil(Promise.all([notify(data), showBadge(data.badge)]));
+  event.waitUntil(Promise.all([notify(data), showBadge(data.badge), trace("push", { url: data.url, tag: data.tag })]));
 });
 
 // A tap opens the notification's place: its `url` is a route of the page (`#/c/<chat>/thread/<key>`,
 // `#/s/<id>/chat`), and the page's `parseRoute` owns which routes there are. The place is kept first
-// (`remember`): an installed iOS app is suspended when the tap arrives, so the message to its window
-// is lost and `openWindow` opens the start URL without the hash. The page asks for the kept place
-// when it starts or comes back (`take`, store.js `askPlace`); the message to an open window stays as
-// the fast path. `WindowClient.navigate` rejects for a window this worker does not control and is
-// unreliable in an installed iOS app, so it is not used.
+// (`remember`) and the page takes it (`take`, store.js `askPlace`): that is the one way a place
+// reaches the page. An installed iOS app is suspended or closed when the tap arrives, so a message
+// carrying the place is lost and `openWindow` opens the start URL without the hash; the page asks
+// when it starts, comes back or is told a tap happened (`tapped`). `WindowClient.navigate` rejects
+// for a window this worker does not control and is unreliable in an installed iOS app, so it is
+// not used.
 self.addEventListener("notificationclick", (event) => {
   event.notification.close();
   const { url } = event.notification.data ?? {};
   const hash = url?.startsWith("#/") ? url : "";
-  event.waitUntil(remember(hash, Date.now()).then(() => openPlace(hash)));
+  const at = Date.now();
+  kept = kept.then(() => remember(hash, at));
+  event.waitUntil(trace("tap", { url, hash }).then(() => kept).then(() => openPlace(hash)));
 });
 
 // The place a tap named and when, in the worker's own cache so it survives the worker's restart.
+// `kept` queues the keeping and the taking: a page that asks while a tap is being kept gets the
+// place, not "none", and two asks at once take it once.
 const PLACE = "pending-place";
 const PLACE_TTL = 30_000;
+let kept = Promise.resolve();
 
 async function remember(hash, now) {
   const cache = await caches.open(CACHE);
@@ -100,22 +106,46 @@ async function remember(hash, now) {
 // The kept place if it was tapped at most `PLACE_TTL` ago, and then no more: a place is taken once.
 async function take(now) {
   const cache = await caches.open(CACHE);
-  const kept = await cache.match(PLACE);
-  if (!kept) return "";
+  const found = await cache.match(PLACE);
+  if (!found) return "";
   await cache.delete(PLACE);
-  const { hash, at } = await kept.json().catch(() => ({}));
+  const { hash, at } = await found.json().catch(() => ({}));
   return typeof hash === "string" && now - at <= PLACE_TTL ? hash : "";
 }
 
+// Where a tap goes, step by step, to the server's log; only when the site file turns it on
+// (`trace_taps`, docs/web-client.md "Notifications"). The page's steps arrive as `trace` messages.
+const TRACE = __WSX_TRACE__;
+function trace(step, detail, from = "worker") {
+  if (!TRACE) return Promise.resolve();
+  return fetch("api/tap-trace", {
+    method: "POST", credentials: "same-origin", headers: { "content-type": "application/json" },
+    body: JSON.stringify({ from, step, detail: { ...detail, build: CACHE } }),
+  }).then(() => {}, () => {});
+}
+
 self.addEventListener("message", (event) => {
+  if (event.data?.trace) {
+    const { step, detail } = event.data.trace;
+    event.waitUntil(trace(step, detail, "page"));
+  }
   if (event.data?.take !== true) return;
-  event.waitUntil(take(Date.now()).then((hash) => event.source?.postMessage({ open: hash, taken: true })));
+  const now = Date.now();
+  const taking = kept.then(() => take(now));
+  kept = taking.then(() => {}, () => {});
+  event.waitUntil(taking.then(async (hash) => {
+    await trace("take", { hash });
+    event.source?.postMessage({ open: hash, taken: true });
+  }));
 });
 
+// The open window is told a tap happened and asks for the place; a tap with no window opens the
+// app, at the place where the system lets the URL carry it, and the page asks as it starts.
 async function openPlace(hash) {
   const windows = await self.clients.matchAll({ type: "window", includeUncontrolled: true });
   const page = windows.find((client) => client.url.startsWith(scope));
+  await trace("open", { windows: windows.map((client) => client.url), branch: page ? "tell" : "openWindow" });
   if (!page) return self.clients.openWindow(`${scope}${hash}`);
-  if (hash) page.postMessage({ open: hash });
+  if (hash) page.postMessage({ tapped: true });
   await page.focus().catch(() => {});
 }

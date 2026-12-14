@@ -60,12 +60,16 @@ test("the page opens the route a tapped notification names, and only a route", (
 });
 
 // The worker file as the server serves it (placeholders filled), run on a stub scope.
-function worker(windows) {
-  const log = { opened: [], posted: [], focused: 0, closed: 0, navigated: 0 };
+// `slow`: the cache's writes wait for `release()`, as a cold worker's do on the phone. `traced`:
+// the site file's `trace_taps`.
+function worker(windows, { slow = false, traced = false } = {}) {
+  const log = { opened: [], posted: [], focused: 0, closed: 0, navigated: 0, traces: [] };
   // ^ The worker's cache, and its clock (a number the tests set).
   const stored = new Map();
+  let release;
+  const gate = new Promise((resolve) => { release = resolve; });
   const cache = {
-    put: async (key, response) => { stored.set(key, await response.text()); },
+    put: async (key, response) => { if (slow) await gate; stored.set(key, await response.text()); },
     match: async (key) => { const text = stored.get(key); return text === undefined ? undefined : { json: async () => JSON.parse(text) }; },
     delete: async (key) => stored.delete(key),
   };
@@ -88,39 +92,43 @@ function worker(windows) {
       claim: async () => {},
     },
   };
+  const fetch = async (url, init) => { log.traces.push({ url, ...JSON.parse(init.body) }); return {}; };
   const source = readFileSync(new URL("../web/sw.js", import.meta.url), "utf8")
-    .replace("__WSX_CACHE__", "c").replace("__WSX_SHELL__", "[]").replace("__WSX_LAZY__", "[]").replace("__WSX_ICON__", "i.png");
-  vm.runInNewContext(source, { self, navigator: {}, caches: { open: async () => cache }, Response, Date: { now: () => time.now }, URL, console });
-  const tap = async (url) => {
+    .replace("__WSX_CACHE__", "c").replace("__WSX_SHELL__", "[]").replace("__WSX_LAZY__", "[]").replace("__WSX_ICON__", "i.png")
+    .replace("__WSX_TRACE__", String(traced));
+  vm.runInNewContext(source, { self, navigator: {}, caches: { open: async () => cache }, Response, Date: { now: () => time.now }, URL, console, fetch });
+  // ^ The tap's work, not awaited here: a page may ask while it runs.
+  const tap = (url) => {
     let done;
     listeners.notificationclick({
       notification: { close: () => { log.closed += 1; }, data: { url } },
       waitUntil: (promise) => { done = promise; },
     });
-    await done;
+    return done;
   };
-  // ^ The page asks for the kept place: the worker answers the asking window.
-  const ask = async () => {
+  // ^ A message of the page: the worker answers the asking window.
+  const send = async (data) => {
     const answers = [];
-    let done;
+    let done = Promise.resolve();
     listeners.message({
-      data: { take: true },
+      data,
       source: { postMessage: (message) => answers.push(JSON.parse(JSON.stringify(message))) },
       waitUntil: (promise) => { done = promise; },
     });
     await done;
     return answers;
   };
-  return { log, tap, ask, time };
+  return { log, tap, ask: () => send({ take: true }), send, time, release };
 }
 
-test("a tap tells an open window its route and focuses it; navigate is not used", async () => {
-  const { log, tap } = worker(true);
+test("a tap with an open window keeps its place, tells the window a tap happened and focuses it; navigate is not used", async () => {
+  const { log, tap, ask } = worker(true);
   await tap("#/c/wsx/thread/task-4");
-  // ^ JSON: the worker ran in its own realm.
-  assert.equal(JSON.stringify(log.posted), JSON.stringify([{ open: "#/c/wsx/thread/task-4" }]));
+  // ^ JSON: the worker ran in its own realm. The place itself comes only by the page's ask.
+  assert.equal(JSON.stringify(log.posted), JSON.stringify([{ tapped: true }]));
   assert.equal(log.focused, 1);
   assert.deepEqual([log.opened, log.navigated, log.closed], [[], 0, 1]);
+  assert.deepEqual(await ask(), [{ open: "#/c/wsx/thread/task-4", taken: true }]);
 });
 
 test("a tap with no window opens the app at the route; an unknown url opens it at Home", async () => {
@@ -144,6 +152,36 @@ test("a tap keeps its place for a page that was suspended or closed: taken once,
   await tap("#/c/wsx/thread/reply-14");
   await tap("https://elsewhere.test/");
   assert.deepEqual(await ask(), [{ open: "", taken: true }], "a tap with no route forgets the older place");
+});
+
+// The phone: the tap wakes the app, the page comes back and asks (visible, focus) while the worker
+// is still writing the place, and the message the worker sent a suspended page is lost.
+test("a page that asks while the worker is still keeping the tapped place gets it, not none", async () => {
+  const phone = worker(true, { slow: true });
+  const tapped = phone.tap("#/c/wsx/thread/reply-12");
+  const [visible, focus] = [phone.ask(), phone.ask()];
+  phone.release();
+  await tapped;
+  const answers = [...(await visible), ...(await focus)];
+  assert.deepEqual(answers.map((answer) => answer.open).sort(), ["", "#/c/wsx/thread/reply-12"], "one ask takes it, once");
+  assert.deepEqual(await phone.ask(), [{ open: "", taken: true }]);
+});
+
+test("the tap trace is off unless the site file turns it on; on, it carries each step of the worker and the page", async () => {
+  const off = worker(true);
+  await off.tap("#/c/wsx/thread/reply-12");
+  await off.send({ trace: { step: "boot", detail: {} } });
+  assert.deepEqual(off.log.traces, []);
+  const on = worker(false, { traced: true });
+  await on.tap("#/c/wsx/thread/reply-12");
+  await on.ask();
+  await on.send({ trace: { step: "row", detail: { found: false } } });
+  assert.deepEqual(on.log.traces.map(({ url, from, step }) => [url, from, step]), [
+    ["api/tap-trace", "worker", "tap"], ["api/tap-trace", "worker", "open"], ["api/tap-trace", "worker", "take"], ["api/tap-trace", "page", "row"],
+  ]);
+  assert.equal(on.log.traces[0].detail.build, "c");
+  assert.equal(on.log.traces[1].detail.branch, "openWindow");
+  assert.equal(on.log.traces[2].detail.hash, "#/c/wsx/thread/reply-12");
 });
 
 test("a message of the worker's answer opens its place and asks nothing about a place it names none", () => {

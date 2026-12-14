@@ -233,7 +233,8 @@ impl Assets {
                 "__WSX_LAZY__",
                 &json!([format!("assets/{build}/{MERMAID}")]).to_string(),
             )
-            .replace("__WSX_ICON__", &format!("theme/{}", theme.icon_192));
+            .replace("__WSX_ICON__", &format!("theme/{}", theme.icon_192))
+            .replace("__WSX_TRACE__", &site.trace_taps.to_string());
         Self {
             index,
             manifest,
@@ -246,6 +247,21 @@ impl Assets {
 #[cfg(test)]
 mod tests {
     use super::FILES;
+
+    /// A placeholder the service worker keeps unfilled is a ReferenceError that kills the worker, and
+    /// with it every push: each `__WSX_…__` of sw.js is one `Assets::build` replaces.
+    #[test]
+    fn every_placeholder_of_the_service_worker_is_filled() {
+        let worker = include_str!("../web/sw.js");
+        let filled = include_str!("assets.rs");
+        for token in worker.split("__WSX_").skip(1) {
+            let name = token.split("__").next().unwrap_or_default();
+            assert!(
+                filled.contains(&format!("\"__WSX_{name}__\"")),
+                "sw.js has __WSX_{name}__, which no replace fills"
+            );
+        }
+    }
 
     /// A module left out of `FILES` is a 404 and takes every importer with it, while `node --test`
     /// and `tsc` read `web/` from disk and never see it: every browser file of `web/` is embedded,

@@ -224,17 +224,26 @@ export function sheetHash(project, sheet, arg = null) {
   const at = here ? `#/c/${chat}` : `#/p/${project}`;
   return `${at}/${sheet}${arg != null ? `/${arg}` : ""}`;
 }
-// ^ The route a tapped notification names (sw.js): only a route of this page, `#/...`.
+// ^ The route a tapped notification names (sw.js `take`): only a route of this page, `#/...`.
 export function openNotified(data) {
   const hash = data?.open;
-  if (typeof hash === "string" && hash.startsWith("#/") && location.hash !== hash) location.hash = hash;
+  const route = typeof hash === "string" && hash.startsWith("#/");
+  if (route && location.hash !== hash) location.hash = hash;
+  if (hash) trace("open", { open: hash, set: route, now: location.hash, route: route ? parseRoute(location.hash) : null });
 }
-// ^ The place a tapped notification kept in the worker (sw.js `take`): asked on boot, on return to
-// the page and on focus. The worker answers with the same message a tap sends, once and only
-// within seconds of the tap.
+// ^ The place a tapped notification kept in the worker (sw.js `take`), the one way a tap reaches the
+// page: asked on boot, on return to the page, on focus and when the worker says a tap happened.
+// The worker answers once and only within seconds of the tap.
 export function askPlace() {
+  toWorker({ take: true });
+}
+// ^ A step of a tap to the worker's trace log (sw.js `trace`); nothing when the site has it off.
+export function trace(step, detail = {}) {
+  toWorker({ trace: { step, detail } });
+}
+function toWorker(message) {
   const worker = globalThis.navigator?.serviceWorker;
-  worker?.ready.then((registration) => registration.active?.postMessage({ take: true })).catch(() => {});
+  worker?.ready.then((registration) => registration.active?.postMessage(message)).catch(() => {});
 }
 /** @typedef {{ screen: string, id?: number, tab?: string, chat?: string, room?: string | null, task?: number, sheet?: string, item?: string, thread?: string, tray?: string, old?: boolean, file?: string, sub?: string, add?: string | null }} Route */
 /** @returns {Route} */
