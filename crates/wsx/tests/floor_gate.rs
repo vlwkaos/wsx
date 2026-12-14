@@ -10,7 +10,7 @@ use std::io::{BufRead, BufReader, Write};
 use std::net::TcpListener;
 use std::time::{Duration, Instant};
 
-const REASON: &str = "/v1/models gave no answer in 3 s";
+const REASON: &str = "/v1/models gave no answer in 10 s";
 
 /// Answers `/health` 200 and holds every other request open.
 fn half_dead_endpoint() -> String {
@@ -49,9 +49,9 @@ fn entries(fixture: &Fixture, chat: &str) -> Vec<Value> {
         .collect()
 }
 
-/// The first entry of `chat` that `test` takes, within 30 s.
+/// The first entry of `chat` that `test` takes, within 45 s.
 fn wait_entry(fixture: &Fixture, chat: &str, test: impl Fn(&Value) -> bool) -> Value {
-    let deadline = Instant::now() + Duration::from_secs(30);
+    let deadline = Instant::now() + Duration::from_secs(45);
     loop {
         let all = entries(fixture, chat);
         if let Some(found) = all.iter().find(|entry| test(entry)) {
@@ -86,7 +86,7 @@ fn a_dead_local_endpoint_fails_a_floor_turn_and_the_stand_in_with_the_reason() {
     fixture.json(&["chat", "say", "--to", "brain", "hello", "--json"]);
     let stopped = wait_entry(&fixture, "brain", |entry| entry["kind"] == "stopped");
     assert!(
-        said.elapsed() < Duration::from_secs(20),
+        said.elapsed() < Duration::from_secs(30),
         "{:?}",
         said.elapsed()
     );

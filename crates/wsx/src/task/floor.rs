@@ -17,7 +17,7 @@ pub const PROVIDER: &str = wsx_core::task::local::FLOOR_PROVIDER;
 /// How long an answer (or no answer) of the endpoint holds.
 const CACHE: Duration = Duration::from_secs(15);
 const CONNECT: Duration = Duration::from_secs(1);
-const IO: Duration = Duration::from_secs(3);
+const IO: Duration = Duration::from_secs(10);
 
 /// The endpoint's settings: `LOCAL_MODEL_URL`, `LOCAL_MODEL_KEY_FILE` and `LOCAL_MODEL_ID`,
 /// with the defaults of docs/local-model.md.
@@ -254,6 +254,15 @@ mod tests {
 
     /// A loopback endpoint: per path, `Some(reply)` is written, `None` is never answered.
     fn serve(routes: &'static [(&'static str, Option<&'static str>)]) -> String {
+        serve_after(routes, "", Duration::ZERO)
+    }
+
+    /// `serve`, where the reply on `slow` comes after `delay` (a model server's cold list).
+    fn serve_after(
+        routes: &'static [(&'static str, Option<&'static str>)],
+        slow: &'static str,
+        delay: Duration,
+    ) -> String {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let url = format!("http://{}", listener.local_addr().unwrap());
         std::thread::spawn(move || {
@@ -262,6 +271,9 @@ mod tests {
                 let path = request_path(&stream);
                 match routes.iter().find(|(route, _)| *route == path) {
                     Some((_, Some(reply))) => {
+                        if path == slow {
+                            std::thread::sleep(delay);
+                        }
                         let _ = (&stream).write_all(reply.as_bytes());
                     }
                     Some((_, None)) => held.push(stream),
@@ -292,18 +304,25 @@ mod tests {
         let why = |endpoint: &Endpoint| answers(endpoint).unwrap_err();
         let up = serve(&[("/health", Some(OK)), ("/v1/models", Some(LISTED))]);
         assert_eq!(answers(&on(up, &key_file)), Ok(()));
+        // ^ A cold list (3.5 s here, 3.26 s measured on a real serve) is slow, not down.
+        let slow = serve_after(
+            &[("/health", Some(OK)), ("/v1/models", Some(LISTED))],
+            "/v1/models",
+            Duration::from_millis(3500),
+        );
+        assert_eq!(answers(&on(slow, &key_file)), Ok(()));
         let url = serve(&[("/health", Some(OK)), ("/v1/models", Some(LISTED))]);
         let said = why(&on(url.clone(), &dir.join("none")));
         assert!(said.contains("key file") && said.contains(&url), "{said}");
         let said = why(&on(serve(&[("/health", Some(DOWN))]), &key_file));
         assert!(said.ends_with("/health gave status 503"), "{said}");
         let said = why(&on(serve(&[("/health", None)]), &key_file));
-        assert!(said.ends_with("/health gave no answer in 3 s"), "{said}");
+        assert!(said.ends_with("/health gave no answer in 10 s"), "{said}");
         let url = serve(&[("/health", Some(OK)), ("/v1/models", None)]);
         let said = why(&on(url.clone(), &key_file));
         assert_eq!(
             said,
-            format!("the local model does not answer at {url}: /v1/models gave no answer in 3 s")
+            format!("the local model does not answer at {url}: /v1/models gave no answer in 10 s")
         );
         let said = why(&on(
             serve(&[("/health", Some(OK)), ("/v1/models", Some(OK))]),
