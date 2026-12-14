@@ -148,6 +148,18 @@ fn deploy_log(fixture: &Fixture) -> PathBuf {
     fixture.root.join("deploy.log")
 }
 
+/// The `deploy_ended` entries of the main chat's log, oldest first.
+fn ended_events(fixture: &Fixture) -> Vec<Value> {
+    fs::read_dir(fixture.root.join("state/wsx/tasks/chats"))
+        .into_iter()
+        .flatten()
+        .filter_map(|dir| fs::read_to_string(dir.ok()?.path().join("log.jsonl")).ok())
+        .flat_map(|log| log.lines().map(str::to_string).collect::<Vec<_>>())
+        .filter_map(|line| serde_json::from_str::<Value>(&line).ok())
+        .filter(|entry| entry["kind"] == "deploy_ended")
+        .collect()
+}
+
 /// The copies of a deploy or release that are still on disk.
 fn copies(fixture: &Fixture) -> Vec<String> {
     fixture
@@ -208,6 +220,13 @@ fn a_deploy_runs_in_a_copy_of_the_tip() {
     let status = deployed(&fixture);
     assert_eq!(status["deploy"]["commit"], older.as_str(), "{status}");
     assert_eq!(status["deploy"]["behind"], 2, "{status}");
+    // ^ The second deploy's note starts its range at the first one's commit.
+    let ends = until("both deploys note their end", || {
+        Some(ended_events(&fixture)).filter(|ends| ends.len() == 2)
+    });
+    assert_eq!(ends[0].get("since"), None, "{ends:?}");
+    assert_eq!(ends[1]["since"], tip.as_str(), "{ends:?}");
+    assert_eq!(ends[1]["commit"], older.as_str(), "{ends:?}");
 }
 
 // ref: docs/tasks.md "Deploy and release"
@@ -231,18 +250,16 @@ fn a_failed_release_is_recorded_with_the_end_of_its_output_and_the_ledger_shows_
     // ^ The main chat says how the run ended: one entry, which the chat draws as the note
     // "release failed".
     let ended = until("the main chat notes the end", || {
-        fs::read_dir(fixture.root.join("state/wsx/tasks/chats"))
-            .ok()?
-            .filter_map(|dir| fs::read_to_string(dir.ok()?.path().join("log.jsonl")).ok())
-            .flat_map(|log| log.lines().map(str::to_string).collect::<Vec<_>>())
-            .filter_map(|line| serde_json::from_str::<Value>(&line).ok())
-            .find(|entry| entry["kind"] == "deploy_ended")
+        ended_events(&fixture).into_iter().next()
     });
     assert_eq!(
         (&ended["release"], &ended["ok"]),
         (&true.into(), &false.into()),
         "{ended}"
     );
+    // ^ The note opens onto its record: `at` is the record's time, and a first run has no range.
+    assert_eq!(ended["at"], failed["unix_ms"], "{ended} {failed}");
+    assert!(ended.get("since").is_none(), "{ended}");
     // ^ The last 40 lines: the command's own end, then a line that says which ssh agent was asked
     // (or why none) as a refused push does.
     let lines: Vec<&str> = failed["output"].as_str().unwrap().lines().collect();

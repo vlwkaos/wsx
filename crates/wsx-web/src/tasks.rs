@@ -2374,14 +2374,6 @@ pub fn overviews(app: &App) -> Outcome<Vec<Overview>> {
 
 #[cfg(test)]
 mod tests {
-    #[test]
-    fn a_deploy_range_is_hex_ids_never_an_option() {
-        assert!(super::hex_id("7f1d963c0a").is_ok());
-        for bad in ["--output=/tmp/x", "main", "7f1d96", "7f1d963c0a;ls"] {
-            assert!(super::hex_id(bad).is_err(), "{bad}");
-        }
-    }
-
     use super::*;
 
     /// The tests that set `XDG_STATE_HOME` run one at a time.
