@@ -1485,7 +1485,7 @@ async fn tasks_deploy(
     Paired(_): Paired,
     UrlPath(project): UrlPath<u64>,
     Query(query): Query<DeployQuery>,
-) -> Outcome<Json<crate::tasks::DeployView>> {
+) -> Outcome<Json<wsx_core::task::copy::DeployView>> {
     tasks_allowed(&app, false)?;
     with_scope(&app, project, move |scope| {
         crate::tasks::deploy_view(

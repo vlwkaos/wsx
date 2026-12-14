@@ -2970,22 +2970,6 @@ mod tests {
     }
 }
 
-/// What a deploy's end note opens onto (`GET api/tasks/<project>/deploy`): the commits it
-/// shipped, `since..commit`, newest first, and a failed run's output from its record.
-#[derive(Serialize, TS)]
-pub struct DeployView {
-    commits: Vec<DeployCommit>,
-    /// More commits than `commits` lists.
-    more: bool,
-    output: Option<String>,
-}
-
-#[derive(Serialize, TS)]
-struct DeployCommit {
-    id: String,
-    subject: String,
-}
-
 /// A commit id as `git log` takes it from the page: hex only, so it is never an option.
 fn hex_id(text: &str) -> Outcome<&str> {
     match (7..=64).contains(&text.len()) && text.bytes().all(|byte| byte.is_ascii_hexdigit()) {
@@ -3000,25 +2984,8 @@ pub fn deploy_view(
     commit: &str,
     since: Option<&str>,
     at: u64,
-) -> Outcome<DeployView> {
+) -> Outcome<task::copy::DeployView> {
     let commit = hex_id(commit)?;
     let since = since.map(hex_id).transpose()?;
-    // ^ A commit that git no longer has lists nothing; the note still shows its tasks.
-    let (lines, more) = copy::commit_lines(&scope.path, since, commit).unwrap_or_default();
-    let output = match at {
-        0 => None,
-        at => task::store::read_deploys(&scope.store)
-            .map_err(internal)?
-            .into_iter()
-            .find(|record| record.unix_ms == at)
-            .and_then(|record| record.output),
-    };
-    Ok(DeployView {
-        commits: lines
-            .into_iter()
-            .map(|(id, subject)| DeployCommit { id, subject })
-            .collect(),
-        more,
-        output,
-    })
+    task::copy::deploy_view(&scope.path, &scope.store, commit, since, at).map_err(internal)
 }

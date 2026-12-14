@@ -7,6 +7,7 @@ use super::{now_unix_ms, Dropped, TaskRecord, TaskState};
 use crate::config::project::load_task_config;
 use crate::git::{git_cmd, run_clearing_stale_lock, worktree::list_worktrees, LockCleared};
 use anyhow::{bail, Context, Result};
+use serde::Serialize;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -1235,6 +1236,52 @@ pub fn commit_lines(
     let more = lines.len() > MAX_LISTED_COMMITS;
     lines.truncate(MAX_LISTED_COMMITS);
     Ok((lines, more))
+}
+
+/// What a deploy's end note opens onto (`GET api/tasks/<project>/deploy`): the commits it
+/// shipped, `since..commit`, newest first, and a failed run's output from its record.
+#[derive(Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+pub struct DeployView {
+    pub commits: Vec<DeployCommit>,
+    /// More commits than `commits` lists.
+    pub more: bool,
+    pub output: Option<String>,
+}
+
+#[derive(Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+pub struct DeployCommit {
+    pub id: String,
+    pub subject: String,
+}
+
+/// What a deploy's end note shows (`GET api/tasks/<project>/deploy`, the TUI's Deploy sheet):
+/// `since..commit` of `main`, and a failed run's output from the record of `project_id` whose
+/// `unix_ms` is `at` (0 when the note has none). A commit git no longer has lists nothing.
+pub fn deploy_view(
+    main: &Path,
+    project_id: &str,
+    commit: &str,
+    since: Option<&str>,
+    at: u64,
+) -> Result<DeployView> {
+    let (lines, more) = commit_lines(main, since, commit).unwrap_or_default();
+    let output = match at {
+        0 => None,
+        at => super::store::read_deploys(project_id)?
+            .into_iter()
+            .find(|record| record.unix_ms == at)
+            .and_then(|record| record.output),
+    };
+    Ok(DeployView {
+        commits: lines
+            .into_iter()
+            .map(|(id, subject)| DeployCommit { id, subject })
+            .collect(),
+        more,
+        output,
+    })
 }
 
 fn commit_range(from: Option<&str>, to: &str) -> String {
