@@ -260,6 +260,41 @@ pub fn render_input(frame: &mut Frame, area: Rect, state: &InputState, title: &s
     }
 }
 
+/// One line-editing key (`Edit`) on a text and its cursor (a byte offset): moves or deletes by the
+/// line or the word, as the chat's message line and every text field do.
+pub(crate) fn edit_text(buffer: &mut String, cursor: &mut usize, edit: Edit) {
+    let before = &buffer[..*cursor];
+    let line_start = before.rfind('\n').map_or(0, |i| i + 1);
+    let line_end = buffer[*cursor..]
+        .find('\n')
+        .map_or(buffer.len(), |i| *cursor + i);
+    // ^ A word is a run of non-space; a move or delete skips the spaces beside it first.
+    let word_start = before
+        .trim_end_matches(char::is_whitespace)
+        .trim_end_matches(|c: char| !c.is_whitespace())
+        .len();
+    let word_end = buffer.len()
+        - buffer[*cursor..]
+            .trim_start_matches(char::is_whitespace)
+            .trim_start_matches(|c: char| !c.is_whitespace())
+            .len();
+    let (from, to) = match edit {
+        Edit::LineStart => return *cursor = line_start,
+        Edit::LineEnd => return *cursor = line_end,
+        Edit::WordLeft => return *cursor = word_start,
+        Edit::WordRight => return *cursor = word_end,
+        Edit::DeleteWord => (word_start, *cursor),
+        Edit::DeleteToStart => (line_start, *cursor),
+        // ^ At the end of a line `^k` joins the next one, as a shell does.
+        Edit::DeleteToEnd if line_end == *cursor && line_end < buffer.len() => {
+            (*cursor, line_end + 1)
+        }
+        Edit::DeleteToEnd => (*cursor, line_end),
+    };
+    buffer.drain(from..to);
+    *cursor = from;
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -322,39 +357,4 @@ mod tests {
             .collect();
         assert!(screen.contains("> "), "{screen:?}");
     }
-}
-
-/// One line-editing key (`Edit`) on a text and its cursor (a byte offset): moves or deletes by the
-/// line or the word, as the chat's message line and every text field do.
-pub(crate) fn edit_text(buffer: &mut String, cursor: &mut usize, edit: Edit) {
-    let before = &buffer[..*cursor];
-    let line_start = before.rfind('\n').map_or(0, |i| i + 1);
-    let line_end = buffer[*cursor..]
-        .find('\n')
-        .map_or(buffer.len(), |i| *cursor + i);
-    // ^ A word is a run of non-space; a move or delete skips the spaces beside it first.
-    let word_start = before
-        .trim_end_matches(char::is_whitespace)
-        .trim_end_matches(|c: char| !c.is_whitespace())
-        .len();
-    let word_end = buffer.len()
-        - buffer[*cursor..]
-            .trim_start_matches(char::is_whitespace)
-            .trim_start_matches(|c: char| !c.is_whitespace())
-            .len();
-    let (from, to) = match edit {
-        Edit::LineStart => return *cursor = line_start,
-        Edit::LineEnd => return *cursor = line_end,
-        Edit::WordLeft => return *cursor = word_start,
-        Edit::WordRight => return *cursor = word_end,
-        Edit::DeleteWord => (word_start, *cursor),
-        Edit::DeleteToStart => (line_start, *cursor),
-        // ^ At the end of a line `^k` joins the next one, as a shell does.
-        Edit::DeleteToEnd if line_end == *cursor && line_end < buffer.len() => {
-            (*cursor, line_end + 1)
-        }
-        Edit::DeleteToEnd => (*cursor, line_end),
-    };
-    buffer.drain(from..to);
-    *cursor = from;
 }
