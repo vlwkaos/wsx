@@ -1,7 +1,6 @@
 # What waits on you: where you answer, and what stays (#634)
 
-Built. `built/` holds the screens (web 390 px, TUI 80 columns); redraw them with
-`python3 -B docs/design/approve-feedback/capture.py`. The contract is in
+Built. The screens (web 390 px, TUI 80 columns) and their capture script were removed in 0.44; `git show v0.43.0:docs/design/approve-feedback/` has them. The contract is in
 [../../web-client-tasks.md](../../web-client-tasks.md). ref: owner 7345-7348, 7389, 7397, 7416-7439.
 
 ## What went wrong

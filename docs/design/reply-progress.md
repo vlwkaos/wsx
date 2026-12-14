@@ -2,8 +2,7 @@
 
 Decided by the lead from the owner's words (6685: the main chat piles up too fast and reads as verbose): after a turn the progress lines are hidden, with no muted line under the reply; they stay in the log as `Agent` events. The typing bubble leaves out the lead's name only when the lead's own bubble is the chat's last row, with no other speaker's row between (`leadSpeaksLast` in `web/bubbles.js`, tested in `tests/typing.test.mjs`: joined, and not joined after an owner message, also one still sending). The mockup shows both: "turn done" (the owner wrote after the reply: name stays) and "lead's bubble is the last row" (joined).
 
-Mockups: [web 390 px dark](reply-progress/web-390-dark.png), [light](reply-progress/web-390-light.png), [TUI 80 columns](reply-progress/tui-80.png); sources `web.html`, `tui.html`, `mock.css`, `render.mjs`.
-Counts: `analysis/analyze.py` (it reads the owner's chat logs and Claude's session transcripts, not run by any check).
+Mockups (web 390 px dark and light, TUI 80 columns) and the counting script were removed in 0.44; `git show v0.43.0:docs/design/reply-progress/` has them.
 
 ## Cause, one level deeper
 

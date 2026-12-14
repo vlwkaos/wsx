@@ -1,5 +1,7 @@
 # TUI refresh: one clock
 
+*The pictures, scripts and raw numbers this design shows were removed in 0.44; `git show v0.43.0:<path>` has them.*
+
 Every screen of the TUI (session mode, chat mode's Home, a chat, panels, the review) reads its sources again on one clock, `crates/wsx/src/refresh.rs` (`Refresh`). Its intervals are the `[refresh]` table ([configuration](../../configuration.md) "Refresh").
 
 ## Cause
@@ -14,7 +16,7 @@ Session dots showed no false flip in the recorded run: their only owner is wsxd'
 
 ## Measurements
 
-`python3 -B docs/design/tui-refresh/measure.py --bin <dir>`: 20 projects with 2 idle sessions each, 3 fake agents that report working and done every 3 s, and a chat of 3000 messages whose host is a stand-in answering busy, every second answer after 2.5 s. One run each on the same Mac; raw numbers in `before.json` and `after.json`.
+The measuring run: 20 projects with 2 idle sessions each, 3 fake agents that report working and done every 3 s, and a chat of 3000 messages whose host is a stand-in answering busy, every second answer after 2.5 s. One run each on the same Mac; the raw numbers are at v0.43.0.
 
 | | Before | After |
 |---|---|---|
