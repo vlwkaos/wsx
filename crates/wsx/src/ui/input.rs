@@ -100,6 +100,44 @@ impl InputState {
         }
     }
 
+    /// Move the cursor one line up in a multi-line text, to the same column (as far as the
+    /// line reaches). False on the first line: the cursor stays.
+    pub fn line_up(&mut self) -> bool {
+        let start = self.buffer[..self.cursor].rfind('\n').map_or(0, |i| i + 1);
+        if start == 0 {
+            return false;
+        }
+        let column = self.buffer[start..self.cursor].chars().count();
+        let above = self.buffer[..start - 1].rfind('\n').map_or(0, |i| i + 1);
+        self.cursor = self.at_column(above, start - 1, column);
+        true
+    }
+
+    /// Move the cursor one line down, to the same column. False on the last line.
+    pub fn line_down(&mut self) -> bool {
+        let Some(end) = self.buffer[self.cursor..]
+            .find('\n')
+            .map(|i| self.cursor + i)
+        else {
+            return false;
+        };
+        let start = self.buffer[..self.cursor].rfind('\n').map_or(0, |i| i + 1);
+        let column = self.buffer[start..self.cursor].chars().count();
+        let next = self.buffer[end + 1..]
+            .find('\n')
+            .map_or(self.buffer.len(), |i| end + 1 + i);
+        self.cursor = self.at_column(end + 1, next, column);
+        true
+    }
+
+    /// The byte offset `column` chars into the line `from..to`, or its end.
+    fn at_column(&self, from: usize, to: usize, column: usize) -> usize {
+        self.buffer[from..to]
+            .char_indices()
+            .nth(column)
+            .map_or(to, |(i, _)| from + i)
+    }
+
     pub fn value(&self) -> &str {
         &self.buffer
     }

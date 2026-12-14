@@ -22,7 +22,7 @@ use std::{
 use wsx_core::config::project::load_task_config;
 use wsx_core::task::{
     call_socket,
-    chat::{self, ChatRow, Page, Reading, RowKind, Window},
+    chat::{self, ChatRow, Page, Reading, RowKind, Speaker, Window},
     chat_host::{activity, pending_approvals, ChatEntry, ChatRequest, ChatResponse, Quote, Thread},
     media::{self, Kind},
     needs::{self, Ask, AskKind},
@@ -527,6 +527,11 @@ pub struct ChatScreen {
     /// The list's "Past threads" line was opened.
     pub past_threads: bool,
     pub composer: InputState,
+    /// How a message reaches the chat: `speak_to_lead`; a test puts its own.
+    speak: Speak,
+    /// Prompt history: how many of the owner's own messages back the box shows, and the draft
+    /// typed before the first Up (`recall`).
+    recalled: Option<(usize, String)>,
     /// What the next message carries, and what the one being sent carries until it has gone.
     pub files: Vec<Attached>,
     sending: Vec<Attached>,
@@ -652,6 +657,8 @@ impl ChatScreen {
             threads: None,
             past_threads: false,
             composer: InputState::new("> "),
+            recalled: None,
+            speak: speak_to_lead,
             files: Vec::new(),
             sending: Vec::new(),
             sent_quote: None,
@@ -1145,9 +1152,54 @@ impl ChatScreen {
         }
         // ^ The box empties now; a send that fails gives its words back in `poll`.
         self.composer = InputState::new("> ");
+        self.recalled = None;
         let quote = self.answering.take();
         let thread = self.written_in();
         self.say(text, quote, thread);
+    }
+
+    /// Up and Down in the message line. Up on the first line of the text shows the owner's
+    /// previous message of this log (the draft is kept), Down on the last line goes forward and
+    /// at the end back to the draft; elsewhere the keys move the cursor between lines.
+    fn recall(&mut self, older: bool) {
+        let moved = if older {
+            self.composer.line_up()
+        } else {
+            self.composer.line_down()
+        };
+        if moved {
+            return;
+        }
+        let sent: Vec<&str> = self
+            .rows
+            .iter()
+            .filter(|row| {
+                row.kind == RowKind::Message
+                    && row.author == Some(Speaker::Owner)
+                    && !row.text.is_empty()
+            })
+            .map(|row| row.text.as_str())
+            .collect();
+        let back = self.recalled.as_ref().map_or(0, |(back, _)| *back);
+        let back = if older {
+            (back + 1).min(sent.len())
+        } else {
+            back.saturating_sub(1)
+        };
+        if back == self.recalled.as_ref().map_or(0, |(back, _)| *back) {
+            return;
+        }
+        let draft = match self.recalled.take() {
+            Some((_, draft)) => draft,
+            None => self.composer.value().to_string(),
+        };
+        let text = if back == 0 {
+            draft.clone()
+        } else {
+            sent[sent.len() - back].to_string()
+        };
+        self.composer = InputState::with_value("> ", text);
+        self.recalled = (back > 0).then_some((back, draft));
     }
 
     /// Say `text` to the chat.
@@ -1158,25 +1210,18 @@ impl ChatScreen {
         self.sending = std::mem::take(&mut self.files);
         self.sent_quote.clone_from(&quote);
         let files = self.sending.clone();
+        let speak = self.speak;
         self.run("Sending".into(), move |project, main, _| {
             let unsent = text.clone();
             let said = attach::block(&files).and_then(|files| {
-                std::env::current_exe()
-                    .map_err(anyhow::Error::from)
-                    .and_then(|exe| {
-                        owner::say(
-                            &project,
-                            &main,
-                            &exe,
-                            chat.as_deref(),
-                            crate::task::launch_chat(&main),
-                            format!("{text}{files}"),
-                            None,
-                            Vec::new(),
-                            quote,
-                            thread,
-                        )
-                    })
+                speak(
+                    &project,
+                    &main,
+                    chat.as_deref(),
+                    format!("{text}{files}"),
+                    quote,
+                    thread,
+                )
             });
             match said {
                 Ok(response) if response.ok => ("Sent".into(), false, None),
@@ -1396,6 +1441,40 @@ fn read(
     })
 }
 
+/// Say `text` to the chat as `wsx chat say` does: project, its main path, the chat, the words, a
+/// quote and a thread.
+type Speak = fn(
+    &str,
+    &Path,
+    Option<&str>,
+    String,
+    Option<Quote>,
+    Option<Thread>,
+) -> anyhow::Result<wsx_core::task::chat_host::ChatResponse>;
+
+fn speak_to_lead(
+    project: &str,
+    main: &Path,
+    chat: Option<&str>,
+    text: String,
+    quote: Option<Quote>,
+    thread: Option<Thread>,
+) -> anyhow::Result<wsx_core::task::chat_host::ChatResponse> {
+    let exe = std::env::current_exe()?;
+    owner::say(
+        project,
+        main,
+        &exe,
+        chat,
+        crate::task::launch_chat(main),
+        text,
+        None,
+        Vec::new(),
+        quote,
+        thread,
+    )
+}
+
 impl ChatScreen {
     /// One key of the chat (input-mode actions: every character comes as `InputChar`).
     /// False when the chat closes.
@@ -1436,11 +1515,14 @@ impl ChatScreen {
                     self.files.pop();
                 }
                 Action::InputNewline => self.composer.insert_char('\n'),
+                Action::NavigateUp => self.recall(true),
+                Action::NavigateDown => self.recall(false),
                 Action::InputEscape => {
                     self.answering = None;
                     self.focus = Focus::Chat
                 }
                 _ => {
+                    self.recalled = None;
                     if dispatch_text_edit(&mut self.composer, action)
                         && !matches!(action, Action::NavigateLeft | Action::NavigateRight)
                     {
@@ -2233,6 +2315,154 @@ mod tests {
     use super::*;
     use std::time::Instant;
     use wsx_core::task::chat::{chat_rows, Names};
+
+    /// A chat of `ChatScreen::new` with these as the owner's messages, and a `speak` that
+    /// refuses or takes the message without starting a lead.
+    fn chat_that_said(said: &[&str], speak: Speak) -> ChatScreen {
+        let log: Vec<ChatEntry> = said
+            .iter()
+            .enumerate()
+            .map(|(n, text)| {
+                serde_json::from_value(serde_json::json!({
+                    "unix_ms": 1000 + n, "kind": "message", "id": n + 1, "from": "owner", "text": text,
+                }))
+                .unwrap()
+            })
+            .collect();
+        let refs: Vec<&ChatEntry> = log.iter().collect();
+        let mut chat = ChatScreen::new("p".into(), PathBuf::from("/nonexistent"), None);
+        chat.all = chat_rows(&refs, &[], &[], &[], &Names { own: "Atlas" });
+        chat.show_rows();
+        chat.speak = speak;
+        chat.focus = Focus::Compose;
+        chat
+    }
+
+    fn type_in(chat: &mut ChatScreen, text: &str) {
+        for c in text.chars() {
+            chat.key(&Action::InputChar(c));
+        }
+    }
+
+    fn answer(ok: bool) -> Speak {
+        if ok {
+            |_, _, _, _, _, _| Ok(response(true))
+        } else {
+            |_, _, _, _, _, _| Ok(response(false))
+        }
+    }
+
+    fn response(ok: bool) -> ChatResponse {
+        ChatResponse {
+            ok,
+            id: None,
+            busy: false,
+            message: "no lead".into(),
+            binary: None,
+        }
+    }
+
+    fn settle(chat: &mut ChatScreen) {
+        let started = Instant::now();
+        while chat.acting.is_some() {
+            assert!(started.elapsed() < Duration::from_secs(20), "no answer");
+            chat.poll(Due::default());
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+
+    /// Enter on a typed message empties the box at once; a send the chat refuses gives its words,
+    /// quote and files back, and one it takes leaves the box empty.
+    #[test]
+    fn enter_empties_the_box_and_a_refused_send_gives_it_all_back() {
+        let tmp = tempfile::tempdir().unwrap();
+        // SAFETY: nextest runs this test in its own process; nothing else reads the environment.
+        unsafe { std::env::set_var("WSX_HOME", tmp.path()) };
+        let site = tmp.path().join("config/web");
+        std::fs::create_dir_all(&site).unwrap();
+        std::fs::write(
+            site.join("wsx.toml"),
+            include_str!("../../../docs/examples/wsx.site.toml").replace("<tailnet>", "example"),
+        )
+        .unwrap();
+        #[cfg(unix)]
+        std::fs::set_permissions(
+            site.join("wsx.toml"),
+            std::os::unix::fs::PermissionsExt::from_mode(0o600),
+        )
+        .unwrap();
+        let mut chat = chat_that_said(&[], answer(true));
+        type_in(&mut chat, "hello lead");
+        chat.key(&Action::Select);
+        assert_eq!(chat.composer.value(), "");
+        settle(&mut chat);
+        assert_eq!(chat.composer.value(), "");
+        assert_eq!(chat.notice, Some(("Sent".into(), false)));
+
+        let mut chat = chat_that_said(&[], answer(false));
+        chat.answering = Some(Quote::Entry(7));
+        chat.key(&Action::Paste("long words\n".repeat(40)));
+        assert_eq!(chat.files.len(), 1, "{:?}", chat.notice);
+        type_in(&mut chat, "hello lead");
+        chat.key(&Action::Select);
+        assert_eq!(chat.composer.value(), "");
+        assert!(chat.files.is_empty() && chat.answering.is_none());
+        settle(&mut chat);
+        assert_eq!(chat.composer.value(), "hello lead");
+        assert_eq!(chat.answering, Some(Quote::Entry(7)));
+        assert_eq!(chat.files.len(), 1);
+        assert!(chat.notice.is_some_and(|(_, failed)| failed));
+    }
+
+    /// Up on the first line of the text shows the owner's previous message of the log, Down goes
+    /// forward and at the end back to the draft; the history stops at both ends.
+    #[test]
+    fn up_and_down_walk_the_owners_messages_and_keep_the_draft() {
+        let mut chat = chat_that_said(&["first", "second", "third"], answer(true));
+        type_in(&mut chat, "my draft");
+        let shown = |chat: &ChatScreen| chat.composer.value().to_string();
+        for want in ["third", "second", "first", "first"] {
+            chat.key(&Action::NavigateUp);
+            assert_eq!(shown(&chat), want);
+        }
+        for want in ["second", "third", "my draft", "my draft"] {
+            chat.key(&Action::NavigateDown);
+            assert_eq!(shown(&chat), want);
+        }
+        // ^ In an empty box Up recalls too; a recalled message is sent as any text.
+        chat.key(&Action::InputBackspace);
+        assert_eq!(shown(&chat), "my draf");
+        chat.composer = InputState::new("> ");
+        chat.key(&Action::NavigateUp);
+        assert_eq!(shown(&chat), "third");
+    }
+
+    /// In a multi-line text the keys move the cursor between its lines; history starts on the
+    /// first line, and forward on the last.
+    #[test]
+    fn up_and_down_move_between_the_lines_of_a_multi_line_text() {
+        let mut chat = chat_that_said(&["old"], answer(true));
+        type_in(&mut chat, "one");
+        chat.key(&Action::InputNewline);
+        type_in(&mut chat, "two2");
+        chat.key(&Action::InputNewline);
+        type_in(&mut chat, "3");
+        chat.key(&Action::NavigateUp);
+        assert_eq!(chat.composer.value(), "one\ntwo2\n3");
+        assert_eq!(chat.composer.cursor, 5);
+        chat.key(&Action::NavigateUp);
+        assert_eq!(chat.composer.cursor, 1);
+        chat.key(&Action::NavigateUp);
+        assert_eq!(chat.composer.value(), "old");
+        chat.key(&Action::NavigateDown);
+        assert_eq!(chat.composer.value(), "one\ntwo2\n3");
+        chat.key(&Action::NavigateUp);
+        assert_eq!(chat.composer.cursor, 5);
+        chat.key(&Action::NavigateDown);
+        assert_eq!(chat.composer.cursor, 10);
+        chat.key(&Action::NavigateDown);
+        assert_eq!(chat.composer.value(), "one\ntwo2\n3");
+    }
 
     /// Scrolling to the top of what is loaded reads the page above it from the log, back to the
     /// first message, and the lines in view stay where they are.
