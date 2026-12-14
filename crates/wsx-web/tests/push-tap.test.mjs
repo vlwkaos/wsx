@@ -59,6 +59,19 @@ test("the page opens the route a tapped notification names, and only a route", (
   }
 });
 
+test("a deploy note's route parses beside the tap routes, and a tap's place does not disturb it", () => {
+  const note = "#/c/wsx/deploy/deployed-5";
+  assert.deepEqual(
+    ["screen", "chat", "sheet", "item"].map((key) => store.parseRoute(note)[key]),
+    ["chat", "wsx", "deploy", "deployed-5"],
+  );
+  place.hash = note;
+  store.openNotified({ open: "#/c/wsx/thread/reply-12" });
+  assert.equal(place.hash, "#/c/wsx/thread/reply-12");
+  store.openNotified({ open: note });
+  assert.equal(place.hash, note);
+});
+
 // The worker file as the server serves it (placeholders filled), run on a stub scope.
 // `slow`: the cache's writes wait for `release()`, as a cold worker's do on the phone. `traced`:
 // the site file's `trace_taps`.
