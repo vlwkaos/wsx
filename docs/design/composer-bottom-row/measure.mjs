@@ -40,7 +40,6 @@ await page.viewport(390, 844, 2);
 await pair(page, url, code);
 await page.send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-reduced-motion", value: "reduce" }] });
 
-const read = (selector) => `(() => { const r = document.querySelector(${JSON.stringify(selector)})?.getBoundingClientRect(); return r && { left: r.left, right: r.right, top: r.top, bottom: r.bottom }; })()`;
 let failed = false;
 for (const [name, spec] of Object.entries(CASES)) {
   await page.evaluate(`(() => {
