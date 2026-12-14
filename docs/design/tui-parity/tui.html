@@ -1,0 +1,230 @@
+<!doctype html><meta charset="utf-8"><title>TUI parity: pictures</title>
+<style>
+html,body{margin:0;background:#0f1116}
+body{padding:12px;width:max-content}
+#screen{font:14px/18px Menlo,"DejaVu Sans Mono",monospace;color:#e0e5ed;background:#0b0d10;width:max-content}
+.r{white-space:pre;height:18px}
+.wide{display:inline-block;width:2ch;overflow:visible}
+.m{color:#8f98a6}.s{color:#636c7b}.a{color:#6699ff}.sec{color:#b88cf0}.ok{color:#58be70}.w{color:#89dc9e}
+.i{color:#e2be76}.d{color:#5bc7bc}.e{color:#ea697e}.wa{color:#e0975b}
+.b{font-weight:bold}.u{text-decoration:underline}.rev{background:#e0e5ed;color:#0b0d10}
+.sel{background:#242b37}.btn{background:#242b37}.bar{background:#1b2230}
+</style>
+<body><div id="screen"></div>
+<script>
+// A screen is W x H cells; each row is a list of spans, a span a string or [classes, text]. A cell holds one
+// character, two for a wide (CJK) one. A row that is not exactly W cells is a mistake: the render run fails on it.
+const params = new URLSearchParams(location.search);
+const W = Number(params.get("w") || 120), H = Number(params.get("h") || 40), name = params.get("screen") || "chat-working";
+const problems = [];
+const wideRe = /[ᄀ-ᅟ⺀-꓏가-힣豈-﫿＀-｠￠-￦]/;
+const cw = (s) => [...s].reduce((n, c) => n + (wideRe.test(c) ? 2 : 1), 0);
+const sp = (x) => (typeof x === "string" ? ["", x] : x);
+const width = (line) => line.reduce((n, x) => n + cw(sp(x)[1]), 0);
+const pad = (line, n, cls = "") => (width(line) < n ? [...line, [cls, " ".repeat(n - width(line))]] : line);
+const cut = (text, n) => { let out = "", used = 0; for (const c of text) { const k = wideRe.test(c) ? 2 : 1; if (used + k > n - 1 && cw(text) > n) return out + "…"; out += c; used += k; } return out; };
+const wrap = (text, n) => { const out = []; let cur = ""; for (const word of text.split(" ")) { if (cur && cw(cur + " " + word) > n) { out.push(cur); cur = word; } else cur = cur ? cur + " " + word : word; } if (cur) out.push(cur); return out; };
+const tint = (line, cls) => line.map((x) => { const [c, t] = sp(x); return [`${c} ${cls}`.trim(), t]; });
+const R = (...spans) => spans;
+const blank = [];
+const key = (k, words) => [["b", k], " ", words];
+// Side by side: `left` (LW cells) and `right`, parted by a rule.
+const beside = (left, LW, right, rows) => Array.from({ length: rows }, (_, i) => [...pad(left[i] ?? [], LW), ["s", "│"], ...(right[i] ?? [])]);
+// The newest at the bottom: `log` keeps its last lines that fit `rows`.
+const bottom = (log, rows) => { const keep = log.slice(-rows); return [...Array.from({ length: rows - keep.length }, () => []), ...keep]; };
+const buttons = (items) => items.flatMap(([k, words, cls], i) => [i ? "  " : "", [`btn ${cls || ""}`.trim(), `[${k} ${words}]`]]);
+
+// ---- the chat region: heading, status, log, rows above the input, input, footer ----
+function chat({ cols, rows, who = "wsx", sub = " · Lemur (lead) · opus", count = "2 for you", status = [], log, over = [], input, foot, thread = false }) {
+  const head = pad([["a b", thread ? `${who} › Thread` : who], ["m", cut(sub, cols - cw(who) - count.length - 6)]], cols - count.length);
+  const top = [[...head, ["m", count]], status];
+  const inputRows = input ?? [[["m", "> press i to write a message"]]];
+  const footer = [pad(foot, cols)];
+  const logRows = rows - top.length - over.length - inputRows.length - footer.length;
+  return [...top, ...bottom(log, logRows), ...over, ...inputRows, ...footer];
+}
+const footAfter = (cols, extra = []) => cut("j/k move   Enter open   Esc back   i write   ? keys", cols).length ? [["m", cut(["j/k move", "Enter open", "Esc back", "i write", "? keys"].join("   "), cols)]] : [];
+const footWords = (cols, hints) => { let out = "", n = 0; for (const h of hints) { const next = out ? `${out}   ${h}` : h; if (cw(next) > cols - 2) break; out = next; n++; } return [["m", " " + out]]; };
+
+const msgYou = (t, mark = "✔") => [R(["a b", "You"], ["s", "  14:02"], ["m", ` ${mark}`]), ...wrap(t, 70).map((l) => R("  " + l))];
+const lead = (time) => R(["i b", "Lemur"], ["s", " (lead)"], ["s", `  ${time}`]);
+const say = (t, cols) => wrap(t, cols - 4).map((l) => R(["m", "  "], l));
+
+// ---- one wide / narrow split: wide shows the chat list as a sidebar, narrow one screen at a time ----
+const SIDE = 38;
+function homeRows(cols, selected, after) {
+  const rows = [];
+  const item = (nameParts, line, when, { sel = false, news = false, work = false, turn = false, actions = false } = {}) => {
+    const first = pad([news ? ["a", "● "] : "  ", [turn ? "wa b" : "b", nameParts], work ? ["w", " ⠹"] : ""], cols - 1 - when.length - 1);
+    const a = [...first, ["s", when + " "]];
+    const b = pad([ "  ", [news ? "b" : turn ? "wa" : "m", cut(line, cols - 4)]], cols);
+    const out = [a, b];
+    if (actions) out.push(pad(["  ", ...buttons([["x", "Dismiss"], ["g", "Folder"], ["d", "Close"]])], cols));
+    return out.map((l) => (sel ? tint(pad(l, cols), "sel") : pad(l, cols)));
+  };
+  rows.push(...item("wsx", "#671: Land Threads list shows each thread's newest line", "3m", { sel: selected === 0, turn: true, work: true, actions: selected === 0 && after }));
+  rows.push(...item("docs", "Fix is in; the build is green", "12m", { news: after }));
+  rows.push(...item("research · wsx, docs", "Reading the cache layout for the sccache layer", "1h"));
+  rows.push(...item("ops", "Nothing needs you", "2d"));
+  return rows;
+}
+
+const SCREENS = {
+  // The main chat as it will be: the lead works (mark and its last line at the log's end), a deploy runs over the input.
+  "chat-working": (cols, rows) => {
+    const c = cols >= 100 ? cols - SIDE - 1 : cols;
+    const log = [
+      ...msgYou("ship the deploy note, #n open threads"), blank,
+      lead("14:05"), ...say("Deploy is running. #668 and #671 go live when it ends.", c), blank,
+      R(["ok", "✓ "], ["m", "deployed 7f1d963c · "], ["a u", "#668"], ["m", " "], ["a u", "#671"], ["m", " live · "], ["a u", "14:09 ›"]), blank,
+      R(["a", "  ↳ "], ["i", "● your turn"], ["m", " · 2 replies · Beaver: which of the two?"]), blank,
+      R(["w", "⠹ "], ["i b", "Lemur"], ["m", " is working: reading docs/tasks.md"]),
+    ];
+    const over = [R(["a", ">"], ["m", " deploying 7f1d963c · 7m"])];
+    const main = chat({ cols: c, rows, status: [], log, over, foot: footWords(c, ["j/k move", "Enter open", "Esc back", "i write", "? keys"]) });
+    if (cols < 100) return main;
+    const side = homeRows(SIDE, 0, false);
+    return beside(side, SIDE, main, rows);
+  },
+  // Today: three cursors, a footer of everything. The approval card is lit, its keys are only in the footer.
+  "approval-before-main": (cols, rows) => approval(cols, rows, false, false),
+  "approval-after-main": (cols, rows) => approval(cols, rows, true, false),
+  "approval-before-thread": (cols, rows) => approval(cols, rows, false, true),
+  "approval-after-thread": (cols, rows) => approval(cols, rows, true, true),
+  "help": (cols, rows) => {
+    const lines = [
+      ["Move", [["j/k ↑↓", "the cursor over messages, cards, links"], ["g/G", "first / newest"], ["PgUp PgDn", "scroll a page (wheel too)"]]],
+      ["Open", [["Enter", "what is under the cursor: thread, #n, link, file"], ["Esc", "back one level, innermost first"]]],
+      ["Write", [["i", "a message"], ["⌥Enter Ctrl+J", "new line in the draft"], ["r", "reply in the thread of the message"]]],
+      ["Find and lists", [["/ n N", "find, older, newer"], ["T  m", "Threads, Media"]]],
+      ["On a selected card", [["y n", "Approve, Deny"], ["L", "Land or Close"], ["A D", "Apply, Drop changes"], ["1-6", "send a choice"], ["d", "Dismiss an ask"]]],
+      ["Elsewhere", [["S", "shell"], ["?", "this list"]]],
+    ];
+    const out = [R(["a b", "Keys · Chat"], ["s", "  from the table the handler uses"])];
+    for (const [group, items] of lines) {
+      out.push(blank, R(["b", group]));
+      for (const [k, words] of items) out.push(pad([["i", "  " + k.padEnd(14)], ["m", cut(words, cols - 20)]], cols));
+    }
+    return [...out, ...Array.from({ length: Math.max(0, rows - out.length - 1) }, () => []), [["m", " Esc closes   j/k scroll"]]];
+  },
+  "deploy-sheet": (cols, rows) => {
+    const out = [
+      R(["a b", "Deploy"], ["m", " · deployed 7f1d963c · 14:09"]), [],
+      R(["b", "Put live"], ["s", "  2"]),
+      tint(pad(["▸ ", ["a", "#668"], "  Deploy note: #n open their threads"], cols), "sel"),
+      pad(["  ", ["a", "#671"], "  Threads list shows each thread's newest line"], cols), [],
+      R(["b", "Commits"], ["s", "  3, newest first"]),
+      pad(["  ", ["i", "9c41e0a"], "  tui: the deploy note opens its threads"], cols),
+      pad(["  ", ["i", "52d7b18"], "  tui: the Deploy sheet lists tasks and commits"], cols),
+      pad(["  ", ["i", "0be93f4"], "  core: deploy_view is read by both clients"], cols), [],
+      R(["b", "Output"], ["s", "  a failed run's, from its record"]),
+      R(["m", "  (none: this run passed)"]),
+    ].map((l) => cut_row(l, cols));
+    return [...out, ...Array.from({ length: Math.max(0, rows - out.length - 1) }, () => []), [["m", " Enter open thread   j/k move   Esc back   ? keys"]]];
+  },
+  "home": (cols, rows) => {
+    if (cols >= 100) {
+      const side = homeRows(SIDE, 0, true);
+      const c = cols - SIDE - 1;
+      const log = [...msgYou("ship the deploy note"), blank, lead("14:05"), ...say("Both are live. #671 needs your OK to land.", c)];
+      const main = chat({ cols: c, rows, log, foot: footWords(c, ["j/k move", "Enter open", "Esc back", "i write", "? keys"]) });
+      const sidebar = [pad([["a b", "Home"], ["m", "  Activity  Routines"]], SIDE), ...side];
+      return beside(sidebar, SIDE, main, rows);
+    }
+    const out = [pad([["a b", "Home"], ["m", "  Activity  Routines"]], cols), ...homeRows(cols, 0, true)];
+    return [...out, ...Array.from({ length: Math.max(0, rows - out.length - 1) }, () => []), footWords(cols, ["j/k move", "Enter open", "q quit", "n new chat", "? keys"])];
+  },
+  "new-chat": (cols, rows) => {
+    const out = [
+      R(["a b", "New chat"]), [],
+      pad([["m", "Project  "], ["b", "‹ wsx ›"], ["s", "   Enter picks from the list"]], cols),
+      tint(pad([["m", "name: "], "research", ["rev", " "]], cols), "sel"),
+      R(["s", "  a-z, 0-9 and -, up to 24"]),
+      pad([["m", "Agent    "], "Default (opus)"], cols),
+      pad([["m", "Private  "], "off"], cols),
+    ].map((l) => cut_row(l, cols));
+    return [...out, ...Array.from({ length: Math.max(0, rows - out.length - 1) }, () => []), [["m", " Enter create   Tab next field   Esc cancel"]]];
+  },
+  "threads": (cols, rows) => {
+    const row = (sel, dot, state, tone, title, said, mark = "") => {
+      const a = pad([sel ? "▸ " : "  ", ["a", dot ? "● " : "  "], [`${tone} b`, state.padEnd(13)], [tone === "wa" ? "wa" : "", cut(title, cols - 20)], ["w", mark]], cols);
+      const b = pad(["    ", ["m", cut(said, cols - 6)]], cols);
+      return [sel ? tint(a, "sel") : a, sel ? tint(b, "sel") : b];
+    };
+    const out = [
+      R(["a b", "wsx"], ["m", " · Lemur (lead)"]), R(["m", "Threads  3"]),
+      ...row(true, true, "your turn", "wa", "#671 Threads list shows each thread's newest line", "Lemur: Which of the two? · 2m"),
+      ...row(false, false, "lead working", "w", "#668 Deploy note: #n open their threads", "You: go on · 9m", " ⠹"),
+      ...row(false, false, "done", "d", "#640 Home keeps its goal line", "Lemur: landed, live since 14:09 · 1h"),
+    ].map((l) => cut_row(l, cols));
+    return [...out, ...Array.from({ length: Math.max(0, rows - out.length - 1) }, () => []), footWords(cols, ["j/k move", "Enter open", "Esc back", "? keys"])];
+  },
+  // The input as a text box: a draft of three lines, the second CJK, cursor drawn where it is.
+  "input": (cols, rows) => {
+    const log = [lead("14:11"), ...say("Which part should the Deploy sheet open first?", cols)];
+    const draft = cols >= 100
+      ? [R(["m", "> "], "이번 배포 노트에서 #668 링크가 스레드를 여는지"), R(["m", "  "], "확인해 주세요 (Ctrl+J = new line)"), R(["m", "  "], "and the commits too", ["rev", " "])]
+      : [R(["m", "> "], "이번 배포 노트에서 #668 링크가"), R(["m", "  "], "스레드를 여는지 확인해 주세요"), R(["m", "  "], "and the commits too", ["rev", " "])];
+    return chat({ cols, rows, log, input: draft, foot: [["m", cut(" Enter send   ⌥Enter / Ctrl+J new line   Home End ⌥←→ move   Esc done", cols)]] });
+  },
+  // The reader scrolled up: new lines do not move the view; a marker counts them; the New line is where they begin.
+  "chat-scrolled": (cols, rows) => {
+    const log = [
+      lead("13:40"), ...say("The Deploy sheet reads commits through the same function as the web.", cols), blank,
+      ...msgYou("good, go on"), blank,
+      R(["s", "── New ─" + "─".repeat(Math.max(0, cols - 9))]),
+      lead("14:05"), ...say("Deploy is running.", cols), blank,
+      lead("14:09"), ...say("Both are live.", cols),
+    ];
+    const over = [pad([["a b", " ↓ 3 new"], ["m", "  G jumps to the newest"]], cols)];
+    return chat({ cols, rows, log: log.slice(0, 11), over, foot: footWords(cols, ["j/k move", "Enter open", "Esc back", "i write", "? keys"]) });
+  },
+};
+const cut_row = (line, cols) => { const out = []; let used = 0; for (const x of line) { const [c, t] = sp(x); const room = cols - used; if (room <= 0) break; const s = cw(t) > room ? cut(t, room) : t; out.push([c, s]); used += cw(s); } return out; };
+
+function approval(cols, rows, after, thread) {
+  const c = cols >= 100 ? cols - SIDE - 1 : cols;
+  const cardTitle = thread ? "Your turn · Approve: bash cargo nextest run (a-93)" : "Your turn · Approve: land #671 (a-91)";
+  const card = (selected) => {
+    const first = pad([["e", "▎ "], ["wa", cardTitle]], c);
+    if (!selected) return [first];
+    if (!after) return [tint(first, "sel")];
+    return [tint(first, "sel"), tint(pad([["e", "▎ "], ...buttons([["n", "Deny", "e"], ["y", "Approve", "a"]])], c), "sel")];
+  };
+  const log = thread
+    ? [R(["a", "#671 "], ["m", "Threads list shows each thread's newest line"]), blank, lead("14:11"), ...say("The worker asks to run the whole test suite before it hands back.", c), ...card(true)]
+    : [...msgYou("land #671 when it is green"), blank, lead("14:11"), ...say("#671 is green. I need your OK to land it.", c), ...card(true), blank, R(["m", "  ↳ "], ["i", "your turn"], ["m", " · 1 reply"])];
+  const today = ["(i)message", "(/)find", "([/])link", "(y)approve", "(n)deny", "(tab)next", "(S)hell", "Esc: back", "(j/k)scroll", "(m)edia", "(T)hreads", "(?)help"];
+  const foot = after ? footWords(c, ["j/k move", "Enter open", "Esc back", "i write", "? keys"]) : footWords(c, today);
+  const main = chat({ cols: c, rows, status: [], log, foot, thread });
+  if (cols < 100) return main;
+  return beside(homeRows(SIDE, 0, false), SIDE, main, rows);
+}
+
+const lines = SCREENS[name](W, H).slice(0, H);
+while (lines.length < H) lines.splice(lines.length - 1, 0, []);
+const root = document.getElementById("screen");
+lines.forEach((line, i) => {
+  const w = width(line);
+  if (w > W) problems.push(`${name} ${W}x${H} row ${i + 1} is ${w} cells`);
+  const row = document.createElement("div");
+  row.className = "r";
+  row.style.width = `${W}ch`;
+  for (const x of pad(line, W)) {
+    const [cls, text] = sp(x);
+    const node = document.createElement("span");
+    node.className = cls;
+    for (const part of text.split(/([ᄀ-ᅟ⺀-꓏가-힣豈-﫿＀-｠￠-￦])/)) {
+      if (!part) continue;
+      const inner = document.createElement("span");
+      if (wideRe.test(part)) inner.className = "wide";
+      inner.textContent = part;
+      node.append(inner);
+    }
+    row.append(node);
+  }
+  root.append(row);
+});
+window.problems = problems;
+window.mockReady = true;
+</script>
