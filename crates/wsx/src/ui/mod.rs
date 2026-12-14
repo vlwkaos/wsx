@@ -43,7 +43,6 @@ use crate::ui::{
     },
     search_feedback::{search_status, SearchFeedback},
     terminal_title::TerminalTitleView,
-    text::truncate_to_width,
     workspace_nav::{fit_group_strip, header_title, SidebarLayout},
     workspace_tree::{compute_scroll, render_compact_tree, render_tree, CompactTreeView, TreeView},
 };
@@ -630,8 +629,6 @@ struct StatusBarView {
     hints: Vec<String>,
     accent_first_hint: bool,
     global_hints: Vec<String>,
-    /// A deploy or release running now (`ChatScreen::deploying`), in the open chat.
-    deploy: Option<String>,
     release: StatusReleaseView,
 }
 
@@ -845,13 +842,6 @@ fn status_bar_view(app: &App) -> StatusBarView {
         accent_first_hint: matches!(app.mode, Mode::Terminal { .. })
             && app.terminal_prefix_pending(),
         global_hints,
-        deploy: match &app.mode {
-            Mode::Chats { home } => home
-                .view
-                .as_ref()
-                .and_then(|view| view.chat.deploying.clone()),
-            _ => None,
-        },
         release: StatusReleaseView {
             current: env!("CARGO_PKG_VERSION"),
             update: app.update_available.clone(),
@@ -929,27 +919,6 @@ fn status_release_line(view: &StatusReleaseView, available_width: usize) -> Line
     Line::default()
 }
 
-/// A running deploy at the key bar's right, before the version: `> deploying 175e59f3 · 7m`, the
-/// `>` in the accent and the words muted (the web's `DeployLine`). None of it when less than a
-/// short stretch is left beside `release`.
-fn status_deploy(words: Option<&str>, release: Line<'static>, available: usize) -> Line<'static> {
-    let Some(words) = words else { return release };
-    let room = available.saturating_sub(release.width() + 3);
-    if room < 12 {
-        return release;
-    }
-    let mut spans = vec![
-        Span::styled("> ", Style::default().fg(theme::ACCENT)),
-        Span::styled(
-            truncate_to_width(words, room),
-            Style::default().fg(theme::TEXT_MUTED),
-        ),
-        Span::raw(" "),
-    ];
-    spans.extend(release.spans);
-    Line::from(spans)
-}
-
 fn status_regions(area: Rect, release_width: usize) -> (Rect, Rect) {
     let release_width = u16::try_from(release_width)
         .unwrap_or(u16::MAX)
@@ -981,11 +950,7 @@ fn render_status_bar(frame: &mut Frame, area: Rect, app: &App, view: &StatusBarV
             .unwrap_or(0)
     };
     let right = usize::from(area.width).saturating_sub(badge_width + context_min_width);
-    let release = status_deploy(
-        view.deploy.as_deref(),
-        status_release_line(&view.release, right),
-        right,
-    );
+    let release = status_release_line(&view.release, right);
     let release_width = release.width();
     let (content_area, release_area) = status_regions(area, release_width);
     let badge_style = theme::mode_badge(view.badge);
@@ -1138,7 +1103,7 @@ fn chat_view_status(
 #[cfg(test)]
 mod tests {
     use super::{
-        compact_port_label, fit_hints, status_deploy, status_regions, status_release_line, theme,
+        compact_port_label, fit_hints, status_regions, status_release_line, theme,
         StatusReleaseView,
     };
 
@@ -1170,25 +1135,6 @@ mod tests {
         ];
         assert_eq!(fit_hints(&hints, 29), "(C)interrupt  (d)close");
         assert_eq!(fit_hints(&hints, 5), "");
-    }
-
-    #[test]
-    fn a_running_deploy_stands_before_the_version_in_the_accent_and_muted() {
-        let view = StatusReleaseView {
-            current: "0.20.0",
-            update: None,
-            visible: true,
-            wake_mode: false,
-        };
-        let words = "deploying 175e59f3 · 7m";
-        let line = status_deploy(Some(words), status_release_line(&view, 80), 60);
-        assert_eq!(line_text(&line), format!("> {words}  v0.20.0 "));
-        assert_eq!(line.spans[0].style.fg, Some(theme::ACCENT));
-        assert_eq!(line.spans[1].style.fg, Some(theme::TEXT_MUTED));
-        let narrow = status_deploy(Some(words), status_release_line(&view, 20), 20);
-        assert_eq!(line_text(&narrow), " v0.20.0 ");
-        let ended = status_deploy(None, status_release_line(&view, 80), 60);
-        assert_eq!(line_text(&ended), " v0.20.0 ");
     }
 
     #[test]

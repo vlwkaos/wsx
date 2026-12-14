@@ -1388,18 +1388,21 @@ fn composer(
     room: usize,
     most: usize,
 ) -> (Vec<Line<'static>>, Option<(u16, u16)>) {
-    // ^ What the message carries shows on its own row above it.
-    let files = match chat.focus {
-        Focus::Chat | Focus::Compose if !chat.files.is_empty() => {
-            let names: Vec<&str> = chat.files.iter().map(|file| file.label.as_str()).collect();
-            Some(muted(&truncate_to_width(
-                &format!("+ {}  (⌫ drops the last)", names.join("  + ")),
-                width,
-            )))
-        }
-        _ => None,
-    };
-    let room = room.saturating_sub(usize::from(files.is_some()));
+    // ^ Above the message line: a running deploy or release (the web's `DeployLine`), and what
+    // the message carries on its own row.
+    let mut above: Vec<Line<'static>> = chat
+        .deploying
+        .iter()
+        .map(|words| deploy_line(words, width))
+        .collect();
+    if matches!(chat.focus, Focus::Chat | Focus::Compose) && !chat.files.is_empty() {
+        let names: Vec<&str> = chat.files.iter().map(|file| file.label.as_str()).collect();
+        above.push(muted(&truncate_to_width(
+            &format!("+ {}  (⌫ drops the last)", names.join("  + ")),
+            width,
+        )));
+    }
+    let room = room.saturating_sub(above.len());
     let typing = match &chat.focus {
         Focus::Compose => Some(&chat.composer),
         Focus::Find => Some(&chat.find),
@@ -1407,7 +1410,7 @@ fn composer(
     };
     let Some(state) = typing else {
         let line = composer_line(chat, width);
-        return (files.into_iter().chain([line]).collect(), None);
+        return (above.into_iter().chain([line]).collect(), None);
     };
     let text = format!("{}{}", state.prompt, state.value());
     let at = state.prompt.len() + state.cursor;
@@ -1431,8 +1434,19 @@ fn composer(
             ));
         }
     }
-    let cursor = (cursor.0, cursor.1 + u16::from(files.is_some()));
-    (files.into_iter().chain(lines).collect(), Some(cursor))
+    let cursor = (cursor.0, cursor.1 + above.len() as u16);
+    (above.into_iter().chain(lines).collect(), Some(cursor))
+}
+
+/// A running deploy: `> deploying 175e59f3 · 7m`, the `>` in the accent and the words muted.
+fn deploy_line(words: &str, width: usize) -> Line<'static> {
+    Line::from(vec![
+        Span::styled("> ", Style::default().fg(theme::ACCENT)),
+        Span::styled(
+            truncate_to_width(words, width.saturating_sub(2)),
+            Style::default().fg(theme::TEXT_MUTED),
+        ),
+    ])
 }
 
 /// The bytes of `text` that are skill words.
@@ -1660,12 +1674,28 @@ mod tests {
         );
         chat.busy = true;
         assert!(text(&chat).contains("is working"), "{}", text(&chat));
-        // ^ A running deploy is not a header word: the key bar says it.
+        // ^ A running deploy is not a header word: its line stands over the message line.
         chat.deploying = Some("deploying 7f1d963c · 7m".into());
         assert!(!text(&chat).contains("deploying"), "{}", text(&chat));
         chat.busy = false;
         chat.notice = Some(("Sent".into(), false));
         assert_eq!(text(&chat), "Sent");
+    }
+
+    /// A running deploy or release stands in the line above the message line, and the cursor
+    /// stays on the message line below it.
+    #[test]
+    fn a_running_deploy_stands_over_the_message_line() {
+        let mut chat = ChatScreen::new("p".into(), std::path::PathBuf::from("/nonexistent"), None);
+        chat.focus = Focus::Compose;
+        let (idle, at) = composer(&chat, 40, 10, 5);
+        assert_eq!(idle.len(), 1);
+        chat.deploying = Some("deploying 7f1d963c · 7m".into());
+        let (running, below) = composer(&chat, 40, 10, 5);
+        assert_eq!(running.len(), 2);
+        assert_eq!(running[0].spans[0].style.fg, Some(theme::ACCENT));
+        assert_eq!(running[0].spans[1].style.fg, Some(theme::TEXT_MUTED));
+        assert_eq!(below.map(|(_, row)| row), at.map(|(_, row)| row + 1));
     }
 
     /// A deploy's end is its mark in a color, then the words muted, each `#n` it put live and the
