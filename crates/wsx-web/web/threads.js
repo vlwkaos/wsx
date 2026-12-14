@@ -5,7 +5,7 @@
 import { ago, html, useEffect, useFollowEnd, useRef } from "./lib.js";
 import { SheetBar } from "./ui.js";
 import { replaceHash, rootRoute, trace } from "./store.js";
-import { Dot, runs } from "./bubbles.js";
+import { conversation, Dot, runs } from "./bubbles.js";
 import { markFound, useReply } from "./reply.js";
 import { TaskState } from "./task.js";
 
@@ -28,6 +28,28 @@ export function threadsOf(rows) {
     if (root) root.bar = `${bar.replies} ${bar.newest.key} ${root.thread_state} ${root.unread}`;
   }
   return { main: rows.filter((row) => !row.listed_only && (!row.thread || !keys.has(row.thread))), bars };
+}
+
+// The rows the page draws for a chat read: `everything` (the log's rows, marks and what the owner
+// just sent) and `rows`, the main chat's part of it, with each thread's `bars`. A message a held
+// lead has not taken (a failed start, a limit; wsx-core `waiting_ids`) is a row like the others, in
+// its time order, with its waiting mark. The sent message shows until the log has it.
+export function pageRows(chat, ready, sent, reading = []) {
+  const all = chat?.rows ?? [];
+  const everything = ready ? conversation(all, chat?.asked ?? [], chat?.asks ?? [], chat?.marks ?? [], { states: chat?.states, reading, threads: chat?.threads }) : [];
+  const pending = sent && !all.some((row) => row.kind === "message" && row.id === sent.id);
+  if (pending && sent.thread) {
+    const root = everything.find((row) => row.key === sent.thread)?.thread ?? sent.thread;
+    everything.push({ kind: "message", key: "sending", author: "owner", name: "You", at: Date.now(), thread: root, pending: true, text: sent.text, quoted: sent.quoted });
+  }
+  const { main: rows, bars } = threadsOf(everything);
+  if (pending && !sent.thread) {
+    const last = rows.at(-1);
+    const grouped = last?.kind === "message" && last.author === "owner";
+    if (grouped) last.last = false;
+    rows.push({ kind: "message", key: "sending", author: "owner", name: "You", at: Date.now(), first: !grouped, last: true, pending: true, text: sent.text, quoted: sent.quoted });
+  }
+  return { everything, rows, bars };
 }
 
 // The rows of the thread `key` names: its root, then its replies in time order.

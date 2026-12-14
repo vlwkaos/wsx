@@ -9,7 +9,8 @@
 //! its chat is read (web/trays.js `useTray`, `tray.test.mjs`) and where a tap on a notification
 //! goes (web/sw.js, web/store.js `openNotified`, `push-tap.test.mjs`; the thread it opens at its
 //! message, web/threads.js `ThreadPage`, `thread-aim.test.mjs`) and what a deploy's end note
-//! opens onto (web/deploy.js, `deploy.test.mjs`).
+//! opens onto (web/deploy.js, `deploy.test.mjs`) and that a chat whose turns fail draws the owner's
+//! messages with the error replies (web/threads.js `pageRows`, `failed-turns.test.mjs`).
 
 use std::path::Path;
 use std::process::Command;
@@ -34,6 +35,7 @@ fn interaction_recognizers() {
                 "push-tap.test.mjs",
                 "deploy.test.mjs",
                 "thread-aim.test.mjs",
+                "failed-turns.test.mjs",
             ]
             .map(|name| tests.join(name)),
         )

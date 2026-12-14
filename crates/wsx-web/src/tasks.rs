@@ -2475,6 +2475,86 @@ mod tests {
         assert_eq!(ask.attachments.as_ref().unwrap()[0].name, "shot.png");
     }
 
+    /// A chat whose turns fail (the agent cannot start: a `stopped` entry, then the host's `bad`
+    /// post answering its events message) gives the page every row: the error replies in the
+    /// log and the owner's messages, which no turn took, queued; a private chat's the same.
+    /// ref: web/threads.js `pageRows`, tests/failed-turns.test.mjs
+    #[test]
+    fn a_chat_whose_turns_fail_gives_every_row() {
+        let _own = serial();
+        let _tmp_state = tempfile::tempdir().unwrap();
+        let state = _tmp_state.path().to_path_buf();
+        // SAFETY: `serial` holds the other tests off while the value is set and read.
+        unsafe { std::env::set_var("XDG_STATE_HOME", state.canonicalize().unwrap()) };
+        let media = wsx_core::media_store::Media::open(&state, Default::default()).unwrap();
+        for private in [false, true] {
+            let store = if private { "store-private" } else { "store" };
+            let agent = private.then_some("local-model");
+            // ^ A private chat is never the main chat: the store's first chat is its main chat.
+            if private {
+                task::chats::create(store, "main-chat", None, None, false).unwrap();
+            }
+            let name = if private { "brain-private" } else { "brain" };
+            let dir = task::chats::create(store, name, None, agent, private).unwrap();
+            let now = task::now_unix_ms();
+            let reason = "cannot start the chat agent: the local model does not answer at http://kaos:8080: no answer";
+            add(
+                &dir,
+                &[
+                    json!({ "unix_ms": now - 900, "kind": "message", "id": 1, "from": "owner", "text": "안녕" }),
+                    json!({ "unix_ms": now - 800, "kind": "stopped", "reason": reason }),
+                    json!({ "unix_ms": now - 700, "kind": "message", "id": 2, "from": "events", "text": "turn failed" }),
+                    json!({ "unix_ms": now - 690, "kind": "delivered", "ids": [2] }),
+                    json!({ "unix_ms": now - 680, "kind": "reply", "id": 3, "answers": [2], "post": true, "level": "bad", "text": format!("{reason}. No task is open.") }),
+                    json!({ "unix_ms": now - 500, "kind": "message", "id": 4, "from": "owner", "text": "again" }),
+                ],
+            );
+            let scope = Scope {
+                project: 1,
+                name: "demo".into(),
+                path: state.clone(),
+                store: store.into(),
+            };
+            let view = chat(&scope, Some(name), (None, None, None), &media, &|_| {
+                Vec::new()
+            })
+            .unwrap();
+            assert_eq!(view.manager.private, private);
+            let rows: Vec<(String, bool, Value)> = view
+                .rows
+                .iter()
+                .map(|view| {
+                    let row = serde_json::to_value(view).unwrap();
+                    (view.row.key.clone(), view.row.queued, row["level"].clone())
+                })
+                .collect();
+            let row = |key: &str, queued: bool, level: Value| (key.to_string(), queued, level);
+            assert!(
+                rows.contains(&row("reply-3", false, json!("bad"))),
+                "{rows:?}"
+            );
+            assert!(
+                rows.contains(&row("message-1", true, Value::Null)),
+                "{rows:?}"
+            );
+            assert!(
+                rows.contains(&row("message-4", true, Value::Null)),
+                "{rows:?}"
+            );
+            assert!(
+                rows.iter().any(|row| row.0.starts_with("stopped-")),
+                "{rows:?}"
+            );
+            assert_eq!(rows.len(), 4, "{rows:?}");
+            // ^ Waiting, as the page marks them; no thread holds any.
+            assert_eq!(
+                view.states.get("1"),
+                Some(&task::thread::MessageState::Waiting)
+            );
+            assert!(view.threads.is_empty() && view.marks.is_empty());
+        }
+    }
+
     #[test]
     fn a_reply_that_asks_nothing_to_events_alone_pushes_nothing() {
         // ^ A turn of only events, however long the answer; a turn with the owner in it, whose

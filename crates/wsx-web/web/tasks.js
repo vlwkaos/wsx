@@ -6,9 +6,9 @@ import { api, messageOf } from "./api.js";
 import { ago, clock, html, Icon, keepIn, readMap, useCoalescedLoad, useEffect, useFollowEnd, useLayoutEffect, useMemo, useNow, useRef, useState } from "./lib.js";
 import { backTarget, can, chatHash, goBack, leaveFor, sheetHash, shows, stackUnder, state, touch, useEventLoad, useStore } from "./store.js";
 import { Back, confirmDialog, MoreMenu, PrivateMark, SheetPage, toast, useWide } from "./ui.js";
-import { STATE_WORDS, ThreadLink, ThreadPage, threadsOf } from "./threads.js";
+import { pageRows, STATE_WORDS, ThreadLink, ThreadPage } from "./threads.js";
 import { ComposerBox, grow, JumpButton, Suggestions, useDraft, useListKeys, useRecent, withNewLine } from "./chat.js";
-import { AskBubble, Bubble, conversation, DeployLine, Dot, leadSpeaksLast, managerState, NeedLine, Replying, StatusLine, TalkLine, Typing } from "./bubbles.js";
+import { AskBubble, Bubble, DeployLine, Dot, leadSpeaksLast, managerState, NeedLine, Replying, StatusLine, TalkLine, Typing } from "./bubbles.js";
 import { FindBar, FindButton } from "./find.js";
 import { markFound, useReply } from "./reply.js";
 import { useGesture, useKey } from "./interact.js";
@@ -756,33 +756,13 @@ export function Manager({ project: id, sheet = null, task = null, item = null, c
         <p class="empty">${!store.daemon ? "wsx is not running on the host." : store.loaded ? "This project is not available." : "Loading…"}</p>
       </div>`;
   }
-  // ^ A message the held manager has not taken waits in the queue above the composer, as a
-  // session's does; it joins the conversation once a turn takes it (wsx-core `waiting_ids`).
   const all = chat?.rows ?? [];
-  const entries = all.filter((row) => !row.queued);
-  const waiting = all.filter((row) => row.queued);
-  // ^ Every approval of this chat with its state, whole in every read (wsx-core `owner::asked`).
-  const items = chat?.asked ?? [];
   const words = withChips(id);
-  // ^ The main chat leaves out the rows of threads (threads.js); a thread's sheet draws them.
   // ^ The places the lead's running turn holds an unanswered message in, as the server says
   // them: the typing dots show there.
   const reading = chat?.busy ? chat.reading ?? [] : [];
-  const everything = ready ? conversation(entries, items, chat?.asks ?? [], chat?.marks ?? [], { states: chat?.states, reading, threads: chat?.threads }) : [];
-  // The sent message shows until the log has it: one sent in a thread among that thread's rows.
-  const pending = sent && !all.some((row) => row.kind === "message" && row.id === sent.id);
-  if (pending && sent.thread) {
-    const root = everything.find((row) => row.key === sent.thread)?.thread ?? sent.thread;
-    everything.push({ kind: "message", key: "sending", author: "owner", name: "You", at: Date.now(), thread: root, pending: true, text: sent.text, quoted: sent.quoted });
-  }
-  const { main: rows, bars } = threadsOf(everything);
+  const { everything, rows, bars } = pageRows(chat, ready, sent, reading);
   const openThread = (key) => { location.hash = sheetHash(id, "thread", key); };
-  if (pending && !sent.thread) {
-    const last = rows.at(-1);
-    const grouped = last?.kind === "message" && last.author === "owner";
-    if (grouped) last.last = false;
-    rows.push({ kind: "message", key: "sending", author: "owner", name: "You", at: Date.now(), first: !grouped, last: true, pending: true, text: sent.text, quoted: sent.quoted });
-  }
   const firstNew = since == null ? null : rows.find((row) => row.kind === "message" && row.author !== "owner" && !row.pending && row.at > since);
   const [recent, earlier] = useRecent(place, rows, firstNew, { all: finding || around != null, away });
   const find = () => setFinding(!finding);
@@ -799,7 +779,7 @@ export function Manager({ project: id, sheet = null, task = null, item = null, c
   const typingHere = typing && (!reading.length || reading.includes(null));
   // ^ The chat's agent, the lead (`manager.name`), is not the chat (`manager.shown`).
   const names = { lead: chat?.manager.name };
-  const stopped = chat && !chat.running && entries.at(-1)?.danger;
+  const stopped = chat && !chat.running && all.findLast((row) => !row.queued)?.danger;
   // ^ One state in the header's second line, only while it matters: it takes the model's place, so
   // the line's height never changes (docs/web-client-tasks.md "Project screen"). Colour marks only
   // the owner's turn: danger for a stop.
@@ -877,10 +857,6 @@ export function Manager({ project: id, sheet = null, task = null, item = null, c
           ${away && html`<${JumpButton} unread=${unread} onClick=${around != null ? newest : toEnd} />`}
         </div>
         ${failure && html`<p class="error chat-error" role="alert">${failure}</p>`}
-        ${waiting.length > 0 && html`
-          <ul class="queue" aria-label=${`Messages waiting for ${room ?? "the lead"}`}>
-            ${waiting.map((row) => html`<li key=${row.key} class="queued" data-key=${row.key}><span class="queued-text">${row.text || `${row.attachments?.length ?? 0} files`}</span></li>`)}
-          </ul>`}
         ${!can("task_act") && reservoir}
         ${low && header}
         ${overview?.deploying && html`<${DeployLine} running=${overview.deploying} now=${now} />`}
