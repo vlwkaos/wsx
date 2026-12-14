@@ -377,7 +377,7 @@ struct MemoryWire {
 pub struct ChatConfig {
     /// From this many columns the chat list is a sidebar and the selected chat shows beside it.
     pub wide_columns: u16,
-    /// The lines a typed message, a find and the New chat form's goal grow to before the first
+    /// The lines a typed message, a find and the New chat form's name grow to before the first
     /// scroll; the cursor's line stays in view.
     pub composer_lines: u16,
     /// The rows beyond the view that stay laid out: a long chat lays out the newest rows, the view

@@ -19,7 +19,7 @@ attention_priority = "blocked_first"
 wide_columns = 110   # `wsx chat`: from this width the chat list is a sidebar and the selected chat shows beside it
 window_margin = 40   # `wsx chat`: the rows beyond the view a long chat keeps laid out
 page_entries = 40    # `wsx chat`: the older entries one scroll to the top of a long chat reads from the log
-composer_lines = 5   # `wsx chat`: the lines a typed message, a find and the New chat goal grow to
+composer_lines = 5   # `wsx chat`: the lines a typed message, a find and the New chat name grow to
 ```
 
 ## Refresh
