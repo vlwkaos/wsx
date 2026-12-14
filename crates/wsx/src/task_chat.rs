@@ -1612,7 +1612,10 @@ impl ChatScreen {
                 Action::InputBackspace if self.composer.cursor == 0 && !self.files.is_empty() => {
                     self.files.pop();
                 }
-                Action::InputNewline => self.composer.insert_char('\n'),
+                Action::InputNewline => {
+                    self.recalled = None;
+                    self.composer.insert_char('\n');
+                }
                 Action::InputEdit(edit) => {
                     self.recalled = None;
                     self.composer.edit(*edit);
@@ -2276,7 +2279,6 @@ impl ChatScreen {
         from
     }
 
-    /// The rows or what they show changed: the lines and the links are read again.
     /// What the lead's turn is at; the working line is in the layout, so a new step redraws it.
     fn set_activity(&mut self, activity: Option<String>) {
         if activity != self.activity {
@@ -2285,6 +2287,7 @@ impl ChatScreen {
         }
     }
 
+    /// The rows or what they show changed: the lines and the links are read again.
     fn forget_layout(&self) {
         self.wrapped.take();
         self.links_at.take();
@@ -2563,6 +2566,11 @@ mod tests {
         chat.composer = InputState::new("> ");
         chat.key(&Action::NavigateUp);
         assert_eq!(shown(&chat), "third");
+        // ^ A new line in a recalled message is an edit: Down keeps it, the draft is not put back.
+        chat.key(&Action::InputNewline);
+        type_in(&mut chat, "more");
+        chat.key(&Action::NavigateDown);
+        assert_eq!(shown(&chat), "third\nmore");
     }
 
     /// The editing keys act on the message line by its lines and words, and a paste keeps its

@@ -808,6 +808,19 @@ impl App {
                 }
                 self.search_apply();
             }
+            Action::InputEdit(edit) => {
+                // ^ The query has no cursor, it ends at the end: the deleting keys work, the moves do not.
+                if let Mode::Search {
+                    ref mut query,
+                    ref mut match_idx,
+                } = self.mode
+                {
+                    let mut end = query.len();
+                    crate::ui::input::edit_text(query, &mut end, edit);
+                    *match_idx = 0;
+                }
+                self.search_apply();
+            }
             Action::Paste(text) => {
                 if let Mode::Search {
                     ref mut query,

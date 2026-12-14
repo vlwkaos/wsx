@@ -140,6 +140,7 @@ impl NewChat {
                 .unwrap_or_default()
                 .chars()
                 .for_each(|c| field.insert_char(typed(c))),
+            (Action::InputEdit(edit), Some(field)) => field.edit(*edit),
             (Action::InputBackspace, Some(field)) => field.backspace(),
             (Action::NavigateLeft, Some(field)) => field.cursor_left(),
             (Action::NavigateRight, Some(field)) => field.cursor_right(),

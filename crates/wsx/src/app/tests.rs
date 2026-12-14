@@ -5780,6 +5780,34 @@ fn a_new_chat_is_made_from_the_form_and_its_keys_work() {
     press(&mut app, (0..6).map(|_| Action::InputBackspace).collect());
     press(&mut app, vec![Action::Select]);
     assert!(shown(&mut app).contains("name: required"));
+    // ^ The name field reads the editing keys as every text field does.
+    let name = |app: &mut App| {
+        chats_home(app)
+            .new_chat
+            .as_ref()
+            .unwrap()
+            .1
+            .name
+            .buffer
+            .clone()
+    };
+    press(&mut app, typed("ab"));
+    press(
+        &mut app,
+        vec![Action::InputEdit(crate::action::Edit::LineStart)],
+    );
+    press(&mut app, typed("C"));
+    assert_eq!(name(&mut app), "cab");
+    press(
+        &mut app,
+        vec![Action::InputEdit(crate::action::Edit::DeleteToEnd)],
+    );
+    assert_eq!(name(&mut app), "c");
+    press(
+        &mut app,
+        vec![Action::InputEdit(crate::action::Edit::DeleteWord)],
+    );
+    assert_eq!(name(&mut app), "");
     press(&mut app, typed("QA"));
     press(&mut app, vec![Action::InputTab]);
     press(&mut app, typed("Check the notes"));
