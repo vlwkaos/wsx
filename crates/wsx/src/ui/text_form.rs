@@ -5,7 +5,7 @@
 use super::global_settings::GlobalSettingsForm;
 use super::input::InputState;
 use super::routine_editor::RoutineForm;
-use crate::action::Action;
+use crate::action::{Action, Edit};
 
 pub(crate) trait TextForm {
     /// Whether a typed character edits text now. When false, the character is
@@ -15,6 +15,8 @@ pub(crate) trait TextForm {
     fn backspace(&mut self);
     fn cursor_left(&mut self);
     fn cursor_right(&mut self);
+    /// A line-editing key (`^a`, `^w`, `⌥←` ...): the same on every field's text.
+    fn edit(&mut self, edit: Edit);
     fn focus_next(&mut self);
     fn focus_prev(&mut self);
 }
@@ -52,6 +54,7 @@ pub(crate) fn dispatch_text_edit(form: &mut impl TextForm, action: &Action) -> b
         Action::InputBackspace => form.backspace(),
         Action::NavigateLeft => form.cursor_left(),
         Action::NavigateRight => form.cursor_right(),
+        Action::InputEdit(edit) if form.accepts_text() => form.edit(*edit),
         Action::InputTab | Action::NavigateDown => form.focus_next(),
         Action::InputBackTab | Action::NavigateUp => form.focus_prev(),
         _ => return false,
@@ -74,6 +77,9 @@ impl TextForm for InputState {
     }
     fn cursor_right(&mut self) {
         InputState::cursor_right(self);
+    }
+    fn edit(&mut self, edit: Edit) {
+        InputState::edit(self, edit);
     }
     fn focus_next(&mut self) {
         self.select_next();
@@ -108,6 +114,9 @@ impl TextForm for RoutineTextEdit<'_> {
     fn cursor_right(&mut self) {
         self.form.right();
     }
+    fn edit(&mut self, edit: Edit) {
+        self.form.edit(edit);
+    }
     fn focus_next(&mut self) {
         self.form.next(false);
     }
@@ -131,6 +140,9 @@ impl TextForm for GlobalSettingsForm {
     }
     fn cursor_right(&mut self) {
         self.right();
+    }
+    fn edit(&mut self, edit: Edit) {
+        GlobalSettingsForm::edit(self, edit);
     }
     fn focus_next(&mut self) {
         self.next_field(false);

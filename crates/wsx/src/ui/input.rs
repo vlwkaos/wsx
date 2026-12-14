@@ -1,6 +1,7 @@
 // Input box with cursor movement, unicode support, and project completion (wsx_core::project_search).
 
 use crate::action::Edit;
+use crate::ui::text::{cells, soft_wrap};
 use crate::ui::{popup_block, popup_upper, theme};
 use ratatui::{
     prelude::*,
@@ -101,85 +102,42 @@ impl InputState {
         }
     }
 
-    /// One line-editing key (`Edit`): moves or deletes by the line or the word.
+    /// One line-editing key (`Edit`).
     pub fn edit(&mut self, edit: Edit) {
-        let before = &self.buffer[..self.cursor];
-        let line_start = before.rfind('\n').map_or(0, |i| i + 1);
-        let line_end = self.buffer[self.cursor..]
-            .find('\n')
-            .map_or(self.buffer.len(), |i| self.cursor + i);
-        // ^ A word is a run of non-space; a move or delete skips the spaces beside it first.
-        let word_start = before
-            .trim_end_matches(char::is_whitespace)
-            .trim_end_matches(|c: char| !c.is_whitespace())
-            .len();
-        let after = &self.buffer[self.cursor..];
-        let word_end = self.buffer.len()
-            - after
-                .trim_start_matches(char::is_whitespace)
-                .trim_start_matches(|c: char| !c.is_whitespace())
-                .len();
-        match edit {
-            Edit::LineStart => self.cursor = line_start,
-            Edit::LineEnd => self.cursor = line_end,
-            Edit::WordLeft => self.cursor = word_start,
-            Edit::WordRight => self.cursor = word_end,
-            Edit::DeleteWord => self.cut(word_start, self.cursor),
-            Edit::DeleteToStart => self.cut(line_start, self.cursor),
-            Edit::DeleteToEnd => match line_end == self.cursor && line_end < self.buffer.len() {
-                // ^ At the end of a line `^k` joins the next one, as a shell does.
-                true => self.cut(self.cursor, line_end + 1),
-                false => self.cut(self.cursor, line_end),
-            },
+        let before = self.buffer.len();
+        edit_text(&mut self.buffer, &mut self.cursor, edit);
+        if self.buffer.len() != before {
+            self.typed = self.buffer.clone();
+            self.completion_idx = None;
+            if self.project_search {
+                self.completions = suggestions(&self.buffer, &self.scan_dirs);
+            }
         }
     }
 
-    fn cut(&mut self, from: usize, to: usize) {
-        self.buffer.drain(from..to);
-        self.cursor = from;
-        self.typed = self.buffer.clone();
-        self.completion_idx = None;
-        if self.project_search {
-            self.completions = suggestions(&self.buffer, &self.scan_dirs);
-        }
-    }
-
-    /// Move the cursor one line up in a multi-line text, to the same column (as far as the
-    /// line reaches). False on the first line: the cursor stays.
-    pub fn line_up(&mut self) -> bool {
-        let start = self.buffer[..self.cursor].rfind('\n').map_or(0, |i| i + 1);
-        if start == 0 {
-            return false;
-        }
-        let column = self.buffer[start..self.cursor].chars().count();
-        let above = self.buffer[..start - 1].rfind('\n').map_or(0, |i| i + 1);
-        self.cursor = self.at_column(above, start - 1, column);
-        true
-    }
-
-    /// Move the cursor one line down, to the same column. False on the last line.
-    pub fn line_down(&mut self) -> bool {
-        let Some(end) = self.buffer[self.cursor..]
-            .find('\n')
-            .map(|i| self.cursor + i)
-        else {
-            return false;
+    /// Move the cursor one row up or down in the box as drawn at `width` cells (`soft_wrap`,
+    /// after the prompt), to the same column as far as the row reaches: a long line that wraps
+    /// is several rows. False on the first row going up and on the last going down.
+    pub fn move_row(&mut self, up: bool, width: usize) -> bool {
+        let text = format!("{}{}", self.prompt, self.buffer);
+        let at = self.prompt.len() + self.cursor;
+        let (rows, (column, row), starts) = soft_wrap(&text, at, width, usize::MAX);
+        let row = usize::from(row);
+        let target = match up {
+            true => row.checked_sub(1),
+            false => Some(row + 1).filter(|next| *next < rows.len()),
         };
-        let start = self.buffer[..self.cursor].rfind('\n').map_or(0, |i| i + 1);
-        let column = self.buffer[start..self.cursor].chars().count();
-        let next = self.buffer[end + 1..]
-            .find('\n')
-            .map_or(self.buffer.len(), |i| end + 1 + i);
-        self.cursor = self.at_column(end + 1, next, column);
+        let Some(target) = target else { return false };
+        let (mut used, mut offset) = (0, rows[target].len());
+        for (at, char) in rows[target].char_indices() {
+            if used >= usize::from(column) {
+                offset = at;
+                break;
+            }
+            used += cells(char.encode_utf8(&mut [0; 4]));
+        }
+        self.cursor = (starts[target] + offset).saturating_sub(self.prompt.len());
         true
-    }
-
-    /// The byte offset `column` chars into the line `from..to`, or its end.
-    fn at_column(&self, from: usize, to: usize, column: usize) -> usize {
-        self.buffer[from..to]
-            .char_indices()
-            .nth(column)
-            .map_or(to, |(i, _)| from + i)
     }
 
     pub fn value(&self) -> &str {
@@ -364,4 +322,39 @@ mod tests {
             .collect();
         assert!(screen.contains("> "), "{screen:?}");
     }
+}
+
+/// One line-editing key (`Edit`) on a text and its cursor (a byte offset): moves or deletes by the
+/// line or the word, as the chat's message line and every text field do.
+pub(crate) fn edit_text(buffer: &mut String, cursor: &mut usize, edit: Edit) {
+    let before = &buffer[..*cursor];
+    let line_start = before.rfind('\n').map_or(0, |i| i + 1);
+    let line_end = buffer[*cursor..]
+        .find('\n')
+        .map_or(buffer.len(), |i| *cursor + i);
+    // ^ A word is a run of non-space; a move or delete skips the spaces beside it first.
+    let word_start = before
+        .trim_end_matches(char::is_whitespace)
+        .trim_end_matches(|c: char| !c.is_whitespace())
+        .len();
+    let word_end = buffer.len()
+        - buffer[*cursor..]
+            .trim_start_matches(char::is_whitespace)
+            .trim_start_matches(|c: char| !c.is_whitespace())
+            .len();
+    let (from, to) = match edit {
+        Edit::LineStart => return *cursor = line_start,
+        Edit::LineEnd => return *cursor = line_end,
+        Edit::WordLeft => return *cursor = word_start,
+        Edit::WordRight => return *cursor = word_end,
+        Edit::DeleteWord => (word_start, *cursor),
+        Edit::DeleteToStart => (line_start, *cursor),
+        // ^ At the end of a line `^k` joins the next one, as a shell does.
+        Edit::DeleteToEnd if line_end == *cursor && line_end < buffer.len() => {
+            (*cursor, line_end + 1)
+        }
+        Edit::DeleteToEnd => (*cursor, line_end),
+    };
+    buffer.drain(from..to);
+    *cursor = from;
 }

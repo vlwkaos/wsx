@@ -160,6 +160,10 @@ impl TextEditor {
         self.cursor += character.len_utf8();
     }
 
+    fn edit(&mut self, edit: crate::action::Edit) {
+        super::input::edit_text(&mut self.value, &mut self.cursor, edit);
+    }
+
     fn backspace(&mut self) {
         if self.cursor == 0 {
             return;
@@ -333,6 +337,17 @@ impl GlobalSettingsForm {
                 text: Some((_, editor)),
                 ..
             })) => editor.insert(character),
+            _ => {}
+        }
+    }
+
+    pub fn edit(&mut self, edit: crate::action::Edit) {
+        match self.editor.as_mut() {
+            Some(FieldEditor::Text(editor)) => editor.edit(edit),
+            Some(FieldEditor::List(ListEditor {
+                text: Some((_, editor)),
+                ..
+            })) => editor.edit(edit),
             _ => {}
         }
     }

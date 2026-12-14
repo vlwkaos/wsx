@@ -594,7 +594,8 @@ fn status(chat: &ChatScreen, width: usize, spinner: char) -> Line<'static> {
             theme::TEXT_MUTED
         };
         (words.clone(), color)
-    } else if chat.busy {
+    } else if chat.busy && chat.working().is_none() {
+        // ^ Where the log ends with the working line, the header does not say it twice.
         let doing = chat.activity.as_deref().unwrap_or("thinking");
         let working = format!("{spinner} {} (lead) is working: {doing}", chat.who());
         (working, theme::WORKING)

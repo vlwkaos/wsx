@@ -154,6 +154,9 @@ impl TextForm for LineForm {
     fn cursor_right(&mut self) {
         self.fields[self.at].cursor_right();
     }
+    fn edit(&mut self, edit: crate::action::Edit) {
+        self.fields[self.at].edit(edit);
+    }
     fn focus_next(&mut self) {
         self.at = (self.at + 1) % self.fields.len();
     }

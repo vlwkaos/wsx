@@ -6612,3 +6612,210 @@ fn the_chats_items_are_cards_in_the_chat() {
     let chat = &chats_home(&mut app).view.as_ref().unwrap().chat;
     assert!(matches!(&chat.focus, Focus::Confirm { approve: true, .. }));
 }
+
+/// The rows of `log` (JSON entries) as chat mode draws them: a chat opened on Home with these as
+/// its log, not drawn yet.
+fn chat_showing(log: Vec<serde_json::Value>) -> (App, Tui) {
+    use wsx_core::task::chat::{chat_rows, Names};
+    let (mut app, terminal) = chats_app(80);
+    chats_home(&mut app).open(0, Some("plain".into()));
+    let log: Vec<wsx_core::task::chat_host::ChatEntry> = log
+        .into_iter()
+        .map(|entry| serde_json::from_value(entry).unwrap())
+        .collect();
+    let refs: Vec<&_> = log.iter().collect();
+    let view = chats_home(&mut app).view.as_mut().unwrap();
+    view.chat.all = chat_rows(&refs, &[], &[], &[], &Names { own: "Atlas" });
+    view.chat.rows = view.chat.all.clone();
+    view.chat.loaded = true;
+    (app, terminal)
+}
+
+/// The x of each cell of the last message row that holds `symbol`.
+fn marks_on_last_row(app: &mut App, symbol: &str) -> (Vec<u16>, u16) {
+    let buffer = draw_chats(app, 80);
+    let messages = chats_home(app).areas.messages.get();
+    let y = messages.y + messages.height - 1;
+    let xs = (messages.x..messages.x + messages.width)
+        .filter(|x| buffer[(*x, y)].symbol() == symbol)
+        .collect();
+    (xs, y)
+}
+
+/// A deploy's end note is drawn with a link on each `#n` it put live and on its time, and a click or
+/// Enter on one opens that task's thread or the Deploy sheet; Esc goes back one layer at a time.
+#[test]
+fn a_deploy_note_opens_its_tasks_and_its_sheet_from_the_drawn_screen() {
+    use crate::task_chat::Focus;
+    let (mut app, mut terminal) = chat_showing(vec![serde_json::json!(
+        { "unix_ms": 100, "kind": "deploy_ended", "release": false, "ok": true,
+          "commit": "7f1d963c0000", "live": [640, 7] }
+    )]);
+    let (tasks, y) = marks_on_last_row(&mut app, "#");
+    assert_eq!(tasks.len(), 2, "each #n of the note is on the row");
+    let click = |app: &mut App, terminal: &mut Tui, col: u16| {
+        app.dispatch(Action::MouseClick { col, row: y }, terminal)
+            .unwrap();
+    };
+    let thread = |app: &mut App| chats_home(app).view.as_ref().unwrap().chat.thread.clone();
+    click(&mut app, &mut terminal, tasks[1]);
+    assert_eq!(thread(&mut app).as_deref(), Some("task-7"));
+    app.dispatch(Action::InputEscape, &mut terminal).unwrap();
+    assert_eq!(thread(&mut app), None);
+    // ^ The time ends the note with `›`: it opens the sheet in place of the chat.
+    let (arrow, _) = marks_on_last_row(&mut app, "\u{203a}");
+    click(&mut app, &mut terminal, arrow[0]);
+    let view = chats_home(&mut app).view.as_ref().unwrap();
+    assert_eq!(view.chat.focus, Focus::File);
+    let sheet = view.chat.file.as_ref().unwrap();
+    assert!(
+        sheet.name.starts_with("Deployed 7f1d963c"),
+        "{}",
+        sheet.name
+    );
+    assert_eq!(sheet.lines[0], "Put live");
+    // ^ The keys do the same: `]` to the first task, Enter opens its thread.
+    app.dispatch(Action::InputEscape, &mut terminal).unwrap();
+    let view = chats_home(&mut app).view.as_ref().unwrap();
+    assert_eq!(view.chat.focus, Focus::Chat);
+    for _ in 0..2 {
+        app.dispatch(Action::InputChar('['), &mut terminal).unwrap();
+    }
+    let view = chats_home(&mut app).view.as_ref().unwrap();
+    assert_eq!(
+        view.chat.link,
+        Some((100, 0)),
+        "two links back from the time"
+    );
+    app.dispatch(Action::Select, &mut terminal).unwrap();
+    assert_eq!(thread(&mut app).as_deref(), Some("task-640"));
+}
+
+/// While the lead's turn holds the owner's message the log ends with the working line in the working
+/// colour, and a running deploy is the line over the message line in the accent; neither is on the
+/// header or the key bar.
+#[test]
+fn the_chat_ends_with_the_working_line_and_a_running_deploy_stands_over_the_message_line() {
+    use crate::{task_chat::Focus, ui::theme};
+    let (mut app, _terminal) = chat_showing(vec![
+        serde_json::json!({ "unix_ms": 100, "kind": "message", "id": 1, "from": "owner", "text": "status?" }),
+        serde_json::json!({ "unix_ms": 110, "kind": "delivered", "ids": [1] }),
+    ]);
+    let view = chats_home(&mut app).view.as_mut().unwrap();
+    (view.chat.busy, view.chat.focus) = (true, Focus::Compose);
+    // ^ The lead's turn read the message (`thread::message_states` sets it on a read).
+    for row in view.chat.rows.iter_mut().chain(view.chat.all.iter_mut()) {
+        row.message_state = Some(wsx_core::task::thread::MessageState::Read);
+    }
+    let buffer = draw_chats(&mut app, 80);
+    let messages = chats_home(&mut app).areas.messages.get();
+    let last = messages.y + messages.height - 1;
+    assert_eq!(buffer[(messages.x + 1, last)].fg, theme::WORKING);
+    // ^ Said once: the rows above the messages (header and its status) have no working words.
+    let top: String = (0..messages.y)
+        .flat_map(|y| (0..80u16).map(move |x| (x, y)))
+        .map(|at| buffer[at].symbol().to_string())
+        .collect();
+    assert!(!top.contains("working"), "{top}");
+    let view = chats_home(&mut app).view.as_mut().unwrap();
+    view.chat.deploying = Some("deploying 7f1d963c · 7m".into());
+    let mut screen = ratatui::Terminal::new(ratatui::backend::TestBackend::new(80, 30)).unwrap();
+    screen
+        .draw(|frame| crate::ui::render(frame, &mut app))
+        .unwrap();
+    let buffer = screen.backend().buffer().clone();
+    let cursor = screen.get_cursor_position().unwrap();
+    // ^ The deploy row is the one right over the row the cursor is on, its prompt in the accent;
+    // the key bar (the last row) has no accent prompt of its own.
+    let over = cursor.y - 1;
+    assert_eq!(buffer[(1, over)].symbol(), ">");
+    assert_eq!(buffer[(1, over)].fg, theme::ACCENT);
+    assert_ne!(buffer[(1, 29)].fg, theme::ACCENT);
+}
+
+/// Up and Down in the message line walk the owner's earlier messages through `App::dispatch`: a long
+/// draft that wraps moves up a drawn row first, then Up recalls, Down comes back to the draft.
+#[test]
+fn up_and_down_in_the_message_line_walk_history_after_the_wrapped_rows_of_the_draft() {
+    use crate::task_chat::Focus;
+    let (mut app, mut terminal) = chat_showing(vec![
+        serde_json::json!({ "unix_ms": 100, "kind": "message", "id": 1, "from": "owner", "text": "first" }),
+        serde_json::json!({ "unix_ms": 110, "kind": "message", "id": 2, "from": "owner", "text": "second" }),
+    ]);
+    let view = chats_home(&mut app).view.as_mut().unwrap();
+    view.chat.focus = Focus::Compose;
+    // ^ 150 cells wrap to two rows of the 78-cell line; the cursor is at the end, on the second.
+    let draft = "x".repeat(150);
+    view.chat.composer = crate::ui::input::InputState::with_value("> ", draft.clone());
+    draw_chats(&mut app, 80);
+    let mut press = |action| app.dispatch(action, &mut terminal).unwrap();
+    press(Action::NavigateUp);
+    let words = |app: &mut App| {
+        chats_home(app)
+            .view
+            .as_ref()
+            .unwrap()
+            .chat
+            .composer
+            .value()
+            .to_string()
+    };
+    assert_eq!(words(&mut app), draft, "Up moved a row, not into history");
+    let mut press = |action| app.dispatch(action, &mut terminal).unwrap();
+    press(Action::NavigateUp);
+    assert_eq!(words(&mut app), "second");
+    let mut press = |action| app.dispatch(action, &mut terminal).unwrap();
+    press(Action::NavigateUp);
+    assert_eq!(words(&mut app), "first");
+    let mut press = |action| app.dispatch(action, &mut terminal).unwrap();
+    press(Action::NavigateDown);
+    press(Action::NavigateDown);
+    assert_eq!(words(&mut app), draft, "Down went back to the draft");
+}
+
+/// The editing keys act in every text field, not only the message line: in the find of a chat and
+/// in a form of `text_form`, `^w` deletes a word and Home goes to the start.
+#[test]
+fn the_editing_keys_work_in_the_find_and_in_a_form() {
+    use crate::action::Edit;
+    let (mut app, mut terminal) = chat_showing(vec![]);
+    let mut press = |app: &mut App, actions: Vec<Action>| {
+        for action in actions {
+            app.dispatch(action, &mut terminal).unwrap();
+        }
+    };
+    press(
+        &mut app,
+        "/alpha beta".chars().map(Action::InputChar).collect(),
+    );
+    press(&mut app, vec![Action::InputEdit(Edit::DeleteWord)]);
+    let find = |app: &mut App| {
+        chats_home(app)
+            .view
+            .as_ref()
+            .unwrap()
+            .chat
+            .find
+            .value()
+            .to_string()
+    };
+    assert_eq!(find(&mut app), "alpha ");
+    press(
+        &mut app,
+        vec![Action::InputEdit(Edit::LineStart), Action::InputChar('>')],
+    );
+    assert_eq!(find(&mut app), ">alpha ");
+    // ^ The same dispatcher serves the forms: a routine's name and the global settings.
+    let mut form = crate::ui::routine_editor::RoutinePreset::Custom.form();
+    form.name = "nightly build".into();
+    form.cursor = form.name.len();
+    let mut edit = crate::ui::text_form::RoutineTextEdit {
+        form: &mut form,
+        can_rename: true,
+    };
+    assert!(crate::ui::text_form::dispatch_text_edit(
+        &mut edit,
+        &Action::InputEdit(Edit::DeleteWord)
+    ));
+    assert_eq!(form.name, "nightly ");
+}

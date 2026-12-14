@@ -903,7 +903,7 @@ impl ChatScreen {
                 if self.jump_due && read.around == self.around {
                     self.arrive();
                 }
-                self.activity = view.activity;
+                self.set_activity(view.activity);
                 self.paused_until = view.paused_until;
                 self.agent = view.agent;
                 // ^ A read for another find: read again.
@@ -1177,15 +1177,11 @@ impl ChatScreen {
         self.say(text, quote, thread);
     }
 
-    /// Up and Down in the message line. Up on the first line of the text shows the owner's
+    /// Up and Down in the message line. Up on the first row of the box shows the owner's
     /// previous message of this log (the draft is kept), Down on the last line goes forward and
     /// at the end back to the draft; elsewhere the keys move the cursor between lines.
     fn recall(&mut self, older: bool) {
-        let moved = if older {
-            self.composer.line_up()
-        } else {
-            self.composer.line_down()
-        };
+        let moved = self.composer.move_row(older, self.area.get().0.max(4));
         if moved {
             return;
         }
@@ -2281,6 +2277,14 @@ impl ChatScreen {
     }
 
     /// The rows or what they show changed: the lines and the links are read again.
+    /// What the lead's turn is at; the working line is in the layout, so a new step redraws it.
+    fn set_activity(&mut self, activity: Option<String>) {
+        if activity != self.activity {
+            self.activity = activity;
+            self.forget_layout();
+        }
+    }
+
     fn forget_layout(&self) {
         self.wrapped.take();
         self.links_at.take();
@@ -2304,7 +2308,7 @@ impl ChatScreen {
     /// The log's last line while the lead's turn holds a message of the place shown (the main
     /// chat or the open thread) and has not answered it (wsx-core `thread::reading`): who works,
     /// at what, and the spinner.
-    fn working(&self) -> Option<String> {
+    pub fn working(&self) -> Option<String> {
         (self.busy && thread::reading(&self.all).contains(&self.thread.as_deref())).then(|| {
             let doing = self.activity.as_deref().unwrap_or("thinking");
             format!("{} is working: {doing}{SPINNING}", self.who())
@@ -2458,6 +2462,7 @@ mod tests {
         chat.show_rows();
         chat.speak = speak;
         chat.focus = Focus::Compose;
+        chat.area.set((40, 10));
         chat
     }
 
@@ -2602,8 +2607,10 @@ mod tests {
         chat.key(&Action::NavigateUp);
         assert_eq!(chat.composer.value(), "one\ntwo2\n3");
         assert_eq!(chat.composer.cursor, 5);
+        // ^ The column is the drawn one: the first row starts after the prompt, so column 1 of the
+        // row below is under the prompt and the cursor goes to the line's start.
         chat.key(&Action::NavigateUp);
-        assert_eq!(chat.composer.cursor, 1);
+        assert_eq!(chat.composer.cursor, 0);
         chat.key(&Action::NavigateUp);
         assert_eq!(chat.composer.value(), "old");
         chat.key(&Action::NavigateDown);
@@ -2994,8 +3001,21 @@ mod tests {
             .map(|span| span.content.as_ref())
             .collect();
         assert!(last.starts_with("Atlas is working"), "{last}");
-        chat.activity = Some("Edit".into());
+        let last = |chat: &ChatScreen| -> String {
+            let (lines, _) = chat.wrapped(80);
+            lines
+                .last()
+                .unwrap()
+                .spans
+                .iter()
+                .map(|span| span.content.as_ref())
+                .collect()
+        };
+        assert!(last(&chat).contains("working: thinking"), "{}", last(&chat));
+        // ^ The log's line follows the lead's steps: the layout is kept between reads, so a step must redraw it.
+        chat.set_activity(Some("Edit".into()));
         assert!(chat.working().unwrap().contains("working: Edit"));
+        assert!(last(&chat).contains("working: Edit"), "{}", last(&chat));
         chat.busy = false;
         assert_eq!(chat.working(), None);
         // ^ A message of a thread: the thread's log has the line, the main chat's has none.

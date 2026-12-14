@@ -164,6 +164,14 @@ impl RoutineForm {
         }
     }
 
+    pub fn edit(&mut self, edit: crate::action::Edit) {
+        let mut cursor = self.cursor;
+        let value = self.value_mut();
+        cursor = cursor.min(value.len());
+        super::input::edit_text(value, &mut cursor, edit);
+        self.cursor = cursor;
+    }
+
     pub fn insert(&mut self, c: char) {
         let cursor = self.cursor.min(self.value_mut().len());
         self.value_mut().insert(cursor, c);
