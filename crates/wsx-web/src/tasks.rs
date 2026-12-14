@@ -2404,6 +2404,26 @@ pub fn overviews(app: &App) -> Outcome<Vec<Overview>> {
         .collect())
 }
 
+/// A commit id as `git log` takes it from the page: hex only, so it is never an option.
+fn hex_id(text: &str) -> Outcome<&str> {
+    match (7..=64).contains(&text.len()) && text.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+        true => Ok(text),
+        false => Err(Fault::new(400, "bad_commit", "a commit is its hex id")),
+    }
+}
+
+/// `at`: the deploy record's `unix_ms` (`ChatEvent::DeployEnded::at`), 0 when the note has none.
+pub fn deploy_view(
+    scope: &Scope,
+    commit: &str,
+    since: Option<&str>,
+    at: u64,
+) -> Outcome<task::copy::DeployView> {
+    let commit = hex_id(commit)?;
+    let since = since.map(hex_id).transpose()?;
+    task::copy::deploy_view(&scope.path, &scope.store, commit, since, at).map_err(internal)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -2968,24 +2988,4 @@ mod tests {
         assert_eq!(payload["tag"], "wsx-site-agent-12");
         assert!(opens_a_place(payload["url"].as_str().unwrap()));
     }
-}
-
-/// A commit id as `git log` takes it from the page: hex only, so it is never an option.
-fn hex_id(text: &str) -> Outcome<&str> {
-    match (7..=64).contains(&text.len()) && text.bytes().all(|byte| byte.is_ascii_hexdigit()) {
-        true => Ok(text),
-        false => Err(Fault::new(400, "bad_commit", "a commit is its hex id")),
-    }
-}
-
-/// `at`: the deploy record's `unix_ms` (`ChatEvent::DeployEnded::at`), 0 when the note has none.
-pub fn deploy_view(
-    scope: &Scope,
-    commit: &str,
-    since: Option<&str>,
-    at: u64,
-) -> Outcome<task::copy::DeployView> {
-    let commit = hex_id(commit)?;
-    let since = since.map(hex_id).transpose()?;
-    task::copy::deploy_view(&scope.path, &scope.store, commit, since, at).map_err(internal)
 }

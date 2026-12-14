@@ -12,7 +12,7 @@ const root = path.resolve(here, "../../..");
 const work = path.join(root, ".work/tui-parity");
 fs.mkdirSync(work, { recursive: true });
 const SCREENS = ["chat-working", "approval-before-main", "approval-after-main", "approval-before-thread", "approval-after-thread",
-  "help", "deploy-sheet", "home", "new-chat", "threads", "input", "chat-scrolled"];
+  "help", "deploy-sheet", "home", "new-chat", "threads", "input", "history", "chat-scrolled"];
 const SIZES = [[120, 40], [60, 30]];
 const page = await launch({ captures: work, prefix: "", timeoutSeconds: 180 });
 let failed = false;

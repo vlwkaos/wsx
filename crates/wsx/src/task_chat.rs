@@ -2968,7 +2968,7 @@ mod tests {
     fn the_log_ends_with_a_working_line_where_the_lead_holds_a_message() {
         let mut chat = chat_that_said(&["status?", "and in the thread"], answer(true));
         chat.name = "Atlas".into();
-        let mut read = |chat: &mut ChatScreen, id: u64, thread: Option<&str>| {
+        let read = |chat: &mut ChatScreen, id: u64, thread: Option<&str>| {
             let row = chat.all.iter_mut().find(|row| row.id == Some(id)).unwrap();
             row.message_state = Some(thread::MessageState::Read);
             row.thread = thread.map(Into::into);

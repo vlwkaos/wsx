@@ -167,6 +167,12 @@ const SCREENS = {
       : [R(["m", "> "], "이번 배포 노트에서 #668 링크가"), R(["m", "  "], "스레드를 여는지 확인해 주세요"), R(["m", "  "], "and the commits too", ["rev", " "])];
     return chat({ cols, rows, log, input: draft, foot: [["m", cut(" Enter send   ⌥Enter / Ctrl+J new line   Home End ⌥←→ move   Esc done", cols)]] });
   },
+  // Prompt history: Up in the box shows the owner's previous message of this log; the draft typed before is kept for Down.
+  "history": (cols, rows) => {
+    const log = [lead("14:11"), ...say("Which part should the Deploy sheet open first?", cols), ...msgYou("Open the commits first, then the tasks put live.")];
+    const recalled = [R(["m", "> "], "Open the commits first, then the tasks put live.", ["rev", " "])];
+    return chat({ cols, rows, log, input: recalled, foot: [["m", cut(" Enter: send   ⌥Enter/^j: new line   ↑↓: history   Esc: done", cols)]] });
+  },
   // The reader scrolled up: new lines do not move the view; a marker counts them; the New line is where they begin.
   "chat-scrolled": (cols, rows) => {
     const log = [
