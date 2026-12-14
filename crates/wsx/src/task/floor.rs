@@ -280,8 +280,8 @@ mod tests {
 
     #[test]
     fn answers_names_the_check_that_failed() {
-        let dir = std::env::temp_dir().join(format!("wsx-floor-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let temp = tempfile::tempdir().unwrap();
+        let dir = temp.path();
         let key_file = dir.join("key");
         std::fs::write(&key_file, "secret\n").unwrap();
         let on = |url: String, key_file: &Path| Endpoint {
@@ -315,6 +315,5 @@ mod tests {
         drop(closed);
         let said = why(&on(url, &key_file));
         assert!(said.contains("/health could not be reached"), "{said}");
-        let _ = std::fs::remove_dir_all(dir);
     }
 }
