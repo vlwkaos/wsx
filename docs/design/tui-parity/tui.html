@@ -171,7 +171,7 @@ const SCREENS = {
   "history": (cols, rows) => {
     const log = [lead("14:11"), ...say("Which part should the Deploy sheet open first?", cols), ...msgYou("Open the commits first, then the tasks put live.")];
     const recalled = [R(["m", "> "], "Open the commits first, then the tasks put live.", ["rev", " "])];
-    return chat({ cols, rows, log, input: recalled, foot: [["m", cut(" Enter: send   ⌥Enter/^j: new line   ↑↓: history   Esc: done", cols)]] });
+    return chat({ cols, rows, log, input: recalled, foot: [["m", cut(" Enter: send   Esc: done   ⌥Enter/^j: new line   ↑↓: history", cols)]] });
   },
   // The reader scrolled up: new lines do not move the view; a marker counts them; the New line is where they begin.
   "chat-scrolled": (cols, rows) => {

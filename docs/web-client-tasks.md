@@ -174,5 +174,5 @@ Only under `prefers-reduced-motion: no-preference` ([web-client.md](web-client.m
 
 | Web | TUI |
 | --- | --- |
-| Task thread, `#n` chips (`taskLink`) | A deploy note's `#n` opens the task's thread (`Target::Thread`); a `#n` in a message still shows the task beside the chat (`Target::Task`, decided: to be made the thread too, `docs/design/tui-parity/README.md`) |
+| Task thread, `#n` chips (`taskLink`) | A deploy note's `#n` opens the task's thread (`Target::Thread`); a `#n` in a message still shows the task beside the chat (`Target::Task`); the web's `taskLink` opens the thread, so this is open (`docs/design/tui-parity/README.md`) |
 | Deploy sheet | `ChatScreen::open_deploy` (see `web-client-chat.md` "TUI counterparts") |

@@ -432,9 +432,9 @@ pub fn hints(chat: &ChatScreen) -> Vec<String> {
     match &chat.focus {
         Focus::Compose => vec![
             "Enter: send".into(),
+            "Esc: done".into(),
             "⌥Enter/^j: new line".into(),
             "↑↓: history".into(),
-            "Esc: done".into(),
         ],
         Focus::Find => vec!["Enter: keep".into(), "Esc: clear".into()],
         Focus::File => vec![
