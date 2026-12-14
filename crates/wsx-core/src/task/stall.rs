@@ -227,7 +227,7 @@ pub fn turn_quiet_ms(check_timeout_secs: u64) -> u64 {
 }
 
 /// The turn record's file in a task's, the lead's or a chat's folder.
-pub const TURN_FILE: &str = "turn.json";
+const TURN_FILE: &str = "turn.json";
 
 /// The one record of an agent turn, for workers, the lead and chats alike: its host writes
 /// it at the start, at each line of the agent and at the end, as `turn.json` in its folder (the
@@ -308,7 +308,7 @@ impl Turn {
 
     /// The open turn in `folder` past its deadline: its host did not end it (an older host,
     /// or one whose loop does not run).
-    pub fn overdue(folder: &Path, now_ms: u64) -> Option<Self> {
+    fn overdue(folder: &Path, now_ms: u64) -> Option<Self> {
         Self::read(folder).filter(|turn| turn.ended.is_none() && now_ms > turn.deadline_ms)
     }
 

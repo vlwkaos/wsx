@@ -110,7 +110,7 @@ impl TaskState {
 
     /// The one table of the moves a task makes; staying in a state is always one.
     /// ref: docs/tasks.md "Status"
-    pub fn may_move(self, to: Self) -> bool {
+    fn may_move(self, to: Self) -> bool {
         use TaskState::*;
         self == to
             || match self {

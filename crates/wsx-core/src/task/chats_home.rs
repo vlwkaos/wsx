@@ -12,13 +12,13 @@ use std::io::ErrorKind;
 
 pub const DISMISSED_FILE: &str = "dismissed";
 pub const FOLDER_FILE: &str = "folder";
-pub const MAX_FOLDER_CHARS: usize = 24;
+const MAX_FOLDER_CHARS: usize = 24;
 const TAIL_BYTES: u64 = 64 * 1024;
 
 /// Whether the owner would read this entry as a message: their own, a reply that is not quiet, a
 /// `say` of another chat, or events that wake the chat. A rotation, a hold, a ping, a recap and
 /// the events that start no turn (`Short::wakes` false) are not.
-pub fn is_message(entry: &ChatEntry) -> bool {
+fn is_message(entry: &ChatEntry) -> bool {
     match &entry.event {
         ChatEvent::Message { from, short, .. } => match from {
             Author::Owner | Author::Peer { .. } => true,
@@ -77,7 +77,7 @@ pub fn folder(dir: &ChatDir) -> Option<String> {
 }
 
 /// A folder's name: one line of 1 to `MAX_FOLDER_CHARS` characters, trimmed.
-pub fn checked_folder(name: &str) -> Result<&str> {
+fn checked_folder(name: &str) -> Result<&str> {
     let name = name.trim();
     let chars = name.chars().count();
     if chars == 0 || chars > MAX_FOLDER_CHARS || name.chars().any(char::is_control) {

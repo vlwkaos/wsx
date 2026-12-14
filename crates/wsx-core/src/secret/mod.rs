@@ -49,7 +49,7 @@ pub const MAX_VALUE_BYTES: usize = 64 * 1024;
 pub const MAX_ITEM_BYTES: usize = 512 * 1024;
 /// A value shorter than this is not redacted (`set` warns).
 pub const MIN_REDACT_BYTES: usize = 8;
-pub const MAX_AUDIT_LINES: usize = 200;
+const MAX_AUDIT_LINES: usize = 200;
 pub const CHALLENGE_SECONDS: u64 = 60;
 pub const PASSKEY_CODE_SECONDS: u64 = 300;
 /// A throwaway keychain file instead of the login keychain (tests; docs/secrets.md "Proof").

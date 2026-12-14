@@ -76,7 +76,7 @@ pub fn ssh_agent() -> (Option<std::path::PathBuf>, String) {
 
 /// The environment variable that lets `clone` take a `file://` URL: for the scenarios, which
 /// clone a local bare repository. ref: docs/tasks.md "Approvals"
-pub const ALLOW_FILE_CLONE_ENV: &str = "WSX_TEST_ALLOW_FILE_CLONE";
+const ALLOW_FILE_CLONE_ENV: &str = "WSX_TEST_ALLOW_FILE_CLONE";
 
 fn file_clone_allowed() -> bool {
     std::env::var_os(ALLOW_FILE_CLONE_ENV).is_some()

@@ -13,7 +13,7 @@ use std::{
 };
 use wsx_core::task::now_unix_ms;
 
-pub const MAX_QUEUED: usize = 5;
+const MAX_QUEUED: usize = 5;
 /// Delivered messages kept per session until the conversation shows them; older ones go.
 const MAX_DELIVERED: usize = 3;
 /// How much earlier than the delivery an agent may stamp the saved message.

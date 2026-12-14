@@ -171,7 +171,7 @@ impl Table {
 }
 
 /// Every declaration the replies need, each once.
-pub struct Declarations<'a> {
+struct Declarations<'a> {
     cfg: &'a Config,
     seen: HashSet<TypeId>,
     pub declared: BTreeMap<String, String>,

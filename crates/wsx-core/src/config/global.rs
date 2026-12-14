@@ -445,7 +445,7 @@ pub struct ProjectEntry {
 }
 
 /// The profile a project without `profile` belongs to.
-pub const DEFAULT_PROFILE: &str = "default";
+const DEFAULT_PROFILE: &str = "default";
 
 /// A named owner of projects: their agent account and a web site's grant.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

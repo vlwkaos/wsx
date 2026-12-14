@@ -191,7 +191,7 @@ fn expand_input(input: &str) -> (PathBuf, bool) {
 }
 
 /// `~/…/` under home when `tilde`, else the full path; always with a trailing `/`.
-pub fn display_path(path: &Path, tilde: bool) -> String {
+fn display_path(path: &Path, tilde: bool) -> String {
     if tilde {
         if let Some(rel) =
             dirs::home_dir().and_then(|home| path.strip_prefix(&home).ok().map(Path::to_path_buf))

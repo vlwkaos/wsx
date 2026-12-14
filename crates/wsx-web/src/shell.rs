@@ -11,7 +11,7 @@ use wsx_core::process::{run_bounded, Bound, Options, Stderr};
 /// The longest command line the chat runs.
 const MAX_LINE_BYTES: usize = 1024;
 /// A command still running after this is stopped; long jobs belong in a terminal.
-pub const TIMEOUT: Duration = Duration::from_secs(120);
+const TIMEOUT: Duration = Duration::from_secs(120);
 /// The output the agent gets: the last part, which holds the result and the errors. Only
 /// this much is kept while reading, so a command that prints without end cannot fill memory.
 const MAX_OUTPUT_BYTES: usize = 16 * 1024;

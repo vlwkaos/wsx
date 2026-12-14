@@ -193,7 +193,7 @@ use Capability::*;
 
 /// The one table of roles. Every chat of docs/tasks.md "Chats" has the lead's capabilities; the
 /// organizer is the stand-in's job.
-pub const ROLES: [(Role, RoleInfo); 5] = [
+const ROLES: [(Role, RoleInfo); 5] = [
     (
         Role::Lead,
         RoleInfo {

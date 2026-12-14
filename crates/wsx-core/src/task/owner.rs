@@ -82,7 +82,7 @@ pub fn ensure_lead(
 }
 
 /// The session label of a repo's service.
-pub fn repo_label(project_id: &str) -> String {
+fn repo_label(project_id: &str) -> String {
     format!("task-repo-{project_id}")
 }
 
@@ -636,7 +636,7 @@ pub fn carried(
 
 /// A decided request in words, from its label: "Approved land #3", "Denied land #4",
 /// "Dropped land #4: #4 is closed".
-pub fn decision_words(label: &str, approved: bool, result: &DecisionResult) -> String {
+fn decision_words(label: &str, approved: bool, result: &DecisionResult) -> String {
     match (approved, result.state) {
         (true, _) => label.replacen("Approve", "Approved", 1),
         (false, DecisionState::Dropped) => {

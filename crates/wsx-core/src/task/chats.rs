@@ -15,7 +15,7 @@ use std::collections::HashSet;
 /// The chat's goal: one line of what it is about now, in its agent's instructions. The first owner
 /// message seeds it, the chat's own agent rewrites it (`wsx chat goal`); a changed goal reaches the
 /// agent at its next turn.
-pub const GOAL_FILE: &str = "goal.md";
+const GOAL_FILE: &str = "goal.md";
 /// Written by `chat close`; its host leaves. The notes and the log stay.
 pub const CLOSED_FILE: &str = "closed";
 /// `{agent?}`: the name of the `[[agents]]` entry the chat runs on; none runs the lead's.

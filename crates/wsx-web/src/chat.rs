@@ -1655,7 +1655,7 @@ pub struct Timeline {
 }
 
 #[derive(Serialize, TS)]
-pub struct TimelineItem {
+struct TimelineItem {
     id: String,
     kind: TimelineKind,
     at_unix_ms: Option<u64>,
@@ -1668,7 +1668,7 @@ pub struct TimelineItem {
 /// What a timeline item is: the conversation's own kinds and the server's `notice`.
 #[derive(Serialize, TS, Clone, Copy, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
-pub enum TimelineKind {
+enum TimelineKind {
     User,
     Assistant,
     Tool,

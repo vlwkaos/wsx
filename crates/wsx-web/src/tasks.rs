@@ -152,7 +152,7 @@ pub fn chat_overview(app: &App, scope: &Scope, chat: Option<&str>) -> Outcome<Ov
 
 /// The overview as chat `chat` shows it (`None`: the main chat): the tasks, needs
 /// and counts of what that chat owns (`chats::Viewer`), the rest of the body the same.
-pub fn overview_of(app: &App, scope: &Scope, chat: Option<&str>) -> Overview {
+fn overview_of(app: &App, scope: &Scope, chat: Option<&str>) -> Overview {
     overview_in(app, scope, chat, &OnceCell::new())
 }
 

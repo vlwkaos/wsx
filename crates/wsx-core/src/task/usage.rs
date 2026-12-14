@@ -252,7 +252,7 @@ fn cached(files: &[PathBuf], read: impl FnOnce() -> Vec<Turn>) -> Turns {
 
 /// The worker turns of a task: its log's `result`, `ping` and `review` lines. A line from before
 /// `adapter` counts under the task's adapter. ref: docs/tasks.md "Usage"
-pub fn task_turns(dir: &TaskDir) -> Turns {
+fn task_turns(dir: &TaskDir) -> Turns {
     cached(&[dir.file(store::LOG_FILE)], || {
         let log = dir.read_log().unwrap_or_default();
         let adapter = dir
@@ -286,13 +286,13 @@ pub fn task(dir: &TaskDir) -> Usage {
 
 /// The lead's turns: its replies and pings in both log files. A line from before `adapter`
 /// is `unknown`: no record tells which agent the lead ran then.
-pub fn chat_turns(dir: &ChatDir) -> Turns {
+fn chat_turns(dir: &ChatDir) -> Turns {
     cached(&dir.log_files(), || {
         chat_log_turns(&dir.read_log().unwrap_or_default())
     })
 }
 
-pub fn chat_log_turns(log: &[ChatEntry]) -> Vec<Turn> {
+fn chat_log_turns(log: &[ChatEntry]) -> Vec<Turn> {
     let lines = log.iter().filter_map(|entry| match &entry.event {
         ChatEvent::Reply { usage, .. } => {
             Some((entry.unix_ms, PART_MANAGER, usage.as_ref(), false))

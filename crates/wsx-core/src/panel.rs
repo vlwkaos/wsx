@@ -295,7 +295,7 @@ pub struct Card {
 
 impl Card {
     /// `url` is an absolute address; else a path of the project's main checkout.
-    pub fn is_web(url: &str) -> bool {
+    fn is_web(url: &str) -> bool {
         url.starts_with("https://") || url.starts_with("http://")
     }
 }
@@ -323,7 +323,7 @@ impl Link {
     }
 
     /// An absolute URL; else a path of the project's main checkout.
-    pub fn is_web(&self) -> bool {
+    fn is_web(&self) -> bool {
         Card::is_web(&self.url)
     }
 }

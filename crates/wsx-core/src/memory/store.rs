@@ -72,7 +72,7 @@ pub fn validate_scope(value: &str) -> Result<()> {
 
 /// `task:<project>#<n>`: a task of another registered project, as the fact of a task that its
 /// lead ran there is verified (docs/memory.md "Capture"). The project's name and the number.
-pub fn foreign_task(value: &str) -> Option<(&str, &str)> {
+fn foreign_task(value: &str) -> Option<(&str, &str)> {
     value
         .strip_prefix("task:")?
         .rsplit_once('#')

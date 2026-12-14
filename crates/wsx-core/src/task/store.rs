@@ -27,7 +27,7 @@ pub const LOG_FILE: &str = "log.jsonl";
 pub const RESULT_FILE: &str = "result.json";
 pub const REPORT_FILE: &str = "report.md";
 /// The logical name of a task host's socket; the socket itself is in `socket_dir()`.
-pub const SOCKET_FILE: &str = "host.sock";
+const SOCKET_FILE: &str = "host.sock";
 const COUNTER_FILE: &str = "next";
 
 pub use crate::runtime::state_dir;
@@ -1610,7 +1610,7 @@ pub(super) const APPROVALS_FILE: &str = "approvals.jsonl";
 
 /// The files a reader follows to see every change to a project's tasks, its chats'
 /// conversations and its approvals. Missing ones are left out.
-pub fn watched_files(project_id: &str) -> Result<Vec<PathBuf>> {
+fn watched_files(project_id: &str) -> Result<Vec<PathBuf>> {
     let dir = project_dir(project_id)?;
     let mut files = vec![
         dir.join(APPROVALS_FILE),

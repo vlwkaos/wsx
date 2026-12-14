@@ -24,7 +24,7 @@ const RUN_DISK_MB: u64 = 3 * 1024;
 // ^ PTYs a run adds at its peak (docs/design/scheduler.md "Measured"): the Mac has `kern.tty.ptmx_max`
 // of them for every process, and a run that finds none fails with `failed to openpty`.
 /// The PTYs a run needs free to start: a task's checks (nextest) open about 53.
-pub const CHECK_PTYS: u64 = 60;
+const CHECK_PTYS: u64 = 60;
 
 /// The order of the runs that wait: a land's checks, a task others wait for, a task the owner
 /// asked for, the rest. The queue sorts tickets by it, then by arrival.

@@ -18,7 +18,7 @@ use std::path::{Component, Path};
 /// The line that starts the list of attached files in an owner message (the web writes it).
 pub const ATTACHMENT_HEADER: &str = "[attached files]";
 /// Most items in one page.
-pub const PAGE_ITEMS: usize = 24;
+const PAGE_ITEMS: usize = 24;
 const IMAGE_EXTENSIONS: [&str; 5] = ["jpg", "jpeg", "png", "webp", "gif"];
 const VIDEO_EXTENSIONS: [&str; 2] = ["mp4", "webm"];
 

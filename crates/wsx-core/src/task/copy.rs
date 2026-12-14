@@ -467,7 +467,7 @@ pub fn contract_change(
 }
 
 /// The commit where `head` left `target`.
-pub fn merge_base(repo: &Path, head: &str, target: &str) -> Result<String> {
+fn merge_base(repo: &Path, head: &str, target: &str) -> Result<String> {
     git(repo, &["merge-base", head, target])
 }
 
@@ -1213,7 +1213,7 @@ pub fn commits_in(main: &Path, from: Option<&str>, to: &str) -> Result<Vec<Strin
 }
 
 /// How many commits `commit_lines` lists.
-pub const MAX_LISTED_COMMITS: usize = 50;
+const MAX_LISTED_COMMITS: usize = 50;
 
 /// The commits in `from..to` (all of `to` when `from` is none), newest first, as `(short id,
 /// subject)`: at most `MAX_LISTED_COMMITS`, and whether there were more.

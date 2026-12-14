@@ -281,7 +281,7 @@ pub fn compose(dir: &TaskDir, record: &TaskRecord) -> Option<String> {
 }
 
 /// "4 checks passed", or "3 of 4 checks passed".
-pub fn checks_line(passed: usize, total: usize) -> String {
+fn checks_line(passed: usize, total: usize) -> String {
     let noun = if total == 1 { "check" } else { "checks" };
     if passed == total {
         format!("{total} {noun} passed")

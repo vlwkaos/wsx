@@ -14,11 +14,11 @@ use serde::Serialize;
 use std::collections::{HashMap, HashSet};
 
 /// Most entries the chat shows at once.
-pub const CHAT_ENTRIES: usize = 200;
+const CHAT_ENTRIES: usize = 200;
 /// A window around a message shows this many chat entries before it, unless the asker says.
 const AROUND_BEFORE: usize = 40;
 /// A question older than this asks no more (docs/tasks.md "Chat host").
-pub const ASKS_WITHIN_MS: u64 = 7 * 24 * 3600 * 1000;
+const ASKS_WITHIN_MS: u64 = 7 * 24 * 3600 * 1000;
 
 /// The path a `files/<path>` link address names, `%XX` decoded (`link_path` in task/lead.rs
 /// writes each byte outside a safe set so). The chats, the web's media grant and the TUI read
@@ -220,7 +220,7 @@ pub fn quoted_message(log: &[ChatEntry], to: &[u64]) -> Option<u64> {
 
 /// The entries of `window` in `log` (`read_chat`), and how many older ones were left out.
 /// `names`: what the rows show, which a find matches.
-pub fn chat_window<'a>(
+fn chat_window<'a>(
     log: &'a [ChatEntry],
     window: &Window,
     names: &Names,
@@ -443,7 +443,7 @@ pub fn asking(dir: &ChatDir, now: u64) -> Result<Vec<OpenAsk>> {
 /// The questions nobody answered, from the log read back to `since`: also older than
 /// `ASKS_WITHIN_MS`, for a task that stays stopped (`status::lead_ask`). Only the lines the walk
 /// reads are parsed: on the wsx log, 7 days are 1 MB of it.
-pub fn asking_since(dir: &ChatDir, since: u64) -> Result<Vec<OpenAsk>> {
+fn asking_since(dir: &ChatDir, since: u64) -> Result<Vec<OpenAsk>> {
     // ^ Where serde writes them: `unix_ms`, `kind` and a message's `from` first, a reply's
     // `asks` after its text, near the end (`ChatEvent`). A quote in a text is escaped, so a
     // text never holds these quoted words. The marks leave out the colon: a line written with

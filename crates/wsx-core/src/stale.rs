@@ -119,7 +119,7 @@ fn plural(count: usize) -> &'static str {
 
 /// The sessions to close: idle for `idle_ms`, none of them busy or a task's. A worktree that
 /// holds a task's session, or a session with no clock, is left whole.
-pub fn idle_sessions(facts: &Facts, rules: &Rules) -> Vec<SessionFact> {
+fn idle_sessions(facts: &Facts, rules: &Rules) -> Vec<SessionFact> {
     if rules.idle_ms == 0 || facts.sessions.iter().any(|session| session.task) {
         return Vec::new();
     }
@@ -134,7 +134,7 @@ pub fn idle_sessions(facts: &Facts, rules: &Rules) -> Vec<SessionFact> {
 }
 
 /// Ms the worktree has stood idle: its newest session, else git's last move. None: not known.
-pub fn worktree_idle(facts: &Facts) -> Option<u64> {
+fn worktree_idle(facts: &Facts) -> Option<u64> {
     if facts.sessions.is_empty() {
         return facts.git_idle_ms;
     }
@@ -372,7 +372,7 @@ pub fn stop_outlived(dir: &TaskDir, copy: &Path, by: &str, marked: bool) -> Resu
 /// Whether task `record` has ended: wsx's own word (`closed` or `landed`), not git's, and no
 /// host answers for it any more (a landed task's host closes it). An open task, also one on
 /// `hand`, never has. ref: docs/tasks.md "Close"
-pub fn task_ended(dir: &TaskDir, record: &TaskRecord) -> bool {
+fn task_ended(dir: &TaskDir, record: &TaskRecord) -> bool {
     !record.state.is_open() && std::os::unix::net::UnixStream::connect(dir.socket_path()).is_err()
 }
 

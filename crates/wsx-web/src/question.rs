@@ -18,7 +18,7 @@ const MAX_ROWS: usize = 24;
 const MAX_BYTES: usize = 4096;
 const MAX_ROW_CHARS: usize = 240;
 const MAX_LABEL_CHARS: usize = 120;
-pub const MAX_TEXT_CHARS: usize = 2000;
+const MAX_TEXT_CHARS: usize = 2000;
 
 /// The end of the pane's screen as plain text: at most 24 rows and 4 KiB, without
 /// control characters, without empty rows at either end.

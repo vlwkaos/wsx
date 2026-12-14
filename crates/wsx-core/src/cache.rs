@@ -111,7 +111,7 @@ impl AdaptiveCollapseState {
 }
 
 #[derive(Serialize, Default, Clone, PartialEq, Eq)]
-pub struct WorkspaceCache {
+struct WorkspaceCache {
     #[serde(default)]
     pub written_at_unix_ms: Option<u64>,
     #[serde(default)]
@@ -326,7 +326,7 @@ fn save_group_selection_to(
     Ok(())
 }
 
-pub type AppliedCache = (
+type AppliedCache = (
     usize,
     Option<CursorIdentity>,
     HashMap<PathBuf, u64>,

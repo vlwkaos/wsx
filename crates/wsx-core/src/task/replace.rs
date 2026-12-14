@@ -67,7 +67,7 @@ pub fn behind(binary: Option<&Binary>) -> bool {
 }
 
 /// A turn with no agent output past the quiet bound: when it started and how long it is quiet.
-pub struct Hung {
+struct Hung {
     started_ms: u64,
     quiet_ms: u64,
 }

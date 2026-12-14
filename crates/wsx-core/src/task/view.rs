@@ -16,7 +16,7 @@ const TITLE_CHARS: usize = 120;
 const FLOW_REASON_CHARS: usize = 40;
 
 /// `#4 Fix the login: <what>`, the title cut at 60 characters and the line at 160.
-pub fn task_line(task: u32, title: &str, what: &str) -> String {
+fn task_line(task: u32, title: &str, what: &str) -> String {
     let title = clip(title.trim(), MAX_TITLE_CHARS);
     let line = if title.is_empty() {
         format!("#{task} {what}")
@@ -29,7 +29,7 @@ const NOTICE_CHARS: usize = 160;
 
 /// The states a task is reported in: the routine digest and the web's "Since you left" line
 /// list each task that entered one. `Landed` is the last.
-pub const REPORTED_STATES: [TaskState; 3] =
+const REPORTED_STATES: [TaskState; 3] =
     [TaskState::Ready, TaskState::Failed, TaskState::Landed];
 
 /// Task states the lead hears about: the reported ones, a closed task and a task that waits
@@ -229,7 +229,7 @@ pub fn readable_title(dir: &TaskDir, record: &TaskRecord) -> Option<String> {
 }
 
 /// The first sentence of the worker's latest summary, at most 120 characters.
-pub fn summary_sentence(dir: &TaskDir) -> Option<String> {
+fn summary_sentence(dir: &TaskDir) -> Option<String> {
     let summary = read_result(dir)
         .and_then(|file| Some(file.get("result")?.get("summary")?.as_str()?.to_string()))?;
     Some(first_sentence(&summary))
@@ -284,7 +284,7 @@ pub fn title(dir: &TaskDir, record: &TaskRecord) -> Option<String> {
 
 /// The first sentence of the first line of `text`: up to a `.`, `!` or `?` followed by a
 /// space or the end ("Did x. Then y" → "Did x."): a title.
-pub fn first_sentence(text: &str) -> String {
+fn first_sentence(text: &str) -> String {
     let line = text.trim().lines().next().unwrap_or_default().trim();
     let end = line.char_indices().find(|&(index, mark)| {
         matches!(mark, '.' | '!' | '?')

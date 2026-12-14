@@ -115,7 +115,7 @@ const FONTS: &[(&str, &[u8])] = &[
 // ^ docs/web-client-chat.md "Diagrams": pinned and patched by scripts/vendor-mermaid.sh.
 // Stored gzip-compressed and served that way. The page
 // asks for it when a message holds a diagram; it is not part of the offline shell.
-pub const MERMAID: &str = "mermaid-11.17.2.js";
+const MERMAID: &str = "mermaid-11.17.2.js";
 const MERMAID_GZIP: &[u8] = include_bytes!("../web/vendor/mermaid.js.gz");
 
 pub struct Asset {
