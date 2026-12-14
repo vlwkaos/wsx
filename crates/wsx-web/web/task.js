@@ -76,7 +76,7 @@ const commitSubjects = (body = "") => body.split("\n").filter((line) => /^[0-9a-
 
 // The top of a landed task's sheet, open: what changed in the worker's `changed` lines, whether it is
 // live (the ledger's deploy), what proves it and what is left open (docs/design/task-asks/README.md).
-function LandedReport({ project, detail, report, words }) {
+function LandedReport({ detail, report, words }) {
   const entries = detail.timeline.entries;
   const commit = entries.findLast((entry) => entry.kind === "landed")?.commit;
   const files = entries.findLast((entry) => entry.kind === "revision")?.paths_total;
@@ -205,7 +205,7 @@ export function TaskState({ project, task }) {
           </div>` : null}</${TaskStory}>
         ${action.error && html`<p class="error" role="alert">${action.error}</p>`}
 
-        ${landed && html`<${LandedReport} project=${project} detail=${detail} report=${report} words=${words} />`}
+        ${landed && html`<${LandedReport} detail=${detail} report=${report} words=${words} />`}
         ${detail.conflict && detail.overlaps.length ? html`
           <section class="task-section" aria-label="Shared files">
             <h2 class="task-heading">Shared files</h2>

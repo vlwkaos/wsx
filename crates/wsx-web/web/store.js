@@ -192,7 +192,6 @@ export const shownTabs = (list = tabs()) => {
 // replaces them by the window's route.
 export const chatHash = (chat) => `#/c/${encodeURIComponent(chat)}`;
 // ^ A thread of a chat, by a row key in it (wsx-core `thread::rows_of`).
-export const threadHash = (chat, key) => `${chatHash(chat)}/thread/${key}`;
 // The project that runs chat `name` and its `room` (none for the project's main chat, which is
 // its manager), from the task overviews: none until they are read, or when no project has it.
 export function chatPlace(name) {

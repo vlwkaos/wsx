@@ -772,7 +772,6 @@ export function Chat({ session, onModel, finding = false, onFindClose }) {
   // The timeline the page shows.
   const shown = useRef(null);
   const retry = useRef(null);
-  const draft = draftFor(id);
   const [reply, setReply] = useState(null);
   const quote = (line) => {
     setReply(line);

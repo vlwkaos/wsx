@@ -3,8 +3,8 @@
 // task's sheet over the chat (docs/web-client-tasks.md). Fixed actions
 // go straight to wsx.
 import { api, messageOf } from "./api.js";
-import { ago, clock, html, Icon, keepIn, Loading, readMap, useCoalescedLoad, useEffect, useFollowEnd, useLayoutEffect, useMemo, useNow, useRef, useState } from "./lib.js";
-import { backTarget, can, chatHash, goBack, leaveFor, sheetHash, shows, stackUnder, state, touch, useEventLoad, useStore } from "./store.js";
+import { ago, html, Icon, keepIn, Loading, readMap, useCoalescedLoad, useEffect, useFollowEnd, useLayoutEffect, useMemo, useNow, useRef, useState } from "./lib.js";
+import { backTarget, can, chatHash, goBack, leaveFor, sheetHash, shows, stackUnder, touch, useEventLoad, useStore } from "./store.js";
 import { Back, confirmDialog, MoreMenu, PrivateMark, SheetPage, toast, useWide } from "./ui.js";
 import { pageRows, STATE_WORDS, ThreadLink, ThreadPage } from "./threads.js";
 import { ComposerBox, grow, JumpButton, Suggestions, useDraft, useListKeys, useRecent, withNewLine } from "./chat.js";
@@ -749,8 +749,6 @@ export function Manager({ project: id, sheet = null, task = null, item = null, c
     refocusWas.current = refocus;
   }, [refocus]);
 
-  // ^ What waits for the owner, one row a thread (docs/web-client-tasks.md "Project screen").
-  const waitingForYou = overview?.for_you ?? [];
   const [routineList, setRoutineList] = useRoutines(id, !room && ready, chat?.rows?.at(-1)?.key);
   // ^ A chat's Threads list is the server's (wsx-core `thread::listed`), whole in every read.
   const threadRows = chat?.threads ?? [];

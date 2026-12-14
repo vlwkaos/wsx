@@ -18,7 +18,9 @@
       "crates/wsx-web/web",
       "crates/wsx-web/web-types"
     ],
-    "strict": true
+    "strict": true,
+    "noUnusedLocals": true,
+    "noUnusedParameters": true
   },
   "include": [
     "crates/wsx-web/web/*.js",
