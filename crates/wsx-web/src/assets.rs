@@ -28,6 +28,7 @@ const FILES: &[(&str, &str, &str)] = &[
     ("pair.js", JS, include_str!("../web/pair.js")),
     ("inbox.js", JS, include_str!("../web/inbox.js")),
     ("home.js", JS, include_str!("../web/home.js")),
+    ("home-line.js", JS, include_str!("../web/home-line.js")),
     ("projects.js", JS, include_str!("../web/projects.js")),
     ("session.js", JS, include_str!("../web/session.js")),
     ("chat.js", JS, include_str!("../web/chat.js")),
@@ -237,6 +238,39 @@ impl Assets {
             manifest,
             service_worker,
             build,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::FILES;
+
+    /// A module left out of `FILES` is a 404 and takes every importer with it, while `node --test`
+    /// and `tsc` read `web/` from disk and never see it: every browser file of `web/` is embedded,
+    /// and every `./x.js` an embedded file imports is too.
+    #[test]
+    fn every_browser_module_is_embedded_and_every_import_resolves() {
+        let names: Vec<&str> = FILES.iter().map(|(name, _, _)| *name).collect();
+        let web = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("web");
+        for entry in std::fs::read_dir(&web).unwrap().flatten() {
+            let name = entry.file_name().to_string_lossy().into_owned();
+            // ^ sw.js is filled in at serve time (`Pages`), not served from `FILES`.
+            let browser = (name.ends_with(".js") && name != "sw.js") || name.ends_with(".css");
+            assert!(
+                !browser || names.contains(&name.as_str()),
+                "web/{name} is not in FILES"
+            );
+        }
+        for (name, _, body) in FILES.iter().filter(|(name, ..)| name.ends_with(".js")) {
+            for import in body.split("from \"./").skip(1) {
+                let file = import.split('"').next().unwrap_or_default();
+                let file = file.rsplit('/').next().unwrap_or(file);
+                assert!(
+                    names.contains(&file),
+                    "{name} imports ./{file}, which FILES does not serve"
+                );
+            }
         }
     }
 }
