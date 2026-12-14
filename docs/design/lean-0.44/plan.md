@@ -58,6 +58,6 @@ machine with a fresh target dir each (`cargo build --release -p wsx -p wsx-daemo
 | terminal bench | not re-run | the terminal path is untouched |
 
 The Rust code is within 10 lines per crate of where it started: the clock, mtime and `age` copies went, nothing
-else in Rust was dead. The repo got leaner in `docs/design` (-40 MB, -443 files) and in scripts (-1,188 lines).
+else in Rust was dead. The repo got leaner in `docs/design` (-40 MB, -448 files) and in scripts (-1,188 lines).
 Not done: deleting unit tests (no tool shows an integration test covers the same code, and "if in doubt, keep"), and
 the splits of `http.rs` and `task_chat.rs`.

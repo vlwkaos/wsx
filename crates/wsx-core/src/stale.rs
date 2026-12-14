@@ -22,7 +22,6 @@ use crate::task::{
 };
 use anyhow::Result;
 use std::path::{Path, PathBuf};
-use std::time::UNIX_EPOCH;
 
 const DAY_MS: u64 = 86_400_000;
 
@@ -1275,12 +1274,7 @@ fn sweep_scratch(main: &Path, copies: &[PathBuf], keep_ms: u64, tell: &mut dyn F
 /// as changed.
 fn walk(path: &Path, since: u64) -> Option<(u64, u64)> {
     let meta = std::fs::symlink_metadata(path).ok()?;
-    let at = meta
-        .modified()
-        .ok()?
-        .duration_since(UNIX_EPOCH)
-        .ok()?
-        .as_millis() as u64;
+    let at = crate::fs_util::unix_ms(meta.modified().ok()?)?;
     if at >= since {
         return None;
     }
