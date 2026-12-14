@@ -3,7 +3,7 @@
 // task's sheet over the chat (docs/web-client-tasks.md). Fixed actions
 // go straight to wsx.
 import { api, messageOf } from "./api.js";
-import { ago, clock, html, Icon, keepIn, readMap, useCoalescedLoad, useEffect, useFollowEnd, useLayoutEffect, useMemo, useNow, useRef, useState } from "./lib.js";
+import { ago, clock, html, Icon, keepIn, Loading, readMap, useCoalescedLoad, useEffect, useFollowEnd, useLayoutEffect, useMemo, useNow, useRef, useState } from "./lib.js";
 import { backTarget, can, chatHash, goBack, leaveFor, sheetHash, shows, stackUnder, state, touch, useEventLoad, useStore } from "./store.js";
 import { Back, confirmDialog, MoreMenu, PrivateMark, SheetPage, toast, useWide } from "./ui.js";
 import { pageRows, STATE_WORDS, ThreadLink, ThreadPage } from "./threads.js";
@@ -490,7 +490,12 @@ const SHEETS = {
 // them, until `back` reads the newest part.
 function useManagerLog(id, room) {
   /** @type {State<import("../web-types/replies").ChatPage | null>} */
-  const [chat, setChat] = useState(null);
+  const [page, setPage] = useState(null);
+  /** @type {State<import("../web-types/replies").ChatHost | null>} */
+  const [host, setHost] = useState(null);
+  /** @type {State<import("../web-types/replies").ChatChanges | null>} */
+  const [changes, setChanges] = useState(null);
+  const isPrivate = useRef(false);
   const [failure, setFailure] = useState("");
   const [finding, setFinding] = useState(false);
   const [, renew] = useState(0);
@@ -520,7 +525,11 @@ function useManagerLog(id, room) {
         toast("That message is no longer in the conversation.");
       }
       shown.current = next.rows;
-      setChat(next);
+      setPage(next);
+      if (next.manager.private && !isPrivate.current) {
+        isPrivate.current = true;
+        copy();
+      }
       setFailure("");
       return;
     }
@@ -538,10 +547,28 @@ function useManagerLog(id, room) {
       if (next.skipped || joined.length > 400) cut.current = true;
       shown.current = joined.slice(-400);
     }
-    setChat({ ...next, rows: shown.current });
+    setPage({ ...next, rows: shown.current });
     setFailure("");
   }, (error) => setFailure(error.message), [id]);
-  useEventLoad("manager", load, (detail) => detail.project == null
+  // ^ The log's read waits on no host and no copy (docs/web-client-chat.md "Opening a chat"): the
+  // agent's state and a private chat's changes are reads of their own, each drawn when it answers.
+  const query = room ? { chat: room } : {};
+  const hostRead = useCoalescedLoad(async (current) => {
+    const next = await api(`api/tasks/${id}/chat/host`, { query });
+    if (current()) setHost(next);
+  }, () => {}, [id]);
+  const copy = useCoalescedLoad(async (current) => {
+    const next = await api(`api/tasks/${id}/chat/changes`, { query });
+    if (current()) setChanges(next.changes);
+  }, () => {}, [id]);
+  const refresh = () => {
+    load();
+    hostRead();
+    if (isPrivate.current) copy();
+  };
+  // ^ Until the host answers the agent counts as running and idle: no "stopped", no typing.
+  const chat = useMemo(() => page && { ...page, running: host?.running ?? true, busy: host?.busy ?? false, activity: host?.activity ?? null, changes }, [page, host, changes]);
+  useEventLoad("manager", refresh, (detail) => detail.project == null
     || (detail.project === id && (!room || detail.chat === room)), [id]);
   // ^ A tap on a quote whose message is not among the rows (`Quote`, reply.js) reads the chat
   // around it; `back` reads the newest part.
@@ -590,7 +617,7 @@ function useManagerLog(id, room) {
   // the next read brings the Threads list without it.
   const seen = (key) => {
     shown.current = shown.current.map((row) => row.key === key ? { ...row, unread: false } : row);
-    setChat((now) => now && { ...now, rows: shown.current });
+    setPage((now) => now && { ...now, rows: shown.current });
     load();
   };
   // ^ The find's words, as typed: the chat reads again for them.
@@ -599,7 +626,7 @@ function useManagerLog(id, room) {
     if (search.current.words !== search.current.read) load();
   };
   const { around, readAround, words, read } = search.current;
-  return { reread: load, seen, chat, failure, around, aroundRead: around != null && readAround === around, finding, setFinding, cut: cut.current, loading: words !== read, jump, back, findWords };
+  return { reread: refresh, seen, chat, failure, around, aroundRead: around != null && readAround === around, finding, setFinding, cut: cut.current, loading: words !== read, jump, back, findWords };
 }
 
 // ^ A read rebuilds every row from the entries it keeps: a row whose fields are the ones it was
@@ -845,6 +872,7 @@ export function Manager({ project: id, sheet = null, task = null, item = null, c
         <div class="log-wrap">
           <div class="log" ref=${logRef} onScroll=${scrolled} role="log" aria-label=${`Conversation with ${room ?? "the lead"}`} tabindex="0">
             ${cut ? html`<p class="note">Older messages are not shown.</p>` : null}
+            ${!ready && html`<${Loading} />`}
             ${ready && !rows.length ? html`<p class="empty">${room
               ? `No messages yet. Ask ${room} about its work; it answers from the ledger.`
               : "No messages yet. Ask for a task or a status; the answer comes from the ledger."}</p>` : null}

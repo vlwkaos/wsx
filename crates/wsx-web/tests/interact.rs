@@ -10,7 +10,8 @@
 //! goes (web/sw.js, web/store.js `openNotified`, `push-tap.test.mjs`; the thread it opens at its
 //! message, web/threads.js `ThreadPage`, `thread-aim.test.mjs`) and what a deploy's end note
 //! opens onto (web/deploy.js, `deploy.test.mjs`) and that a chat whose turns fail draws the owner's
-//! messages with the error replies (web/threads.js `pageRows`, `failed-turns.test.mjs`).
+//! messages with the error replies (web/threads.js `pageRows`, `failed-turns.test.mjs`) and that a
+//! screen's first read that fails is read again (web/lib.js `useCoalescedLoad`, `first-read.test.mjs`).
 
 use std::path::Path;
 use std::process::Command;
@@ -36,6 +37,7 @@ fn interaction_recognizers() {
                 "deploy.test.mjs",
                 "thread-aim.test.mjs",
                 "failed-turns.test.mjs",
+                "first-read.test.mjs",
             ]
             .map(|name| tests.join(name)),
         )

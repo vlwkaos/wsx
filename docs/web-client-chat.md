@@ -58,6 +58,8 @@ A chat's log renders a window of its rows (`useRecent` in `web/chat.js`), not it
 
 # Opening a chat
 
+The conversation is drawn as soon as its own read (`GET api/tasks/<project>/chat`) answers; that read waits on no host, agent, model or copy. Two reads of their own fill in the rest when they answer: `.../chat/host` (running, busy, the agent's line: a host that does not answer holds it for 2 s, and until it answers the agent counts as running and idle) and, for a private chat, `.../chat/changes` (its copy's changes, which take seconds to read for a big copy). "Loading…" shows until the first read answers. A screen's first read that fails is read again after 250 ms, 500 ms, 1 s, 2 s, then every 5 s until one answers, with no event asking (`useCoalescedLoad`, `tests/first-read.test.mjs`).
+
 Each device keeps, per chat (`wsx-read` in local storage, the newest 200 chats), the time of the newest reply that was on a visible screen and where the reader left the chat: the first named row in view and its distance from the top, or the end.
 
 - With replies newer than that time, the chat opens with a "New" line over the first of them, the line at the top of the screen. Without, it opens where the reader left it, or at the end. Where the reader left it, the log holds that row (rows above may still grow) until the reader scrolls; a scroll in the same task as a row change ends the hold at once, so the log settles from where the reader moved it. A chat opened for the first time on a device opens at the end with nothing unread.

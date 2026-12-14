@@ -3,6 +3,7 @@
 import { h, render } from "./preact.js";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "./preact-hooks.js";
 import htm from "./htm.js";
+import { RETRY_MS } from "./api.js";
 
 export const html = htm.bind(h);
 export { render, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState };
@@ -119,18 +120,23 @@ export function keepIn(key, id, value) {
 // `step(current)` is one read that applies its answer, and checks `current()` after each
 // await: a change of `deps` (the screen shows another id) or the unmount ends the reads of
 // the old ones, and their answers are dropped. `fail(error)` is called for a failed read that
-// is still current. The generation guard is chat.js's pattern, shared.
+// is still current. A screen's first read that fails (a timeout, a server that restarts) is
+// read again after RETRY_MS until one answers: the screen reads again on a change only, and
+// until then it would show nothing. The generation guard is chat.js's pattern, shared.
 export function useCoalescedLoad(step, fail, deps) {
-  /** @type {{ current: { generation: number, loading: boolean, again: boolean, pending: Promise<void> | null } }} */
-  const run = useRef({ generation: 0, loading: false, again: false, pending: null });
+  /** @type {{ current: { generation: number, loading: boolean, again: boolean, pending: Promise<void> | null, answered: boolean, tries: number, retry: ReturnType<typeof setTimeout> | undefined } }} */
+  const run = useRef({ generation: 0, loading: false, again: false, pending: null, answered: false, tries: 0, retry: undefined });
   const latest = useRef({ step, fail });
   latest.current = { step, fail };
   useEffect(() => () => {
+    clearTimeout(run.current.retry);
     run.current.generation += 1;
     run.current.loading = false;
     run.current.again = false;
+    run.current.answered = false;
+    run.current.tries = 0;
   }, deps);
-  return useCallback(() => {
+  return useCallback(function load() {
     const state = run.current;
     if (state.loading) {
       state.again = true;
@@ -147,8 +153,12 @@ export function useCoalescedLoad(step, fail, deps) {
           // when a change came during it (docs/web-client.md "Event stream").
           try {
             await latest.current.step(current);
+            if (current()) state.answered = true;
           } catch (error) {
-            if (current()) latest.current.fail(error);
+            if (current()) {
+              latest.current.fail(error);
+              if (!state.answered) clearTimeout(state.retry), state.retry = setTimeout(load, RETRY_MS[Math.min(state.tries++, RETRY_MS.length - 1)]);
+            }
           }
           if (!current()) return;
         } while (state.again);

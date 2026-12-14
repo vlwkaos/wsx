@@ -110,6 +110,8 @@ pub(crate) fn routes() -> Table {
         )
         .get("/api/tasks/{project}", tasks_overview)
         .get("/api/tasks/{project}/chat", tasks_chat)
+        .get("/api/tasks/{project}/chat/host", tasks_chat_host)
+        .get("/api/tasks/{project}/chat/changes", tasks_chat_changes)
         .get("/api/tasks/{project}/mentions", tasks_mentions)
         .get("/api/tasks/{project}/routines", tasks_routines)
         .post(
@@ -1585,6 +1587,33 @@ async fn tasks_chat(
         )
         .map(Json)
     })
+}
+
+/// The chat's host and its copy are reads of their own: the log's read waits on neither.
+async fn tasks_chat_host(
+    State(app): State<Shared>,
+    Paired(_): Paired,
+    UrlPath(project): UrlPath<u64>,
+    Query(query): Query<ChatQuery>,
+) -> Outcome<Json<crate::tasks::ChatHost>> {
+    tasks_allowed(&app, false)?;
+    with_scope(&app, project, |scope| {
+        crate::tasks::chat_host(scope, query.chat.as_deref())
+    })
+    .map(Json)
+}
+
+async fn tasks_chat_changes(
+    State(app): State<Shared>,
+    Paired(_): Paired,
+    UrlPath(project): UrlPath<u64>,
+    Query(query): Query<ChatQuery>,
+) -> Outcome<Json<crate::tasks::ChatCopy>> {
+    tasks_allowed(&app, false)?;
+    with_scope(&app, project, |scope| {
+        crate::tasks::chat_changes(scope, query.chat.as_deref())
+    })
+    .map(Json)
 }
 
 async fn tasks_mentions(

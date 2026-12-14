@@ -860,11 +860,7 @@ pub fn chat(
         private: false,
         agent: None,
     };
-    let dir = match chat {
-        None => ChatDir::main(&scope.store).map_err(internal)?,
-        Some(chat) => Some(chat_in(scope, chat, 404, "not_found")?),
-    };
-    let Some(dir) = dir else {
+    let Some(dir) = chat_dir(scope, chat)? else {
         return Ok(ChatPage::empty(manager));
     };
     // ^ `shown` is the chat's name (`chats::shown_name`), `name` its agent's, the lead
@@ -934,7 +930,6 @@ pub fn chat(
     let now = task::now_unix_ms();
     task::thread::arrange(&mut newest, &asks, &asked, &tasks, now, past_days);
     let (marks, threads) = task::thread::open_now(newest);
-    let activity = last_line(&page.log).map(str::to_string);
     let shown = |row: task::chat::ChatRow| {
         // ^ The files an owner message carries; for any other message, the pictures and
         // videos it links or shows (docs/web-client.md "Media").
@@ -965,18 +960,8 @@ pub fn chat(
     let rows: Vec<RowView> = page.rows.into_iter().map(shown).collect();
     let marks: Vec<RowView> = marks.into_iter().map(shown).collect();
     let threads: Vec<RowView> = threads.into_iter().map(shown).collect();
-    let status = chat_status(&dir);
-    let busy = status.as_ref().is_some_and(|status| status.busy);
-    // ^ What a private chat's copy changed and the owner has not applied.
-    let changes = match task::private_copy::changes(&dir) {
-        Ok(changes) => changes.map(ChatChanges::Found),
-        Err(error) => Some(ChatChanges::Failed {
-            error: format!("{error:#}"),
-        }),
-    };
     Ok(ChatPage {
         manager,
-        changes,
         rows,
         marks,
         threads,
@@ -987,17 +972,71 @@ pub fn chat(
         skipped: page.skipped,
         paused_until: task::chat::paused_until(&page.log),
         asks: page.asks.iter().map(|ask| ask.id).collect(),
+    })
+}
+
+/// The chat `chat` names (the main chat when none) of the project of `scope`; none when the
+/// project has no main chat.
+fn chat_dir(scope: &Scope, chat: Option<&str>) -> Outcome<Option<ChatDir>> {
+    match chat {
+        None => ChatDir::main(&scope.store).map_err(internal),
+        Some(chat) => Ok(Some(chat_in(scope, chat, 404, "not_found")?)),
+    }
+}
+
+/// Whether a chat's host answers and what its agent does now (`GET api/tasks/<project>/chat/host`).
+/// Its own read: a host that does not answer holds this read for `STATUS_TIMEOUT`, never the
+/// chat's log (`chat`), which waits on no host.
+pub fn chat_host(scope: &Scope, chat: Option<&str>) -> Outcome<ChatHost> {
+    let status = chat_dir(scope, chat)?.and_then(|dir| Some((chat_status(&dir)?, dir)));
+    let busy = status.as_ref().is_some_and(|(status, _)| status.busy);
+    let activity = status
+        .as_ref()
+        .filter(|_| busy)
+        .and_then(|(_, dir)| task::chat::read_chat(dir, &task::chat::Window::Tail).ok())
+        .and_then(|log| last_line(&log).map(str::to_string));
+    Ok(ChatHost {
         running: status.is_some(),
         busy,
-        activity: if busy { activity } else { None },
+        activity,
     })
+}
+
+/// What a private chat's copy changed and the owner has not applied
+/// (`GET api/tasks/<project>/chat/changes`). Its own read: the copy is hashed whole each time
+/// (`private_copy::changes`), which takes seconds for a big copy, so the chat's log never waits
+/// on it.
+pub fn chat_changes(scope: &Scope, chat: Option<&str>) -> Outcome<ChatCopy> {
+    let changes = match chat_dir(scope, chat)? {
+        None => None,
+        Some(dir) => match task::private_copy::changes(&dir) {
+            Ok(changes) => changes.map(ChatChanges::Found),
+            Err(error) => Some(ChatChanges::Failed {
+                error: format!("{error:#}"),
+            }),
+        },
+    };
+    Ok(ChatCopy { changes })
+}
+
+/// A chat's host: running, busy and the line its agent is at.
+#[derive(Serialize, TS)]
+pub struct ChatHost {
+    running: bool,
+    busy: bool,
+    activity: Option<String>,
+}
+
+/// A chat's copy: what it changed, none with no copy or no change.
+#[derive(Serialize, TS)]
+pub struct ChatCopy {
+    changes: Option<ChatChanges>,
 }
 
 /// The lead conversation or a chat's page (`GET api/tasks/<project>/chat`).
 #[derive(Serialize, TS)]
 pub struct ChatPage {
     manager: Manager,
-    changes: Option<ChatChanges>,
     rows: Vec<RowView>,
     marks: Vec<RowView>,
     threads: Vec<RowView>,
@@ -1008,9 +1047,6 @@ pub struct ChatPage {
     skipped: usize,
     paused_until: Option<String>,
     asks: Vec<u64>,
-    running: bool,
-    busy: bool,
-    activity: Option<String>,
 }
 
 impl ChatPage {
@@ -1018,7 +1054,6 @@ impl ChatPage {
     fn empty(manager: Manager) -> Self {
         Self {
             manager,
-            changes: None,
             rows: Vec::new(),
             marks: Vec::new(),
             threads: Vec::new(),
@@ -1029,9 +1064,6 @@ impl ChatPage {
             skipped: 0,
             paused_until: None,
             asks: Vec::new(),
-            running: false,
-            busy: false,
-            activity: None,
         }
     }
 }
@@ -2553,6 +2585,107 @@ mod tests {
             );
             assert!(view.threads.is_empty() && view.marks.is_empty());
         }
+    }
+
+    /// A private chat on the local model whose turns fail, whose host takes the request and never
+    /// answers and whose copy takes seconds to read (a `git` that sleeps): the log read gives its
+    /// rows at once. The host's state and the copy's changes are reads of their own.
+    #[test]
+    fn a_chat_read_waits_on_no_host_and_no_copy() {
+        use std::os::unix::fs::PermissionsExt;
+        let _own = serial();
+        let _tmp_state = tempfile::tempdir().unwrap();
+        let state = _tmp_state.path().to_path_buf();
+        // SAFETY: `serial` holds the other tests off while the value is set and read.
+        unsafe { std::env::set_var("XDG_STATE_HOME", state.canonicalize().unwrap()) };
+        let media = wsx_core::media_store::Media::open(&state, Default::default()).unwrap();
+        let main = state.join("project");
+        std::fs::create_dir_all(&main).unwrap();
+        let git = |args: &[&str]| {
+            let made = std::process::Command::new("git")
+                .args(["-c", "user.name=t", "-c", "user.email=t@t"])
+                .args(args)
+                .current_dir(&main)
+                .output()
+                .unwrap();
+            assert!(made.status.success(), "{args:?}");
+        };
+        git(&["init", "-q"]);
+        std::fs::write(main.join("a.txt"), "a").unwrap();
+        git(&["add", "."]);
+        git(&["commit", "-qm", "first"]);
+        task::chats::create("store-slow", "main-chat", None, None, false).unwrap();
+        let dir =
+            task::chats::create("store-slow", "brain", None, Some("local-model"), true).unwrap();
+        task::private_copy::ensure(&dir, &main).unwrap().unwrap();
+        let now = task::now_unix_ms();
+        add(
+            &dir,
+            &[
+                json!({ "unix_ms": now - 900, "kind": "message", "id": 1, "from": "owner", "text": "안녕" }),
+                json!({ "unix_ms": now - 800, "kind": "stopped", "reason": "the local model does not answer" }),
+                json!({ "unix_ms": now - 500, "kind": "message", "id": 2, "from": "owner", "text": "again" }),
+            ],
+        );
+        // ^ The host's socket: connected, read, never answered.
+        let socket = dir.socket_path();
+        std::fs::create_dir_all(socket.parent().unwrap()).unwrap();
+        let listener = std::os::unix::net::UnixListener::bind(&socket).unwrap();
+        std::thread::spawn(move || {
+            let mut held = Vec::new();
+            while let Ok((stream, _)) = listener.accept() {
+                held.push(stream);
+            }
+        });
+        // ^ Every `git` after the copy was made takes `SLOW`.
+        const SLOW: Duration = Duration::from_secs(2);
+        let shim = state.join("shim");
+        std::fs::create_dir_all(&shim).unwrap();
+        std::fs::write(shim.join("git"), "#!/bin/sh\nsleep 2\nexit 1\n").unwrap();
+        std::fs::set_permissions(&shim, std::fs::Permissions::from_mode(0o755)).unwrap();
+        std::fs::set_permissions(shim.join("git"), std::fs::Permissions::from_mode(0o755)).unwrap();
+        let path = std::env::var_os("PATH").unwrap_or_default();
+        let shimmed =
+            std::env::join_paths(std::iter::once(shim.clone()).chain(std::env::split_paths(&path)))
+                .unwrap();
+        // SAFETY: as above.
+        unsafe { std::env::set_var("PATH", &shimmed) };
+        let scope = Scope {
+            project: 1,
+            name: "demo".into(),
+            path: main,
+            store: "store-slow".into(),
+        };
+        let started = Instant::now();
+        let view = chat(&scope, Some("brain"), (None, None, None), &media, &|_| {
+            Vec::new()
+        });
+        let read = started.elapsed();
+        let host = chat_host(&scope, Some("brain"));
+        let copy = chat_changes(&scope, Some("brain"));
+        // SAFETY: as above.
+        unsafe { std::env::set_var("PATH", &path) };
+        let view = view.unwrap();
+        assert!(
+            read < SLOW / 2,
+            "the chat's log took {read:?}: it waits on its host or its copy"
+        );
+        assert!(view
+            .rows
+            .iter()
+            .any(|row| row.row.key == "message-1" && row.row.queued));
+        assert!(view
+            .rows
+            .iter()
+            .any(|row| row.row.key.starts_with("stopped-")));
+        // ^ The reads that carry the waits: the silent host is not running, and the copy's read
+        // says why it has no changes.
+        let host = host.unwrap();
+        assert!(!host.running && !host.busy);
+        assert!(matches!(
+            copy.unwrap().changes,
+            Some(ChatChanges::Failed { .. })
+        ));
     }
 
     #[test]

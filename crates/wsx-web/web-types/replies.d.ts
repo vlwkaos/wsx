@@ -170,6 +170,7 @@ export type ChatAgents = { agents: Array<ChatAgentEntry>, };
 export type ChatChanges = Changes | { error: string, };
 export type ChatClosed = { ok: boolean, chat: string, state: string, };
 export type ChatContact = { news: News | null, asks: number, feed: Array<Event>, first: ForYou | null, busy: boolean, name: string, state: string, goal: string, last_unix_ms: number, listed: boolean, folder: string | null, main: boolean, private?: boolean, unapplied?: number | null, agent?: string | null, adapter?: string | null, model?: string | null, counts?: ChatCounts | null, last_reply?: string | null, last_thread?: string | null, shown: string, projects: Array<string>, title?: string | null, lead: string, };
+export type ChatCopy = { changes: ChatChanges | null, };
 export type ChatCounts = { running: number, 
 /**
  * The Tasks tray: every open task, also one that waits, and the approved actions that run
@@ -194,8 +195,9 @@ asks: number,
 threads?: number | null, };
 export type ChatDismissed = { ok: boolean, chat: string, listed: boolean, };
 export type ChatFiled = { ok: boolean, chat: string, folder: string | null, };
+export type ChatHost = { running: boolean, busy: boolean, activity: string | null, };
 export type ChatMade = { ok: boolean, chat: string, };
-export type ChatPage = { manager: Manager, changes: ChatChanges | null, rows: Array<RowView>, marks: Array<RowView>, threads: Array<RowView>, asked: Array<Asked>, states: { [key in string]: MessageState }, reading: Array<string | null>, replying: Replying | null, skipped: number, paused_until: string | null, asks: Array<number>, running: boolean, busy: boolean, activity: string | null, };
+export type ChatPage = { manager: Manager, rows: Array<RowView>, marks: Array<RowView>, threads: Array<RowView>, asked: Array<Asked>, states: { [key in string]: MessageState }, reading: Array<string | null>, replying: Replying | null, skipped: number, paused_until: string | null, asks: Array<number>, };
 export type ChatRenamed = { ok: boolean, chat: string, title: string, lead: string, };
 export type CheckResult = { command: string, exit: number | null, timed_out: boolean, 
 /**
