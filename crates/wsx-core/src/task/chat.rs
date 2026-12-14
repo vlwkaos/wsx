@@ -682,6 +682,22 @@ impl About {
     }
 }
 
+/// What a deploy's end note opens onto, stored when the deploy ended (`ChatEvent::DeployEnded`):
+/// the tasks it put live and the commits it shipped, `since..commit`. A note from before the
+/// range was stored has no `since`; it shows its tasks.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+pub struct DeployEnd {
+    pub release: bool,
+    pub ok: bool,
+    pub commit: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub since: Option<String>,
+    pub live: Vec<u32>,
+    /// The deploy record's `unix_ms`; 0 in a note from before it was stored.
+    pub at: u64,
+}
+
 /// A thread's newest row after its root, as the Threads list says it under the thread's title.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
@@ -801,6 +817,9 @@ pub struct ChatRow {
     /// title (`thread::follow_tasks`).
     #[serde(skip)]
     pub(super) unnamed: Option<String>,
+    /// On a deploy's end note: what a tap opens (`DeployEnd`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub deploy: Option<DeployEnd>,
     /// The state of each of `approvals` (`thread::arrange`); the web reads it from the chat's
     /// `asked`, whole in every read.
     #[serde(skip)]
@@ -858,6 +877,7 @@ impl ChatRow {
             word: None,
             listed_only: false,
             unnamed: None,
+            deploy: None,
             asked: Vec::new(),
         }
     }
@@ -1642,12 +1662,25 @@ fn note_row(entry: &ChatEntry, names: &Names) -> Option<ChatRow> {
             ok,
             commit,
             live,
-        } => Some(ChatRow::new(
-            RowKind::Note,
-            row_key(entry, DEPLOY_NOTE),
-            entry,
-            deploy_end_words(*release, *ok, commit, live),
-        )),
+            since,
+            at,
+        } => {
+            let mut row = ChatRow::new(
+                RowKind::Note,
+                row_key(entry, DEPLOY_NOTE),
+                entry,
+                deploy_end_words(*release, *ok, commit, live),
+            );
+            row.deploy = Some(DeployEnd {
+                release: *release,
+                ok: *ok,
+                commit: commit.clone(),
+                since: since.clone(),
+                live: live.clone(),
+                at: *at,
+            });
+            Some(row)
+        }
         ChatEvent::MoveFailed { to, reason, .. } => Some(ChatRow::new(
             RowKind::Note,
             row_key(entry, &format!("move-failed-{to}")),
@@ -1812,5 +1845,36 @@ mod tests {
         );
         assert_eq!(say(end(true, true, &[])), "\u{2713} released 7f1d963c");
         assert_eq!(say(end(false, false, &[])), "\u{2717} deploy failed");
+    }
+
+    /// What the note opens onto is data of the row, from the event: its tasks and its range. An
+    /// event from before the range was stored has its tasks and no range.
+    #[test]
+    fn a_deploy_note_carries_its_tasks_and_range() {
+        let deploy = |event: serde_json::Value| {
+            let mut value = serde_json::json!({"unix_ms": 1, "kind": "deploy_ended"});
+            value
+                .as_object_mut()
+                .unwrap()
+                .extend(event.as_object().unwrap().clone());
+            let entry = serde_json::from_value::<ChatEntry>(value).unwrap();
+            let rows = chat_rows(&[&entry], &[], &[], &[], &Names { own: "p" });
+            rows[0].deploy.clone().expect("a deploy note has its data")
+        };
+        let new = deploy(
+            serde_json::json!({"release": false, "ok": true, "commit": "7f1d963c0000",
+            "live": [640, 641], "since": "3a91c0de1111", "at": 5000}),
+        );
+        assert_eq!(
+            (new.live, new.since.as_deref(), new.at, new.commit.as_str()),
+            (vec![640, 641], Some("3a91c0de1111"), 5000, "7f1d963c0000")
+        );
+        let old = deploy(
+            serde_json::json!({"release": true, "ok": false, "commit": "7f1d963c0000", "live": [640]}),
+        );
+        assert_eq!(
+            (old.live, old.since, old.at, old.ok, old.release),
+            (vec![640], None, 0, false, true)
+        );
     }
 }

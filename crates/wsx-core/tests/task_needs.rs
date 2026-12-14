@@ -507,6 +507,7 @@ fn each_state_wait_and_ask_has_one_word(state: &std::path::Path) {
             duration_ms: 100,
             output: None,
             live: named,
+            since: None,
         };
         store::append_deploy(WORDS, &record).unwrap();
     };

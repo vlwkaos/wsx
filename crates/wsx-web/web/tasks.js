@@ -14,6 +14,7 @@ import { markFound, useReply } from "./reply.js";
 import { useGesture, useKey } from "./interact.js";
 import { copyAct, CopyCard, notApplied } from "./copy.js";
 import { MediaPage } from "./media.js";
+import { DeployNote, DeployPage } from "./deploy.js";
 import { RoutineActions, routineAct, routineRow, useRoutines } from "./routines.js";
 import { shownTrays, TRAYS, trayCounts, trayWords, useTray } from "./trays.js";
 import { PanelsButton, PanelsPage } from "./panels.js";
@@ -475,6 +476,7 @@ function Sheet({ label, fit = false, side = false, onClose, children }) {
 const SHEETS = {
   panels: { Page: PanelsPage, label: "Panels", fit: true },
   media: { Page: MediaPage, label: "Media" },
+  deploy: { Page: DeployPage, label: "Deploy" },
   thread: { Page: ThreadPage, label: "Thread", side: true },
 };
 
@@ -775,6 +777,7 @@ export function Manager({ project: id, sheet = null, task = null, item = null, c
   }
   const { main: rows, bars } = threadsOf(everything);
   const openThread = (key) => { location.hash = sheetHash(id, "thread", key); };
+  const openDeploy = (key) => { location.hash = sheetHash(id, "deploy", key); };
   if (pending && !sent.thread) {
     const last = rows.at(-1);
     const grouped = last?.kind === "message" && last.author === "owner";
@@ -816,7 +819,7 @@ export function Manager({ project: id, sheet = null, task = null, item = null, c
     : row.kind === "need" ? (inThread ? null : html`<${NeedLine} key=${row.key} row=${row} fresh=${isNew} onOpen=${openThread} />`)
     : row.kind === "ask" ? html`<${AskBubble} key=${row.key} project=${id} row=${row} words=${words} fresh=${isNew}>
         <${AskActions} project=${id} room=${room} need=${row.turn} /></${AskBubble}>`
-    : html`<${Note} key=${row.key} row=${row} />`;
+    : html`<${Note} key=${row.key} row=${row} onOpen=${openDeploy} />`;
   };
   // ^ What the rows read besides their own fields: a new day (a row's time says its day once it is
   // not today's, lib.js `clock`) and the project names (what `<project> #n` reads, `withChips`).
@@ -901,7 +904,7 @@ export function Manager({ project: id, sheet = null, task = null, item = null, c
 }
 
 // A rotation or a stop of the manager, said once.
-// A deploy's end (`DEPLOY_NOTE`) leads with its mark, in the accent (done) or danger color, and says when.
-const Note = ({ row }) => html`<p class="note" data-tone=${row.danger ? "danger" : null}>${row.key.startsWith("deployed-")
-  ? html`<span style=${`color: var(--color-${row.text.startsWith("\u2713") ? "accent" : "danger"})`}>${row.text.slice(0, 1)}</span>${row.text.slice(1)} · ${clock(row.at)}`
-  : row.text}</p>`;
+// A deploy's end (`row.deploy`) opens what it put live (deploy.js).
+const Note = ({ row, onOpen }) => row.deploy
+  ? html`<${DeployNote} row=${row} onOpen=${onOpen} />`
+  : html`<p class="note" data-tone=${row.danger ? "danger" : null}>${row.text}</p>`;

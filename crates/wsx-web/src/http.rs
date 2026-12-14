@@ -116,6 +116,7 @@ pub(crate) fn routes() -> Table {
             tasks_routine_act,
         )
         .get("/api/tasks/{project}/media", tasks_media)
+        .get("/api/tasks/{project}/deploy", tasks_deploy)
         .post("/api/tasks/{project}/say", tasks_say)
         .get("/api/tasks/{project}/t/{task}", task_detail)
         .post("/api/tasks/{project}/t/{task}/{action}", task_act)
@@ -1422,6 +1423,33 @@ struct MediaQuery {
     kind: Option<String>,
     /// The previous page's `next`.
     before: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct DeployQuery {
+    commit: String,
+    since: Option<String>,
+    at: Option<u64>,
+}
+
+/// What a deploy's end note opens onto (docs/web-client.md "Deploy note").
+async fn tasks_deploy(
+    State(app): State<Shared>,
+    Paired(_): Paired,
+    UrlPath(project): UrlPath<u64>,
+    Query(query): Query<DeployQuery>,
+) -> Outcome<Json<crate::tasks::DeployView>> {
+    tasks_allowed(&app, false)?;
+    with_scope(&app, project, move |scope| {
+        crate::tasks::deploy_view(
+            scope,
+            &query.commit,
+            query.since.as_deref(),
+            query.at.unwrap_or(0),
+        )
+    })
+    .map(Json)
 }
 
 /// One page of the project's media archive (docs/tasks.md "Media").

@@ -738,6 +738,16 @@ fn failed_tail(text: &str) -> String {
     tail[start..].to_string()
 }
 
+/// The commit of the newest successful run of `kind` among `records`: where what the next run
+/// ships begins.
+pub fn previous_success(records: &[DeployRecord], kind: DeployKind) -> Option<&str> {
+    records
+        .iter()
+        .rev()
+        .find(|record| record.kind == kind && record.exit == Some(0))
+        .map(|record| record.commit.as_str())
+}
+
 /// The landed tasks a deploy or release of `commit` puts live: those whose landed commit it
 /// holds and the previous success of its kind did not. `records`: the ones before this run. None
 /// when git cannot list them. ref: docs/tasks.md "Deploy and release"
@@ -748,11 +758,7 @@ pub fn made_live(
     kind: DeployKind,
     commit: &str,
 ) -> Option<Vec<u32>> {
-    let previous = records
-        .iter()
-        .rev()
-        .find(|record| record.kind == kind && record.exit == Some(0))
-        .map(|record| record.commit.as_str());
+    let previous = previous_success(records, kind);
     let commits = copy::commits_in(main, previous, commit).ok()?;
     let mut live: Vec<u32> = project_tasks(project_id)
         .unwrap_or_default()

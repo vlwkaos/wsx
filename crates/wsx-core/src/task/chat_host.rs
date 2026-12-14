@@ -266,6 +266,12 @@ pub enum ChatEvent {
         commit: String,
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         live: Vec<u32>,
+        /// `DeployRecord::since`, the start of what the note opens onto.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        since: Option<String>,
+        /// `DeployRecord::unix_ms`, which finds the record (its output when it failed).
+        #[serde(default, skip_serializing_if = "is_zero")]
+        at: u64,
     },
     /// The router could not fork the owner's message `message` into chat `to`; the owner says it
     /// again.

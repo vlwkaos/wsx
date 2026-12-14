@@ -247,6 +247,12 @@ The device's budget is 240 requests a minute (`Paired`, `crates/wsx-web/src/http
 - One owner: `wsx_core::media_store`, which `wsx web serve` and the TUI both call. `media/index.json` is the only truth: no process keeps a copy, and every write and cleanup takes `media/index.lock` and reads it again, so several processes share one store. A file no entry lists is removed once untouched for an hour (another process's upload or copy in the making is younger). An index that cannot be read fails writes and removes nothing.
 - Store: `media/<sha256>.<ext>`, URL `media/<sha256>.<ext>`. Responses are `Cache-Control: private, max-age=<seconds left>, immutable`. An entry is removed when its TTL ends, or oldest first when a new file would exceed the quota. Uploading the same bytes again restarts that entry's TTL. Partly received uploads are not counted against the quota. Single-range requests are supported.
 
+## Deploy note
+
+A deploy's or release's end is one note in the main chat (`✓ #668 live`, `✓ deployed 7f1d963c`, `✗ deploy failed`, `docs/tasks.md` "Deploy and release") that ends in `›` after its time and is a button. A tap opens the Deploy sheet (`#/c/<chat>/deploy/deployed-<id>`, `deploy.js`), found by the row's key among the chat's rows: **Put live** (each task the row carries, its title and `#n`, a link to its thread as everywhere), **Output** (a failed run's, from its deploy record) and **Commits** (short id and subject of `since..commit`, newest first, at most 50). A part with nothing in it is not drawn; a note from before the range was stored shows its tasks only.
+
+The sheet's only read is `GET api/tasks/<project>/deploy?commit=<hex>[&since=<hex>][&at=<unix_ms>]` (`task_view`): the commits come from `git log` in the project's checkout (ids are hex, never an option), the output from the record whose `unix_ms` is `at`. The tasks and the range come from the row, not from the note's text.
+
 ## PWA and push
 
 The manifest has 192 and 512 px PNG icons. The service worker caches the shell and serves it when offline; API and media requests are never cached by it. A subscription endpoint must be on one of `push.service_origins` (default: FCM, Mozilla and Apple).

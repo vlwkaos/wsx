@@ -203,11 +203,12 @@ export function chatPlace(name) {
   return {};
 }
 // ^ The sheets over a chat.
-const SHEET_NAMES = { __proto__: null, task: "task", panels: "panels", media: "media", rename: "rename", thread: "thread" };
+const SHEET_NAMES = { __proto__: null, task: "task", panels: "panels", media: "media", deploy: "deploy", rename: "rename", thread: "thread" };
 const sheetOf = (name, arg) => {
   const sheet = SHEET_NAMES[name];
   // ^ An older link to a task's page opens its thread.
   if (sheet === "task") return Number(arg) ? { sheet: "thread", item: `task-${Number(arg)}` } : {};
+  if (sheet === "deploy") return /^deployed-\d+$/.test(arg ?? "") ? { sheet, item: arg } : {};
   if (sheet === "thread") return /^[a-z]+-[\w-]+$/.test(arg ?? "") ? { sheet, item: arg } : {};
   return sheet ? { sheet } : {};
 };

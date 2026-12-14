@@ -1212,6 +1212,31 @@ pub fn commits_in(main: &Path, from: Option<&str>, to: &str) -> Result<Vec<Strin
     Ok(list.lines().map(str::to_string).collect())
 }
 
+/// How many commits `commit_lines` lists.
+pub const MAX_LISTED_COMMITS: usize = 50;
+
+/// The commits in `from..to` (all of `to` when `from` is none), newest first, as `(short id,
+/// subject)`: at most `MAX_LISTED_COMMITS`, and whether there were more.
+pub fn commit_lines(
+    main: &Path,
+    from: Option<&str>,
+    to: &str,
+) -> Result<(Vec<(String, String)>, bool)> {
+    let max = format!("--max-count={}", MAX_LISTED_COMMITS + 1);
+    let list = read(
+        main,
+        &["log", &max, "--format=%h%x09%s", &commit_range(from, to)],
+    )?;
+    let mut lines: Vec<(String, String)> = list
+        .lines()
+        .filter_map(|line| line.split_once('\t'))
+        .map(|(id, subject)| (id.to_string(), subject.to_string()))
+        .collect();
+    let more = lines.len() > MAX_LISTED_COMMITS;
+    lines.truncate(MAX_LISTED_COMMITS);
+    Ok((lines, more))
+}
+
 fn commit_range(from: Option<&str>, to: &str) -> String {
     from.map_or_else(|| to.to_string(), |from| format!("{from}..{to}"))
 }

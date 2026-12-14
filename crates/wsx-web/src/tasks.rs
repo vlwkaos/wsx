@@ -2374,6 +2374,14 @@ pub fn overviews(app: &App) -> Outcome<Vec<Overview>> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_deploy_range_is_hex_ids_never_an_option() {
+        assert!(super::hex_id("7f1d963c0a").is_ok());
+        for bad in ["--output=/tmp/x", "main", "7f1d96", "7f1d963c0a;ls"] {
+            assert!(super::hex_id(bad).is_err(), "{bad}");
+        }
+    }
+
     use super::*;
 
     /// The tests that set `XDG_STATE_HOME` run one at a time.
@@ -2755,4 +2763,57 @@ mod tests {
         assert_eq!(payload["tag"], "wsx-site-agent-12");
         assert!(opens_a_place(payload["url"].as_str().unwrap()));
     }
+}
+
+/// What a deploy's end note opens onto (`GET api/tasks/<project>/deploy`): the commits it
+/// shipped, `since..commit`, newest first, and a failed run's output from its record.
+#[derive(Serialize, TS)]
+pub struct DeployView {
+    commits: Vec<DeployCommit>,
+    /// More commits than `commits` lists.
+    more: bool,
+    output: Option<String>,
+}
+
+#[derive(Serialize, TS)]
+struct DeployCommit {
+    id: String,
+    subject: String,
+}
+
+/// A commit id as `git log` takes it from the page: hex only, so it is never an option.
+fn hex_id(text: &str) -> Outcome<&str> {
+    match (7..=64).contains(&text.len()) && text.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+        true => Ok(text),
+        false => Err(Fault::new(400, "bad_commit", "a commit is its hex id")),
+    }
+}
+
+/// `at`: the deploy record's `unix_ms` (`ChatEvent::DeployEnded::at`), 0 when the note has none.
+pub fn deploy_view(
+    scope: &Scope,
+    commit: &str,
+    since: Option<&str>,
+    at: u64,
+) -> Outcome<DeployView> {
+    let commit = hex_id(commit)?;
+    let since = since.map(hex_id).transpose()?;
+    // ^ A commit that git no longer has lists nothing; the note still shows its tasks.
+    let (lines, more) = copy::commit_lines(&scope.path, since, commit).unwrap_or_default();
+    let output = match at {
+        0 => None,
+        at => task::store::read_deploys(&scope.store)
+            .map_err(internal)?
+            .into_iter()
+            .find(|record| record.unix_ms == at)
+            .and_then(|record| record.output),
+    };
+    Ok(DeployView {
+        commits: lines
+            .into_iter()
+            .map(|(id, subject)| DeployCommit { id, subject })
+            .collect(),
+        more,
+        output,
+    })
 }

@@ -16,7 +16,7 @@ use wsx_core::git::ssh_agent;
 use wsx_core::ops;
 use wsx_core::runtime;
 use wsx_core::task::chat_host::{ApprovalAction, ApprovalLine, ChatEvent};
-use wsx_core::task::ledger::{default_ref, deploy_status, kind_name, made_live};
+use wsx_core::task::ledger::{default_ref, deploy_status, kind_name, made_live, previous_success};
 use wsx_core::task::owner::{self};
 use wsx_core::task::view::short_commit;
 use wsx_core::task::{
@@ -463,11 +463,10 @@ pub(crate) fn deploy(
     }
     let exit = status.and_then(|status| status.code());
     let succeeded = status.is_some_and(|status| status.success());
+    let before = store::read_deploys(&project_id)?;
+    let since = previous_success(&before, kind).map(str::to_string);
     let live = match succeeded {
-        true => {
-            let before = store::read_deploys(&project_id)?;
-            made_live(&project_id, &main, &before, kind, &commit)
-        }
+        true => made_live(&project_id, &main, &before, kind, &commit),
         false => None,
     };
     let record = DeployRecord {
@@ -478,6 +477,7 @@ pub(crate) fn deploy(
         unix_ms: now_unix_ms(),
         duration_ms,
         output: (!succeeded).then(|| output.clone()),
+        since,
     };
     store::append_deploy(&project_id, &record)?;
     // ^ The record has the run now: it no longer reads as running. The main chat says how it ended.
@@ -487,6 +487,8 @@ pub(crate) fn deploy(
         ok: succeeded,
         commit: commit.clone(),
         live: record.live.clone().unwrap_or_default(),
+        since: record.since.clone(),
+        at: record.unix_ms,
     };
     if let Err(error) = store::ChatDir::main(&project_id)
         .and_then(|chat| chat.map_or(Ok(()), |chat| chat.append(ended)))

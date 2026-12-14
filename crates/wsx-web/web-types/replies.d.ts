@@ -231,7 +231,18 @@ export type Decision = { choice: string, reason: string, };
 export type DecisionRow = { approval: string, approved: boolean, note: string | null, state: DecisionState, outcome: string, unix_ms: number, owner_said: number | null, action: string | null, task: number | null, session: string | null, ran: boolean, };
 export type DecisionState = "done" | "running" | "failed" | "not_run" | "dropped";
 export type Deploy = { configured: boolean, deployed?: boolean | null, behind?: number | null, };
+export type DeployCommit = { id: string, subject: string, };
+export type DeployEnd = { release: boolean, ok: boolean, commit: string, since?: string | null, live: Array<number>, 
+/**
+ * The deploy record's `unix_ms`; 0 in a note from before it was stored.
+ */
+at: number, };
 export type DeployKind = "deploy" | "release";
+export type DeployView = { commits: Array<DeployCommit>, 
+/**
+ * More commits than `commits` lists.
+ */
+more: boolean, output: string | null, };
 export type DeviceInfo = { id: string, name: string, };
 export type Done = { ok: boolean, };
 export type Dropped = { 
@@ -671,6 +682,10 @@ word?: Word | null,
  * A task's root made only so its thread is listed and opens: the main chat leaves it out.
  */
 listed_only?: boolean, 
+/**
+ * On a deploy's end note: what a tap opens (`DeployEnd`).
+ */
+deploy?: DeployEnd | null, 
 /**
  * Of a thread's root: what happened last in it (`thread::set_life`).
  */

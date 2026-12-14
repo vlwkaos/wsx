@@ -891,6 +891,10 @@ pub struct DeployRecord {
     /// record, in one from before this field or when git could not say.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub live: Option<Vec<u32>>,
+    /// The commit of the previous successful run of this kind: the commits it shipped are
+    /// `since..commit`. None for the first, and in a record from before this field.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub since: Option<String>,
 }
 
 /// `deploying.json`: the deploy or release that runs now, written by the `wsx` that runs it.
