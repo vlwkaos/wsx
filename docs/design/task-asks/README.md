@@ -1,5 +1,7 @@
 # Task asks: one row in the chat, everything else in the task's thread
 
+*The pictures this design shows (mockups, built screens, capture scripts) were removed in 0.44; `git show v0.43.0:<path>` has them.*
+
 Design of task 602 (owner, wsx chat, 2026-12-07). Builds on the threads of #589. Nothing is built; this is for the owner to agree to or change. Two asks: one row per task and the ask in its thread (below), and a summary report a landed task opens to, so "what landed" is answered at a glance (section "Summary report of a landed task").
 
 | Part | Measured before any build (14 days of the `wsx` chat, `audit.py`) | Result |
@@ -37,31 +39,17 @@ The owner answered the open questions and asked to build now. **Decisions 1-9 be
 
 The "should be 0" of the lead replies is 5 on old logs and 0 for a reply that follows the lead's rule (one `> message <id>` per answered message; `instructions.rs` now says it in one sentence). The root is not moved when a thread has news: the replay shows only 2 cases where the move would have mattered, and moving rows is what jumbled the chat.
 
-Captures of the build on a staged log ([stage-built.py](stage-built.py), [capture-built.mjs](capture-built.mjs), [capture-tui.py](capture-tui.py)): a reply split into two rows (one in the thread, one in the chat), a thread that asks (its root reads "Asks you · 2 replies" and stays where it is), a reminder that replaced its task's row, three `pruned:` lines in one row, and the Threads list.
-
-| Screen | 390 px | 1280 px |
-|---|---|---|
-| The chat | ![](built/chat-390-dark.png) [light](built/chat-390-light.png) | [dark](built/chat-1280-dark.png), [light](built/chat-1280-light.png) |
-| The Threads list over the chat | ![](built/threads-390-dark.png) [light](built/threads-390-light.png) | [dark](built/threads-1280-dark.png), [light](built/threads-1280-light.png) |
-| A thread opened from the list | ![](built/thread-390-dark.png) [light](built/thread-390-light.png) | [dark](built/thread-1280-dark.png), [light](built/thread-1280-light.png) |
-
-| TUI | 80 columns | 160 columns |
-|---|---|---|
-| Chat mode | ![](built/tui-chat-80.png) | ![](built/tui-chat-160.png) |
-| `T`: the Threads list | ![](built/tui-threads-80.png) | ![](built/tui-threads-160.png) |
-| Enter: the thread | ![](built/tui-thread-80.png) | ![](built/tui-thread-160.png) |
+Captures of the build on a staged log (stage-built.py, capture-built.mjs, capture-tui.py): a reply split into two rows (one in the thread, one in the chat), a thread that asks (its root reads "Asks you · 2 replies" and stays where it is), a reminder that replaced its task's row, three `pruned:` lines in one row, and the Threads list.
 
 **Built: all of the above (a-f), and the model of "Proposal" below:** one `needs::TaskNeed` per waiting task (`#N: what to do`, the ask with its pictures and choices) is the chat's row, the thread's first message, the For you row and the push; the landed row says the first line of `changed`; the TUI shows the report beside the chat; the lead's instructions say not to retell. Where it differs from the proposal: an approval keeps *Deny* / *Approve* on its For you row (one with no task has no thread); the reminder post "waits on you for 4 h" stays and folds into the task's row; the For you pill still counts items, so a task with two To check items counts two under one row. Not built: the "Waiting on" sentence of a worker's own check-run (decision 9).
 
 A task with a pending approval of its own is only that approval, in every list and count. A waiting task's chat row gets its thread's bar once the thread holds more than the ask and its To check items (web and TUI).
-
 
 ## Audit: every path by which a task reaches the owner
 
 | # | Path | Code owner | In 14 days |
 |---|---|---|---|
 | 1 | A task waits on the owner (`waits_on.kind = owner`/`asks`/`plan`: a blocked question, a plan stop, a mockup turn that stops) as a status line | `task::status` `waits_on`, `wakes_its_chat`; `chat_host` event lines | 30 lines, 25 stops (a task and an hour) |
-| 2 | The lead retells it in a chat reply, often with `![..](task/<n>/<path>)` and a table | lead instructions, `task/instructions.rs` (lines "show an open task's picture in chat", "first question"); `ChatEvent::Reply { asks }` | 172 lead replies: 26 ask, 13 carry a task picture, 34 carry a table |
 | 3 | A pushed need: "#N waits on you for 4 h 0 min" as a chat reply (`post`) | `ChatEvent::Reply { post }` | 43 posts, 39 of them these reminders |
 | 4 | To check items after a land: pass / fail / reply | `task::checks` `CheckItem`, `checks.jsonl`; web `CheckingRow`, bubble `check-<id>`; TUI `Item::Check` | 19 items over 8 tasks, 18 with pictures; 12 passed, 6 replied, 1 failed |
 | 5 | Approvals (deploy, release, push) | `approvals.jsonl`; `YouSource::Approval` | 0 requests in the window |
@@ -134,25 +122,11 @@ stateDiagram-v2
 
 Made with the web client's own components and `app.css` (`mock.js`, new rules only in `mock.css`) and the TUI as text (`tui-frames.mjs`); `node docs/design/task-asks/render.mjs` redraws them and lints the web ones (0 errors).
 
-| | 390 px dark | 390 px light | 1280 px dark | 1280 px light |
-|---|---|---|---|---|
-| Chat: a quiet row, two needs-you rows | ![](chat-390-dark.png) | ![](chat-390-light.png) | ![](chat-1280-dark.png) | ![](chat-1280-light.png) |
-| Thread of #598: question, pictures, options | ![](thread-390-dark.png) | ![](thread-390-light.png) | ![](thread-1280-dark.png) | ![](thread-1280-light.png) |
-| Thread of #601: look at pictures, pass / fail / reply | ![](check-390-dark.png) | ![](check-390-light.png) | ![](check-1280-dark.png) | ![](check-1280-light.png) |
-| For you | ![](foryou-390-dark.png) | ![](foryou-390-light.png) | ![](foryou-1280-dark.png) | ![](foryou-1280-light.png) |
-
-| TUI | 80 columns | 160 columns |
-|---|---|---|
-| Chat | ![](tui-chat-80.png) | ![](tui-chat-160.png) |
-| Thread of #598 | ![](tui-thread-80.png) | ![](tui-thread-160.png) |
-| Thread of #601 | ![](tui-look-80.png) | ![](tui-look-160.png) |
-| For you | ![](tui-for-you-80.png) | ![](tui-for-you-160.png) |
-
 ## Summary report of a landed task
 
 Second ask (owner, wsx 6672, with a phone screenshot of #589's sheet: "Landed", then folded "More", "Report · 4 checks passed · To check: 0 items · 2 left open", "Messages · 3", "History"): "cant know what landed in glance because everything is folded". Mockups only; nothing is built.
 
-![](report-390-dark.png) ![](report-390-light.png) ![](report600-390-dark.png) ![](report600-390-light.png)
+   
 
 ### The problem, from the stored results
 
@@ -200,7 +174,7 @@ An open task shows the same top with its own state: `Ready · not landed` and th
 
 The report is the **top of the task's sheet**, not an item in the thread. A thread is a conversation in time order: asks, answers, To check items; its first item scrolls away as it grows, and the report must not (it changes with each revision, r2 to r3). So one surface per task: the report on top, the thread's items under it (Messages, the ask, To check). From the chat, a landed task's row opens that surface (as an asking row opens its thread, same open/close as #589); its chat row carries the first line of "What changed" after the state word, so the chat answers "what landed" per task without opening anything:
 
-![](landed-390-dark.png) ![](landed-390-light.png)
+ 
 
 ### The title: the heading under the bar, whole
 
@@ -225,7 +199,7 @@ Left open and To check do not show while the task runs (nothing to say yet). An 
 
 Real data and mockup words: the label, the log line, the check runs and the times are stored (`600/log.jsonl`: check_run entries at 06:38, 06:41, 06:46, 06:56 exit 1, 07:06, 07:08). The three "Will deliver" lines are written here as the plan step would write them, from #600's stored plan result and prompt.
 
-![](running-390-dark.png) ![](running-390-light.png)
+ 
 
 ### The cause, and the change at its owner
 
@@ -246,20 +220,6 @@ Other fields are fine as stored: `evidence` and `left_open` are good when the st
 Deleted: `TaskTitle` in the sheet bar (the bar says number and state; the title is a heading), the `Report` fold (`PARTS`, `partBody`, `checkNote`, `reportNote` in `task.js`), the summary and "Decided:" text in `More` (`story.js` `TaskStory`) for a landed task, the report's `Evidence`/`To check` headings as separate folds. Added: `changed` (one string list), one derived line (`live`), the report block (web and TUI). Stored anew: `changed` only.
 
 Files after agreement: `crates/wsx-core/src/task/{mod,report,ledger,view}.rs` (field, schema, live fact, the detail JSON), `crates/wsx/src/task/claude.rs` (the rule), `crates/wsx-web/web/{task,story,tasks,bubbles}.js` and `app.css` (the top, the row's line), `crates/wsx/src/ui/task_chat.rs` (the TUI report and row line; Assuming: the TUI has no landed-task view today, since a search of `crates/wsx/src/ui` for the sheet's words found none), `docs/tasks.md`, `docs/web-client-tasks.md`.
-
-| Web | 390 px dark | 390 px light | 1280 px dark | 1280 px light |
-|---|---|---|---|---|
-| Chat, two landed rows | ![](landed-390-dark.png) | ![](landed-390-light.png) | ![](landed-1280-dark.png) | ![](landed-1280-light.png) |
-| #589 report | ![](report-390-dark.png) | ![](report-390-light.png) | ![](report-1280-dark.png) | ![](report-1280-light.png) |
-| #600 report | ![](report600-390-dark.png) | ![](report600-390-light.png) | ![](report600-1280-dark.png) | ![](report600-1280-light.png) |
-| #600 running | ![](running-390-dark.png) | ![](running-390-light.png) | ![](running-1280-dark.png) | ![](running-1280-light.png) |
-
-| TUI | 80 columns | 160 columns |
-|---|---|---|
-| Chat, two landed rows | ![](tui-landed-80.png) | ![](tui-landed-160.png) |
-| #589 report | ![](tui-report-80.png) | ![](tui-report-160.png) |
-| #600 report | ![](tui-report600-80.png) | ![](tui-report600-160.png) |
-| #600 running | ![](tui-running-80.png) | ![](tui-running-160.png) |
 
 At 390 px #600's report shows all four blocks on the first screen; #589's shows state, What changed, Proof and the first Left open item (its two left-open items are long). Nothing is behind a tap except Messages, History and "more"; the running sheet fits whole on the first screen (its underlay chat in the mockup is the landed one, a mock shortcut).
 

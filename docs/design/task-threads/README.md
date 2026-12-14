@@ -1,5 +1,7 @@
 # Reply and thread: one way to answer a message
 
+*The pictures this design shows (mockups, built screens, capture scripts) were removed in 0.44; `git show v0.43.0:<path>` has them.*
+
 Owner wsx 7063: "reply and thread are very confused in this version". Today Reply on a bubble writes a quote that stays in the main chat, while a thread holds task talk and To check answers; the owner cannot tell where a reply goes. This file lists every path a reply takes (read from `thread::place`, `chat::placed`, web `reply.js`, `tasks.js`, `threads.js`, the TUI's `r`) and the one path after. The thread rules are in [../task-threads.md](../task-threads.md).
 
 ## Paths today
@@ -42,30 +44,10 @@ Deleted by it: the quote chip and `reply` state of the manager composer and `rep
 
 ## Pictures (the real build, 390 px; the proposal's screens are the thread page the build already has, with the log the proposal writes)
 
-| Today: Reply on a bubble | Reply puts a quote over the composer | The answer stays in the main chat |
-|---|---|---|
-| ![menu](reply-pick/today-1-menu.png) | ![quote chip](reply-pick/today-2-reply.png) | ![main chat](reply-pick/today-3-main.png) |
-
-| After: Reply opens the thread, composer in it | What is written there stays there | The main chat afterwards: root and its bar |
-|---|---|---|
-| ![thread](reply-pick/after-1-thread.png) | ![exchange](reply-pick/after-2-thread.png) | ![main chat](reply-pick/after-3-main.png) |
-
-| TUI today: `r` on a question | TUI after: `r` opens the thread | TUI main chat afterwards |
-|---|---|---|
-| ![r](reply-pick/tui-today-r.png) | ![thread](reply-pick/tui-after-thread.png) | ![main](reply-pick/tui-after-main.png) |
-
 `CHROME_BIN=<a script adding --no-sandbox> node docs/design/task-threads/reply-pick/render.mjs` (after `cargo build -p wsx -p wsx-daemon`) writes them; `tui.py` paints the terminal's.
 
 ## Built (the owner picked A, wsx 7197)
 
 Web: `replyTo` in `tasks.js` opens the thread (`openThread`) of the row's key, or its thread when it is in one, or the task's for a To check item, and `focusThread` focuses its composer; `reply.js`'s menu passes the row's `data-key`. The manager composer has no quote chip and no `reply` state; the thread composer's `reply` is the fixed quote that keeps the lead's answer there (`threadReply`). TUI: `r` calls `reply_in` (opens `reply-<id>` or the item's `task-<n>`, message line focused); `reply_to`, the `reply` field and the "Reply to “…”:" prompt are gone; a To check item's Reply keeps the item as what the thread's next message answers (web `aimed`, TUI `answers_check`, used once), so `> check <id>` is still sent in `task-<n>` and closes it as replied. Core: `place` is unchanged (a thread's `thread` key already places the message and the lead's answer); a quote of a main-chat row with no thread (an older log) still stays in the main chat. Kept as decided: the session chat's quote Reply, the TUI replying only to a question or a To check item. Proof: `a_reply_from_the_main_chat_lands_in_that_messages_thread` in `crates/wsx-core/tests/chat_threads.rs`; the pictures below come from the build.
-
-| Reply menu on a bubble | Reply opened the thread, composer focused | What is written there stays there | The main chat: root and its bar |
-|---|---|---|---|
-| ![menu](reply-built/built-1-menu.png) | ![thread](reply-built/built-2-thread.png) | ![exchange](reply-built/built-3-thread.png) | ![main chat](reply-built/built-4-main.png) |
-
-| TUI: `r` on a question | TUI main chat afterwards |
-|---|---|
-| ![thread](reply-built/tui-built-thread.png) | ![main](reply-built/tui-built-main.png) |
 
 `CHROME_BIN=<a script adding --no-sandbox> node docs/design/task-threads/reply-built/render.mjs` (after `cargo build -p wsx -p wsx-daemon`) writes them.

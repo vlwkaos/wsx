@@ -1,5 +1,7 @@
 # Threads: a reply or an ask opens one; To check is asked after live
 
+*The pictures this design shows (mockups, built screens, capture scripts) were removed in 0.44; `git show v0.43.0:<path>` has them.*
+
 Design of task 589 (owner wsx 6419 and 6325; replaces the task thread of task 580). The owner approved it on 2026-12-06 (wsx 6553: "do everything here approved for the thread"); see [Decisions](#decisions). Built in task 589: wsx-core `task::thread` places the rows, the web and the TUI draw them ([Built](#built)).
 
 | Part | Measured before any build | Result |
@@ -208,7 +210,7 @@ a: a reply opens a thread. b: a task is a thread (#580). c: a row that asks the 
 
 ### To check: the last 30 landed tasks (#510 to #579)
 
-9 of them had items, 24 in all. "Captures were enough" is judged by hand, one reason per item in [labels.tsv](task-threads/labels.tsv).
+9 of them had items, 24 in all. "Captures were enough" is judged by hand, one reason per item in labels.tsv.
 
 | Items, by when answered | Before the land | Between land and live | After live | All |
 |---|---|---|---|---|
@@ -230,24 +232,11 @@ a: a reply opens a thread. b: a task is a thread (#580). c: a row that asks the 
 | TUI | a bar under a root (`↳ asks you · 2 replies · ...`, a dot when unread) is a link (`[`/`]`, Enter); `T` lists the threads (`thread::listed`), Enter opens one; the thread shows in place of the chat, `<chat> › Thread`; Esc goes back; Enter on an open question opens its thread |
 | Not built | a `message <id>` mention as a thread chip in words; a To check item's thread in the TUI (its replies stay in the chat there, as the item is no chat row) |
 
-Captures of the first build (before 6685: the open ask moved to the chat's end; the current ones are in [task-asks/README.md](task-asks/README.md) "Built, and what the replay says") on a staged log ([stage-built.py](task-threads/stage-built.py), [capture-built.mjs](task-threads/capture-built.mjs)):
-
-| Screen | 390 px | 1280 px |
-|---|---|---|
-| The chat: a root's bar, the thread's open ask last | ![](task-threads/built/chat-390-dark.png) [light](task-threads/built/chat-390-light.png) | [dark](task-threads/built/chat-1280-dark.png), [light](task-threads/built/chat-1280-light.png) |
-| A thread opened from its bar | ![](task-threads/built/thread-390-dark.png) [light](task-threads/built/thread-390-light.png) | [dark](task-threads/built/thread-1280-dark.png), [light](task-threads/built/thread-1280-light.png) |
-| For you: Reply on a question opens its thread | ![](task-threads/built/foryou-390-dark.png) [light](task-threads/built/foryou-390-light.png) | [dark](task-threads/built/foryou-1280-dark.png), [light](task-threads/built/foryou-1280-light.png) |
+Captures of the first build (before 6685: the open ask moved to the chat's end; the current ones are in [task-asks/README.md](task-asks/README.md) "Built, and what the replay says") on a staged log (stage-built.py, capture-built.mjs):
 
 ## Mockups
 
-`node docs/design/task-threads/render.mjs` draws them with the client's `app.css`, bubbles, composer, task chip and For you rows; [mock.js](task-threads/mock.js) composes the screens, [mock.css](task-threads/mock.css) holds the new styles.
-
-| Screen | 390 px | 1280 px |
-|---|---|---|
-| The main chat after the owner replied to the lead's question: its bar, and the ask at the end | ![](task-threads/chat-390-dark.png) [light](task-threads/chat-390-light.png) | [dark](task-threads/chat-1280-dark.png), [light](task-threads/chat-1280-light.png) |
-| The thread it opens, at the lead's new ask | ![](task-threads/thread-390-dark.png) [light](task-threads/thread-390-light.png) | [dark](task-threads/thread-1280-dark.png), [light](task-threads/thread-1280-light.png) |
-| The main chat mentioning the thread and a task | ![](task-threads/mention-390-dark.png) [light](task-threads/mention-390-light.png) | [dark](task-threads/mention-1280-dark.png), [light](task-threads/mention-1280-light.png) |
-| For you: the tapped ask opens its thread | ![](task-threads/foryou-390-dark.png) [light](task-threads/foryou-390-light.png) | [dark](task-threads/foryou-1280-dark.png), [light](task-threads/foryou-1280-light.png) |
+`node docs/design/task-threads/render.mjs` draws them with the client's `app.css`, bubbles, composer, task chip and For you rows; mock.js composes the screens, mock.css holds the new styles.
 
 ## Decisions
 

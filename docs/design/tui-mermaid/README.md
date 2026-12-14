@@ -1,5 +1,7 @@
 # TUI chat: mermaid drawings (task 612)
 
+*The pictures this design shows (mockups, built screens, capture scripts) were removed in 0.44; `git show v0.43.0:<path>` has them.*
+
 The owner (wsx 6886): "the transcript diagram mermaid rendering is a bit weird? can we take it from
 pi's (or pyg's) version?"
 
@@ -11,14 +13,6 @@ as node does.
 
 Real `wsx chat` in a private terminal (`capture.py`), blocks from this repository's docs. "Before" is
 the `mermaid-text` build.
-
-| | before | now |
-|---|---|---|
-| left to right, with labels | ![](today-left-right.png) | ![](built-left-right.png) |
-| top down, with decisions | ![](today-top-down.png) | ![](built-top-down.png) |
-| state diagram | ![](today-state.png) | ![](built-state.png) |
-| 80 columns: drawn top to bottom, as the web does | ![](today-narrow.png) | ![](built-narrow.png) |
-| a sequence diagram wider than the chat | | ![](built-too-wide.png) |
 
 ## All blocks
 

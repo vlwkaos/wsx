@@ -1,5 +1,7 @@
 # TUI chat mode: mouse, markdown, parity with the web (task 598)
 
+*The pictures this design shows (mockups, built screens, capture scripts) were removed in 0.44; `git show v0.43.0:<path>` has them.*
+
 How chat mode behaves is `docs/tasks.md` "TUI". This file keeps the decisions, what is left and
 the pictures. **built-\*** are real captures of `wsx chat` from a fixture wsx in a private PTY
 (`cargo build -p wsx -p wsx-daemon && python3 -B docs/design/tui-chat-markdown/capture.py`);
@@ -26,23 +28,6 @@ the pictures. **built-\*** are real captures of `wsx chat` from a fixture wsx in
 | Inline images | a proposal (below); the image line opens the file |
 
 ## Pictures
-
-| | 80 columns | 160 columns |
-|---|---|---|
-| markdown, today | ![](today-markdown-80.png) | ![](today-markdown-160.png) |
-| markdown | ![](built-markdown-80.png) | ![](built-markdown-160.png) |
-| Home, today | | ![](today-home-160.png) |
-| Home (a sidebar at 160) | ![](built-home-80.png) | ![](built-home-160.png) |
-| message line, today | ![](today-compose-80.png) | ![](today-compose-160.png) |
-| message line wraps | ![](built-compose-80.png) | ![](built-compose-160.png) |
-| events, today | ![](today-events-80.png) | ![](today-events-160.png) |
-| events | ![](built-events-80.png) | ![](built-events-160.png) |
-| folders | ![](built-folders-80.png) | ![](built-folders-160.png) |
-| a folder folded | ![](built-folded-80.png) | ![](built-folded-160.png) |
-| the `@` list | ![](built-lists-80.png) | ![](built-lists-160.png) |
-| a working lead, its row | ![](built-busy-home-80.png) | ![](built-busy-home-160.png) |
-| a working lead, its chat | ![](built-busy-chat-80.png) | ![](built-busy-chat-160.png) |
-| attached files (sent above, waiting below) | ![](built-attach-80.png) | ![](built-attach-160.png) |
 
 The working lead is a stand-in on the chat host's socket that answers `busy`: the task's boundary
 starts no host.

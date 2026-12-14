@@ -1,24 +1,10 @@
 # Private chats: a copy of the project to edit, then Apply or Drop
 
+*The pictures this design shows (mockups, built screens, capture scripts) were removed in 0.44; `git show v0.43.0:<path>` has them.*
+
 Task 625. Owner (wsx 7219, 7223 "이렇게햐보자", option B over A): a private chat that opens in a repo gets its own copy of the project inside its chat folder. Its agent edits and commits only there; the main checkout stays read-only to it. The copy is inside the chat folder, so it is already in every other agent's `deny_read`. The owner sees the diff against main and presses Apply or Drop. Only after Apply can another agent read the changes.
 
 Built as picked below (`docs/tasks.md` "Private chats" is the contract). The pictures are the built `wsx chat` and web client on a private chat with a changed copy: `python3 -B docs/design/private-copy/capture.py` (web: `web.mjs`, `design-lint.js` 0 errors). No agent runs: the script clones and edits the copy itself, and takes out of `refused-390.png` the row a host writes when its agent cannot start inside a sandbox.
-
-| Web | 390 px | 1280 px |
-|---|---|---|
-| The changes card in the chat; the bar says "3 files not applied" | ![](chat-390.png) | ![](chat-1280.png) |
-| A file's hunks, opened on the card | ![](diff-390.png) | |
-| Apply refused: the project changed the same file; nothing touched | ![](refused-390.png) | |
-| After Apply: a line in the chat | ![](applied-390.png) | |
-| Close with changes: Cancel, Drop, Apply | ![](close-390.png) | |
-| Home: the chat's row says "3 files not applied" | ![](home-390.png) | ![](home-1280.png) |
-
-| Terminal | 80 columns | 160 columns |
-|---|---|---|
-| The `changes` card at the end of the chat; `A`, `D`, Enter | ![](tui-chat-80.png) | ![](tui-chat-160.png) |
-| Enter: the files and their hunks | ![](tui-files-80.png) | |
-| `A`: asked once | ![](tui-apply-80.png) | |
-| `d` (close chat) on Home with changes | ![](tui-close-80.png) | |
 
 - **Where the changes show.** On the web a card from the chat's agent under the chat's rows, with the files and the two buttons, and a count in the bar. In the terminal a `changes` card at the end of the chat; `A` applies and `D` drops (capitals, like `L` for land: a mistyped lower-case key does nothing).
 - **Apply asks nothing more on the web** (the card says what it will do), Drop does; the terminal asks `(y)es (n)o` for both.

@@ -1,5 +1,7 @@
 # Fold the items under the terminal chat with `-`
 
+*The pictures this design shows (mockups, built screens, capture scripts) were removed in 0.44; `git show v0.43.0:<path>` has them.*
+
 Built (wsx 6885, agreed in wsx 6913); the contract is [tasks.md](../../tasks.md) "TUI". The `now-*` pictures are from before it, the `proposal-*` ones from the build.
 
 ## What was under the chat
@@ -10,20 +12,11 @@ The block is `item_lines` (`crates/wsx/src/ui/task_chat.rs`), nothing else. Fixt
 - It lists one `asks you` row per task that waits for you; a landed task with To check items is such a row (`check 3 things`). Approvals, approved actions waiting for a land and open questions are rows too.
 - The To check items themselves show only in their task's thread.
 
-| 80 columns | 160 columns |
-|---|---|
-| ![](now-chat-80.png) | ![](now-chat-160.png) |
-
-In a task's thread: ![](now-thread-80.png)
+In a task's thread: 
 
 ## Folded and open
 
-| | 80 columns | 160 columns |
-|---|---|---|
-| open (`(-)fold`) | ![](proposal-unfolded-80.png) | ![](proposal-unfolded-160.png) |
-| folded (`(-)show`) | ![](proposal-folded-80.png) | ![](proposal-folded-160.png) |
-
-In a task's thread, folded: ![](proposal-thread-folded-80.png)
+In a task's thread, folded: 
 
 ```mermaid
 stateDiagram-v2

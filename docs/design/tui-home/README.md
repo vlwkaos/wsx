@@ -1,15 +1,11 @@
 # TUI chat mode: Home, For you, a chat
 
+*The pictures this design shows (mockups, built screens, capture scripts) were removed in 0.44; `git show v0.43.0:<path>` has them.*
+
 Built (task 596); the contract is docs/tasks.md "TUI". The mode is the command: `wsx` is the
 workspace (session mode, no lead screens); `wsx chat` with no subcommand is chat mode, as
 `wsx web` opens the web client. Every `wsx chat <subcommand>` stays the CLI; an agent's bare
 `wsx chat` is refused like a bare `wsx`.
-
-| | 80 columns | 160 columns |
-|---|---|---|
-| Home: the open chats of every project, two lines a row | ![](home-80.png) | ![](home-160.png) |
-| For you: what waits, a band per chat | ![](for-you-80.png) | ![](for-you-160.png) |
-| A chat (Enter on a row); from 130 columns the project's chat rail | ![](chat-80.png) | ![](chat-160.png) |
 
 ## Keys
 

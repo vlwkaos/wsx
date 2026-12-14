@@ -1,5 +1,7 @@
 # Private chats: mockups and the leak paths
 
+*The pictures this design shows (mockups, built screens, capture scripts) were removed in 0.44; `git show v0.43.0:<path>` has them.*
+
 Task 597. Owner (wsx chat): "private mode … only runs on local", "without sending request outside"; approved as plan 1.
 Built as shown (see "Built" at the end); the pictures are the mockups the build followed.
 Vet notes: `model-roles-private-vet.md` (task chats notes).
@@ -8,14 +10,7 @@ Vet notes: `model-roles-private-vet.md` (task chats notes).
 
 `render.mjs` draws the web ones from the client's own `app.css` and markup (`node docs/design/private-chats/render.mjs`, light and dark, 390 px at 2x and 1280 px, `design-lint.js`: 0 errors). Only the lock mark and the switch's words are new.
 
-| Screen | 390 px | 1280 px |
-|---|---|---|
-| Home: the private row has a lock and "Private" after its name | ![](home-390-dark.png) | ![](home-1280-dark.png) |
-| New chat, local agent chosen: *Private* switch on | ![](new-390-dark.png) | ![](new-1280-dark.png) |
-| New chat, a remote agent: the switch is off and says why | ![](remote-390-dark.png) | ![](remote-1280-dark.png) |
-| The chat: the heading carries the mark, a status line says where the text stays | ![](chat-390-dark.png) | ![](chat-1280-dark.png) |
-
-Light: the same names with `-light`. TUI (`tui.html`, one picture, 80 columns): ![](tui-80.png)
+Light: the same names with `-light`. TUI (`tui.html`, one picture, 80 columns): 
 
 - **Private is a switch in New chat** (web sheet; TUI form line `private:`, `Space` toggles). It is under *Agent*, because it follows it: on a remote agent (Claude, or a Pi entry whose endpoint is not on this Mac) it is off and disabled, with "Needs a local agent". Picking a local agent turns it on by default; the owner may turn it off before Create. After Create there is no switch: the flag never goes off.
 - **The mark** is a lock and the word *Private* (web), `private` (TUI), on the chat's Home row after its name, in the chat's bar, in the TUI chat's heading. Not a colour alone.

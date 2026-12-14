@@ -1,5 +1,7 @@
 # Web client polish: one scale, one set of parts
 
+*The pictures this design shows (mockups, built screens, capture scripts) were removed in 0.44; `git show v0.43.0:<path>` has them.*
+
 Goal (owner, 2026-12-02): the web client looks generic and its icons and paddings are slightly off.
 Take spacing and taste from well-made apps, then change the shared tokens and parts, not single screens.
 
@@ -66,21 +68,11 @@ design-linted by `node docs/design/web-polish/render.mjs` (0 errors on each page
 
 **Tray and composer, empty.** One card, a plain "Tasks" heading, muted bands, rows split by hairlines; no row is cut.
 
-![Tray](web-polish/tray.png)
-
 **Composer, focused, two attachments.** One accent edge; tiles 8 apart with the remove key on their corner; attach glyph and text on the gutter.
-
-![Attachments](web-polish/attach.png)
 
 **Top row while the lead writes.** The mark (one dot since task 650; three dots in the picture) sits after "lead" on the one line.
 
-![Typing](web-polish/typing.png)
-
 **Lead-to-lead talk.** A rounded quote, the other lead's name in its color, a chevron in place of "Show".
-
-![Talk, dark](web-polish/talk.png)
-
-![Talk, light](web-polish/talk-light.png)
 
 ## Step 2
 

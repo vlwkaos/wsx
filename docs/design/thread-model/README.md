@@ -1,5 +1,7 @@
 # Where your message is, and where the lead answers it
 
+*The pictures this design shows (mockups, built screens, capture scripts) were removed in 0.44; `git show v0.43.0:<path>` has them.*
+
 Status: built (#627). The pick is **B**: the Threads pill counts every open thread.
 
 The owner (wsx 7252, 7254): "Active threads do not seem to show under the input at once ... fix the
@@ -56,27 +58,13 @@ Two threads, one turn reading both, and a third message that came too late for i
 made up and a stand-in answers the host's status call, since no agent starts inside a task's
 boundary.
 
-| web 390, main chat | web 390, a thread |
-|---|---|
-| ![](working-chat-390.png) | ![](working-thread-390.png) |
-
-| TUI 80, main chat | TUI 80, a thread |
-|---|---|
-| ![](working-chat-tui-80.png) | ![](working-thread-tui-80.png) |
-
 The one reply lands in both threads:
-
-| web 390, main chat | web 390, a thread | TUI 80 |
-|---|---|---|
-| ![](answered-chat-390.png) | ![](answered-thread-390.png) | ![](answered-chat-tui-80.png) |
 
 ## The Threads pill
 
 It counts every open thread (your turn and lead working), your-turn threads first in the list it
 opens, and takes the accent only while one is your turn. `Your turn` still filters the list, Home's
 For you link opens it filtered, and Home's rows count the same as the pill.
-
-![](pill-390.png)
 
 ## Offered, not planned
 

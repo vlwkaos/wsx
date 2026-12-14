@@ -1,5 +1,7 @@
 # One chat, each thing said once
 
+*The pictures this design shows (mockups, built screens, capture scripts) were removed in 0.44; `git show v0.43.0:<path>` has them.*
+
 Status: built (#620; the owner agreed in wsx 7216 with the first pick of each choice: the lead's work notes go to the task's thread, `Talked to` cards stay, a failed deploy shows no line). Also built (wsx 7125/7130): For you is the Threads list on the owner's turn (no pill or page; Home's row opens it), and the TUI's items are cards in the chat (no pinned strip, no fold). This replaces #620's
 earlier mockups (the stage chip, one grey and the count of your turns stay as decided there) and #617's question where a running deploy shows
 ([deploy-running](../deploy-running/README.md): option B, one state line in the header, is used in
@@ -7,14 +9,14 @@ scenario 7).
 
 The owner: "It feels like things repeat ... very sloppy. Imagine what I will see, think it through
 as scenarios, and make it a simpler UX that is easy to get around." The capture it answers is
-[owner-capture.jpg](owner-capture.jpg).
+owner-capture.jpg.
 
 **The model.** The chat holds messages, and a card for a task that needs you. Everything else has
 one other place: a task's own words are in its thread, what is up now is in the header's second
 line, and the lead's upkeep is the lead's. You get around with two words by the composer,
 `Threads` (what is your turn) and `Tasks`.
 
-Built: [built/](built/) holds captures of the real build of all nine scenes (paused, quiet, away, asked, check, answered, talk, live, deploying) from the same fixture logs as the `today` pictures, at 390 and 1280 px and in the TUI at 80 and 160 columns; `chat-390-rows.log` lists the rows each 390 px picture draws (the Threads list for `answered`).
+Built: built/ holds captures of the real build of all nine scenes (paused, quiet, away, asked, check, answered, talk, live, deploying) from the same fixture logs as the `today` pictures, at 390 and 1280 px and in the TUI at 80 and 160 columns; `chat-390-rows.log` lists the rows each 390 px picture draws (the Threads list for `answered`).
 
 ## What the capture shows, and where each fault starts
 
@@ -43,14 +45,6 @@ whose words are the lead's chat answer, a box under it, and four unlabeled count
 you, each saying what the task asks, `Your turn`, its title and its step. The composer says
 `Tasks 1  Threads 2`. A tap on a card is the way in.
 
-| | today | after |
-|---|---|---|
-| web, 390 px | ![](away-chat-390-today.png) | ![](away-chat-390-after.png) |
-| web, 1280 px | ![](away-chat-1280-today.png) | ![](away-chat-1280-after.png) |
-| TUI, 80 columns | ![](away-chat-tui-80-today.png) | ![](away-chat-tui-80-after.png) |
-| TUI, 160 columns | ![](away-chat-tui-160-today.png) | ![](away-chat-tui-160-after.png) |
-
-
 ### 2. A task asks a question
 
 A worker stops on a choice. You see its card in the chat and in `Threads`. A tap opens the thread:
@@ -58,35 +52,11 @@ the ask once, with its choices or a message line; your answer sends from there. 
 count leave in the same render (scenario 4). Today the TUI shows the ask twice (the card's headline
 and the bubble) and the web labels it twice (`#617`, `Your turn`); the header says only `Thread`.
 
-| | today | after |
-|---|---|---|
-| web, 390 px | ![](asked-chat-390-today.png) | ![](asked-chat-390-after.png) |
-| web, 1280 px | ![](asked-chat-1280-today.png) | ![](asked-chat-1280-after.png) |
-| TUI, 80 columns | ![](asked-chat-tui-80-today.png) | ![](asked-chat-tui-80-after.png) |
-| TUI, 160 columns | ![](asked-chat-tui-160-today.png) | ![](asked-chat-tui-160-after.png) |
-
-
-| | today | after |
-|---|---|---|
-| web, 390 px | ![](asked-thread-390-today.png) | ![](asked-thread-390-after.png) |
-| web, 1280 px | ![](asked-thread-1280-today.png) | ![](asked-thread-1280-after.png) |
-| TUI, 80 columns | ![](asked-thread-tui-80-today.png) | ![](asked-thread-tui-80-after.png) |
-| TUI, 160 columns | ![](asked-thread-tui-160-today.png) | ![](asked-thread-tui-160-after.png) |
-
-
 ### 3. Landed work has To check items
 
 A task lands and the lead lists what you must look at. One card, `check 2 things`; the items,
 with Pass, Fail and Reply, are in the task's thread (they are today too). Passing the last one
 takes the card away. Today's pictures of the card are the same as scenario 1's `#619`.
-
-| | today | after |
-|---|---|---|
-| web, 390 px | ![](check-chat-390-today.png) | ![](check-chat-390-after.png) |
-| web, 1280 px | ![](check-chat-1280-today.png) | ![](check-chat-1280-after.png) |
-| TUI, 80 columns | ![](check-chat-tui-80-today.png) | ![](check-chat-tui-80-after.png) |
-| TUI, 160 columns | ![](check-chat-tui-160-today.png) | ![](check-chat-tui-160-after.png) |
-
 
 ### 4. Answering in a thread and coming back
 
@@ -96,27 +66,11 @@ unread ones too, so it stays, 7183). `Threads` lists your turns first (`For you`
 thread under `All`, each with one word: `Your turn`, `Stopped`, `In progress` or `Done`. For you
 is this list filtered; it has no list of its own.
 
-| | today | after |
-|---|---|---|
-| web, 390 px | ![](answered-threads-390-today.png) | ![](answered-threads-390-after.png) |
-| web, 1280 px | ![](answered-threads-1280-today.png) | ![](answered-threads-1280-after.png) |
-| TUI, 80 columns | ![](answered-threads-tui-80-today.png) | ![](answered-threads-tui-80-after.png) |
-| TUI, 160 columns | ![](answered-threads-tui-160-today.png) | ![](answered-threads-tui-160-after.png) |
-
-
 ### 5. Just talking with the lead
 
 Messages, nothing else. Today the lead's work notes, a check-in reminder, a new-conversation note
 and the state lines sit between them. After: your messages and the lead's, and the
 `Talked to <chat>` card (owner's choice 2).
-
-| | today | after |
-|---|---|---|
-| web, 390 px | ![](talk-chat-390-today.png) | ![](talk-chat-390-after.png) |
-| web, 1280 px | ![](talk-chat-1280-today.png) | ![](talk-chat-1280-after.png) |
-| TUI, 80 columns | ![](talk-chat-tui-80-today.png) | ![](talk-chat-tui-80-after.png) |
-| TUI, 160 columns | ![](talk-chat-tui-160-today.png) | ![](talk-chat-tui-160-after.png) |
-
 
 ### 6. A task finishes and goes live
 
@@ -124,54 +78,22 @@ Today: ready, `Approved land`, landed, `deploy ... succeeded: #616 live` and `pr
 the lead says it. After: the lead says it; the Tasks list says `Live` and then the task leaves the
 lists when it is closed.
 
-| | today | after |
-|---|---|---|
-| web, 390 px | ![](live-chat-390-today.png) | ![](live-chat-390-after.png) |
-| web, 1280 px | ![](live-chat-1280-today.png) | ![](live-chat-1280-after.png) |
-| TUI, 80 columns | ![](live-chat-tui-80-today.png) | ![](live-chat-tui-80-after.png) |
-| TUI, 160 columns | ![](live-chat-tui-160-today.png) | ![](live-chat-tui-160-after.png) |
-
-
 ### 7. A deploy runs
 
 Today nothing says a deploy runs. After (#617's option B): the second header line says
 `deploying · tests` while it runs, and nothing when it ends: it succeeded (the Tasks list says
 `Live`) or failed (the lead is woken and asks you in a thread if you must act; owner's choice 3).
 
-| | today | after |
-|---|---|---|
-| web, 390 px | ![](deploying-chat-390-today.png) | ![](deploying-chat-390-after.png) |
-| web, 1280 px | ![](deploying-chat-1280-today.png) | ![](deploying-chat-1280-after.png) |
-| TUI, 80 columns | ![](deploying-chat-tui-80-today.png) | ![](deploying-chat-tui-80-after.png) |
-| TUI, 160 columns | ![](deploying-chat-tui-160-today.png) | ![](deploying-chat-tui-160-after.png) |
-
-
 ### 8. Nothing needs you
 
 Today: icons for counts that are not yours (`Tasks`, `Routines 0`), state lines. After: only the
 messages; `Tasks 3` is the one pill; no card, no `Threads`.
-
-| | today | after |
-|---|---|---|
-| web, 390 px | ![](quiet-chat-390-today.png) | ![](quiet-chat-390-after.png) |
-| web, 1280 px | ![](quiet-chat-1280-today.png) | ![](quiet-chat-1280-after.png) |
-| TUI, 80 columns | ![](quiet-chat-tui-80-today.png) | ![](quiet-chat-tui-80-after.png) |
-| TUI, 160 columns | ![](quiet-chat-tui-160-today.png) | ![](quiet-chat-tui-160-after.png) |
-
 
 ### 9. The lead is paused (a usage limit)
 
 Found in the kaos chat log. Today: `Falcon paused: usage limit, resumes at 13:30`, `Falcon resumed`,
 check-ins and new-conversation notes. After: `paused until 13:30` in the header's second line while
 it lasts, and nothing after.
-
-| | today | after |
-|---|---|---|
-| web, 390 px | ![](paused-chat-390-today.png) | ![](paused-chat-390-after.png) |
-| web, 1280 px | ![](paused-chat-1280-today.png) | ![](paused-chat-1280-after.png) |
-| TUI, 80 columns | ![](paused-chat-tui-80-today.png) | ![](paused-chat-tui-80-after.png) |
-| TUI, 160 columns | ![](paused-chat-tui-160-today.png) | ![](paused-chat-tui-160-after.png) |
-
 
 ### 10. The phone reminder
 

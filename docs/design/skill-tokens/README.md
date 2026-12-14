@@ -1,5 +1,7 @@
 # A skill word stands out in a chat
 
+*The pictures this design shows (mockups, built screens, capture scripts) were removed in 0.44; `git show v0.43.0:<path>` has them.*
+
 Status: built as A (#610; the owner left the pick to the lead, wsx 6913). The rule lives in
 [web-client-tasks.md](../../web-client-tasks.md) "Project screen". Since the owner's question (wsx
 6905) a skill reads `/vet` everywhere, also where it was written `owner:vet`; the reply in these
@@ -22,21 +24,9 @@ Why A:
 
 ## Phone
 
-![the three options, phone](web-390.png)
-
-![while /ve is typed, phone](web-typing-390.png)
-
 ## Desktop
 
-![the three options, desktop](web-1280.png)
-
-![while /ve is typed, desktop](web-typing-1280.png)
-
 ## Terminal
-
-![the three options, terminal](tui.png)
-
-![while /ve is typed, terminal](tui-typing.png)
 
 The web's accent (mint) and the terminal's (blue) are each surface's own accent. `@wsx-ui` is plain
 text in a message, as before.

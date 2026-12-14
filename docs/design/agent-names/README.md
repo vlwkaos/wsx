@@ -1,5 +1,7 @@
 # A name for every chat's lead
 
+*The pictures this design shows (mockups, built screens, capture scripts) were removed in 0.44; `git show v0.43.0:<path>` has them.*
+
 Status: the owner approved the design (#593) and [the two asks that came after](#the-owners-two-asks)
 (naming the lead, and the lead in the chat's name). All of it is built.
 
@@ -18,28 +20,11 @@ is led by Otter.
 
 ## Today and new
 
-| today | new |
-|---|---|
-| ![today, main chat, phone](today-main-390.png) | ![main chat, phone](main-390.png) |
-| ![today, Home, phone](today-home-390.png) | ![Home, phone](home-390.png) |
-| ![today, main chat, desktop](today-main-1280.png) | ![main chat, desktop](main-1280.png) |
-| ![today, Home, desktop](today-home-1280.png) | ![Home, desktop](home-1280.png) |
-
 ## A named chat, its talk line open
-
-| 390 px | desktop |
-|---|---|
-| ![named chat, phone](chat-390.png) | ![named chat, desktop](chat-1280.png) |
 
 ## While the lead works
 
-![typing line, phone](main-typing-390.png)
-
 ## TUI
-
-![TUI main chat](tui-main.png)
-
-![TUI named chat](tui-chat.png)
 
 (Both from before the TUI split into session and chat modes; `render.mjs tui` now draws Home only.)
 
@@ -104,11 +89,7 @@ keyboard-up height stays 3.5 control heights, 2.6 rows. The `/` list is unchange
 
 Light:
 
-![@ and # lists, light, before and after](lists-light.png)
-
 Dark:
-
-![@ and # lists, dark, before and after](lists-dark.png)
 
 ## The owner's two asks
 
@@ -138,26 +119,14 @@ Message 6573 asked for the lead in the chat's name; the owner's answer on #597's
 
 Web, dark (the row's mark is the lock icon alone; `Private` is its label and tooltip):
 
-| 390 px | 1280 px (the 300 px side list) |
-|---|---|
-| ![Home, phone](home-lead-390.png) | ![Home, desktop](home-lead-1280.png) |
-
 TUI, `wsx chat`, 80 columns. It shows the word `private` (no lock glyph). The selected chat is one
 block ("the highlight looks kinda bad"): both lines, indent included, on the session list's selection
 background (`theme::selected_block`), each word in its own colour. For you's selected item is as
 before.
 
-![TUI Home](tui-home.png)
-
 The web's selected row (a chat open beside the side list) is one block on `--color-raised`.
 
-![the open chat's row in the side list](home-open-lead-1280.png)
-
 The `@` list, on the web and in the terminal:
-
-![@ list](at-lead-390.png)
-
-![the terminal's @ list](tui-at.png)
 
 ## Rename
 
@@ -174,14 +143,3 @@ Every form's field: one focus mark (its border turns accent, no outer ring), the
 value with nothing selected, the value in the text colour. A click or tap puts the cursor where it
 points.
 
-| menu | sheet | main chat's menu | main chat's sheet |
-|---|---|---|---|
-| ![menu](menu-lead-390.png) | ![sheet](rename-lead-390.png) | ![main menu](main-menu-lead-390.png) | ![main sheet](main-rename-lead-390.png) |
-
-| New chat | Add project |
-|---|---|
-| ![New chat's field](new-chat-lead-390.png) | ![Add project's field](add-project-lead-390.png) |
-
-![terminal: R on a chat](tui-rename.png)
-
-![terminal: R on a main chat](tui-main-rename.png)
