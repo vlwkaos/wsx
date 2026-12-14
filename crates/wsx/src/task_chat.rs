@@ -67,6 +67,9 @@ pub enum Target {
     /// A thread root's bar, or an open ask's way into its thread: it shows the thread in place
     /// of the chat (`ChatScreen::thread`). The row's key.
     Thread(String),
+    /// The time of a deploy's end note: the Deploy sheet, the commits it shipped and the tasks it
+    /// put live (`ChatScreen::open_deploy`). The row's key.
+    Deploy(String),
 }
 
 /// The place of a row's thread bar among its links: after all of them (`links`, `chat_lines`).
@@ -152,6 +155,19 @@ pub fn links(rows: &[ChatRow], bars: &HashMap<String, String>) -> Links {
         let bar = bars
             .contains_key(&row.key)
             .then(|| (row.unix_ms, THREAD_LINK, Target::Thread(row.key.clone())));
+        if let Some(deploy) = &row.deploy {
+            // ^ The tasks it put live open their threads; the time opens the sheet (`deploy_end_line`).
+            let live = deploy
+                .live
+                .iter()
+                .map(|id| Target::Thread(format!("task-{id}")));
+            found.extend(
+                live.chain([Target::Deploy(row.key.clone())])
+                    .enumerate()
+                    .map(|(nth, target)| (row.unix_ms, nth, target)),
+            );
+            continue;
+        }
         if row.kind != RowKind::Message {
             found.extend(bar);
             continue;
@@ -1281,6 +1297,83 @@ impl ChatScreen {
         self.focus = Focus::File;
     }
 
+    /// The Deploy sheet of the note `key`, in place of the chat as a file is (`FileView`): the
+    /// tasks it put live, the commits it shipped and a failed run's output, as the web's sheet
+    /// (`deploy.js`) and from the same read (`copy::deploy_view`).
+    fn open_deploy(&mut self, key: &str) {
+        let Some((row, deploy)) = self.all.iter().find_map(|row| {
+            Some(row)
+                .zip(row.deploy.as_ref())
+                .filter(|(row, _)| row.key == key)
+        }) else {
+            self.notice = Some(("That deploy is no longer in the chat".into(), true));
+            return;
+        };
+        let view = wsx_core::task::copy::deploy_view(
+            &self.main,
+            &self.store,
+            &deploy.commit,
+            deploy.since.as_deref(),
+            deploy.at,
+        );
+        let title = match (deploy.release, deploy.ok) {
+            (true, true) => "Released",
+            (true, false) => "Release failed",
+            (false, true) => "Deployed",
+            (false, false) => "Deploy failed",
+        };
+        let mut lines = Vec::new();
+        if !deploy.live.is_empty() {
+            lines.push("Put live".to_string());
+            for id in &deploy.live {
+                let name = self.all.iter().find(|row| row.key == format!("task-{id}"));
+                lines.push(format!(
+                    "  {}",
+                    name.and_then(|row| row.quote.clone())
+                        .unwrap_or_else(|| format!("#{id}"))
+                ));
+            }
+        }
+        match view {
+            Ok(view) => {
+                if let Some(output) = view.output {
+                    lines.extend(
+                        ["Output".to_string()]
+                            .into_iter()
+                            .chain(output.lines().map(|line| format!("  {line}"))),
+                    );
+                }
+                if !view.commits.is_empty() {
+                    lines.push("Commits".to_string());
+                    lines.extend(
+                        view.commits
+                            .iter()
+                            .map(|commit| format!("  {}  {}", commit.id, commit.subject)),
+                    );
+                    if view.more {
+                        lines.push("  \u{2026}".to_string());
+                    }
+                }
+            }
+            Err(error) => lines.push(format!("Not read: {error:#}")),
+        }
+        if lines.is_empty() {
+            lines.push("Nothing is recorded for this deploy".into());
+        }
+        self.file = Some(FileView {
+            name: format!(
+                "{title} {} \u{b7} {}",
+                deploy.commit.chars().take(8).collect::<String>(),
+                crate::ui::task_chat::clock(row.unix_ms)
+            ),
+            lines,
+            diff: false,
+            scroll: 0,
+            max_scroll: Cell::new(0),
+        });
+        self.focus = Focus::File;
+    }
+
     /// Apply or drop the private chat's changes, as the web's card does.
     fn decide_copy(&mut self, apply: bool, seal: String) {
         self.focus = Focus::Chat;
@@ -1730,6 +1823,7 @@ impl ChatScreen {
                 });
             }
             Some(Target::Thread(key)) => self.open_thread(Some(key)),
+            Some(Target::Deploy(key)) => self.open_deploy(&key),
             Some(Target::File(path)) => match read_file(&self.main, &path) {
                 Ok(lines) => {
                     self.file = Some(FileView {
@@ -2808,6 +2902,72 @@ mod tests {
         let rows = chat_rows(&[&log], &[], &[], &[], &Names { own: "Atlas" });
         let found = links(&rows, &HashMap::new());
         assert_eq!(found, [(100, 0, Target::Thread("task-9".into()))]);
+    }
+
+    /// A deploy's end note opens the threads of the tasks it put live and, by its time, the Deploy
+    /// sheet with those tasks, the commits it shipped and a failed run's output.
+    #[test]
+    fn a_deploy_note_opens_the_tasks_it_put_live_and_the_commits_it_shipped() {
+        let repo = tempfile::tempdir().unwrap();
+        let git = |args: &[&str]| {
+            let out = std::process::Command::new("git")
+                .args(["-c", "user.name=t", "-c", "user.email=t@t"])
+                .args(args)
+                .current_dir(repo.path())
+                .output()
+                .unwrap();
+            assert!(out.status.success(), "{args:?}");
+            String::from_utf8(out.stdout).unwrap().trim().to_string()
+        };
+        git(&["init", "-q"]);
+        for subject in ["first change", "second change"] {
+            git(&["commit", "-q", "--allow-empty", "-m", subject]);
+        }
+        let (newest, oldest) = (git(&["rev-parse", "HEAD"]), git(&["rev-parse", "HEAD~1"]));
+        let log: Vec<ChatEntry> = [
+            serde_json::json!({ "unix_ms": 100, "kind": "deploy_ended", "release": false, "ok": true,
+                                "commit": newest, "since": oldest, "live": [640, 7] }),
+        ]
+        .into_iter()
+        .map(|line| serde_json::from_value(line).unwrap())
+        .collect();
+        let refs: Vec<&ChatEntry> = log.iter().collect();
+        let mut chat = ChatScreen::new("p".into(), repo.path().to_path_buf(), None);
+        chat.all = chat_rows(&refs, &[], &[], &[], &Names { own: "Atlas" });
+        chat.show_rows();
+        let found = links(&chat.rows, &chat.bars);
+        assert_eq!(
+            found
+                .iter()
+                .map(|(_, nth, target)| (*nth, target.clone()))
+                .collect::<Vec<_>>(),
+            [
+                (0, Target::Thread("task-640".into())),
+                (1, Target::Thread("task-7".into())),
+                (2, Target::Deploy(chat.rows[0].key.clone())),
+            ]
+        );
+        // ^ Enter on a task opens its thread, on the time the sheet, and Esc closes it.
+        chat.link = Some((100, 1));
+        chat.key(&Action::Select);
+        assert_eq!(chat.thread.as_deref(), Some("task-7"));
+        chat.key(&Action::InputEscape);
+        assert_eq!(chat.thread, None);
+        chat.link = Some((100, 2));
+        chat.key(&Action::Select);
+        assert_eq!(chat.focus, Focus::File);
+        let sheet = chat.file.as_ref().unwrap();
+        assert!(sheet.name.starts_with("Deployed "), "{}", sheet.name);
+        assert_eq!(sheet.lines[..3], ["Put live", "  #640", "  #7"]);
+        assert_eq!(sheet.lines[3], "Commits");
+        assert!(
+            sheet.lines[4].ends_with("second change"),
+            "{:?}",
+            sheet.lines
+        );
+        assert_eq!(sheet.lines.len(), 5, "only since..commit is shipped");
+        chat.key(&Action::InputEscape);
+        assert_eq!(chat.focus, Focus::Chat);
     }
 
     #[test]

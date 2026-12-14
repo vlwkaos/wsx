@@ -609,8 +609,15 @@ fn status(chat: &ChatScreen, width: usize, spinner: char) -> Line<'static> {
 }
 
 /// A deploy's end: its mark (✓ done in the success color, ✗ failed in the error color), the words
-/// muted, then the time, as the web's `Note`.
-fn deploy_end_line(row: &ChatRow, width: usize) -> Line<'static> {
+/// muted with each `#n` it put live a link (its thread), then the time, a link to the Deploy
+/// sheet (`Target::Deploy`), as the web's `DeployNote`. The links' columns by their place: the
+/// tasks in the order of `deploy.live`, the time after them; `selected` is the one reversed.
+fn deploy_end_line(
+    row: &ChatRow,
+    width: usize,
+    selected: Option<usize>,
+) -> (Line<'static>, Vec<(Range<usize>, usize)>) {
+    let live = row.deploy.as_ref().map_or(&[][..], |deploy| &deploy.live);
     let (mark, words) = row
         .text
         .split_at(row.text.chars().next().map_or(0, char::len_utf8));
@@ -618,14 +625,59 @@ fn deploy_end_line(row: &ChatRow, width: usize) -> Line<'static> {
         "\u{2713}" => theme::SUCCESS,
         _ => theme::ERROR,
     };
-    let rest = truncate_to_width(
-        &format!("{words} · {}", clock(row.unix_ms)),
-        width.saturating_sub(1),
-    );
-    Line::from(vec![
-        Span::styled(mark.to_string(), Style::default().fg(color)),
-        Span::styled(rest, Style::default().fg(theme::TEXT_MUTED)),
-    ])
+    let muted = Style::default().fg(theme::TEXT_MUTED);
+    let (sep, time) = (" \u{b7} ", format!("{} \u{203a}", clock(row.unix_ms)));
+    let mut spans = vec![Span::styled(mark.to_string(), Style::default().fg(color))];
+    let mut hits = Vec::new();
+    let mut column = cells(mark);
+    let mut room = width
+        .saturating_sub(column + cells(sep) + cells(&time))
+        .saturating_sub(1);
+    let mut put = |piece: &str, nth: Option<usize>| {
+        let piece = truncate_to_width(piece, room);
+        let taken = cells(&piece);
+        if taken == 0 {
+            return;
+        }
+        if let Some(nth) = nth {
+            hits.push((column..column + taken, nth));
+        }
+        let style = nth.map_or(muted, |nth| link_style(selected == Some(nth)));
+        spans.push(Span::styled(piece, style));
+        (column, room) = (column + taken, room - taken);
+    };
+    // ^ The words in pieces: a `#n` the deploy put live is a link, the rest is muted.
+    let mut rest = words;
+    while !rest.is_empty() {
+        let task = rest.match_indices('#').find_map(|(at, _)| {
+            let (id, len) = task_of(&rest[at..])?;
+            Some((at, len, live.iter().position(|task| *task == id)?))
+        });
+        match task {
+            Some((at, len, nth)) => {
+                put(&rest[..at], None);
+                put(&rest[at..at + len], Some(nth));
+                rest = &rest[at + len..];
+            }
+            None => {
+                put(rest, None);
+                break;
+            }
+        }
+    }
+    let nth = live.len();
+    spans.push(Span::styled(sep, muted));
+    let taken = cells(&time);
+    hits.push((column + cells(sep)..column + cells(sep) + taken, nth));
+    spans.push(Span::styled(time, link_style(selected == Some(nth))));
+    (Line::from(spans), hits)
+}
+
+/// The task a `#n` at the start of `text` names, and the length of that name.
+fn task_of(text: &str) -> Option<(u32, usize)> {
+    let digits = text.strip_prefix('#')?;
+    let len = digits.bytes().take_while(u8::is_ascii_digit).count();
+    Some((digits[..len].parse().ok()?, len + 1))
 }
 
 /// The main chat's last line while the lead answers in a thread (`ChatScreen::replying`), a
@@ -644,7 +696,7 @@ pub fn replying_line(words: &str, on: bool, width: usize) -> (Line<'static>, Ran
 }
 
 /// "14:05" in this machine's zone.
-fn clock(unix_ms: u64) -> String {
+pub fn clock(unix_ms: u64) -> String {
     wsx_core::routine::local::local_tm((unix_ms / 1000) as i64).map_or_else(String::new, |tm| {
         format!("{:02}:{:02}", tm.tm_hour, tm.tm_min)
     })
@@ -749,6 +801,22 @@ pub fn row_lines(
             // ^ Lines after a message start apart from it, at the author's column.
             if before.is_some_and(|before| before.kind == RowKind::Message) {
                 lines.push(Line::raw(""));
+            }
+            if row.deploy.is_some() {
+                let nth = selected
+                    .filter(|(ms, _)| *ms == row.unix_ms)
+                    .map(|(_, nth)| nth);
+                let (line, columns) = deploy_end_line(row, width, nth);
+                if nth.is_some() {
+                    selected_line = Some(lines.len());
+                }
+                for (columns, nth) in columns {
+                    hits.entry(lines.len())
+                        .or_default()
+                        .push((columns, (row.unix_ms, nth)));
+                }
+                lines.push(line);
+                break 'row;
             }
             let on = selected == Some((row.unix_ms, 0));
             if on {
@@ -1088,9 +1156,6 @@ fn muted_lines(
             Span::styled(rest, faint),
         ]));
         return (lines, None);
-    }
-    if row.key.starts_with(wsx_core::task::chat::DEPLOY_NOTE) {
-        return (vec![deploy_end_line(row, width)], None);
     }
     let mut spans: Vec<Span<'static>> = Vec::new();
     let words = match row.kind {
@@ -1603,12 +1668,13 @@ mod tests {
         assert_eq!(text(&chat), "Sent");
     }
 
-    /// A deploy's end is its mark in a color, then the words muted and the time.
+    /// A deploy's end is its mark in a color, then the words muted, each `#n` it put live and the
+    /// time as links, and the links are where the hits say.
     #[test]
-    fn a_deploys_end_has_a_colored_mark_and_muted_words() {
-        let end = |ok: bool| {
+    fn a_deploys_end_has_a_colored_mark_muted_words_and_links() {
+        let end = |ok: bool, selected: Option<usize>, width: usize| {
             let entry: wsx_core::task::chat_host::ChatEntry = serde_json::from_value(serde_json::json!(
-                {"unix_ms": 1, "kind": "deploy_ended", "release": false, "ok": ok, "commit": "7f1d963c0000", "live": [640]}
+                {"unix_ms": 1, "kind": "deploy_ended", "release": false, "ok": ok, "commit": "7f1d963c0000", "live": [640, 7]}
             ))
             .unwrap();
             let rows = wsx_core::task::chat::chat_rows(
@@ -1618,20 +1684,44 @@ mod tests {
                 &[],
                 &wsx_core::task::chat::Names { own: "p" },
             );
-            deploy_end_line(&rows[0], 80)
+            deploy_end_line(&rows[0], width, selected)
         };
-        let done = end(true);
+        let (done, hits) = end(true, Some(1), 80);
         assert_eq!(done.spans[0].content, "\u{2713}");
         assert_eq!(done.spans[0].style.fg, Some(theme::SUCCESS));
         assert_eq!(done.spans[1].style.fg, Some(theme::TEXT_MUTED));
-        assert!(
-            done.spans[1].content.starts_with(" #640 live \u{b7} "),
-            "{}",
-            done.spans[1].content
+        // ^ Two tasks, then the time: three links, in order, each over its own words.
+        assert_eq!(
+            hits.iter().map(|(_, nth)| *nth).collect::<Vec<_>>(),
+            [0, 1, 2]
         );
-        let failed = end(false);
+        let text: Vec<char> = done
+            .spans
+            .iter()
+            .flat_map(|span| span.content.chars())
+            .collect();
+        let at = |range: &Range<usize>| text[range.clone()].iter().collect::<String>();
+        assert_eq!(at(&hits[0].0), "#640");
+        assert_eq!(at(&hits[1].0), "#7");
+        assert!(at(&hits[2].0).ends_with('\u{203a}'));
+        // ^ The selected link alone is reversed.
+        let reversed: Vec<&str> = done
+            .spans
+            .iter()
+            .filter(|span| span.style.add_modifier.contains(Modifier::REVERSED))
+            .map(|span| span.content.as_ref())
+            .collect();
+        assert_eq!(reversed, ["#7"]);
+        let (failed, _) = end(false, None, 80);
         assert_eq!(failed.spans[0].content, "\u{2717}");
         assert_eq!(failed.spans[0].style.fg, Some(theme::ERROR));
+        // ^ A narrow line cuts the words, never the time.
+        let (narrow, hits) = end(true, None, 20);
+        assert!(cells_of(&narrow) <= 20 && hits.last().is_some_and(|(_, nth)| *nth == 2));
+    }
+
+    fn cells_of(line: &Line) -> usize {
+        line.spans.iter().map(|span| cells(&span.content)).sum()
     }
 
     #[test]
