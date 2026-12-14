@@ -179,3 +179,17 @@ A search icon in each chat's top row (a session's chat, the lead's and another c
 - While the bar is open, the log shows every row it has, not its newest 60, and a chat opens its folded runs. Text in a closed disclosure (a steps line) is not on the screen and is not found.
 - A chat or other chat reads again for the typed words, 250 ms after typing pauses (`GET api/tasks/<id>/chat?find=<words>`): every entry from the oldest one whose row shows them, not the newest 200 ([tasks.md](tasks.md) "Log window"), so every match the whole log has is on the page; with no match it is the newest 200. It keeps those rows after the bar closes. The count shows `…` until they are in. The server only says how far back the rows go, because a match must be rendered to be marked and scrolled to.
 - A session's chat finds in the timeline the server reads (see "Timeline"): the newest part of the transcript. Older turns are not loaded, and "Older messages are not shown." says so.
+
+
+# TUI counterparts
+
+The standing rule: a web change here names its TUI counterpart in this table (`docs/design/tui-parity/README.md` has the audit, the web code of each row and what is left).
+
+| Web | TUI (`wsx chat`) |
+| --- | --- |
+| Deploy note: `#n` opens that task's thread, the time opens the Deploy sheet (`deploy.js` `DeployNote`) | `ui/task_chat.rs` `deploy_end_line`: the same links (`Target::Thread("task-n")`, `Target::Deploy`), by `j`/`k` and `Enter` or a click |
+| Deploy sheet: Put live, Output, Commits (`deploy.js` `DeployPage`) | `ChatScreen::open_deploy`, in the file view; the commits and output from `wsx_core::task::copy::deploy_view`, the read `api/tasks/<project>/deploy` serves |
+| Running deploy line over the composer (`bubbles.js` `DeployLine`) | `ui/task_chat.rs` `deploy_line`, the line over the message line |
+| The lead's typing mark at the log's end (`bubbles.js` `Typing`) | `ChatScreen::working`: the lead's working line ends the log where `thread::reading` names the place |
+| Composer: a multi-line box | The message line edits by line and word (`^a` `^e` Home End, `⌥←` `⌥→`, `^w` `⌥⌫`, `^u` `^k`), a new line by `⌥⏎`, `⇧⏎` or `^j`, and a paste keeps its lines (`event.rs` `translate_input_key`, `InputState::edit`) |
+| (none) Prompt history | Up on the first line of the box, or in an empty one, shows the owner's previous message of the log; Down goes forward and back to the draft (`ChatScreen::recall`). The web's composer has no history: a web gap, not built there |

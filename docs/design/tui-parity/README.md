@@ -156,6 +156,21 @@ Session-mode keys (`event.rs:474` `translate_key`) it meets: shared and kept as 
 | Input box, 3 lines with a CJK line | `input-120x40.png` | `input-60x30.png` |
 | Scrolled reader: New line, `↓ 3 new` | `chat-scrolled-120x40.png` | `chat-scrolled-60x30.png` |
 
+## Built so far
+
+| Item | State |
+| --- | --- |
+| 1 deploy note `#n` and time as targets | built: `deploy_end_line`, `links`, test `a_deploy_note_opens_the_tasks_it_put_live_and_the_commits_it_shipped` |
+| 2 Deploy sheet | built in the file view (`open_deploy`); `deploy_view` moved to wsx-core, the web calls it |
+| 3 working line at the log end | built: `ChatScreen::working`, test `the_log_ends_with_a_working_line_where_the_lead_holds_a_message` |
+| 5 running deploy line over the input | built: `deploy_line`; the key bar no longer carries it |
+| 30-35 editor: new line, Home/End, `^a` `^e`, words, delete, paste of lines | built: `Action::InputEdit`, `InputState::edit`, `paste_lines` |
+| Owner's 8033: the box empties at send, a refused send gives words, quote and files back; prompt history (Up/Down) | built, tests `enter_empties_the_box_and_a_refused_send_gives_it_all_back`, `up_and_down_walk_the_owners_messages_and_keep_the_draft`, `up_and_down_move_between_the_lines_of_a_multi_line_text` |
+| 28 your-turn thread row | the state word already has the attention tone (`state_color`); no change |
+| Not built (left for a next step): 4, 6, 7, 8, 13-20, 23, 24-27, 29, the generated `?` and key table | see the audit table above |
+
+Prompt history is a TUI feature the web's composer lacks: a web gap, not built there.
+
 ## Build order (steps 2 and 3)
 
 1. wsx-core: `deploy_view` moved (item 2); the web calls it.

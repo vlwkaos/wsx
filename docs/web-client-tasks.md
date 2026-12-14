@@ -168,3 +168,11 @@ The switches, what pushes, text, timing and presence are in [web-client.md](web-
 ## Motion
 
 Only under `prefers-reduced-motion: no-preference` ([web-client.md](web-client.md) "Motion"): typing dots loop (crossfading to "stopped"); a list opens by height and its rows fade; pill counts tick; new bubbles and lines slide in after the first read (not this device's own send); the typing bubble goes at once when the reply comes ([web-client-chat.md](web-client-chat.md) "Following the end"); a chip dot changes color softly and settles once when it stops; the since line expands in; a thread's sheet slides up (from the right when wide).
+
+
+# TUI counterparts
+
+| Web | TUI |
+| --- | --- |
+| Task thread, `#n` chips (`taskLink`) | A deploy note's `#n` opens the task's thread (`Target::Thread`); a `#n` in a message still shows the task beside the chat (`Target::Task`, decided: to be made the thread too, `docs/design/tui-parity/README.md`) |
+| Deploy sheet | `ChatScreen::open_deploy` (see `web-client-chat.md` "TUI counterparts") |
