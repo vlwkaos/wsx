@@ -371,9 +371,10 @@ textarea.input { padding: var(--space-2) var(--space-3); resize: vertical; }
 /* ^ Two lines: the chat's name; then its projects (a chat that is not the first), its agent's name and the model, or the state (the typing dots) in its place. */
 .bar-state .typing-dot, .thread-count .typing-dot, .replying .typing-dot { width: calc(var(--space-1) * 1.5); height: calc(var(--space-1) * 1.5); }
 .bar-title .bar-model, .bar-title .bar-projects { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--font-size-sm); }
-.manager .bar-title { display: grid; grid-template-columns: minmax(0, max-content) minmax(0, 1fr); gap: 0 var(--space-1); align-content: center; line-height: 1.25; }
-.manager .bar-title .bar-name { grid-column: 1 / -1; }
-.manager .bar-title .bar-projects ~ .bar-model::before { content: "· "; }
+/* A chat's header: the name on one line, the lead and the state or model on the next; the lead's project list gives way first. */
+.manager .bar-title { flex-direction: column; align-items: stretch; justify-content: center; gap: 0; line-height: 1.25; }
+.bar-line { min-width: 0; display: flex; align-items: baseline; gap: var(--space-1); }
+.bar-line .bar-projects ~ .bar-model::before { content: "· "; }
 /* A running deploy's words are longer than the other states: on a phone they take the second line whole. */
 .app:not([data-wide]) .manager .bar-title:has(.bar-state[data-run]) .bar-projects { display: none; }
 /* A session's model shows in the wide layout only, as the project chat's tag: on a phone the switch leaves no room for it. */

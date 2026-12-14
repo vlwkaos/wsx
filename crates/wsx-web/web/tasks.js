@@ -833,11 +833,13 @@ export function Manager({ project: id, sheet = null, task = null, item = null, c
       <${Back} fallback=${room ? `#/p/${id}` : "#/"} />
       <div class="bar-title">
         <span class="bar-name"><span class="bar-label">${room ? shown : project.name}</span>${chat?.manager.private ? html`<${PrivateMark} />` : null}${chat?.changes && "files" in chat.changes ? html`<span class="copy-count">${notApplied(chat.changes.files.length)}</span>` : null}</span>
-        ${chat && html`<span class="bar-projects">${[room && chat.manager.projects?.join(", "), `${chat.manager.name} (lead)`].filter(Boolean).join(" · ")}</span>`}
-        ${!managerWord && chat?.manager.agent && html`<span class="bar-model" title="Model">${agentWords(chat.manager.agent)}</span>`}
-        ${managerWord && html`<span class="bar-state" key=${managerWord.replace(/ · .*/, "")} data-tone=${typing ? "working" : stopped ? "danger" : null}>${typing
-          ? html`<span class="visually-hidden">typing</span><${Dot} />`
-          : managerWord}</span>`}
+        <span class="bar-line">
+          ${chat && html`<span class="bar-projects">${[room && chat.manager.projects?.join(", "), `${chat.manager.name} (lead)`].filter(Boolean).join(" · ")}</span>`}
+          ${!managerWord && chat?.manager.agent && html`<span class="bar-model" title="Model">${agentWords(chat.manager.agent)}</span>`}
+          ${managerWord && html`<span class="bar-state" key=${managerWord.replace(/ · .*/, "")} data-tone=${typing ? "working" : stopped ? "danger" : null}>${typing
+            ? html`<span class="visually-hidden">typing</span><${Dot} />`
+            : managerWord}</span>`}
+        </span>
       </div>
       <div class="bar-tools">
         <${FindButton} open=${finding} onClick=${find} />
