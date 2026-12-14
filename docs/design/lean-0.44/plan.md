@@ -54,8 +54,8 @@ machine with a fresh target dir each (`cargo build --release -p wsx -p wsx-daemo
 | `wsx` release binary | 31,103,696 B | 31,109,584 B |
 | `wsxd` release binary | 9,567,664 B | 9,589,872 B |
 | clean release build | 107 s | 95 s (a machine's noise: the code is the same size) |
-| tests | 1020 tests, 79 binaries | not re-run here; the sandbox cannot (74 socket and PTY failures); the host's `check-run` has it |
-| terminal bench | not re-run | the terminal path is untouched |
+| tests | 1020 tests, 79 binaries (the sandbox cannot time them) | 1020 tests, 79 binaries, 1020 passed, 2 skipped, 110.9 s (`wsx task check-run 4` on the host, nextest Summary); doctests: 0 tests, none failed |
+| terminal bench | not run, on purpose | no commit touches the terminal path (`wsx-terminal`, `wsxd` streams), so a rerun would only measure noise |
 
 The Rust code is within 10 lines per crate of where it started: the clock, mtime and `age` copies went, nothing
 else in Rust was dead. The repo got leaner in `docs/design` (-40 MB, -448 files) and in scripts (-1,188 lines).
