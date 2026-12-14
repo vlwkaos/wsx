@@ -82,10 +82,12 @@ export function ThreadPage({ project, item: key, rows = [], draw, composer, onCl
   useEffect(() => {
     if (key === root || aimed.current === key) return;
     const element = node.current;
-    const row = element?.querySelector(`[data-key="${key}"]`);
-    trace("row", { key, root, found: Boolean(row), height: element?.clientHeight });
-    if (!row) return;
+    const find = () => element?.querySelector(`[data-key="${key}"]`);
+    trace("row", { key, root, found: Boolean(find()), height: element?.clientHeight });
+    if (!find()) return;
     const aim = () => {
+      const row = find();
+      if (!row) return;
       aimed.current = key;
       reveal(row);
       markFound(row);

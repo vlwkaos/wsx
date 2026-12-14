@@ -816,7 +816,7 @@ async fn tap_trace(
     Paired(device): Paired,
     Json(input): Json<TraceInput>,
 ) -> Outcome<Json<Done>> {
-    use std::io::Write;
+    use std::{io::Write, os::unix::fs::OpenOptionsExt};
     if !app.site.trace_taps {
         return Err(Fault::new(404, "not_found", "the tap trace is off"));
     }
@@ -834,6 +834,7 @@ async fn tap_trace(
         let mut log = std::fs::OpenOptions::new()
             .create(true)
             .append(true)
+            .mode(0o600)
             .open(&path)
             .map_err(|error| Fault::new(500, "trace_log", error.to_string()))?;
         writeln!(log, "{line}").map_err(|error| Fault::new(500, "trace_log", error.to_string()))?;
