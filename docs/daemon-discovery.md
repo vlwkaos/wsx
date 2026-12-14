@@ -27,6 +27,8 @@ One socket path is one daemon with one state. Two socket paths are two daemons w
 
 wsxd gives its panes `WSX_HOME` too, so a `wsx` in a pane reads the same config, and a project check or deploy keeps it. An agent's boundary denies the owner's config folders as well as this wsx's. The agent hook reporters do not read `WSX_HOME`: they take `WSX_SOCKET`, which wsxd sets in every pane; a shell outside a pane sets both (`scripts/dev.sh env`).
 
+A command that an agent sends through its host's broker ([tasks.md](tasks.md) "Permissions") runs in the host's own environment, so it acts only on the instance the host serves. A request carries the caller's `WSX_HOME` and `WSX_SOCKET`; when either names an instance other than the host's, the host refuses it (exit 2, `broker::other_wsx`) and runs nothing. (2026-12-14: `scripts/dev.sh stop` in a lead's shell sent `daemon stop --force` to the host, which stopped the live wsxd.) `scripts/dev.sh` unsets `WSX_PANE_ID`, `WSX_TASK_BROKER`, `WSX_TASK_ACTOR` and `WSX_AGENT_TREE` in `exports`, so the dev instance's commands run in the shell's own process. Verified by `agent_boundary.rs`.
+
 ## Panes keep their daemon
 
 wsxd gives each pane `WSX_SOCKET=<its socket>` and `WSX_AGENT_REPORT_BIN=<socket>.reporter`. A shell profile that changes `XDG_STATE_HOME` or `HOME` per directory (direnv, a work and a personal profile) does not move the `wsx` CLI, a nested TUI or a hook report in that pane to another daemon. To start a separate daemon from a pane, set `WSX_SOCKET` yourself.
