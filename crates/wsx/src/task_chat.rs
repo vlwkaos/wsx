@@ -7,7 +7,10 @@ use crate::{
     mentions::{self, Offer, Sources},
     open_file,
     refresh::{self, Due},
-    ui::{input::InputState, text_form::dispatch_text_edit},
+    ui::{
+        input::InputState,
+        text_form::{self, dispatch_text_edit},
+    },
 };
 use ratatui::text::Line;
 use std::{
@@ -1604,10 +1607,21 @@ impl ChatScreen {
                 Action::InputEscape if !self.offers().is_empty() => self.offers_shut = true,
                 Action::Select => self.send(),
                 Action::Paste(text) if self.attach(text) => {}
+                Action::Paste(text) => {
+                    // ^ A paste keeps its lines: the box holds more than one.
+                    self.recalled = None;
+                    text_form::paste_lines(text).for_each(|c| self.composer.insert_char(c));
+                    (self.offer, self.offers_shut) = (0, false);
+                }
                 Action::InputBackspace if self.composer.cursor == 0 && !self.files.is_empty() => {
                     self.files.pop();
                 }
                 Action::InputNewline => self.composer.insert_char('\n'),
+                Action::InputEdit(edit) => {
+                    self.recalled = None;
+                    self.composer.edit(*edit);
+                    (self.offer, self.offers_shut) = (0, false);
+                }
                 Action::NavigateUp => self.recall(true),
                 Action::NavigateDown => self.recall(false),
                 Action::InputEscape => {
@@ -2529,6 +2543,35 @@ mod tests {
         chat.composer = InputState::new("> ");
         chat.key(&Action::NavigateUp);
         assert_eq!(shown(&chat), "third");
+    }
+
+    /// The editing keys act on the message line by its lines and words, and a paste keeps its
+    /// lines.
+    #[test]
+    fn the_message_line_edits_by_line_and_word_and_a_paste_keeps_its_lines() {
+        use crate::action::Edit::*;
+        fn edit(chat: &mut ChatScreen, edit: crate::action::Edit) {
+            chat.key(&Action::InputEdit(edit));
+        }
+        let mut chat = chat_that_said(&[], answer(true));
+        chat.key(&Action::Paste("alpha beta\r\ngamma delta\n\n".into()));
+        assert_eq!(chat.composer.value(), "alpha beta\ngamma delta");
+        edit(&mut chat, DeleteWord);
+        assert_eq!(chat.composer.value(), "alpha beta\ngamma ");
+        edit(&mut chat, LineStart);
+        assert_eq!(chat.composer.cursor, 11);
+        edit(&mut chat, WordRight);
+        edit(&mut chat, WordRight);
+        edit(&mut chat, DeleteToStart);
+        assert_eq!(chat.composer.value(), "alpha beta\n");
+        edit(&mut chat, WordLeft);
+        assert_eq!(chat.composer.cursor, 6);
+        edit(&mut chat, DeleteToEnd);
+        assert_eq!(chat.composer.value(), "alpha \n");
+        edit(&mut chat, DeleteToEnd);
+        assert_eq!(chat.composer.value(), "alpha ");
+        edit(&mut chat, LineEnd);
+        assert_eq!(chat.composer.cursor, 6);
     }
 
     /// In a multi-line text the keys move the cursor between its lines; history starts on the

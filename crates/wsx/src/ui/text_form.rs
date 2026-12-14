@@ -19,13 +19,29 @@ pub(crate) trait TextForm {
     fn focus_prev(&mut self);
 }
 
-/// A paste as one line of text: the trailing line breaks go, the others and tabs turn into
-/// spaces, and other control characters are dropped.
-pub(crate) fn one_line(text: &str) -> impl Iterator<Item = char> + '_ {
+/// A paste with its lines kept: line breaks are `\n` (`\r\n` and `\r` too), the trailing ones go,
+/// tabs turn into spaces, and other control characters are dropped.
+pub(crate) fn paste_lines(text: &str) -> impl Iterator<Item = char> + '_ {
+    let mut previous = ' ';
     text.trim_end_matches(['\n', '\r'])
         .chars()
+        .filter(move |c| {
+            // ^ The `\n` of a `\r\n` is the same break.
+            let skip = *c == '\n' && previous == '\r';
+            previous = *c;
+            !skip
+        })
         .filter(|c| !c.is_control() || matches!(c, '\n' | '\r' | '\t'))
-        .map(|c| if c.is_control() { ' ' } else { c })
+        .map(|c| match c {
+            '\r' => '\n',
+            c if c.is_control() && c != '\n' => ' ',
+            c => c,
+        })
+}
+
+/// A paste as one line of text: each line break and tab turns into a space (`paste_lines`).
+pub(crate) fn one_line(text: &str) -> impl Iterator<Item = char> + '_ {
+    paste_lines(text).map(|c| if c == '\n' { ' ' } else { c })
 }
 
 /// Applies a text-editing key to `form`. Returns false for every other action.

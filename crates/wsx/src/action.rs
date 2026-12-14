@@ -57,6 +57,8 @@ pub enum Action {
     InputBackTab,
     /// `⌥⏎` in a text field: a new line where the field holds more than one.
     InputNewline,
+    /// A line-editing key of a text field (`Edit`).
+    InputEdit(Edit),
     /// `^g` in the chat of chat mode: the keys go to the sidebar (Home's list), or back to Home when none is drawn.
     ChatRail,
     InputEscape,
@@ -80,4 +82,18 @@ pub enum Action {
     Resize,
     FocusGained,
     None,
+}
+
+/// What an editing key does in a text field that holds more than one line (the chat's message
+/// line): Home, End, `^a`, `^e` move to the line's ends; `⌥←`, `⌥→`, `⌥b`, `⌥f` by words; `^w` and
+/// `⌥⌫` delete the word before the cursor, `^u` and `^k` the line before and after it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Edit {
+    LineStart,
+    LineEnd,
+    WordLeft,
+    WordRight,
+    DeleteWord,
+    DeleteToStart,
+    DeleteToEnd,
 }

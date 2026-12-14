@@ -1,5 +1,6 @@
 // Input box with cursor movement, unicode support, and project completion (wsx_core::project_search).
 
+use crate::action::Edit;
 use crate::ui::{popup_block, popup_upper, theme};
 use ratatui::{
     prelude::*,
@@ -97,6 +98,49 @@ impl InputState {
         if self.cursor < self.buffer.len() {
             let c = self.buffer[self.cursor..].chars().next().unwrap();
             self.cursor += c.len_utf8();
+        }
+    }
+
+    /// One line-editing key (`Edit`): moves or deletes by the line or the word.
+    pub fn edit(&mut self, edit: Edit) {
+        let before = &self.buffer[..self.cursor];
+        let line_start = before.rfind('\n').map_or(0, |i| i + 1);
+        let line_end = self.buffer[self.cursor..]
+            .find('\n')
+            .map_or(self.buffer.len(), |i| self.cursor + i);
+        // ^ A word is a run of non-space; a move or delete skips the spaces beside it first.
+        let word_start = before
+            .trim_end_matches(char::is_whitespace)
+            .trim_end_matches(|c: char| !c.is_whitespace())
+            .len();
+        let after = &self.buffer[self.cursor..];
+        let word_end = self.buffer.len()
+            - after
+                .trim_start_matches(char::is_whitespace)
+                .trim_start_matches(|c: char| !c.is_whitespace())
+                .len();
+        match edit {
+            Edit::LineStart => self.cursor = line_start,
+            Edit::LineEnd => self.cursor = line_end,
+            Edit::WordLeft => self.cursor = word_start,
+            Edit::WordRight => self.cursor = word_end,
+            Edit::DeleteWord => self.cut(word_start, self.cursor),
+            Edit::DeleteToStart => self.cut(line_start, self.cursor),
+            Edit::DeleteToEnd => match line_end == self.cursor && line_end < self.buffer.len() {
+                // ^ At the end of a line `^k` joins the next one, as a shell does.
+                true => self.cut(self.cursor, line_end + 1),
+                false => self.cut(self.cursor, line_end),
+            },
+        }
+    }
+
+    fn cut(&mut self, from: usize, to: usize) {
+        self.buffer.drain(from..to);
+        self.cursor = from;
+        self.typed = self.buffer.clone();
+        self.completion_idx = None;
+        if self.project_search {
+            self.completions = suggestions(&self.buffer, &self.scan_dirs);
         }
     }
 

@@ -1,4 +1,4 @@
-use crate::action::Action;
+use crate::action::{Action, Edit};
 use anyhow::Result;
 use crossterm::event::{
     self, Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers, MouseButton, MouseEvent,
@@ -429,11 +429,29 @@ pub fn poll_event(
 fn translate_input_key(key: KeyEvent) -> Action {
     // ^ The two chords a text field takes; any other modifier types as before.
     match (key.modifiers, key.code) {
-        (KeyModifiers::ALT, KeyCode::Enter) => return Action::InputNewline,
+        (KeyModifiers::ALT | KeyModifiers::SHIFT, KeyCode::Enter)
+        | (KeyModifiers::CONTROL, KeyCode::Char('j')) => return Action::InputNewline,
         (KeyModifiers::CONTROL, KeyCode::Char('g')) => return Action::ChatRail,
+        (KeyModifiers::CONTROL, KeyCode::Char('a')) => return Action::InputEdit(Edit::LineStart),
+        (KeyModifiers::CONTROL, KeyCode::Char('e')) => return Action::InputEdit(Edit::LineEnd),
+        (KeyModifiers::CONTROL, KeyCode::Char('w')) | (KeyModifiers::ALT, KeyCode::Backspace) => {
+            return Action::InputEdit(Edit::DeleteWord)
+        }
+        (KeyModifiers::CONTROL, KeyCode::Char('u')) => {
+            return Action::InputEdit(Edit::DeleteToStart)
+        }
+        (KeyModifiers::CONTROL, KeyCode::Char('k')) => return Action::InputEdit(Edit::DeleteToEnd),
+        (KeyModifiers::ALT, KeyCode::Left | KeyCode::Char('b')) => {
+            return Action::InputEdit(Edit::WordLeft)
+        }
+        (KeyModifiers::ALT, KeyCode::Right | KeyCode::Char('f')) => {
+            return Action::InputEdit(Edit::WordRight)
+        }
         _ => {}
     }
     match key.code {
+        KeyCode::Home => Action::InputEdit(Edit::LineStart),
+        KeyCode::End => Action::InputEdit(Edit::LineEnd),
         KeyCode::Enter => Action::Select,
         KeyCode::Esc => Action::InputEscape,
         KeyCode::Backspace => Action::InputBackspace,
@@ -569,6 +587,70 @@ fn translate_key(key: KeyEvent) -> Action {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The editing keys of a text field: a new line (`⌥⏎`, `⇧⏎`, `^j`), the line's ends, words and
+    /// what to delete; a key of no chord still types its letter.
+    #[test]
+    fn a_text_field_reads_its_editing_chords() {
+        let key = |code, modifiers| translate_input_key(KeyEvent::new(code, modifiers));
+        let (ctrl, alt) = (KeyModifiers::CONTROL, KeyModifiers::ALT);
+        for (got, want) in [
+            (key(KeyCode::Enter, alt), Action::InputNewline),
+            (
+                key(KeyCode::Enter, KeyModifiers::SHIFT),
+                Action::InputNewline,
+            ),
+            (key(KeyCode::Char('j'), ctrl), Action::InputNewline),
+            (
+                key(KeyCode::Home, KeyModifiers::NONE),
+                Action::InputEdit(Edit::LineStart),
+            ),
+            (
+                key(KeyCode::Char('a'), ctrl),
+                Action::InputEdit(Edit::LineStart),
+            ),
+            (
+                key(KeyCode::End, KeyModifiers::NONE),
+                Action::InputEdit(Edit::LineEnd),
+            ),
+            (
+                key(KeyCode::Char('e'), ctrl),
+                Action::InputEdit(Edit::LineEnd),
+            ),
+            (key(KeyCode::Left, alt), Action::InputEdit(Edit::WordLeft)),
+            (
+                key(KeyCode::Char('b'), alt),
+                Action::InputEdit(Edit::WordLeft),
+            ),
+            (key(KeyCode::Right, alt), Action::InputEdit(Edit::WordRight)),
+            (
+                key(KeyCode::Char('f'), alt),
+                Action::InputEdit(Edit::WordRight),
+            ),
+            (
+                key(KeyCode::Char('w'), ctrl),
+                Action::InputEdit(Edit::DeleteWord),
+            ),
+            (
+                key(KeyCode::Backspace, alt),
+                Action::InputEdit(Edit::DeleteWord),
+            ),
+            (
+                key(KeyCode::Char('u'), ctrl),
+                Action::InputEdit(Edit::DeleteToStart),
+            ),
+            (
+                key(KeyCode::Char('k'), ctrl),
+                Action::InputEdit(Edit::DeleteToEnd),
+            ),
+            (
+                key(KeyCode::Char('x'), KeyModifiers::NONE),
+                Action::InputChar('x'),
+            ),
+        ] {
+            assert_eq!(got, want);
+        }
+    }
 
     #[test]
     fn horizontal_navigation_requires_prefix_and_keeps_workspace_input_unchanged() {
