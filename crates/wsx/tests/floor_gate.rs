@@ -19,9 +19,13 @@ fn half_dead_endpoint() -> String {
     std::thread::spawn(move || {
         let mut held = Vec::new();
         for stream in listener.incoming().flatten() {
-            let mut line = String::new();
-            BufReader::new(&stream).read_line(&mut line).unwrap();
-            match line.split_whitespace().nth(1) {
+            // ^ The whole head is read: a close with request bytes unread resets the connection.
+            let mut lines = BufReader::new(&stream).lines().map_while(Result::ok);
+            let path = lines
+                .next()
+                .and_then(|line| line.split_whitespace().nth(1).map(str::to_string));
+            lines.find(|line| line.is_empty());
+            match path.as_deref() {
                 Some("/health") => {
                     let _ = (&stream).write_all(b"HTTP/1.0 200 OK\r\n\r\nok");
                 }

@@ -72,12 +72,10 @@ fn get(url: &str, path: &str, key: Option<&str>) -> Result<(u16, String), String
     let auth = key.map_or(String::new(), |key| {
         format!("Authorization: Bearer {key}\r\n")
     });
-    // ^ HTTP/1.0: the answer is not chunked and ends with the connection.
-    write!(
-        stream,
-        "GET {path} HTTP/1.0\r\nHost: {authority}\r\n{auth}\r\n"
-    )
-    .map_err(unreachable)?;
+    // ^ HTTP/1.0: the answer is not chunked and ends with the connection. One write: a server
+    // that closes after its answer must not find a part of the request unread (it would reset).
+    let request = format!("GET {path} HTTP/1.0\r\nHost: {authority}\r\n{auth}\r\n");
+    stream.write_all(request.as_bytes()).map_err(unreachable)?;
     let mut text = Vec::new();
     stream
         .take(64 * 1024)
@@ -243,6 +241,17 @@ mod tests {
     use std::io::{BufRead, BufReader};
     use std::net::TcpListener;
 
+    /// The path of the request on `stream`, read to the end of its head: a server that closes
+    /// with request bytes unread resets the connection.
+    fn request_path(stream: &TcpStream) -> String {
+        let mut lines = BufReader::new(stream).lines().map_while(Result::ok);
+        let path = lines
+            .next()
+            .and_then(|line| line.split_whitespace().nth(1).map(str::to_string));
+        lines.find(|line| line.is_empty());
+        path.unwrap_or_default()
+    }
+
     /// A loopback endpoint: per path, `Some(reply)` is written, `None` is never answered.
     fn serve(routes: &'static [(&'static str, Option<&'static str>)]) -> String {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
@@ -250,9 +259,7 @@ mod tests {
         std::thread::spawn(move || {
             let mut held = Vec::new();
             for stream in listener.incoming().flatten() {
-                let mut line = String::new();
-                BufReader::new(&stream).read_line(&mut line).unwrap();
-                let path = line.split_whitespace().nth(1).unwrap_or("").to_string();
+                let path = request_path(&stream);
                 match routes.iter().find(|(route, _)| *route == path) {
                     Some((_, Some(reply))) => {
                         let _ = (&stream).write_all(reply.as_bytes());
