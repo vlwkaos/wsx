@@ -8,7 +8,15 @@ use std::{
     os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt, PermissionsExt},
     path::{Path, PathBuf},
     sync::atomic::{AtomicU64, Ordering},
+    time::{SystemTime, UNIX_EPOCH},
 };
+
+/// A time as unix milliseconds: the one conversion of a file's mtime or the clock; `None` before 1970.
+pub(crate) fn unix_ms(time: SystemTime) -> Option<u64> {
+    time.duration_since(UNIX_EPOCH)
+        .ok()
+        .map(|since| since.as_millis() as u64)
+}
 
 /// True when `a` and `b` name the same folder: equal, or one resolves to the other through a
 /// symlink. A project folder can be a symlink while wsxd stores the real path.

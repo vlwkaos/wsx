@@ -8,6 +8,7 @@ use super::{
 use crate::{
     chat_view::Region,
     home::{Home, LineForm, Screen, UsageView},
+    task_chat::age,
 };
 use ratatui::{
     layout::Rect,
@@ -181,15 +182,6 @@ fn note(home: &Home, width: usize) -> Vec<Line<'static>> {
 }
 
 /// How long ago `unix_ms` was, in one short word: 5m, 3h, 2d.
-fn age(unix_ms: u64) -> String {
-    let minutes = wsx_core::task::now_unix_ms().saturating_sub(unix_ms) / 60_000;
-    match minutes {
-        0..=59 => format!("{minutes}m"),
-        60..=2879 => format!("{}h", minutes / 60),
-        _ => format!("{}d", minutes / 1440),
-    }
-}
-
 /// A line of the empty screen: loading, or what to do.
 fn empty(home: &Home, words: &str) -> Listed {
     let words = match (home.loaded, home.projects.is_empty()) {

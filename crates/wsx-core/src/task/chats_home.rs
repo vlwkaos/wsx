@@ -46,8 +46,8 @@ pub fn last_message_ms(dir: &ChatDir) -> u64 {
             std::fs::metadata(dir.path.join(CHAT_FILE))
                 .and_then(|meta| meta.modified())
                 .ok()
-                .and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok())
-                .map_or(0, |since| since.as_millis() as u64)
+                .and_then(crate::fs_util::unix_ms)
+                .unwrap_or(0)
         })
 }
 

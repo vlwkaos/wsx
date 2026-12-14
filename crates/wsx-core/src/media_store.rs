@@ -16,7 +16,7 @@ use std::{
     },
     path::{Path, PathBuf},
     sync::{Mutex, MutexGuard, PoisonError},
-    time::{Duration, SystemTime, UNIX_EPOCH},
+    time::Duration,
 };
 
 const MAX_TEXT_BYTES: u64 = 1024 * 1024;
@@ -522,9 +522,7 @@ pub fn sniff(head: &[u8]) -> Option<(&'static str, &'static str)> {
 }
 
 fn now_unix() -> u64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_or(0, |elapsed| elapsed.as_secs())
+    crate::task::now_unix_ms() / 1000
 }
 
 fn hex(bytes: &[u8]) -> String {

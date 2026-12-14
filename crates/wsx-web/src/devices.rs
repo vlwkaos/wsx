@@ -13,7 +13,6 @@ use std::{
         unix::fs::{DirBuilderExt, OpenOptionsExt},
     },
     path::{Path, PathBuf},
-    time::{SystemTime, UNIX_EPOCH},
 };
 
 const MAX_DEVICES: usize = 16;
@@ -47,9 +46,7 @@ struct Store {
 }
 
 pub fn now_unix() -> u64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_or(0, |elapsed| elapsed.as_secs())
+    wsx_core::task::now_unix_ms() / 1000
 }
 
 pub fn random_bytes<const N: usize>() -> Result<[u8; N]> {

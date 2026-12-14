@@ -240,8 +240,7 @@ fn git_idle(path: &Path, now_ms: u64) -> Option<u64> {
     ["HEAD", "logs/HEAD"]
         .iter()
         .filter_map(|name| std::fs::metadata(dir.join(name)).ok()?.modified().ok())
-        .filter_map(|time| time.duration_since(UNIX_EPOCH).ok())
-        .map(|since| since.as_millis() as u64)
+        .filter_map(crate::fs_util::unix_ms)
         .max()
         .map(|newest| now_ms.saturating_sub(newest))
 }

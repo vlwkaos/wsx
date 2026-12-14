@@ -871,9 +871,7 @@ pub fn test_secs(var: &str, default: std::time::Duration) -> std::time::Duration
 }
 
 pub fn now_unix_ms() -> u64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |elapsed| elapsed.as_millis() as u64)
+    crate::fs_util::unix_ms(std::time::SystemTime::now()).unwrap_or(0)
 }
 
 /// One line of `deploys.jsonl`: a deploy or release of one commit.

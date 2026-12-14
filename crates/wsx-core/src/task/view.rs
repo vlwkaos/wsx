@@ -29,8 +29,7 @@ const NOTICE_CHARS: usize = 160;
 
 /// The states a task is reported in: the routine digest and the web's "Since you left" line
 /// list each task that entered one. `Landed` is the last.
-const REPORTED_STATES: [TaskState; 3] =
-    [TaskState::Ready, TaskState::Failed, TaskState::Landed];
+const REPORTED_STATES: [TaskState; 3] = [TaskState::Ready, TaskState::Failed, TaskState::Landed];
 
 /// Task states the lead hears about: the reported ones, a closed task and a task that waits
 /// for anyone but the owner's hand (not a task the owner works on by hand).

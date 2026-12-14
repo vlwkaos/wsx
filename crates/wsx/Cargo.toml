@@ -22,10 +22,8 @@ wsx-mermaid = { path = "../wsx-mermaid", version = "=0.44.0" }
 ratatui = { workspace = true }
 crossterm = { workspace = true }
 serde = { workspace = true }
-toml = { workspace = true }
 anyhow = { workspace = true }
 dirs = { workspace = true }
-glob = { workspace = true }
 libc = { workspace = true }
 base64 = { workspace = true }
 pulldown-cmark = { workspace = true }

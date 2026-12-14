@@ -10,7 +10,7 @@ use crate::{
 use std::{
     path::{Path, PathBuf},
     sync::{Arc, Condvar, Mutex, OnceLock, Weak},
-    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
+    time::{Duration, Instant},
 };
 use wsx_core::runtime::{ApiError, PaneId};
 use wsx_core::secret::{
@@ -269,12 +269,6 @@ pub(crate) fn guard_panes(daemon: &Daemon, panes: &[PaneId]) -> Result<(), ApiEr
     Ok(())
 }
 
-fn now_ms() -> u64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_or(0, |time| time.as_millis() as u64)
-}
-
 fn random<const N: usize>() -> [u8; N] {
     let mut bytes = [0u8; N];
     for chunk in bytes.chunks_mut(256) {
@@ -291,7 +285,7 @@ fn error(kind: ErrorKind, message: impl Into<String>) -> SecretError {
 
 fn line(action: AuditAction, list: &str, name: &str, by: &str) -> AuditLine {
     AuditLine {
-        unix_ms: now_ms(),
+        unix_ms: wsx_core::task::now_unix_ms(),
         action,
         list: list.into(),
         name: name.into(),
@@ -394,7 +388,7 @@ fn handle_inner(action: Action) -> Result<Response, SecretError> {
             ));
             Ok(Response::Code {
                 code,
-                expires_unix_ms: now_ms() + PASSKEY_CODE_SECONDS * 1000,
+                expires_unix_ms: wsx_core::task::now_unix_ms() + PASSKEY_CODE_SECONDS * 1000,
             })
         }
         Action::PasskeyRegister {
@@ -433,7 +427,7 @@ fn handle_inner(action: Action) -> Result<Response, SecretError> {
                     counter,
                     rp_id,
                     origin: device.origin.clone(),
-                    unix_ms: now_ms(),
+                    unix_ms: wsx_core::task::now_unix_ms(),
                 });
                 document.audit(line(
                     AuditAction::Passkey,
@@ -684,7 +678,7 @@ fn set(
         Ok(Response::Saved {
             list: list.clone(),
             saved,
-            unix_ms: now_ms(),
+            unix_ms: wsx_core::task::now_unix_ms(),
         })
     })
 }

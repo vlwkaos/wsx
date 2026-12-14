@@ -822,9 +822,7 @@ async fn tap_trace(
     if !app.site.trace_taps {
         return Err(Fault::new(404, "not_found", "the tap trace is off"));
     }
-    let unix_ms = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |since| since.as_millis());
+    let unix_ms = wsx_core::task::now_unix_ms();
     let line = json!({
         "unix_ms": unix_ms, "device": device.id, "from": input.from, "step": input.step,
         "detail": input.detail,
