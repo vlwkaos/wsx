@@ -1287,8 +1287,8 @@ fn routines_of(ledgers: &[Option<&Value>]) -> Vec<RoutineRow> {
     rows
 }
 
-/// A row's second line, as the web's Home: the most urgent need in words; else the last reply;
-/// else the goal; else that nothing needs the owner (or no task yet).
+/// A row's second line, as the web's Home: the most urgent need in words; else the changes not
+/// applied; else the goal; else the last reply; else that nothing needs the owner (or no task yet).
 fn line(chat: &Value, need: Option<&Value>, counts: &ChatCounts) -> String {
     let text = |key: &str| chat[key].as_str().filter(|text| !text.is_empty());
     // ^ A reply and a goal are markdown: the row shows their words, not the link syntax.
@@ -1300,12 +1300,14 @@ fn line(chat: &Value, need: Option<&Value>, counts: &ChatCounts) -> String {
     });
     match (
         need.and_then(|item| item["line"].as_str()),
-        unapplied.as_deref().or_else(|| text("last_reply")),
+        unapplied,
         text("goal"),
+        text("last_reply"),
     ) {
         (Some(need), ..) => need.to_string(),
-        (None, Some(reply), _) => plain(reply),
-        (None, None, Some(goal)) => plain(goal),
+        (None, Some(unapplied), ..) => unapplied,
+        (None, None, Some(goal), _) => plain(goal),
+        (None, None, None, Some(reply)) => plain(reply),
         _ if counts.open == 0 => "No tasks yet".into(),
         _ => "Nothing needs you".into(),
     }
@@ -1319,6 +1321,28 @@ mod tests {
     fn chat(name: &str, project: &str, main: bool, at: u64) -> Value {
         json!({ "name": name, "shown": name, "main": main, "projects": [project], "last_unix_ms": at,
                 "counts": { "open": 1 }, "last_reply": format!("{name} said") })
+    }
+
+    /// Home's second line: the need, else the changes not applied, else the goal, else the last
+    /// reply, else the counts line. ref: docs/tasks.md "Chats"
+    #[test]
+    fn a_rows_goal_comes_before_its_last_reply() {
+        let counts = ChatCounts {
+            open: 1,
+            ..Default::default()
+        };
+        let mut row = chat("a", "p", false, 1);
+        row["goal"] = json!("Keep the invoices exact");
+        assert_eq!(line(&row, None, &counts), "Keep the invoices exact");
+        let need = json!({ "line": "Task 3 waits" });
+        assert_eq!(line(&row, Some(&need), &counts), "Task 3 waits");
+        row["unapplied"] = json!(2);
+        assert_eq!(line(&row, None, &counts), "2 files not applied");
+        row["goal"] = json!("");
+        row["unapplied"] = Value::Null;
+        assert_eq!(line(&row, None, &counts), "a said");
+        row["last_reply"] = Value::Null;
+        assert_eq!(line(&row, None, &counts), "Nothing needs you");
     }
 
     /// The Routines screen lists every project's routines, from the ledgers' `routines` rows.

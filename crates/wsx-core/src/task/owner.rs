@@ -324,7 +324,7 @@ pub fn close_chat(
 }
 
 /// The goal of a chat forked from the owner's message `text`: its first line, at most 200
-/// characters, so the new chat's purpose is the owner's own words.
+/// characters, so the new chat's goal is the owner's own words.
 pub fn fork_goal(text: &str) -> String {
     text.lines()
         .map(str::trim)

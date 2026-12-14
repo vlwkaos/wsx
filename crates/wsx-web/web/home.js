@@ -5,10 +5,11 @@ import { api, messageOf } from "./api.js";
 import { can, chatHash, parseRoute, useStore } from "./store.js";
 import { loadTasks } from "./task-api.js";
 import { agentWords, needTone } from "./task-words.js";
+import { statusLine as homeLine } from "./home-line.js";
+import { notApplied } from "./copy.js";
 import { shownTrays, TrayIcons, trayCounts, trayWords } from "./trays.js";
 import { Dots } from "./bubbles.js";
 import { PrivateMark, toast, useOverlay } from "./ui.js";
-import { notApplied } from "./copy.js";
 import { useGesture } from "./interact.js";
 import { AddProject } from "./projects.js";
 
@@ -47,18 +48,6 @@ function folderSections(rows) {
   return [...sections.filter((section) => section.name), ...sections.filter((section) => !section.name)];
 }
 
-// The row's one status line, the same for every chat: the unread message, else the most urgent
-// need, else the last reply, else the goal, else whether the
-// chat has any task. Agent sessions are not the chat's news: their states show in the Sessions list.
-function statusLine({ chat, news }) {
-  if (news) return { text: news.text.split("\n")[0], thread: news.thread };
-  if (chat.first) return { text: chat.first.line, tone: needTone(chat.first) };
-  // ^ A private chat's changes wait for Apply or Drop.
-  if (chat.unapplied) return { text: notApplied(chat.unapplied) };
-  if (chat.last_reply) return { text: chat.last_reply, thread: chat.last_thread };
-  return { text: chat.goal || (chat.counts?.open ? "Nothing needs you" : "No tasks yet") };
-}
-
 // What a Home row says, in two lines: the name and the projects of a chat that is not a project's
 // first (muted, cut first from the end, never the name), the tray icons (trays.js: Running, Needs
 // you, Routines, each with its count, none at 0) and the time; then the status line, or, while the chat has a message this device has not read, that
@@ -91,7 +80,7 @@ function ChatRow({ row, current, now, onDismiss, onFolder }) {
   // ^ The routines are the project's, so only its main chat's row shows their tray.
   const counts = trayCounts(chat, main ? overview.routines : undefined);
   const projects = chat.projects.join(", ");
-  const line = statusLine(row);
+  const line = homeLine(row, { needTone, notApplied });
   const slidable = can("task_act");
   // ^ A touch held on the row opens the sheet (interact.js `press`); a move past the slop is a scroll or a slide.
   const gestures = useGesture(slidable ? { slide: true, press: () => onFolder(row) } : {});
@@ -202,7 +191,7 @@ function nameProblem(name, taken) {
   return "";
 }
 
-// ^ The + of Home: a new chat of a project, with an optional goal and an optional agent (a
+// ^ The + of Home: a new chat of a project, with an optional agent (a
 // registry agent: an `[[agents]]` entry or the floor; Default is the manager's). The project's first chat is its row. The project
 // list ends with "Add project…" where the site manages projects, which hands over to AddProject
 // (docs/web-client-tasks.md "Home").
@@ -244,7 +233,7 @@ function NewChat({ projects, tasks, project, manage, added, onAdd, onClose }) {
     setBusy(true);
     setError("");
     try {
-      await api(`api/tasks/${chosen}/chats`, { method: "POST", json: { name, goal: form.get("goal"), agent: form.get("agent"), private: Boolean(form.get("private")) } });
+      await api(`api/tasks/${chosen}/chats`, { method: "POST", json: { name, agent: form.get("agent"), private: Boolean(form.get("private")) } });
     } catch (failure) {
       setError(messageOf(failure));
       setBusy(false);
@@ -271,10 +260,6 @@ function NewChat({ projects, tasks, project, manage, added, onAdd, onClose }) {
             onInput=${(event) => setName(event.target.value.toLowerCase().replace(/\s+/g, "-"))}
             autocomplete="off" autocapitalize="none" autocorrect="off" spellcheck=${false} enterkeyhint="go" />
           <span class="field-note" id="new-chat-name-note" data-tone=${problem ? "danger" : null} role=${problem ? "alert" : null}>${problem || NAME_HINT}</span>
-        </label>
-        <label class="field">Goal (optional)
-          <textarea class="input" name="goal" rows="3" placeholder="What the chat is for"
-            onKeyDown=${(event) => { if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) event.target.form.requestSubmit(); }}></textarea>
         </label>
         ${agents.length > 0 && html`
           <label class="field">Agent

@@ -121,7 +121,7 @@ pub(crate) const CHATS: &[&str] = &[
     "  j/k / ↑↓     Move",
     "  Tab           Home, Activity, Routines; keeps the sidebar",
     "  Enter         Open the chat",
-    "  n             New chat in the row's project: name, goal, agent",
+    "  n             New chat in the row's project: name, agent",
     "  d             Close the chat selected (y confirms; its log and notes stay)",
     "  x             Dismiss the row; a new message lists it again",
     "  R             Rename chat and lead (Tab: next field)",

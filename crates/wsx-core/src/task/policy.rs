@@ -176,7 +176,7 @@ const MANAGER_REACH: [&str; 8] = [
 /// The one role enum: a launch site's role, and the job a stand-in fills (`filled_by`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Role {
-    /// The project's lead: its main chat with no goal and no agent of its own (`chats::runs_as_lead`),
+    /// The project's lead: its main chat with no agent of its own (`chats::runs_as_lead`),
     /// on a trusted agent. A chat's powers, and it works as a plain session does: the main
     /// checkout, any signal, any `wsx` command; only a push goes through `wsx project push`.
     /// ref: docs/tasks.md "Lead", "Permissions"

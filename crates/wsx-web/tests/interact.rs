@@ -28,6 +28,7 @@ fn interaction_recognizers() {
                 "back.test.mjs",
                 "asks.test.mjs",
                 "tray.test.mjs",
+                "home-line.test.mjs",
                 "push-tap.test.mjs",
             ]
             .map(|name| tests.join(name)),

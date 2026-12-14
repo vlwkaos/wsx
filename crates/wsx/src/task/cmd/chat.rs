@@ -489,7 +489,12 @@ pub(crate) fn chat_command(action: ChatCmd, project: Option<&str>, json: bool) -
                 println!("{goal}");
                 return Ok(());
             };
-            let (project, main) = lifecycle("chat goal", project, said.owner_said)?;
+            // ^ A chat's agent keeps its own goal current; another chat's is the owner's.
+            let own = actor().chat() == Some(name.as_str()) && acting_as_chat();
+            let (project, main) = match own {
+                true => asker_project(&name)?,
+                false => lifecycle("chat goal", project, said.owner_said)?,
+            };
             chat_of_repo(&name, &store::project_id(&project, &main))?;
             let goal = read_goal(&path)?;
             chats::set_goal(&name, &goal)?;
@@ -570,9 +575,19 @@ pub(super) fn lifecycle(
             "wsx {command} is the owner's; a chat's agent runs it when the owner's message of this turn asks: pass --owner-said <id>; nothing was done"
         )
     })?;
-    let own = ChatDir::existing(&asker)?.context("the asking chat has no folder")?;
-    owner::check_owner_said(&own.project_id, Some(&asker), said)?;
-    crate::task::project_by_id(&own.project_id)
+    owner::check_owner_said(&asker_project_id(&asker)?, Some(&asker), said)?;
+    asker_project(&asker)
+}
+
+/// The project (name, main folder) of the chat `asker`.
+fn asker_project(asker: &str) -> Result<(String, PathBuf)> {
+    crate::task::project_by_id(&asker_project_id(asker)?)
+}
+
+fn asker_project_id(asker: &str) -> Result<String> {
+    Ok(ChatDir::existing(asker)?
+        .context("the asking chat has no folder")?
+        .project_id)
 }
 
 /// The open chat `name`, which must run in the repo `project_id`.

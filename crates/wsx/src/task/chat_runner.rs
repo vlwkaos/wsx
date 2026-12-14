@@ -139,9 +139,6 @@ struct ChatRunner {
     agent_in_copy: bool,
     /// The owner's limit (`chats::Runs`); `rotate_limit` is the size that counts.
     rotate_tokens: Option<u64>,
-    /// The lead (`chats::Runs::lead`): its own model and limit, decided again when its agent
-    /// starts again on a changed goal.
-    lead: bool,
     /// `tasks.chats.effort`, passed to every launch.
     effort: String,
     state: ChatState,
@@ -193,24 +190,18 @@ const INSTRUCTION_MESSAGE_TOKENS: u64 = 100_000;
 // ^ The agent writes the notes: a link or a huge file must not reach the host's read.
 const MAX_NOTES_READ: u64 = 256 * 1024;
 
-/// A chat's instructions open with its name, when it is not the main chat, and its purpose, when
-/// the owner set one, then the lead's: one text for every chat. The main chat with no purpose
-/// is the project's lead (docs/tasks.md "Lead"). `name` is the agent's own (`chats::lead_name`),
-/// which it signs what it sends to another chat with.
+/// A chat's instructions open with its name, and its goal when it has one, then the lead's: one
+/// text for every chat. The main chat is the project's lead, with or without a goal (docs/tasks.md
+/// "Lead"). `name` is the agent's own (`chats::lead_name`), which it signs what it sends to
+/// another chat with.
 fn chat_preamble(chat: Option<&str>, project: &str, goal: &str, name: &str) -> String {
     let goal = goal.trim();
     let signs = format!("Your name is {name}: sign what you send to another chat with it.");
-    if chat.is_none() && goal.is_empty() {
-        return format!(
-            "You are the lead of the project {project}: its always-open chat, with no goal of your \
-             own. {signs}\n\n"
-        );
-    }
     let who = match chat {
         Some(chat) => format!("You are {chat}, a chat of the project {project}. {signs}"),
-        None => signs,
+        None => format!("You are the lead of the project {project}: its always-open chat. {signs}"),
     };
-    let purpose = (!goal.is_empty()).then(|| format!("The owner's purpose for this chat:\n{goal}"));
+    let purpose = (!goal.is_empty()).then(|| format!("This chat's goal:\n{goal}"));
     let parts: Vec<String> = [who].into_iter().chain(purpose).collect();
     parts.join(" ") + "\n\n"
 }
@@ -276,7 +267,6 @@ pub fn run(chat: &str) -> Result<()> {
         adapter,
         model,
         event_model,
-        lead,
         rotate_tokens,
     } = chats::runs_on(&dir, &settings);
     let (events, receiver) = channel();
@@ -295,7 +285,6 @@ pub fn run(chat: &str) -> Result<()> {
         agent_name: String::new(),
         agent_in_copy: false,
         rotate_tokens,
-        lead,
         state,
         events: events.clone(),
         agent: None,
@@ -758,6 +747,15 @@ impl ChatRunner {
             thread,
         })?;
         self.last_activity = Instant::now();
+        // ^ The first owner message of a chat with no goal is its goal, as a fork's words are.
+        // The running agent has the message itself: it does not start again on this goal.
+        if from == Author::Owner && chats::goal(&self.dir).is_empty() {
+            let goal = owner::fork_goal(&text);
+            match chats::set_goal(&self.dir.chat, &goal) {
+                Ok(()) => self.agent_goal = goal,
+                Err(error) => self.say(&format!("cannot set the chat's goal: {error:#}")),
+            }
+        }
         self.drift_said &= from != Author::Owner;
         self.thought_asked &= from != Author::Owner;
         // ^ The owner may have just signed in again: a sign-in hold tries at once.
@@ -1748,18 +1746,6 @@ impl ChatRunner {
         (again, taken): (&[u64], &[Queued]),
     ) -> Result<()> {
         let mut text = text.to_string();
-        // ^ A goal set on the main chat, or cleared, changes whether it is the lead: its model and
-        // limit follow, with the agent that starts again on the new goal below (docs/tasks.md
-        // "Lead").
-        if chats::goal(&self.dir) != self.agent_goal {
-            if let Ok(settings) = load_task_config(&self.main) {
-                let runs = chats::runs_on(&self.dir, &settings);
-                if runs.lead != self.lead {
-                    (self.lead, self.model, self.rotate_tokens) =
-                        (runs.lead, runs.model, runs.rotate_tokens);
-                }
-            }
-        }
         let model = self.turn_model(events_only);
         // ^ Claude's prompt cache lives 1 hour: a large conversation resumed later writes its
         // whole context again, so it starts afresh with the handover.
@@ -1942,7 +1928,6 @@ impl ChatRunner {
         .into_iter()
         .chain(account_env(root.clone()))
         .collect();
-        // ^ The role is read at each launch: a goal set meanwhile ends the lead's (docs/tasks.md "Lead").
         let role = match chats::runs_as_lead(&self.dir) {
             true => policy::Role::Lead,
             false => policy::Role::Chat,

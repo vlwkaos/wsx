@@ -218,7 +218,7 @@ struct TaskChatsFile {
     thread_past_days: Option<u32>,
 }
 
-/// `tasks.lead`: the project's main chat with no goal. ref: docs/tasks.md "Lead"
+/// `tasks.lead`: the project's main chat. ref: docs/tasks.md "Lead"
 #[derive(Debug, Default, Deserialize, Serialize)]
 #[serde(default)]
 struct TaskLeadFile {

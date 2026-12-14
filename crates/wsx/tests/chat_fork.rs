@@ -162,8 +162,8 @@ fn launched_models(fixture: &Fixture) -> Vec<String> {
 }
 
 /// The lead runs on `tasks.chats.model` (opus here) as every chat does; `tasks.lead.model` gives
-/// it its own (sonnet), which a chat with a goal never takes, and a goal set on the main chat
-/// ends its lead role. ref: docs/tasks.md "Lead"
+/// it its own (sonnet), which no other chat takes, and a goal set on the main chat does not end
+/// its lead role. ref: docs/tasks.md "Lead"
 #[test]
 fn the_lead_runs_on_the_chats_model_unless_its_own_is_set() {
     let fixture = Fixture::new();
@@ -188,12 +188,12 @@ fn the_lead_runs_on_the_chats_model_unless_its_own_is_set() {
         .unwrap();
     reply_to(&own, "billing", id);
     assert_eq!(launched_models(&own), ["sonnet", "opus"]);
-    // ^ A goal set on the main chat ends its lead role: its agent starts again on the chats' model.
+    // ^ A goal set on the main chat leaves it the lead: its agent starts again on the new goal, still sonnet.
     let set = own.wsx(&["chat", "goal", "demo", "--goal", goal.to_str().unwrap()]);
     assert!(set.status.success(), "{set:?}");
     let id = own.json(&["chat", "say", "again", "--json"])["id"]
         .as_u64()
         .unwrap();
     reply_to(&own, "demo", id);
-    assert_eq!(launched_models(&own), ["sonnet", "opus", "opus"]);
+    assert_eq!(launched_models(&own), ["sonnet", "opus", "sonnet"]);
 }

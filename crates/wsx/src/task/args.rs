@@ -547,9 +547,9 @@ pub enum ChatCmd {
         #[command(flatten)]
         said: OwnerSaid,
     },
-    /// Show a chat's purpose, or set it from a file or - for standard input (an empty one
-    /// clears it); the chat's agent reads it at its next turn. Setting is the owner's, or a
-    /// chat's agent on the owner's message of its turn
+    /// Show a chat's goal, or set it from a file or - for standard input (an empty one
+    /// clears it); the chat's agent reads it at its next turn. Setting is the owner's, a chat's
+    /// agent's for its own chat, or for another on the owner's message of its turn
     Goal {
         name: String,
         #[arg(long, value_name = "FILE")]

@@ -171,7 +171,7 @@ pub struct TaskConfig {
     /// `tasks.chats.rotateTokens` when the owner set it; else `None`, and
     /// `chats_rotate_limit` decides by adapter.
     pub chats_rotate_tokens: Option<u64>,
-    /// `tasks.lead.model`: the lead's model (the main chat with no goal), `same` for
+    /// `tasks.lead.model`: the lead's model (the main chat), `same` for
     /// `chats_model`; `None` takes `lead_model`'s default. ref: docs/tasks.md "Lead"
     pub lead_model: Option<String>,
     /// `tasks.lead.rotateTokens`; `None` takes `chats_rotate_limit`'s default.

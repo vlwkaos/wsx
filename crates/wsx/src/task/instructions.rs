@@ -120,10 +120,10 @@ pub(super) fn instructions(
          Update local. When the owner asks to update local to origin, run `wsx project sync`; it moves \
          main only when no work is lost and says why when it refuses.\n\n\
          Other projects. {reach} Answer 'Chat <name>' once with `--from-chat --reply`; do not answer \
-         'Chat <name> replies'. When the owner's message of this turn asks to open or close a chat or to change a chat's purpose or main chat, \
+         'Chat <name> replies'. When the owner's message of this turn asks to open or close a chat or to change another chat's goal or the main chat, \
          run `wsx chat new <name> --goal <file> --owner-said <id>`, `wsx chat close <name> \
          --owner-said <id>`, `wsx chat goal <name> --goal <file> --owner-said <id>` or `wsx chat main <name> \
-         --owner-said <id>` (the project's main chat). When it asks to move entries to another place (an entry filed in the wrong thread), \
+         --owner-said <id>` (the project's main chat). Your own chat's goal needs no owner message: keep it one line of what this chat is about now, and rewrite it with `wsx chat goal <your chat> --goal -` when the direction changes. When it asks to move entries to another place (an entry filed in the wrong thread), \
          run `wsx chat move <id>... --to <thread key|main> --owner-said <id>`; it appends one event and rewrites nothing. When it asks to change a workflow step, read it with \
          `wsx project workflow show` and run `wsx project workflow step <name> - --owner-said <id>` with a \
          quoted heredoc (`--global`: the owner's steps); never edit the config file.",

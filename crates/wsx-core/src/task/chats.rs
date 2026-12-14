@@ -12,8 +12,9 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::HashSet;
 
-/// The chat's purpose, in the lead's instructions (`wsx chat goal`); a changed goal
-/// reaches the agent at its next turn. Every chat has one.
+/// The chat's goal: one line of what it is about now, in its agent's instructions. The first owner
+/// message seeds it, the chat's own agent rewrites it (`wsx chat goal`); a changed goal reaches the
+/// agent at its next turn.
 pub const GOAL_FILE: &str = "goal.md";
 /// Written by `chat close`; its host leaves. The notes and the log stay.
 pub const CLOSED_FILE: &str = "closed";
@@ -698,16 +699,14 @@ pub struct Runs {
     pub model: String,
     /// `tasks.chats.eventModel`; none for a chat with its own agent.
     pub event_model: Option<String>,
-    /// The project's main chat with no goal: it answers and runs the project's tasks.
-    pub lead: bool,
     /// The owner's limit: `leadRotateTokens` for the lead, else `rotateTokens`; unset, the
     /// adapter's (`chats_rotate_limit`).
     pub rotate_tokens: Option<u64>,
 }
 
-/// Whether the chat is its project's lead: the main chat, with no goal. ref: docs/tasks.md "Lead"
+/// Whether the chat is its project's lead: the main chat, whatever its goal. ref: docs/tasks.md "Lead"
 fn is_lead(dir: &ChatDir) -> bool {
-    dir.is_main() && goal(dir).trim().is_empty()
+    dir.is_main()
 }
 
 /// Whether the chat runs as its project's lead: the lead with no agent of its own. Its host
@@ -724,7 +723,6 @@ pub fn runs_on(dir: &ChatDir, settings: &crate::model::workspace::TaskConfig) ->
             adapter: own.adapter,
             model: own.model,
             event_model: None,
-            lead: false,
             rotate_tokens: settings.chats_rotate_tokens,
         };
     }
@@ -738,7 +736,6 @@ pub fn runs_on(dir: &ChatDir, settings: &crate::model::workspace::TaskConfig) ->
         }
         .to_string(),
         event_model: settings.chats_event_model.clone(),
-        lead,
         rotate_tokens: if lead {
             settings.lead_rotate_tokens
         } else {
@@ -805,7 +802,7 @@ pub fn create(
     Ok(dir)
 }
 
-/// Set an open chat's purpose; an empty goal clears it. The chat's agent
+/// Set an open chat's goal; an empty goal clears it. The chat's agent
 /// reads it at its next turn (`ChatRunner::send_turn`).
 pub fn set_goal(name: &str, goal: &str) -> Result<()> {
     checked_goal(goal)?;

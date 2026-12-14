@@ -1,4 +1,4 @@
-//! Chat mode's New chat form (`n`): a name, an optional goal and an agent (an `[[agents]]` entry or the floor), as
+//! Chat mode's New chat form (`n`): a name and an agent (an `[[agents]]` entry or the floor), as
 //! the web's New chat sheet. A name that is empty, bad or open is refused in the form, live.
 //! ref: docs/tasks.md "TUI", "Chats"
 use crate::action::Action;
@@ -15,7 +15,6 @@ pub enum Outcome {
 
 pub struct NewChat {
     pub name: InputState,
-    pub goal: InputState,
     /// The agents a chat may run on, and the one picked (none: the lead's).
     pub agents: Vec<(String, chats::ChatAgent)>,
     pub agent: Option<usize>,
@@ -24,7 +23,7 @@ pub struct NewChat {
     local: Vec<bool>,
     /// A private chat: on by default for a local agent, off for any other.
     pub private: bool,
-    /// 0 name, 1 goal, 2 agent, 3 private (the last two only with entries).
+    /// 0 name, 1 agent, 2 private (the last two only with entries).
     pub focus: usize,
     /// The last refusal of the store, which stays until the next key.
     pub error: Option<String>,
@@ -41,7 +40,6 @@ impl NewChat {
         let agents = chats::agent_entries();
         Self {
             name: InputState::new("name: "),
-            goal: InputState::new("goal: "),
             local: agents
                 .iter()
                 .map(|(_, agent)| local::is_local(&agent.adapter, &agent.model))
@@ -79,9 +77,9 @@ impl NewChat {
     /// (the registry always has the floor).
     pub fn agents_rows(&self) -> usize {
         if self.agents.is_empty() {
-            2
+            1
         } else {
-            4
+            3
         }
     }
 
@@ -125,11 +123,7 @@ impl NewChat {
             c if name_field => c.to_ascii_lowercase(),
             c => c,
         };
-        let field = match self.focus {
-            0 => Some(&mut self.name),
-            1 => Some(&mut self.goal),
-            _ => None,
-        };
+        let field = (self.focus == 0).then_some(&mut self.name);
         match (action, field) {
             (Action::InputEscape, _) => return Outcome::Cancel,
             (Action::Select, _) => return self.submit(project_id),
@@ -150,7 +144,7 @@ impl NewChat {
             (Action::NavigateLeft, Some(field)) => field.cursor_left(),
             (Action::NavigateRight, Some(field)) => field.cursor_right(),
             (Action::InputChar(' ') | Action::NavigateRight | Action::NavigateLeft, None)
-                if self.focus == 3 =>
+                if self.focus == 2 =>
             {
                 self.private = !self.private && self.agent_is_local();
             }
@@ -168,13 +162,11 @@ impl NewChat {
             self.focus = 0;
             return Outcome::Open;
         }
-        let goal = self.goal.buffer.trim();
         let agent = self
             .agent
             .and_then(|at| self.agents.get(at))
             .map(|(name, _)| name.as_str());
-        let goal = (!goal.is_empty()).then_some(goal);
-        match chats::create(project_id, &name, goal, agent, self.private) {
+        match chats::create(project_id, &name, None, agent, self.private) {
             Ok(_) => Outcome::Done(name),
             Err(error) => {
                 self.error = Some(format!("{error:#}"));

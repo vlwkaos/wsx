@@ -1298,7 +1298,6 @@ async fn tasks_agents(
 #[serde(deny_unknown_fields)]
 struct ChatInput {
     name: String,
-    goal: Option<String>,
     agent: Option<String>,
     #[serde(default)]
     private: bool,
@@ -1401,13 +1400,7 @@ async fn tasks_chat_new(
     tasks_allowed(&app, true)?;
     act_budget(&app, &device)?;
     with_scope(&app, project, |scope| {
-        crate::tasks::new_chat(
-            scope,
-            &input.name,
-            input.goal.as_deref(),
-            input.agent.as_deref(),
-            input.private,
-        )
+        crate::tasks::new_chat(scope, &input.name, input.agent.as_deref(), input.private)
     })
     .map(Json)
 }

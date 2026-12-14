@@ -207,7 +207,7 @@ fn empty(home: &Home, words: &str) -> Listed {
 
 /// Home's rows, two lines a chat as the web's: its name (the project's own for its main chat), the
 /// projects of a chat that is not a main chat (cut first), its marks and the time since its newest
-/// message; under it the most urgent need, else the last reply, else the goal. A question's name is
+/// message; under it the most urgent need, else the changes not applied, else the goal, else the last reply. A question's name is
 /// in the warning colour. The selected chat is one block over both lines.
 fn chat_lines(home: &Home, width: usize) -> Listed {
     if home.chats.is_empty() {
@@ -549,7 +549,7 @@ pub fn render_line_form(frame: &mut Frame, area: Rect, form: &LineForm) {
     }
 }
 
-/// The New chat form over the list: a line each for the name, the goal and, when the config
+/// The New chat form over the list: a line for the name and, when the config
 /// has entries, the agent; a refusal under them. ref: docs/tasks.md "TUI"
 pub fn render_new_chat(
     frame: &mut Frame,
@@ -557,17 +557,16 @@ pub fn render_new_chat(
     form: &crate::task_new_chat::NewChat,
     most: usize,
 ) {
-    // ^ The name and the goal wrap at the form's width (`chat.composer_lines` rows at most), the
-    // form growing by the rows they take; the cursor is on the wrapped row it is at.
+    // ^ The name wraps at the form's width (`chat.composer_lines` rows at most), the form
+    // growing by the rows it takes; the cursor is on the wrapped row it is at.
     let inner_width = usize::from(area.width.min(64)).saturating_sub(2).max(1);
     let wrapped = |state: &crate::ui::input::InputState| {
         let text = format!("{}{}", state.prompt, state.buffer);
         let at = state.prompt.len() + state.cursor;
         super::text::soft_wrap(&text, at, inner_width, most)
     };
-    let (name, goal) = (wrapped(&form.name), wrapped(&form.goal));
-    let fields = (name.0.len() + goal.0.len()) as u16;
-    let rows = form.agents_rows() as u16 + 1 + fields.saturating_sub(2);
+    let name = wrapped(&form.name);
+    let rows = form.agents_rows() as u16 + 1 + (name.0.len() as u16).saturating_sub(1);
     let popup = super::popup_upper(area, area.width.min(64), 4 + rows);
     frame.render_widget(Clear, popup);
     let hints = Line::from(vec![
@@ -598,17 +597,15 @@ pub fn render_new_chat(
         Line::styled(truncate_to_width(&text, width), style)
     };
     let mut lines: Vec<Line> = Vec::new();
-    for (at, (rows, _, _)) in [&name, &goal].into_iter().enumerate() {
-        lines.extend(rows.iter().map(|row| field(at, row.clone())));
-    }
-    if form.agents_rows() == 4 {
-        lines.push(field(2, format!("agent: {}", form.agent_words())));
+    lines.extend(name.0.iter().map(|row| field(0, row.clone())));
+    if form.agents_rows() == 3 {
+        lines.push(field(1, format!("agent: {}", form.agent_words())));
         let private = match (form.private, form.agent_is_local()) {
             (true, _) => "on (its words stay on this Mac)",
             (false, true) => "off",
             (false, false) => "off (needs a local agent)",
         };
-        lines.push(field(3, format!("private: {private}")));
+        lines.push(field(2, format!("private: {private}")));
     }
     let (note, refused) = form.note();
     lines.push(Line::styled(
@@ -621,13 +618,8 @@ pub fn render_new_chat(
     ));
     let body = Rect::new(popup.x + 1, popup.y + 1, popup.width - 2, popup.height - 2);
     frame.render_widget(Paragraph::new(lines), body);
-    // ^ The cursor: the goal's rows come after the name's.
-    let cursor = match form.focus {
-        0 => Some((name.1 .0, name.1 .1)),
-        1 => Some((goal.1 .0, name.0.len() as u16 + goal.1 .1)),
-        _ => None,
-    };
-    if let Some((col, row)) = cursor {
+    if form.focus == 0 {
+        let (col, row) = (name.1 .0, name.1 .1);
         frame.set_cursor_position((body.x + col.min(body.width.saturating_sub(1)), body.y + row));
     }
 }

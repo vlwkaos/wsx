@@ -1170,18 +1170,16 @@ struct ChatContact {
     busy: bool,
 }
 
-/// A new chat of the project, opened for the owner: its name, an optional goal and an
+/// A new chat of the project, opened for the owner: its name and an
 /// optional `[[agents]]` entry, private or not (docs/tasks.md "Chats", "Private chats").
 pub fn new_chat(
     scope: &Scope,
     name: &str,
-    goal: Option<&str>,
     agent: Option<&str>,
     private: bool,
 ) -> Outcome<ChatMade> {
-    let goal = goal.map(str::trim).filter(|goal| !goal.is_empty());
     let agent = agent.filter(|agent| !agent.is_empty());
-    task::chats::create(&scope.store, name, goal, agent, private)
+    task::chats::create(&scope.store, name, None, agent, private)
         .map_err(|error| Fault::new(400, "invalid_chat", format!("{error:#}")))?;
     Ok(ChatMade {
         ok: true,
