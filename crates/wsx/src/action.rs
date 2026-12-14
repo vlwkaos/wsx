@@ -55,7 +55,7 @@ pub enum Action {
     InputBackspace,
     InputTab,
     InputBackTab,
-    /// `⌥⏎` in a text field: a new line where the field holds more than one.
+    /// `⌥⏎`, `⇧⏎` or `^j` in a text field: a new line where the field holds more than one.
     InputNewline,
     /// A line-editing key of a text field (`Edit`).
     InputEdit(Edit),

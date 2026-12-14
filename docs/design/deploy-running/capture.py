@@ -103,11 +103,12 @@ try:
 
         run("wsx", "project", "deploy", "-p", "demo")
         since(7)
-        tui.wait_text(r"> deploying [0-9a-f]{8} · 7m", "no deploy words on the key bar", seconds=30, idle=0.5)
+        tui.wait_text(r"> deploying [0-9a-f]{8} · 7m", "no deploy words over the message line", seconds=30, idle=0.5)
         running = save(tui, "running")
-        bar = running[-1]
-        assert re.search(r"> deploying [0-9a-f]{8} · 7m .*v\d", bar), f"the key bar does not end with the deploy before the version: {bar!r}"
-        assert sum("deploying" in line for line in running) == 1, f"the deploy is on more than the key bar: {running}"
+        assert sum("deploying" in line for line in running) == 1, f"the deploy is on more than one line: {running}"
+        at = next(n for n, line in enumerate(running) if "deploying" in line)
+        assert re.match(r"\s*> deploying [0-9a-f]{8} · 7m", running[at]), f"the deploy line is not the words: {running[at]!r}"
+        assert at == len(running) - 3, f"the deploy line is not the row over the message line: {running}"
         kept = log.stat().st_size
         go.touch()
         until("the end note", "\u2713 deployed")
@@ -126,7 +127,7 @@ try:
                                       "commit": "51b6aecd0000"}) + "\n")
         until("the failure", "\u2717 deploy failed")
         failed = save(tui, "failed")
-        print("TUI: the deploy is on the key bar before the version, no rows of its own; it ends as the notes",
+        print("TUI: the deploy is the row over the message line, none on the key bar; it ends as the notes",
               [line.strip() for line in live + failed if "\u2713" in line or "\u2717" in line])
     finally:
         tui.close()
