@@ -141,7 +141,9 @@ fn a_chats_goal_reaches_its_instructions_and_its_own_agent_keeps_it_current() {
     let instructions = last_instructions(&fixture, "purpose");
     assert!(
         instructions.starts_with("You are purpose, a chat of the project demo. Your name is ")
-            && instructions.contains(": sign what you send to another chat with it.\n\nThis chat's goal:\nTHIRD TURN\n\n"),
+            && instructions.contains(
+                ": sign what you send to another chat with it. This chat's goal:\nTHIRD TURN\n\n"
+            ),
         "{instructions}"
     );
 
