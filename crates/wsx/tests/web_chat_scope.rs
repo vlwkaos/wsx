@@ -368,12 +368,14 @@ fn a_message_said_in_a_thread_lists_it_at_once() {
     let until = |label: &str, test: &dyn Fn(&Value) -> bool| -> Value {
         let deadline = Instant::now() + Duration::from_secs(60);
         loop {
-            let chat = get("/chat");
+            // ^ Whether the chat's agent runs is the host's read (`chat/host`), not the log's.
+            let mut chat = get("/chat");
+            chat["busy"] = get("/chat/host")["busy"].clone();
             if test(&chat) {
                 return chat;
             }
             assert!(Instant::now() < deadline, "{label}: {chat}");
-            std::thread::sleep(Duration::from_millis(200));
+            std::thread::sleep(Duration::from_millis(500));
         }
     };
     say(json!({ "text": "hello" }));
@@ -440,13 +442,16 @@ fn each_answer_lands_in_its_messages_place_and_a_reply_quotes_the_one_picked() {
         loop {
             let (status, _, body) = site.request("GET", &format!("{base}/chat"), None);
             assert_eq!(status, 200, "{body}");
-            let chat: Value = serde_json::from_str(&body).expect("JSON");
+            let mut chat: Value = serde_json::from_str(&body).expect("JSON");
+            let (status, _, host) = site.request("GET", &format!("{base}/chat/host"), None);
+            assert_eq!(status, 200, "{host}");
+            chat["busy"] = serde_json::from_str::<Value>(&host).expect("JSON")["busy"].clone();
             let rows = chat["rows"].as_array().cloned().unwrap_or_default();
             if chat["busy"] == false && holds(&rows) {
                 return rows;
             }
             assert!(Instant::now() < deadline, "not settled: {chat}");
-            std::thread::sleep(Duration::from_millis(200));
+            std::thread::sleep(Duration::from_millis(500));
         }
     };
     let row = |rows: &[Value], test: &dyn Fn(&Value) -> bool| -> Value {
