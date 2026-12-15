@@ -1,6 +1,7 @@
 // Mockups of docs/design/secrets.md: Settings > Secrets as one page of env-like lists (Global, then
 // each project), with the client's own classes and components.
 // ?screen=list|shown|paste|gate|save, &wide for the rail layout. Run by render.mjs.
+// docs/design/secrets-access reuses this page: ?screen=approve|grants|scan (below).
 import { html, Icon, render, useEffect } from "../../../crates/wsx-web/web/lib.js";
 import { update } from "../../../crates/wsx-web/web/store.js";
 import { confirmDialog, Notices } from "../../../crates/wsx-web/web/ui.js";
@@ -110,6 +111,124 @@ const Rail = () => html`
     </ul></div>
   </aside>`;
 
+
+// docs/design/secrets-access: a command asks for secrets (approve), the grants and running commands
+// (grants), and the .env files found in projects (scan). The same Settings shell and classes.
+const Tabs = (current) => html`
+  <nav class="subtabs segmented" aria-label="Secrets sections">
+    ${["Values", "Access", "Files"].map((label) => html`
+      <a class="button button-quiet button-sm" key=${label} href="#" aria-current=${label === current ? "page" : null}>${label}</a>`)}
+  </nav>`;
+
+const Approve = () => html`
+  <div class="page">
+    <div class="home-top"><h1 class="title">Approve</h1></div>
+    <div class="scroll settings">
+      <section aria-label="Request">
+        <h2 class="label">pnpm dev wants 2 secrets</h2>
+        <div class="options">
+          <div class="option option-row"><span class="option-text">Command</span><code class="secret-name">pnpm dev</code></div>
+          <div class="option option-row"><span class="option-text">Folder</span><code class="secret-name">pyt · web/pyt</code></div>
+          <div class="option option-row"><span class="option-text">Asked from</span><span class="option-hint">Terminal on this Mac</span></div>
+          <div class="option option-row"><span class="option-text">History</span><span class="option-hint">package.json changed since Mon</span></div>
+        </div>
+      </section>
+      <section aria-label="Names">
+        <h2 class="label">Needs your approval</h2>
+        <div class="options">
+          ${["STRIPE_SECRET_KEY", "SUPABASE_SERVICE_KEY"].map((name) => html`
+            <label class="option option-row" key=${name}><code class="secret-name">${name}</code>
+              <input type="checkbox" role="switch" checked=${true} aria-label=${`Allow ${name}`} /></label>`)}
+        </div>
+        <ul class="secret-log muted"><li>Also given without asking: DATABASE_URL, NEXT_PUBLIC_API</li></ul>
+      </section>
+      <section aria-label="For how long">
+        <h2 class="label">For how long</h2>
+        <nav class="segmented segmented-fill" aria-label="Lifetime">
+          <a class="button button-sm" href="#" aria-current="true">12 hours</a>
+          <a class="button button-quiet button-sm" href="#">30 days</a>
+        </nav>
+        <ul class="secret-log muted"><li>Ends sooner if the command's file or program changes.</li></ul>
+      </section>
+      <div class="actions"><button class="button" type="button">Deny</button>
+        <button class="button button-primary" type="button">Allow with passkey</button></div>
+    </div>
+  </div>`;
+
+const Grant = ([command, where, names, left]) => html`
+  <div class="option option-row" key=${command + where}>
+    <span class="option-text"><code class="secret-name">${command}</code>
+      <span class="option-hint">${where} · ${names}</span><span class="option-hint">${left}</span></span>
+    <button class="button button-sm button-danger" type="button" aria-label=${`Revoke ${command}`}>Revoke</button>
+  </div>`;
+
+const Access = () => html`
+  <div class="page">
+    <div class="home-top"><h1 class="title">Settings</h1></div>
+    <nav class="subtabs segmented" aria-label="Settings sections">
+      ${["General", "UI", "Usage", "Secrets"].map((label) => html`
+        <a class="button button-quiet button-sm" key=${label} href="#" aria-current=${label === "Secrets" ? "page" : null}>${label}</a>`)}
+    </nav>
+    <div class="scroll settings">
+      ${Tabs("Access")}
+      <section aria-label="Running now">
+        <h2 class="label">Running now</h2>
+        <div class="options">
+          <div class="option option-row"><span class="option-text"><code class="secret-name">pnpm dev</code>
+            <span class="option-hint">pyt · 2 secrets · since 09:12</span></span>
+            <button class="button button-sm button-danger" type="button">Stop</button></div>
+        </div>
+      </section>
+      <section aria-label="Allowed">
+        <h2 class="label">Allowed</h2>
+        <div class="options">
+          ${[["pnpm dev", "pyt", "STRIPE_SECRET_KEY, SUPABASE_SERVICE_KEY", "11 h left"],
+             ["wrangler deploy", "wsx", "CLOUDFLARE_API_TOKEN", "until Jan 14"],
+             ["python sync.py", "blog", "NETLIFY_AUTH_TOKEN", "3 h left · changed file, asks again"]].map(Grant)}
+        </div>
+      </section>
+      <section aria-label="Recent">
+        <h2 class="label">Recent</h2>
+        <ul class="secret-log muted">
+          <li>09:12 · allowed pnpm dev, 2 names (pyt) · iPhone</li>
+          <li>09:12 · refused cat .env (pyt), sandboxed</li>
+          <li>Mon 17:40 · revoked node sync.js (blog) · iPhone</li>
+        </ul>
+      </section>
+    </div>
+  </div>`;
+
+const Found = ([project, file, names, note]) => html`
+  <div class="option option-row" key=${project + file}>
+    <span class="option-text"><code class="secret-name">${project} / ${file}</code>
+      <span class="option-hint">${names}</span><span class="option-hint">${note}</span></span>
+    <button class="button button-sm" type="button" aria-label=${`Import ${project} ${file}`}>${note === "names only, no values stored" ? "Ignore" : "Import"}</button>
+  </div>`;
+
+const Files = () => html`
+  <div class="page">
+    <div class="home-top"><h1 class="title">Settings</h1></div>
+    <nav class="subtabs segmented" aria-label="Settings sections">
+      ${["General", "UI", "Usage", "Secrets"].map((label) => html`
+        <a class="button button-quiet button-sm" key=${label} href="#" aria-current=${label === "Secrets" ? "page" : null}>${label}</a>`)}
+    </nav>
+    <div class="scroll settings">
+      ${Tabs("Files")}
+      <section aria-label="Env files in projects">
+        <h2 class="label">Env files in projects</h2>
+        <div class="options">
+          ${[["pyt", ".env", "6 names: DATABASE_URL, STRIPE_SECRET_KEY, +4", "last changed 3 days ago"],
+             ["kakaotechcurriculum", ".env", "4 names: OPENAI_API_KEY, +3", "last changed 40 days ago"],
+             ["pizzahouse", "matrix-channel/.env", "3 names: MATRIX_TOKEN, +2", "last changed 12 days ago"],
+             ["polyedger", ".env.example", "5 names: RPC_URL, +4", "names only, no values stored"]].map(Found)}
+        </div>
+        <ul class="secret-log muted"><li>Import saves with one passkey check. Then <code>wsx secret retire</code> deletes the file once its values are in the store.</li></ul>
+      </section>
+    </div>
+  </div>`;
+
+const SCREENS = { approve: Approve, grants: Access, scan: Files };
+
 const App = () => {
   useEffect(() => {
     // ^ Both gates are the client's own confirmation dialog, then the device's passkey, over the wsx list.
@@ -124,7 +243,7 @@ const App = () => {
     }
     window.mockReady = true;
   }, []);
-  const body = html`<${Notices} /><main class="screen" id="main"><${Settings} /></main>`;
+  const body = html`<${Notices} /><main class="screen" id="main"><${SCREENS[screen] ?? Settings} /></main>`;
   return wide ? html`<div class="app" data-wide><${Rail} /><div class="stage">${body}</div></div>` : html`<div class="app">${body}</div>`;
 };
 render(html`<${App} />`, document.getElementById("app"));

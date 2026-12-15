@@ -10,6 +10,8 @@ Later:
 - On the per-command wiring design: "이런식으로는 어렵다" (too hard).
 - "근데 너무 뻔한 경로에 저장하거나 뭐 이런건 지양해야해. 우리가 원하는 건 캡슐화하는 것도 있어. 보안 관점에서 더 간단하면서 좋게 구성해봐" (avoid an obvious storage path; encapsulate; simpler and better for security).
 
+Proposed, not built: a handshake (`wsx secret exec`), per-name grants and `.env` retirement are designed in [design/secrets-access](design/secrets-access/README.md).
+
 ## Code
 
 | Part | Where |

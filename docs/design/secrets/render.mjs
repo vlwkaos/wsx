@@ -1,6 +1,8 @@
 // Renders the mockups of docs/secrets.md at 390 px (2x) and 1280 px, light and dark,
 // lints each with scripts/design-lint.js, and checks that every mermaid block of the doc renders
 // with the web client's bundled mermaid. Run: node docs/design/secrets/render.mjs
+// Another design reuses it: node docs/design/secrets/render.mjs --out docs/design/secrets-access
+//   --doc docs/design/secrets-access/README.md --screens approve,grants,scan --widths 390
 import fs from "node:fs";
 import http from "node:http";
 import path from "node:path";
@@ -10,6 +12,13 @@ import { launch } from "../../../scripts/web-cdp.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const root = path.resolve(here, "../../..");
+const flag = (name, fallback) => process.argv[process.argv.indexOf(`--${name}`) + 1] ?? fallback;
+const hasFlag = (name) => process.argv.includes(`--${name}`);
+// ^ The mock page and its components stay here; --out and --doc name where the pictures and the mermaid source are.
+const out = hasFlag("out") ? path.resolve(root, flag("out")) : here;
+const docPath = hasFlag("doc") ? path.resolve(root, flag("doc")) : path.join(here, "../../secrets.md");
+const screens = flag("screens", "list,shown,paste,gate,save").split(",");
+const widths = flag("widths", "390,1280").split(",").map(Number);
 const web = path.join(root, "crates/wsx-web/web");
 const work = path.join(root, ".work/secrets-mock");
 fs.mkdirSync(work, { recursive: true });
@@ -44,12 +53,12 @@ const open = async (url, ready) => {
   await page.send("Page.navigate", { url });
   await page.until(`location.href === ${JSON.stringify(url)} && document.readyState === 'complete' && (${ready})`, url);
 };
-const SIZES = [[390, 844, 2], [1280, 800, 1]];
+const SIZES = [[390, 844, 2], [1280, 800, 1]].filter(([width]) => widths.includes(width));
 const lints = [];
 for (const [width, height, scale] of SIZES) {
   await page.viewport(width, height, scale);
   for (scheme of ["dark", "light"]) {
-    for (const screen of ["list", "shown", "paste", "gate", "save"]) {
+    for (const screen of screens) {
       const name = `${screen}-${width}-${scheme}`;
       await open(`${base}/docs/design/secrets/mock.html?screen=${screen}${width >= 900 ? "&wide" : ""}&at=${name}`,
         "window.mockReady && true");
@@ -61,13 +70,13 @@ for (const [width, height, scale] of SIZES) {
       lints.push({ name, counts: result.counts, findings: result.findings });
       console.log(`lint ${name}: ${errors.length} errors, ${result.counts.warn} warns`);
       for (const error of errors) console.log(`  ${JSON.stringify(error)}`);
-      fs.writeFileSync(path.join(here, `${name}.png`), await page.capture(name));
+      fs.writeFileSync(path.join(out, `${name}.png`), await page.capture(name));
     }
   }
 }
 fs.writeFileSync(path.join(work, "design-lint.json"), JSON.stringify(lints, null, 1));
 
-const doc = fs.readFileSync(path.join(here, "../../secrets.md"), "utf8");
+const doc = fs.readFileSync(docPath, "utf8");
 const blocks = [...doc.matchAll(/```mermaid\n([\s\S]*?)```/g)].map((match) => match[1]);
 await page.viewport(1000, 900, 1);
 await open(`${base}/blank`, "true");
