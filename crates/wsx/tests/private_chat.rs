@@ -375,7 +375,13 @@ fn an_answer_only_agent_gets_the_short_prompt_and_an_unanswered_turn_says_so() {
     let fixture = fixture(model.local_addr().unwrap().port());
     secret_chat(&fixture);
     chat_runs_in(&fixture, "secret", "which model are you?");
-    let traces = fixture.traces();
+    // ^ The agent writes only its own folder: the fake Pi's trace is beside its copy, in the chat's.
+    let traces: Vec<Value> =
+        std::fs::read_to_string(chat_dir(&fixture, "secret").join("fake-claude.trace"))
+            .unwrap_or_default()
+            .lines()
+            .filter_map(|line| serde_json::from_str(line).ok())
+            .collect();
     let launch = traces
         .iter()
         .find(|line| line["launch"] == true)
