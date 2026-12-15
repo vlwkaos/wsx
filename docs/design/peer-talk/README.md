@@ -1,6 +1,6 @@
 # Sent or received between two leads (task 638)
 
-_The pictures this page showed are not kept in git: they are in the thread of the task that added them (`git log -- docs/design/peer-talk` names it)._
+_The pictures this page showed are in the threads of tasks #638 and #650._
 
 A message between this chat's lead and another chat's lead says which way it went. The owner picked option A (wsx
 7533, "showing from / to is good"), with the direction in words: each direction is its own card, headed

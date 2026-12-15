@@ -1,6 +1,6 @@
 # A task row in the Threads list says what to check
 
-_The pictures this page showed are not kept in git: they are in the thread of the task that added them (`git log -- docs/design/thread-row-words` names it)._
+_The pictures this page showed are in task #642's thread._
 
 The owner (wsx 7550): a task thread that is their turn "lists task number and says to check", so each
 one has to be opened to see what it is about. On the first capture (wsx 7575) they asked to know what the thread is about first, then its progress or newest message: two lines. Rule `owner-items-say-what-is-asked`: an item says in its

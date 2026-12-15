@@ -1,6 +1,6 @@
 # Notification settings: sound and reminder timing
 
-_The pictures this page showed are not kept in git: they are in the thread of the task that added them (`git log -- docs/design/notify-settings` names it)._
+_The pictures this page showed are in task #601's thread._
 
 Status: built (task 601). The behaviour is described in [web-client.md](../../web-client.md)
 "Notifications" and [tasks.md](../../tasks.md) "Chat host"; this folder keeps the platform findings

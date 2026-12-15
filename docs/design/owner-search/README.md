@@ -1,6 +1,6 @@
 # Owner search: Home and a chat's Find use the leads' search
 
-_The pictures this page showed are not kept in git: they are in the thread of the task that added them (`git log -- docs/design/owner-search` names it)._
+_The pictures this page showed are in task #649's thread._
 
 Owner (wsx 7547, 7629): the search the leads use (`wsx chat search`) for the owner too, on Home and inside a chat, connected to the chat UX. This is the design; nothing is built. Pictures are in this folder (`mockups.mjs` draws them: `CHROME_BIN=<chrome with --no-sandbox in a sandbox> node docs/design/owner-search/mockups.mjs`).
 

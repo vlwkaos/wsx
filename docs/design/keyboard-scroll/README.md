@@ -1,6 +1,6 @@
 # Keyboard and the chat's scroll position
 
-_The pictures this page showed are not kept in git: they are in the thread of the task that added them (`git log -- docs/design/keyboard-scroll` names it)._
+_The pictures this page showed are in task #644's thread._
 
 Owner (wsx 7587): on the phone, when the reader has scrolled to the bottom and taps the input, the keyboard "pushes the scroll position up" and the place is hard to follow. Rule `chat-scroll-stable`: no jump on the keyboard opening.
 
@@ -57,6 +57,6 @@ The part of the page above the keyboard (the visual viewport, 390 x 480) for the
 
 | Before the fix | After the fix |
 |---|---|
-| before bottom row 30: rows 31 to 35 went under the keyboard | after bottom row 35: the row that was at the bottom edge still is |
+| bottom row 30: rows 31 to 35 went under the keyboard | bottom row 35: the row that was at the bottom edge still is |
 
 Also `before-at-the-end.png`, `after-at-the-end.png`, `before-40-px-up.png`, `after-40-px-up.png`.

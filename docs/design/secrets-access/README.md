@@ -1,6 +1,6 @@
 # Secrets access: a handshake instead of env files
 
-_The pictures this page showed are not kept in git: they are in the thread of the task that added them (`git log -- docs/design/secrets-access` names it)._
+_The pictures this page showed are in task #684's thread._
 
 Status: design, not built. Asked by the owner in wsx 8157 (2026-12-15):
 

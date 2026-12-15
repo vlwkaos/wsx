@@ -1,6 +1,6 @@
 # Where a running deploy shows (owner wsx 7594)
 
-_The pictures this page showed are not kept in git: they are in the thread of the task that added them (`git log -- docs/design/deploy-indicator` names it)._
+_The pictures this page showed are in task #647's thread._
 
 **Decided (owner wsx 7594, 7622): A, drawn as the terminal's prompt line, not a pill**: `> deploying a4538f1 · 2m` between two hairlines, no side borders, over the text box. Built; its captures are in [../deploy-running/](../deploy-running/README.md). The mockups below are the options as asked.
 

@@ -1,6 +1,6 @@
 # Notifications that fit the thread model (#640)
 
-_The pictures this page showed are not kept in git: they are in the thread of the task that added them (`git log -- docs/design/notifications` names it)._
+_The pictures this page showed are in task #640's thread._
 
 Status: built (wsx 7537); [As built](#as-built) lists what differs from the plan. The plan's mockups: dark, light, dark, 0 = off, light, 0 = off (made by `mock.py` from the real `app.css` and theme tokens, 390 px).
 

@@ -290,7 +290,7 @@ wsx secret sessions on|off -p <project>                           # new owner se
 
 ## Pictures
 
-The agreed mockups. `node docs/design/secrets/render.mjs` draws them with the client's `app.css` (its `.secret` rules are the page's), theme tokens and components (`Notices`, `toast`, `confirmDialog`). The pictures are not kept in git: they are in the thread of the task that added them (`git log -- docs/design/secrets` names it).
+The agreed mockups. `node docs/design/secrets/render.mjs` draws them with the client's `app.css` (its `.secret` rules are the page's), theme tokens and components (`Notices`, `toast`, `confirmDialog`). The pictures are in task #586's thread.
 
 | | 390 px | 1280 px |
 |---|---|---|

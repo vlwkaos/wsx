@@ -1,6 +1,6 @@
 # A running deploy (task 617, moved by wsx 7594, 7622, 7647)
 
-_The pictures this page showed are not kept in git: they are in the thread of the task that added them (`git log -- docs/design/deploy-running` names it)._
+_The pictures this page showed are in the threads of tasks #617, #620 and #647._
 
 While `wsx project deploy` or `release` runs, the open chat shows `> deploying 7f1d963c · 7m`
 (`releasing ...` for a release), the prompt `>` in the accent and the words muted. On the web it is

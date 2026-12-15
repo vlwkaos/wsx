@@ -1,6 +1,6 @@
 # Ready notice: say what to do, what to check and what lands
 
-_The pictures this page showed are not kept in git: they are in the thread of the task that added them (`git log -- docs/design/ready-notice` names it)._
+_The pictures this page showed are in task #613's thread._
 
 Task 613, built. The words and their rules are in [docs/tasks.md](../../tasks.md) "Ready"; they are made once (`status::ready_ask`) and the web and the TUI only draw them.
 

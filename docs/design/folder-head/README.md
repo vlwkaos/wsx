@@ -1,6 +1,6 @@
 # Home's folder headings
 
-_The pictures this page showed are not kept in git: they are in the thread of the task that added them (`git log -- docs/design/folder-head` names it)._
+_The pictures this page showed are in task #643's thread._
 
 A folder's heading on Home was a full 44 px row with an uppercase, bold label. It is now a small
 muted label in the label size, in regular case, with the fold arrow at the label's size. The rows

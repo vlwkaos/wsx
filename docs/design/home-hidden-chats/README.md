@@ -1,6 +1,6 @@
 # Hidden chats, Close, and the project sheet: mockups
 
-_The pictures this page showed are not kept in git: they are in the thread of the task that added them (`git log -- docs/design/home-hidden-chats` names it)._
+_The pictures this page showed are in the threads of tasks #657 and #659._
 
 Task 657. Owner (wsx 7737, 7738, 7739, "yes" 7747): New chat's Project field becomes a bottom sheet with search and recent projects first; Dismiss only hides a chat, Close ends it; Home gets a folded "Hidden (n)" section.
 **Not built yet.** The pictures are drawn from the client's own `app.css` and components (`node docs/design/home-hidden-chats/render.mjs`, 390 px at 2x, dark; `design-lint.js`: 0 errors; the render run fails when a picture does not read as this file says). Only `mock.css` is new CSS: the Project field as a button, the sheet on the bottom, and its lists flat on the sheet.
@@ -27,15 +27,15 @@ stateDiagram-v2
 
 ## Web, 390 px
 
-| | |
-|---|---|
-| **a** New chat: the Project field shows the chosen project; a tap opens the sheet. Cancel and Create are small | a |
-| **b** The project sheet, "dg" typed, on the bottom: Recent first, then the rest, "Add project…" last. Rows are `Suggestions`' one-line rows (44 px): name, chat count, age | b |
-| **b2** The same with the keyboard up (the visible viewport 390x420 in a 390x844 layout, as iOS leaves it): the sheet is above the keyboard | b2 |
-| For comparison, Add project's list as it is today (the same `Suggestions` one-line rows, 44 px) | add |
-| **c** Home: "Hidden (3)" folded at the bottom, as a folder heading | c |
-| **d** The fold open: each hidden row has Open and Close, small, in the row | d |
-| **e** New chat with `private-brain`, a hidden chat: the note says "Hidden chat" and Create reads "Bring back" | e |
+| |
+|---|
+| **a** New chat: the Project field shows the chosen project; a tap opens the sheet. Cancel and Create are small |
+| **b** The project sheet, "dg" typed, on the bottom: Recent first, then the rest, "Add project…" last. Rows are `Suggestions`' one-line rows (44 px): name, chat count, age |
+| **b2** The same with the keyboard up (the visible viewport 390x420 in a 390x844 layout, as iOS leaves it): the sheet is above the keyboard |
+| For comparison, Add project's list as it is today (the same `Suggestions` one-line rows, 44 px) |
+| **c** Home: "Hidden (3)" folded at the bottom, as a folder heading |
+| **d** The fold open: each hidden row has Open and Close, small, in the row |
+| **e** New chat with `private-brain`, a hidden chat: the note says "Hidden chat" and Create reads "Bring back" |
 
 ## TUI
 
