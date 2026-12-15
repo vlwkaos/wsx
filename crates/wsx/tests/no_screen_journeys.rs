@@ -1,7 +1,8 @@
 //! No full end-to-end journey and no check of screen text: a feature is proven by an integration
 //! test at its owner, a screen's general design by the design lint. The PTY and browser drivers
 //! (`scripts/tui_pty.py`, `scripts/web-cdp.mjs`) stay only for the design pictures under
-//! `docs/design`, which the owner reads; a test that drives them fails here.
+//! `docs/design`, which the owner reads, and for the startup bench, which measures and asserts nothing;
+//! a test that drives them fails here.
 //! ref: AGENTS.md "Test placement"
 
 use std::path::Path;
@@ -14,12 +15,15 @@ const DRIVERS: [&str; 5] = [
     "capture-pane",
     "libc::openpty",
 ];
-/// The drivers themselves and the design lint, which `web-cdp.mjs` runs over a rendered page.
-const ALLOWED: [&str; 4] = [
+/// The drivers themselves, the design lint, which `web-cdp.mjs` runs over a rendered page, and the
+/// startup bench (`scripts/bench-startup.sh`), which times the first paint and is never a test.
+const ALLOWED: [&str; 6] = [
     "tui_pty.py",
     "web-cdp.mjs",
     "design-lint.js",
     "mobile-audit.js",
+    "bench-startup.py",
+    "bench-startup.mjs",
 ];
 
 fn files(dir: &Path, out: &mut Vec<std::path::PathBuf>) {
