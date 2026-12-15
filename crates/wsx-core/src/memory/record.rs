@@ -97,7 +97,7 @@ pub struct Record {
     /// stays when the rule is replaced or its text changes; `updated` moves with each write.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub decided: Option<u64>,
-    /// wsx extension, a `rule`'s: the owner's own words, which a view shows in place of `text`.
+    /// wsx extension, a `rule`'s: the owner's own words, which a view quotes after `text`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub words: Option<String>,
     /// Fields of another writer that this one does not know; kept on every rewrite.

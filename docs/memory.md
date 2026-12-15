@@ -94,7 +94,7 @@ The lead's notes are views of the project scope's records ([tasks.md](tasks.md) 
 
 | File | Holds |
 |---|---|
-| `decisions.md` | the active `rule` records, oldest first, one line each: `- <date> <words>`. `words` is the owner's wording, `decided` the date; with no `words` the text shows |
+| `decisions.md` | the active `rule` records, oldest first, one line each: `- <date> <text> — "<words>"`. `text` is what was decided (at most 200 characters, a leading copy of the date dropped), `words` the owner's wording quoted (at most 60) unless the text already holds them, `decided` the date |
 | `context.md` | the active `fact` records whose slug starts `section-` (the project section, in order), then the memos: records whose slug is `memo-<task>-<hash>`, as `- #<task>: <text>`. No size ceiling: the deletion rule keeps it short, and a fresh conversation names the lines it leaves out |
 
 - **Old notes**: notes files from before the memory store are not read any more. A rule or fact write (`add`, `update`, `supersede`) is refused while a view file exists that no render has hashed (no entry in `views.json`), and no view is written; an episode is stored (no view is written either); run `wsx memory import` with wsx v0.43.0 once. The files stay as they are.

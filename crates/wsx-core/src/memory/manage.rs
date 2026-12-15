@@ -105,14 +105,29 @@ fn one_line(text: &str) -> String {
     text.replace(['\r', '\n'], " ")
 }
 
-// ^ The views. A rule shows with the date of the record and the owner's words, as `decisions.md`
-// always did; a memo as `- #<task>: <text>`.
+// ^ The views. A rule shows as its date, what was decided (its text) and the owner's words as a
+// short quote when the text does not already hold them; a memo as `- #<task>: <text>`.
+
+/// Characters of a rule's text in its line, and of the owner's words quoted after it.
+const RULE_TEXT_CHARS: usize = 200;
+const RULE_WORDS_CHARS: usize = 60;
 
 fn rule_line(r: &Record) -> String {
-    let words = one_line(r.words.as_deref().unwrap_or(&r.text));
+    let day = day_of(decided(r));
+    let text = one_line(&r.text);
+    // A text that starts with its own date would show the date twice.
+    let mut line = clip(
+        text.strip_prefix(&day).map_or(&*text, str::trim_start),
+        RULE_TEXT_CHARS,
+    );
+    if let Some(words) = r.words.as_deref().map(|w| one_line(w.trim())) {
+        if !line.contains(&words) {
+            line = format!("{line} — \"{}\"", clip(&words, RULE_WORDS_CHARS));
+        }
+    }
     match r.extra.contains_key("undated") {
-        true => format!("- {words}"),
-        false => format!("- {} {words}", day_of(decided(r))),
+        true => format!("- {line}"),
+        false => format!("- {day} {line}"),
     }
 }
 
@@ -793,4 +808,39 @@ fn task_numbers_in(name: &str) -> Vec<u32> {
         at = end;
     }
     numbers
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn rule(text: &str, words: Option<&str>) -> Record {
+        serde_json::from_value(serde_json::json!({
+            "slug": "r", "kind": "rule", "status": "active", "text": text, "source": "msg:1",
+            "updated": 0, "decided": 0, "words": words,
+        }))
+        .unwrap()
+    }
+
+    #[test]
+    fn a_rule_line_says_what_was_decided_and_quotes_the_owner() {
+        // The bare "yes" of a decision no longer stands for it: the text leads, the words follow.
+        let line = rule_line(&rule("1970-01-01 Deploy waits for green CI.", Some("yes")));
+        assert_eq!(line, "- 1970-01-01 Deploy waits for green CI. — \"yes\"");
+        // Words the text already quotes are not repeated.
+        let line = rule_line(&rule(
+            "owner (\"ship it\"): release on Fridays",
+            Some("ship it"),
+        ));
+        assert_eq!(line, "- 1970-01-01 owner (\"ship it\"): release on Fridays");
+        // A long text and long words are cut.
+        let line = rule_line(&rule(&"a".repeat(500), Some(&"b".repeat(500))));
+        let cut = |c: &str, n: usize| format!("{}…", c.repeat(n - 1));
+        let want = format!(
+            "- 1970-01-01 {} — \"{}\"",
+            cut("a", RULE_TEXT_CHARS),
+            cut("b", RULE_WORDS_CHARS)
+        );
+        assert_eq!(line, want);
+    }
 }
