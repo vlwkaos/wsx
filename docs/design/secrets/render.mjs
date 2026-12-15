@@ -12,8 +12,8 @@ import { launch } from "../../../scripts/web-cdp.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const root = path.resolve(here, "../../..");
-const flag = (name, fallback) => process.argv[process.argv.indexOf(`--${name}`) + 1] ?? fallback;
 const hasFlag = (name) => process.argv.includes(`--${name}`);
+const flag = (name, fallback) => (hasFlag(name) ? process.argv[process.argv.indexOf(`--${name}`) + 1] : fallback);
 // ^ The mock page and its components stay here; --out and --doc name where the pictures and the mermaid source are.
 const out = hasFlag("out") ? path.resolve(root, flag("out")) : here;
 const docPath = hasFlag("doc") ? path.resolve(root, flag("doc")) : path.join(here, "../../secrets.md");
