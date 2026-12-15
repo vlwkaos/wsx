@@ -7,6 +7,7 @@ use super::chat_host::{
     Party, Quote, Short, Thread, STOPPED_BY_OWNER,
 };
 use super::compose;
+use super::pictures::Part;
 use super::store::{self, contains_bytes, ChatDir, FIRST_READ_BYTES};
 use crate::routine::RunRecord;
 use anyhow::{bail, Result};
@@ -764,6 +765,10 @@ pub struct ChatRow {
     /// A look's pictures: the names of the task's kept pictures (`pictures::save`), drawn inline.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub pictures: Vec<String>,
+    /// A look's words and pictures in the order they are read (`Short::parts`); empty for a look
+    /// stored before parts, drawn as `text` then `pictures`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub parts: Vec<Part>,
     /// A `Talk` row's messages, oldest first; its `text` is empty.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub said: Vec<Said>,
@@ -869,6 +874,7 @@ impl ChatRow {
             approvals: Vec::new(),
             turn: None,
             pictures: Vec::new(),
+            parts: Vec::new(),
             provisional: None,
             superseded_by: None,
             danger: false,
@@ -1362,6 +1368,7 @@ fn look_row(entry: &ChatEntry, short: &[Short]) -> Option<ChatRow> {
         thread: Some(key),
         task: Some(task),
         pictures: look.pictures.clone(),
+        parts: look.parts.clone(),
         ..ChatRow::said(
             row_key(entry, "look"),
             entry,

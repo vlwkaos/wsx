@@ -31,7 +31,7 @@ register(`data:text/javascript,${encodeURIComponent(`
   }`)}`);
 globalThis.pressed = [];
 const { Approval, AskActions } = await import("../web/asks.js");
-const { conversation } = await import("../web/bubbles.js");
+const { conversation, Bubble, LookParts } = await import("../web/bubbles.js");
 
 // Every node under `node`, itself included.
 const nodes = (node) => Array.isArray(node) ? node.flatMap(nodes)
@@ -117,4 +117,35 @@ test("a main-chat question stays the message it is: its buttons are its thread's
   const mark = { ...entries[0], thread_state: "your_turn", turn: { kind: "question", task: null, options: ["Wide"], buttons: ["dismiss"] } };
   const [row] = conversation(entries, [], [], [mark]);
   assert.deepEqual([row.kind, row.turn.buttons], ["message", ["dismiss"]]);
+});
+
+test("a choice is a button with its whole label, and the page lets it wrap inside the bubble", async () => {
+  // ^ The layout is the page's CSS: its label is never cut, and the rule that keeps a long one inside
+  // the bubble's width (it wraps, shrinks and stops at the row) is in the one stylesheet.
+  const options = ["Keep everything on one long scrolling page, with each section collapsing on small screens and a sticky table of contents", "Split it into tabs"];
+  const need = { buttons: [], options, thread: "task-1", task: 1, line: "pick", since_unix_ms: 3 };
+  assert.deepEqual(buttons(AskActions({ project: 1, need })).map((each) => text(each).trim()), options);
+  const { readFile } = await import("node:fs/promises");
+  const css = await readFile(new URL("../web/app.css", import.meta.url), "utf8");
+  const rule = /^\.ask-options \.button \{([^}]*)\}/m.exec(css)?.[1] ?? "";
+  for (const declaration of ["flex: 0 1 auto", "max-width: 100%", "white-space: normal"]) assert.ok(rule.includes(declaration), declaration);
+});
+
+test("a look with parts draws each picture right after its paragraph, in one gallery, and one without keeps words then pictures", () => {
+  const row = { key: "look-1", kind: "message", author: "agent", name: "#7", task: 7, at: 1, first: true, last: true, text: "one\n\ntwo",
+    pictures: ["captures/l1-0.png", "captures/l1-1.png"],
+    parts: [{ kind: "text", text: "one" }, { kind: "picture", name: "captures/l1-0.png" }, { kind: "text", text: "two" }, { kind: "picture", name: "captures/l1-1.png" }] };
+  // ^ Components are not run by `html`: the one picture (`Shot`) and the old strip (`Pictures`) are opened here.
+  const open = (tree) => nodes(tree).flatMap((each) => ["Shot", "Pictures"].includes(each.type?.name) ? [each, ...open(each.type(each.props))] : [each]);
+  const order = (tree) => open(tree).filter((each) => typeof each.type === "function" && ["Markdown", "Capture"].includes(each.type.name))
+    .map((each) => each.type.name === "Markdown" ? each.props.text : each.props.href.split("/").pop());
+  const bubble = Bubble({ project: 1, row });
+  const [parts] = nodes(bubble).filter((each) => each.type === LookParts);
+  assert.ok(parts, "the look is drawn from its parts");
+  const drawn = LookParts(parts.props);
+  assert.ok(drawn.props["data-gallery"]);
+  assert.deepEqual(order(drawn), ["one", "l1-0.png", "two", "l1-1.png"]);
+  const older = Bubble({ project: 1, row: { ...row, parts: undefined } });
+  assert.ok(!nodes(older).some((each) => each.type === LookParts));
+  assert.deepEqual(order(older), ["one\n\ntwo", "l1-0.png", "l1-1.png"]);
 });

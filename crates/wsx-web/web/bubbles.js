@@ -156,17 +156,33 @@ const Author = ({ name, target, standIn }) => target
   ? html`<a class="bubble-author" href=${`#/c/${encodeURIComponent(target)}`} aria-label=${`Open chat ${target}`} data-role="lead"><span>${name}</span></a>`
   : html`<p class="bubble-author" aria-hidden="true" data-role=${standIn ? null : "lead"}>${name}</p>`;
 
-// A look's pictures under its words, each opening the viewer with the others (wsx-core `Short::pictures`).
+// One picture of a look, opening the viewer with the others of the bubble (wsx-core `Short::pictures`).
+function Shot({ project, row, name }) {
+  const href = `api/tasks/${project}/t/${row.task}/pictures/${name.split("/").pop()}`;
+  const video = name.endsWith(".mp4");
+  const slot = row.pictures.indexOf(name);
+  return html`<${Capture} href=${href} download=${`${href}?download=1`} video=${video}
+    label=${`${video ? "Video" : "Picture"} ${row.pictures.length > 1 ? `${slot + 1} of ${row.pictures.length} ` : ""}from #${row.task}`} />`;
+}
+
+// A look stored before parts: its pictures under its words.
 function Pictures({ project, row }) {
   if (!row.pictures?.length) return null;
   return html`
     <div class="check-strip" data-gallery>
-      ${row.pictures.map((name, slot) => {
-        const href = `api/tasks/${project}/t/${row.task}/pictures/${name.split("/").pop()}`;
-        const video = name.endsWith(".mp4");
-        return html`<${Capture} key=${slot} href=${href} download=${`${href}?download=1`} video=${video}
-          label=${`${video ? "Video" : "Picture"} ${row.pictures.length > 1 ? `${slot + 1} of ${row.pictures.length} ` : ""}from #${row.task}`} />`;
-      })}
+      ${row.pictures.map((name) => html`<${Shot} key=${name} project=${project} row=${row} name=${name} />`)}
+    </div>`;
+}
+
+// A look's words and pictures in the order its stored `parts` give: each picture right after the
+// paragraph it goes with (wsx-core `pictures::parts`).
+export function LookParts({ project, row, id, quoted, linked, words }) {
+  return html`
+    <div class="bubble-body" id=${id} data-parts data-gallery>${quoted}
+      ${row.parts.map((part, at) => part.kind === "picture"
+        ? html`<div class="check-strip" key=${at}><${Shot} project=${project} row=${row} name=${part.name} /></div>`
+        : html`<${Markdown} key=${at} text=${part.text} files=${row.attachments} words=${words} relative=${relativeOf(project)} prose />`)}
+      ${linked}
     </div>`;
 }
 
@@ -211,8 +227,10 @@ export function Bubble(props) {
   const body = card ? html`<div class="bubble-body" id=${id}>${card}</div>${asking}`
     : out
     ? html`<div class="bubble-body" id=${id}>${quoted}${row.text && html`<p class="prose">${words ? words(row.text) : row.text}</p>`}</div><${Attachments} files=${row.attachments} />`
-    : html`<div class="bubble-body" id=${id}>${quoted}<${Markdown} text=${row.text} files=${row.attachments} words=${words} relative=${relativeOf(project)} prose />${linked}</div>
-      <${Pictures} project=${project} row=${row} />
+    : html`${row.parts?.length
+        ? html`<${LookParts} project=${project} row=${row} id=${id} quoted=${quoted} linked=${linked} words=${words} />`
+        : html`<div class="bubble-body" id=${id}>${quoted}<${Markdown} text=${row.text} files=${row.attachments} words=${words} relative=${relativeOf(project)} prose />${linked}</div>
+      <${Pictures} project=${project} row=${row} />`}
       <${Attachments} files=${row.attachments} />
       ${asking}`;
   // ^ `link`: a thread root's bar, or the way into the thread of an open ask (threads.js `ThreadLink`).

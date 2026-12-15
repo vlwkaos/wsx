@@ -101,6 +101,43 @@ pub fn mermaid_at(lines: &[&str]) -> Option<(String, usize)> {
     Some((body.join("\n"), end.map_or(lines.len(), |end| end + 1)))
 }
 
+/// A look's text in the TUI: each picture is the path of its file, right after the paragraph
+/// before it as the look's stored `parts` order them; a look stored before parts has its paths
+/// after its words.
+pub fn with_picture_paths(row: &ChatRow, path_of: impl Fn(&str) -> String) -> String {
+    use wsx_core::task::pictures::Part;
+    let parts = if row.parts.is_empty() {
+        let words = Part::Text {
+            text: row.text.clone(),
+        };
+        let names = row
+            .pictures
+            .iter()
+            .map(|name| Part::Picture { name: name.clone() });
+        std::iter::once(words).chain(names).collect()
+    } else {
+        row.parts.clone()
+    };
+    let mut text = String::new();
+    for part in &parts {
+        match part {
+            Part::Text { text: words } => {
+                if !text.is_empty() {
+                    text.push_str("\n\n");
+                }
+                text.push_str(words);
+            }
+            Part::Picture { name } => {
+                if !text.is_empty() {
+                    text.push('\n');
+                }
+                text.push_str(&path_of(name));
+            }
+        }
+    }
+    text
+}
+
 /// A message's words as the chat shows them: the store paths of attached files read as their names.
 pub fn shown_text(row: &ChatRow) -> String {
     let text = row.text.clone();
@@ -1470,12 +1507,13 @@ fn read(
     // ^ The TUI shows no pixels: a look's pictures are the paths of their files.
     for row in rows.iter_mut().filter(|row| !row.pictures.is_empty()) {
         let dir = wsx_core::task::store::TaskDir::open(store, row.task.unwrap_or_default());
-        for name in &row.pictures {
-            let path = dir
-                .as_ref()
-                .map_or_else(|_| name.clone(), |dir| dir.file(name).display().to_string());
-            row.text.push_str(&format!("\n{path}"));
-        }
+        let path_of = |name: &str| {
+            dir.as_ref().map_or_else(
+                |_| name.to_string(),
+                |dir| dir.file(name).display().to_string(),
+            )
+        };
+        row.text = with_picture_paths(row, path_of);
     }
     let now = wsx_core::task::now_unix_ms();
     let asked = owner::asked(&approvals);
@@ -2547,6 +2585,27 @@ mod tests {
     use super::*;
     use std::time::Instant;
     use wsx_core::task::chat::{chat_rows, Names};
+
+    /// A look's pictures are file paths in the TUI: each right after its paragraph, in the order
+    /// the look stored; a look stored without parts keeps its words first.
+    #[test]
+    fn a_looks_picture_path_follows_its_paragraph() {
+        use wsx_core::task::pictures::Part;
+        let part = |text: &str| Part::Text { text: text.into() };
+        let shot = |name: &str| Part::Picture { name: name.into() };
+        let mut row = ChatRow::line("look".into(), 1, "one\n\ntwo".into());
+        row.pictures = vec!["a.png".into(), "b.png".into()];
+        let path = |name: &str| format!("/t/{name}");
+        assert_eq!(
+            with_picture_paths(&row, path),
+            "one\n\ntwo\n/t/a.png\n/t/b.png"
+        );
+        row.parts = vec![part("one"), shot("a.png"), part("two"), shot("b.png")];
+        assert_eq!(
+            with_picture_paths(&row, path),
+            "one\n/t/a.png\n\ntwo\n/t/b.png"
+        );
+    }
 
     /// A chat of `ChatScreen::new` with these as the owner's messages, and a `speak` that
     /// refuses or takes the message without starting a lead.

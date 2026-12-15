@@ -4,6 +4,7 @@
 use super::store::{create_private_dir, open_nofollow, read_bounded, TaskDir};
 use super::view;
 use anyhow::{bail, Context, Result};
+use serde::{Deserialize, Serialize};
 use std::fs::OpenOptions;
 use std::io::Read;
 use std::path::Path;
@@ -37,6 +38,88 @@ pub fn load(working_copy: &Path, path: &str) -> Result<Loaded> {
         bail!("{path} is larger than {} bytes", limit(ext));
     }
     Ok(Loaded { ext, bytes })
+}
+
+/// One part of a look in the order the owner reads it: the worker's words, or a kept picture
+/// right after them. Stored with the look when it is written (`Short::parts`); nothing works the
+/// order out when the look is read. ref: docs/tasks.md "Looks"
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum Part {
+    Text { text: String },
+    Picture { name: String },
+}
+
+/// A look's words as ordered parts. A marker `![](<path or file name>)` in `say` that names one
+/// of the worker's pictures (`named`: the path the worker gave and the name wsx kept it as) puts
+/// that picture there, after the words before it; a marker that names none stays as words. A
+/// picture no marker names goes at the end, in the order given, as a look without markers has it.
+pub fn parts(say: &str, named: &[(String, String)]) -> Vec<Part> {
+    let file = |path: &str| path.rsplit('/').next().unwrap_or(path).to_string();
+    let mut unused: Vec<&(String, String)> = named.iter().collect();
+    let mut parts = Vec::new();
+    let text = |parts: &mut Vec<Part>, words: &str| {
+        if !words.trim().is_empty() {
+            parts.push(Part::Text {
+                text: words.trim().to_string(),
+            });
+        }
+    };
+    let (mut start, mut at) = (0, 0);
+    while let Some(open) = say[at..].find("![").map(|found| found + at) {
+        let target = say[open..].find("](").and_then(|mid| {
+            let from = open + mid + 2;
+            say[from..].find(')').map(|end| (from, from + end))
+        });
+        let hit = target.and_then(|(from, end)| {
+            let target = say[from..end].trim().trim_start_matches("./");
+            let nth = unused
+                .iter()
+                .position(|(path, _)| path == target || file(path) == file(target))?;
+            Some((nth, end))
+        });
+        match hit {
+            Some((nth, end)) => {
+                text(&mut parts, &say[start..open]);
+                parts.push(Part::Picture {
+                    name: unused.remove(nth).1.clone(),
+                });
+                (start, at) = (end + 1, end + 1);
+            }
+            None => at = open + 2,
+        }
+    }
+    text(&mut parts, &say[start..]);
+    parts.extend(
+        unused
+            .into_iter()
+            .map(|(_, name)| Part::Picture { name: name.clone() }),
+    );
+    parts
+}
+
+/// The words of `parts` with the pictures left out, one paragraph apart.
+pub fn words(parts: &[Part]) -> String {
+    let words: Vec<&str> = parts
+        .iter()
+        .filter_map(|part| match part {
+            Part::Text { text } => Some(text.as_str()),
+            Part::Picture { .. } => None,
+        })
+        .collect();
+    words.join("\n\n")
+}
+
+/// The names of the pictures in `parts`, in order.
+pub fn names(parts: &[Part]) -> Vec<String> {
+    parts
+        .iter()
+        .filter_map(|part| match part {
+            Part::Picture { name } => Some(name.clone()),
+            Part::Text { .. } => None,
+        })
+        .collect()
 }
 
 /// What a look is, for telling a repeat from a new look: the words and the bytes of each picture,

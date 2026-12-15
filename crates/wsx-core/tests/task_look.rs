@@ -228,3 +228,96 @@ fn a_result_of_before_looks_still_reads_and_shows_nothing() {
         ("like this", 1)
     );
 }
+
+fn named(paths: &[&str]) -> Vec<(String, String)> {
+    paths
+        .iter()
+        .enumerate()
+        .map(|(k, path)| (path.to_string(), format!("captures/l9-{k}.png")))
+        .collect()
+}
+
+fn text(words: &str) -> pictures::Part {
+    pictures::Part::Text { text: words.into() }
+}
+
+fn picture(k: usize) -> pictures::Part {
+    pictures::Part::Picture {
+        name: format!("captures/l9-{k}.png"),
+    }
+}
+
+#[test]
+fn a_marker_puts_its_picture_after_its_paragraph_and_unnamed_pictures_go_last() {
+    let say = "Home opens first.\n![](.work/look/home.png)\n\nSettings: one card.\n![the card](settings.png)\nThread: a word in the bar.";
+    let parts = pictures::parts(
+        say,
+        &named(&[
+            ".work/look/home.png",
+            ".work/look/settings.png",
+            ".work/look/extra.png",
+        ]),
+    );
+    assert_eq!(
+        parts,
+        [
+            text("Home opens first."),
+            picture(0),
+            text("Settings: one card."),
+            picture(1),
+            text("Thread: a word in the bar."),
+            picture(2),
+        ]
+    );
+    assert_eq!(
+        pictures::words(&parts),
+        "Home opens first.\n\nSettings: one card.\n\nThread: a word in the bar."
+    );
+    assert_eq!(
+        pictures::names(&parts),
+        [
+            "captures/l9-0.png",
+            "captures/l9-1.png",
+            "captures/l9-2.png"
+        ]
+    );
+}
+
+#[test]
+fn words_without_a_marker_keep_all_pictures_after_them_and_a_foreign_marker_stays_words() {
+    let parts = pictures::parts("See ![x](nowhere.png) here.", &named(&["a.png", "b.png"]));
+    assert_eq!(
+        parts,
+        [text("See ![x](nowhere.png) here."), picture(0), picture(1)]
+    );
+    // ^ A picture named twice sits at its first marker only.
+    let twice = pictures::parts("![](a.png) and ![](a.png)", &named(&["a.png"]));
+    assert_eq!(twice, [picture(0), text("and ![](a.png)")]);
+}
+
+#[test]
+fn a_look_row_carries_the_stored_parts_and_an_older_look_has_none() {
+    let parts = vec![text("one"), picture(0), text("two"), picture(1)];
+    let stored =
+        serde_json::to_value(wsx_core::task::chat_host::Short::look(7, parts.clone())).unwrap();
+    assert_eq!(stored["text"], "one\n\ntwo");
+    assert_eq!(
+        stored["pictures"],
+        json!(["captures/l9-0.png", "captures/l9-1.png"])
+    );
+    let entries = log(&[
+        json!({ "kind": "message", "id": 2, "unix_ms": 2, "from": "events",
+        "text": "showed", "short": [stored] }),
+        look(3, 3, 8, "older"),
+    ]);
+    let rows = chat_rows(
+        &entries.iter().collect::<Vec<_>>(),
+        &[],
+        &[],
+        &[],
+        &Names { own: "lead" },
+    );
+    assert_eq!(rows[0].parts, parts);
+    assert_eq!(rows[0].text, "one\n\ntwo");
+    assert!(rows[1].parts.is_empty() && rows[1].pictures == ["captures/l1-0.png"]);
+}

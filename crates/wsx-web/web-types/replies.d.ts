@@ -513,6 +513,7 @@ run: PanelRun,
  * Milliseconds since the run finished, by wsxd's clock; 0 while `Pending`.
  */
 age_ms: number, running: boolean, };
+export type Part = { "kind": "text", text: string, } | { "kind": "picture", name: string, };
 export type Place = { 
 /**
  * The head of the chain, or of the parent's group, this task sits in.
@@ -639,6 +640,11 @@ task?: number | null,
  * A look's pictures: the names of the task's kept pictures (`pictures::save`), drawn inline.
  */
 pictures?: Array<string>, 
+/**
+ * A look's words and pictures in the order they are read (`Short::parts`); empty for a look
+ * stored before parts, drawn as `text` then `pictures`.
+ */
+parts?: Array<Part>, 
 /**
  * A `Talk` row's messages, oldest first; its `text` is empty.
  */

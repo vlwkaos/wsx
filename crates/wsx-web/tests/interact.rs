@@ -5,7 +5,7 @@
 //! words (web/task-words.js `withChips`, `skills.test.mjs`), where a chat's log is scrolled after
 //! a jump to the end and at a render (web/lib.js `useFollowEnd`, `follow.test.mjs`) and where the
 //! system's back goes (web/store.js `stackUnder`, `openOverlay`, `back.test.mjs`), what a
-//! press on a bubble leaves (web/asks.js, `asks.test.mjs`) and the list a link asks for before
+//! press on a bubble leaves and where a look's pictures sit (web/asks.js, web/bubbles.js `LookParts`, `asks.test.mjs`) and the list a link asks for before
 //! its chat is read (web/trays.js `useTray`, `tray.test.mjs`) and which mark each Threads state has
 //! (web/thread-mark.js, `thread-mark.test.mjs`) and where a tap on a notification
 //! goes (web/sw.js, web/store.js `openNotified`, `push-tap.test.mjs`; the thread it opens at its

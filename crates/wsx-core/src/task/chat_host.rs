@@ -3,6 +3,7 @@
 //!
 //! The chat host is the only writer of these files; `wsx chat read` reads the log.
 
+use super::pictures::{self, Part};
 use super::status::answered_after_stop;
 use super::store::TaskDir;
 use super::{TaskRecord, TaskState, TurnUsage};
@@ -314,6 +315,11 @@ pub struct Short {
     /// worker's own words. ref: docs/tasks.md "Looks"
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub pictures: Vec<String>,
+    /// A look's words and pictures in the order the owner reads them, fixed when the look is
+    /// written (`pictures::parts`). Empty for a look written before parts: its `text` then its
+    /// `pictures`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub parts: Vec<Part>,
 }
 
 fn wakes_default() -> bool {
@@ -343,15 +349,18 @@ impl Short {
             state: None,
             checks: None,
             pictures: Vec::new(),
+            parts: Vec::new(),
         }
     }
 
-    /// A task's look: the worker's words and its kept pictures, which wake no chat.
-    pub fn look(task: u32, say: &str, pictures: Vec<String>) -> Self {
+    /// A task's look: the worker's words and its kept pictures in order (`pictures::parts`),
+    /// which wake no chat.
+    pub fn look(task: u32, parts: Vec<Part>) -> Self {
         Self {
             task: Some(task),
-            pictures,
-            ..Self::event(say.trim(), false)
+            parts: parts.clone(),
+            pictures: pictures::names(&parts),
+            ..Self::event(pictures::words(&parts), false)
         }
     }
 

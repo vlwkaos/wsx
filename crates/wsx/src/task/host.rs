@@ -4542,10 +4542,13 @@ impl Host {
     /// nothing. ref: docs/tasks.md "Looks"
     fn post_look(&mut self, result: &WorkerResult) {
         let look = &result.look;
-        let mut loaded = Vec::new();
+        let (mut loaded, mut sources) = (Vec::new(), Vec::new());
         for path in &look.pictures {
             match pictures::load(&self.record.working_copy, path) {
-                Ok(picture) => loaded.push(picture),
+                Ok(picture) => {
+                    loaded.push(picture);
+                    sources.push(path);
+                }
                 Err(error) => self.say(&format!("picture not kept: {error:#}")),
             }
         }
@@ -4558,7 +4561,7 @@ impl Host {
         let mut kept = Vec::new();
         for (k, picture) in loaded.iter().enumerate() {
             match pictures::save(&self.dir, now, k, picture) {
-                Ok(name) => kept.push(name),
+                Ok(name) => kept.push((sources[k].clone(), name)),
                 Err(error) => self.say(&format!("picture not kept: {error:#}")),
             }
         }
@@ -4566,13 +4569,19 @@ impl Host {
             return;
         }
         let id = self.record.id;
-        let text = format!("#{id} showed the owner {}: {}", kept.len(), look.say.trim());
+        // ^ Where each picture sits among the words is fixed here, once (`pictures::parts`).
+        let parts = pictures::parts(&look.say, &kept);
+        let text = format!(
+            "#{id} showed the owner {}: {}",
+            kept.len(),
+            pictures::words(&parts)
+        );
         let owner = self.record.owner_chat().map(str::to_string);
         self.tell_chat_as(
             format!("look-{id}-{now}"),
             text,
             owner,
-            Short::look(id, &look.say, kept),
+            Short::look(id, parts),
         );
     }
 

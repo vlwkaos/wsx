@@ -315,7 +315,10 @@ fn worker_instructions(record: &TaskRecord, workflow: &TaskWorkflow, skills: &st
          commit that adds a copy of one fails the checks and refuses the land (a real asset of \
          the project, such as an icon, may be committed). The owner answers in words, nothing is pressed and nothing waits: \
          show a picture in the plan step before a screen is built, and again once it is built. \
-         Leave `pictures` empty when there is nothing to show. \
+         Leave `pictures` empty when there is nothing to show. With several pictures, write one short \
+         paragraph for each and put a marker `![](<the picture's file name>)` on its own line right \
+         after its paragraph: wsx draws that picture there, in the same message, so the owner reads \
+         each picture beside its own words. A picture no marker names goes at the end. \
          Before you finish a build, put in the result's memo a short, lean memo of durable \
          project knowledge a later task needs, a few lines at most: when you learned a \
          project convention, a gotcha or a decision and its reason, the memo must say it. \
@@ -1016,7 +1019,7 @@ fn run_probe(model: &str) {
 
 #[cfg(test)]
 mod skill_tests {
-    use super::skill_read;
+    use super::*;
 
     #[test]
     fn a_read_names_the_skill_of_the_listed_path_only() {
@@ -1024,5 +1027,26 @@ mod skill_tests {
         assert_eq!(skill_read(&format!("{listed}/vet/SKILL.md")), Some("vet"));
         assert_eq!(skill_read(&format!("{listed}/vet/notes.md")), None);
         assert_eq!(skill_read("/elsewhere/vet/SKILL.md"), None);
+    }
+
+    /// Every worker adapter is told, by the one worker prompt, to put a marker for each picture
+    /// right after its paragraph (`pictures::parts` reads it).
+    #[test]
+    fn every_adapter_is_told_how_to_place_a_look_s_pictures() {
+        for adapter in ["claude", "codex", "pi"] {
+            let record: TaskRecord = serde_json::from_value(serde_json::json!({
+                "id": 7, "project": "demo", "project_id": "demo-0a1b2c3d", "project_path": "/p",
+                "default_branch": "main", "base": "abc", "branch": "wsx/t7", "working_copy": "/p-t",
+                "pane_id": null, "adapter": adapter, "model": "m", "checks": [],
+                "agent_session": null, "state": "working", "revision": 0, "created_by": "owner",
+                "created_unix_ms": 1, "updated_unix_ms": 1,
+            }))
+            .unwrap();
+            let words = worker_instructions(&record, &TaskWorkflow::default(), "");
+            assert!(
+                words.contains("marker `![](<the picture's file name>)` on its own line right after its paragraph"),
+                "{adapter}"
+            );
+        }
     }
 }
