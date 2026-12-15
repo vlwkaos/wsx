@@ -49,7 +49,7 @@ projects = "all"
 capabilities = ["chat_send", "chat_answer", "files_read", "terminal_view", "task_view", "task_act"]
 TOML
   chmod 600 "$B/config/web/bench.toml"
-  # ^ The shaped link's own certificate; Chrome is told to trust it (CHROME_ARGS).
+  # ^ The shaped link's own certificate; Chrome is told to trust its key (CHROME_ARGS).
   openssl req -x509 -newkey rsa:2048 -nodes -days 30 -subj /CN=127.0.0.1 -addext subjectAltName=IP:127.0.0.1 \
     -keyout "$B/link.key" -out "$B/link.crt" 2>/dev/null
   "$BIN/wsx" daemon recover >/dev/null
@@ -85,7 +85,9 @@ case "${1:-all}" in
       serve
       code="$("$BIN/wsx" web pair bench | grep -Eo '[A-Z0-9]{5}-[A-Z0-9]{5}' | head -1)"
       echo -n "web "
-      CHROME_ARGS="--ignore-certificate-errors" node "$REPO/scripts/bench-startup.mjs" "https://127.0.0.1:$PORT/" "$code" "$runs" "$SITE_PORT" "$B/link.key,$B/link.crt"
+      # ^ Trusted by its key (a certificate error would keep Chrome from caching anything, or running the worker).
+      spki="$(openssl x509 -in "$B/link.crt" -pubkey -noout | openssl pkey -pubin -outform der | openssl dgst -sha256 -binary | base64)"
+      CHROME_ARGS="--ignore-certificate-errors-spki-list=$spki" node "$REPO/scripts/bench-startup.mjs" "https://127.0.0.1:$PORT/" "$code" "$runs" "$SITE_PORT" "$B/link.key,$B/link.crt"
     fi
     if [ "$1" != web ]; then
       echo -n "tui "

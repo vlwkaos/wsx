@@ -149,6 +149,14 @@ The page is a set of ES modules served as written: Preact and htm are vendored i
 - `api/session` sends `build`: `version` (wsx), `commit` (the git commit the binary was built from, or `null` for a build without git), `id` and `started_unix`. Settings shows one line under "Version", `wsx <version> · <commit or page id>`, and the page files id (when a commit shows) and the start time in a closed fold "Build details". The commit is `HEAD` when the binary was built; changes not committed then are not in it, but they change the page files' id.
 - The `workspace` event carries `build`, and a new event stream gets it first. When it differs from the page's own build, a small "New version · Reload" pill shows over the top of the screen until it is tapped; nothing shows while the build is the same, and Settings keeps its Reload beside the version only then. The page never reloads by itself. A tap asks the service worker for the new files, waits at most 3 s, and reloads at the same route; the lead and task drafts are kept on the device.
 
+## First paint
+
+A start of the page reaches Home's rows without waiting for the server on a second visit. The bench is `scripts/bench-startup.sh` (an isolated release build, 19 projects, Chrome behind a 70 ms RTT, 10 Mbit/s HTTP/2 link and a 4x slower CPU; it calls no model): rows painted at 618 ms warm and 1418 ms cold before, 197 ms and 773 ms after.
+
+- **Files.** `index.html` carries a `modulepreload` link for every module `main.js` imports, at any depth (`assets.rs` `preload`, read from the `import … from "./x.js"` lines), so a phone asks for all of them at once and not one level per round trip. Text assets go out gzip-compressed when the browser accepts it (compressed once, on the first ask, `Vary: accept-encoding`; the diagram library is stored compressed only). Both are in the immutable `assets/<build>/` path.
+- **Service worker.** A shell file answers from the cache and goes to the network only when the cache lacks it. Every shell file is named by its build or content, and the worker belongs to one build, so the cache is never older than the page. A new build brings a new worker with its own cache; the page offers the reload as before ("Build").
+- **Last lists.** The page keeps `site`, `device`, `projects`, `sessions` and `tasks` in `localStorage` (`wsx.snapshot:<base path>`, at most every 2 s, only after `api/session` answered) and paints from it before the server answers; `api/session`, the event stream and the task reads then replace it. A different build, an unpaired device (a 401, Unpair, a revoked device) or a pairing link ignores or removes it. The first load after a deploy paints nothing early.
+
 ## Motion
 
 Motion shows that something arrived, changed or left; nothing moves for its own sake. It reads `--motion-duration` and `--motion-easing` ([web-themes.md](web-themes.md)). Every rule sits in `app.css` inside `@media (prefers-reduced-motion: no-preference)`, so with `reduce` the page is the static one; script-driven motion (`motion()` in `lib.js`) is off there too. The looping animations (working pulses, typing dots) start again after every route change, a swipe back included, and every return of the page (`restartLoops` in `main.js`): WebKit can leave them standing still after an iOS swipe back or a return from the background. The top bar's Back and a swipe back are the same history step (one `popstate` and `hashchange`).
@@ -256,7 +264,7 @@ The sheet's only read is `GET api/tasks/<project>/deploy?commit=<hex>[&since=<he
 
 ## PWA and push
 
-The manifest has 192 and 512 px PNG icons. The service worker caches the shell and serves it when offline; API and media requests are never cached by it. A subscription endpoint must be on one of `push.service_origins` (default: FCM, Mozilla and Apple).
+The manifest has 192 and 512 px PNG icons. The service worker caches the shell and serves it from the cache first, also offline; API and media requests are never cached by it. A subscription endpoint must be on one of `push.service_origins` (default: FCM, Mozilla and Apple).
 
 - App badge: every push carries `badge`, the items that need the owner (listed blocked agent sessions plus each granted project's task `counts.needs`). The service worker sets it on push, the page whenever its data changes, and clears it at 0 (`navigator.setAppBadge` where it exists).
 
@@ -300,7 +308,7 @@ An `.html` or `.htm` file opens as a page, with the same **Source** (the text an
 
 ## Dependencies
 
-`axum` and `tokio` serve HTTP, the event stream and the terminal WebSocket (axum's `ws` feature, `tokio-tungstenite`). `p256`, `hkdf`, `aes-gcm` and `sha2` implement VAPID (RFC 8292) and message encryption (RFC 8291). `ureq` with rustls posts to the push service. `zeroize` wipes a secret's request body ([secrets.md](secrets.md)). No OpenSSL or libcurl is linked.
+`axum` and `tokio` serve HTTP, the event stream and the terminal WebSocket (axum's `ws` feature, `tokio-tungstenite`). `p256`, `hkdf`, `aes-gcm` and `sha2` implement VAPID (RFC 8292) and message encryption (RFC 8291). `ureq` with rustls posts to the push service. `flate2` (pure Rust) compresses the text files once for a browser that accepts gzip. `zeroize` wipes a secret's request body ([secrets.md](secrets.md)). No OpenSSL or libcurl is linked.
 
 ## Verification
 
