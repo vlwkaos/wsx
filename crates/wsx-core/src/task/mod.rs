@@ -1414,6 +1414,7 @@ pub struct Evidence {
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[serde(default)]
 pub struct Look {
+    /// The words; a `![](<file name>)` line names a picture and puts it there (`pictures::parts`).
     pub say: String,
     /// The path of each image or short MP4 video under `.work/look/` in the working copy, kept
     /// with the task; never committed.
