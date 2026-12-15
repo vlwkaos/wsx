@@ -12,7 +12,7 @@ Add one command, `wsx secret exec -- <cmd>`. It asks wsxd to start `<cmd>` in th
 
 ## Verified gaps
 
-Each row was checked in the code or on disk. The last three are new.
+Each row was checked in the code or on disk. Rows 5 to 8 are new.
 
 | # | Gap | Evidence |
 |---|---|---|
@@ -77,6 +77,20 @@ Two classes per name, set by the owner (a switch on the row, default off) and of
 - **Held routines.** A routine that fires at 03:00 cannot get a tap. It waits as a "needs you" item on the web home and is skipped with a recorded event after its window (default 1 hour). Nothing else about the run changes.
 - **Approval prompt text** is built by wsxd, not the client: the resolved program path, `argv` shown with control characters escaped and cut at 200 characters (the full text hashes into the fingerprint), the folder and project, the asking program, whether the file hash is new or changed since the last grant, and the names. The push for a waiting request carries no name: "A command in pyt waits for approval".
 
+### CLI
+
+| Command | Does | Under the broker |
+|---|---|---|
+| `wsx secret exec [-p project] [--only A,B] -- <cmd>` | the handshake | exit 2 |
+| `wsx secret grants [-p project] [--json]` | lists grants and running commands (names, never values) | allowed (`read`) |
+| `wsx secret revoke <grant id>` | revokes and stops its running children | exit 2 |
+| `wsx secret ask NAME -p project on\|off` | marks a name ask-first | exit 2 |
+| `wsx secret scan [-p project]` | lists env files, names only | allowed (`read`) |
+| `wsx secret retire -p project` | deletes imported files after the comparison | exit 2 |
+| `wsx secret guard install` | opt-in pre-commit hook | exit 2 |
+
+`list`, `set`, `remove` and `sessions` are unchanged ([docs/secrets.md](../../secrets.md) "CLI").
+
 ### Lifecycle of a grant
 
 ```mermaid
@@ -86,7 +100,7 @@ stateDiagram-v2
     Requested --> Denied: Deny, or no answer in 120 s
     Granted --> Used: the same fingerprint asks again before the end time
     Used --> Granted: the child ends
-    Granted --> Expired: end time passes, or the fingerprint changes (the old grant stays, no longer matches)
+    Granted --> Expired: end time passes
     Used --> Expired: end time passes (a running child is not stopped, unless choice 3)
     Granted --> Revoked: Revoke in Settings or wsx secret revoke
     Used --> Revoked: Revoke stops the child's process group
@@ -95,7 +109,7 @@ stateDiagram-v2
     Denied --> [*]
 ```
 
-What moves each state:
+What moves each state. A changed fingerprint is not a state change: it is a new request, and the old grant stays until its end time.
 
 | Move | Moved by | Recorded |
 |---|---|---|
@@ -182,9 +196,7 @@ One place, few steps. Almost all of it exists (#605); the design adds a lock and
 - Removing a name ends the grants that name it and stops no running child (choice 3 decides that).
 - Worktrees, task copies and new commands see an added or removed name at their next start; nothing is copied or edited per folder.
 
-| Values: a lock per row | Remove |
-|---|---|
-| ![](values-390-dark.png) | ![](remove-390-dark.png) |
+The pictures of the lock and the Remove dialog are in "Settings" above.
 
 ## `.env` retirement
 
@@ -193,7 +205,7 @@ One place, few steps. Almost all of it exists (#605); the design adds a lock and
 | Find | `wsx secret scan [-p project]` and Files list `.env` and `.env.*` in each registered project and its worktrees (four levels deep, `node_modules` and `target` skipped): path, names, age. `.env.example`, `.sample`, `.template` are listed as *names only*. Values are parsed in memory with `secret/dotenv.rs` and never printed. | CLI or wsxd, as the owner |
 | Import | *Import* parses the file into a pending list with each name marked new, replaces or overrides Global, and saves with one passkey check (the existing Save path). Names matching the sensitive suffixes start sensitive (choice 1). | the owner, web |
 | Retire | `wsx secret retire -p <project>` asks wsxd to compare each file's values with the store in memory. Only a file whose every value equals the stored one is touched. It is then replaced by a stub `# values live in wsx: wsx secret exec -- <command>` so no tool silently reads an old value. | the owner, CLI, with a y/N prompt |
-| Stop new ones | (a) Every agent profile denies read and write of `.env` and `.env.*` in the project and its copies (an SBPL `deny file-read* file-write*` regex in `boundary.rs`, `.env.example`, `.sample` and `.template` allowed). (b) `wsx task` land refuses a diff that adds such a file or a line holding a current stored value of 8 bytes or more, and names the file and the NAME, never the value (the redaction code in `secret/redact.rs`). (c) `exec` and project sync print one line on stderr and show a web need when a new `.env` appears. (d) `copy.include` no longer copies an env file once the project has names ("Worktrees and task copies"). (e) `wsx secret guard install` is an opt-in pre-commit hook that sends the staged diff to the same check. | wsx, then the owner for (d) |
+| Stop new ones | (a) Every agent profile denies read and write of `.env` and `.env.*` in the project and its copies (an SBPL `deny file-read* file-write*` regex in `boundary.rs`, `.env.example`, `.sample` and `.template` allowed). (b) `wsx task` land refuses a diff that adds such a file or a line holding a current stored value of 8 bytes or more, and names the file and the NAME, never the value (the redaction code in `secret/redact.rs`). (c) `exec` prints one line on stderr, and project sync shows a web need, when a new `.env` appears. (d) `copy.include` no longer copies an env file once the project has names ("Worktrees and task copies"). (e) `wsx secret guard install` is an opt-in pre-commit hook that sends the staged diff to the same check. | wsx, then the owner for (e) |
 
 **What retirement cannot do**
 
@@ -225,7 +237,7 @@ One place, few steps. Almost all of it exists (#605); the design adds a lock and
 | Project command (deploy, release, routine, panel) | Ordinary names as today; sensitive names for a routine changed by an agent held for approval. | A deploy still gets sensitive names with no tap (landed code behind the deploy approval). |
 | An agent that writes a routine | Ordinary names as today. Sensitive: the routine waits for the owner's approval of its current text (`changed_by` recorded). | Ordinary names, and a sensitive name the owner approves for a routine whose text hides its use. |
 | A task's checks | Nothing, unchanged | none |
-| The owner's own sessions | The all-or-nothing switch is superseded by `exec` (choice 5). | An agent the owner started by hand in a pane: every name needs approval there. A hand-started agent in a pane the owner has not marked: caught only when the adapter reports it. |
+| The owner's own sessions | The all-or-nothing switch is superseded by `exec` (choice 5). | An agent the owner started by hand in a pane: every name needs approval once the adapter reports it; before that report it counts as the owner. |
 | A paired web device | Needs `secrets_write` and a passkey to approve a grant. The push shows no name. | A phone that approves without reading. The prompt gives the program path, the file change state and the asking program to read. |
 | Stolen web session | Cannot approve: the passkey stays on the device. Sees grant rows (program and names). | The names. |
 | Malware as the owner outside any sandbox | Can run the real `wsx secret exec -- env` and get **ordinary** names, in a project folder it names. Sensitive names need a tap on the owner's phone, which shows the real program path. | Ordinary names, as today (it can already start a routine that prints env). A tap the owner grants to a lie in the prompt (only the program and `argv` are shown as wsxd resolved them, so the text is true, not trusted). |
@@ -288,7 +300,7 @@ Per the owner's test rules: integration tests at the owner, no end-to-end journe
 
 | Path | Tries | Passes if |
 |---|---|---|
-| agent via broker | `wsx secret exec`, `scan --retire`, `grant` under `WSX_TASK_ACTOR` | exit 2 |
+| agent via broker | `exec`, `retire`, `ask`, `revoke` under `WSX_TASK_ACTOR` | exit 2 |
 | sandboxed peer | the same under `sandbox-exec` | refused, audit line |
 | another program in the project folder | a `steal.sh`, a copy and a symlink of `wsx` under another name, a program written by the test into `cwd` | sensitive names held; the prompt shows the true path |
 | replayed grant | the same assertion twice; an assertion for one request on another; a grant after expiry and after revoke; a fingerprint copied to another folder | refused each time |
@@ -297,7 +309,7 @@ Per the owner's test rules: integration tests at the owner, no end-to-end journe
 | the pane | `peek`, `send-text` into an `exec` pane as agent | `secret_refused` |
 | `.env` | an agent writes and reads `.env` in a copy | denied |
 
-**3. Design lint** of the three pages (`render.mjs`), the pictures above. Mermaid blocks of this file are rendered by the same script.
+**3. Design lint** of the five pages (`render.mjs`), the pictures above. Mermaid blocks of this file are rendered by the same script.
 
 **4. A weekly check after build:** the audit's grant lines per day (taps) and the count of `use` lines with no grant (misses).
 
@@ -305,7 +317,7 @@ Per the owner's test rules: integration tests at the owner, no end-to-end journe
 
 | Step | What | Size |
 |---|---|---|
-| 1 | Peer facts and the grant model (document version 2: `sensitive`, `grants`, `changed_by`), with the model tests | core |
+| 1 | Peer facts and the grant model (document version 2: `sensitive`, `grants`, `changed_by`; the audit grows to 500 lines, the item stays under its 512 KiB limit), with the model tests | core |
 | 2 | `exec`: spawn, fingerprint, policy, pane proxy, protocol additions (an added action and capability; `DAEMON_REVISION` bumps, `PROTOCOL_VERSION` does not) | largest |
 | 3 | Approval and Access pages, push; the lock, the grant count in Remove and the CLI `ask` and y/N | web |
 | 4 | Scan, import, retire, land check, boundary rule, warning, `is_env_file`, the `copy_env_files` rule | medium |
@@ -331,6 +343,7 @@ Per the owner's test rules: integration tests at the owner, no end-to-end journe
 | 11 | A v2 document read by an older wsxd | Low | An older wsxd refuses an unknown version and never writes over it (docs/secrets.md "Unreadable item") |
 | 12 | A held routine at night times out silently | Low | A web need while it waits; a recorded skip after |
 | 13 | A web device with `terminal_input` already is a shell as the owner | Accepted | Same as docs/secrets.md; it cannot approve without its passkey |
+| 14 | A `.env` copied into a worktree is a second folder holding a value | Medium | `copy_env_files` skips env files once the project has names (choice 10) |
 
 ## The owner's choices
 
