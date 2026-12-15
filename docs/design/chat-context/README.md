@@ -14,7 +14,7 @@ wsx compacts, not Claude: a conversation ends and a **fresh one** starts with a 
 | #494 (thread context) | A per-thread block after the cached prefix; never built (#550 deleted threads) | the owner's condition: threads rebuilt well, without search |
 | #630 | Each log entry stores its place, so a thread's rows are read by key | |
 
-Different from #456: the log's places are data, so the handover is built **mechanically per thread** (no model call); 12 cases from 4 chats of 3 projects (5 idle, 7 deploy) instead of 7 idle ones of one; each case runs the **next 3 owner messages**, not one; the start is pruned in the same arm. The lead-written prose is **not** rerun: #456 measured it, and its cost here ($0.07) matches #456's ($0.06).
+Different from #456: the log's places are data, so the handover is built **mechanically per thread** (no model call); 12 cases from 4 projects (wsx, dgv3, ir, kaos; 5 idle, 7 deploy) instead of 7 idle ones of one; each case runs the **next 3 owner messages**, not one; the start is pruned in the same arm. The lead-written prose is **not** rerun: #456 measured it, and its cost here ($0.07) matches #456's ($0.06).
 
 ## Research (eval-backed only; full table, drops and judgement in research.md)
 
@@ -85,7 +85,7 @@ One section for each open thread (a row in the last 3 days, at most 4, and the t
 
 ### Verdict
 
-**Build nothing yet.** The rule fixed before the run needed +0.3 and no re-ask loss and no cost rise: judge 1 gives +0.31, judge 2 +0.14, and both intervals include zero, so the gain is not shown. The owner's condition is "without loss": H1 is worse in 4 of 12 cases (6474, 712, 393 or 7183, 778 by judge). It is a little cheaper ($0.05 a case, about $5 over 99 rotations) and re-asked nothing. n=12 and one sample of the lead for each arm.
+**Build nothing yet.** The rule fixed before the run needed +0.3 and no re-ask loss and no cost rise: judge 1 gives +0.31, judge 2 +0.14, and both intervals include zero, so the gain is not shown. The owner's condition is "without loss": H1 is worse in 4 of 12 cases by each judge (judge 1: 6474, 712, 393, 778; judge 2: 6474, 7183, 712, 90). It is a little cheaper ($0.05 a case, about $5 over 99 rotations) and re-asked nothing. n=12 and one sample of the lead for each arm.
 
 What the judge saw in both arms: the commonest error is a wrong claim about task state ("#677 awaits review", "no task exists yet", "not registered") that the log contradicts; H1 does not carry task state per thread either. A lead with Bash would run the ledger, so the replay under-measures a handover's real risk and cannot separate the pruned start from the thread blocks. The next experiment, if the owner wants it: add the ledger's state and revision of each task of a thread to its block, give the lead Bash with the replay's fake `wsx` (as `bench-manager.py` had), and run 12 new cases (about $20).
 
