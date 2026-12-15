@@ -50,8 +50,10 @@ fn a_land_refuses_a_picture_in_any_commit_unless_the_project_allows_the_path() {
     let fixture = Fixture::new();
     let id = task_with_a_picture_history(&fixture);
     let main_before = fixture.git(&["rev-parse", "main"]);
-    let refused = fixture.refusal(&["task", "land", &id]);
-    assert!(refused.contains("docs/Shot.PNG"), "{refused}");
+    let refused = fixture.wsx(&["task", "land", &id, "--json"]);
+    assert!(!refused.status.success(), "{refused:?}");
+    let said = String::from_utf8_lossy(&refused.stdout);
+    assert!(said.contains("docs/Shot.PNG"), "{said}");
     assert_eq!(fixture.git(&["rev-parse", "main"]), main_before);
 
     let allowed = Fixture::with_tasks_config("  media: [\"docs/*.PNG\"]\n");
