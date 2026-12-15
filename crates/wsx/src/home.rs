@@ -5,6 +5,7 @@ use crate::{
     action::Action,
     chat_areas::{Areas, Spot},
     chat_view::{ChatView, Region},
+    keys::{self, Cmd},
     refresh::{self, Due},
     ui::{
         input::InputState,
@@ -694,34 +695,48 @@ impl Home {
             return false;
         }
         self.notice = None;
-        match action {
-            Action::NavigateDown | Action::InputChar('j') => self.select(1),
-            Action::NavigateUp | Action::InputChar('k') => self.select(-1),
-            Action::InputTab | Action::InputBackTab => self.switch(),
-            Action::Select => self.open_selected(),
-            Action::Help => self.help = Some(Default::default()),
-            Action::AddRoutine => self.usage = Some(UsageView::new(&self.projects)),
-            Action::NextAttention if self.screen == Screen::Home => self.open_new_chat(),
-            Action::DismissAttention if self.screen == Screen::Home => self.dismiss_chat(),
-            Action::NavigateLeft if self.screen == Screen::Home => self.fold(Some(true)),
-            Action::NavigateRight if self.screen == Screen::Home => self.fold(Some(false)),
-            Action::Toggle if self.screen == Screen::Home => self.fold(None),
-            Action::Refresh if self.screen == Screen::Home => self.open_line(false),
-            Action::AssignGroup if self.screen == Screen::Home => self.open_line(true),
-            Action::Delete if self.screen == Screen::Home => {
+        match keys::lookup(keys::Screen::Home, &self.keys_ctx(), action) {
+            Some(Cmd::Next) => self.select(1),
+            Some(Cmd::Prev) => self.select(-1),
+            Some(Cmd::Switch) => self.switch(),
+            Some(Cmd::Open) => self.open_selected(),
+            Some(Cmd::Help) => self.help = Some(Default::default()),
+            Some(Cmd::Usage) => self.usage = Some(UsageView::new(&self.projects)),
+            Some(Cmd::NewChat) => self.open_new_chat(),
+            Some(Cmd::Dismiss) => self.dismiss_chat(),
+            Some(Cmd::Fold) => match action {
+                Action::NavigateLeft | Action::InputChar('h') => self.fold(Some(true)),
+                Action::NavigateRight | Action::InputChar('l') => self.fold(Some(false)),
+                _ => self.fold(None),
+            },
+            Some(Cmd::Edit) => self.open_line(false),
+            Some(Cmd::Group) => self.open_line(true),
+            Some(Cmd::Close) => {
                 self.close_chat = self.selected_chat().map(|_| self.selected);
             }
-            Action::InputEscape if self.screen != Screen::Home => {
+            Some(Cmd::Back) => {
                 self.screen = Screen::Home;
                 self.rebuild();
                 self.selected = 0;
             }
-            Action::SetAlias if self.screen == Screen::Routines => self.routine_action(false),
-            Action::Edit if self.screen == Screen::Routines => self.routine_action(true),
-            Action::InputEscape | Action::Quit => return true,
+            Some(Cmd::Run) => self.routine_action(false),
+            Some(Cmd::Toggle) => self.routine_action(true),
+            Some(Cmd::Quit) => return true,
             _ => {}
         }
         false
+    }
+
+    /// Which rows of Home's table apply: the screen shown.
+    pub fn keys_ctx(&self) -> keys::Ctx {
+        keys::Ctx {
+            page: match self.screen {
+                Screen::Home => keys::Page::Home,
+                Screen::Activity => keys::Page::Activity,
+                Screen::Routines => keys::Page::Routines,
+            },
+            ..keys::Ctx::default()
+        }
     }
 
     /// A popup or form of Home's own is open: it takes every key first.
@@ -869,6 +884,11 @@ impl Home {
                 if let Some(view) = &mut self.view {
                     view.region = Region::Chat;
                 }
+                false
+            }
+            // ^ Esc from the sidebar goes to Home's own screen: the list, no chat beside it.
+            Action::InputEscape if self.screen == Screen::Home && self.view.is_some() => {
+                self.close_view();
                 false
             }
             Action::InputTab | Action::InputBackTab => {
@@ -1081,7 +1101,7 @@ impl Home {
             return;
         };
         let flag = match (row.unapplied, action) {
-            (0, Action::ConfirmYes | Action::Select) => None,
+            (0, Action::InputChar('y') | Action::Select) => None,
             (1.., Action::InputChar('A')) => Some("--apply"),
             (1.., Action::InputChar('D')) => Some("--drop"),
             _ => return,
@@ -1174,9 +1194,9 @@ impl UsageView {
     /// the last, all of them again), `Esc` or `q` closes. False when it closes.
     fn key(&mut self, action: &Action, projects: &[(String, PathBuf)]) -> bool {
         match action {
-            Action::InputEscape | Action::Quit => return false,
-            Action::AddRoutine => self.tokens = !self.tokens,
-            Action::NextActive => {
+            Action::InputEscape | Action::InputChar('q') => return false,
+            Action::InputChar('u') => self.tokens = !self.tokens,
+            Action::InputChar('a') => {
                 let agents: Vec<String> = self
                     .spend
                     .as_ref()

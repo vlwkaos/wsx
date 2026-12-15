@@ -153,7 +153,7 @@ fn note(home: &Home, width: usize) -> Vec<Line<'static>> {
         ),
         (Some((chat, unapplied)), ..) => (
             format!(
-                "Close {chat}? {} not applied. (A)pply  (D)rop  Esc: cancel",
+                "Close {chat}? {} not applied. (A)pply  (D)rop  (esc)cancel",
                 wsx_core::task::private_copy::files(unapplied)
             ),
             theme::WARNING,
@@ -512,11 +512,11 @@ pub fn render_line_form(frame: &mut Frame, area: Rect, form: &LineForm) {
         true => format!(" Folder of {} ", form.chat),
         false => " Rename chat and lead ".to_string(),
     };
-    let next = if both { "  Tab next" } else { "" };
+    let next = if both { "  (tab)next" } else { "" };
     let hints = Line::from(vec![
-        Span::styled(" Enter save", Style::default().fg(theme::TEXT)),
+        Span::styled(" (enter)save", Style::default().fg(theme::TEXT)),
         Span::styled(
-            format!("{next}  empty clears  Esc cancel "),
+            format!("{next}  empty clears  (esc)cancel "),
             Style::default().fg(theme::TEXT_MUTED),
         ),
     ]);
@@ -561,9 +561,9 @@ pub fn render_new_chat(
     let popup = super::popup_upper(area, area.width.min(64), 4 + rows);
     frame.render_widget(Clear, popup);
     let hints = Line::from(vec![
-        Span::styled(" Enter create", Style::default().fg(theme::TEXT)),
+        Span::styled(" (enter)create", Style::default().fg(theme::TEXT)),
         Span::styled(
-            "  Tab next  Esc cancel ",
+            "  (tab)next  (esc)cancel ",
             Style::default().fg(theme::TEXT_MUTED),
         ),
     ]);

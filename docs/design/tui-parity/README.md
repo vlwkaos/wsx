@@ -95,6 +95,8 @@ One editor, used by the chat box, Find, New chat and `text_form.rs` (`TextForm` 
 
 ## Key model (one for Home, a chat, a thread, the Threads list, sheets)
 
+Superseded by `docs/design/tui-keys/README.md` (two modes, `(x)word` hints, no Tab or `[ ]`, one table in `keys.rs`); the rules below are what that plan started from.
+
 Rules:
 
 1. **One cursor per screen** over what a pointer could tap: a message, a card, a `#n`, a link, a picture, a thread bar, a button's card, a list row. `j`/`k`/`↑`/`↓` move it; the view follows it; the wheel and `PgUp`/`PgDn` only scroll. `g`/`G` (`Home`/`End` outside the draft) go first/newest.

@@ -59,8 +59,6 @@ pub enum Action {
     InputNewline,
     /// A line-editing key of a text field (`Edit`).
     InputEdit(Edit),
-    /// `^g` in the chat of chat mode: the keys go to the sidebar (Home's list), or back to Home when none is drawn.
-    ChatRail,
     InputEscape,
     LiteralEscape,
     TerminalKey(crossterm::event::KeyEvent),

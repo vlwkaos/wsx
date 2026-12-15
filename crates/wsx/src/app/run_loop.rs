@@ -117,20 +117,8 @@ impl App {
             | Mode::IntegrationManager { .. }
             | Mode::RoutinePresetPicker { .. }
             | Mode::RoutineEditor { .. } => EventMode::Input,
-            // ^ The chat and the New chat form take every character themselves.
-            // ^ The sidebar takes the keys of Home's list, as Home does.
-            Mode::Chats { home }
-                if home.new_chat.is_some()
-                    || home.line.is_some()
-                    // ^ Its capitals A and D are characters.
-                    || home.closing().is_some_and(|(_, unapplied)| unapplied > 0)
-                    || (!home.overlay()
-                        && home.view.as_ref().is_some_and(|view| {
-                            view.focus() != crate::chat_view::Region::Rail
-                        })) =>
-            {
-                EventMode::Input
-            }
+            // ^ Chat mode is mode-based: every character reaches its tables (`keys.rs`).
+            Mode::Chats { .. } => EventMode::Input,
             _ => EventMode::Normal,
         };
         let terminal_prefix_was_pending =

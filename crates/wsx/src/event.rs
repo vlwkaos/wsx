@@ -431,7 +431,6 @@ fn translate_input_key(key: KeyEvent) -> Action {
     match (key.modifiers, key.code) {
         (KeyModifiers::ALT | KeyModifiers::SHIFT, KeyCode::Enter)
         | (KeyModifiers::CONTROL, KeyCode::Char('j')) => return Action::InputNewline,
-        (KeyModifiers::CONTROL, KeyCode::Char('g')) => return Action::ChatRail,
         (KeyModifiers::CONTROL, KeyCode::Char('a')) => return Action::InputEdit(Edit::LineStart),
         (KeyModifiers::CONTROL, KeyCode::Char('e')) => return Action::InputEdit(Edit::LineEnd),
         (KeyModifiers::CONTROL, KeyCode::Char('w')) | (KeyModifiers::ALT, KeyCode::Backspace) => {

@@ -116,61 +116,34 @@ const WORKSPACE: &[&str] = &[
     "  Q             Hard quit TUI and wsxd",
 ];
 
-pub(crate) const CHATS: &[&str] = &[
-    " Home (Tab: Activity, Routines)",
-    "  j/k / ↑↓     Move",
-    "  Tab           Home, Activity, Routines; keeps the sidebar",
-    "  Enter         Open the chat",
-    "  n             New chat in the row's project: name, agent",
-    "  d             Close the chat selected (y confirms; its log and notes stay)",
-    "  x             Dismiss the row; a new message lists it again",
-    "  R             Rename chat and lead (Tab: next field)",
-    "  g             Put the chat in a folder (empty: none)",
-    "  h/l / Space   Fold or open the row's folder",
-    "  u             Usage of every project (u again: cost or tokens; a: agent)",
-    "  Esc / q       Quit (Esc on Activity or Routines: Home)",
-    "",
-    " Chat (list focus)",
-    "  i / Enter     Write a message",
-    "  # @ /         In it: tasks, chats, skills (↑↓, Enter or Tab picks)",
-    "  j/k / ↑↓     Scroll a line",
-    "  PgUp / PgDn   Scroll a page",
-    "  g / G         Oldest loaded row / newest",
-    "  /             Find (n older, N newer)",
-    "  [ / ]         Select the previous / next link; Enter opens it",
-    "                (a #N: that task beside the chat)",
-    "  m             Media list",
-    "  T             Threads of the chat (j/k, Enter opens one)",
-    "  1-6           In a task's thread: send that choice of its ask",
-    "  S             Shell",
-    "  Tab           Next card to answer, lit in the chat; with a task open, the task",
-    "  ^g            Sidebar (wide terminal): j/k move, Enter writes; else Home",
-    "  Mouse         Wheel scrolls what is under it; click selects, opens a link",
-    "  L             Thread of a task to land: land it, or close it",
-    "  y / n         Approval: approve, deny",
-    "  r / d         Question: reply, dismiss",
-    "  A / D         Private chat's changes: apply, drop (Enter shows them)",
-    "  Esc           Back to Home (with a task open: closes the task)",
-    "",
-    " Task beside the chat",
-    "  j/k           Scroll",
-    "  L / H / a     Land, hand, answer, as in the task detail",
-    "  S             The task's shell",
-    "  Tab           The sidebar when it shows, else the chat",
-    "  Esc           Close the task",
-    "",
-    " Message line",
-    "  Enter         Send",
-    "  ⌥Enter ⇧Enter ^j  New line",
-    "  ↑ / ↓         Your earlier messages (the draft is kept); between lines of a longer text",
-    "  Home End ^a ^e  Line start / end;  ⌥← ⌥→  by word",
-    "  ^w ⌥⌫ ^u ^k   Delete the word before, the line before, the line after",
-    "  Esc           Back to the chat",
-    "  ?             Types a question mark",
-    "  paste         Text; a long one is attached as a file",
-    "  drop a file   Attaches a picture, PDF, sound or video",
-    "  ⌫ at start    Drops the last attachment",
-];
+/// The sheet of chat mode: every key of every screen, printed from the tables the handlers read
+/// (`keys.rs`).
+pub(crate) fn chats_lines() -> Vec<String> {
+    use crate::keys::{help, Screen};
+    let mut lines = vec![
+        " Two modes: Normal, where letters act, and Write, where every key types.".to_string(),
+        " Esc leaves Write, then walks out one level at a time: sheet, thread, task,".into(),
+        " the chat list, Home. Enter or l goes back in.".into(),
+    ];
+    for (title, screen) in [
+        (" Home (the sidebar at a wide terminal)", Screen::Home),
+        (" Chat and thread", Screen::Chat),
+        (" Task beside the chat", Screen::Task),
+        (" Threads list", Screen::Threads),
+        (" Media list", Screen::Media),
+        (" File", Screen::File),
+        (" Question (y or n)", Screen::Confirm),
+        (" Write: message line, find, forms", Screen::Write),
+    ] {
+        lines.push(String::new());
+        lines.push(title.into());
+        lines.extend(help(screen));
+    }
+    lines.push(String::new());
+    lines.push(" Mouse".into());
+    lines.push("  wheel scrolls what is under it; click selects, opens a link".into());
+    lines
+}
 
 /// The popup over what shows now, when the Workspace or chat mode has it open.
 pub fn render(frame: &mut Frame, area: Rect, app: &App) {
@@ -191,15 +164,15 @@ pub fn render(frame: &mut Frame, area: Rect, app: &App) {
 
     frame.render_widget(Clear, popup);
 
-    let entries = match topic {
-        Topic::Workspace => WORKSPACE,
-        Topic::Chats => CHATS,
+    let entries: Vec<String> = match topic {
+        Topic::Workspace => WORKSPACE.iter().map(|line| line.to_string()).collect(),
+        Topic::Chats => chats_lines(),
     };
     let inner_width = (width as usize).saturating_sub(2);
     let lines: Vec<Line> = entries
         .iter()
         .flat_map(|entry| {
-            let text = match *entry {
+            let text = match entry.as_str() {
                 "$terminal_escape" => Some(format!(
                     "  {:<14} Focus Workspace",
                     app.terminal_escape_label()

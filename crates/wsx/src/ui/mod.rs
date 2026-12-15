@@ -30,6 +30,7 @@ pub mod workspace_nav;
 pub mod workspace_tree;
 
 use crate::app::{App, GroupManagerPurpose, Mode, SPINNER_FRAMES};
+use crate::keys;
 use crate::ui::{
     config_modal::render_config_modal,
     confirm::render_confirm,
@@ -774,58 +775,40 @@ fn status_bar_view(app: &App) -> StatusBarView {
             hints.extend(["(R)un".into(), "Esc: close".into()]);
             ("PANELS", theme::ModeBadge::Info, hints)
         }
-        Mode::Chats { home } if home.new_chat.is_some() => (
-            "NEW CHAT",
-            theme::ModeBadge::Info,
-            vec!["Enter: create".into(), "Esc: cancel".into()],
-        ),
-        Mode::Chats { home } if home.line.is_some() => (
-            "CHATS",
-            theme::ModeBadge::Info,
-            vec!["Enter: save".into(), "Esc: cancel".into()],
+        // ^ A text field of Home's own: Write, where every key types.
+        Mode::Chats { home } if home.new_chat.is_some() || home.line.is_some() => (
+            "WRITE",
+            theme::ModeBadge::Input,
+            keys::foot(
+                keys::Screen::Write,
+                &keys::Ctx {
+                    field: keys::Field::Form,
+                    ..keys::Ctx::default()
+                },
+            ),
         ),
         Mode::Chats { home } if home.usage.is_some() => (
             "USAGE",
             theme::ModeBadge::Info,
-            vec!["(u)tokens".into(), "(a)gent".into(), "Esc: back".into()],
+            vec!["(u)tokens".into(), "(a)gent".into(), "(esc)back".into()],
         ),
         Mode::Chats { home } if home.closing().is_some_and(|(_, unapplied)| unapplied > 0) => (
-            "CHATS",
+            "NORMAL",
             theme::ModeBadge::Info,
-            vec!["(A)pply".into(), "(D)rop".into(), "Esc: cancel".into()],
+            vec!["(A)pply".into(), "(D)rop".into(), "(esc)cancel".into()],
         ),
         Mode::Chats { home } if home.close_chat.is_some() => (
-            "CHATS",
+            "NORMAL",
             theme::ModeBadge::Info,
-            vec!["(y)es".into(), "(n)o".into()],
+            keys::foot(keys::Screen::Confirm, &keys::Ctx::default()),
         ),
         Mode::Chats { home } => match &home.view {
-            None => {
-                let mut hints = vec!["(j/k)move".to_string()];
-                if home.screen == crate::home::Screen::Routines {
-                    hints.extend(["(r)un now".into(), "(e)nable or disable".into()]);
-                } else {
-                    hints.push("(enter)open".into());
-                }
-                if home.screen == crate::home::Screen::Home {
-                    hints.extend([
-                        "(n)ew chat".into(),
-                        "(d)close chat".into(),
-                        "(x)dismiss".into(),
-                    ]);
-                }
-                hints.extend([
-                    "(tab)switch".into(),
-                    "(u)sage".into(),
-                    "(?)help".into(),
-                    "Esc: quit".into(),
-                ]);
-                match home.screen {
-                    crate::home::Screen::Home => ("HOME", theme::ModeBadge::Info, hints),
-                    crate::home::Screen::Activity => ("ACTIVITY", theme::ModeBadge::Info, hints),
-                    crate::home::Screen::Routines => ("ROUTINES", theme::ModeBadge::Info, hints),
-                }
-            }
+            // ^ Home's own screens: the tab row names the screen, the badge names the mode.
+            None => (
+                "NORMAL",
+                theme::ModeBadge::Info,
+                keys::foot(keys::Screen::Home, &home.keys_ctx()),
+            ),
             Some(view) => chat_view_status(view),
         },
     };
@@ -1039,64 +1022,15 @@ fn render_status_bar(frame: &mut Frame, area: Rect, app: &App, view: &StatusBarV
     }
 }
 
-/// The footer of the open chat: its rail, task or messages, whichever has the keys.
+/// The footer of the open chat: the table of the screen that has the keys, in its mode.
 fn chat_view_status(
     view: &crate::chat_view::ChatView,
 ) -> (&'static str, theme::ModeBadge, Vec<String>) {
-    use crate::chat_view::Region;
-    match view.focus() {
-        Region::Rail => (
-            "CHATS",
-            theme::ModeBadge::Info,
-            vec![
-                "(j/k)move".into(),
-                "Enter: write".into(),
-                "(n)ew chat".into(),
-                "(d)close chat".into(),
-                "(tab)Activity".into(),
-                "(?)help".into(),
-                "Esc: quit".into(),
-            ],
-        ),
-        // ^ The task beside the chat while it has the keys: its actions, then how to leave it.
-        Region::Task => {
-            let hints = match view.confirm {
-                Some(_) => vec!["(y)es".into(), "(n)o".into()],
-                None => {
-                    let mut hints = chat_view::detail_hints(view);
-                    hints.insert(1, "(S)hell".into());
-                    hints.push(
-                        if view.sidebar.get() {
-                            "tab: chats"
-                        } else {
-                            "tab: chat"
-                        }
-                        .into(),
-                    );
-                    hints.push("Esc: close".into());
-                    hints
-                }
-            };
-            ("TASK", theme::ModeBadge::Info, hints)
-        }
-        Region::Chat => {
-            let mut hints = task_chat::hints(&view.chat);
-            if view.chat.focus == crate::task_chat::Focus::Chat {
-                if view.detail_task().is_some() {
-                    hints.insert(0, "tab: task".into());
-                }
-                hints.push("^g chats".into());
-            }
-            (
-                if view.chat.chat.is_some() {
-                    "CHAT"
-                } else {
-                    "LEAD"
-                },
-                theme::ModeBadge::Info,
-                hints,
-            )
-        }
+    let screen = view.screen();
+    let hints = keys::foot(screen, &view.ctx());
+    match screen {
+        keys::Screen::Write => ("WRITE", theme::ModeBadge::Input, hints),
+        _ => ("NORMAL", theme::ModeBadge::Info, hints),
     }
 }
 

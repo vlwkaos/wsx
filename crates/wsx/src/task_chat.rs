@@ -4,6 +4,7 @@
 use crate::{
     action::Action,
     attach::{self, Attached},
+    keys::{self, Card, Cmd, Need, Screen},
     mentions::{self, Offer, Sources},
     open_file,
     refresh::{self, Due},
@@ -410,6 +411,13 @@ pub enum Focus {
         apply: bool,
         seal: String,
     },
+}
+
+/// Where the cursor of the messages stands: a card (its place in `items`) or a link.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Stop {
+    Item(usize),
+    Link((u64, usize)),
 }
 
 struct View {
@@ -1043,19 +1051,6 @@ impl ChatScreen {
         self.items.get(self.selected)
     }
 
-    /// Tab: the next card the keys act on, shown in the chat.
-    pub fn select(&mut self, delta: isize) {
-        let count = self.items.len();
-        if count > 0 {
-            self.selected = (self.selected as isize + delta).rem_euclid(count as isize) as usize;
-            self.link = None;
-            let (lines, line) = self.wrapped(self.area.get().0);
-            if let Some(line) = line {
-                self.center(line, lines.len());
-            }
-        }
-    }
-
     /// The row that is `item`'s card in the chat: a task's own row, the lead's reply that asks, the
     /// reply an approval was asked under. One whose row is not in the chat,
     /// has no row: its lines stand after the last one (`ui::task_chat::card_lines`).
@@ -1601,6 +1596,15 @@ impl ChatScreen {
                     self.pick(self.offer);
                 }
                 Action::InputEscape if !self.offers().is_empty() => self.offers_shut = true,
+                // ^ A line that ends in `\` and Enter: a new line with no modifier key.
+                Action::Select
+                    if self.composer.value().ends_with('\\')
+                        && self.composer.cursor == self.composer.value().len() =>
+                {
+                    self.recalled = None;
+                    self.composer.backspace();
+                    self.composer.insert_char('\n');
+                }
                 Action::Select => self.send(),
                 Action::Paste(text) if self.attach(text) => {}
                 Action::Paste(text) => {
@@ -1650,24 +1654,28 @@ impl ChatScreen {
             },
             Focus::Media => self.media_key(action),
             Focus::Threads => self.threads_key(action),
-            Focus::File => match action {
-                Action::InputEscape => self.close_file(),
-                Action::InputChar('j') | Action::NavigateDown => self.scroll_file(1),
-                Action::InputChar('k') | Action::NavigateUp => self.scroll_file(-1),
-                Action::InputChar('G') => self.scroll_file(i32::MAX),
-                Action::InputChar('g') => self.scroll_file(i32::MIN),
+            Focus::File => match keys::lookup(Screen::File, &keys::Ctx::default(), action) {
+                Some(Cmd::Back) => self.close_file(),
+                Some(Cmd::Next) => self.scroll_file(1),
+                Some(Cmd::Prev) => self.scroll_file(-1),
+                Some(Cmd::Newest) => self.scroll_file(i32::MAX),
+                Some(Cmd::Top) => self.scroll_file(i32::MIN),
                 _ => {}
             },
-            Focus::ConfirmCopy { apply, seal } => match action {
-                Action::InputChar('y') | Action::Select => self.decide_copy(apply, seal),
-                Action::InputChar('n') | Action::InputEscape => self.focus = Focus::Chat,
-                _ => {}
-            },
-            Focus::Confirm { id, approve, .. } => match action {
-                Action::InputChar('y') | Action::Select => self.decide(id, approve),
-                Action::InputChar('n') | Action::InputEscape => self.focus = Focus::Chat,
-                _ => {}
-            },
+            Focus::ConfirmCopy { apply, seal } => {
+                match keys::lookup(Screen::Confirm, &keys::Ctx::default(), action) {
+                    Some(Cmd::Yes) => self.decide_copy(apply, seal),
+                    Some(Cmd::No) => self.focus = Focus::Chat,
+                    _ => {}
+                }
+            }
+            Focus::Confirm { id, approve, .. } => {
+                match keys::lookup(Screen::Confirm, &keys::Ctx::default(), action) {
+                    Some(Cmd::Yes) => self.decide(id, approve),
+                    Some(Cmd::No) => self.focus = Focus::Chat,
+                    _ => {}
+                }
+            }
         }
         true
     }
@@ -1715,51 +1723,89 @@ impl ChatScreen {
         self.offer = 0;
     }
 
+    /// What is under the cursor, for the key table (`keys::Ctx`): the chat's part of it; the task
+    /// beside the chat is `ChatView::ctx`'s.
+    pub fn ctx(&self) -> keys::Ctx {
+        let item = match (self.link, self.selected_item()) {
+            (Some(_), _) | (None, None) => Card::None,
+            (None, Some(item)) => match item {
+                Item::Approval { .. } => Card::Approval,
+                Item::Ask { .. } => Card::Ask,
+                Item::Copy(_) => Card::Copy,
+                Item::Task { .. } => Card::Task,
+                Item::Unread(_) => Card::None,
+            },
+        };
+        let need = self.thread_need();
+        keys::Ctx {
+            item,
+            link: self.link.is_some(),
+            openable: self.link.is_some() || matches!(item, Card::Ask | Card::Copy | Card::Task),
+            finding: !self.find.value().is_empty(),
+            around: self.around.is_some(),
+            need: match need.map_or(&[][..], |need| need.buttons) {
+                [needs::Press::Close] => Need::Close,
+                [needs::Press::Land] => Need::Land,
+                _ => Need::None,
+            },
+            choices: need.map_or(0, |need| need.options.len()),
+            offers: !self.offers().is_empty(),
+            field: match self.focus {
+                Focus::Find => keys::Field::Find,
+                _ => keys::Field::Message,
+            },
+            ..keys::Ctx::default()
+        }
+    }
+
+    /// One key of the chat's messages, as the table (`keys::CHAT`) names it. False: Esc with
+    /// nothing left to close here, the chat is left.
     fn chat_key(&mut self, action: &Action) -> bool {
+        let Some(cmd) = keys::lookup(Screen::Chat, &self.ctx(), action) else {
+            return true;
+        };
         let selected = self.selected_item().cloned();
-        let finding = !self.find.value().is_empty();
-        match (action, selected) {
-            // ^ Esc clears a find first; the next Esc leaves the chat.
-            (Action::InputEscape, _) if finding => self.close_find(),
-            (Action::InputEscape, _) if self.link.is_some() => self.link = None,
-            (Action::InputEscape, _) if self.around.is_some() => self.newest(),
-            (Action::InputEscape, _) if self.thread.is_some() => self.open_thread(None),
-            (Action::InputEscape, _) => return false,
-            (Action::InputChar('/'), _) => self.open_find(),
-            (Action::InputChar('m'), _) => self.open_media(),
-            (Action::InputChar('T'), _) => {
+        match (cmd, selected) {
+            // ^ Esc clears a find, then a selected link, then the quote jump, then the thread.
+            (Cmd::Back, _) if !self.find.value().is_empty() => self.close_find(),
+            (Cmd::Back, _) if self.link.is_some() => self.link = None,
+            (Cmd::Back, _) if self.around.is_some() => self.newest(),
+            (Cmd::Back, _) if self.thread.is_some() => self.open_thread(None),
+            (Cmd::Back, _) => return false,
+            (Cmd::Find, _) => self.open_find(),
+            (Cmd::Media, _) => self.open_media(),
+            (Cmd::Threads, _) => {
                 self.threads = Some(0);
                 self.past_threads = false;
                 self.focus = Focus::Threads;
             }
-            (Action::InputChar('['), _) => self.step_link(-1),
-            (Action::InputChar(']'), _) => self.step_link(1),
-            (Action::Select, _) if self.link.is_some() => self.open_link(),
-            // ^ While a find is on, n and N move between matches, before an approval's n.
-            (Action::InputChar('n'), _) if finding => self.step(-1),
-            (Action::InputChar('N'), _) if finding => self.step(1),
-            (Action::InputChar('k') | Action::NavigateUp, _) => self.scroll_by(1),
-            (Action::InputChar('j') | Action::NavigateDown, _) => self.scroll_by(-1),
-            (Action::InputChar('G'), _) if self.around.is_some() => self.newest(),
-            (Action::InputChar('G'), _) => self.scroll = 0,
-            (Action::InputChar('g'), _) => {
+            // ^ With a find kept the matches are the stops; else the cards and the links.
+            (Cmd::Next | Cmd::Prev, _) => {
+                let delta = if cmd == Cmd::Next { 1 } else { -1 };
+                if !self.find.value().is_empty() {
+                    self.step(delta);
+                } else if !self.move_cursor(delta) {
+                    self.scroll_by(-delta as i32);
+                }
+            }
+            (Cmd::Newest, _) if self.around.is_some() => self.newest(),
+            (Cmd::Newest, _) => self.scroll = 0,
+            (Cmd::Top, _) => {
                 // ^ The oldest line of the whole conversation: all of it is laid out.
                 self.want.set(usize::MAX);
                 self.scroll = usize::MAX / 4;
             }
-            (Action::InputTab, _) => self.select(1),
-            (Action::InputBackTab, _) => self.select(-1),
-            (Action::Select, Some(Item::Task { key, .. })) => self.open_thread(Some(key)),
-            (Action::Select, Some(Item::Copy(changes))) => self.open_copy(&changes),
-            // ^ Capitals: a mistyped lower-case key does nothing to the project.
-            (Action::InputChar(key @ ('A' | 'D')), Some(Item::Copy(changes))) => {
-                self.focus = Focus::ConfirmCopy {
-                    apply: *key == 'A',
-                    seal: changes.seal.clone(),
-                }
-            }
+            (Cmd::Open, _) if self.link.is_some() => self.open_link(),
+            (Cmd::Open, Some(Item::Task { key, .. })) => self.open_thread(Some(key)),
+            (Cmd::Open, Some(Item::Copy(changes))) => self.open_copy(&changes),
+            // ^ Enter on an open question opens its thread (docs/design/task-threads.md).
+            (Cmd::Open, Some(Item::Ask { thread, .. })) => self.open_thread(Some(thread)),
+            (Cmd::Write, _) => self.focus = Focus::Compose,
             // ^ A digit picks that choice of the thread's ask and sends its words.
-            (Action::InputChar(digit @ '1'..='6'), _) => {
+            (Cmd::Choose, _) => {
+                let Action::InputChar(digit) = action else {
+                    return true;
+                };
                 let picked = self.thread_need().and_then(|need| {
                     let nth = usize::from(*digit as u8 - b'1');
                     let quote = Quote::Task {
@@ -1773,46 +1819,80 @@ impl ChatScreen {
                     self.say(text, Some(quote), thread);
                 }
             }
-            // ^ Enter on an open question opens its thread (docs/design/task-threads.md).
-            (Action::Select, Some(Item::Ask { thread, .. })) => self.open_thread(Some(thread)),
-            (Action::InputChar('i') | Action::Select, _) => self.focus = Focus::Compose,
-            (Action::InputChar('r'), Some(Item::Ask { id, thread, .. })) => {
+            (Cmd::Reply, Some(Item::Ask { id, thread, .. })) => {
                 self.reply_in(thread, Some(Quote::Entry(id)))
             }
-            (Action::InputChar('d'), Some(Item::Ask { id, .. })) => self.dismiss(id),
-            (Action::InputChar(key @ ('y' | 'n')), Some(Item::Approval { id, label })) => {
+            (Cmd::Dismiss, Some(Item::Ask { id, .. })) => self.dismiss(id),
+            (Cmd::Approve | Cmd::Deny, Some(Item::Approval { id, label })) => {
                 self.focus = Focus::Confirm {
                     id,
                     label,
-                    approve: *key == 'y',
+                    approve: cmd == Cmd::Approve,
                 }
             }
+            // ^ Capitals for the destructive: a mistyped letter does nothing to the project.
+            (Cmd::Apply | Cmd::Drop, Some(Item::Copy(changes))) => {
+                self.focus = Focus::ConfirmCopy {
+                    apply: cmd == Cmd::Apply,
+                    seal: changes.seal.clone(),
+                }
+            }
+            // ^ The shell, the sheet, the land and the task beside are the chat view's.
             _ => {}
         }
         true
     }
 
-    /// Select the next link toward `delta` (-1 older, 1 newer), from none the newest, and show it.
-    fn step_link(&mut self, delta: isize) {
-        let links = self.links();
-        let at = self
-            .link
-            .and_then(|link| links.iter().position(|(ms, nth, _)| (*ms, *nth) == link));
-        let next = match at {
+    /// The cards and links the cursor stops on, oldest first.
+    fn stops(&self) -> Vec<(Stop, (u64, usize))> {
+        let mut stops: Vec<_> = self
+            .links()
+            .iter()
+            .map(|(ms, nth, _)| (Stop::Link((*ms, *nth)), (*ms, *nth)))
+            .collect();
+        // ^ A card stands after the links of its row; one with no row stands last.
+        stops.extend(
+            self.items
+                .iter()
+                .enumerate()
+                .filter(|(_, item)| !matches!(item, Item::Unread(_)))
+                .map(|(at, item)| {
+                    let ms = self
+                        .card_row(item)
+                        .map_or(u64::MAX, |row| self.rows[row].unix_ms);
+                    (Stop::Item(at), (ms, usize::MAX))
+                }),
+        );
+        stops.sort_by_key(|(_, key)| *key);
+        stops
+    }
+
+    /// j and k: the cursor goes to the next card or link toward `delta` (-1 older, 1 newer) and
+    /// shows it. False when none lies that way: the keys scroll a line instead.
+    fn move_cursor(&mut self, delta: isize) -> bool {
+        let stops = self.stops();
+        let here = match self.link {
+            Some(link) => Stop::Link(link),
+            None => Stop::Item(self.selected),
+        };
+        let next = match stops.iter().position(|(stop, _)| *stop == here) {
             Some(at) => at
-                .saturating_add_signed(delta)
-                .min(links.len().saturating_sub(1)),
-            None => links.len().saturating_sub(1),
+                .checked_add_signed(delta)
+                .filter(|next| *next < stops.len()),
+            None => (delta < 0).then(|| stops.len().checked_sub(1)).flatten(),
         };
-        let Some((ms, nth, _)) = links.get(next) else {
-            return;
+        let Some((stop, _)) = next.and_then(|next| stops.get(next)) else {
+            return false;
         };
-        self.link = Some((*ms, *nth));
-        let (width, _) = self.area.get();
-        let (lines, line) = self.wrapped(width);
+        match *stop {
+            Stop::Item(at) => (self.selected, self.link) = (at, None),
+            Stop::Link(link) => self.link = Some(link),
+        }
+        let (lines, line) = self.wrapped(self.area.get().0);
         if let Some(line) = line {
             self.center(line, lines.len());
         }
+        true
     }
 
     /// Open the selected link: a session is the app's to enter, a file shows in place of the chat.
@@ -1941,14 +2021,14 @@ impl ChatScreen {
             self.focus = Focus::Chat;
             return;
         };
-        match action {
-            Action::InputEscape => {
+        match keys::lookup(Screen::Threads, &keys::Ctx::default(), action) {
+            Some(Cmd::Back) => {
                 self.threads = None;
                 self.focus = Focus::Chat;
             }
-            Action::InputChar('j') | Action::NavigateDown => *selected = (*selected + 1).min(last),
-            Action::InputChar('k') | Action::NavigateUp => *selected = selected.saturating_sub(1),
-            Action::Select => {
+            Some(Cmd::Next) => *selected = (*selected + 1).min(last),
+            Some(Cmd::Prev) => *selected = selected.saturating_sub(1),
+            Some(Cmd::Open) => {
                 // ^ The line after the threads: the past ones.
                 if *selected == list.len() && hidden > 0 {
                     self.past_threads = true;
@@ -2007,31 +2087,30 @@ impl ChatScreen {
             self.focus = Focus::Chat;
             return;
         };
-        let last = list.items.len().saturating_sub(1);
-        match action {
-            Action::InputEscape => {
+        // ^ With a next page the line after the items is `Load more`: one cursor, Enter on it.
+        let last = (list.items.len() + usize::from(list.next.is_some())).saturating_sub(1);
+        match keys::lookup(Screen::Media, &keys::Ctx::default(), action) {
+            Some(Cmd::Back) => {
                 self.media = None;
                 self.focus = Focus::Chat;
             }
-            Action::InputChar('j') | Action::NavigateDown => {
-                list.selected = (list.selected + 1).min(last)
-            }
-            Action::InputChar('k') | Action::NavigateUp => {
-                list.selected = list.selected.saturating_sub(1)
-            }
-            Action::InputChar('G') => list.selected = last,
-            Action::InputChar('g') => list.selected = 0,
-            Action::InputChar('v') => {
+            Some(Cmd::Next) => list.selected = (list.selected + 1).min(last),
+            Some(Cmd::Prev) => list.selected = list.selected.saturating_sub(1),
+            Some(Cmd::Newest) => list.selected = last,
+            Some(Cmd::Top) => list.selected = 0,
+            Some(Cmd::FilterKind) => {
                 list.step_kind();
                 self.read_media(false);
             }
-            Action::InputChar('t') => {
+            Some(Cmd::FilterTask) => {
                 list.step_task();
                 self.read_media(false);
             }
-            Action::InputChar('n') if list.next.is_some() => self.read_media(true),
-            Action::Select => self.open_media_item(),
-            Action::InputChar('o') => self.open_media_file(),
+            Some(Cmd::Open) if list.selected == list.items.len() && list.next.is_some() => {
+                self.read_media(true)
+            }
+            Some(Cmd::Open) => self.open_media_item(),
+            Some(Cmd::OpenFile) => self.open_media_file(),
             _ => {}
         }
     }
@@ -2770,12 +2849,10 @@ mod tests {
         chat.key(&Action::InputEscape);
         assert_eq!(chat.focus, Focus::Chat);
 
-        // ^ Lower case asks nothing, `n` writes nothing.
-        key(&mut chat, 'a');
+        // ^ A drop is a capital: a mistyped `d` does nothing to the project; `n` writes nothing.
         key(&mut chat, 'd');
         assert!(!matches!(chat.focus, Focus::ConfirmCopy { .. }));
-        chat.focus = Focus::Chat;
-        key(&mut chat, 'A');
+        key(&mut chat, 'a');
         let asked = Focus::ConfirmCopy { apply: true, seal };
         assert_eq!(chat.focus, asked);
         key(&mut chat, 'n');
@@ -2785,7 +2862,7 @@ mod tests {
         );
 
         // ^ The copy moves while the question waits: `y` writes nothing.
-        key(&mut chat, 'A');
+        key(&mut chat, 'a');
         std::fs::write(copy.join("run.sh"), "echo later\n").unwrap();
         key(&mut chat, 'y');
         wait(&mut chat, &|chat| chat.notice.is_some());
@@ -2796,7 +2873,7 @@ mod tests {
         wait(&mut chat, &|chat| {
             shown(chat).is_some_and(|(_, seal)| before != Focus::ConfirmCopy { apply: true, seal })
         });
-        key(&mut chat, 'A');
+        key(&mut chat, 'a');
         key(&mut chat, 'y');
         wait(&mut chat, &|chat| {
             chat.notice.is_some() && shown(chat).is_none()
@@ -2957,7 +3034,7 @@ mod tests {
         chat.want.set(height + 40);
         chat.area.set((width, height as u16));
         chat.max_scroll.set(usize::MAX);
-        assert!(chat.key(&Action::InputChar('g')));
+        assert!(chat.key(&Action::InputEdit(crate::action::Edit::LineStart)));
         let total = chat.wrapped(width).0.len();
         let oldest = text(&chat, total - height);
         assert!(
@@ -3259,7 +3336,7 @@ mod tests {
             chat.bars["reply-2"],
             "↳ lead working · 1 reply · You: which?"
         );
-        assert!(chat.key(&Action::InputChar('T')));
+        assert!(chat.key(&Action::InputChar('t')));
         assert_eq!(
             (chat.threads, matches!(chat.focus, Focus::Threads)),
             (Some(0), true)

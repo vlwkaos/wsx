@@ -3,6 +3,7 @@
 //! when a file of its task store changes. ref: docs/tasks.md "TUI"
 use crate::{
     action::Action,
+    keys::{self, Cmd, Screen},
     refresh::{self, Due},
 };
 use serde_json::Value;
@@ -274,33 +275,65 @@ impl ChatView {
         view::owner_actions(state, waiting, task["status"]["kind"].as_str())
     }
 
-    /// One key in a task's detail. False when it is not an action's key. A land or a hand
-    /// asks first (`y` runs it, `n` or `Esc` drops it); `a` opens the chat with the
-    /// task's number in the message line, as the web's Answer does.
-    pub fn detail_key(&mut self, action: &Action) -> bool {
+    /// The table the keys now come from: the sidebar's Home, the task beside the chat, or what
+    /// the chat shows.
+    pub fn screen(&self) -> Screen {
+        use crate::task_chat::Focus;
+        match (self.focus(), &self.chat.focus) {
+            (Region::Rail, _) => Screen::Home,
+            (Region::Task, _) => Screen::Task,
+            (Region::Chat, Focus::Chat) => Screen::Chat,
+            (Region::Chat, Focus::Compose | Focus::Find) => Screen::Write,
+            (Region::Chat, Focus::Media) => Screen::Media,
+            (Region::Chat, Focus::Threads) => Screen::Threads,
+            (Region::Chat, Focus::File) => Screen::File,
+            (Region::Chat, Focus::Confirm { .. } | Focus::ConfirmCopy { .. }) => Screen::Confirm,
+        }
+    }
+
+    /// What is under the cursor, for the key table (`keys::Ctx`): the chat's, and the task
+    /// beside it with what its owner may do.
+    pub fn ctx(&self) -> keys::Ctx {
+        let actions = self.detail_actions();
+        let has = |name| actions.contains(&name);
+        keys::Ctx {
+            beside: self.task_beside() && self.focus() == Region::Chat,
+            land: has("land"),
+            close: has("close"),
+            answer: has("answer"),
+            handback: has("handback"),
+            hand: has("hand"),
+            confirm: self.confirm.is_some(),
+            ..self.chat.ctx()
+        }
+    }
+
+    /// One command on the task's detail. False when it is not an action's. A land or a hand
+    /// asks first (`Yes` runs it, `No` drops it); a reply opens the chat with the task's number
+    /// in the message line, as the web's Answer does.
+    pub fn detail_cmd(&mut self, cmd: Cmd) -> bool {
         let Some(id) = self.detail else {
             return false;
         };
         self.notice = None;
         if let Some(what) = self.confirm {
-            if matches!(action, Action::ConfirmYes | Action::Select) {
-                self.confirm = None;
-                self.run(id, what);
-            } else if matches!(
-                action,
-                Action::NextAttention | Action::InputEscape | Action::Quit
-            ) {
-                self.confirm = None;
+            match cmd {
+                Cmd::Yes => {
+                    self.confirm = None;
+                    self.run(id, what);
+                }
+                Cmd::No => self.confirm = None,
+                _ => {}
             }
             return true;
         }
         let actions = self.detail_actions();
         let offered =
             |names: &[&'static str]| names.iter().copied().find(|name| actions.contains(name));
-        match action {
-            Action::Land => self.confirm = offered(&["land", "close"]),
-            Action::ConfirmHalt => self.confirm = offered(&["handback", "hand"]),
-            Action::NextActive => {
+        match cmd {
+            Cmd::Land | Cmd::Close => self.confirm = offered(&["land", "close"]),
+            Cmd::Hand => self.confirm = offered(&["handback", "hand"]),
+            Cmd::Reply => {
                 if actions.contains(&"answer") {
                     // ^ The answer goes to the chat's message line.
                     self.chat.mention(id);
@@ -326,7 +359,7 @@ impl ChatView {
             return false;
         }
         self.open_task(id);
-        self.detail_key(&Action::Land);
+        self.detail_cmd(Cmd::Land);
         true
     }
 
@@ -371,47 +404,23 @@ impl ChatView {
         self.task_beside() && (self.width.get() >= BESIDE_MIN || self.focus() == Region::Task)
     }
 
-    /// One key on the task beside the chat: `Esc` closes it, `tab` gives the keys on, `j`/`k`
-    /// scroll, and the detail's actions run (`detail_key`). The chat takes typing (its input
-    /// mode), so the detail's letters come as characters: `L`, `H`, `a`, and `y`/`n` for a
-    /// question.
+    /// One key on the task beside the chat, as the table (`keys::TASK`) names it: `Esc` closes
+    /// it, `h` gives the keys back to the chat, `j`/`k` scroll, and the detail's actions run
+    /// (`detail_cmd`).
     pub fn task_key(&mut self, action: &Action) {
-        if self.confirm.is_none() {
-            match action {
-                Action::InputEscape | Action::Quit => {
-                    self.detail = None;
-                    self.region = Region::Chat;
-                    return;
-                }
-                // ^ The cycle of `tab`: chat, task, sidebar (when drawn), chat.
-                Action::InputTab => {
-                    self.region = if self.sidebar.get() {
-                        Region::Rail
-                    } else {
-                        Region::Chat
-                    };
-                    return;
-                }
-                Action::NavigateDown | Action::InputChar('j') => {
-                    self.scroll = self.scroll.saturating_add(1);
-                    return;
-                }
-                Action::NavigateUp | Action::InputChar('k') => {
-                    self.scroll = self.scroll.saturating_sub(1);
-                    return;
-                }
-                _ => {}
+        match keys::lookup(Screen::Task, &self.ctx(), action) {
+            Some(Cmd::Back) => {
+                self.detail = None;
+                self.region = Region::Chat;
             }
+            Some(Cmd::Out) => self.region = Region::Chat,
+            Some(Cmd::Next) => self.scroll = self.scroll.saturating_add(1),
+            Some(Cmd::Prev) => self.scroll = self.scroll.saturating_sub(1),
+            Some(cmd) => {
+                self.detail_cmd(cmd);
+            }
+            None => {}
         }
-        let action = match action {
-            Action::InputChar('L') => &Action::Land,
-            Action::InputChar('H') => &Action::ConfirmHalt,
-            Action::InputChar('a') => &Action::NextActive,
-            Action::InputChar('y') => &Action::ConfirmYes,
-            Action::InputChar('n') => &Action::NextAttention,
-            action => action,
-        };
-        self.detail_key(action);
     }
     /// The main chat's name, as the ledger marks it.
     fn main_chat(&self) -> Option<&str> {

@@ -2,7 +2,7 @@
 
 Goal (owner, 12-15, wsx 8047, 8052): `wsx chat` (Home, a chat, a thread, the task beside a chat, the sidebar, sheets) is mode-based, not modifier-based, and its footer reads like session mode's: `(x)word`, the key inside the word, the first letter where it is free.
 
-Status: **plan only, nothing is built.** Pictures are mocks (`tui.html`, drawn by `render.mjs`); the footer rows follow `fit_hints` (hints joined by two spaces, cut before the first that does not fit, after the mode badge). Build waits for the owner's word on the pictures.
+Status: **built** (`crates/wsx/src/keys.rs`; tests `keys::tests` and, in `app/tests.rs`, `the_footer_names_the_mode_and_writes_hints_as_the_key_in_the_word`, `esc_walks_out_one_level_at_a_time`, `the_chats_keys_act_on_the_selected_card_and_the_old_ones_are_gone`, `write_types_every_key_and_a_backslash_enter_is_a_new_line`, `home_acts_by_the_letters_of_its_words`, `the_media_list_ends_in_a_load_more_line_the_cursor_reaches`). Where the build differs from the plan below: plain messages are not cursor stops (the stops are the cards and links; `r` on a plain message is not built); in the chat's footer `(esc)back` stands ahead of `(?)help`, because the release label takes the room at 60 columns and Esc is the one way out; Media's task filter reads `(F)ilter task`; `h` gives the keys back from the task beside the chat (the task stays drawn) and `l` goes in. Pictures are mocks (`tui.html`, drawn by `render.mjs`); the footer rows follow `fit_hints` (hints joined by two spaces, cut before the first that does not fit, after the mode badge).
 
 ## Pictures
 
@@ -142,7 +142,7 @@ Same as Home. `Enter`/`l` goes into the chat (today `Enter` write), `Esc` goes t
 | `o` | same | `(o)pen` | the file in its app |
 | `v` | `f` | `(f)ilter` | next kind (all, image, audio, ...) |
 | `t` | `F` | `(F)ilter task` | next task; `t` is the chat's Threads |
-| `n` more | `Enter` on the last row `Load more` | `(enter)open` | next page (one cursor) |
+| `n` more | `Enter` on the last row `Load more` | `(enter)details` | next page (one cursor) |
 | `Esc` | same | `(esc)back` | back to the chat |
 
 ### File view (a file or the Deploy sheet)

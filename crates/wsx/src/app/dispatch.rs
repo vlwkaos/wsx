@@ -167,28 +167,30 @@ impl App {
                 }
                 return Ok(());
             }
-            // ^ The region with the keys takes them (docs/tasks.md "TUI"); `^g` gives them to the
-            // sidebar from anywhere in the chat, and where none is drawn goes back to the list.
+            // ^ The region with the keys takes them (docs/tasks.md "TUI"), as its table
+            // (`keys.rs`) names them. Where a text field has them, every key types.
             use crate::chat_view::Region;
-            if action == Action::ChatRail {
-                if view.sidebar.get() {
-                    view.region = Region::Rail;
-                } else {
-                    home.close_view();
-                }
-                return Ok(());
-            }
+            use crate::keys::{self, Cmd, Screen};
             let region = view.focus();
-            // ^ Where nothing types: the rail, the task, or the chat's messages.
-            let quiet = region != Region::Chat || view.chat.focus == crate::task_chat::Focus::Chat;
-            if quiet && action == Action::InputChar('?') {
-                view.help = Some(Default::default());
-                return Ok(());
-            }
-            // ^ `S` is a shell where nothing types: the task's while it has the keys, else the
-            // main checkout's (`shell_target`); not on the rail.
-            if quiet && region != Region::Rail && action == Action::InputChar('S') {
-                return self.action_task_shell(terminal);
+            let screen = view.screen();
+            if screen != Screen::Write && region != Region::Rail {
+                match keys::lookup(screen, &view.ctx(), &action) {
+                    Some(Cmd::Help) => {
+                        view.help = Some(Default::default());
+                        return Ok(());
+                    }
+                    // ^ The task's shell while it has the keys, else the main checkout's.
+                    Some(Cmd::Shell) => return self.action_task_shell(terminal),
+                    Some(Cmd::Land | Cmd::Close) if screen == Screen::Chat => {
+                        view.thread_land();
+                        return Ok(());
+                    }
+                    Some(Cmd::In) => {
+                        view.region = Region::Task;
+                        return Ok(());
+                    }
+                    _ => {}
+                }
             }
             match region {
                 Region::Rail => {
@@ -203,15 +205,10 @@ impl App {
                 }
                 Region::Chat => {}
             }
-            let (beside, drawn, sidebar) =
-                (view.task_beside(), view.task_drawn(), view.sidebar.get());
+            let (drawn, sidebar) = (view.task_drawn(), view.sidebar.get());
             let mut leave = false;
-            // ^ `tab` where the chat types nothing gives the keys to a task shown beside it.
-            if quiet && action == Action::InputChar('L') && view.thread_land() {
-            } else if quiet && action == Action::InputTab && beside {
-                view.region = Region::Task;
-            } else if !view.chat.key(&action) {
-                // ^ Esc unwinds one layer: the task drawn beside the chat, then the chat.
+            // ^ Esc unwinds one layer: the task drawn beside the chat, then the chat.
+            if !view.chat.key(&action) {
                 if drawn {
                     view.detail = None;
                 } else {

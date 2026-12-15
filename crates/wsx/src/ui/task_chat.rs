@@ -22,7 +22,6 @@ use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 use wsx_core::task::chat::{ChatRow, RowKind, Speaker};
 use wsx_core::task::chat_host::Level;
-use wsx_core::task::needs::Press;
 use wsx_core::task::thread::MessageState;
 
 pub fn render(frame: &mut Frame, area: Rect, chat: &ChatScreen, areas: &Areas) {
@@ -349,6 +348,16 @@ fn render_media(
         };
         lines.push(Line::styled(format!("{head}{text}"), style));
     }
+    // ^ The line after the items, while another page is read: Enter on it reads it.
+    if list.next.is_some() && lines.len() < height {
+        let selected = list.selected == list.items.len();
+        let style = match selected {
+            true => theme::selected_row(false),
+            false => Style::default().fg(theme::TEXT_MUTED),
+        };
+        let marker = if selected { "▸ " } else { "  " };
+        lines.push(Line::styled(format!("{marker}Load more"), style));
+    }
     frame.render_widget(
         Paragraph::new(top.clone()),
         Rect {
@@ -425,118 +434,6 @@ fn render_file(
             ..inner
         },
     );
-}
-
-/// The footer's hints: only the keys the focus and the selected item take.
-pub fn hints(chat: &ChatScreen) -> Vec<String> {
-    match &chat.focus {
-        Focus::Compose => vec![
-            "Enter: send".into(),
-            "Esc: done".into(),
-            "⌥Enter/^j: new line".into(),
-            "↑↓: history".into(),
-        ],
-        Focus::Find => vec!["Enter: keep".into(), "Esc: clear".into()],
-        Focus::File => vec![
-            "(j/k)scroll".into(),
-            "(g/G)top/end".into(),
-            "Esc: back".into(),
-        ],
-        Focus::Media => {
-            let mut hints = vec![
-                "Enter: details".into(),
-                "(o)pen".into(),
-                "(v)kind".into(),
-                "(t)ask".into(),
-            ];
-            if chat.media.as_ref().is_some_and(|list| list.next.is_some()) {
-                hints.push("n: more".into());
-            }
-            hints.extend(["(j/k)select".into(), "Esc: back".into()]);
-            hints
-        }
-        Focus::Threads => vec![
-            "Enter: open".into(),
-            "(j/k)select".into(),
-            "Esc: back".into(),
-        ],
-        Focus::Confirm { .. } | Focus::ConfirmCopy { .. } => vec!["(y)es".into(), "(n)o".into()],
-        Focus::Chat => {
-            if chat.around.is_some() && chat.find.value().is_empty() {
-                return vec![
-                    "Esc: newest".into(),
-                    "(j/k)scroll".into(),
-                    "(i)message".into(),
-                    "(/)find".into(),
-                ];
-            }
-            // ^ The footer drops hints from the end: scrolling goes first, then back.
-            if !chat.find.value().is_empty() {
-                return vec![
-                    "n: older".into(),
-                    "N: newer".into(),
-                    "Esc: clear".into(),
-                    "(/)find".into(),
-                ];
-            }
-            if chat.link.is_some() {
-                return vec![
-                    "Enter: open".into(),
-                    "([/])link".into(),
-                    "Esc: clear".into(),
-                    "(i)message".into(),
-                ];
-            }
-            let mut hints = vec!["(i)message".into(), "(/)find".into()];
-            let buttons = chat.thread_need().map_or(&[][..], |need| need.buttons);
-            match buttons {
-                [Press::Close] => hints.insert(0, "(L)close".into()),
-                [Press::Land] => hints.insert(0, "(L)and".into()),
-                _ => {}
-            }
-            if !chat.links().is_empty() {
-                hints.push("([/])link".into());
-            }
-            let choices = chat.thread_need().map_or(0, |need| need.options.len());
-            if choices > 0 {
-                hints.push(format!("(1-{choices})choose"));
-            }
-            // ^ A waiting task's keys follow Esc: the footer of a narrow screen keeps Esc.
-            let on_task = matches!(chat.selected_item(), Some(Item::Task { .. }));
-            match chat.selected_item() {
-                Some(Item::Approval { .. }) => {
-                    hints.extend(["(y)approve".into(), "(n)deny".into()])
-                }
-                Some(Item::Ask { .. }) => {
-                    hints.extend(["(r)eply".into(), "(d)ismiss".into(), "Enter: show".into()])
-                }
-                Some(Item::Copy(_)) => {
-                    hints.extend(["(A)pply".into(), "(D)rop".into(), "Enter: files".into()])
-                }
-                Some(Item::Task { .. } | Item::Unread(_)) | None => {}
-            }
-            if chat.items.len() > 1 && !on_task {
-                hints.push("(tab)next".into());
-            }
-            // ^ A thread with choices has one key more: Esc comes ahead of the shell's.
-            let mut ends = ["(S)hell".into(), "Esc: back".into()];
-            if choices > 0 {
-                ends.reverse();
-            }
-            hints.extend(ends);
-            if on_task {
-                hints.push("Enter: open".into());
-                hints.extend((chat.items.len() > 1).then(|| "(tab)next".into()));
-            }
-            hints.extend([
-                "(j/k)scroll".into(),
-                "(m)edia".into(),
-                "(T)hreads".into(),
-                "(?)help".into(),
-            ]);
-            hints
-        }
-    }
 }
 
 /// the chat's name on the left, then its project (another chat), its agent's name and the agent in
@@ -1560,7 +1457,7 @@ fn composer_line(chat: &ChatScreen, width: usize) -> Line<'static> {
                 Style::default().fg(theme::WARNING).bold(),
             )
         }
-        Focus::Chat if chat.composer.value().is_empty() => muted("> press i to write a message"),
+        Focus::Chat if chat.composer.value().is_empty() => muted("> (w)rite a message"),
         // ^ A message of more lines waits on one, each new line a `↵`.
         Focus::Chat => muted(&truncate_to_width(
             &format!("> {}", chat.composer.value().replace('\n', " ↵ ")),

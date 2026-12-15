@@ -38,25 +38,6 @@ fn action_line(view: &ChatView, width: usize) -> Option<Line<'static>> {
         .then(|| Line::styled(truncate_to_width(&words, width), Style::default().fg(color)))
 }
 
-/// The actions the shown task allows (`owner_actions`), after the scroll.
-pub fn detail_hints(view: &ChatView) -> Vec<String> {
-    let actions = view.detail_actions();
-    let has = |name| actions.contains(&name);
-    let mut hints = vec!["(j/k)scroll".to_string()];
-    for (shown, hint) in [
-        (has("land"), "(L)and"),
-        (has("close"), "(L)close"),
-        (has("answer"), "(a)nswer"),
-        (has("handback"), "(H)and back"),
-        (has("hand") && !has("handback"), "(H)and"),
-    ] {
-        if shown {
-            hints.push(hint.into());
-        }
-    }
-    hints
-}
-
 /// The open chat with its tasks and a task opened from it (docs/tasks.md "TUI"). The task shows
 /// beside the chat from `BESIDE_MIN` columns of the pane (the pane is what the sidebar leaves);
 /// narrower, the region with the keys fills it. The width is kept for the keys (`ChatView::width`).

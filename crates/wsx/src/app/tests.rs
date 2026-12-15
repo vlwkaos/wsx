@@ -5453,9 +5453,9 @@ fn the_chat_header_shows_no_zero_counts_and_the_help_matches_the_keys() {
         drawn.contains("1 for you") && !drawn.contains("to check"),
         "{drawn}"
     );
-    let help = crate::ui::help::CHATS.join("\n");
+    let help = crate::ui::help::chats_lines().join("\n");
     assert!(!help.contains("  P  "), "P has no handler in chat mode");
-    for key in ["  T  ", "  1-6  ", "Activity", "Routines"] {
+    for key in ["  t  ", "  1-6  ", "Activity", "Routines"] {
         assert!(help.contains(key), "{key}");
     }
 }
@@ -5662,7 +5662,7 @@ fn the_close_question_shows_whole_on_home() {
         let (mut app, mut terminal) = chats_app(width);
         chats_home(&mut app).sync_preview();
         draw_chats(&mut app, width);
-        app.dispatch(Action::Delete, &mut terminal).unwrap();
+        app.dispatch(Action::InputChar('c'), &mut terminal).unwrap();
         let screen = draw_chats(&mut app, width);
         let list = chats_home(&mut app).areas.list.get();
         let text: Vec<String> = (0..list.y)
@@ -5717,7 +5717,7 @@ fn usage_sums_every_project_and_a_counts_one_agent() {
     .unwrap();
     let (mut app, mut terminal) = chats_app(120);
     chats_home(&mut app).projects = projects;
-    app.dispatch(Action::AddRoutine, &mut terminal).unwrap();
+    app.dispatch(Action::InputChar('u'), &mut terminal).unwrap();
     let until = |app: &mut App, words: &str| -> String {
         let started = std::time::Instant::now();
         loop {
@@ -5742,7 +5742,7 @@ fn usage_sums_every_project_and_a_counts_one_agent() {
         text.contains("Claude limit 5 hours 25%, resets ") && text.contains("· 7 days 47%"),
         "{text}"
     );
-    app.dispatch(Action::NextActive, &mut terminal).unwrap();
+    app.dispatch(Action::InputChar('a'), &mut terminal).unwrap();
     until(&mut app, "All projects Today $0.03");
 }
 
@@ -5773,7 +5773,7 @@ fn a_new_chat_is_made_from_the_form_and_its_keys_work() {
             .collect::<Vec<_>>()
             .join("\n")
     };
-    press(&mut app, vec![Action::NextAttention]);
+    press(&mut app, vec![Action::InputChar('n')]);
     press(&mut app, typed("9lives"));
     press(&mut app, vec![Action::Select]);
     assert!(shown(&mut app).contains("from a letter"));
@@ -5818,14 +5818,14 @@ fn a_new_chat_is_made_from_the_form_and_its_keys_work() {
         .expect("the new chat opened");
     assert_eq!(view.chat.chat.as_deref(), Some("qa"));
     assert!(chats_home(&mut app).new_chat.is_none());
-    press(&mut app, vec![Action::InputEscape, Action::NextAttention]);
+    press(&mut app, vec![Action::InputEscape, Action::InputChar('n')]);
     press(&mut app, typed("qa"));
     press(&mut app, vec![Action::Select]);
     assert!(shown(&mut app).contains("qa: already open"));
-    press(&mut app, vec![Action::InputEscape, Action::Help]);
+    press(&mut app, vec![Action::InputEscape, Action::InputChar('?')]);
     let help = shown(&mut app);
     assert!(
-        help.contains("Help: Chats") && help.contains("Home (Tab: Activity, Routines)"),
+        help.contains("Help: Chats") && help.contains("Two modes: Normal"),
         "{help}"
     );
     press(&mut app, vec![Action::InputEscape]);
@@ -5852,7 +5852,11 @@ fn a_new_chat_is_made_from_the_form_and_its_keys_work() {
     for (key, newest, oldest) in [
         (Action::PageUp, false, false),
         (Action::PageDown, true, false),
-        (Action::InputChar('g'), false, true),
+        (
+            Action::InputEdit(crate::action::Edit::LineStart),
+            false,
+            true,
+        ),
         (Action::InputChar('G'), true, false),
     ] {
         press(&mut app, vec![key.clone()]);
@@ -6073,7 +6077,7 @@ fn usage_shows_over_the_sidebar_at_a_wide_width() {
     let (mut app, mut terminal) = chats_app(160);
     assert!(chats_home(&mut app).sync_preview());
     draw_chats(&mut app, 160);
-    app.dispatch(Action::AddRoutine, &mut terminal).unwrap();
+    app.dispatch(Action::InputChar('u'), &mut terminal).unwrap();
     assert!(
         chats_home(&mut app).usage.is_some(),
         "u opened the usage screen"
@@ -6209,7 +6213,7 @@ fn a_chat_is_renamed_and_foldered_from_its_row() {
             app.dispatch(action, &mut terminal).unwrap();
         }
     };
-    press(&mut app, vec![Action::Refresh]);
+    press(&mut app, vec![Action::InputChar('e')]);
     assert_eq!(
         chats_home(&mut app).line.as_ref().unwrap().fields[0].value(),
         "plain"
@@ -6218,7 +6222,7 @@ fn a_chat_is_renamed_and_foldered_from_its_row() {
     assert_eq!(chats::title(&dir), "plain!");
     assert_ne!(chats::lead_name_in(&dir), "Otter", "an untouched name");
     assert!(chats_home(&mut app).line.is_none());
-    press(&mut app, vec![Action::Refresh]);
+    press(&mut app, vec![Action::InputChar('e')]);
     let drawn = screen(&mut app);
     assert!(drawn.contains("Rename chat and lead") && drawn.contains("lead: Otter"));
     press(
@@ -6230,7 +6234,7 @@ fn a_chat_is_renamed_and_foldered_from_its_row() {
     let main = store::ChatDir::open_as(&dir.project_id, "shared").unwrap();
     chats_home(&mut app).chats[0].main = true;
     chats_home(&mut app).selected = 0;
-    press(&mut app, vec![Action::Refresh]);
+    press(&mut app, vec![Action::InputChar('e')]);
     let drawn = screen(&mut app);
     assert!(drawn.contains(" Rename chat and lead ") && drawn.contains("name: "));
     press(
@@ -6249,12 +6253,12 @@ fn a_chat_is_renamed_and_foldered_from_its_row() {
         chats::title(&main)
     );
     chats_home(&mut app).selected = 1;
-    press(&mut app, vec![Action::AssignGroup]);
+    press(&mut app, vec![Action::InputChar('g')]);
     press(&mut app, "ops".chars().map(Action::InputChar).collect());
     press(&mut app, vec![Action::Select]);
     assert_eq!(folders::folder(&dir).as_deref(), Some("ops"));
     // ^ A name too long for a folder is refused: the form and its words stay.
-    press(&mut app, vec![Action::AssignGroup]);
+    press(&mut app, vec![Action::InputChar('g')]);
     press(
         &mut app,
         "x".repeat(200).chars().map(Action::InputChar).collect(),
@@ -6625,18 +6629,18 @@ fn the_chats_items_are_cards_in_the_chat() {
     press(&mut app, Action::InputChar('-'));
     assert!(has(&cards(&mut app), "push main").is_some());
 
-    // ^ Tab lights the next card; `y` then acts on the selected card only, here a task's, which has no `y`.
-    press(&mut app, Action::InputTab);
+    // ^ `j` lights the next card; `a` then acts on the selected card only, here a task's, which has no `a`.
+    press(&mut app, Action::InputChar('j'));
     let drawn = cards(&mut app);
     assert_eq!(has(&drawn, "#2: land it").map(|(_, lit)| lit), Some(true));
     assert_eq!(has(&drawn, "push main").map(|(_, lit)| lit), Some(false));
-    press(&mut app, Action::InputChar('y'));
+    press(&mut app, Action::InputChar('a'));
     let chat = &chats_home(&mut app).view.as_ref().unwrap().chat;
     assert_eq!((&chat.focus, chat.selected), (&Focus::Chat, 1));
 
-    // ^ Back on the approval, `y` asks to approve it.
-    press(&mut app, Action::InputBackTab);
-    press(&mut app, Action::InputChar('y'));
+    // ^ Back on the approval, `a` asks to approve it.
+    press(&mut app, Action::InputChar('k'));
+    press(&mut app, Action::InputChar('a'));
     let chat = &chats_home(&mut app).view.as_ref().unwrap().chat;
     assert!(matches!(&chat.focus, Focus::Confirm { approve: true, .. }));
 }
@@ -6702,12 +6706,12 @@ fn a_deploy_note_opens_its_tasks_and_its_sheet_from_the_drawn_screen() {
         sheet.name
     );
     assert_eq!(sheet.lines[0], "Put live");
-    // ^ The keys do the same: `]` to the first task, Enter opens its thread.
+    // ^ The keys do the same: `k` twice to the first task, Enter opens its thread.
     app.dispatch(Action::InputEscape, &mut terminal).unwrap();
     let view = chats_home(&mut app).view.as_ref().unwrap();
     assert_eq!(view.chat.focus, Focus::Chat);
     for _ in 0..2 {
-        app.dispatch(Action::InputChar('['), &mut terminal).unwrap();
+        app.dispatch(Action::InputChar('k'), &mut terminal).unwrap();
     }
     let view = chats_home(&mut app).view.as_ref().unwrap();
     assert_eq!(
@@ -6846,4 +6850,248 @@ fn the_editing_keys_work_in_the_find_and_in_a_form() {
         &Action::InputEdit(Edit::DeleteWord)
     ));
     assert_eq!(form.name, "nightly ");
+}
+
+// ── Chat mode keys: two modes, hints as (x)word (docs/design/tui-keys) ─────────────────────────
+
+/// The footer row of a frame drawn at `width` columns.
+fn footer_row(app: &mut App, width: u16) -> String {
+    let buffer = draw_chats(app, width);
+    let y = buffer.area.height - 1;
+    (0..width).map(|x| buffer[(x, y)].symbol()).collect()
+}
+
+/// A chat of `chats_app(width)` open, with an approval and a question waiting under the cursor.
+fn chat_with_cards(width: u16) -> (App, Tui) {
+    use crate::task_chat::Item;
+    let (mut app, terminal) = chats_app(width);
+    chats_home(&mut app).open(0, Some("plain".into()));
+    let chat = &mut chats_home(&mut app).view.as_mut().unwrap().chat;
+    chat.loaded = true;
+    chat.items = vec![Item::Approval {
+        id: "a1".into(),
+        label: "push main".into(),
+    }];
+    chat.every = chat.items.clone();
+    draw_chats(&mut app, width);
+    (app, terminal)
+}
+
+fn chat_focus(app: &mut App) -> crate::task_chat::Focus {
+    chats_home(app).view.as_ref().unwrap().chat.focus.clone()
+}
+
+/// Normal's footer is its badge and the hints of what is selected, `(x)word` with the key in the
+/// word, the card's own keys first; Write's is its own badge and keys. At 60 and 120 columns it is
+/// one row that keeps `(esc)back`.
+#[test]
+fn the_footer_names_the_mode_and_writes_hints_as_the_key_in_the_word() {
+    for width in [60u16, 120] {
+        let (mut app, mut terminal) = chat_with_cards(width);
+        let normal = footer_row(&mut app, width);
+        assert!(
+            normal.starts_with(" NORMAL  (a)pprove  (d)eny  (w)rite"),
+            "{width}: {normal}"
+        );
+        // ^ Esc is the one way out: it stays where `(?)help` is dropped.
+        assert!(normal.contains("(esc)back"), "{width}: {normal}");
+        assert!(
+            width < 100 || normal.contains("(?)help"),
+            "{width}: {normal}"
+        );
+        assert!(!normal.contains(": ") && !normal.contains('^'), "{normal}");
+        app.dispatch(Action::InputChar('w'), &mut terminal).unwrap();
+        let write = footer_row(&mut app, width);
+        assert!(
+            write.starts_with(" WRITE  (enter)send  (esc)back"),
+            "{width}: {write}"
+        );
+    }
+}
+
+/// Esc is the one way out, innermost first: Write, a sheet, the chat list (the sidebar at a wide
+/// terminal), Home, quit; Enter goes back in.
+#[test]
+fn esc_walks_out_one_level_at_a_time() {
+    use crate::task_chat::Focus;
+    let (mut app, mut terminal) = chat_with_cards(120);
+    let mut press = |app: &mut App, action: Action| {
+        app.dispatch(action, &mut terminal).unwrap();
+        draw_chats(app, 120);
+    };
+    press(&mut app, Action::InputChar('w'));
+    assert_eq!(chat_focus(&mut app), Focus::Compose);
+    press(&mut app, Action::InputEscape);
+    assert_eq!(chat_focus(&mut app), Focus::Chat);
+    press(&mut app, Action::InputChar('t'));
+    assert_eq!(chat_focus(&mut app), Focus::Threads);
+    press(&mut app, Action::InputEscape);
+    assert_eq!(chat_focus(&mut app), Focus::Chat);
+    press(&mut app, Action::InputChar('f'));
+    assert_eq!(chat_focus(&mut app), Focus::Find);
+    press(&mut app, Action::InputEscape);
+    assert_eq!(chat_focus(&mut app), Focus::Chat);
+    // ^ Nothing left in the chat: the chat list has the keys, the chat stays beside it.
+    press(&mut app, Action::InputEscape);
+    let view = chats_home(&mut app).view.as_ref().unwrap();
+    assert_eq!(view.focus(), crate::chat_view::Region::Rail);
+    // ^ Enter goes back in.
+    press(&mut app, Action::Select);
+    let view = chats_home(&mut app).view.as_ref().unwrap();
+    assert_eq!(view.focus(), crate::chat_view::Region::Chat);
+    press(&mut app, Action::InputEscape);
+    press(&mut app, Action::InputEscape);
+    assert!(chats_home(&mut app).view.is_none(), "Home");
+    assert!(!app.should_quit);
+    press(&mut app, Action::InputEscape);
+    assert!(app.should_quit);
+}
+
+/// The keys of the chat's table do their acts on the selected card; the keys that went (`Tab`,
+/// `[`, `]`, `g`, `T`, `y` and `n` outside a question) do nothing.
+#[test]
+fn the_chats_keys_act_on_the_selected_card_and_the_old_ones_are_gone() {
+    use crate::task_chat::Focus;
+    let (mut app, mut terminal) = chat_with_cards(80);
+    let mut press = |app: &mut App, action: Action| {
+        app.dispatch(action, &mut terminal).unwrap();
+        draw_chats(app, 80);
+    };
+    for old in [
+        Action::InputTab,
+        Action::InputBackTab,
+        Action::InputChar('['),
+        Action::InputChar(']'),
+        Action::InputChar('g'),
+        Action::InputChar('T'),
+        Action::InputChar('y'),
+        Action::InputChar('n'),
+        Action::InputChar('S'),
+    ] {
+        press(&mut app, old.clone());
+        let chat = &chats_home(&mut app).view.as_ref().unwrap().chat;
+        assert_eq!((&chat.focus, chat.link), (&Focus::Chat, None), "{old:?}");
+    }
+    press(&mut app, Action::InputChar('d'));
+    assert!(matches!(
+        chat_focus(&mut app),
+        Focus::Confirm { approve: false, .. }
+    ));
+    press(&mut app, Action::InputChar('n'));
+    assert_eq!(chat_focus(&mut app), Focus::Chat);
+    press(&mut app, Action::InputChar('a'));
+    assert!(matches!(
+        chat_focus(&mut app),
+        Focus::Confirm { approve: true, .. }
+    ));
+    press(&mut app, Action::InputEscape);
+    for (key, focus) in [
+        ('i', Focus::Compose),
+        ('w', Focus::Compose),
+        ('f', Focus::Find),
+        ('/', Focus::Find),
+        ('t', Focus::Threads),
+    ] {
+        press(&mut app, Action::InputChar(key));
+        assert_eq!(chat_focus(&mut app), focus, "{key}");
+        press(&mut app, Action::InputEscape);
+    }
+    press(&mut app, Action::Select);
+    assert_eq!(
+        chat_focus(&mut app),
+        Focus::Compose,
+        "Enter with no card to open writes"
+    );
+}
+
+/// In Write every letter types, also the ones that act in Normal; a line ending in `\` and Enter
+/// is a new line with no modifier key.
+#[test]
+fn write_types_every_key_and_a_backslash_enter_is_a_new_line() {
+    let (mut app, mut terminal) = chat_with_cards(80);
+    let mut press = |app: &mut App, action: Action| app.dispatch(action, &mut terminal).unwrap();
+    press(&mut app, Action::InputChar('w'));
+    for c in "ad\\".chars() {
+        press(&mut app, Action::InputChar(c));
+    }
+    press(&mut app, Action::Select);
+    press(&mut app, Action::InputChar('q'));
+    let chat = &chats_home(&mut app).view.as_ref().unwrap().chat;
+    assert_eq!(chat.composer.value(), "ad\nq");
+    assert_eq!(chat.focus, crate::task_chat::Focus::Compose);
+}
+
+/// Home: its table's letters, `c` closes, `d` dismisses, `e` edits, `g` groups, `n` is new, Esc
+/// quits; `x` and `R` went.
+#[test]
+fn home_acts_by_the_letters_of_its_words() {
+    let (mut app, mut terminal) = chats_app(80);
+    let mut press = |app: &mut App, action: Action| app.dispatch(action, &mut terminal).unwrap();
+    for old in ['x', 'R'] {
+        press(&mut app, Action::InputChar(old));
+        let home = chats_home(&mut app);
+        assert!(home.line.is_none() && home.close_chat.is_none(), "{old}");
+    }
+    press(&mut app, Action::InputChar('c'));
+    assert_eq!(chats_home(&mut app).close_chat, Some(0));
+    press(&mut app, Action::InputEscape);
+    assert!(chats_home(&mut app).close_chat.is_none());
+    press(&mut app, Action::InputChar('e'));
+    assert!(chats_home(&mut app).line.is_some());
+    press(&mut app, Action::InputEscape);
+    press(&mut app, Action::InputChar('n'));
+    assert!(chats_home(&mut app).new_chat.is_some());
+    press(&mut app, Action::InputEscape);
+    let footer = footer_row(&mut app, 80);
+    assert!(
+        footer.starts_with(" NORMAL  (n)ew chat  (enter)open  (j/k)move"),
+        "{footer}"
+    );
+    press(&mut app, Action::InputEscape);
+    assert!(app.should_quit);
+}
+
+/// The media list's last line is `Load more` while another page follows: `j` reaches it, no
+/// further, and the filters are `f` and `F`.
+#[test]
+fn the_media_list_ends_in_a_load_more_line_the_cursor_reaches() {
+    use wsx_core::task::media::{Item, Kind, Source};
+    let (mut app, mut terminal) = chat_with_cards(80);
+    let item = |n: u64| Item {
+        id: format!("m{n}.0"),
+        source: Source::File,
+        kind: Kind::Image,
+        unix_ms: n,
+        task: None,
+        who: "owner".into(),
+        text: format!("picture {n}"),
+        path: None,
+        gone: false,
+    };
+    let chat = &mut chats_home(&mut app).view.as_mut().unwrap().chat;
+    chat.media = Some(crate::task_chat::MediaList {
+        items: vec![item(1), item(2)],
+        next: Some("2:m2.0".into()),
+        ..Default::default()
+    });
+    chat.focus = crate::task_chat::Focus::Media;
+    for _ in 0..5 {
+        app.dispatch(Action::InputChar('j'), &mut terminal).unwrap();
+    }
+    let chat = &chats_home(&mut app).view.as_ref().unwrap().chat;
+    assert_eq!(
+        chat.media.as_ref().unwrap().selected,
+        2,
+        "the Load more line"
+    );
+    let screen: String = {
+        let buffer = draw_chats(&mut app, 80);
+        buffer.content.iter().map(|cell| cell.symbol()).collect()
+    };
+    assert!(screen.contains("Load more"), "{screen}");
+    let footer = footer_row(&mut app, 80);
+    assert!(
+        footer.contains("(f)ilter") && footer.contains("(F)ilter task"),
+        "{footer}"
+    );
 }

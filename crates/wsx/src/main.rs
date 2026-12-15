@@ -11,6 +11,7 @@ mod event;
 mod follow;
 mod home;
 mod hyperlink;
+mod keys;
 mod mentions;
 mod open_file;
 mod panel_view;
