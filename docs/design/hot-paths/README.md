@@ -3,7 +3,7 @@
 Owner's rule (wsx 7841, 7855): the model (architecture, data structures, contracts) stays the
 readable part; where wsx is CPU-bound, the internals may be shaped for the hardware, behind the same
 types and functions. wsx is CPU-bound on the terminal path only: PTY read, `libghostty-vt` parse,
-wsxd streams, the clients. Orchestration waits on model turns and disk and is left alone.
+wsxd streams, the clients. The chat and task reads (disk, git, wsxd) are I/O-bound, not CPU-bound: `io-layers.md` measures them.
 
 Every change here was kept or dropped by one benchmark, `scripts/bench-terminal.sh`, on one machine.
 
