@@ -207,7 +207,8 @@ fn the_owners_rows_hold_no_upkeep_and_the_pause_is_the_headers() {
     let refs: Vec<&ChatEntry> = log.iter().collect();
     let rows = chat_rows(&refs, &[], &[], &[], &Names { own: "Atlas" });
     let keys: Vec<&str> = rows.iter().map(|row| row.key.as_str()).collect();
-    assert_eq!(keys, ["message-1", "reply-6"], "{rows:#?}");
+    // ^ The limit is a note of its own (`limit_words`); the header says the pause too.
+    assert_eq!(keys, ["message-1", "limit-160", "reply-6"], "{rows:#?}");
     assert_eq!(paused_until(&log).as_deref(), Some("13:30"));
     // ^ The pause ends with the limit's next entry, which says no time.
     let mut resumed = log;
@@ -325,7 +326,7 @@ fn a_messages_state_says_where_it_stands_and_its_thread_follows() {
         let row = rows.iter().find(|row| row.key == key).unwrap();
         (row.message_state, row.thread_state)
     };
-    use MessageState::{Answered, Read, Waiting};
+    use MessageState::{Answered, Held, Read, Waiting};
     use ThreadState::{Done, LeadWorking};
 
     let rows = read(&lines);
@@ -341,8 +342,8 @@ fn a_messages_state_says_where_it_stands_and_its_thread_follows() {
     let mut limited = lines.clone();
     limited.push(json!({ "unix_ms": 155, "kind": "limit", "until": "11:00" }));
     let rows = read(&limited);
-    assert_eq!(state(&rows, "message-3").0, Some(Waiting));
-    assert_eq!(state(&rows, "reply-1").1, Some(LeadWorking));
+    assert_eq!(state(&rows, "message-3").0, Some(Held));
+    assert_eq!(state(&rows, "reply-1").1, Some(ThreadState::Held));
     // ^ The owner's stop drops what a turn had: no turn takes it again.
     limited.push(
         json!({ "unix_ms": 156, "kind": "stopped", "reason": "the owner stopped the project" }),

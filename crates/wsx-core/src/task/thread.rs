@@ -21,6 +21,8 @@ pub enum ThreadState {
     /// A message of the owner in it waits or was read and has no answer, or its task is still
     /// in progress.
     LeadWorking,
+    /// A message of the owner in it waits for the lead, which is at its usage limit.
+    Held,
     /// The lead wrote last, nothing asks and its task is not in progress.
     Done,
 }
@@ -30,6 +32,7 @@ impl ThreadState {
         match self {
             Self::YourTurn => "Your turn",
             Self::LeadWorking => "Lead working",
+            Self::Held => "Waits for the lead",
             Self::Done => "Done",
         }
     }
@@ -44,6 +47,9 @@ pub enum MessageState {
     Waiting,
     /// A turn holds it and has not answered it.
     Read,
+    /// The lead is at its usage limit (`limit` with a time, not yet lifted): the message waits
+    /// for it, also when a stand-in answered meanwhile.
+    Held,
     /// A reply names it.
     Answered,
 }
@@ -90,6 +96,8 @@ struct Delivery {
 fn delivery<'a>(log: impl IntoIterator<Item = &'a ChatEntry>) -> Delivery {
     let mut found = Delivery::default();
     let (mut taken, mut routed) = (HashSet::new(), Vec::new());
+    // ^ The usage limit lasts from a `limit` with a time to the one without or the lead's next reply.
+    let mut limited = false;
     for entry in log {
         let states = &mut found.states;
         match &entry.event {
@@ -119,6 +127,7 @@ fn delivery<'a>(log: impl IntoIterator<Item = &'a ChatEntry>) -> Delivery {
                     found.stood_in.extend(answers);
                     continue;
                 }
+                limited = limited && usage.is_none();
                 for id in answers {
                     if let Some(state) = states.get_mut(id) {
                         *state = MessageState::Answered;
@@ -132,12 +141,23 @@ fn delivery<'a>(log: impl IntoIterator<Item = &'a ChatEntry>) -> Delivery {
             // ^ The owner's stop is a cut: before it, only owner messages never delivered stay.
             // ref: docs/tasks.md "Stop all"
             ChatEvent::Stopped { reason } if reason == STOPPED_BY_OWNER => {
+                limited = false;
                 drop_unanswered(states, &taken);
                 states.retain(|id, state| {
                     *state == MessageState::Answered || !found.others.contains(id)
                 });
             }
-            ChatEvent::Stopped { .. } | ChatEvent::Limit { until: Some(_) } => {
+            ChatEvent::Limit { until, .. } => {
+                limited = until.is_some();
+                for state in states.values_mut() {
+                    if *state == MessageState::Read && limited {
+                        *state = MessageState::Waiting;
+                    }
+                }
+            }
+            ChatEvent::Stopped { .. } => {
+                // ^ A hold's `stopped` comes before its `limit`, which sets the limit again.
+                limited = false;
                 for state in states.values_mut() {
                     if *state == MessageState::Read {
                         *state = MessageState::Waiting;
@@ -150,6 +170,13 @@ fn delivery<'a>(log: impl IntoIterator<Item = &'a ChatEntry>) -> Delivery {
     }
     for id in routed {
         found.states.remove(&id);
+    }
+    if limited {
+        for state in found.states.values_mut() {
+            if *state == MessageState::Waiting {
+                *state = MessageState::Held;
+            }
+        }
     }
     found
 }
@@ -173,9 +200,14 @@ pub(super) fn set_message_states(rows: &mut [ChatRow], states: &HashMap<u64, Mes
 /// The places with an owner message a turn holds and has not answered: a thread by its root's
 /// key, the main chat as `None`. The chats draw their typing dots there.
 pub fn reading(rows: &[ChatRow]) -> Vec<Option<&str>> {
+    places_in(rows, MessageState::Read)
+}
+
+/// The places `reading` finds for the messages in `state`.
+fn places_in(rows: &[ChatRow], state: MessageState) -> Vec<Option<&str>> {
     let mut places: Vec<Option<&str>> = rows
         .iter()
-        .filter(|row| row.message_state == Some(MessageState::Read))
+        .filter(|row| row.message_state == Some(state))
         .map(|row| row.thread.as_deref())
         .collect();
     places.sort_unstable();
@@ -193,11 +225,20 @@ pub struct Replying {
     pub title: String,
     /// The other threads the turn reads.
     pub more: usize,
+    /// The lead does not read them: its usage limit holds the messages there.
+    pub held: bool,
 }
 
-/// None while nothing is read, or while the main chat is read too: its own typing says it.
+/// None while nothing is read, or while the main chat is read too: its own typing says it. With
+/// no turn reading, the threads that hold a message for the lead's limit, the same way.
 pub fn replying(rows: &[ChatRow]) -> Option<Replying> {
-    let places = reading(rows);
+    let mut places = reading(rows);
+    let held = places.is_empty();
+    if held {
+        // ^ A held message of the main chat is marked where it is: only threads are named.
+        places = places_in(rows, MessageState::Held);
+        places.retain(Option::is_some);
+    }
     // ^ The main chat (`None`) sorts first.
     let key = (*places.first()?)?;
     let title = match key.strip_prefix("task-") {
@@ -213,6 +254,7 @@ pub fn replying(rows: &[ChatRow]) -> Option<Replying> {
         thread: key.to_string(),
         title,
         more: places.len() - 1,
+        held,
     })
 }
 
@@ -345,10 +387,13 @@ fn set_states(rows: &mut [ChatRow]) {
                 Some(MessageState::Waiting | MessageState::Read)
             )
         };
+        let held = |row: &&ChatRow| row.message_state == Some(MessageState::Held);
         let state = if group.iter().any(|row| row.asks) {
             ThreadState::YourTurn
         } else if group.iter().any(unanswered) {
             ThreadState::LeadWorking
+        } else if group.iter().any(held) {
+            ThreadState::Held
         } else {
             ThreadState::Done
         };

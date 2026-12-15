@@ -221,6 +221,12 @@ pub enum ChatEvent {
     Limit {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         until: Option<String>,
+        /// The agent that is limited (or back), as its adapter names it: the chat says "Claude".
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        agent: Option<String>,
+        /// A stand-in answers meanwhile (the limit line says so).
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        stand_in: bool,
     },
     /// The agent process ended outside a reply.
     Stopped { reason: String },

@@ -65,7 +65,7 @@ export function runs(rows, bubble) {
   rows.forEach((row, index) => {
     if (!bubble(row)) return;
     const before = rows[index - 1];
-    row.first = !(before && bubble(before) && before.author === row.author && row.at - before.at < GROUP_MS);
+    row.first = !(before && bubble(before) && before.author === row.author && Boolean(before.provisional) === Boolean(row.provisional) && row.at - before.at < GROUP_MS);
   });
   // ^ From the end, so each bubble meets the next one of the chat once.
   /** @type {(typeof rows)[number] | null} */
@@ -74,7 +74,7 @@ export function runs(rows, bubble) {
     const row = rows[at];
     if (!bubble(row)) continue;
     // ^ A message that stands elsewhere than the next one says so itself.
-    row.last = !(next != null && next.author === row.author && next.message_state === row.message_state && Math.floor(next.at / 60_000) === Math.floor(row.at / 60_000));
+    row.last = !(next != null && next.author === row.author && Boolean(next.provisional) === Boolean(row.provisional) && next.message_state === row.message_state && Math.floor(next.at / 60_000) === Math.floor(row.at / 60_000));
     next = row;
   }
   return rows;
@@ -93,12 +93,17 @@ export const Frame = ({ side, speaker, first, last, time, author, head, after, a
 
 // Where an unanswered message of the owner stands (wsx-core `MessageState`); nothing once answered.
 // Beside the time it is a check: an outline once sent, filled once the lead has read it.
-const MESSAGE_WORDS = { waiting: "Sent", read: "Read" };
+const MESSAGE_WORDS = { waiting: "Sent", read: "Read", held: "Waits for the lead" };
 const MessageMark = ({ state }) => html`
   <svg class="message-mark" data-state=${state} viewBox="0 0 20 20" aria-hidden="true">
     <circle cx="10" cy="10" r="7.5" />
     <path d="M6.5 10.2 9 12.7l4.5-5" />
   </svg>`;
+
+// A held message's mark (wsx-core `MessageState::Held`): a clock and where the wait ends, `limited` being the
+// chat's `paused_until`. The lead's usage limit holds it where it was written, also after a stand-in answered.
+const ClockMark = () => html`<svg class="message-mark" viewBox="0 0 20 20" aria-hidden="true"><circle cx="10" cy="10" r="7.5" /><path d="M10 6v4.3l2.7 1.6" /></svg>`;
+const Held = ({ limited }) => html`<span class="held"><${ClockMark} />waits for the lead${limited ? ` · limited until ${limited}` : ""}</span>`;
 
 // ^ Every lead keeps one of the `color-peer-N` colors (docs/web-themes.md "Tokens"), from its
 // project: the project's id, so two projects in a row never share one; a name of a chat the site
@@ -146,9 +151,10 @@ function speakerWords(project, peer, home) {
 // (docs/web-client-tasks.md "Project screen").
 // ^ The name is a chat's agent's (the lead's): the stylesheet draws "(lead)" after it; the bubble's
 // own label says it, so the author's text stays the name.
-const Author = ({ name, target }) => target
+// ^ A stand-in's reply names itself in words, "Stand-in · <model>" (wsx-core `ChatRow::name`), and is no lead.
+const Author = ({ name, target, standIn }) => target
   ? html`<a class="bubble-author" href=${`#/c/${encodeURIComponent(target)}`} aria-label=${`Open chat ${target}`} data-role="lead"><span>${name}</span></a>`
-  : html`<p class="bubble-author" aria-hidden="true" data-role="lead">${name}</p>`;
+  : html`<p class="bubble-author" aria-hidden="true" data-role=${standIn ? null : "lead"}>${name}</p>`;
 
 // A look's pictures under its words, each opening the viewer with the others (wsx-core `Short::pictures`).
 function Pictures({ project, row }) {
@@ -166,7 +172,8 @@ function Pictures({ project, row }) {
 
 // One message. `home` turns its text runs into task chips; a message of another project's chat
 // reads its bare `#n` as that project's task.
-export function Bubble({ project, row, words: home, fresh, asking, link }) {
+export function Bubble({ project, row, words: home, fresh, asking, link, limited }) {
+  const [unfolded, unfold] = useState(false);
   const out = row.author === "owner";
   const own = row.author === "manager";
   const peer = row.author.startsWith("peer:") ? row.author.slice(5) : null;
@@ -175,8 +182,7 @@ export function Bubble({ project, row, words: home, fresh, asking, link }) {
   const stands = MESSAGE_WORDS[row.message_state];
   // ^ A post with a level (`wsx task post --level warn|bad`) says it in its tag (docs/web-client-tasks.md "Task notifications").
   const tag = row.level ? (row.level === "bad" ? "Bad" : "Warn") : row.tag;
-  // ^ In a chat's small space the stand-in mark is an icon; an asking reply is set off by its border, and its words are in the aria-label.
-  const mark = row.provisional ? ["unchecked", "Stand-in, not checked"] : null;
+  const standIn = Boolean(row.provisional);
   // ^ A message quotes an earlier one in the owner's format (docs/tasks.md "Chat host").
   const quoted = row.quoted != null && html`<${Quote} quote=${row.quoted} id=${row.quoted_id} thread=${row.quoted_id != null ? row.quoted_thread : row.thread} />`;
   // ^ A pointer is the stored link to where the lead answered (wsx-core `Reply::see`): a card
@@ -192,6 +198,11 @@ export function Bubble({ project, row, words: home, fresh, asking, link }) {
       <span class="thread-card-where">${row.about.thread.startsWith("task-") ? `#${row.about.thread.slice(5)}` : "Thread"}</span>
       <span class="thread-card-words">${row.about.words ?? "Open thread"}</span>
     </a>`;
+  // ^ A stand-in's reply the lead has answered is one line; a tap opens it (wsx-core `ChatRow::superseded_by`).
+  if (row.superseded_by != null && !unfolded) {
+    return html`<button class="fold" type="button" data-key=${row.key} data-at=${row.at} onClick=${() => unfold(true)} aria-label=${`${row.name}, answered by the lead: show it`}>
+      <b>${row.name}</b><span>answered by the lead · ${clock(row.at)}</span><span aria-hidden="true">›</span></button>`;
+  }
   const body = card ? html`<div class="bubble-body" id=${id}>${card}</div>${asking}`
     : out
     ? html`<div class="bubble-body" id=${id}>${quoted}${row.text && html`<p class="prose">${words ? words(row.text) : row.text}</p>`}</div><${Attachments} files=${row.attachments} />`
@@ -201,7 +212,7 @@ export function Bubble({ project, row, words: home, fresh, asking, link }) {
       ${asking}`;
   // ^ `link`: a thread root's bar, or the way into the thread of an open ask (threads.js `ThreadLink`).
   const attrs = {
-    "data-peer": own || peer ? writerColor(project, peer) : null, "data-fresh": fresh ? "" : null,
+    "data-peer": (own && !standIn) || peer ? writerColor(project, peer) : null, "data-stand-in": standIn ? "" : null, "data-fresh": fresh ? "" : null,
     "data-at": row.pending ? null : row.at, "data-key": row.key, "data-in": out || row.pending ? null : "",
     "data-quote": row.quote ?? null, "data-id": row.quote != null ? row.id ?? null : null,
     "data-pending": row.pending ? "" : null, "data-asks": row.asks ? "" : null, "data-routine": row.post ? "" : null, "data-level": row.level ?? null,
@@ -209,9 +220,9 @@ export function Bubble({ project, row, words: home, fresh, asking, link }) {
   };
   return html`
     <${Frame} side=${out ? "out" : "in"} speaker=${peer == null ? row.author : "peer"} first=${row.first} last=${row.last}
-      time=${row.pending ? "Sending…" : html`${clock(row.at)}${stands && html`<${MessageMark} state=${row.message_state} />`}`} attrs=${attrs}
-      author=${!out && (row.first || target) && html`<${Author} name=${row.name} target=${target} />`}
-      head=${html`${mark && html`<p class="bubble-tag" role="img" aria-label=${mark[1]} title=${mark[1]}><${Icon} name=${mark[0]} /></p>`}${tag && html`<p class="bubble-tag">${tag}</p>`}`}>
+      time=${row.pending ? "Sending…" : html`${clock(row.at)}${row.message_state === "held" ? html` · <${Held} limited=${limited} />` : stands && html`<${MessageMark} state=${row.message_state} />`}`} attrs=${attrs}
+      author=${!out && (row.first || target) && html`<${Author} name=${row.name} target=${target} standIn=${standIn} />`}
+      head=${tag && html`<p class="bubble-tag">${tag}</p>`}>
       ${body}${link}
     <//>`;
 }
@@ -222,7 +233,7 @@ export function Bubble({ project, row, words: home, fresh, asking, link }) {
 // The header's second line while the lead is stopped or typing, or a usage limit pauses it
 // (`chat::paused_until`); nothing otherwise. A running deploy is `DeployLine`, over the composer.
 export const managerState = (chat, typing, stopped) => (typing ? "typing" : stopped ? "stopped"
-  : chat?.paused_until ? `paused until ${chat.paused_until}` : "");
+  : chat?.paused_until ? `limited until ${chat.paused_until}` : "");
 
 // "deploying 7f1d963c · 7m"; the minutes from the first full one (the TUI's `deploy_words`).
 export function deployWords({ kind, commit, since_unix_ms }, now) {
@@ -244,6 +255,12 @@ export function DeployLine({ running, now }) {
       ${" "}<span>${doing}</span>${" "}<span style=${terminal}>${commit}</span>${minutes.length > 0 && html`${" "}<span>${minutes.join(" ")}</span>`}
     </p>`;
 }
+// The lead's usage limit, one line over the composer (wsx-core `chat::limit_line`): who is limited and until when
+// in the accent, the stand-in after it muted.
+export function LimitLine({ text }) {
+  const [first, ...rest] = text.split(" · ");
+  return html`<p class="limit-line" role="status"><b>${first}</b>${rest.length > 0 && html`<span>· ${rest.join(" · ")}</span>`}</p>`;
+}
 export const leadSpeaksLast = (rows) => rows.at(-1)?.kind === "message" && rows.at(-1).author === "manager";
 
 // The manager writes: three dots, still where the user asked for less motion. `line` is the last
@@ -261,10 +278,12 @@ export const Typing = ({ project, name, line, joined }) => html`
 // The lead's turn answers in threads and not here (`replying`, wsx-core `thread::replying`): one
 // line at the main chat's end, `↩ Rowan · in thread “title” ··· ›`; a tap opens that thread, where
 // the typing bubble is.
-export const Replying = ({ name, replying: { thread, title, more }, onOpen }) => html`
+// A thread the usage limit holds (`held`) is named the same way, with the wait in place of the dot.
+export const Replying = ({ name, replying: { thread, title, more, held }, limited, onOpen }) => html`
   <div role="status">
-    <button class="replying" type="button" onClick=${() => onOpen(thread)} aria-label=${`${name} is replying in the thread ${title}${more > 0 ? ` and ${more} more` : ""}: open it`}>
-      <${Icon} name="reply" /><span class="replying-words">${name} · in thread “${title}”</span>${more > 0 && html`<span>+${more}</span>`}<${Dot} /><span aria-hidden="true">›</span>
+    <button class="replying" type="button" data-held=${held ? "" : null} onClick=${() => onOpen(thread)}
+      aria-label=${held ? `${name} will answer in the thread ${title}${more > 0 ? ` and ${more} more` : ""} when its limit ends: open it` : `${name} is replying in the thread ${title}${more > 0 ? ` and ${more} more` : ""}: open it`}>
+      ${held ? html`<${ClockMark} />` : html`<${Icon} name="reply" />`}<span class="replying-words">${held ? `${name} · waits in thread “${title}”${limited ? ` · until ${limited}` : ""}` : `${name} · in thread “${title}”`}</span>${more > 0 && html`<span>+${more}</span>`}${!held && html`<${Dot} />`}<span aria-hidden="true">›</span>
     </button>
   </div>`;
 

@@ -974,6 +974,7 @@ pub fn chat(
     let rows: Vec<RowView> = page.rows.into_iter().map(shown).collect();
     let marks: Vec<RowView> = marks.into_iter().map(shown).collect();
     let threads: Vec<RowView> = threads.into_iter().map(shown).collect();
+    let limit_line = task::chat::limit_line(&page.log, &manager.name);
     Ok(ChatPage {
         manager,
         rows,
@@ -985,6 +986,7 @@ pub fn chat(
         replying,
         skipped: page.skipped,
         paused_until: task::chat::paused_until(&page.log),
+        limit_line,
         asks: page.asks.iter().map(|ask| ask.id).collect(),
     })
 }
@@ -1060,6 +1062,8 @@ pub struct ChatPage {
     replying: Option<task::thread::Replying>,
     skipped: usize,
     paused_until: Option<String>,
+    /// The one line over the composer while the lead is limited (`chat::limit_line`).
+    limit_line: Option<String>,
     asks: Vec<u64>,
 }
 
@@ -1077,6 +1081,7 @@ impl ChatPage {
             replying: None,
             skipped: 0,
             paused_until: None,
+            limit_line: None,
             asks: Vec::new(),
         }
     }
@@ -2027,9 +2032,14 @@ fn wrote(scope: &Scope, watch: &mut Watch) {
             if news && !post && answers.iter().any(owners) {
                 // ^ It opens where it is: the owner may have left the thread they wrote in.
                 let within = task::thread::within(&log, entry);
+                // ^ A stand-in's reply says so in its title: it is not the lead's answer.
+                let title = match (private, task::chat::stand_in_name(&log, *id)) {
+                    (false, Some(stand_in)) => view::clip(&format!("{stand_in} · {}", heading(&within)), 60),
+                    _ => heading(&within),
+                };
                 watch.alerts.add(Alert {
                     tag: reply_tag(id),
-                    title: heading(&within),
+                    title,
                     body: line(text),
                     url: thread(id),
                     also: also(entry, id),

@@ -782,6 +782,10 @@ pub struct ChatRow {
     /// A stand-in agent wrote this reply: its name.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub provisional: Option<String>,
+    /// On a stand-in's reply the lead has answered since: the id of the lead's reply. The chats
+    /// fold it to one line under that answer.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub superseded_by: Option<u64>,
     /// The lead stopped.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub danger: bool,
@@ -866,6 +870,7 @@ impl ChatRow {
             turn: None,
             pictures: Vec::new(),
             provisional: None,
+            superseded_by: None,
             danger: false,
             queued: false,
             message_state: None,
@@ -1093,13 +1098,13 @@ fn placed(new: Vec<ChatRow>, newest: Vec<ChatRow>) -> Vec<ChatRow> {
     rows
 }
 
-/// The owner messages in `log` the lead has not taken into a turn while it is held (a usage
-/// limit, an agent error or a failed start: the newest `limit` or `stopped` entry that no
-/// resume or reply followed). Else none: a message waits only moments for a free lead.
+/// The owner messages in `log` the lead has not taken into a turn while it is held (an agent
+/// error or a failed start: the newest `stopped` entry that no resume or reply followed). Else none: a message waits only moments for a free lead.
 /// ref: docs/tasks.md "Chat host"
 pub fn waiting_ids(log: &[ChatEntry]) -> Vec<u64> {
     let held = log.iter().rev().find_map(|entry| match &entry.event {
-        ChatEvent::Limit { until } => Some(until.is_some()),
+        // ^ A usage limit holds the message where it was written (`MessageState::Held`).
+        ChatEvent::Limit { .. } => Some(false),
         ChatEvent::Stopped { .. } => Some(true),
         // ^ A stand-in's reply and a post are written during a hold: they end none.
         ChatEvent::Reply {
@@ -1282,8 +1287,68 @@ pub fn chat_rows(
     fill_quotes(&mut rows, entries.iter().copied());
     fill_quotes(&mut queued, entries.iter().copied());
     super::thread::place(&mut rows);
+    stand_ins(&mut rows, &entries);
     rows.extend(queued);
     rows
+}
+
+/// The name of each stand-in reply of `entries`: "Stand-in · <model>", the model of its stored
+/// usage, which only the last entry of a run carries (an agent's name when none does).
+fn stand_in_names(entries: &[&ChatEntry]) -> HashMap<u64, String> {
+    let (mut model, mut names) = (String::new(), HashMap::new());
+    for entry in entries.iter().rev() {
+        if let ChatEvent::Reply {
+            id,
+            provisional: Some(agent),
+            usage,
+            ..
+        } = &entry.event
+        {
+            if let Some(usage) = usage.as_ref().filter(|usage| !usage.model.is_empty()) {
+                model.clone_from(&usage.model);
+            }
+            let named = if model.is_empty() { agent } else { &model };
+            names.insert(*id, format!("Stand-in \u{b7} {named}"));
+        }
+    }
+    names
+}
+
+/// The name of the stand-in reply `id` of `log` (`stand_in_names`): the web's push title.
+pub fn stand_in_name(log: &[ChatEntry], id: u64) -> Option<String> {
+    let entries: Vec<&ChatEntry> = log.iter().collect();
+    stand_in_names(&entries).remove(&id)
+}
+
+/// A stand-in's reply is named by `stand_in_names` and is superseded once a reply of the lead
+/// answers a message it answered.
+fn stand_ins(rows: &mut [ChatRow], entries: &[&ChatEntry]) {
+    let mut names = stand_in_names(entries);
+    for (at, entry) in entries.iter().enumerate() {
+        let ChatEvent::Reply {
+            id,
+            answers,
+            provisional: Some(_),
+            ..
+        } = &entry.event
+        else {
+            continue;
+        };
+        let by = entries[at + 1..].iter().find_map(|later| match &later.event {
+            ChatEvent::Reply {
+                id,
+                answers: lead,
+                provisional: None,
+                post: false,
+                ..
+            } if lead.iter().any(|answered| answers.contains(answered)) => Some(*id),
+            _ => None,
+        });
+        for row in rows.iter_mut().filter(|row| row.id == Some(*id)) {
+            row.name = names.remove(id);
+            row.superseded_by = by;
+        }
+    }
 }
 
 /// A look as the task's message in its thread: spoken by `#<n>`, with its pictures inline.
@@ -1616,6 +1681,12 @@ fn note_row(entry: &ChatEntry, names: &Names) -> Option<ChatRow> {
             names.own,
             text,
         ),
+        ChatEvent::Limit { .. } => Some(ChatRow::new(
+            RowKind::Note,
+            row_key(entry, "limit"),
+            entry,
+            limit_words(&entry.event, names.own)?,
+        )),
         ChatEvent::Stopped { reason } => Some(ChatRow {
             danger: true,
             ..ChatRow::new(
@@ -1750,8 +1821,8 @@ fn hold_rows(rows: &mut Vec<ChatRow>, run: &[&ChatEntry], names: &Names) {
     fold_segment(rows, &segment, reason, names);
 }
 
-/// One segment of `hold_rows`: `reason` is the stop's, none for a run of limits alone, which has
-/// no row (the header says the pause).
+/// One segment of `hold_rows`: `reason` is the stop's, none for a run of limits alone, whose
+/// notes say the pause and its end.
 fn fold_segment(
     rows: &mut Vec<ChatRow>,
     segment: &[&ChatEntry],
@@ -1771,7 +1842,7 @@ fn fold_segment(
     };
     // ^ How the run ended: paused until a time, or neither (a stop with no pause).
     let until = segment.iter().rev().find_map(|entry| match &entry.event {
-        ChatEvent::Limit { until } => Some(until.as_deref()),
+        ChatEvent::Limit { until, .. } => Some(until.as_deref()),
         ChatEvent::Stopped { .. } => Some(None),
         _ => None,
     });
@@ -1791,9 +1862,40 @@ fn fold_segment(
 /// When the lead's usage limit lifts, while it lasts: the newest limit entry says a time.
 pub fn paused_until(log: &[ChatEntry]) -> Option<String> {
     log.iter().rev().find_map(|entry| match &entry.event {
-        ChatEvent::Limit { until } => Some(until.clone()),
+        ChatEvent::Limit { until, .. } => Some(until.clone()),
         _ => None,
     })?
+}
+
+/// "Claude is limited until 14:00 · a local stand-in answers meanwhile"; or "Claude is back".
+fn limit_words(event: &ChatEvent, own: &str) -> Option<String> {
+    let ChatEvent::Limit {
+        until,
+        agent,
+        stand_in,
+    } = event
+    else {
+        return None;
+    };
+    let mut who = agent.clone().unwrap_or_else(|| own.to_string());
+    if let Some(first) = who.get_mut(..1) {
+        first.make_ascii_uppercase();
+    }
+    Some(match until {
+        Some(until) if *stand_in => {
+            format!("{who} is limited until {until} \u{b7} a local stand-in answers meanwhile")
+        }
+        Some(until) => format!("{who} is limited until {until}"),
+        None => format!("{who} is back"),
+    })
+}
+
+/// The one line over the composer while the lead is at its usage limit (`paused_until`).
+pub fn limit_line(log: &[ChatEntry], own: &str) -> Option<String> {
+    paused_until(log)?;
+    log.iter()
+        .rev()
+        .find_map(|entry| limit_words(&entry.event, own))
 }
 
 #[cfg(test)]

@@ -197,7 +197,11 @@ export type ChatDismissed = { ok: boolean, chat: string, listed: boolean, };
 export type ChatFiled = { ok: boolean, chat: string, folder: string | null, };
 export type ChatHost = { running: boolean, busy: boolean, activity: string | null, };
 export type ChatMade = { ok: boolean, chat: string, };
-export type ChatPage = { manager: Manager, rows: Array<RowView>, marks: Array<RowView>, threads: Array<RowView>, asked: Array<Asked>, states: { [key in string]: MessageState }, reading: Array<string | null>, replying: Replying | null, skipped: number, paused_until: string | null, asks: Array<number>, };
+export type ChatPage = { manager: Manager, rows: Array<RowView>, marks: Array<RowView>, threads: Array<RowView>, asked: Array<Asked>, states: { [key in string]: MessageState }, reading: Array<string | null>, replying: Replying | null, skipped: number, paused_until: string | null, 
+/**
+ * The one line over the composer while the lead is limited (`chat::limit_line`).
+ */
+limit_line: string | null, asks: Array<number>, };
 export type ChatRenamed = { ok: boolean, chat: string, title: string, lead: string, };
 export type CheckResult = { command: string, exit: number | null, timed_out: boolean, 
 /**
@@ -444,7 +448,7 @@ gone: boolean, };
 export type MentionChat = { id: string, name: string, goal: string, project: string, };
 export type Mentions = { skills: Array<Command>, truncated: boolean, chats: Array<MentionChat>, };
 export type MessageKind = "prompt" | "steer" | "add";
-export type MessageState = "waiting" | "read" | "answered";
+export type MessageState = "waiting" | "read" | "held" | "answered";
 export type NameView = { name: string, 
 /**
  * A project's name that Global has too.
@@ -553,7 +557,11 @@ title: string,
 /**
  * The other threads the turn reads.
  */
-more: number, };
+more: number, 
+/**
+ * The lead does not read them: its usage limit holds the messages there.
+ */
+held: boolean, };
 export type ReviewVerdict = "land" | "changes" | "none";
 export type RoutineLast = { status: RunStatus, exit: number | null, unix_ms: number, duration_ms: number | null, finished_unix_ms?: number | null, 
 /**
@@ -649,6 +657,11 @@ approvals?: Array<string>,
  * A stand-in agent wrote this reply: its name.
  */
 provisional?: string | null, 
+/**
+ * On a stand-in's reply the lead has answered since: the id of the lead's reply. The chats
+ * fold it to one line under that answer.
+ */
+superseded_by?: number | null, 
 /**
  * The lead stopped.
  */
@@ -816,7 +829,7 @@ export type TaskTimeline = { entries: Array<Row>, skipped: number, };
 export type TerminalInfo = { ligatures: boolean, };
 export type ThreadLevel = "warn" | "bad";
 export type ThreadLife = "active" | "quiet" | "past";
-export type ThreadState = "your_turn" | "lead_working" | "done";
+export type ThreadState = "your_turn" | "lead_working" | "held" | "done";
 export type Timeline = { session: SessionView, status: string, truncated: boolean, model: string | null, items: Array<TimelineItem>, from: string | null, exchange: ExchangeView | null, queue: Array<QueuedView>, working: Working | null, question: Question | null, screen: Array<string> | null, };
 export type TimelineItem = { id: string, kind: TimelineKind, at_unix_ms: number | null, text: string | null, attachments: Array<Attachment>, tool: ToolCall | null, quote: string | null, };
 export type TimelineKind = "user" | "assistant" | "tool" | "thinking" | "summary" | "notice";

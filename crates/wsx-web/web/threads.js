@@ -5,7 +5,7 @@
 import { ago, html, useEffect, useFollowEnd, useRef } from "./lib.js";
 import { SheetBar } from "./ui.js";
 import { replaceHash, rootRoute, trace } from "./store.js";
-import { conversation, Dot, runs } from "./bubbles.js";
+import { conversation, Dot, LimitLine, runs } from "./bubbles.js";
 import { markFound, useReply } from "./reply.js";
 import { TaskState } from "./task.js";
 
@@ -60,7 +60,7 @@ export function rowsOf(rows, key) {
 }
 
 // What a thread's state says in its bar (wsx-core `ThreadState`, set on the root row).
-export const STATE_WORDS = { your_turn: "Your turn", lead_working: "Lead working", done: "Done" };
+export const STATE_WORDS = { your_turn: "Your turn", lead_working: "Lead working", held: "Waits for the lead", done: "Done" };
 
 // Under a thread's root, its bar: the thread's state, the reply count, the newest reply's writer
 // and words and its age. A tap opens the thread.
@@ -86,7 +86,7 @@ export function ThreadLink({ row, bar, onOpen }) {
 // (lib.js `useFollowEnd`), and goes to it when the owner's own message comes in. `reading`: the
 // places the lead's running turn holds an unanswered message in; `typing` shows in this thread
 // when it is one.
-export function ThreadPage({ project, item: key, rows = [], draw, composer, onClose, onReply, grip, reading = [], typing = null }) {
+export function ThreadPage({ project, item: key, rows = [], draw, composer, onClose, onReply, grip, reading = [], typing = null, limit = null }) {
   const shown = rowsOf(rows, key).map((row) => ({ ...row, first: undefined, last: undefined }));
   runs(shown, (row) => row.kind === "message");
   const root = rows.find((row) => row.key === key)?.thread ?? key;
@@ -138,6 +138,7 @@ export function ThreadPage({ project, item: key, rows = [], draw, composer, onCl
           : !task && html`<p class="empty">This thread is not in the part of the chat that is read.</p>`}
         ${reading.includes(root) && typing}
       </div>
+      ${limit && composer && html`<${LimitLine} text=${limit} />`}
       ${composer}
       ${menu}
     </div>`;

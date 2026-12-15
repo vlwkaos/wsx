@@ -69,6 +69,9 @@ owner itself when it returns; say so only if the owner asked for work.";
 const STAND_IN_TIMEOUT: Duration = Duration::from_secs(180);
 const STAND_IN_RETRY_MS: u64 = 5 * 60_000;
 const STAND_IN_LOOK: Duration = Duration::from_secs(10);
+/// A stand-in answers the held messages together once the newest is this old: the owner's
+/// burst of messages gets one reply, not one each.
+const STAND_IN_SETTLE_MS: u64 = 20_000;
 /// Agent errors in a row after which the conversation itself may be the cause.
 const ERROR_ROTATE_ATTEMPTS: u32 = 3;
 /// A chat's host leaves after this long with no message and no turn; `say` starts it again.
@@ -1105,7 +1108,7 @@ impl ChatRunner {
             .as_ref()
             .is_some_and(|hold| !hold.switched && !hold.auth)
         {
-            self.log(ChatEvent::Limit { until: None });
+            self.log(self.limit_entry(None, now_unix_ms()));
         }
         let mut turn = held.map(|hold| hold.ids).unwrap_or_default();
         turn.extend(ids);
@@ -1280,9 +1283,9 @@ impl ChatRunner {
         // entry says to sign in again, and a `limit` would show a pause with a time. It follows
         // the saved hold: whoever sees the entry finds the hold in the state.
         if announce && !auth {
-            self.log(ChatEvent::Limit {
-                until: Some(self.held_until(until_ms, now_unix_ms())),
-            });
+            let now = now_unix_ms();
+            let until = self.held_until(until_ms, now);
+            self.log(self.limit_entry(Some(until), now));
         }
     }
 
@@ -1367,6 +1370,17 @@ impl ChatRunner {
         self.on_result(turn);
     }
 
+    /// The `limit` entry of a hold or its end: the agent's name and whether a stand-in answers meanwhile.
+    fn limit_entry(&self, until: Option<String>, now: u64) -> ChatEvent {
+        let settings = load_task_config(&self.main).unwrap_or_default();
+        ChatEvent::Limit {
+            until,
+            agent: Some(self.adapter.clone()),
+            stand_in: agent::stand_in(&settings.chats_stand_ins, now, chats::is_private(&self.dir))
+                .is_some(),
+        }
+    }
+
     /// The hold's end for the chat's line, and why no stand-in answers when none does.
     fn held_until(&self, until_ms: u64, now: u64) -> String {
         let time = status::resume_time(until_ms, now);
@@ -1415,7 +1429,7 @@ impl ChatRunner {
         };
         let account = agent::account(&agent.adapter, &agent.model);
         let log = self.dir.read_log().unwrap_or_default();
-        let (mut asked, mut text) = (Vec::new(), String::new());
+        let (mut asked, mut text, mut newest) = (Vec::new(), String::new(), 0);
         for entry in &log {
             if let ChatEvent::Message {
                 id,
@@ -1426,29 +1440,31 @@ impl ChatRunner {
             {
                 if queued.contains(id) || held.contains(id) {
                     asked.push(*id);
+                    newest = newest.max(entry.unix_ms);
                     let named = named(&log, *id);
                     text.push_str(&format!("Owner ({named}):\n{said}\n\n"));
                 }
             }
         }
-        if asked.is_empty() {
+        if asked.is_empty() || now.saturating_sub(newest) < STAND_IN_SETTLE_MS {
             return;
+        }
+        // ^ One reply for the batch: each message is answered under its own marker line, which
+        // `compose_reply` files in the message's place.
+        if asked.len() > 1 {
+            let ids: Vec<String> = asked.iter().map(|id| format!("> message {id}")).collect();
+            text.push_str(&format!(
+                "Answer each message under its own line, one reply: {}\n\n",
+                ids.join(", ")
+            ));
         }
         let recent = recent_exchanges(&log, HANDOVER_ENTRIES);
         // ^ The lead's own next summary must still name what changed since its last turn.
         let seen = self.state.turn_seen.clone();
         let ledger = self.ledger_summary();
         self.state.turn_seen = seen;
-        let away = match store::limited_until(&self.account(), now) {
-            Some(until_ms) => format!(
-                "{} is limited until {}: say so in your reply.\n\n",
-                self.adapter,
-                status::resume_time(until_ms, now)
-            ),
-            None => String::new(),
-        };
         let prompt = format!(
-            "{away}{}The last exchanges:\n{}\n\n{ledger}\n\n{text}",
+            "{}The last exchanges:\n{}\n\n{ledger}\n\n{text}",
             self.notes_preamble(),
             recent.join("\n")
         );
@@ -2114,9 +2130,7 @@ impl ChatRunner {
             self.log(ChatEvent::Stopped {
                 reason: reason.clone(),
             });
-            self.log(ChatEvent::Limit {
-                until: Some(status::resume_time(until_ms, now)),
-            });
+            self.log(self.limit_entry(Some(status::resume_time(until_ms, now)), now));
             if attempt == 1 {
                 self.alert_failed(&reason, Some(until_ms));
             }
