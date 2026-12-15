@@ -373,6 +373,12 @@ impl Policy {
         self
     }
 
+    /// The agent may not read the ledger or the chats: it can only answer, so it is told to
+    /// answer first, not what a lead does (`chat_runner::answer_first`).
+    pub fn answers_only(&self) -> bool {
+        !self.allows(Capability::Read)
+    }
+
     /// The strict profile applies.
     pub fn strict(&self) -> bool {
         self.trust == Trust::Untrusted

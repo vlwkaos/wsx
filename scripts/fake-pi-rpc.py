@@ -3,7 +3,7 @@
 
 Each `prompt` command is one run. `PIREFUSE <file>` refuses the prompt command itself with the words
 of <file>, as Pi does without an API key: no run follows. `PIHANG <file>` starts a run that writes nothing
-until <file> exists. `PIERROR <file>` ends the run as a provider's refusal, with the
+until <file> exists. `PITOOLEND` ends the run on a tool call with no answer after it; `PIERROR <file>` ends the run as a provider's refusal, with the
 words of <file> as the error; `PICOST <usd>` reports that cost for the run; `PICTX <n>` reports a context of n tokens. A worker (its instructions name a task worker) does
 `SIMPLIFY` (reads the simplify skill's SKILL.md by the path its instructions give), `WORK <file>` (writes and commits it), `ASKRUN <pid>` (asks the owner to run `kill <pid>`, `wsx project run`) and sends its result to `wsx task result -`, as the
 Pi adapter's instructions ask; a manager answers "pi answers: <first line>". The run then
@@ -154,7 +154,7 @@ def main():
     skills = re.search(r'not listed: read `(.+?)/<name>/SKILL\.md` when one fits\. Skills: (.*?)\. ', instructions)
     trace({'launch': True, 'session': session, 'model': option(argv, '--model'), 'cwd': os.getcwd(),
            'worker': worker, 'skills': skills and skills.group(2), 'talk_rule': "Judge from the owner's words" in instructions, 'rpc': '--mode' in argv and option(argv, '--mode') == 'rpc',
-           'no_tools': '--no-tools' in argv, 'no_session': '--no-session' in argv,
+           'instructions_chars': len(instructions), 'no_tools': '--no-tools' in argv, 'no_session': '--no-session' in argv,
            'thinking': option(argv, '--thinking'), 'argv': argv_shown(argv),
            'agent_dir': agent_dir, 'agent_dir_files': sorted(os.listdir(agent_dir)) if agent_dir else None,
            'models_json': models_json(agent_dir), 'extension': option(argv, '-e'), 'runner': runner})
@@ -200,6 +200,17 @@ def main():
                 'role': 'assistant', 'model': option(argv, '--model') or 'fake', 'stopReason': 'error',
                 'errorMessage': error, 'content': [],
                 'usage': {'input': 0, 'output': 0, 'cacheRead': 0, 'cacheWrite': 0, 'totalTokens': 0,
+                          'cost': {'input': 0, 'output': 0, 'cacheRead': 0, 'cacheWrite': 0, 'total': 0}}}})
+            emit({'type': 'agent_end', 'messages': [], 'willRetry': False})
+            emit({'type': 'agent_settled', 'aborted': False})
+            continue
+        if 'PITOOLEND' in own:
+            # ^ A turn that ends on a tool call, as a small model does at its context's end: a planning line, then the call.
+            emit({'type': 'message_end', 'message': {
+                'role': 'assistant', 'model': option(argv, '--model') or 'fake', 'stopReason': 'toolUse',
+                'content': [{'type': 'text', 'text': 'Let me start by understanding the current state.'},
+                            {'type': 'toolCall', 'id': 'c1', 'name': 'bash', 'arguments': {'command': 'git log'}}],
+                'usage': {'input': 100, 'output': 10, 'cacheRead': 0, 'cacheWrite': 0, 'totalTokens': 110,
                           'cost': {'input': 0, 'output': 0, 'cacheRead': 0, 'cacheWrite': 0, 'total': 0}}}})
             emit({'type': 'agent_end', 'messages': [], 'willRetry': False})
             emit({'type': 'agent_settled', 'aborted': False})

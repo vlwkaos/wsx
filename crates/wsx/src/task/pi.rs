@@ -339,6 +339,8 @@ struct Run {
     said: Vec<Block>,
     /// The characters of the run's assistant thinking.
     thought: usize,
+    /// The last assistant message called a tool.
+    ends_on_tool: bool,
     /// The skills the run `read` by path.
     skills_read: Vec<String>,
     stop: String,
@@ -437,6 +439,10 @@ impl Run {
             .get("content")
             .and_then(Value::as_array)
             .map_or(0, |content| thinking_chars(content));
+        self.ends_on_tool = message
+            .get("content")
+            .and_then(Value::as_array)
+            .is_some_and(|content| content.iter().any(|item| item["type"] == "toolCall"));
         self.stop = message["stopReason"].as_str().unwrap_or_default().into();
         self.error = message["errorMessage"].as_str().unwrap_or_default().into();
     }
@@ -471,6 +477,7 @@ impl Run {
             usage,
             background: 0,
             thought: run.thought,
+            ends_on_tool: run.ends_on_tool,
             skills_read: run.skills_read,
         }
     }

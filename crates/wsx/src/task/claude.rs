@@ -756,6 +756,7 @@ fn parse_line(value: &Value, turns: &mut Turns) -> Option<AgentLine> {
                 limit: usage_limit(value, turns.resets_at.take(), turns.window.take()),
                 background: turns.background,
                 thought: std::mem::take(&mut turns.thought),
+                ends_on_tool: false,
                 skills_read: std::mem::take(&mut turns.skills_read),
                 is_error,
                 subtype: str_field(value, "subtype"),

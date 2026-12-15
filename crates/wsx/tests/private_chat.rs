@@ -366,3 +366,34 @@ fn the_local_model_floor_makes_a_private_chat_with_no_agents_entry() {
         "{file}"
     );
 }
+
+/// An agent that may only answer is told the answer-first rules, not the lead's instructions, and
+/// its question comes last; a turn that ends on a tool call says so instead of posting its plan.
+#[test]
+fn an_answer_only_agent_gets_the_short_prompt_and_an_unanswered_turn_says_so() {
+    let model = TcpListener::bind("127.0.0.1:0").unwrap();
+    let fixture = fixture(model.local_addr().unwrap().port());
+    secret_chat(&fixture);
+    chat_runs_in(&fixture, "secret", "which model are you?");
+    let traces = fixture.traces();
+    let launch = traces
+        .iter()
+        .find(|line| line["launch"] == true)
+        .unwrap_or_else(|| panic!("no launch in {traces:?}"));
+    // ^ The lead's text is 37k chars, with its talk rule; the answer-first text is a few lines.
+    assert_eq!(launch["talk_rule"], false, "{launch}");
+    let chars = launch["instructions_chars"].as_u64().unwrap();
+    assert!((1..4096).contains(&chars), "{chars} chars: {launch}");
+    let message = traces
+        .iter()
+        .find_map(|line| line["message"].as_str())
+        .unwrap_or_else(|| panic!("no message in {traces:?}"));
+    let (_, question) = message
+        .rsplit_once("Answer this question first, in its language:\n")
+        .unwrap_or_else(|| panic!("{message}"));
+    assert!(question.ends_with("which model are you?"), "{message}");
+
+    // ^ The turn's last model message calls a tool: the chat says so, the planning line is no reply.
+    let said = chat_runs_in(&fixture, "secret", "PITOOLEND look at the project");
+    assert_eq!(said, "the local model ended without an answer");
+}

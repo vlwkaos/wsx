@@ -31,6 +31,7 @@ use wsx_core::task::chat_host::{
     Seen, Short,
 };
 use wsx_core::task::compose;
+use wsx_core::task::local;
 use wsx_core::task::policy;
 use wsx_core::task::replace::Binary;
 use wsx_core::task::stall;
@@ -65,6 +66,9 @@ is at its usage limit. You have no tools: you cannot read files, start tasks or 
 Answer the owner from the notes, the last exchanges and the ledger below, in a few short lines. \
 Say what you do not know. Promise nothing. The manager's agent reads your reply and answers the \
 owner itself when it returns; say so only if the owner asked for work.";
+/// The context past which a chat on a model that may only answer starts afresh: half of the
+/// 32768-token window the local model needs.
+const LOCAL_ROTATE_TOKENS: u64 = 16_384;
 /// How much of the notes a stand-in's prompt carries: the small model drowns in more.
 const STAND_IN_NOTES_BYTES: usize = 4096;
 /// A stand-in that has not answered by then has failed; a failed one is left alone this long.
@@ -942,7 +946,8 @@ impl ChatRunner {
             ids.push(id);
             taken.push(queued);
         }
-        if !said.is_empty() {
+        // ^ The small model that may only answer gets no more words after the question.
+        if !said.is_empty() && !self.answers_only() {
             text.push_str(&self.memory_matching(&said));
         }
         // ^ Events that go along must not take the owner's answer: a fresh turn of 2284 with
@@ -1074,7 +1079,8 @@ impl ChatRunner {
         }
         // ^ The ids of its last reply: a quote names a message by id, and the agent never sees
         // the ids of its own replies. Older ones: `wsx chat read`.
-        if !self.state.last_replies.is_empty() && !events_only {
+        let answers_only = self.answers_only();
+        if !self.state.last_replies.is_empty() && !events_only && !answers_only {
             let said: Vec<String> = self
                 .state
                 .last_replies
@@ -1083,7 +1089,9 @@ impl ChatRunner {
                 .collect();
             text.push_str(&format!("Your last reply: {}.\n\n", said.join(", ")));
         }
-        text.push_str(&self.open_questions());
+        if !answers_only {
+            text.push_str(&self.open_questions());
+        }
         if std::mem::take(&mut self.state.provisional) {
             text = self.provisional_note() + &text;
         }
@@ -1590,7 +1598,26 @@ impl ChatRunner {
     /// The context size past which the next turn starts a fresh conversation, for the adapter
     /// that runs.
     fn rotate_limit(&self) -> u64 {
-        chats_rotate_limit(self.rotate_tokens, &self.adapter)
+        let limit = chats_rotate_limit(self.rotate_tokens, &self.adapter);
+        // ^ The local model's window is 32768 tokens (docs/local-model.md): its conversation
+        // starts afresh at half of it, before a turn can fill the window and end unanswered.
+        match self.answers_only() {
+            true => limit.min(LOCAL_ROTATE_TOKENS),
+            false => limit,
+        }
+    }
+
+    fn role(&self) -> policy::Role {
+        match chats::runs_as_lead(&self.dir) {
+            true => policy::Role::Lead,
+            false => policy::Role::Chat,
+        }
+    }
+
+    /// Whether the agent that runs may only answer (`Policy::answers_only`): it is told the
+    /// answer-first rules and gets the question last, not the lead's text.
+    fn answers_only(&self) -> bool {
+        agent::policy(self.role(), &self.adapter, &self.model, &[]).answers_only()
     }
 
     /// The held turn of a switch in full: a new conversation never saw its messages.
@@ -1765,6 +1792,10 @@ impl ChatRunner {
         (again, taken): (&[u64], &[Queued]),
     ) -> Result<()> {
         let mut text = text.to_string();
+        let answers_only = self.answers_only();
+        // ^ A conversation of an agent that may only answer starts here: it gets the notes and
+        // the last exchanges with its question (`stand_in_prompt`).
+        let mut fresh = false;
         let model = self.turn_model(events_only);
         // ^ Claude's prompt cache lives 1 hour: a large conversation resumed later writes its
         // whole context again, so it starts afresh with the handover.
@@ -1843,11 +1874,14 @@ impl ChatRunner {
             if !resume {
                 self.state.turn_seen = None;
                 self.state.session_cost_micro_usd = 0;
-                if self.state.handover {
-                    text = self.handover() + &text;
-                    self.state.handover = false;
+                fresh = true;
+                if !answers_only {
+                    if self.state.handover {
+                        text = self.handover() + &text;
+                    }
+                    text = self.notes_preamble() + &text;
                 }
-                text = self.notes_preamble() + &text;
+                self.state.handover = false;
             }
             self.agent_in_copy = private_copy::exists(&self.dir);
             if resume && self.agent_in_copy && !had_copy {
@@ -1876,7 +1910,28 @@ impl ChatRunner {
             )?);
         }
         // ^ At the end, so a message still opens with its heading or the handover.
-        text = format!("{text}\n\n{}", self.ledger_summary());
+        let ledger = self.ledger_summary();
+        text = match answers_only {
+            true => {
+                let (notes, recent) = match fresh {
+                    true => (
+                        self.notes_preamble(),
+                        recent_exchanges(
+                            &self.dir.read_log().unwrap_or_default(),
+                            HANDOVER_ENTRIES,
+                        ),
+                    ),
+                    false => Default::default(),
+                };
+                let asked: Vec<u64> = taken
+                    .iter()
+                    .filter(|queued| queued.from == Author::Owner)
+                    .map(|queued| queued.id)
+                    .collect();
+                stand_in_prompt(&ledger, &notes, &recent, &text, &asked)
+            }
+            false => format!("{text}\n\n{ledger}"),
+        };
         self.save();
         const NOT_RUNNING: &str = "the chat agent is not running";
         if self.agent_model != model {
@@ -1947,10 +2002,7 @@ impl ChatRunner {
         .into_iter()
         .chain(account_env(root.clone()))
         .collect();
-        let role = match chats::runs_as_lead(&self.dir) {
-            true => policy::Role::Lead,
-            false => policy::Role::Chat,
-        };
+        let role = self.role();
         let private = chats::is_private(&self.dir);
         // ^ Also when the owner's entry changed or went since (the lead's agent then runs).
         if private && !wsx_core::task::local::is_local(adapter, model) {
@@ -1982,24 +2034,30 @@ impl ChatRunner {
         }
         let skills = skills_link(&self.dir.path, root.as_deref())?;
         let settings = load_task_config(&self.main).unwrap_or_default();
-        let text = super::instructions::instructions(
-            &self.project,
-            &notes,
-            &skills_note(skills.as_deref()),
-            (&settings.workflow, policy.role),
-        );
-        let text = chat_preamble(
-            self.dir.named(),
-            &self.project,
-            &chats::goal(&self.dir),
-            &self.agent_name,
-        ) + &text;
-        let text = match private {
-            true => format!(
-                "{}\n\n{text}",
-                private_note(&self.dir.path, &self.main, copy.as_deref())
-            ),
-            false => text,
+        let note = private.then(|| private_note(&self.dir.path, &self.main, copy.as_deref()));
+        let text = match policy.answers_only() {
+            true => {
+                let name = model.rsplit('/').next().unwrap_or(model);
+                answer_instructions(name, note.as_deref())
+            }
+            false => {
+                let text = super::instructions::instructions(
+                    &self.project,
+                    &notes,
+                    &skills_note(skills.as_deref()),
+                    (&settings.workflow, policy.role),
+                );
+                let text = chat_preamble(
+                    self.dir.named(),
+                    &self.project,
+                    &chats::goal(&self.dir),
+                    &self.agent_name,
+                ) + &text;
+                match note {
+                    Some(note) => format!("{note}\n\n{text}"),
+                    None => text,
+                }
+            }
         };
         let cwd = copy.as_deref().unwrap_or(&self.main);
         let mut launch = Launch::new(cwd, boundary, &self.model, text);
@@ -2064,7 +2122,7 @@ impl ChatRunner {
         }
     }
 
-    fn on_result(&mut self, result: TurnResult) {
+    fn on_result(&mut self, mut result: TurnResult) {
         if result.answers_nothing() {
             return;
         }
@@ -2146,6 +2204,15 @@ impl ChatRunner {
         self.state.session_cost_micro_usd = result.usage.session_cost_micro_usd;
         self.state.context_tokens = context;
         self.state.last_reply_ms = now_unix_ms();
+        // ^ A turn that ended on a tool call has no answer; its text is the model's planning.
+        // The owner is told so, and an events turn stays quiet.
+        if result.ends_on_tool {
+            result.text = match (to.is_empty(), local::is_local(&adapter, &model)) {
+                (true, _) => "-".into(),
+                (false, true) => "the local model ended without an answer".into(),
+                (false, false) => "the agent ended without an answer".into(),
+            };
+        }
         let in_thinking = result.answered_in_thinking();
         let first = result.text.lines().next().unwrap_or_default().to_string();
         let written = self.write_reply(&result.text, to, Some(result.usage), None);
@@ -2494,12 +2561,35 @@ fn stand_in_instructions(name: &str, lead: &str, until: Option<&str>) -> String 
     let back_short = until.map_or(String::new(), |until| {
         format!(" and {lead} is back at {until}")
     });
+    let then = format!(
+        " Then say once, in one short line, that you are the stand-in ({name}){back_short}."
+    );
     format!(
-        "{STAND_IN}\n\nYou are {name}, a small local model, not Claude.{back} Start with the answer \
-         to the owner's question. Then say once, in one short line, that you are the stand-in \
-         ({name}){back_short}. Asked which model you are, say {name}. Reply in the owner's \
-         language (Korean when they write Korean), in at most 4 lines. Name a task's state only \
-         as its ledger line says it, copied; for any other task say you don't know."
+        "{STAND_IN}\n\nYou are {name}, a small local model, not Claude.{back} {}",
+        answer_first(name, &then)
+    )
+}
+
+/// What a chat whose agent may only answer is told: where it works (`note`, a private chat's),
+/// who it is and the answer-first rules, not the lead's instructions it cannot act on.
+fn answer_instructions(name: &str, note: Option<&str>) -> String {
+    let note = note.map_or(String::new(), |note| format!("{note}\n\n"));
+    format!(
+        "{note}You are {name}, a small local model, not Claude. {} Write more than that only \
+         when the owner asks for more. Use a tool only when the owner asks you to look at or \
+         change files.",
+        answer_first(name, "")
+    )
+}
+
+/// The rules measured on the small model (kaos train/standin/README.md "Results"), one owner for
+/// the stand-in and a chat that may only answer. `then` follows the first sentence.
+fn answer_first(name: &str, then: &str) -> String {
+    format!(
+        "Start with the answer to the owner's question.{then} Asked which model you are, say \
+         {name}. Reply in the owner's language (Korean when they write Korean), in at most 4 \
+         lines. Name a task's state only as its ledger line says it, copied; for any other task \
+         say you don't know."
     )
 }
 
@@ -2525,9 +2615,11 @@ fn stand_in_prompt(
         }
         prompt.push_str("\n\n");
     }
+    if !recent.is_empty() {
+        prompt.push_str(&format!("The last exchanges:\n{}\n\n", recent.join("\n")));
+    }
     prompt.push_str(&format!(
-        "The last exchanges:\n{}\n\nAnswer this question first, in its language:\n{held}",
-        recent.join("\n")
+        "Answer this question first, in its language:\n{held}"
     ));
     if asked.len() > 1 {
         let ids: Vec<String> = asked.iter().map(|id| format!("> message {id}")).collect();
@@ -2664,6 +2756,50 @@ mod stand_in_tests {
         assert!(
             unknown.contains("the stand-in (LFM3 1.7B). Asked which"),
             "{unknown}"
+        );
+    }
+
+    #[test]
+    fn an_agent_that_may_only_answer_gets_the_short_prompt() {
+        use policy::{Capability, Policy, Role, Trust};
+        // ^ The floor: `may = [answer]`, private. The lead of a Claude agent reads the ledger.
+        let floor = Policy::of(Trust::Untrusted, Role::Chat, Some(&[Capability::Answer])).private();
+        assert!(floor.answers_only());
+        assert!(!Policy::of(Trust::Trusted, Role::Lead, None).answers_only());
+        assert!(!Policy::of(
+            Trust::Untrusted,
+            Role::Chat,
+            Some(&[Capability::Read, Capability::Answer])
+        )
+        .private()
+        .answers_only());
+
+        let note = private_note(Path::new("/chat"), Path::new("/project"), None);
+        let said = answer_instructions("lfm3-coding", Some(&note));
+        assert!(said.len() < 4096, "{} chars", said.len());
+        assert!(said.starts_with(&note));
+        assert!(said.contains(
+            "You are lfm3-coding, a small local model, not Claude. Start with the answer"
+        ));
+        assert!(said.contains("Asked which model you are, say lfm3-coding."));
+        assert!(
+            !said.contains("wsx task") && !said.contains("ledger summary"),
+            "{said}"
+        );
+        // ^ The stand-in's own words and the chat's share the rules.
+        assert!(
+            stand_in_instructions("lfm3-coding", "claude", None).contains(&answer_first(
+                "lfm3-coding",
+                " Then say once, in one short line, that you are the stand-in (lfm3-coding)."
+            ))
+        );
+
+        // ^ A resumed conversation has no notes or exchanges: the ledger, then the question, last.
+        let held = "Owner (message 7):\n안녕, 지금 어떤 모델이야?\n\n";
+        let resumed = stand_in_prompt("Task 7: working", "", &[], held, &[7]);
+        assert_eq!(
+            resumed,
+            format!("Task 7: working\n\nAnswer this question first, in its language:\n{held}")
         );
     }
 

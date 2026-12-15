@@ -62,6 +62,9 @@ pub struct TurnResult {
     /// The characters of thinking text in the turn's main conversation: some of an answer can
     /// sit there, which no reader shows. ref: docs/tasks.md "Reply text"
     pub thought: usize,
+    /// The turn's last model message called a tool: its words are planning, not an answer.
+    /// Pi only (a Claude turn ends in its `result`).
+    pub ends_on_tool: bool,
     /// The skills whose file the agent read in the turn: Claude's `Read`, Pi's `read`.
     /// ref: docs/tasks.md "Workflow"
     pub skills_read: Vec<String>,
@@ -92,6 +95,7 @@ pub fn hung_turn(quiet: Duration) -> TurnResult {
         limit: None,
         background: 0,
         thought: 0,
+        ends_on_tool: false,
         skills_read: Vec::new(),
     }
 }

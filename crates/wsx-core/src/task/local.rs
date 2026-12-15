@@ -13,7 +13,7 @@ pub const FLOOR_PROVIDER: &str = "llama-wsx";
 const FLOOR_URL: &str = "http://127.0.0.1:8090";
 /// The floor's name in the registry, and its default model id.
 pub const FLOOR_NAME: &str = "local-model";
-const FLOOR_MODEL: &str = "lfm3-1.7b";
+const FLOOR_MODEL: &str = "lfm3-coding";
 
 /// The floor's endpoint: `LOCAL_MODEL_URL`, else the default of docs/local-model.md.
 pub fn floor_url() -> String {

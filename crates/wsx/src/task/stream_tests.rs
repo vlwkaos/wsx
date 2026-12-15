@@ -152,6 +152,7 @@ fn pi_reply_leaves_out_the_progress_line_before_a_tool_call() {
     // ^ Pi ends the first message "one" with a tool call and the second "two": two message_end events.
     let (lines, result) = run("pi", "text-tool-text", 0);
     assert_eq!(result.text, "two");
+    assert!(!result.ends_on_tool, "its last message is the answer");
     assert_eq!(counts(&result), (1478, 36, 1152, 0, 362));
     assert_eq!(result.usage.calls, 2);
     assert_eq!(result.usage.context_tokens, 185 + 1152);

@@ -34,7 +34,7 @@ fn the_floor_is_a_chat_agent_with_no_entry_and_a_private_chat_runs_on_it() {
         .clone();
     assert_eq!(
         (floor.adapter.as_str(), floor.model.as_str()),
-        ("pi", "llama-wsx/lfm3-1.7b")
+        ("pi", "llama-wsx/lfm3-coding")
     );
     assert!(local::is_local(&floor.adapter, &floor.model));
     for (name, agent) in &agents {
