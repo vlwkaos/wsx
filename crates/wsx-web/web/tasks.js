@@ -100,7 +100,7 @@ const ThreadRow = ({ row, onThread }) => {
         <span>· ${ago(Date.now() - (last ?? row).unix_ms)}</span></span>`} />`;
 };
 
-// The open list, pinned over the composer: Threads (every active thread, then the quiet ones,
+// The open list, pinned over the composer: Threads (the owner's turn first, then the rest by newest message,
 // as the server orders them, and the past ones behind their line) or Routines. A routine's row
 // moves the chat to its run.
 function Reservoir({ project, open, threads, routines, onRoutines, onRun, onThread, onClose }) {

@@ -420,7 +420,7 @@ pub fn read_since(log: &[ChatEntry], key: &str, unix_ms: u64) -> bool {
 pub enum ThreadLife {
     /// Something waits on the owner or the lead, or a message the owner has not read.
     Active,
-    /// Nothing waits and all is read: listed below the active ones.
+    /// Nothing waits and all is read: listed by its newest message among the others.
     Quiet,
     /// Quiet with no message for `tasks.chats.threadPastDays`: not listed, found by
     /// `wsx chat search` and the list's "Past threads".
@@ -473,18 +473,27 @@ pub fn set_life(rows: &mut [ChatRow], now: u64, past_days: u32) {
     }
 }
 
-/// The threads of `rows` by life (`set_life`), the past ones last: your turn, stopped, unread,
-/// then the lead's turn, the newest first. A reader leaves the past ones behind "Past threads".
+/// The threads of `rows`: those whose turn is the owner's (a question, a stopped task) first,
+/// then every other one by its newest message, so a reply in a thread brings it up; the past
+/// ones last. A reader leaves the past ones behind "Past threads".
 pub fn listed(rows: &[ChatRow]) -> Vec<&ChatRow> {
-    let rank = |row: &ChatRow| match row.thread_state {
-        _ if row.word == Some(Word::Stopped) => 1,
-        Some(ThreadState::YourTurn) => 0,
-        _ if row.unread => 2,
-        Some(ThreadState::LeadWorking) => 3,
-        _ => 4,
+    let owners = |row: &ChatRow| {
+        row.word == Some(Word::Stopped) || row.thread_state == Some(ThreadState::YourTurn)
+    };
+    let newest = |row: &ChatRow| {
+        row.last
+            .as_ref()
+            .map_or(0, |last| last.unix_ms)
+            .max(row.unix_ms)
     };
     let mut list: Vec<&ChatRow> = rows.iter().filter(|row| row.life.is_some()).collect();
-    list.sort_by_key(|row| (row.life, rank(row), std::cmp::Reverse(row.unix_ms)));
+    list.sort_by_key(|row| {
+        (
+            row.life == Some(ThreadLife::Past),
+            !owners(row),
+            std::cmp::Reverse(newest(row)),
+        )
+    });
     list
 }
 

@@ -162,15 +162,15 @@ fn an_unread_reply_lists_its_thread_until_the_owner_reads_it() {
             .map(|row| (row.key.clone(), row.thread_state))
             .collect::<Vec<_>>()
     };
-    // ^ reply-2's thread has the lead's newest reply (130) after the owner's last (120); reply-5's is the owner's.
-    assert_eq!(
-        keys(&rows),
-        [
-            ("reply-2".into(), Some(ThreadState::Done)),
-            ("reply-5".into(), Some(ThreadState::LeadWorking))
-        ]
-    );
-    // ^ Reading it clears the mark: it stays listed, quiet, below the one the lead has not answered.
+    // ^ reply-2's thread has the lead's newest reply (130) after the owner's last (120); reply-5's
+    // newest is the owner's (150), so it comes first: the list goes by each thread's newest message.
+    let order = [
+        ("reply-5".into(), Some(ThreadState::LeadWorking)),
+        ("reply-2".into(), Some(ThreadState::Done)),
+    ];
+    assert_eq!(keys(&rows), order);
+    assert!(listed(&rows)[1].unread);
+    // ^ Reading it clears the mark: it stays listed, quiet, in its place.
     let mut log = log;
     log.push(
         serde_json::from_value(json!({ "unix_ms": 200, "kind": "thread_read", "key": "reply-2" }))
@@ -180,13 +180,8 @@ fn an_unread_reply_lists_its_thread_until_the_owner_reads_it() {
     let mut rows = chat_rows(&refs, &[], &[], &[], &Names { own: "Atlas" });
     mark_unread(&mut rows, &log);
     set_life(&mut rows, 200, 3);
-    assert_eq!(
-        keys(&rows),
-        [
-            ("reply-5".into(), Some(ThreadState::LeadWorking)),
-            ("reply-2".into(), Some(ThreadState::Done))
-        ]
-    );
+    assert_eq!(keys(&rows), order);
+    assert!(!listed(&rows)[1].unread);
     // ^ Home's news of a reply in a thread ends with that read, and a later reply is news again.
     assert!(read_since(&log, "reply-2", 130) && !read_since(&log, "reply-2", 201));
 }
@@ -641,7 +636,8 @@ fn a_thread_is_active_quiet_then_past_and_a_new_message_brings_it_back() {
     );
     let mut seen = all.clone();
     seen.push(&read);
-    assert_eq!(life(&seen, 200), [task.clone(), thread(ThreadLife::Quiet)]);
+    // ^ Read and quiet, it keeps its place by its newest message (130), above the task (90).
+    assert_eq!(life(&seen, 200), [thread(ThreadLife::Quiet), task.clone()]);
     assert_eq!(
         life(&seen, 4 * DAY),
         [task.clone(), thread(ThreadLife::Past)]
