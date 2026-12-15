@@ -77,17 +77,21 @@ function StateMark({ task }) {
 export const TaskTitle = ({ title, id, state }) => html`
   <span class="row-title"><span class="row-label">${title}</span><span class="task-number">#${id}</span>${state && html`<span class="visually-hidden">, ${state}</span>`}</span>`;
 
-// The names of the owner's skills, read once per project when a screen first shows its words.
+// The owner's skills, read once per project (`GET api/tasks/<project>/skills`): the words of a
+// message are coloured by their names and the composer's `/` lists them, so both read the one
+// answer from `state.skills`, which the composer asks for as it opens. A failed read stays the
+// answer until `again`, so a screen's words do not ask on every render.
 // ^ The list needs task_act, as the composer it fills: a device that only views asks for nothing.
-const skillReads = new Set();
-function readSkills(project) {
-  if (!can("task_act") || skillReads.has(project)) return;
-  skillReads.add(project);
-  api(`api/tasks/${project}/mentions`).then(
-    (value) => update({ skills: { ...state.skills, [project]: value.skills.map((skill) => skill.name) } }),
-    // ^ Not read: the words stay plain; the next load of the page asks again.
-    () => {},
-  );
+const skillReads = new Map();
+/** @param {number | string} project @param {boolean} [again] @returns {Promise<void>} */
+export function readSkills(project, again = false) {
+  if (!can("task_act")) return Promise.resolve();
+  if (again || !skillReads.has(project)) {
+    skillReads.set(project, api(`api/tasks/${project}/skills`).then((value) => {
+      update({ skills: { ...state.skills, [project]: value.skills } });
+    }));
+  }
+  return /** @type {Promise<void>} */ (skillReads.get(project));
 }
 
 // `text` cut at its skill words: plain strings, and `{ word, name }` for `/<name>` (or the same
@@ -117,8 +121,8 @@ const escaped = (name) => name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 /** @param {number | string} project @param {string | null} [source] */
 export function withChips(project, source = null) {
   const named = state.projects.filter((other) => other.name).sort((left, right) => right.name.length - left.name.length);
-  const skills = state.skills[project];
-  if (!skills) readSkills(project);
+  const skills = state.skills[project]?.map((skill) => skill.name);
+  if (!skills) readSkills(project).catch(() => {});
   const key = `${project}/${source}/${named.map((other) => `${other.id}:${other.name}`)}/${skills}`;
   if (!chipWords.has(key)) {
     // ^ Whose a bare `#n` is: this project's, the sender's, or none (a sender the site does not grant).

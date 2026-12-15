@@ -112,6 +112,7 @@ pub(crate) fn routes() -> Table {
         .get("/api/tasks/{project}/chat", tasks_chat)
         .get("/api/tasks/{project}/chat/host", tasks_chat_host)
         .get("/api/tasks/{project}/chat/changes", tasks_chat_changes)
+        .get("/api/tasks/{project}/skills", tasks_skills)
         .get("/api/tasks/{project}/mentions", tasks_mentions)
         .get("/api/tasks/{project}/routines", tasks_routines)
         .post(
@@ -1620,6 +1621,15 @@ async fn tasks_chat_changes(
         crate::tasks::chat_changes(scope, query.chat.as_deref())
     })
     .map(Json)
+}
+
+async fn tasks_skills(
+    State(app): State<Shared>,
+    Paired(_): Paired,
+    UrlPath(project): UrlPath<u64>,
+) -> Outcome<Json<crate::tasks::Skills>> {
+    tasks_allowed(&app, true)?;
+    with_scope(&app, project, |scope| Ok(crate::tasks::skills(scope))).map(Json)
 }
 
 async fn tasks_mentions(

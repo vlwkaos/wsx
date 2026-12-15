@@ -12,7 +12,7 @@ import { readMap, useEffect, useState, writeMap } from "./lib.js";
  *   loaded: boolean, daemon: boolean, online: boolean, newBuild: string | null,
  *   build: import("../web-types/replies").SessionInfo["build"] | null,
  *   tasks: Record<number, import("../web-types/replies").Overview>,
- *   skills: Record<number, string[]>,
+ *   skills: Record<number, import("../web-types/replies").Command[]>,
  *   push: import("../web-types/replies").PushView | null,
  *   bar: string, hiddenTabs: string[],
  * }}
@@ -32,7 +32,7 @@ export const state = {
   build: null,
   // Each granted project's task overview by project id, with task_view (docs/web-client-tasks.md).
   tasks: {},
-  // The names of the owner's skills by project id, once read (task-words.js `readSkills`).
+  // The owner's skills by project id, once read (task-words.js `readSkills`).
   skills: {},
   // This device's notification switches and muted sessions (api/push), once read.
   push: null,

@@ -452,7 +452,7 @@ text: string, path: string | null,
  */
 gone: boolean, };
 export type MentionChat = { id: string, name: string, goal: string, project: string, };
-export type Mentions = { skills: Array<Command>, truncated: boolean, chats: Array<MentionChat>, };
+export type Mentions = { chats: Array<MentionChat>, };
 export type MessageKind = "prompt" | "steer" | "add";
 export type MessageState = "waiting" | "read" | "held" | "answered";
 export type NameView = { name: string, 
@@ -749,6 +749,7 @@ export type SessionView = { id: SessionId, label: string, project: ProjectRef, w
 conversation?: boolean | null, };
 export type Sibling = { at: number, of: number, };
 export type SiteInfo = { id: string, name: string, panels: Array<Panel>, capabilities: Array<Capability>, max_file_bytes: number, terminal: TerminalInfo, manage_projects: boolean, };
+export type Skills = { skills: Array<Command>, truncated: boolean, };
 export type Source = "capture" | "file" | "upload";
 export type Speaker = string;
 export type Started = { session_id: number, };

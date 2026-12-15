@@ -1467,12 +1467,28 @@ pub fn routine_act(scope: &Scope, name: &str, action: &str) -> Outcome<Routines>
     Ok(routines(scope))
 }
 
-/// What the lead composer lists: the owner's skills (`/`) and the open chats of every granted
-/// project (`@`) but the one the owner writes in (`chat`, else this project's main chat), each as
-/// `{id, name, project}`: `id` is what `wsx chat say --to` takes, `name` the shown name. The
-/// rows are the Home list's (`chat_contacts`). ref: docs/web-client-tasks.md "Project screen"
+/// The owner's skills the composer's `/` lists and the words of a message are coloured by: its
+/// own read, so `/` waits on no chat. ref: docs/web-client-tasks.md "Project screen"
+pub fn skills(scope: &Scope) -> Skills {
+    let listing = crate::commands::owner_skills(&scope.path);
+    Skills {
+        skills: listing.commands,
+        truncated: listing.truncated,
+    }
+}
+
+/// `GET api/tasks/<project>/skills`.
+#[derive(Serialize, TS)]
+pub struct Skills {
+    skills: Vec<crate::commands::Command>,
+    truncated: bool,
+}
+
+/// What the composer's `@` lists: the open chats of every granted project but the one the owner
+/// writes in (`chat`, else this project's main chat), each as `{id, name, project}`: `id` is what
+/// `wsx chat say --to` takes, `name` the shown name. The rows are the Home list's
+/// (`chat_contacts`). ref: docs/web-client-tasks.md "Project screen"
 pub fn mentions(app: &App, scope: &Scope, chat: Option<&str>) -> Outcome<Mentions> {
-    let skills = crate::commands::owner_skills(&scope.path);
     let current = chat
         .map(str::to_string)
         .or_else(|| store::main_chat(&scope.store))
@@ -1494,18 +1510,12 @@ pub fn mentions(app: &App, scope: &Scope, chat: Option<&str>) -> Outcome<Mention
         })
         .filter(|row| row.id != current)
         .collect();
-    Ok(Mentions {
-        skills: skills.commands,
-        truncated: skills.truncated,
-        chats,
-    })
+    Ok(Mentions { chats })
 }
 
 /// `GET api/tasks/<project>/mentions`.
 #[derive(Serialize, TS)]
 pub struct Mentions {
-    skills: Vec<crate::commands::Command>,
-    truncated: bool,
     chats: Vec<MentionChat>,
 }
 

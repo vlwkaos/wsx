@@ -21,7 +21,7 @@ import { shownTrays, TRAYS, trayCounts, trayWords, useTray } from "./trays.js";
 import { PanelsButton, PanelsPage } from "./panels.js";
 import { loadTasks } from "./task-api.js";
 import { Approval, AskActions, asThread, useRowAction } from "./asks.js";
-import { agentWords, skillCuts, TaskTitle, withChips } from "./task-words.js";
+import { agentWords, readSkills, skillCuts, TaskTitle, withChips } from "./task-words.js";
 
 // A count that ticks: it is a new element when it changes, which plays its entry.
 const Tick = ({ value }) => html`<span class="tick" key=${value}>${value}</span>`;
@@ -184,7 +184,7 @@ const chatOptions = (chats, query, store) => within(chats, query, (other) => `${
   };
 });
 
-// The owner's skills and the other chats, read once per chat while the page is open.
+// The other chats, read once per chat while the page is open.
 const mentionLists = new Map();
 function loadMentions(project, room) {
   const key = `${project}/${room ?? ""}`;
@@ -198,12 +198,12 @@ function loadMentions(project, room) {
 }
 
 const LIST_LABELS = { "#": "Tasks", "@": "Chats", "/": "Skills" };
-const emptyNote = (mark, tasks, mentions, failed, retry) => mark === "#" ? (tasks.length ? "No task matches that." : "This project has no task yet.")
+const emptyNote = (mark, tasks, mentions, skills, failed, retry) => mark === "#" ? (tasks.length ? "No task matches that." : "This project has no task yet.")
   : failed ? html`<span class="slash-failed" role="alert">${failed}</span>
     <button class="link-action" type="button" data-keep-focus onClick=${retry}>Retry</button>`
-  : !mentions ? "Loading…"
-  : mark === "@" ? (mentions.chats.length ? "No chat matches that." : "There is no other chat.")
-  : (mentions.skills.length ? "No skill matches that." : "You have no skills to lend the agents.");
+  : mark === "@" ? (!mentions ? "Loading…" : mentions.chats.length ? "No chat matches that." : "There is no other chat.")
+  : !skills ? "Loading…"
+  : (skills.length ? "No skill matches that." : "You have no skills to lend the agents.");
 
 // The `#` picker's tasks: the title and the task's state, then the `#n` it types and its status
 // sentence. A task done or closed more than a day ago folds away until the text after `#` names
@@ -241,13 +241,22 @@ function ManagerComposer({ project, room, thread = null, reply = null, onUnquote
   const [failed, setFailed] = useState("");
   const [attempt, setAttempt] = useState(0);
   const mark = typed?.mark;
+  // ^ The skills are read as the composer opens, so `/` lists them from memory (task-words.js
+  // `readSkills`); the other chats are read as `@` is first typed.
+  const skills = store.skills[project];
+  const [skillsFailed, setSkillsFailed] = useState("");
+  const askSkills = (again) => {
+    setSkillsFailed("");
+    readSkills(project, again).catch((failure) => setSkillsFailed(failure.message));
+  };
+  useEffect(() => askSkills(false), [project]);
   useEffect(() => {
-    if (mark !== "/" && mark !== "@") return undefined;
+    if (mark !== "@") return undefined;
     let current = true;
     setFailed("");
     loadMentions(project, room).then((value) => { if (current) setMentions(value); }, (failure) => { if (current) setFailed(failure.message); });
     return () => { current = false; };
-  }, [project, mark === "/" || mark === "@", attempt]);
+  }, [project, mark === "@", attempt]);
   // ^ A status sentence counts minutes, and a wait raises no event: read the tasks as `#` opens.
   useEffect(() => { if (mark === "#") loadTasks(project); }, [project, mark === "#"]);
   // ^ `#` lists tasks, `@` the other projects, `/` the owner's skills the lead can use. A pick
@@ -255,7 +264,7 @@ function ManagerComposer({ project, room, thread = null, reply = null, onUnquote
   const options = !typed ? null
     : mark === "#" ? taskOptions(tasks, typed.query)
     : mark === "@" ? chatOptions(mentions?.chats ?? [], typed.query, store)
-    : within(mentions?.skills ?? [], typed.query, (skill) => skill.name)
+    : within(skills ?? [], typed.query, (skill) => skill.name)
       .map((skill) => ({ key: skill.name, name: `/${skill.name}`, description: skill.description, source: "skill", insert: `/${skill.name} ` }));
   const listOpen = Boolean(options);
   useLayoutEffect(() => { if (listOpen) document.getElementById(`slash-${active}`)?.scrollIntoView({ block: "nearest" }); }, [active, listOpen]);
@@ -312,7 +321,7 @@ function ManagerComposer({ project, room, thread = null, reply = null, onUnquote
       mirror=${coloured && cuts.map((part) => typeof part === "string" ? part : html`<span class="composer-token">${part.word}</span>`)}
       list=${listOpen && html`<${Suggestions} label=${LIST_LABELS[mark]} active=${active} onHover=${setActive} onPick=${pick}
         options=${options}
-        notes=${[!options.length && emptyNote(mark, tasks, mentions, failed, () => setAttempt((count) => count + 1)), mark === "#" && foldedNote(tasks, typed?.query)]} />`}
+        notes=${[!options.length && emptyNote(mark, tasks, mentions, skills, mark === "/" ? skillsFailed : failed, mark === "/" ? () => askSkills(true) : () => setAttempt((count) => count + 1)), mark === "#" && foldedNote(tasks, typed?.query)]} />`}
       active=${listOpen && options.length ? `slash-${active}` : null}
       field=${{
         "aria-label": `Message to ${room ?? "the lead"}`, placeholder: "Message · # task @ chat / skill",
