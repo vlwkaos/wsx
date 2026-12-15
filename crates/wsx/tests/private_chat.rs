@@ -403,3 +403,45 @@ fn an_answer_only_agent_gets_the_short_prompt_and_an_unanswered_turn_says_so() {
     let said = chat_runs_in(&fixture, "secret", "PITOOLEND look at the project");
     assert_eq!(said, "the local model ended without an answer");
 }
+
+/// A saved conversation of an agent that may only answer, begun on other instructions, is not
+/// resumed: not with a context over its limit, nor with a small one that a warm change would
+/// message. Either way it starts afresh and its prompt holds no "instructions changed" block.
+#[test]
+fn an_answer_only_conversation_with_new_instructions_starts_afresh() {
+    let model = TcpListener::bind("127.0.0.1:0").unwrap();
+    let fixture = fixture(model.local_addr().unwrap().port());
+    for (chat, context) in [("big", 20_000u64), ("small", 10_000)] {
+        let made = fixture.wsx(&["chat", "new", chat, "--agent", "local", "--private"]);
+        assert!(made.status.success(), "{made:?}");
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_millis() as u64;
+        let state = json!({ "agent_session": "old-session", "instructions": "the lead's digest",
+                            "context_tokens": context, "last_reply_ms": now });
+        std::fs::write(
+            chat_dir(&fixture, chat).join("state.json"),
+            state.to_string(),
+        )
+        .unwrap();
+        chat_runs_in(&fixture, chat, "which model are you?");
+        let trace = std::fs::read_to_string(chat_dir(&fixture, chat).join("fake-claude.trace"))
+            .unwrap_or_default();
+        let traces: Vec<Value> = trace
+            .lines()
+            .filter_map(|line| serde_json::from_str(line).ok())
+            .collect();
+        let launch = traces.iter().find(|line| line["launch"] == true).unwrap();
+        assert_ne!(launch["session"], "old-session", "{chat}: {launch}");
+        let message = traces
+            .iter()
+            .find_map(|line| line["message"].as_str())
+            .unwrap_or_else(|| panic!("{chat}: no message in {traces:?}"));
+        assert!(
+            !message.contains("Your instructions changed"),
+            "{chat}: {message}"
+        );
+        assert!(message.contains("The last exchanges:"), "{chat}: {message}");
+    }
+}

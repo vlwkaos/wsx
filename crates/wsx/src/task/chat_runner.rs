@@ -1814,6 +1814,21 @@ impl ChatRunner {
                 Some(format!("idle over 60 min with {}k context", tokens / 1000)),
             );
         }
+        // ^ A conversation of the small model that may only answer is never resumed past its
+        // size limit: the check after a reply cannot stop one saved over it (`rotate_limit`).
+        if answers_only
+            && self.state.agent_session.is_some()
+            && self.state.context_tokens > self.rotate_limit()
+        {
+            let tokens = self.state.context_tokens;
+            self.rotate(
+                tokens,
+                Some(format!(
+                    "{}k context, over the model's limit",
+                    tokens / 1000
+                )),
+            );
+        }
         // ^ No turn runs here: a program updated since the agent started, a goal or a name the
         // owner changed since, or a copy of the project applied or dropped, is replaced by an
         // agent that resumes the same conversation (or, when the new instructions need it, a
@@ -1853,7 +1868,11 @@ impl ChatRunner {
             {
                 // ^ A warm small conversation takes the new instructions as a message: a
                 // rotation costs a cold start. A state with no digest cannot tell what changed.
-                let warm = self.state.instructions.is_some()
+                // ^ Not for the small model that may only answer: its window is too small to
+                // carry the old conversation and the new instructions, and the message would
+                // follow its question.
+                let warm = !answers_only
+                    && self.state.instructions.is_some()
                     && self.state.context_tokens < INSTRUCTION_MESSAGE_TOKENS
                     && now_unix_ms().saturating_sub(self.state.last_reply_ms) < PROMPT_CACHE_MS;
                 if warm {
