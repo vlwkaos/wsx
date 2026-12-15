@@ -31,7 +31,7 @@ use wsx_core::task::{
         ChatRequest, ChatResponse,
     },
     copy, ledger,
-    needs::{self, Ask, AskKind, Attention, Word},
+    needs::{self, Ask, AskKind, Attention, Home, Word},
     owner, pictures, stall, status,
     store::{self, ChatDir, TaskDir},
     view, HostRequest, LogEvent, MessageKind, TaskRecord, TaskState, WaitOn, MAX_MESSAGE_BYTES,
@@ -153,16 +153,19 @@ pub fn chat_overview(app: &App, scope: &Scope, chat: Option<&str>) -> Outcome<Ov
 /// The overview as chat `chat` shows it (`None`: the main chat): the tasks, needs
 /// and counts of what that chat owns (`chats::Viewer`), the rest of the body the same.
 fn overview_of(app: &App, scope: &Scope, chat: Option<&str>) -> Overview {
-    overview_in(app, scope, chat, &OnceCell::new())
+    let mut body = overview_body(app, scope, chat, &OnceCell::new());
+    live(scope, chat, &mut body);
+    body
 }
 
-/// `overview_of` with the project's For you items (`needs::Attention`) read at most once for a
-/// call that builds several overviews (`shared`).
-fn overview_in(
+/// The body of `overview_of` that is kept: with the project's `needs::Home` (the For you items
+/// and the rows of Home) read at most once for a call that builds several overviews (`shared`).
+/// It asks no host and no scheduler: `live` adds what changes with no file.
+fn overview_body(
     app: &App,
     scope: &Scope,
     chat: Option<&str>,
-    shared: &OnceCell<Attention>,
+    shared: &OnceCell<Home>,
 ) -> Overview {
     let settings = load_task_config(&scope.path).ok();
     // ^ The stamp comes before the build: a file that changes during it makes the next call build again.
@@ -177,30 +180,41 @@ fn overview_in(
         .get(&kept_as)
         .filter(|(kept, at, _)| *kept == key && at.elapsed() < OVERVIEW_TTL)
         .map(|(_, _, body)| body.clone());
-    let mut body = cached.unwrap_or_else(|| {
+    cached.unwrap_or_else(|| {
         let land_auto = settings.as_ref().is_some_and(|settings| settings.land_auto);
-        let you = shared.get_or_init(|| Attention::read(&scope.store, land_auto));
-        let mut body = build_overview(scope, settings.as_ref(), &viewer, you);
+        let home = shared.get_or_init(|| Home::read(&scope.store, land_auto));
+        let mut body = build_overview(scope, settings.as_ref(), &viewer, &home.attention);
         // ^ The main chat's overview (`chat` none) carries the rows of Home: one per open chat (`chat_contacts`).
         if chat.is_none() {
-            body.chats = Some(chat_contacts(app, scope, settings.as_ref(), &body, shared));
+            body.chats = Some(chat_contacts(home, &body, |name| {
+                overview_body(app, scope, Some(name), shared)
+            }));
         }
         locked(&app.overviews).insert(kept_as, (key, Instant::now(), body.clone()));
         body
-    });
-    body.busy = chat_busy(viewer_dir(scope, chat).as_ref());
-    // ^ Each row's `busy` is read on each call too, as the overview's.
-    for row in body.chats.iter_mut().flatten() {
-        let dir = viewer_dir(scope, (!row.row.main).then_some(row.row.name.as_str()));
-        row.busy = chat_busy(dir.as_ref());
+    })
+}
+
+/// What no file shows, read on each call: whether the viewing chat's lead and each row's works
+/// (every host asked at once, so a silent one holds back no other), the routine pill's counts
+/// (docs/web-client-tasks.md "Home": the scheduler's) and the header's "deploying" line (a process
+/// that was killed changes no file).
+fn live(scope: &Scope, chat: Option<&str>, body: &mut Overview) {
+    let mut asks = vec![viewer_dir(scope, chat)];
+    asks.extend(
+        body.chats
+            .iter()
+            .flatten()
+            .map(|row| viewer_dir(scope, (!row.row.main).then_some(row.row.name.as_str()))),
+    );
+    let busy = task::at_once(&asks, |dir| chat_busy(dir.as_ref()));
+    let mut busy = busy.into_iter();
+    body.busy = busy.next().unwrap_or(false);
+    for (row, busy) in body.chats.iter_mut().flatten().zip(busy) {
+        row.busy = busy;
     }
-    // ^ The routine pill's counts (docs/web-client-tasks.md "Home"): the scheduler's, not a store
-    // file's, so they are read on each call and not kept with the body.
     body.routines = ledger::routine_counts(&scope.path);
-    // ^ The header's "deploying" line: a process that was killed changes no file, so it too is
-    // read on each call.
     body.deploying = ledger::running_deploy(&scope.store);
-    body
 }
 
 /// What the strip, the inbox, the chips and the `#` picker need (`GET api/tasks/<project>`).
@@ -1152,41 +1166,36 @@ struct News {
     thread: Option<String>,
 }
 
-/// The open chats as Home rows: the row `chats::open_rows` builds (name, the first line of the
+/// The open chats as Home rows: the row `needs::Home` reads (name, the first line of the
 /// goal, `last_unix_ms`, `listed`, `main`, the pill `counts`) with the same web fields for every
 /// chat, read from that chat's own overview (`main_body` is the main chat's):
 /// `news` (`{unix_ms, text, thread}` of the newest reply or look that is news, or `null`),
 /// `asks` (its open questions), `first` (its most urgent need), `busy` (a turn runs now; read on
 /// each call); `last_reply` is the row's own (`chats::open_rows`) (docs/web-client-tasks.md "Home").
 fn chat_contacts(
-    app: &App,
-    scope: &Scope,
-    settings: Option<&wsx_core::model::workspace::TaskConfig>,
+    home: &Home,
     main_body: &Overview,
-    you: &OnceCell<Attention>,
+    own_overview: impl Fn(&str) -> Overview,
 ) -> Vec<ChatContact> {
-    let land_auto = settings.is_some_and(|settings| settings.land_auto);
-    task::chats::open_rows(
-        &scope.store,
-        you.get_or_init(|| Attention::read(&scope.store, land_auto)),
-    )
-    .into_iter()
-    .map(|(dir, mut row)| {
-        let own = match row.main {
-            true => main_body.clone(),
-            false => overview_in(app, scope, Some(dir.name()), you),
-        };
-        row.counts.get_or_insert_with(Default::default).threads = own.counts.threads;
-        ChatContact {
-            row,
-            news: own.news,
-            asks: own.counts.asks,
-            feed: own.feed,
-            first: own.for_you.into_iter().next(),
-            busy: false,
-        }
-    })
-    .collect()
+    home.chats
+        .iter()
+        .map(|(dir, row)| {
+            let mut row = row.clone();
+            let own = match row.main {
+                true => main_body.clone(),
+                false => own_overview(dir.name()),
+            };
+            row.counts.get_or_insert_with(Default::default).threads = own.counts.threads;
+            ChatContact {
+                row,
+                news: own.news,
+                asks: own.counts.asks,
+                feed: own.feed,
+                first: own.for_you.into_iter().next(),
+                busy: false,
+            }
+        })
+        .collect()
 }
 
 /// One Home row: an open chat's row with its overview's news, open questions, feed and most
@@ -2155,7 +2164,7 @@ fn watch_overview(app: &Arc<App>, scope: &Scope, watch: &mut Watch) {
         if chat.row.main {
             continue;
         }
-        let own = overview_of(app, scope, Some(name));
+        let own = overview_body(app, scope, Some(name), &OnceCell::new());
         // ^ A change of what a chat owns is published as a `tasks` event too: its page reads its own overview again.
         text.push_str(&serde_json::to_string(&own).unwrap_or_default());
         needs += waits(&own);
@@ -2398,10 +2407,9 @@ struct MediaRow {
 /// Every granted project's overview, for a page that just opened.
 pub fn overviews(app: &App) -> Outcome<Vec<Overview>> {
     let snapshot = chat::snapshot(&app.client)?;
-    Ok(scopes(&snapshot, &app.site.access)
-        .iter()
-        .map(|scope| overview(app, scope))
-        .collect())
+    let scopes = scopes(&snapshot, &app.site.access);
+    // ^ Each project at once: one with many chats or a silent host holds back no other.
+    Ok(task::at_once(&scopes, |scope| overview(app, scope)))
 }
 
 /// A commit id as `git log` takes it from the page: hex only, so it is never an option.
@@ -2525,6 +2533,42 @@ mod tests {
             .expect("the open ask is a mark");
         assert_eq!(ask.row.kind, task::chat::RowKind::Ask);
         assert_eq!(ask.attachments.as_ref().unwrap()[0].name, "shot.png");
+    }
+
+    /// The web's Home rows are the rows `needs::Home` reads (the TUI's Home reads the same): the
+    /// same chats with the same counts, and only a chat that is not the main chat asks its own
+    /// overview.
+    /// ref: docs/web-client-tasks.md "Home"
+    #[test]
+    fn the_web_home_rows_are_the_rows_of_needs_home() {
+        let _own = serial();
+        let _tmp_state = tempfile::tempdir().unwrap();
+        // SAFETY: `serial` holds the other tests off while the value is set and read.
+        unsafe { std::env::set_var("XDG_STATE_HOME", _tmp_state.path().canonicalize().unwrap()) };
+        for name in ["lead", "side", "third"] {
+            task::chats::create("store", name, None, None, false).unwrap();
+        }
+        let home = Home::read("store", false);
+        let asked = std::cell::RefCell::new(Vec::new());
+        let contacts = chat_contacts(&home, &Overview::default(), |name| {
+            asked.borrow_mut().push(name.to_string());
+            Overview::default()
+        });
+        let named = |rows: Vec<&task::chats::ChatRow>| {
+            rows.iter()
+                .map(|row| (row.name.clone(), row.main))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            named(contacts.iter().map(|contact| &contact.row).collect()),
+            named(home.chats.iter().map(|(_, row)| row).collect())
+        );
+        assert_eq!(contacts.len(), 3);
+        assert_eq!(
+            asked.borrow().len(),
+            2,
+            "the main chat's overview is the caller's"
+        );
     }
 
     /// A chat whose turns fail (the agent cannot start: a `stopped` entry, then the host's `bad`

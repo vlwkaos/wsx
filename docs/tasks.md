@@ -125,7 +125,7 @@ An `owner` wait's `waiting.reason` is the worker's whole summary (`text::questio
 
 ## Asks
 
-An **ask** is one thing that waits for the owner (`task::needs::Ask`), derived at each read from the task records, `approvals.jsonl` and the chat logs; nothing stores it. `needs::Attention::read` is the one reading: the web, the TUI, the ledger's `for_you`, the push and the counts all use it.
+An **ask** is one thing that waits for the owner (`task::needs::Ask`), derived at each read from the task records, `approvals.jsonl` and the chat logs; nothing stores it. `needs::Attention::read` is the one reading: the web, the TUI, the ledger's `for_you`, the push and the counts all use it. Home's read is `needs::Home` (an `Attention` and one row per open chat, `chats::open_rows`): files only, no git and no task's result, and `Home::read_all` reads the projects at once (`task::at_once`). The TUI's Home and the web's Home both list their chats from it; the ledger's `chats` stays for the lead, and its `recent` rows read their result file only for the `RECENT_TASKS` it keeps.
 
 | `kind` | Comes from | The owner |
 |---|---|---|

@@ -533,6 +533,28 @@ pub struct Attention {
     pub tasks: HashMap<String, Vec<TaskThread>>,
 }
 
+/// What Home shows of one project: its `Attention` and one row per open chat (`chats::open_rows`)
+/// with that attention's counts. Files only, no git and no task's result: the TUI's Home and the
+/// web's Home both read it, so they list the same chats. ref: docs/web-client-tasks.md "Home"
+pub struct Home {
+    pub attention: Attention,
+    pub chats: Vec<(ChatDir, chats::ChatRow)>,
+}
+
+impl Home {
+    pub fn read(project_id: &str, land_auto: bool) -> Self {
+        let attention = Attention::read(project_id, land_auto);
+        let chats = chats::open_rows(project_id, &attention);
+        Self { attention, chats }
+    }
+
+    /// `read` of each project (its store id and `land_auto`), the projects at once: one slow
+    /// project holds back no other. The homes come in the projects' order.
+    pub fn read_all(projects: &[(String, bool)]) -> Vec<Self> {
+        super::at_once(projects, |(id, land_auto)| Self::read(id, *land_auto))
+    }
+}
+
 /// A task as its thread: what the Threads list needs of one with no row in the chat's window.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct TaskThread {

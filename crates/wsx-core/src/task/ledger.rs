@@ -157,52 +157,57 @@ fn build_with(
                 continue;
             }
         };
+        if !record.state.is_open() {
+            // ^ Its title and result are read after the cut: only the `RECENT_TASKS` kept need them.
+            recent.push((record.updated_unix_ms, dir, record));
+            continue;
+        }
         let summary = task_summary(dir, record);
         let title = clip(summary.title.as_deref().unwrap_or_default(), TITLE_CHARS);
         // ^ Read once; the memo, the counts and the status all come from it.
         let result = read_result(dir);
-        if record.state.is_open() {
-            let mut row = open_row(
-                dir,
-                record,
-                &title,
-                &result,
-                &Around {
-                    records: &records,
-                    pending: &pending,
-                    chains: &chains,
-                },
-                now,
-            );
-            row["chat"] = json!(super::chats::owner(
-                record.owner_chat(),
-                &open_chats,
-                main_chat.as_deref()
-            ));
-            // ^ The main checkout's changed files this land would overwrite: pressing
-            // Land refuses until they are committed or stashed (docs/tasks.md "Ledger").
-            if record.state == TaskState::Ready {
-                row["land_blocked_by"] = json!(land_blockers_noted(record, &mut git));
-            }
-            open.push((
-                chains.order().iter().position(|id| *id == record.id),
-                record.id,
-                row,
-            ));
-        } else {
-            recent.push((record.updated_unix_ms, closed_row(record, &title, &result)));
+        let mut row = open_row(
+            dir,
+            record,
+            &title,
+            &result,
+            &Around {
+                records: &records,
+                pending: &pending,
+                chains: &chains,
+            },
+            now,
+        );
+        row["chat"] = json!(super::chats::owner(
+            record.owner_chat(),
+            &open_chats,
+            main_chat.as_deref()
+        ));
+        // ^ The main checkout's changed files this land would overwrite: pressing
+        // Land refuses until they are committed or stashed (docs/tasks.md "Ledger").
+        if record.state == TaskState::Ready {
+            row["land_blocked_by"] = json!(land_blockers_noted(record, &mut git));
         }
+        open.push((
+            chains.order().iter().position(|id| *id == record.id),
+            record.id,
+            row,
+        ));
     }
     // ^ Chain order, the one rule of every list (`chains::Chains`).
     open.sort_by_key(|(order, id, _)| (*order, *id));
-    recent.sort_by_key(|(updated, _)| std::cmp::Reverse(*updated));
+    recent.sort_by_key(|(updated, _, _)| std::cmp::Reverse(*updated));
     recent.truncate(RECENT_TASKS);
-    // ^ Read after the cut: a closed task's log is read only when its row stays.
-    for (_, row) in &mut recent {
-        if let Some((dir, _)) = tasks.iter().find(|(dir, _)| row["id"] == dir.id) {
+    let recent: Vec<Value> = recent
+        .into_iter()
+        .map(|(_, dir, record)| {
+            let summary = task_summary(dir, record);
+            let title = clip(summary.title.as_deref().unwrap_or_default(), TITLE_CHARS);
+            let mut row = closed_row(record, &title, &read_result(dir));
             row["usage"] = json!(usage::task(dir));
-        }
-    }
+            row
+        })
+        .collect();
     let copies: Vec<&Path> = records
         .iter()
         .filter(|record| record.state.is_open())
@@ -233,7 +238,7 @@ fn build_with(
         "routines": routines(main),
         // ^ Where the story of a closed task lives; the ledger keeps none (docs/tasks.md "Search").
         "history": "wsx chat search --task <n> | <words>",
-        "recent": recent.into_iter().map(|(_, row)| row).collect::<Vec<_>>(),
+        "recent": recent,
         "open": open.iter().map(|(_, _, row)| row.clone()).collect::<Vec<_>>(),
         "open_omitted": 0,
         // ^ Each request in words, as the web and the TUI show it ("Approve push #319 (2 commits)");

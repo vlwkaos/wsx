@@ -870,6 +870,24 @@ pub fn test_secs(var: &str, default: std::time::Duration) -> std::time::Duration
         .unwrap_or(default)
 }
 
+/// `read` of each item, all at once, in the items' order: a read that waits (a host that does
+/// not answer, a slow disk) holds back no other. A read that panics panics here.
+pub fn at_once<T: Sync, R: Send>(items: &[T], read: impl Fn(&T) -> R + Sync) -> Vec<R> {
+    std::thread::scope(|threads| {
+        let reads: Vec<_> = items
+            .iter()
+            .map(|item| threads.spawn(|| read(item)))
+            .collect();
+        reads
+            .into_iter()
+            .map(|read| {
+                read.join()
+                    .unwrap_or_else(|panic| std::panic::resume_unwind(panic))
+            })
+            .collect()
+    })
+}
+
 pub fn now_unix_ms() -> u64 {
     crate::fs_util::unix_ms(std::time::SystemTime::now()).unwrap_or(0)
 }

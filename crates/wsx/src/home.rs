@@ -12,7 +12,7 @@ use crate::{
         text_form::{dispatch_text_edit, TextForm},
     },
 };
-use serde_json::Value;
+use serde_json::{json, Value};
 use std::{
     cell::Cell,
     collections::{HashMap, HashSet},
@@ -22,7 +22,7 @@ use std::{
 use wsx_core::config::project::load_task_config;
 use wsx_core::task::{
     chats, chats_home, feed, ledger,
-    needs::ChatCounts,
+    needs::{self, ChatCounts},
     now_unix_ms, owner,
     store::{self, ChatDir, Stamp},
     usage,
@@ -272,7 +272,7 @@ impl Home {
         store::project_id(name, path)
     }
 
-    /// Start a check when none runs; the thread reads a ledger only when its stamp changed.
+    /// Start a check when none runs; the thread reads a project only when its stamp changed.
     fn check(&mut self) {
         let (tx, rx) = mpsc::sync_channel(1);
         let todo: Vec<_> = self
@@ -283,18 +283,7 @@ impl Home {
             .collect();
         self.pending = Some(rx);
         std::thread::spawn(move || {
-            let reads: Reads = todo
-                .into_iter()
-                .map(|(name, path, last)| {
-                    let now = store::stamp(&store::project_id(&name, &path));
-                    (last.as_ref() != Some(&now)).then(|| {
-                        let ledger = ledger::build_without_usage(&name, &path)
-                            .map_err(|error| format!("{name}: {error:#}"));
-                        (now, ledger)
-                    })
-                })
-                .collect();
-            let _ = tx.send(reads);
+            let _ = tx.send(read_homes(todo));
         });
         self.ask_busy();
     }
@@ -1224,6 +1213,40 @@ impl UsageView {
     }
 }
 
+/// Each project whose stamp changed, read at once as `needs::Home` (the chats and what waits for
+/// the owner, no git) with its routines, in the shape `build` and `routines_of` read.
+fn read_homes(todo: Vec<(String, PathBuf, Option<Stamp>)>) -> Reads {
+    let stamps: Vec<_> = todo
+        .iter()
+        .map(|(name, path, last)| {
+            let now = store::stamp(&store::project_id(name, path));
+            (last.as_ref() != Some(&now)).then_some(now)
+        })
+        .collect();
+    let mut reads: Reads = todo.iter().map(|_| None).collect();
+    let (mut ok, mut targets) = (Vec::new(), Vec::new());
+    for (at, ((name, path, _), stamp)) in todo.iter().zip(stamps).enumerate() {
+        let Some(stamp) = stamp else { continue };
+        match load_task_config(path) {
+            Ok(settings) => {
+                ok.push((at, stamp));
+                targets.push((store::project_id(name, path), settings.land_auto));
+            }
+            // ^ A project whose settings do not read shows the failure, as its ledger did.
+            Err(error) => reads[at] = Some((stamp, Err(format!("{name}: {error}")))),
+        }
+    }
+    for ((at, stamp), home) in ok.into_iter().zip(needs::Home::read_all(&targets)) {
+        let ledger = json!({
+            "chats": home.chats.iter().map(|(_, row)| json!(row)).collect::<Vec<_>>(),
+            "for_you": needs::rows(&home.attention.asks),
+            "routines": ledger::routines(&todo[at].1),
+        });
+        reads[at] = Some((stamp, Ok(ledger)));
+    }
+    reads
+}
+
 /// The rows of Home from each project's ledger (`None`: not read yet). A chat is one row, under
 /// its main project or the first project it runs in; Home lists the chats that are listed,
 /// newest message first.
@@ -1342,7 +1365,6 @@ fn line(chat: &Value, need: Option<&Value>, counts: &ChatCounts) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use serde_json::json;
 
     fn chat(name: &str, project: &str, main: bool, at: u64) -> Value {
         json!({ "name": name, "shown": name, "main": main, "projects": [project], "last_unix_ms": at,
@@ -1369,6 +1391,47 @@ mod tests {
         assert_eq!(line(&row, None, &counts), "a said");
         row["last_reply"] = Value::Null;
         assert_eq!(line(&row, None, &counts), "Nothing needs you");
+    }
+
+    /// The TUI's Home reads each project once as `needs::Home` (no ledger, no git), only when its
+    /// stamp changed, and keeps a project whose settings do not read as an error.
+    /// ref: docs/web-client-tasks.md "Home"
+    #[test]
+    fn the_check_reads_changed_projects_as_needs_home() {
+        let state = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../.work")
+            .join(format!("home-check-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&state);
+        std::fs::create_dir_all(&state).unwrap();
+        // SAFETY: the tests of this binary run one process each (nextest); none reads it meanwhile.
+        unsafe { std::env::set_var("XDG_STATE_HOME", state.canonicalize().unwrap()) };
+        let project = |name: &str| {
+            let path = state.join(name);
+            std::fs::create_dir_all(&path).unwrap();
+            (name.to_string(), path.canonicalize().unwrap(), None)
+        };
+        let todo = vec![project("alpha"), project("beta")];
+        for (name, path, _) in &todo {
+            let id = store::project_id(name, path);
+            chats::create(&id, &format!("{name}-lead"), None, None, false).unwrap();
+        }
+        let reads = read_homes(todo.clone());
+        for ((name, _, _), read) in todo.iter().zip(&reads) {
+            let (_, ledger) = read.as_ref().expect("a first read reads");
+            let ledger = ledger.as_ref().unwrap();
+            assert_eq!(ledger["chats"][0]["name"], format!("{name}-lead"));
+            assert_eq!(ledger["chats"][0]["main"], true);
+            assert!(ledger["for_you"].is_array());
+        }
+        // ^ The same stamp reads nothing.
+        let todo: Vec<_> = todo
+            .into_iter()
+            .zip(&reads)
+            .map(|((name, path, _), read)| {
+                (name, path, read.as_ref().map(|(stamp, _)| stamp.clone()))
+            })
+            .collect();
+        assert!(read_homes(todo).iter().all(Option::is_none));
     }
 
     /// The Routines screen lists every project's routines, from the ledgers' `routines` rows.
