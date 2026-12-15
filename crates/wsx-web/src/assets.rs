@@ -3,8 +3,10 @@
 //! index.html (base path, name), the manifest and the service worker. The theme's
 //! stylesheet is built in theme.rs.
 use crate::{devices::hex, site::Site};
+use flate2::{write::GzEncoder, Compression};
 use serde_json::json;
 use sha2::{Digest, Sha256};
+use std::{io::Write, sync::LazyLock, sync::OnceLock};
 
 const JS: &str = "text/javascript; charset=utf-8";
 const FILES: &[(&str, &str, &str)] = &[
@@ -125,6 +127,32 @@ pub struct Asset {
     pub pinned: bool,
     /// The body is gzip-compressed and is sent as it is.
     pub gzip: bool,
+    /// The place of the file in `FILES`, for `packed`.
+    text: Option<usize>,
+}
+
+impl Asset {
+    /// The body depends on the request's `Accept-Encoding`.
+    pub fn compressible(&self) -> bool {
+        self.gzip || self.text.is_some()
+    }
+
+    /// The text gzip-compressed, for a browser that accepts it: built once, on the first ask.
+    pub fn packed(&self) -> Option<&'static [u8]> {
+        let at = self.text?;
+        Some(PACKED[at].get_or_init(|| gzip(FILES[at].2)).as_slice())
+    }
+}
+
+/// One slot per `FILES` entry, so a file is compressed the first time a browser asks for it and never again.
+static PACKED: LazyLock<Vec<OnceLock<Vec<u8>>>> =
+    LazyLock::new(|| FILES.iter().map(|_| OnceLock::new()).collect());
+
+fn gzip(text: &str) -> Vec<u8> {
+    let mut encoder = GzEncoder::new(Vec::new(), Compression::best());
+    // ^ Writing to a Vec cannot fail.
+    let _ = encoder.write_all(text.as_bytes());
+    encoder.finish().unwrap_or_default()
 }
 
 pub fn find(name: &str) -> Option<Asset> {
@@ -133,20 +161,62 @@ pub fn find(name: &str) -> Option<Asset> {
         body,
         pinned,
         gzip,
+        text: None,
     };
     if name == MERMAID {
         return Some(asset(JS, MERMAID_GZIP, true, true));
     }
     let text = FILES
         .iter()
-        .find(|(file, _, _)| *file == name)
-        .map(|(_, content_type, body)| asset(content_type, body.as_bytes(), false, false));
+        .position(|(file, _, _)| *file == name)
+        .map(|at| {
+            let (_, content_type, body) = FILES[at];
+            Asset {
+                text: Some(at),
+                ..asset(content_type, body.as_bytes(), false, false)
+            }
+        });
     text.or_else(|| {
         FONTS
             .iter()
             .find(|(file, _)| *file == name)
             .map(|(_, body)| asset("font/woff2", body, true, false))
     })
+}
+
+/// The files a module imports from `./` (`import … from "./x.js"` and `import "./x.js"`, not `import("./x.js")`
+/// or a mention), by name: a `vendor/` path keeps its file name only.
+fn imports(body: &'static str) -> impl Iterator<Item = &'static str> {
+    body.match_indices("\"./").filter_map(|(at, _)| {
+        let before = body[..at].trim_end_matches(' ');
+        let static_import =
+            body[..at].ends_with(' ') && (before.ends_with("from") || before.ends_with("import"));
+        let rest = &body[at + 3..];
+        let file = rest.split('"').next().unwrap_or_default();
+        static_import.then(|| file.rsplit('/').next().unwrap_or(file))
+    })
+}
+
+/// A `modulepreload` link for every module `main.js` imports, however deep. The browser finds an import
+/// only once its importer has arrived, so without these a phone waits one round trip per level.
+fn preload(build: &str) -> String {
+    let mut seen = vec!["main.js"];
+    let mut at = 0;
+    while let Some(name) = seen.get(at).copied() {
+        at += 1;
+        let Some((_, _, body)) = FILES.iter().find(|(file, _, _)| *file == name) else {
+            continue;
+        };
+        for file in imports(body) {
+            if !seen.contains(&file) {
+                seen.push(file);
+            }
+        }
+    }
+    seen.iter()
+        .skip(1)
+        .map(|name| format!("<link rel=\"modulepreload\" href=\"assets/{build}/{name}\">"))
+        .collect()
 }
 
 pub struct Assets {
@@ -210,7 +280,9 @@ impl Assets {
             digest.update(body.as_bytes());
         }
         let build = hex(&digest.finalize()[..6]);
-        let index = index.replace("__WSX_BUILD__", &build);
+        let index = index
+            .replace("__WSX_PRELOAD__", &preload(&build))
+            .replace("__WSX_BUILD__", &build);
         // Offline shell: the page, the manifest, the scripts, and every theme file
         // except the large icon.
         let mut shell = vec!["./".to_owned(), "manifest.webmanifest".to_owned()];
@@ -280,14 +352,48 @@ mod tests {
             );
         }
         for (name, _, body) in FILES.iter().filter(|(name, ..)| name.ends_with(".js")) {
-            for import in body.split("from \"./").skip(1) {
-                let file = import.split('"').next().unwrap_or_default();
-                let file = file.rsplit('/').next().unwrap_or(file);
+            for file in super::imports(body) {
                 assert!(
                     names.contains(&file),
                     "{name} imports ./{file}, which FILES does not serve"
                 );
             }
         }
+    }
+
+    /// Home's own modules are preloaded with the build in their path, and the page's start file is the
+    /// script tag, not a link.
+    #[test]
+    fn the_index_preloads_every_module_main_imports() {
+        let links = super::preload("b1");
+        for name in ["home.js", "store.js", "preact.js", "markdown-it.js"] {
+            assert!(
+                links.contains(&format!("href=\"assets/b1/{name}\"")),
+                "{name} is not preloaded"
+            );
+        }
+        assert!(!links.contains("main.js"));
+        assert_eq!(
+            links.matches("modulepreload").count(),
+            links.matches("<link").count()
+        );
+    }
+
+    /// The text is compressed once, and it expands to the file as written.
+    #[test]
+    fn a_text_file_packs_to_gzip_that_reads_back() {
+        use std::io::Read;
+        let asset = super::find("home.js").unwrap();
+        let packed = asset.packed().unwrap();
+        assert!(asset.compressible() && packed.len() < asset.body.len() / 2);
+        let mut text = Vec::new();
+        flate2::read::GzDecoder::new(packed)
+            .read_to_end(&mut text)
+            .unwrap();
+        assert_eq!(text, asset.body);
+        assert!(super::find("JetBrainsMono-2.304-Bold.woff2")
+            .unwrap()
+            .packed()
+            .is_none());
     }
 }

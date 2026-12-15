@@ -2,10 +2,12 @@
 // (first visit: no HTTP cache, no service worker, cookie kept) and warm (the second visit). Headless
 // Chrome behind a shaped link and CPU. A bench, never a test.
 //   node scripts/bench-startup.mjs <site url> <pairing code> [runs]
+import fs from "node:fs";
 import http from "node:http";
+import http2 from "node:http2";
 import { launch, pair } from "./web-cdp.mjs";
 
-const [url, code, runs = "3", upstream = "4696"] = process.argv.slice(2);
+const [url, code, runs = "3", upstream = "4696", tls = ""] = process.argv.slice(2);
 const RTT = Number(process.env.BENCH_RTT_MS ?? 70);
 const KBPS = Number(process.env.BENCH_KBPS ?? 1250); // 10 Mbit/s down
 const CPU = Number(process.env.BENCH_CPU ?? 4); // a phone's CPU against this machine's
@@ -13,14 +15,21 @@ const CPU = Number(process.env.BENCH_CPU ?? 4); // a phone's CPU against this ma
 // (CDP's network emulation reaches only the page's): every reply waits one RTT (half before the request
 // is passed on, half after the reply head) and its body takes its size / KBPS on one shared link; an
 // event stream's chunks wait half an RTT. The site listens on <upstream> and answers to this URL's host.
+// The link speaks HTTP/2 over a certificate of the bench's own, as `tailscale serve` does: one connection
+// carries every request, where HTTP/1.1 would open 6 and queue the rest behind round trips.
+const CONNECTION = new Set(["connection", "transfer-encoding", "keep-alive", "upgrade", "proxy-connection"]);
 function shaper(port, to) {
   let linkFree = 0;
-  http.createServer((req, res) => {
+  const [key, cert] = tls.split(",").map((file) => fs.readFileSync(file));
+  http2.createSecureServer({ key, cert, allowHTTP1: true }, (req, res) => {
+    const headers = Object.fromEntries(Object.entries(req.headers).filter(([name]) => !name.startsWith(":")));
+    headers.host = req.headers[":authority"] ?? req.headers.host;
     setTimeout(() => {
-      const up = http.request({ host: "127.0.0.1", port: to, method: req.method, path: req.url, headers: req.headers }, (reply) => {
+      const up = http.request({ host: "127.0.0.1", port: to, method: req.method, path: req.url, headers }, (reply) => {
+        const sent = Object.fromEntries(Object.entries(reply.headers).filter(([name]) => !CONNECTION.has(name)));
         const stream = String(reply.headers["content-type"]).startsWith("text/event-stream");
         setTimeout(() => {
-          res.writeHead(reply.statusCode, reply.headers);
+          res.writeHead(reply.statusCode, sent);
           if (stream) reply.on("data", (chunk) => setTimeout(() => res.write(chunk), RTT / 2)).on("end", () => res.end());
         }, RTT / 2);
         if (stream) return;

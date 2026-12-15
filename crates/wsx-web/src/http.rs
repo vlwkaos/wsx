@@ -410,35 +410,43 @@ async fn built_asset(
 }
 
 fn immutable(asset: assets::Asset, headers: &HeaderMap) -> Response {
+    let accepts_gzip = headers
+        .get(header::ACCEPT_ENCODING)
+        .and_then(|value| value.to_str().ok())
+        .is_some_and(|value| {
+            value
+                .split(',')
+                .any(|coding| coding.trim().starts_with("gzip"))
+        });
+    // ^ Stored compressed only (the diagram library): every browser that runs the page accepts gzip.
+    if asset.gzip && !accepts_gzip {
+        return Fault::new(
+            406,
+            "gzip_required",
+            "this file is served gzip-compressed only",
+        )
+        .into_response();
+    }
+    // ^ A page and its modules go through a phone's link: the text is sent compressed where the browser accepts it.
+    let packed = accepts_gzip.then(|| asset.packed()).flatten();
+    let varies = asset.compressible();
     let mut response = (
         [
             (header::CONTENT_TYPE, asset.content_type),
             (header::CACHE_CONTROL, "public, max-age=31536000, immutable"),
         ],
-        asset.body,
+        packed.unwrap_or(asset.body),
     )
         .into_response();
-    if asset.gzip {
-        // Stored compressed only. Every browser that runs the page accepts gzip.
-        let accepted = headers
-            .get(header::ACCEPT_ENCODING)
-            .and_then(|value| value.to_str().ok())
-            .is_some_and(|value| {
-                value
-                    .split(',')
-                    .any(|coding| coding.trim().starts_with("gzip"))
-            });
-        if !accepted {
-            return Fault::new(
-                406,
-                "gzip_required",
-                "this file is served gzip-compressed only",
-            )
-            .into_response();
-        }
-        let headers = response.headers_mut();
-        headers.insert(header::CONTENT_ENCODING, HeaderValue::from_static("gzip"));
-        headers.insert(header::VARY, HeaderValue::from_static("accept-encoding"));
+    if varies {
+        response
+            .headers_mut()
+            .insert(header::VARY, HeaderValue::from_static("accept-encoding"));
+    }
+    if asset.gzip || packed.is_some() {
+        response
+            .headers_mut()
+            .insert(header::CONTENT_ENCODING, HeaderValue::from_static("gzip"));
     }
     response
 }
@@ -2908,4 +2916,54 @@ async fn secrets_passkey(
         },
     )?;
     Ok(Json(Done { ok: true }))
+}
+
+#[cfg(test)]
+mod asset_headers {
+    use super::*;
+
+    async fn served(name: &str, accept: Option<&'static str>) -> (Response, usize) {
+        let mut headers = HeaderMap::new();
+        if let Some(accept) = accept {
+            headers.insert(header::ACCEPT_ENCODING, HeaderValue::from_static(accept));
+        }
+        let response = immutable(assets::find(name).unwrap(), &headers);
+        let (parts, body) = response.into_parts();
+        let size = axum::body::to_bytes(body, usize::MAX).await.unwrap().len();
+        (Response::from_parts(parts, Body::empty()), size)
+    }
+
+    /// A phone gets the module compressed and cached for good; a client that does not accept gzip gets
+    /// the file as written, and both answers say they depend on the request.
+    #[tokio::test]
+    async fn a_module_goes_out_gzip_when_the_browser_accepts_it() {
+        let (plain, whole) = served("home.js", Some("br")).await;
+        assert!(plain.headers().get(header::CONTENT_ENCODING).is_none());
+        assert_eq!(plain.headers()[header::VARY], "accept-encoding");
+        let (packed, small) = served("home.js", Some("gzip, deflate, br")).await;
+        assert_eq!(packed.headers()[header::CONTENT_ENCODING], "gzip");
+        assert_eq!(packed.headers()[header::VARY], "accept-encoding");
+        assert_eq!(
+            packed.headers()[header::CACHE_CONTROL],
+            "public, max-age=31536000, immutable"
+        );
+        assert!(small * 2 < whole, "{small} of {whole} bytes");
+    }
+
+    /// The diagram library is stored compressed only, and a client without gzip is refused.
+    #[tokio::test]
+    async fn the_diagram_library_still_needs_gzip() {
+        let (refused, _) = served("mermaid-11.17.2.js", None).await;
+        assert_eq!(refused.status(), 406);
+        let (sent, _) = served("mermaid-11.17.2.js", Some("gzip")).await;
+        assert_eq!(sent.headers()[header::CONTENT_ENCODING], "gzip");
+    }
+
+    /// A font is already compressed: it is sent as it is and does not vary.
+    #[tokio::test]
+    async fn a_font_is_not_compressed_again() {
+        let (font, _) = served("JetBrainsMono-2.304-Bold.woff2", Some("gzip")).await;
+        assert!(font.headers().get(header::CONTENT_ENCODING).is_none());
+        assert!(font.headers().get(header::VARY).is_none());
+    }
 }

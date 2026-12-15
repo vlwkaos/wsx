@@ -19,7 +19,11 @@ self.addEventListener("activate", (event) => {
   );
 });
 
-// Shell files: network first so an update shows at once, cache when offline.
+// Shell files: from the cache first, the network only for a file it lacks. Every shell file is named
+// by its build or its content (`assets/<build>/…`, `theme/<hash>`), and the page and the manifest are of
+// the build this worker was made for, so the cache is never older than the page that asks. A new build
+// brings a new worker, which fills its own cache; the page offers the reload (docs/web-client.md "Build").
+// A network first here made every start wait one round trip for a page the cache already had.
 // API and media requests are never answered from this cache.
 self.addEventListener("fetch", (event) => {
   const url = new URL(event.request.url);
@@ -28,15 +32,14 @@ self.addEventListener("fetch", (event) => {
   const key = path === "" ? "./" : path;
   if (!SHELL.includes(key) && !LAZY.includes(key)) return;
   event.respondWith(
-    fetch(event.request)
+    caches.match(key, { cacheName: CACHE }).then((cached) => cached ?? fetch(event.request)
       .then((response) => {
         if (response.ok) {
           const copy = response.clone();
           caches.open(CACHE).then((cache) => cache.put(key, copy));
         }
         return response;
-      })
-      .catch(() => caches.match(key, { cacheName: CACHE }).then((cached) => cached ?? Response.error())),
+      })),
   );
 });
 

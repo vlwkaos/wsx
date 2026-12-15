@@ -2,7 +2,7 @@
 // The settings here are kept per device, except the reminder, which is the owner's (their config file).
 import { api, messageOf } from "./api.js";
 import { html, useEffect, useNow, useState } from "./lib.js";
-import { can, loadPush, MAX_TABS, shownTabs, pageBuild, reloadForBuild, replaceRoute, setMuted, state, tabs, update, useStore } from "./store.js";
+import { can, forgetSnapshot, loadPush, MAX_TABS, shownTabs, pageBuild, reloadForBuild, replaceRoute, setMuted, state, tabs, update, useStore } from "./store.js";
 import { confirmDialog, hasDarkScheme, scheme, setBar, setScheme, setTabHidden } from "./ui.js";
 import { Secrets } from "./secrets.js";
 import { AllUsage } from "./usage.js";
@@ -260,6 +260,7 @@ function General() {
     if (!sure) return;
     try {
       await api("api/logout", { method: "POST", json: {} });
+      forgetSnapshot();
       location.reload();
     } catch (failure) {
       setError(messageOf(failure));

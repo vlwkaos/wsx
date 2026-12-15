@@ -258,7 +258,9 @@ export async function launch({ captures, prefix, timeoutSeconds }) {
     "--headless=new", "--remote-debugging-port=0", `--user-data-dir=${profile}`,
     "--no-first-run", "--no-default-browser-check", "--disable-extensions",
     // ^ Inside a wsx task boundary Chrome cannot start its own sandbox: CHROME_NO_SANDBOX=1 there.
-    ...(process.env.CHROME_NO_SANDBOX ? ["--no-sandbox"] : []), "about:blank",
+    ...(process.env.CHROME_NO_SANDBOX ? ["--no-sandbox"] : []),
+    // ^ CHROME_ARGS: more flags, space separated (the startup bench trusts its own certificate).
+    ...(process.env.CHROME_ARGS ? process.env.CHROME_ARGS.split(" ") : []), "about:blank",
   ], { stdio: ["ignore", "ignore", "pipe"] });
   // Chrome still writes its profile while it exits: wait for it, then remove the profile.
   // Once only, whichever way this process ends.

@@ -4,7 +4,7 @@
 // task_view), the rest beside it.
 import { ApiError, api, openEvents, pageId, QUIET_MS, messageOf } from "./api.js";
 import { html, Icon, render, useEffect, useLayoutEffect, useRef } from "./lib.js";
-import { askPlace, can, chatHash, events, openNotified, leaveFor, noteBuild, parseRoute, replaceRoute, restorePlace, shownTabs, shows, sheetSuffix, state, tabs, trace, trackHistory, update, useRoute, useStore } from "./store.js";
+import { forgetSnapshot, goLive, restoreSnapshot, askPlace, can, chatHash, events, openNotified, leaveFor, noteBuild, parseRoute, replaceRoute, restorePlace, shownTabs, shows, sheetSuffix, state, tabs, trace, trackHistory, update, useRoute, useStore } from "./store.js";
 import { placesOf } from "./places.js";
 import { Home } from "./home.js";
 import { applyBar, applyScheme, applyTabs, Notices, toast, useWide } from "./ui.js";
@@ -231,10 +231,24 @@ function reread() {
   for (const name of ["manager", "task"]) relay(name);
 }
 
+// ^ index.html's "Loading…" placeholder is not Preact's: a first render adopts an
+// existing child only of the same element type, and the app's root is a div, so the
+// placeholder would stay beside the app and take half of the screen.
+let mounted = false;
+function mount() {
+  if (mounted) return;
+  mounted = true;
+  const root = document.getElementById("app");
+  if (!root) throw new Error("the page has no #app");
+  root.replaceChildren();
+  render(html`<${App} />`, root);
+}
+
 function start(session) {
   /** @type {number | null} */
   let offline = null;
   update({ site: session.site, device: session.device, build: session.build });
+  goLive();
   noteBuild(session.build?.id);
   noteUpgrade(session.upgrade_failed);
   const resume = openEvents({
@@ -252,7 +266,7 @@ function start(session) {
       noteDecisions(data);
       update({ tasks: { ...state.tasks, [data.project]: data } });
     },
-    revoked: () => location.reload(),
+    revoked: () => { forgetSnapshot(); location.reload(); },
     // ^ docs/web-client.md "Notices": a deploy restarts the server in about 3 s; the page says
     // "Connection lost" only when the stream stays away longer.
     down: () => {
@@ -285,13 +299,7 @@ function start(session) {
   document.addEventListener("visibilitychange", back);
   addEventListener("hashchange", () => tellPresence(false));
   document.addEventListener("visibilitychange", () => tellPresence(false));
-  // ^ index.html's "Loading…" placeholder is not Preact's: a first render adopts an
-  // existing child only of the same element type, and the app's root is a div, so the
-  // placeholder would stay beside the app and take half of the screen.
-  const root = document.getElementById("app");
-  if (!root) throw new Error("the page has no #app");
-  root.replaceChildren();
-  render(html`<${App} />`, root);
+  mount();
   if ("serviceWorker" in navigator) {
     navigator.serviceWorker.register("sw.js", { scope: "./" }).catch(() => {});
     // ^ A tap on a notification keeps its place in the worker (sw.js `notificationclick`); the page
@@ -313,13 +321,18 @@ function start(session) {
 async function boot() {
   const root = document.getElementById("app");
   if (!root) throw new Error("the page has no #app");
+  // ^ Home from the last lists this device kept, before the server answers (docs/web-client.md "First
+  // paint"); a pairing link means this device is not paired, so it has none to show.
+  if (!linked && restoreSnapshot()) mount();
   // Only the session request decides between the app, pairing and the error page: a
   // fault inside the started app must not draw a second screen beside it.
   let session;
   try {
     session = await api("api/session");
   } catch (error) {
+    if (mounted) { render(null, root); mounted = false; }
     if (error instanceof ApiError && error.status === 401) {
+      forgetSnapshot();
       render(html`<${Pair} linked=${linked} onPaired=${() => { render(null, root); boot(); }} />`, root);
     } else {
       render(html`

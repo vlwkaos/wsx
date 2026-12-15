@@ -66,11 +66,48 @@ export function loadPush() {
 export async function setMuted(session, muted) {
   update({ push: await api("api/push/mute", { method: "POST", json: { session, muted } }) });
 }
+// ^ The last lists the server sent, kept on this device so the next start paints Home from them at once
+// while the network answers (docs/web-client.md "First paint"). Only a page the server has answered
+// writes it, and a build reads only its own: the shape may change between builds.
+const snapshotKey = () => `wsx.snapshot:${new URL(document.baseURI).pathname}`;
+const SNAPSHOT_EVERY_MS = 2000;
+let live = false;
+/** @type {ReturnType<typeof setTimeout> | undefined} */
+let saving;
+export function restoreSnapshot() {
+  try {
+    const saved = JSON.parse(localStorage.getItem(snapshotKey()) ?? "null");
+    if (saved?.build !== pageBuild || !saved.site) return false;
+    update({ site: saved.site, device: saved.device, projects: saved.projects, sessions: saved.sessions, tasks: saved.tasks, loaded: true, daemon: true });
+    return true;
+  } catch { return false; }
+}
+/** The device is unpaired or the server refused it: nothing of its lists stays behind. */
+export function forgetSnapshot() {
+  live = false;
+  clearTimeout(saving);
+  saving = undefined;
+  try { localStorage.removeItem(snapshotKey()); } catch { /* storage may be off: nothing was kept */ }
+}
+/** The server answered this page: from now on its lists are the ones to keep. */
+export function goLive() {
+  live = true;
+  keepSnapshot();
+}
+function keepSnapshot() {
+  if (!live || saving) return;
+  saving = setTimeout(() => {
+    saving = undefined;
+    const { site, device, projects, sessions, tasks } = state;
+    try { localStorage.setItem(snapshotKey(), JSON.stringify({ build: pageBuild, site, device, projects, sessions, tasks })); } catch { /* full or off: the next start waits for the network */ }
+  }, SNAPSHOT_EVERY_MS);
+}
 const listeners = new Set();
 let version = 0;
 export function update(patch) {
   Object.assign(state, patch);
   version += 1;
+  if ("projects" in patch || "sessions" in patch || "tasks" in patch) keepSnapshot();
   showBadge();
   for (const listener of listeners) listener();
 }
