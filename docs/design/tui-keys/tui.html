@@ -1,0 +1,113 @@
+<!doctype html><meta charset="utf-8"><title>TUI keys: pictures</title>
+<style>
+html,body{margin:0;background:#0f1116}
+body{padding:12px;width:max-content}
+#screen{font:14px/18px Menlo,"DejaVu Sans Mono",monospace;color:#e0e5ed;background:#0b0d10;width:max-content}
+.r{white-space:pre;height:18px}
+.m{color:#8f98a6}.s{color:#636c7b}.a{color:#6699ff}.ok{color:#58be70}.i{color:#e2be76}.e{color:#ea697e}.wa{color:#e0975b}.w{color:#89dc9e}
+.b{font-weight:bold}.rev{background:#6699ff;color:#0b0d10;font-weight:bold}.revw{background:#e2be76;color:#0b0d10;font-weight:bold}
+.sel{background:#242b37}.btn{background:#242b37}.dim{background:#161b24}
+</style>
+<body><div id="screen"></div>
+<script>
+// Mock of the planned chat-mode footer (docs/design/tui-keys/README.md). A screen is W x H cells; a row that is
+// not exactly W cells is a mistake: the render run fails on it. Footer rows follow `fit_hints`: hints joined by two
+// spaces, cut before the first one that does not fit, after the mode badge.
+const params = new URLSearchParams(location.search);
+const W = Number(params.get("w") || 120), H = Number(params.get("h") || 40), name = params.get("screen") || "normal-main";
+const problems = [];
+const cw = (s) => [...s].length;
+const sp = (x) => (typeof x === "string" ? ["", x] : x);
+const width = (line) => line.reduce((n, x) => n + cw(sp(x)[1]), 0);
+const pad = (line, n, cls = "") => (width(line) < n ? [...line, [cls, " ".repeat(n - width(line))]] : line);
+const cut = (text, n) => (cw(text) > n ? [...text].slice(0, n - 1).join("") + "…" : text);
+const wrap = (text, n) => { const out = []; let cur = ""; for (const w of text.split(" ")) { if (cur && cw(cur + " " + w) > n) { out.push(cur); cur = w; } else cur = cur ? cur + " " + w : w; } if (cur) out.push(cur); return out; };
+const tint = (line, cls) => line.map((x) => { const [c, t] = sp(x); return [`${c} ${cls}`.trim(), t]; });
+const R = (...spans) => spans;
+const blank = [];
+const bottom = (log, rows) => { const keep = log.slice(-rows); return [...Array.from({ length: rows - keep.length }, () => []), ...keep]; };
+const beside = (left, LW, right, rows) => Array.from({ length: rows }, (_, i) => [...pad(left[i] ?? [], LW), ["s", "│"], ...(right[i] ?? [])]);
+
+// The footer: badge, then as many hints as fit (`fit_hints`). A hint is "(key)word" with the key inside the word.
+function footer(cols, badge, cls, hints) {
+  const b = ` ${badge} `;
+  let out = "";
+  for (const h of hints) { const next = out ? `${out}  ${h}` : h; if (cw(b) + 1 + cw(next) > cols) break; out = next; }
+  const spans = [[cls, b], " "];
+  out.split("  ").forEach((h, i) => { const m = h.match(/^\((.+?)\)(.*)$/); if (i) spans.push("  "); spans.push(["a", `(${m[1]})`], ["m", m[2]]); });
+  return pad(spans, cols);
+}
+
+const SIDE = 34;
+const sidebar = (rows) => [
+  [["a b", "Home"], ["m", "  Activity  Routines"]],
+  [["a", "● "], ["b", "wsx"], ["w", " ⠹"]],
+  [["m", "    land #671 when it is green"]],
+  [["wa b", "  Docs"], ["wa", "  your turn"]],
+  [["m", "    approve: bash cargo nextest"]],
+  [["b", "  Release notes"]],
+  [["m", "    draft sent"]],
+].slice(0, rows);
+
+const card = (c, selected, thread, write) => {
+  const title = thread ? "Your turn · Approve: bash cargo nextest run (a-93)" : "Your turn · Approve: land #671 (a-91)";
+  const first = pad([["e", "▎ "], ["wa", cut(title, c - 3)]], c);
+  if (!selected) return [first];
+  if (write) return [tint(first, "dim")];
+  return [tint(first, "sel"), tint(pad([["e", "▎ "], ["btn", "[ Deny ]"], "  ", ["btn", "[ Approve ]"]], c), "sel")];
+};
+const say = (t, c) => wrap(t, c - 4).map((l) => R(["m", "  "], l));
+const lead = (time) => R(["i b", "Lemur"], ["s", " (lead)"], ["s", `  ${time}`]);
+
+function screen(cols, rows, { write, thread }) {
+  const c = cols >= 100 ? cols - SIDE - 1 : cols;
+  const who = thread ? "wsx › Thread" : "wsx";
+  const count = "2 for you";
+  const head = pad([["a b", who], ["m", cut(" · Lemur (lead) · opus", c - cw(who) - count.length - 2)]], c - count.length);
+  const log = thread
+    ? [R(["a", "#671 "], ["m", "Threads list shows each thread's newest line"]), blank, lead("14:11"), ...say("The worker asks to run the whole test suite before it hands back.", c), ...card(c, true, true, write)]
+    : [R(["a b", "You"], ["s", "  14:02"], ["m", " ✔"]), R("  land #671 when it is green"), blank, lead("14:11"), ...say("#671 is green. I need your OK to land it.", c), ...card(c, true, false, write), blank, R(["m", "  ↳ "], ["i", "your turn"], ["m", " · 1 reply"])];
+  const input = write
+    ? [R(["a", "> "], thread ? "yes, run it" : "ok, land it", ["rev", " "])]
+    : [R(["m", "> (w)rite a message"])];
+  const hints = write
+    ? ["(enter)send", "(esc)back", "(⌥enter)new line", "(↑/↓)history", "(tab)pick"]
+    : ["(a)pprove", "(d)eny", "(w)rite", "(?)help", "(esc)back", "(j/k)move", "(f)ind", "(t)hreads", "(m)edia", "(s)hell"];
+  const foot = footer(c, write ? "WRITE" : "NORMAL", write ? "revw" : "rev", hints);
+  const logRows = rows - 2 - input.length - 1;
+  const main = [pad(head, c - count.length), ...[], [], ...bottom(log, logRows), ...input, foot];
+  main[0] = [...pad(head, c - count.length), ["m", count]];
+  main[1] = [];
+  main.splice(2, 0);
+  const body = main.slice(0, rows);
+  return cols >= 100 ? beside(sidebar(rows), SIDE, body, rows) : body;
+}
+
+const SCREENS = {
+  "normal-main": (c, r) => screen(c, r, { write: false, thread: false }),
+  "write-main": (c, r) => screen(c, r, { write: true, thread: false }),
+  "normal-thread": (c, r) => screen(c, r, { write: false, thread: true }),
+  "write-thread": (c, r) => screen(c, r, { write: true, thread: true }),
+};
+
+const lines = SCREENS[name](W, H).slice(0, H);
+while (lines.length < H) lines.splice(lines.length - 1, 0, []);
+const root = document.getElementById("screen");
+lines.forEach((line, i) => {
+  const w = width(line);
+  if (w > W) problems.push(`${name} ${W}x${H} row ${i + 1} is ${w} cells`);
+  const row = document.createElement("div");
+  row.className = "r";
+  row.style.width = `${W}ch`;
+  for (const x of pad(line, W)) {
+    const [cls, text] = sp(x);
+    const node = document.createElement("span");
+    node.className = cls;
+    node.textContent = text;
+    row.append(node);
+  }
+  root.append(row);
+});
+window.problems = problems;
+window.mockReady = true;
+</script>
