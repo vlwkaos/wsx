@@ -373,10 +373,12 @@ impl Policy {
         self
     }
 
-    /// The agent may not read the ledger or the chats: it can only answer, so it is told to
-    /// answer first, not what a lead does (`chat_runner::answer_first`).
+    /// The agent may do nothing but answer, recall and ask (the floor's `may = [answer]`): it
+    /// is told to answer first, not what a lead does (`chat_runner::answer_first`). An entry
+    /// whose `may` holds any other capability keeps the instructions for it.
     pub fn answers_only(&self) -> bool {
-        !self.allows(Capability::Read)
+        let talks = Caps::of(&[Capability::Answer, Capability::Recall, Capability::Ask]);
+        self.granted.minus(talks) == Caps::of(&[])
     }
 
     /// The strict profile applies.

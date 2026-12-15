@@ -2792,6 +2792,17 @@ mod stand_in_tests {
         )
         .private()
         .answers_only());
+        // ^ A hand-written entry with any capability besides answer, recall and ask keeps the
+        // lead's instructions for it, on a local model or not.
+        for may in [
+            [Capability::Answer, Capability::CreateTask],
+            [Capability::Answer, Capability::Direct],
+        ] {
+            assert!(!Policy::of(Trust::Untrusted, Role::Chat, Some(&may)).answers_only());
+        }
+        assert!(
+            Policy::of(Trust::Untrusted, Role::Chat, Some(&[Capability::Answer])).answers_only()
+        );
 
         let note = private_note(Path::new("/chat"), Path::new("/project"), None);
         let said = answer_instructions("lfm3-coding", Some(&note));
