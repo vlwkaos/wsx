@@ -72,7 +72,7 @@ function screen(cols, rows, { write, thread }) {
     : [R(["m", "> (w)rite a message"])];
   const hints = write
     ? ["(enter)send", "(esc)back", "(⌥enter)new line", "(↑/↓)history", "(tab)pick"]
-    : ["(a)pprove", "(d)eny", "(w)rite", "(?)help", "(esc)back", "(j/k)move", "(f)ind", "(t)hreads", "(m)edia", "(s)hell"];
+    : ["(a)pprove", "(d)eny", "(w)rite", "(esc)back", "(?)help", "(j/k)move", "(f)ind", "(t)hreads", "(m)edia", "(s)hell"];
   const foot = footer(c, write ? "WRITE" : "NORMAL", write ? "revw" : "rev", hints);
   const logRows = rows - 2 - input.length - 1;
   const main = [pad(head, c - count.length), ...[], [], ...bottom(log, logRows), ...input, foot];
