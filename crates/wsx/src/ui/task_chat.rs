@@ -181,9 +181,9 @@ pub fn render(frame: &mut Frame, area: Rect, chat: &ChatScreen, areas: &Areas) {
     }
 }
 
-/// The Threads list in place of the chat: two lines for each active thread, then the quiet ones
-/// (wsx-core `thread::listed`): its state and its first words, then what was said last in it and
-/// how long ago (`ChatRow::last`). The past ones are behind the last line.
+/// The Threads list in place of the chat: two lines for each thread, in `thread::listed`'s order, a
+/// quiet one muted: its state and its first words, then what was said last in it and how long ago
+/// (`ChatRow::last`). The past ones are behind the last line.
 fn render_threads(
     frame: &mut Frame,
     inner: Rect,
