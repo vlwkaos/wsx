@@ -203,7 +203,8 @@ fn make(main: &Path, revision: &str, path: &Path, branch: Option<&str>) -> Resul
 }
 
 fn fill(main: &Path, path: &Path, base: &str, branch: Option<&str>) -> Result<()> {
-    exclude_scratch(main)?;
+    // ^ Best effort: a copy never fails for it; the land refuses a committed picture anyway.
+    let _ = exclude_scratch(main);
     let mut groups = super::build::clone_groups(main, path)?;
     if branch.is_none() {
         let scratch = main.join(SCRATCH_DIR);
