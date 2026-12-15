@@ -1,5 +1,5 @@
-//! Chat mode (`wsx chat`): Home, the open chats of every project newest first, and the chat a row opens (`chat_view.rs`). Each project's
-//! ledger is read off the UI thread and read again when a file of its task store changes.
+//! Chat mode (`wsx chat`): Home, the open chats of every project newest first, and the chat a row opens (`chat_view.rs`). Each project is
+//! read (`needs::Home`, no git) off the UI thread and read again when a file of its task store changes.
 //! ref: docs/tasks.md "TUI", docs/web-client-tasks.md "Home"
 use crate::{
     action::Action,
@@ -166,14 +166,14 @@ impl TextForm for LineForm {
     }
 }
 
-/// What a project's last ledger read gave.
+/// What a project's last read gave: its `chats`, `for_you` and `routines`, as JSON rows.
 #[derive(Default)]
 struct Read {
     stamp: Option<Stamp>,
     ledger: Option<Value>,
 }
 
-/// A thread's answer: for each project the new stamp and ledger, none when it did not change.
+/// A thread's answer: for each project the new stamp and rows, none when it did not change.
 type Reads = Vec<Option<(Stamp, Result<Value, String>)>>;
 
 /// The spend screen (`u`): every project's spend and Claude's limits, by day.
@@ -1247,7 +1247,7 @@ fn read_homes(todo: Vec<(String, PathBuf, Option<Stamp>)>) -> Reads {
     reads
 }
 
-/// The rows of Home from each project's ledger (`None`: not read yet). A chat is one row, under
+/// The rows of Home from each project's read (`None`: not read yet). A chat is one row, under
 /// its main project or the first project it runs in; Home lists the chats that are listed,
 /// newest message first.
 fn build(projects: &[(String, PathBuf)], ledgers: &[Option<&Value>]) -> Vec<ChatRow> {
