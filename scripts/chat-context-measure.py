@@ -374,6 +374,13 @@ def run_rotation(days):
 
 # ---- the start block and old tool output -----------------------------------------------------
 
+def ts_ms(stamp):
+    try:
+        return int(datetime.datetime.strptime(stamp[:19], "%Y-%m-%dT%H:%M:%S").replace(tzinfo=datetime.timezone.utc).timestamp() * 1000)
+    except ValueError:
+        return 0
+
+
 def first_turn(path):
     for d in lines_of(path):
         if d.get("type") == "user" and isinstance(d["message"]["content"], str):
@@ -432,10 +439,7 @@ def run_start(days):
                     dec_bare_short += len(line) <= 40
         block = "\n".join(section_lines(text, r"The owner's answers to your questions"))
         answer_sections.append(len(block))
-        try:
-            now = datetime.datetime.strptime(ts[:19], "%Y-%m-%dT%H:%M:%S").replace(tzinfo=datetime.timezone.utc).timestamp() * 1000
-        except ValueError:
-            now = 0
+        now = ts_ms(ts)
         for m in re.finditer(r"- You asked \(reply (\d+)\): (.*)\n  Owner \(message (\d+)[^)]*\): (.*)", block):
             ask, question, ans, answer = int(m.group(1)), m.group(2), int(m.group(3)), m.group(4)
             ans_pairs += 1
@@ -537,13 +541,6 @@ THREAD_DAYS = 3
 THREAD_ROWS = 4
 
 
-def ts_ms(stamp):
-    try:
-        return int(datetime.datetime.strptime(stamp[:19], "%Y-%m-%dT%H:%M:%S").replace(tzinfo=datetime.timezone.utc).timestamp() * 1000)
-    except ValueError:
-        return 0
-
-
 def instruction_text(path):
     """The chat's instructions, as the real conversation was started with them (its attachment)."""
     for d in lines_of(path):
@@ -596,7 +593,7 @@ def replay_cases(days, count, seed=680):
                          "instructions": inst, "messages": [first] + followups,
                          "real": [next((r.get("text", "") for r in later if r.get("kind") == "reply" and m["id"] in r.get("answers", [])), "")[:1500]
                                   for m in [first] + followups],
-                         "reaction": [next((o["text"][:500] for o in owner if o["id"] > m["id"] and o["id"] not in [f["id"] for f in [m]]), "") for m in [first] + followups],
+                         "reaction": [next((o["text"][:500] for o in owner if o["id"] > m["id"]), "") for m in [first] + followups],
                          "before": [x for x in entries[:i] if x.get("id") != asked]})
     random.Random(seed).shuffle(pool)
     picked, per = [], collections.Counter()
@@ -686,7 +683,7 @@ def h1_text(case):
     return "\n".join(out)
 
 
-def claude_turn(case, text, session, resume, cap_left, label):
+def claude_turn(case, text, session, resume, label):
     inst = case["instructions"]
     settings = json.dumps({"attribution": {"commit": "", "pr": ""}, "autoMemoryEnabled": False})
     args = ["claude", "-p", "--output-format", "json", "--setting-sources", "project,local", "--disable-slash-commands",
@@ -749,7 +746,7 @@ def arm_run(case, arm, text0):
     rows = []
     for k, m in enumerate(case["messages"]):
         text = text0 if k == 0 else turn_text(m)
-        rows.append(claude_turn(case, text, session, k > 0, 0, "%s %s" % (case["messages"][0]["id"], arm)))
+        rows.append(claude_turn(case, text, session, k > 0, "%s %s" % (case["messages"][0]["id"], arm)))
     return rows
 
 

@@ -54,7 +54,7 @@ Already in the host: Bash output is capped at 8,000 characters (`BASH_MAX_OUTPUT
 
 ## The handover that was tried (H1)
 
-One section for each open thread (a row in the last 3 days, at most 4, and the thread of the owner's message): its root and its last 4 rows read by key, then the main chat's last 4 rows, in place of today's last 8. In the start: the bare decisions lines out, and the answers kept only when the ask is under 3 days old or the answer quotes it. Smaller by 0.4k to 14k characters (median 7k). Written by code from the log; no model call.
+One section for each open thread (a row in the last 3 days, at most 4, and the thread of the owner's message): its root and its last 4 rows read by key, then the main chat's last 4 rows, in place of today's last 8. In the start: the bare decisions lines out, and the answers kept only when the ask is under 3 days old or the answer quotes it. A median 5.6k characters smaller (up to 12k); in 2 of 12 cases (90, 393) the thread blocks outweigh what was cut and the start grows by 0.5k and 1.5k. Written by code from the log; no model call.
 
 ## Replay (12 real rotations, spend $19.24 of the $30 cap)
 
