@@ -472,6 +472,33 @@ pub enum ThreadLife {
     Past,
 }
 
+/// Where a thread opens, decided by what the owner reads next: the one rule both clients follow
+/// (docs/web-client-tasks.md "Task thread"). The web's `ThreadPage` and the TUI's `open_thread`
+/// read it from the thread's root; neither decides it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[serde(rename_all = "snake_case")]
+pub enum Opens {
+    /// At the row that asks: the owner's turn is there.
+    Ask,
+    /// At the top: a landed or closed task, whose title, what changed and proof come first.
+    Top,
+    /// At the newest message: the thread is still going.
+    End,
+}
+
+impl Opens {
+    /// A thread that asks opens at its ask; a task that is live or closed at its top; any other
+    /// at its end.
+    pub fn of(row: &ChatRow) -> Self {
+        match (row.thread_state, row.word) {
+            (Some(ThreadState::YourTurn), _) => Self::Ask,
+            (_, Some(Word::Live | Word::Closed)) => Self::Top,
+            _ => Self::End,
+        }
+    }
+}
+
 const DAY_MS: u64 = 24 * 60 * 60 * 1000;
 
 /// Set `life` on each thread root of `rows`, after its state (`mark_asks`, `task_roots`) and
@@ -512,6 +539,7 @@ pub fn set_life(rows: &mut [ChatRow], now: u64, past_days: u32) {
     for row in rows.iter_mut().filter(|row| row.thread_state.is_some()) {
         let at = newest.get(&row.key).copied().unwrap_or(row.unix_ms);
         row.last = last.remove(&row.key);
+        row.opens = Some(Opens::of(row));
         row.life = Some(if is_open(row) || row.unread {
             ThreadLife::Active
         } else if now.saturating_sub(at) < past {

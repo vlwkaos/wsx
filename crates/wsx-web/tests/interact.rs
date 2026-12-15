@@ -14,7 +14,8 @@
 //! messages with the error replies (web/threads.js `pageRows`, `failed-turns.test.mjs`) and that a
 //! screen's first read that fails is read again (web/lib.js `useCoalescedLoad`, `first-read.test.mjs`) and that a
 //! stand-in's reply and a message held by the lead's limit are drawn apart from the lead's (`limit.test.mjs`) and
-//! what a start paints before the server answers (web/store.js `restoreSnapshot`, `snapshot.test.mjs`).
+//! what a start paints before the server answers (web/store.js `restoreSnapshot`, `snapshot.test.mjs`) and
+//! what a task's story says at the head of its thread (web/story.js `TaskStory`, `task-story.test.mjs`).
 
 use std::path::Path;
 use std::process::Command;
@@ -40,6 +41,7 @@ fn interaction_recognizers() {
                 "push-tap.test.mjs",
                 "deploy.test.mjs",
                 "thread-aim.test.mjs",
+                "task-story.test.mjs",
                 "failed-turns.test.mjs",
                 "first-read.test.mjs",
                 "limit.test.mjs",

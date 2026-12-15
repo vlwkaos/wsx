@@ -452,13 +452,16 @@ export function useFollowEnd(name, ready) {
     settle();
   };
   // ^ A move the page makes for the reader (a find's current match): the log leaves the end
-  // and keeps the new place, so a later settle does not take it back.
+  // and keeps the new place, so a later settle does not take it back. `block: "start"` also holds it.
   const reveal = (row, block = "center") => {
     const element = node.current;
     if (!element || !row) return;
     restore.current = null;
     held.current = null;
     row.scrollIntoView({ block });
+    // ^ A row put at the top stays there until the reader scrolls: the rows around it still settle (a
+    // task's head above the asking bubble loads after the log opens), as for a place the reader left.
+    if (block === "start") restore.current = { row, offset: row.offsetTop - element.scrollTop };
     readEnd();
     mark();
   };

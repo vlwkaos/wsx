@@ -816,6 +816,9 @@ pub struct ChatRow {
     /// On a thread's root: where it is in its life (`thread::set_life`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub life: Option<super::thread::ThreadLife>,
+    /// On a thread's root: where the thread opens (`thread::Opens`, set by `thread::set_life`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub opens: Option<super::thread::Opens>,
     /// On a task's thread: the task's word, shown as the thread's state.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub word: Option<super::needs::Word>,
@@ -885,6 +888,7 @@ impl ChatRow {
             last: None,
             unread: false,
             life: None,
+            opens: None,
             word: None,
             listed_only: false,
             unnamed: None,

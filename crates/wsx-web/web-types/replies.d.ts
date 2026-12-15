@@ -466,6 +466,7 @@ export type NameView = { name: string,
 overrides: boolean, };
 export type News = { unix_ms: number, text: string, thread: string | null, };
 export type Num = number;
+export type Opens = "ask" | "top" | "end";
 export type Overlap = { id: number, count: number, complete: boolean, 
 /**
  * The meeting is by declared files, not by changed paths.
@@ -705,6 +706,10 @@ unread?: boolean,
  * On a thread's root: where it is in its life (`thread::set_life`).
  */
 life?: ThreadLife | null, 
+/**
+ * On a thread's root: where the thread opens (`thread::Opens`, set by `thread::set_life`).
+ */
+opens?: Opens | null, 
 /**
  * On a task's thread: the task's word, shown as the thread's state.
  */

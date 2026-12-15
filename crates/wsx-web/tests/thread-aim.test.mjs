@@ -75,7 +75,7 @@ function dialogLog(keys) {
   let top = 0;
   const rows = keys.map((key, at) => ({
     nodeType: 1, isConnected: true, dataset: { key, at: String(at + 1) }, offsetTop: at * ROW, offsetHeight: ROW,
-    scrollIntoView() { if (dialog.shown) top = Math.max(0, this.offsetTop - BOX / 2); },
+    scrollIntoView(options) { if (dialog.shown) top = Math.max(0, this.offsetTop - (options?.block === "start" ? 0 : BOX / 2)); },
   }));
   const log = {
     children: rows, style: {}, offsetWidth: 390, clientWidth: 390,
@@ -85,7 +85,9 @@ function dialogLog(keys) {
     get scrollTop() { return top; },
     set scrollTop(value) { if (dialog.shown) top = Math.min(Math.max(value, 0), this.scrollHeight - this.clientHeight); },
     getBoundingClientRect() { return { top: 0, bottom: this.clientHeight }; },
-    querySelector: (selector) => rows.find((row) => selector === `[data-key="${row.dataset.key}"]`) ?? null,
+    // ^ The first bubble that asks is the one at `asks`, when the thread has one.
+    querySelector: (selector) => selector === ".ask-bubble, .ask-options" ? (log.asks == null ? null : { closest: () => rows[log.asks] })
+      : rows.find((row) => selector === `[data-key="${row.dataset.key}"]`) ?? null,
     addEventListener() {}, removeEventListener() {},
   };
   return { dialog, log, rows };
@@ -121,3 +123,21 @@ test("a thread opened at a row waits for its dialog to show, then scrolls to the
   assert.equal(target.dataset.found, "", "marked");
   assert.equal(place.hash, "#/c/wsx/thread/task-4", "the route names the root now");
 });
+
+// ^ Where a task's thread opens is its root's `opens` (wsx-core `thread::Opens`): the head of the
+// task for `top`, its ask for `ask`, the end for `end` and for a root that says nothing.
+for (const [opens, expected, words] of [["top", 0, "the top, where the task's head is"], ["ask", 12 * ROW, "the first bubble that asks"], ["end", 21 * ROW - BOX, "the end"], [undefined, 21 * ROW - BOX, "the end"]]) {
+  test(`a thread whose root opens at ${opens} opens at ${words}`, () => {
+    place.hash = "#/c/wsx/thread/task-4";
+    const { dialog, log } = dialogLog(KEYS);
+    dialog.shown = true;
+    log.asks = 12;
+    const root = { ...rows[0], opens };
+    const page = mount(() => ThreadPage({ project: 1, item: "task-4", rows: [root, ...rows.slice(1)], draw: () => null, onClose() {}, onReply() {} }));
+    const ref = walk(page.render()).find((node) => String(node.props?.class).includes("thread-log")).ref;
+    if (typeof ref === "function") ref(log);
+    else ref.current = log;
+    page.flush();
+    assert.equal(log.scrollTop, expected);
+  });
+}

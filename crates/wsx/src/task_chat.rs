@@ -1033,6 +1033,25 @@ impl ChatScreen {
         self.scroll = 0;
         self.show_items();
         self.show_rows();
+        // ^ A thread opens where its root says (`thread::Opens`, the rule the web follows too). The
+        // scroll counts up from the newest line, where `Ask` and `End` start; `Top` is the oldest.
+        if self.opens() == Some(thread::Opens::Top) {
+            self.scroll_top();
+        }
+    }
+
+    /// Where the open thread opens, from its root row.
+    fn opens(&self) -> Option<thread::Opens> {
+        let key = self.thread.as_deref()?;
+        let root = self.all.iter().find(|row| row.key == key)?;
+        let root = root.thread.as_deref().unwrap_or(&root.key);
+        self.all.iter().find(|row| row.key == root)?.opens
+    }
+
+    /// The oldest line of the whole conversation: all of it is laid out.
+    fn scroll_top(&mut self) {
+        self.want.set(usize::MAX);
+        self.scroll = usize::MAX / 4;
     }
 
     /// Open the thread `key` of a chat just opened: after its first read, which says whether the
@@ -1836,11 +1855,7 @@ impl ChatScreen {
             }
             (Cmd::Newest, _) if self.around.is_some() => self.newest(),
             (Cmd::Newest, _) => self.scroll = 0,
-            (Cmd::Top, _) => {
-                // ^ The oldest line of the whole conversation: all of it is laid out.
-                self.want.set(usize::MAX);
-                self.scroll = usize::MAX / 4;
-            }
+            (Cmd::Top, _) => self.scroll_top(),
             (Cmd::Open, _) if self.link.is_some() => self.open_link(),
             (Cmd::Open, Some(Item::Task { key, .. })) => self.open_thread(Some(key)),
             (Cmd::Open, Some(Item::Copy(changes))) => self.open_copy(&changes),
@@ -3258,6 +3273,33 @@ mod tests {
         assert_eq!(sheet.lines.len(), 5, "only since..commit is shipped");
         chat.key(&Action::InputEscape);
         assert_eq!(chat.focus, Focus::Chat);
+    }
+
+    /// A thread opens where its root says (`thread::Opens`): a live or closed task at its top, a
+    /// working one (or any thread that is going) at its newest line, where the scroll counts from.
+    #[test]
+    fn a_task_thread_opens_at_its_top_when_the_task_is_done() {
+        let thread_of = |word: needs::Word, state: thread::ThreadState| {
+            let mut root = ChatRow::line("task-9".into(), 100, "#9 Rows".into());
+            root.word = Some(word);
+            root.thread_state = Some(state);
+            let mut reply = ChatRow::line("reply-1".into(), 110, "Landed.".into());
+            reply.thread = Some("task-9".into());
+            let mut rows = vec![root, reply];
+            thread::set_life(&mut rows, 200, 3);
+            let mut chat = ChatScreen::new("p".into(), PathBuf::from("/nonexistent"), None);
+            chat.all = rows;
+            chat.scroll = 5;
+            chat.open_thread(Some("task-9".into()));
+            chat.scroll
+        };
+        let (live, closed) = (needs::Word::Live, needs::Word::Closed);
+        let done = thread::ThreadState::Done;
+        assert_eq!(thread_of(live, done), usize::MAX / 4);
+        assert_eq!(thread_of(closed, done), usize::MAX / 4);
+        let working = thread_of(needs::Word::InProgress, thread::ThreadState::LeadWorking);
+        let asks = thread_of(needs::Word::Stopped, thread::ThreadState::YourTurn);
+        assert_eq!((working, asks), (0, 0));
     }
 
     #[test]

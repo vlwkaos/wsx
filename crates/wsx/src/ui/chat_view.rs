@@ -158,14 +158,31 @@ fn detail(task: &Value, rows: &[TaskRow]) -> Vec<Line<'static>> {
             label("State"),
             Span::styled(state.clone(), Style::default().fg(state_color(&state))),
             Span::styled(
-                task["status"]["label"]
-                    .as_str()
-                    .map(|status| format!("  {status}"))
-                    .unwrap_or_default(),
+                [
+                    task["status"]["label"].as_str().map(str::to_string),
+                    wsx_core::task::view::agent_label(&task["agent"]),
+                ]
+                .into_iter()
+                .flatten()
+                .map(|words| format!("  {words}"))
+                .collect::<String>(),
                 Style::default().fg(theme::TEXT_MUTED),
             ),
         ]),
     ];
+    // ^ A landed task's report reads first, as the web's thread opens on it (docs/web-client-tasks.md
+    // "Task thread"): what changed, what proves it, what is left (`ledger::closed_row`).
+    for (name, key) in [
+        ("Changed", "changed"),
+        ("Proof", "evidence"),
+        ("Left open", "left_open"),
+    ] {
+        let said = task[key].as_array().into_iter().flatten();
+        for (nth, line) in said.filter_map(Value::as_str).enumerate() {
+            let name = if nth == 0 { name } else { "" };
+            lines.push(row(name, line.to_string()));
+        }
+    }
     // ^ Held, after, step and parent: wsx-core `view::flow`, as the web's sheet.
     let waits: Vec<String> = [
         flow["after"]["task"].as_u64().map(|after| {
@@ -182,7 +199,11 @@ fn detail(task: &Value, rows: &[TaskRow]) -> Vec<Line<'static>> {
     if !waits.is_empty() {
         lines.push(row("Waits on", waits.join(", ")));
     }
-    if let Some(into) = flow["into"].as_str() {
+    // ^ Where it goes only when it says something: a workflow step or a parent task.
+    if let Some(into) = flow["into"]
+        .as_str()
+        .filter(|_| !flow["step"].is_null() || !flow["parent"].is_null())
+    {
         let step = flow["step"]["name"].as_str().map(|name| {
             format!(
                 "{name} {}/{}, then ",
@@ -195,9 +216,6 @@ fn detail(task: &Value, rows: &[TaskRow]) -> Vec<Line<'static>> {
         ));
     } else if let Some(parent) = flow["parent"].as_u64() {
         lines.push(row("Parent", format!("#{parent}")));
-    }
-    if let Some(agent) = wsx_core::task::view::agent_label(&task["agent"]) {
-        lines.push(row("Agent", agent));
     }
     let checks = task["checks"]
         .as_array()
@@ -223,18 +241,6 @@ fn detail(task: &Value, rows: &[TaskRow]) -> Vec<Line<'static>> {
             "Shown",
             format!("{pictures} picture{}", if pictures == 1 { "" } else { "s" }),
         ));
-    }
-    // ^ A landed task's report (`ledger::closed_row`).
-    for (name, key) in [
-        ("Changed", "changed"),
-        ("Proof", "evidence"),
-        ("Left open", "left_open"),
-    ] {
-        let said = task[key].as_array().into_iter().flatten();
-        for (nth, line) in said.filter_map(Value::as_str).enumerate() {
-            let name = if nth == 0 { name } else { "" };
-            lines.push(row(name, line.to_string()));
-        }
     }
     // ^ The ledger's summary is its first line, cut (`ledger::open_row`).
     if let Some(summary) = task["summary"]
@@ -343,6 +349,50 @@ fn state_color(state: &str) -> Color {
 mod tests {
     use super::*;
 
+    /// The lines of a task's detail as text.
+    fn texts(task: &Value) -> Vec<String> {
+        detail(task, &[])
+            .iter()
+            .map(|line| {
+                line.spans
+                    .iter()
+                    .map(|span| span.content.as_ref())
+                    .collect()
+            })
+            .collect()
+    }
+
+    /// A landed task's detail reads what changed first: the state line (with the model), then
+    /// Changed, Proof and Left open, before the checks; a task that lands on its own branch has no
+    /// Goes row and no Agent row. ref: docs/web-client-tasks.md "Task thread"
+    #[test]
+    fn a_landed_tasks_detail_reads_what_changed_first() {
+        let task = serde_json::json!({ "id": 640, "title": "Opens", "state": "landed",
+            "status": { "label": "Landed" }, "agent": { "adapter": "claude", "model": "sonnet", "effort": "high" },
+            "flow": { "into": null, "place": { "root": 640, "depth": 0 } },
+            "checks": [{ "command": "cargo build", "outcome": "passed" }],
+            "changed": ["A note opens the thread."], "evidence": ["nextest passed"], "left_open": ["The TUI."] });
+        let lines = texts(&task);
+        let at = |prefix: &str| {
+            lines
+                .iter()
+                .position(|line| line.starts_with(prefix))
+                .unwrap_or_else(|| panic!("no {prefix} line: {lines:#?}"))
+        };
+        assert!(lines[1].contains("sonnet high"), "{lines:#?}");
+        assert!(at("State") < at("Changed") && at("Changed") < at("Proof"));
+        assert!(at("Proof") < at("Left open") && at("Left open") < at("Checks"));
+        assert!(lines.iter().all(|line| !line.starts_with("Agent")));
+        let own = serde_json::json!({ "id": 2, "title": "Rows", "state": "working",
+            "flow": { "into": "main", "place": { "root": 2, "depth": 0 } } });
+        assert!(texts(&own).iter().all(|line| !line.starts_with("Goes")));
+        let child = serde_json::json!({ "id": 3, "title": "Rows", "state": "working",
+            "flow": { "into": "#2", "parent": 2, "place": { "root": 2, "depth": 1 } } });
+        assert!(texts(&child)
+            .iter()
+            .any(|line| line.starts_with("Goes") && line.contains("into #2")));
+    }
+
     /// A task that waits for another: what the owner needs first, one row each, then "Details";
     /// its Chain lists both with the shown one marked. ref: docs/tasks.md "TUI"
     #[test]
@@ -370,7 +420,6 @@ mod tests {
         for (label, words) in [
             ("State", "Waiting for #1 to land"),
             ("Waits on", "#1 to land, its checks fail"),
-            ("Goes", "into main"),
             ("Checks", "1 passed, 1 failed: cargo nextest run"),
             ("Shown", "1 picture"),
             ("Result", "Rows show where each task goes."),

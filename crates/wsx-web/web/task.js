@@ -64,7 +64,8 @@ const items = (body) => body.split("\n").filter((line) => line.startsWith("- "))
 // A part's text: Evidence without its first line (the fold's head says it).
 const partBody = (title, body) => title === "Evidence" ? body.split("\n").slice(1).join("\n").trim() : body;
 // The Report fold's head: the checks' line and the open items left: "4 checks passed · 2 left open".
-function reportNote(report) {
+function reportNote(report, landed) {
+  if (landed) return plural(commitSubjects(report.Changes).length, "commit");
   const checks = report.Evidence?.split("\n")[0].replace(/\.$/, "").replace(/ \(`tasks.checks`\)$/, "");
   const left = report["Left open"] ? items(report["Left open"]) : 0;
   return [checks, left && `${left} left open`].filter(Boolean).join(" · ");
@@ -74,24 +75,23 @@ function reportNote(report) {
 // no `changed` yet: `<sha> <subject> (task n)` as the subject alone.
 const commitSubjects = (body = "") => body.split("\n").filter((line) => /^[0-9a-f]{7,} /.test(line)).map((line) => line.replace(/^[0-9a-f]+ /, "").replace(/ \(task \d+\)$/, "").split(": ").slice(1).join(": ") || line);
 
-// The top of a landed task's sheet, open: what changed in the worker's `changed` lines, whether it is
-// live (the ledger's deploy), what proves it and what is left open (docs/design/task-asks/README.md).
-function LandedReport({ detail, report, words }) {
+// A landed task's commit and files, the muted line under its state (`TaskStory` `facts`).
+function landedFacts(detail) {
   const entries = detail.timeline.entries;
   const commit = entries.findLast((entry) => entry.kind === "landed")?.commit;
   const files = entries.findLast((entry) => entry.kind === "revision")?.paths_total;
+  return html`${commit && html`<code>${short(commit)}</code>`}${files != null && `${commit ? " · " : ""}${plural(files, "file")}`}`;
+}
+
+// The head of a landed task's sheet, under its state line: what changed in the worker's `changed`
+// lines, what proves it and what is left open (docs/design/task-asks/README.md).
+function LandedReport({ detail, report, words }) {
   const changed = detail.result?.changed?.length ? detail.result.changed : commitSubjects(report.Changes);
   const evidence = detail.result?.evidence ?? [];
   const checks = report.Evidence?.split("\n")[0].replace(/\.$/, "").replace(/ \(`tasks.checks`\)$/, "");
   const left = detail.result?.left_open ?? [];
-  const deploy = detail.deploy;
-  const live = deploy?.configured ? (deploy.deployed ? "Live" : "Landed, not deployed yet") : null;
   const list = (lines) => html`<ul class="report-list">${lines.map((line) => html`<li key=${line}><${Markdown} text=${line} words=${words} /></li>`)}</ul>`;
   return html`
-    <section class="task-section report-facts" aria-label="Landed">
-      <p class="report-line">${commit && html`<code>${short(commit)}</code>`}${files != null && ` · ${plural(files, "file")}`}</p>
-      ${live && html`<p class="report-live" data-live=${deploy.deployed ? "" : null}><${Icon} name="pass" />${live}</p>`}
-    </section>
     ${changed.length > 0 && html`
       <section class="task-section" aria-label="What changed"><h2 class="task-heading">What changed</h2>${list(changed)}</section>`}
     ${(checks || evidence.length > 0) && html`
@@ -175,7 +175,8 @@ export function TaskState({ project, task }) {
   const action = useAction(project, task);
   const words = withChips(project);
 
-  if (!detail) return failure ? html`<p class="error empty">${failure}</p>` : html`<${Loading} />`;
+  // ^ One section before and after the read: the log holds the thread's head by its element (lib.js `reveal`).
+  if (!detail) return html`<section class="thread-state" aria-label=${`Task ${task}`}>${failure ? html`<p class="error empty">${failure}</p>` : html`<${Loading} />`}</section>`;
 
   const acting = can("task_act");
   const busy = Boolean(action.busy);
@@ -194,11 +195,12 @@ export function TaskState({ project, task }) {
   const report = sections(detail.report);
   const entries = detail.timeline.entries;
   const landed = detail.state === "landed";
-  const parts = landed ? [] : PARTS.filter((title) => report[title] != null);
-  const reportNoted = reportNote(report);
+  // ^ A landed task's report is its head above; the fold keeps the commits it landed.
+  const parts = (landed ? ["Changes"] : PARTS).filter((title) => report[title] != null);
+  const reportNoted = reportNote(report, landed);
   return html`
     <section class="thread-state" aria-label=${`Task ${task}`}>
-        <${TaskStory} project=${project} detail=${detail} words=${words}>${buttons.length || blocked ? html`
+        <${TaskStory} project=${project} detail=${detail} words=${words} facts=${landed ? landedFacts(detail) : null}>${buttons.length || blocked ? html`
           <div class="task-next" role="group" aria-label="Actions">
             <div class="actions">${buttons}</div>
             ${blocked}

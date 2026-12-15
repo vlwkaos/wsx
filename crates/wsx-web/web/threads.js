@@ -91,10 +91,14 @@ export function ThreadPage({ project, item: key, rows = [], draw, composer, onCl
   runs(shown, (row) => row.kind === "message");
   const root = rows.find((row) => row.key === key)?.thread ?? key;
   const { log, node, scrolled, toEnd, reveal } = useFollowEnd(`thread-${root}`, shown.length > 0);
-  // ^ A marker leads to where it is answered: a thread that asks opens at the first bubble that does.
+  // ^ Where a thread opens is its root's `opens` (wsx-core `thread::Opens`, what the owner reads next):
+  // `ask` at the first bubble that asks, `top` at the task's head (title, Live, What changed),
+  // `end` where the log opens (`useFollowEnd`). The TUI's `open_thread` reads the same value.
+  const opens = rows.find((row) => row.key === root)?.opens;
   useEffect(() => {
-    const ask = node.current?.querySelector(".ask-bubble, .ask-options");
-    reveal(ask?.closest(".bubble"), "start");
+    const log = node.current;
+    const row = { ask: () => log?.querySelector(".ask-bubble, .ask-options")?.closest(".bubble"), top: () => log?.children[0] }[opens]?.();
+    reveal(row, "start");
   }, [root, shown.length > 0]);
   // ^ A route that names a row of the thread (a notification's) opens at that row, marked, once;
   // the route then names the root, as the page's place the server holds pushes back by. The sheet's

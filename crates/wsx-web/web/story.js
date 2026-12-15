@@ -53,9 +53,17 @@ function nowLine(detail, words) {
   return now.said ? words(lastSentence(now.line)) : doing(now.line);
 }
 
-// The state in one line: a dot, the status label and an age, with the workflow steps and what the
-// worker does now while it works (docs/web-client-tasks.md "Task thread"). The label is the one
-// word on where the task stands; the rest of the status sentence is in More.
+// The word on where the task stands: the status label, and for a landed task of a project that
+// deploys, whether it is live (the ledger's deploy).
+export function standing(detail) {
+  const { deploy } = detail;
+  if (detail.state !== "landed" || !deploy?.configured) return detail.status.label;
+  return deploy.deployed ? "Live" : "Landed, not deployed yet";
+}
+
+// The state in one line: a dot, the word on where the task stands, an age and the model, muted,
+// with the workflow steps and what the worker does now while it works (docs/web-client-tasks.md
+// "Task thread").
 function State({ detail, words }) {
   const [, setTick] = useState(0);
   const { stuck, last_unix_ms: last = 0, steps = [], step = 0 } = detail.progress ?? {};
@@ -68,6 +76,7 @@ function State({ detail, words }) {
     return () => clearInterval(timer);
   }, [aged]);
   const tone = statusTone(detail);
+  const model = agentWords(detail.agent);
   const since = aged ? last : detail.status.since_unix_ms;
   // ^ Checks run after the last step's result, so every step is done by then.
   const current = detail.state === "checking" ? steps.length : step;
@@ -76,8 +85,9 @@ function State({ detail, words }) {
   return html`
     <p class="story-state">
       <span class="mark" data-tone=${tone} data-running=${live(detail) && !stuck ? "" : null} aria-hidden="true"></span>
-      <span class="progress-health" data-tone=${tone}>${detail.status.label}</span>
+      <span class="progress-health" data-tone=${tone}>${standing(detail)}</span>
       ${since > 0 && html` · <span class="progress-age">${ago(Date.now() - since)}</span>`}
+      ${model && html` · <span class="story-meta" title="Model">${model}</span>`}
     </p>
     ${detail.status.ask && html`<div class="story-ask"><${Markdown} text=${detail.status.ask} words=${words} /></div>`}
     ${working && steps.length > 0 && html`
@@ -114,8 +124,10 @@ function Chain({ project, detail }) {
     </section>`;
 }
 
-// Where the task stands among the others and where it goes (wsx-core `view::flow`, one fact a
-// line): what it waits on and what it lands into while open; the chain shows who waits for it.
+// What the owner can act on in where the task goes (wsx-core `view::flow`, one fact a line): the
+// tasks it waits on, and a landing into a parent task. A task that lands on its own branch (the
+// default one: `into` is the record's `default_branch`) with nothing to wait for says nothing. The
+// chain shows who waits for it.
 function Flow({ project, detail }) {
   const { flow } = detail;
   if (!flow) return null;
@@ -125,15 +137,13 @@ function Flow({ project, detail }) {
     flow.held && html`<span key="held">held: ${flow.held}</span>`,
   ].filter(Boolean);
   // ^ `into` is set while the task is open.
-  const open = flow.into != null;
-  const facts = waits.length > 0 || open || flow.parent != null;
+  const lands = flow.into != null && flow.parent != null;
   const list = (rows) => rows.map((row, index) => html`${index > 0 && ", "}${row}`);
   return html`
-    ${facts && html`
+    ${(waits.length > 0 || lands) && html`
       <dl class="facts task-flow" aria-label="Where it goes">
         ${waits.length > 0 && html`<dt>Waits on</dt><dd>${list(waits)}</dd>`}
-        ${open && html`<dt>Lands into</dt><dd>${flow.parent != null ? chip(flow.parent) : flow.into}</dd>`}
-        ${!open && flow.parent != null && html`<dt>Parent</dt><dd>${chip(flow.parent)}</dd>`}
+        ${lands && html`<dt>Lands into</dt><dd>${flow.parent != null ? chip(flow.parent) : flow.into}</dd>`}
       </dl>`}
     <${Chain} project=${project} detail=${detail} />`;
 }
@@ -155,38 +165,31 @@ function Running({ detail, words }) {
       <p>${failed ? `${checks.length - failed} of ${checks.length} checks passed` : `${checks.length} checks passed`}</p></div>`}`;
 }
 
-// Where a task stands, atop its thread, under the title: the state in one line, the question when
-// the task asks the owner, the worker's summary with its decisions when the task waits for the
-// owner's land (else in More), the actions (`children`) and More with the rest: the model, where
-// it goes and what comes next (docs/web-client-tasks.md "Task thread").
-export function TaskStory({ project, detail, words, children }) {
+// Where a task stands, atop its thread, under the title: the state in one line (with the model,
+// muted), `facts` (a landed task's commit), the question when the task asks the owner, the worker's
+// summary with its decisions, the actions (`children`), what a running task waits on, and where it
+// goes only when that says something (docs/web-client-tasks.md "Task thread"). A landed task's
+// summary is its What changed, below.
+export function TaskStory({ project, detail, words, facts, children }) {
   const summary = summaryIsCurrent(detail) ? (detail.result?.summary ?? "").trim() : "";
   const decisions = detail.result?.decisions ?? [];
-  const model = agentWords(detail.agent);
-  const rest = detail.status.rest;
-  const text = summary && html`
+  const text = summary && detail.state !== "landed" && html`
     <div class="story-summary">
       <${Markdown} text=${summary} words=${words} />
       ${decisions.length ? html`<p>Decided: ${decisions.map((entry) => `${entry.choice} (${entry.reason})`).join("; ")}.</p>` : null}
     </div>`;
-  // ^ A ready task (held too) waits for the owner: what the worker did is what to read before Land.
-  const waits = detail.state === "ready";
   const open = ["working", "checking", "waiting"].includes(detail.state);
+  // ^ What comes next, for a task that is still going; a wait says it under "Waiting on" (`Running`).
+  const next = (open || detail.state === "ready") && !detail.status.waits_on && detail.status.rest;
   return html`
     <section class="story" aria-label="Where this task stands">
       ${detail.title && html`<h1 class="story-title">${detail.title}</h1>`}
       <${State} detail=${detail} words=${words} />
-      ${waits && text}
+      ${facts && html`<p class="story-meta">${facts}</p>`}
+      ${next && html`<p class="story-next">${next}</p>`}
+      ${text}
       ${children}
       ${open && html`<${Running} detail=${detail} words=${words} />`}
-      <details class="task-fold story-fold">
-        <summary class="fold-head"><${Icon} name="chevron" />More</summary>
-        <div class="story-fold-body">
-          ${model && html`<p class="progress-model" title="Model">${model}</p>`}
-          <${Flow} project=${project} detail=${detail} />
-          ${rest && html`<p class="story-next">${rest}</p>`}
-          ${!waits && detail.state !== "landed" && text}
-        </div>
-      </details>
+      <${Flow} project=${project} detail=${detail} />
     </section>`;
 }

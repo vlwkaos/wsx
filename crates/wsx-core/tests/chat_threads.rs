@@ -877,3 +877,38 @@ fn a_main_marker_ends_a_task_part_and_a_message_of_the_turn_is_never_left_unansw
     let (said, _) = write("> message 1\n> main\nFine.", &[1]);
     assert_eq!(said, [("Fine.".into(), None, vec![1], false)]);
 }
+
+/// A thread opens where the owner reads next, one value on its root that both clients follow: at
+/// its ask, at the top for a task that is live or closed, else at its end.
+#[test]
+fn a_thread_opens_at_its_ask_its_top_or_its_end() {
+    use wsx_core::task::thread::Opens;
+    let root = |key: &str, state: ThreadState, word: Option<Word>| {
+        let mut row = ChatRow::line(key.into(), 100, "root".into());
+        row.thread_state = Some(state);
+        row.word = word;
+        row
+    };
+    let mut rows = vec![
+        root("task-1", ThreadState::Done, Some(Word::Live)),
+        root("task-2", ThreadState::Done, Some(Word::Closed)),
+        root("task-3", ThreadState::YourTurn, Some(Word::Stopped)),
+        root("task-4", ThreadState::LeadWorking, Some(Word::InProgress)),
+        root("reply-5", ThreadState::Done, None),
+        root("task-6", ThreadState::YourTurn, Some(Word::Live)),
+    ];
+    set_life(&mut rows, 200, 3);
+    let opens: Vec<_> = rows.iter().map(|row| row.opens).collect();
+    assert_eq!(
+        opens,
+        [
+            Opens::Top,
+            Opens::Top,
+            Opens::Ask,
+            Opens::End,
+            Opens::End,
+            Opens::Ask
+        ]
+        .map(Some)
+    );
+}
