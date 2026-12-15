@@ -210,8 +210,7 @@ fn upkeep_lines(entry: &ChatEntry) -> Vec<(u64, String)> {
             None => format!("New conversation after {tokens} tokens"),
         }],
         ChatEvent::Limit {
-            until: Some(until),
-            ..
+            until: Some(until), ..
         } => {
             vec![format!("paused: usage limit, resumes at {until}")]
         }

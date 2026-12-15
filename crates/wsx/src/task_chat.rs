@@ -101,13 +101,9 @@ pub fn mermaid_at(lines: &[&str]) -> Option<(String, usize)> {
     Some((body.join("\n"), end.map_or(lines.len(), |end| end + 1)))
 }
 
-/// A message's words as the chat shows them: a stand-in's reply names itself first, and the
-/// store paths of attached files read as their names.
+/// A message's words as the chat shows them: the store paths of attached files read as their names.
 pub fn shown_text(row: &ChatRow) -> String {
-    let text = match &row.provisional {
-        Some(agent) => format!("Stand-in {agent}, not checked: {}", row.text),
-        None => row.text.clone(),
-    };
+    let text = row.text.clone();
     let files = media::attached_files(&text);
     match text.rsplit_once(&format!("\n\n{}\n", media::ATTACHMENT_HEADER)) {
         Some((body, _)) if !files.is_empty() => {
@@ -149,7 +145,7 @@ pub type Links = Vec<(u64, usize, Target)>;
 
 /// The links of the conversation, oldest first: the message's time, the link's place in it and
 /// what it opens. The time and place name a link while rows come and go.
-pub fn links(rows: &[ChatRow], bars: &HashMap<String, String>) -> Links {
+pub fn links(rows: &[ChatRow], bars: &HashMap<String, String>, opened: &HashSet<String>) -> Links {
     let mut found = Vec::new();
     // ^ A queued message shows as one waiting line: it has no links.
     for row in rows.iter().filter(|row| !row.queued) {
@@ -174,6 +170,11 @@ pub fn links(rows: &[ChatRow], bars: &HashMap<String, String>) -> Links {
         }
         if row.kind != RowKind::Message {
             found.extend(bar);
+            continue;
+        }
+        // ^ A stand-in's reply the lead answered is one line, whose link unfolds it.
+        if row.superseded_by.is_some() && !opened.contains(&row.key) {
+            found.push((row.unix_ms, 0, Target::More(row.key.clone())));
             continue;
         }
         // ^ The quote is link 0 of its message; `chat_lines` counts the same way.
@@ -431,6 +432,8 @@ struct View {
     activity: Option<String>,
     /// When the lead's usage limit lifts, while it lasts (wsx-core `chat::paused_until`).
     paused_until: Option<String>,
+    /// The line over the message line while the lead is limited (wsx-core `chat::limit_line`).
+    pub limit_line: Option<String>,
     /// The agent in use, as `view::agent_label` writes it.
     agent: Option<String>,
     /// The oldest message of the window read, where the page above it is read around.
@@ -529,6 +532,7 @@ pub struct ChatScreen {
     pub busy: bool,
     pub activity: Option<String>,
     pub paused_until: Option<String>,
+    pub limit_line: Option<String>,
     /// The header's second line while a deploy or release of the project runs (`deploy_words`).
     pub deploying: Option<String>,
     pub agent: Option<String>,
@@ -668,6 +672,7 @@ impl ChatScreen {
             busy: false,
             activity: None,
             paused_until: None,
+            limit_line: None,
             deploying: None,
             agent: None,
             error: None,
@@ -913,6 +918,7 @@ impl ChatScreen {
                 }
                 self.set_activity(view.activity);
                 self.paused_until = view.paused_until;
+                self.limit_line = view.limit_line;
                 self.agent = view.agent;
                 // ^ A read for another find: read again.
                 self.stamp =
@@ -1515,6 +1521,7 @@ fn read(
             thread: turn.thread.clone(),
         })
     }));
+    let limit_line = wsx_core::task::chat::limit_line(&log, &name);
     Ok(View {
         rows,
         shown,
@@ -1523,6 +1530,7 @@ fn read(
         items,
         activity: activity(&log).map(str::to_string),
         paused_until: wsx_core::task::chat::paused_until(&log),
+        limit_line,
         agent,
         oldest: entries.iter().filter_map(ChatEntry::id).min(),
     })
@@ -2295,9 +2303,9 @@ impl ChatScreen {
                 selected = selected.or(Some(range.start));
                 crate::ui::task_chat::light(&mut lines[range], width);
             }
-            if let Some((_, words)) = self.replying() {
+            if let Some((_, words, held)) = self.replying() {
                 let on = self.link == Some((REPLYING, 0));
-                let (line, columns) = crate::ui::task_chat::replying_line(&words, on, width);
+                let (line, columns) = crate::ui::task_chat::replying_line(&words, on, !held, width);
                 lines.push(Line::raw(""));
                 if on {
                     selected = selected.or(Some(lines.len()));
@@ -2378,8 +2386,8 @@ impl ChatScreen {
         self.links_at
             .borrow_mut()
             .get_or_insert_with(|| {
-                let mut found = links(&self.rows, &self.bars);
-                if let Some((key, _)) = self.replying() {
+                let mut found = links(&self.rows, &self.bars, &self.opened);
+                if let Some((key, ..)) = self.replying() {
                     found.push((REPLYING, 0, Target::Thread(key)));
                 }
                 Arc::new(found)
@@ -2399,17 +2407,30 @@ impl ChatScreen {
 
     /// The main chat's last line while the lead's turn answers in threads and not here
     /// (wsx-core `thread::replying`): the thread it opens and its words.
-    fn replying(&self) -> Option<(String, String)> {
-        if !self.busy || self.thread.is_some() {
+    fn replying(&self) -> Option<(String, String, bool)> {
+        if self.thread.is_some() {
             return None;
         }
-        let replying = thread::replying(&self.all)?;
+        let replying = thread::replying(&self.all).filter(|replying| self.busy || replying.held)?;
         let more = match replying.more {
             0 => String::new(),
             more => format!(" +{more}"),
         };
-        let words = format!("↳ {} · in thread “{}”{more}", self.who(), replying.title);
-        Some((replying.thread, words))
+        // ^ A thread the usage limit holds: the wait in place of the spinner (`replying_line`).
+        let words = match (replying.held, &self.paused_until) {
+            (true, until) => {
+                let until = until
+                    .as_ref()
+                    .map_or_else(String::new, |until| format!(" · until {until}"));
+                format!(
+                    "↳ ◷ {} · waits in thread “{}”{more}{until}",
+                    self.who(),
+                    replying.title
+                )
+            }
+            (false, _) => format!("↳ {} · in thread “{}”{more}", self.who(), replying.title),
+        };
+        Some((replying.thread, words, replying.held))
     }
 
     /// Whether older rows are not laid out: the chat is longer than its window.
@@ -2450,6 +2471,7 @@ impl ChatScreen {
         opened.sort();
         opened.hash(&mut hasher);
         self.bars.get(&row.key).hash(&mut hasher);
+        self.paused_until.hash(&mut hasher);
         let key = hasher.finish();
         let mut layouts = self.layouts.borrow_mut();
         if let Some(found) = layouts.get(&key) {
@@ -2470,6 +2492,7 @@ impl ChatScreen {
             &self.bars,
             &self.skill_names(),
             &self.leads,
+            self.paused_until.as_deref(),
         ));
         self.laid.set(self.laid.get() + 1);
         layouts.insert(key, made.clone());
@@ -3050,7 +3073,7 @@ mod tests {
         ))
         .unwrap();
         let rows = chat_rows(&[&log], &[], &[], &[], &Names { own: "Atlas" });
-        let found = links(&rows, &HashMap::new());
+        let found = links(&rows, &HashMap::new(), &HashSet::new());
         assert_eq!(found, [(100, 0, Target::Thread("task-9".into()))]);
     }
 
@@ -3143,7 +3166,7 @@ mod tests {
         let mut chat = ChatScreen::new("p".into(), repo.path().to_path_buf(), None);
         chat.all = chat_rows(&refs, &[], &[], &[], &Names { own: "Atlas" });
         chat.show_rows();
-        let found = links(&chat.rows, &chat.bars);
+        let found = links(&chat.rows, &chat.bars, &chat.opened);
         assert_eq!(
             found
                 .iter()
@@ -3201,7 +3224,7 @@ mod tests {
             chat.bars["reply-2"],
             "↳ done · 2 replies · Atlas: #3 and #4."
         );
-        let (ms, nth, _) = links(&chat.rows, &chat.bars)
+        let (ms, nth, _) = links(&chat.rows, &chat.bars, &chat.opened)
             .into_iter()
             .find(|(.., target)| *target == Target::Thread("reply-2".into()))
             .unwrap();
@@ -3303,7 +3326,8 @@ mod tests {
             chat.replying(),
             Some((
                 "reply-2".into(),
-                "↳ Atlas · in thread “Two tasks run.”".into()
+                "↳ Atlas · in thread “Two tasks run.”".into(),
+                false
             ))
         );
         let (lines, _) = chat.wrapped(80);
@@ -3313,6 +3337,24 @@ mod tests {
         chat.thread = None;
         read(&mut chat, 1);
         assert_eq!(chat.replying(), None);
+        // ^ The usage limit holds the thread's message: the line names it with the wait, no turn needed.
+        chat.busy = false;
+        chat.paused_until = Some("14:00".into());
+        let held = |chat: &mut ChatScreen, id, state| {
+            let row = chat.all.iter_mut().find(|row| row.id == Some(id));
+            row.unwrap().message_state = Some(state);
+            chat.show_rows();
+        };
+        held(&mut chat, 1, thread::MessageState::Answered);
+        held(&mut chat, 3, thread::MessageState::Held);
+        assert_eq!(
+            chat.replying(),
+            Some((
+                "reply-2".into(),
+                "↳ ◷ Atlas · waits in thread “Two tasks run.” · until 14:00".into(),
+                true
+            ))
+        );
     }
 
     /// `T` lists the threads that ask the owner or wait for the lead, the one the lead has not

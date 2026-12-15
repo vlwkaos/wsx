@@ -2034,7 +2034,9 @@ fn wrote(scope: &Scope, watch: &mut Watch) {
                 let within = task::thread::within(&log, entry);
                 // ^ A stand-in's reply says so in its title: it is not the lead's answer.
                 let title = match (private, task::chat::stand_in_name(&log, *id)) {
-                    (false, Some(stand_in)) => view::clip(&format!("{stand_in} · {}", heading(&within)), 60),
+                    (false, Some(stand_in)) => {
+                        view::clip(&format!("{stand_in} · {}", heading(&within)), 60)
+                    }
                     _ => heading(&within),
                 };
                 watch.alerts.add(Alert {
@@ -2831,6 +2833,22 @@ mod tests {
             "a main-chat reply is on screen there too"
         );
         assert!(opens_a_place(&alert.url));
+    }
+
+    #[test]
+    fn a_stand_ins_answer_says_so_in_its_push_title() {
+        let answers = pushed("wrote-stand-in-0a1b2c3d", |dir| {
+            add(
+                dir,
+                &[
+                    json!({ "kind": "message", "id": 1, "from": "owner", "text": "which model?" }),
+                    json!({ "kind": "reply", "id": 2, "answers": [1], "text": "A small one.",
+                        "provisional": "Lfm", "usage": { "model": "lfm3-1.7b" } }),
+                ],
+            );
+        });
+        let titles: Vec<_> = answers.iter().map(|alert| alert.title.as_str()).collect();
+        assert_eq!(titles, ["Stand-in \u{b7} lfm3-1.7b \u{b7} demo"]);
     }
 
     #[test]

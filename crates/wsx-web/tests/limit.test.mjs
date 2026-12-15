@@ -1,4 +1,4 @@
-// The lead's usage limit in the web client (web/bubbles.js): the header says the limit in short, a stand-in's reply is
+// The lead's usage limit in the web client (web/bubbles.js): a stand-in's reply is
 // its own run (the name line says who wrote it, never the lead's), a held message is its own run too, and a row keeps
 // what wsx-core derived (`held`, `superseded_by`). Run by interact.rs with `node --test`.
 import { register } from "node:module";
@@ -12,14 +12,7 @@ register(`data:text/javascript,${encodeURIComponent(`
   }`)}`);
 const noop = new Proxy(function () {}, { get: () => noop, apply: () => noop });
 globalThis.markdownit = noop;
-const { conversation, managerState, runs } = await import("../web/bubbles.js");
-
-test("the header says the limit in short, and typing or a stop still comes first", () => {
-  assert.equal(managerState({ paused_until: "14:00" }, false, false), "limited until 14:00");
-  assert.equal(managerState({ paused_until: "14:00" }, true, false), "typing");
-  assert.equal(managerState({ paused_until: "14:00" }, false, true), "stopped");
-  assert.equal(managerState({ paused_until: null }, false, false), "");
-});
+const { conversation, runs } = await import("../web/bubbles.js");
 
 test("a stand-in's reply after the lead's bubble keeps its own name line, and so does the lead's after it", () => {
   const at = (n) => n * 1000;

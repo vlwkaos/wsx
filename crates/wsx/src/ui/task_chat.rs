@@ -498,7 +498,7 @@ fn status(chat: &ChatScreen, width: usize, spinner: char) -> Line<'static> {
         (working, theme::WORKING)
     } else if let Some(until) = &chat.paused_until {
         (
-            format!("{} paused until {until}", chat.who()),
+            format!("{} limited until {until}", chat.who()),
             theme::TEXT_MUTED,
         )
     } else {
@@ -581,15 +581,21 @@ fn task_of(text: &str) -> Option<(u32, usize)> {
 
 /// The main chat's last line while the lead answers in a thread (`ChatScreen::replying`), a
 /// link ending in `›`: the line and the columns a click takes.
-pub fn replying_line(words: &str, on: bool, width: usize) -> (Line<'static>, Range<usize>) {
-    let text = truncate_to_width(words, width.saturating_sub(cells(SPINNING) + 2).max(1));
-    let columns = 0..cells(&text) + cells(SPINNING);
+pub fn replying_line(
+    words: &str,
+    on: bool,
+    spin: bool,
+    width: usize,
+) -> (Line<'static>, Range<usize>) {
+    let spinner = if spin { SPINNING } else { "" };
+    let text = truncate_to_width(words, width.saturating_sub(cells(spinner) + 2).max(1));
+    let columns = 0..cells(&text) + cells(spinner);
     let style = match on {
         true => link_style(on),
         false => Style::default().fg(theme::TEXT_MUTED),
     };
     (
-        Line::styled(format!("{text}{SPINNING} ›"), style),
+        Line::styled(format!("{text}{spinner} ›"), style),
         columns.start..columns.end + 2,
     )
 }
@@ -627,6 +633,7 @@ pub fn row_lines(
     bars: &HashMap<String, String>,
     skills: &[String],
     leads: &theme::Leads,
+    limited: Option<&str>,
 ) -> RowLayout {
     let mut hits = Hits::new();
     // ^ A thread's bar: one line under its row, the row's last link.
@@ -666,8 +673,9 @@ pub fn row_lines(
         };
         lines.push(Line::from(spans));
     };
+    // ^ A stand-in's reply names itself ("Stand-in · <model>", wsx-core `ChatRow::name`): no lead's role.
     let role = |row: &ChatRow| {
-        (row.author == Some(Speaker::Agent))
+        (row.author == Some(Speaker::Agent) && row.provisional.is_none())
             .then(|| Span::styled(" (lead)", Style::default().fg(theme::TEXT_SUBTLE)))
     };
     let mut lines = Vec::new();
@@ -676,6 +684,7 @@ pub fn row_lines(
     'row: {
         let before = index.checked_sub(1).map(|at| &rows[at]);
         let color = match &row.author {
+            _ if row.provisional.is_some() => theme::TEXT_MUTED,
             Some(Speaker::Owner) => theme::ACCENT,
             Some(Speaker::Peer(party)) => leads.color(Some(&party.key())),
             _ => leads.color(None),
@@ -742,6 +751,24 @@ pub fn row_lines(
         if index > 0 {
             lines.push(Line::raw(""));
         }
+        // ^ A stand-in's reply the lead answered is one line; its link unfolds it (`links`).
+        if row.superseded_by.is_some() && !opened.contains(&row.key) {
+            let on = selected == Some((row.unix_ms, 0));
+            if on {
+                selected_line = Some(lines.len());
+            }
+            let words = format!(
+                "\u{25b8} {} \u{b7} answered by the lead \u{b7} {} \u{203a}",
+                row.name.as_deref().unwrap_or("Stand-in"),
+                clock(row.unix_ms)
+            );
+            let words = truncate_to_width(&words, width);
+            hits.entry(lines.len())
+                .or_default()
+                .push((0..cells(&words), (row.unix_ms, 0)));
+            lines.push(Line::styled(words, link_style(on)));
+            break 'row;
+        }
         // ^ A reply that asks is set off like a thin border: a bar in the accent; a post of wsx (the digest, `wsx task post`) has its bar in the secondary color, unless it asks. Its name keeps the speaker's color, as the accent is the owner's.
         // A level of a post (`--level warn|bad`) names itself in the heading and colours the
         // bar: warning, error.
@@ -777,6 +804,16 @@ pub fn row_lines(
             _ => None,
         };
         heading.extend(stands.map(|words| Span::raw(words).fg(theme::TEXT_MUTED)));
+        // ^ The lead's usage limit holds this message where it was written (wsx-core `MessageState::Held`).
+        if row.message_state == Some(MessageState::Held) {
+            let until = limited.map_or_else(String::new, |until| {
+                format!(" \u{b7} limited until {until}")
+            });
+            heading.push(Span::styled(
+                format!("  \u{25f7} waits for the lead{until}"),
+                Style::default().fg(theme::IDLE),
+            ));
+        }
         if let Some((level, color)) = row.level.zip(level_color) {
             heading.push(Span::styled(
                 format!("  {}", level.word()),
@@ -1000,6 +1037,7 @@ fn state_color(state: Option<wsx_core::task::thread::ThreadState>) -> Color {
     match state {
         Some(ThreadState::YourTurn) => theme::IDLE,
         Some(ThreadState::LeadWorking) => theme::WORKING,
+        Some(ThreadState::Held) => theme::IDLE,
         _ => theme::ACCENT,
     }
 }
@@ -1298,9 +1336,10 @@ fn composer(
     // ^ Above the message line: a running deploy or release (the web's `DeployLine`), and what
     // the message carries on its own row.
     let mut above: Vec<Line<'static>> = chat
-        .deploying
+        .limit_line
         .iter()
-        .map(|words| deploy_line(words, width))
+        .map(|words| limit_line(words, width))
+        .chain(chat.deploying.iter().map(|words| deploy_line(words, width)))
         .collect();
     if matches!(chat.focus, Focus::Chat | Focus::Compose) && !chat.files.is_empty() {
         let names: Vec<&str> = chat.files.iter().map(|file| file.label.as_str()).collect();
@@ -1343,6 +1382,18 @@ fn composer(
     }
     let cursor = (cursor.0, cursor.1 + above.len() as u16);
     (above.into_iter().chain(lines).collect(), Some(cursor))
+}
+
+/// The lead's usage limit (the web's `LimitLine`): `◷ Claude is limited until 14:00 · a local stand-in
+/// answers meanwhile`, the mark in the attention color and the words muted.
+fn limit_line(words: &str, width: usize) -> Line<'static> {
+    Line::from(vec![
+        Span::styled("\u{25f7} ", Style::default().fg(theme::IDLE)),
+        Span::styled(
+            truncate_to_width(words, width.saturating_sub(2)),
+            Style::default().fg(theme::TEXT_MUTED),
+        ),
+    ])
 }
 
 /// A running deploy: `> deploying 175e59f3 · 7m`, the `>` in the accent and the words muted.
@@ -1527,6 +1578,7 @@ mod tests {
             &HashMap::new(),
             &[],
             &leads,
+            None,
         );
         let text = |line: &Line| {
             line.spans
@@ -1575,7 +1627,7 @@ mod tests {
         assert_eq!(text(&chat), "");
         chat.paused_until = Some("13:30".into());
         assert!(
-            text(&chat).ends_with("paused until 13:30"),
+            text(&chat).ends_with("limited until 13:30"),
             "{}",
             text(&chat)
         );
@@ -1686,5 +1738,98 @@ mod tests {
         };
         assert_eq!(accent(colored_row("> go /v", 0, &ranges)), "/v");
         assert_eq!(accent(colored_row("et /vet", 7, &ranges)), "et");
+    }
+
+    /// The lead's usage limit (wsx-core derives it, this draws it): a stand-in's reply names
+    /// itself and is no lead, a held message says it waits, the answered stand-in reply is one
+    /// line until its link opens it, and the limit is one line over the message line.
+    #[test]
+    fn a_stand_in_names_itself_and_a_held_message_says_it_waits() {
+        use wsx_core::task::chat::{chat_rows, limit_line, Names};
+        use wsx_core::task::chat_host::ChatEntry;
+        let log: Vec<ChatEntry> = [
+            serde_json::json!({ "unix_ms": 110, "kind": "limit", "until": "14:00", "agent": "claude", "stand_in": true }),
+            serde_json::json!({ "unix_ms": 120, "kind": "message", "id": 1, "from": "owner", "text": "which model?" }),
+            serde_json::json!({ "unix_ms": 130, "kind": "reply", "id": 2, "answers": [1], "text": "A small one.", "provisional": "Lfm", "usage": { "model": "lfm3-1.7b" } }),
+            serde_json::json!({ "unix_ms": 140, "kind": "limit", "agent": "claude" }),
+            serde_json::json!({ "unix_ms": 150, "kind": "reply", "id": 3, "answers": [1], "text": "Both.", "usage": {} }),
+        ]
+        .into_iter()
+        .map(|line| serde_json::from_value(line).unwrap())
+        .collect();
+        let draw = |rows: &[ChatRow], index: usize, opened: &HashSet<String>| -> Vec<String> {
+            let leads = theme::Leads::new("mine");
+            row_lines(
+                rows,
+                index,
+                60,
+                None,
+                None,
+                opened,
+                &HashMap::new(),
+                &[],
+                &leads,
+                Some("14:00"),
+            )
+            .lines
+            .iter()
+            .map(|line| line.spans.iter().map(|s| s.content.as_ref()).collect())
+            .collect()
+        };
+        let rows_of = |log: &[ChatEntry]| {
+            let refs: Vec<&ChatEntry> = log.iter().collect();
+            chat_rows(&refs, &[], &[], &[], &Names { own: "Atlas" })
+        };
+        // ^ Under the limit: the message waits, and the stand-in's reply is not the lead.
+        let held = rows_of(&log[..3]);
+        let message = draw(&held, 1, &HashSet::new());
+        assert!(
+            message[1].contains("\u{25f7} waits for the lead \u{b7} limited until 14:00"),
+            "{message:?}"
+        );
+        let reply = draw(&held, 2, &HashSet::new());
+        assert!(
+            reply[1].starts_with("Stand-in \u{b7} lfm3-1.7b"),
+            "{reply:?}"
+        );
+        assert!(!reply[1].contains("(lead)"), "{reply:?}");
+        // ^ The lead answered: the stand-in's reply is one line, a link that opens it.
+        let answered = rows_of(&log);
+        let index = answered
+            .iter()
+            .position(|row| row.key == "reply-2")
+            .unwrap();
+        let folded = draw(&answered, index, &HashSet::new());
+        assert!(
+            folded.last().unwrap().starts_with(
+                "\u{25b8} Stand-in \u{b7} lfm3-1.7b \u{b7} answered by the lead \u{b7} "
+            ),
+            "{folded:?}"
+        );
+        assert_eq!(
+            crate::task_chat::links(&answered, &HashMap::new(), &HashSet::new())
+                .iter()
+                .filter(|(ms, ..)| *ms == 130)
+                .count(),
+            1
+        );
+        let opened = draw(
+            &answered,
+            index,
+            &HashSet::from([answered[index].key.clone()]),
+        );
+        assert!(
+            opened.iter().any(|line| line.contains("A small one.")),
+            "{opened:?}"
+        );
+        // ^ The limit is one line over the message line while it lasts.
+        let mut chat = ChatScreen::new("p".into(), PathBuf::from("/nonexistent"), None);
+        chat.limit_line = limit_line(&log[..3], "Atlas");
+        let (lines, _) = composer(&chat, 80, 10, 3);
+        let first: String = lines[0].spans.iter().map(|s| s.content.as_ref()).collect();
+        assert_eq!(
+            first,
+            "\u{25f7} Claude is limited until 14:00 \u{b7} a local stand-in answers meanwhile"
+        );
     }
 }

@@ -1287,7 +1287,7 @@ pub fn chat_rows(
     fill_quotes(&mut rows, entries.iter().copied());
     fill_quotes(&mut queued, entries.iter().copied());
     super::thread::place(&mut rows);
-    stand_ins(&mut rows, &entries);
+    stand_ins(&mut rows, entries);
     rows.extend(queued);
     rows
 }
@@ -1334,16 +1334,18 @@ fn stand_ins(rows: &mut [ChatRow], entries: &[&ChatEntry]) {
         else {
             continue;
         };
-        let by = entries[at + 1..].iter().find_map(|later| match &later.event {
-            ChatEvent::Reply {
-                id,
-                answers: lead,
-                provisional: None,
-                post: false,
-                ..
-            } if lead.iter().any(|answered| answers.contains(answered)) => Some(*id),
-            _ => None,
-        });
+        let by = entries[at + 1..]
+            .iter()
+            .find_map(|later| match &later.event {
+                ChatEvent::Reply {
+                    id,
+                    answers: lead,
+                    provisional: None,
+                    post: false,
+                    ..
+                } if lead.iter().any(|answered| answers.contains(answered)) => Some(*id),
+                _ => None,
+            });
         for row in rows.iter_mut().filter(|row| row.id == Some(*id)) {
             row.name = names.remove(id);
             row.superseded_by = by;

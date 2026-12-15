@@ -103,7 +103,7 @@ const MessageMark = ({ state }) => html`
 // A held message's mark (wsx-core `MessageState::Held`): a clock and where the wait ends, `limited` being the
 // chat's `paused_until`. The lead's usage limit holds it where it was written, also after a stand-in answered.
 const ClockMark = () => html`<svg class="message-mark" viewBox="0 0 20 20" aria-hidden="true"><circle cx="10" cy="10" r="7.5" /><path d="M10 6v4.3l2.7 1.6" /></svg>`;
-const Held = ({ limited }) => html`<span class="held"><${ClockMark} />waits for the lead${limited ? ` · limited until ${limited}` : ""}</span>`;
+const Held = ({ limited }) => html`<span class="waits"><${ClockMark} />waits for the lead${limited ? ` · limited until ${limited}` : ""}</span>`;
 
 // ^ Every lead keeps one of the `color-peer-N` colors (docs/web-themes.md "Tokens"), from its
 // project: the project's id, so two projects in a row never share one; a name of a chat the site
@@ -170,10 +170,19 @@ function Pictures({ project, row }) {
     </div>`;
 }
 
+// A stand-in's reply the lead has answered is one line; a tap opens it (wsx-core `ChatRow::superseded_by`).
+function Fold({ props }) {
+  const [open, setOpen] = useState(false);
+  const row = props.row;
+  return open ? html`<${Bubble} ...${props} row=${{ ...row, superseded_by: null }} />`
+    : html`<button class="stand-in-fold" type="button" data-key=${row.key} data-at=${row.at} onClick=${() => setOpen(true)} aria-label=${`${row.name}, answered by the lead: show it`}>
+      <b>${row.name}</b><span>answered by the lead</span><span aria-hidden="true">›</span></button>`;
+}
+
 // One message. `home` turns its text runs into task chips; a message of another project's chat
 // reads its bare `#n` as that project's task.
-export function Bubble({ project, row, words: home, fresh, asking, link, limited }) {
-  const [unfolded, unfold] = useState(false);
+export function Bubble(props) {
+  const { project, row, words: home, fresh, asking, link, limited } = props;
   const out = row.author === "owner";
   const own = row.author === "manager";
   const peer = row.author.startsWith("peer:") ? row.author.slice(5) : null;
@@ -198,11 +207,7 @@ export function Bubble({ project, row, words: home, fresh, asking, link, limited
       <span class="thread-card-where">${row.about.thread.startsWith("task-") ? `#${row.about.thread.slice(5)}` : "Thread"}</span>
       <span class="thread-card-words">${row.about.words ?? "Open thread"}</span>
     </a>`;
-  // ^ A stand-in's reply the lead has answered is one line; a tap opens it (wsx-core `ChatRow::superseded_by`).
-  if (row.superseded_by != null && !unfolded) {
-    return html`<button class="fold" type="button" data-key=${row.key} data-at=${row.at} onClick=${() => unfold(true)} aria-label=${`${row.name}, answered by the lead: show it`}>
-      <b>${row.name}</b><span>answered by the lead · ${clock(row.at)}</span><span aria-hidden="true">›</span></button>`;
-  }
+  if (row.superseded_by != null) return html`<${Fold} props=${props} />`;
   const body = card ? html`<div class="bubble-body" id=${id}>${card}</div>${asking}`
     : out
     ? html`<div class="bubble-body" id=${id}>${quoted}${row.text && html`<p class="prose">${words ? words(row.text) : row.text}</p>`}</div><${Attachments} files=${row.attachments} />`

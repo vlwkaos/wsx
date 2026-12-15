@@ -65,7 +65,10 @@ fn a_message_written_under_the_limit_is_held_in_its_place_until_the_lead_answers
     lines.push(json!({ "unix_ms": 150, "kind": "limit", "agent": "claude" }));
     let log = entries(&lines);
     let shown = rows(&log);
-    assert_eq!(row(&shown, "message-2").message_state, Some(MessageState::Waiting));
+    assert_eq!(
+        row(&shown, "message-2").message_state,
+        Some(MessageState::Waiting)
+    );
     assert_eq!(limit_line(&log, "Rowan"), None);
     assert!(replying(&shown).is_none());
     assert_eq!(row(&shown, "limit-150").text, "Claude is back");
@@ -77,7 +80,10 @@ fn a_message_written_under_the_limit_is_held_in_its_place_until_the_lead_answers
     lines.pop();
     lines.push(json!({ "unix_ms": 160, "kind": "reply", "id": 6, "answers": [2, 5], "text": "Both.", "usage": {} }));
     let shown = rows(&entries(&lines));
-    assert_eq!(row(&shown, "message-5").message_state, Some(MessageState::Answered));
+    assert_eq!(
+        row(&shown, "message-5").message_state,
+        Some(MessageState::Answered)
+    );
 }
 
 #[test]

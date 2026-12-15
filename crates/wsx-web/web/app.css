@@ -928,8 +928,9 @@ body[data-short] .app:not([data-wide]) .slash { max-height: calc(var(--size-cont
 .bubble:not([data-first]) { margin-top: calc(var(--space-1) - var(--space-3)); }
 .bubble-author, .bubble-time, .bubble-tag { font-size: var(--font-size-sm); color: var(--color-muted); padding-inline: var(--space-1); }
 .message-mark { width: 1.1em; height: 1.1em; vertical-align: -0.2em; margin-inline-start: var(--space-1); fill: none; stroke: currentColor; stroke-width: 1.75; stroke-linecap: round; stroke-linejoin: round; }
-.held { color: var(--color-attention); white-space: nowrap; }
-.held .message-mark { margin-inline-start: 0; margin-inline-end: var(--space-1); }
+.waits { color: var(--color-attention); white-space: nowrap; }
+.bubble-time:has(.waits) { white-space: nowrap; }
+.waits .message-mark { margin-inline-start: 0; margin-inline-end: var(--space-1); }
 .message-mark[data-state="read"] circle { fill: currentColor; }
 .message-mark[data-state="read"] path { stroke: var(--color-bg); }
 .bubble-author { font-weight: var(--font-weight-medium); }
@@ -963,9 +964,9 @@ body[data-short] .app:not([data-wide]) .slash { max-height: calc(var(--size-cont
 .bubble[data-stand-in] .bubble-author { color: var(--color-muted); }
 .bubble[data-stand-in] .bubble-box { background: none; border: var(--border-width) solid var(--color-hairline); }
 /* One line for a stand-in's reply the lead has answered; a tap opens it. */
-.fold { align-self: flex-start; display: flex; align-items: center; gap: var(--space-2); max-width: 100%; min-height: var(--size-control); padding: 0 var(--space-3); border: var(--border-width) solid var(--color-hairline); border-radius: 999px; background: none; color: var(--color-muted); font: inherit; font-size: var(--font-size-sm); cursor: pointer; }
-.fold > b { font-weight: var(--font-weight-medium); white-space: nowrap; }
-.fold > span:nth-child(2) { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.stand-in-fold { align-self: flex-start; display: flex; align-items: center; gap: var(--space-2); max-width: 100%; min-height: var(--size-control); padding: 0 var(--space-3); border: var(--border-width) solid var(--color-hairline); border-radius: 999px; background: none; color: var(--color-muted); font: inherit; font-size: var(--font-size-sm); cursor: pointer; }
+.stand-in-fold > b { font-weight: var(--font-weight-medium); white-space: nowrap; }
+.stand-in-fold > span:nth-child(2) { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 /* The lead's usage limit, one line over the composer (bubbles.js `LimitLine`), as wide as the composer's card like the deploy line. */
 .limit-line { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 var(--space-2); margin: 0 calc(var(--column-inset) - var(--space-2)) var(--space-2); padding: var(--space-1) var(--space-2); border-block: var(--border-width) solid var(--color-hairline); font-size: var(--font-size-sm); color: var(--color-muted); }
 .limit-line > b { color: var(--color-attention); font-weight: var(--font-weight-medium); }

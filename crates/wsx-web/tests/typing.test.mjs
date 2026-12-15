@@ -64,8 +64,8 @@ test("a waiting task's row stays one: its root takes the place of the task's new
   assert.deepEqual(rows.map((row) => [row.kind, row.at, row.text]), [["need", 2000, "#1: land it"]]);
 });
 
-test("the header says the pause until its time, and typing and a stop first", () => {
-  assert.equal(managerState({ paused_until: "13:30" }, false, false), "paused until 13:30");
+test("the header says the limit until its time, and typing and a stop first", () => {
+  assert.equal(managerState({ paused_until: "13:30" }, false, false), "limited until 13:30");
   assert.equal(managerState({ paused_until: "13:30" }, true, false), "typing");
   assert.equal(managerState({ paused_until: "13:30" }, false, true), "stopped");
   assert.equal(managerState({ paused_until: null }, false, false), "");
