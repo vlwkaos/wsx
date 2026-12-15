@@ -4,7 +4,7 @@
 //! which hears what no open chat owns. The repo (files, tasks, rules, memory) is shared; a chat reaches another's context by
 //! search or by `say`. ref: docs/tasks.md "Chats"
 
-use super::chat_host::ApprovalLine;
+use super::chat_host::{ApprovalLine, ChatEntry};
 use super::chats_home;
 use super::store::{self, ChatDir};
 use anyhow::{bail, Context, Result};
@@ -984,9 +984,9 @@ pub fn open_rows(project_id: &str, attention: &super::needs::Attention) -> Vec<(
         .map(|dir| {
             let mut row = row(&dir, project_id, main.as_deref(), &registered);
             row.counts = Some(counts.get(dir.name()).copied().unwrap_or_default());
-            let last = last_reply(&dir);
-            row.last_reply = last.as_ref().map(|(words, _)| words.clone());
-            row.last_thread = last.and_then(|(_, thread)| thread);
+            let tail = dir.read_tail(REPLY_TAIL_BYTES).unwrap_or_default();
+            row.last_reply = last_reply(&tail);
+            row.newest_thread = chats_home::newest_thread(&tail);
             (dir, row)
         })
         .collect()
@@ -996,12 +996,10 @@ pub fn open_rows(project_id: &str, attention: &super::needs::Attention) -> Vec<(
 pub const LAST_REPLY_CHARS: usize = 120;
 const REPLY_TAIL_BYTES: u64 = 64 * 1024;
 
-/// The chat's last reply as its row says it, and the thread it is in (`thread::preview`); none
-/// when it has none.
-fn last_reply(dir: &ChatDir) -> Option<(String, Option<String>)> {
-    let tail = dir.read_tail(REPLY_TAIL_BYTES).unwrap_or_default();
-    let entry = super::thread::news(&tail, |_| true)?;
-    Some(super::thread::preview(&tail, entry, LAST_REPLY_CHARS))
+/// The chat's last reply as its row says it (`thread::preview`); none when it has none.
+fn last_reply(tail: &[ChatEntry]) -> Option<String> {
+    let entry = super::thread::news(tail, |_| true)?;
+    Some(super::thread::preview(tail, entry, LAST_REPLY_CHARS).0)
 }
 
 fn row(dir: &ChatDir, project_id: &str, main: Option<&str>, registered: &Registered) -> ChatRow {
@@ -1036,12 +1034,12 @@ fn row(dir: &ChatDir, project_id: &str, main: Option<&str>, registered: &Registe
         model,
         counts: None,
         last_reply: None,
-        last_thread: None,
+        newest_thread: None,
     }
 }
 
 /// A chat as a row: the ledger's, `chat list`'s and the web's Home row's. `agent`, `adapter` and
-/// `model` are left out for a chat on the lead's; `counts`, `last_reply` and `last_thread` come
+/// `model` are left out for a chat on the lead's; `counts`, `last_reply` and `newest_thread` come
 /// with `open_rows`.
 #[derive(Debug, Clone, serde::Serialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
@@ -1070,7 +1068,9 @@ pub struct ChatRow {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub last_reply: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub last_thread: Option<String>,
+    /// The thread of the chat's newest message (`chats_home::newest_thread`): what Home's row
+    /// opens; none when that message is in the main chat.
+    pub newest_thread: Option<String>,
 }
 
 #[cfg(test)]

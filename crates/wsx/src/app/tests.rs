@@ -5256,6 +5256,7 @@ fn chats_app(width: u16) -> (App, Tui) {
         last_unix_ms: at,
         line: format!("{chat} said hello"),
         asks: false,
+        thread: None,
         busy: false,
         folder: None,
         private: false,

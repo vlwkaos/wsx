@@ -213,6 +213,7 @@ button.row-open { padding: var(--space-2) 0; border: 0; background: none; text-a
 .bar-title .private-mark { flex: 0 0 auto; }
 /* A task: its title first, cut with an ellipsis, then its number, small and muted, never cut. */
 .row-title { display: flex; align-items: baseline; gap: var(--space-2); min-width: 0; }
+.row-title > .row-time { flex: none; margin-left: auto; font-size: var(--font-size-sm); }
 .task-number { flex: 0 0 auto; font-size: var(--font-size-sm); font-weight: normal; color: var(--color-muted); font-variant-numeric: tabular-nums; white-space: nowrap; }
 /* The work a session row is for: project › worktree, each with its own look; the session under it. */
 .row-work { display: flex; align-items: baseline; gap: var(--space-1); min-width: 0; }
@@ -1141,9 +1142,10 @@ a.talk-name::after { content: ""; position: absolute; bottom: 0; left: 50%; tran
    (`flow.phrase`) under it wrap. The text sets the row's height, not the buttons. */
 .reservoir .row-label { font-weight: var(--font-weight-strong); }
 .reservoir .row-context, .chain-row .row-context, .chain-row .row-label { white-space: normal; overflow-wrap: anywhere; }
-/* A thread's second line stays one line: what was said is cut with an ellipsis, the state before it and the age after it never. */
+/* A thread's second line stays one line: what was said is cut with an ellipsis, the state word before it never. */
 .thread-line { display: flex; align-items: center; gap: var(--space-1); white-space: nowrap; }
 .thread-line > * { flex: none; }
+.thread-word { font-weight: var(--font-weight-medium); }
 .thread-line > .thread-said { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 /* The main chat's line for a reply in a thread (bubbles.js `Replying`): muted text, 44 px to tap. */
 .replying {

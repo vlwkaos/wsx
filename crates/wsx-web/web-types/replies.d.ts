@@ -169,7 +169,12 @@ export type ChatAgentEntry = { name: string, adapter: string, model: string, loc
 export type ChatAgents = { agents: Array<ChatAgentEntry>, };
 export type ChatChanges = Changes | { error: string, };
 export type ChatClosed = { ok: boolean, chat: string, state: string, };
-export type ChatContact = { news: News | null, asks: number, feed: Array<Event>, first: ForYou | null, busy: boolean, name: string, state: string, goal: string, last_unix_ms: number, listed: boolean, folder: string | null, main: boolean, private?: boolean, unapplied?: number | null, agent?: string | null, adapter?: string | null, model?: string | null, counts?: ChatCounts | null, last_reply?: string | null, last_thread?: string | null, shown: string, projects: Array<string>, title?: string | null, lead: string, };
+export type ChatContact = { news: News | null, asks: number, feed: Array<Event>, first: ForYou | null, busy: boolean, name: string, state: string, goal: string, last_unix_ms: number, listed: boolean, folder: string | null, main: boolean, private?: boolean, unapplied?: number | null, agent?: string | null, adapter?: string | null, model?: string | null, counts?: ChatCounts | null, last_reply?: string | null, 
+/**
+ * The thread of the chat's newest message (`chats_home::newest_thread`): what Home's row
+ * opens; none when that message is in the main chat.
+ */
+newest_thread?: string | null, shown: string, projects: Array<string>, title?: string | null, lead: string, };
 export type ChatCopy = { changes: ChatChanges | null, };
 export type ChatCounts = { running: number, 
 /**

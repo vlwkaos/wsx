@@ -496,8 +496,12 @@ pub fn set_life(rows: &mut [ChatRow], now: u64, past_days: u32) {
             if key == row.key || older || said.trim().is_empty() {
                 continue;
             }
+            // ^ The lead is who answers in a thread: only the others are named.
             let line = Last {
-                who: row.name.clone(),
+                who: row
+                    .name
+                    .clone()
+                    .filter(|_| row.author != Some(Speaker::Agent)),
                 line: plain(said, LINE_CHARS),
                 unix_ms: row.unix_ms,
             };

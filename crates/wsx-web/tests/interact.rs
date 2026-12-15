@@ -6,7 +6,8 @@
 //! a jump to the end and at a render (web/lib.js `useFollowEnd`, `follow.test.mjs`) and where the
 //! system's back goes (web/store.js `stackUnder`, `openOverlay`, `back.test.mjs`), what a
 //! press on a bubble leaves (web/asks.js, `asks.test.mjs`) and the list a link asks for before
-//! its chat is read (web/trays.js `useTray`, `tray.test.mjs`) and where a tap on a notification
+//! its chat is read (web/trays.js `useTray`, `tray.test.mjs`) and which mark each Threads state has
+//! (web/thread-mark.js, `thread-mark.test.mjs`) and where a tap on a notification
 //! goes (web/sw.js, web/store.js `openNotified`, `push-tap.test.mjs`; the thread it opens at its
 //! message, web/threads.js `ThreadPage`, `thread-aim.test.mjs`) and what a deploy's end note
 //! opens onto (web/deploy.js, `deploy.test.mjs`) and that a chat whose turns fail draws the owner's
@@ -35,6 +36,7 @@ fn interaction_recognizers() {
                 "asks.test.mjs",
                 "tray.test.mjs",
                 "home-line.test.mjs",
+                "thread-mark.test.mjs",
                 "push-tap.test.mjs",
                 "deploy.test.mjs",
                 "thread-aim.test.mjs",

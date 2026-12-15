@@ -714,27 +714,23 @@ fn a_listed_thread_says_what_happened_last_at_each_step() {
         let row = listed(&rows)[0];
         let last = row.last.clone().unwrap();
         assert_eq!(row.key, "reply-2");
-        let who = last.who.unwrap();
-        (
-            row.thread_state.unwrap(),
-            row.unread,
-            format!("{who}: {}", last.line),
-            last.unix_ms,
-        )
+        // ^ The lead is not named: it is who answers in a thread.
+        let said = match &last.who {
+            Some(who) => format!("{who}: {}", last.line),
+            None => last.line.clone(),
+        };
+        (row.thread_state.unwrap(), row.unread, said, last.unix_ms)
     };
     let step = |state, unread, line: &str, at| (state, unread, line.to_string(), at);
     assert_eq!(
         after(4),
-        step(ThreadState::YourTurn, true, "Atlas: Ship #3 first?", 130)
+        step(ThreadState::YourTurn, true, "Ship #3 first?", 130)
     );
     assert_eq!(
         after(5),
         step(ThreadState::LeadWorking, false, "You: yes", 140)
     );
-    assert_eq!(
-        after(6),
-        step(ThreadState::Done, true, "Atlas: #3 landed.", 150)
-    );
+    assert_eq!(after(6), step(ThreadState::Done, true, "#3 landed.", 150));
 }
 
 /// The activity feed says the newest thing told the owner in each place: the main chat and each

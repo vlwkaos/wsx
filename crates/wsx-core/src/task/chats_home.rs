@@ -30,6 +30,13 @@ fn is_message(entry: &ChatEntry) -> bool {
     }
 }
 
+/// The thread key of the newest message of `tail` (`is_message`), the message `last_message_ms`
+/// stamps: none when it is in the main chat or the log has none. Home's row opens it.
+pub fn newest_thread(tail: &[ChatEntry]) -> Option<String> {
+    let entry = tail.iter().rev().find(|entry| is_message(entry))?;
+    entry.thread().map(|thread| thread.to_string())
+}
+
 /// When the chat last had a message (`is_message`), else when it was opened. The one time Home
 /// sorts and shows, and dismisses by.
 pub fn last_message_ms(dir: &ChatDir) -> u64 {
@@ -143,5 +150,45 @@ pub fn clear(dir: &ChatDir) -> Result<()> {
     match std::fs::remove_file(dir.path.join(DISMISSED_FILE)) {
         Err(error) if error.kind() != ErrorKind::NotFound => Err(error.into()),
         _ => Ok(()),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    fn log(entries: Vec<serde_json::Value>) -> Vec<ChatEntry> {
+        entries
+            .into_iter()
+            .map(|entry| serde_json::from_value(entry).unwrap())
+            .collect()
+    }
+
+    /// Home's row opens the thread of the newest message, whoever wrote it: the owner's own
+    /// message in a thread counts as the reply does, and a message of the main chat opens none.
+    #[test]
+    fn the_newest_message_names_its_thread() {
+        let mut entries = vec![
+            json!({"unix_ms": 1, "kind": "message", "id": 1, "from": "owner", "text": "ship it"}),
+            json!({"unix_ms": 2, "kind": "reply", "id": 2, "answers": [1], "text": "On it"}),
+            json!({"unix_ms": 3, "kind": "reply", "id": 3, "answers": [], "text": "Done", "thread": "message-1"}),
+        ];
+        assert_eq!(
+            newest_thread(&log(entries.clone())).as_deref(),
+            Some("message-1")
+        );
+        // ^ The owner wrote last, in another thread; a quiet reply after it is no message.
+        entries.push(json!({"unix_ms": 4, "kind": "message", "id": 4, "from": "owner", "text": "and #5?", "thread": "task-5"}));
+        entries.push(json!({"unix_ms": 5, "kind": "reply", "id": 5, "answers": [], "text": "ping", "quiet": true, "thread": "message-1"}));
+        assert_eq!(
+            newest_thread(&log(entries.clone())).as_deref(),
+            Some("task-5")
+        );
+        entries.push(
+            json!({"unix_ms": 6, "kind": "message", "id": 6, "from": "owner", "text": "back here"}),
+        );
+        assert_eq!(newest_thread(&log(entries)), None);
+        assert_eq!(newest_thread(&[]), None);
     }
 }

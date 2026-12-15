@@ -6,7 +6,8 @@ import { api, messageOf } from "./api.js";
 import { ago, html, Icon, keepIn, Loading, readMap, useCoalescedLoad, useEffect, useFollowEnd, useLayoutEffect, useMemo, useNow, useRef, useState } from "./lib.js";
 import { backTarget, can, chatHash, goBack, leaveFor, sheetHash, shows, stackUnder, touch, useEventLoad, useStore } from "./store.js";
 import { Back, confirmDialog, MoreMenu, PrivateMark, SheetPage, toast, useWide } from "./ui.js";
-import { pageRows, STATE_WORDS, ThreadLink, ThreadPage } from "./threads.js";
+import { pageRows, ThreadLink, ThreadPage } from "./threads.js";
+import { threadMark } from "./thread-mark.js";
 import { ComposerBox, grow, JumpButton, Suggestions, useDraft, useListKeys, useRecent, withNewLine } from "./chat.js";
 import { AskBubble, Bubble, DeployLine, Dot, leadSpeaksLast, LimitLine, managerState, NeedLine, Replying, StatusLine, TalkLine, Typing } from "./bubbles.js";
 import { FindBar, FindButton } from "./find.js";
@@ -20,7 +21,7 @@ import { shownTrays, TRAYS, trayCounts, trayWords, useTray } from "./trays.js";
 import { PanelsButton, PanelsPage } from "./panels.js";
 import { loadTasks } from "./task-api.js";
 import { Approval, AskActions, asThread, useRowAction } from "./asks.js";
-import { agentWords, skillCuts, TaskTitle, WORDS, withChips } from "./task-words.js";
+import { agentWords, skillCuts, TaskTitle, withChips } from "./task-words.js";
 
 // A count that ticks: it is a new element when it changes, which plays its entry.
 const Tick = ({ value }) => html`<span class="tick" key=${value}>${value}</span>`;
@@ -36,10 +37,10 @@ const sameFields = (a, b) => {
 // for a row without a task, an icon before it; the one line under it, with its glyph;
 // the row's actions in a line of their own. The text opens `href`, or `onOpen` when it is a
 // button. `nest` comes from the server's `flow.place` (a task in a chain).
-function ListRow({ rowKey, task = null, icon, tone, glyph, label, context, href, onOpen, openLabel, actions, error }) {
+function ListRow({ rowKey, task = null, icon, tone, glyph, label, time, context, href, onOpen, openLabel, actions, error }) {
   const line = [context].flat().map((text, at) => text && html`<span class="row-context" key=${at}>${glyph && html`<span class="row-glyph" data-tone=${tone}><${Icon} name=${glyph} /></span>`}${text}</span>`);
   const title = task != null ? html`<${TaskTitle} title=${label} id=${task} />`
-    : html`<span class="row-title"><span class="row-icon" data-tone=${tone}><${Icon} name=${icon} /></span><span class="row-label">${label}</span></span>`;
+    : html`<span class="row-title"><span class="row-icon" data-tone=${tone}><${Icon} name=${icon} /></span><span class="row-label">${label}</span>${time && html`<span class="time row-time">${time}</span>`}</span>`;
   const body = html`${title}${line}`;
   return html`
     <li class="need" data-key=${rowKey}>
@@ -85,19 +86,18 @@ function RoutineRow({ project, row, now, onList, onRun }) {
       actions=${actions} error=${status.error} />`;
 }
 
-// One thread in the Threads list: its first words, and under them one line of where it stands
-// (a task's thread says the task's word) and what was said last in it (`last`, wsx-core
-// `thread::set_life`).
+// One thread in the Threads list: its mark (the state's icon and tone, `thread-mark.js`) and first
+// words, the time of its newest message at the end of that line, and under it the state's word and
+// what was said last in it (`last`, wsx-core `thread::set_life`).
 const ThreadRow = ({ row, onThread }) => {
   const title = (row.quote ?? row.text).split("\n")[0];
-  const state = row.word ? WORDS[row.word] : STATE_WORDS[row.thread_state];
+  const { icon, tone, word } = threadMark(row);
   const { last } = row;
   return html`
-    <${ListRow} rowKey=${row.key} icon=${row.task != null ? "play" : "reply"} tone=${row.thread_state === "your_turn" ? "attention" : null}
-      label=${title} onOpen=${() => onThread(row.key)} openLabel=${`Open the thread: ${title}`} context=${html`<span class="thread-line" data-unread=${row.unread ? "" : null}>
-        ${row.unread && html`<span class="visually-hidden">Unread, </span>`}<span>${state}</span>
-        ${last && html`<span class="thread-said">· ${last.who && `${last.who}: `}${last.line}</span>`}
-        <span>· ${ago(Date.now() - (last ?? row).unix_ms)}</span></span>`} />`;
+    <${ListRow} rowKey=${row.key} icon=${icon} tone=${tone} label=${title} time=${ago(Date.now() - (last ?? row).unix_ms)}
+      onOpen=${() => onThread(row.key)} openLabel=${`Open the thread: ${title}`} context=${html`<span class="thread-line" data-unread=${row.unread ? "" : null}>
+        ${row.unread && html`<span class="visually-hidden">Unread, </span>`}<span class="thread-word" data-tone=${tone}>${word}</span>
+        ${last && html`<span class="thread-said">· ${last.who && `${last.who}: `}${last.line}</span>`}</span>`} />`;
 };
 
 // The open list, pinned over the composer: Threads (the owner's turn first, then the rest by newest message,

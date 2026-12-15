@@ -5,7 +5,7 @@ import { api, messageOf } from "./api.js";
 import { can, chatHash, parseRoute, useStore } from "./store.js";
 import { loadTasks } from "./task-api.js";
 import { agentWords, needTone } from "./task-words.js";
-import { statusLine as homeLine } from "./home-line.js";
+import { rowThread, statusLine as homeLine } from "./home-line.js";
 import { notApplied } from "./copy.js";
 import { shownTrays, TrayIcons, trayCounts, trayWords } from "./trays.js";
 import { Dots } from "./bubbles.js";
@@ -81,12 +81,13 @@ function ChatRow({ row, current, now, onDismiss, onFolder }) {
   const counts = trayCounts(chat, main ? overview.routines : undefined);
   const projects = chat.projects.join(", ");
   const line = homeLine(row, { needTone, notApplied });
+  const thread = rowThread(row);
   const slidable = can("task_act");
   // ^ A touch held on the row opens the sheet (interact.js `press`); a move past the slop is a scroll or a slide.
   const gestures = useGesture(slidable ? { slide: true, press: () => onFolder(row) } : {});
   return html`
     <li class=${slidable ? "row row-slide" : "row"} ref=${gestures} data-key=${main ? project.id : `${project.id}/c/${chat.name}`} data-news=${news ? "" : null}>
-      <a class=${main ? "row-link list-row home-row" : "row-link list-row chat-row"} href=${line.thread ? `${chatHash(chat.name)}/thread/${line.thread}` : chatHash(chat.name)} aria-current=${current ? "page" : null}
+      <a class=${main ? "row-link list-row home-row" : "row-link list-row chat-row"} href=${thread ? `${chatHash(chat.name)}/thread/${thread}` : chatHash(chat.name)} aria-current=${current ? "page" : null}
         aria-label=${main ? null : [`Chat ${chat.shown} of ${projects}`, news && "unread", ...shownTrays(counts).map((tray) => trayWords(tray, counts))].filter(Boolean).join(", ")}>
         <${RowText} name=${chat.shown} projects=${main ? null : projects} asks=${chat.asks > 0} counts=${counts}
           last=${row.last} now=${now} line=${line} news=${Boolean(news)} typing=${chat.busy ? chat.lead : null} isPrivate=${Boolean(chat.private)} />

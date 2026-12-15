@@ -182,8 +182,9 @@ pub fn render(frame: &mut Frame, area: Rect, chat: &ChatScreen, areas: &Areas) {
 }
 
 /// The Threads list in place of the chat: two lines for each thread, in `thread::listed`'s order, a
-/// quiet one muted: its state and its first words, then what was said last in it and how long ago
-/// (`ChatRow::last`). The past ones are behind the last line.
+/// quiet one muted: its state's mark and its first words, how long ago its newest message was at
+/// the line's end, then under it the state's word and what was said last in it (`ChatRow::last`).
+/// The past ones are behind the last line.
 fn render_threads(
     frame: &mut Frame,
     inner: Rect,
@@ -208,10 +209,7 @@ fn render_threads(
     let fit = (height / 2).max(1);
     let first = (selected + 1).saturating_sub(fit);
     for (index, row) in list.iter().enumerate().skip(first).take(fit) {
-        let state = row.word.map_or_else(
-            || crate::task_chat::state_words(row.thread_state),
-            |word| word.words().to_lowercase(),
-        );
+        let mark = thread_mark(row);
         let words = row
             .quote
             .as_deref()
@@ -219,7 +217,6 @@ fn render_threads(
             .lines()
             .next()
             .unwrap_or_default();
-        let text = truncate_to_width(words, width.saturating_sub(2 + 2 + 13));
         let style = if index == selected {
             theme::selected_row(false)
         } else if row.life != Some(wsx_core::task::thread::ThreadLife::Active) {
@@ -227,32 +224,34 @@ fn render_threads(
         } else {
             Style::default()
         };
+        // ^ The age ends the first line, as the web's row has it; an unread thread's words are bold.
+        let age = crate::task_chat::age(row.last.as_ref().map_or(row.unix_ms, |last| last.unix_ms));
+        let room = width.saturating_sub(4 + 1 + cells(&age));
+        let title = truncate_to_width(words, room);
+        let pad = " ".repeat(room.saturating_sub(cells(&title)));
+        let title_style = match row.unread {
+            true => style.bold(),
+            false => style,
+        };
         lines.push(Line::from(vec![
             Span::styled(if index == selected { "▸ " } else { "  " }, style),
-            Span::styled(
-                if row.unread { "● " } else { "  " },
-                style.fg(theme::ACCENT),
-            ),
-            Span::styled(
-                format!("{state:<13}"),
-                style.fg(state_color(row.thread_state)).bold(),
-            ),
-            Span::styled(text, style),
+            Span::styled(format!("{} ", mark.glyph), style.fg(mark.color).bold()),
+            Span::styled(format!("{title}{pad} "), title_style),
+            Span::styled(age, style.fg(theme::TEXT_SUBTLE)),
         ]));
-        let age = crate::task_chat::age(row.last.as_ref().map_or(row.unix_ms, |last| last.unix_ms));
-        // ^ The words are cut, never the age.
-        let room = width.saturating_sub(4 + cells(" · ") + cells(&age));
+        let room = width.saturating_sub(4 + cells(&mark.word) + cells(" · "));
         let said = row.last.as_ref().map_or_else(String::new, |last| {
             let words = match &last.who {
                 Some(who) => format!("{who}: {}", last.line),
                 None => last.line.clone(),
             };
-            format!("{} · ", truncate_to_width(&words, room))
+            format!(" · {}", truncate_to_width(&words, room))
         });
-        lines.push(Line::styled(
-            format!("    {said}{age}"),
-            Style::default().fg(theme::TEXT_MUTED),
-        ));
+        lines.push(Line::from(vec![
+            Span::styled("    ", style),
+            Span::styled(mark.word, style.fg(mark.color)),
+            Span::styled(said, style.fg(theme::TEXT_MUTED)),
+        ]));
     }
     if past > 0 && lines.len() < height {
         let style = match selected == list.len() {
@@ -1032,6 +1031,37 @@ fn push_shown(
 }
 
 /// A thread state's tone, as the web's bar shows it: your turn in the attention color, the lead working in the working color, done in the accent.
+/// A thread's mark in the Threads list, as the web's (`thread-mark.js`): the glyph and colour
+/// the sessions' rows use for the same meaning, and a short word. A thread says its state, a
+/// task's thread the task's word.
+struct Mark {
+    glyph: &'static str,
+    color: Color,
+    word: String,
+}
+
+fn thread_mark(row: &ChatRow) -> Mark {
+    use wsx_core::task::needs::Word;
+    use wsx_core::task::thread::ThreadState;
+    let (glyph, color, word) = match (row.word, row.thread_state) {
+        (Some(Word::YourTurn), _) | (None, Some(ThreadState::YourTurn)) => {
+            ("●", theme::IDLE, "your turn")
+        }
+        (Some(Word::InProgress), _) => ("◉", theme::WORKING, "in progress"),
+        (Some(Word::Stopped), _) => ("◐", theme::BLOCKED, "stopped"),
+        (Some(Word::Live), _) => ("✓", theme::SUCCESS, "live"),
+        (Some(Word::Closed), _) => ("✕", theme::UNKNOWN, "closed"),
+        (None, Some(ThreadState::LeadWorking)) => ("◉", theme::WORKING, "working"),
+        (None, Some(ThreadState::Held)) => ("◔", theme::TEXT_SUBTLE, "waiting"),
+        (None, Some(ThreadState::Done) | None) => ("✓", theme::SUCCESS, "done"),
+    };
+    Mark {
+        glyph,
+        color,
+        word: word.to_string(),
+    }
+}
+
 fn state_color(state: Option<wsx_core::task::thread::ThreadState>) -> Color {
     use wsx_core::task::thread::ThreadState;
     match state {
@@ -1522,6 +1552,48 @@ mod tests {
     use super::*;
     use std::path::PathBuf;
     use wsx_core::task::thread::ThreadState;
+
+    /// Each state of the Threads list has its own mark: a thread's four states and a task's five
+    /// words give seven different glyph and colour pairs (done and live, working and in progress
+    /// share one), and the red one is the stopped task's alone.
+    #[test]
+    fn each_thread_state_and_task_word_has_its_own_mark() {
+        use wsx_core::task::needs::Word;
+        let row = |word: Option<Word>, state: Option<ThreadState>| {
+            let mut row = ChatRow::line("t".into(), 1, String::new());
+            row.word = word;
+            row.thread_state = state;
+            thread_mark(&row)
+        };
+        let marks: Vec<_> = [
+            row(None, Some(ThreadState::YourTurn)),
+            row(None, Some(ThreadState::LeadWorking)),
+            row(None, Some(ThreadState::Held)),
+            row(None, Some(ThreadState::Done)),
+            row(Some(Word::YourTurn), Some(ThreadState::Done)),
+            row(Some(Word::InProgress), Some(ThreadState::Done)),
+            row(Some(Word::Stopped), Some(ThreadState::Done)),
+            row(Some(Word::Live), Some(ThreadState::Done)),
+            row(Some(Word::Closed), Some(ThreadState::Done)),
+        ]
+        .into_iter()
+        .map(|mark| (mark.glyph, mark.color, mark.word))
+        .collect();
+        let mut looks: Vec<_> = marks
+            .iter()
+            .map(|(glyph, color, _)| (*glyph, *color))
+            .collect();
+        looks.sort_by_key(|(glyph, color)| format!("{glyph}{color:?}"));
+        looks.dedup();
+        assert_eq!(looks.len(), 6, "{marks:?}");
+        let red: Vec<_> = marks
+            .iter()
+            .filter(|mark| mark.1 == theme::BLOCKED)
+            .collect();
+        assert_eq!(red.len(), 1);
+        assert_eq!(red[0].2, "stopped");
+        assert_eq!(marks[0], marks[4]);
+    }
 
     /// The name's colour starts after "from " or "to ", also for a name that is a part of those words.
     #[test]

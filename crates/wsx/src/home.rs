@@ -70,6 +70,8 @@ pub struct ChatRow {
     /// The row's second line (`line`) and whether it is an open question (`asks`).
     pub line: String,
     pub asks: bool,
+    /// The thread of the chat's newest message, which Enter opens (`ChatRow::newest_thread`).
+    pub thread: Option<String>,
     /// A private chat (`chats::open_rows`): the row says so.
     pub private: bool,
     /// How many files of its copy of the project the owner has not applied (`private_copy`).
@@ -960,7 +962,12 @@ impl Home {
             Screen::Home => {
                 if let Some(row) = self.chats.get(self.selected) {
                     let chat = (!row.main).then(|| row.chat.clone());
+                    let thread = row.thread.clone();
                     self.open(row.project, chat);
+                    // ^ As the web's row: the thread the chat's newest message is in.
+                    if let (Some(view), Some(thread)) = (&mut self.view, thread) {
+                        view.chat.show_thread(thread);
+                    }
                 }
             }
             Screen::Activity => {
@@ -1293,6 +1300,7 @@ fn build(projects: &[(String, PathBuf)], ledgers: &[Option<&Value>]) -> Vec<Chat
                     last_unix_ms: chat["last_unix_ms"].as_u64().unwrap_or(0),
                     line: line(chat, first, &counts),
                     asks: first.is_some_and(|item| item["kind"] == "question"),
+                    thread: chat["newest_thread"].as_str().map(str::to_string),
                     private: chat["private"] == true,
                     unapplied: chat["unapplied"].as_u64().unwrap_or(0) as usize,
                     busy: false,
@@ -1475,6 +1483,14 @@ mod tests {
         assert_eq!(chats[2].line, "Friday or Monday?");
         assert!(chats[2].asks);
         assert_eq!(chats[1].line, "app said");
+        // ^ A row opens the thread of the chat's newest message, whatever its second line says.
+        let mut threaded = chat("wsx", "wsx", true, 50);
+        threaded["goal"] = json!("Keep the invoices exact");
+        threaded["newest_thread"] = json!("task-12");
+        let wsx = json!({ "chats": [threaded] });
+        let chats = build(&projects[..1], &[Some(&wsx)]);
+        assert_eq!(chats[0].line, "Keep the invoices exact");
+        assert_eq!(chats[0].thread.as_deref(), Some("task-12"));
     }
 
     /// A wide Home keeps the chat New chat made beside the list until a read lists its row,
