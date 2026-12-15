@@ -23,6 +23,7 @@ Each row was checked in the code or on disk. The last three are new.
 | 5 | Sensitivity does not exist, so a deploy token and a public site URL are treated the same. | `secret/mod.rs` document: `{NAME: value}` only |
 | 6 | A routine an agent wrote gets every value silently, and the routine store records no author, so wsxd cannot even tell. This is the largest open row in the threat table ("An agent that ignores the instruction can still reach a value"). | docs/secrets.md decision 2; `crates/wsx-core/src/routine/mod.rs` has no author field |
 | 7 | wsxd learns only pid, sandbox state and `actor` of a peer. No executable path, no signature, no audit-token version. | `crates/wsx-daemon/src/peer.rs` (`of`, `sandbox_of`, `confined`); `LOCAL_PEERTOKEN` is already used on the client side (`runtime/client.rs:820`) |
+| 8 | A new worktree gets `.env` files by copying: `copy.include` (`wsx.config.yml` `copy:`, or git config `copy.include` in the legacy `.gtrconfig`) is globbed in the main checkout and each match is copied by `hooks::copy_env_files` (`crates/wsx-core/src/hooks.rs:9`, called at `crates/wsx-core/src/ops.rs:619`). A `.env` pattern there puts the file in a second folder. | `docs/configuration.md` "copy:"; registered projects checked below |
 
 ## The handshake
 
@@ -138,7 +139,52 @@ Settings > Secrets gets two more sections beside the values: **Access** (running
 |---|---|---|
 | ![](approve-390-dark.png) ![](approve-390-light.png) | ![](grants-390-dark.png) ![](grants-390-light.png) | ![](scan-390-dark.png) ![](scan-390-light.png) |
 
-`CHROME_NO_SANDBOX=1` is needed inside a wsx task boundary only. `node docs/design/secrets/render.mjs --out docs/design/secrets-access --doc docs/design/secrets-access/README.md --screens approve,grants,scan --widths 390` draws them with the client's own classes and runs `scripts/design-lint.js` on each. The renderer and mock page are the existing ones, extended in place.
+| Values: a lock per row | Remove |
+|---|---|
+| ![](values-390-dark.png) ![](values-390-light.png) | ![](remove-390-dark.png) ![](remove-390-light.png) |
+
+`CHROME_NO_SANDBOX=1` is needed inside a wsx task boundary only. `node docs/design/secrets/render.mjs --out docs/design/secrets-access --doc docs/design/secrets-access/README.md --screens approve,grants,scan,values,remove --widths 390` draws them with the client's own classes and runs `scripts/design-lint.js` on each. The renderer and mock page are the existing ones, extended in place.
+
+## Worktrees and task copies
+
+The scope is the **project**, not the folder, so a worktree needs no copy.
+
+- **Which project.** wsxd takes `realpath(cwd)` and finds the registered project whose Git worktree list holds it (Git stays authoritative for worktree paths). A worktree of `pyt`, a task copy such as `wsx-t684` and the main checkout are the same project and get the same names.
+- **Which grant.** The fingerprint hashes file contents and `argv`, never the folder. One grant covers every worktree whose program and script are the same. A worktree whose `package.json` differs asks again, which is the right answer.
+- **Task copies.** A task's worker and checks run sandboxed or as an actor: they get nothing and cannot run `exec`, as today. The owner's `wsx secret exec` in a task copy works as in any worktree. Deploys and routines keep running in the main checkout.
+- **Nothing is copied.** After import and retire, no folder of a project holds a value, so a worktree, a backup of it or a synced copy holds none.
+
+**What happens to a `.env` pattern in `copy.include`.** One function, `secret::is_env_file(relative path)`, owns what an env file is (`.env`, `.env.*`, `*.env`, not `.example`, `.sample`, `.template`). The scan, the boundary rule, the land check and the copy share it.
+
+| State of the project | `copy_env_files` on worktree create | Shown |
+|---|---|---|
+| The store holds at least one name for the project | Skips every match of `is_env_file`; other patterns (`.tool-versions`) copy as before | The existing `warning` of create: "`.env` not copied: values come from the store (`wsx secret exec -- <command>`)" |
+| The store holds none, or wsxd cannot answer | Copies as today, so nothing breaks before the import | "`.env` copied: import it with `wsx secret scan`" |
+| Any | The config is never rewritten and the create is never refused | The config load notice (`ProjectConfig.notice`) and the config modal say the pattern is redundant |
+
+Why not refuse, and why not import on sight: a refused create blocks work for a config line, and an import needs the owner's passkey while the creator may be an agent through the broker. wsxd answers "does this project have names" through `secret::stored_names`, the call a task's check host already uses.
+
+**Registered projects checked** (19 in `config-v2.toml`; `wsx.config.yml` and the legacy `.gtrconfig`; patterns only, no file read for values): none has a non-empty `copy.include`. `wsx` has `include: []`; `pyt`, `pizzahouse` and `iam-studio` have a `wsx.config.yml` with no `copy:` section; the other 15 have neither file. So no worktree of any registered project receives a copied `.env` today (a new `pyt` worktree has none, which is the owner's pain), and this rule changes nothing for them now. It matters when someone adds the pattern.
+
+## Adding and removing
+
+One place, few steps. Almost all of it exists (#605); the design adds a lock and two confirmations.
+
+| Want | Web (Settings > Secrets > Values) | CLI | Steps |
+|---|---|---|---|
+| Add one or many | *Add* on a list, or *Add to a project*; paste `NAME=value` lines or a whole `.env`; every line becomes a pending row; *Save n* | `wsx secret set -p pyt < .env`, or `wsx secret set NAME -p pyt` | 3 taps and 1 passkey (paste is one of them) |
+| Import a file from a project | Files > *Import* | `wsx secret scan` then the same Save | 1 tap and 1 passkey |
+| Ask first for a name | The lock on its row. Names matching the suffix rule start locked at import (choice 1) | `wsx secret ask NAME -p pyt on\|off` | 1 tap. Turning it **off** needs a passkey check (it weakens a name); turning it on does not |
+| Replace | *Replace* on the row, same field | `wsx secret set NAME -p pyt` | as Add |
+| Remove | *Remove* on the row: one dialog that says how many grants use the name and end with it, then one passkey check; it saves at once | `wsx secret remove NAME -p pyt` prints the name, the list and the grant count and asks y/N once on a terminal (`--yes` for scripts; agents are refused either way) | 1 tap and 1 passkey |
+
+- A pasted `.env` imports all its lines: the parser, the line-number errors and the *new / replaces / overrides Global* marks are the existing ones ("Add and Replace" in docs/secrets.md).
+- Removing a name ends the grants that name it and stops no running child (choice 3 decides that).
+- Worktrees, task copies and new commands see an added or removed name at their next start; nothing is copied or edited per folder.
+
+| Values: a lock per row | Remove |
+|---|---|
+| ![](values-390-dark.png) | ![](remove-390-dark.png) |
 
 ## `.env` retirement
 
@@ -147,7 +193,7 @@ Settings > Secrets gets two more sections beside the values: **Access** (running
 | Find | `wsx secret scan [-p project]` and Files list `.env` and `.env.*` in each registered project and its worktrees (four levels deep, `node_modules` and `target` skipped): path, names, age. `.env.example`, `.sample`, `.template` are listed as *names only*. Values are parsed in memory with `secret/dotenv.rs` and never printed. | CLI or wsxd, as the owner |
 | Import | *Import* parses the file into a pending list with each name marked new, replaces or overrides Global, and saves with one passkey check (the existing Save path). Names matching the sensitive suffixes start sensitive (choice 1). | the owner, web |
 | Retire | `wsx secret retire -p <project>` asks wsxd to compare each file's values with the store in memory. Only a file whose every value equals the stored one is touched. It is then replaced by a stub `# values live in wsx: wsx secret exec -- <command>` so no tool silently reads an old value. | the owner, CLI, with a y/N prompt |
-| Stop new ones | (a) Every agent profile denies read and write of `.env` and `.env.*` in the project and its copies (an SBPL `deny file-read* file-write*` regex in `boundary.rs`, `.env.example`, `.sample` and `.template` allowed). (b) `wsx task` land refuses a diff that adds such a file or a line holding a current stored value of 8 bytes or more, and names the file and the NAME, never the value (the redaction code in `secret/redact.rs`). (c) `exec` and project sync print one line on stderr and show a web need when a new `.env` appears. (d) `wsx secret guard install` is an opt-in pre-commit hook that sends the staged diff to the same check. | wsx, then the owner for (d) |
+| Stop new ones | (a) Every agent profile denies read and write of `.env` and `.env.*` in the project and its copies (an SBPL `deny file-read* file-write*` regex in `boundary.rs`, `.env.example`, `.sample` and `.template` allowed). (b) `wsx task` land refuses a diff that adds such a file or a line holding a current stored value of 8 bytes or more, and names the file and the NAME, never the value (the redaction code in `secret/redact.rs`). (c) `exec` and project sync print one line on stderr and show a web need when a new `.env` appears. (d) `copy.include` no longer copies an env file once the project has names ("Worktrees and task copies"). (e) `wsx secret guard install` is an opt-in pre-commit hook that sends the staged diff to the same check. | wsx, then the owner for (d) |
 
 **What retirement cannot do**
 
@@ -184,6 +230,7 @@ Settings > Secrets gets two more sections beside the values: **Access** (running
 | Stolen web session | Cannot approve: the passkey stays on the device. Sees grant rows (program and names). | The names. |
 | Malware as the owner outside any sandbox | Can run the real `wsx secret exec -- env` and get **ordinary** names, in a project folder it names. Sensitive names need a tap on the owner's phone, which shows the real program path. | Ordinary names, as today (it can already start a routine that prints env). A tap the owner grants to a lie in the prompt (only the program and `argv` are shown as wsxd resolved them, so the text is true, not trusted). |
 | A backup or git push | Retire removes the file; the land check refuses a diff holding a stored value; the store holds no file. | Old backups and history: rotate. |
+| New: a new worktree, task copy or its backup | A worktree gets values through the handshake by project; `copy_env_files` skips env files once the project has names, so no value lands in a second folder. | A project not yet imported still copies as today until its import. |
 | New: a replayed approval | The assertion is bound to one request digest, 60 s, spent once. | none |
 | New: a shadowed program (`pnpm` earlier in `PATH`) | The fingerprint hashes the resolved path and file, so a swap is a new request for sensitive names. | Ordinary names go to it. |
 | New: a pid reuse | The audit token carries a pid version. | none |
@@ -232,6 +279,9 @@ Per the owner's test rules: integration tests at the owner, no end-to-end journe
 | model | pure data | grant states and transitions; document version 1 reads, version 2 round-trips |
 | scan and retire | a temp project with `.env`, a stub, an example | names only in output; retire touches only a file whose values equal the store; example untouched |
 | land check | a diff with a stored value, with `.env` | refused, names the file and the NAME |
+| worktree copy | a temp project with `copy.include: [.env, .tool-versions]`, with and without stored names | with names: `.env` skipped, `.tool-versions` copied, one warning; without: both copied, one warning; the same `is_env_file` table as the scan |
+| worktree scope | `exec` from the main checkout and from a worktree and a task copy of one project; another project's folder | same names, one grant covers both when the files are equal; the other project gets its own |
+| add, ask and remove | the model plus `secret` actions | `ask off` needs a valid assertion, `ask on` does not; `remove` ends the grants that name it and reports the count; `set` of a pasted `.env` stores every line or none |
 | boundary | `boundary::profile` text | denies `.env` read and write, allows `.env.example` |
 
 **2. Red-team script** (`scripts/test-secret-access.py`, run by the host outside the boundary like `secret_sandbox.rs`; not a gate on every commit). It starts a wsxd with a throwaway keychain and tries each known path as a real process:
@@ -257,8 +307,8 @@ Per the owner's test rules: integration tests at the owner, no end-to-end journe
 |---|---|---|
 | 1 | Peer facts and the grant model (document version 2: `sensitive`, `grants`, `changed_by`), with the model tests | core |
 | 2 | `exec`: spawn, fingerprint, policy, pane proxy, protocol additions (an added action and capability; `DAEMON_REVISION` bumps, `PROTOCOL_VERSION` does not) | largest |
-| 3 | Approval and Access pages, push | web |
-| 4 | Scan, import, retire, land check, boundary rule, warning | medium |
+| 3 | Approval and Access pages, push; the lock, the grant count in Remove and the CLI `ask` and y/N | web |
+| 4 | Scan, import, retire, land check, boundary rule, warning, `is_env_file`, the `copy_env_files` rule | medium |
 | 5 | Held routines | small after 1 and 2 |
 | 6 | Red-team script | small |
 
@@ -295,6 +345,8 @@ Defaults are first and are what the design assumes.
 7. **Agents and `.env`.** Deny read and write in every profile (default), or deny write only, or leave as today.
 8. **Commit guard.** The land check refuses, and `wsx secret guard install` is opt-in (default), or install the hook for every project, or only warn.
 9. **Build scope.** All six steps (default), or steps 1 to 3 first and scan and retire after.
+10. **An env pattern in `copy.include` once the project has names.** Skip it with a warning, and copy as today before the import (default), or refuse the config line, or copy anyway.
+11. **Turning ask-first off.** Needs a passkey check (default), or one tap like turning it on.
 
 ## Not decided here
 

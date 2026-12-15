@@ -1,7 +1,7 @@
 // Mockups of docs/design/secrets.md: Settings > Secrets as one page of env-like lists (Global, then
 // each project), with the client's own classes and components.
 // ?screen=list|shown|paste|gate|save, &wide for the rail layout. Run by render.mjs.
-// docs/design/secrets-access reuses this page: ?screen=approve|grants|scan (below).
+// docs/design/secrets-access reuses this page: ?screen=approve|grants|scan|values|remove (below).
 import { html, Icon, render, useEffect } from "../../../crates/wsx-web/web/lib.js";
 import { update } from "../../../crates/wsx-web/web/store.js";
 import { confirmDialog, Notices } from "../../../crates/wsx-web/web/ui.js";
@@ -22,6 +22,10 @@ const LISTS = [
 ];
 const SHOWN = "cf_9vQ2xL7mTz4RkP0aWnE3sYb8HcJd1UfG";
 const shown = (name) => screen === "shown" && name === "CLOUDFLARE_API_TOKEN";
+// docs/design/secrets-access: each row carries a lock that makes its name ask first.
+const askMode = screen === "values" || screen === "remove";
+const SENSITIVE = new Set(["CLOUDFLARE_API_TOKEN", "CARGO_REGISTRY_TOKEN", "NPM_TOKEN"]);
+const asks = (name) => askMode && SENSITIVE.has(name);
 const pasting = (list) => (screen === "paste" || screen === "save") && list === "wsx";
 
 // Parsed lines waiting for Save in the wsx list: the name and what Save does with it.
@@ -35,10 +39,11 @@ const PENDING = [
 const Row = (name) => html`
   <div class="option option-row secret" key=${name}>
     <code class="secret-name secret-line">${name}</code>
-    <span class="option-hint">${shown(name) ? "hides in 0:24" : html`<span aria-label="hidden">${MASK}</span>`}</span>
+    <span class="option-hint">${shown(name) ? "hides in 0:24" : asks(name) ? "asks first" : html`<span aria-label="hidden">${MASK}</span>`}</span>
     <span class="secret-acts">
       <button class="button button-sm" type="button">${shown(name) ? "Hide" : "Show"}</button>
       <button class="icon-button" type="button" title="Copy" aria-label=${`Copy ${name}`}><${Icon} name="copy" /></button>
+      ${askMode && html`<button class="icon-button" type="button" title="Ask first" aria-label=${`Ask first for ${name}`} aria-pressed=${asks(name)}><${Icon} name="lock" /></button>`}
       <button class="icon-button" type="button" title="Replace" aria-label=${`Replace ${name}`}><${Icon} name="retry" /></button>
       <button class="icon-button" type="button" title="Remove" aria-label=${`Remove ${name}`}><${Icon} name="fail" /></button>
     </span>
@@ -233,6 +238,15 @@ const App = () => {
   useEffect(() => {
     // ^ Both gates are the client's own confirmation dialog, then the device's passkey, over the wsx list.
     if (screen === "gate" || screen === "save") document.querySelector('[aria-label="wsx"]').scrollIntoView();
+    if (screen === "remove") {
+      document.querySelector('[aria-label="wsx"]').scrollIntoView();
+      confirmDialog({
+        title: "Remove CLOUDFLARE_API_TOKEN",
+        text: "wsx · 1 grant ends with it. Use your passkey.",
+        confirm: "Remove",
+        danger: true,
+      }).then(() => {});
+    }
     if (screen === "gate") confirmDialog({ title: "Show CLOUDFLARE_API_TOKEN", text: "wsx · Confirm with this device's passkey.", confirm: "Use passkey" }).then(() => {});
     if (screen === "save") {
       confirmDialog({
