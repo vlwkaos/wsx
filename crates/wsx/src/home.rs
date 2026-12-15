@@ -21,7 +21,7 @@ use std::{
 };
 use wsx_core::config::project::load_task_config;
 use wsx_core::task::{
-    chats, chats_home, feed, ledger,
+    at_once, chats, chats_home, feed, ledger,
     needs::{self, ChatCounts},
     now_unix_ms, owner,
     store::{self, ChatDir, Stamp},
@@ -1231,17 +1231,22 @@ fn read_homes(todo: Vec<(String, PathBuf, Option<Stamp>)>) -> Reads {
         match load_task_config(path) {
             Ok(settings) => {
                 ok.push((at, stamp));
-                targets.push((store::project_id(name, path), settings.land_auto));
+                targets.push((store::project_id(name, path), settings.land_auto, path));
             }
             // ^ A project whose settings do not read shows the failure, as its ledger did.
             Err(error) => reads[at] = Some((stamp, Err(format!("{name}: {error}")))),
         }
     }
-    for ((at, stamp), home) in ok.into_iter().zip(needs::Home::read_all(&targets)) {
+    // ^ Each project's rows and its routines (a round trip to wsxd) in one pass: no project's
+    // request holds back another's.
+    let homes = at_once(&targets, |(id, land_auto, path)| {
+        (needs::Home::read(id, *land_auto), ledger::routines(path))
+    });
+    for ((at, stamp), (home, routines)) in ok.into_iter().zip(homes) {
         let ledger = json!({
             "chats": home.chats.iter().map(|(_, row)| json!(row)).collect::<Vec<_>>(),
             "for_you": needs::rows(&home.attention.asks),
-            "routines": ledger::routines(&todo[at].1),
+            "routines": routines,
         });
         reads[at] = Some((stamp, Ok(ledger)));
     }

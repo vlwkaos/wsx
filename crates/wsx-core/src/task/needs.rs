@@ -547,12 +547,6 @@ impl Home {
         let chats = chats::open_rows(project_id, &attention);
         Self { attention, chats }
     }
-
-    /// `read` of each project (its store id and `land_auto`), the projects at once: one slow
-    /// project holds back no other. The homes come in the projects' order.
-    pub fn read_all(projects: &[(String, bool)]) -> Vec<Self> {
-        super::at_once(projects, |(id, land_auto)| Self::read(id, *land_auto))
-    }
 }
 
 /// A task as its thread: what the Threads list needs of one with no row in the chat's window.

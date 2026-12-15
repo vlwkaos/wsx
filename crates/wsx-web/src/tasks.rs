@@ -15,7 +15,7 @@ use std::{
     cell::OnceCell,
     collections::{BTreeMap, HashMap, HashSet},
     path::PathBuf,
-    sync::Arc,
+    sync::{Arc, OnceLock},
     time::{Duration, Instant},
 };
 use ts_rs::TS;
@@ -153,7 +153,7 @@ pub fn chat_overview(app: &App, scope: &Scope, chat: Option<&str>) -> Outcome<Ov
 /// The overview as chat `chat` shows it (`None`: the main chat): the tasks, needs
 /// and counts of what that chat owns (`chats::Viewer`), the rest of the body the same.
 fn overview_of(app: &App, scope: &Scope, chat: Option<&str>) -> Overview {
-    let mut body = overview_body(app, scope, chat, &OnceCell::new());
+    let mut body = overview_body(app, scope, chat, &OnceLock::new());
     live(scope, chat, &mut body);
     body
 }
@@ -165,7 +165,7 @@ fn overview_body(
     app: &App,
     scope: &Scope,
     chat: Option<&str>,
-    shared: &OnceCell<Home>,
+    shared: &OnceLock<Home>,
 ) -> Overview {
     let settings = load_task_config(&scope.path).ok();
     // ^ The stamp comes before the build: a file that changes during it makes the next call build again.
@@ -1175,16 +1175,19 @@ struct News {
 fn chat_contacts(
     home: &Home,
     main_body: &Overview,
-    own_overview: impl Fn(&str) -> Overview,
+    own_overview: impl Fn(&str) -> Overview + Sync,
 ) -> Vec<ChatContact> {
+    // ^ The chats' overviews at once: each reads the project's tasks, and a project with many
+    // chats waited for them one after another.
+    let owns = task::at_once(&home.chats, |(dir, row)| {
+        (!row.main).then(|| own_overview(dir.name()))
+    });
     home.chats
         .iter()
-        .map(|(dir, row)| {
+        .zip(owns)
+        .map(|((_, row), own)| {
             let mut row = row.clone();
-            let own = match row.main {
-                true => main_body.clone(),
-                false => own_overview(dir.name()),
-            };
+            let own = own.unwrap_or_else(|| main_body.clone());
             row.counts.get_or_insert_with(Default::default).threads = own.counts.threads;
             ChatContact {
                 row,
@@ -2164,7 +2167,7 @@ fn watch_overview(app: &Arc<App>, scope: &Scope, watch: &mut Watch) {
         if chat.row.main {
             continue;
         }
-        let own = overview_body(app, scope, Some(name), &OnceCell::new());
+        let own = overview_body(app, scope, Some(name), &OnceLock::new());
         // ^ A change of what a chat owns is published as a `tasks` event too: its page reads its own overview again.
         text.push_str(&serde_json::to_string(&own).unwrap_or_default());
         needs += waits(&own);
@@ -2549,9 +2552,9 @@ mod tests {
             task::chats::create("store", name, None, None, false).unwrap();
         }
         let home = Home::read("store", false);
-        let asked = std::cell::RefCell::new(Vec::new());
+        let asked = std::sync::Mutex::new(Vec::new());
         let contacts = chat_contacts(&home, &Overview::default(), |name| {
-            asked.borrow_mut().push(name.to_string());
+            asked.lock().unwrap().push(name.to_string());
             Overview::default()
         });
         let named = |rows: Vec<&task::chats::ChatRow>| {
@@ -2565,7 +2568,7 @@ mod tests {
         );
         assert_eq!(contacts.len(), 3);
         assert_eq!(
-            asked.borrow().len(),
+            asked.lock().unwrap().len(),
             2,
             "the main chat's overview is the caller's"
         );

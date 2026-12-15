@@ -38,7 +38,7 @@ fn home_reads_every_projects_chats_and_runs_no_git() {
         chats::create(id, &format!("p{n}-side"), None, None, false).unwrap();
     }
 
-    let homes = Home::read_all(&projects);
+    let homes = at_once(&projects, |(id, land_auto)| Home::read(id, *land_auto));
     assert_eq!(homes.len(), projects.len());
     for (n, home) in homes.iter().enumerate() {
         let mut names: Vec<_> = home
