@@ -57,7 +57,12 @@ fn a_land_refuses_a_picture_in_any_commit_unless_the_project_allows_the_path() {
     let allowed = Fixture::with_tasks_config("  media: [\"docs/*.PNG\"]\n");
     let id = task_with_a_picture_history(&allowed);
     let landed = allowed.wsx(&["task", "land", &id, "--json"]);
-    assert!(landed.status.success(), "{landed:?}");
+    assert!(
+        landed.status.success(),
+        "{}{}",
+        String::from_utf8_lossy(&landed.stdout),
+        String::from_utf8_lossy(&landed.stderr)
+    );
 }
 
 #[test]
