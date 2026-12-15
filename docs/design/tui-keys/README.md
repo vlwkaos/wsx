@@ -56,12 +56,12 @@ Footer shows the first row group in order; `(esc)back` is `(esc)quit` on Home, `
 | `j k ↑ ↓` | same | `(j/k)move` | move over chat rows |
 | `Enter` | `Enter`, `l` | `(enter)open` | open the chat |
 | `n` | same | `(n)ew chat` | New chat in the row's project (name only; the first message seeds the goal) |
-| `d` | `c` | `(c)lose` | close the chat (`y` confirms; log and notes stay) |
+| `d` | `c` | `(c)lose` | close the chat (`y` confirms; log and notes stay); with changes not applied: `(A)pply`, `(D)rop`, `(esc)cancel` (table `UNAPPLIED`) |
 | `x` | `d` | `(d)ismiss` | dismiss the row; a new message lists it again |
 | `R` | `e` | `(e)dit` | rename chat and lead, agent |
 | `g` | same | `(g)roup` | put the chat in a folder |
-| `h l Space` | `h l Space` | none (in `?`) | fold / open the row's folder |
-| `u` | same | `(u)sage` | usage of every project |
+| `h Space` | `h Left Space` | none (in `?`) | fold the row's folder (Space folds or opens it); `l` and `→` open it, as Enter does |
+| `u` | same | `(u)sage` | usage of every project; its sheet: `(u)tokens` cost or tokens, `(a)gent` the next agent, `(esc)back` (`q` too); table `USAGE` |
 | `Tab` | same | `(tab)switch` | Home, Activity, Routines (a screen switch, not a focus move; stays) |
 | `?` | same | `(?)help` | the sheet |
 | `Esc` `q` | same | `(esc)quit` | quit (Activity and Routines: Home) |

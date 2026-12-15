@@ -706,7 +706,6 @@ impl Home {
             Some(Cmd::Dismiss) => self.dismiss_chat(),
             Some(Cmd::Fold) => match action {
                 Action::NavigateLeft | Action::InputChar('h') => self.fold(Some(true)),
-                Action::NavigateRight | Action::InputChar('l') => self.fold(Some(false)),
                 _ => self.fold(None),
             },
             Some(Cmd::Edit) => self.open_line(false),
@@ -872,11 +871,11 @@ impl Home {
     }
 
     /// One key while the sidebar has the keys: the list's own, the chat beside it following the
-    /// selection. `Enter` gives the keys to the chat, `Tab` shows the chats that wait for you. True when `wsx chat`
+    /// selection. `Enter` or `l` gives the keys to the chat, `Tab` shows the chats that wait for you. True when `wsx chat`
     /// ends (`Esc`).
     pub fn rail_key(&mut self, action: &Action) -> bool {
         match action {
-            Action::Select
+            Action::Select | Action::NavigateRight | Action::InputChar('l')
                 if self.screen == Screen::Home
                     && self.view.is_some()
                     && !self.stands(self.selected) =>
@@ -910,7 +909,7 @@ impl Home {
         }
     }
 
-    /// `r` runs the selected routine now, `e` (`toggle`) turns it on or off: through wsxd's
+    /// `r` runs the selected routine now, Space (`toggle`) turns it on or off: through wsxd's
     /// scheduler as the web's Routines list does, off the UI thread; the words of the answer
     /// come back through `poll`.
     fn routine_action(&mut self, toggle: bool) {
@@ -1100,10 +1099,14 @@ impl Home {
         let Some(row) = self.close_chat.take().and_then(|at| self.chats.get(at)) else {
             return;
         };
-        let flag = match (row.unapplied, action) {
-            (0, Action::InputChar('y') | Action::Select) => None,
-            (1.., Action::InputChar('A')) => Some("--apply"),
-            (1.., Action::InputChar('D')) => Some("--drop"),
+        let screen = match row.unapplied {
+            0 => keys::Screen::Confirm,
+            _ => keys::Screen::Unapplied,
+        };
+        let flag = match keys::lookup(screen, &keys::Ctx::default(), action) {
+            Some(Cmd::Yes) => None,
+            Some(Cmd::Apply) => Some("--apply"),
+            Some(Cmd::Drop) => Some("--drop"),
             _ => return,
         };
         // ^ The CLI's own path: it hands the chat back to the main chat (`owner::close_chat`).
@@ -1193,10 +1196,10 @@ impl UsageView {
     /// One key: `u` flips the day rows between cost and tokens, `a` counts the next agent (after
     /// the last, all of them again), `Esc` or `q` closes. False when it closes.
     fn key(&mut self, action: &Action, projects: &[(String, PathBuf)]) -> bool {
-        match action {
-            Action::InputEscape | Action::InputChar('q') => return false,
-            Action::InputChar('u') => self.tokens = !self.tokens,
-            Action::InputChar('a') => {
+        match keys::lookup(keys::Screen::Usage, &keys::Ctx::default(), action) {
+            Some(Cmd::Back) => return false,
+            Some(Cmd::Flip) => self.tokens = !self.tokens,
+            Some(Cmd::Agent) => {
                 let agents: Vec<String> = self
                     .spend
                     .as_ref()

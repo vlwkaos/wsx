@@ -133,6 +133,8 @@ pub(crate) fn chats_lines() -> Vec<String> {
         (" Media list", Screen::Media),
         (" File", Screen::File),
         (" Question (y or n)", Screen::Confirm),
+        (" Closing a chat with changes", Screen::Unapplied),
+        (" Usage", Screen::Usage),
         (" Write: message line, find, forms", Screen::Write),
     ] {
         lines.push(String::new());

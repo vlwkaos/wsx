@@ -16,6 +16,9 @@ pub enum Screen {
     Media,
     File,
     Confirm,
+    /// Closing a chat that has changes not applied.
+    Unapplied,
+    Usage,
     Write,
 }
 
@@ -118,6 +121,9 @@ pub enum Cmd {
     FilterTask,
     Yes,
     No,
+    /// Usage: the day rows' cost or tokens; the agent counted.
+    Flip,
+    Agent,
     /// Write only: the field's own keys.
     Typed,
 }
@@ -229,7 +235,7 @@ pub const HOME: &[Key] = &[
     key(Cmd::NewChat, &[C('n')], |c| c.page == Page::Home, "(n)ew chat", "New chat in the row's project: its name; the first message is its goal"),
     key(Cmd::Run, &[C('r')], |c| c.page == Page::Routines, "(r)un", "Run the routine now"),
     key(Cmd::Toggle, &[C(' ')], |c| c.page == Page::Routines, "(space)on/off", "Turn the routine on or off"),
-    key(Cmd::Open, &[Enter], always, "(enter)open", "Open the chat; on a folder, fold or open it"),
+    key(Cmd::Open, &[Enter, C('l'), Right], always, "(enter)open", "Open the chat; on a folder, open it; Enter or l goes in"),
     key(Cmd::Next, &[C('j'), Down], always, "(j/k)move", "Down"),
     key(Cmd::Prev, &[C('k'), Up], always, "", "Up"),
     key(Cmd::Help, &[C('?')], always, "(?)help", "This sheet"),
@@ -242,7 +248,7 @@ pub const HOME: &[Key] = &[
     key(Cmd::Group, &[C('g')], |c| c.page == Page::Home, "(g)roup", "Put the chat in a folder (empty: none)"),
     key(Cmd::Usage, &[C('u')], always, "(u)sage", "Usage of every project (u again: cost or tokens; a: agent)"),
     key(Cmd::Switch, &[Tab], always, "(tab)switch", "Home, Activity, Routines (Home keeps the sidebar)"),
-    key(Cmd::Fold, &[C('h'), C('l'), Left, Right, C(' ')], |c| c.page == Page::Home, "", "Fold or open the row's folder (h, l, Space)"),
+    key(Cmd::Fold, &[C('h'), Left, C(' ')], |c| c.page == Page::Home, "", "Fold the row's folder (h, Left; Space folds or opens it)"),
 ];
 
 /// The chat and a thread of it, the cursor in the messages.
@@ -334,6 +340,22 @@ pub const CONFIRM: &[Key] = &[
     key(Cmd::No, &[C('n'), Esc], always, "(n)o", "Cancel"),
 ];
 
+/// The usage sheet over Home.
+#[rustfmt::skip]
+pub const USAGE: &[Key] = &[
+    key(Cmd::Flip, &[C('u')], always, "(u)tokens", "Day rows: cost or tokens"),
+    key(Cmd::Agent, &[C('a')], always, "(a)gent", "Count the next agent (after the last, all of them again)"),
+    key(Cmd::Back, &[Esc, C('q')], always, "(esc)back", "Close the sheet"),
+];
+
+/// Closing a chat with changes not applied: the answer is not a plain yes.
+#[rustfmt::skip]
+pub const UNAPPLIED: &[Key] = &[
+    key(Cmd::Apply, &[C('A')], always, "(A)pply", "Apply the changes, then close the chat"),
+    key(Cmd::Drop, &[C('D')], always, "(D)rop", "Drop the changes, then close the chat"),
+    key(Cmd::No, &[Esc], always, "(esc)cancel", "Keep the chat open (any other key too)"),
+];
+
 /// The message line, the find and the forms: every key types. Modifier keys only edit, each with a
 /// plain path beside it.
 #[rustfmt::skip]
@@ -363,6 +385,8 @@ pub fn table(screen: Screen) -> &'static [Key] {
         Screen::Media => MEDIA,
         Screen::File => FILE,
         Screen::Confirm => CONFIRM,
+        Screen::Unapplied => UNAPPLIED,
+        Screen::Usage => USAGE,
         Screen::Write => WRITE,
     }
 }
@@ -409,7 +433,7 @@ pub fn help(screen: Screen) -> Vec<String> {
 mod tests {
     use super::*;
 
-    const SCREENS: [Screen; 8] = [
+    const SCREENS: [Screen; 10] = [
         Screen::Home,
         Screen::Chat,
         Screen::Task,
@@ -417,6 +441,8 @@ mod tests {
         Screen::Media,
         Screen::File,
         Screen::Confirm,
+        Screen::Unapplied,
+        Screen::Usage,
         Screen::Write,
     ];
 
@@ -449,31 +475,26 @@ mod tests {
                     "{:?}",
                     row.hint
                 );
+                // ^ Each key of the hint is one of the row's own, or its label's (a chord, a range);
+                // `j/k` is the pair: the row has j, the table's other row has k.
                 for part in keys.split('/') {
-                    let named = table(screen)
-                        .iter()
-                        .flat_map(|r| r.keys)
-                        .any(|s| s.name().eq_ignore_ascii_case(part))
-                        || part.starts_with("1-")
-                        || row.label.to_lowercase().contains(&part.to_lowercase());
+                    let own = row.keys.iter().any(|s| {
+                        let name = s.name();
+                        name == part
+                            || (part.chars().count() > 1 && name.eq_ignore_ascii_case(part))
+                    });
+                    let pair = keys == "j/k"
+                        && part == "k"
+                        && table(screen)
+                            .iter()
+                            .any(|r| r.keys.contains(&Stroke::Char('k')));
+                    let label = row.label.to_lowercase().contains(&part.to_lowercase())
+                        || (part.starts_with("1-") && row.label == "1-6");
                     assert!(
-                        named,
+                        own || pair || label,
                         "{screen:?}: hint {:?} names a key the row lacks",
                         row.hint
                     );
-                }
-                // ^ A letter key is the first letter of its word: `(n)ew`, `(F)ilter`.
-                if let [letter] = keys.chars().collect::<Vec<_>>()[..] {
-                    if letter.is_alphabetic() {
-                        assert!(
-                            word.is_empty()
-                                || format!("{letter}{word}")
-                                    .to_lowercase()
-                                    .starts_with(letter.to_ascii_lowercase()),
-                            "{:?}",
-                            row.hint
-                        );
-                    }
                 }
             }
         }

@@ -117,8 +117,8 @@ impl App {
             | Mode::IntegrationManager { .. }
             | Mode::RoutinePresetPicker { .. }
             | Mode::RoutineEditor { .. } => EventMode::Input,
-            // ^ Chat mode is mode-based: every character reaches its tables (`keys.rs`).
-            Mode::Chats { .. } => EventMode::Input,
+            // ^ Chat mode is mode-based: every plain character reaches its tables (`keys.rs`).
+            Mode::Chats { .. } => EventMode::Chats,
             _ => EventMode::Normal,
         };
         let terminal_prefix_was_pending =

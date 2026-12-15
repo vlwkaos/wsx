@@ -6939,6 +6939,20 @@ fn esc_walks_out_one_level_at_a_time() {
     press(&mut app, Action::Select);
     let view = chats_home(&mut app).view.as_ref().unwrap();
     assert_eq!(view.focus(), crate::chat_view::Region::Chat);
+    // ^ `l` and `→` go in as Enter does.
+    for key in [Action::InputChar('l'), Action::NavigateRight] {
+        press(&mut app, Action::InputEscape);
+        assert_eq!(
+            chats_home(&mut app).view.as_ref().unwrap().focus(),
+            crate::chat_view::Region::Rail
+        );
+        press(&mut app, key.clone());
+        assert_eq!(
+            chats_home(&mut app).view.as_ref().unwrap().focus(),
+            crate::chat_view::Region::Chat,
+            "{key:?}"
+        );
+    }
     press(&mut app, Action::InputEscape);
     press(&mut app, Action::InputEscape);
     assert!(chats_home(&mut app).view.is_none(), "Home");
@@ -7049,6 +7063,74 @@ fn home_acts_by_the_letters_of_its_words() {
     );
     press(&mut app, Action::InputEscape);
     assert!(app.should_quit);
+}
+
+/// No action outside Write answers a modifier: a chorded letter reaches no table (`^d`, `^c`, `^g`,
+/// `^l`, `⌥d`), while the plain letter and a text field's own chords (`^a`) still do.
+#[test]
+fn a_chord_does_nothing_on_home_and_a_plain_letter_does() {
+    use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+    let (mut app, mut terminal) = chats_app(80);
+    let key = |code, modifiers| crate::event::translate_chat_key(KeyEvent::new(code, modifiers));
+    for (c, modifiers) in [
+        ('d', KeyModifiers::CONTROL),
+        ('c', KeyModifiers::CONTROL),
+        ('g', KeyModifiers::CONTROL),
+        ('l', KeyModifiers::CONTROL),
+        ('d', KeyModifiers::ALT),
+    ] {
+        let action = key(KeyCode::Char(c), modifiers);
+        assert_eq!(action, Action::None, "{modifiers:?} {c}");
+        app.dispatch(action, &mut terminal).unwrap();
+        let home = chats_home(&mut app);
+        assert!(
+            home.line.is_none() && home.close_chat.is_none() && home.notice.is_none(),
+            "{modifiers:?} {c}"
+        );
+    }
+    assert_eq!(
+        key(
+            KeyCode::Char('A'),
+            KeyModifiers::CONTROL | KeyModifiers::ALT
+        ),
+        Action::InputChar('A'),
+        "AltGr types"
+    );
+    let plain = key(KeyCode::Char('c'), KeyModifiers::NONE);
+    app.dispatch(plain, &mut terminal).unwrap();
+    assert_eq!(chats_home(&mut app).close_chat, Some(0));
+    assert_eq!(
+        key(KeyCode::Char('a'), KeyModifiers::CONTROL),
+        Action::InputEdit(crate::action::Edit::LineStart)
+    );
+}
+
+/// The usage sheet and the close with changes read their own tables: `u` and `a` and `q` act on the
+/// sheet, `A` and `D` on the close; every other key leaves the close.
+#[test]
+fn the_usage_sheet_and_the_unapplied_close_read_their_tables() {
+    use crate::keys::{foot, Ctx, Screen};
+    assert_eq!(
+        foot(Screen::Usage, &Ctx::default()),
+        ["(u)tokens", "(a)gent", "(esc)back"]
+    );
+    assert_eq!(
+        foot(Screen::Unapplied, &Ctx::default()),
+        ["(A)pply", "(D)rop", "(esc)cancel"]
+    );
+    let (mut app, mut terminal) = chats_app(80);
+    let mut press = |app: &mut App, action: Action| app.dispatch(action, &mut terminal).unwrap();
+    press(&mut app, Action::InputChar('u'));
+    assert!(chats_home(&mut app).usage.is_some());
+    press(&mut app, Action::InputChar('u'));
+    assert!(chats_home(&mut app).usage.as_ref().unwrap().tokens);
+    press(&mut app, Action::InputChar('x'));
+    assert!(
+        chats_home(&mut app).usage.is_some(),
+        "an unlisted key stays"
+    );
+    press(&mut app, Action::InputChar('q'));
+    assert!(chats_home(&mut app).usage.is_none());
 }
 
 /// The media list's last line is `Load more` while another page follows: `j` reaches it, no

@@ -790,12 +790,12 @@ fn status_bar_view(app: &App) -> StatusBarView {
         Mode::Chats { home } if home.usage.is_some() => (
             "USAGE",
             theme::ModeBadge::Info,
-            vec!["(u)tokens".into(), "(a)gent".into(), "(esc)back".into()],
+            keys::foot(keys::Screen::Usage, &keys::Ctx::default()),
         ),
         Mode::Chats { home } if home.closing().is_some_and(|(_, unapplied)| unapplied > 0) => (
             "NORMAL",
             theme::ModeBadge::Info,
-            vec!["(A)pply".into(), "(D)rop".into(), "(esc)cancel".into()],
+            keys::foot(keys::Screen::Unapplied, &keys::Ctx::default()),
         ),
         Mode::Chats { home } if home.close_chat.is_some() => (
             "NORMAL",
