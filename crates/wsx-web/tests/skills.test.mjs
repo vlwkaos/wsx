@@ -19,7 +19,6 @@ globalThis.markdownit = createRequire(import.meta.url)("../web/vendor/markdown-i
 const { markdownNodes } = await import("../web/markdown.js");
 
 const SKILLS = [{ name: "vet", description: "Check it", source: "user" }, { name: "commit", description: "Commit it", source: "user" }];
-const NAMES = SKILLS.map((skill) => skill.name);
 const read = (nodes) => nodes.map((node) => typeof node === "string" ? node : `[${[node.props.children].flat().join("")}]`).join("");
 
 test("a skill word is coloured and reads /<name>, with or without the owner: prefix", () => {
@@ -31,7 +30,7 @@ test("a skill word is coloured and reads /<name>, with or without the owner: pre
 
 test("an unknown word, a path and a mark inside a word stay as written", () => {
   for (const text of ["/tmp and /owner:gone", "docs/vet/notes.md /vet/x /vet.md /vet.md/x", "a/vet re/owner:vet owner:12"]) {
-    assert.deepEqual(skillCuts(text, NAMES), [text]);
+    assert.deepEqual(skillCuts(text, SKILLS), [text]);
   }
 });
 
@@ -39,8 +38,12 @@ test("a link's words keep a skill word as written", () => {
   assert.deepEqual(withChips(1)("/owner:vet", true), ["/owner:vet"]);
 });
 
-test("the message line colours a word as typed", () => {
-  assert.deepEqual(skillCuts("/owner:vet now", NAMES), [{ word: "/owner:vet", name: "vet" }, " now"]);
+test("the message line colours a word as typed, from the list the store holds", () => {
+  state.skills = { 1: SKILLS };
+  // ^ The composer's own call (tasks.js): `skillCuts(text, store.skills[project])`, the stored list as it is.
+  assert.deepEqual(skillCuts("/owner:vet now", state.skills[1]), [{ word: "/owner:vet", name: "vet" }, " now"]);
+  assert.deepEqual(skillCuts("/gone now", state.skills[1]), ["/gone now"]);
+  assert.deepEqual(skillCuts("/vet now"), ["/vet now"]);
 });
 
 test("a message colours no word in code or in a link's words", () => {

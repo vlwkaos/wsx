@@ -95,15 +95,16 @@ export function readSkills(project, again = false) {
 }
 
 // `text` cut at its skill words: plain strings, and `{ word, name }` for `/<name>` (or the same
-// with `owner:`, as a workflow step writes it) of one of the owner's skills `names`, at the start
-// or after a space, never a part of a path (docs/web-client-tasks.md "Project screen").
+// with `owner:`, as a workflow step writes it) of one of the owner's `skills` (`state.skills`), at
+// the start or after a space, never a part of a path (docs/web-client-tasks.md "Project screen").
 // ^ The terminal's rule: crates/wsx/src/ui/chat_markdown.rs `mentions`.
-export function skillCuts(text, names = []) {
+/** @param {string} text @param {import("../web-types/replies").Command[]} [skills] */
+export function skillCuts(text, skills = []) {
   const parts = [];
   let from = 0;
   for (const found of text.matchAll(/(?:\/(?:owner:)?|owner:)([\w-]+(?:[.:][\w-]+)*)(?![\w\/-]|[.:][\w-])/g)) {
     const [word, name] = found;
-    if (/\S/.test(text[found.index - 1] ?? "") || !names.includes(name)) continue;
+    if (/\S/.test(text[found.index - 1] ?? "") || !skills.some((skill) => skill.name === name)) continue;
     parts.push(text.slice(from, found.index), { word, name });
     from = found.index + word.length;
   }
@@ -121,9 +122,9 @@ const escaped = (name) => name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 /** @param {number | string} project @param {string | null} [source] */
 export function withChips(project, source = null) {
   const named = state.projects.filter((other) => other.name).sort((left, right) => right.name.length - left.name.length);
-  const skills = state.skills[project]?.map((skill) => skill.name);
+  const skills = state.skills[project];
   if (!skills) readSkills(project).catch(() => {});
-  const key = `${project}/${source}/${named.map((other) => `${other.id}:${other.name}`)}/${skills}`;
+  const key = `${project}/${source}/${named.map((other) => `${other.id}:${other.name}`)}/${skills?.map((skill) => skill.name)}`;
   if (!chipWords.has(key)) {
     // ^ Whose a bare `#n` is: this project's, the sender's, or none (a sender the site does not grant).
     const bareOwner = source == null ? project : named.find((other) => other.name === source)?.id;

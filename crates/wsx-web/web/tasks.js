@@ -269,7 +269,7 @@ function ManagerComposer({ project, room, thread = null, reply = null, onUnquote
   const listOpen = Boolean(options);
   useLayoutEffect(() => { if (listOpen) document.getElementById(`slash-${active}`)?.scrollIntoView({ block: "nearest" }); }, [active, listOpen]);
   // ^ A skill word shows in the accent colour (the overlay behind the transparent field), as typed.
-  const cuts = skillCuts(text, store.skills[project]);
+  const cuts = skillCuts(text, skills);
   const coloured = cuts.some((part) => typeof part !== "string");
   const changed = () => {
     const node = field.current;
