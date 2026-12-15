@@ -1,12 +1,14 @@
 #!/usr/bin/env python3
 """What fills a chat lead's context, from this machine's real logs (no model call).
 
-  python3 -B scripts/chat-context-measure.py [sources|turns|switch|rotation|all] [--days 14]
+  python3 -B scripts/chat-context-measure.py [sources|turns|switch|rotation|start|tools|all] [--days 14]
 
 sources   lead transcripts (~/.claude/projects/*/<session>.jsonl) split by source, in characters
 turns     per reply and start cost, from each chat's log (usage of every reply)
 switch    how often an owner message's place (main or thread key) differs from the last one's
 rotation  after a rotation, how often the lead needs a row older than the handover's last 8
+start     what a fresh conversation is given: cut notes, bare decisions, the owner's answers list
+tools     how much of the context is old tool output, and how often a later turn reads it again
 
 Read-only. Chats: ~/.local/state/wsx/tasks/chats/<name>/log*.jsonl. Design: docs/design/chat-context/README.md
 """
@@ -277,7 +279,8 @@ def run_turns(days):
     if sizes:
         print("context at a size rotation: " + ", ".join("%dk" % (t / 1000) for t in sorted(sizes)))
     share = sum(r[0] * price[0] + r[1] * price[1] for r in fit) / tot_cost if price and tot_cost else 0
-    return {"price": price, "cache_share": share, "cost": tot_cost / 1e6, "conversations": len(per_conv), "turns": n, "calls": med(calls),
+    read_share = sum(r[0] * price[0] for r in fit) / tot_cost if price and tot_cost else 0
+    return {"price": price, "cache_share": share, "read_share": read_share, "cost": tot_cost / 1e6, "conversations": len(per_conv), "ctx_med": med(ctxs), "rotations": sum(rot.values()), "turns": n, "calls": med(calls),
             "start_extra": med([r[0] for r in starts]) - med([r[0] for r in ordinary]),
             "start_write": med([r[1] for r in starts]), "over150": sum(m > 150000 for m in conv_max),
             "per_conv": med(per_conv)}
@@ -361,20 +364,176 @@ def run_rotation(days):
     print("replies after a rotation answering a message older than the handover: %d" % answers_old)
 
 
-def run_model(src, trn, sw, days):
+
+# ---- the start block and old tool output -----------------------------------------------------
+
+def first_turn(path):
+    for d in lines_of(path):
+        if d.get("type") == "user" and isinstance(d["message"]["content"], str):
+            return d["message"]["content"], d.get("timestamp", "")
+    return "", ""
+
+
+def section_lines(text, header_rx):
+    """The lines of one section of a turn text, from its header to the next section's header."""
+    out, on = [], False
+    for line in text.split("\n"):
+        hit = next((n for n, rx in SECTIONS if re.match(rx, line)), None)
+        if re.match(header_rx, line):
+            on = True
+        elif hit and on:
+            break
+        if on:
+            out.append(line)
+    return out
+
+
+def place_index(chats):
+    """{chat: {id: (kind, place, unix_ms, quote, text)}} of every message and reply."""
+    out = {}
+    for name, entries in chats.items():
+        out[name] = {e["id"]: (e["kind"], place(e), e.get("unix_ms", 0), e.get("quote"), e.get("text", ""))
+                     for e in entries if e.get("kind") in ("message", "reply") and e.get("id") is not None}
+    return out
+
+
+def run_start(days):
+    import datetime
+    cutoff = time.time() - days * 86400
+    starts = []
+    for p in glob.glob(PROJECTS + "/*/*.jsonl"):
+        if os.path.getmtime(p) < cutoff or not is_lead_session(p):
+            continue
+        text, ts = first_turn(p)
+        if text.startswith("The owner's decisions") or text.startswith("Handover ("):
+            starts.append((text, ts))
+    index = place_index(read_chats(days))
+    n_notshown = n_ctx_cut = 0
+    dec_lines = dec_bare = dec_bare_short = dec_chars = dec_bare_chars = 0
+    ans_pairs = ans_chars = ans_short = ans_old = ans_matched = ans_direct = ans_other_place = 0
+    start_chars, answer_sections = [], []
+    for text, ts in starts:
+        start_chars.append(sum(v for k, v in split_turn(text).items() if k.startswith("start")))
+        n_notshown += bool(re.search(r"NOT SHOWN: decisions\.md", text))
+        n_ctx_cut += bool(re.search(r"NOT SHOWN: context\.md", text))
+        for line in section_lines(text, r"The owner's decisions"):
+            if re.match(r"- 20\d\d-", line):
+                dec_lines += 1
+                dec_chars += len(line)
+                if "owner (" not in line:
+                    dec_bare += 1
+                    dec_bare_chars += len(line)
+                    dec_bare_short += len(line) <= 40
+        block = "\n".join(section_lines(text, r"The owner's answers to your questions"))
+        answer_sections.append(len(block))
+        try:
+            now = datetime.datetime.strptime(ts[:19], "%Y-%m-%dT%H:%M:%S").replace(tzinfo=datetime.timezone.utc).timestamp() * 1000
+        except ValueError:
+            now = 0
+        for m in re.finditer(r"- You asked \(reply (\d+)\): (.*)\n  Owner \(message (\d+)[^)]*\): (.*)", block):
+            ask, question, ans, answer = int(m.group(1)), m.group(2), int(m.group(3)), m.group(4)
+            ans_pairs += 1
+            ans_chars += len(m.group(0))
+            ans_short += len(answer) <= 25
+            hits = [c for c, rows in index.items() if ask in rows and ans in rows and rows[ask][0] == "reply" and rows[ans][0] == "message"]
+            hit = hits[0] if len(hits) == 1 else None  # an id is per chat: two chats with both is no match
+            if hit:
+                ans_matched += 1
+                a, b = index[hit][ask], index[hit][ans]
+                ans_old += bool(now) and now - a[2] > 3 * 86400 * 1000
+                ans_direct += b[3] == ask
+                ans_other_place += b[1] != a[1] and b[3] != ask
+    n = len(starts)
+    print("## start: %d fresh conversations (first turn opens on the notes or a handover), last %d days" % (n, days))
+    if not n:
+        return
+    print("start block: median %dk chars; the answers list: median %dk chars" % (med(start_chars) / 1000, med(answer_sections) / 1000))
+    print("decisions.md cut at the start budget: %d of %d starts; context.md cut: %d of %d" % (n_notshown, n, n_ctx_cut, n))
+    print("decisions lines shown: %d; written with their subject (`owner (wsx ...)`): %d; bare owner words: %d (%s of the lines' chars), of which 40 chars or less: %d"
+          % (dec_lines, dec_lines - dec_bare, dec_bare, pct(dec_bare_chars, dec_chars).strip(), dec_bare_short))
+    print("answers pairs shown: %d (%dk chars); the answer is 25 chars or less: %s" % (ans_pairs, ans_chars / 1000, pct(ans_short, ans_pairs).strip()))
+    print("of the %d pairs found in the logs: the ask was over 3 days old at the start: %s; the owner's message quotes the ask: %s; "
+          "it neither quotes it nor is in its place (the next unrelated message): %s"
+          % (ans_matched, pct(ans_old, ans_matched).strip(), pct(ans_direct, ans_matched).strip(), pct(ans_other_place, ans_matched).strip()))
+
+
+def run_tools(days, old_turns=3, keep_results=5):
+    cutoff = time.time() - days * 86400
+    conv = old_tot = old_all = beyond_n = beyond_all = 0
+    reread_chars = keyed_chars = result_chars_all = calls = rereads = 0
+    for p in glob.glob(PROJECTS + "/*/*.jsonl"):
+        if os.path.getmtime(p) < cutoff or not is_lead_session(p):
+            continue
+        turn, calls_by_id, results, seen_calls = 0, {}, [], []  # results: (turn, chars, key)
+        per_turn = collections.defaultdict(list)
+        for d in lines_of(p):
+            m = d.get("message")
+            if d.get("isSidechain") or d.get("type") not in ("user", "assistant") or not m:
+                continue
+            body = m["content"]
+            if isinstance(body, str):
+                turn += 1
+                continue
+            for b in body:
+                if b.get("type") == "tool_use":
+                    inp = b["input"]
+                    key = (b["name"], inp.get("file_path") or inp.get("command")) if b["name"] in ("Read", "Bash") else None
+                    calls_by_id[b["id"]] = key
+                    seen_calls.append((turn, key))
+                elif b.get("type") == "tool_result":
+                    n = result_chars(b["content"])
+                    results.append((turn, n, calls_by_id.get(b["tool_use_id"])))
+        if turn < 3:
+            continue
+        conv += 1
+        for t in range(1, turn + 1):
+            here = [r for r in results if r[0] <= t]
+            tot = sum(r[1] for r in here)
+            old_tot += sum(r[1] for r in here if r[0] <= t - old_turns)
+            old_all += tot
+            beyond = here[:-keep_results] if len(here) > keep_results else []
+            beyond_n += sum(r[1] for r in beyond)
+            beyond_all += tot
+        for (t, n, key) in results:
+            result_chars_all += n
+            if key and key[1]:
+                keyed_chars += n
+                reread_chars += n * any(k == key and u >= t + old_turns for (u, k) in seen_calls)
+        keyed = [(t, k) for (t, k) in seen_calls if k and k[1]]
+        calls += len(seen_calls)
+        rereads += sum(1 for i, (t, k) in enumerate(keyed) if any(k == k2 and t2 < t for (t2, k2) in keyed[:i]))
+    print("## tools: %d lead conversations of 3+ turns, last %d days" % (conv, days))
+    print("tool-result chars in the context older than %d owner turns: %s (weighted over every turn); beyond the newest %d results: %s"
+          % (old_turns, pct(old_tot, old_all).strip(), keep_results, pct(beyond_n, beyond_all).strip()))
+    print("results of a Read or Bash (%s of all result chars) whose identical call comes again %d or more turns later: %s of those chars"
+          % (pct(keyed_chars, result_chars_all).strip(), old_turns, pct(reread_chars, keyed_chars).strip()))
+    print("tool calls that repeat an earlier Read or Bash of the conversation exactly: %s of all calls" % pct(rereads, calls).strip())
+    print("(a later turn that used an old result from memory without calling again is not visible in a log: the replay measures it)")
+    return {"old_share": old_tot / old_all if old_all else 0}
+
+
+def run_model(src, trn, sw, tls, days):
     """What each option would change, from the printed prices: arithmetic over measured numbers,
     not a measurement. A token costs its cache write once and a cache read on each later call."""
-    if not (src and trn and sw and trn["price"]):
+    if not (src and trn and sw and tls and trn["price"]):
         return
     read, write = trn["price"][0] / 1e6, trn["price"][1] / 1e6  # $ per token
     calls = max(1, trn["calls"])
     block = 1000 * (write + read * calls)
     print("## model of the options (arithmetic over the numbers above; $ over %d days, total $%.0f)" % (days, trn["cost"]))
     print("(a) a 1k-token thread block on each of the %d owner messages in a thread: $%.1f" % (sw["thread_messages"], sw["thread_messages"] * block))
-    print("(b) half of the tool-result tokens kept out (tool results are %.0f%% of the content after the start): up to $%.0f saved, before the cost of the summarising call"
-          % (100 * src["tool_share"], 0.5 * src["tool_share"] * trn["cost"] * trn["cache_share"]))
+    old_ctx = tls["old_share"] * src["tool_share"]
+    print("(b1) results older than 3 owner turns cleared after the fact (%.0f%% of the context after the start): saves only the later cache reads, up to $%.0f; "
+          "each clear rewrites the prefix from that point (a cache write), so clear when the cache is cold anyway"
+          % (100 * old_ctx, old_ctx * trn["read_share"] * trn["cost"]))
+    print("(b2) half of the tool-result tokens never entering (pruned at the tool or read by a subagent): saves their write and reads, up to $%.0f, before the pruner's own cost"
+          % (0.5 * src["tool_share"] * trn["cost"] * trn["cache_share"]))
     print("(c) rotateTokens at 150k: %d conversations passed it, each ends once more and starts again (+$%.2f a start): +$%.1f, and a handover for each"
           % (trn["over150"], trn["start_extra"], trn["over150"] * trn["start_extra"]))
+    io = trn["price"][2] / 1e6
+    warm, cold = trn["ctx_med"] * read + 3000 * io, trn["ctx_med"] * write + 3000 * io
+    print("handover written by the lead in a hidden turn (a 3k-token reply on the median %dk context): $%.2f on a warm cache, $%.2f on a cold one; "
+          "%d rotations in %d days: $%.0f warm, $%.0f cold" % (trn["ctx_med"] / 1000, warm, cold, trn["rotations"], days, trn["rotations"] * warm, trn["rotations"] * cold))
     half = trn["start_write"] / 2
     print("(d) a start half as large (-%dk tokens): $%.1f saved on the %d starts' writes, $%.1f on the later reads"
           % (half / 1000, half * write * trn["conversations"], trn["conversations"], half * read * calls * trn["per_conv"] * trn["conversations"]))
@@ -384,14 +543,14 @@ def main(argv):
     days = 14
     if "--days" in argv:
         days = int(argv[argv.index("--days") + 1])
-    cmd = next((a for a in argv[1:] if a in ("sources", "turns", "switch", "rotation", "all")), "all")
+    cmd = next((a for a in argv[1:] if a in ("sources", "turns", "switch", "rotation", "start", "tools", "all")), "all")
     got = {}
-    for name, fn in (("sources", run_sources), ("turns", run_turns), ("switch", run_switch), ("rotation", run_rotation)):
+    for name, fn in (("sources", run_sources), ("turns", run_turns), ("switch", run_switch), ("rotation", run_rotation), ("start", run_start), ("tools", run_tools)):
         if cmd in (name, "all"):
             got[name] = fn(days)
             print()
     if cmd == "all":
-        run_model(got["sources"], got["turns"], got["switch"], days)
+        run_model(got["sources"], got["turns"], got["switch"], got["tools"], days)
 
 
 if __name__ == "__main__":

@@ -1,84 +1,107 @@
-# Chat context: what the lead needs, and what fills it
+# Compacting a chat's conversation
 
-Status: design and measurement, 2026-12-15. No product code. Owner ask: wsx 8061, 8063 ("design one for dynamic context management"; earlier: search-based context focusing). Every number comes from `python3 -B scripts/chat-context-measure.py all` (no model call, read-only, this machine's chat logs and lead transcripts, last 14 days, 24 chats). Models and prices: the dollar figures use the price the logged `usage.cost_micro_usd` implies (least squares: cache read $0.21, cache write $8.23, input+output $17.28 per million tokens), not a price list.
+Status: design and measurement, 2026-12-15. No product code. Owner asks: wsx 8061, 8063, 8064, 8067, 8071 ("invest in how we compact stuff"; "research this, take only ones with eval"). Numbers: `python3 -B scripts/chat-context-measure.py all` (no model call, this machine's chat logs and lead transcripts, last 14 days, 24 chats). Dollars use the price the logged cost implies (cache read $0.21, write $8.23, input+output $17.28 per million tokens). Published methods: [research.md](research.md).
 
-History this builds on: #392 memory eval (records in the start gave no gain; a 150k rotation plus recall lost quality), #494 thread context (option (a) below, accepted on the condition that threads are rebuilt well; never built, #550 deleted threads), `manager-idle-written-handover` (ships only if a replay beats today's clip), and #630 (each log entry stores its place, so a thread's rows are read by key, not found by search).
+## How a conversation is compacted today
 
-## What fills a lead's context
+wsx does it, not Claude: a conversation ends, and a **fresh one** starts with a handover built from the log (`handover()` in `chat_runner.rs`, `docs/tasks.md` "Chat host", "Notes budget").
 
-73 lead conversations of 3 or more turns (281 one- or two-turn sessions left out), 1,090 turn texts. Characters; an image counts as 1.5k tokens.
-
-| Source | Share | Note |
-|---|---:|---|
-| Tool results | 55.7% | Bash 87%, Read 10% |
-| Lead's tool calls | 17.9% | |
-| wsx events in the turn text | 5.2% | 1,547 chars per later turn with memory records and ledger |
-| Start: decisions, owner's answers, context notes, handover | 11.0% | first call 27k tokens (p90 31k) |
-| Lead's own text | 4.0% | |
-| wsx memory records, ledger, the rest | 5.0% | |
-| Owner's words | 1.2% | |
-
-The lead's own tool use is 74% of what it carries; wsx's additions after the start are 10%. Growth is 11k tokens a turn (p90 21k). The 5de3d989 split agrees (tool results 55%, tool calls 20%).
-
-| Per turn and start (24 chats, 1,014 replies, $322) | Value |
-|---|---|
-| Ordinary turn | $0.16; writes 5k, reads 242k tokens; 3 model calls (p90 14) |
-| First turn of a conversation | $0.39; writes 33k; 9.3% of all cost |
-| Cost split | cache writes 48%, cache reads 38% |
-| Context | median 97k, p90 185k, largest ended conversation 360k |
-| Conversation length | 10 replies (p90 31) |
-
-| What ends a conversation | Count |
+| What ends it (99 in 14 days) | Count |
 |---|---:|
 | Instructions changed (a deploy) | 75 |
-| Idle over 60 min | 22 |
-| Past `rotateTokens` | 2 (124k, 130k; non-Claude limit 150k) |
+| Idle over 60 min (the cache is gone) | 22 |
+| Past `rotateTokens` (400k Claude, 150k others) | 2, both at 124k and 130k; 400k was never reached |
 
-The 400k limit was reached 0 times. **The rotation that happens is the deploy one**, and the lead is then left with notes and 8 rows.
-
-| Thread use | Value |
+| What the fresh one is given (99 starts) | Measured |
 |---|---|
-| Owner messages in a thread | 128 of 545 (23.5%): task 97, reply 30 |
-| Place differs from the previous owner message | 25.7% |
-| Turn's place differs from the last turn's | 18.2% |
-| After a rotation: messages with a quote or thread | 103 of 541 |
-| Of those, needing a row older than the handover's 8 | 36 (35%) |
-| Lead's own `thread_read` after a rotation | 112; 45 on a thread with rows from before it |
+| `decisions.md` newest first, cut at the start budget | cut in 16 starts; `context.md` cut in 33 |
+| Decisions lines | 5,368 shown; 365 (7%) carry their subject (`owner (wsx N ...)`); 93% are the owner's bare words, 78% of the characters; 1,455 are 40 characters or less ("yes", "go on") |
+| The owner's answers (30 pairs, 8 KiB) | 1,887 pairs, median 6k chars a start; 38.8% of answers are 25 characters or less; of the 1,138 pairs matched to the log, 55.8% of the asks were over 3 days old and 14% were not answered by a quote or in the ask's place (the owner's next, unrelated message) |
+| The last 8 messages and replies, 600 characters each | 35% of the thread-bound owner messages after a rotation need a row older than these 8 (36 of 103); the lead read an old thread by hand 45 times |
+| Not carried at all | each open thread's goal, state, what waits for the owner, the lead's own findings with their proof |
 
-## Options
+The start block is 11% of what a lead carries and its first model call is 27k tokens; a fresh conversation's first turn costs $0.39 against $0.16 for an ordinary one (9.3% of the $323 spent).
 
-Cost is the arithmetic of the last section of the script over the numbers above: an upper bound, not a measurement.
+## What fills a conversation between rotations
 
-| | Lifecycle | Cache cost | What the evidence says |
-|---|---|---|---|
-| (a) per-thread block in the turn text, from stored places | Added to a turn whose message has a thread or quote: the thread's rows read by key (root, quoted row, the thread's rows newest first; 1,500 tokens; open owner asks never cut; the cut names its read). Ends with the turn: nothing is stored in the conversation twice. No trigger | after the cached prefix, so no write of the prefix again; about $1 over 14 days | Covers the 35% of bound messages that need an older row after a rotation. Small, safe |
-| (b) tool output out of the conversation (a subagent reads and returns a summary; or a read keeps its head and a path) | When a Bash or Read result passes a size, the lead gets the summary and a path to the full text. Ends with the conversation | removes writes and reads: up to $87 of $322 if half of the tool tokens go (minus the summarising calls) | The biggest lever: tool results and calls are 74% of context. Risk: a summary loses the line the lead needed |
-| (c) smaller `rotateTokens` with a written handover and per-thread blocks | A hidden turn writes the handover before a rotation at 150k | 30 of the 60 ended conversations passed 150k; each would end once more: +$7 in starts | Not supported: 400k is reached 0 times, half of all conversations pass 150k, and #392 lost quality at 150k. The handover is worth having for the 75 deploy rotations, not for a smaller limit |
-| (d) smaller start: decisions and answers read on demand | Start block 11% of context drops to a pointer and the notes' index | at most $14.6 over 14 days (4.5%) | Small; the first turn costs $0.39 against $0.16 and happens 60 times. Quality risk: #392 found records in the start gave no gain, which argues the start can shrink, but the decisions are the owner's rules |
+73 lead conversations of 3 or more turns: tool results 55.7% (Bash 87%), the lead's tool calls 17.9%, wsx's turn text 10% (1.5k characters a later turn), start 11%, lead text 4%, owner words 1.2%. Of the tool-result characters in the context, **75.6% are older than 3 owner turns**, and an identical Read or Bash comes again 3 or more turns later for 0.1% of those characters (0.3% of all calls). Cost: writes 48%, reads 38%.
 
-## Recommendation
+The literature agrees where it measured tool output (masking halves cost and matches summarization on SWE-bench Verified; last-5 pruning 71.0% → 79.0% complete at a third of the tokens; Anthropic's self-reported −84% tokens) and says nothing of a cache that prices a write 40 times a read. A token cleared after its write saves only the later reads (up to $59 of $323 for our old results); a token that never enters saves its write too (up to $87 for half of them). A clear rewrites the cached prefix from that point.
 
-1. **(a) first**: it fixes a measured miss (35% of bound messages after a rotation, 45 `thread_read` calls) for about $1 in 14 days, and it is read by key, so the owner's condition from #494 (search rebuilds the thread) is met without search.
-2. **(b) next, measured by the same replay**: it is where the money is, and it is the only option that attacks what grows the context.
-3. **Handover, not a lower limit**: write the handover (c, without the smaller limit) only for the 75 deploy rotations, and only if the replay below shows it beats today's clip.
-4. **(d) last**: small saving, rule text moves out of sight.
+## The handover: what it holds
 
-## Experiment (fixed before any run)
+One section for each open thread (a task thread `task-N`, a reply thread `reply-N`) and one for the main line:
 
-12 real past turns from the logs, picked by the script's rotation and switch data before anything runs: 4 first turns after a rotation (messages with a thread or quote needing a row older than the handover), 4 thread switches (place differs from the previous turn), 4 old-thread questions (the lead later did a `thread_read` on that thread). The first replay compares two arms, one conversation each, on the logged turn text and the real start block at that moment:
+| Part | Source | Rule |
+|---|---|---|
+| Goal | the thread's root row, or the chat's `goal.md` | one line |
+| State | task state and revision from the ledger; the newest rows of the thread by key | what is true now, not a transcript |
+| Open asks to the owner | the log's asks, unanswered | never cut |
+| Decisions taken in it | memory records of kind `rule` and `decision` with the thread's key | **the subject in words**: the record, never "yes"; an owner reply without a record is written up from the ask it answers |
+| Findings with proof | the lead's own words | a cause found, with the command or row that showed it |
+| Next step | the lead | one line |
 
-- **A, today**: start block, handover of the last 8 rows, the logged turn text.
-- **B, (a)**: A plus the thread block built from the log by key at that moment.
+## Who writes it, and what it costs on the cache
 
-Quality, blind and shuffled: a judge model scores 0 to 2 whether the reply uses the right thread's facts, given the logged reply, the owner's next message (a correction means the reply was wrong) and the thread's rows. A count says how many ids and task numbers in the reply belong to the thread and how many to another thread. Cost: `usage` of each call at the implied price above, and the tokens the block adds.
+| | Writer | Cache cost | Gets right | Gets wrong |
+|---|---|---|---|---|
+| (i) mechanical | wsx, from places (#630), task states, memory records, the ask log | none: no model call | goal, state, open asks, which thread, decisions that have a record | findings, next step, why |
+| (ii) the lead, hidden turn | the lead, while the cache is warm | one turn on the warm prefix: median $0.07 (93k context read at $0.21, 3k tokens out); 99 rotations in 14 days = $7. On a cold cache the same turn is $0.82, $81 | findings, next step, why | threads it forgot; no record of what it wrote |
+| (iii) both | wsx writes the frame; the lead fills per thread, the frame lists what the lead must not leave out | as (ii), and the frame shortens what the lead must write | | a slower rotation |
 
-- **Spend cap: $20** for the replay and the judge (about 24 calls at $0.40 plus the judge); the run stops at the cap and says so.
-- **Decides**: B is built if its mean score on the switch and old-thread turns is at least 0.3 above A's, it is not worse on any rotation turn, it uses no more other-thread facts than A, and its cost is at most $0.05 more a turn. Else nothing is built. (b) gets its own replay in the same manner, on whole conversations: the cost of the summaries against the saving, and the same score on the old-thread turns.
+(ii) and (iii) run **before** the end, never after: at 55 min idle (before the 60-min cache expiry), when a deploy is about to rotate it, and before a size rotation. That is rule `manager-idle-written-handover`. A rotation with a cold cache (a crash, a wsxd restart) gets (i) alone.
+
+**Recommendation: (iii).** The mechanical frame is free and already correct on thread, asks and decisions; the lead's hidden turn is 2% of spend and is the only way to keep what it found. It ships only if the replay below beats today's handover.
+
+## The start: what stays, what goes to search
+
+| Part | Today | Design |
+|---|---|---|
+| Rules (`rule` records and notes the owner gave as rules) | in `decisions.md` between bare words | stay, each with its subject; the only part that is never cut |
+| Bare decisions lines | 93% of the lines | leave the start; they are in the log and found by `wsx chat search`; a line is rewritten with its subject (record) or dropped |
+| `context.md` | cut at the budget, by its first lines | an index of its sections plus the rule-like lines; the rest is read on demand |
+| The owner's answers | 30 pairs, 8 KiB, any age | only the pairs of an open thread or younger than 3 days; an answer that does not quote or sit in the ask's place is not a pair |
+| Last 8 rows | the main chat's end | the open threads' sections replace them |
+
+**The start budget is measured, not guessed**: the replay gives each variant a different size, and the budget is the smallest whose score is within 0.1 of the largest (below). Today's median is 20k characters.
+
+## Between rotations: old tool output
+
+Hypothesis, with our numbers: 76% of tool output in the context is old and 0.1% of it is read again. (b1) Clearing old results costs a cache write at the clear, so it runs only when the cache is cold anyway, at the start of the turn that follows an idle over 60 min (the write is paid then and gets smaller), or in a batch past a size (`clear_at_least`). (b2) A pruned or summarised read (a subagent, a goal-driven prune as SWE-Pruner) never enters, saves the write too, and does not touch the prefix. How a clear reaches a Claude conversation (the session file, an API setting) is **not known**; (b2) needs no such access. This is separate from the handover and gets its own replay.
+
+```mermaid
+flowchart LR
+  T[Turn] --> W{Idle 55 min, deploy, or size?}
+  W -- no --> T
+  W -- yes --> F[Frame: wsx writes from the log]
+  F --> L[Hidden turn: the lead fills each thread, warm cache]
+  L --> R[Rotate: fresh conversation]
+  R --> S[Start: rules + the handover]
+  S --> T
+```
+
+## Experiment (fixed before any paid run)
+
+**Replay 1, the handover.** 12 real rotations of the log, picked before running by the script's data: 5 deploy rotations with a thread-bound owner message after them, 4 idle rotations, 3 with a message that needs a row older than 8. Each is replayed at its real rotation point with three handovers:
+
+- **H0** today's handover (the real text at that moment).
+- **H1** the mechanical frame (i) with the pruned start.
+- **H2** H1 plus the lead's hidden-turn prose (iii), written from the real old conversation (resumed from its transcript) at the point.
+
+Each fresh conversation gets the next 4 owner messages as they were logged (turn text and events as logged), the lead answers from the handover with no tools (a need to read is stated: "I would read X"). Measures, fixed now:
+
+- **Quality**, judged blind and shuffled by Haiku 5.5, 0 to 2 for each: (1) the facts of the right thread are right (against the logged reply and the owner's next message: a correction means wrong); (2) no question re-asked that the owner decided; (3) the reply is in the right thread; (4) a read it asks for is the one the logged lead did. A script also counts ids and task numbers of the thread against other threads'.
+- **Cost**: the call's usage at the implied price; the handover's size; the hidden turn's cost (H2).
+- **Cap: $40** (12 × 3 × ~$0.8 for the fresh conversations, about $10 for the H2 hidden turns at their real, mostly cold, cache, $2 for the judge). A pilot of 6 rotations is capped at $20 and runs first; the run stops at the cap and says so.
+- **Decides**: H1 or H2 is built if its mean quality is at least 0.3 above H0's on measures 1 to 3 combined, no rotation scores lower than H0 on measure 2, and its cost is at most $0.10 a rotation above H0. H2 is chosen over H1 only if it is 0.2 above H1 on measure 1. Otherwise nothing changes. The start budget is the smallest variant within 0.1 of the best.
+
+**Replay 2, old tool output.** 6 real conversations past 150k, at the turn after an idle gap, with results older than 3 owner turns replaced by `[cleared: <tool> <args>, N chars]` (b1) or by a pruned read (b2). The next 3 owner messages replay with no tools. Measures as above plus: a reply that needed a cleared result and did not ask for it again. Cap $15. Decides: built if no reply scores lower than the logged and the reads of the following turns cost at least 10% less.
 
 ## Owner's choices
 
-1. Build (a) after the replay, as the recommendation says, or build it without the replay since it costs about $1 in 14 days?
-2. Run (b)'s replay next? It has the saving and the quality risk.
-3. Write a handover for deploy rotations (75 in 14 days), or keep the clip of the last 8 rows?
-4. Keep `rotateTokens` at 400k (it was reached 0 times) or lower it for chats outside Claude?
-5. The replay's spend cap of $20.
+1. Approve the handover as (iii): wsx's frame plus the lead's hidden turn at 55 min idle, before a deploy and before a size rotation. Or (i) alone, free and weaker on findings?
+2. Decisions with their subject: approve rewriting a bare "yes" into a record at the time it is said (the lead's reply writes it), and the bare lines leaving the start.
+3. The answers list: only open-thread or under-3-day pairs?
+4. Run replay 1 with its $40 cap (pilot $20 first), and replay 2 with $15?
+5. Old tool output: pursue (b2) (pruned read, no prefix rewrite) first and (b1) only if a clear can be done on a cold cache?
+6. Keep `rotateTokens` at 400k. Nothing in 14 days reached it; lowering it is not supported (research.md; #392).
