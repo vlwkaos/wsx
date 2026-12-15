@@ -354,6 +354,7 @@ impl Home {
             .collect();
         let (tx, rx) = mpsc::sync_channel(1);
         self.asking = Some(rx);
+        // ^ Not `task::at_once`: an ask that panics is dropped here, not carried to this thread.
         std::thread::spawn(move || {
             let busy: HashSet<(usize, String)> = std::thread::scope(|scope| {
                 let asks: Vec<_> = rows

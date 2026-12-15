@@ -4,6 +4,7 @@
 //! folder. ref: docs/web-client-tasks.md "Home"
 
 use std::fs;
+use std::os::unix::fs::PermissionsExt;
 use std::sync::Barrier;
 use wsx_core::task::{at_once, chats, needs::Home};
 
@@ -21,11 +22,7 @@ fn home_reads_every_projects_chats_and_runs_no_git() {
     let mark = state.join("git-ran");
     let git = bin.join("git");
     fs::write(&git, format!("#!/bin/sh\ntouch '{}'\n", mark.display())).unwrap();
-    std::process::Command::new("chmod")
-        .arg("+x")
-        .arg(&git)
-        .status()
-        .unwrap();
+    fs::set_permissions(&git, fs::Permissions::from_mode(0o755)).unwrap();
     let path = std::env::var_os("PATH").unwrap_or_default();
     let path = std::env::join_paths(std::iter::once(bin).chain(std::env::split_paths(&path)));
     // SAFETY: the other test of this file does not read the environment.
