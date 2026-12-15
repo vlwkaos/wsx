@@ -114,6 +114,9 @@ pub struct TaskConfig {
     /// `tasks.contracts`: globs of the files that hold decided behavior (scenario asserts). A
     /// land that changes a line of one needs the owner (docs/tasks.md "Contracts").
     pub contracts: Vec<String>,
+    /// `tasks.media`: globs of the pictures and videos a task may commit (real assets); any
+    /// other one refuses a land (docs/tasks.md "Looks").
+    pub media: Vec<String>,
     /// `tasks.env`: set for the worker's commands and for the checks, the same in both.
     pub env: std::collections::BTreeMap<String, String>,
     /// Seconds one check may run before its process group is killed.
@@ -327,6 +330,7 @@ impl Default for TaskConfig {
             scenarios: Default::default(),
             scenario_free: Vec::new(),
             contracts: Vec::new(),
+            media: Vec::new(),
             env: Default::default(),
             check_timeout_secs: DEFAULT_CHECK_TIMEOUT_SECS,
             min_free_gb: 5,

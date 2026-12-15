@@ -1,5 +1,7 @@
 # Secrets access: a handshake instead of env files
 
+_The pictures this page showed are not kept in git: they are in the thread of the task that added them (`git log -- docs/design/secrets-access` names it)._
+
 Status: design, not built. Asked by the owner in wsx 8157 (2026-12-15):
 
 > "env랑 secret 같은거 관리하는거 만들어주라 파일로 돌아다니지않게하고 약간 handshake? 뭐이런거해서 권한? 액세스관리 포함하고 그 프로젝트에 허용하는거 외 더 안전하게하려면?"
@@ -151,11 +153,11 @@ Settings > Secrets gets two more sections beside the values: **Access** (running
 
 | Approval | Access | Files |
 |---|---|---|
-| ![](approve-390-dark.png) ![](approve-390-light.png) | ![](grants-390-dark.png) ![](grants-390-light.png) | ![](scan-390-dark.png) ![](scan-390-light.png) |
+| approve-390-dark.png approve-390-light.png | grants-390-dark.png grants-390-light.png | scan-390-dark.png scan-390-light.png |
 
 | Values: a lock per row | Remove |
 |---|---|
-| ![](values-390-dark.png) ![](values-390-light.png) | ![](remove-390-dark.png) ![](remove-390-light.png) |
+| values-390-dark.png values-390-light.png | remove-390-dark.png remove-390-light.png |
 
 `CHROME_NO_SANDBOX=1` is needed inside a wsx task boundary only. `node docs/design/secrets/render.mjs --out docs/design/secrets-access --doc docs/design/secrets-access/README.md --screens approve,grants,scan,values,remove --widths 390` draws them with the client's own classes and runs `scripts/design-lint.js` on each. The renderer and mock page are the existing ones, extended in place.
 

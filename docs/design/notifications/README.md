@@ -1,6 +1,8 @@
 # Notifications that fit the thread model (#640)
 
-Status: built (wsx 7537); [As built](#as-built) lists what differs from the plan. The plan's mockups: [dark](settings-390-dark.png), [light](settings-390-light.png), [dark, 0 = off](settings-390-dark-off.png), [light, 0 = off](settings-390-light-off.png) (made by `mock.py` from the real `app.css` and theme tokens, 390 px).
+_The pictures this page showed are not kept in git: they are in the thread of the task that added them (`git log -- docs/design/notifications` names it)._
+
+Status: built (wsx 7537); [As built](#as-built) lists what differs from the plan. The plan's mockups: dark, light, dark, 0 = off, light, 0 = off (made by `mock.py` from the real `app.css` and theme tokens, 390 px).
 
 The rule in one line: **a push is one thread, or the main chat. Title `<chat> · <thread>`, body the line, a tap opens that place.** The Threads list is the notification center ([chat-places.md](chat-places.md), owner 7426); a push is only its knock at the door.
 
@@ -126,5 +128,5 @@ Built as planned, with these differences:
 - **Private chats** push the real `#/c/<chat>` url (question 4); title `A private chat needs you`, no body.
 - **A stored `silent: ["reminders"]`** reads as `manager` (`#[serde(alias)]`): one attribute, so an old file or open page cannot make `push.json` unreadable and drop every device.
 - The reminder row needs `task_view` and `task_act` (it writes the owner's file); the number is written to the owner config and a project's own `tasks.ownerReminder` still wins.
-- Captures of the built page: [dark](built-390-dark.png), [light](built-390-light.png), [dark, 0](built-390-dark-off.png), [light, 0](built-390-light-off.png), from `capture.py`. The headless browser looks like an iPad to the page, so the Sound rows of the mockups are replaced by the iOS note there.
+- Captures of the built page: dark, light, dark, 0, light, 0, from `capture.py`. The headless browser looks like an iPad to the page, so the Sound rows of the mockups are replaced by the iOS note there.
 - **Tap in a real browser** (`tap.mjs`, run by `capture.py`): a real service worker shows a notification and runs its own `notificationclick` handler; an open page on Settings ends at `#/c/wsx/thread/task-4`, `#/c/wsx` and `#/s/12/chat`, with no second window. Chrome cannot click a notification from a script, so the event is dispatched in the worker with `waitUntil` collecting the handler's promise. With no window open, a new page loaded at `scope + hash` boots into `#/c/wsx/thread/task-4` and `#/s/12/chat` with the app rendered (what `openWindow` loads; Chrome refuses a script's own `openWindow` without a user gesture, so the call itself is covered by `push-tap.test.mjs`). Not covered: the iPhone Home Screen app itself.

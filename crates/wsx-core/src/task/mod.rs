@@ -1415,7 +1415,8 @@ pub struct Evidence {
 #[serde(default)]
 pub struct Look {
     pub say: String,
-    /// The path of each image or short MP4 video in the working copy, kept with the task.
+    /// The path of each image or short MP4 video under `.work/look/` in the working copy, kept
+    /// with the task; never committed.
     pub pictures: Vec<String>,
 }
 

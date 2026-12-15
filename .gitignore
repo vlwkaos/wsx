@@ -1,5 +1,13 @@
 target/
 .work/
+# ^ Pictures and videos are wsx's own data (docs/tasks.md "Looks"): a script's output stays out of git.
+docs/design/**/*.png
+docs/design/**/*.jpg
+docs/design/**/*.jpeg
+docs/design/**/*.webp
+docs/design/**/*.gif
+docs/design/**/*.mp4
+docs/design/**/*.mov
 # ^ Session files (Task Context settlements, memos) carry machine paths and stay out of main.
 /knowledge/sessions/
 *.tar.gz

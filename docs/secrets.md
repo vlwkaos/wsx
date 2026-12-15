@@ -290,15 +290,15 @@ wsx secret sessions on|off -p <project>                           # new owner se
 
 ## Pictures
 
-The agreed mockups. `node docs/design/secrets/render.mjs` draws them with the client's `app.css` (its `.secret` rules are the page's), theme tokens and components (`Notices`, `toast`, `confirmDialog`).
+The agreed mockups. `node docs/design/secrets/render.mjs` draws them with the client's `app.css` (its `.secret` rules are the page's), theme tokens and components (`Notices`, `toast`, `confirmDialog`). The pictures are not kept in git: they are in the thread of the task that added them (`git log -- docs/design/secrets` names it).
 
 | | 390 px | 1280 px |
 |---|---|---|
-| Global and three projects, every value hidden | ![](design/secrets/list-390-dark.png) ![](design/secrets/list-390-light.png) | ![](design/secrets/list-1280-dark.png) ![](design/secrets/list-1280-light.png) |
-| One value shown | ![](design/secrets/shown-390-dark.png) ![](design/secrets/shown-390-light.png) | ![](design/secrets/shown-1280-dark.png) ![](design/secrets/shown-1280-light.png) |
-| A `.env` pasted into `wsx`: three rows to save, one bad line | ![](design/secrets/paste-390-dark.png) ![](design/secrets/paste-390-light.png) | ![](design/secrets/paste-1280-dark.png) ![](design/secrets/paste-1280-light.png) |
-| The reveal gate | ![](design/secrets/gate-390-dark.png) ![](design/secrets/gate-390-light.png) | ![](design/secrets/gate-1280-dark.png) ![](design/secrets/gate-1280-light.png) |
-| The Save gate | ![](design/secrets/save-390-dark.png) ![](design/secrets/save-390-light.png) | ![](design/secrets/save-1280-dark.png) ![](design/secrets/save-1280-light.png) |
+| Global and three projects, every value hidden | list-390-dark.png list-390-light.png | list-1280-dark.png list-1280-light.png |
+| One value shown | shown-390-dark.png shown-390-light.png | shown-1280-dark.png shown-1280-light.png |
+| A `.env` pasted into `wsx`: three rows to save, one bad line | paste-390-dark.png paste-390-light.png | paste-1280-dark.png paste-1280-light.png |
+| The reveal gate | gate-390-dark.png gate-390-light.png | gate-1280-dark.png gate-1280-light.png |
+| The Save gate | save-390-dark.png save-390-light.png | save-1280-dark.png save-1280-light.png |
 
 ## Decisions
 

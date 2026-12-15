@@ -1,5 +1,7 @@
 # Home's folder headings
 
+_The pictures this page showed are not kept in git: they are in the thread of the task that added them (`git log -- docs/design/folder-head` names it)._
+
 A folder's heading on Home was a full 44 px row with an uppercase, bold label. It is now a small
 muted label in the label size, in regular case, with the fold arrow at the label's size. The rows
 under it and the fold behaviour are unchanged; the change is CSS only (`.folder-head` and
@@ -30,8 +32,8 @@ Web Home at 390 px with two folders (Later folded, with its unread dot) and chat
 
 | | before | after |
 |---|---|---|
-| dark | ![](built/before-dark.png) | ![](built/after-dark.png) |
-| light | ![](built/before-light.png) | ![](built/after-light.png) |
+| dark | before-dark.png | after-dark.png |
+| light | before-light.png | after-light.png |
 
 `python3 -B docs/design/folder-head/capture.py <label>` builds the fixture in `.work/fh`, takes
 `built/<label>-dark.png`, `-light.png` and `-measure.json` from the build in `target/debug`, and

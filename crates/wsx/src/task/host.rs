@@ -3359,6 +3359,21 @@ impl Host {
             _ => Priority::Normal,
         };
         let events = self.events.clone();
+        // ^ The worker learns of a picture in its commits here, before a land refuses it.
+        if let Ok(Some(refusal)) = self.media_refusal() {
+            self.say("the commits add pictures or videos: the checks fail");
+            let failed = CheckResult {
+                command: "no pictures or videos in the commits".to_string(),
+                exit: Some(1),
+                timed_out: false,
+                output: refusal,
+                ms: 0,
+                queued_ms: 0,
+                stored: false,
+            };
+            let _ = events.send(Event::ChecksDone(epoch, vec![failed]));
+            return;
+        }
         // ^ A delivery leaves the repository as it was: a check would prove nothing of it, and
         // its failure would send the worker back to commit something.
         let delivers = self.after_rebase.is_none()
@@ -4147,7 +4162,32 @@ impl Host {
         view::refuse_open_children(&self.record.project_id, self.record.id, "land")?;
         self.require_committed()?;
         self.require_contracts_kept(auto)?;
+        if let Some(refusal) = self.media_refusal()? {
+            bail!("{refusal}; nothing was landed");
+        }
         self.land_on_tip()
+    }
+
+    /// The words that refuse a branch whose commits add pictures or videos (`tasks.media`
+    /// allows some paths), or `None`. wsx keeps a task's pictures itself, so none belong in
+    /// the repository. ref: docs/tasks.md "Looks"
+    fn media_refusal(&self) -> Result<Option<String>> {
+        // ^ A config wsx cannot read names no allowed path: the land stops.
+        let settings = load_task_config(&self.record.project_path)
+            .map_err(|error| anyhow::anyhow!("{error}; nothing was landed"))?;
+        let found = copy::media_added(
+            &self.record.working_copy,
+            "HEAD",
+            &self.record.default_branch,
+            &settings.media,
+        )?;
+        Ok((!found.is_empty()).then(|| {
+            format!(
+                "the commits add pictures or videos: {}. Move them out of the repository (a look's \
+                 pictures go in .work/look/) and rewrite the branch so no commit has them",
+                found.join(", ")
+            )
+        }))
     }
 
     /// A change that edits a line of a contract file (`tasks.contracts`) lands only by a land the

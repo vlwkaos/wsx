@@ -1,5 +1,7 @@
 # Sent or received between two leads (task 638)
 
+_The pictures this page showed are not kept in git: they are in the thread of the task that added them (`git log -- docs/design/peer-talk` names it)._
+
 A message between this chat's lead and another chat's lead says which way it went. The owner picked option A (wsx
 7533, "showing from / to is good"), with the direction in words: each direction is its own card, headed
 `from <chat> · <n> messages` when that chat wrote and `to <chat> · <n> messages` when this lead did, with the other chat's
@@ -13,9 +15,9 @@ The case is iam-studio's main chat: Rowan (wsx's lead) wrote to Beaver (this cha
 
 | | folded | opened |
 |---|---|---|
-| web 390 px, dark | ![](built/folded-dark-390.png) | ![](built/opened-dark-390.png) |
-| web 390 px, light | ![](built/folded-light-390.png) | ![](built/opened-light-390.png) |
-| TUI 80 columns | ![](built/tui-folded-80.png) | ![](built/tui-opened-80.png) |
+| web 390 px, dark | folded-dark-390.png | opened-dark-390.png |
+| web 390 px, light | folded-light-390.png | opened-light-390.png |
+| TUI 80 columns | tui-folded-80.png | tui-opened-80.png |
 
 ## Where it lives
 
@@ -32,7 +34,7 @@ errors) and the TUI by keys (`]` steps to a card's Show, Enter opens it), whose 
 boundary; `capture.py` writes the wrapper itself.
 
 Before (task 638's opened card, nested bubbles under `Name (lead)` labels, Beaver plain text):
-![](built/before-opened-dark-390.png) ![](built/before-tui-opened-80.png)
+before-opened-dark-390.png before-tui-opened-80.png
 
 The typing mark and the Threads list (task 650): `docs/design/thread-list/built/before-chat-replying-390.png` (three dots in
 the header, the thread bar and the replying line) against `chat-replying-390.png` (one dot); `before-threads-390.png`

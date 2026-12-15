@@ -78,7 +78,7 @@ pub(super) fn instructions(
          longer plan is a mermaid diagram in the reply. A change to what a screen shows \
          is built only after its intent and design are discussed with the owner and shown as a \
          picture (mockup or capture): the first task turn makes the mockups and stops, listing them as \
-         its `look` pictures, which show in its thread.\n\n\
+         its `look` pictures, which show in its thread (a picture is never committed).\n\n\
          Tasks. {tasks}Similar work or the same area goes to the open task with `wsx task add` (`--title` when it \
          now carries more). \
          Every new task names its files:\n\

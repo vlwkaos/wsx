@@ -1,5 +1,7 @@
 # A task row in the Threads list says what to check
 
+_The pictures this page showed are not kept in git: they are in the thread of the task that added them (`git log -- docs/design/thread-row-words` names it)._
+
 The owner (wsx 7550): a task thread that is their turn "lists task number and says to check", so each
 one has to be opened to see what it is about. On the first capture (wsx 7575) they asked to know what the thread is about first, then its progress or newest message: two lines. Rule `owner-items-say-what-is-asked`: an item says in its
 first line what the owner must do and which task it belongs to.
@@ -83,7 +85,7 @@ live         #630 Place reply parts by message id; tell the lead the thread
 
 ## The built screen
 
-![The Threads list at 390 px, dark](built/threads-390-dark.png)
+The Threads list at 390 px, dark
 
 `python3 -B docs/design/thread-row-words/capture.py` stages two ready tasks (one item and three), one the lead works on and one landed, in a wsx of its own, asserts each row's two lines and captures the Threads list with the real web build.
 

@@ -1,5 +1,7 @@
 # Notification settings: sound and reminder timing
 
+_The pictures this page showed are not kept in git: they are in the thread of the task that added them (`git log -- docs/design/notify-settings` names it)._
+
 Status: built (task 601). The behaviour is described in [web-client.md](../../web-client.md)
 "Notifications" and [tasks.md](../../tasks.md) "Chat host"; this folder keeps the platform findings
 and the pictures the build followed. The lead picked: *Reminders* is its own row, sound / silent / off
@@ -43,8 +45,8 @@ Mock-ups from before the build (the real styles over hand-written markup).
 
 | | 390 px dark | 390 px light | 1280 px dark | 1280 px light |
 |---|---|---|---|---|
-| Android | ![](android-390-dark.png) | ![](android-390-light.png) | ![](android-1280-dark.png) | ![](android-1280-light.png) |
-| iPhone | ![](iphone-390-dark.png) | ![](iphone-390-light.png) | ![](iphone-1280-dark.png) | ![](iphone-1280-light.png) |
+| Android | android-390-dark.png | android-390-light.png | android-1280-dark.png | android-1280-light.png |
+| iPhone | iphone-390-dark.png | iphone-390-light.png | iphone-1280-dark.png | iphone-1280-light.png |
 
 - Each switch is on or off as today. When on, and the device can do it, a *With sound / Silent* choice
   sits under it: sound, silent, off.

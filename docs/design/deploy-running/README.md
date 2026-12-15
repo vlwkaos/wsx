@@ -1,5 +1,7 @@
 # A running deploy (task 617, moved by wsx 7594, 7622, 7647)
 
+_The pictures this page showed are not kept in git: they are in the thread of the task that added them (`git log -- docs/design/deploy-running` names it)._
+
 While `wsx project deploy` or `release` runs, the open chat shows `> deploying 7f1d963c · 7m`
 (`releasing ...` for a release), the prompt `>` in the accent and the words muted. On the web it is
 one quiet line just over the text box (owner wsx 7647): the `>` pulses, never under reduced motion;
@@ -19,9 +21,9 @@ repository prints have already changed their format once (`== deploy step:` to `
 
 | | running | keyboard open | live | failed |
 |---|---|---|---|---|
-| web, 390 px, dark | ![](built/web-running-dark-390.png) | ![](built/web-running-keyboard-390.png) | ![](built/web-live-dark-390.png) | ![](built/web-failed-dark-390.png) |
-| web, 390 px, light | ![](built/web-running-light-390.png) | | ![](built/web-live-light-390.png) | ![](built/web-failed-light-390.png) |
-| TUI, 80 columns | ![](built/tui-running-80.png) | | ![](built/tui-live-80.png) | ![](built/tui-failed-80.png) |
+| web, 390 px, dark | web-running-dark-390.png | web-running-keyboard-390.png | web-live-dark-390.png | web-failed-dark-390.png |
+| web, 390 px, light | web-running-light-390.png | | web-live-light-390.png | web-failed-light-390.png |
+| TUI, 80 columns | tui-running-80.png | | tui-live-80.png | tui-failed-80.png |
 
 `python3 -B docs/design/deploy-running/capture.py` takes these again, with a real deploy on the
 real build, and fails when the top bar names the deploy, when the web line is not over the composer, when

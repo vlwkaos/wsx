@@ -1,5 +1,7 @@
 # Where a running deploy shows (owner wsx 7594)
 
+_The pictures this page showed are not kept in git: they are in the thread of the task that added them (`git log -- docs/design/deploy-indicator` names it)._
+
 **Decided (owner wsx 7594, 7622): A, drawn as the terminal's prompt line, not a pill**: `> deploying a4538f1 · 2m` between two hairlines, no side borders, over the text box. Built; its captures are in [../deploy-running/](../deploy-running/README.md). The mockups below are the options as asked.
 
 > "deploying indicator can move to bottom area I think floating above text box or sth or inside chat transcript"
@@ -15,11 +17,11 @@ the run ends the pill is gone and one line stays in the transcript: `#640 live` 
 
 | web 390 px, keyboard closed | keyboard open | ended: live | ended: failed |
 |---|---|---|---|
-| ![](built/web-a-deploying-390.png) | ![](built/web-a-deploying-keyboard-390.png) | ![](built/web-a-live-390.png) | ![](built/web-a-failed-390.png) |
+| web-a-deploying-390.png | web-a-deploying-keyboard-390.png | web-a-live-390.png | web-a-failed-390.png |
 
 | TUI 80 columns, deploying | live | failed |
 |---|---|---|
-| ![](built/tui-a-deploying-80.png) | ![](built/tui-a-live-80.png) | ![](built/tui-a-failed-80.png) |
+| tui-a-deploying-80.png | tui-a-live-80.png | tui-a-failed-80.png |
 
 ## B. Only in the transcript, one line that changes in place
 
@@ -28,11 +30,11 @@ The last line of the transcript says `Deploying a4538f1 · 2m` and turns into `#
 
 | web 390 px, keyboard closed | keyboard open | later messages (keyboard open) | live | failed |
 |---|---|---|---|---|
-| ![](built/web-b-deploying-390.png) | ![](built/web-b-deploying-keyboard-390.png) | ![](built/web-b-scrolled-keyboard-390.png) | ![](built/web-b-live-390.png) | ![](built/web-b-failed-390.png) |
+| web-b-deploying-390.png | web-b-deploying-keyboard-390.png | web-b-scrolled-keyboard-390.png | web-b-live-390.png | web-b-failed-390.png |
 
 | TUI 80 columns, deploying | live | failed |
 |---|---|---|
-| ![](built/tui-b-deploying-80.png) | ![](built/tui-b-live-80.png) | ![](built/tui-b-failed-80.png) |
+| tui-b-deploying-80.png | tui-b-live-80.png | tui-b-failed-80.png |
 
 ## Recommendation: A
 

@@ -1,5 +1,7 @@
 # Owner search: Home and a chat's Find use the leads' search
 
+_The pictures this page showed are not kept in git: they are in the thread of the task that added them (`git log -- docs/design/owner-search` names it)._
+
 Owner (wsx 7547, 7629): the search the leads use (`wsx chat search`) for the owner too, on Home and inside a chat, connected to the chat UX. This is the design; nothing is built. Pictures are in this folder (`mockups.mjs` draws them: `CHROME_BIN=<chrome with --no-sandbox in a sandbox> node docs/design/owner-search/mockups.mjs`).
 
 ## The design in one page
@@ -16,8 +18,8 @@ Pictures, web 390 px dark (the first is the one to judge) and the same four in t
 
 | Home with results | A chat's Find | The hit opened | `#` pick in the composer |
 |---|---|---|---|
-| ![](web-home-results-390.png) | ![](web-chat-find-390.png) | ![](web-hit-opened-390.png) | ![](web-composer-pick-390.png) |
-| ![](tui-home-results-80.png) | ![](tui-chat-find-80.png) | ![](tui-hit-opened-80.png) | ![](tui-composer-pick-80.png) |
+| web-home-results-390.png | web-chat-find-390.png | web-hit-opened-390.png | web-composer-pick-390.png |
+| tui-home-results-80.png | tui-chat-find-80.png | tui-hit-opened-80.png | tui-composer-pick-80.png |
 
 The words are the same on every picture (`land button`): the same four hits in the same order, so what changes from screen to screen is the screen, not the data.
 

@@ -8,6 +8,7 @@ Each user message is a small script of words:
   WORK <file>  write <file> and commit it
   WAITS_ON     end the turn on its check-run: report waits_on
   NOOP         change nothing
+  LOOK <path>  write a 1x1 PNG at <path> (not committed) and show it as the result's look
   ARTIFACT <path>  write <path> (a deliverable outside the repository) and list it in the
                result's artifacts; GONE <path> lists a path nothing wrote
   HUGE         first print one 5 MiB stdout line
@@ -82,6 +83,7 @@ Each manager turn's message ends with the host's ledger summary, cut off before 
 are read. Its cost grows by 0.001 USD a turn (`total_cost_usd` is the session's, restored on
 `--resume`), and a `set_model` control request changes the model of the next turns.
 """
+import base64
 import json
 import os
 import re
@@ -719,6 +721,13 @@ def main():
                 subprocess.Popen(['wsx', 'task', 'check-run', words[words.index('CHECKRUN_LATER') + 1]],
                                  stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
                 time.sleep(1)
+        look = {'say': '', 'pictures': []}
+        if not blocked and 'LOOK' in words:
+            shown = words[words.index('LOOK') + 1]
+            os.makedirs(os.path.dirname(shown) or '.', exist_ok=True)
+            with open(shown, 'wb') as out:
+                out.write(base64.b64decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGNgYGD4DwABBAEAHbd6WQAAAABJRU5ErkJggg=='))
+            look = {'say': 'it looks like this', 'pictures': [shown]}
         artifacts = [words[at + 1] for at, word in enumerate(words) if word in ('ARTIFACT', 'GONE')]
         if not blocked and 'ARTIFACT' in words:
             made = words[words.index('ARTIFACT') + 1]
@@ -775,7 +784,7 @@ def main():
                   'structured_output': {'status': status, 'summary': summary,
                                         'decisions': [{'choice': 'fake choice', 'reason': 'fixture'}],
                                         'evidence': [{'check': 'the fixture ran', 'proof': 'fake-claude-stream.py'}] if status == 'done' else [],
-                                        'look': {'say': '', 'pictures': []},
+                                        'look': look,
                                         'left_open': ['nothing real'], 'artifacts': artifacts, 'notes': '',
                                         'memo': rest_of_line(text, 'MEMO') if 'MEMO' in words else ''}})
         if 'BGRESULT' in words:

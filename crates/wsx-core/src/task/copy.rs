@@ -203,6 +203,7 @@ fn make(main: &Path, revision: &str, path: &Path, branch: Option<&str>) -> Resul
 }
 
 fn fill(main: &Path, path: &Path, base: &str, branch: Option<&str>) -> Result<()> {
+    exclude_scratch(main)?;
     let mut groups = super::build::clone_groups(main, path)?;
     if branch.is_none() {
         let scratch = main.join(SCRATCH_DIR);
@@ -465,6 +466,65 @@ pub fn contract_change(
         }
     }
     Ok((changed, stricter))
+}
+
+/// The picture and video files (by extension) that any commit of `fork..head` adds, even one a
+/// later commit deletes, except the paths `allowed` globs (`tasks.media`) name. Sorted.
+/// ref: docs/tasks.md "Looks"
+pub fn media_added(
+    repo: &Path,
+    head: &str,
+    default_branch: &str,
+    allowed: &[String],
+) -> Result<Vec<String>> {
+    const MEDIA: [&str; 7] = ["png", "jpg", "jpeg", "webp", "gif", "mp4", "mov"];
+    let range = format!("{}..{head}", fork_point(repo, head, default_branch)?);
+    let text = read(
+        repo,
+        &[
+            "log",
+            "--no-renames",
+            "--diff-filter=A",
+            "--name-only",
+            "-z",
+            "--format=",
+            &range,
+        ],
+    )?;
+    let mut found: Vec<String> = text
+        .split('\0')
+        .map(|path| path.trim_matches('\n'))
+        .filter(|path| {
+            Path::new(path)
+                .extension()
+                .and_then(|ext| ext.to_str())
+                .is_some_and(|ext| MEDIA.iter().any(|kind| ext.eq_ignore_ascii_case(kind)))
+        })
+        .filter(|path| !allowed.iter().any(|glob| super::view::meet(glob, path)))
+        .map(str::to_string)
+        .collect();
+    found.sort();
+    found.dedup();
+    Ok(found)
+}
+
+/// Keep `.work` out of git in every copy and the main checkout (the common `info/exclude`), so
+/// a worker's look pictures there are never committed or shown as changes. Idempotent.
+fn exclude_scratch(main: &Path) -> Result<()> {
+    let file = git_common_dir(main)?.join("info/exclude");
+    let line = format!("/{SCRATCH_DIR}/");
+    let text = fs::read_to_string(&file).unwrap_or_default();
+    if text.lines().any(|have| have == line) {
+        return Ok(());
+    }
+    let sep = if text.is_empty() || text.ends_with('\n') {
+        ""
+    } else {
+        "\n"
+    };
+    fs::create_dir_all(file.parent().context("info/exclude has no folder")?)?;
+    fs::write(&file, format!("{text}{sep}{line}\n"))
+        .with_context(|| format!("cannot write {}", file.display()))
 }
 
 /// The commit where `head` left `target`.

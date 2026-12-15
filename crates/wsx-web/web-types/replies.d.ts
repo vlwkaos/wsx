@@ -417,7 +417,8 @@ dropped?: Dropped | null, } | { "kind": "processes_stopped", by: string, process
 reason?: string | null, } | { "kind": "ping", usage?: TurnUsage | null, } | { "kind": "limit_wait", until_ms: number, } | { "kind": "check_queued", reason: string, } | { "kind": "check_run", results: Array<CheckResult>, } | { "kind": "hand", by: Actor, dropped?: number, } | { "kind": "handback", by: Actor, commits: number, } | { "kind": "child_landed", child: number, commits: number, } | { "kind": "moved", chat: string, by: Actor, } | { "kind": "hold", reason: string | null, by: Actor, } | { "kind": "after", task: number | null, text: string, because?: AfterKind | null, by: Actor, } | { "kind": "after_ended", task: number, landed: boolean, });
 export type Look = { say: string, 
 /**
- * The path of each image or short MP4 video in the working copy, kept with the task.
+ * The path of each image or short MP4 video under `.work/look/` in the working copy, kept
+ * with the task; never committed.
  */
 pictures: Array<string>, };
 export type Manager = { shown: string, name: string, projects?: Array<string> | null, id?: string | null, private?: boolean, agent?: Agent | null, };

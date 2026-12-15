@@ -310,8 +310,9 @@ fn worker_instructions(record: &TaskRecord, workflow: &TaskWorkflow, skills: &st
          to the owner as a plain message in the task's thread: `say` in free words that fit the \
          moment (\"it will change like this\", \"I'll change it like this\", or, once built, \"it's \
          changed; it should look like this now, check it\") and `pictures`, the path of each image \
-         of it in this working copy or of a short MP4 video of at most 25 MiB (the working copy goes \
-         when the task lands). The owner answers in words, nothing is pressed and nothing waits: \
+         or short MP4 video of at most 25 MiB. Write them under `.work/look/` in this working copy, \
+         which git ignores, and never commit a picture or video: wsx keeps the look's own copy, and a \
+         commit that adds one fails the checks and refuses the land. The owner answers in words, nothing is pressed and nothing waits: \
          show a picture in the plan step before a screen is built, and again once it is built. \
          Leave `pictures` empty when there is nothing to show. \
          Before you finish a build, put in the result's memo a short, lean memo of durable \

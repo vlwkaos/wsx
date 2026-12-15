@@ -153,6 +153,8 @@ struct TasksFile {
     scenario_free: Vec<String>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     contracts: Vec<String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    media: Vec<String>,
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     env: BTreeMap<String, String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -661,6 +663,7 @@ fn validate_tasks(file: Option<TasksFile>) -> Result<TaskConfig, String> {
     config.scenarios = validate_scenarios(file.scenarios, file.scenario_paths)?;
     config.scenario_free = validate_globs(file.scenario_free, "tasks.scenarioFree")?;
     config.contracts = validate_globs(file.contracts, "tasks.contracts")?;
+    config.media = validate_globs(file.media, "tasks.media")?;
     config.env = validate_env(file.env)?;
     config.writable = match file.boundary {
         Some(boundary) => validate_writable(boundary.writable)?,
