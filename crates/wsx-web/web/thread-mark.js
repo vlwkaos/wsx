@@ -2,7 +2,8 @@
 // loads it): the icon and tone before the title and the short word under it, one for each state
 // the list shows. A thread says wsx-core `ThreadState` (`thread_state`); a task's thread says the
 // task's word (`word`, `needs::Word`). The tones are the ones of the sessions' rows: the owner's
-// turn amber, working the working tone, done and live accent, stopped red, the rest muted.
+// turn amber, working the working tone, done and live accent, stopped red, the rest muted. The
+// TUI draws the same marks apart (`thread_mark`, crates/wsx/src/ui/task_chat.rs): two renderers.
 const YOUR_TURN = { icon: "dot", tone: "attention", word: "Your turn" };
 const WORKING = { icon: "working", tone: "working" };
 const DONE = { icon: "pass", tone: "accent" };

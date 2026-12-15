@@ -1067,9 +1067,9 @@ pub struct ChatRow {
     pub counts: Option<super::needs::ChatCounts>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub last_reply: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     /// The thread of the chat's newest message (`chats_home::newest_thread`): what Home's row
     /// opens; none when that message is in the main chat.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub newest_thread: Option<String>,
 }
 
