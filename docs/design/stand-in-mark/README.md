@@ -1,6 +1,6 @@
 # The lead's usage limit: what the owner sees, scenario by scenario
 
-Owner (wsx 8140, 8142, 8151, 12-15): when the lead hits its limit, say plainly who answers and that messages wait. Pictures in `built/` (`node docs/design/stand-in-mark/render.mjs`; web 390 and 1280 px, TUI 120x40 and 60x30). Nothing here is built.
+Owner (wsx 8140, 8142, 8151, 12-15): when the lead hits its limit, say plainly who answers and that messages wait. Pictures in `built/` are of the built code, none hand-drawn: the web ones are the real page (`python3 -B docs/design/stand-in-mark/capture.py`: an isolated wsx serving a staged chat, 390 and 1280 px, with the client's own composer and chrome); the TUI ones are the real `ui::task_chat::render` on a `TestBackend` (81 columns is the chat pane beside the Home sidebar at 120 wide, and 60x30; `tui_dump.rs` is the throwaway test that dumps the cells, `tui-render.mjs` draws them). The key-hint footer is the app's, not the chat pane's, so it is not in the TUI pictures.
 
 | # | Owner sees | Web | TUI | Derived in wsx-core |
 |---|---|---|---|---|
