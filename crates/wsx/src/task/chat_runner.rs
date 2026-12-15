@@ -65,6 +65,8 @@ is at its usage limit. You have no tools: you cannot read files, start tasks or 
 Answer the owner from the notes, the last exchanges and the ledger below, in a few short lines. \
 Say what you do not know. Promise nothing. The manager's agent reads your reply and answers the \
 owner itself when it returns; say so only if the owner asked for work.";
+/// How much of the notes a stand-in's prompt carries: the small model drowns in more.
+const STAND_IN_NOTES_BYTES: usize = 4096;
 /// A stand-in that has not answered by then has failed; a failed one is left alone this long.
 const STAND_IN_TIMEOUT: Duration = Duration::from_secs(180);
 const STAND_IN_RETRY_MS: u64 = 5 * 60_000;
@@ -1429,7 +1431,7 @@ impl ChatRunner {
         };
         let account = agent::account(&agent.adapter, &agent.model);
         let log = self.dir.read_log().unwrap_or_default();
-        let (mut asked, mut text, mut newest) = (Vec::new(), String::new(), 0);
+        let (mut asked, mut said_by, mut newest) = (Vec::new(), String::new(), 0);
         for entry in &log {
             if let ChatEvent::Message {
                 id,
@@ -1442,7 +1444,7 @@ impl ChatRunner {
                     asked.push(*id);
                     newest = newest.max(entry.unix_ms);
                     let named = named(&log, *id);
-                    text.push_str(&format!("Owner ({named}):\n{said}\n\n"));
+                    said_by.push_str(&format!("Owner ({named}):\n{said}\n\n"));
                 }
             }
         }
@@ -1451,23 +1453,20 @@ impl ChatRunner {
         }
         // ^ One reply for the batch: each message is answered under its own marker line, which
         // `compose_reply` files in the message's place.
-        if asked.len() > 1 {
-            let ids: Vec<String> = asked.iter().map(|id| format!("> message {id}")).collect();
-            text.push_str(&format!(
-                "Answer each message under its own line, one reply: {}\n\n",
-                ids.join(", ")
-            ));
-        }
         let recent = recent_exchanges(&log, HANDOVER_ENTRIES);
         // ^ The lead's own next summary must still name what changed since its last turn.
         let seen = self.state.turn_seen.clone();
         let ledger = self.ledger_summary();
         self.state.turn_seen = seen;
-        let prompt = format!(
-            "{}The last exchanges:\n{}\n\n{ledger}\n\n{text}",
-            self.notes_preamble(),
-            recent.join("\n")
-        );
+        let prompt = stand_in_prompt(&ledger, &self.notes_preamble(), &recent, &said_by, &asked);
+        let until = self
+            .state
+            .limit
+            .as_ref()
+            .map(|hold| hold.until_ms)
+            .filter(|until| *until > now)
+            .map(|until| status::resume_time(until, now));
+        let instructions = stand_in_instructions(&agent.name, &self.adapter, until.as_deref());
         // ^ The held conversation stays resumable: its process has nothing to do now.
         if let Some(agent) = self.agent.take() {
             agent.stop();
@@ -1479,7 +1478,7 @@ impl ChatRunner {
             .and_then(|launch| {
                 let launch = Launch {
                     model: agent.model.clone(),
-                    instructions: STAND_IN.into(),
+                    instructions,
                     minimal: true,
                     ..launch
                 };
@@ -2486,6 +2485,60 @@ fn named(log: &[ChatEntry], id: u64) -> String {
     }
 }
 
+/// What a stand-in is told about itself: who it is, who is away and until when (none known:
+/// the time is left out). The small model follows these lines closely, so they are short.
+fn stand_in_instructions(name: &str, lead: &str, until: Option<&str>) -> String {
+    let back = until.map_or(String::new(), |until| {
+        format!(" {lead} is back at {until}.")
+    });
+    let back_short = until.map_or(String::new(), |until| {
+        format!(" and {lead} is back at {until}")
+    });
+    format!(
+        "{STAND_IN}\n\nYou are {name}, a small local model, not Claude.{back} Start with the answer \
+         to the owner's question. Then say once, in one short line, that you are the stand-in \
+         ({name}){back_short}. Asked which model you are, say {name}. Reply in the owner's \
+         language (Korean when they write Korean), in at most 4 lines. Name a task's state only \
+         as its ledger line says it, copied; for any other task say you don't know."
+    )
+}
+
+/// What a stand-in is asked, in the order the small model reads best: the ledger, the notes cut to
+/// their first `STAND_IN_NOTES_BYTES`, the last exchanges, then the question, last.
+/// `asked` are the ids of `held`, the owner's messages; several get one reply under marker lines.
+fn stand_in_prompt(
+    ledger: &str,
+    notes: &str,
+    recent: &[String],
+    held: &str,
+    asked: &[u64],
+) -> String {
+    let mut prompt = String::new();
+    if !ledger.trim().is_empty() {
+        prompt.push_str(&format!("{}\n\n", ledger.trim_end()));
+    }
+    if !notes.trim().is_empty() {
+        let cut = notes.floor_char_boundary(STAND_IN_NOTES_BYTES);
+        prompt.push_str(notes[..cut].trim_end());
+        if cut < notes.len() {
+            prompt.push_str("\nNOT SHOWN: the rest of the notes.");
+        }
+        prompt.push_str("\n\n");
+    }
+    prompt.push_str(&format!(
+        "The last exchanges:\n{}\n\nAnswer this question first, in its language:\n{held}",
+        recent.join("\n")
+    ));
+    if asked.len() > 1 {
+        let ids: Vec<String> = asked.iter().map(|id| format!("> message {id}")).collect();
+        prompt.push_str(&format!(
+            "Answer each message under its own line, one reply: {}\n\n",
+            ids.join(", ")
+        ));
+    }
+    prompt
+}
+
 /// The last `limit` owner messages and replies, oldest first, each on one line.
 fn recent_exchanges(log: &[ChatEntry], limit: usize) -> Vec<String> {
     let mut lines: Vec<String> = log
@@ -2591,4 +2644,61 @@ fn open_counts<'a>(records: impl IntoIterator<Item = &'a TaskRecord>) -> (usize,
         .collect::<Vec<_>>()
         .join(", ");
     (counts.values().sum(), states)
+}
+
+#[cfg(test)]
+mod stand_in_tests {
+    use super::*;
+
+    #[test]
+    fn the_stand_in_is_told_its_name_and_the_return_time() {
+        let said = stand_in_instructions("LFM3 1.7B", "claude", Some("14:00"));
+        assert!(said.starts_with(STAND_IN));
+        assert!(said.contains(
+            "You are LFM3 1.7B, a small local model, not Claude. claude is back at 14:00."
+        ));
+        assert!(said.contains("that you are the stand-in (LFM3 1.7B) and claude is back at 14:00."));
+        assert!(said.contains("Asked which model you are, say LFM3 1.7B."));
+        let unknown = stand_in_instructions("LFM3 1.7B", "claude", None);
+        assert!(!unknown.contains("is back at"), "{unknown}");
+        assert!(
+            unknown.contains("the stand-in (LFM3 1.7B). Asked which"),
+            "{unknown}"
+        );
+    }
+
+    #[test]
+    fn the_question_comes_last_after_the_ledger_and_the_cut_notes() {
+        let ledger = "Task 7: working";
+        let recent = vec!["Owner (message 3): hi".to_string()];
+        let held = "Owner (message 5):\nwhich model?\n\n";
+        let short = stand_in_prompt(ledger, "NOTES", &recent, held, &[5]);
+        let at = |needle: &str| {
+            short
+                .find(needle)
+                .unwrap_or_else(|| panic!("{needle} in {short}"))
+        };
+        assert!(at("Task 7: working") < at("NOTES"));
+        assert!(at("NOTES") < at("The last exchanges:"));
+        assert!(at("The last exchanges:") < at("Answer this question first, in its language:"));
+        assert!(at("Answer this question first, in its language:") < at("which model?"));
+        assert!(!short.contains("NOT SHOWN"));
+        assert!(!short.contains("is away") && !short.contains("usage limit"));
+
+        // ^ A cut falls on a char boundary: "한" is three bytes, so 4096 lands inside one.
+        let notes = format!("a{}", "한".repeat(2000));
+        let cut = stand_in_prompt(ledger, &notes, &recent, held, &[5]);
+        assert!(cut.contains("\nNOT SHOWN: the rest of the notes.\n\nThe last exchanges:"));
+        let kept = cut.split("\nNOT SHOWN").next().unwrap();
+        let notes_part = kept.split("\n\n").nth(1).unwrap();
+        assert!(
+            notes_part.len() <= STAND_IN_NOTES_BYTES && notes_part.len() > STAND_IN_NOTES_BYTES - 3
+        );
+
+        // ^ Several held messages: one reply, the markers after the messages, the question first.
+        let both = format!("{held}Owner (message 6):\nand now?\n\n");
+        let batch = stand_in_prompt(ledger, "", &recent, &both, &[5, 6]);
+        assert!(batch.starts_with("Task 7: working\n\nThe last exchanges:"));
+        assert!(batch.find("and now?").unwrap() < batch.find("> message 5, > message 6").unwrap());
+    }
 }
