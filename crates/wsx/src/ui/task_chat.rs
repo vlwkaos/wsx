@@ -1030,7 +1030,6 @@ fn push_shown(
     }
 }
 
-/// A thread state's tone, as the web's bar shows it: your turn in the attention color, the lead working in the working color, done in the accent.
 /// A thread's mark in the Threads list, as the web's (`thread-mark.js`): the glyph and colour
 /// the sessions' rows use for the same meaning, and a short word. A thread says its state, a
 /// task's thread the task's word.
@@ -1062,6 +1061,7 @@ fn thread_mark(row: &ChatRow) -> Mark {
     }
 }
 
+/// A thread state's tone, as the web's bar shows it: your turn in the attention color, the lead working in the working color, done in the accent.
 fn state_color(state: Option<wsx_core::task::thread::ThreadState>) -> Color {
     use wsx_core::task::thread::ThreadState;
     match state {
