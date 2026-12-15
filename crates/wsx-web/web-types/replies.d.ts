@@ -420,7 +420,11 @@ dropped?: Dropped | null, } | { "kind": "processes_stopped", by: string, process
  * Set when an idle gap, not the size, rotated it: the prompt cache was gone.
  */
 reason?: string | null, } | { "kind": "ping", usage?: TurnUsage | null, } | { "kind": "limit_wait", until_ms: number, } | { "kind": "check_queued", reason: string, } | { "kind": "check_run", results: Array<CheckResult>, } | { "kind": "hand", by: Actor, dropped?: number, } | { "kind": "handback", by: Actor, commits: number, } | { "kind": "child_landed", child: number, commits: number, } | { "kind": "moved", chat: string, by: Actor, } | { "kind": "hold", reason: string | null, by: Actor, } | { "kind": "after", task: number | null, text: string, because?: AfterKind | null, by: Actor, } | { "kind": "after_ended", task: number, landed: boolean, });
-export type Look = { say: string, 
+export type Look = { 
+/**
+ * The words; a `![](<file name>)` line names a picture and puts it there (`pictures::parts`).
+ */
+say: string, 
 /**
  * The path of each image or short MP4 video under `.work/look/` in the working copy, kept
  * with the task; never committed.
