@@ -1,8 +1,9 @@
-//! Pictures and videos are wsx's own data (a look's `captures/`), never the repository's: a land
-//! refuses a branch whose commits add one, even one a later commit deletes, unless `tasks.media`
-//! allows the path; the worker's checks fail with the same list first; and a look picture written
-//! to `.work/look/` is kept in `captures/` while the copy stays clean. Through the real CLI and
-//! the fake worker. ref: docs/tasks.md "Looks"
+//! The pictures wsx sends the owner (a look's `captures/`) are wsx's own data, never the
+//! repository's: a land refuses a branch whose commits add a file with the bytes of one of them,
+//! under any name and even one a later commit deletes; any other image lands; the worker's checks
+//! fail with the same list first; and a look picture written to `.work/look/` is kept in
+//! `captures/` while the copy stays clean. Through the real CLI and the fake worker.
+//! ref: docs/tasks.md "Looks"
 mod common;
 
 use common::Fixture;
@@ -31,34 +32,69 @@ fn in_copy(fixture: &Fixture, copy: &Path, args: &[&str]) -> String {
     String::from_utf8_lossy(&output.stdout).trim().to_string()
 }
 
-/// A ready task whose branch adds `docs/Shot.PNG` in one commit and deletes it in the next.
-fn task_with_a_picture_history(fixture: &Fixture) -> String {
-    let id = fixture.new_task("WORK a.txt");
-    fixture.settled(&id);
-    let copy = copy_of(fixture, &id);
-    fs::create_dir_all(copy.join("docs")).unwrap();
-    fs::write(copy.join("docs/Shot.PNG"), "not a picture").unwrap();
-    in_copy(fixture, &copy, &["add", "docs/Shot.PNG"]);
-    in_copy(fixture, &copy, &["commit", "-qm", "a picture"]);
-    in_copy(fixture, &copy, &["rm", "-q", "docs/Shot.PNG"]);
-    in_copy(fixture, &copy, &["commit", "-qm", "no picture"]);
-    id
+/// A ready task that showed `.work/look/screen.png`, and the bytes wsx kept of it.
+fn task_with_a_look(fixture: &Fixture) -> (String, Vec<u8>) {
+    let id = fixture.new_task("WORK a.txt LOOK .work/look/screen.png");
+    let task = fixture.settled(&id);
+    let captures = Path::new(task["log"].as_str().expect("the log"))
+        .parent()
+        .expect("the task folder")
+        .join("captures");
+    let kept = fs::read_dir(&captures).unwrap().next().unwrap().unwrap();
+    (id, fs::read(kept.path()).unwrap())
+}
+
+/// Commit `bytes` at `path` in the task's copy.
+fn commit_file(fixture: &Fixture, id: &str, path: &str, bytes: &[u8]) {
+    let copy = copy_of(fixture, id);
+    fs::create_dir_all(copy.join(path).parent().unwrap()).unwrap();
+    fs::write(copy.join(path), bytes).unwrap();
+    in_copy(fixture, &copy, &["add", path]);
+    in_copy(fixture, &copy, &["commit", "-qm", path]);
+}
+
+fn land_refused(fixture: &Fixture, id: &str) -> String {
+    let main_before = fixture.git(&["rev-parse", "main"]);
+    let refused = fixture.wsx(&["task", "land", id, "--json"]);
+    assert!(!refused.status.success(), "{refused:?}");
+    assert_eq!(fixture.git(&["rev-parse", "main"]), main_before);
+    String::from_utf8_lossy(&refused.stdout).to_string()
 }
 
 #[test]
-fn a_land_refuses_a_picture_in_any_commit_unless_the_project_allows_the_path() {
+fn a_land_refuses_a_copy_of_a_look_picture_under_any_name() {
     let fixture = Fixture::new();
-    let id = task_with_a_picture_history(&fixture);
-    let main_before = fixture.git(&["rev-parse", "main"]);
-    let refused = fixture.wsx(&["task", "land", &id, "--json"]);
-    assert!(!refused.status.success(), "{refused:?}");
-    let said = String::from_utf8_lossy(&refused.stdout);
-    assert!(said.contains("docs/Shot.PNG"), "{said}");
-    assert_eq!(fixture.git(&["rev-parse", "main"]), main_before);
+    let (id, bytes) = task_with_a_look(&fixture);
+    commit_file(&fixture, &id, "assets/renamed.dat", &bytes);
+    let said = land_refused(&fixture, &id);
+    assert!(said.contains("assets/renamed.dat"), "{said}");
+    assert!(said.contains(".work/look/"), "{said}");
+}
 
-    let allowed = Fixture::with_tasks_config("  media: [\"docs/*.PNG\"]\n");
-    let id = task_with_a_picture_history(&allowed);
-    let landed = allowed.wsx(&["task", "land", &id, "--json"]);
+#[test]
+fn a_land_refuses_a_look_picture_a_later_commit_deletes() {
+    let fixture = Fixture::new();
+    let (id, bytes) = task_with_a_look(&fixture);
+    commit_file(&fixture, &id, "docs/Shot.PNG", &bytes);
+    let copy = copy_of(&fixture, &id);
+    in_copy(&fixture, &copy, &["rm", "-q", "docs/Shot.PNG"]);
+    in_copy(&fixture, &copy, &["commit", "-qm", "no picture"]);
+    let said = land_refused(&fixture, &id);
+    assert!(said.contains("docs/Shot.PNG"), "{said}");
+}
+
+#[test]
+fn a_land_lets_other_images_in() {
+    let fixture = Fixture::new();
+    let (id, _) = task_with_a_look(&fixture);
+    commit_file(
+        &fixture,
+        &id,
+        "assets/icon.png",
+        b"an icon no message carried",
+    );
+    commit_file(&fixture, &id, "tests/fixture.jpg", b"a fixture");
+    let landed = fixture.wsx(&["task", "land", &id, "--json"]);
     assert!(
         landed.status.success(),
         "{}{}",
@@ -68,17 +104,17 @@ fn a_land_refuses_a_picture_in_any_commit_unless_the_project_allows_the_path() {
 }
 
 #[test]
-fn the_workers_checks_fail_with_the_pictures_its_commits_add() {
+fn the_workers_checks_fail_with_the_look_pictures_its_commits_add() {
     let fixture = Fixture::new();
-    let id = fixture.new_task("WORK shot.png");
-    let failed = fixture.wait_task(&id, "the picture fails the checks", |task| {
+    let id = fixture.new_task("WORK a.txt LOOK .work/look/screen.png LOOKCOPY docs/shot.png");
+    let failed = fixture.wait_task(&id, "the copy fails the checks", |task| {
         let text = task["log"]
             .as_str()
             .and_then(|path| fs::read_to_string(path).ok())
             .unwrap_or_default();
-        (text.contains("shot.png") && text.contains("pictures or videos")).then_some(text)
+        (text.contains("docs/shot.png") && text.contains("copies of pictures")).then_some(text)
     });
-    assert!(failed.contains("shot.png"), "{failed}");
+    assert!(failed.contains("docs/shot.png"), "{failed}");
 }
 
 #[test]

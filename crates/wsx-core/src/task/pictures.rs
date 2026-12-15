@@ -83,12 +83,7 @@ pub fn prune(project_id: &str, budget_bytes: u64) -> Result<usize> {
     let mut ended: Vec<(u64, Vec<(std::path::PathBuf, u64)>)> = Vec::new();
     for (dir, record) in view::project_tasks(project_id)? {
         let Ok(record) = record else { continue };
-        let files: Vec<_> = std::fs::read_dir(dir.file(CAPTURES))
-            .into_iter()
-            .flatten()
-            .flatten()
-            .filter_map(|entry| Some((entry.path(), entry.metadata().ok()?.len())))
-            .collect();
+        let files = files(&dir);
         total += files.iter().map(|file| file.1).sum::<u64>();
         if !record.state.is_open() {
             ended.push((record.state_unix_ms, files));
@@ -108,6 +103,16 @@ pub fn prune(project_id: &str, budget_bytes: u64) -> Result<usize> {
         }
     }
     Ok(removed)
+}
+
+/// The files kept in a task's `captures/` with their sizes: what wsx sent the owner for it.
+pub fn files(dir: &TaskDir) -> Vec<(std::path::PathBuf, u64)> {
+    std::fs::read_dir(dir.file(CAPTURES))
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter_map(|entry| Some((entry.path(), entry.metadata().ok()?.len())))
+        .collect()
 }
 
 /// The file of a kept picture name: only `captures/<file>` with a plain file name.

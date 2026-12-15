@@ -469,16 +469,24 @@ pub fn contract_change(
     Ok((changed, stricter))
 }
 
-/// The picture and video files (by extension) that any commit of `fork..head` adds, even one a
-/// later commit deletes, except the paths `allowed` globs (`tasks.media`) name. Sorted.
+/// The files that any commit of `fork..head` adds, even one a later commit deletes, whose bytes
+/// are one of `sent` (the pictures wsx sent the owner for the task: `pictures::files`), under
+/// any name or path. Compared by git's own blob id, so no blob is read. Sorted.
 /// ref: docs/tasks.md "Looks"
-pub fn media_added(
+pub fn sent_pictures_added(
     repo: &Path,
     head: &str,
     default_branch: &str,
-    allowed: &[String],
+    sent: &[PathBuf],
 ) -> Result<Vec<String>> {
-    const MEDIA: [&str; 7] = ["png", "jpg", "jpeg", "webp", "gif", "mp4", "mov"];
+    if sent.is_empty() {
+        return Ok(Vec::new());
+    }
+    let files: Vec<&str> = sent.iter().filter_map(|file| file.to_str()).collect();
+    let mut args = vec!["hash-object", "--no-filters", "--"];
+    args.extend(&files);
+    let ids = read(repo, &args)?;
+    let ids: Vec<&str> = ids.lines().collect();
     let range = format!("{}..{head}", fork_point(repo, head, default_branch)?);
     let text = read(
         repo,
@@ -486,24 +494,22 @@ pub fn media_added(
             "log",
             "--no-renames",
             "--diff-filter=A",
-            "--name-only",
+            "--raw",
+            "--no-abbrev",
             "-z",
             "--format=",
             &range,
         ],
     )?;
-    let mut found: Vec<String> = text
-        .split('\0')
-        .map(|path| path.trim_matches('\n'))
-        .filter(|path| {
-            Path::new(path)
-                .extension()
-                .and_then(|ext| ext.to_str())
-                .is_some_and(|ext| MEDIA.iter().any(|kind| ext.eq_ignore_ascii_case(kind)))
-        })
-        .filter(|path| !allowed.iter().any(|glob| super::view::meet(glob, path)))
-        .map(str::to_string)
-        .collect();
+    // ^ `-z --raw`: `:<modes> <old id> <new id> A` then the path, each ended by NUL.
+    let mut found = Vec::new();
+    let mut fields = text.split('\0').map(|field| field.trim_matches('\n'));
+    while let Some(meta) = fields.next() {
+        let Some(path) = fields.next() else { break };
+        if meta.split(' ').nth(3).is_some_and(|id| ids.contains(&id)) {
+            found.push(path.to_string());
+        }
+    }
     found.sort();
     found.dedup();
     Ok(found)

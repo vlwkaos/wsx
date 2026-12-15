@@ -9,6 +9,7 @@ Each user message is a small script of words:
   WAITS_ON     end the turn on its check-run: report waits_on
   NOOP         change nothing
   LOOK <path>  write a 1x1 PNG at <path> (not committed) and show it as the result's look
+  LOOKCOPY <path>  with LOOK: also commit a copy of that PNG at <path>
   ARTIFACT <path>  write <path> (a deliverable outside the repository) and list it in the
                result's artifacts; GONE <path> lists a path nothing wrote
   HUGE         first print one 5 MiB stdout line
@@ -88,6 +89,7 @@ import json
 import os
 import re
 import select
+import shutil
 import signal
 import subprocess
 import sys
@@ -728,6 +730,14 @@ def main():
             with open(shown, 'wb') as out:
                 out.write(base64.b64decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGNgYGD4DwABBAEAHbd6WQAAAABJRU5ErkJggg=='))
             look = {'say': 'it looks like this', 'pictures': [shown]}
+            if 'LOOKCOPY' in words:
+                copied = words[words.index('LOOKCOPY') + 1]
+                own_repo()
+                os.makedirs(os.path.dirname(copied) or '.', exist_ok=True)
+                shutil.copyfile(shown, copied)
+                subprocess.run(['git', 'add', copied], check=True)
+                subprocess.run(['git', '-c', 'user.name=fake', '-c', 'user.email=fake@example.invalid',
+                                'commit', '-q', '-m', 'add ' + copied], check=True)
         artifacts = [words[at + 1] for at, word in enumerate(words) if word in ('ARTIFACT', 'GONE')]
         if not blocked and 'ARTIFACT' in words:
             made = words[words.index('ARTIFACT') + 1]

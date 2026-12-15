@@ -3360,10 +3360,10 @@ impl Host {
         };
         let events = self.events.clone();
         // ^ The worker learns of a picture in its commits here, before a land refuses it.
-        if let Ok(Some(refusal)) = self.media_refusal() {
-            self.say("the commits add pictures or videos: the checks fail");
+        if let Ok(Some(refusal)) = self.picture_refusal() {
+            self.say("the commits add copies of look pictures: the checks fail");
             let failed = CheckResult {
-                command: "no pictures or videos in the commits".to_string(),
+                command: "no copies of look pictures in the commits".to_string(),
                 exit: Some(1),
                 timed_out: false,
                 output: refusal,
@@ -4162,29 +4162,35 @@ impl Host {
         view::refuse_open_children(&self.record.project_id, self.record.id, "land")?;
         self.require_committed()?;
         self.require_contracts_kept(auto)?;
-        if let Some(refusal) = self.media_refusal()? {
+        if let Some(refusal) = self.picture_refusal()? {
             bail!("{refusal}; nothing was landed");
         }
         self.land_on_tip()
     }
 
-    /// The words that refuse a branch whose commits add pictures or videos (`tasks.media`
-    /// allows some paths), or `None`. wsx keeps a task's pictures itself, so none belong in
-    /// the repository. ref: docs/tasks.md "Looks"
-    fn media_refusal(&self) -> Result<Option<String>> {
-        // ^ A config wsx cannot read names no allowed path: the land stops.
-        let settings = load_task_config(&self.record.project_path)
-            .map_err(|error| anyhow::anyhow!("{error}; nothing was landed"))?;
-        let found = copy::media_added(
+    /// The words that refuse a branch whose commits add a copy of a picture wsx sent the owner
+    /// for this task (by its bytes, under any name), or `None`. wsx keeps those itself, so none
+    /// belong in the repository. ref: docs/tasks.md "Looks"
+    fn picture_refusal(&self) -> Result<Option<String>> {
+        let sent: Vec<_> = TaskDir::open(&self.record.project_id, self.record.id)
+            .map(|dir| {
+                pictures::files(&dir)
+                    .into_iter()
+                    .map(|file| file.0)
+                    .collect()
+            })
+            .unwrap_or_default();
+        let found = copy::sent_pictures_added(
             &self.record.working_copy,
             "HEAD",
             &self.record.default_branch,
-            &settings.media,
+            &sent,
         )?;
         Ok((!found.is_empty()).then(|| {
             format!(
-                "the commits add pictures or videos: {}. Move them out of the repository (a look's \
-                 pictures go in .work/look/) and rewrite the branch so no commit has them",
+                "the commits add copies of pictures wsx sent the owner for this task: {}. Remove \
+                 them (a look's pictures go in .work/look/, which git ignores) and rewrite the \
+                 branch so no commit has them",
                 found.join(", ")
             )
         }))

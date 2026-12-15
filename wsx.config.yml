@@ -39,9 +39,6 @@ tasks:
       crates/wsx-core, crates/wsx-daemon, crates/wsx-terminal, scripts/test-manager-boundary.py]
     memory: [crates/wsx-core/src/memory, crates/wsx/src/cli/memory.rs, scripts/test-memory.py,
       scripts/fake-memory-backend.py]
-  # ^ The pictures a task may commit: real assets. Any other commit adding one refuses a land
-  # (docs/tasks.md "Looks").
-  media: ["crates/wsx-web/web/themes/**", "docs/screenshots/**"]
   # ^ Changed paths that need no scenario: with only these, no scenario runs. A scenario's own
   # paths still run it; the rest of the crates are proven by the checks above.
   scenarioFree: [docs, knowledge, .github, scripts, crates, vendor, "*.md", "**/*.md",
