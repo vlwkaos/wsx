@@ -14,8 +14,8 @@ Measured 2026-12-16 and 12-17 on the owner's Mac (10 cores, APFS, 228 GB, 35 to 
 | First check run in a new copy writes | 1,672 MB | 0 MB | – | – |
 | Check run after a reclaim writes | 2,348 MB (cold) | 0 MB (cloned again) | – | – |
 | CPU of the first check run | 236 s (cold: 569 s) | 2.5 s | – | – |
-| Hours waited on `after --because files`, 14 days | 247.6 h (44 waits, median 1.14 h, max 36 h) | – | 0 by rule; at most 2.3 h of conflict turns (−99%) | same as git |
-| Conflicts that need a worker turn, 14 days | 12 | – | at most 12 + 25 | at most 12 + 28 |
+| Hours waited on `after --because files`, 14 days | 247.6 h (44 waits, median 1.14 h, max 36 h) | – | 0 by rule; about 1.9 h of conflict turns (−99%) | same as git |
+| Conflicts that need a worker turn, 14 days | 12 | – | 12 + about 21 (the replay's estimate) | 12 + about 23 |
 | "Rebase now" notices to workers, 14 days | 116 | – | fewer by the model (194 → 147 pairs) | same as git |
 | Sampled trees that compile | all (each land passed its checks) | – | 5 of 5 | same trees |
 
@@ -23,7 +23,7 @@ The first check run is `cargo build -p wsx -p wsx-daemon`, `cargo nextest run --
 
 **Build first:** keep a clone's build output valid (section "What keeps a clone valid"). It is one task in wsx's copy layer, for every project, and one small task for two build scripts of the wsx repo. Estimated cost: two tasks, about 10 to 20 USD at the last 14 days' mean of 5.04 USD a task (635 USD over 126 tasks, median 3.19 USD). It removes 236 CPU-s and 1.7 GB from every new copy of wsx and ends the cold builds after a reclaim.
 
-**Then, the owner's decision:** stop making tasks wait for files. 14 of the 39 waits that landed met no text of anything that landed meanwhile (39.6 h waited for nothing). The other 25 (181.2 h) would have met a conflict, each a worker turn of median 1.7 min and 0.21 USD.
+**Then, the owner's decision:** stop making tasks wait for files. 14 of the 39 waits that landed met no text of anything that landed meanwhile (39.6 h waited for nothing). The other 25 (181.2 h) touch text that landed meanwhile: up to a conflict each, a worker turn of median 1.7 min and 0.21 USD.
 
 **Not jj.** It passes the bar (waiting −80% or more, no extra build failure) only because the waits go, which git does as well.
 
@@ -55,11 +55,11 @@ The 12-08 figures were not reproduced for that date. `trigger: disk` is read as 
 | pizzahouse (not Rust, 60,187 files) cloned | 689 MB | 0 MB, also after a one-file change |
 | kaos (not Rust, 1,260 files, `node_modules`) cloned | 71 MB | 0 MB |
 
-Making the clone takes 8 to 19 s for wsx (35,000 to 51,000 files), 10 to 12 s for pizzahouse and 0.4 s for kaos: the time follows the number of files. A rebuild writes a unit's files under the same names, so a copy's own disk stays near 1.5 GB and does not grow with each rebuild.
+Making the clone takes 8 to 19 s for wsx (35,000 to 55,000 files), 10 to 12 s for pizzahouse and 0.4 to 0.5 s for kaos: the time follows the number of files. A rebuild writes a unit's files under the same names, so a copy's own disk stays near 1.5 GB and does not grow with each rebuild.
 
 `df` could not show any of this: other tasks' builds moved the free space by gigabytes within one step (between −4,621 and +2,546 MB for steps that wrote under 1 GB). So each step is counted by the files it wrote (`new_mb`) and each folder by its private size.
 
-One limit of the private size: blocks that main has dropped and several clones still share count for none of them. Main's own prune and rebuilds replace its files, so the share decays with time.
+One limit of the private size: blocks that main has dropped and several clones still share count for none of them. Main's own prune and rebuilds replace its files, so the share decays with time. The last clone left holding such blocks then owns them: this task's copy wrote no file under `target/` and a day later owns 268 MB there.
 
 ### Why cargo rebuilds in a clone
 
@@ -132,7 +132,7 @@ It is proved when `measure-apfs.py` shows a new copy's first check run compiling
 | did not wait, conflict | 10 | 11 |
 
 - The four tasks where jj differs conflict only in `CHANGELOG.md`. Git merges it as a union (`.gitattributes`); jj has no such rule.
-- The method finds all 12 tasks that logged a real conflict, so it misses none of the known ones. The 25 are an upper bound: a task that waited was written on top of the other's result, and the conflict may be with any land in that time.
+- How far to trust it: of the 11 landed tasks that logged a real `conflict`, the replay marks 9. It misses 611 and 614, whose logged conflicts were in `crates/wsx/src/home.rs` and `crates/wsx-web/tests/interact.rs`: it sees only the final change, after the worker resolved it. The other way, 5 of the 10 marked tasks that did not wait logged none (602, 622, 638, 678, 685), and a task that waited was written on top of the other's result, which the replay still counts. So 25 is an estimate, not a bound. 4 of the 25 logged a conflict today as well, so 21 tasks are new (jj: 23 of 28).
 - A conflict costs little: from the `conflict` event to the next checked revision is 0.09 h at the median, and the worker turn 1.7 min and 0.21 USD.
 - Five waited tasks, each put on the commit it was created on (702, 701, 683, 655, 643): `cargo check --workspace --all-targets --locked` passes for all five.
 - jj is fast: 0.6 s to open the repository, 0.09 s a rebase, a 38 MB store.
@@ -162,7 +162,7 @@ So an automatic rebase cannot reach a running worker. It has to be applied at a 
 Risks:
 
 - **Clone kept valid:** a seed inherits the landed copy's ignored files, so `.work` must stay out and `.env` must still come from main. A land that rebased cleanly without a new check run leaves rewritten files newer than the build output; the build task's plan has to cover it.
-- **No file waits:** up to 25 more conflict turns in 14 days, and a worker resolves a conflict with another task's change it did not write. The checks rerun after it, as today.
+- **No file waits:** about 21 more conflict turns in 14 days by the replay, which is an estimate, and a worker resolves a conflict with another task's change it did not write. The checks rerun after it, as today.
 - **jj:** before 1.0, and its flags change between releases; a second store beside git in every project and a binary wsx would have to ship; divergence when a worker commits with git after a host rebase; no union merge; no git hooks.
 
 ## Open

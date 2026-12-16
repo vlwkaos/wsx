@@ -66,36 +66,32 @@ def entries(folder, skip):
     return sorted(os.path.join(folder, name) for name in os.listdir(folder) if name not in skip)
 
 
-PRESERVE = False
-
-
-def cp_clone(sources, destination):
+def cp_clone(sources, destination, preserve):
     """`cp -c -R` as wsx does; with `--preserve` also `-p`, which keeps each folder's mtime."""
     os.makedirs(destination, exist_ok=True)
     if sources:
-        flags = ["-c", "-R", "-p"] if PRESERVE else ["-c", "-R"]
+        flags = ["-c", "-R", "-p"] if preserve else ["-c", "-R"]
         subprocess.check_call(["cp", *flags, *sources, destination])
 
 
 def clone(work, main, name, flags):
-    global PRESERVE
-    PRESERVE = "--preserve" in flags
+    preserve = "--preserve" in flags
     copy = os.path.join(work, name)
     before, start = free_kb(work), time.time()
     subprocess.check_call(["git", "clone", "--shared", "--no-checkout", "--quiet", main, copy])
     head = subprocess.check_output(["git", "-C", main, "rev-parse", "HEAD"], text=True).strip()
     target = os.path.join(main, "target")
-    cp_clone(entries(main, {".git", ".work", "target"}), copy)
+    cp_clone(entries(main, {".git", ".work", "target"}), copy, preserve)
     if "--no-target" not in flags and os.path.isdir(target):
         plain = []
         for entry in entries(target, set()):
             incremental = os.path.isdir(os.path.join(entry, "incremental"))
             if incremental and "--keep-incremental" not in flags:
                 inside = entries(entry, {"incremental"})
-                cp_clone(inside, os.path.join(copy, "target", os.path.basename(entry)))
+                cp_clone(inside, os.path.join(copy, "target", os.path.basename(entry)), preserve)
             else:
                 plain.append(entry)
-        cp_clone(plain, os.path.join(copy, "target"))
+        cp_clone(plain, os.path.join(copy, "target"), preserve)
     for args in (["reset", "--quiet", head], ["reset", "--hard", "--quiet", head], ["clean", "-fdq"]):
         subprocess.check_call(["git", "-C", copy, *args])
     seconds = round(time.time() - start, 1)

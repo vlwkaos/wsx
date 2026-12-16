@@ -63,3 +63,4 @@
 {"step": "clone", "name": "nr-kaos", "flags": ["--preserve"], "seconds": 0.4, "files": 1260, "df_mb": 2, "at": "2026-12-17 01:46:44"}
 {"step": "private", "folder": "nr-kaos", "files": 1260, "apparent_mb": 71, "private_mb": 0}
 {"step": "private", "after": "one-file change", "folder": "nr-kaos", "files": 1260, "apparent_mb": 71, "private_mb": 0}
+{"step": "private", "after": "a day, no file written", "folder": "wsx-t705/target", "files": 44462, "apparent_mb": 5280, "private_mb": 268, "at": "2026-12-17 01:56:16"}
