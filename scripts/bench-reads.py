@@ -62,7 +62,7 @@ def pad(path, size, rng, first_id):
 
 
 def setup():
-    marker = B + "/chat-reads-padded"
+    marker = B + "/reads-padded"
     if os.path.exists(marker):
         return json.load(open(marker))
     root = tasks_root()
