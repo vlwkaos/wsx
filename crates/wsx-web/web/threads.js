@@ -97,7 +97,10 @@ export function ThreadPage({ project, item: key, rows = [], draw, composer, onCl
   // detail, read for the head, says it by the task's own state (`TaskDetail::opens`).
   const [read, setRead] = useState(/** @type {{ root: string, opens: string } | null} */ (null));
   const opens = rows.find((row) => row.key === root)?.opens ?? (read && read.root === root ? read.opens : null);
+  // ^ A route that names a row (a notification's) opens at that row (below), also after the detail is read.
+  const aimed = useRef(null);
   useEffect(() => {
+    if (key !== root || aimed.current) return;
     const log = node.current;
     const row = { ask: () => log?.querySelector(".ask-bubble, .ask-options")?.closest(".bubble"), top: () => log?.children[0] }[opens]?.();
     reveal(row, "start");
@@ -106,7 +109,6 @@ export function ThreadPage({ project, item: key, rows = [], draw, composer, onCl
   // the route then names the root, as the page's place the server holds pushes back by. The sheet's
   // dialog opens after this page's first effects, and a log in a closed dialog has no height and
   // cannot scroll: the aim waits for the log to show.
-  const aimed = useRef(null);
   useEffect(() => {
     if (key === root || aimed.current === key) return;
     const element = node.current;
