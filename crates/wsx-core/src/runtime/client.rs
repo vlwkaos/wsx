@@ -1460,9 +1460,7 @@ pub enum DaemonAdopt {
 /// ranks higher than the daemon's (a boot job's over a dead bootstrap, the desktop login's
 /// over a boot job). Sessions keep their PTYs. ref: docs/daemon-live-upgrade.md "Adopt"
 pub fn adopt_daemon() -> io::Result<DaemonAdopt> {
-    let (client, binary) = (Client::local(), daemon_binary());
-    let client = &client;
-    let binary = binary.as_path();
+    let (client, binary) = (&Client::local(), &daemon_binary());
     ensure_available(client)?;
     let caller = crate::process::launch_context();
     let mut daemon = lifecycle_status(client)?.launch_context;
