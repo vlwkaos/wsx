@@ -1,19 +1,16 @@
 //! A scope's store: `records.jsonl` and its lock in one folder. ref: docs/memory.md "Store"
 
 use super::record::{duplicate, fold, Folded, Kind, Line, Record, Status, MAX_TEXT_BYTES};
+use crate::jsonl_log::JsonlLog;
 use crate::task::store::{self as task_store, ChatDir, TaskDir};
 use crate::task::{now_unix_ms, TaskState};
 use std::fmt;
-use std::fs::{self, File, OpenOptions};
-use std::io::{Read, Seek, SeekFrom, Write};
-use std::os::unix::fs::OpenOptionsExt;
-use std::os::unix::io::AsRawFd;
+use std::fs::{self, File};
 use std::path::{Component, Path, PathBuf};
 
 const LOG_FILE: &str = "records.jsonl";
 const LOCK_FILE: &str = "records.lock";
 const MAX_SCOPE_BYTES: usize = 64;
-const MAX_LOG_BYTES: u64 = 64 * 1024 * 1024;
 
 /// The failures of the contract; `code` is the exit code. ref: docs/memory.md "Exit codes"
 #[derive(Debug)]
@@ -250,44 +247,19 @@ impl Store {
         self.dir.join(LOG_FILE)
     }
 
+    fn log(&self) -> JsonlLog {
+        JsonlLog::new(&self.dir, LOG_FILE, LOCK_FILE)
+    }
+
     /// The exclusive lock of the store, held until the file closes. `None` for a read of a
     /// store that does not exist yet.
     fn lock(&self, create: bool) -> Result<Option<File>> {
-        if create {
-            crate::fs_util::private_dir(&self.dir)?;
-        } else if !self.dir.is_dir() {
-            return Ok(None);
-        }
-        let file = open(
-            &self.dir.join(LOCK_FILE),
-            OpenOptions::new().write(true).create(true),
-        )?;
-        crate::fs_util::flock(file.as_raw_fd(), false)?;
-        Ok(Some(file))
-    }
-
-    /// The log's bytes; none when it does not exist yet.
-    fn read_log(&self) -> Result<Vec<u8>> {
-        let mut bytes = Vec::new();
-        match open(&self.log_path(), OpenOptions::new().read(true)) {
-            Ok(file) => {
-                file.take(MAX_LOG_BYTES + 1).read_to_end(&mut bytes)?;
-                if bytes.len() as u64 > MAX_LOG_BYTES {
-                    return Err(Error::Store(format!(
-                        "{} is too large",
-                        self.log_path().display()
-                    )));
-                }
-            }
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-            Err(error) => return Err(error.into()),
-        }
-        Ok(bytes)
+        Ok(self.log().lock(create)?)
     }
 
     /// The current records. A line that does not parse is skipped with a notice, never fatal.
     fn load(&self) -> Result<Folded> {
-        let folded = fold(&self.read_log()?);
+        let folded = fold(&self.log().read()?);
         if folded.skipped > 0 {
             eprintln!(
                 "wsx: memory: skipped {} unreadable line(s) in {}",
@@ -298,38 +270,23 @@ impl Store {
         Ok(folded)
     }
 
-    /// Append `record` as the state after `op`. A last line cut short by a crash gets its
-    /// newline first, so the new line is not glued to it. One `write` under the lock.
+    /// Append `record` as the state after `op`, under the lock.
     fn append(&self, op: &str, record: &Record) -> Result<()> {
         self.append_all(op, std::slice::from_ref(record))
     }
 
     fn append_all(&self, op: &str, records: &[Record]) -> Result<()> {
-        let mut file = open(
-            &self.log_path(),
-            OpenOptions::new().read(true).append(true).create(true),
-        )?;
-        let len = file.metadata()?.len();
-        let mut bytes = Vec::new();
-        if len > 0 {
-            let mut last = [0u8; 1];
-            file.seek(SeekFrom::Start(len - 1))?;
-            file.read_exact(&mut last)?;
-            if last[0] != b'\n' {
-                bytes.push(b'\n');
-            }
-        }
-        for record in records {
-            let line = Line {
-                op: op.into(),
-                record: record.clone(),
-            };
-            bytes.extend(serde_json::to_vec(&line).map_err(|e| Error::Store(e.to_string()))?);
-            bytes.push(b'\n');
-        }
-        file.write_all(&bytes)?;
-        file.sync_data()?;
-        Ok(())
+        let lines = records
+            .iter()
+            .map(|record| {
+                let line = Line {
+                    op: op.into(),
+                    record: record.clone(),
+                };
+                serde_json::to_vec(&line).map_err(|e| Error::Store(e.to_string()))
+            })
+            .collect::<Result<Vec<_>>>()?;
+        Ok(self.log().append(&lines)?)
     }
 
     /// Add a record. A near duplicate returns the old record, and the flag is false: nothing
@@ -497,7 +454,7 @@ impl Store {
         struct Slug {
             slug: String,
         }
-        let bytes = self.read_log()?;
+        let bytes = self.log().read()?;
         let deleted: Vec<Record> = fold(&bytes)
             .records
             .into_values()
@@ -780,13 +737,6 @@ fn check_paths(paths: Vec<String>) -> Result<Vec<String>> {
         )),
         false => Ok(out),
     }
-}
-
-fn open(path: &Path, options: &mut OpenOptions) -> std::io::Result<File> {
-    options
-        .mode(0o600)
-        .custom_flags(libc::O_NOFOLLOW)
-        .open(path)
 }
 
 /// `(scope, store folder)` of `default`, each project and each unbound name with a folder.

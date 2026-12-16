@@ -259,6 +259,9 @@ pub struct GlobalConfig {
     /// `[chat]`: how `wsx chat` lays out.
     #[serde(default)]
     pub chat: ChatConfig,
+    /// ref: docs/skills.md "Settings"
+    #[serde(default, skip_serializing_if = "SkillsConfig::is_default")]
+    pub skills: SkillsConfig,
 }
 
 /// The `[refresh]` table: how often the TUI reads each source again and how long its loop
@@ -404,6 +407,35 @@ impl Default for ChatConfig {
     }
 }
 
+/// `[skills]`: the project skills' numbers. ref: docs/skills.md "Settings"
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct SkillsConfig {
+    /// Days without a pick or a read after which an active skill is stale, and a stale one is
+    /// retired; 0 never.
+    pub stale_days: u32,
+    /// The most bytes a skill's body may hold.
+    pub body_bytes: usize,
+    /// The distinct sources (tasks or lead turns) that show a workflow repeats before a draft.
+    pub evidence_sources: usize,
+}
+
+impl Default for SkillsConfig {
+    fn default() -> Self {
+        Self {
+            stale_days: 60,
+            body_bytes: 8192,
+            evidence_sources: 3,
+        }
+    }
+}
+
+impl SkillsConfig {
+    fn is_default(&self) -> bool {
+        *self == Self::default()
+    }
+}
+
 impl Default for GlobalConfig {
     fn default() -> Self {
         Self {
@@ -426,6 +458,7 @@ impl Default for GlobalConfig {
             memory: MemoryConfig::default(),
             refresh: RefreshConfig::default(),
             chat: ChatConfig::default(),
+            skills: SkillsConfig::default(),
         }
     }
 }
@@ -646,6 +679,8 @@ struct GlobalConfigWire {
     refresh: RefreshConfig,
     #[serde(default)]
     chat: ChatConfig,
+    #[serde(default)]
+    skills: SkillsConfig,
 }
 
 #[derive(Deserialize)]
@@ -817,6 +852,7 @@ impl<'de> Deserialize<'de> for GlobalConfig {
             },
             refresh: wire.refresh,
             chat: wire.chat,
+            skills: wire.skills,
         };
         config.migrate_reserved_names();
         Ok(config)
@@ -1381,6 +1417,14 @@ mod tests {
         assert!(toml::from_str::<GlobalConfig>("attention_priority = \"done_first\"\n").is_err());
         assert!(toml::from_str::<GlobalConfig>("terminal_sidebar = \"sometimes\"\n").is_err());
         assert!(toml::from_str::<GlobalConfig>("terminal_title_position = \"middle\"\n").is_err());
+
+        let skills: GlobalConfig = toml::from_str("[skills]\nstale_days = 30\n").unwrap();
+        assert_eq!(
+            (skills.skills.stale_days, skills.skills.evidence_sources),
+            (30, 3)
+        );
+        assert!(toml::from_str::<GlobalConfig>("[skills]\ndays = 3\n").is_err());
+        assert!(!toml::to_string(&defaulted).unwrap().contains("[skills]"));
     }
 
     #[test]
