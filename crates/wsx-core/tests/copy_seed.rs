@@ -45,7 +45,10 @@ fn a_new_copy_clones_the_seed_and_the_reclaimer_clones_it_again() {
     // ^ Before any land there is no seed: a new copy has main's build output.
     let first = root.join("first");
     copy::create_detached(&main, "HEAD", &first).unwrap();
-    assert_eq!(read(&first.join("target/debug/deps/lib.rlib")), "main's build");
+    assert_eq!(
+        read(&first.join("target/debug/deps/lib.rlib")),
+        "main's build"
+    );
 
     // ^ The landed copy built the tree and its folder has an mtime of its own.
     write(&first.join("target/debug/deps/lib.rlib"), "landed build");
@@ -65,9 +68,15 @@ fn a_new_copy_clones_the_seed_and_the_reclaimer_clones_it_again() {
     write(&main.join(".env"), "fresh\n");
     let second = root.join("second");
     copy::create_detached(&main, "HEAD", &second).unwrap();
-    assert_eq!(read(&second.join("target/debug/deps/lib.rlib")), "landed build");
+    assert_eq!(
+        read(&second.join("target/debug/deps/lib.rlib")),
+        "landed build"
+    );
     assert_eq!(read(&second.join(".env")), "fresh\n");
-    let kept = fs::metadata(second.join("crates/a")).unwrap().modified().unwrap();
+    let kept = fs::metadata(second.join("crates/a"))
+        .unwrap()
+        .modified()
+        .unwrap();
     assert_eq!(kept, long_ago, "a clone keeps the folders' mtimes");
 
     // ^ The copy built on its own; the reclaimer takes that and clones the seed again.
@@ -75,8 +84,14 @@ fn a_new_copy_clones_the_seed_and_the_reclaimer_clones_it_again() {
     write(&second.join("target/debug/deps/own"), "its own");
     assert!(build::reset_target(&main, &second));
     assert!(!second.join("target/debug/deps/own").exists());
-    assert_eq!(read(&second.join("target/debug/deps/lib.rlib")), "landed build");
-    assert!(!build::reset_target(&main, &second), "nothing of its own to give back");
+    assert_eq!(
+        read(&second.join("target/debug/deps/lib.rlib")),
+        "landed build"
+    );
+    assert!(
+        !build::reset_target(&main, &second),
+        "nothing of its own to give back"
+    );
 
     // ^ A seed no land refreshed goes after the idle time, and never when that is zero.
     assert!(!build::drop_seed(&main, Duration::ZERO));
