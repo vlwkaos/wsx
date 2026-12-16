@@ -1482,10 +1482,23 @@ pub fn adopt_daemon() -> io::Result<DaemonAdopt> {
             return Ok(DaemonAdopt::Kept { daemon, caller });
         }
     }
+    let outcome = handoff_to_caller(client, binary)?;
+    if matches!(outcome, DaemonRestart::Restarted { .. }) {
+        // ^ Another target may have taken the handoff (a TUI's upgrade): the new epoch alone
+        // does not say whose successor serves now.
+        let now = lifecycle_status(client)?.launch_context;
+        if caller.rank() > now.rank() {
+            return Err(io::Error::other(format!(
+                "wsxd restarted in its {} context, not this {} one",
+                now.as_str(),
+                caller.as_str()
+            )));
+        }
+    }
     Ok(DaemonAdopt::Handoff {
         from: daemon,
         to: caller,
-        outcome: handoff_to_caller(client, binary)?,
+        outcome,
     })
 }
 

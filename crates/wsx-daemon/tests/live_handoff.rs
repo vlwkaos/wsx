@@ -838,6 +838,32 @@ fn restart_into_the_same_build_waits_only_for_a_tui_that_cannot_follow() {
         client.call(&presence(2, false)).unwrap(),
         Response::Events { .. }
     ));
+    // docs/daemon-live-upgrade.md "Adopt": a deferred caller-started handoff leaves no target.
+    let by_caller = || {
+        let mut request = handoff(true);
+        if let Request::PrepareHandoff { successor, .. } = &mut request {
+            *successor = Some(wsx_core::runtime::HandoffSuccessor {
+                socket: wsx_core::runtime::handoff_socket_path(&fixture.socket, 1).unwrap(),
+                token: "token".into(),
+            });
+        }
+        client.call(&request).unwrap()
+    };
+    let deferred_adopt = |earlier: Option<&str>| {
+        let response = by_caller();
+        assert!(
+            matches!(
+                &response,
+                Response::Replacement {
+                    disposition: ReplacementDisposition::Deferred,
+                    ..
+                }
+            ),
+            "{response:?}"
+        );
+        assert_eq!(lifecycle(&client).replacement_target.as_deref(), earlier);
+    };
+    deferred_adopt(None);
     let deferred = client.call(&handoff(true)).unwrap();
     assert!(
         matches!(
@@ -850,6 +876,9 @@ fn restart_into_the_same_build_waits_only_for_a_tui_that_cannot_follow() {
         ),
         "a TUI that cannot follow must defer the restart: {deferred:?}"
     );
+    // ^ It keeps the earlier target and no successor of its own: the restart below goes on
+    // into the daemon's own child, not a wait for a caller that never comes.
+    deferred_adopt(Some(&identity));
 
     // The TUI that cannot follow quits: its presence expires. The following TUI keeps
     // renewing its presence, which lasts three seconds, until the successor answers.
@@ -859,6 +888,7 @@ fn restart_into_the_same_build_waits_only_for_a_tui_that_cannot_follow() {
             if status.epoch != old_epoch {
                 break;
             }
+            assert_eq!(status.last_handoff_error, None);
         }
         thread::sleep(Duration::from_millis(100));
     }

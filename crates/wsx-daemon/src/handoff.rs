@@ -196,9 +196,6 @@ pub(super) fn accept_and_send(
     };
     stream.set_nonblocking(false)?;
     let peer = validate_peer_owner(&stream)?;
-    if let Successor::Peer(pid @ None) = child {
-        *pid = peer;
-    }
     stream.set_read_timeout(Some(HANDOFF_TIMEOUT))?;
     stream.set_write_timeout(Some(HANDOFF_TIMEOUT))?;
     if read_line(&mut stream)?.trim_end() != token {
@@ -206,6 +203,10 @@ pub(super) fn accept_and_send(
             io::ErrorKind::PermissionDenied,
             "handoff token mismatch",
         ));
+    }
+    // ^ Only the peer that presented the token is the successor `cleanup_child` may stop.
+    if let Successor::Peer(pid @ None) = child {
+        *pid = peer;
     }
     let encoded = serde_json::to_vec(manifest).map_err(io::Error::other)?;
     if encoded.len() > MAX_MANIFEST_BYTES {

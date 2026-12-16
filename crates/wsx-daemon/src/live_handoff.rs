@@ -526,6 +526,16 @@ pub(crate) fn prepare_handoff(
             "wsxd handoff is already in progress",
         ));
     }
+    // ^ docs/daemon-live-upgrade.md "Adopt": a caller's successor is on its way; another target
+    // would take its handoff.
+    if state.replacement_successor.is_some() {
+        return Ok(replacement_response(
+            &state,
+            ReplacementDisposition::Deferred,
+            target_version,
+            vec![ReplacementBlocker::PendingTarget],
+        ));
+    }
     if let Some(current_revision) = state.replacement_daemon_revision {
         if current_revision > target_daemon_revision {
             return Ok(replacement_response(
