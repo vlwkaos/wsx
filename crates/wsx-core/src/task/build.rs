@@ -19,9 +19,13 @@ pub(super) fn clone_groups(
 ) -> Result<Vec<(Vec<PathBuf>, PathBuf)>> {
     let mut top = entries(source, |name| name != ".git" && keep(name))?;
     let target = source.join("target");
-    top.retain(|entry| entry != &target);
+    // ^ Only a real folder is cloned by profile; a `target` link or file is cloned as it is.
+    let folder = fs::symlink_metadata(&target).is_ok_and(|metadata| metadata.is_dir());
+    if folder {
+        top.retain(|entry| entry != &target);
+    }
     let mut groups = vec![(top, copy.to_path_buf())];
-    if keep("target") {
+    if folder && keep("target") {
         groups.extend(target_groups(&target, &copy.join("target"))?);
     }
     groups.retain(|(sources, _)| !sources.is_empty());
