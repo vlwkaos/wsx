@@ -480,7 +480,7 @@ fn unit_of(file_name: &str) -> Option<(String, String, String)> {
 
 #[cfg(test)]
 mod tests {
-    use super::{parked, prune_main};
+    use super::{held_bytes, parked, prune_main, DiskNeed};
     use serde_json::json;
     use std::fs::{self, File};
     use std::os::fd::AsRawFd;
@@ -515,6 +515,31 @@ mod tests {
         for state in ["working", "checking", "ready", "landed", "closed"] {
             assert!(!parked(&record(state, None)), "{state}");
         }
+    }
+
+    // ^ A clone keeps its source's times: only what a copy wrote itself is what it built, and a
+    // copy that built as much as a built copy holds adds nothing.
+    #[test]
+    fn a_copy_holds_what_it_wrote_since_its_birth_and_adds_the_rest() {
+        let tmp = tempfile::tempdir().unwrap();
+        let deps = tmp.path().join("debug/deps");
+        fs::create_dir_all(&deps).unwrap();
+        let born = SystemTime::now() - Duration::from_secs(60);
+        for (name, age) in [("cloned", 3600), ("built", 10)] {
+            let file = File::create(deps.join(name)).unwrap();
+            file.set_len(3 * 1024 * 1024).unwrap();
+            file.set_modified(SystemTime::now() - Duration::from_secs(age))
+                .unwrap();
+        }
+        assert_eq!(held_bytes(tmp.path(), born), 3 * 1024 * 1024);
+        let need = |held_mb| DiskNeed {
+            min_mb: 3072,
+            expected_mb: 2048,
+            held_mb,
+        };
+        assert_eq!(need(0).total_mb(), 5120);
+        assert_eq!(need(512).total_mb(), 3584);
+        assert_eq!(need(4096).total_mb(), 3072);
     }
 
     const HOUR: Duration = Duration::from_secs(60 * 60);
