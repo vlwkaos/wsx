@@ -5242,6 +5242,12 @@ fn chat_mode_follows_when_nothing_is_open() {
 fn chats_app(width: u16) -> (App, Tui) {
     let mut app = make_navigation_test_app();
     app.open_chats();
+    // ^ `Home::new` reads the stores on a thread; its answer rebuilds the rows, so it lands before
+    // the test's rows go in, not at a tick of the test's own.
+    while !chats_home(&mut app).loaded {
+        app.tick().unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(2));
+    }
     let Mode::Chats { home } = &mut app.mode else {
         panic!("chat mode")
     };
