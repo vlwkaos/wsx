@@ -1,0 +1,65 @@
+{"step": "clone", "name": "today", "flags": [], "seconds": 11.2, "files": 48985, "df_mb": -92, "at": "2026-12-16 22:18:47"}
+{"step": "run", "name": "today", "label": "build", "command": "cargo build -p wsx -p wsx-daemon", "exit": 0, "wall_s": 33.1, "cpu_s": 103.7, "df_mb": 550, "new_mb": 825, "new_files": 798, "compiled": 7, "at": "2026-12-16 22:19:35"}
+{"step": "run", "name": "today", "label": "nextest", "command": "cargo nextest run --workspace --locked --no-run", "exit": 0, "wall_s": 49.6, "cpu_s": 85.1, "df_mb": 710, "new_mb": 822, "new_files": 922, "compiled": 7, "at": "2026-12-16 22:20:25"}
+{"step": "run", "name": "today", "label": "clippy", "command": "cargo +1.96.1 clippy --workspace --all-targets --locked -- -D warnings", "exit": 0, "wall_s": 46.8, "cpu_s": 46.7, "df_mb": -60, "new_mb": 25, "new_files": 590, "compiled": 2, "at": "2026-12-16 22:21:12"}
+{"step": "clone", "name": "again", "flags": [], "seconds": 17.7, "files": 51238, "df_mb": 106, "at": "2026-12-16 22:21:55"}
+{"step": "run", "name": "again", "label": "build", "command": "cargo build -p wsx -p wsx-daemon", "exit": 0, "wall_s": 34.8, "cpu_s": 65.2, "df_mb": 265, "new_mb": 257, "new_files": 687, "compiled": 2, "at": "2026-12-16 22:22:31"}
+{"step": "run", "name": "again", "label": "nextest", "command": "cargo nextest run --workspace --locked --no-run", "exit": 0, "wall_s": 27.3, "cpu_s": 14.8, "df_mb": 102, "new_mb": 216, "new_files": 132, "compiled": 2, "at": "2026-12-16 22:22:58"}
+{"step": "run", "name": "again", "label": "clippy", "command": "cargo +1.96.1 clippy --workspace --all-targets --locked -- -D warnings", "exit": 0, "wall_s": 3.8, "cpu_s": 4.7, "df_mb": 11, "new_mb": 2, "new_files": 78, "compiled": 1, "at": "2026-12-16 22:23:02"}
+{"step": "remove", "name": "again", "freed_df_mb": 403, "at": "2026-12-16 22:23:07"}
+{"step": "clone", "name": "asmain", "flags": ["--keep-incremental"], "seconds": 11.8, "files": 55111, "df_mb": 70, "at": "2026-12-16 22:23:19"}
+{"step": "run", "name": "asmain", "label": "build", "command": "env -u CARGO_INCREMENTAL cargo build -p wsx -p wsx-daemon", "exit": 0, "wall_s": 88.2, "cpu_s": 183.9, "df_mb": -1384, "new_mb": 1411, "new_files": 1905, "compiled": 5, "at": "2026-12-16 22:24:47"}
+{"step": "run", "name": "asmain", "label": "nextest", "command": "env -u CARGO_INCREMENTAL cargo nextest run --workspace --locked --no-run", "exit": 0, "wall_s": 94.6, "cpu_s": 156.0, "df_mb": 1646, "new_mb": 1585, "new_files": 7577, "compiled": 5, "at": "2026-12-16 22:26:23"}
+{"step": "remove", "name": "asmain", "freed_df_mb": 2743, "at": "2026-12-16 22:27:57"}
+{"step": "run", "name": "today", "label": "leaf-build", "command": "cargo build -p wsx -p wsx-daemon", "exit": 0, "wall_s": 13.0, "cpu_s": 17.8, "df_mb": 113, "new_mb": 251, "new_files": 28, "compiled": 1, "at": "2026-12-16 22:28:11"}
+{"step": "run", "name": "today", "label": "leaf-nextest", "command": "cargo nextest run --workspace --locked --no-run", "exit": 0, "wall_s": 12.0, "cpu_s": 14.2, "df_mb": 36, "new_mb": 112, "new_files": 25, "compiled": 1, "at": "2026-12-16 22:28:23"}
+{"step": "run", "name": "today", "label": "core-build", "command": "cargo build -p wsx -p wsx-daemon", "exit": 0, "wall_s": 22.0, "cpu_s": 56.2, "df_mb": 47, "new_mb": 764, "new_files": 132, "compiled": 5, "at": "2026-12-16 22:28:46"}
+{"step": "run", "name": "today", "label": "core-nextest", "command": "cargo nextest run --workspace --locked --no-run", "exit": 0, "wall_s": 70.0, "cpu_s": 120.8, "df_mb": -289, "new_mb": 924, "new_files": 877, "compiled": 5, "at": "2026-12-16 22:29:58"}
+{"step": "run", "name": "today", "label": "commit-build", "command": "cargo build -p wsx -p wsx-daemon", "exit": 0, "wall_s": 15.8, "cpu_s": 23.4, "df_mb": 7, "new_mb": 420, "new_files": 69, "compiled": 2, "at": "2026-12-17 01:33:02"}
+{"step": "run", "name": "today", "label": "commit-nextest", "command": "cargo nextest run --workspace --locked --no-run", "exit": 0, "wall_s": 29.1, "cpu_s": 41.7, "df_mb": 118, "new_mb": 299, "new_files": 471, "compiled": 2, "at": "2026-12-17 01:33:32"}
+{"step": "run", "name": "today", "label": "relpath-build", "command": "cargo build -p wsx -p wsx-daemon", "exit": 0, "wall_s": 14.4, "cpu_s": 34.0, "df_mb": 222, "new_mb": 567, "new_files": 143, "compiled": 4, "at": "2026-12-17 01:33:47"}
+{"step": "run", "name": "today", "label": "relpath-nextest", "command": "cargo nextest run --workspace --locked --no-run", "exit": 0, "wall_s": 27.1, "cpu_s": 61.7, "df_mb": 2546, "new_mb": 609, "new_files": 587, "compiled": 4, "at": "2026-12-17 01:34:14"}
+{"step": "run", "name": "today", "label": "relpath-clippy", "command": "cargo +1.96.1 clippy --workspace --all-targets --locked -- -D warnings", "exit": 0, "wall_s": 44.4, "cpu_s": 76.2, "df_mb": 39, "new_mb": 24, "new_files": 547, "compiled": 2, "at": "2026-12-17 01:34:59"}
+{"step": "clone", "name": "fixed", "flags": [], "seconds": 9.9, "files": 51238, "df_mb": -29, "at": "2026-12-17 01:35:09"}
+{"step": "run", "name": "fixed", "label": "fixed-build", "command": "cargo build -p wsx -p wsx-daemon", "exit": 0, "wall_s": 76.7, "cpu_s": 94.0, "df_mb": -4621, "new_mb": 257, "new_files": 687, "compiled": 2, "at": "2026-12-17 01:36:27"}
+{"step": "run", "name": "fixed", "label": "fixed-nextest", "command": "cargo nextest run --workspace --locked --no-run", "exit": 0, "wall_s": 40.2, "cpu_s": 16.2, "df_mb": -36, "new_mb": 148, "new_files": 117, "compiled": 2, "at": "2026-12-17 01:37:08"}
+{"step": "run", "name": "fixed", "label": "fixed-clippy", "command": "cargo +1.96.1 clippy --workspace --all-targets --locked -- -D warnings", "exit": 0, "wall_s": 24.0, "cpu_s": 4.9, "df_mb": 8, "new_mb": 2, "new_files": 78, "compiled": 1, "at": "2026-12-17 01:37:33"}
+{"step": "remove", "name": "fixed", "freed_df_mb": 324, "at": "2026-12-17 01:37:52"}
+{"step": "clone", "name": "fixed2", "flags": ["--preserve"], "seconds": 19.1, "files": 51238, "df_mb": 90, "at": "2026-12-17 01:38:12"}
+{"step": "run", "name": "fixed2", "label": "kept-build", "command": "cargo build -p wsx -p wsx-daemon", "exit": 0, "wall_s": 0.6, "cpu_s": 0.3, "df_mb": 0, "new_mb": 0, "new_files": 7, "compiled": 0, "at": "2026-12-17 01:38:14"}
+{"step": "run", "name": "fixed2", "label": "kept-nextest", "command": "cargo nextest run --workspace --locked --no-run", "exit": 0, "wall_s": 36.2, "cpu_s": 1.9, "df_mb": 534, "new_mb": 0, "new_files": 3, "compiled": 0, "at": "2026-12-17 01:38:51"}
+{"step": "run", "name": "fixed2", "label": "kept-clippy", "command": "cargo +1.96.1 clippy --workspace --all-targets --locked -- -D warnings", "exit": 0, "wall_s": 0.7, "cpu_s": 0.3, "df_mb": 35, "new_mb": 0, "new_files": 1, "compiled": 0, "at": "2026-12-17 01:38:52"}
+{"step": "own", "name": "today", "own_mb": 1461, "own_files": 1664, "at": "2026-12-17 01:38:54"}
+{"step": "du", "name": "today", "du_mb": 6586}
+{"step": "run", "name": "today", "label": "clean", "command": "cargo clean", "exit": 0, "wall_s": 6.4, "cpu_s": 2.6, "df_mb": 198, "new_mb": 0, "new_files": 0, "compiled": 0, "at": "2026-12-17 01:39:01"}
+{"step": "remove", "name": "today", "freed_df_mb": -114, "at": "2026-12-17 01:39:02"}
+{"step": "clone", "name": "rc", "flags": [], "seconds": 7.7, "files": 35737, "df_mb": 193, "at": "2026-12-17 01:39:10"}
+{"step": "du", "name": "rc", "du_mb": 4704}
+{"step": "run", "name": "rc", "label": "clean", "command": "cargo clean", "exit": 0, "wall_s": 2.7, "cpu_s": 1.8, "df_mb": 11, "new_mb": 0, "new_files": 3, "compiled": 0, "at": "2026-12-17 01:39:13"}
+{"step": "remove", "name": "rc", "freed_df_mb": -9, "at": "2026-12-17 01:39:13"}
+{"step": "remove", "name": "fixed2", "freed_df_mb": 1409, "at": "2026-12-17 01:39:19"}
+{"step": "clone", "name": "cold", "flags": ["--no-target"], "seconds": 1.0, "files": 4526, "df_mb": 2, "at": "2026-12-17 01:39:20"}
+{"step": "run", "name": "cold", "label": "cold-build", "command": "cargo build -p wsx -p wsx-daemon", "exit": 0, "wall_s": 67.6, "cpu_s": 272.9, "df_mb": -902, "new_mb": 1332, "new_files": 3111, "compiled": 214, "at": "2026-12-17 01:40:28"}
+{"step": "run", "name": "cold", "label": "cold-nextest", "command": "cargo nextest run --workspace --locked --no-run", "exit": 0, "wall_s": 87.0, "cpu_s": 122.8, "df_mb": 1155, "new_mb": 778, "new_files": 970, "compiled": 10, "at": "2026-12-17 01:41:55"}
+{"step": "run", "name": "cold", "label": "cold-clippy", "command": "cargo +1.96.1 clippy --workspace --all-targets --locked -- -D warnings", "exit": 0, "wall_s": 59.5, "cpu_s": 173.5, "df_mb": 461, "new_mb": 238, "new_files": 2278, "compiled": 52, "at": "2026-12-17 01:42:55"}
+{"step": "remove", "name": "cold", "freed_df_mb": 2081, "at": "2026-12-17 01:42:56"}
+{"step": "clone", "name": "nr-pizzahouse", "flags": [], "seconds": 12.0, "files": 60187, "df_mb": 62, "at": "2026-12-17 01:43:08"}
+{"step": "remove", "name": "nr-pizzahouse", "freed_df_mb": -182, "at": "2026-12-17 01:43:14"}
+{"step": "clone", "name": "nr-kaos", "flags": [], "seconds": 0.5, "files": 1260, "df_mb": 38, "at": "2026-12-17 01:43:15"}
+{"step": "remove", "name": "nr-kaos", "freed_df_mb": -5, "at": "2026-12-17 01:43:15"}
+{"step": "clone", "name": "sample", "flags": ["--preserve"], "seconds": 7.6, "files": 35565, "df_mb": 205, "at": "2026-12-17 01:43:26"}
+{"step": "private", "folder": "sample/target", "files": 31025, "apparent_mb": 4659, "private_mb": 0}
+{"step": "private", "folder": "sample", "files": 35565, "apparent_mb": 4887, "private_mb": 0}
+{"step": "run", "name": "sample", "label": "check-702", "command": "cargo check --workspace --all-targets --locked", "exit": 0, "wall_s": 61.0, "cpu_s": 111.5, "df_mb": 421, "new_mb": 139, "new_files": 1288, "compiled": 2, "at": "2026-12-17 01:44:29"}
+{"step": "run", "name": "sample", "label": "check-701", "command": "cargo check --workspace --all-targets --locked", "exit": 0, "wall_s": 32.1, "cpu_s": 46.2, "df_mb": 1105, "new_mb": 23, "new_files": 566, "compiled": 1, "at": "2026-12-17 01:45:02"}
+{"step": "run", "name": "sample", "label": "check-683", "command": "cargo check --workspace --all-targets --locked", "exit": 0, "wall_s": 26.5, "cpu_s": 38.4, "df_mb": -529, "new_mb": 46, "new_files": 818, "compiled": 1, "at": "2026-12-17 01:45:29"}
+{"step": "run", "name": "sample", "label": "check-655", "command": "cargo check --workspace --all-targets --locked", "exit": 0, "wall_s": 13.9, "cpu_s": 36.1, "df_mb": 9, "new_mb": 69, "new_files": 1221, "compiled": 1, "at": "2026-12-17 01:45:44"}
+{"step": "run", "name": "sample", "label": "check-643", "command": "cargo check --workspace --all-targets --locked", "exit": 0, "wall_s": 14.0, "cpu_s": 36.6, "df_mb": 91, "new_mb": 22, "new_files": 501, "compiled": 1, "at": "2026-12-17 01:45:58"}
+{"step": "private", "folder": "sample/target", "files": 32378, "apparent_mb": 4724, "private_mb": 55}
+{"step": "remove", "name": "sample", "freed_df_mb": 287, "at": "2026-12-17 01:46:02"}
+{"step": "clone", "name": "nr-pizzahouse", "flags": ["--preserve"], "seconds": 10.1, "files": 60187, "df_mb": 27, "at": "2026-12-17 01:46:38"}
+{"step": "private", "folder": "nr-pizzahouse", "files": 60187, "apparent_mb": 689, "private_mb": 0}
+{"step": "private", "after": "one-file change", "folder": "nr-pizzahouse", "files": 60188, "apparent_mb": 689, "private_mb": 0}
+{"step": "clone", "name": "nr-kaos", "flags": ["--preserve"], "seconds": 0.4, "files": 1260, "df_mb": 2, "at": "2026-12-17 01:46:44"}
+{"step": "private", "folder": "nr-kaos", "files": 1260, "apparent_mb": 71, "private_mb": 0}
+{"step": "private", "after": "one-file change", "folder": "nr-kaos", "files": 1260, "apparent_mb": 71, "private_mb": 0}
