@@ -101,6 +101,11 @@ pub enum Command {
         #[command(subcommand)]
         subcommand: Option<WebCmd>,
     },
+    /// Check this device's local-model fallback step by step and say what to do for each missing part (docs/local-model.md)
+    LocalModel {
+        #[arg(long)]
+        json: bool,
+    },
     /// Stored knowledge: records of rules, facts and episodes (docs/memory.md)
     Memory {
         #[command(subcommand)]
@@ -290,7 +295,7 @@ impl Command {
             }
             Command::Task { common, .. } => common.json,
             Command::Project { common, subcommand } => common.json || subcommand.prints_json(),
-            Command::Memory { json, .. } => *json,
+            Command::Memory { json, .. } | Command::LocalModel { json } => *json,
             _ => false,
         }
     }

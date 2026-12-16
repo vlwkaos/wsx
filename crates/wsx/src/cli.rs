@@ -18,6 +18,7 @@ mod args;
 mod daemon;
 mod exchange;
 mod group;
+mod local_model;
 mod memory;
 mod routine;
 mod secret;
@@ -29,6 +30,7 @@ pub use args::*;
 use daemon::*;
 use exchange::*;
 use group::*;
+use local_model::cmd_local_model;
 use memory::cmd_memory;
 pub(crate) use routine::*;
 use session::*;
@@ -271,6 +273,7 @@ pub fn run(cmd: Command) -> Result<()> {
             DaemonCmd::Recover => cmd_daemon_recover(),
         },
         Command::Routine { subcommand } => cmd_routine(subcommand),
+        Command::LocalModel { json } => cmd_local_model(json),
         Command::Secret { subcommand } => secret::cmd_secret(subcommand),
         Command::Memory {
             subcommand,

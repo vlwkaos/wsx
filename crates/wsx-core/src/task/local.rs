@@ -72,7 +72,7 @@ pub fn pi_dir() -> PathBuf {
 }
 
 /// `providers.<provider>.baseUrl` of the Pi folder's `models.json`.
-fn models_json_url(dir: &Path, provider: &str) -> Option<String> {
+pub fn models_json_url(dir: &Path, provider: &str) -> Option<String> {
     let text = std::fs::read_to_string(dir.join("models.json")).ok()?;
     let models: serde_json::Value = serde_json::from_str(&text).ok()?;
     let url = models.get("providers")?.get(provider)?.get("baseUrl")?;

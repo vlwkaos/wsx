@@ -59,6 +59,7 @@ fn main() -> Result<()> {
         Some(
             cli::Command::Routine { .. }
                 | cli::Command::Memory { .. }
+                | cli::Command::LocalModel { .. }
                 | cli::Command::Web { .. }
                 | cli::Command::Daemon { .. }
                 | cli::Command::Agent {

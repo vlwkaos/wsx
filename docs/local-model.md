@@ -15,6 +15,23 @@ Serving and model management belong to projk, not wsx. wsx starts no server and 
 
 The endpoint is healthy when `/health` answers, `/v1/models` lists a model with the key and answers 401 without it. A sleeping `llama-server` answers `/health` and loads the model on the next call. Other URL or key file: set `LOCAL_MODEL_URL` and `LOCAL_MODEL_KEY_FILE`.
 
+## Set up another device
+
+Step 1 is `wsx local-model` (`--json` too): it checks this device's setup and says, step by step, what is there and what is missing, with the one thing to do for each missing part. It starts no server, installs nothing and never prints the key. It runs from a terminal, not from an agent's task.
+
+| Step | Fails (exit 1) or warns |
+|---|---|
+| settings in use: URL, key file, model id, each `default` or the env var that set it | |
+| key file: present, non-empty, mode 600 | missing or empty fails; another mode warns |
+| `/health` answers 200 | fails |
+| `/v1/models` with the key lists the model id | fails; it names the ids the server lists, and `LOCAL_MODEL_ID` picks one |
+| `/v1/models` without the key answers 401 | warns |
+| context window (`/props`, only when the server says it) of at least 32768 | warns |
+| Pi on `PATH` | fails: the floor runs through Pi |
+| an own `llama-wsx` provider in `~/.pi/agent/models.json` | warns: it wins over the floor and wsx does not check it |
+
+The exit status is 1 when the floor would not answer. Then serve a model that has the needs above, put its key in the key file, and run the command again.
+
 ## Chats on the floor
 
 The floor is in the registry (`task::local::registry`: the global `[[agents]]` plus the floor `local-model`, which an entry with the same adapter and model replaces). New chat lists it as an Agent with no entry added, and `chat new --agent local-model` opens a chat on it. It runs on this Mac, so a chat on it may be **Private** too (`chats::create`). Its `may` is `answer` only, so a private chat on the floor answers, recalls and asks, but cannot read: `chat read`, `chat ledger` and `task list` are refused. An `[[agents]]` entry of yours for the same model replaces the floor and passes what its `may` lists. The list shows the floor while its endpoint is down. Every launch on the floor's own provider asks the endpoint first (`floor::add_provider`, one answer kept 15 s; each request waits up to 10 s, so a model slow to list its models once passes): a chat's own turn, a worker, a review, the lead's fallback and the stand-in all use that one check. When it does not answer, the launch fails at once with the reason, for example `the local model does not answer at http://127.0.0.1:8090: /v1/models gave no answer in 10 s`. The other reasons are a missing key file, `/health` down or not 200, a `/v1/models` status other than 200, and a model that is not listed. A chat's failed start then logs `stopped` and pushes the reason and the retry time once; the stand-in's note says the same reason while the lead waits for a limit. A launch on an entry of yours that points elsewhere, or on your own `llama-wsx` provider, is not checked.

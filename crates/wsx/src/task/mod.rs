@@ -9,7 +9,7 @@ pub mod chat_runner;
 mod claude;
 mod cmd;
 mod egress;
-mod floor;
+pub(crate) mod floor;
 pub mod host;
 mod hosting;
 mod instructions;

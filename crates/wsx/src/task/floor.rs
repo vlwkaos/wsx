@@ -102,36 +102,235 @@ fn get_ok(url: &str, path: &str, key: Option<&str>) -> Result<String, String> {
     }
 }
 
-/// Whether `/health` answers and `/v1/models`, with the key, lists the model; else the first
-/// check that failed, with the URL.
-fn answers(endpoint: &Endpoint) -> Result<(), String> {
-    let url = &endpoint.url;
-    let checks = || {
-        let key = key_of(&endpoint.key_file).ok_or_else(|| {
-            format!(
-                "the key file {} is missing or empty",
-                endpoint.key_file.display()
-            )
-        })?;
-        get_ok(url, "/health", None)?;
-        let body = get_ok(url, "/v1/models", Some(&key))?;
-        let listed = serde_json::from_str::<Value>(&body)
-            .ok()
-            .is_some_and(|models| {
-                models
-                    .get("data")
-                    .and_then(Value::as_array)
-                    .is_some_and(|data| {
-                        data.iter().any(|model| {
-                            model.get("id").and_then(Value::as_str) == Some(&endpoint.id)
-                        })
-                    })
-            });
-        listed
-            .then_some(())
-            .ok_or_else(|| format!("/v1/models does not list model {}", endpoint.id))
+/// One line of the report. `fail`: the floor would not answer; `warn`: it answers, but not as
+/// docs/local-model.md says; `skip`: not checked for want of an earlier answer.
+#[derive(serde::Serialize)]
+pub struct Step {
+    pub name: &'static str,
+    pub state: &'static str,
+    pub detail: String,
+    /// The one thing to do. Only the command says it; a launch's reason is `detail`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub fix: Option<String>,
+}
+
+#[derive(serde::Serialize)]
+pub struct Report {
+    pub ok: bool,
+    pub settings: Value,
+    pub steps: Vec<Step>,
+    /// The ids `/v1/models` lists.
+    pub models: Vec<String>,
+}
+
+fn step(
+    name: &'static str,
+    state: &'static str,
+    detail: impl Into<String>,
+    fix: Option<String>,
+) -> Step {
+    Step {
+        name,
+        state,
+        detail: detail.into(),
+        fix,
+    }
+}
+
+fn model_ids(body: &str) -> Vec<String> {
+    let models = serde_json::from_str::<Value>(body).ok();
+    let data = models
+        .as_ref()
+        .and_then(|models| models.get("data")?.as_array());
+    data.into_iter()
+        .flatten()
+        .filter_map(|model| model.get("id")?.as_str().map(str::to_string))
+        .collect()
+}
+
+/// The folders of `PATH` hold an executable `pi`.
+fn pi_on_path() -> Option<PathBuf> {
+    use std::os::unix::fs::PermissionsExt;
+    let path = std::env::var_os("PATH")?;
+    std::env::split_paths(&path)
+        .map(|dir| dir.join("pi"))
+        .find(|pi| {
+            std::fs::metadata(pi)
+                .is_ok_and(|meta| meta.is_file() && meta.permissions().mode() & 0o111 != 0)
+        })
+}
+
+/// The report of the endpoint's steps. `full` runs every step past a failure, for the command;
+/// else the checks of a launch only (key, `/health`, `/v1/models` lists the model), which stop
+/// at the first failure.
+fn check(endpoint: &Endpoint, full: bool) -> Report {
+    let (url, id) = (&endpoint.url, &endpoint.id);
+    let from = |name: &str| match std::env::var(name).is_ok_and(|value| !value.is_empty()) {
+        true => name.to_string(),
+        false => "default".to_string(),
     };
-    checks().map_err(|why| format!("the local model does not answer at {url}: {why}"))
+    let mut report = Report {
+        ok: true,
+        settings: json!({
+            "url": {"value": url, "from": from("LOCAL_MODEL_URL")},
+            "key_file": {"value": endpoint.key_file, "from": from("LOCAL_MODEL_KEY_FILE")},
+            "model_id": {"value": id, "from": from("LOCAL_MODEL_ID")},
+        }),
+        steps: Vec::new(),
+        models: Vec::new(),
+    };
+    // ^ Whether to go on: a launch stops at its first failure.
+    let add = |report: &mut Report, step: Step| {
+        report.ok &= step.state != "fail";
+        report.steps.push(step);
+        full || report.ok
+    };
+    let file = endpoint.key_file.display();
+    let key = key_of(&endpoint.key_file);
+    let key_step = match &key {
+        None => step(
+            "key file",
+            "fail",
+            format!("the key file {file} is missing or empty"),
+            Some(format!(
+                "put the server's API key in {file} (mode 600), or set LOCAL_MODEL_KEY_FILE"
+            )),
+        ),
+        Some(_) => {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = std::fs::metadata(&endpoint.key_file)
+                .map_or(0o600, |meta| meta.permissions().mode() & 0o777);
+            match mode {
+                0o600 => step("key file", "ok", format!("{file}, mode 600"), None),
+                _ => step(
+                    "key file",
+                    "warn",
+                    format!("{file} has mode {mode:o}, not 600"),
+                    Some(format!("chmod 600 {file}")),
+                ),
+            }
+        }
+    };
+    if !add(&mut report, key_step) {
+        return report;
+    }
+    let up = get_ok(url, "/health", None);
+    let health = match &up {
+        Ok(_) => step("/health", "ok", format!("{url}/health answers 200"), None),
+        Err(why) => step(
+            "/health",
+            "fail",
+            why.clone(),
+            Some(format!(
+                "start the model server at {url} (wsx starts none), or set LOCAL_MODEL_URL"
+            )),
+        ),
+    };
+    if !add(&mut report, health) {
+        return report;
+    }
+    let listing = key
+        .as_deref()
+        .map(|key| get_ok(url, "/v1/models", Some(key)));
+    let models = match &listing {
+        None => step("/v1/models", "skip", "needs the key file", None),
+        Some(Err(why)) => step(
+            "/v1/models",
+            "fail",
+            why.clone(),
+            Some("check that the key file holds the server's key".into()),
+        ),
+        Some(Ok(body)) => {
+            report.models = model_ids(body);
+            match report.models.contains(id) {
+                true => step("/v1/models", "ok", format!("lists model {id}"), None),
+                false => {
+                    let fix = match report.models.is_empty() {
+                        true => "the server lists no model: load one".to_string(),
+                        false => format!(
+                            "the server lists {}; LOCAL_MODEL_ID picks one of them",
+                            report.models.join(", ")
+                        ),
+                    };
+                    step(
+                        "/v1/models",
+                        "fail",
+                        format!("/v1/models does not list model {id}"),
+                        Some(fix),
+                    )
+                }
+            }
+        }
+    };
+    if !add(&mut report, models) || !full {
+        return report;
+    }
+    if up.is_ok() {
+        let open = match get(url, "/v1/models", None) {
+            Ok((401, _)) => step("without the key", "ok", "/v1/models answers 401", None),
+            Ok((status, _)) => step(
+                "without the key",
+                "warn",
+                format!("/v1/models answers {status} without the key"),
+                Some("start the server with the API key (--api-key-file)".into()),
+            ),
+            Err(why) => step("without the key", "warn", why, None),
+        };
+        add(&mut report, open);
+    }
+    // ^ llama-server's `/props` says the context a request may use; another server may not have it.
+    // ^ The body is cut at 64 KiB (the chat template follows the settings), so it is not parsed
+    // whole: the first `"n_ctx":` is the context.
+    let ctx = key
+        .as_deref()
+        .and_then(|key| get_ok(url, "/props", Some(key)).ok())
+        .and_then(|body| {
+            let digits = body.split("\"n_ctx\":").nth(1)?;
+            let digits: String = digits.chars().take_while(char::is_ascii_digit).collect();
+            digits.parse::<u64>().ok()
+        });
+    if let Some(ctx) = ctx {
+        let wanted = 32768;
+        let state = if ctx >= wanted { "ok" } else { "warn" };
+        let fix = (ctx < wanted)
+            .then(|| format!("start the server with a context of at least {wanted} (--ctx-size)"));
+        add(
+            &mut report,
+            step("context window", state, format!("{ctx} tokens"), fix),
+        );
+    }
+    let pi = match pi_on_path() {
+        Some(pi) => step("Pi", "ok", format!("{} is on PATH", pi.display()), None),
+        None => step(
+            "Pi",
+            "fail",
+            "pi is not on PATH",
+            Some("install Pi and put it on PATH: the floor runs through it".into()),
+        ),
+    };
+    add(&mut report, pi);
+    let own = wsx_core::task::local::models_json_url(&wsx_core::task::local::pi_dir(), PROVIDER);
+    if let Some(own) = own {
+        add(&mut report, step("own provider", "warn", format!("your models.json has {PROVIDER} at {own}: it wins over the floor"), Some(format!("wsx does not check it; remove {PROVIDER} from models.json to use the settings above"))));
+    }
+    report
+}
+
+/// The command's report on the floor's endpoint.
+pub fn report() -> Report {
+    check(&endpoint(), true)
+}
+
+/// Whether the endpoint answers; else the first check that failed, with the URL.
+fn answers(endpoint: &Endpoint) -> Result<(), String> {
+    let report = check(endpoint, false);
+    match report.steps.iter().find(|step| step.state == "fail") {
+        Some(step) => Err(format!(
+            "the local model does not answer at {}: {}",
+            endpoint.url, step.detail
+        )),
+        None => Ok(()),
+    }
 }
 
 /// `answers` for the floor's endpoint, remembered briefly: a limit's hold asks on every tick.
