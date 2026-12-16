@@ -46,7 +46,7 @@ theme = "default"
 
 [access]
 projects = "all"
-capabilities = ["chat_send", "chat_answer", "files_read", "terminal_view", "task_view", "task_act"]
+capabilities = ["chat_send", "chat_answer", "files_read", "files_write", "terminal_view", "terminal_input","media_download", "media_upload", "task_view", "task_act"]
 TOML
   chmod 600 "$B/config/web/bench.toml"
   # ^ The shaped link's own certificate; Chrome is told to trust its key (CHROME_ARGS).
@@ -72,7 +72,10 @@ serve() {
     nohup "$BIN/wsx" web serve bench >"$B/web.log" 2>&1 &
     echo $! >"$B/web.pid"
   fi
-  until [ "$(curl -s --noproxy 127.0.0.1 -o /dev/null -w '%{http_code}' -H "Host: 127.0.0.1:$PORT" "http://127.0.0.1:$SITE_PORT/manifest.webmanifest" || true)" = 200 ]; do sleep 0.2; done
+  until [ "$(curl -s --noproxy 127.0.0.1 -o /dev/null -w '%{http_code}' -H "Host: 127.0.0.1:$PORT" "http://127.0.0.1:$SITE_PORT/manifest.webmanifest" || true)" = 200 ]; do
+    kill -0 "$(cat "$B/web.pid")" 2>/dev/null || { cat "$B/web.log" >&2; exit 1; }
+    sleep 0.2
+  done
 }
 
 case "${1:-all}" in

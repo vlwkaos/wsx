@@ -1,4 +1,4 @@
-"""TUI half of scripts/bench-startup.sh: `wsx chat` from exec to the first frame, and to the frame that
+"""TUI half of scripts/bench-startup.sh: `wsx chat` (or `BENCH_TUI_ARGS`: empty for the session mode) from exec to the first frame, and to the frame that
 holds Home's rows, on a PTY. A bench, never a test (AGENTS.md "Test placement").
   python3 scripts/bench-startup.py <wsx> <cwd> <project name to wait for> [runs]
 """
@@ -19,7 +19,7 @@ env = {k: v for k, v in os.environ.items() if k != "WSX_PANE_ID"}
 
 def once():
     start = time.monotonic()
-    tui = TuiPty([wsx, "chat"], cwd, env, rows=50, cols=120)
+    tui = TuiPty([wsx] + os.environ.get("BENCH_TUI_ARGS", "chat").split(), cwd, env, rows=50, cols=120)
     first = rows = None
     answered = False
     try:

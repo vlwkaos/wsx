@@ -1,10 +1,12 @@
-"""Web, CLI and TUI half of scripts/bench-chat-reads.sh: the median wall time of each read path, runs
-interleaved, on the startup bench's state with its chats padded to the real logs' sizes. A bench, never a
-test (AGENTS.md "Test placement"). Python 3.9 compatible.
-  python3 scripts/bench-chat-reads.py <bench dir> <wsx> <site port> <public port> <pairing code> [runs]
+"""Web, CLI, wsxd and TUI half of scripts/bench-reads.sh: the median wall time of each read path, runs
+interleaved, on the startup bench's state with its chats padded to the real logs' sizes and 30 shell
+sessions in wsxd. A bench, never a test (AGENTS.md "Test placement"). Python 3.9 compatible.
+  python3 scripts/bench-reads.py <bench dir> <wsx> <site port> <public port> <pairing code> [runs]
 """
 import glob
 import http.client
+import re
+import threading
 import json
 import os
 import random
@@ -94,6 +96,97 @@ def setup():
     return info
 
 
+def sessions(info):
+    """30 shell sessions (bench-NN, two or more each), the first time: a mutation's latency is the time of
+    `session create`, which answers after wsxd wrote its state (docs/daemon-state-store.md)."""
+    marker = B + "/bench-sessions"
+    if os.path.exists(marker):
+        return json.load(open(marker))
+    times = []
+    for at in range(30):
+        code, ms, _ = run_cli(["session", "create", "-p", f"bench-{at % 19 + 1:02d}", "--name", f"s{at}", "--json"])
+        times.append(round(ms, 1))
+    made = {"create_ms": times, "median_create_ms": round(statistics.median(times), 1)}
+    json.dump(made, open(marker, "w"))
+    return made
+
+
+def first_session():
+    done = subprocess.run([WSX, "session", "list", "--json"], capture_output=True, text=True, env=cli_env())
+    found = re.search(r'"(?:session_id|id)":\s*(\d+)', done.stdout)
+    return found.group(1) if found else None
+
+
+def cpu_seconds(pid):
+    """User + system CPU seconds of a process, from libproc (`ps` is refused inside the boundary)."""
+    import ctypes
+
+    class TaskInfo(ctypes.Structure):
+        _fields_ = [("virtual_size", ctypes.c_uint64), ("resident_size", ctypes.c_uint64),
+                    ("total_user", ctypes.c_uint64), ("total_system", ctypes.c_uint64),
+                    ("threads_user", ctypes.c_uint64), ("threads_system", ctypes.c_uint64)] + [
+                    (f"f{n}", ctypes.c_int32) for n in range(12)]
+
+    class Timebase(ctypes.Structure):
+        _fields_ = [("numer", ctypes.c_uint32), ("denom", ctypes.c_uint32)]
+
+    try:
+        libc = ctypes.CDLL("/usr/lib/libproc.dylib")
+        info, base = TaskInfo(), Timebase()
+        ctypes.CDLL("/usr/lib/libSystem.B.dylib").mach_timebase_info(ctypes.byref(base))
+        got = libc.proc_pidinfo(pid, 4, 0, ctypes.byref(info), ctypes.sizeof(info))  # PROC_PIDTASKINFO
+        if got <= 0:
+            return None
+        return (info.total_user + info.total_system) * base.numer / base.denom / 1e9
+    except OSError:
+        return None
+
+
+def events_probe(site, info):
+    """The web's event stream (`/api/events`, `events.rs`): the CPU of the site process idle, then while 20
+    files of the task store change, and the time from a change to the stream's next chunk."""
+    pid = int(open(B + "/web.pid").read())
+    got, stop = [], threading.Event()
+
+    def reader():
+        conn = http.client.HTTPConnection("127.0.0.1", int(SITE), timeout=30)
+        conn.request("GET", "/api/events?page=benchpage01", headers={
+            "Host": f"127.0.0.1:{PUBLIC}", "Cookie": site.cookie})
+        reply = conn.getresponse()
+        while not stop.is_set():
+            chunk = reply.fp.readline()
+            if not chunk:
+                return
+            got.append((time.perf_counter(), chunk))
+
+    threading.Thread(target=reader, daemon=True).start()
+    time.sleep(2)
+    start = cpu_seconds(pid)
+    time.sleep(10)
+    idle = cpu_seconds(pid)
+    files = sorted(glob.glob(info["root"] + "/chats/*/chat.json"))
+    delays, before, began = [], cpu_seconds(pid), time.perf_counter()
+    for at in range(20):
+        mark, seen = time.perf_counter(), len(got)
+        os.utime(files[at % len(files)], None)
+        while len(got) == seen and time.perf_counter() - mark < 3:
+            time.sleep(0.005)
+        if len(got) > seen:
+            delays.append((got[seen][0] - mark) * 1000)
+        time.sleep(0.3)
+    after, took = cpu_seconds(pid), time.perf_counter() - began
+    stop.set()
+    cpu = lambda a, b: None if a is None or b is None else round(b - a, 3)
+    rate = cpu(start, idle) / 10 if cpu(start, idle) is not None else 0
+    net = None if cpu(before, after) is None else round((cpu(before, after) - rate * took) / 20 * 1000, 1)
+    return {
+        "idle_cpu_s_per_10s": cpu(start, idle), "burst_seconds": round(took, 1), "burst_cpu_s": cpu(before, after),
+        "cpu_ms_per_change_above_idle": net,
+        "change_to_event_median_ms": round(statistics.median(delays), 1) if delays else None,
+        "change_to_event_max_ms": round(max(delays), 1) if delays else None, "events_seen": len(delays),
+    }
+
+
 class Site:
     def __init__(self):
         self.cookie = ""
@@ -127,8 +220,12 @@ def invalidate(info):
         os.utime(path, None)
 
 
+def cli_env():
+    return {k: v for k, v in os.environ.items() if k not in ("WSX_PANE_ID", "WSX_TASK_BROKER", "WSX_TASK_ACTOR")}
+
+
 def run_cli(args):
-    env = {k: v for k, v in os.environ.items() if k not in ("WSX_PANE_ID", "WSX_TASK_BROKER", "WSX_TASK_ACTOR")}
+    env = cli_env()
     start = time.perf_counter()
     done = subprocess.run([WSX] + args, env=env, capture_output=True, text=True)
     return done.returncode, (time.perf_counter() - start) * 1000, len(done.stdout)
@@ -136,6 +233,8 @@ def run_cli(args):
 
 def main():
     info = setup()
+    made = sessions(info)
+    session = first_session()
     site = Site()
     # ^ Pairing is rate limited: `get` is used for it as a POST above; the reads below are GETs.
     status, text, _, _, _ = site.get("/api/tasks")
@@ -160,6 +259,31 @@ def main():
         ("cli wsx chat ledger", lambda: run_cli(["chat", "ledger", "-p", "bench-05", "--json"]), False),
         ("cli wsx chat list", lambda: run_cli(["chat", "list", "-p", "bench-05", "--json"]), False),
         ("cli wsx chat read (main chat)", lambda: run_cli(["chat", "read", "-p", "bench-05", "--json"]), False),
+        ("web api/session", lambda: timed(site, "/api/session"), False),
+        ("web api/machine", lambda: timed(site, "/api/machine"), False),
+        ("web projects/suggest", lambda: timed(site, "/api/projects/suggest?q=bench"), False),
+        ("web project panels", lambda: timed(site, f"/api/projects/{project}/panels"), False),
+        ("web tasks/usage (all projects)", lambda: timed(site, "/api/tasks/usage"), False),
+        ("web tasks/agents", lambda: timed(site, "/api/tasks/agents"), False),
+        ("web chat/host", lambda: timed(site, base + "/chat/host"), False),
+        ("web chat/changes (private copy)", lambda: timed(site, base + "/chat/changes"), False),
+        ("web routines", lambda: timed(site, base + "/routines"), False),
+        ("web media", lambda: timed(site, base + "/media"), False),
+        ("web deploy", lambda: timed(site, base + "/deploy"), False),
+        ("web session timeline", lambda: timed(site, f"/api/chat/{session}/timeline"), False),
+        ("web session commands", lambda: timed(site, f"/api/chat/{session}/commands"), False),
+        ("cli wsx status", lambda: run_cli(["status"]), False),
+        ("cli wsx worktree list", lambda: run_cli(["worktree", "list", "--json"]), False),
+        ("cli wsx session list", lambda: run_cli(["session", "list", "--json"]), False),
+        ("cli wsx daemon status", lambda: run_cli(["daemon", "status"]), False),
+        ("cli wsx task list", lambda: run_cli(["task", "list", "-p", "bench-05", "--json"]), False),
+        ("cli wsx task show 1", lambda: run_cli(["task", "show", "1", "-p", "bench-05", "--json"]), False),
+        ("cli wsx task why 1", lambda: run_cli(["task", "why", "1", "-p", "bench-05"]), False),
+        ("cli wsx task review 1", lambda: run_cli(["task", "review", "1", "-p", "bench-05"]), False),
+        ("cli wsx memory status", lambda: run_cli(["memory", "status", "--scope", "default"]), False),
+        ("cli wsx memory search", lambda: run_cli(["memory", "search", "chat", "--scope", "default"]), False),
+        ("cli wsx routine list", lambda: run_cli(["routine", "list", "-p", "bench-05"]), False),
+        ("cli wsx project deployed", lambda: run_cli(["project", "deployed", "-p", "bench-05"]), False),
     ]
     times = {name: [] for name, _, _ in cases}
     sizes, codes = {}, {}
@@ -191,14 +315,20 @@ def main():
         }
         for name, _, _ in cases
     ]
-    tui = subprocess.run(
-        [sys.executable, "-B", ROOT + "/scripts/bench-startup.py", WSX, B + "/projects/bench-01", "bench-19", "5"],
-        capture_output=True, text=True, env={k: v for k, v in os.environ.items() if k != "WSX_PANE_ID"},
-    )
+    def tui(args):
+        env = {k: v for k, v in os.environ.items() if k != "WSX_PANE_ID"}
+        env["BENCH_TUI_ARGS"] = args
+        done = subprocess.run(
+            [sys.executable, "-B", ROOT + "/scripts/bench-startup.py", WSX, B + "/projects/bench-01", "bench-19", "5"],
+            capture_output=True, text=True, env=env)
+        return (done.stdout.strip() or done.stderr.strip())[-300:]
+
+    events = events_probe(site, info)
     print(json.dumps({
         "runs": RUNS, "project": project, "home_rows_of_project": len(rows or []),
         "padded_chats": len(info["padded"]), "padded_bytes": sum(info["padded"].values()),
-        "paths": table, "tui_startup": tui.stdout.strip()[-400:],
+        "paths": table, "sessions": made, "events": events,
+        "tui_startup_chat_mode": tui("chat"), "tui_startup_session_mode": tui(""),
     }))
 
 

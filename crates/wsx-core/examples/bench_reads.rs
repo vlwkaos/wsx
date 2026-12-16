@@ -1,13 +1,15 @@
-//! Per-source timing of the chat and task reads, in process, on whatever state the environment points
-//! at (`WSX_HOME` for the bench's own, none for the owner's real one). Read-only: it calls readers,
-//! never a writer. A bench, never a test (AGENTS.md "Test placement").
-//!   cargo run --release -p wsx-core --example bench_chat_reads [runs]
-//! One JSON line: the state's size, then per reader the median ms of a sweep over every project (what
-//! a request that walks the granted projects pays) and of one call.
+//! Per-source timing of wsx-core's readers, in process, on whatever state the environment points at
+//! (`WSX_HOME` for the bench's own, none for the owner's real one). Read-only: it calls readers, never a
+//! writer. A bench, never a test (AGENTS.md "Test placement").
+//!   cargo run --release -p wsx-core --example bench_reads [runs]
+//! One JSON line: the state's size, then per reader the median ms of a sweep over every project (what a
+//! request that walks the granted projects pays) or of one call. `BENCH_REPO` is the checkout the git
+//! readers run on (default: the current folder); `BENCH_SCAN=1` also walks the home folder once.
 use std::hint::black_box;
 use std::path::PathBuf;
 use std::time::Instant;
 use wsx_core::config::global::GlobalConfig;
+use wsx_core::runtime::{default_socket_path, Client, Request, Response};
 use wsx_core::task::{chats, chats_home, needs, private_copy, store, view};
 
 /// Uses a result, so the read is not optimised away.
@@ -62,7 +64,19 @@ fn main() {
         .zip(&ids)
         .max_by_key(|(_, id)| view::project_tasks(id).map_or(0, |tasks| tasks.len()))
         .map(|(project, _)| project.clone());
+    let repo = std::env::var_os("BENCH_REPO")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| std::env::current_dir().unwrap_or_default());
+    let client = Client::new(default_socket_path());
+    let sessions = match client.call(&Request::Snapshot) {
+        Ok(Response::Snapshot(snapshot)) => Some(snapshot.sessions.len()),
+        _ => None,
+    };
     let mut out = serde_json::Map::new();
+    out.insert(
+        "sessions_in_wsxd".into(),
+        sessions.map_or(serde_json::Value::Null, Into::into),
+    );
     out.insert("projects".into(), ids.len().into());
     out.insert("open_chats".into(), dirs.len().into());
     out.insert("chat_rows_over_projects".into(), rows_total.into());
@@ -141,6 +155,22 @@ fn main() {
             }),
         ),
         (
+            "read_log_whole_per_chat (what the chat host reads per turn)",
+            Box::new(|| dirs.iter().for_each(|dir| keep(dir.read_log()))),
+        ),
+        (
+            "wsxd_snapshot (one request)",
+            Box::new(|| keep(client.call(&Request::Snapshot))),
+        ),
+        (
+            "git_info (worktree status, one checkout)",
+            Box::new(|| keep(wsx_core::git::info::get_git_info(&repo, "main", &[]))),
+        ),
+        (
+            "git_work_summary (commits ahead, one checkout)",
+            Box::new(|| keep(wsx_core::git::info::work_summary(&repo, "main"))),
+        ),
+        (
             "ledger_with_usage (busiest project, one call)",
             Box::new(|| {
                 busiest.iter().for_each(|(name, path)| {
@@ -165,6 +195,29 @@ fn main() {
             times[at].push(start.elapsed().as_secs_f64() * 1000.0);
         }
     }
+    // ^ The slow ones run three times: the census of every project (git, wsxd, processes) and, with
+    // `BENCH_SCAN`, the walk of the home folder that the TUI's add-project sheet starts.
+    let mut slow: Vec<(&str, Vec<f64>)> = Vec::new();
+    let mut once = |name: &'static str, read: &dyn Fn()| {
+        let ms = (0..3)
+            .map(|_| {
+                let start = Instant::now();
+                read();
+                start.elapsed().as_secs_f64() * 1000.0
+            })
+            .collect();
+        slow.push((name, ms));
+    };
+    once("stale_census (every project's leftovers)", &|| {
+        keep(wsx_core::stale::census(&projects))
+    });
+    if std::env::var_os("BENCH_SCAN").is_some() {
+        once("project_search_scan_git_repos (home folder walk)", &|| {
+            let (tx, rx) = std::sync::mpsc::channel();
+            wsx_core::project_search::scan_git_repos(tx);
+            keep(rx.iter().count());
+        });
+    }
     let rows: Vec<serde_json::Value> = sweeps
         .iter()
         .zip(times)
@@ -172,6 +225,10 @@ fn main() {
             serde_json::json!({ "reader": name, "sweep_ms": (median(ms) * 100.0).round() / 100.0 })
         })
         .collect();
+    let mut rows = rows;
+    rows.extend(slow.into_iter().map(|(name, ms)| {
+        serde_json::json!({ "reader": name, "sweep_ms": (median(ms) * 100.0).round() / 100.0 })
+    }));
     out.insert("readers".into(), rows.into());
     println!("{}", serde_json::Value::Object(out));
 }
