@@ -1159,6 +1159,8 @@ pub enum SkillCmd {
     },
     /// Every recorded state of a skill, oldest first
     History { name: String },
+    /// Runs of commands that several landed tasks of the project ran in the same order
+    Evidence,
     /// Run the content check on a body without writing anything
     Check {
         /// A file, or `-` for standard input
@@ -1225,6 +1227,7 @@ impl SkillCmd {
             Self::List { .. } => "list",
             Self::Get { .. } => "get",
             Self::History { .. } => "history",
+            Self::Evidence => "evidence",
             Self::Check { .. } => "check",
             Self::Propose { .. } => "propose",
             Self::Revise { .. } => "revise",
@@ -1240,9 +1243,11 @@ impl SkillCmd {
     pub fn needs(&self) -> &'static [wsx_core::task::policy::Capability] {
         use wsx_core::task::policy::Capability::{Recall, Skill};
         match self {
-            Self::List { .. } | Self::Get { .. } | Self::History { .. } | Self::Check { .. } => {
-                &[Recall]
-            }
+            Self::List { .. }
+            | Self::Get { .. }
+            | Self::History { .. }
+            | Self::Evidence
+            | Self::Check { .. } => &[Recall],
             _ => &[Skill],
         }
     }

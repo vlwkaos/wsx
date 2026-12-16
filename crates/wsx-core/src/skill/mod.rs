@@ -3,6 +3,7 @@
 //! passes `check` on each write and each serve. ref: docs/skills.md
 
 pub mod check;
+pub mod evidence;
 mod record;
 mod store;
 mod uses;

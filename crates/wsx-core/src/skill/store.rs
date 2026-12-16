@@ -232,6 +232,11 @@ impl SkillStore {
             .map_err(|_| Error::NotFound(format!("no version {version} of skill {name}")))
     }
 
+    /// The runs of commands that `skills.evidence_sources` landed tasks of the project ran alike.
+    pub fn evidence(&self) -> Vec<super::evidence::Candidate> {
+        super::evidence::find(&self.project_id, self.settings.evidence_sources)
+    }
+
     pub fn usage(&self) -> Result<BTreeMap<String, Usage>> {
         Ok(rollup(&self.uses.read()?))
     }

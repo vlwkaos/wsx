@@ -10,7 +10,8 @@ Code counts: spend, owner messages that ask the same again, phrases the manager 
 each reply the owner answered within 30 minutes. One model call (sonnet, high effort, the
 owner's rule) judges only those pairs: which replies the owner turned down, of which kind (A-F), and which text or product changes the repeats point to
 (scripts/retrospect-prompt.md). The whole report goes to
-<state dir>/retrospect/<unix ms>.md; the newest 14 stay.
+<state dir>/retrospect/<unix ms>.md; the newest 14 stay. A second call writes drafts of the
+project's own skills from the runs of commands several landed tasks shared (`skill_drafts`).
 """
 import argparse
 import importlib.util
@@ -35,6 +36,16 @@ PHRASE_WORDS, PHRASE_REPLIES = 8, 5
 REACTION_MS = 30 * 60 * 1000     # the owner's next message within this is the reaction
 PAIRS, PAIR_CHARS, SHOWN, REPORTS = 40, 600, 3, 14
 MODEL, EFFORT = "sonnet", "high"
+SKILL_DRAFTS = 3
+SKILLS_SCHEMA = {
+    "type": "object", "required": ["drafts"],
+    "properties": {"drafts": {"type": "array", "maxItems": SKILL_DRAFTS, "items": {
+        "type": "object", "required": ["candidate", "name", "description", "body", "reason"],
+        "properties": {"candidate": {"type": "integer"}, "name": {"type": "string"},
+                       "description": {"type": "string"}, "body": {"type": "string"},
+                       "memory": {"type": "array", "items": {"type": "string"}},
+                       "reason": {"type": "string"}}}}},
+}
 KINDS = ["A", "B", "C", "D", "E", "F", "other", ""]
 SCHEMA = {
     "type": "object", "required": ["pairs", "changes"],
@@ -176,20 +187,14 @@ def reactions(events, after):
     return pairs[-PAIRS:]
 
 
-def judge(folder, pairs, asked, repeated):
-    """One model call over the pairs and the counts. Returns (rejected {id: (wanted, kind)},
-    changes, cost in USD) or raises RuntimeError."""
-    with open(os.path.join(HERE, "retrospect-prompt.md"), encoding="utf-8") as f:
+def ask(folder, prompt_file, schema, data):
+    """One model call: the system prompt in `prompt_file`, `data` as input, the answer by `schema`.
+    Returns (the structured answer, cost in USD) or raises RuntimeError."""
+    with open(os.path.join(HERE, prompt_file), encoding="utf-8") as f:
         prompt = f.read()
-    data = {
-        "pairs": [{"owner_asked": (p["ask"] or "")[:PAIR_CHARS], "reply": p["reply"]["id"],
-                   "manager_replied": p["reply"]["text"][:PAIR_CHARS],
-                   "owner_next": p["next"]["text"][:PAIR_CHARS]} for p in pairs],
-        "owner_asked_again": asked, "manager_repeated": repeated,
-    }
     argv = ["claude", "-p", "--model", MODEL, "--effort", EFFORT, "--output-format", "json",
             "--no-session-persistence", "--tools", "", "--system-prompt", prompt,
-            "--json-schema", json.dumps(SCHEMA)]
+            "--json-schema", json.dumps(schema)]
     try:
         # ^ The state folder as cwd: the project's own CLAUDE.md is no part of the judgment.
         run = subprocess.run(argv, input=json.dumps(data), capture_output=True, text=True,
@@ -199,11 +204,70 @@ def judge(folder, pairs, asked, repeated):
         raise RuntimeError(f"the model call failed: {err}") from err
     if answer.get("is_error") or not isinstance(answer.get("structured_output"), dict):
         raise RuntimeError(f"the model call failed: {one_line(str(answer.get('result')), 200)}")
-    out = answer["structured_output"]
+    return answer["structured_output"], answer.get("total_cost_usd", 0.0)
+
+
+def judge(folder, pairs, asked, repeated):
+    """One model call over the pairs and the counts. Returns (rejected {id: (wanted, kind)},
+    changes, cost in USD) or raises RuntimeError."""
+    data = {
+        "pairs": [{"owner_asked": (p["ask"] or "")[:PAIR_CHARS], "reply": p["reply"]["id"],
+                   "manager_replied": p["reply"]["text"][:PAIR_CHARS],
+                   "owner_next": p["next"]["text"][:PAIR_CHARS]} for p in pairs],
+        "owner_asked_again": asked, "manager_repeated": repeated,
+    }
+    out, cost = ask(folder, "retrospect-prompt.md", SCHEMA, data)
     rejected = {p["reply"]: (one_line(p.get("wanted", ""), 100), p.get("kind") or "other")
                 for p in out.get("pairs", []) if p.get("rejected")}
     changes = [(one_line(c["change"], 200), c.get("evidence", [])) for c in out.get("changes", [])][:SHOWN]
-    return rejected, changes, answer.get("total_cost_usd", 0.0)
+    return rejected, changes, cost
+
+
+def skill_drafts(state_dir, wsx):
+    """Runs of commands that several landed tasks ran alike (`wsx skill evidence`) become drafts
+    of the project's own skills: one model call writes each procedure, `wsx skill propose` checks
+    the sources and the text and stores it as a draft; the lead activates it. Returns the lines
+    to post, none when nothing repeats. ref: docs/skills.md "Evidence" """
+    scope = os.path.basename(os.path.normpath(state_dir))
+
+    def skill(*args, text=None):
+        return subprocess.run([wsx, "skill", *args, "--scope", scope], input=text,
+                              capture_output=True, text=True)
+
+    found, listed = skill("evidence", "--json"), skill("list", "--json")
+    try:
+        candidates = json.loads(found.stdout) if found.returncode == 0 else []
+        existing = json.loads(listed.stdout) if listed.returncode == 0 else []
+    except ValueError:
+        return []
+    if not candidates:
+        return []
+    data = {"candidates": [{"candidate": n, "steps": c["steps"]} for n, c in enumerate(candidates)],
+            "existing": [{"name": e["name"], "state": e["state"], "description": e["description"]}
+                         for e in existing]}
+    try:
+        out, cost = ask(state_dir, "retrospect-skills-prompt.md", SKILLS_SCHEMA, data)
+    except RuntimeError as err:
+        return [f"Skill candidates: {len(candidates)}; {err}"]
+    lines = []
+    for d in out.get("drafts", [])[:SKILL_DRAFTS]:
+        n = d.get("candidate")
+        if not isinstance(n, int) or not 0 <= n < len(candidates):
+            continue
+        args = ["propose", d["name"], "--description", d["description"], "--body-file", "-",
+                "--reason", d["reason"]]
+        for query in d.get("memory", []):
+            args += ["--memory", query]
+        for source in candidates[n]["sources"]:
+            args += ["--source", source]
+        done = skill(*args, text=d["body"])
+        steps = " > ".join(candidates[n]["steps"])
+        if done.returncode:
+            lines.append(f"Skill draft {d['name']} refused: {one_line(done.stderr, 200)} ({steps})")
+        else:
+            lines.append(f"Skill draft {d['name']} proposed from {len(candidates[n]['sources'])} tasks "
+                         f"({steps}): activate it or leave it")
+    return lines
 
 
 def spend(state_dir, after):
@@ -296,7 +360,8 @@ def main():
                  and e.get("from") == "events" and e.get("text") == TITLE), default=now - DAY_MS)
     history = [e for e in events if e.get("unix_ms", 0) + HISTORY_MS > now]
     asks, replies = chat(history)
-    if not any(e["unix_ms"] > after for e in asks + replies):
+    drafted = [] if a.no_model else skill_drafts(a.state_dir, a.wsx)
+    if not drafted and not any(e["unix_ms"] > after for e in asks + replies):
         return
     asked, repeated = owner_repeats(asks, after), manager_repeats(replies, after)
     pairs = reactions(history, after)
@@ -309,7 +374,7 @@ def main():
             judged = judge(a.state_dir, pairs, asked, repeated)
         except RuntimeError as err:
             judged = str(err)
-    lines = summary(a.state_dir, after, asked, repeated, pairs, judged, replies)
+    lines = summary(a.state_dir, after, asked, repeated, pairs, judged, replies) + drafted
     path = write_report(os.path.join(a.state_dir, "retrospect"), now, lines, asked, repeated, pairs, judged)
     lines.append(f"Detail: {path}")
     post = subprocess.run([a.wsx, "task", "post", "-p", a.project, "--title", TITLE],

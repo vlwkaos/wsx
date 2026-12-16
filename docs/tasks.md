@@ -789,7 +789,7 @@ There are no filters or counts: the routine's command checks those itself.
 
 `wsx task post -p <project> [--title <line>] [--level info|warn|bad] [--key <k>]` posts stdin (at most 16 KiB; empty posts nothing) to the main chat with no agent turn: `message{from: events, text: <title>}` and a reply marked `post`. `--title` defaults to `routine`. `warn` and `bad` mark the reply and push "A chat needs me" devices (an owner reminder goes to "Reminders" devices) ([web-client.md](web-client.md) "Notifications"). `--key` (1-64 of `A-Za-z0-9._-`) drops a repeat within 10 minutes (`deduped: <key>`; `post-keys.json` keeps a key 30 days). It needs no `WSX_*` variable, only `-p`, the config and state folders and the chat host's `TMPDIR`; it starts the host when needed, does nothing without an open main chat, and waits up to 30 minutes for a running turn (an agent's own command fails at once).
 
-`scripts/retrospect.py <state dir> -p <project>` is wsx's own routine: spend since its last post, repeated owner asks and lead phrases, and (one `claude -p` call, `scripts/retrospect-prompt.md`) turned-down replies and product changes; reports in `<state dir>/retrospect/` (newest 14).
+`scripts/retrospect.py <state dir> -p <project>` is wsx's own routine: spend since its last post, repeated owner asks and lead phrases, and (one `claude -p` call, `scripts/retrospect-prompt.md`) turned-down replies and product changes; reports in `<state dir>/retrospect/` (newest 14); it also drafts project skills from the runs of commands several landed tasks shared (docs/skills.md "Evidence and retrospect").
 
 A daily digest is a routine, not a device switch:
 

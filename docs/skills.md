@@ -54,13 +54,19 @@ Routing (`task::skills`, docs/design/skill-routing/README.md) scans both folders
 
 A land refuses a branch whose commits add a file under `.claude/skills/` or `.agents/skills/` (`copy::project_skills_added`, with the refusal of the look pictures): a skill written into the repository would go out with the code around the content check. Skills that were already in the repository stay.
 
+## Evidence and retrospect
+
+`wsx skill evidence` (`wsx_core::skill::evidence`, no model) reads the logs of the project's landed tasks: the commands of each `Bash` line, reduced to `program` or `program subcommand` (no path, flag or argument; reading and glue commands such as `cd`, `sed`, `grep` and `ls` are dropped; a command a task repeats right away counts once; a command every task runs is dropped when the project has more landed tasks than the threshold). A run of 3 to 8 commands that at least `skills.evidence_sources` tasks ran in the same order is a candidate with its `task:<n>` sources; a run inside a longer one that as many tasks ran is left out. Lead turns are not read yet.
+
+The `retrospect` routine (`scripts/retrospect.py`) asks the model once to write a procedure for each real candidate that no existing skill covers (`scripts/retrospect-skills-prompt.md`) and runs `wsx skill propose`, which checks the sources again and the text. It writes drafts only; the lead activates one by the owner's standing rule or asks the owner.
+
 ## Commands
 
 `wsx skill <command> [--scope <project id>] [--json]`; the project of the current folder when no scope is given. Exit codes are memory's: 1 not found, 2 refused (the cause is named), 3 store.
 
 | Command | Who |
 |---|---|
-| `list [--state]`, `get <name> [--version]`, `history <name>`, `check <body-file>` (the check, nothing written) | every agent, also an untrusted one, and the owner |
+| `list [--state]`, `get <name> [--version]`, `history <name>`, `evidence`, `check <body-file>` (the check, nothing written) | every agent, also an untrusted one, and the owner |
 | `propose`, `revise`, `activate --by`, `retire`, `restore`, `sweep` | the lead, a named chat and the owner, in the agent's own project only. The `skill` capability (`wsx_core::task::policy`): a worker, a reviewer and an untrusted agent have none. Commands run through the host's broker like `wsx memory` |
 
 ## Uses

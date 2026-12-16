@@ -130,6 +130,19 @@ fn run_skill(command: SkillCmd, scope: Option<&str>, json: bool) -> SkillResult<
                 );
             }
         }
+        SkillCmd::Evidence => {
+            let found = store.evidence();
+            if json {
+                return print(&found);
+            }
+            for candidate in found {
+                println!(
+                    "{}: {}",
+                    candidate.sources.join(" "),
+                    candidate.steps.join(" > ")
+                );
+            }
+        }
         SkillCmd::Check { body_file } => {
             let body = read_body(&body_file, cap)?;
             store.check_content("check", "dry run", &body, &[], "dry run")?;
