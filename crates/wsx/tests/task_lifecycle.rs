@@ -597,3 +597,31 @@ fn an_add_during_the_land_checks_goes_to_the_worker_and_the_task_lands_after_it(
         (task["state"] == "landed").then_some(())
     });
 }
+
+/// A force stop of wsxd SIGKILLs the pane its task host runs in, and the host cannot stop its
+/// agent then: the agent, in a turn that never reads its input, ends all the same, so it does
+/// not go on writing in the task's copy (or keep it on disk) after its host.
+#[test]
+fn an_agent_ends_when_its_host_is_killed_with_its_pane() {
+    let fixture = Fixture::new();
+    let hold = fixture.root.join("hold");
+    fixture.json(&["task", "new", &format!("WAIT {}", hold.display()), "--json"]);
+    fixture.wait_task("1", "the worker's turn", |task| {
+        (task["state"] == "working").then_some(())
+    });
+    let pid = until("the worker's launch", || {
+        fixture
+            .traces()
+            .iter()
+            .find(|trace| trace["launch"] == true && trace["schema"] == true)
+            .and_then(|trace| trace["pid"].as_i64())
+    }) as libc::pid_t;
+    let ended = |pid: libc::pid_t| {
+        (unsafe { libc::kill(pid, 0) }) == -1
+            && std::io::Error::last_os_error().raw_os_error() == Some(libc::ESRCH)
+    };
+    assert!(!ended(pid), "the agent runs its turn");
+    let stopped = fixture.wsx(&["daemon", "stop", "--force"]);
+    assert!(stopped.status.success(), "{stopped:?}");
+    until("the agent ends", || ended(pid).then_some(()));
+}

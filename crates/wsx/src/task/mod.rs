@@ -192,6 +192,9 @@ pub fn run(command: Invocation, common: Common) -> Result<()> {
         }
         Invocation::Task(TaskCmd::ChatHost { chat }) => chat_runner::run(&chat),
         Invocation::Task(TaskCmd::RepoHost { project_id }) => repo::run(&project_id),
+        Invocation::Task(TaskCmd::AgentGuard { host, leader, tree }) => {
+            agent::guard(host, leader, &tree)
+        }
         Invocation::Task(TaskCmd::BoundaryProfile { untrusted }) => {
             boundary_profile(project, untrusted)
         }

@@ -31,7 +31,7 @@ const MAX_RESPONSE_BYTES: u64 = 3 * MAX_STREAM_BYTES as u64;
 /// its command runs detached, past this limit (docs/tasks.md "Deploy and release").
 const RUN_LIMIT: Duration = Duration::from_secs(15 * 60);
 /// `task` subcommands that start hosts; never run for the agent.
-const HIDDEN: [&str; 3] = ["host", "chat-host", "repo-host"];
+const HIDDEN: [&str; 4] = ["host", "chat-host", "repo-host", "agent-guard"];
 
 #[derive(Serialize, Deserialize)]
 pub struct Request {
@@ -97,7 +97,10 @@ pub(super) fn allowed(argv: &[String], policy: Policy) -> Result<()> {
     let parsed = Invocation::parse_argv(argv);
     // ^ The parsed command, not argv[1]: `-p` or `--json` may come before a host command.
     if let Some(Invocation::Task(
-        TaskCmd::Host { .. } | TaskCmd::ChatHost { .. } | TaskCmd::RepoHost { .. },
+        TaskCmd::Host { .. }
+        | TaskCmd::ChatHost { .. }
+        | TaskCmd::RepoHost { .. }
+        | TaskCmd::AgentGuard { .. },
     )) = parsed
     {
         bail!("a `wsx task` host command is not for an agent");

@@ -13,6 +13,7 @@ Releases before 0.43.0 are on [GitHub Releases](https://github.com/vlwkaos/wsx/r
 
 ### Fixed
 
+- An agent no longer outlives its task host when wsxd closes the host's pane (`wsx daemon stop --force`, a closed session): a small `wsx task agent-guard` process per agent stops its tree once the host is gone, so a turn in progress no longer goes on writing in the task's copy or keeps it on disk.
 - Web chat composer: attach is a round key as large as Send, on one line with it and as far from the card's left edge as Send is from the right.
 - Web: a chat's header on a phone no longer breaks into ragged lines. The name, the Private lock and the count of unapplied changes share the first line; the lead and the typing dot or model are the second.
 - Output in a pane no longer makes `wsx web serve` fetch a workspace snapshot per PTY read: wsxd announces a burst of output at most every 4 ms. With the web server running, 200 MB through one pane costs 55% less CPU (wsxd and web server together); the raw and frame streams cost 15–18% less. Benchmark and numbers: docs/design/hot-paths/README.md.

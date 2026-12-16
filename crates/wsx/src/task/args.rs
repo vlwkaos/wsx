@@ -196,6 +196,13 @@ pub enum TaskCmd {
     /// The repo's service (docs/tasks.md "Chats"): events, stalls, deploys, routines, check-ins.
     #[command(hide = true)]
     RepoHost { project_id: String },
+    /// Ends an agent's tree when its host dies without stopping it (`agent.rs` `guard`).
+    #[command(hide = true)]
+    AgentGuard {
+        host: libc::pid_t,
+        leader: libc::pid_t,
+        tree: String,
+    },
 }
 
 #[derive(clap::Args)]
@@ -652,7 +659,8 @@ impl Invocation {
                 | TaskCmd::BoundaryProfile { .. }
                 | TaskCmd::Ran { .. }
                 | TaskCmd::ChatHost { .. }
-                | TaskCmd::RepoHost { .. } => &[Approve],
+                | TaskCmd::RepoHost { .. }
+                | TaskCmd::AgentGuard { .. } => &[Approve],
             },
         }
     }

@@ -717,6 +717,7 @@ impl AgentProcess {
             .stderr(stderr)
             .spawn()
             .with_context(|| format!("cannot start {program}; is it on PATH?"))?;
+        guard_from_outside(child.id() as libc::pid_t, &tree);
         let mut process = Self {
             child,
             input: None,
@@ -789,6 +790,53 @@ impl AgentProcess {
             Err(TrySendError::Disconnected(_)) => bail!("cannot write to {}", self.program),
         }
     }
+}
+
+/// Start the process that ends this agent's tree when the host dies without stopping it. A host
+/// closed with its pane gets SIGKILL and no time (`Terminal::terminate`): the drop below never
+/// runs, and an agent in its own group would carry on its turn, with the tools it started, in
+/// the task's copy.
+fn guard_from_outside(leader: libc::pid_t, tree: &str) {
+    let args = [
+        "task".to_string(),
+        "agent-guard".to_string(),
+        std::process::id().to_string(),
+        leader.to_string(),
+        tree.to_string(),
+    ];
+    let started = std::fs::OpenOptions::new()
+        .write(true)
+        .open("/dev/null")
+        .map_err(anyhow::Error::from)
+        .and_then(|null| {
+            super::hosting::spawn_wsx(&args.each_ref().map(String::as_str), null, None)
+        });
+    if let Err(error) = started {
+        eprintln!("cannot guard the agent from outside: {error:#}");
+    }
+}
+
+/// `wsx task agent-guard`: waits until the host is gone or the agent's leader has ended, which
+/// the host's drop below does itself. A host that is gone stopped nothing: the guard stops what
+/// carries the agent's mark, as the drop does.
+pub fn guard(host: libc::pid_t, leader: libc::pid_t, tree: &str) -> Result<()> {
+    let gone = |pid: libc::pid_t| {
+        // SAFETY: signal 0 only asks whether the process exists; EPERM means it does.
+        (unsafe { libc::kill(pid, 0) }) == -1
+            && std::io::Error::last_os_error().raw_os_error() == Some(libc::ESRCH)
+    };
+    while !gone(host) {
+        if gone(leader) {
+            return Ok(());
+        }
+        std::thread::sleep(Duration::from_millis(500));
+    }
+    let marker = format!("{TREE_ENV}={tree}").into_bytes();
+    wsx_core::process::stop_found(
+        |_, env| env.contains(&marker.as_slice()),
+        wsx_core::process::STOP_GRACE,
+    );
+    Ok(())
 }
 
 /// Close stdin, SIGTERM the tree, give the leader `STOP_GRACE` to end, SIGKILL what is left,
