@@ -736,6 +736,31 @@ fn daemon_handoff_restores_a_legacy_sized_history_cohort() {
 // docs/daemon-live-upgrade.md: an explicit restart hands off into the running build, a TUI
 // that follows does not defer it, and a deferred handoff continues when the blocker leaves.
 #[test]
+fn a_started_daemon_does_not_keep_the_folder_it_was_started_from() {
+    let mut fixture = Fixture::new();
+    let binary = fixture.wsxd();
+    let folder = fixture.root.join("copy");
+    fs::create_dir(&folder).unwrap();
+    // ^ A worker's command can start the owner's daemon from inside its task's copy; a daemon
+    // that kept that folder would hold the copy for good.
+    fixture.source = Some(
+        fixture
+            .command(&binary)
+            .current_dir(&folder)
+            .spawn()
+            .unwrap(),
+    );
+    wait_for_socket(&fixture.socket, fixture.source.as_mut().unwrap());
+    let pid = serving_pid(&fixture.socket);
+    assert_eq!(
+        wsx_core::process::cwd(pid).as_deref(),
+        Some(Path::new("/")),
+        "wsxd {pid} must not stay in {}",
+        folder.display()
+    );
+}
+
+#[test]
 fn restart_into_the_same_build_waits_only_for_a_tui_that_cannot_follow() {
     let mut fixture = Fixture::new();
     let binary = fixture.wsxd();

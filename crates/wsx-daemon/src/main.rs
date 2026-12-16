@@ -1,3 +1,10 @@
+/// wsxd keeps the current folder of the `wsx` that started it, and a task's copy a process
+/// holds by its folder is not removed (docs/tasks.md "Close"): the owner's daemon lives in `/`.
+/// Every path it is given is absolute.
+fn leave_the_folder() {
+    let _ = std::env::set_current_dir("/");
+}
+
 fn main() -> std::process::ExitCode {
     // ^ Whoever started it, wsxd and every session it starts are no task's: a check's end stops
     // what carries the check's mark (docs/tasks.md "Close"), and no session's wsx acts for an
@@ -12,6 +19,7 @@ fn main() -> std::process::ExitCode {
             wsx_daemon::run_resume_supervisor(arguments)
         }
         Some(argument) if argument == wsx_daemon::HANDOFF_IMPORT_ARG => {
+            leave_the_folder();
             wsx_daemon::run_handoff_import(arguments)
         }
         Some(argument) if argument == wsx_core::runtime::ROUTINE_RUN_ARG => {
@@ -21,7 +29,10 @@ fn main() -> std::process::ExitCode {
             std::io::ErrorKind::InvalidInput,
             "unexpected wsxd argument",
         )),
-        None => wsx_daemon::run(),
+        None => {
+            leave_the_folder();
+            wsx_daemon::run()
+        }
     };
     match result {
         Ok(()) => std::process::ExitCode::SUCCESS,

@@ -1604,8 +1604,8 @@ fn start_daemon(
     wait_for_singleton_release(client.socket())?;
     record_start_attempt(&mut bootstrap.file, reset_crash_budget)?;
     let expected_binary_id = binary_identity(binary).ok();
-    // ^ The owner's daemon is no task's: a task's end stops what carries its mark.
-    // ref: docs/tasks.md "Close"
+    // ^ The owner's daemon is no task's: it drops the mark (a check's end stops what carries it)
+    // and lives in `/`, so it never holds a task's copy. ref: docs/tasks.md "The task's mark"
     let mut child =
         spawn_detached(binary, &[], &[crate::process::OWNER_ENV], false).map_err(|error| {
             io::Error::new(
