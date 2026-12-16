@@ -3,31 +3,35 @@
 **Keep Rust if the build-cost task (a separate task) gets its numbers down; if it does not, Go is
 the language to move to; Goose is not ready.** Every number is from this Mac
 (`language-choice/measure.py`): the same cron module with its checks, repeated to the size named.
+"wsx's size" is that sample at 880 copies, 184k to 200k lines by language (wsx is 183k).
 
 | | **Goose** v2026.6 | **Go** 1.27.5 | **Rust today** 1.96.1 |
 |---|---|---|---|
 | memory safety | Compile time, no GC: references and slices checked, no heap, threads share no memory. Bounds trap at run time. C calls unchecked | By a garbage collector. A data race is not refused at compile time (`-race` finds only the ones a test runs) and a nil pointer is a run-time panic. Not the "compile time, no GC" level | Compile time, no GC, data races included. 583 lines under `crates/*/src` mention `unsafe` |
 | AI era | No training data; this worker's 336 lines passed `goose check` first time, its four failed builds were all at the C boundary. The checker stops at the first error | 227 lines built and passed first time, `gofmt` and `go vet` clean | What agents write here today |
-| fast | Least CPU as a `--debug` build, which the rows below show; its release build takes more than Rust (24.9 against 21.1 CPU s at 50k lines). One 3.3 GB compiler process, no incremental build | Least RAM and by far the shortest loop; a clean build pays 17 CPU s for the standard library once per cache | Slowest loop after an edit and slowest clean build at wsx's size; below that Go's clean build is the slower one |
+| fast | Least CPU as a `--debug` build, which the rows below show; its release build takes more than Rust (24.9 against 21.1 CPU s at 50k lines). One 3.3 GB compiler process, no incremental build | By far the shortest loop, and from 50k lines up the least RAM in any one process; a clean build pays 13 to 17 CPU s for the standard library once per cache | Slower loop after an edit than Go and Goose `--debug`, and the slowest clean build at wsx's size; below that Go's clean build is the slower one |
 | reliable | 3.5 months old, one author wrote 1164 of the 1292 commits of its top 8, open checker bugs (#588, #537) | In use since 2012, Google's team, a compatibility promise (not tried here) | Mature |
-| 1. build folder of one copy, wsx's size | 89 MB | 156 MB, 71 MB of it the standard library | 172 MB. **wsx itself: 4.7 GB** |
+| 1. build folder of one copy, wsx's size | 89 MB | 156 MB, about 71 MB of it the standard library | 172 MB. **wsx itself: 4.7 GB** (this copy's `target/` as it stands) |
 | 2. loop after one added function, 50k lines, CPU s (wall) | 5.0 (5.3) | **1.1 (0.45)** | 16.4 (6.3) |
-| 3. clean build + checks, wsx's size: CPU s, peak RAM | **17.8**, 3,286 MB | 42.2, **296 MB** | 72.6, 1,635 MB. **wsx itself: 300 CPU s** |
+| 3. clean build + checks, wsx's size: CPU s, peak RAM of the largest process | **17.8**, 3,286 MB | 42.2, **296 MB** | 72.6, 1,635 MB. **wsx itself: 300 CPU s** (programs and test programs built, tests not run) |
 | 4. four copies built at once, 50k lines, CPU s (wall) | **23 (7.2)** | 106 (32.4): each copy compiles the standard library | 83 (14.6) |
-| a second copy on a cache the copies share, wsx's size | no cache | **0.8 CPU s and no new disk** with `-trimpath` (25.5 CPU s without) | 9% less CPU with sccache (`docs/design/sccache/README.md`) |
+| a second copy on a cache the copies share, wsx's size | no cache | **0.8 CPU s and no new disk** with `-trimpath` (25.5 CPU s without) | None in use. sccache was measured at 272 against 300 CPU s and not wired in (`docs/design/sccache/README.md`) |
 | wsx's needs | None in its library: process, socket, PTY, HTTP and terminal UI are all C behind `extern fn` (101 lines of C for a process and a socket) | Standard library or long-used packages for most; `posix_spawn` with disclaim, the peer audit token and libghostty-vt need cgo (not tried here) | Met |
 | verdict | 3. Pilot only | 2. The one to move to | 1. Keep, if its build cost is fixed |
 
 ## Recommendation
 
-**Rust's cost in wsx is mostly not the language.** Rust code of wsx's size with one dependency
-builds in 73 CPU s and leaves 172 MB; wsx takes 300 CPU s and 4.7 GB, 27 times the folder. The
-difference is its 257 locked packages, debug info and statically linked test programs (1.65 GB of
-the 3.7 GB in `target/debug/deps` is executables). That is what the build-cost task can remove
-without rewriting 183k lines, and a Go wsx would bring packages and test programs of its own.
+**Rust's cost in wsx is mostly not the language.** The Rust sample of wsx's size, with one
+dependency, builds and runs its checks in 73 CPU s and leaves 172 MB. wsx takes 300 CPU s to
+build its programs and test programs (`docs/design/sccache/README.md`, tests not run), and this
+copy's `target/` holds 4.7 GB after its builds. What wsx has and the sample has not: 257 locked
+packages, debug info and many statically linked test programs (1.65 GB of the 3.7 GB in
+`target/debug/deps` is executables). No run here splits the 300 CPU s or the 4.7 GB by these
+causes: that is the build-cost task's subject. A Go wsx would bring packages and test programs
+of its own.
 
 What no Rust fix reaches, and Go has: the loop after an edit (1.1 against 16.4 CPU s at 50k lines)
-and a second task copy that costs nothing when copies share one cache. What Go gives up: memory
+and a second task copy that costs 0.8 CPU s when copies share one cache. What Go gives up: memory
 safety at compile time without a GC (the owner's requirement 8542) and compile-time refusal of
 data races, in a daemon that holds the owner's terminals across threads.
 
@@ -37,8 +41,9 @@ no API for anything wsx does with the system and one author. wsxd cannot stand o
 ## First step and the experiment that decides
 
 1. **The build-cost task reports wsx's two numbers after its fixes.** Proposed bar, the owner's to
-   set: a copy's `target/` under 1 GB and a plain build under 100 CPU s (today 4.7 GB and 300).
-   Met: keep Rust, no pilot. The language's own floor is 172 MB and 73 CPU s.
+   set: a copy's `target/` under 1 GB, and its programs and test programs built in under
+   100 CPU s (today 4.7 GB and 300). Met: keep Rust, no pilot. The sample's floor is 172 MB and
+   73 CPU s.
 2. **Missed: a Go pilot, outside wsxd.** Port `crates/wsx-core/src/routine/` (893 lines; `cron.rs`
    is done here) plus a client of wsxd's socket (the hello and one request) as a separate program.
    Migration is by process over the existing wire protocol, one program at a time; Rust and Go in
@@ -105,15 +110,16 @@ Clean build plus the checks, CPU seconds (wall seconds), then the other three. H
 | Go | 199,763 | 42.2 (21.6) | 156 MB | 296 MB |
 | Goose `--debug` | 183,940 | 17.8 (18.4) | 89 MB | 3,286 MB |
 
-Go's 230-line sample alone costs 17.4 CPU s and 71 MB: the standard library, compiled into the
-cache once. On one cache for two copies at wsx's size, the second copy at another path took
+One copy of Go's sample (227 lines of Go) costs 17.4 CPU s (13.3 in a later run) and 71 MB,
+almost all of it the standard library, compiled into the cache once: 24 copies cost 17.4 CPU s
+and 73 MB. On one cache for two copies at wsx's size, the second copy at another path took
 25.5 CPU s and 85 MB more, and with `-trimpath` 0.8 CPU s and nothing more: its packages and its
 test results came from the cache.
 
 **Tokens.** `scripts/token-waste/measure.py roles --days 14` (from commit f722bb76): of $99.68 a
 day, worker build steps are $20.44 (20.5%) and turns woken by a check result (`check_run`,
 `check_retry`) $1.09 (1.1%). A language can change at most the first and directly the second;
-plan, review and the lead's turns are the other 79.5%.
+everything outside worker build steps (plan, review, the lead's turns) is the other 79.5%.
 
 ## Looked at and dropped
 
@@ -135,11 +141,14 @@ the owner asked to weigh it (8608).
 - `measure.py <rust|go|goose|goose-debug|swift> <copies>`: the cron module with its checks,
   repeated under different names (24 copies about 5k lines, 240 about 50k, 880 about wsx's size),
   built from an empty folder under `/usr/bin/time -l`. The 880 run is one clean build only.
+  The figures of "The Goose trial" are from running the sources in `language-choice/goose/`.
 - Rust builds with wsx's own dev profile and `cargo test`; Go with `go test ./...`, 24 copies to
   a package, pure Go (the clock is the `time` package), its cache and home inside the tree; Swift
   with `swift build` in the Swift 6 language mode; Goose with `goose build` (clang 17).
 - The Go toolchain is the go.dev archive for darwin-arm64, checksum verified, unpacked under
   `.work/lang/go-dl`. The shared-cache run is `gen_go` twice at 880 copies with one `GOCACHE`.
+- Peak RAM is the largest single process (`/usr/bin/time -l`). Go compiles several packages at
+  once, so its total is higher than its 296 MB; the total was not measured.
 - The sample is one small module repeated, without wsx's generics, macros or packages: it shows
   each compiler's floor, not what a port of wsx would cost.
 - Not tried: any of wsx's needs in Go (packages named from knowledge), cgo's build cost, Swift

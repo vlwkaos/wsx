@@ -5,7 +5,7 @@
 
 The sample is the cron module beside this file with its checks, repeated <copies> times under
 different names (24 copies are about 5k lines, 240 about 50k). Each run starts from an empty
-build folder under .work/lang/gen and removes it afterwards. It prints one JSON line:
+build folder under .work/lang/gen and removes it afterwards; a failed build keeps its tree. It prints one JSON line:
   clean   build + checks from nothing: wall s, CPU s (user + sys), peak RSS MB of the largest process
   folder  MB the build left on disk
   edit    the same after one added function in one copy
@@ -103,6 +103,12 @@ def gen_swift(root, copies):
     return lines
 
 
+def goose(flags):
+    return (gen_goose, "GOOSE_HOME=$PWD/.goose-home %s build cron_test.goose%s --include wsx_c.h -o out/cron_test"
+            " && out/cron_test" % (GOOSE, flags), [".goose-home", "out"],
+            "cron000.goose", "\nfn edited() -> i64 { return 1; }\n")
+
+
 # language: (generator, build + checks command, build folders, file and text of the one-function edit)
 LANGS = {
     "rust": (gen_rust, "cargo +1.96.1 test --offline -q", ["target"],
@@ -110,12 +116,8 @@ LANGS = {
     "go": (gen_go, "HOME=$PWD/.gohome GOCACHE=$PWD/.gohome/cache GOPATH=$PWD/.gohome/go GOTOOLCHAIN=local"
            " GOPROXY=off %s test ./..." % GO, [".gohome"],
            "p000/c000_cron.go", "\nfunc Edited() int { return 1 }\n"),
-    "goose": (gen_goose, "GOOSE_HOME=$PWD/.goose-home %s build cron_test.goose --include wsx_c.h -o out/cron_test"
-              " && out/cron_test" % GOOSE, [".goose-home", "out"],
-              "cron000.goose", "\nfn edited() -> i64 { return 1; }\n"),
-    "goose-debug": (gen_goose, "GOOSE_HOME=$PWD/.goose-home %s build cron_test.goose --debug --include wsx_c.h"
-                    " -o out/cron_test && out/cron_test" % GOOSE, [".goose-home", "out"],
-                    "cron000.goose", "\nfn edited() -> i64 { return 1; }\n"),
+    "goose": goose(""),
+    "goose-debug": goose(" --debug"),
     "swift": (gen_swift, "swift build --disable-sandbox --cache-path $PWD/.build/cache -q"
               " && .build/debug/cron-test", [".build"],
               "Sources/cron-test/Cron000.swift", "\nfunc edited000() -> Int { 1 }\n"),
@@ -160,7 +162,9 @@ def main():
     shutil.rmtree(base)
     for tree in trees[1:]:
         generate(tree, copies)
-    four = timed(" & ".join("(cd %s && mkdir -p out && %s)" % (tree, command) for tree in trees[1:]) + " & wait")
+    # A bare `wait` answers 0 when a build failed: wait for each one and keep its status.
+    four = timed(" ".join('(cd %s && mkdir -p out && %s) & pids="$pids $!";' % (tree, command) for tree in trees[1:])
+                 + " status=0; for pid in $pids; do wait $pid || status=1; done; exit $status")
     result["four"] = {"wall_s": four["wall_s"], "cpu_s": four["cpu_s"]}
     for tree in trees[1:]:
         shutil.rmtree(tree)
