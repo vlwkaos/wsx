@@ -47,7 +47,10 @@ fn the_words_and_the_thread_name_the_newest_message() {
     let (text, thread) = after(
         json!({"unix_ms": 5, "kind": "message", "id": 5, "from": "chat:no-such-chat", "text": "look at this\nplease"}),
     );
-    assert_eq!((text.as_str(), thread), ("no-such-chat: look at this", None));
+    assert_eq!(
+        (text.as_str(), thread),
+        ("no-such-chat: look at this", None)
+    );
     // ^ The owner's own words in a thread: "You", and that thread.
     let (text, thread) = after(
         json!({"unix_ms": 6, "kind": "message", "id": 6, "from": "owner", "text": "and #5?", "thread": "task-5"}),
