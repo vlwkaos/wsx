@@ -6,9 +6,9 @@ the language to move to; Goose is not ready.** Every number is from this Mac
 
 | | **Goose** v2026.6 | **Go** 1.27.5 | **Rust today** 1.96.1 |
 |---|---|---|---|
-| memory safety | Compile time, no GC: references and slices checked, no heap, threads share no memory. Bounds trap at run time. C calls unchecked | By a garbage collector. A data race is not refused at compile time (`-race` finds only the ones a test runs) and a nil pointer ends the program. Not the "compile time, no GC" level | Compile time, no GC, data races included. 583 lines under `crates/*/src` mention `unsafe` |
+| memory safety | Compile time, no GC: references and slices checked, no heap, threads share no memory. Bounds trap at run time. C calls unchecked | By a garbage collector. A data race is not refused at compile time (`-race` finds only the ones a test runs) and a nil pointer is a run-time panic. Not the "compile time, no GC" level | Compile time, no GC, data races included. 583 lines under `crates/*/src` mention `unsafe` |
 | AI era | No training data; this worker's 336 lines passed `goose check` first time, its four failed builds were all at the C boundary. The checker stops at the first error | 227 lines built and passed first time, `gofmt` and `go vet` clean | What agents write here today |
-| fast | Least CPU; one 3.3 GB compiler process and no incremental build | Least RAM and by far the shortest loop; a clean build pays 17 CPU s for the standard library once per cache | Slowest of the three at every size |
+| fast | Least CPU as a `--debug` build, which the rows below show; its release build takes more than Rust (24.9 against 21.1 CPU s at 50k lines). One 3.3 GB compiler process, no incremental build | Least RAM and by far the shortest loop; a clean build pays 17 CPU s for the standard library once per cache | Slowest loop after an edit and slowest clean build at wsx's size; below that Go's clean build is the slower one |
 | reliable | 3.5 months old, one author wrote 1164 of the 1292 commits of its top 8, open checker bugs (#588, #537) | In use since 2012, Google's team, a compatibility promise (not tried here) | Mature |
 | 1. build folder of one copy, wsx's size | 89 MB | 156 MB, 71 MB of it the standard library | 172 MB. **wsx itself: 4.7 GB** |
 | 2. loop after one added function, 50k lines, CPU s (wall) | 5.0 (5.3) | **1.1 (0.45)** | 16.4 (6.3) |
@@ -117,6 +117,9 @@ plan, review and the lead's turns are the other 79.5%.
 
 ## Looked at and dropped
 
+Go fails the no-GC requirement (8542) like the last row here; it is in the first table because
+the owner asked to weigh it (8608).
+
 | language | why |
 |---|---|
 | Swift 6 (6.2.3) | Safe at compile time (reference counts) and mature, but worse than Rust on disk, CPU, RAM and parallel builds (tables above) |
@@ -137,5 +140,7 @@ plan, review and the lead's turns are the other 79.5%.
   with `swift build` in the Swift 6 language mode; Goose with `goose build` (clang 17).
 - The Go toolchain is the go.dev archive for darwin-arm64, checksum verified, unpacked under
   `.work/lang/go-dl`. The shared-cache run is `gen_go` twice at 880 copies with one `GOCACHE`.
+- The sample is one small module repeated, without wsx's generics, macros or packages: it shows
+  each compiler's floor, not what a port of wsx would cost.
 - Not tried: any of wsx's needs in Go (packages named from knowledge), cgo's build cost, Swift
   and the rest against the needs, Goose's PTY, fd passing, Seatbelt and `posix_spawn` disclaim.
