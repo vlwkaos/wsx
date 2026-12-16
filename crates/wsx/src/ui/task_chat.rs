@@ -1554,8 +1554,8 @@ mod tests {
     use wsx_core::task::thread::ThreadState;
 
     /// Each state of the Threads list has its own mark: a thread's four states and a task's five
-    /// words give seven different glyph and colour pairs (done and live, working and in progress
-    /// share one), and the red one is the stopped task's alone.
+    /// words give seven different glyph and colour pairs (only working and in progress share one:
+    /// done is muted, live green), and the red one is the stopped task's alone.
     #[test]
     fn each_thread_state_and_task_word_has_its_own_mark() {
         use wsx_core::task::needs::Word;
@@ -1585,7 +1585,7 @@ mod tests {
             .collect();
         looks.sort_by_key(|(glyph, color)| format!("{glyph}{color:?}"));
         looks.dedup();
-        assert_eq!(looks.len(), 6, "{marks:?}");
+        assert_eq!(looks.len(), 7, "{marks:?}");
         let red: Vec<_> = marks
             .iter()
             .filter(|mark| mark.1 == theme::BLOCKED)
