@@ -3,7 +3,7 @@
 # TUI (`wsx chat`), on an isolated release build with its own wsxd and 19 seeded projects under
 # .work/bench. A bench, never a test (AGENTS.md "Test placement"); it calls no model.
 #   scripts/bench-startup.sh [web|tui|all] [runs]     print one JSON line per client
-#   scripts/bench-startup.sh start|stop|reset     start: seed, run wsxd and the site (bench-chat-reads.sh uses it)
+#   scripts/bench-startup.sh start|stop|reset     start: seed, run wsxd and the site (bench-reads.sh uses it)
 # Needs `cargo build --release -p wsx -p wsx-daemon`, Chrome (CHROME_BIN) and Node 22. Shaping:
 # BENCH_RTT_MS (70) and BENCH_KBPS (1250 = 10 Mbit/s).
 set -euo pipefail
