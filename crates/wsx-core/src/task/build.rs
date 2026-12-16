@@ -8,32 +8,131 @@ use std::os::fd::AsRawFd;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
-/// The sources to clone into each destination: every top-level entry of `main` but `.git`,
-/// with `target/<profile>/incremental` left out. A copy builds with `CARGO_INCREMENTAL=0`
-/// and never reads it, and once main's next build replaces it the clone's blocks are the
-/// copy's own (5.4 GB for wsx).
-pub(super) fn clone_groups(main: &Path, copy: &Path) -> Result<Vec<(Vec<PathBuf>, PathBuf)>> {
-    let mut top = entries(main, |name| name != ".git")?;
-    let target = main.join("target");
-    if !fs::symlink_metadata(&target).is_ok_and(|metadata| metadata.is_dir()) {
-        return Ok(vec![(top, copy.to_path_buf())]);
-    }
+/// The sources to clone into each destination: every top-level entry of `source` that `keep`
+/// names (not `.git`), with `target/<profile>/incremental` left out. A copy builds with
+/// `CARGO_INCREMENTAL=0` and never reads it, and once main's next build replaces it the
+/// clone's blocks are the copy's own (5.4 GB for wsx).
+pub(super) fn clone_groups(
+    source: &Path,
+    copy: &Path,
+    keep: impl Fn(&str) -> bool,
+) -> Result<Vec<(Vec<PathBuf>, PathBuf)>> {
+    let mut top = entries(source, |name| name != ".git" && keep(name))?;
+    let target = source.join("target");
     top.retain(|entry| entry != &target);
     let mut groups = vec![(top, copy.to_path_buf())];
+    if keep("target") {
+        groups.extend(target_groups(&target, &copy.join("target"))?);
+    }
+    groups.retain(|(sources, _)| !sources.is_empty());
+    Ok(groups)
+}
+
+/// The groups that clone a build folder into `destination`, without `incremental`.
+pub(super) fn target_groups(
+    target: &Path,
+    destination: &Path,
+) -> Result<Vec<(Vec<PathBuf>, PathBuf)>> {
+    if !fs::symlink_metadata(target).is_ok_and(|metadata| metadata.is_dir()) {
+        return Ok(Vec::new());
+    }
+    let mut groups = Vec::new();
     let mut plain = Vec::new();
-    for entry in entries(&target, |_| true)? {
+    for entry in entries(target, |_| true)? {
         if entry.join("incremental").is_dir() {
-            let destination = copy
-                .join("target")
-                .join(entry.file_name().unwrap_or_default());
+            let destination = destination.join(entry.file_name().unwrap_or_default());
             groups.push((entries(&entry, |name| name != "incremental")?, destination));
         } else {
             plain.push(entry);
         }
     }
-    groups.push((plain, copy.join("target")));
-    groups.retain(|(sources, _)| !sources.is_empty());
+    groups.push((plain, destination.to_path_buf()));
     Ok(groups)
+}
+
+/// The project's seed: `<parent>/<repo>-seed`, a clone of the copy that landed last, built
+/// with the tasks' settings. A new copy clones from it, not from main, so cargo finds main's
+/// new tree already built (docs/design/parallel-copies.md "What keeps a clone valid").
+pub fn seed_path(main: &Path) -> Option<PathBuf> {
+    super::copy::working_copy_path_named(main, "seed").ok()
+}
+
+/// The marker a copy gets when its build folder was cloned from the seed: a build folder not
+/// built in since holds none of its own blocks, so there is nothing to give back.
+const SEEDED: &str = ".seeded";
+
+pub(super) fn mark_seeded(copy: &Path) {
+    let target = copy.join("target");
+    if target.is_dir() {
+        let _ = fs::write(target.join(SEEDED), b"");
+    }
+}
+
+fn built_since_seeded(target: &Path) -> bool {
+    let Some(seeded) = fs::metadata(target.join(SEEDED))
+        .ok()
+        .and_then(|m| m.modified().ok())
+    else {
+        return true;
+    };
+    fs::read_dir(target)
+        .into_iter()
+        .flatten()
+        .filter_map(|e| e.ok())
+        .any(|profile| {
+            ["", "deps", ".fingerprint"].iter().any(|folder| {
+                fs::metadata(profile.path().join(folder))
+                    .ok()
+                    .and_then(|m| m.modified().ok())
+                    .is_some_and(|at| at > seeded)
+            })
+        })
+}
+
+/// Give a copy's own build output back: its build folder goes and, when the project has a
+/// seed, is cloned from it again, so the next build stays warm. False when it could not go.
+pub fn reset_target(main: &Path, copy: &Path) -> bool {
+    if !built_since_seeded(&copy.join("target")) {
+        return false;
+    }
+    if fs::remove_dir_all(copy.join("target")).is_err() {
+        return false;
+    }
+    if let Some(seed) = seed_path(main).filter(|seed| seed.join("target").is_dir()) {
+        let cloned = target_groups(&seed.join("target"), &copy.join("target"))
+            .and_then(|groups| super::copy::clone_all(&groups, true));
+        match cloned {
+            Ok(()) => mark_seeded(copy),
+            Err(_) => {
+                let _ = fs::remove_dir_all(copy.join("target"));
+            }
+        }
+    }
+    true
+}
+
+/// Remove the seed once no land refreshed it for `drop_after` (never when it is zero), and any
+/// half-made seed of a host that ended. True when a seed went.
+pub fn drop_seed(main: &Path, drop_after: Duration) -> bool {
+    let Some(seed) = seed_path(main) else {
+        return false;
+    };
+    let old = |path: &Path, age: Duration| {
+        fs::metadata(path)
+            .and_then(|m| m.modified())
+            .ok()
+            .and_then(|at| SystemTime::now().duration_since(at).ok())
+            .is_some_and(|since| since >= age)
+    };
+    if let (Some(parent), Some(name)) = (seed.parent(), seed.file_name()) {
+        let half = format!("{}-new-", name.to_string_lossy());
+        for entry in entries(parent, |n| n.starts_with(&half)).unwrap_or_default() {
+            if old(&entry, Duration::from_secs(3600)) {
+                let _ = crate::fs_util::remove_tree(&entry);
+            }
+        }
+    }
+    !drop_after.is_zero() && old(&seed, drop_after) && crate::fs_util::remove_tree(&seed).is_ok()
 }
 
 fn entries(dir: &Path, keep: impl Fn(&str) -> bool) -> Result<Vec<PathBuf>> {
@@ -286,9 +385,9 @@ fn parked(record: &super::TaskRecord) -> bool {
     }
 }
 
-/// Remove the build folder of the project's idle or parked task copies, the longest idle first,
-/// while `free_mb` stays under `goal_mb`; return the copies cleaned. A cleaned copy builds again
-/// in its next check. `except` is the copy that asks. ref: docs/tasks.md "Build output"
+/// Give back the build output of the project's idle or parked task copies, the longest idle
+/// first, while `free_mb` stays under `goal_mb`; return the copies cleaned. A cleaned copy
+/// is cloned from the seed again, or builds from scratch without one. `except` is the copy that asks. ref: docs/tasks.md "Build output"
 pub fn reclaim(
     project_id: &str,
     except: Option<&Path>,
@@ -296,7 +395,7 @@ pub fn reclaim(
     free_mb: impl Fn() -> Option<u64>,
 ) -> Vec<PathBuf> {
     let now = SystemTime::now();
-    let mut idle: Vec<(SystemTime, PathBuf)> = super::view::project_tasks(project_id)
+    let mut idle: Vec<(SystemTime, PathBuf, PathBuf)> = super::view::project_tasks(project_id)
         .unwrap_or_default()
         .into_iter()
         .filter_map(|(_, record)| record.ok())
@@ -304,16 +403,16 @@ pub fn reclaim(
         .filter_map(|record| {
             let at = built_at(&record.working_copy.join("target"))?;
             let idle = now.duration_since(at).unwrap_or_default() >= IDLE_FOR;
-            (idle || parked(&record)).then_some((at, record.working_copy))
+            (idle || parked(&record)).then_some((at, record.project_path, record.working_copy))
         })
         .collect();
     idle.sort();
     let mut cleaned = Vec::new();
-    for (_, copy) in idle {
+    for (_, main, copy) in idle {
         if free_mb().is_none_or(|free| free >= goal_mb) {
             break;
         }
-        if fs::remove_dir_all(copy.join("target")).is_ok() {
+        if reset_target(&main, &copy) {
             cleaned.push(copy);
         }
     }
@@ -327,7 +426,7 @@ pub fn reclaim(
 /// pass. ref: docs/tasks.md "Build output"
 pub fn trim(project_id: &str, warm: usize, drop_after: Duration) -> Vec<PathBuf> {
     let now = SystemTime::now();
-    let mut built: Vec<(SystemTime, PathBuf)> = super::view::project_tasks(project_id)
+    let mut built: Vec<(SystemTime, PathBuf, PathBuf)> = super::view::project_tasks(project_id)
         .unwrap_or_default()
         .into_iter()
         .filter_map(|(_, record)| record.ok())
@@ -338,19 +437,18 @@ pub fn trim(project_id: &str, warm: usize, drop_after: Duration) -> Vec<PathBuf>
                 super::TaskState::Working | super::TaskState::Checking
             )
         })
-        .map(|record| record.working_copy)
-        .filter_map(|copy| Some((built_at(&copy.join("target"))?, copy)))
+        .filter_map(|record| {
+            let at = built_at(&record.working_copy.join("target"))?;
+            Some((at, record.project_path, record.working_copy))
+        })
         .collect();
     // ^ Newest first: the first `warm` stay; any older copy goes once it is idle.
     built.sort_by_key(|b| std::cmp::Reverse(b.0));
     let mut cleaned = Vec::new();
-    for (rank, (at, copy)) in built.into_iter().enumerate() {
+    for (rank, (at, main, copy)) in built.into_iter().enumerate() {
         let idle = now.duration_since(at).unwrap_or_default();
         let stale = !drop_after.is_zero() && idle >= drop_after;
-        if idle >= IDLE_FOR
-            && (rank >= warm || stale)
-            && fs::remove_dir_all(copy.join("target")).is_ok()
-        {
+        if idle >= IDLE_FOR && (rank >= warm || stale) && reset_target(&main, &copy) {
             cleaned.push(copy);
         }
     }

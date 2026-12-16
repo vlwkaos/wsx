@@ -205,24 +205,49 @@ fn make(main: &Path, revision: &str, path: &Path, branch: Option<&str>) -> Resul
 fn fill(main: &Path, path: &Path, base: &str, branch: Option<&str>) -> Result<()> {
     // ^ Best effort: a copy never fails for it; the land refuses a committed copy of a look picture anyway.
     let _ = exclude_scratch(main);
-    let mut groups = super::build::clone_groups(main, path)?;
-    if branch.is_none() {
-        let scratch = main.join(SCRATCH_DIR);
+    let seed = super::build::seed_path(main).filter(|seed| seed.join("target").is_dir());
+    let groups_of = |source: &Path| -> Result<Vec<(Vec<PathBuf>, PathBuf)>> {
+        let mut groups = if source == main {
+            super::build::clone_groups(main, path, |_| true)?
+        } else {
+            // ^ The seed has the landed copy's files and build output; what git ignores comes
+            // from main (a `.env`, an installed `node_modules`).
+            let ignored = ignored_entries(main);
+            let mut groups = super::build::clone_groups(source, path, |name| {
+                !ignored.iter().any(|i| i == name)
+            })?;
+            let mut from_main: Vec<PathBuf> = ignored.iter().map(|name| main.join(name)).collect();
+            from_main.push(main.join(SCRATCH_DIR));
+            groups.push((from_main, path.to_path_buf()));
+            groups
+        };
+        if branch.is_none() {
+            let scratch = main.join(SCRATCH_DIR);
+            for (sources, _) in &mut groups {
+                sources.retain(|source| *source != scratch);
+            }
+        }
         for (sources, _) in &mut groups {
-            sources.retain(|source| *source != scratch);
+            sources.retain(|source| fs::symlink_metadata(source).is_ok());
         }
         groups.retain(|(sources, _)| !sources.is_empty());
-    }
-    let clone_all = |copy_on_write| {
-        groups.iter().try_for_each(|(sources, destination)| {
-            clone_entries(sources, destination, copy_on_write)
-        })
+        Ok(groups)
     };
-    if clone_all(true).is_err() {
-        // ^ Not a copy-on-write volume: clear the partial copy and copy plainly.
+    // ^ The seed first, then main, each by clone; a volume that cannot clone copies main plainly.
+    let from_seed = seed.as_deref().map(|seed| (seed, true));
+    let attempts = from_seed.into_iter().chain([(main, true), (main, false)]);
+    let mut filled = Err(anyhow::anyhow!("nothing to copy"));
+    for (source, copy_on_write) in attempts {
+        filled = groups_of(source).and_then(|groups| clone_all(&groups, copy_on_write));
+        if filled.is_ok() {
+            if source != main {
+                super::build::mark_seeded(path);
+            }
+            break;
+        }
         clear_except_git(path)?;
-        clone_all(false)?;
     }
+    filled?;
     // ^ A worktree nested in the main checkout keeps a `.git` file pointing at
     // the main repository's admin folder. Its copy must not exist here.
     for nested in list_worktrees(main)? {
@@ -243,6 +268,52 @@ fn fill(main: &Path, path: &Path, base: &str, branch: Option<&str>) -> Result<()
     Ok(())
 }
 
+/// Clone each group's entries into its destination.
+pub(super) fn clone_all(groups: &[(Vec<PathBuf>, PathBuf)], copy_on_write: bool) -> Result<()> {
+    groups
+        .iter()
+        .try_for_each(|(sources, destination)| clone_entries(sources, destination, copy_on_write))
+}
+
+/// The top-level entries of `main` that git ignores whole, but its build folder and scratch
+/// folder: what a copy takes from main, not from the seed.
+fn ignored_entries(main: &Path) -> Vec<String> {
+    let listed = read(
+        main,
+        &[
+            "ls-files",
+            "--others",
+            "--ignored",
+            "--exclude-standard",
+            "--directory",
+        ],
+    )
+    .unwrap_or_default();
+    listed
+        .lines()
+        .map(|line| line.trim_end_matches('/'))
+        .filter(|name| !name.contains('/') && *name != "target" && *name != SCRATCH_DIR)
+        .map(str::to_string)
+        .collect()
+}
+
+/// Make the seed of `main`'s project from `landed`, a copy that just landed: its files and the
+/// build output its checks made with the tasks' settings, without `.work`. A host that cannot
+/// clone copy-on-write makes none. The old seed goes after the new one is whole.
+pub fn seed(main: &Path, landed: &Path) -> Result<()> {
+    let seed = super::build::seed_path(main).context("no place for the seed")?;
+    let next = working_copy_path_named(main, &format!("seed-new-{}", std::process::id()))?;
+    let _ = crate::fs_util::remove_tree(&next);
+    let built = super::build::clone_groups(landed, &next, |name| name != SCRATCH_DIR)
+        .and_then(|groups| clone_all(&groups, true));
+    if let Err(error) = built {
+        let _ = crate::fs_util::remove_tree(&next);
+        return Err(error.context("the seed was not made"));
+    }
+    let _ = crate::fs_util::remove_tree(&seed);
+    fs::rename(&next, &seed).context("cannot put the seed in place")
+}
+
 fn clone_entries(entries: &[PathBuf], destination: &Path, copy_on_write: bool) -> Result<()> {
     fs::create_dir_all(destination)
         .with_context(|| format!("cannot make {}", destination.display()))?;
@@ -254,8 +325,10 @@ fn clone_entries(entries: &[PathBuf], destination: &Path, copy_on_write: bool) -
             "--reflink=always"
         });
     }
+    // ^ `-p` keeps the folders' mtimes: a build script that watches a folder reruns when it moves.
     let output = command
         .arg("-R")
+        .arg("-p")
         .args(entries)
         .arg(destination)
         .stdin(Stdio::null())

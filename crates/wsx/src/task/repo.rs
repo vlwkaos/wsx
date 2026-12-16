@@ -1045,6 +1045,14 @@ impl Repo {
                 tell(removed_build(path, why));
             }
             let low = store::free_mb(&main).is_some_and(|free| free < below_mb);
+            if build::drop_seed(&main, drop_after) {
+                tell(stale::Note {
+                    text: "the seed of new copies' build output is removed: no land refreshed it"
+                        .into(),
+                    path: main.clone(),
+                    flag: false,
+                });
+            }
             let folders = build::prune_main(&main, drop_after, low);
             if folders > 0 {
                 tell(stale::Note {

@@ -16,6 +16,9 @@ fn zig_target(target: &str) -> &str {
 fn main() {
     let manifest = PathBuf::from(env::var("CARGO_MANIFEST_DIR").expect("CARGO_MANIFEST_DIR"));
     let source = manifest.join("../../vendor/libghostty-vt");
+    // ^ Relative to the package folder, which cargo runs this script in: a path through
+    // `manifest` differs in each copy, and cargo reruns the script when a path changes.
+    let watched = PathBuf::from("../../vendor/libghostty-vt");
     for path in [
         "build.zig",
         "build.zig.zon",
@@ -24,7 +27,7 @@ fn main() {
         "src",
         "VERSION",
     ] {
-        println!("cargo:rerun-if-changed={}", source.join(path).display());
+        println!("cargo:rerun-if-changed={}", watched.join(path).display());
     }
     println!("cargo:rerun-if-env-changed=ZIG");
     let target = env::var("TARGET").expect("TARGET");

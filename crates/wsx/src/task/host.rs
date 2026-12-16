@@ -4634,6 +4634,12 @@ impl Host {
         if moved && self.record.parent.is_none() {
             self.tell_overlaps(commit);
         }
+        if moved {
+            // ^ New copies clone this copy, which just built the new tree with the tasks' settings.
+            if let Err(error) = copy::seed(&self.record.project_path, &self.record.working_copy) {
+                self.say(&format!("{error:#}"));
+            }
+        }
         let stricter = std::mem::take(&mut self.stricter_contracts);
         if !stricter.is_empty() {
             self.tell_chat(
