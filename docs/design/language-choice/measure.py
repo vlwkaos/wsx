@@ -1,0 +1,155 @@
+#!/usr/bin/python3
+"""The four build numbers of docs/design/language-choice.md, for one language and size.
+
+  /usr/bin/python3 -B docs/design/language-choice/measure.py <rust|goose|goose-debug|swift> <copies>
+
+The sample is the cron module beside this file with its checks, repeated <copies> times under
+different names (24 copies are about 5k lines, 240 about 50k). Each run starts from an empty
+build folder under .work/lang/gen and removes it afterwards. It prints one JSON line:
+  clean   build + checks from nothing: wall s, CPU s (user + sys), peak RSS MB of the largest process
+  folder  MB the build left on disk
+  edit    the same after one added function in one copy
+  four    four copies of the tree built at once: wall s and CPU s
+The Goose compiler is the release archive unpacked under .work/lang/goose-dl (GOOSE below).
+"""
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+REPO = os.path.abspath(os.path.join(HERE, "..", "..", ".."))
+WORK = os.path.join(REPO, ".work", "lang", "gen")
+GOOSE = os.path.join(REPO, ".work", "lang", "goose-dl", "goose-v2026.6-macos-arm64", "goose")
+
+
+def read(*parts):
+    with open(os.path.join(HERE, *parts)) as f:
+        return f.read()
+
+
+def write(root, path, text):
+    full = os.path.join(root, path)
+    os.makedirs(os.path.dirname(full), exist_ok=True)
+    with open(full, "w") as f:
+        f.write(text)
+    return text.count("\n")
+
+
+def gen_rust(root, copies):
+    lines = write(root, "Cargo.toml", read("rust", "Cargo.toml"))
+    shutil.copy(os.path.join(HERE, "rust", "Cargo.lock"), root)
+    module = read("rust", "src", "cron.rs")
+    cases = "".join(
+        line for line in read("rust", "tests", "cron.rs").splitlines(True)
+        if not line.startswith(("//!", "use sample"))
+    )
+    lines += write(root, "tests/shared/cases.rs", cases)
+    names = ["m%03d" % i for i in range(copies)]
+    for name in names:
+        lines += write(root, "src/%s.rs" % name, module)
+    write(root, "src/lib.rs", "".join("pub mod %s;\n" % n for n in names))
+    # ^ include! compiles the checks once for each copy, as a module of its own would be.
+    write(root, "tests/cron.rs", "".join(
+        'mod t%s { use sample::%s::{CronSchedule, LocalTime}; include!("shared/cases.rs"); }\n' % (n, n)
+        for n in names))
+    return lines + cases.count("\n") * (copies - 1)
+
+
+def gen_goose(root, copies):
+    lines = write(root, "wsx_c.h", read("goose", "wsx_c.h"))
+    module = read("goose", "cron.goose")
+    checks = read("goose", "cron_test.goose")
+    names = ["%03d" % i for i in range(copies)]
+    for n in names:
+        lines += write(root, "cron%s.goose" % n, module.replace("namespace cron;", "namespace cron%s;" % n))
+        lines += write(root, "test%s.goose" % n, checks
+                       .replace("import cron;", "import cron%s;\nnamespace test%s;" % (n, n))
+                       .replace("cron::", "cron%s::" % n)
+                       .replace("fn main()", "fn run()")
+                       .replace('    print("16 passed");\n', ""))
+    write(root, "cron_test.goose", "import std;\n" + "".join("import test%s;\n" % n for n in names)
+          + "fn main() {\n" + "".join("    test%s::run();\n" % n for n in names) + '    print("passed");\n}\n')
+    return lines
+
+
+def gen_swift(root, copies):
+    lines = write(root, "Package.swift", read("swift", "Package.swift"))
+    module = read("swift", "Sources", "cron-test", "Cron.swift")
+    checks = read("swift", "Sources", "cron-test", "Checks.swift")
+    names = ["%03d" % i for i in range(copies)]
+    for n in names:
+        lines += write(root, "Sources/cron-test/Cron%s.swift" % n, module.replace("enum Cron {", "enum Cron%s {" % n))
+        lines += write(root, "Sources/cron-test/Checks%s.swift" % n,
+                       checks.replace("func checks()", "func checks%s()" % n).replace("Cron.", "Cron%s." % n))
+    write(root, "Sources/cron-test/main.swift", "import Darwin\n\nvar failed = 0\n"
+          + "".join("failed += checks%s()\n" % n for n in names)
+          + 'if failed > 0 {\n    print("\\(failed) failed")\n    exit(1)\n}\nprint("passed")\n')
+    return lines
+
+
+# language: (generator, build + checks command, build folders, file and text of the one-function edit)
+LANGS = {
+    "rust": (gen_rust, "cargo +1.96.1 test --offline -q", ["target"],
+             "src/m000.rs", "\npub fn edited() -> u8 {\n    1\n}\n"),
+    "goose": (gen_goose, "GOOSE_HOME=$PWD/.goose-home %s build cron_test.goose --include wsx_c.h -o out/cron_test"
+              " && out/cron_test" % GOOSE, [".goose-home", "out"],
+              "cron000.goose", "\nfn edited() -> i64 { return 1; }\n"),
+    "goose-debug": (gen_goose, "GOOSE_HOME=$PWD/.goose-home %s build cron_test.goose --debug --include wsx_c.h"
+                    " -o out/cron_test && out/cron_test" % GOOSE, [".goose-home", "out"],
+                    "cron000.goose", "\nfn edited() -> i64 { return 1; }\n"),
+    "swift": (gen_swift, "swift build --disable-sandbox --cache-path $PWD/.build/cache -q"
+              " && .build/debug/cron-test", [".build"],
+              "Sources/cron-test/Cron000.swift", "\nfunc edited000() -> Int { 1 }\n"),
+}
+
+
+def timed(command):
+    """Runs a shell command under /usr/bin/time -l; wall s, CPU s and peak RSS MB."""
+    env = dict(os.environ, TZ="UTC")
+    env.pop("RUSTC_WRAPPER", None)
+    run = subprocess.run(["/usr/bin/time", "-l", "/bin/sh", "-c", command], env=env,
+                         stdout=subprocess.PIPE, stderr=subprocess.PIPE, universal_newlines=True)
+    if run.returncode != 0:
+        sys.exit("failed: %s\n%s\n%s" % (command, run.stdout[-2000:], run.stderr[-4000:]))
+    real, user, system = re.search(r"([\d.]+) real\s+([\d.]+) user\s+([\d.]+) sys", run.stderr).groups()
+    rss = int(re.search(r"(\d+)\s+maximum resident set size", run.stderr).group(1))
+    return {"wall_s": round(float(real), 2), "cpu_s": round(float(user) + float(system), 2),
+            "peak_rss_mb": round(rss / 1048576)}
+
+
+def folder_mb(root, folders):
+    kib = 0
+    for folder in folders:
+        out = subprocess.run(["du", "-sk", os.path.join(root, folder)], stdout=subprocess.PIPE, universal_newlines=True)
+        kib += int(out.stdout.split()[0])
+    return round(kib / 1024, 1)
+
+
+def main():
+    lang, copies = sys.argv[1], int(sys.argv[2])
+    generate, command, folders, edit_file, edit_text = LANGS[lang]
+    base = os.path.join(WORK, "%s-%d" % (lang, copies))
+    trees = [base] + ["%s-p%d" % (base, i) for i in range(4)]
+    for tree in trees:
+        shutil.rmtree(tree, ignore_errors=True)
+    result = {"lang": lang, "copies": copies, "lines": generate(base, copies)}
+    result["clean"] = timed("cd %s && mkdir -p out && %s" % (base, command))
+    result["folder_mb"] = folder_mb(base, folders)
+    with open(os.path.join(base, edit_file), "a") as f:
+        f.write(edit_text)
+    result["edit"] = timed("cd %s && %s" % (base, command))
+    shutil.rmtree(base)
+    for tree in trees[1:]:
+        generate(tree, copies)
+    four = timed(" & ".join("(cd %s && mkdir -p out && %s)" % (tree, command) for tree in trees[1:]) + " & wait")
+    result["four"] = {"wall_s": four["wall_s"], "cpu_s": four["cpu_s"]}
+    for tree in trees[1:]:
+        shutil.rmtree(tree)
+    print(json.dumps(result))
+
+
+if __name__ == "__main__":
+    main()

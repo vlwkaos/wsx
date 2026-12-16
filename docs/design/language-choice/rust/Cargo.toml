@@ -1,0 +1,15 @@
+[package]
+name = "sample"
+version = "0.0.0"
+edition = "2021"
+publish = false
+
+[dependencies]
+libc = "0.2"
+
+# ^ wsx's own dev profile (the root Cargo.toml).
+[profile.dev]
+debug = "line-tables-only"
+
+# ^ Not a member of the wsx workspace.
+[workspace]
