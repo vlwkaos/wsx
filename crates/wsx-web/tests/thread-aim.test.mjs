@@ -185,3 +185,25 @@ test("a thread opened at a row stays at it when the task's detail says top later
   page.flush();
   assert.equal(log.scrollTop, at, "the late detail does not take the log to the top");
 });
+
+// ^ The sheet keeps one `ThreadPage` from thread to thread (a Chain row or a `#n` chip opens another
+// task in it): after a row route, the next thread opens by its own `opens`.
+test("the next thread opens by its own opens after a thread opened at a row", () => {
+  place.hash = "#/c/wsx/thread/reply-25";
+  const { dialog, log, rows: nodes } = dialogLog(KEYS);
+  dialog.shown = true;
+  let item = "reply-25";
+  let shownRows = rows.slice(1);
+  const page = mount(() => ThreadPage({ project: 1, item, rows: shownRows, draw: () => null, onClose() {}, onReply() {} }));
+  const ref = walk(page.render()).find((node) => String(node.props?.class).includes("thread-log")).ref;
+  if (typeof ref === "function") ref(log);
+  else ref.current = log;
+  page.flush();
+  assert.equal(log.scrollTop, nodes[KEYS.indexOf("reply-25")].offsetTop - BOX / 2, "at the row the route names");
+  item = "task-9";
+  shownRows = [{ ...rows[0], key: "task-9", opens: "top" }, ...rows.slice(1).map((row) => ({ ...row, thread: "task-9" }))];
+  place.hash = "#/c/wsx/thread/task-9";
+  page.render();
+  page.flush();
+  assert.equal(log.scrollTop, 0, "the other task opens at its top");
+});

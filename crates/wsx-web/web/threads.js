@@ -97,10 +97,12 @@ export function ThreadPage({ project, item: key, rows = [], draw, composer, onCl
   // detail, read for the head, says it by the task's own state (`TaskDetail::opens`).
   const [read, setRead] = useState(/** @type {{ root: string, opens: string } | null} */ (null));
   const opens = rows.find((row) => row.key === root)?.opens ?? (read && read.root === root ? read.opens : null);
-  // ^ A route that names a row (a notification's) opens at that row (below), also after the detail is read.
+  // ^ A route that names a row (a notification's) opens at that row (below), also after the detail is
+  // read; the sheet keeps this page for the next thread, which opens by its own `opens`.
   const aimed = useRef(null);
+  const aimedRoot = useRef(null);
   useEffect(() => {
-    if (key !== root || aimed.current) return;
+    if (key !== root || aimedRoot.current === root) return;
     const log = node.current;
     const row = { ask: () => log?.querySelector(".ask-bubble, .ask-options")?.closest(".bubble"), top: () => log?.children[0] }[opens]?.();
     reveal(row, "start");
@@ -119,6 +121,7 @@ export function ThreadPage({ project, item: key, rows = [], draw, composer, onCl
       const row = find();
       if (!row) return;
       aimed.current = key;
+      aimedRoot.current = root;
       reveal(row);
       markFound(row);
       replaceHash(rootRoute(location.hash, root));
