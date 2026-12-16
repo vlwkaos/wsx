@@ -473,8 +473,9 @@ pub enum ThreadLife {
 }
 
 /// Where a thread opens, decided by what the owner reads next: the one rule both clients follow
-/// (docs/web-client-tasks.md "Task thread"). The web's `ThreadPage` and the TUI's `open_thread`
-/// read it from the thread's root; neither decides it.
+/// (docs/web-client-tasks.md "Task thread"). The web's `ThreadPage` reads it from the thread's
+/// root and does not decide it; the TUI's task thread has no head to open at yet, so it opens at
+/// its newest line whatever this says.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[serde(rename_all = "snake_case")]

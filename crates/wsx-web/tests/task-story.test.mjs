@@ -73,3 +73,13 @@ test("where a task goes shows only what the owner can act on", () => {
   assert.match(read({ ...base, flow: { ...base.flow, after: { task: 3, because: "its checks fail" } } }).text, /Waits on.*to land, its checks fail/);
   assert.doesNotMatch(read({ ...base, state: "landed", flow: { ...base.flow, into: null } }).text, /Lands into|Waits on/);
 });
+
+test("what the owner can do next shows where the state line does not say it", () => {
+  const rest = "2 of 4 checks failed after the worker's retries. Tell its chat, so the worker fixes it.";
+  const withRest = (extra) => read({ ...base, status: { ...base.status, rest }, ...extra }).text;
+  assert.match(withRest({ state: "failed" }), /Tell its chat/);
+  const delivered = { state: "landed", status: { ...base.status, label: "Delivered", rest: "its result is outside the repository: /a/b" }, flow: { ...base.flow, into: null } };
+  assert.match(read({ ...base, ...delivered }).text, /outside the repository: \/a\/b/);
+  assert.doesNotMatch(withRest({ state: "landed", status: { ...base.status, label: "Landed", rest: "on main" } }), /on main/);
+  assert.doesNotMatch(withRest({ state: "closed" }), /Tell its chat/);
+});

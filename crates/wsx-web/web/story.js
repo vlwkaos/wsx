@@ -179,8 +179,11 @@ export function TaskStory({ project, detail, words, facts, children }) {
       ${decisions.length ? html`<p>Decided: ${decisions.map((entry) => `${entry.choice} (${entry.reason})`).join("; ")}.</p>` : null}
     </div>`;
   const open = ["working", "checking", "waiting"].includes(detail.state);
-  // ^ What comes next, for a task that is still going; a wait says it under "Waiting on" (`Running`).
-  const next = (open || detail.state === "ready") && !detail.status.waits_on && detail.status.rest;
+  // ^ What comes next or what to do (a failure's "tell its chat", a delivery's artifacts): every state
+  // but those whose `rest` only repeats the state line (a landing "on main", a closing); a wait says it
+  // under "Waiting on" (`Running`).
+  const repeats = detail.state === "closed" || (detail.state === "landed" && detail.status.label !== "Delivered");
+  const next = !repeats && !detail.status.waits_on && detail.status.rest;
   return html`
     <section class="story" aria-label="Where this task stands">
       ${detail.title && html`<h1 class="story-title">${detail.title}</h1>`}

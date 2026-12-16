@@ -214,8 +214,6 @@ fn detail(task: &Value, rows: &[TaskRow]) -> Vec<Line<'static>> {
             "Goes",
             format!("{}into {into}", step.unwrap_or_default()),
         ));
-    } else if let Some(parent) = flow["parent"].as_u64() {
-        lines.push(row("Parent", format!("#{parent}")));
     }
     let checks = task["checks"]
         .as_array()
@@ -391,6 +389,11 @@ mod tests {
         assert!(texts(&child)
             .iter()
             .any(|line| line.starts_with("Goes") && line.contains("into #2")));
+        let landed_child = serde_json::json!({ "id": 3, "title": "Rows", "state": "landed",
+            "flow": { "into": null, "parent": 2, "place": { "root": 2, "depth": 1 } } });
+        assert!(texts(&landed_child)
+            .iter()
+            .all(|line| !line.starts_with("Goes") && !line.starts_with("Parent")));
     }
 
     /// A task that waits for another: what the owner needs first, one row each, then "Details";
