@@ -330,7 +330,9 @@ def notes_part(pid, notes):
         ok('add', '--kind', 'fact', '--slug', slug, '--text-file', '-', '--source', 'task:1', '--verified-by', 'README.md', text=text, scope=pid)
     for n, text in ((1, 'oldest memo'), (3, 'first memo'), (4, 'second memo text')):
         ok('add', '--kind', 'episode', '--slug', 'memo-%d-x' % n, '--text-file', '-', '--source', 'task:%d' % n, text=text, scope=pid)
-    shown = {'decisions.md': ''.join('- %s %s\n' % (today, w) for w in ('Keep the store in sqlite', 'never   paste secrets  in chat', 'Always ship small changes with a readme.')),
+    # ^ A rule's line is its text, the owner's words quoted after it unless the text holds them.
+    shown = {'decisions.md': ''.join('- %s %s\n' % (today, w) for w in ('Keep the store in sqlite.', 'Never paste secrets in chat. — "never   paste secrets  in chat"',
+                                                                         'Ship small changes with a readme. — "Always ship small changes with a readme."')),
              'context.md': '# proj\nSection line two.\n- #1: oldest memo\n- #3: first memo\n- #4: second memo text\n'}
     for name, text in shown.items():
         check(view(name) == text, (name, view(name)))
@@ -343,7 +345,7 @@ def notes_part(pid, notes):
     new = ['add', '--kind', 'rule', '--slug', 'no-secrets', '--text-file', '-', '--source', 'msg:7', '--verified-by', 'owner:7']
     added = ok(*new, '--words', 'never paste secrets in chat', text='Never paste secrets into chat messages.', scope=pid)
     check([h['slug'] for h in added['similar']][:1] == [rule['slug']] and all(0.09 <= h["score"] <= 1 for h in added['similar']), added)
-    check(view('decisions.md') == shown['decisions.md'] + '- %s never paste secrets in chat\n' % today, view('decisions.md'))
+    check(view('decisions.md') == shown['decisions.md'] + '- %s Never paste secrets into chat messages. — "never paste secrets in chat"\n' % today, view('decisions.md'))
     base = ['add', '--kind', 'rule', '--slug', 'bad-words', '--text-file', '-']
     exits(2, *base, '--source', 'msg:7', '--verified-by', 'owner:7', '--words', 'ship secrets in chat', text='x y z', scope=pid)
     exits(2, *base, '--source', 'msg:7', '--verified-by', 'owner:9', '--words', 'never paste secrets', text='x y z', scope=pid)
@@ -362,7 +364,7 @@ def notes_part(pid, notes):
                '--words', 'never paste secrets', '--supersedes', 'no-secrets', text='Never paste secrets, tokens or keys into chat or logs.', scope=pid)
     check(again['status'] == 'active' and again['slug'] == 'no-secrets-2', again)
     exits(1, 'get', 'no-secrets', scope=pid)
-    check(view('decisions.md').endswith('- %s never paste secrets\n' % today), view('decisions.md'))
+    check(view('decisions.md').endswith('- %s Never paste secrets, tokens or keys into chat or logs. — "never paste secrets"\n' % today), view('decisions.md'))
     exits(1, 'add', '--kind', 'rule', '--slug', 'r3', '--text-file', '-', '--source', 'msg:7', '--verified-by', 'owner:7', '--supersedes', 'no-such',
           text='A third rule.', scope=pid)
     check(view('decisions.md').count('\n') == 3, 'a refused supersedes stores nothing')
