@@ -694,7 +694,7 @@ pub struct RepoState {
     pub checkins: BTreeMap<String, Checkin>,
     /// When each idle chat was last suggested for closing, by name: once a week at most.
     pub suggested_close: BTreeMap<String, u64>,
-    /// The `unix_ms` of the newest process-stop record (`LogEvent::ProcessesStopped`) of each
+    /// The `unix_ms` of the newest process-stop record (`LogEvent::ProcessesStopped`, `CopyHeld`) of each
     /// task already turned into an event. ref: docs/tasks.md "Close"
     pub stops_seen: BTreeMap<u32, u64>,
 }

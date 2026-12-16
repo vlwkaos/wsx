@@ -43,7 +43,7 @@ flowchart LR
 ```
 
 1. **Record before making.** Every thing wsx makes is written to its owner's record before it is made: a task's copy, branch, sessions, previews, check-run scratch folders; a chat's host session per folder; a project's deploy and release copies. One list per owner, in wsx-core.
-2. **One pass ends things.** The project service runs one pass (at start, after every land or close, and on its sweep timer): for each owner that ended, stop its processes and wait until they are gone, then remove its files, then its branch, then the record entry. Each step is idempotent; a failed step stays in the record and the next pass retries it. `task close` becomes "mark ended, run the pass now".
+2. **One pass ends things.** The project service runs one pass (at start, after every land or close, and on its sweep timer): for each owner that ended, look for processes that run in its copy (a copy that one holds stays until it ends, #708; nothing is stopped), then remove its files, then its branch, then the record entry. Each step is idempotent; a failed step stays in the record and the next pass retries it. `task close` becomes "mark ended, run the pass now".
 3. **Ended is wsx's word, not git's.** A landed or closed task's copy is ended because its record says so, not because git finds its branch merged.
 4. **Unknown things.** A folder, branch or session with wsx's naming (`<repo>-t<n>`, `wsx/t<n>`, `task-<chat>`) and no live owner is ended; anything else is flagged once, as today.
 5. The seven paths above become the one pass, plus the owner's manual delete (web Sessions tab, TUI `d`), which calls the same code.
@@ -60,9 +60,9 @@ What does not change: the safety rules of `stale` (never the main checkout, neve
 
 - The owner records are the ones that exist: the task record (copy, branch, state), wsxd's session list (label, folder, exited) and the pid in a run copy's name. A second list beside them could disagree, which is the cause above; the leftovers on this Mac today are in no new list.
 - `stale::leftovers` is the one question; `stale::pass` (repo service), `stale::end_task` (`task close` and the pass) and `stale::census` (ledger `leftovers`) ask it. `stale::stop_leaked`, `copy::remove_orphans` and close's own removal are gone; `close_left_session` stays as a chat start's guard against a doubled label.
-- Processes are found by executable under the copy and by the task's mark `wsx_owner` (worker and checks); a check stops what it left when its shell ends.
+- Processes that hold the copy are found by their current folder or executable under it, and never stopped (#708: a close once killed jobs a worker had detached). The task's mark `wsx_owner` is used only when a check ends: its shell stops what the check left.
 - `copy::remove_folder` removes the folder first and lets git forget it after, so git never forgets a folder that stays.
-- Proof: `crates/wsx/tests/task_cleanup.rs` (crash points `sessions`, `processes`, `files`, `folder`; a pass without wsxd; wsx's naming without an owner; a check's leftover); `a_close_ends_what_a_running_process_writes` fails on the code before (the copy re-created, the writer running).
+- Proof: `crates/wsx/tests/task_cleanup.rs` (crash points `sessions`, `processes`, `files`, `folder`; a pass without wsxd; wsx's naming without an owner; a check's leftover); `a_copy_a_running_process_holds_stays_until_it_ends`: the writer keeps running, the copy and branch stay, and the pass removes them once it ends.
 
 ## Steps (one task, in order)
 

@@ -1,6 +1,6 @@
 fn main() -> std::process::ExitCode {
-    // ^ Whoever started it, wsxd and every session it starts are no task's: a task's end stops
-    // what carries the task's mark (docs/tasks.md "Close"), and no session's wsx acts for an
+    // ^ Whoever started it, wsxd and every session it starts are no task's: a check's end stops
+    // what carries the check's mark (docs/tasks.md "Close"), and no session's wsx acts for an
     // agent (docs/secrets.md "The model"). Removed while only this thread runs.
     std::env::remove_var(wsx_core::process::OWNER_ENV);
     std::env::remove_var(wsx_core::task::owner::ACTOR_ENV);
