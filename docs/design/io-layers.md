@@ -199,7 +199,7 @@ same state). `@` stays the first worked example (B). The bench itself is A.
 | L | guard test `layers.rs` | – | the test |
 
 Dropped from the first plan: the config cache (0.1–0.2 ms) and the snapshot memo (0.2 ms).
-Order against #692 (thread panel: `task.js`, `story.js`, `threads.js`, TUI thread panel): B is in the composer
+Order against #692 (landed at 7c7a6c94; thread panel: `task.js`, `story.js`, `threads.js`, TUI thread panel): B is in the composer
 (`tasks.js`), not those files. C, D, H, I, J are core, CLI and wsxd Rust. E, F, G, K touch `chats.rs`,
 `needs.rs`, `tasks.rs`, not the thread panel, but come after #692 when it changes `thread.rs`. Step by step,
 nothing here reorders #692's files.
@@ -212,7 +212,7 @@ nothing here reorders #692's files.
 4. Reads in a new `task/read/` directory. **Pick: new directory**; git and wsxd facts stay with their owners
    (`git/`, `runtime/`), re-exported there.
 5. The census and git facts: **Pick: do it**; the numbers rank C and D first.
-6. E–G after #692. **Pick: after.**
+6. E–G after #692. #692 has landed, so nothing waits. **Pick: go on.**
 7. The 168 KB reply of a named chat page: a payload bound. **Pick: a separate task.**
 8. One bench script with a case per area (as built) or one per area. **Pick: one script, cases per area**: one
    state, one JSON, and each step names the case it moves.
