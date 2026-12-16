@@ -70,7 +70,7 @@ pub struct ChatRow {
     /// The row's second line (`line`) and whether it is an open question (`asks`).
     pub line: String,
     pub asks: bool,
-    /// The thread of the chat's newest message, which Enter opens (`ChatRow::newest_thread`).
+    /// The thread of the chat's newest message, which Enter opens (`chats_home::row_message`).
     pub thread: Option<String>,
     /// A private chat (`chats::open_rows`): the row says so.
     pub private: bool,
@@ -1300,7 +1300,7 @@ fn build(projects: &[(String, PathBuf)], ledgers: &[Option<&Value>]) -> Vec<Chat
                     last_unix_ms: chat["last_unix_ms"].as_u64().unwrap_or(0),
                     line: line(chat, first, &counts),
                     asks: first.is_some_and(|item| item["kind"] == "question"),
-                    thread: chat["newest_thread"].as_str().map(str::to_string),
+                    thread: chat["message"]["thread"].as_str().map(str::to_string),
                     private: chat["private"] == true,
                     unapplied: chat["unapplied"].as_u64().unwrap_or(0) as usize,
                     busy: false,
@@ -1351,7 +1351,7 @@ fn routines_of(ledgers: &[Option<&Value>]) -> Vec<RoutineRow> {
 }
 
 /// A row's second line, as the web's Home: the most urgent need in words; else the changes not
-/// applied; else the goal; else the last reply; else that nothing needs the owner (or no task yet).
+/// applied; else the goal; else the newest message; else that nothing needs the owner (or no task yet).
 fn line(chat: &Value, need: Option<&Value>, counts: &ChatCounts) -> String {
     let text = |key: &str| chat[key].as_str().filter(|text| !text.is_empty());
     // ^ A reply and a goal are markdown: the row shows their words, not the link syntax.
@@ -1365,7 +1365,9 @@ fn line(chat: &Value, need: Option<&Value>, counts: &ChatCounts) -> String {
         need.and_then(|item| item["line"].as_str()),
         unapplied,
         text("goal"),
-        text("last_reply"),
+        chat["message"]["text"]
+            .as_str()
+            .filter(|text| !text.is_empty()),
     ) {
         (Some(need), ..) => need.to_string(),
         (None, Some(unapplied), ..) => unapplied,
@@ -1382,13 +1384,13 @@ mod tests {
 
     fn chat(name: &str, project: &str, main: bool, at: u64) -> Value {
         json!({ "name": name, "shown": name, "main": main, "projects": [project], "last_unix_ms": at,
-                "counts": { "open": 1 }, "last_reply": format!("{name} said") })
+                "counts": { "open": 1 }, "message": { "text": format!("{name} said") } })
     }
 
     /// Home's second line: the need, else the changes not applied, else the goal, else the last
     /// reply, else the counts line. ref: docs/tasks.md "Chats"
     #[test]
-    fn a_rows_goal_comes_before_its_last_reply() {
+    fn a_rows_goal_comes_before_its_newest_message() {
         let counts = ChatCounts {
             open: 1,
             ..Default::default()
@@ -1403,7 +1405,7 @@ mod tests {
         row["goal"] = json!("");
         row["unapplied"] = Value::Null;
         assert_eq!(line(&row, None, &counts), "a said");
-        row["last_reply"] = Value::Null;
+        row["message"] = Value::Null;
         assert_eq!(line(&row, None, &counts), "Nothing needs you");
     }
 
@@ -1486,10 +1488,18 @@ mod tests {
         // ^ A row opens the thread of the chat's newest message, whatever its second line says.
         let mut threaded = chat("wsx", "wsx", true, 50);
         threaded["goal"] = json!("Keep the invoices exact");
-        threaded["newest_thread"] = json!("task-12");
+        threaded["message"] =
+            json!({ "text": "You: in thread: #12 · ship it", "thread": "task-12" });
         let wsx = json!({ "chats": [threaded] });
         let chats = build(&projects[..1], &[Some(&wsx)]);
         assert_eq!(chats[0].line, "Keep the invoices exact");
+        assert_eq!(chats[0].thread.as_deref(), Some("task-12"));
+        // ^ With no goal the line is that same message, so the words and the thread are one entry.
+        let mut bare = chat("wsx", "wsx", true, 50);
+        bare["message"] = json!({ "text": "You: in thread: #12 · ship it", "thread": "task-12" });
+        let wsx = json!({ "chats": [bare] });
+        let chats = build(&projects[..1], &[Some(&wsx)]);
+        assert_eq!(chats[0].line, "You: in thread: #12 · ship it");
         assert_eq!(chats[0].thread.as_deref(), Some("task-12"));
     }
 

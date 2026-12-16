@@ -4,7 +4,7 @@
 //! which hears what no open chat owns. The repo (files, tasks, rules, memory) is shared; a chat reaches another's context by
 //! search or by `say`. ref: docs/tasks.md "Chats"
 
-use super::chat_host::{ApprovalLine, ChatEntry};
+use super::chat_host::ApprovalLine;
 use super::chats_home;
 use super::store::{self, ChatDir};
 use anyhow::{bail, Context, Result};
@@ -985,8 +985,7 @@ pub fn open_rows(project_id: &str, attention: &super::needs::Attention) -> Vec<(
             let mut row = row(&dir, project_id, main.as_deref(), &registered);
             row.counts = Some(counts.get(dir.name()).copied().unwrap_or_default());
             let tail = dir.read_tail(REPLY_TAIL_BYTES).unwrap_or_default();
-            row.last_reply = last_reply(&tail);
-            row.newest_thread = chats_home::newest_thread(&tail);
+            row.message = chats_home::row_message(&tail);
             (dir, row)
         })
         .collect()
@@ -995,12 +994,6 @@ pub fn open_rows(project_id: &str, attention: &super::needs::Attention) -> Vec<(
 /// How much of a chat's last reply a row shows, and how much of the log's end it reads for it.
 pub const LAST_REPLY_CHARS: usize = 120;
 const REPLY_TAIL_BYTES: u64 = 64 * 1024;
-
-/// The chat's last reply as its row says it (`thread::preview`); none when it has none.
-fn last_reply(tail: &[ChatEntry]) -> Option<String> {
-    let entry = super::thread::news(tail, |_| true)?;
-    Some(super::thread::preview(tail, entry, LAST_REPLY_CHARS).0)
-}
 
 fn row(dir: &ChatDir, project_id: &str, main: Option<&str>, registered: &Registered) -> ChatRow {
     let last = chats_home::last_message_ms(dir);
@@ -1033,13 +1026,12 @@ fn row(dir: &ChatDir, project_id: &str, main: Option<&str>, registered: &Registe
         adapter,
         model,
         counts: None,
-        last_reply: None,
-        newest_thread: None,
+        message: None,
     }
 }
 
 /// A chat as a row: the ledger's, `chat list`'s and the web's Home row's. `agent`, `adapter` and
-/// `model` are left out for a chat on the lead's; `counts`, `last_reply` and `newest_thread` come
+/// `model` are left out for a chat on the lead's; `counts` and `message` come
 /// with `open_rows`.
 #[derive(Debug, Clone, serde::Serialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
@@ -1065,12 +1057,9 @@ pub struct ChatRow {
     pub model: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub counts: Option<super::needs::ChatCounts>,
+    /// The chat's newest message as its row says it and opens it (`chats_home::row_message`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub last_reply: Option<String>,
-    /// The thread of the chat's newest message (`chats_home::newest_thread`): what Home's row
-    /// opens; none when that message is in the main chat.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub newest_thread: Option<String>,
+    pub message: Option<chats_home::RowMessage>,
 }
 
 #[cfg(test)]

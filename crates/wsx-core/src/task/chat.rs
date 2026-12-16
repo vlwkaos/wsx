@@ -1474,7 +1474,7 @@ fn peer_dir(party: &Party) -> Option<ChatDir> {
 }
 
 /// A peer's name as a chat: its title, else its id.
-fn peer_name(party: &Party) -> String {
+pub(super) fn peer_name(party: &Party) -> String {
     peer_dir(party)
         .map(|dir| super::chats::title(&dir))
         .filter(|title| !title.is_empty())
