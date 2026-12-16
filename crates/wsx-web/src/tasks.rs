@@ -1506,7 +1506,14 @@ pub fn mentions(app: &App, scope: &Scope, chat: Option<&str>) -> Outcome<Mention
             // ^ Only the names: not `chat_contacts`, which reads every chat's overview.
             task::chats::open_rows(&other.store, &Attention::default())
                 .into_iter()
-                .filter(|(_, row)| row.listed)
+                // ^ A chat is listed once, under its own project: one that joined other projects
+                // (`chats::join`) is in their rows too (as the TUI's `home::build`).
+                .filter(|(dir, row)| {
+                    row.listed
+                        && (row.main
+                            || task::chats::repos(dir).first().map(String::as_str)
+                                == Some(other.store.as_str()))
+                })
                 .map(|(_, row)| MentionChat {
                     id: row.name,
                     name: row.naming.shown,
