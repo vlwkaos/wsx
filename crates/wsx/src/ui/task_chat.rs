@@ -1236,6 +1236,20 @@ fn muted_lines(
         ]));
         return (lines, None);
     }
+    // ^ A limit's note says its cause once (`why`, a URL and a model id): it wraps, as the web's status line does.
+    if row.kind == RowKind::Note && row.key.starts_with("limit-") {
+        let cells: Vec<text::Cell> = row.text.chars().map(|char| (char, None, faint)).collect();
+        let lines = wrap_cells(&cells, width.max(1))
+            .into_iter()
+            .map(|part| {
+                Line::styled(
+                    part.into_iter().map(|(char, ..)| char).collect::<String>(),
+                    faint,
+                )
+            })
+            .collect();
+        return (lines, None);
+    }
     let mut spans: Vec<Span<'static>> = Vec::new();
     let words = match row.kind {
         RowKind::Talk => {
@@ -2022,6 +2036,23 @@ mod tests {
         assert!(
             opened.iter().any(|line| line.contains("A small one.")),
             "{opened:?}"
+        );
+        // ^ A limit's note is not cut: a cause longer than the row wraps, and its last word is there at a narrow width.
+        let cause = "no stand-in answers: the local model does not answer at http://127.0.0.1:8090: /v1/models does not list model lfm3-coding";
+        let long: Vec<ChatEntry> = vec![serde_json::from_value(serde_json::json!({
+            "unix_ms": 110, "kind": "limit", "until": "10:30", "agent": "claude", "why": cause.strip_prefix("no stand-in answers: ")
+        }))
+        .unwrap()];
+        let rows = rows_of(&long);
+        let narrow = draw(&rows, 0, &HashSet::new());
+        assert!(narrow.len() > 1, "{narrow:?}");
+        assert!(
+            narrow.iter().all(|line| line.chars().count() <= 60),
+            "{narrow:?}"
+        );
+        assert!(
+            narrow.last().unwrap().ends_with("lfm3-coding"),
+            "{narrow:?}"
         );
         // ^ The limit is one line over the message line while it lasts.
         let mut chat = ChatScreen::new("p".into(), PathBuf::from("/nonexistent"), None);
