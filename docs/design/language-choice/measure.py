@@ -1,7 +1,7 @@
 #!/usr/bin/python3
 """The four build numbers of docs/design/language-choice.md, for one language and size.
 
-  /usr/bin/python3 -B docs/design/language-choice/measure.py <rust|goose|goose-debug|swift> <copies>
+  /usr/bin/python3 -B docs/design/language-choice/measure.py <rust|go|goose|goose-debug|swift> <copies>
 
 The sample is the cron module beside this file with its checks, repeated <copies> times under
 different names (24 copies are about 5k lines, 240 about 50k). Each run starts from an empty
@@ -10,7 +10,8 @@ build folder under .work/lang/gen and removes it afterwards. It prints one JSON 
   folder  MB the build left on disk
   edit    the same after one added function in one copy
   four    four copies of the tree built at once: wall s and CPU s
-The Goose compiler is the release archive unpacked under .work/lang/goose-dl (GOOSE below).
+The Goose compiler and the Go toolchain are the release archives unpacked under .work/lang
+(GOOSE and GO below). Go keeps its cache and its home inside the tree it builds.
 """
 import json
 import os
@@ -23,6 +24,9 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.abspath(os.path.join(HERE, "..", "..", ".."))
 WORK = os.path.join(REPO, ".work", "lang", "gen")
 GOOSE = os.path.join(REPO, ".work", "lang", "goose-dl", "goose-v2026.6-macos-arm64", "goose")
+GO = os.path.join(REPO, ".work", "lang", "go-dl", "go", "bin", "go")
+# ^ The sample's top-level Go names: a copy carries its number on each, so 24 copies share a package.
+GO_NAMES = r"\b(LocalTime|At|cronField|Schedule|longest|Parse|parseField|parseNumber|parseByte|errorOf|parsed|moment|Test\w+)\b"
 
 
 def read(*parts):
@@ -75,6 +79,15 @@ def gen_goose(root, copies):
     return lines
 
 
+def gen_go(root, copies):
+    # ^ One package for every 24 copies (about 5k lines): each Go package links its own test program.
+    lines = write(root, "go.mod", read("go", "go.mod"))
+    for i in range(copies):
+        for name in ("cron.go", "cron_test.go"):
+            lines += write(root, "p%03d/c%03d_%s" % (i // 24, i, name), re.sub(GO_NAMES, r"\g<1>%03d" % i, read("go", name)))
+    return lines
+
+
 def gen_swift(root, copies):
     lines = write(root, "Package.swift", read("swift", "Package.swift"))
     module = read("swift", "Sources", "cron-test", "Cron.swift")
@@ -94,6 +107,9 @@ def gen_swift(root, copies):
 LANGS = {
     "rust": (gen_rust, "cargo +1.96.1 test --offline -q", ["target"],
              "src/m000.rs", "\npub fn edited() -> u8 {\n    1\n}\n"),
+    "go": (gen_go, "HOME=$PWD/.gohome GOCACHE=$PWD/.gohome/cache GOPATH=$PWD/.gohome/go GOTOOLCHAIN=local"
+           " GOPROXY=off %s test ./..." % GO, [".gohome"],
+           "p000/c000_cron.go", "\nfunc Edited() int { return 1 }\n"),
     "goose": (gen_goose, "GOOSE_HOME=$PWD/.goose-home %s build cron_test.goose --include wsx_c.h -o out/cron_test"
               " && out/cron_test" % GOOSE, [".goose-home", "out"],
               "cron000.goose", "\nfn edited() -> i64 { return 1; }\n"),
