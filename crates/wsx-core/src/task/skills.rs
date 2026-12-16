@@ -26,6 +26,8 @@ pub struct Skill {
     pub description: String,
     /// The extensions its description writes (`.tsx`): a path ending in one is its work.
     pub exts: Vec<String>,
+    /// One of the project's own skills (`wsx_core::skill`), not the owner's.
+    pub project: bool,
 }
 
 impl Skill {
@@ -80,11 +82,25 @@ impl Index {
                     name,
                     description: front.description,
                     exts,
+                    project: false,
                 })
             })
             .collect();
         skills.sort_by(|a, b| a.name.cmp(&b.name));
         Self(skills)
+    }
+
+    /// The skills of the project's folder joined to this index: the owner's skill of a name
+    /// wins over a project skill of the same name.
+    pub fn with_project(mut self, dir: &Path) -> Self {
+        for mut skill in Self::scan(dir).0 {
+            if self.get(&skill.name).is_none() {
+                skill.project = true;
+                self.0.push(skill);
+            }
+        }
+        self.0.sort_by(|a, b| a.name.cmp(&b.name));
+        self
     }
 
     pub fn len(&self) -> usize {
@@ -243,6 +259,9 @@ pub struct Pick {
     /// a flow: what the review proof asks of a read at any step.
     #[serde(default)]
     pub own: bool,
+    /// A skill of the project, in its own folder (`note`).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub project: bool,
 }
 
 /// What a task's step got and what its worker read, kept in the record.
@@ -332,6 +351,7 @@ pub fn route(index: &Index, step: &WorkflowStep, paths: &[String], flows: &[Flow
                 skill: skill.to_string(),
                 why,
                 own,
+                project: index.get(skill).is_some_and(|s| s.project),
             });
         }
     };
@@ -509,15 +529,17 @@ pub fn record_flow(
     Ok(())
 }
 
-/// The sentence a step's turn gets: the picked skills' files and why.
-pub fn note(dir: &Path, picks: &[Pick]) -> Option<String> {
+/// The sentence a step's turn gets: the picked skills' files and why. `dir` holds the owner's
+/// skills, `project_dir` the project's.
+pub fn note(dir: &Path, project_dir: &Path, picks: &[Pick]) -> Option<String> {
     (!picks.is_empty()).then(|| {
         let files: Vec<String> = picks
             .iter()
             .map(|pick| {
+                let from = if pick.project { project_dir } else { dir };
                 format!(
                     "`{}/SKILL.md` ({})",
-                    dir.join(&pick.skill).display(),
+                    from.join(&pick.skill).display(),
                     pick.why
                 )
             })

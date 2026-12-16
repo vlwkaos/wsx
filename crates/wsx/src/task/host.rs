@@ -2471,8 +2471,13 @@ impl Host {
         // ^ The picks of the step come again: the new conversation never saw them.
         let text = match step
             .and_then(|(_, _, step)| self.record.skills.iter().find(|ran| ran.step == step.name))
-            .and_then(|ran| skills::note(&super::claude::skills_dir(&self.dir.path), &ran.picked))
-        {
+            .and_then(|ran| {
+                skills::note(
+                    &super::claude::skills_dir(&self.dir.path),
+                    &super::claude::project_skills_dir(&self.dir.path),
+                    &ran.picked,
+                )
+            }) {
             Some(note) => format!("{text}\n\n{note}"),
             None => text,
         };
@@ -2536,10 +2541,18 @@ impl Host {
         // ^ The first step's text is made before the agent starts, which is when the link to
         // the owner's skills is made: make it now (it is the same link either way).
         let root = super::claude::config_root(&self.record.project_path).ok()?;
-        let folder = super::claude::skills_link(&self.dir.path, root.as_deref())
-            .ok()
-            .flatten()?;
-        let skills = skills::Index::scan(&folder);
+        let folder = super::claude::skills_dir(&self.dir.path);
+        let _ = super::claude::skills_link(&self.dir.path, root.as_deref());
+        let _ = super::claude::project_skills(
+            &self.dir.path,
+            (
+                &self.record.project_id,
+                &self.record.project,
+                &self.record.project_path,
+            ),
+        );
+        let project_folder = super::claude::project_skills_dir(&self.dir.path);
+        let skills = skills::Index::scan(&folder).with_project(&project_folder);
         if skills.is_empty() {
             return None;
         }
@@ -2572,7 +2585,7 @@ impl Host {
             step.name,
             said.join(", ")
         ));
-        let note = skills::note(&folder, &routed.picks);
+        let note = skills::note(&folder, &project_folder, &routed.picks);
         let read = match self
             .record
             .skills
@@ -2611,7 +2624,8 @@ impl Host {
         ) else {
             return;
         };
-        let index = skills::Index::scan(&super::claude::skills_dir(&self.dir.path));
+        let index = skills::Index::scan(&super::claude::skills_dir(&self.dir.path))
+            .with_project(&super::claude::project_skills_dir(&self.dir.path));
         // ^ Under the kinds each step was routed with: the key its flow is read by.
         let mut flows: Vec<(Vec<String>, skills::Stage, Vec<String>)> = Vec::new();
         for ran in &self.record.skills {
@@ -3370,7 +3384,7 @@ impl Host {
         };
         let events = self.events.clone();
         // ^ The worker learns of a picture in its commits here, before a land refuses it.
-        if let Ok(Some(refusal)) = self.picture_refusal() {
+        if let Ok(Some(refusal)) = self.leak_refusal() {
             self.say("the commits add copies of look pictures: the checks fail");
             let failed = CheckResult {
                 command: "no copies of look pictures in the commits".to_string(),
@@ -4172,16 +4186,17 @@ impl Host {
         view::refuse_open_children(&self.record.project_id, self.record.id, "land")?;
         self.require_committed()?;
         self.require_contracts_kept(auto)?;
-        if let Some(refusal) = self.picture_refusal()? {
+        if let Some(refusal) = self.leak_refusal()? {
             bail!("{refusal}; nothing was landed");
         }
         self.land_on_tip()
     }
 
-    /// The words that refuse a branch whose commits add a copy of a picture wsx sent the owner
-    /// for this task (by its bytes, under any name), or `None`. wsx keeps those itself, so none
-    /// belong in the repository. ref: docs/tasks.md "Looks"
-    fn picture_refusal(&self) -> Result<Option<String>> {
+    /// The words that refuse a branch whose commits add what wsx keeps itself: a copy of a
+    /// picture wsx sent the owner for this task (by its bytes, under any name), or a file under
+    /// a skill folder (`.claude/skills/`), or `None`. Neither belongs in the repository.
+    /// ref: docs/tasks.md "Looks"; docs/skills.md "Store"
+    fn leak_refusal(&self) -> Result<Option<String>> {
         let sent: Vec<_> = TaskDir::open(&self.record.project_id, self.record.id)
             .map(|dir| {
                 pictures::files(&dir)
@@ -4196,14 +4211,29 @@ impl Host {
             &self.record.default_branch,
             &sent,
         )?;
-        Ok((!found.is_empty()).then(|| {
-            format!(
+        let skills = copy::project_skills_added(
+            &self.record.working_copy,
+            "HEAD",
+            &self.record.default_branch,
+        )?;
+        let mut said = Vec::new();
+        if !found.is_empty() {
+            said.push(format!(
                 "the commits add copies of pictures wsx sent the owner for this task: {}. Remove \
                  them (a look's pictures go in .work/look/, which git ignores) and rewrite the \
                  branch so no commit has them",
                 found.join(", ")
-            )
-        }))
+            ));
+        }
+        if !skills.is_empty() {
+            said.push(format!(
+                "the commits add skill files to the repository: {}. A project's skills are wsx's \
+                 own (`wsx skill propose`, which checks them for secrets and machine paths): \
+                 remove them and rewrite the branch so no commit has them",
+                skills.join(", ")
+            ));
+        }
+        Ok((!said.is_empty()).then(|| said.join("; ")))
     }
 
     /// A change that edits a line of a contract file (`tasks.contracts`) lands only by a land the

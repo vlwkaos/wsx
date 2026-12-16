@@ -9,7 +9,7 @@ use super::agent::{
     self, new_session_id, Agent, AgentLine, Ask, Launch, Next, TurnResult, PROMPT_CACHE_MS,
 };
 use super::boundary::Boundary;
-use super::claude::{account_env, config_root, skills_link, skills_note};
+use super::claude::{account_env, config_root, project_skills, skills_link, skills_note};
 use super::{broker, claude, floor, hosting, limit, notes};
 use anyhow::{Context, Result};
 use std::collections::BTreeMap;
@@ -2052,6 +2052,10 @@ impl ChatRunner {
             }
         }
         let skills = skills_link(&self.dir.path, root.as_deref())?;
+        let project_skills = project_skills(
+            &self.dir.path,
+            (&self.dir.project_id, &self.project, &self.main),
+        );
         let settings = load_task_config(&self.main).unwrap_or_default();
         let note = private.then(|| private_note(&self.dir.path, &self.main, copy.as_deref()));
         let text = match policy.answers_only() {
@@ -2063,7 +2067,7 @@ impl ChatRunner {
                 let text = super::instructions::instructions(
                     &self.project,
                     &notes,
-                    &skills_note(skills.as_deref()),
+                    &skills_note(skills.as_deref(), project_skills.as_deref()),
                     (&settings.workflow, policy.role),
                 );
                 let text = chat_preamble(

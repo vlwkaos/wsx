@@ -33,6 +33,9 @@ pub struct ClaudeAgent {
 /// The link to the owner's skills in a task's or chat's folder. The name stays from the Claude
 /// plugin it was: a resumed conversation's prompt names this path.
 const SKILLS_LINK: &str = "skills-plugin/skills";
+/// The project's own skills (`wsx_core::skill`), copied into a task's or chat's folder at each
+/// launch: only the ones in the index that pass the content check.
+const PROJECT_SKILLS: &str = "skills-plugin/project-skills";
 
 /// The agent account of the project at `project`: its profile's `CLAUDE_CONFIG_DIR`, None
 /// for the host's own. A config wsx cannot read stops the start: a guess could pick the
@@ -102,17 +105,62 @@ pub(super) fn skills_link(folder: &Path, root: Option<&Path>) -> Result<Option<P
     Ok(Some(link))
 }
 
-/// The sentence of an agent's instructions about the skills behind `link` (`skills_link`):
-/// their names only.
-pub(super) fn skills_note(link: Option<&Path>) -> String {
-    let Some(link) = link else {
-        return String::new();
+/// The project's skills as the folder `folder` gets them: `current/` of the project's skill
+/// store (served after the content check) copied to `skills-plugin/project-skills`, replacing
+/// what a launch before left. None when the project has none. ref: docs/skills.md "Delivery"
+pub(super) fn project_skills(
+    folder: &Path,
+    (id, name, root): (&str, &str, &Path),
+) -> Option<PathBuf> {
+    use wsx_core::skill::SkillStore;
+    let dest = folder.join(PROJECT_SKILLS);
+    // ^ The agent writes its folder, the host writes here outside the boundary: a link in the
+    // parent's place would lead the removal below to any folder named `project-skills`.
+    if let Some(parent) = dest.parent() {
+        if parent
+            .symlink_metadata()
+            .is_ok_and(|meta| meta.is_symlink())
+        {
+            std::fs::remove_file(parent).ok()?;
+        }
+    }
+    let _ = std::fs::remove_dir_all(&dest);
+    let settings = crate::cli::load_config()
+        .map(|c| c.skills)
+        .unwrap_or_default();
+    let store = SkillStore::open(id, name, root, settings, super::owner_skill_names()).ok()?;
+    store.serve().ok()?;
+    let mut any = false;
+    for entry in std::fs::read_dir(store.current_dir()).ok()?.flatten() {
+        let text = std::fs::read(entry.path().join("SKILL.md")).ok()?;
+        let target = dest.join(entry.file_name());
+        wsx_core::fs_util::private_dir(&target).ok()?;
+        std::fs::write(target.join("SKILL.md"), text).ok()?;
+        any = true;
+    }
+    any.then_some(dest)
+}
+
+/// The sentence of an agent's instructions about the skills behind `link` (`skills_link`) and
+/// the project's own (`project_skills`): their names only.
+pub(super) fn skills_note(link: Option<&Path>, project: Option<&Path>) -> String {
+    let mut note = match link {
+        Some(link) => format!(
+            "The owner's skills are not listed: read `{}/<name>/SKILL.md` when one fits. Skills: {}. ",
+            link.display(),
+            skill_names(link).join(", ")
+        ),
+        None => String::new(),
     };
-    format!(
-        "The owner's skills are not listed: read `{}/<name>/SKILL.md` when one fits. Skills: {}. ",
-        link.display(),
-        skill_names(link).join(", ")
-    )
+    if let Some(project) = project {
+        note.push_str(&format!(
+            "This project's own skills, written for it: read `{}/<name>/SKILL.md` when one fits. \
+             Project skills: {}. ",
+            project.display(),
+            skill_names(project).join(", ")
+        ));
+    }
+    note
 }
 
 /// The names of the skills in the folder `skills`, sorted: the folders that hold a `SKILL.md`.
@@ -156,6 +204,11 @@ pub(super) fn skills_dir(folder: &Path) -> PathBuf {
     folder.join(SKILLS_LINK)
 }
 
+/// The folder of the project's skills in the task folder `folder`.
+pub(super) fn project_skills_dir(folder: &Path) -> PathBuf {
+    folder.join(PROJECT_SKILLS)
+}
+
 /// The files of the skills `names` behind the link in the task folder `folder`, those the
 /// owner has.
 pub(super) fn skill_files(folder: &Path, names: &[&str]) -> Vec<PathBuf> {
@@ -169,9 +222,8 @@ pub(super) fn skill_files(folder: &Path, names: &[&str]) -> Vec<PathBuf> {
 pub(super) fn skill_read(path: &str) -> Option<&str> {
     let file = Path::new(path);
     let skill = file.parent().filter(|_| file.ends_with("SKILL.md"))?;
-    skill
-        .parent()?
-        .ends_with(SKILLS_LINK)
+    let listed = skill.parent()?;
+    (listed.ends_with(SKILLS_LINK) || listed.ends_with(PROJECT_SKILLS))
         .then(|| skill.file_name()?.to_str())?
 }
 
@@ -183,6 +235,10 @@ impl Launch {
         let settings = load_task_config(&record.project_path).map_err(anyhow::Error::msg)?;
         let root = config_root(&record.project_path)?;
         let skills = skills_link(folder, root.as_deref())?;
+        let project_skills = project_skills(
+            folder,
+            (&record.project_id, &record.project, &record.project_path),
+        );
         let env: Vec<(String, std::ffi::OsString)> = record
             .env
             .iter()
@@ -207,8 +263,11 @@ impl Launch {
             .skills(root.as_deref())
             .broker(broker);
         let structured = record.adapter == "claude";
-        let mut instructions =
-            worker_instructions(record, &settings.workflow, &skills_note(skills.as_deref()));
+        let mut instructions = worker_instructions(
+            record,
+            &settings.workflow,
+            &skills_note(skills.as_deref(), project_skills.as_deref()),
+        );
         // ^ An adapter without structured output reports through the broker (host.rs
         // `reported`); the schema is the same. ref: docs/tasks.md "Agents"
         if !structured {
@@ -1027,6 +1086,15 @@ mod skill_tests {
         assert_eq!(skill_read(&format!("{listed}/vet/SKILL.md")), Some("vet"));
         assert_eq!(skill_read(&format!("{listed}/vet/notes.md")), None);
         assert_eq!(skill_read("/elsewhere/vet/SKILL.md"), None);
+        let project = "/t/1/skills-plugin/project-skills";
+        assert_eq!(
+            skill_read(&format!("{project}/release/SKILL.md")),
+            Some("release")
+        );
+        assert_eq!(
+            skill_read("/t/1/skills-plugin/other/release/SKILL.md"),
+            None
+        );
     }
 
     /// Every worker adapter is told, by the one worker prompt, to put a marker for each picture

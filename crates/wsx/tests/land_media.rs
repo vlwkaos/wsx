@@ -3,7 +3,9 @@
 //! under any name and even one a later commit deletes; any other image lands; the worker's checks
 //! fail with the same list first; and a look picture written to `.work/look/` is kept in
 //! `captures/` while the copy stays clean. Through the real CLI and the fake worker.
-//! ref: docs/tasks.md "Looks"
+//! A land also refuses a commit that adds a file under a skill folder (`.claude/skills/`): a
+//! project's skills are wsx's own data, never the repository's.
+//! ref: docs/tasks.md "Looks"; docs/skills.md "Store"
 mod common;
 
 use common::Fixture;
@@ -81,6 +83,22 @@ fn a_land_refuses_a_look_picture_a_later_commit_deletes() {
     in_copy(&fixture, &copy, &["commit", "-qm", "no picture"]);
     let said = land_refused(&fixture, &id);
     assert!(said.contains("docs/Shot.PNG"), "{said}");
+}
+
+#[test]
+fn a_land_refuses_a_skill_added_to_the_repository() {
+    let fixture = Fixture::new();
+    let id = fixture.new_task("WORK a.txt");
+    fixture.settled(&id);
+    commit_file(
+        &fixture,
+        &id,
+        ".claude/skills/release/SKILL.md",
+        b"---\nname: release\n---\n",
+    );
+    let said = land_refused(&fixture, &id);
+    assert!(said.contains(".claude/skills/release/SKILL.md"), "{said}");
+    assert!(said.contains("wsx skill propose"), "{said}");
 }
 
 #[test]

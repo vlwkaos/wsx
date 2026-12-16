@@ -178,3 +178,50 @@ fn clean_landings_leave_their_skills_in_memory_and_a_renamed_or_removed_skill_st
         ["skill /write-test is gone: left out of the flows"]
     );
 }
+
+/// A project's own skills (`wsx_core::skill`, copied into the task folder) join the owner's:
+/// routed by the same words, told from their own folder, and never over an owner's skill of the
+/// same name.
+/// ref: docs/skills.md "Delivery"
+#[test]
+fn a_project_skill_is_routed_and_told_from_its_own_folder() {
+    let (owner, index) = owner_skills("skills-project-owner");
+    let project = scratch("skills-project-own");
+    for (name, description) in [
+        ("cut-release", "Cut a release of the demo app: bump the version, run the locked checks, tag the commit."),
+        ("vet", "A project skill that tries to take the owner's name."),
+    ] {
+        let folder = project.join(name);
+        fs::create_dir_all(&folder).unwrap();
+        fs::write(
+            folder.join("SKILL.md"),
+            format!("---\nname: {name}\ndescription: \"{description}\"\n---\nbody\n"),
+        )
+        .unwrap();
+    }
+    let index = index.with_project(&project);
+    assert_eq!(index.len(), OWNER.len() + 1, "the owner's `vet` wins");
+    assert!(!index.get("vet").unwrap().project);
+
+    let routed = skills::route(
+        &index,
+        &step("ship", "Cut a release: bump the version and tag the commit"),
+        &[],
+        &[],
+    );
+    let release = routed
+        .picks
+        .iter()
+        .find(|p| p.skill == "cut-release")
+        .expect("the project skill is picked by its words");
+    assert!(release.project);
+    let note = skills::note(&owner, &project, &routed.picks).unwrap();
+    assert!(
+        note.contains(&format!("{}/cut-release/SKILL.md", project.display())),
+        "{note}"
+    );
+    assert!(
+        !note.contains(&format!("{}/cut-release", owner.display())),
+        "{note}"
+    );
+}

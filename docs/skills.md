@@ -46,6 +46,14 @@ stateDiagram-v2
 
 Only active and stale skills are in `current/`. A stale one stays served, so a read can bring it back; routing does not pick it.
 
+## Delivery
+
+At each launch of a task or chat of the project the host runs `serve` (the index is rebuilt from the store, every file checked again) and copies `current/` to `skills-plugin/project-skills/` in the task's or chat's folder, next to the link to the owner's skills. The instructions add one sentence with the names: "This project's own skills ... read `<folder>/<name>/SKILL.md`". Every adapter reads files by path, so Claude, Codex and Pi get them the same way; panes of agents started by hand are not served.
+
+Routing (`task::skills`, docs/design/skill-routing/README.md) scans both folders into one index and ranks them with the same words; a pick of a project skill says so (`Pick.project`) and its path is in the project folder. The owner's skill of a name wins over a project skill of the same name. A copy is what the agent reads: the agent may edit its own copy, which changes nothing in the store.
+
+A land refuses a branch whose commits add a file under `.claude/skills/` or `.agents/skills/` (`copy::project_skills_added`, with the refusal of the look pictures): a skill written into the repository would go out with the code around the content check. Skills that were already in the repository stay.
+
 ## Commands
 
 `wsx skill <command> [--scope <project id>] [--json]`; the project of the current folder when no scope is given. Exit codes are memory's: 1 not found, 2 refused (the cause is named), 3 store.

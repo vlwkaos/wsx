@@ -515,6 +515,38 @@ pub fn sent_pictures_added(
     Ok(found)
 }
 
+/// The folders where an agent keeps skills in a repository: a project's skills are wsx's own
+/// data (`wsx_core::skill`), never the repository's.
+const SKILL_FOLDERS: [&str; 2] = [".claude/skills/", ".agents/skills/"];
+
+/// The files that any commit of `fork..head` adds under `SKILL_FOLDERS`, even one a later commit
+/// deletes: a skill written there would go out with the code, around the skill store's content
+/// check. Sorted. ref: docs/skills.md "Store"
+pub fn project_skills_added(repo: &Path, head: &str, default_branch: &str) -> Result<Vec<String>> {
+    let range = format!("{}..{head}", fork_point(repo, head, default_branch)?);
+    let text = read(
+        repo,
+        &[
+            "log",
+            "--no-renames",
+            "--diff-filter=A",
+            "--name-only",
+            "-z",
+            "--format=",
+            &range,
+        ],
+    )?;
+    let mut found: Vec<String> = text
+        .split('\0')
+        .map(|path| path.trim_matches('\n'))
+        .filter(|path| SKILL_FOLDERS.iter().any(|folder| path.starts_with(folder)))
+        .map(str::to_string)
+        .collect();
+    found.sort();
+    found.dedup();
+    Ok(found)
+}
+
 /// Keep `.work` out of git in every copy and the main checkout (the common `info/exclude`), so
 /// a worker's look pictures there are never committed or shown as changes. Idempotent.
 fn exclude_scratch(main: &Path) -> Result<()> {
