@@ -90,6 +90,8 @@ def notices(tasks, end):
 
 
 def main():
+    if len(sys.argv) < 4:
+        sys.exit(__doc__)
     store, main_checkout, work = sys.argv[1], os.path.abspath(sys.argv[2]), os.path.abspath(sys.argv[3])
     option = lambda name, default: sys.argv[sys.argv.index(name) + 1] if name in sys.argv else default
     days, jj = int(option("--days", "14")), option("--jj", None)

@@ -63,4 +63,6 @@
 {"step": "clone", "name": "nr-kaos", "flags": ["--preserve"], "seconds": 0.4, "files": 1260, "df_mb": 2, "at": "2026-12-17 01:46:44"}
 {"step": "private", "folder": "nr-kaos", "files": 1260, "apparent_mb": 71, "private_mb": 0}
 {"step": "private", "after": "one-file change", "folder": "nr-kaos", "files": 1260, "apparent_mb": 71, "private_mb": 0}
-{"step": "private", "after": "a day, no file written", "folder": "wsx-t705/target", "files": 44462, "apparent_mb": 5280, "private_mb": 268, "at": "2026-12-17 01:56:16"}
+{"step": "private", "after": "4 hours, no file written", "folder": "wsx-t705/target", "files": 44462, "apparent_mb": 5280, "private_mb": 268, "at": "2026-12-17 01:56:16"}
+{"step": "private", "after": "the host's first check run, files it wrote", "folder": "wsx-t705/target", "files": 1642, "unread": 0, "apparent_mb": 1421, "private_mb": 1094, "at": "2026-12-17 06:34:00"}
+{"step": "private", "after": "the host's first check run, files left from the clone", "folder": "wsx-t705/target", "files": 15808, "unread": 0, "apparent_mb": 2128, "private_mb": 0, "at": "2026-12-17 06:34:00"}

@@ -13,7 +13,9 @@ is not written. `run` times a command in it. Every step appends one JSON line to
 
 Disk is read two ways, because other builds on the machine move `df` meanwhile:
 - `df_mb`: free space before minus after, the whole volume's truth, noisy.
-- `new_mb`: bytes of files the step wrote (a new inode, so no block is shared), exact.
+- `new_mb`: bytes of the files the step wrote. An upper bound: a file the build made by copying
+  another (cargo's copy of a finished binary) is a clone and shares its blocks. `private-size.py`
+  reads what the folder really holds.
 """
 import json
 import os
@@ -66,6 +68,13 @@ def entries(folder, skip):
     return sorted(os.path.join(folder, name) for name in os.listdir(folder) if name not in skip)
 
 
+def copy_path(work, name):
+    """`<work>/<name>`. Any other shape of `name` (`..`, a path) would reach outside `<work>`."""
+    if name in ("", ".", "..") or name != os.path.basename(name):
+        sys.exit(f"not a folder name inside {work}: {name!r}")
+    return os.path.join(work, name)
+
+
 def cp_clone(sources, destination, preserve):
     """`cp -c -R` as wsx does; with `--preserve` also `-p`, which keeps each folder's mtime."""
     os.makedirs(destination, exist_ok=True)
@@ -76,7 +85,7 @@ def cp_clone(sources, destination, preserve):
 
 def clone(work, main, name, flags):
     preserve = "--preserve" in flags
-    copy = os.path.join(work, name)
+    copy = copy_path(work, name)
     before, start = free_kb(work), time.time()
     subprocess.check_call(["git", "clone", "--shared", "--no-checkout", "--quiet", main, copy])
     head = subprocess.check_output(["git", "-C", main, "rev-parse", "HEAD"], text=True).strip()
@@ -101,7 +110,7 @@ def clone(work, main, name, flags):
 
 
 def run(work, name, label, command):
-    copy = os.path.join(work, name)
+    copy = copy_path(work, name)
     log = os.path.join(work, f"{name}.{label}.log")
     before, start = free_kb(work), time.time()
     wall, cpu, code = timed(command, copy, log=log)
@@ -115,23 +124,26 @@ def run(work, name, label, command):
 
 
 def remove(work, name):
-    copy = os.path.join(work, name)
+    copy = copy_path(work, name)
     before = free_kb(work)
     subprocess.call(["rm", "-rf", copy])
     record(work, {"step": "remove", "name": name, "freed_df_mb": round((free_kb(work) - before) / 1024)})
 
 
 def main():
-    work, step = os.path.abspath(sys.argv[1]), sys.argv[2]
-    os.makedirs(work, exist_ok=True)
-    if step == "clone":
-        clone(work, os.path.abspath(sys.argv[3]), sys.argv[4], sys.argv[5:])
-    elif step == "run":
-        run(work, sys.argv[3], sys.argv[4], sys.argv[sys.argv.index("--") + 1:])
-    elif step == "remove":
-        remove(work, sys.argv[3])
+    args = sys.argv[1:]
+    step = args[1] if len(args) > 2 else None
+    if step == "clone" and len(args) > 3:
+        job = lambda work: clone(work, os.path.abspath(args[2]), args[3], args[4:])
+    elif step == "run" and args[4:5] == ["--"] and len(args) > 5:
+        job = lambda work: run(work, args[2], args[3], args[5:])
+    elif step == "remove" and len(args) == 3:
+        job = lambda work: remove(work, args[2])
     else:
         sys.exit(__doc__)
+    work = os.path.abspath(args[0])
+    os.makedirs(work, exist_ok=True)
+    job(work)
 
 
 if __name__ == "__main__":

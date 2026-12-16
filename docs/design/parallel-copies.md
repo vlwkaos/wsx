@@ -23,7 +23,7 @@ The first check run is `cargo build -p wsx -p wsx-daemon`, `cargo nextest run --
 
 **Build first:** keep a clone's build output valid (section "What keeps a clone valid"). It is one task in wsx's copy layer, for every project, and one small task for two build scripts of the wsx repo. Estimated cost: two tasks, about 10 to 20 USD at the last 14 days' mean of 5.04 USD a task (635 USD over 126 tasks, median 3.19 USD). It removes 236 CPU-s and 1.7 GB from every new copy of wsx and ends the cold builds after a reclaim.
 
-**Then, the owner's decision:** stop making tasks wait for files. 14 of the 39 waits that landed met no text of anything that landed meanwhile (39.6 h waited for nothing). The other 25 (181.2 h) touch text that landed meanwhile: up to a conflict each, a worker turn of median 1.7 min and 0.21 USD.
+**Then, the owner's decision:** stop making tasks wait for files. 14 of the 39 landed tasks that waited met no text of anything that landed meanwhile (39.6 h waited for nothing). The other 25 (181.2 h) touch text that landed meanwhile: up to a conflict each, a worker turn of median 1.7 min and 0.21 USD.
 
 **Not jj.** It passes the bar (waiting −80% or more, no extra build failure) only because the waits go, which git does as well.
 
@@ -57,9 +57,9 @@ The 12-08 figures were not reproduced for that date. `trigger: disk` is read as 
 
 Making the clone takes 8 to 19 s for wsx (35,000 to 55,000 files), 10 to 12 s for pizzahouse and 0.4 to 0.5 s for kaos: the time follows the number of files. A rebuild writes a unit's files under the same names, so a copy's own disk stays near 1.5 GB and does not grow with each rebuild.
 
-`df` could not show any of this: other tasks' builds moved the free space by gigabytes within one step (between −4,621 and +2,546 MB for steps that wrote under 1 GB). So each step is counted by the files it wrote (`new_mb`) and each folder by its private size.
+`df` could not show any of this: other tasks' builds moved the free space by gigabytes within one step (between −4,621 and +2,546 MB for steps that wrote under 1 GB). So each step is counted by the files it wrote (`new_mb`) and each folder by its private size. Files written is an upper bound: cargo copies each finished binary out of `deps/`, and on APFS that copy is a clone. The host's first check run in this task's copy wrote 1,421 MB in 1,642 files, of which the copy owns 1,094 MB.
 
-One limit of the private size: blocks that main has dropped and several clones still share count for none of them. Main's own prune and rebuilds replace its files, so the share decays with time. The last clone left holding such blocks then owns them: this task's copy wrote no file under `target/` and a day later owns 268 MB there.
+One limit of the private size: blocks that main has dropped and several clones still share count for none of them. Main's own prune and rebuilds replace its files, so the share decays with time. The last clone left holding such blocks then owns them: this task's copy wrote no file under `target/` and four hours after it was made owned 268 MB there. The host's check run then removed 28,654 of the cloned files, and the 15,808 that stay own 0 MB again.
 
 ### Why cargo rebuilds in a clone
 
