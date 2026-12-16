@@ -584,6 +584,34 @@ impl ProcArgs {
     }
 }
 
+/// The process's current folder; none for another user's process or one that ended.
+#[cfg(target_os = "macos")]
+pub fn cwd(pid: libc::pid_t) -> Option<PathBuf> {
+    // SAFETY: a zeroed proc_vnodepathinfo is plain data.
+    let mut vnodes: libc::proc_vnodepathinfo = unsafe { std::mem::zeroed() };
+    let size = std::mem::size_of::<libc::proc_vnodepathinfo>() as i32;
+    // SAFETY: `vnodes` holds `size` bytes, which proc_pidinfo fills at most.
+    let read = unsafe {
+        libc::proc_pidinfo(
+            pid,
+            libc::PROC_PIDVNODEPATHINFO,
+            0,
+            (&mut vnodes as *mut libc::proc_vnodepathinfo).cast(),
+            size,
+        )
+    };
+    (read == size).then(|| {
+        // SAFETY: the kernel ends the path with a NUL within the 1024 bytes.
+        let path = unsafe { std::ffi::CStr::from_ptr(vnodes.pvi_cdir.vip_path.as_ptr().cast()) };
+        PathBuf::from(path.to_string_lossy().into_owned())
+    })
+}
+
+#[cfg(not(target_os = "macos"))]
+pub fn cwd(pid: libc::pid_t) -> Option<PathBuf> {
+    std::fs::read_link(format!("/proc/{pid}/cwd")).ok()
+}
+
 /// The wsxd argument of a resumable session's supervisor, which no search here finds.
 /// ref: crates/wsx-daemon/src/lib.rs `RESUME_SUPERVISOR_ARG`
 #[cfg(target_os = "macos")]
@@ -872,12 +900,14 @@ pub fn owned_by(mark: &str, owner: &str) -> bool {
         .is_some_and(|rest| rest.is_empty() || rest.starts_with(':'))
 }
 
-/// A process of this user, other than the caller, that the caller may signal: its executable
-/// and its `OWNER_ENV` mark when its environment can be read (an Apple system binary's cannot).
+/// A process of this user, other than the caller, that the caller may signal: its executable,
+/// its current folder, and its `OWNER_ENV` mark when its environment can be read (an Apple
+/// system binary's cannot).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Seen {
     pub pid: libc::pid_t,
     pub path: PathBuf,
+    pub cwd: Option<PathBuf>,
     pub mark: Option<String>,
 }
 
@@ -895,7 +925,12 @@ pub fn scan() -> Vec<Seen> {
                 return None;
             }
             let mark = reader.mark(pid);
-            Some(Seen { pid, path, mark })
+            Some(Seen {
+                pid,
+                path,
+                cwd: cwd(pid),
+                mark,
+            })
         })
         .collect()
 }
@@ -923,6 +958,23 @@ pub fn owned(seen: &[Seen], roots: &[PathBuf], owner: Option<&str>) -> Vec<Stopp
                         .as_deref()
                         .is_some_and(|mark| owned_by(mark, owner))
                 })
+        })
+        .map(|one| Stopped {
+            pid: one.pid,
+            path: one.path.clone(),
+        })
+        .collect()
+}
+
+/// The processes that hold the folders `roots` (`root_set`): their current folder or their
+/// executable lies under one. Nothing is removed under them, and nothing stops them.
+pub fn holding(seen: &[Seen], roots: &[PathBuf]) -> Vec<Stopped> {
+    seen.iter()
+        .filter(|one| {
+            roots.iter().any(|root| {
+                one.path.starts_with(root)
+                    || one.cwd.as_ref().is_some_and(|cwd| cwd.starts_with(root))
+            })
         })
         .map(|one| Stopped {
             pid: one.pid,

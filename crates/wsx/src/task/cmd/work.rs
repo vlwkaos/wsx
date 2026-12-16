@@ -616,18 +616,22 @@ pub(crate) fn close(dir: &TaskDir, discard: bool, json: bool) -> Result<()> {
             "discarded": discard,
             "dropped": dropped,
             "sessions_removed": ended.sessions.iter().map(|session| session.0).collect::<Vec<_>>(),
-            "processes_stopped": ended.stopped.iter().map(|one| json!({"pid": one.pid, "path": one.path})).collect::<Vec<_>>(),
+            "copy_held": ended.held.iter().map(|one| json!({"pid": one.pid, "path": one.path})).collect::<Vec<_>>(),
             "working_copy_removed": ended.folder,
             "branch_deleted": ended.branch,
             "cleanup_pending": pending,
         }));
     }
     let done = stale::ended_words(&ended, &record).unwrap_or_else(|| "nothing was left".into());
-    let stopped = match ended.stopped.len() {
+    let held = match ended.held.len() {
         0 => String::new(),
-        count => format!(", stopped {count} process(es)"),
+        _ => format!(
+            ", but {} stays while these run in it: {}; the repo service removes it once they end",
+            record.working_copy.display(),
+            wsx_core::process::stopped_words(&ended.held)
+        ),
     };
-    println!("task t{} closed; {done}{stopped}", record.id);
+    println!("task t{} closed; {done}{held}", record.id);
     if let Some(dropped) = dropped {
         println!("{dropped}");
     }

@@ -131,6 +131,13 @@ pub fn line(event: &LogEvent) -> Option<(&'static str, String)> {
                 crate::process::stopped_words(processes)
             ),
         ),
+        LogEvent::CopyHeld { processes, .. } => (
+            "kept",
+            format!(
+                "the copy stays while these run in it: {}",
+                crate::process::stopped_words(processes)
+            ),
+        ),
         _ => return None,
     })
 }

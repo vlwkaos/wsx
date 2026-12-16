@@ -1,21 +1,22 @@
 //! The end of what a task left is the cleanup pass's: a closer killed at any step of it, or a
 //! pass that runs while wsxd is down, leaves leftovers that the next pass of the repo service
-//! ends by itself, until the census counts none. A process the task left keeps writing in its
-//! copy, as a check-run's scenario driver did on #581 and #584, whose copies outlived their
-//! close. ref: docs/tasks.md "Close"
+//! ends by itself, until the census counts none. A process that runs in the copy (as a check-run's
+//! scenario driver did on #581 and #584) is never stopped: the copy stays until it ends.
+//! ref: docs/tasks.md "Close"
 mod common;
 
 use common::Fixture;
 use std::{
     fs,
+    os::unix::process::CommandExt,
     path::{Path, PathBuf},
     process::{Child, Command, Stdio},
     time::{Duration, Instant},
 };
 
 /// The leftover writer: a process that is not run from the copy (its executable is the
-/// interpreter's) but works in it by its absolute path, with the task's mark, and recreates a
-/// folder there every 20 ms.
+/// interpreter's) but runs in it, detached from the task's process group and with the task's
+/// mark, and recreates a folder there every 20 ms.
 const WRITER: &str = "import os, time
 late = os.path.join(os.getcwd(), '.work', 'late')
 while True:
@@ -33,7 +34,17 @@ struct Closed {
     copy: PathBuf,
     branch: String,
     project_id: String,
+    /// `wsx task show`'s record: the task's `log` among it.
+    task: serde_json::Value,
     writer: Child,
+}
+
+impl Closed {
+    /// The writer ends, as a process of a task does by itself.
+    fn end_writer(&mut self) {
+        let _ = self.writer.kill();
+        let _ = self.writer.wait();
+    }
 }
 
 impl Drop for Closed {
@@ -47,7 +58,8 @@ impl Drop for Closed {
 fn task_with_writer() -> Closed {
     let fixture = Fixture::new();
     let task = fixture.new_task("NOOP");
-    let record = fixture.settled(&task)["record"].clone();
+    let settled = fixture.settled(&task);
+    let record = settled["record"].clone();
     let text = |key: &str| record[key].as_str().expect(key).to_string();
     let (copy, branch, project_id) = (
         PathBuf::from(text("working_copy")),
@@ -57,6 +69,7 @@ fn task_with_writer() -> Closed {
     let writer = Command::new("python3")
         .args(["-c", WRITER])
         .current_dir(&copy)
+        .process_group(0)
         .env("wsx_owner", format!("task:{project_id}:{task}"))
         .stdin(Stdio::null())
         .stdout(Stdio::null())
@@ -74,6 +87,7 @@ fn task_with_writer() -> Closed {
         copy,
         branch,
         project_id,
+        task: settled,
         writer,
     }
 }
@@ -117,37 +131,68 @@ fn branch_exists(fixture: &Fixture, branch: &str) -> bool {
     !fixture.git(&["branch", "--list", branch]).trim().is_empty()
 }
 
-/// After the passes of a repo service: no copy, no branch, no writer, and a census of 0.
+/// After the passes of a repo service: no copy, no branch, and a census of 0.
 fn ends_by_itself(closed: &mut Closed) {
     let mut service = service(&closed.fixture, &closed.project_id);
     let gone = within(Duration::from_secs(60), || {
-        !closed.copy.exists()
-            && !branch_exists(&closed.fixture, &closed.branch)
-            && matches!(closed.writer.try_wait(), Ok(Some(_)))
+        !closed.copy.exists() && !branch_exists(&closed.fixture, &closed.branch)
     });
     let _ = service.kill();
     let _ = service.wait();
     assert!(
         gone,
-        "the pass left: copy {} {}, branch {} {}, writer running {}",
+        "the pass left: copy {} {}, branch {} {}",
         closed.copy.display(),
         closed.copy.exists(),
         closed.branch,
         branch_exists(&closed.fixture, &closed.branch),
-        matches!(closed.writer.try_wait(), Ok(None))
     );
     let (total, words) = census(&closed.fixture);
     assert_eq!(total, 0, "the census after the pass: {words}");
 }
 
-/// #581: a process the task left writes in its copy while it closes. The close ends it before
-/// the copy goes, so nothing is left; on the code before the pass it raced the removal, git
-/// forgot the copy, its folder and branch stayed, and no sweep saw them again.
+/// #581, kaos #14: a process runs in the task's copy while it closes. The close never stops it
+/// and never removes the copy under it: the copy and the branch stay, the close says which
+/// process holds them and the task's log records it once, however many passes find it. Once
+/// it ends, the next pass removes the copy.
 #[test]
-fn a_close_ends_what_a_running_process_writes() {
+fn a_copy_a_running_process_holds_stays_until_it_ends() {
     let mut closed = task_with_writer();
+    let pid = closed.writer.id();
     let output = close(&closed, None);
     assert!(output.status.success(), "{output:?}");
+    let json: serde_json::Value = serde_json::from_slice(&output.stdout).expect("close JSON");
+    assert_eq!(json["working_copy_removed"], false, "{json}");
+    assert_eq!(json["branch_deleted"], false, "{json}");
+    assert_eq!(json["cleanup_pending"], serde_json::Value::Null, "{json}");
+    let held = json["copy_held"].as_array().expect("copy_held");
+    assert!(
+        held.iter()
+            .any(|one| one["pid"].as_u64() == Some(u64::from(pid))),
+        "the close did not name the writer {pid}: {json}"
+    );
+    // ^ Passes of the repo service while the writer runs: they leave it all, and tell nothing
+    // more.
+    let mut service = service(&closed.fixture, &closed.project_id);
+    std::thread::sleep(Duration::from_secs(4));
+    let _ = service.kill();
+    let _ = service.wait();
+    assert!(
+        matches!(closed.writer.try_wait(), Ok(None)),
+        "the writer was stopped"
+    );
+    assert!(
+        closed.copy.exists() && branch_exists(&closed.fixture, &closed.branch),
+        "the copy or the branch went under the writer"
+    );
+    let records = closed
+        .fixture
+        .entries(&closed.task)
+        .iter()
+        .filter(|entry| entry["kind"] == "copy_held")
+        .count();
+    assert_eq!(records, 1, "{}", closed.fixture.log(&closed.task));
+    closed.end_writer();
     ends_by_itself(&mut closed);
 }
 
@@ -159,6 +204,7 @@ fn a_closer_killed_at_any_step_leaves_what_the_next_pass_ends() {
     // copy), before the branch delete.
     for point in ["sessions", "processes", "files", "folder"] {
         let mut closed = task_with_writer();
+        closed.end_writer();
         let output = close(&closed, Some(point));
         assert_eq!(output.status.code(), Some(86), "{point}: {output:?}");
         let (total, words) = census(&closed.fixture);
@@ -172,6 +218,7 @@ fn a_closer_killed_at_any_step_leaves_what_the_next_pass_ends() {
 #[test]
 fn a_pass_without_wsxd_leaves_it_to_the_next() {
     let mut closed = task_with_writer();
+    closed.end_writer();
     let output = close(&closed, Some("sessions"));
     assert_eq!(output.status.code(), Some(86), "{output:?}");
     let stopped = closed.fixture.wsx(&["daemon", "stop", "--force"]);
@@ -195,6 +242,7 @@ fn a_pass_without_wsxd_leaves_it_to_the_next() {
 #[test]
 fn a_pass_killed_mid_way_while_wsxd_restarts_is_finished_by_the_next() {
     let mut closed = task_with_writer();
+    closed.end_writer();
     let output = close(&closed, Some("sessions"));
     assert_eq!(output.status.code(), Some(86), "{output:?}");
     let mut killed = closed
@@ -236,6 +284,7 @@ fn a_pass_killed_mid_way_while_wsxd_restarts_is_finished_by_the_next() {
 #[test]
 fn a_wsxd_a_task_started_outlives_the_task() {
     let mut closed = task_with_writer();
+    closed.end_writer();
     let stopped = closed.fixture.wsx(&["daemon", "stop", "--force"]);
     assert!(stopped.status.success(), "{stopped:?}");
     let started = closed

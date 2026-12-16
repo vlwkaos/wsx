@@ -1059,7 +1059,7 @@ impl Repo {
         });
     }
 
-    /// Tell each process-stop record (`LogEvent::ProcessesStopped`) of a task once, read from its
+    /// Tell each process-stop record (`LogEvent::ProcessesStopped`, `CopyHeld`) of a task once, read from its
     /// log: the stopper writes it before it signals, so a stop whose stopper or service ended
     /// before the line went is told by the next service. Only a task whose copy may hold such
     /// processes is read, and only when its log grew. Without `tell` the records only become
@@ -1085,8 +1085,10 @@ impl Repo {
             self.stop_logs.insert(record.id, length);
             let told = self.observed_stops.get(&record.id).copied().unwrap_or(0);
             for entry in entries {
-                let LogEvent::ProcessesStopped { by, processes } = entry.event else {
-                    continue;
+                let (processes, stopper) = match entry.event {
+                    LogEvent::ProcessesStopped { by, processes } => (processes, Some(by)),
+                    LogEvent::CopyHeld { processes, .. } => (processes, None),
+                    _ => continue,
                 };
                 if entry.unix_ms <= told {
                     continue;
@@ -1095,19 +1097,26 @@ impl Repo {
                 if !tell {
                     continue;
                 }
-                let (line, short) = plain_event(format!(
-                    "pruned: stopped {} {} that outlived task #{} ({}, {}; by {by}): {}",
-                    processes.len(),
-                    if processes.len() == 1 {
-                        "process"
-                    } else {
-                        "processes"
-                    },
-                    record.id,
-                    record.state.as_str(),
-                    record.working_copy.display(),
-                    wsx_core::process::stopped_words(&processes),
-                ));
+                let words = wsx_core::process::stopped_words(&processes);
+                let (line, short) = plain_event(match stopper {
+                    None => format!(
+                        "pruned: kept task #{}'s copy {} while these run in it: {words}; it is removed once they end",
+                        record.id,
+                        record.working_copy.display(),
+                    ),
+                    Some(by) => format!(
+                        "pruned: stopped {} {} that outlived task #{} ({}, {}; by {by}): {words}",
+                        processes.len(),
+                        if processes.len() == 1 {
+                            "process"
+                        } else {
+                            "processes"
+                        },
+                        record.id,
+                        record.state.as_str(),
+                        record.working_copy.display(),
+                    ),
+                });
                 self.emit("", (line, short.quiet()));
             }
         }

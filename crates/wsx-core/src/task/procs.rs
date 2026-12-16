@@ -257,7 +257,7 @@ struct Row {
 #[cfg(target_os = "macos")]
 fn read(detail: bool) -> Vec<Row> {
     use crate::process::{born, pids, ProcArgs};
-    use std::ffi::{c_void, CStr};
+    use std::ffi::c_void;
     use std::sync::OnceLock;
 
     // ^ `pti_total_*` count mach absolute time: ticks on Apple silicon, not ns.
@@ -294,15 +294,7 @@ fn read(detail: bool) -> Vec<Row> {
         let (exe, cwd) = match detail {
             false => (None, None),
             true => {
-                // SAFETY: a zeroed proc_vnodepathinfo is plain data.
-                let mut vnodes: libc::proc_vnodepathinfo = unsafe { std::mem::zeroed() };
-                let size = std::mem::size_of::<libc::proc_vnodepathinfo>();
-                let ptr = (&mut vnodes as *mut libc::proc_vnodepathinfo).cast();
-                let cwd = info(pid, libc::PROC_PIDVNODEPATHINFO, ptr, size).then(|| {
-                    // SAFETY: the kernel ends the path with a NUL within the 1024 bytes.
-                    let path = unsafe { CStr::from_ptr(vnodes.pvi_cdir.vip_path.as_ptr().cast()) };
-                    PathBuf::from(path.to_string_lossy().into_owned())
-                });
+                let cwd = crate::process::cwd(pid);
                 (args.executable(pid), cwd)
             }
         };

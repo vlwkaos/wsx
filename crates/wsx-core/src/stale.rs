@@ -329,24 +329,19 @@ pub fn task_owner(project_id: &str, id: u32) -> String {
     format!("task:{project_id}:{id}")
 }
 
-/// The one stop of the processes task `dir` left in `copy`, its working copy: those whose
-/// executable lies there (a daemon that left the agent's group and cleared its environment)
-/// and, with `marked`, those carrying the task's mark (`task_owner`), such as a check run's
-/// scenario driver. Under the lock of the task's log it records them there
-/// (`ProcessesStopped`, `by` names the stopper) before it signals them, so no stop goes untold:
-/// the repo service tells the lead from the record, also when the stopper or the service ends
-/// first. A stop that cannot be recorded does not happen. It then looks again: one that is
-/// still there fails the stop, so nothing is removed under a running process.
+/// The one stop of the processes that outlived task `dir`'s open copy `copy` once the copy was
+/// gone: those whose executable lay there. Under the lock of the task's log it records them
+/// (`ProcessesStopped`, `by` names the stopper) before it signals them, so no stop goes untold.
+/// It then looks again: one that is still there fails the stop.
 /// ref: docs/tasks.md "Close"
-pub fn stop_outlived(dir: &TaskDir, copy: &Path, by: &str, marked: bool) -> Result<Vec<Stopped>> {
+pub fn stop_outlived(dir: &TaskDir, copy: &Path, by: &str) -> Result<Vec<Stopped>> {
     let log = dir.file(crate::task::store::LOG_FILE);
     let _lock = crate::task::store::open_locked(
         &log,
         std::fs::OpenOptions::new().append(true).create(true),
     )?;
     let roots = process::root_set(&[copy.to_path_buf()]);
-    let owner = marked.then(|| task_owner(&dir.project_id, dir.id));
-    let find = || process::owned(&process::scan(), &roots, owner.as_deref());
+    let find = || process::owned(&process::scan(), &roots, None);
     let found = find();
     if found.is_empty() {
         return Ok(found);
@@ -366,6 +361,42 @@ pub fn stop_outlived(dir: &TaskDir, copy: &Path, by: &str, marked: bool) -> Resu
     }
     Ok(found)
 }
+
+/// The processes that hold task `dir`'s copy `copy` (`process::holding`): the copy stays while
+/// they run, and nothing stops them. Under the lock of the task's log it records them
+/// (`CopyHeld`) unless the last record names the same, so a pass that finds them again tells
+/// nothing. ref: docs/tasks.md "Close"
+fn holders(dir: &TaskDir, copy: &Path, by: &str) -> Result<Vec<Stopped>> {
+    let roots = process::root_set(&[copy.to_path_buf()]);
+    let mut found = process::holding(&process::scan(), &roots);
+    if found.is_empty() {
+        return Ok(found);
+    }
+    found.sort_by_key(|one| one.pid);
+    let log = dir.file(crate::task::store::LOG_FILE);
+    let _lock = crate::task::store::open_locked(
+        &log,
+        std::fs::OpenOptions::new().append(true).create(true),
+    )?;
+    let told = dir
+        .read_log_tail(HELD_LOG_BYTES)?
+        .into_iter()
+        .rev()
+        .find_map(|entry| match entry.event {
+            LogEvent::CopyHeld { processes, .. } => Some(processes),
+            _ => None,
+        });
+    if told.as_ref() != Some(&found) {
+        dir.append(LogEvent::CopyHeld {
+            by: by.into(),
+            processes: found.clone(),
+        })?;
+    }
+    Ok(found)
+}
+
+/// How much of a task's log a look for its last `CopyHeld` record reads.
+const HELD_LOG_BYTES: u64 = 256 * 1024;
 
 /// Whether task `record` has ended: wsx's own word (`closed` or `landed`), not git's, and no
 /// host answers for it any more (a landed task's host closes it). An open task, also one on
@@ -407,7 +438,8 @@ pub(crate) fn crash_point(point: &str) {
 #[derive(Debug, Default)]
 pub struct Ended {
     pub sessions: Vec<SessionId>,
-    pub stopped: Vec<Stopped>,
+    /// The processes that hold the copy: it and the branch stay until they end.
+    pub held: Vec<Stopped>,
     pub folder: bool,
     pub branch: bool,
 }
@@ -425,8 +457,10 @@ impl std::fmt::Display for Failed {
     }
 }
 
-/// End what ended task `record` left, in order: the sessions in its copy, the processes left
-/// there or carrying its mark, its copy (git's registration and the folder), its branch. Each
+/// End what ended task `record` left, in order: the sessions in its copy, a look for the
+/// processes that hold it (their current folder or executable lies there: the copy and the
+/// branch stay while any runs, and none is stopped), its copy (git's registration and the
+/// folder), its branch. Each
 /// step looks at what exists, so one that ran already does nothing; the first that fails ends
 /// the call, and the next pass starts again there. `_held` is the task's end lock
 /// (`TaskDir::lock_end`): one end at a time, and a close holds it from its start, so a pass
@@ -452,8 +486,11 @@ pub fn end_task(
         ..Ended::default()
     };
     crash_point(Step::Sessions.name());
-    ended.stopped = stop_outlived(dir, copy, by, true).map_err(fail(Step::Processes))?;
+    ended.held = holders(dir, copy, by).map_err(fail(Step::Processes))?;
     crash_point(Step::Processes.name());
+    if !ended.held.is_empty() {
+        return Ok(ended);
+    }
     let registered = crate::git::worktree::list_worktrees(main)
         .map_err(fail(Step::Folder))?
         .iter()
@@ -697,8 +734,7 @@ pub fn leftovers(project_id: &str, main: &Path, world: &World) -> Vec<Leftover> 
                 );
             }
         }
-        let mark = task_owner(project_id, record.id);
-        for one in process::owned(&world.processes, &roots, Some(&mark)) {
+        for one in process::holding(&world.processes, &roots) {
             add(Kind::Process, owner.clone(), process_words(&one), None);
         }
         if std::fs::symlink_metadata(copy).is_ok()
@@ -938,7 +974,7 @@ fn end_leftovers(
         };
         // ^ An open task whose copy is gone: only what runs from that folder, never its agent.
         if record.state.is_open() {
-            if let Err(error) = stop_outlived(&dir, &copy, "sweep", false) {
+            if let Err(error) = stop_outlived(&dir, &copy, "sweep") {
                 tell(note(
                     format!(
                         "cannot stop the processes that outlived task #{id} in {}: {error:#}",
@@ -1069,13 +1105,19 @@ fn end_nobodys(main: &Path, id: u32, copy: Option<PathBuf>, branch: Option<Strin
         Some(loss) => return flag(format!("it has {}", loss.words())),
         None => return flag("git cannot tell what it holds".into()),
     }
+    if let Some(copy) = &copy {
+        let roots = process::root_set(std::slice::from_ref(copy));
+        let holding = process::holding(&process::scan(), &roots);
+        if !holding.is_empty() {
+            return flag(format!(
+                "processes run in it: {}",
+                process::stopped_words(&holding)
+            ));
+        }
+    }
     let removed = copy
         .as_ref()
         .map_or(Ok(()), |copy| {
-            process::stop(
-                &process::under(std::slice::from_ref(copy)),
-                process::STOP_GRACE,
-            );
             ops::cargo_clean(copy);
             crate::task::copy::remove_folder(main, copy)
         })

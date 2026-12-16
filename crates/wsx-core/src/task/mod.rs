@@ -558,6 +558,13 @@ pub enum LogEvent {
         by: String,
         processes: Vec<crate::process::Stopped>,
     },
+    /// Processes that hold the ended task's working copy (`stale::end_task`): it stays until
+    /// they end, and none is stopped. Recorded once per set; the repo service tells the lead.
+    /// ref: docs/tasks.md "Close"
+    CopyHeld {
+        by: String,
+        processes: Vec<crate::process::Stopped>,
+    },
     Conflict {
         onto: String,
         paths: Vec<String>,
