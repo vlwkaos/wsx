@@ -100,7 +100,9 @@ mod imp {
     type OSStatus = i32;
     type CFTypeRef = *const c_void;
     const ERR_ITEM_NOT_FOUND: OSStatus = -25300;
-    const ERR_INTERACTION_NOT_ALLOWED: OSStatus = -25308;
+    // ^ What a locked keychain answers when no prompt can unlock it: errSecInteractionNotAllowed,
+    // or errAuthorizationInternal when interaction is off (the test's, and Aqua's, answer).
+    const LOCKED_NO_PROMPT: [OSStatus; 2] = [-25308, -60008];
     const UTF8: u32 = 0x0800_0100;
     const fn four(code: &[u8; 4]) -> u32 {
         u32::from_be_bytes(*code)
@@ -202,7 +204,7 @@ mod imp {
         }
         // ^ docs/secrets.md "Before a desktop login": a wsxd a boot job started reaches the login
         // keychain locked, and no prompt can show to unlock it or to allow a new wsxd build.
-        if status == ERR_INTERACTION_NOT_ALLOWED {
+        if LOCKED_NO_PROMPT.contains(&status) {
             return Err(io::Error::other(format!(
                 "the Keychain item '{SERVICE}' ({what}): the login keychain is locked until the owner logs in at the desktop (OSStatus {status})"
             )));
