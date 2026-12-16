@@ -820,6 +820,8 @@ fn guard_from_outside(leader: libc::pid_t, tree: &str) {
 /// the host's drop below does itself. A host that is gone stopped nothing: the guard stops what
 /// carries the agent's mark, as the drop does.
 pub fn guard(host: libc::pid_t, leader: libc::pid_t, tree: &str) -> Result<()> {
+    // ^ The host's folder is the task's copy, which a guard that lives in it would hold on disk.
+    let _ = std::env::set_current_dir("/");
     let gone = |pid: libc::pid_t| {
         // SAFETY: signal 0 only asks whether the process exists; EPERM means it does.
         (unsafe { libc::kill(pid, 0) }) == -1
