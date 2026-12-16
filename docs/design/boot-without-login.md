@@ -85,10 +85,10 @@ access, `AU_SESSION_FLAG_HAS_GRAPHIC_ACCESS`).
 ```mermaid
 stateDiagram-v2
     [*] --> headless: boot, dev.wsx.wsxd runs adopt (RunAtLoad)
-    headless --> aqua: login, dev.wsx.login runs adopt, handoff to a successor it started
+    headless --> aqua: login, then every 60 s, dev.wsx.login runs adopt, handoff to a successor it started
     aqua --> broken: login bootstrap dies (logout, 17:00 case)
     broken --> headless: dev.wsx.wsxd adopt every 60 s, handoff to a successor it started
-    aqua --> headless: wsxd gone, adopt cold-starts it (existing crash recovery)
+    aqua --> headless: wsxd gone, dev.wsx.wsxd adopt cold-starts it (existing crash recovery)
 ```
 
 The caller-started handoff is today's live handoff with one change: `PrepareHandoff` carries
@@ -111,7 +111,7 @@ The jobs (`scripts/launchd/`, rendered by `render.sh` for the owner):
 | Job | Domain | Runs | When |
 |---|---|---|---|
 | `dev.wsx.wsxd` | system LaunchDaemon, `UserName` owner | `<live>/wsx daemon adopt` | `RunAtLoad`, every 60 s |
-| `dev.wsx.login` | LaunchAgent, `LimitLoadToSessionType Aqua` | `<live>/wsx daemon adopt` | each login; again every 30 s until it exits 0 |
+| `dev.wsx.login` | LaunchAgent, `LimitLoadToSessionType Aqua` | `<live>/wsx daemon adopt` | each login, then every 60 s; again after 30 s when it exits non-zero |
 | `dev.wsx.web` | system LaunchDaemon, `UserName` owner | `<live>/wsx web serve --site ~/.config/wsx/web/wsx.toml` | `KeepAlive`, in place of pm2 |
 
 `<live>` is `<main checkout>/.work/web-live`. `scripts/live.sh` renders the login agent into

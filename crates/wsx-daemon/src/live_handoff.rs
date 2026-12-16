@@ -29,6 +29,11 @@ pub(crate) fn take_ready_handoff(daemon: &Daemon) -> Option<HandoffTarget> {
     let binary_id = state.replacement_target.clone()?;
     let executable = state.replacement_executable.clone()?;
     if !handoff_blockers(&mut state, &binary_id).is_empty() {
+        // ^ docs/daemon-live-upgrade.md "Adopt": a blocker that came after a caller-started
+        // target was prepared ends it too; its caller is not waiting for a later pass.
+        if state.replacement_successor.is_some() {
+            clear_replacement(&mut state);
+        }
         return None;
     }
     let target = HandoffTarget {
@@ -285,12 +290,16 @@ pub(crate) fn rollback_handoff(
         }
     }
     state.handoff_in_progress = false;
+    clear_replacement(&mut state);
+    daemon.changed.notify_all();
+}
+
+fn clear_replacement(state: &mut State) {
     state.replacement_target = None;
     state.replacement_daemon_revision = None;
     state.replacement_protocol = None;
     state.replacement_executable = None;
     state.replacement_successor = None;
-    daemon.changed.notify_all();
 }
 
 /// Bind the canonical socket again when a handoff gave it up.

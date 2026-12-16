@@ -2,7 +2,9 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <!-- LaunchAgent: at the desktop login, `wsx daemon adopt` moves wsxd into the login's session so
      its panes get the pasteboard, `open` and Keychain prompts. A deferred or failed adopt exits
-     non-zero and launchd tries again. Installed by scripts/live.sh. -->
+     non-zero and launchd tries again; it also runs every 60 s, so a wsxd the boot job started
+     again during the login (after a crash or a forced stop) comes back to the login.
+     Installed by scripts/live.sh. -->
 <plist version="1.0">
 <dict>
   <key>Label</key><string>dev.wsx.login</string>
@@ -15,6 +17,7 @@
     <key>LANG</key><string>@LANG@</string>
   </dict>
   <key>RunAtLoad</key><true/>
+  <key>StartInterval</key><integer>60</integer>
   <key>KeepAlive</key><dict><key>SuccessfulExit</key><false/></dict>
   <key>ThrottleInterval</key><integer>30</integer>
   <key>AbandonProcessGroup</key><true/>

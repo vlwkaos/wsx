@@ -255,6 +255,46 @@ fn live_handoff_waits_for_tuis_but_not_terminal_work() {
     let _ = fs::remove_file(path);
 }
 
+// docs/daemon-live-upgrade.md "Adopt": a blocker that comes after a caller-started target was
+// prepared ends that target; an ordinary target waits for the blocker to leave.
+#[test]
+fn a_late_blocker_ends_a_caller_started_target_and_defers_an_ordinary_one() {
+    let (daemon, path) = agent_test_daemon(agent_test_persisted());
+    let pending = |successor: Option<HandoffSuccessor>| {
+        let mut state = lock(&daemon.state);
+        state.replacement_target = Some("target".into());
+        state.replacement_daemon_revision = Some(DAEMON_REVISION);
+        state.replacement_protocol = Some(PROTOCOL_VERSION);
+        state.replacement_executable = Some(path.clone());
+        state.replacement_successor = successor;
+        state.tui_clients.insert(
+            7,
+            TuiPresenceLease {
+                max_protocol: 0,
+                follows: false,
+                expires_at: Instant::now() + TUI_PRESENCE_TTL,
+            },
+        );
+    };
+    pending(None);
+    assert!(take_ready_handoff(&daemon).is_none());
+    assert_eq!(
+        lock(&daemon.state).replacement_target.as_deref(),
+        Some("target")
+    );
+    pending(Some(HandoffSuccessor {
+        socket: path.with_file_name("h-1.sock"),
+        token: "token".into(),
+    }));
+    assert!(take_ready_handoff(&daemon).is_none());
+    let state = lock(&daemon.state);
+    assert_eq!(state.replacement_target, None);
+    assert!(state.replacement_successor.is_none());
+    assert!(!state.handoff_in_progress);
+    drop(state);
+    let _ = fs::remove_file(path);
+}
+
 #[test]
 fn handoff_executable_validation_accepts_cross_version_metadata_identity() {
     let executable = std::env::current_exe().unwrap();
