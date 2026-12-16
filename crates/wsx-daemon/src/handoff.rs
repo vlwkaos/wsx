@@ -80,22 +80,59 @@ pub(super) fn manifest(
     }
 }
 
-/// The handoff socket beside the primary one, or in the task store's short socket folder
-/// when the longer name `h-<hex>.sock` would pass the socket path limit. Only the running
-/// daemon names it and gives the path to the importer.
+/// The handoff socket beside the primary one, or in the task store's short folder.
 #[cfg(unix)]
 pub(super) fn socket_path(primary_socket: &Path, nonce: u64) -> io::Result<PathBuf> {
-    let parent = primary_socket
-        .parent()
-        .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "wsxd socket has no parent"))?;
-    let name = format!("h-{nonce:x}.sock");
-    let beside = parent.join(&name);
-    if wsx_core::runtime::check_socket_path(&beside).is_ok() {
-        return Ok(beside);
+    wsx_core::runtime::handoff_socket_path(primary_socket, nonce)
+}
+
+/// The socket a caller-started successor connects to (`wsx daemon adopt`): one
+/// `handoff_socket_path` could have made, never another file the caller names.
+#[cfg(unix)]
+pub(super) fn caller_socket_path(primary_socket: &Path, path: &Path) -> io::Result<PathBuf> {
+    let named = path
+        .file_name()
+        .and_then(|name| name.to_str())
+        .and_then(|name| name.strip_prefix("h-"))
+        .and_then(|name| name.strip_suffix(".sock"))
+        .is_some_and(|nonce| !nonce.is_empty() && nonce.bytes().all(|b| b.is_ascii_hexdigit()));
+    let folder = path.parent();
+    let beside = primary_socket.parent();
+    let short = wsx_core::task::store::socket_dir();
+    if named && folder.is_some() && (folder == beside || folder == Some(short.as_path())) {
+        return Ok(path.to_path_buf());
     }
-    let short = wsx_core::task::store::socket_dir().join(name);
-    wsx_core::task::store::prepare_socket_dir(&short).map_err(io::Error::other)?;
-    Ok(short)
+    Err(io::Error::new(
+        io::ErrorKind::PermissionDenied,
+        "the caller's handoff socket is not a wsx handoff socket",
+    ))
+}
+
+/// The successor: a child this daemon started, or a peer the caller started (`wsx daemon
+/// adopt`), known by its pid once it connects.
+#[cfg(unix)]
+pub(super) enum Successor {
+    Child(Detached),
+    Peer(Option<libc::pid_t>),
+}
+
+#[cfg(unix)]
+impl Successor {
+    /// How it ended, once it has.
+    fn exited(&mut self) -> Option<String> {
+        match self {
+            Self::Child(child) => child
+                .try_wait()
+                .ok()
+                .flatten()
+                .map(|status| status.to_string()),
+            // SAFETY: signal 0 only checks that the process exists.
+            Self::Peer(Some(pid)) => (unsafe { libc::kill(*pid, 0) } != 0
+                && io::Error::last_os_error().raw_os_error() == Some(libc::ESRCH))
+            .then(|| format!("pid {pid} is gone")),
+            Self::Peer(None) => None,
+        }
+    }
 }
 
 #[cfg(unix)]
@@ -127,7 +164,7 @@ pub(super) fn spawn_import(executable: &Path, socket: &Path, token: &str) -> io:
 #[cfg(unix)]
 pub(super) fn accept_and_send(
     listener: UnixListener,
-    child: &mut Detached,
+    child: &mut Successor,
     path: &Path,
     token: &str,
     manifest: &Manifest,
@@ -140,7 +177,7 @@ pub(super) fn accept_and_send(
             Ok(value) => break value,
             Err(error) if error.kind() == io::ErrorKind::WouldBlock => {
                 // ^ A successor that cannot start ends the wait at once and says how it ended.
-                if let Some(status) = child.try_wait()? {
+                if let Some(status) = child.exited() {
                     return Err(io::Error::other(format!(
                         "the new wsxd exited before it took the handoff ({status})"
                     )));
@@ -158,7 +195,10 @@ pub(super) fn accept_and_send(
         }
     };
     stream.set_nonblocking(false)?;
-    validate_peer_owner(&stream)?;
+    let peer = validate_peer_owner(&stream)?;
+    if let Successor::Peer(pid @ None) = child {
+        *pid = peer;
+    }
     stream.set_read_timeout(Some(HANDOFF_TIMEOUT))?;
     stream.set_write_timeout(Some(HANDOFF_TIMEOUT))?;
     if read_line(&mut stream)?.trim_end() != token {
@@ -195,7 +235,22 @@ pub(super) fn accept_and_send(
 
 #[cfg(unix)]
 pub(super) fn receive(path: &Path, token: &str) -> io::Result<Received> {
-    let mut stream = UnixStream::connect(path)?;
+    // ^ A successor the caller started (`wsx daemon adopt`) may run before the daemon listens.
+    let deadline = Instant::now() + HANDOFF_TIMEOUT;
+    let mut stream = loop {
+        match UnixStream::connect(path) {
+            Ok(stream) => break stream,
+            Err(error)
+                if matches!(
+                    error.kind(),
+                    io::ErrorKind::NotFound | io::ErrorKind::ConnectionRefused
+                ) && Instant::now() < deadline =>
+            {
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            Err(error) => return Err(error),
+        }
+    };
     stream.set_nonblocking(false)?;
     validate_peer_owner(&stream)?;
     stream.set_read_timeout(Some(HANDOFF_TIMEOUT))?;
@@ -294,9 +349,9 @@ pub(super) fn report_owned(stream: &mut UnixStream) -> io::Result<()> {
 // successor lives would make two PTY readers. A successor that exited is certainly not
 // reading, so only then is the source told to take its sessions back (an error here).
 #[cfg(unix)]
-pub(super) fn wait_owned(stream: &mut UnixStream, child: &mut Detached) -> io::Result<()> {
-    let exited = |child: &mut Detached| child.try_wait().ok().flatten();
-    let died = |status: std::process::ExitStatus| {
+pub(super) fn wait_owned(stream: &mut UnixStream, child: &mut Successor) -> io::Result<()> {
+    let exited = |child: &mut Successor| child.exited();
+    let died = |status: String| {
         io::Error::other(format!(
             "the new wsxd exited before it took the sessions ({status})"
         ))
@@ -347,11 +402,21 @@ fn expect_line(stream: &mut UnixStream, expected: &str, timeout: Duration) -> io
 }
 
 #[cfg(unix)]
-pub(super) fn cleanup_child(child: &mut Detached) {
-    if child.try_wait().ok().flatten().is_none() {
-        let _ = child.kill();
+pub(super) fn cleanup_child(child: &mut Successor) {
+    match child {
+        Successor::Child(child) => {
+            if child.try_wait().ok().flatten().is_none() {
+                let _ = child.kill();
+            }
+            let _ = child.wait();
+        }
+        // ^ Its parent, the caller, reaps it.
+        // SAFETY: a signal to the peer that presented this handoff's token.
+        Successor::Peer(Some(pid)) => unsafe {
+            libc::kill(*pid, libc::SIGKILL);
+        },
+        Successor::Peer(None) => {}
     }
-    let _ = child.wait();
 }
 
 #[cfg(unix)]
@@ -388,10 +453,12 @@ struct AuditToken {
 #[link(name = "bsm")]
 extern "C" {
     fn audit_token_to_euid(token: AuditToken) -> libc::uid_t;
+    fn audit_token_to_pid(token: AuditToken) -> libc::pid_t;
 }
 
+/// The peer's pid, once it is proven to be this user's.
 #[cfg(target_os = "macos")]
-fn validate_peer_owner(stream: &UnixStream) -> io::Result<()> {
+fn validate_peer_owner(stream: &UnixStream) -> io::Result<Option<libc::pid_t>> {
     let mut token = AuditToken { value: [0; 8] };
     let mut length = std::mem::size_of::<AuditToken>() as libc::socklen_t;
     let result = unsafe {
@@ -414,12 +481,12 @@ fn validate_peer_owner(stream: &UnixStream) -> io::Result<()> {
             "handoff peer belongs to another user",
         ));
     }
-    Ok(())
+    Ok(Some(unsafe { audit_token_to_pid(token) }))
 }
 
 #[cfg(not(target_os = "macos"))]
-fn validate_peer_owner(_stream: &UnixStream) -> io::Result<()> {
-    Ok(())
+fn validate_peer_owner(_stream: &UnixStream) -> io::Result<Option<libc::pid_t>> {
+    Ok(None)
 }
 
 #[cfg(unix)]
@@ -555,6 +622,32 @@ mod tests {
         // ^ A protocol-15 source once authorized its successor under its own version.
         for protocol in [14, 15, 16] {
             assert!(validate_manifest(&manifest_for("0.25.0", "0.25.0", protocol)).is_err());
+        }
+    }
+
+    // docs/daemon-live-upgrade.md "Adopt": the daemon binds only a handoff socket name in a
+    // handoff socket folder, never another file a caller names.
+    #[test]
+    fn a_caller_names_only_a_handoff_socket() {
+        let primary = Path::new("/tmp/wsx-test/d.sock");
+        let short = wsx_core::task::store::socket_dir();
+        for good in [
+            Path::new("/tmp/wsx-test/h-1f.sock"),
+            &short.join("h-ab.sock"),
+        ] {
+            assert_eq!(caller_socket_path(primary, good).unwrap(), good);
+        }
+        for bad in [
+            "/tmp/wsx-test/d.sock",
+            "/tmp/wsx-test/h-.sock",
+            "/tmp/wsx-test/h-xyz.sock",
+            "/tmp/other/h-1f.sock",
+            "/tmp/wsx-test/sub/h-1f.sock",
+        ] {
+            assert!(
+                caller_socket_path(primary, Path::new(bad)).is_err(),
+                "{bad}"
+            );
         }
     }
 }

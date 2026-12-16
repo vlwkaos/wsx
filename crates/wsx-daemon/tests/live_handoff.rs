@@ -136,6 +136,7 @@ fn prepare_handoff(target_binary_id: String, executable: PathBuf, restart: bool)
         target_daemon_revision: DAEMON_REVISION,
         executable,
         restart,
+        successor: None,
     }
 }
 
@@ -350,6 +351,7 @@ fn daemon_handoff_preserves_live_shell_pid_and_io() {
                 target_daemon_revision: DAEMON_REVISION,
                 executable: rejected_binary,
                 restart: false,
+                successor: None,
             })
             .unwrap(),
         Response::Replacement { .. }
@@ -1552,4 +1554,76 @@ fn a_daemon_that_died_is_reported_by_opening_a_stream_and_by_a_wait() {
         })
         .unwrap_err();
     assert!(dead(waited.kind()), "{waited:?}");
+}
+
+/// The parent a process's kernel record names.
+#[cfg(target_os = "macos")]
+fn parent_pid(pid: libc::pid_t) -> u32 {
+    let mut info: libc::proc_bsdinfo = unsafe { std::mem::zeroed() };
+    let size = std::mem::size_of::<libc::proc_bsdinfo>() as libc::c_int;
+    // SAFETY: the kernel writes at most `size` bytes into `info`.
+    let written = unsafe {
+        libc::proc_pidinfo(
+            pid,
+            libc::PROC_PIDTBSDINFO,
+            0,
+            (&mut info as *mut libc::proc_bsdinfo).cast(),
+            size,
+        )
+    };
+    assert_eq!(written, size, "{}", std::io::Error::last_os_error());
+    info.pbi_ppid
+}
+
+// docs/daemon-live-upgrade.md "Adopt": the caller starts the successor itself, so the new wsxd
+// runs in the caller's launchd context, and the shell keeps its process.
+#[cfg(target_os = "macos")]
+#[test]
+fn a_caller_started_successor_takes_the_sessions_as_its_own_child() {
+    let mut fixture = Fixture::new();
+    let binary = fixture.wsxd();
+    let client = start(&mut fixture, &binary);
+    let pane = sessions(
+        &client,
+        "adopt",
+        &[(
+            "live",
+            "printf 'pid=[%s]\\n' $$; while IFS= read -r line; do printf 'echo:%s:pid=[%s]\\n' \"$line\" $$; done",
+        )],
+    )[0];
+    let stream = TerminalStream::connect(&client, pane, 100, true, 12, 60).unwrap();
+    let pid = reported_pid(&frame_text(&stream, "pid=["));
+    let old_epoch = stream.epoch();
+    drop(stream);
+    let old_daemon = serving_pid(&fixture.socket);
+
+    // ^ The successor has this process's environment, as a launchd job's adopt gives its own.
+    for (key, value) in fixture.command(&binary).get_envs() {
+        std::env::set_var(key, value.unwrap());
+    }
+    let outcome = wsx_core::runtime::handoff_to_caller(&client, &binary).unwrap();
+    assert!(
+        matches!(outcome, wsx_core::runtime::DaemonRestart::Restarted { .. }),
+        "{outcome:?}"
+    );
+
+    let status = lifecycle(&client);
+    assert_ne!(status.epoch, old_epoch);
+    assert_eq!(status.launch_context, wsx_core::process::launch_context());
+    let new_daemon = serving_pid(&fixture.socket);
+    assert_ne!(new_daemon, old_daemon);
+    assert_eq!(parent_pid(new_daemon), std::process::id());
+
+    let restarted = TerminalStream::connect(&client, pane, 101, true, 12, 60).unwrap();
+    restarted
+        .try_send(TerminalClientMessage::Input(b"after\n".to_vec()))
+        .unwrap();
+    let output = frame_text(&restarted, "echo:after:pid=[");
+    assert_eq!(
+        reported_pid(&output[output.find("echo:after").unwrap()..]),
+        pid
+    );
+    drop(restarted);
+    client.shutdown().unwrap();
+    wait_for_socket_removal(&fixture.socket);
 }

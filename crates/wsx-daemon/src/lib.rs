@@ -128,7 +128,7 @@ pub fn guard_memory() {
 }
 
 pub const RESUME_SUPERVISOR_ARG: &str = "__wsx_resume_supervisor";
-pub const HANDOFF_IMPORT_ARG: &str = "__wsx_handoff_import";
+pub use wsx_core::runtime::HANDOFF_IMPORT_ARG;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 struct LaunchRecipe {
@@ -351,6 +351,8 @@ struct State {
     replacement_daemon_revision: Option<u32>,
     replacement_protocol: Option<u32>,
     replacement_executable: Option<PathBuf>,
+    /// A successor the caller starts (`wsx daemon adopt`): no spawn, a peer on this socket.
+    replacement_successor: Option<HandoffSuccessor>,
     handoff_in_progress: bool,
     handoff_started: Option<Instant>,
     /// The last rolled-back handoff, for the lifecycle status.

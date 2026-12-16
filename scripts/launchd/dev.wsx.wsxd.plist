@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- System LaunchDaemon: wsxd at boot with no desktop login (docs/design/boot-without-login.md).
+     It runs `wsx daemon adopt`, which starts wsxd or moves a broken one into this job's context;
+     launchd never owns wsxd itself. Rendered by scripts/launchd/render.sh. -->
+<plist version="1.0">
+<dict>
+  <key>Label</key><string>dev.wsx.wsxd</string>
+  <key>UserName</key><string>@USER@</string>
+  <key>ProgramArguments</key>
+  <array><string>@LIVE@/wsx</string><string>daemon</string><string>adopt</string></array>
+  <key>EnvironmentVariables</key>
+  <dict>
+    <key>HOME</key><string>@HOME@</string>
+    <key>PATH</key><string>@PATH@</string>
+    <key>LANG</key><string>@LANG@</string>
+  </dict>
+  <key>WorkingDirectory</key><string>@HOME@</string>
+  <key>RunAtLoad</key><true/>
+  <key>StartInterval</key><integer>60</integer>
+  <key>AbandonProcessGroup</key><true/>
+  <key>ProcessType</key><string>Interactive</string>
+  <key>StandardErrorPath</key><string>@LIVE@/launchd-wsxd.log</string>
+</dict>
+</plist>

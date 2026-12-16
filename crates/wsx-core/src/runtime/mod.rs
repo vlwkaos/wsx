@@ -11,10 +11,11 @@ mod review;
 
 pub(crate) use client::lost_to_handoff;
 pub use client::{
-    ensure_available, ensure_background_available, lifecycle_marker_path, new_client_id, peer_pid,
-    pending_upgrade, process_identity, recover_daemon, restart_daemon, upgrade_failure,
-    write_lifecycle_marker, Availability, Client, DaemonRestart, DaemonStatus, EventMonitor,
-    EventSignal, PendingUpgrade, RawTerminalStream, TerminalStream,
+    adopt_daemon, ensure_available, ensure_background_available, handoff_socket_path,
+    handoff_to_caller, lifecycle_marker_path, new_client_id, peer_pid, pending_upgrade,
+    process_identity, recover_daemon, restart_daemon, upgrade_failure, write_lifecycle_marker,
+    Availability, Client, DaemonAdopt, DaemonRestart, DaemonStatus, EventMonitor, EventSignal,
+    PendingUpgrade, RawTerminalStream, TerminalStream,
 };
 pub use domain::*;
 pub use protocol::*;

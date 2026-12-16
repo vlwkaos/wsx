@@ -416,6 +416,7 @@ mod daemon_command_tests {
             replacement_target_version: String::new(),
             replacement_blockers: Vec::new(),
             last_handoff_error: None,
+            launch_context: Default::default(),
         }
     }
 

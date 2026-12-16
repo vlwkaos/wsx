@@ -112,6 +112,12 @@ The start path is the path the shell resolved, for example the Homebrew link in 
 
 `wsx daemon stop` ends every program in every session. It refuses while a session has a running terminal, prints the number, and names `wsx daemon restart`. `--force` stops anyway. A daemon that cannot report its sessions also needs `--force`.
 
+## Adopt
+
+`wsx daemon adopt` moves wsxd into the caller's launchd context (docs/design/boot-without-login.md). It starts wsxd when none runs, then compares the daemon's `launch_context` (lifecycle status; `unknown` < `broken` < `headless` < `aqua`) with its own. When the caller's ranks higher, it sends `PrepareHandoff` with `restart` and `successor {socket, token}`: the daemon binds that socket, which must be an `h-<hex>.sock` beside its own socket or in the short socket folder, and the caller itself starts `wsxd __wsx_handoff_import <socket> <token>` with `spawn_detached`. The successor inherits the caller's bootstrap, and the daemon watches it by the pid the kernel names for the connection. The rest of the handoff is unchanged. A daemon without `Capabilities::caller_started_handoff` is first restarted the usual way.
+
+A caller-started handoff is now or never: when a blocker defers it, the daemon restores the target it had before and keeps none for the caller, and `adopt` exits non-zero, so the launchd job that ran it tries again. `adopt` exits 0 only when wsxd ends in a context at least as good as the caller's. The launchd jobs `dev.wsx.wsxd` (boot, every 60 s) and `dev.wsx.login` (each desktop login) run it; launchd never owns wsxd.
+
 ## Who may stop or replace wsxd
 
 wsxd decides this itself, from the kernel's peer of the connection (`peer::Peer`: `LOCAL_PEERPID`, then `sandbox_check`), so a caller cannot drop it as it drops `WSX_TASK_ACTOR`.

@@ -105,6 +105,7 @@ fn pending_handoff_target_does_not_supersede_a_different_target() {
         replacement_target_version: "99.0.0".into(),
         replacement_blockers: vec![super::super::domain::ReplacementBlocker::ForegroundJob],
         last_handoff_error: None,
+        launch_context: Default::default(),
     };
 
     assert_eq!(
@@ -133,6 +134,7 @@ fn older_pending_target_is_superseded_but_equal_or_newer_is_not() {
         replacement_target_version: "0.28.0".into(),
         replacement_blockers: vec![super::super::domain::ReplacementBlocker::WorkingAgent],
         last_handoff_error: None,
+        launch_context: Default::default(),
     };
     let candidate = |status: &super::super::domain::DaemonLifecycle| {
         pending_handoff_target(status, &current_id, super::super::protocol::WSX_VERSION)
@@ -214,6 +216,7 @@ fn matching_daemon_revision_reuses_a_different_wsx_build() {
                 replacement_target_version: String::new(),
                 replacement_blockers: vec![],
                 last_handoff_error: None,
+                launch_context: Default::default(),
             }),
         );
         drop(listener);
@@ -277,6 +280,7 @@ fn lifecycle_ready_and_deferred_are_typed_healthy_outcomes() {
                     replacement_target_version: "0.21.0".into(),
                     replacement_blockers: vec![],
                     last_handoff_error: None,
+                    launch_context: Default::default(),
                 }),
             );
         }
@@ -346,6 +350,7 @@ fn newer_daemon_is_reused_without_a_downgrade_request() {
                 replacement_target_version: String::new(),
                 replacement_blockers: vec![],
                 last_handoff_error: None,
+                launch_context: Default::default(),
             }),
         );
         drop(listener);
@@ -626,6 +631,7 @@ fn daemon_status_reports_an_answering_incompatible_daemon_as_running() {
                 replacement_target_version: "0.28.1".into(),
                 replacement_blockers: vec![super::super::domain::ReplacementBlocker::WorkingAgent],
                 last_handoff_error: None,
+                launch_context: Default::default(),
             }),
         );
         drop(listener);
@@ -1289,6 +1295,7 @@ fn a_refused_upgrade_of_a_sandboxed_client_keeps_the_running_daemon() {
                             replacement_target_version: String::new(),
                             replacement_blockers: vec![],
                             last_handoff_error: None,
+                            launch_context: Default::default(),
                         })
                     }
                     Request::PrepareHandoff { .. } => {

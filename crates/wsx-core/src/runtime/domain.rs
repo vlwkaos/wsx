@@ -492,6 +492,46 @@ pub struct Capabilities {
     pub agent_steer: bool,
     // ^ A frame stream subscriber that asks gets a heartbeat while its pane is quiet.
     pub stream_heartbeat: bool,
+    // ^ docs/daemon-live-upgrade.md "Adopt": hands off to a successor the caller starts.
+    pub caller_started_handoff: bool,
+}
+
+/// Which launchd context a process runs in: `wsx daemon adopt` moves wsxd into a better one
+/// (docs/design/boot-without-login.md).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum LaunchContext {
+    /// Its launchd bootstrap port is dead: no system service answers (the 2026-12-16 failure).
+    Broken,
+    /// A launchd domain without the desktop: a boot LaunchDaemon or an SSH login.
+    Headless,
+    /// The desktop login: its panes reach the pasteboard, `open` and Keychain prompts.
+    Aqua,
+    /// An older daemon, or a context this client does not know.
+    #[default]
+    #[serde(other)]
+    Unknown,
+}
+
+impl LaunchContext {
+    /// Worst first: `Unknown` < `Broken` < `Headless` < `Aqua`.
+    pub fn rank(self) -> u8 {
+        match self {
+            Self::Unknown => 0,
+            Self::Broken => 1,
+            Self::Headless => 2,
+            Self::Aqua => 3,
+        }
+    }
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Unknown => "unknown",
+            Self::Broken => "broken",
+            Self::Headless => "headless",
+            Self::Aqua => "aqua",
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
@@ -532,6 +572,9 @@ pub struct DaemonLifecycle {
     /// docs/daemon-live-upgrade.md "A failed handoff"
     #[serde(default)]
     pub last_handoff_error: Option<HandoffError>,
+    /// Where this daemon runs (docs/design/boot-without-login.md).
+    #[serde(default)]
+    pub launch_context: LaunchContext,
 }
 
 /// Why a live handoff rolled back: the step that failed and its error.

@@ -298,6 +298,7 @@ impl Command {
                     | DaemonCmd::Stop { json: true, .. }
                     | DaemonCmd::Restart { json: true, .. }
                     | DaemonCmd::CloseExited { json: true }
+                    | DaemonCmd::Adopt { json: true }
             ),
             Command::Routine { subcommand } => subcommand.json(),
             Command::Chat { common, subcommand } => {
@@ -588,6 +589,11 @@ pub enum DaemonCmd {
     },
     /// Clear the shared crash budget and explicitly recover wsxd
     Recover,
+    /// Start wsxd, or move it into this launchd context when this one ranks higher (a boot job's over a dead one, the desktop login's over a boot job); sessions keep running
+    Adopt {
+        #[arg(long)]
+        json: bool,
+    },
 }
 
 /// A routine's trigger: exactly one of a cron or an event kind.

@@ -107,7 +107,19 @@ pub const WSX_VERSION: &str = env!("CARGO_PKG_VERSION");
 // the environment of project commands, redacted output, passkey-checked reveals.
 // Revision 57 refuses a sandboxed peer's stop, restart and handoff of wsxd, and its close of a
 // session or pane it did not create (docs/daemon-live-upgrade.md "Who may stop or replace wsxd").
-pub const DAEMON_REVISION: u32 = 57;
+// Revision 58 reports its `launch_context` and hands off to a successor the caller starts
+// (`wsx daemon adopt`, docs/design/boot-without-login.md).
+pub const DAEMON_REVISION: u32 = 58;
+
+/// wsxd's first argument for a successor that imports a live handoff.
+pub const HANDOFF_IMPORT_ARG: &str = "__wsx_handoff_import";
+
+/// The handoff socket and token of a successor the caller starts (`wsx daemon adopt`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct HandoffSuccessor {
+    pub socket: PathBuf,
+    pub token: String,
+}
 
 /// Most live panes one live handoff carries (exited panes go as screens and do not count). More defer a handoff for good (`HandoffUnavailable`),
 /// so `wsx daemon restart` does not wait for it. ref: docs/daemon-live-upgrade.md "Restart and stop"
@@ -616,6 +628,10 @@ pub enum Request {
         // A daemon without `Capabilities::daemon_restart` ignores the field and refuses an equal build.
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         restart: bool,
+        // ^ docs/daemon-live-upgrade.md "Adopt": the caller starts the successor on this socket
+        // with this token. Ask only a daemon with `Capabilities::caller_started_handoff`.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        successor: Option<HandoffSuccessor>,
     },
     Shutdown,
 }
@@ -1024,6 +1040,7 @@ mod tests {
                 replacement_target_version,
                 replacement_blockers,
                 last_handoff_error: None,
+                launch_context: LaunchContext::Unknown,
                 ..
             }) if binary_id == "0.20.0:1:2:3:4"
                 && version.is_empty()
@@ -1057,6 +1074,7 @@ mod tests {
             target_daemon_revision: DAEMON_REVISION,
             executable: "/usr/local/bin/wsxd".into(),
             restart: false,
+            successor: None,
         };
         let encoded = serde_json::to_string(&handoff).unwrap();
         assert_eq!(serde_json::from_str::<Request>(&encoded).unwrap(), handoff);
@@ -1077,6 +1095,7 @@ mod tests {
             replacement_target_version: "0.22.0".into(),
             replacement_blockers: vec![ReplacementBlocker::WorkingAgent],
             last_handoff_error: None,
+            launch_context: LaunchContext::Aqua,
         });
         let encoded = serde_json::to_string(&response).unwrap();
         assert_eq!(

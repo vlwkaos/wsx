@@ -546,6 +546,7 @@ pub(crate) fn handle_inner(daemon: &Arc<Daemon>, request: Request) -> Result<Res
             target_daemon_revision,
             executable,
             restart,
+            successor,
         } => prepare_handoff(
             daemon,
             target_binary_id,
@@ -554,6 +555,7 @@ pub(crate) fn handle_inner(daemon: &Arc<Daemon>, request: Request) -> Result<Res
             target_daemon_revision,
             executable,
             restart,
+            successor,
         ),
         Request::Shutdown => {
             let mut state = lock(&daemon.state);
@@ -644,6 +646,7 @@ pub(crate) fn capabilities() -> Capabilities {
         exchange_command: true,
         agent_steer: true,
         stream_heartbeat: true,
+        caller_started_handoff: true,
     }
 }
 

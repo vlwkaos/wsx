@@ -1,6 +1,7 @@
 #!/bin/sh
 # The live wsx: this checkout's release build as the owner's own wsx, run from
-# <main checkout>/.work/web-live, with its web site as pm2 app wsx-web (docs/web-deploy.md,
+# <main checkout>/.work/web-live, with its web site as the launchd job dev.wsx.web, or pm2 app
+# wsx-web before the owner ran scripts/launchd/install.sh (docs/web-deploy.md,
 # docs/tasks.md "Deploy and release"). The running wsxd hands its sessions over to the new build.
 #   scripts/live.sh           build this checkout now and make it the live wsx
 #   scripts/live.sh deploy    tasks.deploy.command, run by `wsx project deploy` in a temporary copy
@@ -84,27 +85,52 @@ handoff() {
 
 start_web() {
   [ -f "$site" ] || { echo "no site file $site: see docs/web-deploy.md; the web site is not started" >&2; return; }
+  need pm2 "or install the boot jobs: sudo $main/scripts/launchd/install.sh"
   clean_env pm2 start "$live/wsx" --name wsx-web --interpreter none -- web serve --site "$site"
   pm2 save
 }
 
+# ^ docs/web-deploy.md "2. At boot": once installed, launchd keeps the site alive, so ending the
+# process starts the new binary.
+web_job=/Library/LaunchDaemons/dev.wsx.web.plist
+web_restart="pkill -TERM -U $(id -u) -f '^$live/wsx web serve'"
+[ -f "$web_job" ] || web_restart="pm2 restart wsx-web"
+
+restart_web() {
+  if [ -f "$web_job" ] || pm2 describe wsx-web >/dev/null 2>&1; then sh -c "$web_restart"; else start_web; fi
+}
+
+# ^ docs/design/boot-without-login.md: at the desktop login, `wsx daemon adopt` moves wsxd into
+# the login's session. Rendered on every install; loaded when the login is there to load it.
+login_agent() {
+  [ "$(uname)" = Darwin ] || return 0
+  agent="$HOME/Library/LaunchAgents/dev.wsx.login.plist"
+  mkdir -p "$(dirname "$agent")"
+  sh "$repo/scripts/launchd/render.sh" "$repo/scripts/launchd/dev.wsx.login.plist" \
+    "$(id -un)" "$HOME" "$live" "$site" "$PATH" >"$agent.new"
+  if cmp -s "$agent.new" "$agent"; then rm "$agent.new"; return 0; fi
+  mv "$agent.new" "$agent"
+  launchctl bootout "gui/$(id -u)/dev.wsx.login" 2>/dev/null || true
+  launchctl bootstrap "gui/$(id -u)" "$agent" 2>/dev/null \
+    && echo "loaded dev.wsx.login" || echo "dev.wsx.login loads at the next desktop login"
+}
+
 update() {
   need cargo
-  need pm2
   step "release build of $(git -C "$main" rev-parse --short HEAD)$(git -C "$main" diff --quiet HEAD || echo ' with uncommitted changes')"
   (cd "$main" && cargo build --release --locked -p wsx -p wsx-daemon)
   step install
   install_build "$main/target/release"
   echo "installed at $live/wsx"
   links
+  login_agent || echo "dev.wsx.login was not installed" >&2
   handoff
   step "web site"
-  if pm2 describe wsx-web >/dev/null 2>&1; then pm2 restart wsx-web; else start_web; fi
+  restart_web
 }
 
 deploy() {
   test -x "$live/wsx" || { echo "no live site at $live: run scripts/live.sh once by hand" >&2; exit 1; }
-  need pm2
   # ^ The whole output goes to $live/deploy.log (the run before stays as deploy.log.1) and to wsx,
   # which keeps only its tail. The script runs again under tee; its exit goes through a file
   # because sh has no pipefail.
@@ -124,9 +150,10 @@ deploy() {
   step install
   install_build target/release
   echo "installed ${WSX_DEPLOY_COMMIT:-this commit} at $live/wsx"
+  login_agent || echo "dev.wsx.login was not installed" >&2
 
   # ^ The deploy may run under the web server itself (an approval tapped in the web client), and pm2
-  # kills the app's process tree on restart. Restart once `wsx project deploy` has recorded the deploy
+  # and launchd end the app's process tree on restart. Restart once `wsx project deploy` has recorded the deploy
   # and removed this temporary copy (at most 120 s), from a process outside that tree.
   # ! In its own session: wsxd's run supervisor ends the deploy's process group when the deploy
   # exits (wsx-daemon routine.rs `supervise`), which would end this wait before the restart.
@@ -136,8 +163,8 @@ deploy() {
   cd "$live"
   /usr/bin/perl -MPOSIX -e 'POSIX::setsid() or die "setsid: $!"; exec @ARGV or die "exec: $!"' \
     sh -c 'i=0; while [ -d "$1" ] && [ $i -lt 120 ]; do sleep 1; i=$((i+1)); done
-    date; echo "copy gone after ${i}s"; pm2 restart wsx-web; echo "pm2 exit $?"' \
-    restart "$copy" >"$log" 2>&1 </dev/null &
+    date; echo "copy gone after ${i}s"; sh -c "$2"; echo "restart exit $?"' \
+    restart "$copy" "$web_restart" >"$log" 2>&1 </dev/null &
   echo "wsx-web restarts after the deploy is recorded; see $log"
 
   # ^ A wsxd from before the live-pane rule refuses for its exited panes: --close-exited closes those
@@ -148,7 +175,7 @@ deploy() {
 rollback() {
   test -e "$live/wsx.previous" || { echo "no earlier build at $live/wsx.previous" >&2; exit 1; }
   mv "$live/wsx.previous" "$live/wsx"
-  pm2 restart wsx-web
+  sh -c "$web_restart"
   echo "back to $("$live/wsx" --version); wsxd stays, an older client never downgrades it"
 }
 
@@ -157,7 +184,11 @@ status() {
   for name in wsx wsxd wsx-live; do echo "$bin/$name -> $(readlink "$bin/$name" 2>/dev/null || echo none)"; done
   echo "wsx on PATH: $(command -v wsx || echo none)"
   [ -x "$live/wsx" ] && clean_env "$live/wsx" daemon status | sed -n '1,5p'
-  pm2 describe wsx-web 2>/dev/null | grep -E ' (status|script path|script args) ' || echo "wsx-web: not in pm2"
+  if [ -f "$web_job" ]; then
+    echo "web: launchd dev.wsx.web, pid $(pgrep -U "$(id -u)" -f "^$live/wsx web serve" || echo none)"
+  else
+    pm2 describe wsx-web 2>/dev/null | grep -E ' (status|script path|script args) ' || echo "wsx-web: not in pm2"
+  fi
 }
 
 case "${1:-update}" in

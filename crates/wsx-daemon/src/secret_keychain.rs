@@ -100,6 +100,7 @@ mod imp {
     type OSStatus = i32;
     type CFTypeRef = *const c_void;
     const ERR_ITEM_NOT_FOUND: OSStatus = -25300;
+    const ERR_INTERACTION_NOT_ALLOWED: OSStatus = -25308;
     const UTF8: u32 = 0x0800_0100;
     const fn four(code: &[u8; 4]) -> u32 {
         u32::from_be_bytes(*code)
@@ -198,6 +199,13 @@ mod imp {
     fn check(status: OSStatus, what: &str) -> io::Result<()> {
         if status == 0 {
             return Ok(());
+        }
+        // ^ docs/secrets.md "Before a desktop login": a wsxd a boot job started reaches the login
+        // keychain locked, and no prompt can show to unlock it or to allow a new wsxd build.
+        if status == ERR_INTERACTION_NOT_ALLOWED {
+            return Err(io::Error::other(format!(
+                "the Keychain item '{SERVICE}' ({what}): the login keychain is locked until the owner logs in at the desktop (OSStatus {status})"
+            )));
         }
         // SAFETY: the message is a new CFString or null; it is read and released here.
         let message = unsafe {
@@ -422,5 +430,43 @@ mod imp {
             )));
         }
         Ok(())
+    }
+}
+
+#[cfg(all(test, target_os = "macos"))]
+mod tests {
+    use std::process::Command;
+
+    extern "C" {
+        fn SecKeychainSetUserInteractionAllowed(allowed: u8) -> i32;
+    }
+
+    fn security(args: &[&str]) {
+        let status = Command::new("/usr/bin/security")
+            .args(args)
+            .status()
+            .unwrap();
+        assert!(status.success(), "security {args:?}: {status}");
+    }
+
+    // docs/secrets.md "Before a desktop login": a locked keychain no prompt can open reads as
+    // locked until login, and the same item reads once it is unlocked.
+    #[test]
+    fn a_locked_keychain_reads_as_locked_until_login() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("t.keychain-db");
+        let name = path.to_str().unwrap();
+        security(&["create-keychain", "-p", "pw", name]);
+        let keychain = Some(path.clone());
+        super::imp::write(&keychain, b"{}").unwrap();
+        security(&["lock-keychain", name]);
+        // SAFETY: a process-wide flag of the Security framework; this test process shows no UI.
+        unsafe { SecKeychainSetUserInteractionAllowed(0) };
+        let error = super::imp::read(&keychain).unwrap_err().to_string();
+        assert!(error.contains("locked until the owner logs in"), "{error}");
+        security(&["unlock-keychain", "-p", "pw", name]);
+        let bytes = super::imp::read(&keychain).unwrap().unwrap();
+        assert_eq!(&bytes[..], b"{}");
+        security(&["delete-keychain", name]);
     }
 }

@@ -53,6 +53,7 @@ pub(crate) fn new_state(persisted: Persisted) -> State {
         handoff_in_progress: false,
         handoff_started: None,
         last_handoff_error: None,
+        replacement_successor: None,
         stop_reason: None,
         recovery_in_progress: false,
         deliveries_in_flight: 0,

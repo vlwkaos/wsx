@@ -273,6 +273,7 @@ pub fn run(cmd: Command) -> Result<()> {
             } => cmd_daemon_restart(if_needed, close_exited, json),
             DaemonCmd::CloseExited { json } => cmd_daemon_close_exited(json),
             DaemonCmd::Recover => cmd_daemon_recover(),
+            DaemonCmd::Adopt { json } => cmd_daemon_adopt(json),
         },
         Command::Routine { subcommand } => cmd_routine(subcommand),
         Command::LocalModel { json } => cmd_local_model(json),

@@ -1024,3 +1024,45 @@ pub fn stop(found: &[Stopped], grace: Duration) {
         wait_until(KILL_WAIT, all_gone);
     }
 }
+
+/// Where this process runs, for `wsx daemon adopt` (docs/design/boot-without-login.md): a dead
+/// launchd bootstrap is `Broken`, the desktop login's audit session `Aqua`, anything else
+/// (a boot LaunchDaemon, an SSH login) `Headless`.
+#[cfg(target_os = "macos")]
+pub fn launch_context() -> crate::runtime::LaunchContext {
+    use crate::runtime::LaunchContext;
+    extern "C" {
+        static bootstrap_port: libc::mach_port_t;
+        static mach_task_self_: libc::mach_port_t;
+        fn bootstrap_look_up(
+            port: libc::mach_port_t,
+            name: *const libc::c_char,
+            service: *mut libc::mach_port_t,
+        ) -> libc::kern_return_t;
+        fn mach_port_deallocate(task: libc::mach_port_t, name: libc::mach_port_t) -> libc::c_int;
+        fn getaudit_addr(info: *mut u64, length: libc::c_int) -> libc::c_int;
+    }
+    // ^ The notification center answers in every live launchd domain; the 2026-12-16 failure
+    // lost it with sysmond, opendirectoryd and logd.
+    let mut service: libc::mach_port_t = 0;
+    let name = c"com.apple.system.notification_center";
+    // SAFETY: `bootstrap_port` is libSystem's per-process port; the call writes one port name.
+    if unsafe { bootstrap_look_up(bootstrap_port, name.as_ptr(), &mut service) } != 0 {
+        return LaunchContext::Broken;
+    }
+    // SAFETY: the lookup gave this task a send right it no longer needs.
+    unsafe { mach_port_deallocate(mach_task_self_, service) };
+    // ^ `auditinfo_addr_t` is 48 bytes with the 64-bit `ai_flags` last;
+    // AU_SESSION_FLAG_HAS_GRAPHIC_ACCESS (0x10) marks the desktop login's session.
+    let mut info = [0u64; 6];
+    // SAFETY: the kernel writes at most the 48 bytes given.
+    if unsafe { getaudit_addr(info.as_mut_ptr(), 48) } == 0 && info[5] & 0x10 != 0 {
+        return LaunchContext::Aqua;
+    }
+    LaunchContext::Headless
+}
+
+#[cfg(not(target_os = "macos"))]
+pub fn launch_context() -> crate::runtime::LaunchContext {
+    crate::runtime::LaunchContext::Headless
+}

@@ -35,7 +35,17 @@ projects = { profile = "family" }        # or a list of paths ("Site file" in we
 capabilities = ["chat_send", "agent_write", "media_upload", "media_download"]
 ```
 
-## 2. Process manager (PM2)
+## 2. At boot (launchd)
+
+On a Mac that must serve with nobody logged in at the desktop, the site is the system LaunchDaemon `dev.wsx.web`, with `dev.wsx.wsxd` beside it (docs/design/boot-without-login.md). The owner installs both once; it also deletes the pm2 app below:
+
+```sh
+sudo <main checkout>/scripts/launchd/install.sh      # `install.sh remove` takes them out again
+```
+
+launchd restarts the site when it ends, so after an upgrade end only this process: `pkill -TERM -U "$(id -u)" -f "^<main checkout>/.work/web-live/wsx web serve"` (`scripts/live.sh` does it). Its log is `<main checkout>/.work/web-live/web.log`.
+
+Without the boot jobs, pm2 runs the site; it starts from a per-user LaunchAgent, so only after a login:
 
 ```sh
 pm2 start "$(command -v wsx)" --name wsx-web --interpreter none -- web serve --site ~/.config/wsx/web/wsx.toml
@@ -85,7 +95,7 @@ Remove the site (the service definition and grant stay in the tailnet until you 
 ```sh
 tailscale serve drain svc:wsx     # stop new connections, let open ones finish
 tailscale serve clear svc:wsx     # remove this service from this host
-pm2 delete wsx-web
+pm2 delete wsx-web                # or: sudo <main checkout>/scripts/launchd/install.sh remove
 ```
 
 The service name appears in public Certificate Transparency logs when its certificate is issued; do not put a sensitive word in it.

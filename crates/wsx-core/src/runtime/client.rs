@@ -1139,6 +1139,7 @@ fn ensure_available_with_binary(
                 target_daemon_revision: super::protocol::DAEMON_REVISION,
                 executable: binary.to_path_buf(),
                 restart: false,
+                successor: None,
             };
             match lifecycle_round_trip(client, &request)? {
                 Response::Replacement {
@@ -1326,13 +1327,13 @@ fn restart_with_binary(client: &Client, binary: &Path) -> io::Result<DaemonResta
     // (a deferred one that went on by itself) closes the listener between the calls. The
     // connection reads EOF or the socket is gone, and no answer is true until the successor
     // is up, so wait for it and ask once more. PrepareHandoff for one target is idempotent.
-    match restart_once(client, binary) {
+    match restart_once(client, binary, None) {
         Err(error) if lost_to_handoff(&error) => {
             wait_for_handoff(client.socket(), HANDOFF_WAIT);
-            restart_once(client, binary)
+            restart_once(client, binary, None)
         }
         Ok(DaemonRestart::NotRunning) if wait_for_handoff(client.socket(), HANDOFF_WAIT) => {
-            restart_once(client, binary)
+            restart_once(client, binary, None)
         }
         result => result,
     }
@@ -1351,7 +1352,12 @@ pub(crate) fn lost_to_handoff(error: &io::Error) -> bool {
         .any(|code| error.to_string().starts_with(code))
 }
 
-fn restart_once(client: &Client, binary: &Path) -> io::Result<DaemonRestart> {
+/// `successor`: this process starts the successor, in its own launchd context ("Adopt").
+fn restart_once(
+    client: &Client,
+    binary: &Path,
+    successor: Option<super::protocol::HandoffSuccessor>,
+) -> io::Result<DaemonRestart> {
     wait_for_handoff(client.socket(), HANDOFF_WAIT);
     // ^ A restart holds the lock while it waits for the successor (`wait_until_restarted`, up to
     // HANDOFF_WAIT), so a second one waits as long, not IO_TIMEOUT: it then reads the first's
@@ -1376,6 +1382,7 @@ fn restart_once(client: &Client, binary: &Path) -> io::Result<DaemonRestart> {
         target_daemon_revision: super::protocol::DAEMON_REVISION,
         executable: binary.to_path_buf(),
         restart: true,
+        successor: successor.clone(),
     };
     let unsupported = !daemon_capabilities(client)?.daemon_restart;
     match lifecycle_round_trip(client, &request) {
@@ -1384,6 +1391,9 @@ fn restart_once(client: &Client, binary: &Path) -> io::Result<DaemonRestart> {
             live_runtimes,
             ..
         }) => {
+            if let Some(successor) = &successor {
+                start_successor(binary, successor)?;
+            }
             wait_until_restarted(client, status.epoch)?;
             set_active_protocol(client.socket(), PROTOCOL_VERSION);
             Ok(DaemonRestart::Restarted { live_runtimes })
@@ -1395,7 +1405,9 @@ fn restart_once(client: &Client, binary: &Path) -> io::Result<DaemonRestart> {
         }) => {
             // ^ A fresh wsxd defers while it recovers its sessions, and goes on by itself
             // when that ends. Only recovery blocks, no TUI and no pane limit, so wait for it.
-            if blockers == [super::domain::ReplacementBlocker::HandoffUnavailable]
+            // A caller-started handoff is now or never: the daemon kept no target.
+            if successor.is_none()
+                && blockers == [super::domain::ReplacementBlocker::HandoffUnavailable]
                 && live_runtimes <= super::protocol::MAX_HANDOFF_PANES
             {
                 match wait_until_restarted(client, status.epoch) {
@@ -1426,6 +1438,108 @@ fn restart_once(client: &Client, binary: &Path) -> io::Result<DaemonRestart> {
         )),
         Err(error) => Err(error),
     }
+}
+
+/// Result of `adopt_daemon`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum DaemonAdopt {
+    /// The running wsxd's launch context ranks as high as the caller's, or higher.
+    Kept {
+        daemon: super::domain::LaunchContext,
+        caller: super::domain::LaunchContext,
+    },
+    /// wsxd was asked to hand off into a successor this process started.
+    Handoff {
+        from: super::domain::LaunchContext,
+        to: super::domain::LaunchContext,
+        outcome: DaemonRestart,
+    },
+}
+
+/// Start wsxd if it is missing, then move it into this process's launchd context when that
+/// ranks higher than the daemon's (a boot job's over a dead bootstrap, the desktop login's
+/// over a boot job). Sessions keep their PTYs. ref: docs/daemon-live-upgrade.md "Adopt"
+pub fn adopt_daemon() -> io::Result<DaemonAdopt> {
+    let (client, binary) = (Client::local(), daemon_binary());
+    let client = &client;
+    let binary = binary.as_path();
+    ensure_available(client)?;
+    let caller = crate::process::launch_context();
+    let mut daemon = lifecycle_status(client)?.launch_context;
+    if caller.rank() <= daemon.rank() {
+        return Ok(DaemonAdopt::Kept { daemon, caller });
+    }
+    if !daemon_capabilities(client)?.caller_started_handoff {
+        // ^ An older wsxd first hands off into this build the usual way.
+        let outcome = restart_with_binary(client, binary)?;
+        if !matches!(outcome, DaemonRestart::Restarted { .. }) {
+            return Ok(DaemonAdopt::Handoff {
+                from: daemon,
+                to: caller,
+                outcome,
+            });
+        }
+        daemon = lifecycle_status(client)?.launch_context;
+        if caller.rank() <= daemon.rank() {
+            return Ok(DaemonAdopt::Kept { daemon, caller });
+        }
+    }
+    Ok(DaemonAdopt::Handoff {
+        from: daemon,
+        to: caller,
+        outcome: handoff_to_caller(client, binary)?,
+    })
+}
+
+/// Hand the running daemon off into a `binary` successor this process starts, so the new
+/// wsxd runs in this process's launchd context and session. ref: docs/daemon-live-upgrade.md
+/// "Adopt"
+pub fn handoff_to_caller(client: &Client, binary: &Path) -> io::Result<DaemonRestart> {
+    let nonce = u64::from_str_radix(&random_hex(8)?, 16).map_err(io::Error::other)?;
+    let successor = super::protocol::HandoffSuccessor {
+        socket: handoff_socket_path(client.socket(), nonce)?,
+        token: random_hex(16)?,
+    };
+    restart_once(client, binary, Some(successor))
+}
+
+fn random_hex(bytes: usize) -> io::Result<String> {
+    let mut buffer = vec![0u8; bytes];
+    File::open("/dev/urandom")?.read_exact(&mut buffer)?;
+    Ok(buffer.iter().map(|byte| format!("{byte:02x}")).collect())
+}
+
+// The successor the running daemon listens for: this process's child, in its launchd context,
+// and never a task's (the owner's daemon carries no task mark; docs/tasks.md "Close").
+fn start_successor(binary: &Path, successor: &super::protocol::HandoffSuccessor) -> io::Result<()> {
+    let args = [
+        super::protocol::HANDOFF_IMPORT_ARG.as_ref(),
+        successor.socket.as_os_str(),
+        successor.token.as_ref(),
+    ];
+    let mut child = spawn_detached(binary, &args, &[crate::process::OWNER_ENV], false)?;
+    thread::Builder::new()
+        .name("wsxd-reaper".into())
+        .spawn(move || {
+            let _ = child.wait();
+        })?;
+    Ok(())
+}
+
+/// The handoff socket beside the primary one, or in the task store's short socket folder
+/// when the longer name `h-<hex>.sock` would pass the socket path limit.
+pub fn handoff_socket_path(primary: &Path, nonce: u64) -> io::Result<PathBuf> {
+    let parent = primary
+        .parent()
+        .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "wsxd socket has no parent"))?;
+    let name = format!("h-{nonce:x}.sock");
+    let beside = parent.join(&name);
+    if check_socket_path(&beside).is_ok() {
+        return Ok(beside);
+    }
+    let short = crate::task::store::socket_dir().join(name);
+    crate::task::store::prepare_socket_dir(&short).map_err(io::Error::other)?;
+    Ok(short)
 }
 
 // A daemon too old to answer a newer Hello with its capabilities has none of the new ones.

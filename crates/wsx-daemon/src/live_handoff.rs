@@ -9,6 +9,7 @@ pub(crate) struct HandoffTarget {
     protocol: u32,
     daemon_revision: u32,
     executable: PathBuf,
+    successor: Option<HandoffSuccessor>,
 }
 
 pub(crate) fn take_ready_handoff(daemon: &Daemon) -> Option<HandoffTarget> {
@@ -36,6 +37,7 @@ pub(crate) fn take_ready_handoff(daemon: &Daemon) -> Option<HandoffTarget> {
         protocol: state.replacement_protocol?,
         daemon_revision: state.replacement_daemon_revision?,
         executable,
+        successor: state.replacement_successor.clone(),
     };
     // ^ docs/daemon-live-upgrade.md: mark the whole transition before any client is
     // told, so attached clients wait for the successor or the rollback.
@@ -154,14 +156,27 @@ pub(crate) fn perform_live_handoff(
             target.daemon_revision,
         );
         step = "spawn";
-        let handoff_path = handoff::socket_path(socket, daemon.epoch)?;
-        let handoff_listener = handoff::bind(&handoff_path)?;
-        let token = format!(
-            "{:016x}{:016x}",
-            daemon.epoch,
-            unix_time_millis() ^ u64::from(std::process::id())
-        );
-        let mut child = handoff::spawn_import(&target.executable, &handoff_path, &token)?;
+        // ^ docs/daemon-live-upgrade.md "Adopt": a successor the caller starts runs in the
+        // caller's launchd context; this daemon only listens where the caller said.
+        let (handoff_path, token, handoff_listener, mut child) = match &target.successor {
+            Some(successor) => {
+                let path = handoff::caller_socket_path(socket, &successor.socket)?;
+                let listener = handoff::bind(&path)?;
+                let peer = handoff::Successor::Peer(None);
+                (path, successor.token.clone(), listener, peer)
+            }
+            None => {
+                let path = handoff::socket_path(socket, daemon.epoch)?;
+                let listener = handoff::bind(&path)?;
+                let token = format!(
+                    "{:016x}{:016x}",
+                    daemon.epoch,
+                    unix_time_millis() ^ u64::from(std::process::id())
+                );
+                let child = handoff::spawn_import(&target.executable, &path, &token)?;
+                (path, token, listener, handoff::Successor::Child(child))
+            }
+        };
         let pane_fds = duplicate_fds
             .iter()
             .map(AsRawFd::as_raw_fd)
@@ -274,6 +289,7 @@ pub(crate) fn rollback_handoff(
     state.replacement_daemon_revision = None;
     state.replacement_protocol = None;
     state.replacement_executable = None;
+    state.replacement_successor = None;
     daemon.changed.notify_all();
 }
 
@@ -453,6 +469,7 @@ pub(crate) fn lifecycle_status(daemon: &Daemon, state: &mut State) -> DaemonLife
         replacement_target_version: target_version,
         replacement_blockers: blockers,
         last_handoff_error: state.last_handoff_error.clone(),
+        launch_context: wsx_core::process::launch_context(),
     }
 }
 
@@ -472,6 +489,7 @@ pub(crate) fn replacement_response(
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn prepare_handoff(
     daemon: &Daemon,
     target_binary_id: String,
@@ -480,6 +498,7 @@ pub(crate) fn prepare_handoff(
     target_daemon_revision: u32,
     executable: PathBuf,
     restart: bool,
+    successor: Option<HandoffSuccessor>,
 ) -> Result<Response, ApiError> {
     if target_protocol == 0 || target_daemon_revision < DAEMON_REVISION {
         return Err(api("invalid_request", "handoff target is not newer"));
@@ -517,11 +536,31 @@ pub(crate) fn prepare_handoff(
             ));
         }
     }
+    let before = (
+        state.replacement_target.take(),
+        state.replacement_daemon_revision.take(),
+        state.replacement_protocol.take(),
+        state.replacement_executable.take(),
+        state.replacement_successor.take(),
+    );
+    let caller_starts = successor.is_some();
     state.replacement_target = Some(target_binary_id.clone());
     state.replacement_daemon_revision = Some(target_daemon_revision);
     state.replacement_protocol = Some(target_protocol);
     state.replacement_executable = Some(executable);
+    state.replacement_successor = successor;
     let blockers = handoff_blockers(&mut state, &target_binary_id);
+    // ^ docs/daemon-live-upgrade.md "Adopt": a caller that starts the successor starts it now
+    // or never, so a deferred one leaves no pending target that would wait for a peer later.
+    if caller_starts && !blockers.is_empty() {
+        (
+            state.replacement_target,
+            state.replacement_daemon_revision,
+            state.replacement_protocol,
+            state.replacement_executable,
+            state.replacement_successor,
+        ) = before;
+    }
     daemon.changed.notify_all();
     Ok(replacement_response(
         &state,

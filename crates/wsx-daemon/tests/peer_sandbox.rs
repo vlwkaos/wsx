@@ -128,6 +128,7 @@ fn a_sandboxed_peer_stops_nothing_and_closes_only_its_own() {
         target_daemon_revision: DAEMON_REVISION + 1,
         executable: env!("CARGO_BIN_EXE_wsxd").into(),
         restart: true,
+        successor: None,
     };
     for protocol in [PROTOCOL_VERSION, PROTOCOL_VERSION + 1] {
         for request in [&Request::Shutdown, &handoff] {

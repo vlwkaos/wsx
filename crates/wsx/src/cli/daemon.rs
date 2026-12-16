@@ -114,7 +114,62 @@ pub(super) fn cmd_daemon_restart(if_needed: bool, close_exited: bool, json: bool
             outcome = runtime::restart_daemon(wait)?;
         }
     }
-    let (state, live_runtimes, message) = match &outcome {
+    let (state, live_runtimes, message) = restart_report(&outcome);
+    if json {
+        println!(
+            "{}",
+            serde_json::json!({"state": state, "live_runtimes": live_runtimes, "message": message})
+        );
+    }
+    if matches!(outcome, runtime::DaemonRestart::Unsupported { .. })
+        || (if_needed && matches!(outcome, runtime::DaemonRestart::Deferred { .. }))
+    {
+        bail!(message);
+    }
+    if !json {
+        println!("{message}");
+    }
+    Ok(())
+}
+
+/// `wsx daemon adopt`: fails unless wsxd now runs in a context at least as good as this one,
+/// so a launchd job that runs it tries again. ref: docs/daemon-live-upgrade.md "Adopt"
+pub(super) fn cmd_daemon_adopt(json: bool) -> Result<()> {
+    let (state, live_runtimes, message, kept) = match runtime::adopt_daemon()? {
+        runtime::DaemonAdopt::Kept { daemon, caller } => (
+            "kept",
+            0,
+            format!(
+                "wsxd stays in its {} context (this one is {})",
+                daemon.as_str(),
+                caller.as_str()
+            ),
+            true,
+        ),
+        runtime::DaemonAdopt::Handoff { from, to, outcome } => {
+            let (state, live_runtimes, message) = restart_report(&outcome);
+            let message = format!("wsxd {} -> {}: {message}", from.as_str(), to.as_str());
+            let moved = matches!(outcome, runtime::DaemonRestart::Restarted { .. });
+            (state, live_runtimes, message, moved)
+        }
+    };
+    if json {
+        println!(
+            "{}",
+            serde_json::json!({"state": state, "live_runtimes": live_runtimes, "message": message})
+        );
+    }
+    if !kept {
+        bail!(message);
+    }
+    if !json {
+        println!("{message}");
+    }
+    Ok(())
+}
+
+fn restart_report(outcome: &runtime::DaemonRestart) -> (&'static str, usize, String) {
+    match outcome {
         runtime::DaemonRestart::Current => (
             "current",
             0,
@@ -152,22 +207,7 @@ pub(super) fn cmd_daemon_restart(if_needed: bool, close_exited: bool, json: bool
                 "wsxd {daemon_version} cannot restart into the same build without ending its sessions; nothing was stopped."
             ),
         ),
-    };
-    if json {
-        println!(
-            "{}",
-            serde_json::json!({"state": state, "live_runtimes": live_runtimes, "message": message})
-        );
     }
-    if matches!(outcome, runtime::DaemonRestart::Unsupported { .. })
-        || (if_needed && matches!(outcome, runtime::DaemonRestart::Deferred { .. }))
-    {
-        bail!(message);
-    }
-    if !json {
-        println!("{message}");
-    }
-    Ok(())
 }
 
 // ^ A handoff carries at most MAX_HANDOFF_PANES running panes; a wsxd older than that rule counts
@@ -266,6 +306,7 @@ pub(super) fn runtime_lifecycle_lines(lifecycle: &runtime::DaemonLifecycle) -> V
             lifecycle.active_tuis,
         ),
         format!("Binary: {}", lifecycle.binary_id),
+        format!("Launch context: {}", lifecycle.launch_context.as_str()),
     ];
     if let Some(target) = lifecycle.replacement_target.as_deref() {
         lines.push(format!(
