@@ -52,7 +52,7 @@ struct Scheduler {
 /// lock, which a live handoff's source keeps until it exits.
 pub(crate) fn start(socket: &Path) {
     let root = store::root_for(socket);
-    let asched = asched_root(socket);
+    let asched = asched_root();
     let scheduler = SCHEDULER.get_or_init(|| Scheduler {
         root,
         owned: Mutex::new(None),
@@ -97,13 +97,15 @@ pub(crate) fn handle(project: &Path, action: Action) -> Response {
     result.unwrap_or_else(Response::Error)
 }
 
-/// asched's store to import: `ASCHED_ROOT`, else its default folder for the owner's own
-/// daemon only, so a test daemon never takes the owner's routines.
-fn asched_root(socket: &Path) -> Option<PathBuf> {
+/// asched's store to import: `ASCHED_ROOT`, else its default folder for the owner's real wsx
+/// folders only. Under `WSX_HOME` (a test, a bench, `scripts/dev.sh`) the real `HOME` still
+/// holds the owner's routines, which a second scheduler would run again.
+fn asched_root() -> Option<PathBuf> {
     if let Some(root) = std::env::var_os("ASCHED_ROOT").filter(|root| !root.is_empty()) {
         return Some(PathBuf::from(root));
     }
-    (socket == wsx_core::runtime::state_dir().join("wsx.sock"))
+    wsx_core::folders::root()
+        .is_none()
         .then(dirs::config_dir)
         .flatten()
         .map(|dir| dir.join("asched"))

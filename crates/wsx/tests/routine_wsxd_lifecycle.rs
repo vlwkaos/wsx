@@ -30,6 +30,10 @@ struct Install {
     root: PathBuf,
     project: PathBuf,
     asched: PathBuf,
+    /// `ASCHED_ROOT` for the wsx runs; none leaves it unset.
+    asched_env: Option<PathBuf>,
+    /// Run under `WSX_HOME`, as a bench or `scripts/dev.sh` does.
+    wsx_home: bool,
 }
 
 impl Install {
@@ -57,6 +61,8 @@ impl Install {
         let project = root.join("project").canonicalize().unwrap();
         Self {
             asched: root.join("a"),
+            asched_env: Some(root.join("a")),
+            wsx_home: false,
             root,
             project,
         }
@@ -102,16 +108,28 @@ impl Install {
     }
 
     fn wsx(&self, args: &[&str]) -> Output {
-        Command::new(env!("CARGO_BIN_EXE_wsx"))
+        let mut command = Command::new(env!("CARGO_BIN_EXE_wsx"));
+        command
             .args(args)
             .current_dir(&self.project)
             .env_remove("WSX_TASK_BROKER")
             .env_remove("WSX_TASK_ACTOR")
-            .env("ASCHED_ROOT", &self.asched)
+            .env_remove("ASCHED_ROOT")
+            .env_remove("WSX_HOME");
+        if let Some(root) = &self.asched_env {
+            command.env("ASCHED_ROOT", root);
+        }
+        if self.wsx_home {
+            // ^ No `WSX_SOCKET`: the daemon sits on `$WSX_HOME/state/wsx.sock`, its default.
+            command.env("WSX_HOME", self.root.join("wsx-home"));
+        } else {
+            command.env("WSX_SOCKET", self.root.join("state/w.sock"));
+        }
+        command
             .env("HOME", self.root.join("home"))
             .env("XDG_CONFIG_HOME", self.root.join("home/config"))
-            .env("WSX_SOCKET", self.root.join("state/w.sock"))
-            .env("WSX_EXIT_WITH_PID", std::process::id().to_string())
+            .env("WSX_EXIT_WITH_PID", std::process::id().to_string());
+        command
             .output()
             .unwrap_or_else(|error| panic!("run wsx {args:?}: {error}"))
     }
@@ -407,6 +425,56 @@ fn old_scheduler(asched: &Path) -> thread::JoinHandle<String> {
     })
 }
 
+/// The fixture's project file for this install's project, written under `asched/projects`.
+fn seed_asched_project(install: &Install, asched: &Path) {
+    let key = wsx_core::routine::store::project_key(&install.project);
+    let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/asched-store");
+    let text = fs::read_to_string(fixture.join("projects/@KEY@.toml"))
+        .unwrap()
+        .replace("@ASCHED@", asched.to_str().unwrap())
+        .replace("@PROJECT@", install.project.to_str().unwrap())
+        .replace("@KEY@", &key);
+    fs::create_dir_all(asched.join("projects")).unwrap();
+    fs::write(asched.join(format!("projects/{key}.toml")), text).unwrap();
+}
+
+#[test]
+fn a_wsx_home_wsxd_imports_asched_only_from_an_explicit_root() {
+    // ^ The scratch HOME's asched folder stands for the owner's real one a bench or dev wsxd meets.
+    let mut install = Install::new();
+    let configs: Vec<PathBuf> = [
+        "home/Library/Application Support/asched",
+        "home/config/asched",
+    ]
+    .iter()
+    .map(|folder| install.root.join(folder))
+    .collect();
+    for config in &configs {
+        seed_asched_project(&install, config);
+    }
+    install.wsx_home = true;
+    install.asched_env = None;
+    assert_eq!(install.routine(&["list"])["routines"], Value::Array(vec![]));
+    assert_eq!(
+        fs::read_dir(install.root.join("wsx-home/state/routines"))
+            .unwrap()
+            .count(),
+        0,
+        "nothing was imported"
+    );
+    let _ = install.wsx(&["daemon", "stop", "--force"]);
+    fs::remove_dir_all(install.root.join("wsx-home/state/routines")).unwrap();
+
+    install.asched_env = Some(configs[1].clone());
+    let names: Vec<String> = install.routine(&["list"])["routines"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|view| view["routine"]["name"].as_str().unwrap().to_string())
+        .collect();
+    assert!(!names.is_empty(), "ASCHED_ROOT imports");
+}
+
 #[test]
 fn the_first_start_imports_asched_routines_and_history() {
     let install = Install::new();
@@ -468,7 +536,13 @@ fn the_first_start_imports_asched_routines_and_history() {
     );
     let stdout = nightly["stdout_path"].as_str().unwrap();
     assert!(
-        stdout.starts_with(install.root.join("state/routines").to_str().unwrap()),
+        stdout.starts_with(
+            install
+                .root
+                .join("wsx-home/state/routines")
+                .to_str()
+                .unwrap()
+        ),
         "{stdout}"
     );
     assert_eq!(fs::read_to_string(stdout).unwrap(), "imported-output\n");
