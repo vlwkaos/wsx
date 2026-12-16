@@ -217,7 +217,7 @@ pub enum ChatEvent {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         reason: Option<String>,
     },
-    /// The usage limit paused the lead (`until`: the time it resumes, "00:10") or lifted.
+    /// The usage limit paused the lead (`until`: the time it resumes, "00:10", and nothing else) or lifted.
     /// Written by wsx; the chat shows it as a status line. ref: docs/web-client-tasks.md
     Limit {
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -228,6 +228,9 @@ pub enum ChatEvent {
         /// A stand-in answers meanwhile (the limit line says so).
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         stand_in: bool,
+        /// Why no stand-in answers, said once in the log's note; the headline and the line over the composer stay short.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        why: Option<String>,
     },
     /// The agent process ended outside a reply.
     Stopped { reason: String },

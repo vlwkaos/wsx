@@ -100,10 +100,10 @@ const MessageMark = ({ state }) => html`
     <path d="M6.5 10.2 9 12.7l4.5-5" />
   </svg>`;
 
-// A held message's mark (wsx-core `MessageState::Held`): a clock and where the wait ends, `limited` being the
-// chat's `paused_until`. The lead's usage limit holds it where it was written, also after a stand-in answered.
+// A held message's mark (wsx-core `MessageState::Held`): a clock and the wait. When the limit ends is said once, in the
+// header and the line over the composer. The lead's usage limit holds it where it was written, also after a stand-in answered.
 const ClockMark = () => html`<svg class="message-mark" viewBox="0 0 20 20" aria-hidden="true"><circle cx="10" cy="10" r="7.5" /><path d="M10 6v4.3l2.7 1.6" /></svg>`;
-const Held = ({ limited }) => html`<span class="waits"><${ClockMark} />waits for the lead${limited ? ` · limited until ${limited}` : ""}</span>`;
+const Held = () => html`<span class="waits"><${ClockMark} />waits for the lead</span>`;
 
 // ^ Every lead keeps one of the `color-peer-N` colors (docs/web-themes.md "Tokens"), from its
 // project: the project's id, so two projects in a row never share one; a name of a chat the site
@@ -204,7 +204,7 @@ function Fold({ props }) {
 // One message. `home` turns its text runs into task chips; a message of another project's chat
 // reads its bare `#n` as that project's task.
 export function Bubble(props) {
-  const { project, row, words: home, fresh, asking, link, limited } = props;
+  const { project, row, words: home, fresh, asking, link } = props;
   const out = row.author === "owner";
   const own = row.author === "manager";
   const peer = row.author.startsWith("peer:") ? row.author.slice(5) : null;
@@ -249,7 +249,7 @@ export function Bubble(props) {
   };
   return html`
     <${Frame} side=${out ? "out" : "in"} speaker=${peer == null ? row.author : "peer"} first=${row.first} last=${row.last}
-      time=${row.pending ? "Sending…" : html`${clock(row.at)}${row.message_state === "held" ? html` · <${Held} limited=${limited} />` : stands && html`<${MessageMark} state=${row.message_state} />`}`} attrs=${attrs}
+      time=${row.pending ? "Sending…" : html`${clock(row.at)}${row.message_state === "held" ? html` · <${Held} />` : stands && html`<${MessageMark} state=${row.message_state} />`}`} attrs=${attrs}
       author=${!out && (row.first || target) && html`<${Author} name=${row.name} target=${target} standIn=${standIn} />`}
       head=${tag && html`<p class="bubble-tag">${tag}</p>`}>
       ${body}${link}
@@ -285,7 +285,7 @@ export function DeployLine({ running, now }) {
     </p>`;
 }
 // The lead's usage limit, one line over the composer (wsx-core `chat::limit_line`): who is limited and until when
-// in the accent, the stand-in after it muted.
+// in the accent, what answers meanwhile after it muted. The line wraps; the technical cause is in the log's note.
 export function LimitLine({ text }) {
   const [first, ...rest] = text.split(" · ");
   return html`<p class="limit-line" role="status"><b>${first}</b>${rest.length > 0 && html`<span>· ${rest.join(" · ")}</span>`}</p>`;
@@ -308,11 +308,11 @@ export const Typing = ({ project, name, line, joined }) => html`
 // line at the main chat's end, `↩ Rowan · in thread “title” ··· ›`; a tap opens that thread, where
 // the typing bubble is.
 // A thread the usage limit holds (`held`) is named the same way, with the wait in place of the dot.
-export const Replying = ({ name, replying: { thread, title, more, held }, limited, onOpen }) => html`
+export const Replying = ({ name, replying: { thread, title, more, held }, onOpen }) => html`
   <div role="status">
     <button class="replying" type="button" data-held=${held ? "" : null} onClick=${() => onOpen(thread)}
       aria-label=${held ? `${name} will answer in the thread ${title}${more > 0 ? ` and ${more} more` : ""} when its limit ends: open it` : `${name} is replying in the thread ${title}${more > 0 ? ` and ${more} more` : ""}: open it`}>
-      ${held ? html`<${ClockMark} />` : html`<${Icon} name="reply" />`}<span class="replying-words">${held ? `${name} · waits in thread “${title}”${limited ? ` · until ${limited}` : ""}` : `${name} · in thread “${title}”`}</span>${more > 0 && html`<span>+${more}</span>`}${!held && html`<${Dot} />`}<span aria-hidden="true">›</span>
+      ${held ? html`<${ClockMark} />` : html`<${Icon} name="reply" />`}<span class="replying-words">${held ? `${name} · waits in thread “${title}”` : `${name} · in thread “${title}”`}</span>${more > 0 && html`<span>+${more}</span>`}${!held && html`<${Dot} />`}<span aria-hidden="true">›</span>
     </button>
   </div>`;
 

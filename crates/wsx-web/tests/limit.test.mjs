@@ -4,6 +4,7 @@
 import { register } from "node:module";
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 
 register(`data:text/javascript,${encodeURIComponent(`
   export function resolve(name, context, next) {
@@ -36,4 +37,18 @@ test("a held message stands apart from the answered one before it, and the row k
   assert.equal(second.message_state, "held");
   assert.equal(first.last && second.last, true);
   assert.deepEqual([third.name, third.superseded_by], ["Stand-in · lfm3-1.7b", 9]);
+});
+
+// The limit's words wrap where they are long: no rule of a limit element clips a line to one row, so a phone's width
+// never cuts its start (the held mark under a message) or its end (the held thread's line, the line over the composer).
+test("no limit element clips its words to one line", () => {
+  const css = readFileSync(new URL("../web/app.css", import.meta.url), "utf8").replace(/\/\*[^]*?\*\//g, "");
+  const rules = [...css.matchAll(/([^{}]+)\{([^{}]*)\}/g)].map(([, selector, body]) => ({ selector: selector.trim(), body }));
+  const of = (pattern) => rules.filter(({ selector }) => pattern.test(selector));
+  for (const rule of [...of(/\.waits\b/), ...of(/\.limit-line\b/)]) {
+    assert.doesNotMatch(rule.body, /white-space:\s*nowrap|text-overflow:\s*ellipsis/, rule.selector);
+  }
+  const held = of(/\.replying\[data-held\].*\.replying-words/);
+  assert.ok(held.length > 0, "the held thread's words have a rule of their own");
+  assert.match(held.at(-1).body, /white-space:\s*normal/);
 });

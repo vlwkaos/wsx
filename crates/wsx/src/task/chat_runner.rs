@@ -1298,8 +1298,7 @@ impl ChatRunner {
         // the saved hold: whoever sees the entry finds the hold in the state.
         if announce && !auth {
             let now = now_unix_ms();
-            let until = self.held_until(until_ms, now);
-            self.log(self.limit_entry(Some(until), now));
+            self.log(self.limit_entry(Some(status::resume_time(until_ms, now)), now));
         }
     }
 
@@ -1384,24 +1383,17 @@ impl ChatRunner {
         self.on_result(turn);
     }
 
-    /// The `limit` entry of a hold or its end: the agent's name and whether a stand-in answers meanwhile.
+    /// The `limit` entry of a hold or its end: the agent's name, whether a stand-in answers meanwhile, and
+    /// why none does. `until` is the time only; the cause goes in `why`.
     fn limit_entry(&self, until: Option<String>, now: u64) -> ChatEvent {
         let settings = load_task_config(&self.main).unwrap_or_default();
+        let stand_in =
+            agent::stand_in(&settings.chats_stand_ins, now, chats::is_private(&self.dir)).is_some();
         ChatEvent::Limit {
+            why: (until.is_some() && !stand_in).then(floor::down_why),
             until,
             agent: Some(self.adapter.clone()),
-            stand_in: agent::stand_in(&settings.chats_stand_ins, now, chats::is_private(&self.dir))
-                .is_some(),
-        }
-    }
-
-    /// The hold's end for the chat's line, and why no stand-in answers when none does.
-    fn held_until(&self, until_ms: u64, now: u64) -> String {
-        let time = status::resume_time(until_ms, now);
-        let settings = load_task_config(&self.main).unwrap_or_default();
-        match agent::stand_in(&settings.chats_stand_ins, now, chats::is_private(&self.dir)) {
-            Some(_) => time,
-            None => format!("{time} ({})", floor::down_note()),
+            stand_in,
         }
     }
 

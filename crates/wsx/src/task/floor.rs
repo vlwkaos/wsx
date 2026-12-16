@@ -361,13 +361,11 @@ pub fn choice(now_ms: u64) -> Option<Choice> {
     })
 }
 
-/// Why no floor answers, for the line that says Claude is waited for.
-pub fn down_note() -> String {
+/// Why no floor answers, for the chat's note that says Claude is waited for.
+pub fn down_why() -> String {
     match gate() {
-        Err(why) => format!("no stand-in answers; {why}"),
-        Ok(()) => {
-            "no stand-in answers; the local model is held by a limit or a failed sign-in".into()
-        }
+        Err(why) => why,
+        Ok(()) => "the local model is held by a limit or a failed sign-in".into(),
     }
 }
 

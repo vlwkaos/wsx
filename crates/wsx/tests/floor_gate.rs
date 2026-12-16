@@ -101,12 +101,14 @@ fn a_dead_local_endpoint_fails_a_floor_turn_and_the_stand_in_with_the_reason() {
     );
     assert!(!pushed.contains("no output for"), "{pushed}");
 
-    // ^ The main chat's agent hits a limit: the stand-in is the floor, which gives the same reason.
+    // ^ The main chat's agent hits a limit: the stand-in is the floor, which gives the same reason as `why`,
+    // while `until` stays a time.
     fixture.json(&["chat", "say", "LIMIT 600 hello", "--json"]);
     let limit = wait_entry(&fixture, "demo", |entry| {
         entry["kind"] == "limit" && entry["until"].is_string()
     });
-    assert!(text(&limit, "until").contains(&reason), "{limit}");
+    assert!(text(&limit, "why").contains(&reason), "{limit}");
+    assert!(!text(&limit, "until").contains(&reason), "{limit}");
 }
 
 /// A model server that lists `ids` to the key `secret` and answers 401 to a request without it.

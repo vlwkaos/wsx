@@ -2535,18 +2535,14 @@ impl ChatScreen {
             more => format!(" +{more}"),
         };
         // ^ A thread the usage limit holds: the wait in place of the spinner (`replying_line`).
-        let words = match (replying.held, &self.paused_until) {
-            (true, until) => {
-                let until = until
-                    .as_ref()
-                    .map_or_else(String::new, |until| format!(" · until {until}"));
-                format!(
-                    "↳ ◷ {} · waits in thread “{}”{more}{until}",
-                    self.who(),
-                    replying.title
-                )
-            }
-            (false, _) => format!("↳ {} · in thread “{}”{more}", self.who(), replying.title),
+        let words = if replying.held {
+            format!(
+                "↳ ◷ {} · waits in thread “{}”{more}",
+                self.who(),
+                replying.title
+            )
+        } else {
+            format!("↳ {} · in thread “{}”{more}", self.who(), replying.title)
         };
         Some((replying.thread, words, replying.held))
     }
@@ -2589,7 +2585,6 @@ impl ChatScreen {
         opened.sort();
         opened.hash(&mut hasher);
         self.bars.get(&row.key).hash(&mut hasher);
-        self.paused_until.hash(&mut hasher);
         let key = hasher.finish();
         let mut layouts = self.layouts.borrow_mut();
         if let Some(found) = layouts.get(&key) {
@@ -2610,7 +2605,6 @@ impl ChatScreen {
             &self.bars,
             &self.skill_names(),
             &self.leads,
-            self.paused_until.as_deref(),
         ));
         self.laid.set(self.laid.get() + 1);
         layouts.insert(key, made.clone());
@@ -3581,7 +3575,7 @@ mod tests {
             chat.replying(),
             Some((
                 "reply-2".into(),
-                "↳ ◷ Atlas · waits in thread “Two tasks run.” · until 14:00".into(),
+                "↳ ◷ Atlas · waits in thread “Two tasks run.”".into(),
                 true
             ))
         );

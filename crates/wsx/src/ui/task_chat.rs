@@ -740,7 +740,6 @@ pub fn row_lines(
     bars: &HashMap<String, String>,
     skills: &[String],
     leads: &theme::Leads,
-    limited: Option<&str>,
 ) -> RowLayout {
     let mut hits = Hits::new();
     // ^ A thread's bar: one line under its row, the row's last link.
@@ -913,11 +912,8 @@ pub fn row_lines(
         heading.extend(stands.map(|words| Span::raw(words).fg(theme::TEXT_MUTED)));
         // ^ The lead's usage limit holds this message where it was written (wsx-core `MessageState::Held`).
         if row.message_state == Some(MessageState::Held) {
-            let until = limited.map_or_else(String::new, |until| {
-                format!(" \u{b7} limited until {until}")
-            });
             heading.push(Span::styled(
-                format!("  \u{25f7} waits for the lead{until}"),
+                "  \u{25f7} waits for the lead",
                 Style::default().fg(theme::IDLE),
             ));
         }
@@ -1776,7 +1772,6 @@ mod tests {
             &HashMap::new(),
             &[],
             &leads,
-            None,
         );
         let text = |line: &Line| {
             line.spans
@@ -1976,7 +1971,6 @@ mod tests {
                 &HashMap::new(),
                 &[],
                 &leads,
-                Some("14:00"),
             )
             .lines
             .iter()
@@ -1991,7 +1985,7 @@ mod tests {
         let held = rows_of(&log[..3]);
         let message = draw(&held, 1, &HashSet::new());
         assert!(
-            message[1].contains("\u{25f7} waits for the lead \u{b7} limited until 14:00"),
+            message[1].ends_with("\u{25f7} waits for the lead"),
             "{message:?}"
         );
         let reply = draw(&held, 2, &HashSet::new());

@@ -1848,7 +1848,7 @@ fn note_row(entry: &ChatEntry, names: &Names) -> Option<ChatRow> {
             RowKind::Note,
             row_key(entry, "limit"),
             entry,
-            limit_words(&entry.event, names.own)?,
+            limit_words(&entry.event, names.own, true)?,
         )),
         ChatEvent::Stopped { reason } => Some(ChatRow {
             danger: true,
@@ -2030,12 +2030,15 @@ pub fn paused_until(log: &[ChatEntry]) -> Option<String> {
     })?
 }
 
-/// "Claude is limited until 14:00 · a local stand-in answers meanwhile"; or "Claude is back".
-fn limit_words(event: &ChatEvent, own: &str) -> Option<String> {
+/// What the log's note and the line over the composer say of a limit: "Claude is limited until 14:00 · a local
+/// stand-in answers meanwhile", "... · no stand-in answers" (the note adds the cause after a colon, `why`), or
+/// "Claude is back".
+fn limit_words(event: &ChatEvent, own: &str, why: bool) -> Option<String> {
     let ChatEvent::Limit {
         until,
         agent,
         stand_in,
+        why: cause,
     } = event
     else {
         return None;
@@ -2044,13 +2047,15 @@ fn limit_words(event: &ChatEvent, own: &str) -> Option<String> {
     if let Some(first) = who.get_mut(..1) {
         first.make_ascii_uppercase();
     }
-    Some(match until {
-        Some(until) if *stand_in => {
-            format!("{who} is limited until {until} \u{b7} a local stand-in answers meanwhile")
-        }
-        Some(until) => format!("{who} is limited until {until}"),
-        None => format!("{who} is back"),
-    })
+    let Some(until) = until else {
+        return Some(format!("{who} is back"));
+    };
+    let meanwhile = match cause.as_deref().filter(|_| why) {
+        _ if *stand_in => "a local stand-in answers meanwhile".to_string(),
+        Some(cause) => format!("no stand-in answers: {cause}"),
+        None => "no stand-in answers".to_string(),
+    };
+    Some(format!("{who} is limited until {until} \u{b7} {meanwhile}"))
 }
 
 /// The one line over the composer while the lead is at its usage limit (`paused_until`).
@@ -2058,7 +2063,7 @@ pub fn limit_line(log: &[ChatEntry], own: &str) -> Option<String> {
     paused_until(log)?;
     log.iter()
         .rev()
-        .find_map(|entry| limit_words(&entry.event, own))
+        .find_map(|entry| limit_words(&entry.event, own, false))
 }
 
 #[cfg(test)]

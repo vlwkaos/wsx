@@ -3,7 +3,7 @@
 //! log by wsx-core; the clients only draw. ref: docs/design/stand-in-mark/README.md
 
 use serde_json::json;
-use wsx_core::task::chat::{chat_rows, limit_line, waiting_ids, ChatRow, Names};
+use wsx_core::task::chat::{chat_rows, limit_line, paused_until, waiting_ids, ChatRow, Names};
 use wsx_core::task::chat_host::{ChatEntry, Thread};
 use wsx_core::task::compose::compose_reply;
 use wsx_core::task::thread::{replying, MessageState, ThreadState};
@@ -83,6 +83,31 @@ fn a_message_written_under_the_limit_is_held_in_its_place_until_the_lead_answers
     assert_eq!(
         row(&shown, "message-5").message_state,
         Some(MessageState::Answered)
+    );
+}
+
+#[test]
+fn a_limit_with_no_stand_in_says_its_cause_once_in_the_note_and_keeps_the_rest_short() {
+    let log = entries(&[
+        json!({ "unix_ms": 110, "kind": "limit", "until": "10:30", "agent": "claude", "why": "the local model does not answer at http://127.0.0.1:8090" }),
+        json!({ "unix_ms": 120, "kind": "message", "id": 2, "from": "owner", "text": "any news?" }),
+    ]);
+    // ^ The headline's time is a time and nothing else; the line over the composer says only that none answers.
+    assert_eq!(paused_until(&log).as_deref(), Some("10:30"));
+    assert_eq!(
+        limit_line(&log, "Rowan").as_deref(),
+        Some("Claude is limited until 10:30 \u{b7} no stand-in answers")
+    );
+    // ^ The cause is in the log's note, which wraps.
+    assert_eq!(
+        row(&rows(&log), "limit-110").text,
+        "Claude is limited until 10:30 \u{b7} no stand-in answers: the local model does not answer at http://127.0.0.1:8090"
+    );
+    // ^ An entry without a cause (written before it existed) still says no stand-in answers.
+    let older = entries(&[json!({ "unix_ms": 110, "kind": "limit", "until": "10:30" })]);
+    assert_eq!(
+        row(&rows(&older), "limit-110").text,
+        "Rowan is limited until 10:30 \u{b7} no stand-in answers"
     );
 }
 

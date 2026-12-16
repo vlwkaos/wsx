@@ -851,7 +851,7 @@ export function Manager({ project: id, sheet = null, task = null, item = null, c
     const asking = row.approvals?.map((asked) => html`<${Approval} key=${asked.approval} project=${id} asked=${asked} />`);
     // ^ A question of no task: its buttons under the reply that asks, in its thread.
     const answers = inThread && row.turn && html`<${AskActions} project=${id} room=${room} need=${row.turn} />`;
-    return row.kind === "message" ? html`<${Bubble} key=${row.key} project=${id} row=${row} words=${words} fresh=${isNew} asking=${[asking, answers]} link=${link} limited=${chat?.paused_until} />`
+    return row.kind === "message" ? html`<${Bubble} key=${row.key} project=${id} row=${row} words=${words} fresh=${isNew} asking=${[asking, answers]} link=${link} />`
     : row.kind === "line" && asking?.length ? html`<div class="asked-line" key=${row.key} data-key=${row.key} data-at=${row.at}>${asking}</div>`
     : row.kind === "line" ? html`<${StatusLine} key=${row.key} project=${id} row=${row} fresh=${isNew} />`
     : row.kind === "talk" ? html`<${TalkLine} key=${row.key} project=${id} row=${row} words=${words} all=${finding} />`
@@ -921,7 +921,7 @@ export function Manager({ project: id, sheet = null, task = null, item = null, c
             ${withNewLine(recent, firstNew, show)}
             ${room && chat?.changes && around == null && !finding && html`<${CopyCard} project=${id} chat=${room} lead=${names.lead} changes=${chat.changes} onDone=${reread} />`}
             ${typingHere && html`<${Typing} project=${id} name=${names.lead} line=${chat?.activity} joined=${leadSpeaksLast(rows)} />`}
-            ${chat?.replying && (chat.replying.held || (typing && !typingHere)) && html`<${Replying} name=${names.lead} replying=${chat.replying} limited=${chat.paused_until} onOpen=${openThread} />`}
+            ${chat?.replying && (chat.replying.held || (typing && !typingHere)) && html`<${Replying} name=${names.lead} replying=${chat.replying} onOpen=${openThread} />`}
           </div>
           ${away && html`<${JumpButton} unread=${unread} onClick=${around != null ? newest : toEnd} />`}
         </div>
