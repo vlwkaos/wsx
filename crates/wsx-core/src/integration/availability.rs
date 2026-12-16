@@ -49,7 +49,7 @@ fn command_on_path(
         })
 }
 
-pub(crate) fn command_path(target: IntegrationTarget) -> Option<std::path::PathBuf> {
+pub fn command_path(target: IntegrationTarget) -> Option<std::path::PathBuf> {
     if let Some(path) = command_on_path(target, std::env::var_os("PATH")) {
         return Some(path);
     }

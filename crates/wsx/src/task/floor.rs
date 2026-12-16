@@ -148,18 +148,6 @@ fn model_ids(body: &str) -> Vec<String> {
         .collect()
 }
 
-/// The folders of `PATH` hold an executable `pi`.
-fn pi_on_path() -> Option<PathBuf> {
-    use std::os::unix::fs::PermissionsExt;
-    let path = std::env::var_os("PATH")?;
-    std::env::split_paths(&path)
-        .map(|dir| dir.join("pi"))
-        .find(|pi| {
-            std::fs::metadata(pi)
-                .is_ok_and(|meta| meta.is_file() && meta.permissions().mode() & 0o111 != 0)
-        })
-}
-
 /// The report of the endpoint's steps. `full` runs every step past a failure, for the command;
 /// else the checks of a launch only (key, `/health`, `/v1/models` lists the model), which stop
 /// at the first failure.
@@ -278,8 +266,8 @@ fn check(endpoint: &Endpoint, full: bool) -> Report {
         };
         add(&mut report, open);
     }
-    // ^ llama-server's `/props` says the context a request may use; another server may not have it.
-    // ^ The body is cut at 64 KiB (the chat template follows the settings), so it is not parsed
+    // ^ llama-server's `/props` says the context a request may use; another server may not have
+    // it. The body is cut at 64 KiB (the chat template follows the settings), so it is not parsed
     // whole: the first `"n_ctx":` is the context.
     let ctx = key
         .as_deref()
@@ -299,7 +287,8 @@ fn check(endpoint: &Endpoint, full: bool) -> Report {
             step("context window", state, format!("{ctx} tokens"), fix),
         );
     }
-    let pi = match pi_on_path() {
+    let pi = match wsx_core::integration::command_path(wsx_core::integration::IntegrationTarget::Pi)
+    {
         Some(pi) => step("Pi", "ok", format!("{} is on PATH", pi.display()), None),
         None => step(
             "Pi",

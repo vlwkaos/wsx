@@ -7,6 +7,7 @@
 // ^ [[Session Model]] crates/wsx-core/src/integration/mod.rs -> crates/wsx-core/src/runtime/domain.rs, crates/wsx-core/integrations/pi/wsx-agent-status.ts
 mod assets;
 mod availability;
+pub use availability::command_path;
 pub mod claude_status;
 mod config_edit;
 mod install;
