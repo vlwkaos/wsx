@@ -121,6 +121,9 @@ pub struct TaskConfig {
     /// Free disk a task needs before an agent turn or its checks; below it the task waits
     /// (docs/tasks.md "Checks, revisions and report").
     pub min_free_gb: u64,
+    /// `tasks.reclaimBelowGb`: free disk under which the idle copies' build folders go (above
+    /// `min_free_gb`, docs/tasks.md "Build output").
+    pub reclaim_below_gb: u64,
     /// `tasks.warmCopies`: how many of the project's task copies keep their build folder; the
     /// longest idle of the others lose it (docs/tasks.md "Build output").
     pub warm_copies: usize,
@@ -330,6 +333,7 @@ impl Default for TaskConfig {
             env: Default::default(),
             check_timeout_secs: DEFAULT_CHECK_TIMEOUT_SECS,
             min_free_gb: 5,
+            reclaim_below_gb: 15,
             warm_copies: 8,
             drop_idle_hours: 24,
             owner_reminder: OwnerReminderConfig::default(),

@@ -1719,7 +1719,14 @@ pub fn read_approvals(project_id: &str) -> Result<Vec<super::chat_host::Approval
 }
 
 /// Free space for unprivileged writes on the volume of `path`, in MiB.
+/// `WSX_TEST_FREE_MB_FILE` is a test's: the MiB in that file, when it exists, stand for it.
 pub fn free_mb(path: &Path) -> Option<u64> {
+    let faked = std::env::var_os("WSX_TEST_FREE_MB_FILE")
+        .and_then(|file| fs::read_to_string(file).ok())
+        .and_then(|mb| mb.trim().parse().ok());
+    if faked.is_some() {
+        return faked;
+    }
     use std::os::unix::ffi::OsStrExt;
     let path = std::ffi::CString::new(path.as_os_str().as_bytes()).ok()?;
     let mut stats = std::mem::MaybeUninit::<libc::statvfs>::uninit();

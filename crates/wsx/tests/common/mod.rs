@@ -139,7 +139,9 @@ impl Fixture {
             // tests must not hold a scenario check-run (docs/design/scheduler.md).
             .env("WSX_SCENARIO_SLOTS", "1")
             // ^ A host looks at a low disk again every 30 s, which is as long as a test waits.
-            .env("WSX_TEST_DISK_POLL_SECS", "1");
+            .env("WSX_TEST_DISK_POLL_SECS", "1")
+            // ^ A test's free disk: the MiB in this file stand for it once the file exists.
+            .env("WSX_TEST_FREE_MB_FILE", self.root.join("free-mb"));
         command
     }
 

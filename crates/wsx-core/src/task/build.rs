@@ -133,14 +133,117 @@ fn cargo_locks(profile: &Path) -> Option<Vec<fs::File>> {
 }
 
 /// Free disk (MiB) under which the build folders of idle copies go: the cleaner starts below
-/// this and stops once it is free again. `tasks.minFreeGb` (the refusal) is lower.
+/// this and stops once it is free again. `tasks.reclaimBelowGb` is `reclaim_below_gb`;
+/// `tasks.minFreeGb` (the refusal) is lower.
 /// `WSX_TEST_RECLAIM_BELOW_MB` is the task scenario's: its warm-copy sections failed on a Mac
 /// with 10 GB free, where the real cleaner took the copies they keep (2026-11-28).
-pub fn reclaim_below_mb() -> u64 {
+pub fn reclaim_below_mb(reclaim_below_gb: u64) -> u64 {
     std::env::var("WSX_TEST_RECLAIM_BELOW_MB")
         .ok()
         .and_then(|mb| mb.parse().ok())
-        .unwrap_or(15 * 1024)
+        .unwrap_or(reclaim_below_gb * 1024)
+}
+
+/// What a turn needs free: `tasks.minFreeGb` and the build its copy will still write.
+/// ref: docs/tasks.md "Free disk"
+pub struct DiskNeed {
+    pub min_mb: u64,
+    /// What a built copy of the project holds: the median of the copies that hold a build, else
+    /// the last one measured. 0: none seen yet.
+    pub expected_mb: u64,
+    /// What this copy has built itself.
+    pub held_mb: u64,
+}
+
+impl DiskNeed {
+    pub fn total_mb(&self) -> u64 {
+        self.min_mb + self.expected_mb.saturating_sub(self.held_mb)
+    }
+
+    /// "3.2 GB free of the 7.1 GB a task needs (3 GB minimum + 4.1 GB for its build: ...)".
+    pub fn reason(&self, free_mb: u64) -> String {
+        let gb = |mb: u64| mb as f64 / 1024.0;
+        let mut reason = format!(
+            "{:.1} GB free of the {:.0} GB a task needs",
+            gb(free_mb),
+            gb(self.total_mb()).ceil()
+        );
+        let add = self.total_mb() - self.min_mb;
+        if add > 0 {
+            reason.push_str(&format!(
+                " ({:.0} GB minimum + {:.1} GB for its build: a built copy holds {:.1} GB, this one {:.1} GB)",
+                gb(self.min_mb),
+                gb(add),
+                gb(self.expected_mb),
+                gb(self.held_mb)
+            ));
+        }
+        reason
+    }
+}
+
+/// The disk `record`'s copy needs before a turn. `tasks.minFreeGb` 0 turns the check off.
+pub fn disk_need(record: &super::TaskRecord, min_gb: u64) -> DiskNeed {
+    let held = |record: &super::TaskRecord| {
+        let born = SystemTime::UNIX_EPOCH + Duration::from_millis(record.created_unix_ms);
+        held_bytes(&record.working_copy.join("target"), born) / (1024 * 1024)
+    };
+    if min_gb == 0 {
+        return DiskNeed {
+            min_mb: 0,
+            expected_mb: 0,
+            held_mb: 0,
+        };
+    }
+    let mut built: Vec<u64> = super::view::project_tasks(&record.project_id)
+        .unwrap_or_default()
+        .into_iter()
+        .filter_map(|(_, other)| other.ok())
+        .map(|other| held(&other))
+        .filter(|mb| *mb > 0)
+        .collect();
+    built.sort();
+    // ^ The last measure outlives the copies: a reclaim takes their build folders.
+    let remembered = super::store::project_dir(&record.project_id)
+        .map(|dir| dir.join("build-mb"))
+        .ok();
+    let expected_mb = match built.get(built.len() / 2) {
+        Some(mb) => {
+            if let Some(file) = &remembered {
+                let _ = fs::write(file, mb.to_string());
+            }
+            *mb
+        }
+        None => remembered
+            .and_then(|file| fs::read_to_string(file).ok())
+            .and_then(|mb| mb.trim().parse().ok())
+            .unwrap_or(0),
+    };
+    DiskNeed {
+        min_mb: min_gb * 1024,
+        expected_mb,
+        held_mb: held(record),
+    }
+}
+
+/// The bytes of the files in `dir` written at or after `since`: what a copy built itself. A clone
+/// keeps its source's modification times, so what the copy was born with does not count.
+fn held_bytes(dir: &Path, since: SystemTime) -> u64 {
+    let Ok(entries) = fs::read_dir(dir) else {
+        return 0;
+    };
+    entries
+        .filter_map(|entry| entry.ok())
+        .map(|entry| match entry.file_type() {
+            Ok(kind) if kind.is_dir() => held_bytes(&entry.path(), since),
+            Ok(kind) if kind.is_file() => entry
+                .metadata()
+                .ok()
+                .filter(|metadata| metadata.modified().is_ok_and(|at| at >= since))
+                .map_or(0, |metadata| metadata.len()),
+            _ => 0,
+        })
+        .sum()
 }
 /// A copy whose build folder nothing touched this long counts as idle.
 const IDLE_FOR: Duration = Duration::from_secs(30 * 60);

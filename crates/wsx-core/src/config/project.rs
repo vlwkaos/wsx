@@ -132,6 +132,8 @@ struct TasksFile {
     check_timeout_seconds: Option<u64>,
     #[serde(rename = "minFreeGb", skip_serializing_if = "Option::is_none")]
     min_free_gb: Option<u64>,
+    #[serde(rename = "reclaimBelowGb", skip_serializing_if = "Option::is_none")]
+    reclaim_below_gb: Option<u64>,
     #[serde(rename = "warmCopies", skip_serializing_if = "Option::is_none")]
     warm_copies: Option<usize>,
     #[serde(rename = "dropIdleHours", skip_serializing_if = "Option::is_none")]
@@ -671,6 +673,14 @@ fn validate_tasks(file: Option<TasksFile>) -> Result<TaskConfig, String> {
             return Err(format!("tasks.minFreeGb must be 0..={MAX_MIN_FREE_GB}"));
         }
         config.min_free_gb = gb;
+    }
+    if let Some(gb) = file.reclaim_below_gb {
+        if gb > MAX_MIN_FREE_GB {
+            return Err(format!(
+                "tasks.reclaimBelowGb must be 0..={MAX_MIN_FREE_GB}"
+            ));
+        }
+        config.reclaim_below_gb = gb;
     }
     if let Some(copies) = file.warm_copies {
         if !(1..=64).contains(&copies) {

@@ -1009,9 +1009,10 @@ impl Repo {
         };
         // ^ Read with the config of each pass: a lead's change takes effect at the next.
         self.sweep_every = prune_sweep(&settings);
-        let (warm, drop_after) = (
+        let (warm, drop_after, reclaim_gb) = (
             settings.warm_copies,
             Duration::from_secs(settings.drop_idle_hours * 3600),
+            settings.reclaim_below_gb,
         );
         self.pruning = true;
         let (main, project_id, events) = (
@@ -1038,7 +1039,7 @@ impl Repo {
                 let why = format!("idle past tasks.warmCopies ({warm}) or tasks.dropIdleHours");
                 tell(removed_build(path, why));
             }
-            let below_mb = build::reclaim_below_mb();
+            let below_mb = build::reclaim_below_mb(reclaim_gb);
             for path in build::reclaim(&project_id, None, below_mb, || store::free_mb(&main)) {
                 let why = format!("the free disk is under {} GB", below_mb / 1024);
                 tell(removed_build(path, why));

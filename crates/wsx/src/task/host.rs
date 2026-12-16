@@ -2669,15 +2669,18 @@ impl Host {
     /// resumes by itself, without spending a check retry. True when it waits.
     /// ref: docs/tasks.md "Checks, revisions and report"
     fn wait_for_disk(&mut self, what: DiskWait) -> bool {
-        let Some((free_mb, min_gb)) = self.low_disk() else {
+        let Some((free_mb, need)) = self.low_disk() else {
             return false;
         };
         self.disk_wait = Some(match (self.disk_wait.take(), what) {
             (Some(DiskWait::Turn(waiting)), DiskWait::Checks) => DiskWait::Turn(waiting),
             (_, what) => what,
         });
-        self.log(LogEvent::DiskWait { free_mb, min_gb });
-        let reason = disk_full(free_mb, min_gb);
+        self.log(LogEvent::DiskWait {
+            free_mb,
+            min_gb: need.min_mb / 1024,
+        });
+        let reason = need.reason(free_mb);
         self.say(&format!("waiting for disk space: {reason}"));
         self.wait(WaitOn::Disk, reason);
         true
@@ -2885,14 +2888,17 @@ impl Host {
         }
     }
 
-    /// Free MiB and the GB a task needs, when less than that is free.
-    fn low_disk(&self) -> Option<(u64, u64)> {
-        let min_gb =
-            load_task_config(&self.record.project_path).map_or(5, |settings| settings.min_free_gb);
+    /// The free MiB and what the copy's next turn needs, when less than that is free.
+    fn low_disk(&self) -> Option<(u64, build::DiskNeed)> {
+        let (min_gb, reclaim_gb) = load_task_config(&self.record.project_path)
+            .map_or((5, 15), |settings| {
+                (settings.min_free_gb, settings.reclaim_below_gb)
+            });
+        let need = build::disk_need(&self.record, min_gb);
         let free = || store::free_mb(&self.record.working_copy);
-        if free().is_some_and(|free_mb| free_mb < min_gb * 1024) {
+        if free().is_some_and(|free_mb| free_mb < need.total_mb()) {
             // ^ Before a task waits, the idle copies of the project give their build folders back.
-            let goal = (min_gb * 1024).max(build::reclaim_below_mb());
+            let goal = need.total_mb().max(build::reclaim_below_mb(reclaim_gb));
             build::reclaim(
                 &self.record.project_id,
                 Some(&self.record.working_copy),
@@ -2901,8 +2907,8 @@ impl Host {
             );
         }
         free()
-            .filter(|free_mb| *free_mb < min_gb * 1024)
-            .map(|free_mb| (free_mb, min_gb))
+            .filter(|free_mb| *free_mb < need.total_mb())
+            .map(|free_mb| (free_mb, need))
     }
 
     /// Wait for `on`: nothing runs until it happens. ref: docs/tasks.md "Store"
@@ -3224,10 +3230,10 @@ impl Host {
             let _ = reply.send(check_run_response(&picked, &stored, &BTreeMap::new()));
             return;
         }
-        if let Some((free_mb, min_gb)) = self.low_disk() {
+        if let Some((free_mb, need)) = self.low_disk() {
             let _ = reply.send(broker::refused(format!(
                 "not run, disk space is low: {}",
-                disk_full(free_mb, min_gb)
+                need.reason(free_mb)
             )));
             return;
         }
@@ -4848,14 +4854,6 @@ impl Host {
             self.say(&problem);
         }
     }
-}
-
-/// "3.2 GB free of the 5 GB a task needs".
-fn disk_full(free_mb: u64, min_gb: u64) -> String {
-    format!(
-        "{:.1} GB free of the {min_gb} GB a task needs",
-        free_mb as f64 / 1024.0
-    )
 }
 
 /// What a land does after the checks of its rebased revision pass.

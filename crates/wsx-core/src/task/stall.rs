@@ -38,7 +38,7 @@ const REMINDER_REASON_CHARS: usize = 160;
 pub struct Stall {
     /// The same stall keeps its marker; progress or a new wait makes a new one.
     pub marker: String,
-    /// `waiting on disk for 3 h 10 min; free 53.0 GB, tasks.minFreeGb is 3`.
+    /// `waiting on disk for 3 h 10 min; free 53.0 GB, it needs 7.1 GB (tasks.minFreeGb is 3)`.
     pub words: String,
     /// The cause alone, for the owner: never a quoted log line.
     pub why: String,
@@ -162,12 +162,14 @@ fn running(dir: &TaskDir, record: &TaskRecord, now_ms: u64) -> Option<Stall> {
         WaitOn::Disk => {
             let min_gb =
                 load_task_config(&record.project_path).map_or(5, |settings| settings.min_free_gb);
+            let need = super::build::disk_need(record, min_gb).total_mb();
             store::free_mb(&record.working_copy)
-                .filter(|free_mb| *free_mb >= min_gb * 1024)
+                .filter(|free_mb| *free_mb >= need)
                 .map(|free_mb| {
                     format!(
-                        "free {:.1} GB, tasks.minFreeGb is {min_gb}",
-                        free_mb as f64 / 1024.0
+                        "free {:.1} GB, it needs {:.1} GB (tasks.minFreeGb is {min_gb})",
+                        free_mb as f64 / 1024.0,
+                        need as f64 / 1024.0
                     )
                 })
         }
