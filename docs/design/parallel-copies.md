@@ -165,6 +165,19 @@ Risks:
 - **No file waits:** about 21 more conflict turns in 14 days by the replay, which is an estimate, and a worker resolves a conflict with another task's change it did not write. The checks rerun after it, as today.
 - **jj:** before 1.0, and its flags change between releases; a second store beside git in every project and a binary wsx would have to ship; divergence when a worker commits with git after a host rebase; no union merge; no git hooks.
 
+## Built (task 706)
+
+Causes 1 to 4 are fixed in wsx and the reclaimer re-clones: `copy::seed` (called by the host when a task lands) makes `<parent>/<repo>-seed`, a clone of the landed copy; `copy::fill` clones it, not main's `target/` (git-ignored top-level entries such as `.env` and `.work` still come from main); `copy::clone_entries` passes `-p`; `build::reset_target` (`reclaim`, `trim`) removes a copy's `target/` and clones the seed's again, and a copy marked `target/.seeded` that nothing built in since is left alone; `build::drop_seed` removes a seed no land refreshed for `tasks.dropIdleHours`; wsx-terminal's build script prints relative paths. `crates/wsx-core/tests/copy_seed.rs` checks the copy's build folder comes from the seed, `.env` from main, the folders' mtimes are kept (the test fails without `-p`) and the reclaimer's re-clone.
+
+Measured on the owner's Mac (10 cores, 12-17), a scratch main built with `CARGO_INCREMENTAL` unset, a landed copy that changed a core file and built with the tasks' settings, then the first check run (`cargo build -p wsx -p wsx-daemon`, `cargo nextest run --workspace --locked --no-run`, `CARGO_INCREMENTAL=0`) in a new copy cloned two ways, with `measure-apfs.py` and `private-size.py`:
+
+| New copy cloned from | Units built | CPU | Written | Private size of its `target/` |
+|---|---|---|---|---|
+| main (as before) | 14 | 193.1 s | 1,274 MB | 809 MB |
+| the seed | 0 | 0.6 s | 0 MB | 0 MB |
+
+The copy of this run was made by hand (`git clone --shared`, `cp -c -R -p`, `reset`), not by `copy::fill`, which `copy_seed.rs` covers. Cause 5 (wsx-web's build script watches `HEAD`) is not changed, and the hand-made copy did not show its round (65 CPU s, 719 MB in #705).
+
 ## Open
 
 - The owner decides whether tasks stop waiting for files, and whether dev builds of wsx-web may stop showing the build commit.
