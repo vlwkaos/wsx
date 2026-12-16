@@ -11,14 +11,14 @@ const union = (name) => types.match(new RegExp(`export type ${name} = ([^;]*);`)
 test("each thread state and each task word has a mark, and no two share icon and tone", () => {
   assert.deepEqual(Object.keys(THREAD_MARKS).sort(), union("ThreadState").sort());
   assert.deepEqual(Object.keys(TASK_MARKS).sort(), union("Word").sort());
-  // ^ Only a thread's word and its task's word share a mark (done/live, working/in progress).
+  // ^ Only working and in progress share a mark; done (muted) and live (accent) differ.
   const words = new Map();
   for (const { icon, tone, word } of [...Object.values(THREAD_MARKS), ...Object.values(TASK_MARKS)]) {
     assert.ok(icon && word);
     words.set(`${icon}/${tone}`, new Set([...(words.get(`${icon}/${tone}`) ?? []), word]));
   }
   const shared = [...words.values()].filter((set) => set.size > 1).map((set) => [...set].sort().join("+")).sort();
-  assert.deepEqual(shared, ["Done+Live", "In progress+Working"]);
+  assert.deepEqual(shared, ["In progress+Working"]);
 });
 
 test("a task thread shows its task's word, a thread its state's, and a thread with none is done", () => {

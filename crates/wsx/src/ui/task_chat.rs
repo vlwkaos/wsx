@@ -1052,7 +1052,7 @@ fn thread_mark(row: &ChatRow) -> Mark {
         (Some(Word::Closed), _) => ("✕", theme::UNKNOWN, "closed"),
         (None, Some(ThreadState::LeadWorking)) => ("◉", theme::WORKING, "working"),
         (None, Some(ThreadState::Held)) => ("◔", theme::TEXT_SUBTLE, "waiting"),
-        (None, Some(ThreadState::Done) | None) => ("✓", theme::SUCCESS, "done"),
+        (None, Some(ThreadState::Done) | None) => ("✓", theme::TEXT_SUBTLE, "done"),
     };
     Mark {
         glyph,
