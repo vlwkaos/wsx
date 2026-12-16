@@ -445,8 +445,11 @@ impl SkillStore {
         )?;
         let now = now_unix_ms();
         skill.version += 1;
-        if skill.state == State::Stale {
-            (skill.state, skill.since) = (State::Active, now);
+        match skill.state {
+            State::Stale => (skill.state, skill.since) = (State::Active, now),
+            // ^ A revised draft is worked on: its idle time starts again.
+            State::Draft => skill.since = now,
+            State::Active | State::Retired => {}
         }
         (skill.description, skill.memory, skill.sources) = (description, memory, revision.sources);
         (skill.reason, skill.digest, skill.updated) = (revision.reason, digest(&text), now);

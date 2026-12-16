@@ -283,6 +283,16 @@ fn a_skill_lives_from_draft_to_retired_and_back() {
         .unwrap();
     let swept = store.sweep(other.since + (stale_days + 1) * DAY).unwrap();
     assert!(swept.retired.contains(&"shipping".to_string()));
+    // A revised draft starts its idle time again.
+    let packaging = store
+        .propose(draft("packaging", body, tasks.clone()))
+        .unwrap();
+    std::thread::sleep(std::time::Duration::from_millis(5));
+    store
+        .revise("packaging", revision("1. Tag it.", "reworked", &tasks[0]))
+        .unwrap();
+    let swept = store.sweep(packaging.since + stale_days * DAY + 1).unwrap();
+    assert!(!swept.retired.contains(&"packaging".to_string()));
     store.restore("shipping", "back to a draft").unwrap();
     assert_eq!(store.get("shipping").unwrap().state, State::Draft);
     refusal(store.retire("shipping", "replaced", Some("shipping")));
