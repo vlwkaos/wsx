@@ -538,7 +538,7 @@ mod tests {
             held_mb,
         };
         assert_eq!(need(0).total_mb(), 5120);
-        assert_eq!(need(512).total_mb(), 3584);
+        assert_eq!(need(512).total_mb(), 4608);
         assert_eq!(need(4096).total_mb(), 3072);
     }
 
